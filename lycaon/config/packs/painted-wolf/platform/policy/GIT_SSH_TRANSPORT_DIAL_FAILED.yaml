@@ -13,6 +13,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_git_remote
+x-paintedwolf-families: [sandbox_post_invoke]
 message: upstream SSH dial failed after host mediation authorized the endpoint
 what: The upstream SSH TCP dial failed{% if paintedwolf.git_transport_command %} for `{{ paintedwolf.git_transport_command }}`{% endif %}{% if paintedwolf.git_transport_destination %} to `{{ paintedwolf.git_transport_destination }}`{% endif %}{% if paintedwolf.git_transport_error_class %} (`{{ paintedwolf.git_transport_error_class }}`){% endif %} (exit {{ paintedwolf.git_transport_exit_code }}).
 cause: Host egress mediation permitted the connection, and the upstream network dial failed with `{{ paintedwolf.git_transport_error_class }}`.

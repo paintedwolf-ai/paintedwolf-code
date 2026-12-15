@@ -263,6 +263,6 @@ func rawURLPath(raw string) string {
 // stateFetchStatus puts the page's HTTP status on the call's action card.
 func stateFetchStatus(tctx tools.ToolContext, status int) {
 	if status > 0 {
-		tctx.Effects.Out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "completed", HTTPStatus: &status})
+		tctx.Effects.Out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: api.ActionResultOutcomeCompleted, HTTPStatus: &status})
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -79,8 +80,8 @@ func TestPythonProgramReceiptChecksSessionAndProjectsPersistedEffects(t *testing
 	} {
 		assertSessionRefusal(t, request(tc.session, tc.program), tc.code)
 	}
-	assertPythonProgramReceipt(t, request(worker.ID, "python-complete"), "completed")
-	assertPythonProgramReceipt(t, request(worker.ID, "python-stopped"), "stopped")
+	assertPythonProgramReceipt(t, request(worker.ID, "python-complete"), wire.CommandProgramStateCompleted)
+	assertPythonProgramReceipt(t, request(worker.ID, "python-stopped"), wire.CommandProgramStateInterrupted)
 
 	testutil.FailErr(t, "corrupt admission receipt for the parser negative control",
 		os.WriteFile(filepath.Join(store.Dir(), "admissions.jsonl"), []byte("{broken\n"), 0o600))
@@ -139,7 +140,7 @@ func seedPythonProgramReceipts(t *testing.T, store *portablepython.FileReceiptSt
 	testutil.FailErr(t, "persist same execution ID in a different session", store.PersistExecution(ctx, execution))
 }
 
-func assertPythonProgramReceipt(t *testing.T, rec *httptest.ResponseRecorder, state string) {
+func assertPythonProgramReceipt(t *testing.T, rec *httptest.ResponseRecorder, state wire.CommandProgramState) {
 	t.Helper()
 	if rec.Code != http.StatusOK {
 		t.Fatalf("Python program receipt status=%d body=%s", rec.Code, rec.Body.String())
@@ -154,12 +155,17 @@ func assertPythonProgramReceipt(t *testing.T, rec *httptest.ResponseRecorder, st
 	if execution.Owner != "python" || execution.ParentExecutionID != "call-1" || execution.ProgramID != page.Program.ID {
 		t.Fatalf("Python execution lost its causal identity: %+v", execution)
 	}
-	if state == "completed" {
-		if *page.Program.StatusCode != 0 || event.ID != "publication-1" || event.Subject != "report.txt" ||
+	if !slices.Contains(wire.AllCommandActivityStateValues(), event.State) ||
+		!slices.Contains(wire.AllCommandExecutionStateValues(), execution.State) ||
+		!slices.Contains(wire.AllCommandProgramProgressStateValues(), page.Program.ProgressState) {
+		t.Fatalf("Python receipt carries an undeclared state: %+v", page)
+	}
+	if state == wire.CommandProgramStateCompleted {
+		if event.Phase != wire.CommandActivityPhaseMutate || *page.Program.StatusCode != 0 || event.ID != "publication-1" || event.Subject != "report.txt" ||
 			!execution.OwnerStarted || !execution.OwnerInvoked || event.CompletedEffects != 1 {
 			t.Fatalf("expected a committed publication and observed owner: %+v", page)
 		}
-	} else if *page.Program.StatusCode != 1 || page.Program.StopCode != string(pythonruntime.StopEffectNotAllowed) ||
+	} else if event.Phase != "" || *page.Program.StatusCode != 1 || page.Program.StopCode != string(pythonruntime.StopEffectNotAllowed) ||
 		event.ID != "refused-open" || event.Subject != "restricted.txt" || execution.OwnerStarted || execution.OwnerInvoked {
 		t.Fatalf("refused operation reported host activity or lost its refusal: %+v", page)
 	}

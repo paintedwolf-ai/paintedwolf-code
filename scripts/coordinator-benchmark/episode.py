@@ -12,7 +12,7 @@ from application_environment import application_environment, isolated_command, r
 from capture_storage import cleanup_private_config, deduplicate_runtime
 from episode_runtime import execute, lease_available, run_retained_step, RetainedProcessingExhausted
 from local_runtime import verify_runtime
-from progress import save, timestamp
+from progress import failure_receipt, save, timestamp
 from recovery import local_probe, infrastructure_recovery, recovery_delay
 
 
@@ -22,6 +22,8 @@ def disposition(exit_record, report, setup_failure=None):
     cases = report.get('cases', []) if report else []
     case = cases[0] if len(cases) == 1 else None
     failure = case.get('failure') if case else (setup_failure or {}).get('failure')
+    if failure is not None and (not isinstance(failure, dict) or type(failure.get('retryable')) is not bool):
+        return 'blocked', 'execution_contract_invalid'
     if case and case['status'] in {'review_required', 'failed', 'interaction_exhausted'}:
         if case['status'] == 'review_required' and failure is None:
             return 'measured', None
@@ -142,7 +144,7 @@ def episode(run, plan, private, item, cancelled):
     if not (attempt / 'command.json').exists():
         local_probe(lambda: verify_runtime(model['configuration'], private / 'resolved'), cancelled)
     exit_record = execute(attempt, command_for(run, plan, private, item, capture), source, cancelled)
-    cleanup_private_config(capture / 'config', exit_record)
+    cleanup_private_config(capture, exit_record)
     path = capture / 'report.json'
     raw = json.loads(path.read_text()) if path.exists() else None
     setup_path = capture / 'setup-failure.json'
@@ -151,7 +153,7 @@ def episode(run, plan, private, item, cancelled):
         try:
             finalize(run, capture, model, private, cancelled)
         except RetainedProcessingExhausted as error:
-            failure = {'kind':'harness', 'code':'finalization_recovery_exhausted', 'retryable':False}
+            failure = failure_receipt('harness', 'finalization_recovery_exhausted', retryable=False)
             save(attempt / 'disposition.json', {'action':'blocked', 'cause':failure['code'],
                  'failure':failure, 'finished_at':timestamp()})
             return {'blocked':failure['code'], 'capture':str(capture.relative_to(run)),

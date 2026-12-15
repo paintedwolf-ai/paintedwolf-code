@@ -30,14 +30,14 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 	case "apply", "drop":
 		id := firstOrDefault(rest, "stash@{0}")
 		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: sub, Ref: id, ReinstateIndex: has(p.Argv, "--index")})
-		if err == nil && !quiet && sub == "drop" && res.Status == "completed" && strings.TrimSpace(res.Diagnostics) == "" {
+		if err == nil && !quiet && sub == "drop" && res.Status == git.OperationCompleted && strings.TrimSpace(res.Diagnostics) == "" {
 			_, _ = fmt.Fprintf(out, "Dropped %s (%s)\n", id, res.Before.Stash)
 		}
 		return settleOperate(ctx, p, res, out, stderr, quiet, err)
 	case "pop":
 		id := firstOrDefault(rest, "stash@{0}")
 		applied, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "apply", Ref: id, ReinstateIndex: has(p.Argv, "--index")})
-		if err != nil || applied.Status != "completed" && applied.Status != "no_op" {
+		if err != nil || !applied.Status.Succeeded() {
 			return settleOperate(ctx, p, applied, out, stderr, quiet, err)
 		}
 		dropped, dropErr := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "drop", Ref: id})
@@ -63,7 +63,7 @@ func runStash(ctx context.Context, p Prepared, tc tools.ToolContext, dir string,
 		}
 		msg, _ := optionValue(p.Argv, "-m")
 		res, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "stash", Action: "save", Message: msg, IncludeUntracked: includeUntracked, Paths: paths})
-		if err == nil && res.Status == "completed" {
+		if err == nil && res.Status == git.OperationCompleted {
 			unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, paths)
 			if !quiet && strings.TrimSpace(res.Diagnostics) == "" {
 				_, _ = fmt.Fprintf(out, "Saved working directory and index state (%s)\n", shortSHA(res.After.Stash))

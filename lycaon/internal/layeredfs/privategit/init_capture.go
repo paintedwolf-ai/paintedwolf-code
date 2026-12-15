@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 func tryCaptureSourceMetadataOnce(layout sourceRepoLayout, stageGitDir string, attempt int, hook func(worktreeDir string, attempt int)) (bool, error) {
@@ -198,7 +199,7 @@ func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir s
 			return nil, hasLock, err
 		}
 	}
-	for _, sub := range []string{"refs/heads", "refs/tags", "objects/info", "objects/pack", "info", "logs"} {
+	for _, sub := range gitrepo.PrivateMetadataDirs() {
 		if err := os.MkdirAll(filepath.Join(stageGitDir, sub), 0o755); err != nil {
 			return nil, false, err
 		}

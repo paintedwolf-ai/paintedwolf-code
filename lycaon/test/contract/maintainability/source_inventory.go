@@ -164,11 +164,15 @@ func generatedOutputs(tree *workingTree) (map[string]bool, error) {
 	for _, file := range vocabulary {
 		var entry struct {
 			Name         string
-			GoFile       string `yaml:"go_file"`
+			GoFile       string            `yaml:"go_file"`
+			GoPackage    string            `yaml:"go_package"`
+			OpenAPI      bool              `yaml:"openapi"`
+			Groups       map[string]string `yaml:"groups"`
 			StateMachine *struct {
 				TSFile string `yaml:"ts_file"`
 			} `yaml:"state_machine"`
 			TSLabels *struct{ Path string } `yaml:"ts_labels"`
+			TSGroups *struct{ Path string } `yaml:"ts_groups"`
 		}
 		raw, err := tree.read(file)
 		if err == nil {
@@ -190,12 +194,25 @@ func generatedOutputs(tree *workingTree) (map[string]bool, error) {
 			}
 			entry.GoFile = snake.String() + "_ids.generated.go"
 		}
-		out["lycaon/pkg/api/"+entry.GoFile] = true
+		goDir := "lycaon/pkg/api"
+		if entry.GoPackage != "" {
+			goDir = entry.GoPackage
+		}
+		out[goDir+"/"+entry.GoFile] = true
 		if entry.StateMachine != nil {
 			out[entry.StateMachine.TSFile] = true
 		}
 		if entry.TSLabels != nil {
 			out[entry.TSLabels.Path] = true
+		}
+		if entry.TSGroups != nil {
+			out[entry.TSGroups.Path] = true
+		}
+		if len(entry.Groups) > 0 && (entry.GoPackage == "" || entry.OpenAPI) {
+			out["lycaon-den/src/api/vocab-groups.generated.ts"] = true
+		}
+		if entry.Name == "ApiErrorCode" {
+			out["lycaon-den/src/api/api-error-recovery.generated.ts"] = true
 		}
 		if entry.Name == "EventTopic" {
 			out["lycaon-den/src/api/event-topics.generated.ts"] = true

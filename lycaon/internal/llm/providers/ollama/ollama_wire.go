@@ -10,6 +10,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -74,14 +76,16 @@ type ollamaChatResponse struct {
 }
 
 type MessageProjection struct {
-	Vision     bool
-	SessionID  string
-	ProviderID string
-	Model      string
+	Vision           bool
+	SessionID        string
+	ProviderID       string
+	Model            string
+	ModelIDNamespace providerkind.ModelIDNamespace
+	Rules            *providerprofile.CatalogRules
 }
 
 func ProjectMessages(msgs []api.Message, projection MessageProjection) []ollamaChatMessage {
-	msgs = providerwire.ProjectReasoning(msgs, projection.ProviderID, projection.Model, providerwire.ReasoningReplayCurrentToolLoop)
+	msgs = providerwire.ProjectReasoningWith(projection.Rules, msgs, projection.ProviderID, projection.Model, projection.ModelIDNamespace, providerwire.ReasoningReplayCurrentToolLoop)
 	msgs = providerwire.SystemPreamble(msgs)
 	out := make([]ollamaChatMessage, 0, len(msgs))
 	// Model templates render images on user turns, so a run of tool results
@@ -130,7 +134,7 @@ func ProjectMessages(msgs []api.Message, projection MessageProjection) []ollamaC
 			}
 		case api.MessageRoleSystem:
 			out = append(out, ollamaChatMessage{Role: "system", Content: m.Content})
-		default:
+		case api.MessageRoleUser:
 			wire := ollamaChatMessage{Role: "user", Content: m.Content}
 			if projection.Vision {
 				for _, artifactID := range m.ArtifactIDs {
@@ -141,6 +145,8 @@ func ProjectMessages(msgs []api.Message, projection MessageProjection) []ollamaC
 				}
 			}
 			out = append(out, wire)
+		default:
+			out = append(out, ollamaChatMessage{Role: "user", Content: m.Content})
 		}
 	}
 	flushToolImages()

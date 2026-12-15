@@ -660,6 +660,14 @@
         "grep-option-U-binary",
         "grep-option-label",
         "grep-option-mmap"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Searching codebase",
+          "label": "Search text",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1194,6 +1202,14 @@
         "rg-option-no-ignore",
         "rg-option-color",
         "rg-option-json"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Searching codebase",
+          "label": "Search text",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1971,6 +1987,14 @@
         "find-option-newercm",
         "find-option-newercc",
         "find-option-newerct"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Searching codebase",
+          "label": "Find files",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -2154,6 +2178,14 @@
         "tree-option-gitignore",
         "tree-option-noreport",
         "tree-option-J"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Searching codebase",
+          "label": "Find files",
+          "phase": "inspect"
+        }
       ]
     }
   ]

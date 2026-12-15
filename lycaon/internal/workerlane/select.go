@@ -114,9 +114,11 @@ func Select(f Facts) Selection {
 		return Selection{Action: ActionRefresh}
 	case ChangeRejected:
 		return Selection{Action: ActionReset, FromCheckpoint: f.PriorCheckpoint}
-	default:
+	case ChangeNone, ChangeShelved:
 		// Corrections, shelved changes, a zero-edit or failed round that
 		// recovered: the lane keeps its work.
 		return Selection{Action: ActionKeep}
+	default:
+		return Selection{Action: ActionHold, Hold: HoldRecovery}
 	}
 }

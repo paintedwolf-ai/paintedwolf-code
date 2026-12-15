@@ -3,6 +3,7 @@ package prompts
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/flosch/pongo2/v6"
 	"github.com/lycaon/lycaon/internal/pongoplain"
@@ -10,12 +11,17 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-var compiledPrompts = scopedstore.New[*pongo2.Template](64)
+type compiledPrompt struct {
+	template   *pongo2.Template
+	kickInputs map[string]struct{}
+}
+
+var compiledPrompts = scopedstore.New[*compiledPrompt](64)
 var compilingPrompts singleflight.Group
 
 // compiledTemplate reuses only immutable source graphs. Execution data and
 // rendered output remain private to each call.
-func (e *FileTemplateEngine) compiledTemplate(ctx context.Context, ref string) (*pongo2.Template, error) {
+func (e *FileTemplateEngine) compiledTemplate(ctx context.Context, ref string) (*compiledPrompt, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -44,7 +50,7 @@ func (e *FileTemplateEngine) compiledTemplate(ctx context.Context, ref string) (
 		if result.Err != nil {
 			return nil, result.Err
 		}
-		tpl, ok := result.Val.(*pongo2.Template)
+		tpl, ok := result.Val.(*compiledPrompt)
 		if !ok {
 			return nil, fmt.Errorf("invalid compiled prompt")
 		}
@@ -52,7 +58,7 @@ func (e *FileTemplateEngine) compiledTemplate(ctx context.Context, ref string) (
 	}
 }
 
-func (e *FileTemplateEngine) compileTemplate(ref string) (*pongo2.Template, int, error) {
+func (e *FileTemplateEngine) compileTemplate(ref string) (*compiledPrompt, int, error) {
 	loader := newLayeredLoader(e.layers, e.registered)
 	ref, err := loader.Preflight(ref)
 	if err != nil {
@@ -70,5 +76,15 @@ func (e *FileTemplateEngine) compileTemplate(ref string) (*pongo2.Template, int,
 	}
 	tpl, err := set.FromCache(ref)
 	pongoplain.NameTemplate(tpl, ref)
-	return tpl, size, err
+	compiled := &compiledPrompt{template: tpl}
+	if err == nil && strings.HasPrefix(ref, KicksTemplatePrefix) {
+		compiled.kickInputs = make(map[string]struct{})
+		for _, source := range loader.sources {
+			for _, selector := range pongoplain.VariableReferences(source) {
+				root, _, _ := strings.Cut(selector, ".")
+				compiled.kickInputs[root] = struct{}{}
+			}
+		}
+	}
+	return compiled, size, err
 }

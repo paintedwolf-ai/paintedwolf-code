@@ -205,6 +205,8 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 				errMsg = rec.Error
 			}
 		case api.CodeScanStatusComplete:
+		case api.CodeScanStatusPending, api.CodeScanStatusRunning:
+			anyRunning = true
 		default:
 			anyRunning = true
 		}
@@ -337,7 +339,7 @@ func scanPathsIdentity(paths []string) string {
 
 func dedupePackGuidance(rows []api.ScanGuidanceSummary) []api.ScanGuidanceSummary {
 	sort.SliceStable(rows, func(i, j int) bool {
-		return api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(rows[i].Severity)) < api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(rows[j].Severity))
+		return api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(string(rows[i].Severity))) < api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(string(rows[j].Severity)))
 	})
 	seen := make(map[string]struct{}, len(rows))
 	out := make([]api.ScanGuidanceSummary, 0, len(rows))

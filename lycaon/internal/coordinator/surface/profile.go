@@ -1,6 +1,7 @@
 package surface
 
 import (
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 
 	"fmt"
@@ -70,7 +71,7 @@ func ResolveRunStateOverlay(runCtx api.CoordinatorRunContext) RunStateOverlay {
 	if len(runCtx.FailedLeaves) > 0 {
 		return RunStateGates
 	}
-	if strings.TrimSpace(strings.ToLower(runCtx.RunStatus)) == "running" {
+	if api.WorkflowRunStatus(strings.TrimSpace(strings.ToLower(runCtx.RunStatus))) == api.WorkflowRunStatusRunning {
 		return RunStateRunning
 	}
 	return RunStateSteady
@@ -170,7 +171,7 @@ func idleLoopWakeAllowsInvestigate(history []api.Message) bool {
 
 func batchPhaseBlocksInvestigateSurface(phase string) bool {
 	switch strings.TrimSpace(strings.ToLower(phase)) {
-	case "", "pre_dispatch":
+	case "", batch.PhasePreDispatch:
 		return false
 	default:
 		return true
@@ -203,6 +204,8 @@ func postureSurfaceTemplate(posture api.SessionPosture, surfaceID string) string
 		return "agents/coordinator-surface-spec.md"
 	case api.SessionPostureVet:
 		return "agents/coordinator-surface-vet.md"
+	case api.SessionPostureBuild:
+		return "agents/coordinator-surface-build.md"
 	default:
 		return "agents/coordinator-surface-build.md"
 	}

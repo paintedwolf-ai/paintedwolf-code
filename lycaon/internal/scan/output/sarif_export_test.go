@@ -139,3 +139,52 @@ func TestExportSARIFTruncationProperty(t *testing.T) {
 		t.Fatalf("missing truncated property: %s", data)
 	}
 }
+
+func TestFindingSeveritySurvivesGuidanceAndSARIFReporting(t *testing.T) {
+	levels := api.AllFindingLevelValues()
+	if len(levels) == 0 {
+		t.Fatal("no finding levels to report")
+	}
+	for _, level := range append(levels, "", "unrated_vendor_extension") {
+		t.Run(string(level), func(t *testing.T) {
+			finding := findingstest.Finding("rule", level, "finding", "a.go", 1)
+			// Exercise the export boundary even for unnormalized producer data.
+			finding.Level = level
+			data, err := ExportSARIF([]api.SecurityFinding{finding}, false)
+			if err != nil {
+				t.Fatalf("export finding: %v", err)
+			}
+			report, err := sarif.FromBytes(data)
+			if err != nil {
+				t.Fatalf("read exported SARIF: %v", err)
+			}
+			if len(report.Runs) != 1 || len(report.Runs[0].Results) != 1 || len(report.Runs[0].Tool.Driver.Rules) != 1 {
+				t.Fatalf("expected a single reported finding and rule for level %q", level)
+			}
+			result := report.Runs[0].Results[0]
+			config := report.Runs[0].Tool.Driver.Rules[0].DefaultConfiguration
+			if result.Level == nil || config == nil || config.Level != *result.Level {
+				t.Fatal("result and rule default must carry the same severity")
+			}
+			guidance := scanfindings.LevelToGuidanceSeverity(level)
+			switch level {
+			case api.FindingLevelLow, api.FindingLevelInfo:
+				if guidance != api.ScanGuidanceSeverityInfo {
+					t.Fatalf("informational finding produced guidance %q", guidance)
+				}
+				if (*result.Level == "note" && level == api.FindingLevelLow) || (*result.Level == "none" && level == api.FindingLevelInfo) {
+					return
+				}
+			case api.FindingLevelMedium:
+				if guidance == api.ScanGuidanceSeverityWarning && *result.Level == "warning" {
+					return
+				}
+			default:
+				if guidance == api.ScanGuidanceSeverityError && *result.Level == "error" {
+					return
+				}
+			}
+			t.Errorf("finding %q produced guidance %q and SARIF %q", level, guidance, *result.Level)
+		})
+	}
+}

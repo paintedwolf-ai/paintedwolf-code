@@ -180,7 +180,7 @@ func (r *fileMutation) stage(entries []git.IndexEntry, expected map[string]track
 	if err != nil {
 		return err
 	}
-	if result.Status == "failed" {
+	if result.Status == git.OperationFailed {
 		r.fail(max(result.ExitCode, 1), "%s", result.Diagnostics)
 		return nil
 	}

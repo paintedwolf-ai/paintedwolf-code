@@ -11,7 +11,7 @@ import (
 )
 
 // Family is the spec-sync rule table.
-var Family = invariants.Family{Name: "spec-sync", Invariants: slices.Concat(
+var Family = invariants.Family{Name: "spec-sync", NeedsTypes: true, Invariants: slices.Concat(
 	conventionRules,
 	invariantRules,
 	sourceRules,

@@ -29,17 +29,18 @@ func ScanCategoryList() string {
 	return strings.Join(parts, ", ")
 }
 
-type CodeScanStatus string
-
-const (
-	CodeScanStatusPending    CodeScanStatus = "pending"
-	CodeScanStatusRunning    CodeScanStatus = "running"
-	CodeScanStatusComplete   CodeScanStatus = "complete"
-	CodeScanStatusFailed     CodeScanStatus = "failed"
-	CodeScanStatusTimedOut   CodeScanStatus = "timed_out"
-	CodeScanStatusCanceled   CodeScanStatus = "canceled"
-	CodeScanStatusSuperseded CodeScanStatus = "superseded"
-)
+// Active reports a scan that is queued or running. An undeclared status is
+// not active.
+func (s CodeScanStatus) Active() bool {
+	switch s {
+	case CodeScanStatusPending, CodeScanStatusRunning:
+		return true
+	case CodeScanStatusComplete, CodeScanStatusFailed, CodeScanStatusTimedOut, CodeScanStatusCanceled, CodeScanStatusSuperseded:
+		return false
+	default:
+		return false
+	}
+}
 
 // ScanCoverageStatus describes observed source coverage independently of process completion.
 // Bounded coverage includes all admitted files but leaves budget-excluded directories unobserved.
@@ -94,7 +95,8 @@ const (
 	ScanTriggerAuthorityRefresh ScanTrigger = "authority_refresh"
 )
 
-// FindingLevelRank returns lower values for more severe normalized levels.
+// FindingLevelRank returns lower values for more severe normalized levels. An
+// undeclared level ranks with unknown.
 func FindingLevelRank(level FindingLevel) int {
 	switch level {
 	case FindingLevelCritical:
@@ -105,19 +107,26 @@ func FindingLevelRank(level FindingLevel) int {
 		return 2
 	case FindingLevelLow:
 		return 3
+	case FindingLevelInfo:
+		return 4
 	case FindingLevelUnknown:
 		return 5
 	default:
-		return 4
+		return 5
 	}
 }
 
-// FindingLevelAtOrAbove reports whether level meets the configured gate floor.
+// FindingLevelAtOrAbove reports whether level meets a valid configured gate floor.
+// Empty, unknown, and undeclared floors fail closed.
 func FindingLevelAtOrAbove(level, floor FindingLevel) bool {
-	if floor == "" {
-		floor = FindingLevelHigh
+	switch floor {
+	case FindingLevelCritical, FindingLevelHigh, FindingLevelMedium, FindingLevelLow, FindingLevelInfo:
+		return FindingLevelRank(level) <= FindingLevelRank(floor)
+	case FindingLevelUnknown:
+		return false
+	default:
+		return false
 	}
-	return FindingLevelRank(level) <= FindingLevelRank(floor)
 }
 
 // DefaultFindingLevelBucketKeys returns histogram keys for compare response maps.

@@ -1,7 +1,9 @@
 /** Composer attachment intake projected by the host readiness response. */
 
 import { readClipboardImage } from "../../utils/clipboard.ts";
+import type { VocabGroupMembers } from "../../api/vocab-group.ts";
 import type { AttachmentCapabilities, AttachmentUploadResponse, AttachmentVideoFacts, ManagedSecret } from "../../api/types.ts";
+import { type API_ERROR_CODE_GROUPS, isApiErrorCodeAttachmentRefusal } from "../../api/vocab-groups.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { preflightReport } from "../../platform/persistence/preflight-report.ts";
 import {
@@ -9,6 +11,7 @@ import {
   normalizeLineRange,
   pathFileChipLabel,
 } from "./path-file-ref.ts";
+import { API_ERROR_CODE, ATTACHMENT_KIND } from "../../api/vocab.generated.ts";
 
 export function composerAttachmentCapabilities(): AttachmentCapabilities | undefined {
   return preflightReport()?.attachment_capabilities;
@@ -17,12 +20,7 @@ export function composerAttachmentCapabilities(): AttachmentCapabilities | undef
 export const ATTACHMENT_PROVIDER_SEND_HINT =
   "Attached files are sent to the active model provider with your message.";
 
-export type AttachmentRejectCode =
-  | "unsupported_attachment"
-  | "attachment_undecodable"
-  | "attachment_too_large"
-  | "attachment_not_found"
-  | "attachment_unavailable";
+export type AttachmentRejectCode = VocabGroupMembers<typeof API_ERROR_CODE_GROUPS, "attachment_refusal">;
 
 function imageMIMEs(): Set<string> {
   return new Set(composerAttachmentCapabilities()?.image_mime_types ?? []);
@@ -226,20 +224,40 @@ export function mediaMimeFromPath(path: string): string | undefined {
 }
 
 const REJECT_MESSAGES: Record<AttachmentRejectCode, string> = {
-  attachment_too_large: "Attachment is too large for one message",
-  unsupported_attachment: "This file type is not supported as an attachment",
-  attachment_undecodable: "This video can't be decoded — attach an MP4 (H.264) or WebM recording",
-  attachment_not_found: "This attachment is no longer staged — attach it again",
-  attachment_unavailable: "Attachment storage is unavailable — try again",
+  [API_ERROR_CODE.ATTACHMENT_TOO_LARGE]: "Attachment is too large for one message",
+  [API_ERROR_CODE.UNSUPPORTED_ATTACHMENT]: "This file type is not supported as an attachment",
+  [API_ERROR_CODE.ATTACHMENT_UNDECODABLE]: "This video can't be decoded — attach an MP4 (H.264) or WebM recording",
+  [API_ERROR_CODE.ATTACHMENT_NOT_FOUND]: "This attachment is no longer staged — attach it again",
+  [API_ERROR_CODE.ATTACHMENT_UNAVAILABLE]: "Attachment storage is unavailable — try again",
 };
 
 export function rejectMessageForCode(code: AttachmentRejectCode): string {
   return REJECT_MESSAGES[code];
 }
 
+const COMPOSER_PENDING_KIND_META = {
+  image: { category: "payload", projected: false },
+  text: { category: "payload", projected: false },
+  document: { category: "payload", projected: true },
+  video: { category: "payload", projected: true },
+  reject: { category: "reject", projected: false },
+  "path-file": { category: "reference", projected: false },
+  "path-folder": { category: "reference", projected: false },
+  "external-file": { category: "reference", projected: false },
+  "external-folder": { category: "reference", projected: false },
+  artifact: { category: "reference", projected: false },
+  "search-hit": { category: "reference", projected: false },
+  secret: { category: "reference", projected: false },
+} as const satisfies Record<ComposerPendingKind, { category: "payload" | "reference" | "reject"; projected: boolean }>;
+
+/** True when a host-projected attachment keeps its staged payload beside the reference. */
+export function isProjectedAttachmentKind(kind: ComposerPendingKind): boolean {
+  return COMPOSER_PENDING_KIND_META[kind].projected;
+}
+
 /** True for a host-detected family whose bytes ride the prompt. */
 function isPayloadKind(kind: ComposerPendingKind): kind is PayloadKind {
-  return kind === "image" || kind === "text" || kind === "document" || kind === "video";
+  return COMPOSER_PENDING_KIND_META[kind].category === "payload";
 }
 
 /** True for a staged payload chip, narrowed to its byte-attachment shape. */
@@ -301,6 +319,11 @@ export function isByteAttachmentKind(kind: ComposerPendingKind): boolean {
   return isPayloadKind(kind) || kind === "reject";
 }
 
+/** True when the chip carries payload bytes or was refused as a payload, narrowed to that shape. */
+export function isByteAttachment(att: ComposerPendingAttachment): att is ComposerPendingByteAttachment {
+  return isByteAttachmentKind(att.kind);
+}
+
 /** True when the chip reaches the model as one image: an image, or a video's frame sheet. */
 export function countsAsImage(attachment: ComposerPendingKind | ComposerPendingAttachment): boolean {
   const kind = typeof attachment === "string" ? attachment : attachment.kind;
@@ -310,15 +333,7 @@ export function countsAsImage(attachment: ComposerPendingKind | ComposerPendingA
 
 /** True when the chip is a coordinates-only reference. */
 export function isReferenceKind(kind: ComposerPendingKind): boolean {
-  return (
-    kind === "path-file" ||
-    kind === "path-folder" ||
-    kind === "external-file" ||
-    kind === "external-folder" ||
-    kind === "artifact" ||
-    kind === "search-hit" ||
-    kind === "secret"
-  );
+  return COMPOSER_PENDING_KIND_META[kind].category === "reference";
 }
 
 /** Decoded-byte sum for sendable payload chips. */
@@ -536,7 +551,7 @@ export async function fileToComposerAttachment(
   try {
     const receipt = await client.uploadAttachment(projectId, file.name || "file", file.type || "", file);
     return attachmentReceiptToPending(receipt, {
-      previewUrl: receipt.kind === "image" ? URL.createObjectURL(file) : undefined,
+      previewUrl: receipt.kind === ATTACHMENT_KIND.IMAGE ? URL.createObjectURL(file) : undefined,
     });
   } catch (err) {
     return rejectPending(
@@ -582,16 +597,10 @@ export async function textToComposerAttachment(
 /** Unrecognized upload failures map to attachment_unavailable. */
 export function attachmentRejectCode(err: unknown): AttachmentRejectCode {
   const code = (err as { code?: string } | undefined)?.code;
-  if (
-    code === "attachment_too_large" ||
-    code === "unsupported_attachment" ||
-    code === "attachment_undecodable" ||
-    code === "attachment_not_found" ||
-    code === "attachment_unavailable"
-  ) {
-    return code;
+  if (code !== undefined && isApiErrorCodeAttachmentRefusal(code) && Object.hasOwn(REJECT_MESSAGES, code)) {
+    return code as AttachmentRejectCode;
   }
-  return "attachment_unavailable";
+  return API_ERROR_CODE.ATTACHMENT_UNAVAILABLE;
 }
 
 export function revokeComposerAttachment(att: ComposerPendingAttachment): void {
@@ -605,15 +614,7 @@ export function isSendablePendingAttachment(att: ComposerPendingAttachment): boo
   if (isPayloadAttachment(att)) {
     return Boolean(att.blobId);
   }
-  return (
-    att.kind === "path-file" ||
-    att.kind === "path-folder" ||
-    att.kind === "external-file" ||
-    att.kind === "external-folder" ||
-    att.kind === "artifact" ||
-    att.kind === "search-hit" ||
-    att.kind === "secret"
-  );
+  return isReferenceKind(att.kind);
 }
 
 /**

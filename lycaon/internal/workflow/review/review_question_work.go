@@ -102,6 +102,8 @@ func questionAttempts(tasks []api.WorkerTask, phase, id string) (int, bool) {
 		case api.WorkerStatusComplete:
 			completed++
 		case api.WorkerStatusFailed, api.WorkerStatusCanceled:
+		case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
+			active = true
 		default:
 			active = true
 		}
@@ -110,7 +112,7 @@ func questionAttempts(tasks []api.WorkerTask, phase, id string) (int, bool) {
 }
 
 func (m *Questions) AssertTask(ctx context.Context, run *api.WorkflowRun, def workflowdef.ReviewLoopDef, vars map[string]any, task *api.WorkerTask) error {
-	if task.EffectiveScope().Mode != "read" {
+	if task.EffectiveScope().Mode != api.TaskScopeModeRead {
 		return toolguard.RejectFanoutTask("review_question_requires_read_scope", task)
 	}
 	questions, err := reviewQuestions(vars, run.CurrentPhase)

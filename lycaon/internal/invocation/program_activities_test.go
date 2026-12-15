@@ -5,14 +5,32 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func makeActivityRule(role, group, label string, phase api.CommandActivityPhase) activityRule {
+	return activityRule{role: role, group: group, label: label, phase: phase}
+}
+
 func activityFixture(id, parent, operation, command string, start int) activityInput {
 	zero := 0
-	return activityInput{operation: operation, pipeline: parent != "root", arguments: map[string]any{}, receipt: api.CommandExecutionReceipt{ID: id, NodeID: id, ParentExecutionID: parent, NativeCommand: command, Command: command, State: "completed", StatusCode: &zero, Lifecycle: "read_only", EffectClasses: []string{"read_only"}}, span: api.CommandActivitySpan{SourceRef: "source", StartByte: start, EndByte: start + 3}}
+	return activityInput{operation: operation, pipeline: parent != "root", arguments: map[string]any{}, receipt: api.CommandExecutionReceipt{ID: id, NodeID: id, ParentExecutionID: parent, NativeCommand: command, Command: command, Owner: fixtureOwner(operation, command), State: "completed", StatusCode: &zero, Lifecycle: "read_only", EffectClasses: []string{"read_only"}}, span: api.CommandActivitySpan{SourceRef: "source", StartByte: start, EndByte: start + 3}}
+}
+
+// fixtureOwner is the manifest owner a native tool execution without a
+// catalog command records.
+func fixtureOwner(operation, command string) string {
+	if command != "" {
+		return ""
+	}
+	manifest, err := nativemanifest.Load()
+	if err != nil {
+		panic(err)
+	}
+	return manifest.Owner[operation]
 }
 
 func activityGroups(inputs ...activityInput) []activityGroup {
@@ -129,8 +147,8 @@ func TestActivitiesRetainControlOnlyAndUnknownOperations(t *testing.T) {
 		t.Fatalf("unknown operation: %+v", got)
 	}
 	for _, state := range []string{"prepared", "waiting", "refused", "failed", "interrupted", "unknown"} {
-		unknown.receipt.State = state
-		if outcome := activityOutcome(state, unknown.receipt.StatusCode); outcome == "" {
+		unknown.receipt.State = api.CommandExecutionState(state)
+		if outcome := activityOutcome(api.CommandActivityState(state), unknown.receipt.StatusCode); outcome == "" {
 			t.Fatalf("missing outcome for %s", state)
 		}
 	}
@@ -210,7 +228,7 @@ func TestPhaseTransitionsKeepSeparateRows(t *testing.T) {
 	if len(values) != 4 {
 		t.Fatalf("phase transitions collapsed: %+v", values)
 	}
-	for i, phase := range []string{"inspect", "mutate", "execute", "mutate"} {
+	for i, phase := range []api.CommandActivityPhase{"inspect", "mutate", "execute", "mutate"} {
 		if values[i].Phase != phase {
 			t.Fatalf("phase %d = %q, want %q", i, values[i].Phase, phase)
 		}
@@ -266,6 +284,7 @@ func mutatingActivity(input activityInput) activityInput {
 
 func assertActivityRule(t *testing.T, name string, rule, want activityRule) {
 	t.Helper()
+	rule.subject = ""
 	if rule != want {
 		t.Fatalf("%s: %+v, want %+v", name, rule, want)
 	}
@@ -509,7 +528,7 @@ func producerFixture(id string, start int) activityInput {
 func externalProcessFixture(id, parent, command string, code *int, state string, start int) activityInput {
 	input := activityFixture(id, parent, "command", "external", start)
 	input.arguments["command"] = command
-	input.receipt.State = state
+	input.receipt.State = api.CommandExecutionState(state)
 	input.receipt.StatusCode = code
 	return input
 }
@@ -643,7 +662,7 @@ func TestCompoundCommandPreservesRowsOrderIDsAndFolding(t *testing.T) {
 		t.Fatalf("row count = %d, want 4: %+v", len(got), got)
 	}
 	wantIDs := []string{"read-a", "proc-a", "proc-b", "write-out"}
-	wantPhases := []string{"inspect", "execute", "execute", "mutate"}
+	wantPhases := []api.CommandActivityPhase{"inspect", "execute", "execute", "mutate"}
 	for i := range wantIDs {
 		if got[i].ID != wantIDs[i] || got[i].Phase != wantPhases[i] {
 			t.Fatalf("row %d = (id=%q phase=%q), want (id=%q phase=%q)", i, got[i].ID, got[i].Phase, wantIDs[i], wantPhases[i])

@@ -17,17 +17,24 @@ PW_PORTABLE_PYTHON_ENGINE_DIR UNSET:
 """
 
 import argparse
-import hashlib
-import http.server
 import json
 import os
 import platform
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
-import threading
+
+sys.path.insert(0, str(os.path.dirname(os.path.abspath(__file__))))
+import qual_runtime
+from qual_runtime import free_port, sha256_file
+from qual_wire import (
+    ApiRequestError,
+    SESSION_ACTIVE_STATUSES,
+    SESSION_PREPARING_CODE,
+    SESSION_SETTLED_STATUSES,
+    parse_python_tool_result,
+)
 import time
 import urllib.error
 import urllib.request
@@ -52,114 +59,12 @@ print("PY09_RETAINED_STDOUT_END", marker)
 """
 
 
-def sha256_file(p: Path) -> str:
-    return hashlib.sha256(p.read_bytes()).hexdigest()
-
-
-def free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 def start_deterministic_provider(req_log_path: Path, tool_result_path: Path):
-    state = {"calls": 0}
-    lock = threading.Lock()
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, fmt, *args):
-            pass
-
-        def do_GET(self):
-            if self.path.endswith("/api/tags"):
-                resp = {"models": [{"name": "qual-deterministic", "model": "qual-deterministic"}]}
-            elif self.path.endswith("/v1/models") or self.path.endswith("/models"):
-                resp = {"object": "list", "data": [{"id": "qual-deterministic", "object": "model"}]}
-            else:
-                resp = {"status": "ok"}
-            payload = json.dumps(resp).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-        def do_POST(self):
-            length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(length) if length > 0 else b"{}"
-            try:
-                body = json.loads(raw.decode("utf-8"))
-            except Exception:
-                body = {"raw": raw.decode("utf-8", errors="replace")}
-
-            if self.path.endswith("/api/show"):
-                resp = {
-                    "capabilities": ["completion", "tools"],
-                    "model_info": {
-                        "general.context_length": 65536,
-                        "qwen3.context_length": 65536,
-                    },
-                }
-                payload = json.dumps(resp).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-                return
-
-            if self.path.endswith("/api/chat"):
-                with lock:
-                    state["calls"] += 1
-                    with req_log_path.open("a", encoding="utf-8") as f:
-                        f.write(json.dumps(body, sort_keys=True) + "\n")
-                    messages = body.get("messages") or []
-                    tool_msgs = [m for m in messages if m.get("role") == "tool"]
-                    if not tool_msgs:
-                        chunk = {
-                            "message": {
-                                "role": "assistant",
-                                "content": "",
-                                "tool_calls": [
-                                    {
-                                        "function": {
-                                            "name": "python",
-                                            "arguments": {"script": "py09_witness.py"},
-                                        }
-                                    }
-                                ],
-                            },
-                            "done": True,
-                            "prompt_eval_count": 120,
-                            "eval_count": 16,
-                        }
-                    else:
-                        content = str(tool_msgs[-1].get("content") or "")
-                        tool_result_path.write_text(content, encoding="utf-8")
-                        chunk = {
-                            "message": {
-                                "role": "assistant",
-                                "content": "PY09 witness completed: py09-den-witness.txt written and retained stdout captured.",
-                            },
-                            "done": True,
-                            "prompt_eval_count": 240,
-                            "eval_count": 12,
-                        }
-                payload = (json.dumps(chunk) + "\n").encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/x-ndjson")
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-                return
-
-            self.send_response(404)
-            self.end_headers()
-
-    port = free_port()
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv, port, state
+    return qual_runtime.start_provider(
+        req_log_path, tool_result_path, script="py09_witness.py",
+        completion="PY09 witness completed: py09-den-witness.txt written and retained stdout captured.",
+        eval_count=12,
+    )
 
 
 class PwClient:
@@ -192,7 +97,7 @@ class PwClient:
         except urllib.error.HTTPError as e:
             with e:
                 err_body = e.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"{method} {path} -> HTTP {e.code}: {err_body}") from e
+            raise ApiRequestError(method, path, e.code, err_body) from e
 
 
 def wait_for_http(url: str, timeout_s: float = 60.0) -> None:
@@ -209,23 +114,7 @@ def wait_for_http(url: str, timeout_s: float = 60.0) -> None:
 
 
 def start_pw(binary: Path, engine_root: Path, repo_root: Path, scratch: Path, cfg_dir: Path, port: int, token: str, log_path: Path, llm_debug: Path):
-    env = {
-        "HOME": str(scratch),
-        "PATH": "/usr/bin:/bin",
-        "LYCAON_ADDR": f"127.0.0.1:{port}",
-        "LYCAON_CONFIG_DIR": str(cfg_dir),
-        "LYCAON_ENGINE_ROOT": str(engine_root),
-        "LYCAON_API_TOKEN": token,
-        "LYCAON_DEV": "1",
-        "LYCAON_LLM_DEBUG": "1",
-        "LYCAON_LLM_DEBUG_FILE": str(llm_debug),
-        "NO_PROXY": "127.0.0.1,localhost",
-    }
-    doc_core_candidates = sorted((repo_root / "lycaon-den" / "src-tauri" / "binaries").glob("pw-document-core*"))
-    if doc_core_candidates:
-        env["LYCAON_DOCUMENT_CORE_BINARY"] = str(doc_core_candidates[0])
-    assert "PW_PORTABLE_PYTHON_IMAGE_DIR" not in env
-    assert "PW_PORTABLE_PYTHON_ENGINE_DIR" not in env
+    env = qual_runtime.server_environment(repo_root, scratch, cfg_dir, engine_root, port, token, llm_debug)
     fh = log_path.open("w", encoding="utf-8")
     proc = subprocess.Popen([str(binary), "serve"], env=env, stdout=fh, stderr=subprocess.STDOUT)
     return proc, fh
@@ -282,25 +171,7 @@ def main():
             base1 = f"http://127.0.0.1:{pw1_port}"
             wait_for_http(base1 + "/health", timeout_s=60.0)
             c1 = PwClient(base1, token)
-            c1.req("POST", "/v1/providers", {
-                "id": "ollama",
-                "kind": "ollama",
-                "base_url": f"http://127.0.0.1:{prov_port}/v1",
-                "requires_api_key": False,
-                "models": [{"id": "qual-deterministic"}],
-            })
-            _, proj = c1.req("POST", "/v1/projects", {
-                "name": "py09-den-reopen",
-                "roots": [{"path": str(ws), "is_primary": True}],
-            })
-            proj_id = proj["id"]
-            _, sess = c1.req("POST", "/v1/sessions", {
-                "project_id": proj_id,
-                "posture": "build",
-                "provider_id": "ollama",
-                "model": "qual-deterministic",
-            })
-            sess_id = sess["id"]
+            proj_id, sess_id = qual_runtime.open_build_session(c1, prov_port, ws, "py09-den-reopen")
 
             op_id = str(uuid.uuid4())
             prep_deadline = time.time() + 45.0
@@ -311,8 +182,8 @@ def main():
                         "text": "Run py09_witness.py with the python tool to create py09-den-witness.txt and retained stdout.",
                     })
                     break
-                except RuntimeError as exc:
-                    if "session_preparing" in str(exc) and time.time() < prep_deadline:
+                except ApiRequestError as exc:
+                    if exc.error_code == SESSION_PREPARING_CODE and time.time() < prep_deadline:
                         time.sleep(0.5)
                         continue
                     raise
@@ -323,13 +194,10 @@ def main():
             while time.time() < deadline:
                 time.sleep(1.0)
                 _, detail = c1.req("GET", f"/v1/sessions/{sess_id}")
-                status = str((detail or {}).get("status") or (detail or {}).get("state") or (detail or {}).get("run_state") or "").lower()
-                is_running = (detail or {}).get("is_running")
-                if status in ("running", "busy", "streaming", "in_progress") or is_running is True:
+                status = str((detail or {}).get("status") or "").lower()
+                if status in SESSION_ACTIVE_STATUSES:
                     seen_started = True
-                elif (seen_started or (time.time() - t0 > 4.0)) and (
-                    is_running is False or status in ("idle", "completed", "ready", "stopped", "error", "failed")
-                ):
+                elif (seen_started or (time.time() - t0 > 4.0)) and status in SESSION_SETTLED_STATUSES:
                     break
         finally:
             stop_proc(pw1, pw1_fh)
@@ -342,42 +210,15 @@ def main():
         shutil.copy2(witness_file, out_dir / "py09-den-witness.txt")
 
         tool_text = (out_dir / "run1-tool-result.txt").read_text(encoding="utf-8")
-        tool_json = None
-        for line in tool_text.splitlines():
-            s = line.strip()
-            if s.startswith("{") and '"execution_id"' in s:
-                tool_json = json.loads(s)
-                break
+        try:
+            tool_json = parse_python_tool_result(tool_text)
+        except ValueError:
+            tool_json = None
         if not isinstance(tool_json, dict) or tool_json.get("backend") != "native-aot" or not tool_json.get("clean_completion"):
             raise AssertionError(f"Run #1 tool response invalid: {tool_text[:500]}")
 
         # Copy persisted receipts + raw retained stdout blob from cfg_dir
-        receipts_dir = out_dir / "receipts"
-        receipts_dir.mkdir(parents=True, exist_ok=True)
-        for fname in ("executions.jsonl", "admissions.jsonl", "publications.jsonl"):
-            for p in cfg_dir.rglob(fname):
-                shutil.copy2(p, receipts_dir / fname)
-
-        retained_out_dir = out_dir / "retained-output"
-        retained_out_dir.mkdir(parents=True, exist_ok=True)
-        retained_blobs = []
-        for p in sorted(cfg_dir.rglob("*")):
-            if p.is_file() and p.stat().st_size > 65000:
-                try:
-                    txt = p.read_text(encoding="utf-8", errors="ignore")
-                except Exception:
-                    continue
-                if "PY09_RETAINED_STDOUT_BEGIN" in txt and "PY09_RETAINED_STDOUT_END" in txt:
-                    dest = retained_out_dir / f"retained-stdout-{p.name}.txt"
-                    shutil.copy2(p, dest)
-                    retained_blobs.append({
-                        "source_rel": str(p.relative_to(cfg_dir)),
-                        "archived_file": str(dest.relative_to(out_dir)),
-                        "bytes": p.stat().st_size,
-                        "sha256": sha256_file(dest),
-                    })
-        if not retained_blobs:
-            raise AssertionError(f"no retained stdout blob (>65KB with PY09_RETAINED_STDOUT_BEGIN/END) found in {cfg_dir}")
+        retained_blobs = qual_runtime.archive_run(cfg_dir, out_dir, skip_unreadable=True)
 
         # --- Phase 2: Restart (reopen) pw serve against SAME cfg_dir & workspace ---
         pw2_port = free_port()
@@ -393,12 +234,7 @@ def main():
             c2 = PwClient(base2, token)
 
             # Capture API-scope reopened endpoints (labeled explicitly as API scope)
-            _, api_sess = c2.req("GET", f"/v1/sessions/{sess_id}")
-            _, api_msgs = c2.req("GET", f"/v1/sessions/{sess_id}/messages")
-            api_export = c2.req_text("GET", f"/v1/sessions/{sess_id}/export")
-            (out_dir / "api-reopen-session.json").write_text(json.dumps(api_sess, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            (out_dir / "api-reopen-messages.json").write_text(json.dumps(api_msgs, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-            (out_dir / "api-reopen-export.md").write_text(api_export, encoding="utf-8")
+            api_artifacts = qual_runtime.archive_reopened_session(c2, sess_id, out_dir)
 
             # --- Phase 3: Launch real lycaon-den Vite UI proxied to reopened pw Run #2 ---
             den_dir = repo_root / "lycaon-den"
@@ -459,11 +295,7 @@ def main():
             "stdout_truncated": tool_json.get("stdout_truncated"),
             "witness_file_sha256": sha256_file(out_dir / "py09-den-witness.txt"),
             "retained_output_blobs": retained_blobs,
-            "api_scope_artifacts": [
-                "api-reopen-session.json",
-                "api-reopen-messages.json",
-                "api-reopen-export.md",
-            ],
+            "api_scope_artifacts": api_artifacts,
             "desktop_ui_scope": ui_verdict,
         }
         (out_dir / "reopen-witness-summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8")

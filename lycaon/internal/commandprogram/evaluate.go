@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // EvaluationPorts are the owners one program evaluation reaches. Evaluate
@@ -106,16 +107,16 @@ type SourceRecord struct {
 // Settlement projects the outcome onto the receipt owner's aggregate record.
 func (o ProgramOutcome) Settlement(detailReference string) toolcontract.ProgramSettlement {
 	status := o.Status
-	settlement := toolcontract.ProgramSettlement{State: "completed", Status: &status, DetailReference: detailReference}
+	settlement := toolcontract.ProgramSettlement{State: api.CommandProgramStateCompleted, Status: &status, DetailReference: detailReference}
 	if o.Stop != nil {
 		settlement.StopCode = o.Stop.Result.StopCode
 		switch o.Stop.Kind {
 		case StopAuthority:
-			settlement.State = "rejected"
+			settlement.State = api.CommandProgramStateRejected
 		case StopInterrupted:
-			settlement.State = "interrupted"
+			settlement.State = api.CommandProgramStateInterrupted
 		default:
-			settlement.State = "failed"
+			settlement.State = api.CommandProgramStateFailed
 		}
 	}
 	return settlement

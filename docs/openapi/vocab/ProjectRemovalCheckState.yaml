@@ -1,0 +1,7 @@
+# ProjectRemovalCheckState — whether a removal check read its subject.
+name: ProjectRemovalCheckState
+description: Whether a removal check read its subject; unknown checks block nothing but are reported.
+go_const_prefix: ProjectRemovalCheckState
+values:
+  - id: checked
+  - id: unknown

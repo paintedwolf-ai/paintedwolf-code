@@ -20,7 +20,7 @@ in rust.buildRustPackage {
   meta = {
     description = "Pinned offline license inventory tool for Painted Wolf Code";
     license = with lib.licenses; [ mit asl20 ];
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = import ./supported-systems.nix;
     mainProgram = "cargo-about";
   };
 }

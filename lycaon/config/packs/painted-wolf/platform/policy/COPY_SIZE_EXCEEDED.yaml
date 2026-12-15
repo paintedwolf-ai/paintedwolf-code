@@ -3,7 +3,7 @@ id: COPY_SIZE_EXCEEDED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.max_file_bytes, paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.resource_limit, paintedwolf.size]
+requires_facts: [paintedwolf.max_file_bytes, paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.size]
 when: paintedwolf.operation == "copy" && paintedwolf.rejection_code == "COPY_SIZE_EXCEEDED"
 effect: block
 x-paintedwolf-category: recoverable

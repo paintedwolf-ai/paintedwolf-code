@@ -1,7 +1,7 @@
 import { For, Show, createMemo, createSignal } from "solid-js";
 import type { ProgressChange, ProgressStep, ProgressUpdateSummary } from "../../api/types.ts";
 import {
-  PROGRESS_SNAPSHOT_TITLES,
+  PROGRESS_SNAPSHOT_META,
   progressCompletedLabel,
   progressSnapshotCount,
   progressSnapshotSteps,
@@ -28,12 +28,6 @@ type Props = {
   summary?: ProgressUpdateSummary;
   sessionId?: string;
   entryKey?: string;
-};
-
-const TEST_IDS: Record<ProgressSnapshotKind, string> = {
-  created: "progress-strip-created",
-  updated: "progress-strip-delta",
-  completed: "progress-strip-completed",
 };
 
 function StepList(props: { steps: readonly ProgressStep[] }) {
@@ -65,7 +59,7 @@ export function ProgressSnapshot(props: Props) {
     const key = entryKey();
     return key && props.kind !== "created" ? transcriptDisclosureKey.progressUpdate(key) : undefined;
   });
-  const title = () => PROGRESS_SNAPSHOT_TITLES[props.kind];
+  const title = () => PROGRESS_SNAPSHOT_META[props.kind].title;
   const restSteps = (): ProgressStep[] =>
     props.kind === "completed"
       ? [{ label: progressCompletedLabel(steps()), state: "done" }]
@@ -86,7 +80,7 @@ export function ProgressSnapshot(props: Props) {
           <section
             ref={bindTranscriptEntry}
             class="den-transcript-card progress-strip progress-strip--snapshot"
-            data-testid={TEST_IDS[props.kind]}
+            data-testid={PROGRESS_SNAPSHOT_META[props.kind].testId}
           >
             <header class="progress-strip__header" {...chromeProps()}>
               <span class="progress-strip__title">{title()}</span>
@@ -102,7 +96,7 @@ export function ProgressSnapshot(props: Props) {
           disclosure={disclosure}
           ref={bindTranscriptEntry}
           class="den-transcript-card progress-strip progress-strip--snapshot progress-strip--update"
-          data-testid={TEST_IDS[props.kind]}
+          data-testid={PROGRESS_SNAPSHOT_META[props.kind].testId}
         >
           <TranscriptDisclosureSummary disclosure={disclosure} class="progress-strip__summary" {...chromeProps()}>
             <TranscriptDisclosureToggle

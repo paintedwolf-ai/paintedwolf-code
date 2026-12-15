@@ -62,12 +62,14 @@ func navigationRootAliases(refs []projectroot.RootRef) []project.Root {
 }
 
 func messageNeedsNavigationRefs(msg api.Message) bool {
-	visibility := msg.Visibility
-	if visibility == "" {
-		visibility = api.MessageVisibilityTranscript
+	switch msg.Visibility {
+	case api.MessageVisibilityTranscript, "":
+	case api.MessageVisibilityInternal:
+		return false
+	default:
+		return false
 	}
 	return msg.NavigationRefs == nil &&
 		msg.Role == api.MessageRoleAssistant &&
-		visibility == api.MessageVisibilityTranscript &&
 		strings.TrimSpace(msg.Content) != ""
 }
