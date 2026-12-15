@@ -219,3 +219,38 @@ func TestBorrowPanicAndSizeLimitRelease(t *testing.T) {
 		requireDrained(t, ctx, i)
 	}
 }
+
+func TestAttachRequiresMatchingLiveScope(t *testing.T) {
+	type reservation struct{}
+	child, cancel := context.WithCancel(context.WithValue(t.Context(), reservation{}, 1))
+	parent, revoke := context.WithCancel(t.Context())
+	defer cancel()
+	defer revoke()
+	owner := WithAnalysisScope(parent, "root-a.revision")
+	for _, token := range []string{"", "root-b.revision", "root-a.old"} {
+		if _, err := AttachAnalysisScope(child, owner, token); err == nil {
+			t.Fatalf("accepted different authority %q", token)
+		}
+	}
+	attached, err := AttachAnalysisScope(child, owner, "root-a.revision")
+	testutil.FailErr(t, "attach matching scope", err)
+	if !WithinAnalysisScope(attached) || attached.Value(reservation{}) != 1 || WithinAnalysisScope(child) {
+		t.Fatal("scope attachment changed origin or dropped caller state")
+	}
+	cancel()
+	out := TagsFromBytes(attached, "p.go", []byte("package p"))
+	if out.Failure == nil || !errors.Is(out.Failure, context.Canceled) || owner.Err() != nil {
+		t.Fatalf("child cancellation leaked: %+v", out)
+	}
+	late, err := AttachAnalysisScope(t.Context(), owner, "root-a.revision")
+	testutil.FailErr(t, "attach live caller", err)
+	revoke()
+	out = TagsFromBytes(late, "p.go", []byte("package p"))
+	if out.Failure == nil || !errors.Is(out.Failure, context.Canceled) {
+		t.Fatalf("released authority still admitted work: %+v", out)
+	}
+	if _, err = AttachAnalysisScope(t.Context(), owner, "root-a.revision"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("reattached to released authority: %v", err)
+	}
+	requireDrained(t, owner, 0)
+}
