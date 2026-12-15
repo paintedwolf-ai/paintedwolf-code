@@ -51,57 +51,37 @@ func requireFailedReportQuiescence(t *testing.T, h *Harness, sess *api.Session, 
 	}
 	msgs, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "settled transcript", err)
-	var reports, wakes int
-	for _, msg := range msgs {
-		switch msg.Kind {
-		case api.MessageKindHostLoopWake:
-			wakes++
-		case api.MessageKindCompletionReport:
-			reports++
-			meta := msg.CompletionReport
-			if msg.DraftStatus != api.DraftStatusCommitted || meta == nil || len(meta.Defects) > 0 || msg.Grounding == nil || !msg.Grounding.Traced {
-				t.Error("expected an accepted grounded report")
-				continue
-			}
-			if meta.SurfaceID != requestSurface || meta.Phase != run.CurrentPhase || msg.WorkflowRunID != run.ID {
-				t.Errorf("report binding = %s/%s, want %s/%s on the active run", meta.SurfaceID, meta.Phase, requestSurface, run.CurrentPhase)
-			}
-			if meta.VerificationSummary == nil || meta.VerificationSummary.RequestedCheck == nil || meta.VerificationSummary.RequestedCheck.Decision != "failed" {
-				t.Error("report did not preserve the failed verification")
-			}
-		}
+	report := requireSoleFailedReport(t, msgs)
+	meta := report.CompletionReport
+	if report.Grounding == nil || !report.Grounding.Traced {
+		t.Error("expected grounded verification evidence")
 	}
-	t.Logf("workflow phase=%s batch=%s user calls=%d host calls=%d reports=%d wakes=%d", run.CurrentPhase, state.BatchPhase, userCalls, hostCalls, reports, wakes)
-	if !surface.SurfaceDeliversReport(requestSurface) || userCalls != len(script.steps) || hostCalls != 0 || reports != 1 || wakes != 0 {
+	if meta.SurfaceID != requestSurface || meta.Phase != run.CurrentPhase || report.WorkflowRunID != run.ID {
+		t.Errorf("report binding = %s/%s, want %s/%s on the active run", meta.SurfaceID, meta.Phase, requestSurface, run.CurrentPhase)
+	}
+	t.Logf("workflow phase=%s batch=%s user calls=%d host calls=%d", run.CurrentPhase, state.BatchPhase, userCalls, hostCalls)
+	if !surface.SurfaceDeliversReport(requestSurface) || userCalls != len(script.steps) || hostCalls != 0 {
 		t.Error("expected one final delivery without another turn for the unchanged failed objective")
 	}
 }
 
-func requireMixedDelivery(t *testing.T, h *Harness, sessionID, fullID, subsetID string) string {
+func requireSoleFailedReport(t *testing.T, msgs []api.Message) *api.Message {
 	t.Helper()
-	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sessionID)
-	testutil.FailErr(t, "mixed verification transcript", err)
 	var latest *api.Message
 	var reports, wakes int
-	commands := make(map[string]int)
 	for i := range msgs {
 		msg := &msgs[i]
 		if msg.Role == api.MessageRoleAssistant && !api.IsAgentNoteMessage(*msg) {
 			latest = msg
 		}
-		switch msg.Kind {
-		case api.MessageKindCompletionReport:
+		if msg.Kind == api.MessageKindCompletionReport {
 			reports++
-		case api.MessageKindHostLoopWake:
+		}
+		if msg.Kind == api.MessageKindHostLoopWake {
 			wakes++
 		}
-		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.Tool == "command" {
-			commands[msg.ToolResult.ToolCallID]++
-		}
 	}
-	if len(commands) != 2 || commands[fullID] != 1 || commands[subsetID] != 1 || countAgentNotes(msgs) != 1 {
-		t.Fatalf("mixed verification commands=%v notes=%d", commands, countAgentNotes(msgs))
-	}
+	t.Logf("reports=%d wakes=%d", reports, wakes)
 	if reports != 1 || wakes != 0 || latest == nil || latest.ID == "" || latest.Kind != api.MessageKindCompletionReport ||
 		latest.DraftStatus != api.DraftStatusCommitted || latest.CompletionReport == nil || len(latest.CompletionReport.Defects) != 0 {
 		t.Fatalf("expected a single committed report without a successor, reports=%d wakes=%d", reports, wakes)
@@ -110,5 +90,21 @@ func requireMixedDelivery(t *testing.T, h *Harness, sessionID, fullID, subsetID 
 	if summary == nil || summary.RequestedCheck == nil || summary.RequestedCheck.Decision != "failed" {
 		t.Fatal("the reported verification must remain failed")
 	}
-	return latest.ID
+	return latest
+}
+
+func requireMixedDelivery(t *testing.T, h *Harness, sessionID, fullID, subsetID string) string {
+	t.Helper()
+	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sessionID)
+	testutil.FailErr(t, "mixed verification transcript", err)
+	commands := make(map[string]int)
+	for _, msg := range msgs {
+		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.Tool == "command" {
+			commands[msg.ToolResult.ToolCallID]++
+		}
+	}
+	if len(commands) != 2 || commands[fullID] != 1 || commands[subsetID] != 1 || countAgentNotes(msgs) != 1 {
+		t.Fatalf("mixed verification commands=%v notes=%d", commands, countAgentNotes(msgs))
+	}
+	return requireSoleFailedReport(t, msgs).ID
 }
