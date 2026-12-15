@@ -4,8 +4,6 @@
 package textsearch
 
 import (
-	"maps"
-	"iter"
 	"context"
 	"errors"
 	"fmt"
@@ -277,8 +275,3 @@ func (s RegexpSelector) Select(ctx context.Context, record []byte) (Span, bool, 
 	}
 	return Span{loc[0], loc[1]}, true, nil
 }
-
-var grepMatchers = map[string]Dialect{"-E": Extended, "-F": Fixed, "-P": Perl, "-G": Basic}
-
-// GrepMatchers yields the explicit pattern grammar options shared by grep and git grep.
-func GrepMatchers() iter.Seq2[string, Dialect] { return maps.All(grepMatchers) }
