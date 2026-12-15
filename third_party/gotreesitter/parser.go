@@ -1665,7 +1665,9 @@ func NewParser(lang *Language) *Parser {
 		p.sharedAnonymousTokenSymbol = derived.sharedAnonymousTokenSymbol
 		p.reduceHasFields = buildReduceFieldPresence(lang)
 		p.reduceFieldPlans = buildReduceFieldPlans(lang)
-		p.recoverByState, p.hasRecoverState, p.hasRecoverSymbol = buildRecoverActionsByState(lang)
+		p.recoverByState = derived.recoverByState
+		p.hasRecoverState = derived.hasRecoverState
+		p.hasRecoverSymbol = derived.hasRecoverSymbol
 		p.hasKeywordState = buildKeywordStates(lang)
 		p.spanExtendingInvisibleSymbols, p.nonSpanExtendingInvisibleSymbols = buildInvisibleSpanSymbolTables(lang.SymbolNames)
 		p.aliasPreservedWrapperSymbols = buildAliasPreservedWrapperSymbols(lang)
