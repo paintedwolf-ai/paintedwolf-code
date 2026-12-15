@@ -31,6 +31,7 @@ const networkEgressTool = "network"
 
 // Invoke runs policy checks then delegates to the tool registry.
 func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[string]any, tc tools.ToolContext) (out string, err error) {
+	ctx = withoutInheritedProgramBindings(ctx)
 	ctx = withAuthorityExecutionWitness(ctx)
 	ctx, socketScope := socketref.WithScope(ctx)
 	defer socketScope.Close()
