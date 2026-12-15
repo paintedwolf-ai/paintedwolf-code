@@ -93,7 +93,7 @@ func TestStatementCoverage(t *testing.T) {
 				status = 3
 			}
 			t.Logf("SQL=%s status=%d evidence=%+v stderr=%q stdout=%q", tc.sql, r.Status, r.Evidence, stderr.String(), stdout.String())
-			if err != nil || r.Status != status || r.Partial != (status == 3) || stdout.String() != tc.output || (stderr.Len() > 0) != (status == 3) || strings.Count(stderr.String(), "\n") > 1 {
+			if err != nil || r.Status != status || r.IncompleteEvidence != (status == 3) || stdout.String() != tc.output || (stderr.Len() > 0) != (status == 3) || strings.Count(stderr.String(), "\n") > 1 {
 				t.Fatalf("settlement %+v error %v", r, err)
 			}
 			verifyCallProof(t, r, tc.reason)

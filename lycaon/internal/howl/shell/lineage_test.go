@@ -27,7 +27,7 @@ func TestHistoricalNegativeLineage(t *testing.T) {
         CREATE TABLE queue AS SELECT missing FROM absence`)
 	partial := func(r Result, err error) {
 		t.Helper()
-		if err != nil || r.Status != 3 || !r.Partial || len(r.Commits) != 1 || !r.Commits[0].Partial {
+		if err != nil || r.Status != 3 || !r.IncompleteEvidence || r.OutputTruncated || len(r.Commits) != 1 || !r.Commits[0].Partial {
 			t.Fatalf("lost incomplete evidence %+v %v", r, err)
 		}
 	}

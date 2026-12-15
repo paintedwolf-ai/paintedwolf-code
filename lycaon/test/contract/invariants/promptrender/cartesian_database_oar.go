@@ -39,7 +39,7 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	for _, cell := range cells {
 		for _, variant := range databaseStops() {
 			for _, committed := range []bool{false, true} {
-				result := shell.Result{Status: 1, Partial: variant.partial}
+				result := shell.Result{Status: 1, IncompleteEvidence: variant.partial}
 				if committed {
 					result.Commits = []shell.Commit{{Ordinal: 1, Generation: 42, OperationID: "private-operation"}}
 				}

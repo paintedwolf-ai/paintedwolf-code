@@ -27,7 +27,7 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 			result.Status = 1
 			err = diagnostic{err}
 			fmt.Fprintf(in.Stderr, "sqlite3: %.512s\n", err.Error())
-		} else if result.Partial {
+		} else if result.Partial() {
 			result.Status = 3
 		}
 	}()
@@ -158,9 +158,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			}
 		}
 		s.store.retainViews()
-		s.result.Evidence = append(s.result.Evidence, deps.ordered()...)
-		if reason := deps.reason(); reason != "" {
-			s.result.Partial = true
+		if reason := s.result.recordSources(deps); reason != "" {
 			fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: incomplete evidence: %.120s\n", s.statements, reason)
 		}
 		return nil
@@ -212,7 +210,6 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		if len(p.Writes) > 0 {
 			return errors.New("truncated write output")
 		}
-		s.result.Partial = true
 		s.result.OutputTruncated = true
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: output truncated\n", s.statements)
 	}

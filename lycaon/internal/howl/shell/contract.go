@@ -56,12 +56,16 @@ type Lease struct {
 }
 
 type Result struct {
-	Status          int
-	Partial         bool
-	OutputTruncated bool
-	Commits         []Commit
-	Evidence        []Source
+	Status             int
+	IncompleteEvidence bool
+	OutputTruncated    bool
+	Commits            []Commit
+	Evidence           []Source
 }
+
+// Partial describes delivery completeness independently of exit status. A
+// later failure can follow partial evidence, committed data or clipped rows.
+func (r Result) Partial() bool { return r.IncompleteEvidence || r.OutputTruncated }
 
 type Commit struct {
 	// Affected records direct user DML changes only. DDL and host work do not count.

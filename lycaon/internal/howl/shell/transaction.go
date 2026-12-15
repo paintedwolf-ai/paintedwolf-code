@@ -133,6 +133,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		if err == nil {
 			s.store.generations["main"] = commit.Generation
 			s.result.Commits = append(s.result.Commits, commit)
+			s.result.IncompleteEvidence = s.result.IncompleteEvidence || commit.Partial
 			s.store.tx = transaction{}
 		}
 		return err
@@ -265,7 +266,7 @@ func (s *session) checkDelivery(ctx context.Context) error {
 	}
 	s.result.Commits = prior
 	for _, c := range prior {
-		s.result.Partial = s.result.Partial || c.Partial
+		s.result.IncompleteEvidence = s.result.IncompleteEvidence || c.Partial
 	}
 	return &AlreadyCommittedError{s.store.in.OperationID}
 }

@@ -135,7 +135,7 @@ func TestRetryReceipt(t *testing.T) {
 			status, n = 1, 3
 		}
 		want := invoke(t, h, "retry", status, "", mainPath, sql)
-		if len(want.Commits) != n || (n == 3) != want.Partial {
+		if len(want.Commits) != n || (n == 3) != want.Partial() {
 			t.Fatalf("receipt %+v", want)
 		}
 		for i, c := range want.Commits {
@@ -146,7 +146,7 @@ func TestRetryReceipt(t *testing.T) {
 		for _, text := range []string{sql, "INSERT INTO q VALUES(1);"} {
 			got, err := Run(t.Context(), Invocation{Args: []string{mainPath, text}, OperationID: "retry", Broker: h, Budget: h, AdmitWrite: func(context.Context, Write) error { t.Fatal("retried admission"); return nil }})
 			var replay *AlreadyCommittedError
-			if !errors.As(err, &replay) || !slices.Equal(got.Commits, want.Commits) || got.Partial != want.Partial || got.Status != 1 {
+			if !errors.As(err, &replay) || !slices.Equal(got.Commits, want.Commits) || got.Partial() != want.Partial() || got.Status != 1 {
 				t.Errorf("retry %+v err=%v vs original %+v", got, err, want)
 			}
 		}
@@ -293,7 +293,7 @@ func TestOutputAndSourceCompletenessAreIndependent(t *testing.T) {
 			var out bytes.Buffer
 			r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{"-readonly", mainPath, q}, Stdout: &out})
 			partial := n > maxRows || source != "complete"
-			if err != nil || r.Partial != partial || (r.Status == 3) != partial || r.OutputTruncated != (n > maxRows) || strings.Count(out.String(), "\n") != min(n, maxRows) {
+			if err != nil || r.Partial() != partial || r.IncompleteEvidence != (source != "complete") || (r.Status == 3) != partial || r.OutputTruncated != (n > maxRows) || strings.Count(out.String(), "\n") != min(n, maxRows) {
 				t.Fatalf("%s rows=%d got %+v err=%v", source, n, r, err)
 			}
 			reason := ""

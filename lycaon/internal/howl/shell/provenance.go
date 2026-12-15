@@ -21,6 +21,18 @@ type Source struct {
 }
 type proof map[[3]string]Source
 
+func (r *Result) recordSources(p proof) string {
+	sources := p.ordered()
+	r.Evidence = append(r.Evidence, sources...)
+	for _, source := range sources {
+		if source.Reason != "" {
+			r.IncompleteEvidence = true
+			return source.Reason
+		}
+	}
+	return ""
+}
+
 func (p proof) add(src Source) {
 	key := [3]string{src.Root, src.Snapshot, src.Relation}
 	if old, ok := p[key]; ok && old.Reason != "" {

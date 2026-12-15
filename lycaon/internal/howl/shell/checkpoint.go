@@ -210,7 +210,6 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 		}
 	}
 	s.store.tx.mark(deps)
-	s.result.Partial = s.result.Partial || deps.reason() != ""
-	s.result.Evidence = append(s.result.Evidence, deps.ordered()...)
+	s.result.recordSources(deps)
 	return s.store.record(ctx, created, deps)
 }
