@@ -260,16 +260,18 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 			var bReleased atomic.Bool
 			files.index.onAwaitWait = func(rootID, callID string) {
 				if rootID == "r2" {
-					if callID == "prov-caller" {
+					switch callID {
+					case "prov-caller":
 						provJoinOnce.Do(func() { close(provJoinedB) })
-					} else if callID == "cmd-caller" {
+					case "cmd-caller":
 						cmdJoinOnce.Do(func() { close(cmdJoinedB) })
 					}
 				}
 				if rootID == "r1" && bReleased.Load() {
-					if callID == "prov-caller" {
+					switch callID {
+					case "prov-caller":
 						provRenewOnce.Do(func() { close(provRenewedR1) })
-					} else if callID == "cmd-caller" {
+					case "cmd-caller":
 						cmdRenewOnce.Do(func() { close(cmdRenewedR1) })
 					}
 				}
@@ -376,16 +378,18 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 			return
 		}
 		if !baseReleased.Load() {
-			if callID == "prov-caller" {
+			switch callID {
+			case "prov-caller":
 				provInitOnce.Do(func() { close(provInitialWait) })
-			} else if callID == "cmd-caller" {
+			case "cmd-caller":
 				cmdInitOnce.Do(func() { close(cmdInitialWait) })
 			}
 			return
 		}
-		if callID == "prov-caller" {
+		switch callID {
+		case "prov-caller":
 			provRenewOnce.Do(func() { close(provRenewedWait) })
-		} else if callID == "cmd-caller" {
+		case "cmd-caller":
 			cmdRenewOnce.Do(func() { close(cmdRenewedWait) })
 		}
 	}

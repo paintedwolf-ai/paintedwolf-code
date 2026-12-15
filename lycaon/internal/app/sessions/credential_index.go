@@ -96,9 +96,13 @@ type credentialRoot struct {
 	directories, credentialFiles atomic.Int64
 	activeStats                  atomic.Pointer[credentialStepStats]
 
-	waitersMu  sync.Mutex
-	nextWaiter uint64
-	waiters    map[uint64]credentialProgressWaiter
+	waiters credentialWaiterSet
+}
+
+type credentialWaiterSet struct {
+	mu      sync.Mutex
+	nextID  uint64
+	entries map[uint64]credentialProgressWaiter
 }
 
 // credentialStep waits for publication, reconciles files, or records an epoch.
