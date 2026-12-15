@@ -43,7 +43,7 @@ func verifyPythonGrammarMatrix(t *testing.T, ctx context.Context, f *programtest
 		if cli.Status != 0 || cli.Stdout != want || cli.CompletedEffects != 0 {
 			t.Fatalf("native grammar pass %d: %+v want %q", pass, cli, want)
 		}
-		code := fmt.Sprintf("import workspace\nwith workspace.connect(workspace.roots()[0]) as db:\n    for row in db.execute(%q):\n        print(*row,sep='|')\n", sql)
+		code := fmt.Sprintf("import os, sqlite3\nfrom pathlib import Path\nwith sqlite3.connect(Path(os.environ[\"db\"]) / \"root.db\") as db:\n    for row in db.execute(%q):\n        print(*row,sep='|')\n", sql)
 		guest := run(map[string]any{"code": code})
 		if guest.Stdout != want || guest.Workspace.Rows != len(files) || guest.Workspace.Refused != 0 {
 			t.Fatalf("direct Python grammar pass %d: %+v want %q", pass, guest, want)

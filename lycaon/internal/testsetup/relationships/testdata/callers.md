@@ -27,12 +27,12 @@ ORDER BY c.path, c.line, c.col, c.site_id LIMIT 50;
 .parameter set :symbol 'Callee'
 ```
 {% endif %}
-{% if profile_has_python %}If Portable Python offers the workspace module, use its help to select the current root. With that connection as db and the second query as sql, pass the value separately.
+{% if profile_has_python %}If Portable Python offers workspace queries, use the `sqlite3.connect` example from `portablepython.help sqlite3` with the current database name. With that connection as db and the second query as sql, pass the value separately.
 
 ```python
 try:
     rows = list(db.execute(sql, {"symbol": "Callee"}))
-except workspace.PartialResultError:
+except sqlite3.PartialResultError:
     print("Incomplete evidence")
 else:
     for row in rows:

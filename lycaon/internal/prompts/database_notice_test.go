@@ -44,7 +44,7 @@ func TestRootNoticesUseCurrentDatabaseBindings(t *testing.T) {
 					expected := map[string]prompts.DatabaseClaim{}
 					for i, row := range input["after"].([]map[string]any) {
 						ref := tc.after[i]
-						c := prompts.DatabaseCandidate{RootID: ref.ID, RootGeneration: 42, Variable: ref.Variable, Label: ref.Label, Operand: "\"$db/" + ref.Label + ".db\"", Namespace: "db", Profile: profile.ID, Writable: ref.ID != "b", Python: true, Discovery: arm}
+						c := prompts.DatabaseCandidate{RootID: ref.ID, RootGeneration: 42, Variable: ref.Variable, Label: ref.Label, Operand: "\"$db/" + ref.Label + ".db\"", Namespace: "db", Profile: profile.ID, Writable: ref.ID != "b", Python: true, Basename: ref.Label + ".db", Discovery: arm}
 						if stale != "" && i == 0 {
 							if stale == "generation" {
 								c.RootGeneration--

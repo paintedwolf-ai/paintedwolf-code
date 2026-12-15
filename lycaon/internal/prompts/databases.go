@@ -30,12 +30,12 @@ func DatabaseRootMatches(row map[string]any, ref projectroot.RootRef, kick bool)
 // DatabaseCandidate is an input to final projection, never a permission.
 // Epoch, identity and route also partition the standing prompt cache.
 type DatabaseCandidate struct {
-	Discovery                                  DatabaseDiscovery
-	Variable                                   string
-	Python                                     bool
-	Profile, RootID, Label, Namespace, Operand string
-	RootGeneration                             int64
-	Writable                                   bool
+	Discovery                                            DatabaseDiscovery
+	Variable                                             string
+	Python                                               bool
+	Profile, RootID, Label, Namespace, Operand, Basename string
+	RootGeneration                                       int64
+	Writable                                             bool
 }
 
 // CompactHints selects parts of the same pack lesson. None of these
@@ -45,9 +45,10 @@ type CompactHints struct {
 }
 
 // DatabaseClaim is the only database fact exposed on a workspace row.
-// Operand and PythonVariable are already quoted for their respective runtimes.
+// Operand and PythonOperand are already quoted for their respective runtimes.
 type DatabaseClaim struct {
-	Operand, Namespace, PythonVariable     string
+	Operand, Namespace                     string
+	PythonOperand                          PythonDatabase
 	Writable, Purpose, Save, List, Example bool
 	Compact                                CompactHints
 }
@@ -70,17 +71,26 @@ func (c DatabaseCandidate) claim(reader Reader, writable, first bool) DatabaseCl
 	case DatabaseWorked:
 		f.Namespace = c.Namespace
 		f.List = reader.CanReachProgram("ls")
-		if c.Python && len(c.Variable) <= 24 && slices.Contains(reader.Offered(), "python") {
-			f.PythonVariable = strconv.Quote(c.Variable)
+		if c.Python && c.Basename != "" && slices.Contains(reader.Offered(), "python") {
+			f.PythonOperand = pythonDatabase(c.Namespace, c.Basename)
 		}
 	}
 	f.Example = (f.Compact.Ranking || f.Namespace != "") && len(c.Operand) <= 44
 	return f
 }
 
+// PythonDatabase carries independent string literals for an environment key and a path component.
+type PythonDatabase struct {
+	Namespace, Basename string
+}
+
+func pythonDatabase(namespace, basename string) PythonDatabase {
+	return PythonDatabase{Namespace: strconv.Quote(namespace), Basename: strconv.Quote(basename)}
+}
+
 // WorkspacePythonFacts supplies the same authorized operand to package help.
-func WorkspacePythonFacts(variable string) map[string]any {
-	return map[string]any{"workspace_variable": strconv.Quote(variable)}
+func WorkspacePythonFacts(namespace, basename string) map[string]any {
+	return map[string]any{"workspace_operand": pythonDatabase(namespace, basename)}
 }
 
 // DatabaseClaims applies the actual request's projected command effects. The

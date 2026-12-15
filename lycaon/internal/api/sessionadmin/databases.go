@@ -53,7 +53,7 @@ func listDatabase(ctx context.Context, f *workspace.Frame, e workspace.Entry, bu
 	if err != nil {
 		return row, err
 	}
-	_, ro := f.Operand(e.RootID(), e.Label)
+	_, _, ro := f.Operand(e.RootID(), e.Label)
 	row = wire.SessionDatabase{RootID: e.RootID(), Label: e.Label, Name: e.Name, Generation: m.Generation, Bytes: m.Size, Partial: m.Partial, ReadOnly: ro}
 	if !m.UpdatedAt.IsZero() {
 		row.LastCommit = m.UpdatedAt.UTC().Format(time.RFC3339)

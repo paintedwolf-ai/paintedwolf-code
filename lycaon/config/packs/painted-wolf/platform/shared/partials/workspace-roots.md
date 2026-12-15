@@ -12,7 +12,12 @@ Workspace folders: (shell variable; label shown when it differs)
 Use sqlite3 on the listed databases to query source definitions, references and resolved calls. {% if r.database.List %}List with `ls "${{ r.database.Namespace }}"/*.db`. {% endif %}Explore `.tables` and `.schema calls`. Source tables are read-only. {% if r.database.Save %}Only marked databases can save session tables and views.{% else %}Read saved data and use TEMP tables. You cannot save changes.{% endif %}
 {% include "partials/workspace-ranking.md" %}
 Exit 3 means incomplete evidence or output. Check stderr and commit receipts.
-{% if r.database.PythonVariable %}Python reads use `import workspace`, then `{% include "partials/workspace-python.md" with workspace_variable=r.database.PythonVariable %}`. See `portablepython.help workspace`.{% endif %}
+{% if r.database.PythonOperand.Basename %}Python reads (`portablepython.help sqlite3`)
+```python
+{% include "partials/workspace-python.md" with workspace_operand=r.database.PythonOperand %}
+    ...
+```
+{% endif %}
 {% else %}{% if r.database.Compact.Callers %}Use sqlite3 on the listed databases to group callers across files. {% endif %}{% if r.database.Compact.Schema %}Inspect `.schema calls` in sqlite3. {% endif %}{% if r.database.Compact.Coverage %}Exit 3 means results or output may be incomplete.{% endif %}{% if r.database.Compact.Ranking %}
 {% include "partials/workspace-ranking.md" %}{% endif %}{% endif %}{% endfor %}{% include "partials/multi-root-addressing.md" %}
 {% endif %}

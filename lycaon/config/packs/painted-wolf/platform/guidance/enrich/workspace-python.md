@@ -1,7 +1,7 @@
-Workspace databases follow the current source view. Reads and parameterized queries are allowed. TEMP tables last for one connection. Incomplete evidence raises workspace.PartialResultError.
+The current source view and saved tables are read-only in Python. TEMP tables last for one connection. Incomplete evidence raises sqlite3.PartialResultError.
 
-import workspace
-print(workspace.roots())
+```python
 {% include "partials/workspace-python.md" %}
     for path,line in db.execute("SELECT path,line FROM calls WHERE callee = ? ORDER BY path,line", ("parse",)):
         print(path,line)
+```

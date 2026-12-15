@@ -17,6 +17,10 @@ type databaseAxis struct {
 	save, hidden   bool
 }
 
+func databaseBasename(r databaseAxis) string {
+	return strings.TrimSuffix(strings.TrimPrefix(r.operand, `"$db/`), `"`)
+}
+
 var databaseTopologies = [][]databaseAxis{
 	nil,
 	{{"Draft", `"$db/Draft.db"`, true, false}},
@@ -113,7 +117,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					root := roots[i]
 					row["requires_exact_approval"] = root.hidden
 					row["database_root_generation"] = int64(axis)
-					row["database_candidate"] = prompts.DatabaseCandidate{Discovery: arm, Profile: auth.Reader.ProfileID(), RootID: refs[i].ID, Variable: refs[i].Variable, Python: py, Label: root.label, RootGeneration: int64(axis), Namespace: "db", Operand: root.operand, Writable: root.save}
+					row["database_candidate"] = prompts.DatabaseCandidate{Discovery: arm, Profile: auth.Reader.ProfileID(), RootID: refs[i].ID, Variable: refs[i].Variable, Python: py, Basename: databaseBasename(root), Label: root.label, RootGeneration: int64(axis), Namespace: "db", Operand: root.operand, Writable: root.save}
 				}
 				if auth.Reader.ProfileID() == prompts.CoordinatorProfileID && arm == prompts.DatabaseNames && route == (pythonRoute{}) && len(rows) > 0 {
 					if err := databaseChangeNotice(ctx, engine, auth, refs, rows, roots, disclose); err != nil {
@@ -134,17 +138,17 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				first := true
 				for i, row := range projected {
 					claim, shown := row["database"].(prompts.DatabaseClaim)
-					code := claim.PythonVariable
+					code := claim.PythonOperand
 					if strings.Contains(rendered, roots[i].operand) != shown {
 						return fmt.Errorf("database operand mismatch %s axis %d root %d arm %s", label, axis, i, arm)
 					}
 					want := shown && first && worked && py && pk.python
 					if want {
-						help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts(refs[i].Variable))
+						help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts("db", databaseBasename(roots[i])))
 						if err != nil {
 							return err
 						}
-						connection, err := engine.Render(ctx, "partials/workspace-python.md", prompts.WorkspacePythonFacts(refs[i].Variable))
+						connection, err := engine.Render(ctx, "partials/workspace-python.md", prompts.WorkspacePythonFacts("db", databaseBasename(roots[i])))
 						if err != nil {
 							return err
 						}
@@ -152,7 +156,11 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 							return fmt.Errorf("Python help disagrees with database projection %s axis %d root %d", label, axis, i)
 						}
 					}
-					if (code != "") != want || want && code != `"`+refs[i].Variable+`"` {
+					expected := prompts.PythonDatabase{}
+					if want {
+						expected = prompts.PythonDatabase{Namespace: `"db"`, Basename: `"` + databaseBasename(roots[i]) + `"`}
+					}
+					if code != expected {
 						return fmt.Errorf("database Python route %s axis %d root %d wrong for %s %+v", label, axis, i, arm, route)
 					}
 					if strings.Contains(rendered, "`sqlite3 "+roots[i].operand+" ") != claim.Example {
@@ -168,7 +176,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				if strings.Contains(rendered, `ls "$db"/*.db`) != (taught && pk.list) {
 					return fmt.Errorf("database listing mismatch %s axis %d arm %s", label, axis, arm)
 				}
-				if strings.Contains(rendered, "workspace.connect(") != (taught && py && pk.python) || (strings.Contains(rendered, "`sqlite3 ") || strings.Contains(rendered, "`SELECT ")) != ranked {
+				if strings.Contains(rendered, "sqlite3.connect(") != (taught && py && pk.python) || (strings.Contains(rendered, "`sqlite3 ") || strings.Contains(rendered, "`SELECT ")) != ranked {
 					return fmt.Errorf("database disclosure mismatch %s axis %d arm %s %+v", label, axis, arm, route)
 				}
 				sum.DatabaseCells++
