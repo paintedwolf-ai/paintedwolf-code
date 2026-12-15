@@ -133,10 +133,10 @@ func borrowRegion(ctx context.Context, entry grammars.LangEntry, src []byte, vis
 	if owner == nil {
 		return BorrowFacts(ctx, entry, src, NavigationFacts, visit)
 	}
-	if err := ctx.Err(); err != nil {
+	child, cancel, err := owner.lease(ctx)
+	if err != nil {
 		return err
 	}
-	child, cancel := context.WithCancel(owner.parent)
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
