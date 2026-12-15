@@ -494,12 +494,18 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 
 	// Intersect project-source visibility with command read authority.
 	var readFilter func(rel string, isDir bool) bool
+	admitsCacheKey := "credential-only|unrestricted"
 	if boundary := inv.owners.Revisions.Boundary; boundary != nil {
-		rf, rfErr := boundary.CompileReadFilter(inv.ctx, root.Path, inv.tc.ProfileID())
+		rs, rfErr := boundary.CompileReadScope(inv.ctx, root.Path, inv.tc.ProfileID())
 		if rfErr != nil {
 			return nil, rfErr
 		}
-		readFilter = rf
+		readFilter = rs.Filter
+		if rs.Key != "" {
+			admitsCacheKey = "credential-only|" + rs.Key
+		} else {
+			admitsCacheKey = ""
+		}
 	}
 	admitsDir := func(relPath string) bool {
 		if protectedpath.IsCredentialFile(relPath) {
@@ -521,16 +527,17 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 	}
 
 	query := sourcecatalog.DeclarationQuery{
-		ProjectID:     inv.tc.Identity.ProjectID,
-		Root:          root,
-		Scope:         sourcecatalog.FileScope{IncludeHidden: true},
-		SubtreePrefix: subtree,
-		Drafts:        drafts,
-		Extractor:     projectsource.DefaultDeclarationExtractor(),
-		Admits:        admits,
-		AdmitsDir:     admitsDir,
-		Limit:         0,
-		RowBudget:     ledger.reserveHeld,
+		ProjectID:      inv.tc.Identity.ProjectID,
+		Root:           root,
+		Scope:          sourcecatalog.FileScope{IncludeHidden: true},
+		SubtreePrefix:  subtree,
+		Drafts:         drafts,
+		Extractor:      projectsource.DefaultDeclarationExtractor(),
+		Admits:         admits,
+		AdmitsDir:      admitsDir,
+		AdmitsCacheKey: admitsCacheKey,
+		Limit:          0,
+		RowBudget:      ledger.reserveHeld,
 	}
 
 	// Push down exact/prefix lookup safely to the ordered declaration index.
