@@ -23,6 +23,7 @@ const (
 	AnchorWorkerReportCheck        = "worker.report_check"
 	AnchorToolPost                 = "tool.post_invoke"
 	AnchorCredentialAssignment     = "credential.assignment"
+	AnchorReferencePublication     = "credential.reference_publication"
 	// Content-safety anchors implementing the three core model-IO anchors.
 	AnchorContentInput      = "content.input"
 	AnchorContentOutput     = "content.output"

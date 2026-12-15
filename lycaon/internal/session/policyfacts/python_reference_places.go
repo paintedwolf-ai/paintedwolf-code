@@ -9,11 +9,24 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 // Limit the published labels to the same scale as the 16 source delivery tags.
 const maxPythonReferencePlaces = 16
+
+type pythonPublication struct {
+	places  []map[string]any
+	display string
+	total   int
+}
+
+func (p pythonPublication) observe(gc *oar.GuardContext) {
+	gc.PutRejectData(toolrejection.SecretReferenceNotResolvedCode, map[string]any{"secret_unresolved_places": p.places, "secret_unresolved_places_total": p.total, "secret_unresolved_places_omitted": p.total - len(p.places)})
+	gc.ObservationData["secret_unresolved_places_display"] = p.display
+}
 
 // projectPythonReferencePlaces emits one structured count per stream or path,
 // plus the separately quoted text for the advisory.

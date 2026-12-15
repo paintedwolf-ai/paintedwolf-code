@@ -155,6 +155,7 @@ func (h *Harness) RunLifecycleHookProducers(ctx context.Context, cells []AuthCel
 		oar.AnchorCoordinatorPreInvoke:     h.runCoordinatorPreInvokeHook,
 		oar.AnchorContentOutput:            h.runContentOutputHook,
 		oar.AnchorToolPost:                 h.runToolPostHook,
+		oar.AnchorReferencePublication:     h.runPublicationHook,
 		oar.AnchorCredentialAssignment:     h.runCredentialAssignmentHook,
 		oar.AnchorCoordinatorCloseoutCheck: h.runCoordinatorCloseoutHook,
 		oar.AnchorWorkerReportCheck:        h.runWorkerReportHook,
@@ -433,6 +434,33 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				h.EvalCount++
 				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/command_python_outside_paths", cell, hasCmd)
 			}
+		}
+	}
+	return out
+}
+
+const defaultReferenceStream = "stdout"
+
+// PublicationFacts supplies a published stream to the production post-tool hook.
+func PublicationFacts(stream string) guidance.ToolResultFacts {
+	return guidance.ToolResultFacts{}.WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: "run", Places: []pythonruntime.ReferencePlace{{Kind: stream, Count: 1}}})
+}
+
+func (h *Harness) runPublicationHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
+	var out []FiredOutcome
+	for idx, cell := range cells {
+		sessID := fmt.Sprintf("publication-%d", idx)
+		h.bindSession(sessID, cell)
+		for _, tool := range []string{"python", "command"} {
+			offered := slices.Contains(cell.Auth.Offered, tool)
+			if !offered && !cell.IsBoundary {
+				continue
+			}
+			_ = h.takeAdvisories()
+			h.resetExercisedEdges()
+			_, _ = h.Policy.AfterTool(cell.Context(ctx, sessID), cell.Session(sessID), tool, nil, "ok", 1, PublicationFacts(defaultReferenceStream))
+			h.EvalCount++
+			h.drainAdvisoriesTo(&out, oar.AnchorReferencePublication, oar.AnchorReferencePublication+"/"+tool, cell, offered)
 		}
 	}
 	return out

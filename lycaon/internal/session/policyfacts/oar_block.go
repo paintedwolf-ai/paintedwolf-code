@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -197,8 +196,8 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	defer func() {
 		if m != nil && sess != nil && raised.Succeeded() && facts.Succeeded() {
 			var candidateFacts guidance.ToolResultFacts
-			delivered, candidateFacts = m.evaluateCredentialCandidates(ctx, sess, tool, args, delivered)
-			facts = facts.Merge(candidateFacts)
+			delivered, candidateFacts = m.evaluateCredentialCandidates(ctx, sess, tool, args, output, delivered)
+			facts = mergePostToolFacts(facts, candidateFacts)
 		}
 	}()
 	if m == nil || sess == nil {
@@ -209,7 +208,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	}
 	gc := oar.NewGuardContext()
 	m.FillSessionFacts(ctx, gc, sess, tool, args)
-	gc.SetContentSegments([]oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: "none", TrustTier: "untrusted", Source: tool}})
+	gc.SetContentSegments(toolSegments(tool, output))
 	if strings.HasPrefix(tool, "mcp_") && m.MCP != nil {
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
 	}
@@ -228,10 +227,10 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveEditorConfigMismatch(gc, raised)
 	ObserveGitNoRepositoryOnWriteLeg(gc, raised)
 	ObserveGrepStoppedFiles(gc, raised)
+	var publication pythonPublication
 	if len(raised.PythonUnresolvedPlaces) > 0 {
-		places, display, total := projectPythonReferencePlaces(raised.PythonUnresolvedPlaces)
-		gc.PutRejectData(toolrejection.SecretReferenceNotResolvedCode, map[string]any{"secret_unresolved_places": places, "secret_unresolved_places_total": total, "secret_unresolved_places_omitted": total - len(places)})
-		gc.ObservationData["secret_unresolved_places_display"] = display
+		publication.places, publication.display, publication.total = projectPythonReferencePlaces(raised.PythonUnresolvedPlaces)
+		publication.observe(gc)
 	}
 	ObservePythonOutsidePaths(ctx, gc, raised.PythonOutsidePaths)
 	ObserveHTTPRequestWebPage(gc, raised)
@@ -245,13 +244,37 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	if raised.Succeeded() {
 		m.ObserveMintedCredential(ctx, sess, tool, args, output)
 	}
-	res, err := m.Pipeline.EvaluateBlock(ctx, oar.AnchorToolPost, gc)
-	if err != nil {
-		facts.ContentReplaced = true
-		return "", facts.WithOutcome(api.ToolResultOutcomeError)
+	delivered, facts = m.deliverToolPolicy(ctx, oar.AnchorToolPost, gc, output)
+	if publication.total == 0 || raised.ContentReplaced || facts.ContentReplaced || !m.Pipeline.AnchorEnforced(oar.AnchorReferencePublication) {
+		return delivered, facts
 	}
-	delivered, facts = m.feedback.DeliverPostToolResult(ctx, oar.AnchorToolPost, output, res)
-	return delivered, facts
+	// A stopped tool can still publish files or stream bytes.
+	ref := oar.NewGuardContext()
+	m.FillSessionFacts(ctx, ref, sess, tool, args)
+	ref.SetContentSegments(toolSegments(tool, output))
+	publication.observe(ref)
+	delivered, contribution := m.deliverToolPolicy(ctx, oar.AnchorReferencePublication, ref, delivered)
+	return delivered, mergePostToolFacts(facts, contribution)
+}
+
+// A replacement discards every banner on the superseded body.
+func mergePostToolFacts(prior, next guidance.ToolResultFacts) guidance.ToolResultFacts {
+	if next.ContentReplaced {
+		return next
+	}
+	return prior.Merge(next)
+}
+
+func toolSegments(tool, output string) []oar.ContentSegment {
+	return []oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: "none", TrustTier: "untrusted", Source: tool}}
+}
+
+func (m *Service) deliverToolPolicy(ctx context.Context, anchor string, gc *oar.GuardContext, output string) (string, guidance.ToolResultFacts) {
+	res, err := m.Pipeline.EvaluateBlock(ctx, anchor, gc)
+	if err != nil {
+		return "", guidance.ToolResultFacts{ContentReplaced: true, Outcome: api.ToolResultOutcomeError}
+	}
+	return m.feedback.DeliverPostToolResult(ctx, anchor, output, res)
 }
 
 // fruitlessSearchRun reads question-specific counts without recording an attempt.
