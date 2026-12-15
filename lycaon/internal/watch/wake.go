@@ -268,7 +268,8 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 	var claimed []RecordedMatch
 	var matchIDs, watchIDs []string
 	var overflow *OverflowSummary
-	seenOccurrences := map[string]bool{}
+	owner := SessionOwner(sessionID)
+	nowStr := now.UTC().Format(time.RFC3339Nano)
 	usedBytes := 0
 	for _, reg := range regs {
 		if len(claimed) == 0 && reg.Lifecycle.Delivery != DeliveryWake {
@@ -295,19 +296,21 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 			if m.Restricted {
 				continue
 			}
-			m.Handle = reg.Handle
-			occ := strings.TrimSpace(m.OccurrenceID)
-			if occ != "" && seenOccurrences[occ] {
-				matchIDs = append(matchIDs, m.MatchID)
-				took = true
+			hasClaim, alreadyAdmitted, existingReceipt, err := presentationClaimStateTx(ctx, tx, owner, m.OccurrenceID)
+			if err != nil {
+				return CollectedBatch{}, false, err
+			}
+			if alreadyAdmitted {
+				if err := retireAdmittedPendingMatchTx(ctx, tx, &reg, m.MatchID, existingReceipt, nowStr); err != nil {
+					return CollectedBatch{}, false, err
+				}
 				continue
 			}
+			m.Handle = reg.Handle
+			m.SharedPresentation = hasClaim
 			entryBytes := len(m.Evidence) + 64
 			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
 				break
-			}
-			if occ != "" {
-				seenOccurrences[occ] = true
 			}
 			claimed = append(claimed, m)
 			matchIDs = append(matchIDs, m.MatchID)
@@ -329,7 +332,6 @@ func reserveWakeMatchesTx(ctx context.Context, s *Store, tx *sql.Tx, sessionID s
 		return CollectedBatch{}, false, err
 	}
 	deliveryID := uuid.NewString()
-	nowStr := now.UTC().Format(time.RFC3339Nano)
 	for _, id := range matchIDs {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE watch_matches SET reservation_state = 'reserved', delivery_id = ? WHERE match_id = ?`,

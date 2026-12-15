@@ -35,9 +35,10 @@ type RecordedMatch struct {
 	OccurrenceID  string          `json:"occurrence_id"`
 	Outcome       string          `json:"outcome"`
 	Evidence      json.RawMessage `json:"evidence"`
-	RetainedRef   string          `json:"retained_ref,omitempty"`
-	Restricted    bool            `json:"restricted,omitempty"`
-	ReceiptHandle string          `json:"receipt_handle,omitempty"`
+	RetainedRef        string          `json:"retained_ref,omitempty"`
+	Restricted         bool            `json:"restricted,omitempty"`
+	ReceiptHandle      string          `json:"receipt_handle,omitempty"`
+	SharedPresentation bool            `json:"shared_presentation,omitempty"`
 }
 
 // RecordMatch commits a match, advances optional cursors, compacts overflow and settles selected waits.

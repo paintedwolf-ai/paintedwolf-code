@@ -97,7 +97,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 	var matchIDs, watchIDs []string
 	var overflow *OverflowSummary
 	var decisionStatus map[string]map[string]string
-	seenOccurrences := map[string]bool{}
+	retiredAdmitted := false
 	usedBytes := 0
 
 	for _, reg := range regs {
@@ -118,22 +118,25 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 		}
 		tookFromWatch := false
 		for _, m := range pending {
+			hasClaim, alreadyAdmitted, existingReceipt, err := presentationClaimStateTx(ctx, tx, owner, m.OccurrenceID)
+			if err != nil {
+				return CollectedBatch{}, false, err
+			}
+			if alreadyAdmitted {
+				if err := retireAdmittedPendingMatchTx(ctx, tx, &reg, m.MatchID, existingReceipt, nowStr); err != nil {
+					return CollectedBatch{}, false, err
+				}
+				retiredAdmitted = true
+				continue
+			}
 			m.Handle = reg.Handle
+			m.SharedPresentation = hasClaim
 			if !allowed || m.Restricted {
 				m = redactRecordedMatch(m, reg.WatchID, revokeReason)
-			}
-			occ := strings.TrimSpace(m.OccurrenceID)
-			if occ != "" && seenOccurrences[occ] {
-				matchIDs = append(matchIDs, m.MatchID)
-				tookFromWatch = true
-				continue
 			}
 			entryBytes := len(m.Evidence) + 64
 			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
 				break
-			}
-			if occ != "" {
-				seenOccurrences[occ] = true
 			}
 			claimed = append(claimed, m)
 			matchIDs = append(matchIDs, m.MatchID)
@@ -151,6 +154,11 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 		}
 	}
 	if len(claimed) == 0 {
+		if retiredAdmitted {
+			if err := tx.Commit(); err != nil {
+				return CollectedBatch{}, false, err
+			}
+		}
 		return CollectedBatch{}, false, nil
 	}
 	if err := mintMatchReceiptsTx(ctx, s, tx, owner.SessionID, owner.ProjectID, claimed); err != nil {
@@ -336,14 +344,35 @@ func HasActionableWatches(ctx context.Context, s *Store, owner Owner) (bool, err
 	return count > 0, err
 }
 
+// PresentedMatches returns the consumer-facing observations in batch, collapsing
+// duplicate watches that share one producer presentation claim while preserving
+// independent watch-local observations.
+func PresentedMatches(batch CollectedBatch) []RecordedMatch {
+	out := make([]RecordedMatch, 0, len(batch.Matches))
+	seenShared := map[string]bool{}
+	for _, m := range batch.Matches {
+		if m.SharedPresentation {
+			if occ := strings.TrimSpace(m.OccurrenceID); occ != "" {
+				if seenShared[occ] {
+					continue
+				}
+				seenShared[occ] = true
+			}
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
 // FormatCollectedBatch formats a reserved watch batch as a trusted host block.
 func FormatCollectedBatch(batch CollectedBatch) string {
-	if len(batch.Matches) == 0 {
+	presented := PresentedMatches(batch)
+	if len(presented) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Watch observations (receipt %s):", batch.DeliveryID)
-	for _, m := range batch.Matches {
+	for _, m := range presented {
 		if h := strings.TrimSpace(m.ReceiptHandle); h != "" {
 			fmt.Fprintf(&b, "\n- [%s] %s", h, FormatDeliveredMatch(m))
 		} else {
