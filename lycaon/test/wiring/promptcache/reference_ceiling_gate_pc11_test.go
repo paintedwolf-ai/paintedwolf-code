@@ -4646,6 +4646,61 @@ func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pe
 	return pick
 }
 
+// pc11ResolveWorkingSetStartOrd mirrors compaction.go:322 + working_set.go:211-220 +
+// stable_cutoff.go:388-412 on uncompacted canonical turns (originals) plus the
+// step's pending rows, starting from heldWorkOrd (0 after cutoffViewChanged or
+// cutoffRebuilt).
+func pc11ResolveWorkingSetStartOrd(canonTurns []pc11HistTurn, heldWorkOrd, nextOrd, pendingRows, pendingTokens, pendingBytes, allocRows, allocTokens int) int {
+	if len(canonTurns) <= 1 {
+		return heldWorkOrd
+	}
+	canonWsStart := 1
+	if heldWorkOrd > 0 {
+		canonWsStart = len(canonTurns)
+		for i, ct := range canonTurns {
+			if !ct.isProtectedIntent && ct.startOrd >= heldWorkOrd {
+				canonWsStart = i
+				break
+			}
+		}
+	}
+	nextCanonWs := pc11AdvanceWorkingSetStartWithPending(canonTurns, canonWsStart, pendingRows, pendingTokens, pendingBytes, allocRows, allocTokens)
+	if nextCanonWs < len(canonTurns) {
+		return canonTurns[nextCanonWs].startOrd
+	}
+	return nextOrd
+}
+
+// pc11MapWorkingSetIndex maps a canonical working-set start ordinal onto the
+// current compacted histTurns slice (skipping synthetic summary and protected
+// user-intent rows).
+func pc11MapWorkingSetIndex(histTurns []pc11HistTurn, wsStartOrd int) int {
+	if wsStartOrd <= 0 {
+		return min(1, len(histTurns))
+	}
+	for i, ht := range histTurns {
+		if !ht.isSummary && !ht.isProtectedIntent && ht.startOrd >= wsStartOrd {
+			return i
+		}
+	}
+	return len(histTurns)
+}
+
+// pc11NoteFitWorkingSetOrd mirrors stable_cutoff.go:416-438 (noteFit): when a
+// foreground fit drops turns up to heldFitStart, st.work advances to st.fit if
+// tighter so subsequent background compaction can summarize what the fit omitted.
+func pc11NoteFitWorkingSetOrd(histTurns []pc11HistTurn, heldFitStart, heldWorkOrd int) int {
+	for i := max(0, heldFitStart); i < len(histTurns); i++ {
+		if !histTurns[i].isSummary && !histTurns[i].isProtectedIntent && histTurns[i].startOrd > 0 {
+			if histTurns[i].startOrd > heldWorkOrd {
+				return histTurns[i].startOrd
+			}
+			break
+		}
+	}
+	return heldWorkOrd
+}
+
 // pc11ForegroundFitTrigger evaluates the declared foreground request fit gate
 // (request_fit.go:107,137-142,212-217):
 //   - inputLimit = max(hardCeiling, frameInput + hardCeiling/4)
@@ -5238,33 +5293,13 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			prevReportedPrompt = 0
 			prevTranscriptEst = 0
 		} else if len(canonTurns) > 1 {
-			// compaction.go:322 + working_set.go:211-220 + stable_cutoff.go:271-272:
-			// activeWorkingSetStart runs on uncompacted originals (canonTurns) using
-			// cutoffTracker.heldWorkingSet (which resets to 0 on cutoffViewChanged).
-			canonWsStart := 1
-			if heldWorkOrd > 0 {
-				canonWsStart = len(canonTurns)
-				for i, ct := range canonTurns {
-					if !ct.isProtectedIntent && ct.startOrd >= heldWorkOrd {
-						canonWsStart = i
-						break
-					}
-				}
-			}
-			nextCanonWs := pc11AdvanceWorkingSetStartWithPending(canonTurns, canonWsStart, stepRows, stepNewBinding, stepBindingBytes, wsAllocRows, wsAllocTokens)
-			if nextCanonWs < len(canonTurns) {
-				wsStartOrd = canonTurns[nextCanonWs].startOrd
-			} else {
-				wsStartOrd = nextOrd
-			}
-			heldWorkOrd = wsStartOrd
-			wsStart = len(histTurns)
-			for i, ht := range histTurns {
-				if !ht.isSummary && !ht.isProtectedIntent && ht.startOrd >= wsStartOrd {
-					wsStart = i
-					break
-				}
-			}
+			// compaction.go:322 + working_set.go:211-220: BG_PAGE evaluates
+			// activeWorkingSetStart on uncompacted originals (canonTurns) reading
+			// cutoffTracker.heldWorkingSet without mutating st.work (which is
+			// persisted during APPLY_VIEW in holdWorkingSetWithAdvance,
+			// stable_cutoff.go:405-410, or noteFit, stable_cutoff.go:434-436).
+			wsStartOrd = pc11ResolveWorkingSetStartOrd(canonTurns, heldWorkOrd, nextOrd, stepRows, stepNewBinding, stepBindingBytes, wsAllocRows, wsAllocTokens)
+			wsStart = pc11MapWorkingSetIndex(histTurns, wsStartOrd)
 		}
 		stepStandingMin := coordStandingMin
 		stepTurnState, fitStepTurnState, provStepTurnState := pc11StepTurnStateTokens(workload, step, wSpec.coordCalls, src, providerSrc)
@@ -5411,18 +5446,18 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				// and retires prior foreground omission notices.
 				workflowBoundaryChromeRows = 0
 				heldFitStart = 0
-				// stable_cutoff.go:271-272: publishing a new view generation triggers
-				// cutoffViewChanged, clearing st.work so the next BG_PAGE recomputes
-				// activeWorkingSetStart on uncompacted originals from UserIntentBoundary.
-				heldWorkOrd = 0
 				viewCoveredThroughOrd = coveredThroughOrd
-				wsStart = len(histTurns)
-				for i, ht := range histTurns {
-					if !ht.isSummary && !ht.isProtectedIntent && ht.startOrd >= wsStartOrd {
-						wsStart = i
-						break
-					}
+				// stable_cutoff.go:271-272,397-410: publishing a new view generation
+				// causes APPLY_VIEW's holdWorkingSetWithAdvance to hit cutoffViewChanged
+				// (clearing st.work to 0) and immediately recompute and persist st.work
+				// on uncompacted originals from UserIntentBoundary.
+				if len(canonTurns) > 1 {
+					wsStartOrd = pc11ResolveWorkingSetStartOrd(canonTurns, 0, nextOrd, stepRows, stepNewBinding, stepBindingBytes, wsAllocRows, wsAllocTokens)
+					heldWorkOrd = wsStartOrd
+				} else {
+					heldWorkOrd = 0
 				}
+				wsStart = pc11MapWorkingSetIndex(histTurns, wsStartOrd)
 				curHistDriver += repBindTok
 				curHistCap += repWireTok
 				curRows += pc11CompactionReplacementRows
@@ -5458,6 +5493,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				Trigger:         "cutoff_rebuilt",
 				RetainedRows:    curRows,
 			})
+		}
+		if !authorizedCut && len(canonTurns) > 1 && wsStartOrd > heldWorkOrd {
+			// stable_cutoff.go:407-409: APPLY_VIEW's holdWorkingSetWithAdvance
+			// persists st.work when start > st.work.ord on the same view generation.
+			heldWorkOrd = wsStartOrd
 		}
 		// Foreground request fit operates on the visible held-fit slice of canonical
 		// history plus any active disjoint omission notices (request_fit.go:153-162,
@@ -5536,6 +5576,10 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				// noteFit (stable_cutoff.go:434-436): the active working-set cutoff
 				// follows a tighter foreground fit so background compaction can
 				// summarize exchanges already omitted by the fit.
+				heldWorkOrd = pc11NoteFitWorkingSetOrd(histTurns, heldFitStart, heldWorkOrd)
+				if heldWorkOrd > wsStartOrd {
+					wsStartOrd = heldWorkOrd
+				}
 				if heldFitStart > wsStart {
 					wsStart = heldFitStart
 				}
@@ -8768,6 +8812,31 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	}
 	if gotReset := pc11AdvanceWorkingSetStartWithPending(boot2Canon, 1, 2, 226, 940, 128, 14745); boot2Canon[gotReset].startOrd != 385 {
 		t.Fatalf("cutoffViewChanged reset on uncompacted Boot 2 originals (164 rows > 128) must advance to ord=385, got ord=%d", boot2Canon[gotReset].startOrd)
+	}
+	// Tighter foreground fit -> subsequent background scheduling control
+	// (stable_cutoff.go:414-437 noteFit): before any view generation reset, a
+	// foreground fit advancing heldFitStart to ord=32 must feed heldWorkOrd=32
+	// forward so the next BG_PAGE retains ord=32 (not the old pre-fit ord=4) and
+	// exposes the omitted prefix for background summarization.
+	fgCanon := make([]pc11HistTurn, 25)
+	fgCanon[0] = pc11HistTurn{startOrd: 3, rows: 1, bindingTokens: 20, bindingBytes: 80, isProtectedIntent: true}
+	for i := 1; i < len(fgCanon); i++ {
+		fgCanon[i] = pc11HistTurn{startOrd: 2 + i*2, rows: 2, bindingTokens: 350, bindingBytes: 1450}
+	}
+	preFitWorkOrd := pc11ResolveWorkingSetStartOrd(fgCanon, 0, 52, 2, 350, 1450, 128, 14745)
+	if preFitWorkOrd != 4 {
+		t.Fatalf("pre-fit short canonical history must keep working set at ord=4, got %d", preFitWorkOrd)
+	}
+	postFitHeldWork := pc11NoteFitWorkingSetOrd(fgCanon, 15, preFitWorkOrd) // idx=15 -> ord=32
+	if postFitHeldWork != 32 {
+		t.Fatalf("noteFit must advance heldWorkOrd to tighter fit ord=32, got %d", postFitHeldWork)
+	}
+	nextBGWorkOrd := pc11ResolveWorkingSetStartOrd(fgCanon, postFitHeldWork, 52, 2, 350, 1450, 128, 14745)
+	if nextBGWorkOrd != 32 {
+		t.Fatalf("subsequent BG_PAGE before generation reset must preserve tighter heldWorkOrd=32, got %d", nextBGWorkOrd)
+	}
+	if wsIdx := pc11MapWorkingSetIndex(fgCanon, nextBGWorkOrd); wsIdx != 15 {
+		t.Fatalf("mapped working-set index for ord=32 = %d, want 15", wsIdx)
 	}
 
 	// Working-set post-append + 32-row grid anchor control (stable_cutoff.go:88-113):
