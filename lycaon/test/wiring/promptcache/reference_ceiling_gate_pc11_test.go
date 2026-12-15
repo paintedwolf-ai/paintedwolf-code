@@ -4219,7 +4219,7 @@ func (t pc11HistTurn) fitDriverTokens() int {
 // on the same candidate.Messages / req.Messages; turns at/after wsStart OR
 // appended after viewCoveredThroughOrd come from canonical tail and contribute
 // publisher-projected fitDriverTokens().
-func pc11VisibleTurns(canonical []pc11HistTurn, heldFitStart, wsStart, viewCoveredThroughOrd int) (vis []pc11HistTurn, visFitDriver, visCap, visMin, visProviderCap, visRows, visOAIToolExtra int) {
+func pc11VisibleTurns(canonical []pc11HistTurn, heldFitStart, wsStart, viewCoveredThroughOrd int) (vis []pc11HistTurn, visFitDriver, visProjectedFitDriver, visCap, visMin, visProviderCap, visRows, visOAIToolExtra int) {
 	if heldFitStart < 0 {
 		heldFitStart = 0
 	}
@@ -4240,12 +4240,16 @@ func pc11VisibleTurns(canonical []pc11HistTurn, heldFitStart, wsStart, viewCover
 		visTurn := t
 		if inSplicedView {
 			// Preserve the spliced view.Messages cost on the visible copy (without
-			// mutating canonical histTurns) so foreground drop loops subtract the
-			// exact same token count that was added to visFitDriver.
+			// mutating canonical histTurns) so foreground drop loops and request_fit.go:103
+			// / turn_request.go:184 use the unprojected spliced estimate.
 			visTurn.fitBindingTokens = t.driverTokens()
 		}
 		vis = append(vis, visTurn)
 		visFitDriver += visTurn.fitDriverTokens()
+		// model_metadata.go:200 (Registry.RequestBudget) runs transcript.Project(req.Messages)
+		// before modelcall.EstimateRequestInput, so raw EstimateRequestInput sees projected
+		// tool results even for retained view.Messages turns.
+		visProjectedFitDriver += t.fitDriverTokens()
 		visCap += t.capTokens
 		visMin += t.minTokens
 		if t.providerUsageCap > 0 {
@@ -4256,7 +4260,7 @@ func pc11VisibleTurns(canonical []pc11HistTurn, heldFitStart, wsStart, viewCover
 		visRows += t.rows
 		visOAIToolExtra += t.oaiToolExtra
 	}
-	return vis, visFitDriver, visCap, visMin, visProviderCap, visRows, visOAIToolExtra
+	return vis, visFitDriver, visProjectedFitDriver, visCap, visMin, visProviderCap, visRows, visOAIToolExtra
 }
 
 func pc11AdvanceHeldFitStart(canonical []pc11HistTurn, heldFitStart, droppedCount int) int {
@@ -4737,7 +4741,7 @@ func pc11ForegroundFitTriggerCalibrated(
 ) (triggered bool, fgBudget, fgReserve int) {
 	return pc11ForegroundFitTriggerCalibratedWithWindow(
 		calibratedActive, frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual,
-		0, 0, 0, prevReportedPrompt, prevTranscriptEst, toolsTokens, 0, 0,
+		0, 0, 0, prevReportedPrompt, prevTranscriptEst, toolsTokens, 0, 0, 0,
 	)
 }
 
@@ -4776,7 +4780,10 @@ func pc11EstimateToolCallsMarshalBytes(calls []api.ToolCall) int {
 }
 
 // pc11ForegroundFitTriggerCalibratedWithWindow models request_fit.go:95-108,123-162
-// including both:
+// and model_metadata.go:200 including:
+//   - Registry.RequestBudget calling transcript.Project(req.Messages) before
+//     modelcall.EstimateRequestInput (estRawHistDelta adjusts estInputRaw to
+//     projected tool results while observed*1.1 uses unprojected curHistDriver),
 //   - modelcall.EstimateRequestInput (request_budget.go:44-60) per-message +16
 //     and marshaled ToolCalls overhead (budget.Input = max(estInputRaw, observed*1.1)),
 //   - MaxTokens <= 0 output-reserve shrinkage (lines 143-147:
@@ -4786,7 +4793,7 @@ func pc11ForegroundFitTriggerCalibratedWithWindow(
 	frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual int,
 	physicalWindow, headroom, outputReserve int,
 	prevReportedPrompt, prevTranscriptEst, toolsTokens int,
-	frameEstOverhead, histEstOverhead int,
+	frameEstOverhead, histEstOverhead, estRawHistDelta int,
 ) (triggered bool, fgBudget, fgReserve int) {
 	scale := func(x int) int {
 		if !calibratedActive || prevReportedPrompt <= 0 || prevTranscriptEst <= 0 {
@@ -4826,7 +4833,7 @@ func pc11ForegroundFitTriggerCalibratedWithWindow(
 		ceiling = physicalResidual
 	}
 	rawInput := frameInput + curHistDriver + stepNewCap
-	estInputRaw := rawInput + max(0, frameEstOverhead) + max(0, histEstOverhead)
+	estInputRaw := rawInput + estRawHistDelta + max(0, frameEstOverhead) + max(0, histEstOverhead)
 	calibrated := estInputRaw
 	if calibratedActive {
 		sRaw := scale(rawInput)
@@ -5502,7 +5509,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		// Foreground request fit operates on the visible held-fit slice of canonical
 		// history plus any active disjoint omission notices (request_fit.go:153-162,
 		// 245,338-341,457-514), advancing heldFitStart without mutating durable histTurns.
-		visTurns, visFitDriver, visCap, visMin, visProviderCap, visRows, visOAIToolExtra := pc11VisibleTurns(histTurns, heldFitStart, wsStart, viewCoveredThroughOrd)
+		visTurns, visFitDriver, visProjectedFitDriver, visCap, visMin, visProviderCap, visRows, visOAIToolExtra := pc11VisibleTurns(histTurns, heldFitStart, wsStart, viewCoveredThroughOrd)
 		omissionIntervals := pc11DisjointOmissionIntervals(workflowBoundaryChromeRows, histTurns, heldFitStart)
 		omissionBindTok, omissionWireTok, omErr := pc11MeasureOmissionNotices(omissionIntervals, counter)
 		if omErr != nil {
@@ -5547,7 +5554,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			calibratedActive, fitFrameInput, visFitDriver+omissionBindTok, stepNewFitBinding, hardCeiling, physicalResidual,
 			manifest.Window.PhysicalWindowTokens, manifest.Window.ExpectedHeadroom, manifest.Window.ExpectedOutputReserve,
 			prevReportedPrompt, prevTranscriptEst, src.coordFitToolsOnly,
-			frameEstOverhead, histEstOverhead,
+			frameEstOverhead, histEstOverhead, visProjectedFitDriver-visFitDriver,
 		)
 		if fgFit {
 			targetRows := maxLiveRows - stepRows
@@ -5595,7 +5602,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				}
 				// Recompute visFitDriver against updated heldFitStart/wsStart so
 				// request_fit.go:103 and turn_request.go:184 share one transcript estimate.
-				_, visFitDriver, _, _, _, _, _ = pc11VisibleTurns(histTurns, heldFitStart, wsStart, viewCoveredThroughOrd)
+				_, visFitDriver, _, _, _, _, _, _ = pc11VisibleTurns(histTurns, heldFitStart, wsStart, viewCoveredThroughOrd)
 				if !authorizedCut {
 					authorizedCut = true
 					cutCount++
@@ -7056,7 +7063,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					fgFit, _, _ := pc11ForegroundFitTriggerCalibratedWithWindow(
 						calActive, fitFrameBase, accFitHist, stepFitBind, hardCeiling, plan.inputs.PhysicalResidualTokens,
 						man32k.Window.PhysicalWindowTokens, man32k.Window.ExpectedHeadroom, man32k.Window.ExpectedOutputReserve,
-						prevRep, prevTrans, src32k.coordFitToolsOnly, frameMsgCnt*17, histOver,
+						prevRep, prevTrans, src32k.coordFitToolsOnly, frameMsgCnt*17, histOver, 0,
 					)
 					workingTok := accHist + stepBind
 					workingRowCnt := accRows + stepRows
@@ -7645,15 +7652,32 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	//         - estInputRaw = 17943 + 51 + 2896 = 20890 >  20889 -> fit triggered.
 	if trig, _, _ := pc11ForegroundFitTriggerCalibratedWithWindow(
 		true, 7443, 10325, 175, 20889, 27648, 32768, 1024, 4096,
-		17700, 14000, 3690, 51, 2895,
+		17700, 14000, 3690, 51, 2895, 0,
 	); trig {
 		t.Fatalf("at exact raw floor boundary (estInputRaw=20889 <= 20889, observed*1.1=19738), must not trigger fit")
 	}
 	if trig, _, _ := pc11ForegroundFitTriggerCalibratedWithWindow(
 		true, 7443, 10325, 175, 20889, 27648, 32768, 1024, 4096,
-		17700, 14000, 3690, 51, 2896,
+		17700, 14000, 3690, 51, 2896, 0,
 	); !trig {
 		t.Fatalf("at raw floor boundary+1 (estInputRaw=20890 > 20889, observed*1.1=19738), request_fit.go:107 max must trigger fit")
+	}
+	//    (a2b) model_metadata.go:200 (Registry.RequestBudget) runs transcript.Project
+	//          before EstimateRequestInput, so spliced view.Messages excess (estRawHistDelta < 0)
+	//          applies to observed*1.1 (request_fit.go:103) but NOT to raw estInputRaw:
+	//          unprojected raw would be 18606 + 2716 = 21322 > 20889, while projected
+	//          estInputRaw = 21322 - 663 = 20659 <= 20889 and observed*1.1 = 20467 <= 20889.
+	if trig, _, _ := pc11ForegroundFitTriggerCalibratedWithWindow(
+		true, 7410, 11021, 175, 20889, 27648, 32768, 1024, 4096,
+		17586, 14091, 3629, 51, 2665, -663,
+	); trig {
+		t.Fatalf("model_metadata.go:200 projected estInputRaw (20659 <= 20889) must not trigger fit despite unprojected 21322 > 20889")
+	}
+	if trig, _, _ := pc11ForegroundFitTriggerCalibratedWithWindow(
+		true, 7410, 11021, 175, 20889, 27648, 32768, 1024, 4096,
+		17586, 14091, 3629, 51, 2665, 0,
+	); !trig {
+		t.Fatalf("without spliced projection delta (estInputRaw=21322 > 20889), raw floor must trigger fit")
 	}
 	//    (a3) Per-turn EstimateRequestInput tool-call deltas cover all scripted
 	//         non-read shapes (request_tools, 3-way task fanout, update_progress,
@@ -7769,7 +7793,7 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 		{capTokens: 30, oaiToolExtra: 0, rows: 1}, // Boot 1 checkpoint assistant (no tool calls)
 		{capTokens: 25, oaiToolExtra: 0, rows: 1, isProtectedIntent: true},
 	}
-	if _, _, _, _, _, _, extra := pc11VisibleTurns(visWithReboot, 2, 0, 0); extra != 0 {
+	if _, _, _, _, _, _, _, extra := pc11VisibleTurns(visWithReboot, 2, 0, 0); extra != 0 {
 		t.Fatalf("pc11VisibleTurns after dropping tool turn and keeping checkpoint+Boot2 = %d, want 0", extra)
 	}
 	//    (h) Absolute ordinal-grid anchor vs relative position rounding
@@ -9230,16 +9254,20 @@ func TestPC11BackgroundUnderTargetAndBillingInvariance(t *testing.T) {
 		{capTokens: 379, bindingTokens: 411, fitBindingTokens: 356, startOrd: 104, rows: 2}, // appended post-publication (104..105 > 103)
 		{capTokens: 379, bindingTokens: 411, fitBindingTokens: 356, startOrd: 106, rows: 2}, // trailing working set
 	}
-	_, estNoView, _, _, _, _, _ := pc11VisibleTurns(splicedTurns, 0, 4, 0)
-	_, estWithCovered, _, _, _, _, _ := pc11VisibleTurns(splicedTurns, 0, 4, 103)
+	_, estNoView, projNoView, _, _, _, _, _ := pc11VisibleTurns(splicedTurns, 0, 4, 0)
+	_, estWithCovered, projWithCovered, _, _, _, _, _ := pc11VisibleTurns(splicedTurns, 0, 4, 103)
 	// wsStart=4 places turns 1, 2, AND post-publication turn 3 before wsStart,
 	// but covered=103 caps the splice at turns 1 & 2 ONLY (delta = +2*(411-356) = +110,
-	// NOT +3*55 = +165!).
+	// NOT +3*55 = +165!), while visProjectedFitDriver stays at projected estNoView
+	// matching Registry.RequestBudget's transcript.Project (model_metadata.go:200).
 	if estWithCovered-estNoView != 2*(411-356) {
 		t.Fatalf("expected covered=103 to cap splice at 2 turns (+110), got +%d", estWithCovered-estNoView)
 	}
+	if projNoView != estNoView || projWithCovered != estNoView {
+		t.Fatalf("visProjectedFitDriver must stay projected (%d) across spliced views, got noView=%d covered=%d", estNoView, projNoView, projWithCovered)
+	}
 	// If covered later advances to 105 on a new publication, turn 3 enters the splice (+165).
-	_, estWithNewPub, _, _, _, _, _ := pc11VisibleTurns(splicedTurns, 0, 4, 105)
+	_, estWithNewPub, _, _, _, _, _, _ := pc11VisibleTurns(splicedTurns, 0, 4, 105)
 	if estWithNewPub-estNoView != 3*(411-356) {
 		t.Fatalf("expected covered=105 to include turn 3 (+165), got +%d", estWithNewPub-estNoView)
 	}
@@ -9248,7 +9276,7 @@ func TestPC11BackgroundUnderTargetAndBillingInvariance(t *testing.T) {
 	// unprotected turns before the trailing turn (2 spliced 411 + 1 post-publication
 	// 356 = 1178), leaving postDropDriver equal to the recomputed sum over surviving
 	// visible turns while leaving canonical splicedTurns unmodified.
-	visMixed, mixedDriver, mixedCap, mixedMin, _, mixedRows, _ := pc11VisibleTurns(splicedTurns, 0, 4, 103)
+	visMixed, mixedDriver, _, mixedCap, mixedMin, _, mixedRows, _ := pc11VisibleTurns(splicedTurns, 0, 4, 103)
 	keptMixed, postDropDriver, _, _, _, droppedMixed := pc11DropForegroundFitTurns(
 		visMixed, mixedDriver, mixedCap, mixedMin, mixedRows,
 		mixedDriver-411, mixedRows, 2,
