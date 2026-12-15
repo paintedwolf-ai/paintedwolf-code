@@ -273,7 +273,7 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		m.deferredTurnSettlement.remove(sessionID)
 		return nil
 	}
-	if continuation == loopwake.UserTurnSettleOnQuiescence {
+	if continuation == loopwake.UserTurnSettleOnQuiescence || continuation == loopwake.UserTurnStale {
 		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
 			disposition:        api.SessionIdleDispositionCompleted,
 			eligibility:        eligibility,
@@ -457,6 +457,9 @@ func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (er
 		m.deferredTurnSettlement.clearEligibility(sessionID)
 		switch continuation {
 		case loopwake.UserTurnSettled:
+		case loopwake.UserTurnStale:
+			// The locked recheck failed too. Never publish completion from stale state.
+			entry.disposition = m.Disposition(true)
 		case loopwake.UserTurnSettleOnQuiescence:
 			if hadDeferred {
 				m.deferredTurnSettlement.putEntry(sessionID, entry)

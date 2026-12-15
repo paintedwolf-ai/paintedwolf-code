@@ -51,7 +51,7 @@ type quiescenceHarness struct {
 	rt          *coordinator.Runtime
 	svc         *Service
 	onQuiesce   *func(context.Context, string)
-	deps loopwake.LoopDeps
+	deps        loopwake.LoopDeps
 }
 
 func newQuiescenceHarness(
@@ -79,7 +79,7 @@ func newQuiescenceHarness(
 	var (
 		svc       *Service
 		onQuiesce func(context.Context, string)
-		deps loopwake.LoopDeps
+		deps      loopwake.LoopDeps
 	)
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
@@ -124,7 +124,7 @@ func newQuiescenceHarness(
 		rt:          rt,
 		svc:         svc,
 		onQuiesce:   &onQuiesce,
-		deps: deps,
+		deps:        deps,
 	}
 }
 
