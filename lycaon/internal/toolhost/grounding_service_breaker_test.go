@@ -24,15 +24,10 @@ func (emptyFindingLedger) LoadLedger(context.Context, string) (evidence.Ledger, 
 func TestFindingBreakerPublicationTracksLiveAudit(t *testing.T) {
 	t.Parallel()
 	service := toolhost.GroundingService{
-		State:  grounding.NewStateStore(),
-		Ledger: emptyFindingLedger{},
+		State: grounding.NewStateStore(), Ledger: emptyFindingLedger{},
 		Config: grounding.GroundingConfig{
-			Write: grounding.GroundingModeConfig{Mode: "block"},
-			CircuitBreaker: grounding.CircuitBreakerConfig{
-				MaxUngroundedWarnings:    2,
-				MaxConsecutiveUngrounded: 2,
-				EscalateMode:             "block",
-			},
+			Write:          grounding.GroundingModeConfig{Mode: grounding.ModeBlock},
+			CircuitBreaker: grounding.CircuitBreakerConfig{MaxUngroundedWarnings: 2, MaxConsecutiveUngrounded: 2, EscalateMode: grounding.EscalateBlock},
 		},
 	}
 	check := func(session string, want bool) {
@@ -53,8 +48,8 @@ func TestFindingBreakerPublicationTracksLiveAudit(t *testing.T) {
 			toolfeedback.ApplyToolRejectObservations(gc, tr)
 			values, err := oar.ProjectActivation(gc)
 			testutil.FailErr(t, "publish finding rejection", err)
-			if got, _ := values["paintedwolf.grounding_escalated"].(bool); got != (ambient || want) {
-				t.Fatalf("%s: ambient=%t blocked=%t yielded %v (%T)", session, ambient, want, values["paintedwolf.grounding_escalated"], values["paintedwolf.grounding_escalated"])
+			if got := values[oar.KeyGroundingEscalated.Name]; got != (ambient || want) {
+				t.Fatalf("%s: ambient=%t blocked=%t yielded %v", session, ambient, want, got)
 			}
 		}
 	}
@@ -62,10 +57,10 @@ func TestFindingBreakerPublicationTracksLiveAudit(t *testing.T) {
 	check("a", true)
 	check("a", true)
 	check("b", false)
-	service.Config.CircuitBreaker.EscalateMode = "flag"
+	service.Config.CircuitBreaker.EscalateMode = grounding.EscalateFlag
 	check("a", false)
 	check("b", false)
 	service.State.Reset("a")
-	service.Config.CircuitBreaker.EscalateMode = "block"
+	service.Config.CircuitBreaker.EscalateMode = grounding.EscalateBlock
 	check("a", false)
 }
