@@ -491,3 +491,39 @@ func hashReader(r io.Reader) (string, error) {
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
+
+// InspectFileVersionAndDigest opens a regular file under scratchRoot via a
+// rooted descriptor and returns its FileVersion, SHA-256 hex digest, and byte
+// length. Symlinks and non-regular files are rejected.
+func InspectFileVersionAndDigest(scratchRoot, relPath string) (FileVersion, string, int64, error) {
+	dest, err := NormalizeDestination(relPath)
+	if err != nil {
+		return FileVersion{}, "", 0, err
+	}
+	root, err := fseffect.OpenReadRoot(scratchRoot)
+	if err != nil {
+		return FileVersion{}, "", 0, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(filepath.FromSlash(dest.RelPath))
+	if err != nil {
+		return FileVersion{}, "", 0, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return FileVersion{}, "", 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return FileVersion{}, "", 0, ErrNonRegularTarget
+	}
+	ver, err := captureFileVersion(filepath.Join(scratchRoot, filepath.FromSlash(dest.RelPath)), info)
+	if err != nil {
+		return FileVersion{}, "", 0, err
+	}
+	sha, err := hashReader(f)
+	if err != nil {
+		return FileVersion{}, "", 0, err
+	}
+	return ver, sha, info.Size(), nil
+}

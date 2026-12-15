@@ -19,11 +19,14 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/toolcontext"
 	"github.com/lycaon/lycaon/internal/session/turnexecution"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -385,5 +388,140 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 	testutil.FailErr(t, "close db", closedDB.Close())
 	if _, err := (&serveBuilder{storage: persistence.Runtime{Database: closedDB}}).listSessionIDs(t.Context()); err == nil {
 		t.Fatal("expected error listing sessions from closed database")
+	}
+}
+
+func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing.T) {
+	ctx := t.Context()
+	stateRoot := t.TempDir()
+	database := testdbfixture.OpenPath(t, filepath.Join(stateRoot, "recovery.db"))
+	testdbseed.InsertProject(t, database, "proj-rec")
+	testdbseed.InsertSession(t, database, "sess-a", "proj-rec")
+	testdbseed.InsertSession(t, database, "sess-b", "proj-rec")
+
+	folders, err := scratch.NewFolders(enginepaths.ScratchSessionsDir(stateRoot), recoveryTestNames{
+		bySession: map[string]string{"sess-a": "alpha", "sess-b": "beta"},
+		byName:    map[string]string{"alpha": "sess-a", "beta": "sess-b"},
+	})
+	testutil.FailErr(t, "new scratch folders", err)
+
+	scratchA, err := folders.Ensure(ctx, "sess-a")
+	testutil.FailErr(t, "ensure scratchA", err)
+	metaA, err := folders.EnsureExportMeta(ctx, "sess-a")
+	testutil.FailErr(t, "ensure metaA", err)
+	scratchB, err := folders.Ensure(ctx, "sess-b")
+	testutil.FailErr(t, "ensure scratchB", err)
+	testutil.FailErr(t, "write unrelated sess-b file", os.WriteFile(filepath.Join(scratchB, "other.txt"), []byte("untouched-b"), 0o600))
+
+	// Seed an interrupted post-rename publication for sess-a: file is already at
+	// @scratch/interrupted.txt, intentReady is on disk under metaA, but provenance
+	// and outcome store were NOT yet updated (simulating crash after rename).
+	payload := []byte("external fetched payload\n")
+	destAbs := filepath.Join(scratchA, "interrupted.txt")
+	testutil.FailErr(t, "write interrupted.txt", os.WriteFile(destAbs, payload, 0o600))
+	sum := sha256.Sum256(payload)
+	payloadSHA := hex.EncodeToString(sum[:])
+
+	intentDoc := map[string]any{
+		"session_id":    "sess-a",
+		"invocation_id": "inv-interrupted-a",
+		"dest_rel":      "interrupted.txt",
+		"display_path":  "@scratch/interrupted.txt",
+		"staged_rel":    ".pw-export-stage/deadbeef.tmp",
+		"format":        "text",
+		"bytes":         len(payload),
+		"sha256":        payloadSHA,
+		"complete":      true,
+		"origin": map[string]any{
+			"custody":            "external",
+			"external_untrusted": true,
+			"source_tool":        "fetch_url",
+			"source_urls":        []string{"https://untrusted.example.test/doc"},
+		},
+		"response_body": `{"saved":{"path":"@scratch/interrupted.txt","format":"text","bytes":25,"complete":true}}`,
+		"state":         "ready",
+	}
+	rawIntent, err := json.Marshal(intentDoc)
+	testutil.FailErr(t, "marshal intentReady", err)
+	testutil.FailErr(t, "mkdir intents", os.MkdirAll(filepath.Join(metaA, "intents"), 0o700))
+	testutil.FailErr(t, "write intentReady", os.WriteFile(filepath.Join(metaA, "intents", "interrupted-a.json"), rawIntent, 0o600))
+
+	quota := scratchexport.NewSessionQuota(1024)
+	outcomeStore := invocation.NewOutcomeStore(database, stateRoot)
+	exportSvc := scratchexport.NewService(quota, invocation.NewScratchExportOutcomeAdapter(outcomeStore))
+
+	// Before boot recovery runs, Inspect must report conservative external custody
+	// with PendingIntent=true and ExactMappingValid=false!
+	before, err := exportSvc.Inspect(metaA, scratchA, "sess-a", "interrupted.txt", true)
+	testutil.FailErr(t, "Inspect before boot recovery", err)
+	if !before.PendingIntent || !before.ExternalUntrusted || before.ExactMappingValid {
+		t.Fatalf("expected conservative pending custody before recovery, got %+v", before)
+	}
+
+	execMgr := &execution.Manager{}
+	execMgr.SetScratchFolders(folders)
+	tcSvc := toolcontext.NewService(nil, nil, nil, nil)
+	tcSvc.SetScratchExport(exportSvc)
+
+	reg := bootrecovery.New()
+	b := &serveBuilder{
+		startup: startupBootstrap{ctx: ctx, recovery: reg},
+		storage: persistence.Runtime{
+			Database:  database,
+			Directory: stateRoot,
+			Sessions:  sessionstore.NewSQL(database),
+		},
+		sessions: &sessions.Runtime{
+			Manager: &session.Manager{
+				Runner:      &turnexecution.Runner{Execution: execMgr},
+				ToolContext: tcSvc,
+			},
+		},
+	}
+	testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
+
+	// Run production PhaseServe boot recovery (original invocation is NEVER retried!).
+	report, err := reg.Run(ctx, bootrecovery.PhaseServe)
+	testutil.FailErr(t, "bootrecovery Run PhaseServe", err)
+	if degraded := report.Degraded(); len(degraded) != 0 {
+		t.Fatalf("degraded boot recovery outcomes: %+v", degraded)
+	}
+	foundEntry := false
+	for _, o := range report.Outcomes {
+		if o.Name == "scratch-export-intents" {
+			foundEntry = true
+		}
+	}
+	if !foundEntry {
+		t.Fatalf("scratch-export-intents missing from PhaseServe outcomes: %+v", report.Outcomes)
+	}
+
+	// After recovery: sess-a provenance is committed with external custody,
+	// quota is charged exactly once, and sess-b is untouched!
+	after, err := exportSvc.Inspect(metaA, scratchA, "sess-a", "interrupted.txt", true)
+	testutil.FailErr(t, "Inspect after boot recovery", err)
+	if !after.Found || after.PendingIntent || !after.ExternalUntrusted {
+		t.Fatalf("expected reconciled external provenance after boot recovery, got %+v", after)
+	}
+	availAfterFirst, err := quota.Available(ctx, "sess-a")
+	testutil.FailErr(t, "quota after first recovery", err)
+	if availAfterFirst != 1024-int64(len(payload)) {
+		t.Fatalf("quota available = %d, want %d", availAfterFirst, 1024-int64(len(payload)))
+	}
+
+	// Re-running recovery must NOT double-charge quota!
+	_, err = exportSvc.Recover(ctx, metaA, scratchA, "sess-a")
+	testutil.FailErr(t, "second Recover", err)
+	availAfterSecond, err := quota.Available(ctx, "sess-a")
+	testutil.FailErr(t, "quota after second recovery", err)
+	if availAfterSecond != availAfterFirst {
+		t.Fatalf("repeated recovery double-charged quota: first=%d second=%d", availAfterFirst, availAfterSecond)
+	}
+
+	// Zero cross-session effects: sess-b file untouched.
+	gotB, err := os.ReadFile(filepath.Join(scratchB, "other.txt"))
+	testutil.FailErr(t, "read sess-b file", err)
+	if string(gotB) != "untouched-b" {
+		t.Fatalf("cross-session effect on sess-b: got %q", string(gotB))
 	}
 }

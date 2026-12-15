@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -52,8 +53,26 @@ func (l *toolBatch) runHeldToolCall(
 
 	viewName := recallOutputViewName(tc)
 	targetHandle := recallOutputTargetHandle(tc)
+	verifySaveAs, hasVerifySaveAs, _ := tools.SaveAsArg(tc.Args)
+	if tc.Name != "verify" {
+		hasVerifySaveAs = false
+		verifySaveAs = ""
+	}
+	settleVerifySaveAs := func(runCtx context.Context, run toolInvocation) toolInvocation {
+		if !hasVerifySaveAs || run.outcome != api.ToolResultOutcomeCompleted {
+			return run
+		}
+		settleTC := toolCtx
+		if held.receipt != nil && strings.TrimSpace(settleTC.Invocation.ID) == "" {
+			settleTC.Invocation.ID = held.receipt.ID
+		}
+		if settledContent, settleErr := native.SettlePendingVerifySaveAs(context.WithoutCancel(runCtx), settleTC, verifySaveAs, run.content); settleErr == nil && settledContent != "" {
+			run.content = settledContent
+		}
+		return run
+	}
 	completeDurableHeld := func(handle string, run toolInvocation) {
-		if viewName == "" || l.Tools.Deps.InvocationOutcomes == nil || held.receipt == nil || handle == "" {
+		if (viewName == "" && !hasVerifySaveAs) || l.Tools.Deps.InvocationOutcomes == nil || held.receipt == nil || handle == "" {
 			return
 		}
 		tuple := invocation.OutcomeTuple{
@@ -91,7 +110,7 @@ func (l *toolBatch) runHeldToolCall(
 		ArgsDigest:    held.argsDigest,
 		Budget:        l.heldCallBudget(),
 	}, func(runCtx context.Context) heldcall.Settled {
-		run := held.run(runCtx)
+		run := settleVerifySaveAs(runCtx, held.run(runCtx))
 		settled = run
 		heldMu.Lock()
 		asyncDone = true
@@ -110,7 +129,7 @@ func (l *toolBatch) runHeldToolCall(
 		return settled
 	}
 	// Detached past budget: mark pending (not final delivery), or complete immediately if it raced.
-	if viewName != "" && l.Tools.Deps.InvocationOutcomes != nil && held.receipt != nil && outcome.Handle != "" {
+	if (viewName != "" || hasVerifySaveAs) && l.Tools.Deps.InvocationOutcomes != nil && held.receipt != nil && outcome.Handle != "" {
 		tuple := invocation.OutcomeTuple{
 			ReceiptID:          held.receipt.ID,
 			SessionID:          sess.ID,

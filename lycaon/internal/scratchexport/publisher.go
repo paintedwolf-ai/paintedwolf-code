@@ -377,9 +377,22 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return Receipt{}, failErr
 	}
 
-	// 7. Transition host-owned intent to "ready" (binding exact StagedIdentity,
-	// Bytes, SHA256, and Origin/Custody) BEFORE rename so first visibility of
-	// dest.RelPath is immediately covered by host custody enforcement.
+	// 7. Render the bounded ResponseBody BEFORE rename and transition host-owned
+	// intent to "ready" (binding exact StagedIdentity, Bytes, SHA256,
+	// ResponseBody, and Origin/Custody) so both first visibility AND recovery
+	// after an interrupted rename preserve continuation and response fidelity.
+	if req.FormatResponse != nil {
+		previewReceipt := buildReceipt(intent, FileVersion{})
+		body, fmtErr := req.FormatResponse(previewReceipt)
+		if fmtErr != nil {
+			retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, fmt.Errorf("format export response: %w", fmtErr))
+			if retained {
+				settledQuota = true
+			}
+			return Receipt{}, failErr
+		}
+		intent.ResponseBody = body
+	}
 	intent.State = intentReady
 	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
 		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
@@ -445,11 +458,19 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 
 	receipt := buildReceipt(intent, version)
 	outcome := NewExportSuccess(receipt)
-	if req.FormatResponse != nil {
-		if body, fmtErr := req.FormatResponse(receipt); fmtErr == nil && body != "" {
-			outcome.ResponseBody = body
-			intent.ResponseBody = body
+	if intent.ResponseBody != "" {
+		outcome.ResponseBody = intent.ResponseBody
+	} else if req.FormatResponse != nil {
+		body, fmtErr := req.FormatResponse(receipt)
+		if fmtErr != nil {
+			retained, failErr := p.failAfterRename(ctx, req, intentRel, intent, fmt.Errorf("format export response: %w", fmtErr))
+			if retained {
+				settledQuota = true
+			}
+			return Receipt{}, failErr
 		}
+		outcome.ResponseBody = body
+		intent.ResponseBody = body
 	}
 	intent.Receipt = &receipt
 	intent.QuotaSettled = true
@@ -516,6 +537,27 @@ func (p *Publisher) failBeforeStaging(ctx context.Context, req PublishRequest, d
 		failOutcome.ResponseBody = req.FallbackResponse(cause)
 	}
 	if recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, failOutcome); recErr != nil {
+		// When post-consumption failure has a bounded fallback response and
+		// outcome persistence fails before staging, write a durable intentFailed
+		// record so replay/recovery reconciles the failure without re-executing
+		// the producer or falling back to bare success.
+		if failOutcome.ResponseBody != "" && strings.TrimSpace(req.HostMetaRoot) != "" && strings.TrimSpace(req.SessionID) != "" && strings.TrimSpace(req.InvocationID) != "" {
+			intentID := makeIntentID(req.SessionID, req.InvocationID)
+			stagedRel, _ := expectedStagedRel(intentID)
+			failedIntent := PublicationIntent{
+				IntentID:          intentID,
+				SessionID:         req.SessionID,
+				InvocationID:      req.InvocationID,
+				DisplayPath:       destDisplay,
+				StagedRel:         stagedRel,
+				State:             intentFailed,
+				StagedCleanupDone: true,
+				FailureCode:       ErrorCode(cause),
+				FailureDetail:     cause.Error(),
+				ResponseBody:      failOutcome.ResponseBody,
+			}
+			_ = writeIntent(req.HostMetaRoot, intentRelPath(intentID), failedIntent)
+		}
 		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
 	}
 	return Receipt{}, cause

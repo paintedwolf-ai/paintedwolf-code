@@ -245,6 +245,33 @@ func (s *Service) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath string, 
 	return s.Publisher.Provenance.Inspect(hostMetaRoot, scratchRoot, sessionID, relPath, verifyDigest)
 }
 
+// RecordDerivedCopy binds host-authoritative provenance for a scratch file
+// produced by an observable file copy or move from src. Exact evidence mapping
+// is preserved only when exactCopy is true and the destination matches src's
+// digest and byte length; otherwise DeriveFromCopy downgrades to conservative
+// custody while preserving external/mixed classification.
+func (s *Service) RecordDerivedCopy(hostMetaRoot, scratchRoot string, src OriginRecord, destRel string, exactCopy bool) (OriginRecord, error) {
+	if s == nil || s.Publisher == nil {
+		return OriginRecord{}, ErrScratchUnavailable
+	}
+	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
+		return OriginRecord{}, err
+	}
+	dest, err := NormalizeDestination(destRel)
+	if err != nil {
+		return OriginRecord{}, err
+	}
+	ver, sha, size, err := InspectFileVersionAndDigest(scratchRoot, dest.RelPath)
+	if err != nil {
+		return OriginRecord{}, err
+	}
+	derived := DeriveFromCopy(src, dest.RelPath, exactCopy, ver, sha, size)
+	if err := s.Publisher.Provenance.Record(hostMetaRoot, derived); err != nil {
+		return OriginRecord{}, err
+	}
+	return derived, nil
+}
+
 // Recover delegates to the publisher's serialized intent recovery.
 func (s *Service) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sessionID string) (RecoveryReport, error) {
 	if s == nil || s.Publisher == nil {

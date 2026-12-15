@@ -1107,3 +1107,141 @@ func TestCentralizedQuotaReconciliationAcrossFailurePaths(t *testing.T) {
 		}
 	})
 }
+
+func TestPublisherFormatErrorAfterRenameTruncatedRecoveryAndFailBeforeStagingPersistence(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("FormatResponse error fails before rename", func(t *testing.T) {
+		scratchRoot := t.TempDir()
+		hostMetaRoot := t.TempDir()
+		rec := newMemoryOutcomeRecorder()
+		pub := &Publisher{Quota: NewSessionQuota(1 << 20), Outcomes: rec}
+		_, err := pub.Publish(ctx, PublishRequest{
+			SessionID:              "sess-fmt",
+			InvocationID:           "inv-fmt-1",
+			ScratchRoot:            scratchRoot,
+			HostMetaRoot:           hostMetaRoot,
+			Destination:            "fmt-fail.json",
+			ConfiguredSpillCeiling: 1024,
+			Origin:                 OriginInput{Custody: CustodyLocal, SourceTool: "recall"},
+			Frame: func(int64) (FramedPayload, error) {
+				return FramedPayload{Format: FormatJSON, Bytes: []byte(`{"ok":1}`), Complete: true}, nil
+			},
+			FormatResponse: func(Receipt) (string, error) {
+				return "", errors.New("format response boom")
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "format response boom") {
+			t.Fatalf("expected FormatResponse error, got %v", err)
+		}
+		if _, statErr := os.Lstat(filepath.Join(scratchRoot, "fmt-fail.json")); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("destination must not be renamed when FormatResponse fails: %v", statErr)
+		}
+	})
+
+	t.Run("interruption after_rename recovers truncated ResponseBody with continuation intact", func(t *testing.T) {
+		scratchRoot := t.TempDir()
+		hostMetaRoot := t.TempDir()
+		rec := newMemoryOutcomeRecorder()
+		quota := NewSessionQuota(1 << 20)
+		wantBody := `{"view":"scan.findings","next_cursor":"cur-9","next_offset":9,"saved":{"path":"@scratch/trunc.jsonl","format":"jsonl","bytes":14,"complete":false,"export_truncated":true}}`
+		var frameCalls atomic.Int32
+
+		crashPub := &Publisher{
+			Quota:    quota,
+			Outcomes: rec,
+			faultHook: func(stage string) error {
+				if stage == "after_rename" {
+					return errors.New("simulated crash after rename before intentPublished")
+				}
+				return nil
+			},
+		}
+		_, err := crashPub.Publish(ctx, PublishRequest{
+			SessionID:              "sess-trunc",
+			InvocationID:           "inv-trunc-1",
+			ScratchRoot:            scratchRoot,
+			HostMetaRoot:           hostMetaRoot,
+			Destination:            "trunc.jsonl",
+			ConfiguredSpillCeiling: 1024,
+			Origin:                 OriginInput{Custody: CustodyLocal, SourceTool: "recall"},
+			Frame: func(int64) (FramedPayload, error) {
+				frameCalls.Add(1)
+				rows := int64(2)
+				return FramedPayload{
+					Format:          FormatJSONL,
+					Bytes:           []byte("{\"a\":1}\n{\"b\":2}\n"),
+					Complete:        false,
+					ExportTruncated: true,
+					Rows:            &rows,
+				}, nil
+			},
+			FormatResponse: func(Receipt) (string, error) {
+				return wantBody, nil
+			},
+		})
+		if err == nil {
+			t.Fatal("expected simulated after_rename failure")
+		}
+
+		// Recovery via fresh Service (simulating restart) must recover exact
+		// truncated ResponseBody with next_cursor intact and 0 re-execution!
+		freshSvc := NewService(NewSessionQuota(1<<20), rec)
+		rep, recErr := freshSvc.Recover(ctx, hostMetaRoot, scratchRoot, "sess-trunc")
+		testutil.FailErr(t, "Recover after_rename", recErr)
+		if rep.CompletedPublications != 1 {
+			t.Fatalf("CompletedPublications = %d, want 1", rep.CompletedPublications)
+		}
+		stored, ok, lookupErr := rec.LookupExportOutcome(ctx, "sess-trunc", "inv-trunc-1")
+		testutil.FailErr(t, "LookupExportOutcome", lookupErr)
+		if !ok || !stored.Succeeded || stored.ResponseBody != wantBody {
+			t.Fatalf("recovered truncated response lost continuation: ok=%v stored=%+v", ok, stored)
+		}
+		if frameCalls.Load() != 1 {
+			t.Fatalf("recovery re-executed Frame: %d", frameCalls.Load())
+		}
+	})
+
+	t.Run("failBeforeStaging persistence failure writes durable intentFailed and reconciles without re-execution", func(t *testing.T) {
+		scratchRoot := t.TempDir()
+		hostMetaRoot := t.TempDir()
+		rec := newMemoryOutcomeRecorder()
+		rec.recordErr = errors.New("simulated sqlite failure before staging")
+		wantFallback := AttachExportFailure(`{"hits":[{"id":"h1"}]}`, "too-big.json", ErrRecordTooLarge)
+
+		pub := &Publisher{Quota: NewSessionQuota(1 << 20), Outcomes: rec}
+		_, err := pub.Publish(ctx, PublishRequest{
+			SessionID:              "sess-fbs",
+			InvocationID:           "inv-fbs-1",
+			ScratchRoot:            scratchRoot,
+			HostMetaRoot:           hostMetaRoot,
+			Destination:            "too-big.json",
+			ConfiguredSpillCeiling: 16,
+			Origin:                 OriginInput{Custody: CustodyLocal, SourceTool: "recall"},
+			Frame: func(int64) (FramedPayload, error) {
+				return FramedPayload{}, ErrRecordTooLarge
+			},
+			FallbackResponse: func(exportErr error) string {
+				return AttachExportFailure(`{"hits":[{"id":"h1"}]}`, "too-big.json", exportErr)
+			},
+		})
+		if !errors.Is(err, ErrRecordTooLarge) {
+			t.Fatalf("expected ErrRecordTooLarge, got %v", err)
+		}
+
+		// Restore healthy outcome store; LookupReplay reconciles durable intentFailed
+		// into the outcome store and returns the recorded failure + bounded fallback!
+		rec.recordErr = nil
+		freshSvc := NewService(NewSessionQuota(1<<20), rec)
+		_, replayed, found, replayErr := freshSvc.LookupReplay(ctx, "sess-fbs", "inv-fbs-1", scratchRoot, hostMetaRoot, "too-big.json", func(context.Context, Destination) error { return nil })
+		testutil.FailErr(t, "LookupReplay reconciles failBeforeStaging intentFailed", replayErr)
+		if !found || replayed.Succeeded || replayed.ResponseBody != wantFallback {
+			t.Fatalf("replayed failBeforeStaging outcome mismatch: found=%v out=%+v", found, replayed)
+		}
+		stored, ok, lookupErr := rec.LookupExportOutcome(ctx, "sess-fbs", "inv-fbs-1")
+		testutil.FailErr(t, "LookupExportOutcome after failBeforeStaging recovery", lookupErr)
+		if !ok || stored.Succeeded || stored.ResponseBody != wantFallback {
+			t.Fatalf("outcome store missing reconciled failBeforeStaging record: ok=%v stored=%+v", ok, stored)
+		}
+	})
+}

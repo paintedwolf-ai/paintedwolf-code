@@ -49,6 +49,13 @@ func (m *Lifetime) ExistingSessionOutputDir(ctx context.Context, sessionID strin
 	return m.scratch.ExistingOutputDir(ctx, sessionID)
 }
 
+func (m *Lifetime) ExistingSessionScratchExportDirs(ctx context.Context, sessionID string) (string, string, bool, error) {
+	if m == nil || m.scratch == nil {
+		return "", "", false, fmt.Errorf("session scratch folders unavailable")
+	}
+	return m.scratch.ExistingScratchExportDirs(ctx, sessionID)
+}
+
 // ReclaimScratch clears every idle session's scratch. A session with a turn in
 // flight or a live process keeps its folder: both can still be writing to it.
 func (m *Lifetime) ReclaimScratch(ctx context.Context) error {

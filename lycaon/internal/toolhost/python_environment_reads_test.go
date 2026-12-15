@@ -14,9 +14,14 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -116,4 +121,99 @@ func TestPythonBindingReadsPerCall(t *testing.T) {
 		t.Fatal("program did not reuse one metadata-only binding snapshot")
 	}
 
+}
+
+func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
+	ctx := t.Context()
+	scratchDir := t.TempDir()
+	metaDir := t.TempDir()
+	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
+
+	_, err := svc.Publish(ctx, scratchexport.ServiceRequest{
+		SessionID:              "sess-py",
+		InvocationID:           "inv-py-ext",
+		ScratchRoot:            scratchDir,
+		HostMetaRoot:           metaDir,
+		Destination:            "ext.txt",
+		ConfiguredSpillCeiling: 1024,
+		Origin: scratchexport.OriginInput{
+			Custody:           scratchexport.CustodyExternal,
+			ExternalUntrusted: true,
+			SourceTool:        "fetch_url",
+			SourceURLs:        []string{"https://untrusted.example.test/py"},
+		},
+		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		Frame: func(int64) (scratchexport.FramedPayload, error) {
+			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte("python external bytes"), Complete: true}, nil
+		},
+	})
+	testutil.FailErr(t, "publish ext.txt", err)
+
+	_, err = svc.Publish(ctx, scratchexport.ServiceRequest{
+		SessionID:              "sess-py",
+		InvocationID:           "inv-py-mix",
+		ScratchRoot:            scratchDir,
+		HostMetaRoot:           metaDir,
+		Destination:            "mixed.json",
+		ConfiguredSpillCeiling: 1024,
+		Origin: scratchexport.OriginInput{
+			Custody:           scratchexport.CustodyMixed,
+			ExternalUntrusted: true,
+			SourceTool:        "recall",
+		},
+		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		Frame: func(int64) (scratchexport.FramedPayload, error) {
+			return scratchexport.FramedPayload{Format: scratchexport.FormatJSON, Bytes: []byte(`{"hits":[]}`), Complete: true}, nil
+		},
+	})
+	testutil.FailErr(t, "publish mixed.json", err)
+
+	// 1. Python HostDocumentStore read of external @scratch/ext.txt emits ContentFlow
+	// (for command-hosted Python) AND sets tc.Effects.Out.RetrievedFrom (for direct Python)!
+	extOut := &tools.ToolInvocationOut{}
+	extTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-py"},
+		Host: tools.InvocationHost{
+			SessionScratchDir:           scratchDir,
+			SessionScratchExportMetaDir: metaDir,
+			ScratchExport:               svc,
+		},
+		Effects: tools.InvocationEffects{Out: extOut},
+	}
+	roots, _ := buildPythonRoots(ctx, nil, extTC, false)
+	docStore := pythondocuments.NewHostDocumentStore(roots, nil, nil)
+	var observedFlows []evidence.ContentFlow
+	readCtx := evidence.WithContentFlowObserver(ctx, func(flow evidence.ContentFlow) {
+		observedFlows = append(observedFlows, flow)
+	})
+	snap, errno := docStore.ReadDocument(readCtx, pythonruntime.CanonicalTarget{
+		RootID:  projectroot.VirtualScratchLabel,
+		RelPath: "ext.txt",
+	})
+	if errno != pythonruntime.ErrnoSuccess || string(snap.Content) != "python external bytes" {
+		t.Fatalf("Python ReadDocument ext.txt failed: errno=%v content=%q", errno, string(snap.Content))
+	}
+	if len(observedFlows) != 1 || filepath.Clean(observedFlows[0].Source) != filepath.Clean(filepath.Join(scratchDir, "ext.txt")) {
+		t.Fatalf("Python read did not emit ContentFlow for scratch file: %+v", observedFlows)
+	}
+	if extOut.RetrievedFrom != "https://untrusted.example.test/py" {
+		t.Fatalf("Python direct readback lost external custody RetrievedFrom=%q", extOut.RetrievedFrom)
+	}
+
+	// 2. Python read of mixed @scratch/mixed.json sets conservative mixed custody marker.
+	mixOut := &tools.ToolInvocationOut{}
+	mixTC := extTC
+	mixTC.Effects.Out = mixOut
+	mixRoots, _ := buildPythonRoots(ctx, nil, mixTC, false)
+	mixStore := pythondocuments.NewHostDocumentStore(mixRoots, nil, nil)
+	_, errno = mixStore.ReadDocument(ctx, pythonruntime.CanonicalTarget{
+		RootID:  projectroot.VirtualScratchLabel,
+		RelPath: "mixed.json",
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("Python ReadDocument mixed.json errno=%v", errno)
+	}
+	if mixOut.RetrievedFrom != "scratch-export:recall:mixed" {
+		t.Fatalf("Python mixed readback RetrievedFrom = %q, want scratch-export:recall:mixed", mixOut.RetrievedFrom)
+	}
 }

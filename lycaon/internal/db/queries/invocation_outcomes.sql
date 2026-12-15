@@ -29,6 +29,7 @@ INSERT INTO invocation_outcomes (
     ?, ?, ?, ?, ?
 )
 ON CONFLICT(receipt_id) DO UPDATE SET
+    view_name = CASE WHEN invocation_outcomes.view_name = '' THEN excluded.view_name ELSE invocation_outcomes.view_name END,
     held_handle = excluded.held_handle,
     held_state = excluded.held_state,
     outcome = excluded.outcome,
@@ -38,12 +39,12 @@ ON CONFLICT(receipt_id) DO UPDATE SET
     facts_json = excluded.facts_json,
     attribution_json = excluded.attribution_json,
     continuation_json = excluded.continuation_json,
-    export_status = excluded.export_status,
-    export_rel_path = excluded.export_rel_path,
-    export_sha256 = excluded.export_sha256,
-    export_bytes = excluded.export_bytes,
-    export_error_code = excluded.export_error_code,
-    export_meta_json = excluded.export_meta_json,
+    export_status = CASE WHEN invocation_outcomes.export_status <> '' THEN invocation_outcomes.export_status ELSE excluded.export_status END,
+    export_rel_path = CASE WHEN invocation_outcomes.export_status <> '' THEN invocation_outcomes.export_rel_path ELSE excluded.export_rel_path END,
+    export_sha256 = CASE WHEN invocation_outcomes.export_status <> '' THEN invocation_outcomes.export_sha256 ELSE excluded.export_sha256 END,
+    export_bytes = CASE WHEN invocation_outcomes.export_status <> '' THEN invocation_outcomes.export_bytes ELSE excluded.export_bytes END,
+    export_error_code = CASE WHEN invocation_outcomes.export_status <> '' THEN invocation_outcomes.export_error_code ELSE excluded.export_error_code END,
+    export_meta_json = CASE WHEN invocation_outcomes.export_status <> '' THEN invocation_outcomes.export_meta_json ELSE excluded.export_meta_json END,
     updated_at = excluded.updated_at
 WHERE invocation_outcomes.held_state <> 'settled';
 

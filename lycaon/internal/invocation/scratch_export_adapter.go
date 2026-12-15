@@ -36,7 +36,7 @@ func (a *ScratchExportOutcomeAdapter) RecordExportOutcome(
 	sessionID, invocationID string,
 	outcome scratchexport.ExportOutcome,
 ) error {
-	if a == nil || a.store == nil || a.store.db == nil {
+	if a == nil || a.store == nil || a.store.database == nil {
 		return fmt.Errorf("scratch export outcome adapter is not configured")
 	}
 	sessionID = strings.TrimSpace(sessionID)
@@ -64,8 +64,9 @@ func (a *ScratchExportOutcomeAdapter) RecordExportOutcome(
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 
-	// First try updating an existing invocation_outcomes row for this exact receipt.
-	res, err := a.store.db.ExecContext(ctx, `
+	// First try updating an existing invocation_outcomes row ONLY if it has no
+	// terminal export recorded yet (first terminal export is immutable).
+	res, err := a.store.database.ExecContext(ctx, `
 		UPDATE invocation_outcomes
 		SET export_status = ?,
 		    export_rel_path = ?,
@@ -74,7 +75,7 @@ func (a *ScratchExportOutcomeAdapter) RecordExportOutcome(
 		    export_error_code = ?,
 		    export_meta_json = ?,
 		    updated_at = ?
-		WHERE receipt_id = ? AND session_id = ?`,
+		WHERE receipt_id = ? AND session_id = ? AND export_status = ''`,
 		status, relPath, sha, size, errCode, string(metaJSON), now, invocationID, sessionID,
 	)
 	if err != nil {
@@ -85,9 +86,26 @@ func (a *ScratchExportOutcomeAdapter) RecordExportOutcome(
 		return nil
 	}
 
+	// If a terminal export is already recorded for this exact occurrence, keep
+	// the first terminal export untouched (idempotent write-once semantics).
+	var existingStatus string
+	err = a.store.database.QueryRowContext(ctx, `
+		SELECT export_status
+		FROM invocation_outcomes
+		WHERE receipt_id = ? AND session_id = ?`,
+		invocationID, sessionID,
+	).Scan(&existingStatus)
+	if err == nil && strings.TrimSpace(existingStatus) != "" {
+		return nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check existing invocation_outcomes export: %w", err)
+	}
+
 	// If no invocation_outcomes row exists yet, materialize it atomically from
-	// the authoritative invocation_receipts row for this occurrence.
-	res, err = a.store.db.ExecContext(ctx, `
+	// the authoritative invocation_receipts row for this occurrence, preserving
+	// any terminal export already written by a concurrent settler.
+	res, err = a.store.database.ExecContext(ctx, `
 		INSERT INTO invocation_outcomes (
 			receipt_id, session_id, project_id, assistant_message_id, tool_call_id,
 			tool_name, view_name, args_digest, held_handle, held_state, outcome,
@@ -104,12 +122,12 @@ func (a *ScratchExportOutcomeAdapter) RecordExportOutcome(
 		FROM invocation_receipts
 		WHERE id = ? AND session_id = ?
 		ON CONFLICT(receipt_id) DO UPDATE SET
-			export_status = excluded.export_status,
-			export_rel_path = excluded.export_rel_path,
-			export_sha256 = excluded.export_sha256,
-			export_bytes = excluded.export_bytes,
-			export_error_code = excluded.export_error_code,
-			export_meta_json = excluded.export_meta_json,
+			export_status = CASE WHEN invocation_outcomes.export_status <> '' THEN invocation_outcomes.export_status ELSE excluded.export_status END,
+			export_rel_path = CASE WHEN invocation_outcomes.export_status <> '' THEN invocation_outcomes.export_rel_path ELSE excluded.export_rel_path END,
+			export_sha256 = CASE WHEN invocation_outcomes.export_status <> '' THEN invocation_outcomes.export_sha256 ELSE excluded.export_sha256 END,
+			export_bytes = CASE WHEN invocation_outcomes.export_status <> '' THEN invocation_outcomes.export_bytes ELSE excluded.export_bytes END,
+			export_error_code = CASE WHEN invocation_outcomes.export_status <> '' THEN invocation_outcomes.export_error_code ELSE excluded.export_error_code END,
+			export_meta_json = CASE WHEN invocation_outcomes.export_status <> '' THEN invocation_outcomes.export_meta_json ELSE excluded.export_meta_json END,
 			updated_at = excluded.updated_at`,
 		status, relPath, sha, size, errCode, string(metaJSON), now, now, invocationID, sessionID,
 	)
@@ -129,7 +147,7 @@ func (a *ScratchExportOutcomeAdapter) LookupExportOutcome(
 	ctx context.Context,
 	sessionID, invocationID string,
 ) (scratchexport.ExportOutcome, bool, error) {
-	if a == nil || a.store == nil || a.store.db == nil {
+	if a == nil || a.store == nil || a.store.database == nil {
 		return scratchexport.ExportOutcome{}, false, nil
 	}
 	sessionID = strings.TrimSpace(sessionID)
@@ -139,7 +157,7 @@ func (a *ScratchExportOutcomeAdapter) LookupExportOutcome(
 	}
 	var status, relPath, sha, errCode, metaJSON string
 	var size int64
-	err := a.store.db.QueryRowContext(ctx, `
+	err := a.store.database.QueryRowContext(ctx, `
 		SELECT export_status, export_rel_path, export_sha256, export_bytes, export_error_code, export_meta_json
 		FROM invocation_outcomes
 		WHERE receipt_id = ? AND session_id = ? AND export_status IN ('succeeded', 'failed')`,

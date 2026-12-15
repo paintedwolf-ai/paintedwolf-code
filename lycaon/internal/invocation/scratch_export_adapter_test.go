@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type failingFirstOutcomeAdapter struct {
@@ -203,5 +204,143 @@ func TestScratchExportSQLiteAdapterAtomicSettlementPersistenceFailureAndRestartR
 	testutil.FailErr(t, "unmarshal SQLite fallback ResponseBody", json.Unmarshal([]byte(replayed3.ResponseBody), &fb))
 	if fb.ExportError.Code != "SCRATCH_EXPORT_RECORD_TOO_LARGE" || !fb.ExportError.OperationCompleted || fb.ExportError.RerunOperation {
 		t.Fatalf("unexpected SQLite fallback export_error: %+v", fb.ExportError)
+	}
+}
+
+func TestScratchExportAdapterComposesWithOrdinarySettlementAndPreservesFirstTerminalExport(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	dbPath := filepath.Join(dataDir, "compose.db")
+	sqlDB := testdbfixture.OpenPath(t, dbPath)
+	testdbseed.InsertSession(t, sqlDB, "s1", testdbseed.DefaultProjectID)
+
+	recorder := invocation.NewSQLRecorder(sqlDB)
+	store := invocation.NewOutcomeStore(sqlDB, dataDir)
+	adapter := invocation.NewScratchExportOutcomeAdapter(store)
+	contract, ok := toolcontract.Lookup("recall")
+	if !ok {
+		t.Fatal("recall contract not declared")
+	}
+
+	beginRecall := func(msgID, callID string) (string, invocation.OutcomeTuple) {
+		t.Helper()
+		args := map[string]any{"view": "scan.findings", "save_as": callID + ".jsonl"}
+		seedAssistantToolCall(t, sqlDB, "s1", msgID, callID, "recall", 1, args)
+		rec, err := recorder.Begin(ctx, invocation.BeginParams{
+			ProjectID:          testdbseed.DefaultProjectID,
+			SessionID:          "s1",
+			AssistantMessageID: msgID,
+			ToolCallID:         callID,
+			ToolName:           "recall",
+			Contract:           contract,
+			Args:               args,
+		})
+		testutil.FailErr(t, "begin "+callID, err)
+		return rec.ID, invocation.OutcomeTuple{
+			ReceiptID:          rec.ID,
+			SessionID:          "s1",
+			ProjectID:          testdbseed.DefaultProjectID,
+			AssistantMessageID: msgID,
+			ToolCallID:         callID,
+			ToolName:           "recall",
+			ViewName:           "scan.findings",
+			ArgsDigest:         rec.ArgsDigest,
+		}
+	}
+
+	// 1. Export recorded BEFORE ordinary SettleWithOutcome on a scoped recall view:
+	// UpsertInvocationOutcome must preserve all 6 export_* columns AND update view_name!
+	r1, tuple1 := beginRecall("asst-c1", "call-c1")
+	firstBody := `{"view":"scan.findings","next_cursor":"cur-10","saved":{"path":"@scratch/c1.jsonl","format":"jsonl","bytes":42,"complete":false,"export_truncated":true}}`
+	firstReceipt := scratchexport.Receipt{
+		SavedPath: "@scratch/c1.jsonl",
+		Format:    scratchexport.FormatJSONL,
+		Bytes:     42,
+		Complete:  false,
+	}
+	firstExport := scratchexport.NewExportSuccess(firstReceipt)
+	firstExport.ResponseBody = firstBody
+	testutil.FailErr(t, "RecordExportOutcome before SettleWithOutcome", adapter.RecordExportOutcome(ctx, "s1", r1, firstExport))
+
+	_, err := store.SettleWithOutcome(ctx, invocation.SettleParams{
+		ReceiptID: r1,
+		Status:    api.InvocationStatusCompleted,
+	}, invocation.OutcomeRecord{
+		Tuple:             tuple1,
+		ToolResultOutcome: api.ToolResultOutcomeCompleted,
+		FactsJSON:         `{"source":"scan.findings"}`,
+	}, []byte(firstBody))
+	testutil.FailErr(t, "SettleWithOutcome after export", err)
+
+	// Duplicate SettleWithOutcome must NOT clobber export fields or view_name.
+	_, err = store.SettleWithOutcome(ctx, invocation.SettleParams{
+		ReceiptID: r1,
+		Status:    api.InvocationStatusCompleted,
+	}, invocation.OutcomeRecord{
+		Tuple:             tuple1,
+		ToolResultOutcome: api.ToolResultOutcomeCompleted,
+		FactsJSON:         `{"source":"scan.findings"}`,
+	}, []byte(firstBody))
+	testutil.FailErr(t, "duplicate SettleWithOutcome", err)
+
+	// Attempting to overwrite first terminal success with a failure must be ignored.
+	testutil.FailErr(t, "second RecordExportOutcome (failure after success)", adapter.RecordExportOutcome(ctx, "s1", r1, scratchexport.ExportOutcome{
+		Destination:  "@scratch/c1.jsonl",
+		Succeeded:    false,
+		ErrorCode:    "SCRATCH_EXPORT_EXISTS",
+		ErrorDetail:  "should not overwrite terminal success",
+		ResponseBody: `{"error":"overwrite"}`,
+	}))
+
+	// Restart lookup via fresh OutcomeStore + adapter verifies tuple, view_name, facts, and first terminal export!
+	freshStore := invocation.NewOutcomeStore(sqlDB, dataDir)
+	freshAdapter := invocation.NewScratchExportOutcomeAdapter(freshStore)
+	loaded1, err := freshStore.LoadByTuple(ctx, tuple1, allowOutcomeAuth)
+	testutil.FailErr(t, "freshStore.LoadByTuple after restart", err)
+	if loaded1.Record.Tuple.ViewName != "scan.findings" || loaded1.Record.ExportStatus != "succeeded" || loaded1.Record.ExportPath != "@scratch/c1.jsonl" {
+		t.Fatalf("ordinary settlement clobbered view_name or export fields: %+v", loaded1.Record)
+	}
+	if loaded1.Record.FactsJSON != `{"source":"scan.findings"}` || string(loaded1.Body) != firstBody {
+		t.Fatalf("facts or bounded response lost: facts=%q body=%q", loaded1.Record.FactsJSON, string(loaded1.Body))
+	}
+	exp1, ok1, err := freshAdapter.LookupExportOutcome(ctx, "s1", r1)
+	testutil.FailErr(t, "freshAdapter.LookupExportOutcome", err)
+	if !ok1 || !exp1.Succeeded || exp1.ResponseBody != firstBody {
+		t.Fatalf("first terminal success not preserved: ok=%v exp=%+v", ok1, exp1)
+	}
+
+	// 2. Late export failure recorded AFTER ordinary SettleWithOutcome, then a
+	// second RecordExportOutcome attempting to replace it with success:
+	// first terminal failure must stay immutable!
+	r2, tuple2 := beginRecall("asst-c2", "call-c2")
+	lateFailBody := `{"view":"scan.findings","export_error":{"code":"SCRATCH_EXPORT_QUOTA_EXCEEDED","operation_completed":true,"rerun_operation":false}}`
+	_, err = store.SettleWithOutcome(ctx, invocation.SettleParams{
+		ReceiptID: r2,
+		Status:    api.InvocationStatusCompleted,
+	}, invocation.OutcomeRecord{
+		Tuple:             tuple2,
+		ToolResultOutcome: api.ToolResultOutcomeCompleted,
+		FactsJSON:         `{"source":"scan.findings","late_fail":true}`,
+	}, []byte(lateFailBody))
+	testutil.FailErr(t, "SettleWithOutcome before late failure export", err)
+
+	testutil.FailErr(t, "RecordExportOutcome late failure", adapter.RecordExportOutcome(ctx, "s1", r2, scratchexport.ExportOutcome{
+		Destination:  "@scratch/c2.jsonl",
+		Succeeded:    false,
+		ErrorCode:    "SCRATCH_EXPORT_QUOTA_EXCEEDED",
+		ErrorDetail:  "quota exceeded",
+		ResponseBody: lateFailBody,
+	}))
+	testutil.FailErr(t, "second RecordExportOutcome (success after failure)", adapter.RecordExportOutcome(ctx, "s1", r2, scratchexport.ExportOutcome{
+		Destination:  "@scratch/c2.jsonl",
+		Succeeded:    true,
+		Receipt:      &scratchexport.Receipt{SavedPath: "@scratch/c2.jsonl", Format: scratchexport.FormatJSONL, Bytes: 10, Complete: true},
+		ResponseBody: `{"saved":{"path":"@scratch/c2.jsonl"}}`,
+	}))
+
+	exp2, ok2, err := freshAdapter.LookupExportOutcome(ctx, "s1", r2)
+	testutil.FailErr(t, "freshAdapter.LookupExportOutcome late failure", err)
+	if !ok2 || exp2.Succeeded || exp2.ErrorCode != "SCRATCH_EXPORT_QUOTA_EXCEEDED" || exp2.ResponseBody != lateFailBody {
+		t.Fatalf("first terminal failure was overwritten: ok=%v exp=%+v", ok2, exp2)
 	}
 }

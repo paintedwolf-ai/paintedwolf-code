@@ -98,6 +98,40 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 		}
 		leases.After = []string{liveViewsRecovery.Name}
 	}
+	if b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.ToolContext != nil {
+		if scratchExport := b.sessions.Manager.ToolContext.ScratchExport(); scratchExport != nil {
+			scratchExportRecovery := bootrecovery.Entry{
+				Name: "scratch-export-intents", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+				After: append([]string(nil), leases.After...),
+				Run: func(ctx context.Context) error {
+					sessionIDs, err := b.listSessionIDs(ctx)
+					if err != nil {
+						return err
+					}
+					for _, id := range sessionIDs {
+						if err := ctx.Err(); err != nil {
+							return err
+						}
+						scratchDir, metaDir, exists, err := b.existingScratchExportDirectories(ctx, id)
+						if err != nil {
+							return fmt.Errorf("scratch export recovery for session %q: %w", id, err)
+						}
+						if !exists || scratchDir == "" || metaDir == "" {
+							continue
+						}
+						if _, err := scratchExport.Recover(ctx, metaDir, scratchDir, id); err != nil {
+							return fmt.Errorf("scratch export recovery for session %q: %w", id, err)
+						}
+					}
+					return nil
+				},
+			}
+			if err := b.registerRecovery(scratchExportRecovery); err != nil {
+				return err
+			}
+			leases.After = []string{scratchExportRecovery.Name}
+		}
+	}
 	return b.registerRecovery(leases)
 }
 
@@ -159,6 +193,13 @@ func (b *serveBuilder) existingProgramOutputDirectory(ctx context.Context, sessi
 		return "", false, fmt.Errorf("session execution manager unavailable")
 	}
 	return b.sessions.Manager.Runner.Execution.ExistingSessionOutputDir(ctx, sessionID)
+}
+
+func (b *serveBuilder) existingScratchExportDirectories(ctx context.Context, sessionID string) (string, string, bool, error) {
+	if b == nil || b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Runner == nil || b.sessions.Manager.Runner.Execution == nil {
+		return "", "", false, fmt.Errorf("session execution manager unavailable")
+	}
+	return b.sessions.Manager.Runner.Execution.ExistingSessionScratchExportDirs(ctx, sessionID)
 }
 
 func (b *serveBuilder) programOutputDirectory(ctx context.Context, sessionID string) (string, error) {
