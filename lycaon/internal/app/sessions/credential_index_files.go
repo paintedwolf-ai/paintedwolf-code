@@ -111,6 +111,7 @@ type credentialScanner struct {
 	onAnchoredHook     func(stage, rel string)
 	onSpellingRetained func(retained int)
 	reportWork         func(*credentialRoot, uint64)
+	leaseParent        func() *descriptors.Lease
 	newBatch           func(*credentialRoot, *credentialStepStats) *credentialBatch
 }
 
@@ -122,6 +123,7 @@ func (i *credentialIndex) scanner() credentialScanner {
 		onAnchoredHook:     i.onAnchoredHook,
 		onSpellingRetained: i.onSpellingRetained,
 		reportWork:         i.reportWorkUnit,
+		leaseParent:        leaseWalkParent,
 		newBatch:           i.newCredentialBatch,
 	}
 }
@@ -238,7 +240,7 @@ func (s credentialScanner) scanWithCache(ctx context.Context, root *credentialRo
 				return qualifyAnchoredPathError(dirRel, checkErr)
 			}
 			if !private {
-				if err := s.walkAnchoredDir(ctx, root, target.dirRoot, target.dirInfo, dirRel, dirAbs, batch, stats, seen, walkedDirs, &seeds, flushSeeds); err != nil {
+				if err := s.walkAnchoredDir(ctx, root, walkDirectory{root: target.dirRoot, info: target.dirInfo}, dirRel, dirAbs, batch, stats, seen, walkedDirs, &seeds, flushSeeds); err != nil {
 					return err
 				}
 			}
@@ -462,18 +464,9 @@ func openVerifiedChildDir(parent *os.Root, seg string) (*os.Root, fs.FileInfo, e
 // Callers must compare the opened directory to the returned Lstat identity
 // before use. A walk can share that check with opening its listing handle.
 func openChildDirForWalk(parent *os.Root, seg string, hook func(stage, segment string)) (*os.Root, fs.FileInfo, error) {
-	if seg == ".git" {
-		return nil, nil, errCredentialIdentityMismatch
-	}
-	lstatInfo, err := parent.Lstat(seg)
+	lstatInfo, err := checkedChildDir(parent, seg, hook)
 	if err != nil {
 		return nil, nil, err
-	}
-	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.IsDir() {
-		return nil, nil, errCredentialIdentityMismatch
-	}
-	if hook != nil {
-		hook("before_open_directory", seg)
 	}
 	childRoot, err := parent.OpenRoot(fspath.DirectoryRootPath(seg))
 	if err != nil {
@@ -494,8 +487,7 @@ type childDirEntry struct {
 func (s credentialScanner) walkAnchoredDir(
 	ctx context.Context,
 	root *credentialRoot,
-	dirRoot *os.Root,
-	expectedInfo fs.FileInfo,
+	dir walkDirectory,
 	rel, abs string,
 	batch *credentialBatch,
 	stats *credentialStepStats,
@@ -504,15 +496,19 @@ func (s credentialScanner) walkAnchoredDir(
 	seeds *[]repochange.WatchDirectory,
 	flushSeeds func(),
 ) error {
+	defer dir.close()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	dirFile, openInfo, err := openVerifiedDir(dirRoot, expectedInfo)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+	if dir.listing == nil {
+		file, info, err := openVerifiedDir(dir.root, dir.info)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return qualifyAnchoredPathError(rel, err)
 		}
-		return qualifyAnchoredPathError(rel, err)
+		dir.listing, dir.info = listingHandle(file), info
 	}
 	root.directories.Add(1)
 	root.counts.totalDirectories.Add(1)
@@ -522,21 +518,19 @@ func (s credentialScanner) walkAnchoredDir(
 	if s.onAnchoredHook != nil {
 		s.onAnchoredHook("before_seed", rel)
 	}
-	if err := s.seedAnchoredDirectory(ctx, root, openInfo, abs, stats, seeds, flushSeeds); err != nil {
-		_ = dirFile.Close()
+	if err := s.seedAnchoredDirectory(ctx, root, dir.info, abs, stats, seeds, flushSeeds); err != nil {
 		return err
 	}
 	if s.onAnchoredHook != nil {
 		s.onAnchoredHook("before_list", rel)
 	}
-	dirFile = listingHandle(dirFile)
-	subdirs, err := s.streamAnchoredDirEntries(ctx, root, dirRoot, dirFile, rel, abs, batch, stats, seen)
-	_ = dirFile.Close()
+	subdirs, err := s.streamAnchoredDirEntries(ctx, root, &dir, rel, abs, batch, stats, seen)
+	dir.closeListing()
 	if err != nil {
 		return err
 	}
 	walkedDirs[rel] = true
-	return s.descendAnchoredSubdirs(ctx, root, dirRoot, subdirs, batch, stats, seen, walkedDirs, seeds, flushSeeds)
+	return s.descendAnchoredSubdirs(ctx, root, &dir, rel, subdirs, batch, stats, seen, walkedDirs, seeds, flushSeeds)
 }
 
 func openVerifiedDir(dirRoot *os.Root, expectedInfo fs.FileInfo) (*os.File, fs.FileInfo, error) {
@@ -544,6 +538,10 @@ func openVerifiedDir(dirRoot *os.Root, expectedInfo fs.FileInfo) (*os.File, fs.F
 	if err != nil {
 		return nil, nil, err
 	}
+	return verifyWalkListing(dirFile, expectedInfo)
+}
+
+func verifyWalkListing(dirFile *os.File, expectedInfo fs.FileInfo) (*os.File, fs.FileInfo, error) {
 	openInfo, err := dirFile.Stat()
 	if err != nil {
 		_ = dirFile.Close()
@@ -559,8 +557,7 @@ func openVerifiedDir(dirRoot *os.Root, expectedInfo fs.FileInfo) (*os.File, fs.F
 func (s credentialScanner) streamAnchoredDirEntries(
 	ctx context.Context,
 	root *credentialRoot,
-	dirRoot *os.Root,
-	dirFile *os.File,
+	dir *walkDirectory,
 	rel, abs string,
 	batch *credentialBatch,
 	stats *credentialStepStats,
@@ -571,12 +568,12 @@ func (s credentialScanner) streamAnchoredDirEntries(
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		entries, readErr := dirFile.ReadDir(credentialDirReadBatch)
+		entries, readErr := dir.listing.ReadDir(credentialDirReadBatch)
 		for _, entry := range entries {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			child, err := s.processAnchoredEntry(ctx, root, dirRoot, rel, abs, entry, batch, stats, seen)
+			child, err := s.processAnchoredEntry(ctx, root, dir, rel, abs, entry, batch, stats, seen)
 			if err != nil {
 				return nil, err
 			}
@@ -599,7 +596,7 @@ func (s credentialScanner) streamAnchoredDirEntries(
 func (s credentialScanner) processAnchoredEntry(
 	ctx context.Context,
 	root *credentialRoot,
-	dirRoot *os.Root,
+	dir *walkDirectory,
 	rel, abs string,
 	entry fs.DirEntry,
 	batch *credentialBatch,
@@ -621,7 +618,10 @@ func (s credentialScanner) processAnchoredEntry(
 	} else if !mode.IsRegular() || !isCredentialCandidatePath(entryRel) {
 		return childDirEntry{}, nil
 	}
-	private, checkErr := repochange.IsPrivateCredentialEntry(dirRoot, root.path, entryRel)
+	if err := dir.ensureRoot(); err != nil {
+		return childDirEntry{}, qualifyAnchoredPathError(rel, err)
+	}
+	private, checkErr := repochange.IsPrivateCredentialEntry(dir.root, root.path, entryRel)
 	if checkErr != nil {
 		return childDirEntry{}, qualifyAnchoredPathError(entryRel, checkErr)
 	}
@@ -631,7 +631,7 @@ func (s credentialScanner) processAnchoredEntry(
 	if mode.IsDir() {
 		return childDirEntry{name: name, rel: entryRel, abs: filepath.Join(abs, name)}, nil
 	}
-	observed, fileErr := s.readAnchoredFile(ctx, root, dirRoot, name, entryRel, nil, batch)
+	observed, fileErr := s.readAnchoredFile(ctx, root, dir.root, name, entryRel, nil, batch)
 	if fileErr != nil {
 		return childDirEntry{}, fileErr
 	}
@@ -660,7 +660,8 @@ func (i *credentialIndex) reportWorkUnit(root *credentialRoot, delta uint64) {
 func (s credentialScanner) descendAnchoredSubdirs(
 	ctx context.Context,
 	root *credentialRoot,
-	dirRoot *os.Root,
+	dir *walkDirectory,
+	rel string,
 	subdirs []childDirEntry,
 	batch *credentialBatch,
 	stats *credentialStepStats,
@@ -669,19 +670,31 @@ func (s credentialScanner) descendAnchoredSubdirs(
 	seeds *[]repochange.WatchDirectory,
 	flushSeeds func(),
 ) error {
+	if len(subdirs) == 0 || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var parent *os.File
+	if lease := s.leaseParent(); lease != nil {
+		defer lease.Release()
+		file, _, err := openVerifiedDir(dir.root, dir.info)
+		if err != nil {
+			return qualifyAnchoredPathError(rel, err)
+		}
+		defer func() { _ = file.Close() }()
+		parent = file
+	}
 	for _, child := range subdirs {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		childRoot, childInfo, err := openChildDirForWalk(dirRoot, child.name, s.onAnchoredHook)
+		childDir, err := openWalkDirectory(dir.root, parent, child.name, s.onAnchoredHook)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
 			return qualifyAnchoredPathError(child.rel, err)
 		}
-		walkErr := s.walkAnchoredDir(ctx, root, childRoot, childInfo, child.rel, child.abs, batch, stats, seen, walkedDirs, seeds, flushSeeds)
-		_ = childRoot.Close()
+		walkErr := s.walkAnchoredDir(ctx, root, childDir, child.rel, child.abs, batch, stats, seen, walkedDirs, seeds, flushSeeds)
 		if walkErr != nil {
 			return walkErr
 		}

@@ -45,3 +45,27 @@ func duplicateListing(dir *os.File, lease *descriptors.Lease) *os.File {
 	_ = dir.Close()
 	return listing
 }
+
+// Reserve one additional parent descriptor during descent, after closing
+// the listing (and Darwin's DIR stream). With no capacity, use Root only.
+func leaseWalkParent() *descriptors.Lease {
+	lease, _ := descriptors.Process().TryAcquire(descriptors.Scan, 1)
+	return lease
+}
+
+// name has already been validated as a single non-dot component.
+// The opened handle must match the non-following Lstat before enumeration.
+func openChildListing(parent *os.File, name string) (*os.File, error) {
+	// O_DIRECTORY rejects FIFO replacements. Setting O_NONBLOCK on the
+	// descriptor would make os.NewFile register directories for polling.
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "openat", Path: name, Err: err}
+	}
+	file := os.NewFile(uintptr(fd), name)
+	if file == nil {
+		_ = unix.Close(fd)
+		return nil, os.ErrInvalid
+	}
+	return file, nil
+}
