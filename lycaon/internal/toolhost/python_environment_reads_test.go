@@ -607,8 +607,8 @@ func TestInstalledProgramScratchReadAndOpaqueSubprocessCustody(t *testing.T) {
 func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T) {
 	ctx := t.Context()
 	f := newComposedProgramFixture(t)
-	scratchDir := t.TempDir()
-	outputDir := t.TempDir()
+	scratchDir := f.ScratchDir
+	outputDir := f.OutputDir
 	metaDir := t.TempDir()
 	stateRoot := t.TempDir()
 	views := outputviews.New(f.Database, stateRoot, 2<<20)

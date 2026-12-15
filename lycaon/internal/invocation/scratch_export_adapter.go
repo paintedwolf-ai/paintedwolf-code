@@ -114,7 +114,7 @@ func (a *ScratchExportOutcomeAdapter) RecordExportOutcome(
 			export_bytes, export_error_code, export_meta_json, created_at, updated_at
 		)
 		SELECT
-			id, session_id, project_id, assistant_message_id, tool_call_id,
+			id, session_id, project_id, COALESCE(assistant_message_id, ''), COALESCE(tool_call_id, ''),
 			tool_name, '', args_digest, '', '', 'completed',
 			'', '', 0, '', '',
 			'', ?, ?, ?,

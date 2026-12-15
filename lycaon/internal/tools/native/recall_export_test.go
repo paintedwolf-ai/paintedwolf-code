@@ -17,10 +17,12 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -231,6 +233,7 @@ func TestA8LiveGenerationOverwriteConsumingRecallJobOutput(t *testing.T) {
 	testdbseed.InsertSession(t, sqlDB, "sess-a8-live", testdbseed.DefaultProjectID)
 
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	bg.SetLiveOutputSink(&parityLiveOutputSink{dirs: map[string]string{"sess-a8-live": outputRoot}})
 	t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
 
