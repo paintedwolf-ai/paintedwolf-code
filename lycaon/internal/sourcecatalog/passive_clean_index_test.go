@@ -3,6 +3,7 @@ package sourcecatalog
 import (
 	"context"
 	"errors"
+	"math"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,16 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
+
+// passiveWatchWait delegates deadlock protection to the test harness. A
+// successful wait still requires actual delivery or index readiness. With
+// -timeout=0 the caller's context controls cancellation.
+func passiveWatchWait(t *testing.T) time.Duration {
+	if deadline, ok := t.Deadline(); ok {
+		return time.Until(deadline)
+	}
+	return time.Duration(math.MaxInt64)
+}
 
 func indexStoreCount(cat *Catalog) int {
 	cat.Trees.mu.Lock()
@@ -256,7 +267,7 @@ func checkPassiveDirtyEdit(t *testing.T) {
 	writeDeclFile(t, root.Path, "a.go", "DECL function NewName\n")
 	// Drain the real edit before signaling the explicit invalidation. A
 	// delayed observer would correctly revoke the rebuilt warm result.
-	if status := repochange.SettleRootStatus(t.Context(), root.Path, 5*time.Second); status != repochange.SettleQuiet {
+	if status := repochange.SettleRootStatus(t.Context(), root.Path, passiveWatchWait(t)); status != repochange.SettleQuiet {
 		t.Fatalf("settle dirty edit watcher delivery: %v", status)
 	}
 	repochange.Advance(root.Path)
@@ -348,14 +359,14 @@ func checkPassiveRevokedAuthority(t *testing.T) {
 }
 
 func checkPassiveReplacement(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-detach")
 	writeDeclFile(t, root.Path, "a.go", "DECL function DetachedSym\n")
 	startWatch()
 
 	// Build a ready tree-index store first.
 	testutil.WaitFor(t, "ready watched index before detach", func() bool {
-		r, _, oErr := cat.Trees.OpenIndex(ctx, "p-detach", root, 2*time.Second)
+		r, _, oErr := cat.Trees.OpenIndex(ctx, "p-detach", root, passiveWatchWait(t))
 		if oErr != nil || r == nil {
 			return false
 		}
@@ -453,7 +464,7 @@ func checkPassiveReplacement(t *testing.T) {
 }
 
 func TestPassiveOpenReadyIndexIndependentCatalogDiscoveryBeforeAndAfter(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("declaration lookups before OpenIndex and OpenPathCandidates", func(t *testing.T) {
 		cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-before")
@@ -476,7 +487,7 @@ func TestPassiveOpenReadyIndexIndependentCatalogDiscoveryBeforeAndAfter(t *testi
 
 		// Independent catalog discovery starts and completes normally afterward.
 		testutil.WaitFor(t, "OpenIndex completes after declaration lookups", func() bool {
-			r, _, oErr := cat.Trees.OpenIndex(ctx, "p-before", root, 2*time.Second)
+			r, _, oErr := cat.Trees.OpenIndex(ctx, "p-before", root, passiveWatchWait(t))
 			if oErr != nil || r == nil {
 				return false
 			}
@@ -485,7 +496,7 @@ func TestPassiveOpenReadyIndexIndependentCatalogDiscoveryBeforeAndAfter(t *testi
 			return pErr == nil && p.Clean() && len(frontier) == 0
 		})
 
-		it, _, err := cat.Trees.OpenPathCandidates(ctx, "p-before", root, 2*time.Second, PathCandidateQuery{
+		it, _, err := cat.Trees.OpenPathCandidates(ctx, "p-before", root, passiveWatchWait(t), PathCandidateQuery{
 			Scope: FileScope{IncludeHidden: true},
 			Kinds: []EntryKind{EntryKindRegular},
 		})
@@ -525,7 +536,7 @@ func TestPassiveOpenReadyIndexIndependentCatalogDiscoveryBeforeAndAfter(t *testi
 		startWatch()
 
 		testutil.WaitFor(t, "OpenIndex completes before declaration lookups", func() bool {
-			r, _, oErr := cat.Trees.OpenIndex(ctx, "p-after", root, 2*time.Second)
+			r, _, oErr := cat.Trees.OpenIndex(ctx, "p-after", root, passiveWatchWait(t))
 			if oErr != nil || r == nil {
 				return false
 			}
@@ -547,7 +558,7 @@ func TestPassiveOpenReadyIndexIndependentCatalogDiscoveryBeforeAndAfter(t *testi
 				cold.Incomplete, cold.TreeWalks, cold.FilesScanned, cold.Rows)
 		}
 
-		it, _, err := cat.Trees.OpenPathCandidates(ctx, "p-after", root, 2*time.Second, PathCandidateQuery{
+		it, _, err := cat.Trees.OpenPathCandidates(ctx, "p-after", root, passiveWatchWait(t), PathCandidateQuery{
 			Scope: FileScope{IncludeHidden: true},
 			Kinds: []EntryKind{EntryKindRegular},
 		})
@@ -617,7 +628,7 @@ func TestPassiveOpenReadyIndexInvalidationRacingPublicationNeverResurrectsProof(
 
 	// Only after rejection, let the real observer finish its own invalidation
 	// before rebuilding. A later observer would correctly revoke recovery.
-	if status := repochange.SettleRootStatus(t.Context(), root.Path, 5*time.Second); status != repochange.SettleQuiet {
+	if status := repochange.SettleRootStatus(t.Context(), root.Path, passiveWatchWait(t)); status != repochange.SettleQuiet {
 		t.Fatalf("settle publication race edit: %v", status)
 	}
 	// Next EnumerateDeclarations must NOT hit the fast warm path; it re-walks and sees RacedSym.
@@ -951,15 +962,21 @@ func TestPassiveNestedDeclarationProofTracksBothEpochs(t *testing.T) {
 }
 
 func checkNestedDeclarationProof(t *testing.T, existing bool) {
-	t.Helper()
 	cat, root, start := newTestCatalogWithWatch(t, "parent")
-	writeDeclFile(t, root.Path, "nested/a.go", "DECL function Symbol\n")
+	writeDeclFile(t, root.Path, "nested/a.go", "DECL function Initial\n")
 	start()
+	// Exercise the real parent watcher before testing ordered epochs. Its
+	// callbacks must drain before a lookup can assert a stable warm proof.
+	before := repochange.CurrentEpoch(root.Path)
+	writeDeclFile(t, root.Path, "nested/a.go", "DECL function Symbol\n")
+	if status := repochange.SettleRootStatus(t.Context(), root.Path, passiveWatchWait(t)); status != repochange.SettleQuiet || repochange.EpochCurrent(root.Path, before) {
+		t.Fatalf("nested edit did not settle with an advanced parent epoch: status=%v before=%+v after=%+v", status, before, repochange.CurrentEpoch(root.Path))
+	}
 	inner := Root{ID: "nested", Path: filepath.Join(root.Path, "nested"), Within: root.Path}
 	q := DeclarationQuery{Root: inner, ProjectID: "nested-project", Name: "Symbol", Extractor: &stubDeclExtractor{version: "nested-v1"}}
 	if existing {
 		testutil.WaitFor(t, "nested catalog ready", func() bool {
-			idx, _, e := cat.Trees.OpenIndex(t.Context(), q.ProjectID, inner, 2*time.Second)
+			idx, _, e := cat.Trees.OpenIndex(t.Context(), q.ProjectID, inner, passiveWatchWait(t))
 			if idx == nil || e != nil {
 				return false
 			}
@@ -985,7 +1002,19 @@ func checkNestedDeclarationProof(t *testing.T, existing bool) {
 		}
 	}
 	lookup(1)
-	for _, path := range []string{root.Path, inner.Path} {
+	// A parent change can advance the epoch first, then deliver its
+	// observer invalidation after a new proof has already been published.
+	// Each phase must revoke both the pinned summary and in-flight rows.
+	for _, phase := range []struct {
+		name       string
+		invalidate func()
+	}{
+		{"parent advance", func() { repochange.Advance(root.Path) }},
+		{"late parent delivery", func() { cat.InvalidateRoot(root.Path, "nested/a.go") }},
+		{"nested advance", func() { repochange.Advance(inner.Path) }},
+		{"late nested delivery", func() { cat.InvalidateRoot(inner.Path, "a.go") }},
+	} {
+		t.Log(phase.name)
 		lookup(0)
 		summaryQ := q
 		summaryQ.Name, summaryQ.Prefix = "", "Sym"
@@ -1001,18 +1030,17 @@ func checkNestedDeclarationProof(t *testing.T, existing bool) {
 		charges := 0
 		q.RowBudget = func(int64) error {
 			charges++
-			// Advance is visible before any observer delivers invalidation.
-			repochange.Advance(path)
+			phase.invalidate()
 			return nil
 		}
 		r, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
 		current := snap.Revalidate(t.Context())
 		snap.Close()
 		if current {
-			t.Fatal("nested summary survived an epoch change")
+			t.Fatal("nested summary survived invalidation")
 		}
 		if !errors.Is(err, pagedview.ErrExpired) || len(r.Rows) != 0 || charges != 1 {
-			t.Fatalf("advanced %s: rows=%v err=%v charges=%d", path, r.Rows, err, charges)
+			t.Fatalf("%s: rows=%v err=%v charges=%d", phase.name, r.Rows, err, charges)
 		}
 		q.RowBudget = nil
 		lookup(1)
@@ -1026,6 +1054,9 @@ func checkNestedDeclarationProof(t *testing.T, existing bool) {
 	writeDeclFile(t, inner.Path, "a.go", "\nDECL function Symbol\n")
 	wantLine = 2
 	repochangetest.Watch(t, root.Path)
+	if status := repochange.SettleRootStatus(t.Context(), root.Path, passiveWatchWait(t)); status != repochange.SettleQuiet {
+		t.Fatalf("settle replacement watcher: %v", status)
+	}
 	lookup(1)
 	lookup(0)
 	// A nested root cannot borrow coverage from another attached watcher.
