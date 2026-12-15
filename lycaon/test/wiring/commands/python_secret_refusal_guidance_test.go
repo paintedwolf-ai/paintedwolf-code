@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,8 +14,11 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
@@ -84,25 +86,28 @@ func TestPythonSecretRefusalReadoutsAtBothEntries(t *testing.T) {
 					step = wiring.CitableStep{Command: "pytest -q test_refusal.py"}
 				}
 				out := runRecordSteps(t, run, step)[0]
-				if calls.Load() != 0 || !strings.Contains(out.Content, probe.code) || !strings.Contains(out.Content, probe.phrase) {
-					t.Errorf("refusal should report %s and %q with zero deliveries: code=%v phrase=%v calls=%d", probe.code, probe.phrase, strings.Contains(out.Content, probe.code), strings.Contains(out.Content, probe.phrase), calls.Load())
+				if calls.Load() != 0 || !strings.Contains(out.Content, probe.code) {
+					t.Errorf("expected %s with zero deliveries, got code=%v calls=%d", probe.code, strings.Contains(out.Content, probe.code), calls.Load())
+				}
+				feedback := out.Content
+				if tool == "command" {
+					_, body := hostmarker.SplitEvidenceHandleTag(out.Content)
+					result, suffix, ok := toolpresentation.DecodeCommandResult(body, out.CommandProgram)
+					if !ok || result.Refusal == nil || result.Refusal.Code != probe.code {
+						t.Fatalf("expected a receipt-bound refusal for %s", probe.code)
+					}
+					if suffix != "" && !strings.HasPrefix(strings.TrimSpace(suffix), hostmarker.GuidanceBlockOpen) {
+						t.Fatal("unexpected data after command result")
+					}
+					feedback = result.Refusal.Feedback
+				} else if probe.name == "unmatched" {
+					_, feedback, _ = strings.Cut(out.Content, "\nRejected: ")
+					feedback = "Rejected: " + feedback
+				}
+				if !strings.Contains(feedback, probe.phrase) {
+					t.Errorf("caller feedback omitted correction for %s", probe.code)
 				}
 				if probe.name == "unmatched" {
-					var feedback string
-					if tool == "command" {
-						_, body, _ := strings.Cut(out.Content, "\n")
-						var result struct {
-							Refusal struct{ Feedback string }
-						}
-						testutil.FailErr(t, "decode command response", json.Unmarshal([]byte(body), &result))
-						feedback = result.Refusal.Feedback
-					} else {
-						_, feedback, _ = strings.Cut(out.Content, "\nRejected: ")
-						feedback = "Rejected: " + feedback
-					}
-					if !strings.Contains(feedback, probe.phrase) {
-						t.Error("caller feedback omitted the URL correction")
-					}
 					t.Logf("Malformed URL caller feedback:\n%s", feedback)
 					log, err := os.ReadFile(filepath.Join(os.Getenv("LYCAON_CONFIG_DIR"), "portable-python", "receipts", "admissions.jsonl"))
 					testutil.FailErr(t, "read persisted admissions", err)
