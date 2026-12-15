@@ -14,11 +14,11 @@ func TestCodeScanStatusActiveOnlyBeforeSettlement(t *testing.T) {
 	testutil.FailErr(t, "enumerate CodeScanStatus", err)
 	for _, status := range statuses {
 		want := status == api.CodeScanStatusPending || status == api.CodeScanStatusRunning
-		if status.Active() != want {
-			t.Errorf("%q active=%v", status, status.Active())
+		if status.IsActive() != want {
+			t.Errorf("%q active=%v", status, status.IsActive())
 		}
 	}
-	if api.CodeScanStatus("undeclared").Active() {
+	if api.CodeScanStatus("undeclared").IsActive() {
 		t.Fatal("an undeclared scan status must not hold the host awake")
 	}
 }
