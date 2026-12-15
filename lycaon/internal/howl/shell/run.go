@@ -200,8 +200,17 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	if s.reader != nil {
 		return s.reader.consume(ctx, rows, deps)
 	}
-	out, err := s.opts.render(ctx, rows, maxOutput-s.bytes, maxRows-s.delivered, func(b []byte) error { return s.emit(ctx, deps, b) })
-	if err != nil {
+	delivery := rowDelivery{
+		emit: func(b []byte) error { return s.emit(ctx, deps, b) },
+		reserve: func() (func(), error) {
+			return s.store.in.Budget.Reserve(ctx, s.store.leases["main"].RootID, deliveryBytes)
+		},
+	}
+	defer delivery.close()
+	out, err := s.opts.render(ctx, rows, maxOutput-s.bytes, maxRows-s.delivered, &delivery)
+	// Stream all completed rows, including a final partial batch or JSON
+	// terminator. A failed write is never retried by flush.
+	if err = errors.Join(err, delivery.flush()); err != nil {
 		return err
 	}
 	s.delivered += out.rows
