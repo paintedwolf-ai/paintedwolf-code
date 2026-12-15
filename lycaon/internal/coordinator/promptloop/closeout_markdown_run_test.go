@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -60,7 +61,7 @@ type markdownRun struct {
 // The fixture redacts stored output against a fixed evidence ledger.
 func newMarkdownRun(t *testing.T, completions ...*modelcall.Completion) *markdownRun {
 	t.Helper()
-	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	r := &markdownRun{store: storetest.New(t, "project")}
 	session, err := r.store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "project")
 	testutil.FailErr(t, "create session", err)
