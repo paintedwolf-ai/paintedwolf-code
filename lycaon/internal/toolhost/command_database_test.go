@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -140,6 +141,8 @@ SQL
 			`mv "$db" renamed`,
 			`mv ./root.db "$db/root.db"`,
 			`ln -s ./root.db "$db/symlink"`,
+			`ln ./root.db "$db/hardlink"`,
+			`ln -sr "$db/root.db" relative-link`,
 			`rm "$db/root.db"`,
 			`mkdir "$db/unknown"`,
 			`touch "$db/root.db-shm"`,
@@ -147,7 +150,7 @@ SQL
 			`sed -i 's/a/b/g' "$db/root.db"`,
 		}},
 		{"COMMAND_NATIVE_FORM_UNSUPPORTED", []string{
-			`ln ./root.db "$db/hardlink"`,
+			`ln ./root.db ./ordinary-hardlink`,
 		}},
 	} {
 		for _, source := range group.scripts {
@@ -165,14 +168,25 @@ SQL
 	if err != nil || len(entries) != 0 {
 		t.Fatal("protected namespace changed", entries, err)
 	}
-	if _, err = os.Lstat(filepath.Join(f.Dir, "copied.db")); !os.IsNotExist(err) {
-		t.Fatal("copied protected bytes", err)
+	for _, name := range []string{"copied.db", "ordinary-hardlink", "relative-link"} {
+		if _, err = os.Lstat(filepath.Join(f.Dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("refused operation published %s: %v", name, err)
+		}
 	}
 	var launches int
 	testutil.FailErr(t, "managed isolation", f.Database.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_executions WHERE operation_id='command' OR native_gap_json != ''`).Scan(&launches))
 	if launches != 0 {
 		t.Fatal("managed invocation reached a device gap", launches)
 	}
+	checkOrdinarySQLiteOwner(t, f, ordinary, original)
+}
+
+// Compare one actual project database with and without the virtual folder.
+// The host process owner and file bytes must be identical on both paths.
+func checkOrdinarySQLiteOwner(t *testing.T, f *programtest.Fixture, ordinary string, original []byte) {
+	t.Helper()
+	ctx := t.Context()
+	var launches int
 	before := f.Executions(t)["sqlite3"]
 	const query = `sqlite3 -readonly ./root.db 'SELECT marker FROM ordinary'`
 	invoke := func() (int, string, bool) {

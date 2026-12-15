@@ -54,7 +54,7 @@ func TestDeliveryWorkAndByteBoundaries(t *testing.T) {
 				}
 			}
 			q := fmt.Sprintf("WITH RECURSIVE t(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM t WHERE x<%d) SELECT 7 FROM t", n)
-			r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mode, mainPath, q}, Stdout: h})
+			r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, Args: []string{mode, "-noheader", mainPath, q}, Stdout: h})
 			rows := min(n, maxRows)
 			writes := 1 + (rows-1+deliveryRows-1)/deliveryRows
 			if overhead < 0 {
@@ -113,7 +113,7 @@ func TestDeliveryFormatBoundaries(t *testing.T) {
 		} {
 			h := &streamAudit{testHost: fixtureHost(t)}
 			q := fmt.Sprintf("WITH RECURSIVE t(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM t WHERE x<%d) SELECT 7 AS n FROM t", n)
-			r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, Stdout: h, Args: []string{"-" + tc.mode, mainPath, q}})
+			r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, Stdout: h, Args: []string{"-" + tc.mode, "-noheader", mainPath, q}})
 			if err != nil || (r.Status == 3) != (n > maxRows) || h.body.String() != tc.want {
 				t.Fatalf("%s n=%d status=%d got %d bytes want %d err=%v", tc.mode, n, r.Status, h.body.Len(), len(tc.want), err)
 			}
@@ -124,14 +124,21 @@ func TestDeliveryFormatBoundaries(t *testing.T) {
 func TestDeliveryStagesAllChunksUntilCommit(t *testing.T) {
 	n := deliveryRows + 2
 	for _, finish := range []string{"COMMIT", "ROLLBACK"} {
-		host := &publicationBarrier{testHost: fixtureHost(t)}
+		h := fixtureHost(t)
+		invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE log(n)")
+		host := &publicationBarrier{testHost: h}
 		out := &claimOutput{host: host}
-		q := fmt.Sprintf("BEGIN; CREATE TABLE log(n); WITH RECURSIVE t(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM t WHERE x<%d) INSERT INTO log SELECT 7 FROM t RETURNING n; %s", n, finish)
+		q := fmt.Sprintf("BEGIN; WITH RECURSIVE t(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM t WHERE x<%d) INSERT INTO log SELECT 7 FROM t RETURNING n; %s", n, finish)
 		r, err := Run(t.Context(), Invocation{Broker: host, Budget: host, Stdout: out, Args: []string{"-json", mainPath, q}, OperationID: finish, AdmitWrite: func(context.Context, Write) error { return nil }})
 		want := ""
 		if finish == "COMMIT" {
 			want = "[{\"n\":7}" + strings.Repeat(",\n{\"n\":7}", n-1) + "]\n"
 		}
+		count := "0\n"
+		if finish == "COMMIT" {
+			count = fmt.Sprintf("%d\n", n)
+		}
+		invoke(t, h, "persisted", 0, count, mainPath, "SELECT count(*) FROM log")
 		if err != nil || r.Status != 0 || out.String() != want || host.committed != (finish == "COMMIT") || host.bytes != 0 {
 			t.Fatalf("finish=%s status=%d bytes=%d want=%d committed=%t retained=%d err=%v", finish, r.Status, out.Len(), len(want), host.committed, host.bytes, err)
 		}
