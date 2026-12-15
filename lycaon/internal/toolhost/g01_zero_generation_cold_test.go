@@ -202,7 +202,7 @@ func TestIS08FreshCatalogColdRoutesBehavior(t *testing.T) {
 			ownerTools.catalog = cat
 			ownerTools.searchPlanMode = search.PlanModeAuto
 			ownerTools.summarize = &survey.SummarizeTool{
-				Boundary: env.Fixture.Runtime.Boundary,
+				Boundary: env.Runtime.Boundary,
 				Caps:     summarize.DefaultCaps(),
 				Catalog:  cat,
 			}
