@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 import hashlib
+import hmac
 import json
 import os
 from pathlib import Path
@@ -46,9 +47,13 @@ def credential(secret: str | None, policy_path: Path = POLICY) -> str:
     if not secret or name != KEY_NAME or not separator or len(raw) != 64:
         raise ValueError(f"{SECRET} must be the {KEY_NAME} secret written by nix-store --generate-binary-cache-key")
     public = f"{KEY_NAME}:{base64.b64encode(raw[32:]).decode()}"
-    if public not in trust_policy(policy_path)["public_keys"]:
+    matched = next(
+        (key for key in trust_policy(policy_path)["public_keys"] if hmac.compare_digest(key, public)),
+        None,
+    )
+    if matched is None:
         raise ValueError(f"{SECRET} does not match the public key in packaging/linux/nix-cache-trust.json")
-    return public
+    return matched
 
 
 def linux_public(catalog: Path = ROOT / "packaging/release-platforms.json") -> bool:
