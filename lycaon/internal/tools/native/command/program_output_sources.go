@@ -432,7 +432,7 @@ func collectOptionalAreaRead(
 }
 
 func optionalNavWorkContext(ctx context.Context, nav *guidance.SourceNavObservation, reserve, capBudget time.Duration) (context.Context, context.CancelFunc, bool) {
-	if nav == nil || ctx.Err() != nil {
+	if nav == nil || !readParseActive(ctx) {
 		return nil, nil, false
 	}
 	remaining := sourcenav.DefaultForegroundBudget - nav.CaptureWorkElapsed - reserve
