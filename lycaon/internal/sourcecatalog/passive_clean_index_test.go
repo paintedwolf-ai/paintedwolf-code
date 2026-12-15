@@ -570,9 +570,8 @@ func TestPassiveOpenReadyIndexInvalidationRacingPublicationNeverResurrectsProof(
 	store, err := cat.Trees.declarationStoreFor("p-race-pub", root)
 	testutil.FailErr(t, "declarationStoreFor", err)
 
-	// Inject a dirty edit + InvalidateRoot right before recordWatchedSnapshot acquires s.mu
-	// (without advancing repochange epoch yet) to prove the atomic s.mu guard prevents
-	// resurrecting a cleared proof.
+	// Race a real edit and explicit invalidation against publication. The
+	// declindex store test separately isolates the guard at a fixed epoch.
 	var fired atomic.Bool
 	store.SetBeforeRecordWatched(func() {
 		if fired.CompareAndSwap(false, true) {
@@ -611,6 +610,11 @@ func TestPassiveOpenReadyIndexInvalidationRacingPublicationNeverResurrectsProof(
 		t.Fatal("QueryWarmDeclarationsWithSummary succeeded despite invalidation racing publication")
 	}
 
+	// Only after rejection, let the real observer finish its own invalidation
+	// before rebuilding. A later observer would correctly revoke recovery.
+	if status := repochange.SettleRootStatus(t.Context(), root.Path, 5*time.Second); status != repochange.SettleQuiet {
+		t.Fatalf("settle publication race edit: %v", status)
+	}
 	// Next EnumerateDeclarations must NOT hit the fast warm path; it re-walks and sees RacedSym.
 	second, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p-race-pub",
