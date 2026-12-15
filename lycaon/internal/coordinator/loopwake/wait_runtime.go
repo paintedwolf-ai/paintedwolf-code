@@ -66,6 +66,8 @@ const (
 	UserTurnStale
 	// Recovery ended while settlement still held the prompt lock.
 	UserTurnReadFailed
+	// A published blocker ends this delivery without completing the assignment.
+	UserTurnReportDelivered
 )
 
 func alwaysBreaksSleep(wake anchor.ID, completingJobID string) bool {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
@@ -28,7 +29,11 @@ func (m *Service) CheckReportEligibility(
 		return nil
 	}
 	decision, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, turnTools)
-	return decision.Disposition()
+	disp := decision.Disposition()
+	if disp.AllowsBlockedReport() {
+		disp.TurnTools = slices.Clone(turnTools)
+	}
+	return disp
 }
 
 func (m *Service) evaluateFinishEligibility(

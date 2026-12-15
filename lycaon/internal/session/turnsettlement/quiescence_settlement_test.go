@@ -491,13 +491,17 @@ func TestQuiescenceSettlement_LiveObligationWithPendingWakeNeverSettlesIdle(t *t
 		progress.Row{ID: "p1", Label: "done", State: progress.ProgressStateDone},
 		progress.Row{ID: "p2", Label: "still open", State: progress.ProgressStatePending},
 	)
-	h := newQuiescenceHarness(
+	var h *quiescenceHarness
+	var successors atomic.Int32
+	h = newQuiescenceHarness(
 		t,
 		openSnap,
 		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
 			return api.WakeReasonNonActionable
 		},
 		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			successors.Add(1)
+			h.svc.Begin(h.sess.ID)
 			return &promptresult.Result{}, nil
 		},
 	)
@@ -506,14 +510,17 @@ func TestQuiescenceSettlement_LiveObligationWithPendingWakeNeverSettlesIdle(t *t
 	h.svc.Begin(h.sess.ID)
 	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
 	testutil.FailErr(t, "finish turn with open progress and pending wake", h.svc.Finish(ctx, h.sess.ID, false, true, ""))
-	finishExec()
-	if h.svc.Pending(h.sess.ID) {
-		t.Fatal("open required progress must return UserTurnContinues and not register deferred quiescence settlement")
+	if !h.svc.Pending(h.sess.ID) {
+		t.Fatal("the queued wake has not yet transferred ownership")
 	}
+	finishExec()
 
 	testutil.FailErr(t, "drain stale wake with open progress", h.svc.Drain(ctx, h.sess.ID))
 	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
+	if successors.Load() != 1 || h.svc.Pending(h.sess.ID) {
+		t.Fatalf("successors=%d pending=%t", successors.Load(), h.svc.Pending(h.sess.ID))
+	}
 	stillBusy, err := h.store.Sessions.Get(ctx, h.sess.ID)
 	testutil.FailErr(t, "read session after drain with open progress", err)
 	if stillBusy.Status != api.SessionStatusBusy {

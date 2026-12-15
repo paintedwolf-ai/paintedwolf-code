@@ -289,7 +289,7 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		m.deferredTurnSettlement.putEntry(sessionID, readFailureSettlement())
 		return nil
 	}
-	if continuation == loopwake.UserTurnSettleOnQuiescence || continuation == loopwake.UserTurnStale {
+	if continuation == loopwake.UserTurnSettleOnQuiescence || continuation == loopwake.UserTurnStale || continuation == loopwake.UserTurnReportDelivered {
 		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
 			disposition:        api.SessionIdleDispositionCompleted,
 			eligibility:        eligibility,
@@ -366,15 +366,19 @@ func (m *Service) settleEntry(ctx context.Context, sessionID string, entry defer
 	if err := m.store.SetSessionStatus(ctx, sessionID, api.SessionStatusIdle); err != nil {
 		return fmt.Errorf("mark user turn idle: %w", err)
 	}
+	m.publishIdle(ctx, sessionID, disposition, entry.closeoutBlocked)
+	return nil
+}
+
+func (m *Service) publishIdle(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition, blocked *promptresult.CloseoutBlocked) {
 	m.deferredTurnSettlement.remove(sessionID)
 	m.Clocks.SessionIdle(ctx, sessionID)
 	messageOverride := ""
-	if entry.closeoutBlocked != nil {
-		messageOverride = entry.closeoutBlocked.Notice
+	if blocked != nil {
+		messageOverride = blocked.Notice
 	}
 	m.status.PublishIdleWithMessage(ctx, sessionID, disposition, messageOverride)
 	m.ReconcileSandbox(ctx, sessionID)
-	return nil
 }
 
 func (m *Service) SettlePending(ctx context.Context, sessionID string) error {
@@ -471,7 +475,13 @@ func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (er
 		}
 		continuation := loop.Waits.OnTurnComplete(ctx, sessionID, facts)
 		m.deferredTurnSettlement.clearEligibility(sessionID)
+		if continuation == loopwake.UserTurnReportDelivered {
+			continuation = m.settleReport(ctx, sess, entry, facts)
+		}
 		switch continuation {
+		case loopwake.UserTurnReportDelivered:
+			release()
+			return nil, false
 		case loopwake.UserTurnSettled:
 		case loopwake.UserTurnReadFailed:
 			entry = readFailureSettlement()
@@ -591,6 +601,8 @@ func (m *Service) buildTurnSettlementFacts(
 	snapVer := int64(v)
 	facts.ProgressVersion = snapVer
 	facts.HasProgressVersion = true
+	facts.ReportedBlocker = closeoutID != "" && eligibility.AllowsBlockedReport() &&
+		eligibility.ProgressVersion == snapVer && snap.HasOpenSteps()
 	if snap.HasOpenSteps() {
 		facts.OpenRequiredProgress = true
 	}
