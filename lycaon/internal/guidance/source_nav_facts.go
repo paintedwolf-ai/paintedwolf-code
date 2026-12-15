@@ -25,6 +25,7 @@ type SourceNavParsedUnits struct {
 	Revision          string
 	Units             []SourceNavStructuralUnit
 	DeclarationCounts map[string]int
+	Declarations      []SourceNavStructuralUnit
 }
 
 // SourceNavReadWindow describes one exact contiguous source slice delivered to

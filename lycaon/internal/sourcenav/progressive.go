@@ -51,6 +51,9 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	if s.publisher == nil || !foregroundActive(ctx) || list.Result.Coverage.PartialReason == "scope_invalidated" {
 		return nil
 	}
+	if len(list.bindings) > 0 && !list.mayDeliver(ctx, req.Manifest) {
+		return nil
+	}
 	publication := ReachPublishRequest{
 		SessionID: in.SessionID, ProjectID: in.ProjectID, SessionOutputDir: in.SessionOutputDir,
 		Policy: list.Policy, ScopeID: req.Manifest.ScopeID, ViewID: req.Manifest.ViewID, RootID: req.Manifest.RootID, RootPath: req.Manifest.RootPath,
@@ -80,6 +83,10 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	case view = <-ready:
 	}
 	d := &reachDelivery{sessionID: in.SessionID, request: req, list: list, view: view, release: sync.OnceFunc(func() { <-publicationSlots })}
+	if len(list.bindings) > 0 && !list.mayDeliver(ctx, req.Manifest) {
+		go d.withdraw()
+		return nil
+	}
 	s.mu.Lock()
 	if view.Path == "" || sanitizeDisplay(view.Path) != view.Path || s.sessionGen[in.SessionID] != generation || !foregroundActive(ctx) || !d.current(s.captures) {
 		s.mu.Unlock()
@@ -215,9 +222,9 @@ func (s *Service) followReach(d *reachDelivery) {
 		if extends {
 			d.list.Result = result
 			if result.Finished && d.request.BindCalls {
-				d.bindCalls(prep)
+				d.list.bindCalls(d.ctx, prep.PreparedCalls())
 			}
-			if !d.mayDeliver(d.ctx, prep) {
+			if !d.list.mayDeliver(d.ctx, d.request.Manifest) {
 				d.withdraw()
 				return
 			}
@@ -226,7 +233,7 @@ func (s *Service) followReach(d *reachDelivery) {
 			}
 		}
 		if result.Finished {
-			if len(d.list.bindings) > 0 && !d.mayDeliver(d.ctx, prep) {
+			if len(d.list.bindings) > 0 && !d.list.mayDeliver(d.ctx, d.request.Manifest) {
 				d.withdraw()
 				return
 			}

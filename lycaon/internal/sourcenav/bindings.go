@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -47,32 +49,33 @@ type targetEvidence struct {
 	result graph.CallResult
 }
 
-func (d *reachDelivery) bindCalls(p *navcapture.ReachPreparation) {
+func (l *ReachListInput) bindCalls(ctx context.Context, p *navcapture.PreparedCalls) {
+	l.bindings = nil
+	l.prepared = p
 	remaining := graph.MaxCallSites
-	for _, target := range d.list.targets {
+	for _, target := range l.targets {
 		if remaining <= 0 {
-			d.list.bindings = append(d.list.bindings, targetEvidence{target, graph.CallResult{Truncated: true, Reason: "site_limit"}})
+			l.bindings = append(l.bindings, targetEvidence{target, graph.CallResult{Truncated: true, Reason: "site_limit"}})
 			continue
 		}
-		r := p.LookupCalls(d.ctx, target, remaining)
+		r := p.LookupCalls(ctx, target, remaining)
 		remaining -= len(r.Resolved) + len(r.Candidates)
-		d.list.bindings = append(d.list.bindings, targetEvidence{target, r})
+		l.bindings = append(l.bindings, targetEvidence{target, r})
 	}
 }
 
-func (d *reachDelivery) mayDeliver(ctx context.Context, p *navcapture.ReachPreparation) bool {
-	m := d.request.Manifest
+func (l *ReachListInput) mayDeliver(ctx context.Context, m navcapture.CaptureManifest) bool {
 	if m.Authorize != nil && !m.Authorize(ctx) {
 		return false
 	}
-	return len(d.list.bindings) == 0 || p.ValidateCalls(ctx)
+	return len(l.bindings) == 0 || l.prepared.ValidateCalls(ctx)
 }
 
 // The syntactic section above these rows remains a separate, monotonic set.
 // Its count never describes graph edges. Exclude calls in the changed file
 // from display without excluding its declarations from graph resolution.
 func writeCallEvidence(b *strings.Builder, in ReachListInput) {
-	if in.Policy != PolicyWriteCalls {
+	if in.Policy != PolicyWriteCalls && in.Policy != PolicyAreaContext {
 		return
 	}
 	if len(in.bindings) == 0 {
@@ -84,12 +87,49 @@ func writeCallEvidence(b *strings.Builder, in ReachListInput) {
 		fmt.Fprintf(b, "binding: %s:%d-%d name=%s complete=%t ambiguous=%t truncated=%t reason=%s\n", sanitizeDisplay(t.Path), t.StartByte, t.EndByte, sanitizeDisplay(t.Name), r.Complete, r.Ambiguous, r.Truncated, sanitizeDisplay(r.Reason))
 		writeSites := func(kind string, sites []graph.CallSite) {
 			for _, site := range sites {
-				if site.Path != t.Path && site.TargetID != "" && site.TargetID == r.TargetID {
+				if in.externalSite(t, r, site) {
 					fmt.Fprintf(b, "%s: %s:%d:%d bytes=%d-%d\n", kind, sanitizeDisplay(site.Path), site.Line, site.Column, site.StartByte, site.EndByte)
 				}
 			}
 		}
 		writeSites("resolved", r.Resolved)
 		writeSites("candidate", r.Candidates)
+	}
+}
+
+func (l *ReachListInput) externalSite(t graph.CallTarget, r graph.CallResult, s graph.CallSite) bool {
+	return s.Path != t.Path && s.TargetID != "" && s.TargetID == r.TargetID && (l.AreaDir == "" || !strings.HasPrefix(s.Path, l.AreaDir+"/"))
+}
+
+func (l *ReachListInput) hasSites() bool {
+	for _, item := range l.bindings {
+		for _, sites := range [][]graph.CallSite{item.result.Resolved, item.result.Candidates} {
+			for _, site := range sites {
+				if l.externalSite(item.target, item.result, site) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (c *areaCandidate) addTargets(ar guidance.SourceNavAreaRead, src []byte, parsed *guidance.SourceNavParsedUnits) {
+	if len(src) == 0 || parsed == nil || parsed.RootID != ar.RootID || parsed.Path != ar.Path || parsed.ViewID != ar.ViewID || parsed.Revision != ar.Revision {
+		return
+	}
+	var digest string
+	for _, def := range parsed.Declarations {
+		if len(c.targets) >= graph.MaxCallSites {
+			return
+		}
+		norm := filekind.NormalizeIdentifier(c.language, def.Name)
+		if _, ok := c.seenCallables[norm]; !ok || parsed.DeclarationCounts[norm] != 1 || def.FirstLine > ar.LastLine || def.LastLine < ar.FirstLine {
+			continue
+		}
+		if digest == "" {
+			digest = fmt.Sprintf("%x", sha256.Sum256(src))
+		}
+		c.targets = append(c.targets, graph.CallTarget{Path: ar.Path, Digest: digest, Name: def.Name, Language: c.language, StartByte: def.StartByte, EndByte: def.EndByte})
 	}
 }

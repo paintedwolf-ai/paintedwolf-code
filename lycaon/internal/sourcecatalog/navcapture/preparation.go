@@ -489,7 +489,10 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 		build.mu.Unlock()
 	}
 
-	ready := view != nil && view.prepare(ctx, len(items), excludedFam)
+	ready := view != nil && view.prepare(ctx, len(items), excludedFam, build.manifest.Authorize)
+	if ready {
+		idx.keepPrepared(build, view)
+	}
 	build.mu.Lock()
 	if ready && !build.closed && !build.invalidated {
 		build.bindings, view = view, nil

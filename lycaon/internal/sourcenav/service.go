@@ -328,6 +328,7 @@ func (s *Service) ClearSession(sessionID string) {
 		}
 	}
 	s.mu.Unlock()
+	s.captures.ClearBindings(sessionID)
 	for _, d := range revoked {
 		d.withdraw()
 	}

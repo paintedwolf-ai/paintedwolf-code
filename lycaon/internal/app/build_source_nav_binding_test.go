@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -23,10 +25,39 @@ import (
 )
 
 func TestWriteDeliveryDistinguishesBindingsFromNameMatches(t *testing.T) {
-	f, proj, _, _, sess, pf, _ := setupEndToEndSourceNavFixture(t)
+	for _, first := range []string{"write", "area", "alias-only"} {
+		t.Run(first, func(t *testing.T) { checkBindingOrder(t, first) })
+	}
+}
+
+type heldCallFile struct {
+	workspaceManifestProvider
+	entered, release chan struct{}
+	once             sync.Once
+}
+
+func (g *heldCallFile) SnapshotManifest(ctx context.Context, root, view string) (navcapture.CaptureManifest, bool) {
+	m, ok := g.workspaceManifestProvider.SnapshotManifest(ctx, root, view)
+	for i, file := range m.Files {
+		if file.Path == "calls.py" {
+			m.Files[i].ReadBytes = func(ctx context.Context) ([]byte, error) {
+				g.once.Do(func() { close(g.entered) })
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-g.release:
+					return file.ReadBytes(ctx)
+				}
+			}
+		}
+	}
+	return m, ok
+}
+func checkBindingOrder(t *testing.T, first string) {
+	f, proj, root, _, sess, pf, getLast := setupEndToEndSourceNavFixture(t)
 	dataDir := t.TempDir()
 	views := outputviews.New(f.Database, dataDir, 0)
-	root := projectroot.RootRef{ID: "authorized", Path: t.TempDir(), IsPrimary: true}
+
 	const before = "def helper(): return 0\n"
 	const after = "def helper(): return 1\n"
 	for name, src := range map[string]string{
@@ -35,6 +66,9 @@ func TestWriteDeliveryDistinguishesBindingsFromNameMatches(t *testing.T) {
 		"calls.py": "from a import helper as h\ndef run():\n    return h()\n",
 		"other.py": "from b import helper\ndef run():\n    return helper()\n",
 	} {
+		if name == "other.py" && first == "alias-only" {
+			src = "def run(): return None\n"
+		}
 		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root.Path, name), []byte(src), 0600))
 	}
 	var revoked atomic.Bool
@@ -52,30 +86,55 @@ func TestWriteDeliveryDistinguishesBindingsFromNameMatches(t *testing.T) {
 	}
 	views.SetReachAuthorizer(provider.authorizeReach)
 	publisher := outputReachPublisher{dataDir: dataDir, outputViews: views, screenText: func(_ context.Context, _, s string) (string, error) { return s, nil }}
-	svc := sourcenav.NewService(cat.Captures, provider, publisher)
+	gate := &heldCallFile{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(gate.release) })
+	defer release()
+	svc := sourcenav.NewService(cat.Captures, gate, publisher)
 	t.Cleanup(func() { svc.ClearSession(sess.ID) })
 	pf.SetSourceNav(svc)
 	_, err := cat.Snapshot(t.Context(), proj.ID, []sourcecatalog.Root{{ID: root.ID, Path: root.Path}})
 	testutil.FailErr(t, "warm inventory", err)
 	_ = repomap.TagsFromBytes(t.Context(), "warm.py", []byte(before))
-	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
-		SessionID: sess.ID, ProjectID: proj.ID, CallerID: sess.ID, TurnID: "binding", OccurrenceKey: "binding", SessionOutputDir: f.OutputDir,
-		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
-	})
-	ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
-	facts := guidance.ToolResultFacts{SourceNav: guidance.SourceNavObservation{InvocationID: "binding", Writes: []guidance.SourceNavCommittedWrite{{
-		RootID: root.ID, ViewID: "primary", Path: "a.py", BeforeRevision: "a0", AfterRevision: "a1", BeforeBytes: []byte(before), AfterBytes: []byte(after),
-	}}}}
-	out, delivered := pf.AfterTool(ctx, sess, "command", map[string]any{"command": "cat update > a.py"}, `{"status":0}`, 1, facts)
-	pointer := reachPointerPattern.FindString(out)
-	if pointer == "" || !delivered.RenderedCode(sourcenav.PolicyWriteCalls) {
-		t.Fatalf("write occurrence missing pointer: %+v %q", delivered.Codes, out)
-	}
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: proj.ID}, Host: tools.InvocationHost{SessionOutputDir: f.OutputDir, SessionOutputViews: views}}
-	body := waitBoundSelector(t, tc, pointer)
-	if !strings.Contains(body, "resolved: calls.py:3:12 ") || strings.Contains(body, "resolved: other.py:") || !strings.Contains(body, "other.py:3 helper") || !strings.Contains(body, "criterion: same_name_call_sites") {
-		t.Fatalf("mixed graph edges and same-name witnesses: %s", body)
+	deliver := func(occurrence string) string {
+		ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+			SessionID: sess.ID, ProjectID: proj.ID, CallerID: sess.ID, TurnID: occurrence, OccurrenceKey: occurrence, SessionOutputDir: f.OutputDir,
+			Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+		})
+		ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
+		facts := guidance.ToolResultFacts{SourceNav: guidance.SourceNavObservation{InvocationID: occurrence, Writes: []guidance.SourceNavCommittedWrite{{
+			RootID: root.ID, ViewID: "primary", Path: "a.py", BeforeRevision: "a0", AfterRevision: "a1", BeforeBytes: []byte(before), AfterBytes: []byte(after),
+		}}}}
+		command, raw, policy := "cat update > a.py", `{"status":0}`, sourcenav.PolicyWriteCalls
+		if occurrence == "area" {
+			command, policy = "cat a.py", sourcenav.PolicyAreaContext
+			result, err := f.Call(t, ctx, command)
+			testutil.FailErr(t, "read declaration", err)
+			raw, facts = result, getLast().Facts
+		}
+		out, delivered := pf.AfterTool(ctx, sess, "command", map[string]any{"command": command}, raw, 1, facts)
+		pointer := reachPointerPattern.FindString(out)
+		if pointer == "" || !delivered.RenderedCode(policy) {
+			t.Fatalf("%s missing pointer: %+v %q", occurrence, delivered.Codes, out)
+		}
+		return pointer
 	}
+	pointer := deliver(first)
+	select {
+	case <-gate.entered:
+	case <-time.After(8 * time.Second):
+		t.Fatal("missing caller capture")
+	}
+	second := "area"
+	if first == "area" {
+		second = "write"
+	}
+	other := deliver(second)
+	release()
+	for _, ptr := range []string{pointer, other} {
+		assertBindingGeneration(t, waitBoundSelector(t, tc, ptr), first == "alias-only")
+	}
+	assertBindingGeneration(t, waitBoundSelector(t, tc, deliver("warm")), first == "alias-only")
 	if stats := cat.Captures.Stats(); stats.Parses != 4 || stats.BackgroundBuilds != 1 {
 		t.Fatalf("repeated caller capture: %+v", stats)
 	}
@@ -85,6 +144,12 @@ func TestWriteDeliveryDistinguishesBindingsFromNameMatches(t *testing.T) {
 	}
 }
 
+func assertBindingGeneration(t *testing.T, body string, aliasOnly bool) {
+	t.Helper()
+	if !strings.Contains(body, "resolved: calls.py:3:12 ") || strings.Contains(body, "resolved: other.py:") || strings.Contains(body, "other.py:3 helper") == aliasOnly || !strings.Contains(body, "criterion: same_name_call_sites") {
+		t.Fatalf("mixed graph edges and same-name witnesses: %s", body)
+	}
+}
 func waitBoundSelector(t *testing.T, tc tools.ToolContext, path string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)

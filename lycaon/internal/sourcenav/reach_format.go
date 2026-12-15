@@ -18,6 +18,7 @@ import (
 // ReachListInput holds the verified facts formatted into one atomic generation
 // of a progressive reach list (@output/reach/<host-id>.txt).
 type ReachListInput struct {
+	prepared        *navcapture.PreparedCalls
 	targets         []graph.CallTarget
 	bindings        []targetEvidence
 	Policy          string

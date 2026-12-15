@@ -280,24 +280,25 @@ func buildWriteCallsNote(
 	if parentCtx.Err() != nil {
 		return Note{}, false
 	}
-	if res.Coverage.Complete && res.DistinctSites == 0 {
+	list := ReachListInput{targets: cand.targets, Policy: PolicyWriteCalls, TargetPath: cand.path, TargetNames: cand.changedNames, Result: res}
+	if res.Coverage.Complete && req.BindCalls {
+		list.bindCalls(evalCtx, captures.PreparedCalls(evalCtx, req))
+	}
+	if res.Coverage.Complete && res.DistinctSites == 0 && !list.hasSites() {
 		return Note{}, false
 	}
 
 	var view PublishedReach
 	if publish != nil && evalCtx.Err() == nil {
-		view = publish(req, ReachListInput{
-			targets:     cand.targets,
-			Policy:      PolicyWriteCalls,
-			TargetPath:  cand.path,
-			TargetNames: cand.changedNames,
-			Result:      res,
-		})
+		view = publish(req, list)
 	}
 	if evalCtx.Err() != nil || parentCtx.Err() != nil {
 		return Note{}, false
 	}
 
+	if list.hasSites() && res.DistinctSites == 0 && view.Path == "" {
+		return Note{}, false
+	}
 	summary := formatWriteCallsSummary(evalCtx, cand, multiFile, res, view)
 	if summary == "" {
 		return Note{}, false
