@@ -57,7 +57,7 @@ func RecordTextContributionTx(ctx context.Context, tx *sql.Tx, contribution Text
 	if err != nil {
 		return err
 	}
-	for kind, ranges := range map[string][]TextIdentityRange{"inserted": contribution.Inserted, "deleted": contribution.Deleted} {
+	for kind, ranges := range map[string][]TextIdentityRange{string(db.SourceTextIdentityKindInserted): contribution.Inserted, string(db.SourceTextIdentityKindDeleted): contribution.Deleted} {
 		for _, span := range ranges {
 			if span.End <= span.Start {
 				continue
@@ -84,7 +84,7 @@ type contributionRange struct {
 
 func contributionRanges(selection ContributionSelection) (string, error) {
 	ranges := make([]contributionRange, 0, len(selection.Inserted)+len(selection.Deleted))
-	for kind, spans := range map[string][]TextSpan{"inserted": selection.Inserted, "deleted": selection.Deleted} {
+	for kind, spans := range map[string][]TextSpan{string(db.SourceTextIdentityKindInserted): selection.Inserted, string(db.SourceTextIdentityKindDeleted): selection.Deleted} {
 		for _, span := range spans {
 			if span.Length > 0 {
 				ranges = append(ranges, contributionRange{TextIdentityRange: TextIdentityRange{Client: span.Client, Start: span.Clock, End: span.Clock + span.Length}, Kind: kind})

@@ -30,6 +30,7 @@ import type {
   ApprovalSecretDestinationKind,
   ApprovalSecretOriginKind,
   ApprovalSubjectKind,
+  ApprovalTargetKind,
   ArtifactChangeOp,
   ArtifactReferenceKind,
   AttachmentKind,
@@ -120,6 +121,10 @@ import type {
   HostResourceLocalServiceTransport,
   HostResourcePromptMode,
   HostResourceStatus,
+  InvocationEvidencePolicy,
+  InvocationLifecycle,
+  InvocationRecoveryPolicy,
+  InvocationReversibility,
   InvocationStatus,
   LLMCallStatus,
   LLMRetryReason,
@@ -131,9 +136,11 @@ import type {
   LogFormat,
   LoopbackHolderKind,
   ManagedFilesState,
+  ManagedSecretDelivery,
   ManagedSecretFormat,
   ManagedSecretOrigin,
   ManagedSecretScope,
+  ManagedSecretUseOutcome,
   McpCheckRowStatus,
   McpCredentialWire,
   McpProviderClass,
@@ -893,6 +900,34 @@ export const APPROVAL_SUBJECT_KIND = {
   PACKAGE_SET: "package_set",
 } as const satisfies Record<string, ApprovalSubjectKind>;
 
+export const APPROVAL_TARGET_KIND = {
+  ACTION: "action",
+  ACTION_SET: "action_set",
+  TOOL: "tool",
+  HOST_RESOURCE: "host_resource",
+  PACKAGE: "package",
+  SOCKET: "socket",
+  DESTINATION: "destination",
+  DIRECT_IP: "direct_ip",
+  SECRET: "secret",
+  SECRET_RECIPIENT: "secret_recipient",
+  PROCESS_INVENTORY: "process_inventory",
+  PROCESS: "process",
+  PROCESS_CONTROL: "process_control",
+  CREDENTIAL_STORE: "credential_store",
+  HOST_EXECUTION: "host_execution",
+  LOCAL_PORT: "local_port",
+  LOCAL_LISTEN: "local_listen",
+  LOOPBACK_CONNECT: "loopback_connect",
+  PATH: "path",
+  READ_PATH: "read_path",
+  WRITE_ROOT: "write_root",
+  CREDENTIAL_FILE: "credential_file",
+  KEY_MATERIAL: "key_material",
+  CONTROL_PLANE_READ: "control_plane_read",
+  CONTROL_PLANE_WRITE: "control_plane_write",
+} as const satisfies Record<string, ApprovalTargetKind>;
+
 export const ARTIFACT_CHANGE_OP = {
   WRITTEN: "written",
   DELETED: "deleted",
@@ -1111,9 +1146,9 @@ export const COMPLETION_REPORT_ASK_EFFORT = {
 } as const satisfies Record<string, CompletionReportAskEffort>;
 
 export const COMPLETION_REPORT_DEFECT_CODE = {
-  REPORT_FENCE_UNREADABLE: "REPORT_FENCE_UNREADABLE",
-  REPORT_DOCUMENT_INVALID: "REPORT_DOCUMENT_INVALID",
   REPORT_CLAIM_UNREPORTED: "REPORT_CLAIM_UNREPORTED",
+  REPORT_DOCUMENT_INVALID: "REPORT_DOCUMENT_INVALID",
+  REPORT_FENCE_UNREADABLE: "REPORT_FENCE_UNREADABLE",
   REPORT_INVENTORY_UNACCOUNTED: "REPORT_INVENTORY_UNACCOUNTED",
 } as const satisfies Record<string, CompletionReportDefectCode>;
 
@@ -1598,6 +1633,38 @@ export const HOST_RESOURCE_STATUS = {
   UNKNOWN: "unknown",
 } as const satisfies Record<string, HostResourceStatus>;
 
+export const INVOCATION_EVIDENCE_POLICY = {
+  RESULT: "result",
+  COMMIT: "commit",
+  JOURNAL: "journal",
+  JOB: "job",
+  ATTEMPT: "attempt",
+  CONTROL: "control",
+} as const satisfies Record<string, InvocationEvidencePolicy>;
+
+export const INVOCATION_LIFECYCLE = {
+  READ_ONLY: "read_only",
+  DB_TRANSACTION: "db_transaction",
+  JOURNALED_MUTATION: "journaled_mutation",
+  DURABLE_JOB: "durable_job",
+  EFFECT_ATTEMPT: "effect_attempt",
+  EPHEMERAL_CONTROL: "ephemeral_control",
+} as const satisfies Record<string, InvocationLifecycle>;
+
+export const INVOCATION_RECOVERY_POLICY = {
+  NONE: "none",
+  OWNER: "owner",
+  JOURNAL: "journal",
+  RESUME: "resume",
+  ABANDON: "abandon",
+} as const satisfies Record<string, InvocationRecoveryPolicy>;
+
+export const INVOCATION_REVERSIBILITY = {
+  REVERSIBLE: "reversible",
+  RECOVERABLE: "recoverable",
+  IRREVERSIBLE: "irreversible",
+} as const satisfies Record<string, InvocationReversibility>;
+
 export const INVOCATION_STATUS = {
   RUNNING: "running",
   COMPLETED: "completed",
@@ -1698,6 +1765,14 @@ export const MANAGED_FILES_STATE = {
   RETAINED: "retained",
 } as const satisfies Record<string, ManagedFilesState>;
 
+export const MANAGED_SECRET_DELIVERY = {
+  PENDING: "pending",
+  NOT_DISPATCHED: "not_dispatched",
+  WITHHELD: "withheld",
+  HANDED_OFF: "handed_off",
+  REDACTED: "redacted",
+} as const satisfies Record<string, ManagedSecretDelivery>;
+
 export const MANAGED_SECRET_FORMAT = {
   BASE64URL: "base64url",
   HEX: "hex",
@@ -1719,6 +1794,14 @@ export const MANAGED_SECRET_SCOPE = {
   CHAT: "chat",
   PROJECT: "project",
 } as const satisfies Record<string, ManagedSecretScope>;
+
+export const MANAGED_SECRET_USE_OUTCOME = {
+  RESOLVED: "resolved",
+  REVOKED: "revoked",
+  AGENT_USE_EXPIRED: "agent_use_expired",
+  UNAVAILABLE: "unavailable",
+  OUT_OF_SCOPE: "out_of_scope",
+} as const satisfies Record<string, ManagedSecretUseOutcome>;
 
 export const MCP_CHECK_ROW_STATUS = {
   HEALTHY: "healthy",
@@ -1919,6 +2002,7 @@ export const PRESENCE_AUTHENTICATOR = {
   MACOS_USER_PRESENCE: "macos_user_presence",
   WINDOWS_USER_PRESENCE: "windows_user_presence",
   LINUX_USER_PRESENCE: "linux_user_presence",
+  LINUX_APP_PASSWORD: "linux_app_password",
 } as const satisfies Record<string, PresenceAuthenticator>;
 
 export const PREVIEW_EVENT_OP = {

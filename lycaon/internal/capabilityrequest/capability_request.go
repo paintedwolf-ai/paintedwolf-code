@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // Direct-IP declaration bounds.
@@ -591,24 +592,21 @@ func SocketPathReject(path string, err error) *toolrejection.ToolReject {
 	return SocketResolveReject(se)
 }
 
+var socketResolveRejectCodes = map[wire.ApiErrorCode]policycode.Code{
+	confine.SocketResolveInvalid:   policycode.SandboxSocketPathInvalid,
+	confine.SocketResolveNotFound:  policycode.SandboxSocketPathNotFound,
+	confine.SocketResolveNotSocket: policycode.SandboxSocketPathNotSocket,
+	confine.SocketResolveRefused:   policycode.SandboxSocketPathRefused,
+	confine.SocketResolveLimit:     policycode.SandboxSocketPathLimit,
+	confine.SocketResolveChanged:   policycode.SandboxSocketPathChanged,
+}
+
 // SocketResolveReject maps a socket resolution failure to its refusal.
 func SocketResolveReject(se *confine.SocketResolveError) *toolrejection.ToolReject {
 	code := policycode.SandboxSocketPathRefused
 	if se.Code.IsSocketResolution() {
-		switch se.Code {
-		case confine.SocketResolveInvalid:
-			code = policycode.SandboxSocketPathInvalid
-		case confine.SocketResolveNotFound:
-			code = policycode.SandboxSocketPathNotFound
-		case confine.SocketResolveNotSocket:
-			code = policycode.SandboxSocketPathNotSocket
-		case confine.SocketResolveLimit:
-			code = policycode.SandboxSocketPathLimit
-		case confine.SocketResolveChanged:
-			code = policycode.SandboxSocketPathChanged
-		case confine.SocketResolveRefused:
-			code = policycode.SandboxSocketPathRefused
-		default:
+		if mapped, ok := socketResolveRejectCodes[se.Code]; ok {
+			code = mapped
 		}
 	}
 	return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})

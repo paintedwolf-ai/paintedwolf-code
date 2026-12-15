@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -95,11 +96,6 @@ const (
 	ReaderRoleWorker      = "worker"
 )
 
-var validReaderRoles = map[string]bool{
-	ReaderRoleCoordinator: true,
-	ReaderRoleWorker:      true,
-}
-
 // ReaderApplicability specifies which Reader roles a binding applies to.
 type ReaderApplicability struct {
 	AllRoles bool
@@ -120,19 +116,13 @@ var validReaderCapturePoints = map[ReaderCapturePoint]bool{
 }
 
 // ReaderAbsenceSemantics specifies how an absent Reader observation behaves.
-type ReaderAbsenceSemantics string
+type ReaderAbsenceSemantics = hostfact.AbsenceSemantics
 
 const (
-	ReaderAbsenceZeroDefault          ReaderAbsenceSemantics = "zero_default"
-	ReaderAbsenceExplicitZeroDistinct ReaderAbsenceSemantics = "explicit_zero_distinct"
-	ReaderAbsenceRequired             ReaderAbsenceSemantics = "required"
+	ReaderAbsenceZeroDefault          = hostfact.AbsenceZeroDefault
+	ReaderAbsenceExplicitZeroDistinct = hostfact.AbsenceExplicitZeroDistinct
+	ReaderAbsenceRequired             = hostfact.AbsenceRequired
 )
-
-var validReaderAbsenceSemantics = map[ReaderAbsenceSemantics]bool{
-	ReaderAbsenceZeroDefault:          true,
-	ReaderAbsenceExplicitZeroDistinct: true,
-	ReaderAbsenceRequired:             true,
-}
 
 // ReaderFactAuthority ranks write precedence for Reader bindings.
 type ReaderFactAuthority int
@@ -319,7 +309,7 @@ func (s *ReaderBindingSet) validateRegistration(raw ReaderBindingRegistration) (
 	if !validReaderCapturePoints[reg.Capture] {
 		return ReaderBindingRegistration{}, fmt.Errorf("reader binding %s: invalid capture point %q", reg.Name, reg.Capture)
 	}
-	if !validReaderAbsenceSemantics[reg.Absence] {
+	if !reg.Absence.Valid() {
 		return ReaderBindingRegistration{}, fmt.Errorf("reader binding %s: invalid absence semantics %q", reg.Name, reg.Absence)
 	}
 	if !reg.Authority.valid() {
@@ -371,7 +361,7 @@ func normalizeReaderRoles(name string, app ReaderApplicability) ([]string, error
 	out := make([]string, 0, len(app.Roles))
 	for _, raw := range app.Roles {
 		role := strings.TrimSpace(raw)
-		if !validReaderRoles[role] {
+		if !hostfact.ValidRole(role) {
 			return nil, fmt.Errorf("reader binding %s: invalid reader role %q", name, raw)
 		}
 		if !seen[role] {
@@ -461,7 +451,7 @@ func checkReaderRolesCovered(kind ReaderBindingKind, name string, regs []ReaderB
 			covered[role] = true
 		}
 	}
-	for _, role := range []string{ReaderRoleCoordinator, ReaderRoleWorker} {
+	for _, role := range hostfact.AllRoles() {
 		if !covered[role] {
 			return fmt.Errorf("reader binding assembly: %s %q has uncovered role %q", kind, name, role)
 		}
@@ -503,7 +493,7 @@ func (s *ReaderBindingSet) NewPublisher(role string) (*ReaderPublisher, error) {
 		return nil, fmt.Errorf("reader publisher: nil binding set")
 	}
 	role = strings.TrimSpace(role)
-	if !validReaderRoles[role] {
+	if !hostfact.ValidRole(role) {
 		return nil, fmt.Errorf("reader publisher: invalid role %q", role)
 	}
 	return &ReaderPublisher{

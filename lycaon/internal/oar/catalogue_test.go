@@ -211,7 +211,10 @@ func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
 	gc.MCP.MCPSchemaMatched = true
 	gc.MCP.MCPFields = map[string]any{"ok": true}
 
-	published := activation(gc)
+	published, err := ProjectActivation(gc)
+	if err != nil {
+		t.Fatalf("ProjectActivation(gc): %v", err)
+	}
 	mcpProfile := profiles[oarcopy.ProfileMCP]
 	for factName, wantType := range mcpProfile.Facts {
 		val, ok := published[factName]

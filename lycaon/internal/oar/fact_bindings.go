@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
@@ -60,23 +61,13 @@ var validCapturePoints = map[CapturePoint]bool{
 }
 
 // AbsenceSemantics specifies how an absent observation behaves internally and outwardly.
-type AbsenceSemantics string
+type AbsenceSemantics = hostfact.AbsenceSemantics
 
 const (
-	// AbsenceZeroDefault presents absence as the spec-defined typed zero.
-	AbsenceZeroDefault AbsenceSemantics = "zero_default"
-	// AbsenceExplicitZeroDistinct tracks internal presence so absent and explicit zero differ
-	// while preserving the spec-defined outward zero representation.
-	AbsenceExplicitZeroDistinct AbsenceSemantics = "explicit_zero_distinct"
-	// AbsenceRequired rejects evaluation when the observation is omitted in an applicable context.
-	AbsenceRequired AbsenceSemantics = "required"
+	AbsenceZeroDefault          = hostfact.AbsenceZeroDefault
+	AbsenceExplicitZeroDistinct = hostfact.AbsenceExplicitZeroDistinct
+	AbsenceRequired             = hostfact.AbsenceRequired
 )
-
-var validAbsenceSemantics = map[AbsenceSemantics]bool{
-	AbsenceZeroDefault:          true,
-	AbsenceExplicitZeroDistinct: true,
-	AbsenceRequired:             true,
-}
 
 // FactAuthority ranks write precedence when multiple contributors touch a fact.
 type FactAuthority int
@@ -110,11 +101,6 @@ const (
 	SessionRoleCoordinator = "coordinator"
 	SessionRoleWorker      = "worker"
 )
-
-var validSessionRoles = map[string]bool{
-	SessionRoleCoordinator: true,
-	SessionRoleWorker:      true,
-}
 
 // FactApplicability declares the contexts in which a binding applies.
 // Either AllApplicableAnchors is true or Anchors names explicit declared anchors.
@@ -287,7 +273,7 @@ func (s *BindingSet) NewPublisher(evalCtx EvaluationContext) (*FactPublisher, er
 		return nil, fmt.Errorf("oar binding publisher: undeclared anchor %q", evalCtx.Anchor)
 	}
 	role := strings.TrimSpace(evalCtx.SessionRole)
-	if role != "" && !validSessionRoles[role] {
+	if role != "" && !hostfact.ValidRole(role) {
 		return nil, fmt.Errorf("oar binding publisher: unknown session role %q", evalCtx.SessionRole)
 	}
 	return &FactPublisher{
@@ -315,7 +301,7 @@ func (s *BindingSet) NewContextFreePublisher(sessionRole string, guard *GuardCon
 		return nil, fmt.Errorf("oar binding publisher: nil binding set")
 	}
 	role := strings.TrimSpace(sessionRole)
-	if role != "" && !validSessionRoles[role] {
+	if role != "" && !hostfact.ValidRole(role) {
 		return nil, fmt.Errorf("oar binding publisher: unknown session role %q", sessionRole)
 	}
 	return &FactPublisher{

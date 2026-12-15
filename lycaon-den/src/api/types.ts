@@ -9016,7 +9016,7 @@ export interface components {
             action?: components["schemas"]["ActionDescriptor"];
             /** @description Facts the tool's handler stated for its action card, such as what it found or the HTTP status it got. Stored with the result; never part of the model's tool result. */
             card_facts?: components["schemas"]["ActionFact"][];
-            /** @description Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …). */
+            /** @description Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …). */
             ui_visibility?: components["schemas"]["ToolResultUiVisibility"];
             /** @description Producer-stated worker dispatch identity. */
             dispatch?: components["schemas"]["WorkerDispatch"];
@@ -12581,10 +12581,10 @@ export interface components {
             reason: string;
         };
         /**
-         * @description The closeout rejection code of the failed requirement. `REPORT_FENCE_UNREADABLE`: the coordinator's report JSON had members the report does not declare, or of the wrong type; the host stored the members it could read and names the rest. `REPORT_DOCUMENT_INVALID`: a field broke the report schema's rules. `REPORT_CLAIM_UNREPORTED`: a claim the review left open or overturned has no finding. `REPORT_INVENTORY_UNACCOUNTED`: scanner groups have neither an assessment nor a set-aside.
+         * @description The closeout rejection code of a document requirement a stored run report failed. The values are the policy codes that declare the report_document family; each code's policy describes the requirement.
          * @enum {string}
          */
-        CompletionReportDefectCode: "REPORT_FENCE_UNREADABLE" | "REPORT_DOCUMENT_INVALID" | "REPORT_CLAIM_UNREPORTED" | "REPORT_INVENTORY_UNACCOUNTED";
+        CompletionReportDefectCode: "REPORT_CLAIM_UNREPORTED" | "REPORT_DOCUMENT_INVALID" | "REPORT_FENCE_UNREADABLE" | "REPORT_INVENTORY_UNACCOUNTED";
         /** @description One document requirement a stored run report failed. */
         CompletionReportDefect: {
             code: components["schemas"]["CompletionReportDefectCode"];
@@ -13388,7 +13388,7 @@ export interface components {
          */
         ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write";
         ApprovalTarget: {
-            kind: string;
+            kind: components["schemas"]["ApprovalTargetKind"];
             label: string;
             details?: {
                 [key: string]: unknown;
@@ -14395,6 +14395,16 @@ export interface components {
             /** @description The new credential. Never echoed back. Named so the host's own request-capture scrubber redacts it by name. It holds the same length floor as minting: a replacement the screen could not recognize would silently retire a protection that worked. */
             secret_value: string;
         };
+        /**
+         * @description What happened to a managed secret's value on one use.
+         * @enum {string}
+         */
+        ManagedSecretDelivery: "pending" | "not_dispatched" | "withheld" | "handed_off" | "redacted";
+        /**
+         * @description How one use of a managed secret resolved.
+         * @enum {string}
+         */
+        ManagedSecretUseOutcome: "resolved" | "revoked" | "agent_use_expired" | "unavailable" | "out_of_scope";
         ManagedSecretUseRecipient: {
             label: string;
             surface: string;
@@ -14403,19 +14413,13 @@ export interface components {
         ManagedSecretUse: {
             /** @description Invocation identity shared with authorization history; absent for non-tool resolution. */
             tool_call_id?: string;
-            /**
-             * @description Delivery to the local executor or transport. A handoff does not imply process startup, network delivery, or successful authentication. Pending means no terminal observation was recorded.
-             * @enum {string}
-             */
-            delivery: "pending" | "not_dispatched" | "withheld" | "handed_off" | "redacted";
+            /** @description Delivery to the local executor or transport. A handoff does not imply process startup, network delivery, or successful authentication. Pending means no terminal observation was recorded. */
+            delivery: components["schemas"]["ManagedSecretDelivery"];
             /** Format: date-time */
             used_at: string;
             tool_name: string;
-            /**
-             * @description `resolved` means the host substituted the value. Other outcomes are refusals.
-             * @enum {string}
-             */
-            outcome: "resolved" | "revoked" | "agent_use_expired" | "unavailable" | "out_of_scope";
+            /** @description `resolved` means the host substituted the value. Other outcomes are refusals. */
+            outcome: components["schemas"]["ManagedSecretUseOutcome"];
             /** @description Stored value the attempt reached; absent when it was refused before one was read. */
             version?: number;
             /** Format: uuid */
@@ -34875,6 +34879,7 @@ export type ApprovalPathAccess = components["schemas"]["ApprovalPathAccess"];
 export type ApprovalPathSubject = components["schemas"]["ApprovalPathSubject"];
 export type ApprovalPlanStage = components["schemas"]["ApprovalPlanStage"];
 export type ApprovalSubjectKind = components["schemas"]["ApprovalSubjectKind"];
+export type ApprovalTargetKind = components["schemas"]["ApprovalTargetKind"];
 export type ApprovalTarget = components["schemas"]["ApprovalTarget"];
 export type ApprovalSubject = components["schemas"]["ApprovalSubject"];
 export type ApprovalFileChange = components["schemas"]["ApprovalFileChange"];
@@ -34975,6 +34980,8 @@ export type ManagedSecretList = components["schemas"]["ManagedSecretList"];
 export type CreateManagedSecretRequest = components["schemas"]["CreateManagedSecretRequest"];
 export type UpdateManagedSecretRequest = components["schemas"]["UpdateManagedSecretRequest"];
 export type ReplaceManagedSecretValueRequest = components["schemas"]["ReplaceManagedSecretValueRequest"];
+export type ManagedSecretDelivery = components["schemas"]["ManagedSecretDelivery"];
+export type ManagedSecretUseOutcome = components["schemas"]["ManagedSecretUseOutcome"];
 export type ManagedSecretUseRecipient = components["schemas"]["ManagedSecretUseRecipient"];
 export type ManagedSecretUse = components["schemas"]["ManagedSecretUse"];
 export type ManagedSecretUseList = components["schemas"]["ManagedSecretUseList"];
