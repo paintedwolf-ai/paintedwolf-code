@@ -23,11 +23,13 @@ import (
 )
 
 type pythonEditorDocsStub struct {
-	mu      sync.Mutex
-	docs    map[string]*tools.EditorDocumentText
-	pubErr  error
-	saved   bool
-	applied int
+	mu       sync.Mutex
+	docs     map[string]*tools.EditorDocumentText
+	pubErr   error
+	saved    bool
+	held     string
+	diverged bool
+	applied  int
 }
 
 func newPythonEditorDocsStub() *pythonEditorDocsStub {
@@ -61,8 +63,13 @@ func (s *pythonEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 		doc.Text = edit.Content
 		doc.SHA256 = textfile.SHA256([]byte(doc.Text))
 		doc.Dirty = !s.saved
+		doc.Diverged = s.diverged
+		if s.saved {
+			doc.Absent = false
+			doc.BaseSHA256 = doc.SHA256
+		}
 		s.applied++
-		return tools.EditorDocumentApplied{Document: *doc, Saved: s.saved}, nil
+		return tools.EditorDocumentApplied{Document: *doc, Saved: s.saved, HeldVersionID: s.held}, nil
 	}
 	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
 }
@@ -130,6 +137,7 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 		testutil.FailErr(t, "seed draft.txt", os.WriteFile(filepath.Join(dir, "draft.txt"), []byte("saved-on-disk\n"), 0o644))
 
 		docs := newPythonEditorDocsStub()
+		docs.saved = true
 		docs.docs["r1/draft.txt"] = &tools.EditorDocumentText{
 			ID:       "doc-draft",
 			RootID:   "r1",
@@ -382,17 +390,25 @@ func TestCommandBundledToolFileEditCaptureA17(t *testing.T) {
 func TestPythonEditorWriteObservationUsesMatchedBranch(t *testing.T) {
 	branch := sourcebranch.ForWorktree("topic")
 	for _, c := range []struct {
-		name                        string
-		requested                   sourcebranch.ID
-		missingHash, disabled, want bool
+		name                                           string
+		requested                                      sourcebranch.ID
+		missingHash, disabled, unsaved, diverged, want bool
+		held                                           string
 	}{
-		{"matched root override", branch, false, false, true},
-		{"different editor branch", sourcebranch.Trunk, false, false, false},
-		{"unknown draft revision", branch, true, false, false},
-		{"policy disabled", branch, false, true, false},
+		{name: "matched root override", requested: branch, want: true},
+		{name: "different editor branch", requested: sourcebranch.Trunk},
+		{name: "unknown draft revision", requested: branch, missingHash: true},
+		{name: "policy disabled", requested: branch, disabled: true},
+		{name: "held conflict with no publication error", requested: branch, unsaved: true, held: "retained-version", diverged: true},
+		{name: "unsaved draft", requested: branch, unsaved: true},
+		{name: "stale held identity", requested: branch, held: "retained-version"},
+		{name: "diverged after publication", requested: branch, diverged: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			docs := newPythonEditorDocsStub()
+			docs.saved = !c.unsaved
+			docs.held = c.held
+			docs.diverged = c.diverged
 			doc := &tools.EditorDocumentText{ID: "doc", RootID: "root", Path: "draft.txt", Revision: 5, Dirty: true, Absent: true, Text: "unsaved\n"}
 			if !c.missingHash {
 				doc.SHA256 = textfile.SHA256([]byte(doc.Text))
@@ -409,6 +425,20 @@ func TestPythonEditorWriteObservationUsesMatchedBranch(t *testing.T) {
 				Effects: tools.InvocationEffects{Out: out},
 			}
 			bridge := newEditorDocumentsBridgeForOperation(tc, "python")
+			if c.unsaved || c.diverged || c.held != "" {
+				// One prior committed change must not be advertised after a held edit.
+				prior := *doc
+				prior.Text = "prior"
+				prior.SHA256 = textfile.SHA256([]byte(prior.Text))
+				current := *doc
+				current.Dirty = false
+				current.Absent = false
+				current.BaseSHA256 = current.SHA256
+				native.RecordEditorSourceWrite(tc, "root", doc.Path, branch, prior, tools.EditorDocumentApplied{Document: current, Saved: true})
+				if len(out.Facts.SourceNav.Writes) != 1 {
+					t.Fatal("previous committed observation missing")
+				}
+			}
 			rev := pythondocuments.DocumentRevision{RootID: "root", Branch: c.requested.String(), DocumentID: "doc", DocumentRevision: "5", Absent: true, UnsavedDraft: true}
 			result, handled, err := bridge.PublishDraft(t.Context(), "root", rev.Branch, "draft.txt", rev, []byte("updated\n"))
 			testutil.FailErr(t, "publish draft", err)

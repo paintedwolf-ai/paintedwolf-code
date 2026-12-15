@@ -25,7 +25,11 @@ func RecordEditorSourceWrite(tc tools.ToolContext, rootID, path string, branch s
 	expected, err := tc.SourceBranch(rootID)
 	after := applied.Document
 	beforeAbsent := before.Absent && !before.Dirty && before.Text == ""
-	if err != nil || expected != branch || branch.IsWorker() || applied.PublicationError != nil ||
+	// A conflict may retain an accepted draft without a publication error.
+	// A held revision cannot complete an earlier chain of visible writes.
+	if err != nil || expected != branch || branch.IsWorker() ||
+		!applied.Saved || applied.PublicationError != nil || applied.HeldVersionID != "" ||
+		after.Dirty || after.Diverged || after.Absent || after.SHA256 != after.BaseSHA256 ||
 		(!beforeAbsent && before.SHA256 == "") || before.ID == "" || before.ID != after.ID || before.RootID != rootID || after.RootID != rootID ||
 		path == "" || before.Path != path || after.Path != path || after.SHA256 == "" ||
 		len(before.Text) > sourcenav.MaxRevisionBytes || len(after.Text) > sourcenav.MaxRevisionBytes {
