@@ -164,6 +164,39 @@ func MarkPresentationAdmittedByHandle(ctx context.Context, s *Store, sessionID, 
 	return err
 }
 
+func presentationClaimStateTx(ctx context.Context, tx *sql.Tx, owner Owner, occurrenceID string) (exists bool, admitted bool, receiptID string, err error) {
+	occ := strings.TrimSpace(occurrenceID)
+	if occ == "" {
+		return false, false, "", nil
+	}
+	owner = owner.Normalized()
+	scope := owner.Destination()
+	if owner.WorkerJobID != "" {
+		scope = "job:" + owner.WorkerJobID
+	}
+	var state string
+	err = tx.QueryRowContext(ctx, `SELECT state, COALESCE(receipt_id, '')
+		FROM watch_presentation_claims
+		WHERE session_id = ? AND destination_scope = ? AND producer_occurrence_id = ?`,
+		owner.SessionID, scope, occ).Scan(&state, &receiptID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, "", nil
+	}
+	if err != nil {
+		return false, false, "", err
+	}
+	return true, state == "admitted", receiptID, nil
+}
+
+func retireAdmittedPendingMatchTx(ctx context.Context, tx *sql.Tx, reg *Registration, matchID, receiptID, nowStr string) error {
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE watch_matches SET reservation_state = 'delivered', delivery_id = NULLIF(?, ''), retained_ref = CASE WHEN COALESCE(retained_ref, '') = '' THEN ? ELSE retained_ref END WHERE match_id = ? AND reservation_state = 'pending'`,
+		strings.TrimSpace(receiptID), strings.TrimSpace(receiptID), matchID); err != nil {
+		return err
+	}
+	return releaseTerminalSlotTx(ctx, tx, reg, nowStr)
+}
+
 func admitPresentation(ctx context.Context, tx *sql.Tx, owner Owner, occurrenceID, receiptID string) error {
 	owner = owner.Normalized()
 	scope := owner.Destination()

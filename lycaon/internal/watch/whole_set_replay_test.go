@@ -2,6 +2,8 @@ package watch
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -456,11 +458,24 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 
 	batch1, ok, err := ReserveCollectBatch(ctx, store, owner, "req-dec-1")
 	testutil.FailErr(t, "ReserveCollectBatch ep1", err)
-	if !ok || len(batch1.Matches) != 1 ||
-		batch1.Matches[0].SourceKind != "worker_decision_needed" ||
-		batch1.Matches[0].Outcome != "needs_decision" ||
-		batch1.Matches[0].OccurrenceID != wantOcc1 {
-		t.Fatalf("ReserveCollectBatch ep1 = (ok=%v, matches=%+v), want single match for %q", ok, batch1.Matches, wantOcc1)
+	if !ok || len(batch1.Matches) != 2 {
+		t.Fatalf("ReserveCollectBatch ep1 = (ok=%v, matches=%d), want 2 reserved watch matches", ok, len(batch1.Matches))
+	}
+	for _, m := range batch1.Matches {
+		if !m.SharedPresentation || m.SourceKind != "worker_decision_needed" || m.Outcome != "needs_decision" || m.OccurrenceID != wantOcc1 {
+			t.Fatalf("unexpected reserved match in ep1: %+v", m)
+		}
+	}
+	presented1 := PresentedMatches(batch1)
+	if len(presented1) != 1 || presented1[0].OccurrenceID != wantOcc1 || presented1[0].Outcome != "needs_decision" {
+		t.Fatalf("PresentedMatches ep1 = %+v, want single presentation for %q", presented1, wantOcc1)
+	}
+	// Release restores both watches before commit; re-reserve and commit exhausts both watches.
+	testutil.FailErr(t, "ReleaseCollectBatch ep1", ReleaseCollectBatch(ctx, store, owner.SessionID, batch1.DeliveryID))
+	batch1, ok, err = ReserveCollectBatch(ctx, store, owner, "req-dec-1-retry")
+	testutil.FailErr(t, "ReserveCollectBatch ep1 retry", err)
+	if !ok || len(batch1.Matches) != 2 || len(PresentedMatches(batch1)) != 1 {
+		t.Fatalf("ReserveCollectBatch ep1 retry = (ok=%v, reserved=%d, presented=%d), want (true, 2, 1)", ok, len(batch1.Matches), len(PresentedMatches(batch1)))
 	}
 	testutil.FailErr(t, "CommitCollectBatch ep1", CommitCollectBatch(ctx, store, owner.SessionID, batch1.DeliveryID))
 
@@ -522,12 +537,16 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 	}
 	batch2, ok, err := ReserveCollectBatch(ctx, store, owner, "req-dec-2")
 	testutil.FailErr(t, "ReserveCollectBatch ep2", err)
-	if !ok || len(batch2.Matches) != 1 ||
-		batch2.Matches[0].SourceKind != "worker_decision_needed" ||
-		batch2.Matches[0].Outcome != "needs_decision" ||
-		batch2.Matches[0].OccurrenceID != wantOcc2 ||
-		batch2.Matches[0].OccurrenceID == wantOcc1 {
-		t.Fatalf("ReserveCollectBatch ep2 = (ok=%v, matches=%+v), want single distinct match for %q", ok, batch2.Matches, wantOcc2)
+	if !ok || len(batch2.Matches) != 2 {
+		t.Fatalf("ReserveCollectBatch ep2 = (ok=%v, matches=%d), want 2 reserved watch matches", ok, len(batch2.Matches))
+	}
+	presented2 := PresentedMatches(batch2)
+	if len(presented2) != 1 ||
+		presented2[0].SourceKind != "worker_decision_needed" ||
+		presented2[0].Outcome != "needs_decision" ||
+		presented2[0].OccurrenceID != wantOcc2 ||
+		presented2[0].OccurrenceID == wantOcc1 {
+		t.Fatalf("PresentedMatches ep2 = %+v, want single distinct match for %q", presented2, wantOcc2)
 	}
 	testutil.FailErr(t, "CommitCollectBatch ep2", CommitCollectBatch(ctx, store, owner.SessionID, batch2.DeliveryID))
 	selDec2Again, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
@@ -556,4 +575,123 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 	if len(selIdle2A.Matches) != 1 || len(selIdle2B.Matches) != 1 {
 		t.Fatalf("independent idle watches ep2 = (%d, %d), want (1, 1)", len(selIdle2A.Matches), len(selIdle2B.Matches))
 	}
+
+	t.Run("wake_commit_shared_decision_and_independent_idle_episodes", func(t *testing.T) {
+		wDB, wStore, wOwner, wExp := newWholeSetReplayFixture(t, "wake_presentation")
+		wCtx := t.Context()
+		gen0 := bumpWatchParentGen(t, wDB, wOwner.SessionID)
+		wStore.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
+			return WorkerWatchStateSnapshot{HasWorkerCycle: true, AllWorkersIdle: false, ParentGeneration: gen0, HasParentGeneration: true}, nil
+		})
+		for range 2 {
+			_, err := wStore.Register(wCtx, RegisterRequest{
+				Owner:      wOwner,
+				Conditions: []awaitstore.Condition{{Kind: "worker_decision_needed"}},
+				Delivery:   DeliveryWake,
+				Repeat:     true,
+				ExpiresAt:  wExp,
+			})
+			testutil.FailErr(t, "Register wake decision watch", err)
+			_, err = wStore.Register(wCtx, RegisterRequest{
+				Owner:      wOwner,
+				Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+				Delivery:   DeliveryWake,
+				Repeat:     true,
+				ExpiresAt:  wExp,
+			})
+			testutil.FailErr(t, "Register wake idle watch", err)
+		}
+
+		// Two wake decision watches reserve both rows, commit cleanly through the strict count guard, and present once.
+		reqA := api.WorkerDecisionRequest{Question: "Approve wake deploy?", Options: []string{"yes", "no"}}
+		occA := DecisionOccurrenceID("job-wake-1", reqA)
+		_, err := wStore.RecordWorkerDecisionOpened(wCtx, wOwner.SessionID, "worker-w", "job-wake-1", reqA)
+		testutil.FailErr(t, "RecordWorkerDecisionOpened wake", err)
+		wBatch, _, ok, err := prepareAmbientWakeBatch(wCtx, wStore, wOwner.SessionID, time.Now().UTC())
+		testutil.FailErr(t, "prepareAmbientWakeBatch decision", err)
+		if !ok || len(wBatch.Matches) != 2 || len(PresentedMatches(wBatch)) != 1 || PresentedMatches(wBatch)[0].OccurrenceID != occA {
+			t.Fatalf("wake decision batch = (ok=%v, reserved=%d, presented=%+v), want (true, 2, 1 for %q)", ok, len(wBatch.Matches), PresentedMatches(wBatch), occA)
+		}
+		// Authority revocation between reserve and commit withdraws the wake cleanly.
+		wStore.SetAuthorityChecker(func(context.Context, Registration) (bool, string, error) { return false, "revoked", nil })
+		txRev, err := wDB.BeginTx(wCtx, nil)
+		testutil.FailErr(t, "BeginTx revoked wake", err)
+		_, err = commitAmbientWakeTx(wCtx, wStore, txRev, wOwner.SessionID, wBatch)
+		_ = txRev.Rollback()
+		if !errors.Is(err, errWakeWithdrawn) {
+			t.Fatalf("commitAmbientWakeTx under revoked authority = %v, want errWakeWithdrawn", err)
+		}
+		wStore.SetAuthorityChecker(nil)
+
+		txOK, err := wDB.BeginTx(wCtx, nil)
+		testutil.FailErr(t, "BeginTx commit wake decision", err)
+		_, err = commitAmbientWakeTx(wCtx, wStore, txOK, wOwner.SessionID, wBatch)
+		testutil.FailErr(t, "commitAmbientWakeTx decision", err)
+		testutil.FailErr(t, "Commit wake decision", txOK.Commit())
+
+		// Two independent all_workers_idle watches with identical local occurrence IDs both reserve, present, and commit.
+		genIdle := bumpWatchParentGen(t, wDB, wOwner.SessionID)
+		_, err = wStore.RecordWorkerEvent(wCtx, wOwner.SessionID, WorkerWatchEvent{
+			Kind:                "state",
+			AllWorkersIdle:      true,
+			ParentGeneration:    genIdle,
+			HasParentGeneration: true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent wake idle", err)
+		idleBatch, _, ok, err := prepareAmbientWakeBatch(wCtx, wStore, wOwner.SessionID, time.Now().UTC())
+		testutil.FailErr(t, "prepareAmbientWakeBatch idle", err)
+		if !ok || len(idleBatch.Matches) != 2 || len(PresentedMatches(idleBatch)) != 2 {
+			t.Fatalf("wake idle batch = (ok=%v, reserved=%d, presented=%d), want (true, 2, 2)", ok, len(idleBatch.Matches), len(PresentedMatches(idleBatch)))
+		}
+		txIdle, err := wDB.BeginTx(wCtx, nil)
+		testutil.FailErr(t, "BeginTx commit wake idle", err)
+		_, err = commitAmbientWakeTx(wCtx, wStore, txIdle, wOwner.SessionID, idleBatch)
+		testutil.FailErr(t, "commitAmbientWakeTx idle", err)
+		testutil.FailErr(t, "Commit wake idle", txIdle.Commit())
+	})
+
+	t.Run("bounded_batch_defers_duplicate_and_retires_after_admission", func(t *testing.T) {
+		bDB, bStore, bOwner, bExp := newWholeSetReplayFixture(t, "bounded_duplicate")
+		bCtx := t.Context()
+		gen0 := bumpWatchParentGen(t, bDB, bOwner.SessionID)
+		bStore.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
+			return WorkerWatchStateSnapshot{HasWorkerCycle: true, AllWorkersIdle: false, ParentGeneration: gen0, HasParentGeneration: true}, nil
+		})
+		for range 2 {
+			_, err := bStore.Register(bCtx, RegisterRequest{
+				Owner:      bOwner,
+				Conditions: []awaitstore.Condition{{Kind: "worker_decision_needed"}},
+				Repeat:     true,
+				ExpiresAt:  bExp,
+			})
+			testutil.FailErr(t, "Register bounded decision watch", err)
+		}
+
+		// Oversized payload forces the second watch's duplicate match past MaxBatchBytes into the next batch.
+		bigReq := api.WorkerDecisionRequest{Question: strings.Repeat("q", MaxBatchBytes), Options: []string{"yes", "no"}}
+		_, err := bStore.RecordWorkerDecisionOpened(bCtx, bOwner.SessionID, "worker-b", "job-bounded-1", bigReq)
+		testutil.FailErr(t, "RecordWorkerDecisionOpened bounded", err)
+		first, ok, err := ReserveCollectBatch(bCtx, bStore, bOwner, "req-bounded-1")
+		testutil.FailErr(t, "ReserveCollectBatch bounded first", err)
+		if !ok || len(first.Matches) != 1 {
+			t.Fatalf("bounded first batch = (ok=%v, len=%d), want (true, 1)", ok, len(first.Matches))
+		}
+		testutil.FailErr(t, "CommitCollectBatch bounded first", CommitCollectBatch(bCtx, bStore, bOwner.SessionID, first.DeliveryID))
+
+		// Second batch sees the deferred duplicate, retires it without presenting, and leaves zero pending matches.
+		second, ok, err := ReserveCollectBatch(bCtx, bStore, bOwner, "req-bounded-2")
+		testutil.FailErr(t, "ReserveCollectBatch bounded second", err)
+		if ok || len(second.Matches) != 0 {
+			t.Fatalf("deferred admitted duplicate presented = (ok=%v, matches=%+v), want (false, 0)", ok, second.Matches)
+		}
+		// A distinct later decision still delivers cleanly.
+		nextReq := api.WorkerDecisionRequest{Question: "Next decision?", Options: []string{"ok"}}
+		_, err = bStore.RecordWorkerDecisionOpened(bCtx, bOwner.SessionID, "worker-b", "job-bounded-2", nextReq)
+		testutil.FailErr(t, "RecordWorkerDecisionOpened bounded next", err)
+		third, ok, err := ReserveCollectBatch(bCtx, bStore, bOwner, "req-bounded-3")
+		testutil.FailErr(t, "ReserveCollectBatch bounded third", err)
+		if !ok || len(PresentedMatches(third)) != 1 {
+			t.Fatalf("distinct later decision after bounded retirement = (ok=%v, presented=%d), want (true, 1)", ok, len(PresentedMatches(third)))
+		}
+	})
 }
