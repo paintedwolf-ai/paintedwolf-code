@@ -119,6 +119,12 @@ func CredentialEpochCurrent(root string, epoch Epoch) bool {
 	return CurrentCredentialEpoch(root) == epoch
 }
 
+// CredentialEpochCurrentByKey reports whether a pre-resolved physical key still
+// has the supplied credential-only generation without performing filesystem I/O.
+func CredentialEpochCurrentByKey(key string, epoch Epoch) bool {
+	return key != "" && CurrentCredentialEpochByKey(key) == epoch
+}
+
 // AdvanceCredentialEpoch marks root dirty on the credential-only stream
 // immediately and returns its new generation.
 func AdvanceCredentialEpoch(root string) Epoch {

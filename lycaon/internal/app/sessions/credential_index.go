@@ -622,8 +622,8 @@ func (i *credentialIndex) nextFullStepLocked(root *credentialRoot, cov repochang
 	qSize := root.pending.len() + root.credPending.len()
 	oldestMS := max(root.pending.oldestAgeMS(now), root.credPending.oldestAgeMS(now))
 	root.full, root.fullReq = false, credentialFullRequest{}
-	epoch := repochange.CurrentEpoch(root.path)
-	credEpoch := repochange.CurrentCredentialEpoch(root.path)
+	epoch := repochange.CurrentEpochByKey(root.physicalKey)
+	credEpoch := repochange.CurrentCredentialEpochByKey(root.physicalKey)
 	discarded := root.pending.discardUpTo(epoch) + root.credPending.discardUpTo(credEpoch)
 	step := root.makeStep(epoch, true, nil, nil, cov, cause, reason, epoch.Value, 0, qSize, oldestMS, discarded)
 	step.credInputEpoch = root.credEpoch
@@ -647,7 +647,7 @@ func (i *credentialIndex) nextStreamStepLocked(
 	switch frozen.kind {
 	case frozenNone:
 		if isCredStream {
-			if repochange.CredentialEpochCurrent(root.path, prior) {
+			if repochange.CredentialEpochCurrentByKey(root.physicalKey, prior) {
 				return credentialStep{}, false, false
 			}
 			if pub := repochange.CredentialPublicationAfter(root.path, prior); pub != nil {
@@ -656,7 +656,7 @@ func (i *credentialIndex) nextStreamStepLocked(
 			root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochMismatch, cause: "gap", stream: "credential"}
 			return credentialStep{}, false, true
 		}
-		if repochange.EpochCurrent(root.path, prior) {
+		if repochange.EpochCurrentByKey(root.physicalKey, prior) {
 			return credentialStep{}, false, false
 		}
 		if pub := repochange.PublicationAfter(root.path, prior); pub != nil {

@@ -393,3 +393,9 @@ func CurrentEpochByKey(key string) Epoch {
 
 // EpochCurrent reports whether root still has the supplied generation.
 func EpochCurrent(root string, epoch Epoch) bool { return CurrentEpoch(root) == epoch }
+
+// EpochCurrentByKey reports whether a pre-resolved physical key still has the
+// supplied generation without performing filesystem canonicalization.
+func EpochCurrentByKey(key string, epoch Epoch) bool {
+	return key != "" && CurrentEpochByKey(key) == epoch
+}
