@@ -96,12 +96,6 @@ func NotifyCredential(ctx context.Context, ev Event) {
 	}
 }
 
-// CurrentCredentialEpoch returns the current credential-only generation,
-// initializing a clean root at one.
-func CurrentCredentialEpoch(root string) Epoch {
-	return CurrentCredentialEpochByKey(physicalDir(root))
-}
-
 // CurrentCredentialEpochByKey returns the current credential-only generation
 // for a pre-resolved physical key without performing filesystem I/O.
 func CurrentCredentialEpochByKey(key string) Epoch {
@@ -111,12 +105,6 @@ func CurrentCredentialEpochByKey(key string) Epoch {
 		credEpochByDir[key] = 1
 	}
 	return Epoch{BootID: epochBoot, Value: credEpochByDir[key]}
-}
-
-// CredentialEpochCurrent reports whether root still has the supplied
-// credential-only generation.
-func CredentialEpochCurrent(root string, epoch Epoch) bool {
-	return CurrentCredentialEpoch(root) == epoch
 }
 
 // CredentialEpochCurrentByKey reports whether a pre-resolved physical key still
@@ -139,14 +127,9 @@ func advanceCredential(root string) Epoch {
 	return Epoch{BootID: epochBoot, Value: credEpochByDir[root]}
 }
 
-// CredentialPublicationAfter returns the completion channel for a
-// credential-only event publishing the generation immediately after prior.
-func CredentialPublicationAfter(root string, prior Epoch) <-chan struct{} {
-	return CredentialPublicationAfterByKey(physicalDir(root), prior)
-}
-
-// CredentialPublicationAfterByKey is the pre-resolved-key variant of
-// CredentialPublicationAfter that performs no filesystem canonicalization.
+// CredentialPublicationAfterByKey returns the completion channel for a
+// credential-only event publishing the generation immediately after prior
+// using a pre-resolved physical key without performing filesystem I/O.
 func CredentialPublicationAfterByKey(key string, prior Epoch) <-chan struct{} {
 	if key == "" || prior.BootID != epochBoot {
 		return nil
