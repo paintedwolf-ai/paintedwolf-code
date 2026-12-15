@@ -201,15 +201,7 @@ func (l *Nudges) effectiveMaxReadRetryAttempts() int {
 	return defaultMaxReadRetryAttempts
 }
 
-func (l *Nudges) hasReadRetryPending(sessionID string) bool {
-	if l == nil {
-		return false
-	}
-	val, ok := l.pendingQueues.Load(strings.TrimSpace(sessionID))
-	if !ok {
-		return false
-	}
-	st := &val.(*sessionNudgeQueue).retry
+func (st *completionRetryState) hasPending() bool {
 	st.mu.Lock()
 	has := st.armed || len(st.pending) > 0 || st.inFlight > 0
 	st.mu.Unlock()
