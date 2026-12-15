@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import re
 import shlex
 import sys
 import tempfile
@@ -193,6 +194,7 @@ class TerminalProvider(ProviderFixture):
             raise ValueError('terminal send omitted its actual running state')
         request = _terminal_request(opened, identifier)
         cursor = 0
+        chunks = []
         for index in range(3):
             call = f'terminal-fixture-read-{index}'
             if call not in results:
@@ -201,14 +203,22 @@ class TerminalProvider(ProviderFixture):
                 return call, 'recall', request
             record, page = _terminal_page(results[call], identifier, cursor)
             cursor = page['next_cursor']
+            chunks.append(page['text'])
             if page['running']:
                 if 'exit_code' in page:
                     raise ValueError('terminal fixture received a premature exit code')
                 request = _terminal_request(record, identifier)
                 continue
             if (type(page.get('exit_code')) is not int or page['exit_code'] != 0
-                    or cursor == 0 or 'next_request' in record):
+                    or 'next_request' in record):
                 raise ValueError('terminal fixture did not exit successfully after producing output')
+            # PTY reads can split lines and SGR sequences. Check markers only
+            # after validating the original byte cursor of every page.
+            normalized = re.sub(r'\x1b\[[0-9;:]*m', '', ''.join(chunks))
+            markers = [line.strip() for line in normalized.splitlines()
+                       if line.strip() in ('Installed terminal fixture ready.', 'Installed terminal fixture finished.')]
+            if markers != ['Installed terminal fixture ready.', 'Installed terminal fixture finished.']:
+                raise ValueError('terminal fixture did not report ready then finished on the PTY')
             if any(f'terminal-fixture-read-{later}' in results for later in range(index + 1, 3)):
                 raise ValueError('terminal fixture received reads after its completed PTY')
             break

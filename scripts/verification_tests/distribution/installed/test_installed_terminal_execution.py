@@ -6,6 +6,10 @@ import unittest
 from linux_release.installed_cases import terminal
 
 ID = 'terminal_host_minted_123'
+READY = 'Installed terminal fixture ready.'
+DONE = 'Installed terminal fixture finished.'
+ECHO = 'wolf-🐺'
+OUTPUT = f'{READY}\r\n{ECHO}\r\n{DONE}\r\n'
 
 
 def result(**fields):
@@ -20,7 +24,7 @@ def opened():
     return result(running=True, next_request=handoff())
 
 
-def page(*, running=False, text='wolf-🐺', start=0, **fields):
+def page(*, running=False, text=OUTPUT, start=0, **fields):
     size = len(text.encode())
     data = {'id': ID, 'confined': True, 'text': text, 'running': running, 'truncated': False,
             'page_continuation': False, 'bytes_returned': size, 'evicted_bytes': 0,
@@ -116,7 +120,7 @@ class InstalledTerminalTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 provider.step({**rows, 'terminal-fixture-open': invalid})
         rows['terminal-fixture-read-0'] = page(running=True)
-        rows['terminal-fixture-read-1'] = page(start=len('wolf-🐺'.encode()), text='')
+        rows['terminal-fixture-read-1'] = page(start=len(OUTPUT.encode()), text='')
         self.assertIsNone(provider.step(rows))
         for start in (0, 6, 10):
             with self.assertRaises(ValueError):
@@ -125,6 +129,23 @@ class InstalledTerminalTests(unittest.TestCase):
         stale['record']['next_request'] = handoff('other')
         with self.assertRaises(ValueError):
             provider.step({**rows, 'terminal-fixture-read-0': json.dumps(stale)})
+
+    def test_output_requires_ordered_fixture_records_across_utf8_pages(self):
+        provider = terminal.TerminalProvider('/fixed/fixture')
+        rows = lifecycle()
+        for partial in [ECHO, READY, DONE, f'{DONE}\r\n{READY}', f'{READY}\r\n{ECHO}', 'completed successfully']:
+            with self.subTest(output=partial), self.assertRaises(ValueError):
+                provider.step({**rows, 'terminal-fixture-read-0': page(text=partial)})
+        chunks = ['\x1b[32mInstalled terminal', f' fixture ready.\x1b[0m\r\n{ECHO}\r\nInstalled ',
+                  'terminal fixture finished.\r\n']
+        cursor = 0
+        for index, chunk in enumerate(chunks):
+            rows[f'terminal-fixture-read-{index}'] = page(text=chunk, start=cursor, running=index < 2)
+            cursor += len(chunk.encode())
+        self.assertIsNone(provider.step(rows))
+        rows['terminal-fixture-read-2'] = page(text=chunks[-1], start=len(''.join(chunks[:2])))
+        with self.assertRaises(ValueError):
+            provider.step(rows)
 
     def test_model_exchange_never_interprets_prompt_or_output_prose_as_authority(self):
         provider = terminal.TerminalProvider('/fixed/fixture')
@@ -228,8 +249,8 @@ class InstalledTerminalTests(unittest.TestCase):
         turns = [
             ('terminal-fixture-open', 'terminal_open', opened()),
             ('call_norm_send', 'terminal_send', framed(result(running=True), 2)),
-            ('terminal-fixture-read-0', 'recall', page(running=True, text='🐺')),
-            ('call_norm_read_1', 'recall', framed(page(start=4), 4)),
+            ('terminal-fixture-read-0', 'recall', page(running=True, text='🐺\n')),
+            ('call_norm_read_1', 'recall', framed(page(start=5), 4)),
             ('terminal-fixture-close', 'terminal_close', result(closed=True, exit_code=0)),
         ]
         for tc_id, expected_tool, content in turns:
