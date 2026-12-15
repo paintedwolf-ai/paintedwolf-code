@@ -163,11 +163,13 @@ func SplitPhysicalLines(parts []string) []string {
 		return []string{}
 	}
 	var buf strings.Builder
-	for i, part := range parts {
-		if i > 0 && !strings.HasSuffix(parts[i-1], "\n") {
+	separator := false
+	for _, part := range parts {
+		if separator {
 			buf.WriteByte('\n')
 		}
 		buf.WriteString(part)
+		separator = !strings.HasSuffix(part, "\n")
 	}
 	if buf.Len() == 0 {
 		return []string{}

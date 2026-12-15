@@ -251,7 +251,7 @@ func extendsSelection(previous, next navcapture.ReachResult) bool {
 }
 
 func (d *reachDelivery) closePartial(reason string) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), time.Second)
 	defer cancel()
 	d.list.Result.Coverage.PartialReason = reason
 	d.view.Advance(ctx, FormatReachList(d.list))

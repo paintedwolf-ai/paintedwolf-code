@@ -140,8 +140,10 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 			return true
 		},
 		Withdraw: func() {
-			if err := p.outputViews.EvictView(context.Background(), session, host, dir); err != nil {
-				slog.Warn("withdraw reach view", "session_id", session, "host_id", host, "error", err)
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := p.outputViews.EvictView(cleanup, session, host, dir); err != nil {
+				slog.WarnContext(cleanup, "withdraw reach view", "session_id", session, "host_id", host, "error", err)
 			}
 		},
 	}
