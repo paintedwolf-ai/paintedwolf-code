@@ -5,6 +5,8 @@ import pathlib
 import urllib.request
 import uuid
 import yaml
+from harness_requests import workflow_request
+from vocab_catalog import require_live_policy_codes
 from bootstrap_policy import open_request
 from portable_command.reporting import structured_rejection
 
@@ -87,10 +89,10 @@ def create_declared_profile_session(application, project_dir, case, *, create_ba
     )
     with open_request(req) as resp:
         json.load(resp)
-    run = application.request(f'/v1/sessions/{sid}/workflow-runs', {
-        'operation_id': str(uuid.uuid4()), 'workflow_id': wf_id, 'workflow_version': '1.0.0',
-        'request': f"Execute portable-command fixture {case['id']}.",
-    })
+    run = application.request(
+        f'/v1/sessions/{sid}/workflow-runs',
+        workflow_request(wf_id, '1.0.0', f"Execute portable-command fixture {case['id']}."),
+    )
     post_init = hash_fn(project_dir) if callable(hash_fn) else None
     init_artifacts = validate_workflow_init_artifacts(baseline_hashes, post_init) if post_init is not None else {}
     surface = {
@@ -180,7 +182,7 @@ def inspect_readonly_authority(case, *, session_surface, project_dir, audit, rec
         require_nonempty=bool(exp_receipts),
     )
     zero_effects_ok = bool(certainty_ok and (baseline_hashes is None or final_hashes == baseline_hashes))
-    ro_code = code in {'COMMAND_EFFECT_NOT_ALLOWED', 'COMMAND_OPERATION_NOT_ALLOWED'}
+    ro_code = code in require_live_policy_codes({'COMMAND_EFFECT_NOT_ALLOWED', 'COMMAND_OPERATION_NOT_ALLOWED'})
     facts = {
         'readonly_profile': readonly_ok,
         'offending_source_span': span_ok,

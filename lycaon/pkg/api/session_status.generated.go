@@ -74,6 +74,21 @@ func CanTransitionSessionStatus(from, to SessionStatus) bool {
 	return ok
 }
 
+// IsSettled reports whether the value is in the settled group: The session is
+// not running a turn and is settled for closeout or new input.
+func (v SessionStatus) IsSettled() bool {
+	switch v {
+	case SessionStatusIdle, SessionStatusError:
+		return true
+	}
+	return false
+}
+
+// SessionStatusSettledValues returns the settled group in vocab order.
+func SessionStatusSettledValues() []SessionStatus {
+	return []SessionStatus{SessionStatusIdle, SessionStatusError}
+}
+
 // IsWorking reports whether the value is in the working group: The session is
 // preparing or running a turn, so it and its project are busy.
 func (v SessionStatus) IsWorking() bool {

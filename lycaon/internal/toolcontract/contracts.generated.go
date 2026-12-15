@@ -114,6 +114,48 @@ var compiledContracts = map[string]Contract{
 	"write":                          {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, ChunkablePayload: true, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"content"}},
 }
 
+// Contract owners and control families declared in the catalog.
+const (
+	OwnerBlueprints       = "blueprints"
+	OwnerBoard            = "board"
+	OwnerBrowser          = "browser"
+	OwnerCheckpoints      = "checkpoints"
+	OwnerFilesystem       = "filesystem"
+	OwnerFindings         = "findings"
+	OwnerGit              = "git"
+	OwnerHandoff          = "handoff"
+	OwnerHeldCalls        = "held_calls"
+	OwnerLoopWake         = "loop_wake"
+	OwnerOutboundHttp     = "outbound_http"
+	OwnerProcesses        = "processes"
+	OwnerProgress         = "progress"
+	OwnerScans            = "scans"
+	OwnerSecrets          = "secrets"
+	OwnerSessions         = "sessions"
+	OwnerSkills           = "skills"
+	OwnerSourceLedger     = "source_ledger"
+	OwnerSummarization    = "summarization"
+	OwnerSurvey           = "survey"
+	OwnerTerminals        = "terminals"
+	OwnerToolSurface      = "tool_surface"
+	OwnerVisual           = "visual"
+	OwnerWatches          = "watches"
+	OwnerWebResearch      = "web_research"
+	OwnerWorkerDecisions  = "worker_decisions"
+	OwnerWorkerMerge      = "worker_merge"
+	OwnerWorkers          = "workers"
+	OwnerWorkflowState    = "workflow_state"
+	OwnerWorkflowVerdicts = "workflow_verdicts"
+	OwnerWorkflows        = "workflows"
+	FamilyCommandJob      = "command_job"
+	FamilyHeldCall        = "held_call"
+	FamilyPage            = "page"
+	FamilyProcesses       = "processes"
+	FamilyTerminal        = "terminal"
+	FamilyWatch           = "watch"
+	FamilyWebResearch     = "web_research"
+)
+
 // Tool names with a compiled contract.
 const (
 	ToolAnswerDecision              = "answer_decision"
@@ -227,63 +269,32 @@ const (
 	ToolWrite                       = "write"
 )
 
-// Contract owners and control families declared in the catalog.
-const (
-	OwnerBlueprints       = "blueprints"
-	OwnerBoard            = "board"
-	OwnerBrowser          = "browser"
-	OwnerCheckpoints      = "checkpoints"
-	OwnerFilesystem       = "filesystem"
-	OwnerFindings         = "findings"
-	OwnerGit              = "git"
-	OwnerHandoff          = "handoff"
-	OwnerHeldCalls        = "held_calls"
-	OwnerLoopWake         = "loop_wake"
-	OwnerOutboundHttp     = "outbound_http"
-	OwnerProcesses        = "processes"
-	OwnerProgress         = "progress"
-	OwnerScans            = "scans"
-	OwnerSecrets          = "secrets"
-	OwnerSessions         = "sessions"
-	OwnerSkills           = "skills"
-	OwnerSourceLedger     = "source_ledger"
-	OwnerSummarization    = "summarization"
-	OwnerSurvey           = "survey"
-	OwnerTerminals        = "terminals"
-	OwnerToolSurface      = "tool_surface"
-	OwnerVisual           = "visual"
-	OwnerWatches          = "watches"
-	OwnerWebResearch      = "web_research"
-	OwnerWorkerDecisions  = "worker_decisions"
-	OwnerWorkerMerge      = "worker_merge"
-	OwnerWorkers          = "workers"
-	OwnerWorkflowState    = "workflow_state"
-	OwnerWorkflowVerdicts = "workflow_verdicts"
-	OwnerWorkflows        = "workflows"
-	FamilyCommandJob      = "command_job"
-	FamilyHeldCall        = "held_call"
-	FamilyPage            = "page"
-	FamilyProcesses       = "processes"
-	FamilyTerminal        = "terminal"
-	FamilyWatch           = "watch"
-	FamilyWebResearch     = "web_research"
-)
-
 // Tool classes declared under tool_classes.
 const (
-	ClassDefersPhaseExit Class = 1 << iota
+	ClassAskReadOnlySurface Class = 1 << iota
+	ClassCommandSurface
+	ClassDefersPhaseExit
 	ClassDelegation
+	ClassEndsWorkerCycle
 	ClassExecutionReceipt
 	ClassHeldTerminalView
 	ClassInlineSurvey
+	ClassNextActionTarget
+	ClassOverlayPromote
 	ClassPageView
 	ClassPartialFileChange
 	ClassPollsWork
+	ClassProcessControl
+	ClassProducesVisual
 	ClassProgramExecution
 	ClassPythonExecution
 	ClassResumesWorker
 	ClassScanDrilldown
+	ClassSourceExcerptProjection
 	ClassStartsWorkerRound
+	ClassStaticPageTarget
+	ClassSurveyTool
+	ClassTargetedInspection
 	ClassTaskDispatch
 	ClassWorkerLifecycle
 )
@@ -291,55 +302,79 @@ const (
 var compiledClasses = map[string]Class{
 	"answer_decision":     ClassResumesWorker | ClassWorkerLifecycle,
 	"ask_user":            ClassDefersPhaseExit,
-	"capture_page":        ClassPageView,
+	"capture_page":        ClassPageView | ClassProducesVisual,
 	"code_rewrite":        ClassPartialFileChange,
-	"command":             ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
+	"command":             ClassAskReadOnlySurface | ClassCommandSurface | ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
 	"command_output":      ClassExecutionReceipt | ClassPollsWork,
+	"complete_leg":        ClassEndsWorkerCycle,
 	"edit":                ClassPartialFileChange,
+	"find":                ClassNextActionTarget | ClassSurveyTool,
+	"grep":                ClassNextActionTarget | ClassSurveyTool | ClassTargetedInspection,
 	"held_result":         ClassPollsWork,
 	"instruct_worker":     ClassDelegation | ClassStartsWorkerRound,
 	"jq_edit":             ClassPartialFileChange,
+	"list_dir":            ClassNextActionTarget | ClassSurveyTool,
+	"measure_page":        ClassStaticPageTarget,
 	"pack_board":          ClassInlineSurvey | ClassWorkerLifecycle,
-	"page_open":           ClassPageView,
+	"page_open":           ClassPageView | ClassStaticPageTarget,
 	"plan_from_blueprint": ClassDelegation,
-	"preview_overlay":     ClassWorkerLifecycle,
-	"promote_overlay":     ClassWorkerLifecycle,
+	"preview_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
+	"process_list":        ClassProcessControl,
+	"process_signal":      ClassProcessControl,
+	"promote_overlay":     ClassOverlayPromote | ClassWorkerLifecycle,
 	"python":              ClassPythonExecution,
-	"reject_overlay":      ClassWorkerLifecycle,
+	"read":                ClassNextActionTarget | ClassSurveyTool | ClassTargetedInspection,
+	"recall":              ClassSourceExcerptProjection,
+	"reject_overlay":      ClassOverlayPromote | ClassWorkerLifecycle,
+	"render_view":         ClassProducesVisual,
 	"replace_lines":       ClassPartialFileChange,
+	"request_decision":    ClassEndsWorkerCycle,
 	"scan_list":           ClassScanDrilldown,
 	"scan_query":          ClassScanDrilldown,
 	"scan_summary":        ClassScanDrilldown,
 	"shelve_overlay":      ClassWorkerLifecycle,
+	"source_history":      ClassSourceExcerptProjection,
 	"submit_verdict":      ClassDefersPhaseExit,
+	"summarize":           ClassNextActionTarget,
+	"survey_repo":         ClassSurveyTool,
 	"task":                ClassStartsWorkerRound | ClassTaskDispatch,
-	"terminal_open":       ClassExecutionReceipt | ClassHeldTerminalView,
+	"terminal_open":       ClassCommandSurface | ClassExecutionReceipt | ClassHeldTerminalView | ClassProducesVisual,
 	"terminal_read":       ClassExecutionReceipt | ClassPollsWork,
-	"terminal_snapshot":   ClassHeldTerminalView | ClassPollsWork,
-	"verify":              ClassExecutionReceipt | ClassProgramExecution,
+	"terminal_snapshot":   ClassHeldTerminalView | ClassPollsWork | ClassProducesVisual,
+	"verify":              ClassCommandSurface | ClassExecutionReceipt | ClassProgramExecution,
 	"wait":                ClassPollsWork | ClassWorkerLifecycle,
 	"worker_history":      ClassWorkerLifecycle,
 	"workflow_advance":    ClassDefersPhaseExit,
 	"workflow_transition": ClassDefersPhaseExit,
-	"delegate_dispatch":   ClassStartsWorkerRound, // retired
 }
 
 var compiledClassMembers = map[Class][]string{
-	ClassDefersPhaseExit:   {"ask_user", "workflow_advance", "workflow_transition", "submit_verdict"},
-	ClassDelegation:        {"plan_from_blueprint", "instruct_worker"},
-	ClassExecutionReceipt:  {"command", "verify", "terminal_open", "command_output", "terminal_read"},
-	ClassHeldTerminalView:  {"terminal_open", "terminal_snapshot"},
-	ClassInlineSurvey:      {"command", "pack_board"},
-	ClassPageView:          {"capture_page", "page_open"},
-	ClassPartialFileChange: {"edit", "replace_lines", "jq_edit", "code_rewrite"},
-	ClassPollsWork:         {"command_output", "terminal_read", "terminal_snapshot", "held_result", "wait"},
-	ClassProgramExecution:  {"command", "verify"},
-	ClassPythonExecution:   {"python"},
-	ClassResumesWorker:     {"answer_decision"},
-	ClassScanDrilldown:     {"scan_list", "scan_summary", "scan_query"},
-	ClassStartsWorkerRound: {"task", "instruct_worker"},
-	ClassTaskDispatch:      {"task"},
-	ClassWorkerLifecycle:   {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "answer_decision", "pack_board", "worker_history"},
+	ClassAskReadOnlySurface:      {"command"},
+	ClassCommandSurface:          {"command", "verify", "terminal_open"},
+	ClassDefersPhaseExit:         {"ask_user", "workflow_advance", "workflow_transition", "submit_verdict"},
+	ClassDelegation:              {"plan_from_blueprint", "instruct_worker"},
+	ClassEndsWorkerCycle:         {"complete_leg", "request_decision"},
+	ClassExecutionReceipt:        {"command", "verify", "terminal_open", "command_output", "terminal_read"},
+	ClassHeldTerminalView:        {"terminal_open", "terminal_snapshot"},
+	ClassInlineSurvey:            {"command", "pack_board"},
+	ClassNextActionTarget:        {"read", "find", "list_dir", "summarize", "grep"},
+	ClassOverlayPromote:          {"preview_overlay", "promote_overlay", "reject_overlay"},
+	ClassPageView:                {"capture_page", "page_open"},
+	ClassPartialFileChange:       {"edit", "replace_lines", "jq_edit", "code_rewrite"},
+	ClassPollsWork:               {"command_output", "terminal_read", "terminal_snapshot", "held_result", "wait"},
+	ClassProcessControl:          {"process_list", "process_signal"},
+	ClassProducesVisual:          {"render_view", "capture_page", "terminal_open", "terminal_snapshot"},
+	ClassProgramExecution:        {"command", "verify"},
+	ClassPythonExecution:         {"python"},
+	ClassResumesWorker:           {"answer_decision"},
+	ClassScanDrilldown:           {"scan_list", "scan_summary", "scan_query"},
+	ClassSourceExcerptProjection: {"recall", "source_history"},
+	ClassStartsWorkerRound:       {"task", "instruct_worker"},
+	ClassStaticPageTarget:        {"page_open", "measure_page"},
+	ClassSurveyTool:              {"list_dir", "find", "grep", "read", "survey_repo"},
+	ClassTargetedInspection:      {"grep", "read"},
+	ClassTaskDispatch:            {"task"},
+	ClassWorkerLifecycle:         {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "answer_decision", "pack_board", "worker_history"},
 }
 
 var compiledFamilies = map[string][]string{
@@ -390,9 +425,6 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 		"context_lines",
 		"max_matches",
 		"offset",
-	},
-	"python": {
-		"purpose",
 	},
 	"read": {
 		"limit",
@@ -643,3 +675,6 @@ var compiledRetirements = map[string]Retirement{
 	"workflow_user_feedback":      {ContentContract: "paintedwolf.workflow_run_context"},
 	"write":                       {Successors: []string{"command"}},
 }
+
+// ScanInspectionTools lists scan drilldowns that accept scan identifiers.
+func ScanInspectionTools() []string { return []string{"scan_summary", "scan_query"} }

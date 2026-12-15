@@ -33,3 +33,18 @@ var allSourceComparisonDisplayModeValues = []SourceComparisonDisplayMode{
 func AllSourceComparisonDisplayModeValues() []SourceComparisonDisplayMode {
 	return append([]SourceComparisonDisplayMode(nil), allSourceComparisonDisplayModeValues...)
 }
+
+// IsInterleaved reports whether the value is in the interleaved group: The
+// reader draws both sides with inline change marks in a single editor.
+func (v SourceComparisonDisplayMode) IsInterleaved() bool {
+	switch v {
+	case SourceComparisonDisplayModeChanges, SourceComparisonDisplayModeFull:
+		return true
+	}
+	return false
+}
+
+// SourceComparisonDisplayModeInterleavedValues returns the interleaved group in vocab order.
+func SourceComparisonDisplayModeInterleavedValues() []SourceComparisonDisplayMode {
+	return []SourceComparisonDisplayMode{SourceComparisonDisplayModeChanges, SourceComparisonDisplayModeFull}
+}

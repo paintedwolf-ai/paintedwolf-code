@@ -9,6 +9,8 @@ import {
   TOOL_TITLE_FALLBACKS,
   TOOL_TITLE_FORMATS,
   TOOL_TITLE_FORMAT,
+  WAIT_CHICKLET_PRIORITY,
+  WAIT_CONDITION_LABELS,
 } from "./tool-presentation.generated.ts";
 
 /** Returns declared keys or the catalog fallback for runtime tools. */
@@ -51,28 +53,17 @@ function recallToolChickletTitle(
   return query ? truncateTitle(query) : undefined;
 }
 
-const WAIT_CHICKLET_PRIORITY = [
-  "process_done",
-  "http_ready",
-  "port_ready",
-  "overlay_promote_pending",
-  "scan_done",
-  "all_workers_idle",
-  "next_worker_done",
-] as const;
-
 function waitConditionTitle(
   kind: (typeof WAIT_CHICKLET_PRIORITY)[number],
   entry: Record<string, unknown>,
 ): string {
+  const label = WAIT_CONDITION_LABELS[kind];
   switch (kind) {
-    case "process_done":
-      return "Waiting for a command to finish";
     case "http_ready": {
       const url = titleArgument(entry.url);
       return url
-        ? truncateTitle(`Waiting for a service · ${url}`, 96)
-        : "Waiting for a service";
+        ? truncateTitle(`${label} · ${url}`, 96)
+        : label;
     }
     case "port_ready": {
       const port =
@@ -83,16 +74,11 @@ function waitConditionTitle(
           : titleArgument(entry.port);
       const host = titleArgument(entry.host) ?? "localhost";
       return port
-        ? truncateTitle(`Waiting for a port · ${host}:${port}`, 96)
-        : "Waiting for a port";
+        ? truncateTitle(`${label} · ${host}:${port}`, 96)
+        : label;
     }
-    case "overlay_promote_pending":
-      return "Waiting to combine results";
-    case "scan_done":
-      return "Waiting for search to finish";
-    case "all_workers_idle":
-    case "next_worker_done":
-      return "Waiting for workers";
+    default:
+      return label;
   }
 }
 

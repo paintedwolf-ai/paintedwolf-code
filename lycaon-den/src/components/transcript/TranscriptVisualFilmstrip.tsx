@@ -8,6 +8,7 @@ import { artifactFetchPath } from "../../chat/visual/visual-artifact-model.ts";
 import {
   markVisualArtifactIntroDone,
   visualArtifactIntroDone,
+  visualRevealClasses,
 } from "../../chat/visual/visual-artifact-reveal.ts";
 import {
   type FilmstripFrame,
@@ -190,11 +191,7 @@ export function TranscriptVisualFilmstrip(props: Props) {
   };
   const card = (
     <figure
-      class={["den-transcript-visual den-transcript-visual--filmstrip", {
-        "den-transcript-visual--prominent": !!props.prominent,
-        "den-transcript-visual--ready": !!frames()?.length,
-        "den-transcript-visual--instant": skipIntro,
-      }]}
+      class={["den-transcript-visual den-transcript-visual--filmstrip", visualRevealClasses(!!props.prominent, !!frames()?.length, skipIntro)]}
       data-testid="transcript-visual-filmstrip"
       data-artifact-id={artifactId()}
       data-artifact-canonical={props.entryKey?.trim() || artifactId()}

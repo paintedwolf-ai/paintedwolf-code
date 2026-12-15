@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
-	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // locatorFields name an element; every targeted step reads them.
@@ -36,17 +35,17 @@ func targeted(extra ...string) []string {
 }
 
 var stepKinds = map[string]stepKind{
-	"click":    {fields: targeted("button", "count", "modifiers"), sendsInput: true, timeout: stepTimeoutTarget},
-	"hover":    {fields: targeted("hold_ms"), sendsInput: true, timeout: stepTimeoutTarget},
-	"drag":     {fields: targeted("to", "by", "hold_ms"), sendsInput: true, timeout: stepTimeoutTarget},
-	"scroll":   {fields: targeted("by"), sendsInput: true, timeout: stepTimeoutTarget},
-	"fill":     {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
-	"type":     {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
-	"select":   {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
-	"press":    {fields: []string{"key"}, sendsInput: true},
-	"route":    {fields: []string{"routes"}},
-	"wait_for": {fields: []string{"selector", "text", "gone"}, timeout: stepTimeoutWaitFor},
-	"wait":     {},
+	browserStepClick:   {fields: targeted("button", "count", "modifiers"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepHover:   {fields: targeted("hold_ms"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepDrag:    {fields: targeted("to", "by", "hold_ms"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepScroll:  {fields: targeted("by"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepFill:    {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepType:    {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepSelect:  {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepPress:   {fields: []string{"key"}, sendsInput: true},
+	browserStepRoute:   {fields: []string{"routes"}},
+	browserStepWaitFor: {fields: []string{"selector", "text", "gone"}, timeout: stepTimeoutWaitFor},
+	browserStepWait:    {},
 }
 
 // stepTimeoutMS is the deadline the host gives a step's driver call; zero
@@ -93,7 +92,7 @@ func (a CaptureAction) setFields() []string {
 // or one with a step carrying a field its type does not read.
 func validateActions(actions []CaptureAction) error {
 	if len(actions) > MaxCaptureActions {
-		return browserengine.Reject(policycode.CaptureActionsBounds, map[string]any{"count": len(actions), "max": MaxCaptureActions})
+		return browserengine.Reject("CAPTURE_ACTIONS_BOUNDS", map[string]any{"count": len(actions), "max": MaxCaptureActions})
 	}
 	for i, act := range actions {
 		step, known := stepKinds[act.kind()]
@@ -110,7 +109,7 @@ func validateActions(actions []CaptureAction) error {
 		if len(unused) == 0 {
 			continue
 		}
-		return browserengine.Reject(policycode.CaptureActionFieldsUnused, map[string]any{
+		return browserengine.Reject("CAPTURE_ACTION_FIELDS_UNUSED", map[string]any{
 			"index":         strconv.Itoa(i),
 			"type":          act.kind(),
 			"unused_fields": strings.Join(unused, ", "),

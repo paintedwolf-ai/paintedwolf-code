@@ -244,7 +244,7 @@ func writeRecoveryCopy(ctx context.Context, opts StageOpts, recoveryDir string, 
 	}
 	if _, replacesStore := paths[storeRelPath]; replacesStore && opts.SQLDB == nil {
 		// Raw database copies need their journals to preserve uncheckpointed commits.
-		for _, suffix := range db.StoreSidecarSuffixes() {
+		for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 			paths[storeRelPath+suffix] = struct{}{}
 		}
 	}

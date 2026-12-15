@@ -70,19 +70,19 @@ function progressChangesToSteps(
 }
 
 /** A progress row in the transcript: the plan as authored, a later change, or the finished plan. */
-export type ProgressSnapshotKind = "created" | "updated" | "completed";
+export const PROGRESS_SNAPSHOT_META = {
+  created: { title: "Progress", testId: "progress-strip-created" },
+  updated: { title: "Updated", testId: "progress-strip-delta" },
+  completed: { title: "Done", testId: "progress-strip-completed" },
+} as const;
+
+export type ProgressSnapshotKind = keyof typeof PROGRESS_SNAPSHOT_META;
 
 type ProgressSnapshotSource = {
   kind: ProgressSnapshotKind;
   steps?: readonly ProgressStep[];
   changes?: readonly ProgressChange[];
   summary?: ProgressUpdateSummary;
-};
-
-export const PROGRESS_SNAPSHOT_TITLES: Record<ProgressSnapshotKind, string> = {
-  created: "Progress",
-  updated: "Updated",
-  completed: "Done",
 };
 
 /** The counts of an update too large to list: its summary arrives with no rows. */

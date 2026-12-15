@@ -19,6 +19,7 @@ import type { SourceComparisonSession, ComparisonMode } from "../../../api/sourc
 import { comparisonWindow, displayStart, sameWindow } from "./source-reader-window.ts";
 import { editorDisplayPrefs } from "../editor/editor-display-prefs.ts";
 import type { EditorDisplayPrefs } from "../editor/codemirror-theme.ts";
+import { isSourceComparisonDisplayModeInterleaved } from "../../../api/vocab-groups.generated.ts";
 import { SOURCE_VIEW_STATE } from "../../../api/vocab.generated.ts";
 
 export const SOURCE_COMPARISON_FAILURE = {
@@ -219,7 +220,7 @@ export function SourceReader(props: {
   function buildEditors(after: HTMLElement, before: HTMLDivElement | undefined, divided: boolean): () => void {
     const make = (parent: HTMLElement, side?: ReaderSide) => new ReaderEditor({
       surface: "reader", label: `Text of ${props.path}`,
-      parent, side, scrollPastEnd: props.scrollPastEnd, changes: () => readerShowsChangeMarks(untrack(change) ?? "changed") && ["changes", "full"].includes(untrack(mode)), facts: facts.show, hideFacts: facts.hide, prefs: untrack(prefs), access: () => props.access, fullSide,
+      parent, side, scrollPastEnd: props.scrollPastEnd, changes: () => readerShowsChangeMarks(untrack(change) ?? "changed") && isSourceComparisonDisplayModeInterleaved(untrack(mode)), facts: facts.show, hideFacts: facts.hide, prefs: untrack(prefs), access: () => props.access, fullSide,
       load: (slot, offset) => { void loadRange(slot, offset); }, error: reportError,
       heightChanged: (_editor, height) => { setContentHeight(Math.max(60, height + 36)); splitEditors?.measure(); retainContentHeight(); },
       scroll: editor => { splitEditors?.scroll(editor); captureViewState(editor); },

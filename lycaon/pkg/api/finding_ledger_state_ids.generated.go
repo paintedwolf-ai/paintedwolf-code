@@ -43,6 +43,18 @@ func AllFindingLedgerStateValues() []FindingLedgerState {
 	return append([]FindingLedgerState(nil), allFindingLedgerStateValues...)
 }
 
+// FindingLedgerStateByStateSort returns current values in ascending rank order. Order of the ledger's state column, most actionable first.
+func FindingLedgerStateByStateSort() []FindingLedgerState {
+	return []FindingLedgerState{
+		FindingLedgerReopened,
+		FindingLedgerOpen,
+		FindingLedgerUnverified,
+		FindingLedgerNotObserved,
+		FindingLedgerIgnored,
+		FindingLedgerFixed,
+	}
+}
+
 // IsAbsent reports whether the value is in the absent group: The finding is no
 // longer reported by the latest observation.
 func (v FindingLedgerState) IsAbsent() bool {
@@ -70,21 +82,6 @@ func (v FindingLedgerState) IsOpen() bool {
 
 // FindingLedgerStateOpenValues returns the open group in vocab order.
 func FindingLedgerStateOpenValues() []FindingLedgerState {
-	return []FindingLedgerState{FindingLedgerOpen, FindingLedgerReopened}
-}
-
-// IsPresent reports whether the value is in the present group: The scanner
-// still reports the finding, so an unexpired ignore entry displaces it.
-func (v FindingLedgerState) IsPresent() bool {
-	switch v {
-	case FindingLedgerOpen, FindingLedgerReopened:
-		return true
-	}
-	return false
-}
-
-// FindingLedgerStatePresentValues returns the present group in vocab order.
-func FindingLedgerStatePresentValues() []FindingLedgerState {
 	return []FindingLedgerState{FindingLedgerOpen, FindingLedgerReopened}
 }
 

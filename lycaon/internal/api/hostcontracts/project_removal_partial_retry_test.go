@@ -48,6 +48,7 @@ func TestProjectRemovalEndpointRetriesInterruptedPartialDeletion(t *testing.T) {
 	}
 	contractfixture.WithExtensionOwner(t)(&deps)
 	server := hostapi.NewServer(contractfixture.RequiredTestDeps(t, deps), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, server)
 	owner := server.Admin.Extensions.Mutations.Owner
 	pack := t.TempDir()
 	extpackstest.WriteMinimalPack(t, pack, "acme/partial-cleanup", 1)

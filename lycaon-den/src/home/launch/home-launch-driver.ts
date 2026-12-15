@@ -2,6 +2,7 @@ import type { LaunchBlocker } from "./home-launch-state.ts";
 import { API_ERROR_RECOVERY } from "../../api/api-error-recovery.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { isApiErrorCode, LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeHomePromptRefresh, isApiErrorCodeHomeReplacementRefresh } from "../../api/vocab-groups.generated.ts";
 import type { HomeStart, PromptAttachmentPart, PromptReferencePart } from "../../api/types.ts";
 import { attachmentReceiptToPending, attachmentRejectCode, fileToComposerAttachment, isSendablePendingAttachment, mediaMimeFromPath, nativeProjectionMimeFromPath, rejectMessageForCode, type ComposerPendingAttachment } from "../../chat/composer/composer-attachments.ts";
 import { promptPartsFromPendingAttachments } from "../../chat/composer/prompt-parts.ts";
@@ -249,7 +250,7 @@ async function runLaunch(
         }));
       } catch (error) {
         if (isApiErrorCode(error, ["session_preparing"])) { await sleep(POLL_START_MS); continue; }
-        if (isApiErrorCode(error, ["home_start_closed", "home_start_conflict"])) {
+        if (error instanceof LycaonApiError && isApiErrorCodeHomePromptRefresh(error.code)) {
           applyHostState(launchId, await request((c) => c.getHomeStart(launchId)));
           continue;
         }
@@ -336,7 +337,7 @@ async function replaceFirstPrompt(
       sendAttempted: false,
     }));
   } catch (error) {
-    if (isApiErrorCode(error, ["home_start_admitted", "home_start_conflict"])) {
+    if (error instanceof LycaonApiError && isApiErrorCodeHomeReplacementRefresh(error.code)) {
       applyHostState(launchId, await request((c) => c.getHomeStart(launchId)));
       return;
     }

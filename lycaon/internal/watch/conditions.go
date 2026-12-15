@@ -16,18 +16,30 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
-var validCalendarWeekdays = map[string]bool{
-	"monday": true, "tuesday": true, "wednesday": true, "thursday": true,
-	"friday": true, "saturday": true, "sunday": true,
+const (
+	calendarEveryDay = "every_day"
+	calendarWeekdays = "weekdays"
+)
+
+func calendarDayGroup(day string) bool {
+	return day == calendarEveryDay || day == calendarWeekdays
+}
+
+func calendarWeekday(day string) bool {
+	for weekday := time.Sunday; weekday <= time.Saturday; weekday++ {
+		if day == strings.ToLower(weekday.String()) {
+			return true
+		}
+	}
+	return false
 }
 
 func invalidField(field, msg string) error {
-	return &ValidationError{Code: policycode.WatchConditionInvalid, Field: field, Fields: []string{field}, Message: msg}
+	return &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: field, Fields: []string{field}, Message: msg}
 }
 
 func invalidDraft(msg string, fields ...string) error {
@@ -35,7 +47,7 @@ func invalidDraft(msg string, fields ...string) error {
 	if len(fields) > 0 && fields[0] != "" {
 		primary = fields[0]
 	}
-	return &ValidationError{Code: policycode.WatchDraftInvalid, Field: primary, Fields: fields, Message: msg}
+	return &ValidationError{Code: "WATCH_DRAFT_INVALID", Field: primary, Fields: fields, Message: msg}
 }
 
 func parseConditionsArg(raw any, now, effectiveExpiry time.Time, deps ToolDeps, profileID, sessionID string, roots []projectroot.RootRef) ([]awaitstore.Condition, error) {
@@ -431,13 +443,13 @@ func parseCalendarDays(field string, raw any) ([]string, error) {
 		if !ok || d == "" {
 			return nil, invalidField(field, "each day must be a string")
 		}
-		if d == "every_day" || d == "weekdays" {
+		if calendarDayGroup(d) {
 			if len(items) != 1 {
 				return nil, invalidField(field, d+" cannot be combined with other day entries")
 			}
 			return []string{d}, nil
 		}
-		if !validCalendarWeekdays[d] {
+		if !calendarWeekday(d) {
 			return nil, invalidField(field, fmt.Sprintf("invalid weekday %q", d))
 		}
 		if seen[d] {

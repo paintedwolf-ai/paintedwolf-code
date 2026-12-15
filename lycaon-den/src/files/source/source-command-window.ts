@@ -1,10 +1,11 @@
-import type { components, SourceCommandWindow } from "../../api/types.ts";
+import type {
+  SourceCommandWindow,
+  SourceWindowBoundaryReason,
+  SourceWindowFolderCoverage,
+  SourceWindowGapReason,
+} from "../../api/types.ts";
 import { SOURCE_COMMAND_WINDOW_STATE, SOURCE_WINDOW_COVERAGE } from "../../api/vocab.generated.ts";
 import { isKnownOutsideRoot, outsideHostPath } from "./outside-namespace.ts";
-
-type FolderCoverage = components["schemas"]["SourceWindowFolderCoverage"];
-type GapReason = components["schemas"]["SourceWindowGapReason"];
-type BoundaryReason = components["schemas"]["SourceWindowBoundaryReason"];
 
 const COMMAND_LINE_LIMIT = 96;
 
@@ -57,7 +58,7 @@ export function effectObservedInCommand(effect: { cause: string }): boolean {
   return effect.cause === "command_window";
 }
 
-export const GAP_REASONS: Record<GapReason, string> = {
+export const GAP_REASONS: Record<SourceWindowGapReason, string> = {
   unconfined: "the command ran without confinement, so it could have changed files anywhere",
   baseline_incomplete: "its starting state was not recorded before the command started",
   canceled: "the observation was canceled",
@@ -67,7 +68,7 @@ export const GAP_REASONS: Record<GapReason, string> = {
   shared_temp: "it is shared temporary storage other programs also write, so it was not compared",
 };
 
-export const BOUNDARY_REASONS: Record<BoundaryReason, string> = {
+export const BOUNDARY_REASONS: Record<SourceWindowBoundaryReason, string> = {
   scope: "outside the source scope",
   directory_cap: "too many entries in one folder",
   subtree_cap: "too many entries below it",
@@ -87,7 +88,7 @@ export type CommandCoverageNotice = {
   more: number;
 };
 
-function coverageFolder(entry: FolderCoverage, rootLabel?: (rootId: string) => string | undefined): string {
+function coverageFolder(entry: SourceWindowFolderCoverage, rootLabel?: (rootId: string) => string | undefined): string {
   if (isKnownOutsideRoot(entry.root_id)) {
     return entry.path ? outsideHostPath(entry.path) : "Everything outside the project";
   }

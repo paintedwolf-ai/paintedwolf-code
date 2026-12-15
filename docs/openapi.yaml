@@ -511,7 +511,6 @@ paths:
       tags:
         - sessions
       operationId: createSession
-      x-rate-limit: sessions
       x-person-action: record
       summary: Create a coordinator session
       requestBody:
@@ -745,52 +744,6 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503':
           description: Worker workspace volume unavailable or transient acquisition failure
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        default:
-          $ref: '#/components/responses/Error'
-  /v1/sessions/{id}/workers/{worker_id}/workspace:
-    get:
-      tags:
-        - sessions
-      operationId: getWorkerJobWorkspace
-      summary: Get the worker workspace a job writes in
-      description: |
-        Summary of the worker's own copy of the project that holds this job's
-        writes, for links that name only the job. Computed from database facts
-        and volume stats; takes no lease and rebuilds nothing. A job without
-        its own copy of the project (one that reads the shared project tree or
-        reviews a result) has no worker workspace.
-      parameters:
-        - $ref: '#/components/parameters/SessionId'
-        - name: worker_id
-          in: path
-          required: true
-          description: Worker job in the session family.
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '200':
-          description: The job's worker workspace
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/WorkerWorkspaceDescriptor'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          description: Session not found, or the job has no worker workspace in this session family (worker_workspace_not_found)
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Worker workspace facts are temporarily unavailable
           content:
             application/json:
               schema:
@@ -1300,7 +1253,6 @@ paths:
       tags:
         - sessions
       operationId: sendPrompt
-      x-rate-limit: prompts
       x-person-action: record
       summary: Send user prompt to session
       parameters:
@@ -2266,7 +2218,6 @@ paths:
       tags:
         - sessions
       operationId: getChatVault
-      x-control-read: bounded
       summary: Whether a chat is unlocked for values a person stored
       description: A chat is unlocked when its person verified presence on an approval that sends values they stored. The unlock lasts until it goes unused for its idle period, reaches its ceiling, or the computer locks or sleeps. Unlocking never approves a recipient.
       parameters:
@@ -4429,7 +4380,6 @@ paths:
       tags:
         - projects
       operationId: openEditorDocument
-      x-rate-limit: editor
       x-person-action: none
       summary: Open or resume a workspace-pinned editor document
       description: Opens writable text as a collaborative document, preserving any unsaved draft. Read-only files return source_read_only and remain available through the source reader.
@@ -4628,7 +4578,6 @@ paths:
       tags:
         - projects
       operationId: replaceEditorDocumentRetention
-      x-rate-limit: editor
       x-person-action: none
       summary: Replace this person's open tab references for a window
       parameters:
@@ -4665,7 +4614,6 @@ paths:
       tags:
         - projects
       operationId: replaceProjectView
-      x-rate-limit: presence
       x-person-action: none
       summary: Replace what one of this person's windows shows of the project
       description: The host keeps each window's report briefly and tells a session's agent what the person had in view when they sent a prompt. Windows renew their report while it holds; a report that is not renewed expires.
@@ -4703,7 +4651,6 @@ paths:
       tags:
         - projects
       operationId: readEditorDocumentStatuses
-      x-rate-limit: editor
       x-person-action: none
       summary: Read bounded document metadata without loading text or joining replicas
       parameters:
@@ -4744,7 +4691,6 @@ paths:
       tags:
         - projects
       operationId: replaceEditorDocument
-      x-rate-limit: editor
       x-person-action: none
       summary: Persist a draft using a compare-and-swap revision
       description: Replaces the host draft without writing the workspace file. The draft must be encodable within the 4 MiB source-file cap; invalid or oversize content is rejected without changing the stored revision.
@@ -5012,7 +4958,6 @@ paths:
       tags:
         - projects
       operationId: syncEditorDocument
-      x-rate-limit: editor
       x-person-action: none
       summary: Synchronize a collaborative replica and join presence
       parameters:
@@ -5067,7 +5012,6 @@ paths:
       tags:
         - projects
       operationId: submitEditorDocumentUpdate
-      x-rate-limit: editor
       x-person-action: none
       summary: Durably accept an idempotent collaborative update
       parameters:
@@ -5122,7 +5066,6 @@ paths:
       tags:
         - projects
       operationId: leaveEditorDocument
-      x-rate-limit: exempt
       x-person-action: none
       summary: Leave document presence
       parameters:
@@ -5167,7 +5110,6 @@ paths:
       tags:
         - projects
       operationId: publishEditorDocumentPresence
-      x-rate-limit: presence
       x-person-action: none
       summary: Publish ephemeral relative cursor positions
       parameters:
@@ -5316,7 +5258,6 @@ paths:
       tags:
         - projects
       operationId: observeEditorDocument
-      x-rate-limit: editor
       x-person-action: none
       summary: Compare an editor document's saved base with the workspace file
       description: Reconciles through the same host transition as filesystem observation. Clean documents adopt current editable bytes; dirty documents retain their draft and saved base and update divergence. Unsupported current bytes leave the document diverged so the client can refresh its presentation.
@@ -5610,6 +5551,7 @@ paths:
       tags:
         - projects
       operationId: getProjectSourceRaw
+      x-image-response: true
       summary: Read a jailed image payload for the in-app image viewer
       description: |
         Streams image bytes under the same path jail as GET /source. Content
@@ -5672,6 +5614,10 @@ paths:
                 type: string
                 format: binary
             image/x-icon:
+              schema:
+                type: string
+                format: binary
+            image/vnd.microsoft.icon:
               schema:
                 type: string
                 format: binary
@@ -7386,7 +7332,6 @@ paths:
       tags:
         - projects
       operationId: completeProjectSourcePresentation
-      x-rate-limit: source
       x-person-action: none
       summary: Record that the reader looked at a file
       description: |
@@ -7483,7 +7428,6 @@ paths:
       tags:
         - projects
       operationId: withdrawProjectSourcePresentation
-      x-rate-limit: exempt
       x-person-action: none
       summary: Mark a file unseen
       description: |
@@ -11604,7 +11548,6 @@ paths:
       tags:
         - settings
       operationId: getApprovalsSettings
-      x-control-read: bounded
       summary: Get effective approval rules for scope
       parameters:
         - name: project_id
@@ -13906,7 +13849,6 @@ paths:
       tags:
         - host
       operationId: getHost
-      x-control-read: bounded
       summary: Identify the host and the caller
       description: Returns the host identity, the contract version it serves, the authenticated person, and the capabilities offered on this connection.
       responses:
@@ -15140,7 +15082,6 @@ paths:
       tags:
         - projects
       operationId: createSourceView
-      x-rate-limit: source
       x-person-action: none
       summary: Create a source view
       parameters:
@@ -15193,7 +15134,6 @@ paths:
       tags:
         - projects
       operationId: digestSourceComparisons
-      x-rate-limit: source
       x-person-action: none
       summary: Measure comparisons without opening views
       parameters:
@@ -15279,7 +15219,6 @@ paths:
       tags:
         - projects
       operationId: releaseSourceView
-      x-rate-limit: exempt
       x-person-action: none
       x-idempotent-release: true
       summary: Release a source view and its work interests
@@ -15310,7 +15249,6 @@ paths:
       tags:
         - projects
       operationId: applySourceViewIntent
-      x-rate-limit: source
       x-person-action: none
       summary: Change source presentation intent
       parameters:
@@ -15382,7 +15320,6 @@ paths:
       tags:
         - projects
       operationId: replaceSourceViewportInterest
-      x-rate-limit: source
       x-person-action: none
       summary: Replace source viewport demand
       description: Newer sequences supersede previous demand for this consumer. Preparation is bounded and never changes presentation coordinates. Reordered older requests are ignored. Interests expire after thirty seconds without replacement. A presentation_id this view no longer presents answers source_view_revision_changed, as a navigation basis does.
@@ -15441,7 +15378,6 @@ paths:
       tags:
         - projects
       operationId: releaseSourceViewportInterest
-      x-rate-limit: exempt
       x-person-action: none
       x-idempotent-release: true
       summary: Release source viewport demand
@@ -15690,7 +15626,6 @@ paths:
       tags:
         - projects
       operationId: createSourcePresentation
-      x-rate-limit: source
       x-person-action: none
       summary: Acquire an immutable source presentation
       description: Retain complete coordinates for the requested intent revision. Preparation returns source_view_preparing without acquiring a resource. Retrying operation_id returns the same retained resource. Progress events cannot replace this presentation.
@@ -15744,7 +15679,6 @@ paths:
       tags:
         - projects
       operationId: releaseSourcePresentation
-      x-rate-limit: exempt
       x-person-action: none
       x-idempotent-release: true
       summary: Release a source presentation
@@ -17575,11 +17509,6 @@ components:
       enum:
         - file_change
         - git_ref
-    StandingWatchTargetKind:
-      type: string
-      enum:
-        - new_chat
-        - existing_chat
     WakeReason:
       type: string
       enum:
@@ -19495,7 +19424,6 @@ components:
       required:
         - id
         - title
-        - label
         - path
         - status
         - version
@@ -19505,9 +19433,6 @@ components:
         id:
           type: string
           format: uuid
-        label:
-          type: string
-          description: Display label resolved from compatible workflows.
         title:
           type: string
         path:
@@ -19862,11 +19787,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - purpose
-            - structure
-            - key_behavior
+          $ref: '#/components/schemas/FileBriefingSectionKind'
         text:
           type: string
           maxLength: 8192
@@ -20468,9 +20389,6 @@ components:
         text:
           type: string
           description: The excerpt submitted; absent for items that were not sent.
-        text_form:
-          $ref: '#/components/schemas/BriefingTextForm'
-          description: How the stored text reads; absent on records stored before the host declared it.
     BriefingRecordSection:
       x-go-generate: true
       type: object
@@ -22959,7 +22877,6 @@ components:
       enum:
         - live
         - committed
-        - step
         - withdrawn
         - rejected
     CommandProgramState:
@@ -24091,15 +24008,11 @@ components:
           x-go-name: UiVisibility
           $ref: '#/components/schemas/ToolResultUiVisibility'
           description: |
-            Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
+            Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
         dispatch:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerDispatch'
           description: Producer-stated worker dispatch identity.
-        instruction:
-          x-go-pointer: true
-          $ref: '#/components/schemas/WorkerInstructReceipt'
-          description: What an instruct_worker call did.
         completion:
           x-go-pointer: true
           $ref: '#/components/schemas/ToolCompletion'
@@ -25588,7 +25501,17 @@ components:
           $ref: '#/components/schemas/SessionMode'
           description: Upgrade the session to Agent when sending queued prompts.
         op:
-          $ref: '#/components/schemas/QueueMutateOp'
+          type: string
+          enum:
+            - reorder
+            - link
+            - unlink
+            - remove
+            - update
+            - hold
+            - fire_now
+            - send
+            - cancel_send
         expected_revision:
           x-go-type: uint64
           type: integer
@@ -26724,7 +26647,6 @@ components:
         - rules
         - managed_rules
         - merged_from
-        - approval_posture
         - ai_rationale_enabled
         - never_ask
       additionalProperties: false
@@ -27031,7 +26953,8 @@ components:
         - strict
     LandedChangeScope:
       type: string
-      description: Landed-change scan width. path_scoped scans the changed paths; full_root scans the project root.
+      description: |
+        Landed-change scan width. path_scoped scans the changed paths; full_root scans the project root.
       enum:
         - path_scoped
         - full_root
@@ -27250,7 +27173,6 @@ components:
         - kind
         - configured
         - credential_present
-        - credential_source
         - requires_api_key
         - features
         - models
@@ -28494,7 +28416,6 @@ components:
           $ref: '#/components/schemas/WorkerPolicyFeedback'
     ExecutionTarget:
       type: string
-      description: Where a worker job runs.
       enum:
         - local
         - runner
@@ -29379,9 +29300,6 @@ components:
         - message
       additionalProperties: false
       properties:
-        path:
-          type: string
-          description: Catalog file the diagnostic is about; `field` is relative to it. Absent for a request body.
         field:
           type: string
         code:
@@ -29490,8 +29408,10 @@ components:
           x-go-pointer: true
           type: boolean
         advance_when_gate_met:
-          x-go-type: string
-          $ref: '#/components/schemas/AdvanceWhenGateMet'
+          type: string
+          enum:
+            - auto
+            - coordinator
         surface_profile:
           type: string
         phase_host_held:
@@ -29560,13 +29480,7 @@ components:
           type: string
           description: Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
         response_type:
-          type: string
-          enum:
-            - text
-            - single_choice
-            - multi_choice
-            - secret
-          description: Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
+          $ref: '#/components/schemas/FeedbackResponseType'
         options:
           type: array
           items:
@@ -30135,7 +30049,10 @@ components:
       additionalProperties: false
       properties:
         kind:
-          $ref: '#/components/schemas/StandingWatchTargetKind'
+          type: string
+          enum:
+            - new_chat
+            - existing_chat
         session_id:
           type: string
           format: uuid
@@ -32195,7 +32112,6 @@ components:
       required:
         - id
         - group
-        - headline_tier
         - label
         - subject
         - outcome
@@ -32208,11 +32124,6 @@ components:
           format: uuid
         group:
           type: string
-        headline_tier:
-          type: integer
-          minimum: 0
-          maximum: 2
-          description: 'Rank of the group within its phase when naming a span of activities: 0 for setup and bookkeeping, 1 for the main work, 2 for codebase-wide passes. Headline ranking compares this, never the display group.'
         phase:
           $ref: '#/components/schemas/CommandActivityPhase'
         label:
@@ -32550,9 +32461,6 @@ components:
         media_type:
           type: string
           description: Optional MIME type for this text projection.
-        attachment_kind:
-          $ref: '#/components/schemas/AttachmentKind'
-          description: Family the host detected for a payload attachment. Absent on other parts.
         artifact_id:
           type: string
           format: uuid
@@ -32715,6 +32623,7 @@ components:
         - initial
     FeedbackResponseType:
       type: string
+      description: 'How a workflow ask collects its answer, and which resolve endpoint takes it: text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.'
       enum:
         - text
         - single_choice
@@ -32862,7 +32771,6 @@ components:
         - approved
         - building
         - rejected
-        - unknown
     BlueprintMeta:
       x-go-generate: true
       type: object
@@ -32890,7 +32798,7 @@ components:
         status:
           $ref: '#/components/schemas/BlueprintTranscriptStatus'
         phase:
-          description: Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which. `unknown` is a run on a phase that declares no role, such as a run pinned to a workflow version from before roles were declared.
+          description: Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which.
           $ref: '#/components/schemas/BlueprintCardPhase'
         phase_label:
           type: string
@@ -33044,11 +32952,12 @@ components:
           description: Why these groups need no assessment of their own.
     CompletionReportDefectCode:
       type: string
-      description: The closeout rejection code of a document requirement a stored run report failed. The values are the policy codes that declare the report_document family; each code's policy describes the requirement.
+      description: |
+        The closeout rejection code of the failed requirement. `REPORT_FENCE_UNREADABLE`: the coordinator's report JSON had members the report does not declare, or of the wrong type; the host stored the members it could read and names the rest. `REPORT_DOCUMENT_INVALID`: a field broke the report schema's rules. `REPORT_CLAIM_UNREPORTED`: a claim the review left open or overturned has no finding. `REPORT_INVENTORY_UNACCOUNTED`: scanner groups have neither an assessment nor a set-aside.
       enum:
-        - REPORT_CLAIM_UNREPORTED
-        - REPORT_DOCUMENT_INVALID
         - REPORT_FENCE_UNREADABLE
+        - REPORT_DOCUMENT_INVALID
+        - REPORT_CLAIM_UNREPORTED
         - REPORT_INVENTORY_UNACCOUNTED
     CompletionReportDefect:
       x-go-generate: true
@@ -33128,34 +33037,6 @@ components:
             $ref: '#/components/schemas/CompletionReportDefect'
           description: |
             Run scope only. The document requirements this report still failed when its repairs ran out and the host stored it as drafted, one per failing requirement. Absent on a report the host accepted; a report that carries defects ends its run as not accepted.
-    IndexWarmingTrigger:
-      type: string
-      description: Source of a web index warming operation.
-      enum:
-        - declared_url
-        - search
-        - search_seed
-        - fetch
-        - stack_warm
-        - history_rewarm
-        - starved_rewarm
-        - bootstrap
-    IndexWarmingTier:
-      type: string
-      description: Work attempted while warming the web index.
-      enum:
-        - crawl
-        - seed
-        - crawl+seed
-    IndexWarmingSkipKind:
-      type: string
-      description: Reason that web index warming could not complete.
-      enum:
-        - discovery_busy
-        - hourly_seed_cap
-        - summarizer_unavailable
-        - interactive_search_active
-        - seed_failure
     IndexWarmingMeta:
       x-go-generate: true
       type: object
@@ -33164,9 +33045,9 @@ components:
       additionalProperties: false
       properties:
         trigger:
-          $ref: '#/components/schemas/IndexWarmingTrigger'
+          type: string
         tier:
-          $ref: '#/components/schemas/IndexWarmingTier'
+          type: string
         topic:
           type: string
         hosts:
@@ -33178,46 +33059,8 @@ components:
         duration_ms:
           type: integer
           format: int64
-        skip_kind:
-          $ref: '#/components/schemas/IndexWarmingSkipKind'
         skip_reason:
           type: string
-    InvocationLifecycle:
-      type: string
-      description: The kind of effect a tool call has, which decides how it recovers.
-      enum:
-        - read_only
-        - db_transaction
-        - journaled_mutation
-        - durable_job
-        - effect_attempt
-        - ephemeral_control
-    InvocationReversibility:
-      type: string
-      description: Whether a tool call's effect can be undone.
-      enum:
-        - reversible
-        - recoverable
-        - irreversible
-    InvocationEvidencePolicy:
-      type: string
-      description: The proof a settled tool call keeps.
-      enum:
-        - result
-        - commit
-        - journal
-        - job
-        - attempt
-        - control
-    InvocationRecoveryPolicy:
-      type: string
-      description: How a tool call left unfinished is settled after a restart.
-      enum:
-        - none
-        - owner
-        - journal
-        - resume
-        - abandon
     InvocationStatus:
       type: string
       description: Durable state of one registered tool call.
@@ -33321,17 +33164,37 @@ components:
         owner:
           type: string
         lifecycle:
-          x-go-type: string
-          $ref: '#/components/schemas/InvocationLifecycle'
+          type: string
+          enum:
+            - read_only
+            - db_transaction
+            - journaled_mutation
+            - durable_job
+            - effect_attempt
+            - ephemeral_control
         reversibility:
-          x-go-type: string
-          $ref: '#/components/schemas/InvocationReversibility'
+          type: string
+          enum:
+            - reversible
+            - recoverable
+            - irreversible
         evidence_policy:
-          x-go-type: string
-          $ref: '#/components/schemas/InvocationEvidencePolicy'
+          type: string
+          enum:
+            - result
+            - commit
+            - journal
+            - job
+            - attempt
+            - control
         recovery_policy:
-          x-go-type: string
-          $ref: '#/components/schemas/InvocationRecoveryPolicy'
+          type: string
+          enum:
+            - none
+            - owner
+            - journal
+            - resume
+            - abandon
         status:
           $ref: '#/components/schemas/InvocationStatus'
         invoked:
@@ -33426,32 +33289,6 @@ components:
         leg_id:
           type: string
           pattern: ^[A-Za-z0-9_.:-]+$
-    WorkerInstructOutcome:
-      type: string
-      description: What an instruction to a worker did.
-      enum:
-        - queued
-        - started
-    WorkerInstructReceipt:
-      x-go-generate: true
-      type: object
-      required:
-        - outcome
-        - instruction_seq
-      additionalProperties: false
-      properties:
-        outcome:
-          $ref: '#/components/schemas/WorkerInstructOutcome'
-        round:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The worker round the instruction reached.
-        instruction_seq:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The instruction's place in the worker conversation.
     ToolCompletion:
       x-go-generate: true
       type: object
@@ -33526,6 +33363,15 @@ components:
           type: array
           items:
             type: string
+    CoverageDisposition:
+      type: string
+      description: A reviewer's assessment of a coverage obligation or gap.
+      enum:
+        - satisfied
+        - covered
+        - immaterial
+        - material_open
+        - essential_open
     CitationGroundingCitedEvidence:
       x-go-generate: true
       type: object
@@ -33567,13 +33413,8 @@ components:
           type: string
           pattern: ^[a-zA-Z0-9_.-]+$
         disposition:
-          type: string
-          enum:
-            - satisfied
-            - covered
-            - immaterial
-            - material_open
-            - essential_open
+          x-go-type: string
+          $ref: '#/components/schemas/CoverageDisposition'
         reason:
           type: string
         obligations:
@@ -33780,24 +33621,6 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CitationGrounding'
       description: Host-accepted worker report retained with its successful submitting invocation.
-    FileEditCheckout:
-      x-go-generate: true
-      type: object
-      required:
-        - worktree_id
-        - root_id
-        - path
-      additionalProperties: false
-      description: Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it.
-      properties:
-        worktree_id:
-          type: string
-          format: uuid
-        root_id:
-          type: string
-          format: uuid
-        path:
-          type: string
     FileEditSource:
       type: string
       enum:
@@ -33846,9 +33669,6 @@ components:
           type: string
           format: uuid
           description: Attached folder containing the file. Absent for edits outside attached folders.
-        checkout:
-          x-go-pointer: true
-          $ref: '#/components/schemas/FileEditCheckout'
         reference:
           $ref: '#/components/schemas/FileEditReference'
         added:
@@ -33884,9 +33704,6 @@ components:
           description: The write removed the file; its diff has no current file target.
         path:
           type: string
-        checkout:
-          x-go-pointer: true
-          $ref: '#/components/schemas/FileEditCheckout'
         before:
           type:
             - string
@@ -34594,12 +34411,6 @@ components:
         - integrate
         - synthesize
         - closed
-    AdvanceWhenGateMet:
-      type: string
-      description: Who advances a workflow phase once its gates are satisfied.
-      enum:
-        - auto
-        - coordinator
     WorkerDependencyState:
       type: string
       description: Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
@@ -34730,52 +34541,6 @@ components:
             Empty means "based on primary." Must be a non-terminal overlay
             (pending, applying, rebasing) on the same parent session, else
             spawn rejects with OVERLAY_BASE_MISSING or OVERLAY_BASE_NOT_PENDING.
-    ChangedPathGroup:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - segment
-        - files
-        - in_scope
-      properties:
-        segment:
-          type: string
-        files:
-          type: integer
-        in_scope:
-          type: integer
-    ChangedPathSummary:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - files
-        - deleted
-        - directories
-      properties:
-        files:
-          type: integer
-        deleted:
-          type: integer
-        directories:
-          type: integer
-        groups:
-          type: array
-          items:
-            $ref: '#/components/schemas/ChangedPathGroup'
-        groups_omitted:
-          type: integer
-        groups_omitted_files:
-          type: integer
-        sample:
-          type: array
-          items:
-            type: string
-        omitted:
-          type: integer
-        paths_ref:
-          type: string
     WorkerDiffStat:
       x-go-generate: true
       type: object
@@ -34800,9 +34565,6 @@ components:
           type: array
           items:
             type: string
-        changed:
-          x-go-pointer: true
-          $ref: '#/components/schemas/ChangedPathSummary'
         workspace_dirty:
           type: boolean
         mutation_tools:
@@ -34910,43 +34672,6 @@ components:
         - path_access
         - secret
         - package_set
-    ApprovalTargetKind:
-      type: string
-      description: What one reviewed target of an approval subject is.
-      enum:
-        - action
-        - action_set
-        - tool
-        - host_resource
-        - package
-        - socket
-        - destination
-        - direct_ip
-        - secret
-        - secret_recipient
-        - process_inventory
-        - process
-        - process_control
-        - credential_store
-        - host_execution
-        - local_port
-        - local_listen
-        - loopback_connect
-        - path
-        - read_path
-        - write_root
-        - credential_file
-        - key_material
-        - control_plane_read
-        - control_plane_write
-    PackageIdentityStatus:
-      type: string
-      description: Registry identity the host resolved for a package target.
-      enum:
-        - resolved
-        - not_found
-        - unavailable
-        - unsupported
     ApprovalTarget:
       x-go-generate: true
       type: object
@@ -34956,16 +34681,9 @@ components:
       additionalProperties: false
       properties:
         kind:
-          $ref: '#/components/schemas/ApprovalTargetKind'
+          type: string
         label:
           type: string
-        identity_status:
-          $ref: '#/components/schemas/PackageIdentityStatus'
-        holders:
-          type: array
-          description: Listeners holding the reviewed local ports, on local listen and loopback connect targets.
-          items:
-            $ref: '#/components/schemas/LoopbackListenerHolder'
         details:
           type: object
           additionalProperties: true
@@ -36516,6 +36234,31 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PreviewAttachment'
+    ManagedSecretScope:
+      type: string
+      description: Where a managed secret may be used.
+      enum:
+        - chat
+        - project
+    ManagedSecretOrigin:
+      type: string
+      description: How a managed secret came to be held.
+      enum:
+        - generated
+        - ask_user_response
+        - detected
+        - file_marked
+        - composer_marked
+        - settings_entered
+        - cookie_jar
+        - token_jar
+    ManagedSecretFormat:
+      type: string
+      description: The alphabet of a generated managed secret.
+      enum:
+        - base64url
+        - hex
+        - alphanumeric
     ManagedSecret:
       x-go-generate: true
       type: object
@@ -36557,22 +36300,12 @@ components:
         purpose:
           type: string
         scope:
-          type: string
-          enum:
-            - chat
-            - project
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretScope'
         origin:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretOrigin'
           description: How the capability was created. This is immutable provenance, not a claim about where the current stored value lives or whether an external credential still matches it. `file_marked` means a person marked a value in a project file; `composer_marked` means a person protected selected draft text for a chat; `settings_entered` means a person typed a value into project settings. File marks and settings entries are project acts; composer marks initially take chat scope. `cookie_jar` means the host stored the cookies an agent's own `http_request` calls received under a named jar; every cookie value in it is screened like any other managed value. `token_jar` is the same for tokens `http_request` captured from responses.
-          enum:
-            - generated
-            - ask_user_response
-            - detected
-            - file_marked
-            - composer_marked
-            - settings_entered
-            - cookie_jar
-            - token_jar
         custody:
           type: string
           enum:
@@ -36582,11 +36315,8 @@ components:
             - host
           description: 'Who supplied the current value, recorded in the encrypted vault when the bytes entered. `person` means a person gave the value to Painted Wolf Code, which may hold the only copy, or chose to hold a value the host generated: revealing it or handing it to any file, process, service, or MCP server needs that person''s verified presence on this device. `file` means a person marked bytes already in a project file, which governs them. `chat` means the host generated the value for one chat, which alone has held it. `host` means the host generated or captured the value for the agent''s work beyond one chat. Absent when no value is readable.'
         format:
-          type: string
-          enum:
-            - base64url
-            - hex
-            - alphanumeric
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretFormat'
           description: Present only for generated material.
         entropy_bits:
           x-go-type: int64
@@ -36671,18 +36401,6 @@ components:
         count:
           type: integer
           minimum: 0
-    QueueMutateOp:
-      type: string
-      enum:
-        - reorder
-        - link
-        - unlink
-        - remove
-        - update
-        - hold
-        - fire_now
-        - send
-        - cancel_send
     CheckpointListResponse:
       x-go-generate: true
       type: object
@@ -36696,12 +36414,11 @@ components:
             $ref: '#/components/schemas/CheckpointEvent'
     PresenceAuthenticator:
       type: string
-      description: User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation. A retired authenticator is refused.
       enum:
         - macos_user_presence
         - windows_user_presence
         - linux_user_presence
-        - linux_app_password
+      description: User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation.
     PresenceProof:
       x-go-generate: true
       type: object
@@ -37573,18 +37290,6 @@ components:
         - failed
         - canceled
         - interrupted
-    SourceOperationPhase:
-      type: string
-      description: Current work phase of a durable file operation. Progress counts describe that phase and may reset on phase changes.
-      enum:
-        - preparing
-        - preserving
-        - copying
-        - restoring
-        - verifying
-        - applying
-        - completed
-        - interrupted
     ProjectSourceEntryCreatedResponse:
       x-go-generate: true
       type: object
@@ -37686,7 +37391,8 @@ components:
         state:
           $ref: '#/components/schemas/SourceOperationState'
         phase:
-          $ref: '#/components/schemas/SourceOperationPhase'
+          type: string
+          description: Current work phase. Progress counts describe that phase and may reset on phase changes.
         operation:
           type: string
           enum:
@@ -41921,17 +41627,13 @@ components:
           type: string
         changed:
           type: boolean
-    BriefingTextForm:
+    FileBriefingSectionKind:
       type: string
-      description: How a briefing input's stored text reads. The host declares it for every input it records.
+      description: File briefing sections in presentation order.
       enum:
-        - prose
-        - literal
-        - recent_results
-        - action
-        - receipts
-        - call_result
-        - diffs
+        - purpose
+        - structure
+        - key_behavior
     SourceSeenFile:
       x-go-generate: true
       type: object
@@ -43512,17 +43214,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SearchReplaceApplyFile'
-    SearchReplaceSkipReason:
-      type: string
-      description: Why a selected file was left unchanged by a search-and-replace apply.
-      enum:
-        - source_path_denied
-        - source_binary
-        - source_too_large
-        - source_write_conflict
-        - source_not_found
-        - source_write_failed
-        - no_hunks_selected
     SearchReplaceFileOutcome:
       x-go-generate: true
       type: object
@@ -43543,7 +43234,7 @@ components:
         skipped:
           type: boolean
         reason:
-          $ref: '#/components/schemas/SearchReplaceSkipReason'
+          type: string
         matches:
           type: integer
     SearchReplaceApplyResponse:
@@ -44212,9 +43903,9 @@ components:
         at:
           type: string
         trigger:
-          $ref: '#/components/schemas/IndexWarmingTrigger'
+          type: string
         tier:
-          $ref: '#/components/schemas/IndexWarmingTier'
+          type: string
         topic:
           type: string
         hosts:
@@ -44515,15 +44206,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ApprovalRecentAskRow'
-    DetectionPackRejectCode:
-      type: string
-      description: Why a project detection-pack row was refused. Clients branch on this rather than on detail.
-      enum:
-        - project_unknown_id
-        - project_fields_forbidden
-        - project_unreadable
-        - duplicate_id
-        - invalid_entry
     DetectionPackRejectedRow:
       x-go-generate: true
       type: object
@@ -44536,7 +44218,9 @@ components:
           pattern: ^[a-z0-9_-]+$
           description: The pack id the row named. Absent when the row omitted one.
         code:
-          $ref: '#/components/schemas/DetectionPackRejectCode'
+          type: string
+          description: |
+            Why the row was refused, from a closed set shared with the scanner catalogue: project_unknown_id, project_fields_forbidden, project_unreadable, duplicate_id, invalid_entry. Clients branch on this rather than on detail.
         detail:
           type: string
           description: What was wrong, for display beside the row.
@@ -44764,40 +44448,6 @@ components:
           format: int64
           minimum: 0
           description: Uncompressed retained content referenced by this class, deduplicated within the class. SQLite classes count serialized detail fields, excluding row and page overhead. Shared bodies can appear in multiple classes; this is neither exclusive disk allocation nor reclaimable bytes.
-    HistoryStorageLaneId:
-      type: string
-      description: A store whose retained bytes Storage settings reports.
-      enum:
-        - store.db
-        - store.db-wal
-        - store.db-shm
-        - store.db-journal
-        - artifact_cleanup
-        - attachments
-        - checkpoint_content
-        - source_content
-        - model_and_evidence
-        - recordings
-        - artifacts
-        - document-outbox
-        - upgrade-recovery
-        - worker-branches
-        - session-checkpoints
-        - drafts
-        - worker-baselines
-        - restore_recovery
-        - web_index
-        - source_observations
-        - source_catalog
-        - fetch_cache
-        - osv_cache
-        - modelfeed
-        - pricing_cache
-        - browser_cache
-        - extension_cache
-        - debug_logs
-        - scan_scratch
-        - session_scratch
     HistoryStorageLane:
       type: object
       x-go-generate: true
@@ -44809,7 +44459,8 @@ components:
         - shared_bytes
       properties:
         id:
-          $ref: '#/components/schemas/HistoryStorageLaneId'
+          type: string
+          pattern: ^[a-z0-9_-]+$
         stored_bytes:
           type: integer
           format: int64
@@ -45043,7 +44694,6 @@ components:
         - session
     ContributionActionKind:
       type: string
-      description: What a contributed command does when invoked.
       enum:
         - editor_action
         - workflow_start
@@ -45388,7 +45038,6 @@ components:
         - title
         - target_kind
         - preset
-        - writes
       properties:
         id:
           type: string
@@ -45401,9 +45050,6 @@ components:
           type: boolean
         preset:
           $ref: '#/components/schemas/EditorActionPreset'
-        writes:
-          type: boolean
-          description: True when the preset's boundary lets the action write; a read-only action answers in prose.
     ContributionSyntaxStyle:
       x-go-generate: true
       type: object
@@ -46016,13 +45662,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ContributionSearchResult'
-    ExtensionInstallationScope:
-      type: string
-      description: How an installed extension pack came to be present.
-      enum:
-        - stock
-        - device
-        - transitive
     ExtensionPackKind:
       type: string
       enum:
@@ -46086,7 +45725,11 @@ components:
             - pinned
             - development
         installation_scope:
-          $ref: '#/components/schemas/ExtensionInstallationScope'
+          type: string
+          enum:
+            - stock
+            - device
+            - transitive
         dependencies:
           type: object
           additionalProperties:
@@ -47140,11 +46783,6 @@ components:
             - 'null'
           description: Null means the file is absent; an empty string is a present empty file.
           maxLength: 4194304
-    SourceRetainedComparison:
-      type: string
-      enum:
-        - before
-        - current
     RetainedComparisonSource:
       x-go-generate: true
       type: object
@@ -47162,7 +46800,10 @@ components:
           type: string
           format: uuid
         comparison:
-          $ref: '#/components/schemas/SourceRetainedComparison'
+          type: string
+          enum:
+            - before
+            - current
         file_id:
           type: string
           format: uuid
@@ -48022,13 +47663,6 @@ components:
         row:
           type: integer
           minimum: 0
-    SourceReaderRowKind:
-      type: string
-      enum:
-        - equal
-        - insert
-        - delete
-        - gap
     SourceReaderRow:
       x-go-generate: true
       type: object
@@ -48049,7 +47683,12 @@ components:
           type: integer
           minimum: 0
         kind:
-          $ref: '#/components/schemas/SourceReaderRowKind'
+          type: string
+          enum:
+            - equal
+            - insert
+            - delete
+            - gap
         text:
           type: string
         peer:
