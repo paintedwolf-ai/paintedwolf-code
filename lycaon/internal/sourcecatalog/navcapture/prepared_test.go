@@ -7,11 +7,18 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+func finishSelection(t *testing.T, idx *CaptureIndex, req ReachRequest) ReachResult {
+	t.Helper()
+	prep := idx.StartPreparation(t.Context(), req)
+	defer prep.Unsubscribe()
+	testutil.AwaitClosed(t, "caller preparation", prep.Done())
+	return prep.Snapshot()
+}
 
 func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 	const decl = "def helper(): return 1\n"
@@ -43,8 +50,11 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 			target := graph.CallTarget{Path: "a.py", Language: "python", Name: "helper", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(decl)))}
 			req := ReachRequest{Manifest: m, BindCalls: true, Language: "python", TargetNames: []string{"helper"}, Analyzer: func(ctx context.Context, path string, src []byte) (FileCapture, error) {
 				out, used, err := CaptureNavigation(ctx, path, "python", src)
-				if !used || err != nil {
-					return FileCapture{}, fmt.Errorf("capture %s used=%v err=%v", path, used, err)
+				if err != nil {
+					return FileCapture{}, fmt.Errorf("capture %s: %w", path, err)
+				}
+				if !used {
+					return FileCapture{}, fmt.Errorf("graph projection missing for %s", path)
 				}
 				if path == target.Path {
 					for _, d := range out.Definitions {
@@ -55,22 +65,14 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 				}
 				return FileCapture{Language: out.Language}, nil
 			}}
-			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-			defer cancel()
+			ctx := t.Context()
 			t.Cleanup(func() { idx.ClearBindings("s") })
 			if mode == "budget" {
 				release, err := (callBudget{idx, "r"}).Reserve(ctx, "r", idx.maxBytes/4)
 				testutil.FailErr(t, "fill retained quota", err)
 				defer release()
 			}
-			sub := idx.StartPreparation(ctx, req)
-			select {
-			case <-ctx.Done():
-				t.Fatal(ctx.Err())
-			case <-sub.Done():
-			}
-			completed := sub.Snapshot()
-			sub.Unsubscribe()
+			completed := finishSelection(t, idx, req)
 			if mode == "unreadable" || mode == "unpinned" {
 				missing := idx.PreparedCalls(ctx, req)
 				if r := missing.LookupCalls(ctx, target, 2); attempted.Load() != (mode == "unreadable") || completed.Coverage.Complete || missing != nil || r.Complete || len(r.Resolved) != 0 {
@@ -82,13 +84,7 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 				} else {
 					repaired.Store(true)
 				}
-				retry := idx.StartPreparation(ctx, req)
-				select {
-				case <-ctx.Done():
-					t.Fatal(ctx.Err())
-				case <-retry.Done():
-				}
-				retry.Unsubscribe()
+				finishSelection(t, idx, req)
 				if r := idx.PreparedCalls(ctx, req).LookupCalls(ctx, target, 2); r.Complete || r.Reason != "partial_analysis" || len(r.Resolved) != 1 || r.Resolved[0].Path != "use.py" {
 					t.Fatalf("failed to recover after pin repair: %+v", r)
 				}
@@ -152,11 +148,7 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 				}
 			}
 			go func() { done <- idx.PreparedCalls(ctx, req).LookupCalls(ctx, target, 2) }()
-			select {
-			case <-ctx.Done():
-				t.Fatal(ctx.Err())
-			case <-held:
-			}
+			testutil.AwaitClosed(t, "lookup enters grant", held)
 			switch mode {
 			case "clear", "mixed":
 				idx.ClearBindings("s")
@@ -166,13 +158,8 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 				idx.InvalidateScope("p")
 			}
 			release()
-			select {
-			case <-ctx.Done():
-				t.Fatal(ctx.Err())
-			case r := <-done:
-				if r.Complete || len(r.Resolved) != 0 {
-					t.Fatalf("revoked in-flight %+v", r)
-				}
+			if r := testutil.Receive(t, "revoked lookup", done); r.Complete || len(r.Resolved) != 0 {
+				t.Fatalf("revoked in-flight %+v", r)
 			}
 			after := idx.Stats()
 			if got.ValidateCalls(ctx) || idx.PreparedCalls(ctx, req) != nil || after.Bytes >= before.Bytes || after.Parses != before.Parses || after.ActiveBuildBytes != 0 || idx.preparedBytes != 0 {
@@ -186,8 +173,7 @@ func TestPreparedCallsRecoverWarmAliasesAndChangedPins(t *testing.T) {
 	const decl = "def helper(): return 1\n"
 	const use = "from a import helper as h\ndef run(): return h()\n"
 	root := t.TempDir()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+	ctx := t.Context()
 	idx := NewCaptureIndex(nil, nil, 0, 0)
 	defer idx.ClearBindings("s")
 	m := CaptureManifest{RootPath: root, RootID: "r", ScopeID: "p", ViewID: "v", Visibility: "p:s:v", BindingSession: "s", Revision: 1, Enumerated: true,
@@ -195,8 +181,11 @@ func TestPreparedCallsRecoverWarmAliasesAndChangedPins(t *testing.T) {
 		Files: []PinnedFile{{RootID: "r", RootPath: root, Path: "a.py", OverlayBytes: []byte(decl)}, {RootID: "r", RootPath: root, Path: "use.py", OverlayBytes: []byte(use)}}}
 	req := ReachRequest{Manifest: m, Language: "python", TargetNames: []string{"helper"}, BindCalls: true, Analyzer: func(ctx context.Context, path string, src []byte) (FileCapture, error) {
 		out, used, err := CaptureNavigation(ctx, path, "python", src)
-		if err != nil || !used {
-			return FileCapture{}, fmt.Errorf("graph projection missing path=%s err=%v", path, err)
+		if err != nil {
+			return FileCapture{}, fmt.Errorf("capture %s: %w", path, err)
+		}
+		if !used {
+			return FileCapture{}, fmt.Errorf("graph projection missing for %s", path)
 		}
 		return FileCapture{Language: out.Language}, nil
 	}}
@@ -214,13 +203,7 @@ func TestPreparedCallsRecoverWarmAliasesAndChangedPins(t *testing.T) {
 	target := graph.CallTarget{Path: "a.py", Language: "python", Name: "helper", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(decl))), EndByte: len(decl) - 1}
 	build := func(parses int64) {
 		t.Helper()
-		p := idx.StartPreparation(ctx, req)
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-p.Done():
-		}
-		p.Unsubscribe()
+		finishSelection(t, idx, req)
 		if st := idx.Stats(); st.Parses != parses || st.ActiveBuildBytes != 0 || st.PeakBytes > idx.maxBytes {
 			t.Fatalf("graph work %+v want %d parses", st, parses)
 		}
