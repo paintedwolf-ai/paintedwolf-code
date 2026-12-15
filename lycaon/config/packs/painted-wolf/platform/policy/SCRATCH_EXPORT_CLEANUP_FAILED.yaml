@@ -7,8 +7,8 @@ selector:
     - recall
     - fetch_url
     - web_search
-    - page_snapshot
     - terminal_snapshot
+    - page_snapshot
     - verify
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_CLEANUP_FAILED"
@@ -18,9 +18,9 @@ x-paintedwolf-emit: guard:scratch_export
 message: Failed to clean up temporary scratch export state.
 what: The host could not remove temporary staging data after a scratch export interruption.
 cause: A filesystem cleanup error occurred while reconciling a temporary scratch export entry.
-why: Temporary staging entries remain under conservative custody until cleanup succeeds so quota and attribution stay accurate.
-fix: Choose a fresh scratch destination or wait for session recovery rather than reusing the interrupted path.
-instead: Choose a new scratch destination or rely on session recovery
+why: Temporary staging entries remain under conservative custody until recovery reconciles them so quota and attribution stay accurate.
+fix: Use any preserved inline result without re-running a consuming or side-effecting operation. Wait for session recovery or omit save_as on any independently justified new call.
+instead: Use the preserved inline result without re-running the operation
 x-paintedwolf-scenarios:
   - id: default
     vars:

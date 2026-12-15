@@ -7,8 +7,8 @@ selector:
     - recall
     - fetch_url
     - web_search
-    - page_snapshot
     - terminal_snapshot
+    - page_snapshot
     - verify
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_INVALID_DESTINATION"
@@ -19,8 +19,8 @@ message: The requested save_as destination is invalid.
 what: The save_as path could not be normalized to a safe relative path inside @scratch.
 cause: The destination is empty, absolute, contains parent traversal, invalid characters, or an untrusted invocation identity.
 why: save_as only writes normalized relative paths inside the session's @scratch folder.
-fix: Supply a simple relative filename such as report.json or subdir/output.txt inside @scratch.
-instead: Supply a normalized relative @scratch filename
+fix: When rejected before execution, supply a simple relative filename such as report.json or subdir/output.txt inside @scratch. Do not re-run an already-completed operation.
+instead: Supply a normalized relative @scratch filename on pre-execution rejection
 x-paintedwolf-scenarios:
   - id: default
     vars:

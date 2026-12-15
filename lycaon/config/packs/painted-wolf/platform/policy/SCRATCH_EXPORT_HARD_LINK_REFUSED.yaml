@@ -7,8 +7,8 @@ selector:
     - recall
     - fetch_url
     - web_search
-    - page_snapshot
     - terminal_snapshot
+    - page_snapshot
     - verify
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_HARD_LINK_REFUSED"
@@ -19,8 +19,8 @@ message: Scratch export refused a hard-linked target path.
 what: The target path in @scratch has multiple hard links and cannot be used for export.
 cause: A hard-linked entry was detected at or along the scratch export destination.
 why: Hard links can alias files across trust boundaries and violate exclusive scratch custody.
-fix: Choose a fresh relative destination inside @scratch that is not hard-linked.
-instead: Choose a fresh non-hard-linked @scratch destination
+fix: If rejected before execution, choose a fresh non-hard-linked relative destination inside @scratch. If an operation already completed, use the preserved inline result without re-running it.
+instead: Use the preserved result if already run, or choose a non-hard-linked @scratch path
 x-paintedwolf-scenarios:
   - id: default
     vars:

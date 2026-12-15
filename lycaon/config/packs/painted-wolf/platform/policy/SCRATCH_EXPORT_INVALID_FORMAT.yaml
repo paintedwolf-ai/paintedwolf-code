@@ -7,8 +7,8 @@ selector:
     - recall
     - fetch_url
     - web_search
-    - page_snapshot
     - terminal_snapshot
+    - page_snapshot
     - verify
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_INVALID_FORMAT"
@@ -19,8 +19,8 @@ message: The requested scratch export format is invalid.
 what: The producer payload could not be framed in a supported scratch export format.
 cause: The export payload did not satisfy the declared text or JSON framing contract.
 why: Scratch exports enforce valid framing so downstream readers receive well-formed artifacts.
-fix: Omit save_as to inspect bounded inline output or narrow the query scope.
-instead: Omit save_as or narrow the query scope
+fix: Use the preserved inline operation result without re-running a consuming or side-effecting operation, or omit save_as on independently justified new calls.
+instead: Use the preserved inline result or omit save_as
 x-paintedwolf-scenarios:
   - id: default
     vars:

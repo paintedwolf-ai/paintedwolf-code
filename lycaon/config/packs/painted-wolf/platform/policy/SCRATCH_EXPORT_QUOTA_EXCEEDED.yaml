@@ -7,8 +7,8 @@ selector:
     - recall
     - fetch_url
     - web_search
-    - page_snapshot
     - terminal_snapshot
+    - page_snapshot
     - verify
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_QUOTA_EXCEEDED"
@@ -16,11 +16,11 @@ effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
 message: The session scratch export quota has been exceeded.
-what: Publishing this save_as artifact would exceed the session's scratch export byte quota.
-cause: Prior scratch exports and pending reservations have consumed the available session export budget.
-why: Per-session export quotas bound disk usage and require explicit cleanup before exporting more large artifacts.
-fix: Remove unneeded exported files from @scratch, narrow the selection, or omit save_as for bounded inline output.
-instead: Narrow the selection, free @scratch space, or omit save_as
+what: Publishing this save_as artifact would exceed the session's scratch export byte budget.
+cause: Prior save_as exports and pending reservations have consumed the session's export quota.
+why: Per-session export quotas bound cumulative save_as export bytes; deleting files from @scratch does not automatically restore quota.
+fix: Use any preserved inline result without re-running a consuming or side-effecting operation. For pre-execution rejections or independently justified new calls, narrow the selection or omit save_as for bounded inline output.
+instead: Use the preserved inline result, or narrow scope / omit save_as before execution
 x-paintedwolf-scenarios:
   - id: default
     vars:

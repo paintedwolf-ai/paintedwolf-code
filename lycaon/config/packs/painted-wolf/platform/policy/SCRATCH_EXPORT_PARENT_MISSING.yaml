@@ -7,8 +7,8 @@ selector:
     - recall
     - fetch_url
     - web_search
-    - page_snapshot
     - terminal_snapshot
+    - page_snapshot
     - verify
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_PARENT_MISSING"
@@ -19,8 +19,8 @@ message: The parent directory for the scratch export destination does not exist.
 what: A required parent directory inside @scratch is missing.
 cause: The requested nested relative destination points under a directory that does not exist.
 why: Scratch export verifies parent directory ownership and rejects missing intermediate paths when disallowed.
-fix: Use a top-level filename in @scratch or create the parent directory inside @scratch first.
-instead: Use an existing @scratch directory or top-level filename
+fix: If rejected before execution, use a top-level filename in @scratch or an existing @scratch directory. If the operation already completed, use the preserved inline result without re-running it.
+instead: Use the preserved result if already run, or target an existing @scratch directory
 x-paintedwolf-scenarios:
   - id: default
     vars:

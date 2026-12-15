@@ -7,8 +7,8 @@ selector:
     - recall
     - fetch_url
     - web_search
-    - page_snapshot
     - terminal_snapshot
+    - page_snapshot
     - verify
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_UNAVAILABLE"
@@ -19,7 +19,7 @@ message: Scratch export is unavailable in this session.
 what: The session does not have an active writable @scratch export service.
 cause: Scratch storage or the export publisher is not configured or cannot be provisioned.
 why: save_as requires an active host-managed @scratch area with durable custody tracking.
-fix: Omit save_as to receive bounded inline output from the tool.
+fix: Use any preserved inline result without re-running a consuming or side-effecting operation. Omit save_as on pre-execution rejections or new calls.
 instead: Omit save_as and use bounded inline output
 x-paintedwolf-scenarios:
   - id: default

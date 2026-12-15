@@ -7,8 +7,8 @@ selector:
     - recall
     - fetch_url
     - web_search
-    - page_snapshot
     - terminal_snapshot
+    - page_snapshot
     - verify
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_RECORDED_FAILURE"
@@ -17,10 +17,10 @@ x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scratch_export
 message: This invocation occurrence already recorded a terminal scratch export failure.
 what: Replaying the same invocation occurrence returned its previously recorded export failure.
-cause: The occurrence already settled with a terminal export error and cannot be silently retried under the same identity.
+cause: The occurrence already settled with a terminal export error and cannot be replayed into a write under the same identity.
 why: Write-once occurrence settlement prevents duplicate producer execution or contradictory outcomes on replay.
-fix: Inspect the preserved result and, if a new export is needed, start a new call with a valid destination.
-instead: Inspect the preserved result or make a new call with a corrected destination
+fix: Use the preserved operation result from the original outcome. Do not re-run a consuming or side-effecting operation; only start a separate call if a new operation is independently justified.
+instead: Use the preserved operation result without re-running the occurrence
 x-paintedwolf-scenarios:
   - id: default
     vars:

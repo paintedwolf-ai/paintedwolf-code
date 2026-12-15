@@ -7,8 +7,8 @@ selector:
     - recall
     - fetch_url
     - web_search
-    - page_snapshot
     - terminal_snapshot
+    - page_snapshot
     - verify
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_RESERVED_PATH"
@@ -19,8 +19,8 @@ message: The requested save_as destination uses a host-reserved scratch path.
 what: Paths inside internal host-owned scratch subdirectories cannot be targeted by save_as.
 cause: The destination begins with or traverses a reserved host metadata or staging prefix.
 why: Host-owned scratch metadata and staging directories are isolated from model-controlled writes.
-fix: Choose a normal relative filename outside reserved host directories in @scratch.
-instead: Choose a non-reserved relative @scratch filename
+fix: When rejected before execution, choose a normal relative filename outside reserved host directories in @scratch. Do not re-run an already-completed operation.
+instead: Choose a non-reserved relative @scratch filename on pre-execution rejection
 x-paintedwolf-scenarios:
   - id: default
     vars:

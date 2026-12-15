@@ -7,8 +7,8 @@ selector:
     - recall
     - fetch_url
     - web_search
-    - page_snapshot
     - terminal_snapshot
+    - page_snapshot
     - verify
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_WRITE_DENIED"
@@ -19,7 +19,7 @@ message: Scratch export write authority was denied.
 what: The current session mode, worker scope, or write policy does not permit writing to @scratch.
 cause: The caller is in Ask mode, read-only worker posture, or lacks scratch write authority for this destination.
 why: save_as respects the same effective write posture and worker restrictions as other scratch writes.
-fix: Omit save_as for read-only inline inspection, or perform the export from an authorized writable posture.
+fix: Use any preserved inline result without re-running a consuming or side-effecting operation. Omit save_as for read-only inline inspection.
 instead: Omit save_as in read-only posture
 x-paintedwolf-scenarios:
   - id: default

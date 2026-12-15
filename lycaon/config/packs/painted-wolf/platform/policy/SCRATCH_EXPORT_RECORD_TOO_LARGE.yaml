@@ -7,8 +7,8 @@ selector:
     - recall
     - fetch_url
     - web_search
-    - page_snapshot
     - terminal_snapshot
+    - page_snapshot
     - verify
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_RECORD_TOO_LARGE"
@@ -19,8 +19,8 @@ message: The export payload exceeds the configured scratch spill ceiling.
 what: A mandatory record or whole-envelope export is larger than the configured maximum export size.
 cause: The serialized payload could not fit within the active per-export byte limit.
 why: All-or-nothing envelopes fail atomically rather than writing truncated or invalid JSON to @scratch.
-fix: Narrow the query or command output scope, or omit save_as to read bounded inline output.
-instead: Narrow the scope or omit save_as
+fix: Use the preserved inline operation result without re-running a consuming or side-effecting operation. On independently justified new calls, narrow the scope or omit save_as.
+instead: Use the preserved inline result, or narrow scope / omit save_as on new calls
 x-paintedwolf-scenarios:
   - id: default
     vars:

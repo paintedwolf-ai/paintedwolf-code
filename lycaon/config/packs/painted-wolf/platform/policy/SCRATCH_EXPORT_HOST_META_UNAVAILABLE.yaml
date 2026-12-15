@@ -7,8 +7,8 @@ selector:
     - recall
     - fetch_url
     - web_search
-    - page_snapshot
     - terminal_snapshot
+    - page_snapshot
     - verify
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_HOST_META_UNAVAILABLE"
@@ -19,8 +19,8 @@ message: Host scratch export metadata storage is unavailable.
 what: The host could not access durable metadata storage for scratch export custody.
 cause: The session's host-owned export metadata directory is unavailable or unwritable.
 why: Scratch export requires host-owned metadata to enforce custody, quota, and replay invariants.
-fix: Omit save_as to receive bounded inline output, or retry after session storage is available.
-instead: Omit save_as for bounded inline output
+fix: Use any preserved inline operation result without re-running a consuming or side-effecting operation. Omit save_as on pre-execution rejections or independently justified new calls.
+instead: Use the preserved inline result or omit save_as before execution
 x-paintedwolf-scenarios:
   - id: default
     vars:
