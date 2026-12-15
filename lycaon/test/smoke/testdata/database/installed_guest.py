@@ -33,7 +33,7 @@ def verify_live_guest(script, client, session, moved):
         label = secrets.token_hex(6)
         native = f"SELECT '{label}|missing='||" + missing
         script.command(client, session, f'sqlite3 -readonly "$db/Promoted.db" "{native}"',
-                       label + "|missing=0", expected_status=3 if partial else 0)
+                       label + "|missing=0", expected_status=3 if partial else 0, exact_row=True)
         script.command(client, session, f'''import os, sqlite3
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
@@ -49,7 +49,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
 
     with standard_library(moved, "internal/abi/compiletype.go"):
         script.command(client, session, """sqlite3 -readonly "$db/Promoted.db" "SELECT caller FROM calls WHERE callee='CommonSize' ORDER BY line" """,
-                       "RTypeSize")
+                       "RTypeSize", exact_row=True)
         script.command(client, session, '''import os, sqlite3
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
@@ -70,4 +70,4 @@ with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
             compare(True)
         compare(False)
     script.command(client, session, """sqlite3 -readonly "$db/Promoted.db" "SELECT 'stale='||COUNT(*) FROM files WHERE path IN ('compiletype.go','utf16.go')" """,
-                   "stale=0")
+                   "stale=0", exact_row=True)
