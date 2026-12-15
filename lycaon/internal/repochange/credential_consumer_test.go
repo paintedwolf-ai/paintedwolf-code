@@ -831,9 +831,13 @@ func TestCredentialBoundaryEventStaysBoundToOwningDebouncerAcrossLifetimeReplace
 	testutil.FailErr(t, "write .env", os.WriteFile(envPath, []byte("TOKEN=old-lifetime-1111\n"), 0o600))
 	key := physicalDir(root)
 
+	// Use a test-local streamLifetimes so retiring lifetimes never affects the
+	// process-wide watcherLifetimes used by other repochange tests.
+	var lifetimes streamLifetimes
+
 	// Acquire lifetime 1 and bind oldWatcher directly to oldReg.credDebounce.
 	// Register cleanup immediately so early fatal exits always release the lifetime.
-	releaseOld := AcquireWatcherLifetime()
+	releaseOld := lifetimes.acquire()
 	var releaseOldOnce sync.Once
 	retireOld := func(ctx context.Context) error {
 		var err error
@@ -845,11 +849,12 @@ func TestCredentialBoundaryEventStaysBoundToOwningDebouncerAcrossLifetimeReplace
 		defer cancel()
 		_ = retireOld(ctx)
 	})
-	restoreOldDebounce := sync.OnceFunc(UseDebounce(t.Context(), time.Hour))
-	t.Cleanup(restoreOldDebounce)
 
-	oldReg := processWatchers()
+	oldReg := lifetimes.registry()
 	oldDebounce := oldReg.credDebounce
+	oldDebounce.mu.Lock()
+	oldDebounce.delay = time.Hour
+	oldDebounce.mu.Unlock()
 	oldWatcher := &worktreeWatcher{
 		root: root,
 		cred: credentialWatchState{registered: true, debounce: oldDebounce},
@@ -864,22 +869,23 @@ func TestCredentialBoundaryEventStaysBoundToOwningDebouncerAcrossLifetimeReplace
 		t.Fatal("old watcher did not queue credential boundary event in its own oldReg.credDebounce before retirement")
 	}
 
-	// 2. Retire lifetime 1 and acquire replacement lifetime 2 so processWatchers()
+	// 2. Retire lifetime 1 and acquire replacement lifetime 2 so lifetimes.registry()
 	// points to a distinct newReg with its own newReg.credDebounce.
 	testutil.FailErr(t, "release old lifetime", retireOld(t.Context()))
-	releaseNew := AcquireWatcherLifetime()
+	releaseNew := lifetimes.acquire()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = releaseNew(ctx)
 	})
-	restoreNewDebounce := sync.OnceFunc(UseDebounce(t.Context(), time.Hour))
-	t.Cleanup(restoreNewDebounce)
 
-	newReg := processWatchers()
+	newReg := lifetimes.registry()
 	if newReg == oldReg || newReg.credDebounce == oldDebounce {
 		t.Fatal("expected distinct replacement watcher registry and credDebounce after lifetime replacement")
 	}
+	newReg.credDebounce.mu.Lock()
+	newReg.credDebounce.delay = time.Hour
+	newReg.credDebounce.mu.Unlock()
 
 	// 3. After replacement: a late event from oldWatcher must be rejected by its
 	// retired oldDebounce and must never cross over into newReg.credDebounce.
