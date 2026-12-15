@@ -248,3 +248,127 @@ func TestTrailingSpaceCWDAndRevalidationAfterReplacementAndBranchSwitch(t *testi
 		t.Fatal("expected revalidation to reject branch switch")
 	}
 }
+
+func TestPythonFieldVariableGrammarVirtualRootsAndLiteralPrefix(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	apiDir := filepath.Join(tmp, "api")
+	scratchDir := filepath.Join(tmp, "scratch")
+	outputDir := filepath.Join(tmp, "output")
+	ambDir := filepath.Join(tmp, "amb")
+	literalDollarDir := filepath.Join(apiDir, "$api")
+	literalBadDir := filepath.Join(apiDir, "$1bad")
+	literalBracedDir := filepath.Join(apiDir, "${api}")
+	for _, d := range []string{
+		filepath.Join(apiDir, "sub"),
+		filepath.Join(scratchDir, "sub"),
+		filepath.Join(outputDir, "sub"),
+		ambDir,
+		literalDollarDir,
+		literalBadDir,
+		literalBracedDir,
+	} {
+		testutil.FailErr(t, "mkdir", os.MkdirAll(d, 0o755))
+	}
+	for _, f := range []string{
+		filepath.Join(apiDir, "sub", "run.py"),
+		filepath.Join(scratchDir, "sub", "run.py"),
+		filepath.Join(outputDir, "sub", "run.py"),
+		filepath.Join(literalDollarDir, "run.py"),
+		filepath.Join(literalBadDir, "run.py"),
+		filepath.Join(literalBracedDir, "run.py"),
+		filepath.Join(apiDir, "@literal.py"),
+	} {
+		testutil.FailErr(t, "write file", os.WriteFile(f, []byte("pass\n"), 0o644))
+	}
+
+	tc := tools.ToolContext{
+		Source: tools.InvocationSource{
+			ActiveRootID: "api",
+			Roots: []projectroot.RootRef{
+				{ID: "api", Label: "API", Variable: "api", Path: apiDir, IsPrimary: true},
+				{ID: "reserved", Label: "Dev", Variable: "dev", Path: "/dev/sub"},
+				{ID: "amb1", Label: "Amb1", Variable: "amb1", Path: ambDir},
+				{ID: "amb2", Label: "Amb2", Variable: "amb2", Path: ambDir},
+			},
+		},
+		Host: tools.InvocationHost{
+			SessionScratchDir: scratchDir,
+			SessionOutputDir:  outputDir,
+		},
+	}
+	layout := BuildPythonLayout(tc, false)
+	ctx := context.Background()
+	defaultCWD, err := BindPythonCWD(ctx, tc, layout, "")
+	testutil.FailErr(t, "bind default cwd", err)
+
+	// Bare and braced project + virtual roots bind identically.
+	for _, tcRoot := range []struct {
+		variable string
+		rootID   string
+		dir      string
+	}{
+		{"api", "api", apiDir},
+		{"scratch", projectroot.VirtualScratchLabel, scratchDir},
+		{"output", projectroot.VirtualOutputLabel, outputDir},
+	} {
+		for _, cwdIn := range []string{"$" + tcRoot.variable + "/sub", "${" + tcRoot.variable + "}/sub"} {
+			got, err := BindPythonCWD(ctx, tc, layout, cwdIn)
+			testutil.FailErr(t, "BindPythonCWD "+cwdIn, err)
+			if got.RootID != tcRoot.rootID || got.GuestPath != filepath.ToSlash(filepath.Join(tcRoot.dir, "sub")) {
+				t.Errorf("BindPythonCWD(%q) = %+v, want root=%s dir=%s", cwdIn, got, tcRoot.rootID, tcRoot.dir)
+			}
+		}
+		for _, scriptIn := range []string{"$" + tcRoot.variable + "/sub/run.py", "${" + tcRoot.variable + "}/sub/run.py"} {
+			got, err := BindPythonScript(ctx, tc, layout, defaultCWD, scriptIn)
+			testutil.FailErr(t, "BindPythonScript "+scriptIn, err)
+			if got.RootID != tcRoot.rootID || got.GuestPath != filepath.ToSlash(filepath.Join(tcRoot.dir, "sub", "run.py")) {
+				t.Errorf("BindPythonScript(%q) = %+v, want root=%s", scriptIn, got, tcRoot.rootID)
+			}
+		}
+	}
+
+	// Invalid shell variable names are rejected by the shared grammar.
+	var rej *toolrejection.ToolReject
+	for _, bad := range []string{"$1bad", "${1bad}", "${bad-name}", "$a-b/sub", "${}", "${api}tail", "$"} {
+		_, err := BindPythonCWD(ctx, tc, layout, bad)
+		if !errors.As(err, &rej) || rej.Code != "CWD_OUT_OF_SCOPE" {
+			t.Errorf("BindPythonCWD(%q) err = %v, want CWD_OUT_OF_SCOPE", bad, err)
+		}
+		_, err = BindPythonScript(ctx, tc, layout, defaultCWD, bad)
+		if !errors.As(err, &rej) || rej.Code != "TOOL_ARGS_INVALID" {
+			t.Errorf("BindPythonScript(%q) err = %v, want TOOL_ARGS_INVALID", bad, err)
+		}
+	}
+
+	// Unavailable (reserved and ambiguous) roots are refused for both bare and braced forms.
+	for _, unavail := range []string{"$dev", "${dev}", "$amb1", "${amb1}", "$amb2/sub", "${amb2}/sub"} {
+		_, err := BindPythonCWD(ctx, tc, layout, unavail)
+		if !errors.As(err, &rej) || rej.Code != "CWD_OUT_OF_SCOPE" {
+			t.Errorf("BindPythonCWD(%q) err = %v, want CWD_OUT_OF_SCOPE", unavail, err)
+		}
+		_, err = BindPythonScript(ctx, tc, layout, defaultCWD, unavail+"/run.py")
+		if !errors.As(err, &rej) || rej.Code != "TOOL_ARGS_INVALID" {
+			t.Errorf("BindPythonScript(%q) err = %v, want TOOL_ARGS_INVALID", unavail, err)
+		}
+	}
+
+	// Leading "./" treats "$" and "@" segments as literal relative names.
+	for _, litDir := range []string{"./$api", "./${api}", "./$1bad"} {
+		got, err := BindPythonCWD(ctx, tc, layout, litDir)
+		testutil.FailErr(t, "BindPythonCWD "+litDir, err)
+		wantRel := litDir[2:]
+		if got.RootID != "api" || got.RelPath != wantRel {
+			t.Errorf("BindPythonCWD(%q) = %+v, want rel=%q", litDir, got, wantRel)
+		}
+	}
+	for _, litScript := range []string{"./$api/run.py", "./${api}/run.py", "./$1bad/run.py", "./@literal.py"} {
+		got, err := BindPythonScript(ctx, tc, layout, defaultCWD, litScript)
+		testutil.FailErr(t, "BindPythonScript "+litScript, err)
+		wantRel := litScript[2:]
+		if got.RootID != "api" || got.RelPath != wantRel {
+			t.Errorf("BindPythonScript(%q) = %+v, want rel=%q", litScript, got, wantRel)
+		}
+	}
+}

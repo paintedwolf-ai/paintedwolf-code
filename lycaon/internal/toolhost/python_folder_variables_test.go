@@ -180,14 +180,14 @@ func TestPythonGuestScriptAndWorkingDirectoryAddresses(t *testing.T) {
 		{"scratch", "scratch", scratchDir},
 		{"output", "output", outputDir},
 	} {
-		for _, input := range []string{"$" + folder.variable, "@" + folder.label, folder.path} {
+		for _, input := range []string{"$" + folder.variable, "${" + folder.variable + "}", "@" + folder.label, folder.path} {
 			cwd, err := projectpaths.BindPythonCWD(t.Context(), tc, layout, input)
 			testutil.FailErr(t, "bind cwd "+input, err)
 			if cwd.GuestPath != filepath.ToSlash(folder.path) {
 				t.Errorf("cwd(%q) = %q, want %q", input, cwd.GuestPath, filepath.ToSlash(folder.path))
 			}
 		}
-		for _, input := range []string{"$" + folder.variable + "/nested/file.py", "@" + folder.label + "/nested/file.py", folder.path + "/nested/file.py"} {
+		for _, input := range []string{"$" + folder.variable + "/nested/file.py", "${" + folder.variable + "}/nested/file.py", "@" + folder.label + "/nested/file.py", folder.path + "/nested/file.py"} {
 			script, err := projectpaths.BindPythonScript(t.Context(), tc, layout, defaultCwd, input)
 			testutil.FailErr(t, "bind script "+input, err)
 			want := filepath.ToSlash(filepath.Join(folder.path, "nested", "file.py"))
@@ -196,12 +196,12 @@ func TestPythonGuestScriptAndWorkingDirectoryAddresses(t *testing.T) {
 			}
 		}
 	}
-	for _, input := range []string{"$missing/sub", "@unknown/sub"} {
+	for _, input := range []string{"$missing/sub", "${missing}/sub", "$1bad/sub", "${bad-name}/sub", "@unknown/sub"} {
 		if _, err := projectpaths.BindPythonCWD(t.Context(), tc, layout, input); err == nil {
-			t.Errorf("unknown cwd %q resolved", input)
+			t.Errorf("unknown/invalid cwd %q resolved", input)
 		}
 		if _, err := projectpaths.BindPythonScript(t.Context(), tc, layout, defaultCwd, input); err == nil {
-			t.Errorf("unknown script %q resolved", input)
+			t.Errorf("unknown/invalid script %q resolved", input)
 		}
 	}
 }

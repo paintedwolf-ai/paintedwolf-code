@@ -261,4 +261,72 @@ func TestPythonAwaitApprovalRejectsInvalidCWDAndScript(t *testing.T) {
 			t.Fatalf("BoundPython = %+v, want nil on script binding error", tc.Host.BoundPython)
 		}
 	})
+
+	t.Run("enforces shared variable grammar and literal ./ before approval", func(t *testing.T) {
+		t.Parallel()
+		testutil.FailErr(t, "mkdir literal $app", os.MkdirAll(filepath.Join(rootDir, "$app"), 0o755))
+		litScript := filepath.Join(rootDir, "$app", "run.py")
+		testutil.FailErr(t, "write literal script", os.WriteFile(litScript, []byte("pass\n"), 0o644))
+		pkgScript := filepath.Join(rootDir, "pkg", "run.py")
+		testutil.FailErr(t, "write pkg script", os.WriteFile(pkgScript, []byte("pass\n"), 0o644))
+
+		richTC := func() tools.ToolContext {
+			return tools.ToolContext{
+				Source: tools.InvocationSource{
+					Roots: []projectroot.RootRef{
+						{ID: "root-1", Label: "App", Variable: "app", Path: rootDir, IsPrimary: true},
+						{ID: "reserved", Label: "Dev", Variable: "dev", Path: "/dev/sub"},
+					},
+					ActiveRootID: "root-1",
+				},
+			}
+		}
+
+		// Invalid shell variable name and unavailable root reject before reaching explainer.
+		for _, tcBad := range []struct {
+			args     map[string]any
+			wantCode string
+		}{
+			{map[string]any{"cwd": "${bad-name}", "module": "pytest"}, "CWD_OUT_OF_SCOPE"},
+			{map[string]any{"cwd": "$1bad", "module": "pytest"}, "CWD_OUT_OF_SCOPE"},
+			{map[string]any{"cwd": "${dev}", "module": "pytest"}, "CWD_OUT_OF_SCOPE"},
+			{map[string]any{"cwd": "${app}/pkg", "script": "${bad-name}/run.py"}, "TOOL_ARGS_INVALID"},
+			{map[string]any{"cwd": "${app}/pkg", "script": "$dev/run.py"}, "TOOL_ARGS_INVALID"},
+		} {
+			exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
+			capture := &captureApprovalExplainer{}
+			exec.Approvals.SetApprovalExplainer(capture)
+			tc := richTC()
+			_, err := exec.Approvals.awaitApproval(t.Context(), "python", tcBad.args, &tc, nil, confine.Request{})
+			var rej *toolrejection.ToolReject
+			if !errors.As(err, &rej) || rej.Code != tcBad.wantCode {
+				t.Errorf("args=%v err=%v, want %s", tcBad.args, err, tcBad.wantCode)
+			}
+			if len(capture.seen) != 0 {
+				t.Errorf("args=%v reached explainer %d times", tcBad.args, len(capture.seen))
+			}
+		}
+
+		// Braced variable and literal ./$app bind and reach approval with exact GuestPath.
+		for _, tcOK := range []struct {
+			args      map[string]any
+			wantGuest string
+		}{
+			{map[string]any{"cwd": "${app}/pkg", "script": "${app}/pkg/run.py"}, filepath.ToSlash(pkgScript)},
+			{map[string]any{"cwd": "./$app", "script": "./$app/run.py"}, filepath.ToSlash(litScript)},
+		} {
+			exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
+			capture := &captureApprovalExplainer{}
+			exec.Approvals.SetApprovalExplainer(capture)
+			tc := richTC()
+			_, _ = exec.Approvals.awaitApproval(t.Context(), "python", tcOK.args, &tc, nil, confine.Request{})
+			bound, ok := tc.Host.BoundPython.(*projectpaths.PythonBoundInvocation)
+			if !ok || bound == nil || !bound.HasCWD || !bound.HasScript || bound.Script.GuestPath != tcOK.wantGuest {
+				t.Errorf("args=%v BoundPython=%#v, want Script.GuestPath=%q", tcOK.args, tc.Host.BoundPython, tcOK.wantGuest)
+			}
+			if len(capture.seen) != 1 || capture.seen[0].Presentation.Command != tcOK.wantGuest {
+				t.Errorf("args=%v explainer=%+v, want Command=%q", tcOK.args, capture.seen, tcOK.wantGuest)
+			}
+		}
+	})
 }
