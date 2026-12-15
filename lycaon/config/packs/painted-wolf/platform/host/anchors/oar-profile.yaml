@@ -435,8 +435,6 @@ host_facts:
    type: bool
  - name: paintedwolf.path_escape
    type: bool
- - name: paintedwolf.beyond_eof
-   type: bool
  - name: paintedwolf.not_running
    type: bool
  - name: paintedwolf.unsupported
@@ -663,8 +661,6 @@ host_facts:
    type: list<string>
  - name: paintedwolf.condition
    type: string
- - name: paintedwolf.read_empty_file
-   type: bool
  - name: paintedwolf.artifact_id
    type: string
  - name: paintedwolf.limit
@@ -1080,25 +1076,13 @@ host_facts:
    type: bool
  - name: paintedwolf.can_workflow_advance
    type: bool
- - name: paintedwolf.admitted_process_capability_fields
-   type: list<string>
- - name: paintedwolf.command_loadable_without_schema
-   type: bool
  - name: paintedwolf.command_loader_call
    type: string
  - name: paintedwolf.uncompressed_reader_call
    type: string
- - name: paintedwolf.admitted_source_read_forms
-   type: list<string>
- - name: paintedwolf.source_read_forms_loadable_without_schema
-   type: bool
  - name: paintedwolf.admitted_range_read_forms
    type: list<string>
  - name: paintedwolf.range_read_forms_loadable_without_schema
-   type: bool
- - name: paintedwolf.admitted_text_search_forms
-   type: list<string>
- - name: paintedwolf.text_search_forms_loadable_without_schema
    type: bool
  - name: paintedwolf.admitted_file_read_forms
    type: list<string>
@@ -1111,16 +1095,6 @@ host_facts:
  - name: paintedwolf.admitted_large_read_forms
    type: list<string>
  - name: paintedwolf.large_read_forms_loadable_without_schema
-   type: bool
- - name: paintedwolf.admitted_read_addressing_forms
-   type: list<string>
- - name: paintedwolf.read_symbol_call
-   type: string
- - name: paintedwolf.read_range_call
-   type: string
- - name: paintedwolf.read_window_calls
-   type: list<string>
- - name: paintedwolf.read_addressing_forms_loadable_without_schema
    type: bool
  - name: paintedwolf.admitted_stream_edit_forms
    type: list<string>
@@ -1157,10 +1131,6 @@ host_facts:
  - name: paintedwolf.command_tee_reachable
    type: bool
  - name: paintedwolf.command_sed_reachable
-   type: bool
- - name: paintedwolf.command_find_reachable
-   type: bool
- - name: paintedwolf.command_grep_reachable
    type: bool
  - name: paintedwolf.admitted_command_forms
    type: list<string>
@@ -1355,8 +1325,6 @@ host_facts:
    type: list<string>
  - name: paintedwolf.max_pages
    type: string
- - name: paintedwolf.max_path_bytes
-   type: string
  - name: paintedwolf.max_paths
    type: string
  - name: paintedwolf.max_uncompressed_bytes
@@ -1418,10 +1386,6 @@ host_facts:
  - name: paintedwolf.regressed_group_ids
    type: list<string>
  - name: paintedwolf.cited_handle_ranges
-   type: string
- - name: paintedwolf.files_searched
-   type: int
- - name: paintedwolf.largest_subtree
    type: string
  - name: paintedwolf.offset
    type: string

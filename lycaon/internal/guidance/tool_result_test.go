@@ -2,6 +2,7 @@ package guidance
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
@@ -120,6 +121,30 @@ func TestCompletedMapReplayPreservesEvidence(t *testing.T) {
 		if bodyOnly == nil || bodyOnly.Content != saved.Content || bodyOnly.Outcome != saved.Outcome || bodyOnly.UiVisibility != api.ToolResultUiVisibilityNormal || len(bodyOnly.Codes) != 0 || len(bodyOnly.Feedback) != 0 {
 			t.Fatalf("promoted body diagnostic %s into host feedback: %+v", code, bodyOnly)
 		}
+	}
+}
+
+func TestHistoricalRefusalsRetainRecordedEvidence(t *testing.T) {
+	hints, err := LoadHintConfigStock()
+	testutil.FailErr(t, "load stock policies", err)
+	// Preserve distinct observations for repeated historical refusals in order.
+	// Stable tags supply the full guard inventory in
+	// releasecontract.TestStableTagsPreservePublicHints.
+	for tool, code := range map[string]string{
+		"fetch_url": "FETCH_URL_DEST_DENIED",
+		"grep":      "GREP_REGEX_INVALID",
+		"read":      "SOURCE_PARSE_INCOMPLETE",
+	} {
+		t.Run(tool, func(t *testing.T) {
+			facts := ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.
+				WithFeedback(code, map[string]any{"operation": tool, "path": "a"}, nil).
+				WithFeedback(code, map[string]any{"operation": tool, "path": "b"}, nil)
+			result := ComposeToolResult("Code: "+code, facts, hints)
+			if result == nil || result.Outcome != facts.Outcome || result.PrimaryCode() != code || len(result.Codes) != 1 || len(result.Feedback) != 2 ||
+				!reflect.DeepEqual(result.Codes, facts.Codes) || !reflect.DeepEqual(result.Feedback, facts.Feedback) {
+				t.Fatalf("replay changed refusal: %+v", result)
+			}
+		})
 	}
 }
 

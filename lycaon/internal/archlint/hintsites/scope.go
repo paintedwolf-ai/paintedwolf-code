@@ -13,10 +13,11 @@ type binding struct {
 	values []string
 }
 type source struct {
-	inventory *Inventory
-	pkg       string
-	imports   map[string]string
-	locals    map[string]binding
+	returnsCode bool
+	inventory   *Inventory
+	pkg         string
+	imports     map[string]string
+	locals      map[string]binding
 }
 
 func callName(c *ast.CallExpr) string {
@@ -55,6 +56,10 @@ func (s *source) qualified(expr ast.Expr) string {
 
 func (s *source) value(expr ast.Expr) []string {
 	switch n := ast.Unparen(expr).(type) {
+	case *ast.IndexExpr:
+		if s.inventory.rejections != nil {
+			return []string{"#" + s.qualified(n.X)}
+		}
 	case *ast.BasicLit:
 		if n.Kind == token.STRING {
 			// Keep the quotes to distinguish literal text from symbolic references.
@@ -123,9 +128,15 @@ func (s *source) calls(expr ast.Node) {
 		return
 	}
 	ast.Inspect(expr, func(node ast.Node) bool {
+		if s.inventory.rejections != nil {
+			s.refusal(node)
+		}
 		switch n := node.(type) {
 		case *ast.FuncLit:
+			outer := s.returnsCode
+			s.returnsCode = false
 			s.function(nil, n.Type, n.Body)
+			s.returnsCode = outer
 			return false
 		case *ast.CallExpr:
 			producer, ok := producers[callName(n)]
@@ -177,6 +188,11 @@ func (s *source) block(block *ast.BlockStmt) {
 					}
 					if len(n.Rhs) == len(n.Lhs) && (n.Tok == token.DEFINE || n.Tok == token.ASSIGN) {
 						b = binding{typ: s.qualified(n.Rhs[k]), values: s.value(n.Rhs[k])}
+					}
+					if k == 0 && len(n.Rhs) == 1 && len(n.Lhs) == 2 {
+						if x, ok := n.Rhs[0].(*ast.IndexExpr); ok {
+							b.values = s.value(x)
+						}
 					}
 					pending[id.Name] = b
 				}

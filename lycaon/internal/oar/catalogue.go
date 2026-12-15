@@ -219,7 +219,6 @@ var factDecls = []factDecl{
 	{"binary_denied", oarcore.TypeBool, FactTierHost, ""},
 	{"mode_denied", oarcore.TypeBool, FactTierHost, ""},
 	{"path_escape", oarcore.TypeBool, FactTierHost, ""},
-	{"beyond_eof", oarcore.TypeBool, FactTierHost, ""},
 	{"not_running", oarcore.TypeBool, FactTierHost, ""},
 	{"unsupported", oarcore.TypeBool, FactTierHost, ""},
 	{"resource_limit", oarcore.TypeBool, FactTierHost, ""},

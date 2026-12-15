@@ -49,7 +49,7 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"promote_overlay", "OVERLAY_PROMOTE_NOT_FOUND"},
 		{"read", "PROJECT_HAS_NO_ROOTS"},
 		{"workflow_transition", "WORKFLOW_TRANSITION_INACTIVE"},
-		{"read", "READ_ARGS_CONFLICT"},
+		{"command", "PROCESS_NOT_OWNED"},
 		{"capture_page", "CAPTURE_ACTIONS_BOUNDS"},
 		{"page_act", "CAPTURE_ACTIONS_BOUNDS"},
 		{"page_act", "CAPTURE_TARGET_INVALID"},
@@ -66,8 +66,8 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 		{"page_open", "BROWSER_ENGINE_UNAVAILABLE"},
 		{"render_view", "RENDER_ASSET_DENIED"},
 		{"render_view", "RENDER_MARKUP_FORBIDDEN"},
-		{"grep", "GREP_DEADLINE_EXCEEDED"},
-		{"find", "SURVEY_INVENTORY_WARMING"},
+		{"fetch_url", "FETCH_URL_TYPE_UNSUPPORTED"},
+		{"recall", "COMMAND_OUTPUT_NO_LIVE_JOB"},
 		{"wait", "WAIT_PROBE_SECRET_UNSUPPORTED"},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
