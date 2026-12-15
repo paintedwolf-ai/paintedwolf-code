@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -362,12 +363,12 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	// waiter barrier so we synchronize on this exact caller ("call-rot") blocking
 	// inside credentialIndex.await on r1 before asserting zero stale HTTP dispatch
 	// and releasing delivery.
-	assertCI06DelayedSendRedactsRotatedSecret(t, files, rotatedSecret, sendEnteredInternalWait, credNotifyDone, releaseCred)
+	assertCI06DelayedSendRedactsRotatedSecret(t, rt, rotatedSecret, sendEnteredInternalWait, credNotifyDone, releaseCred)
 }
 
 func assertCI06DelayedSendRedactsRotatedSecret(
 	t *testing.T,
-	files *credentialFiles,
+	rt *security.Runtime,
 	rotatedSecret string,
 	sendEnteredInternalWait <-chan struct{},
 	credNotifyDone <-chan struct{},
