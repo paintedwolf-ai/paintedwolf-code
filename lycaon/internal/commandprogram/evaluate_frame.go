@@ -270,7 +270,7 @@ func (f *frame) environment(ctx context.Context, prefix []assignment) ([]string,
 	for _, a := range prefix {
 		overrides[a.name] = a.scalar()
 	}
-	return f.state.vars.environment(ctx, overrides)
+	return f.state.vars.Environment(ctx, overrides)
 }
 
 type assignment struct {

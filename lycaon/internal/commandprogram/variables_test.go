@@ -24,7 +24,7 @@ func TestVariablesExportUnsetAndDispatchEnvironment(t *testing.T) {
 	testutil.FailErr(t, "assign exported", scope.Assign(ctx, "LATER", "two"))
 	testutil.FailErr(t, "reassign exported", scope.Assign(ctx, "HOME", "/home/v"))
 	scope.Unset("PATH")
-	env, _, release, err := scope.environment(ctx, map[string]scalarAssignment{"ONCE": {value: "3"}, "LATER": {value: "override"}})
+	env, _, release, err := scope.Environment(ctx, map[string]scalarAssignment{"ONCE": {value: "3"}, "LATER": {value: "override"}})
 	testutil.FailErr(t, "dispatch environment", err)
 	defer release()
 	want := []string{"HOME=/home/v", "LATER=override", "ONCE=3", "SECRET=" + secretToken}
@@ -102,12 +102,12 @@ func TestVariablesRefuseInvalidAndOversizedState(t *testing.T) {
 	testutil.FailErr(t, "replacing within count", scope.Assign(ctx, "V0", "replaced"))
 	big := strings.Repeat("e", int(limits.maximum["environment_bytes"])/2)
 	envScope := testScope(t, memory, []string{"A=" + big})
-	if _, _, release, err := envScope.environment(ctx, map[string]scalarAssignment{"B": {value: big[:len(big)-4]}}); err != nil {
+	if _, _, release, err := envScope.Environment(ctx, map[string]scalarAssignment{"B": {value: big[:len(big)-4]}}); err != nil {
 		t.Fatalf("environment at limit refused: %v", err)
 	} else {
 		release()
 	}
-	if _, _, _, err := envScope.environment(ctx, map[string]scalarAssignment{"B": {value: big[:len(big)-3]}}); !errors.As(err, &refused) || refused.Limit != "environment_bytes" {
+	if _, _, _, err := envScope.Environment(ctx, map[string]scalarAssignment{"B": {value: big[:len(big)-3]}}); !errors.As(err, &refused) || refused.Limit != "environment_bytes" {
 		t.Fatalf("environment over limit: %v", err)
 	}
 }

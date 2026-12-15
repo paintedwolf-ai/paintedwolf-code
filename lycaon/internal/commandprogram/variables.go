@@ -214,9 +214,9 @@ func (v *Variables) Unset(name string) {
 	}
 }
 
-// environment returns the exported, set variables sorted by name, with overrides
+// Environment returns the exported, set variables sorted by name, with overrides
 // (a NAME=value prefix of one dispatch) applied without changing the frame.
-func (v *Variables) environment(ctx context.Context, overrides map[string]scalarAssignment) ([]string, []string, func(), error) {
+func (v *Variables) Environment(ctx context.Context, overrides map[string]scalarAssignment) ([]string, []string, func(), error) {
 	var count, size int64
 	for name, entry := range v.values {
 		if _, overridden := overrides[name]; entry.exported && entry.set && !entry.array && !overridden {
