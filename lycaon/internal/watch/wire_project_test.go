@@ -1,31 +1,184 @@
 package watch
 
 import (
+	"errors"
+	"slices"
 	"testing"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestWireProjectRoundTripsDeclaredConditionAndGateKinds(t *testing.T) {
+func TestWireProjectConditionArgumentSemantics(t *testing.T) {
+	// Zero cursor present vs absent across every generated WatchConditionKind,
+	// plus positive cursor preservation.
 	for _, kind := range wire.AllWatchConditionKindValues() {
-		dto := ConditionToWire(awaitstore.Condition{Kind: string(kind)})
-		if dto.Kind != kind {
-			t.Fatalf("ConditionToWire(%q).Kind = %q, want %q", kind, dto.Kind, kind)
+		zeroDTO := wire.WatchCondition{Kind: kind, ProcessID: " proc-1 ", Cursor: 0}
+		fromZero := ConditionFromWire(zeroDTO)
+		if fromZero.Kind != string(kind) {
+			t.Fatalf("ConditionFromWire(%q).Kind = %q, want %q", kind, fromZero.Kind, kind)
 		}
-		roundTrip := ConditionFromWire(dto)
-		if roundTrip.Kind != string(kind) {
-			t.Fatalf("ConditionFromWire(%q).Kind = %q, want %q", kind, roundTrip.Kind, kind)
+		if watchkind.Accepts(string(kind), "cursor") {
+			if fromZero.Cursor == nil || *fromZero.Cursor != 0 {
+				t.Fatalf("ConditionFromWire(%q, cursor=0).Cursor = %v, want non-nil pointer to 0", kind, fromZero.Cursor)
+			}
+			if fromZero.Handle != "proc-1" || !slices.Equal(fromZero.Handles, []string{"proc-1"}) {
+				t.Fatalf("ConditionFromWire(%q) handle/handles = (%q, %v), want (proc-1, [proc-1])", kind, fromZero.Handle, fromZero.Handles)
+			}
+		} else if fromZero.Cursor != nil {
+			t.Fatalf("ConditionFromWire(%q, cursor=0).Cursor = %v, want nil for non-cursor kind", kind, *fromZero.Cursor)
+		}
+		toZero := ConditionToWire(fromZero)
+		if toZero.Kind != kind || toZero.Cursor != 0 {
+			t.Fatalf("ConditionToWire(ConditionFromWire(%q, 0)) = (%q, %d), want (%q, 0)", kind, toZero.Kind, toZero.Cursor, kind)
+		}
+
+		posDTO := wire.WatchCondition{Kind: kind, Cursor: 42}
+		fromPos := ConditionFromWire(posDTO)
+		if fromPos.Cursor == nil || *fromPos.Cursor != 42 {
+			t.Fatalf("ConditionFromWire(%q, cursor=42).Cursor = %v, want non-nil pointer to 42", kind, fromPos.Cursor)
+		}
+		if toPos := ConditionToWire(fromPos); toPos.Kind != kind || toPos.Cursor != 42 {
+			t.Fatalf("ConditionToWire(ConditionFromWire(%q, 42)) = (%q, %d), want (%q, 42)", kind, toPos.Kind, toPos.Cursor, kind)
 		}
 	}
+
+	// Typed argument round-trips and whitespace normalization across condition families.
+	cal := &wire.WatchCalendarSchedule{Days: []string{"weekdays"}, Times: []string{"09:00"}}
+	timerFrom := ConditionFromWire(wire.WatchCondition{
+		Kind:         " timer ",
+		DelayMs:      1500,
+		At:           " 2026-12-16T09:00:00Z ",
+		EveryMinutes: 30,
+		Calendar:     cal,
+	})
+	if timerFrom.Kind != "timer" || timerFrom.DelayMS != 1500 || timerFrom.At != "2026-12-16T09:00:00Z" ||
+		timerFrom.EveryMinutes != 30 || timerFrom.Calendar == nil ||
+		!slices.Equal(timerFrom.Calendar.Days, []string{"weekdays"}) ||
+		!slices.Equal(timerFrom.Calendar.Times, []string{"09:00"}) {
+		t.Fatalf("timer ConditionFromWire = %+v", timerFrom)
+	}
+	timerTo := ConditionToWire(timerFrom)
+	if timerTo.Kind != "timer" || timerTo.DelayMs != 1500 || timerTo.At != "2026-12-16T09:00:00Z" ||
+		timerTo.EveryMinutes != 30 || timerTo.Calendar == nil ||
+		!slices.Equal(timerTo.Calendar.Days, []string{"weekdays"}) {
+		t.Fatalf("timer ConditionToWire = %+v", timerTo)
+	}
+
+	portFrom := ConditionFromWire(wire.WatchCondition{Kind: "port_ready", Host: " 127.0.0.1 ", Port: 8080})
+	if portFrom.Host != "127.0.0.1" || portFrom.Port != 8080 {
+		t.Fatalf("port_ready ConditionFromWire = %+v", portFrom)
+	}
+	if portTo := ConditionToWire(portFrom); portTo.Kind != "port_ready" || portTo.Host != "127.0.0.1" || portTo.Port != 8080 {
+		t.Fatalf("port_ready ConditionToWire = %+v", portTo)
+	}
+	if outOfRange := ConditionFromWire(wire.WatchCondition{Kind: "port_ready", Port: 70000}); outOfRange.Port != 0 {
+		t.Fatalf("out-of-range port = %d, want 0", outOfRange.Port)
+	}
+
+	httpFrom := ConditionFromWire(wire.WatchCondition{Kind: "http_ready", URL: " http://127.0.0.1:8080/health ", Port: 8080})
+	if httpFrom.URL != "http://127.0.0.1:8080/health" || httpFrom.Port != 8080 {
+		t.Fatalf("http_ready ConditionFromWire = %+v", httpFrom)
+	}
+
+	fileFrom := ConditionFromWire(wire.WatchCondition{
+		Kind:       "file_change",
+		RootID:     " root-1 ",
+		Path:       " src/app.ts ",
+		Glob:       " **/*.ts ",
+		IncludeOwn: true,
+	})
+	if fileFrom.Root != "root-1" || fileFrom.Path != "src/app.ts" || fileFrom.Glob != "**/*.ts" || !fileFrom.IncludeOwn {
+		t.Fatalf("file_change ConditionFromWire = %+v", fileFrom)
+	}
+	if fileTo := ConditionToWire(fileFrom); fileTo.Kind != "file_change" || fileTo.RootID != "root-1" ||
+		fileTo.Path != "src/app.ts" || fileTo.Glob != "**/*.ts" || !fileTo.IncludeOwn {
+		t.Fatalf("file_change ConditionToWire = %+v", fileTo)
+	}
+
+	gitFrom := ConditionFromWire(wire.WatchCondition{Kind: "git_ref", RootID: " root-1 ", Ref: " refs/heads/main "})
+	if gitFrom.Root != "root-1" || gitFrom.Ref != "refs/heads/main" {
+		t.Fatalf("git_ref ConditionFromWire = %+v", gitFrom)
+	}
+	if gitTo := ConditionToWire(gitFrom); gitTo.Kind != "git_ref" || gitTo.RootID != "root-1" || gitTo.Ref != "refs/heads/main" {
+		t.Fatalf("git_ref ConditionToWire = %+v", gitTo)
+	}
+}
+
+func TestWireProjectGateSelectorsAndNilGate(t *testing.T) {
+	if got := GateToWire(nil); got != nil {
+		t.Fatalf("GateToWire(nil) = %+v, want nil", got)
+	}
+	if got := GateFromWire(nil); got != nil {
+		t.Fatalf("GateFromWire(nil) = %+v, want nil", got)
+	}
+
 	for _, kind := range wire.AllWatchGateKindValues() {
-		dto := GateToWire(&awaitstore.Condition{Kind: string(kind)})
-		if dto == nil || dto.Kind != kind {
-			t.Fatalf("GateToWire(%q) = %+v, want kind %q", kind, dto, kind)
+		dto := &wire.WatchGate{
+			Kind:   kind,
+			RootID: " root-1 ",
+			Path:   " docs/ ",
+			Glob:   " *.md ",
+			Ref:    " refs/heads/main ",
 		}
-		roundTrip := GateFromWire(dto)
-		if roundTrip == nil || roundTrip.Kind != string(kind) {
-			t.Fatalf("GateFromWire(%q) = %+v, want kind %q", kind, roundTrip, kind)
+		from := GateFromWire(dto)
+		if from == nil || from.Kind != string(kind) || from.Root != "root-1" ||
+			from.Path != "docs/" || from.Glob != "*.md" || from.Ref != "refs/heads/main" {
+			t.Fatalf("GateFromWire(%q) = %+v", kind, from)
+		}
+		back := GateToWire(from)
+		if back == nil || back.Kind != kind || back.RootID != "root-1" ||
+			back.Path != "docs/" || back.Glob != "*.md" || back.Ref != "refs/heads/main" {
+			t.Fatalf("GateToWire(GateFromWire(%q)) = %+v", kind, back)
+		}
+	}
+}
+
+func TestWatchAdmissionRejectsUnknownAndInappropriateKinds(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+
+	// 1. Live watch condition admission rejects unknown kinds and wait-only watch_match.
+	for _, bad := range []string{"", "unknown_kind", "watch_match"} {
+		if _, err := parseSingleWatchCondition("conditions[0]", bad, map[string]any{"kind": bad}, now, now.Add(time.Hour), ToolDeps{}, "sess-1", nil); err == nil {
+			t.Fatalf("parseSingleWatchCondition(%q) succeeded, want rejection", bad)
+		}
+	}
+
+	// 2. Standing watch condition admission rejects unknown kinds and every non-standing WatchConditionKind.
+	for _, bad := range append(wire.AllWatchConditionKindValues(), wire.WatchConditionKind(""), wire.WatchConditionKind("unknown_standing_kind")) {
+		if watchkind.Is(string(bad), watchkind.IsStanding) {
+			continue
+		}
+		cond := ConditionFromWire(wire.WatchCondition{Kind: bad})
+		_, err := validateStandingCondition("conditions[0]", cond, Authority{}, "UTC", time.UTC, now)
+		if err == nil {
+			t.Fatalf("validateStandingCondition(%q) succeeded, want rejection", bad)
+		}
+		var verr *ValidationError
+		if !errors.As(err, &verr) {
+			t.Fatalf("validateStandingCondition(%q) error = %T (%v), want *ValidationError", bad, err, err)
+		}
+	}
+
+	// 3. Standing watch gate admission rejects unknown and non-source-backed gate kinds projected via GateFromWire.
+	validTimer := ConditionFromWire(wire.WatchCondition{Kind: "timer", EveryMinutes: 15})
+	for _, badGate := range []wire.WatchGateKind{"", "unknown_gate", "timer", "process_output", "http_ready", "next_worker_done"} {
+		in := StandingWatchInput{
+			ProjectID:  "proj-1",
+			Name:       "gate-check",
+			Prompt:     "check gate admission",
+			Conditions: []awaitstore.Condition{validTimer},
+			Gate:       GateFromWire(&wire.WatchGate{Kind: badGate, RootID: "root-1"}),
+		}
+		_, err := normalizeStandingInput(t.Context(), &StandingEngine{}, in, now)
+		if err == nil {
+			t.Fatalf("normalizeStandingInput(gate=%q) succeeded, want rejection", badGate)
+		}
+		var verr *ValidationError
+		if !errors.As(err, &verr) || verr.Field != "gate.kind" {
+			t.Fatalf("normalizeStandingInput(gate=%q) error = %v, want ValidationError on gate.kind", badGate, err)
 		}
 	}
 }
