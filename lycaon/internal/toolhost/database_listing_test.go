@@ -55,6 +55,9 @@ func (g *databaseListingGate) take() []listingReview {
 
 func TestDatabaseListingAuthority(t *testing.T) {
 	f := newComposedProgramFixture(t)
+	for _, operation := range []string{"list_dir", "stat"} {
+		testutil.FailErr(t, "bind native catalog operation", f.Runtime.Registry.RegisterOperation(operation))
+	}
 	ctx := t.Context()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "bundled approval rules", err)
