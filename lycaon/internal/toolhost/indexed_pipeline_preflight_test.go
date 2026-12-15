@@ -7,11 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -19,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 )
 
-func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
+func TestIndexedPipeline100kParityAndWork(t *testing.T) {
 	var plansMu sync.Mutex
 	var lastPlan commandprogram.TypedPipePlan
 	recordPlan := func(p commandprogram.TypedPipePlan) {
@@ -79,7 +77,7 @@ func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
 	}
 
 	const warmups = 2
-	const samples = 5
+	const repetitions = 5
 	for _, shape := range shapes {
 		t.Run(shape.name, func(t *testing.T) {
 			for range warmups {
@@ -96,26 +94,22 @@ func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
 					t.Fatalf("warmup off failed: status=%d stderr=%q", r.Status, r.Stderr)
 				}
 			}
-			var onDur, offDur []time.Duration
+
 			var samplePlan commandprogram.TypedPipePlan
-			for range samples {
+			for range repetitions {
 				plansMu.Lock()
 				lastPlan = commandprogram.TypedPipePlan{}
 				plansMu.Unlock()
 
 				env.Runtime.Owners = ownersOn
-				t0 := time.Now()
 				outOn, errOn := env.Call(t, context.Background(), shape.cmd)
-				dOn := time.Since(t0)
 				testutil.FailErr(t, "sample on", errOn)
 				plansMu.Lock()
 				samplePlan = lastPlan
 				plansMu.Unlock()
 
 				env.Runtime.Owners = ownersOff
-				t1 := time.Now()
 				outOff, errOff := env.Call(t, context.Background(), shape.cmd)
-				dOff := time.Since(t1)
 				testutil.FailErr(t, "sample off", errOff)
 
 				resOn, resOff := decodePipeOutcome(t, outOn), decodePipeOutcome(t, outOff)
@@ -135,17 +129,10 @@ func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
 				if samplePlan.MaterializedBytes >= samplePlan.LogicalBytes {
 					t.Fatalf("expected materialized < logical bytes: %+v", samplePlan)
 				}
-				onDur = append(onDur, dOn)
-				offDur = append(offDur, dOff)
+
 			}
-			slices.Sort(onDur)
-			slices.Sort(offDur)
-			p50On := onDur[len(onDur)/2]
-			p50Off := offDur[len(offDur)/2]
-			speedup := float64(p50Off) / float64(max(1, p50On))
-			t.Logf("%s: hits=%d p50_on=%v p50_off=%v speedup=%.2fx logical_bytes=%d materialized_bytes=%d total_records=%d candidate_records=%d plan=%+v",
-				shape.name, shape.wantHits, p50On, p50Off, speedup,
-				samplePlan.LogicalBytes, samplePlan.MaterializedBytes,
+			t.Logf("%s: hits=%d logical_bytes=%d materialized_bytes=%d total_records=%d candidate_records=%d plan=%+v",
+				shape.name, shape.wantHits, samplePlan.LogicalBytes, samplePlan.MaterializedBytes,
 				samplePlan.TotalLogicalRecords, samplePlan.CandidateRecords, samplePlan)
 		})
 	}
