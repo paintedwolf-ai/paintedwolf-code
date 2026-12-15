@@ -3,7 +3,6 @@ package phases
 import (
 	"context"
 
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
 // ReconcileTurnCompletion evaluates completion after coordinator work.
@@ -12,7 +11,7 @@ func (m *Service) ReconcileTurnCompletion(ctx context.Context, sessionID string)
 		return nil
 	}
 	run, err := m.Runs.ActiveBySession(ctx, sessionID)
-	if err != nil || run == nil || runstate.IsTerminal(run.Status) {
+	if err != nil || run == nil || run.Status.IsTerminal() {
 		return err
 	}
 	manifest, err := m.Resolver.ForRun(ctx, run)

@@ -54,7 +54,7 @@ func TestDerivedSurfaceExecutionModeBehavioralWitness(t *testing.T) {
 	}
 	wRefs, err := oarcore.ConditionReferences(rule.When)
 	testutil.FailErr(t, "oarcore.ConditionReferences", err)
-	if slices.Contains(wRefs, "paintedwolf.surface") || !slices.Contains(wRefs, "paintedwolf.surface_execution_mode") {
+	if slices.Contains(wRefs, oar.KeySurface.Name) || !slices.Contains(wRefs, oar.KeySurfaceExecutionMode.Name) {
 		t.Fatalf("expected derived-only surface_execution_mode rule, got refs=%v", wRefs)
 	}
 
@@ -120,10 +120,10 @@ func TestDerivedSurfaceExecutionModeBehavioralWitness(t *testing.T) {
 	checkDedup("reversed", revCells)
 
 	p, err := NewCaseProducer(h, cells, func(gc *oar.GuardContext) string {
-		if gc.Session.Role == "" {
+		if gc.SessionRole() == "" {
 			return RecipientUnscoped
 		}
-		return gc.Session.Role
+		return gc.SessionRole()
 	})
 	testutil.FailErr(t, "NewCaseProducer", err)
 	defer p.Close()

@@ -15,6 +15,13 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// Keep the storage API string-valued while sharing its wire vocabulary.
+const (
+	ScopeChat    = string(api.ManagedSecretScopeChat)
+	ScopeProject = string(api.ManagedSecretScopeProject)
 )
 
 const (

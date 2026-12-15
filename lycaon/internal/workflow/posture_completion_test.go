@@ -73,7 +73,7 @@ func TestWorkflowTerminalRestoresSessionPosture(t *testing.T) {
 				assertPosture(t.Context(), baseline)
 				stored, err := mgr.Store.Runs.Get(t.Context(), run.ID)
 				testutil.FailErr(t, "read terminal run", err)
-				if !runstate.IsTerminal(stored.Status) {
+				if !stored.Status.IsTerminal() {
 					t.Fatalf("workflow still %s", stored.Status)
 				}
 			})
