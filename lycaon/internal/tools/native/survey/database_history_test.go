@@ -32,17 +32,24 @@ func TestDatabaseDraftHistoryPinsBothSides(t *testing.T) {
 		t.Helper()
 		testutil.FailErr(t, "fixture", os.WriteFile(filepath.Join(root, name), []byte(text), 0600))
 	}
+	testutil.FailErr(t, "prepare filtered parent", os.MkdirAll(filepath.Join(root, "src", "private"), 0700))
+	write("src/private/hidden.py", "def hidden(): return 7\n")
 	write("tracked.py", "def base(): return 1\n")
 	write("ignored.py", "def private(): return 0\n")
 	gittest.InitCommit(t, root, "base")
 	write(".gitignore", "ignored.py\n")
 	write("tracked.py", "def staged(): return 2\n")
 	gittest.Run(t, root, "add", "tracked.py")
+	write("src/private/hidden.py", "def changed(): return 8\n")
 	write("tracked.py", "def disk(): return 3\n")
 	tc := testfixture.Context(root)
 	tc.Identity.ProjectID = "p"
 	tc.Source.EditorDocuments = &databaseDrafts{drafts: map[string]tools.EditorDocumentText{"tracked.py": {ID: "edit", Path: "tracked.py", RootID: "r1", Revision: 4, Text: "def draft(): return 4\n", Dirty: true}}}
 	v, src, _ := scopedSource(t, root, tc)
+	filter := v.Scope.Filter
+	v.Scope.Filter = func(path string, dir bool) bool {
+		return !(dir && path == "src/private") && (filter == nil || filter(path, dir))
+	}
 	snapshot, err := src.Load(t.Context(), []string{"changes"})
 	testutil.FailErr(t, "comparison", err)
 	var changes []string

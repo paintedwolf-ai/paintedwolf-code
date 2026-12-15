@@ -89,6 +89,18 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			if !found || indexed != (state == "indexed") || indexed != v.watched {
 				t.Fatalf("expected %s, found=%v indexed=%v watched=%v", state, found, indexed, v.watched)
 			}
+			// A selected path can arrive without an earlier full walk.
+			// Excluded parents must prevent both editor opens and disk
+			// captures, even when the filename itself passes the filter.
+			for _, denied := range []string{"pkg/private/hidden.py", "pkg/private/new.py", "ignored/new.py", "pkg/local-new.py", "pkg/.secret.py", "pkg/off.py"} {
+				probe, _, _ := scopedSource(t, root, tc)
+				probe.Scope.Filter, probe.Catalog, probe.Capture = v.Scope.Filter, catalog, v.Capture
+				selected, err := probe.FilesAt(ctx, denied)
+				testutil.FailErr(t, "check excluded selection", err)
+				if len(selected) != 0 || len(disk) != 0 || len(docs.opened) != 0 {
+					t.Fatalf("excluded selection %s reached a source owner: files=%v disk=%v editor=%v", denied, selected, disk, docs.opened)
+				}
+			}
 			for range 2 {
 				files, err := v.Files(ctx)
 				testutil.FailErr(t, "authorized inventory", err)
