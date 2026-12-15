@@ -260,6 +260,8 @@ with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
         raise AssertionError("incorrect guest value or storage class")
     print("guest=" + ":".join(db.execute("SELECT note,name FROM notes,selected WHERE name=?", ("After",)).fetchone()))
 """, "guest=kept:After", tool="python")
+                from installed_guest import verify_live_guest
+                verify_live_guest(script, client, session, moved)
             require(images(home) == persisted, "saved images changed under read-only operations")
             require((moved / "origin.go").read_text() == initial.replace("Before", "After"), "promoted text changed")
             require(not list(moved.rglob("*.db")), "private store leaked into promoted folder")
