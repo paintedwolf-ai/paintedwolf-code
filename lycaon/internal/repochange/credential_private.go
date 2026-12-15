@@ -89,7 +89,7 @@ func openPrivateCheckDir(parent *os.Root, name string) (*os.Root, error) {
 	if !before.IsDir() || before.Mode()&os.ModeSymlink != 0 {
 		return nil, errNotPrivateDirectory
 	}
-	child, err := parent.OpenRoot(name)
+	child, err := parent.OpenRoot(fspath.DirectoryRootPath(name))
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +120,7 @@ func credentialEntryParent(parent *os.Root, root, rel string) (*os.Root, func(),
 	if !before.IsDir() || before.Mode()&os.ModeSymlink != 0 {
 		return nil, nil, errNotPrivateDirectory
 	}
-	cur, err := os.OpenRoot(root)
+	cur, err := os.OpenRoot(fspath.DirectoryRootPath(root))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/app/security"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -169,5 +170,61 @@ func TestCI03NestedDeniedCandidateRetainsFullRelativeProbePath(t *testing.T) {
 	}
 	if !sawNested {
 		t.Fatalf("restored nested .env value was not harvested: %+v", files.harvest.FileValues("proj-1"))
+	}
+}
+
+// The harness backstop guards these synchronous calls. There is deliberately
+// no FIFO writer and no elapsed-time assertion.
+func TestCI03DirectoryFIFOSubstitutionAfterLstat(t *testing.T) {
+	base := t.TempDir()
+	path := filepath.Join(base, "child")
+	moved := filepath.Join(base, "original")
+	testutil.FailErr(t, "create child", os.Mkdir(path, 0o700))
+	original, err := os.Lstat(path)
+	testutil.FailErr(t, "capture directory identity", err)
+	parent, err := os.OpenRoot(base)
+	testutil.FailErr(t, "open parent", err)
+	defer func() { _ = parent.Close() }()
+
+	swapped := false
+	opened, _, err := openChildDirForWalk(parent, "child", func(stage, seg string) {
+		if stage != "before_open_directory" || seg != "child" {
+			t.Fatal("unexpected directory substitution point")
+		}
+		testutil.FailErr(t, "move checked directory", os.Rename(path, moved))
+		testutil.FailErr(t, "replace directory with FIFO", syscall.Mkfifo(path, 0o600))
+		swapped = true
+	})
+	if opened != nil {
+		_ = opened.Close()
+	}
+	if !swapped || opened != nil || err == nil {
+		t.Fatal("walk accepted a FIFO substituted after directory metadata was captured")
+	}
+	info, err := os.Lstat(path)
+	testutil.FailErr(t, "verify substituted FIFO", err)
+	if info.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatal("expected a FIFO in place of the checked directory")
+	}
+	if root, _, err := openVerifiedRoot(path, original); err == nil {
+		_ = root.Close()
+		t.Fatal("root scan accepted FIFO replacement")
+	}
+	if pin, _, err := openPinnedRootHandle(path); err == nil {
+		_ = pin.Close()
+		t.Fatal("root pin accepted FIFO replacement")
+	}
+	if file, err := parent.OpenFile("child", fspath.DirectoryOpenFlags, 0); err == nil {
+		_ = file.Close()
+		t.Fatal("directory listing accepted FIFO replacement")
+	}
+
+	testutil.FailErr(t, "remove FIFO", os.Remove(path))
+	testutil.FailErr(t, "restore directory", os.Rename(moved, path))
+	recovered, current, err := openVerifiedChildDir(parent, "child")
+	testutil.FailErr(t, "reopen restored directory", err)
+	defer func() { _ = recovered.Close() }()
+	if !os.SameFile(original, current) {
+		t.Fatal("restored directory identity was lost")
 	}
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
@@ -363,7 +364,7 @@ func (r *watcherRegistry) seedCredentialWatcher(key string, w *worktreeWatcher, 
 	if w.recursive {
 		return
 	}
-	rootHandle, err := os.OpenRoot(key)
+	rootHandle, err := os.OpenRoot(fspath.DirectoryRootPath(key))
 	if err != nil {
 		w.recordCredFailed(key, true)
 		return
@@ -554,7 +555,7 @@ func descendAnchoredParent(rootHandle *os.Root, rootPath, relSlash string) (*os.
 			return nil, "", nil, nil, false
 		}
 		if idx < len(segments)-1 {
-			nextRoot, err := curRoot.OpenRoot(seg)
+			nextRoot, err := curRoot.OpenRoot(fspath.DirectoryRootPath(seg))
 			if err != nil {
 				closeRoots()
 				return nil, "", nil, nil, false
@@ -583,7 +584,7 @@ func openAnchoredDir(rootHandle *os.Root, rootPath, relSlash string) (*os.File, 
 		return nil, nil, false
 	}
 	defer closeRoots()
-	dirFile, err := parentRoot.Open(leaf)
+	dirFile, err := parentRoot.OpenFile(leaf, fspath.DirectoryOpenFlags, 0)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -838,7 +839,7 @@ func (w *worktreeWatcher) handleCredentialBoundaryEvent(ctx context.Context, ev 
 // directory watch before listing its entries and keeping .git directories,
 // private paths, symlinks, and control-plane paths excluded.
 func (w *worktreeWatcher) adoptCredentialTree(absDir, relDir string) []WorktreeChange {
-	rootHandle, err := os.OpenRoot(w.root)
+	rootHandle, err := os.OpenRoot(fspath.DirectoryRootPath(w.root))
 	if err != nil {
 		w.bumpLossEpoch()
 		return []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}
