@@ -2,7 +2,6 @@ package phases
 
 import (
 	"context"
-
 )
 
 // ReconcileTurnCompletion evaluates completion after coordinator work.
