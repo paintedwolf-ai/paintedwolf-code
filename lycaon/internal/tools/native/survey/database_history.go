@@ -39,7 +39,9 @@ func (v *DatabaseView) Base(ctx context.Context) (graph.View, error) {
 	v.ensureScope()
 	id := v.IdentityValue
 	id.SnapshotID = tree.Revision()
-	base := DatabaseView{IdentityValue: id, Root: v.Root, Tools: v.Tools, Scope: v.Scope, Boundary: v.Boundary, Memory: v.Memory, ignored: v.ignored}
+	// The historical inventory owns only commit captures. Admission always
+	// uses the current lease, without copying live editor and catalog handles.
+	base := DatabaseView{IdentityValue: id}
 	v.history = &historyView{base: base, tree: tree, live: v, release: release}
 	return v.history, nil
 }
@@ -79,11 +81,11 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 	if err := b.Validate(ctx); err != nil {
 		return nil, err
 	}
-	v := &b.base
-	if v.files != nil {
-		return v.inventory(ctx)
+	v := b.live
+	if b.base.files != nil {
+		return b.base.inventory(ctx)
 	}
-	v.files = map[string]databaseCapture{}
+	b.base.files = map[string]databaseCapture{}
 	var files []graph.File
 	partial := false
 	allow := func(name string, dir bool) bool {
@@ -100,7 +102,7 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 		return true
 	}
 	err := b.tree.Walk(ctx, graph.MaxFiles*4, allow, func(name string, raw []byte) error {
-		if _, dup := v.files[name]; dup || len(files) >= graph.MaxFiles {
+		if _, dup := b.base.files[name]; dup || len(files) >= graph.MaxFiles {
 			return graph.ErrLimit
 		}
 		text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(graph.MaxFileBytes))
@@ -112,14 +114,14 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 			return err
 		}
 		file := databaseFile(name, text)
-		v.files[name] = databaseCapture{file, text, release}
+		b.base.files[name] = databaseCapture{file, text, release}
 		files = append(files, file)
 		return nil
 	})
-	return v.remember(ctx, files, partial || err != nil)
+	return b.base.remember(ctx, files, partial || err != nil)
 }
 
-// Never inherit live path resolution through the live view.
+// Path lookup must use the historical inventory, including for new files.
 func (b *historyView) FilesAt(ctx context.Context, path string) ([]graph.File, error) {
 	files, err := b.Files(ctx)
 	for _, f := range files {
