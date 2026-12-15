@@ -17,13 +17,18 @@ func CaptureEpoch(root string) (Epoch, EpochProbe) {
 	return CurrentEpochByKey(key), EpochProbe{physical: key}
 }
 
-// TryCurrent conservatively rejects missing, invalidated and busy generations.
-func (p EpochProbe) TryCurrent(epoch Epoch) bool {
+// TryEpochSnapshot reads the counter only. Matching values do not establish
+// watch coverage. Missing keys and publications in progress have no snapshot.
+func TryEpochSnapshot(p EpochProbe) (Epoch, bool) {
 	if p.physical == "" || !epochMu.TryLock() {
-		return false
+		return Epoch{}, false
 	}
 	defer epochMu.Unlock()
-	return epoch.Value != 0 && epoch.BootID == epochBoot && epoch.Value == epochByDir[p.physical]
+	value := epochByDir[p.physical]
+	if value == 0 || epochBoot == "" {
+		return Epoch{}, false
+	}
+	return Epoch{BootID: epochBoot, Value: value}, true
 }
 
 // ContiguousAfter reports whether ev covers every generation after prior without a gap.
