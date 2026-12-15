@@ -145,6 +145,7 @@ type scannedFile struct {
 // taggerSlot caches one compiled, concurrency-safe tags query without
 // retaining source buffers or syntax trees between calls.
 type taggerSlot struct {
+	language *gotreesitter.Language
 	err      error
 	noTagger bool
 	query    *gotreesitter.Query
@@ -207,7 +208,7 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 		}
 		return tagParseResult{failure: parseFailure(err, entry.Name, len(src))}
 	}
-	tree, err := tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
+	tree, err := tsparse.Parse(ctx, slot.language, src, tsparse.Analysis)
 	if err != nil {
 		return tagParseResult{failure: parseFailure(err, entry.Name, len(src))}
 	}
@@ -252,18 +253,18 @@ func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {
 	}
 	q := grammars.ResolveTagsQuery(entry)
 	if strings.TrimSpace(q) == "" {
-		s := &taggerSlot{noTagger: true}
+		s := &taggerSlot{language: key.language, noTagger: true}
 		c.by[key] = s
 		return s
 	}
-	compiled, err := gotreesitter.NewQuery(q, entry.Language())
+	compiled, err := gotreesitter.NewQuery(q, key.language)
 	c.compiled.Add(1)
 	if err != nil {
-		s := &taggerSlot{err: err}
+		s := &taggerSlot{language: key.language, err: err}
 		c.by[key] = s
 		return s
 	}
-	s := &taggerSlot{query: compiled}
+	s := &taggerSlot{language: key.language, query: compiled}
 	c.by[key] = s
 	return s
 }

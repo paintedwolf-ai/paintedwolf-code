@@ -25,10 +25,17 @@ class NativeImpactTests(unittest.TestCase):
                 self.assertEqual(self.areas(path), {"always", area})
                 self.assertTrue(hosted_plan.lanes_of(hosted_plan.lanes(), {area}))
 
-    def test_native_generation_changes_schedule_the_darwin_diagnostics(self):
-        areas = self.areas("lycaon/internal/llm/providers/nativegen/crash_report_darwin.go")
-        self.assertIn("nativegen-macos", areas)
-        self.assertIn("native-macos", hosted_plan.lanes_of(hosted_plan.lanes(), areas))
+    def test_darwin_consumers_schedule_the_native_lane(self):
+        cases = {
+            "lycaon/internal/llm/providers/nativegen/crash_report_darwin.go": "nativegen-macos",
+            "lycaon/internal/sourcecatalog/declindex/lstat_darwin.go": "declindex-macos",
+            "lycaon/internal/sourcecatalog/declindex/open.go": "declindex-macos",
+        }
+        for path, area in cases.items():
+            with self.subTest(path=path):
+                areas = self.areas(path)
+                self.assertIn(area, areas)
+                self.assertIn("native-macos", hosted_plan.lanes_of(hosted_plan.lanes(), areas))
 
     def test_manifests_fixtures_build_policy_and_unknown_rust_stay_broad(self):
         for path in ["lycaon-den/src-tauri/Cargo.toml", "lycaon-den/src-tauri/Cargo.lock",

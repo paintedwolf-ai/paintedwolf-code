@@ -20,6 +20,7 @@ const (
 
 type analysisKey struct{}
 type analysisScope struct {
+	parent                  context.Context
 	mu                      sync.Mutex
 	version                 string
 	pending                 map[borrowKey]*borrowWork
@@ -44,8 +45,38 @@ type borrowWork struct {
 // and root. Never carry this context over an authority or revision change.
 // Distinct invocations cannot share flights, even for the same version.
 // The scope retains no completed parse, projection, or source cache.
+// Attach parse observers before establishing this scope; the first caller
+// can return independently, so its private context never drives a shared parse.
 func WithAnalysisScope(ctx context.Context, version string) context.Context {
-	return context.WithValue(ctx, analysisKey{}, &analysisScope{version: version, pending: make(map[borrowKey]*borrowWork)})
+	return context.WithValue(ctx, analysisKey{}, &analysisScope{parent: ctx, version: version, pending: make(map[borrowKey]*borrowWork)})
+}
+
+// WithinAnalysisScope reports whether an analysis scope is already attached.
+// Reuse it only while operating under the same authorized root and generation.
+func WithinAnalysisScope(ctx context.Context) bool {
+	g, _ := ctx.Value(analysisKey{}).(*analysisScope)
+	return g != nil
+}
+
+// AttachAnalysisScope carries only an existing cohort into a sibling
+// operation context. The lease owner must verify the same authority and pass
+// its exact identity token (including root incarnation, visibility, revision
+// and parser version). A mismatched or retired cohort is never substituted.
+func AttachAnalysisScope(child, owner context.Context, version string) (context.Context, error) {
+	if err := child.Err(); err != nil {
+		return nil, err
+	}
+	if err := owner.Err(); err != nil {
+		return nil, err
+	}
+	g, _ := owner.Value(analysisKey{}).(*analysisScope)
+	if g == nil || version == "" || g.version != version {
+		return nil, errors.New("repomap: analysis scope mismatch")
+	}
+	if err := g.parent.Err(); err != nil {
+		return nil, err
+	}
+	return context.WithValue(child, analysisKey{}, g), nil
 }
 
 // BorrowFacts supplies a read-only, exclusively borrowed tree during visit.
@@ -65,11 +96,11 @@ func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, scop
 	if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
 		return failure
 	}
-	slot := defaultTaggerCache.slot(entry)
-	if failure := slot.failure(entry.Name, len(src)); failure != nil {
-		return failure
-	}
 	if group, _ := ctx.Value(analysisKey{}).(*analysisScope); group != nil {
+		slot := defaultTaggerCache.slot(entry)
+		if failure := slot.failure(entry.Name, len(src)); failure != nil {
+			return failure
+		}
 		return group.borrow(ctx, entry, src, slot, scope, visit)
 	}
 	tree, err := tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
@@ -77,44 +108,63 @@ func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, scop
 		return err
 	}
 	defer tree.Release()
-	w := borrowWork{tree: tree}
-	return w.consume(ctx, entry.Name, slot, scope, visit)
+	facts, err := AnalyzeTree(ctx, entry, tree, scope)
+	if err != nil {
+		return err
+	}
+	if err := visit(tree, facts); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, src []byte, slot *taggerSlot, scope FactScope, visit func(*gotreesitter.Tree, TreeFacts) error) error {
+	if err := s.parent.Err(); err != nil {
+		return err
+	}
 	if len(src) > maxAnalysisBytes {
 		return pressure(entry.Name, len(src))
 	}
 	key := borrowKey{s.version, slot, sha256.Sum256(src)}
-	w := s.acquire(ctx, key, entry, src)
+	w := s.acquire(key, entry.Name, src)
 	if w == nil {
 		return pressure(entry.Name, len(src))
 	}
 	defer s.drop(key, w, len(src))
 	select {
+	case <-s.parent.Done():
+		return s.parent.Err()
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-w.done:
 	}
 	if w.err != nil {
-		return w.err
+		return parseFailure(w.err, entry.Name, len(src))
 	}
 	// The cohort is sealed before callbacks run. No new request (including
 	// recursive visits from this callback) can wait for its own tree.
 	select {
+	case <-s.parent.Done():
+		return s.parent.Err()
 	case <-ctx.Done():
 		return ctx.Err()
 	case w.visit <- struct{}{}:
 	}
 	defer func() { <-w.visit }()
-	return w.consume(ctx, entry.Name, slot, scope, visit)
+	if err := s.parent.Err(); err != nil {
+		return err
+	}
+	if err := w.consume(ctx, entry.Name, slot, scope, visit); err != nil {
+		return err
+	}
+	return s.parent.Err()
 }
 
 func pressure(name string, size int) *tsparse.Failure {
 	return &tsparse.Failure{Reason: string(gotreesitter.ParseStopMemoryBudget), Language: name, SourceBytes: size, Detail: "analysis scope is at capacity"}
 }
 
-func (s *analysisScope) acquire(ctx context.Context, key borrowKey, entry grammars.LangEntry, src []byte) *borrowWork {
+func (s *analysisScope) acquire(key borrowKey, name string, src []byte) *borrowWork {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if w := s.pending[key]; w != nil {
@@ -127,7 +177,7 @@ func (s *analysisScope) acquire(ctx context.Context, key borrowKey, entry gramma
 	// The initiating reader can leave independently, including while the
 	// parser is using these bytes. Charge one copy per active host parse.
 	data := bytes.Clone(src)
-	shared, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	shared, cancel := context.WithCancel(s.parent)
 	w := &borrowWork{done: make(chan struct{}), visit: make(chan struct{}, 1), readers: 1, cancel: cancel}
 	s.pending[key] = w
 	s.active++
@@ -136,7 +186,7 @@ func (s *analysisScope) acquire(ctx context.Context, key borrowKey, entry gramma
 		defer cancel()
 		defer func() {
 			if r := recover(); r != nil {
-				w.err = analysisPanic(entry.Name, len(data), r)
+				w.err = analysisPanic(name, len(data), r)
 			}
 			s.mu.Lock()
 			if s.pending[key] == w {
@@ -145,7 +195,7 @@ func (s *analysisScope) acquire(ctx context.Context, key borrowKey, entry gramma
 			close(w.done)
 			s.mu.Unlock()
 		}()
-		w.tree, w.err = tsparse.Parse(shared, entry.Language(), data, tsparse.Analysis)
+		w.tree, w.err = tsparse.Parse(shared, key.query.language, data, tsparse.Analysis)
 	}()
 	return w
 }
