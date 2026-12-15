@@ -113,7 +113,14 @@ func (x *callIndex) detach(ctx context.Context) (*callIndex, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		y.byID[strings.Clone(id)] = &CallResult{TargetID: strings.Clone(r.TargetID), Resolved: detachSites(r.Resolved), Candidates: detachSites(r.Candidates), Ambiguous: r.Ambiguous, Truncated: r.Truncated}
+		// Scope, completeness and reason are selected on each lookup. Never
+		// retain a reader's authority or conclusion in the detached index.
+		detached := *r
+		detached.Scope, detached.Complete, detached.Reason = Identity{}, false, ""
+		detached.TargetID = strings.Clone(r.TargetID)
+		detached.Resolved = detachSites(r.Resolved)
+		detached.Candidates = detachSites(r.Candidates)
+		y.byID[strings.Clone(id)] = &detached
 	}
 	return y, ctx.Err()
 }

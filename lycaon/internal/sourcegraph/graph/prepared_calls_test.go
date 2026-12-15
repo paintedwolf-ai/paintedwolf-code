@@ -17,9 +17,14 @@ func TestDetachedIndexLimitsAndOmittedEvidence(t *testing.T) {
 	ctx := t.Context()
 	small, err := x.detachedBytes(ctx, id)
 	testutil.FailErr(t, "x.detachedBytes failed", err)
+	prior := x.byID["helper"]
+	prior.Scope, prior.Complete, prior.Reason = Identity{RootID: huge[:4]}, true, huge[:5]
 	d, err := x.detach(ctx)
 	if err != nil || d.admit != nil {
 		t.Fatal("retained source charge closure")
+	}
+	if held := d.byID["helper"]; held.Scope != (Identity{}) || held.Complete || held.Reason != "" {
+		t.Fatal("retained a prior reader's authority or conclusion")
 	}
 	x.byID["helper"].Candidates[0].Path = huge
 	large, err := x.detachedBytes(ctx, id)
