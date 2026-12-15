@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fileoutline"
@@ -147,16 +148,28 @@ func parseReuseFixtures() []parseReuseFixture {
 	}
 }
 
+// Analysis keys use the basename and content, not the parent directory.
+// Keep the grammar and reference inputs identical while isolating each run.
+var parseReuseRun atomic.Uint64
+
 func TestAnalyzeTextParseReuseAndParity(t *testing.T) {
+	run := parseReuseRun.Add(1)
 	for _, tc := range parseReuseFixtures() {
 		t.Run(tc.name, func(t *testing.T) {
 			src := []byte(tc.src)
+			filename := tc.filename
+			if filename == "Dockerfile" {
+				// Preserve the special basename and the missing final newline.
+				src = fmt.Appendf(nil, "# fixture %d\n%s", run, tc.src)
+			} else {
+				filename = fmt.Sprintf("%d_%s", run, filename)
+			}
 
 			var parses int
 			ctx := tsparse.WithParseObserver(t.Context(), func(_ *gotreesitter.Language, _ []byte) {
 				parses++
 			})
-			got := fileoutline.AnalyzeText(ctx, tc.filename, src)
+			got := fileoutline.AnalyzeText(ctx, filename, src)
 
 			if tc.wantSingleParse && parses != 1 {
 				t.Fatalf("tsparse.Parse count = %d, want 1 (tree reuse failed)", parses)
@@ -176,7 +189,7 @@ func TestAnalyzeTextParseReuseAndParity(t *testing.T) {
 			}
 
 			// Verify exact parity with independent un-reused repomap + syntaxhealth calls.
-			refTags := repomap.TagsFromBytes(t.Context(), tc.filename, src)
+			refTags := repomap.TagsFromBytes(t.Context(), filename, src)
 			if got.Language != refTags.Language {
 				t.Fatalf("Language = %q, ref = %q", got.Language, refTags.Language)
 			}
@@ -218,6 +231,7 @@ func TestAnalyzeTextParseReuseAndParity(t *testing.T) {
 }
 
 func TestAnalyzeTextParseReuseConcurrentAndCanceled(t *testing.T) {
+	run := parseReuseRun.Add(1)
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Add(1)
@@ -228,7 +242,7 @@ func TestAnalyzeTextParseReuseConcurrentAndCanceled(t *testing.T) {
 				parses++
 			})
 			src := []byte(fmt.Sprintf("package p\nfunc Worker%d() int { return %d }\n", idx, idx))
-			got := fileoutline.AnalyzeText(ctx, fmt.Sprintf("concurrent_worker_%d.go", idx), src)
+			got := fileoutline.AnalyzeText(ctx, fmt.Sprintf("concurrent_worker_%d_%d.go", run, idx), src)
 			if parses != 1 {
 				t.Errorf("worker %d parses = %d, want 1", idx, parses)
 			}
@@ -248,7 +262,7 @@ func TestAnalyzeTextParseReuseConcurrentAndCanceled(t *testing.T) {
 	obsCanceled := tsparse.WithParseObserver(canceledCtx, func(_ *gotreesitter.Language, _ []byte) {
 		canceledParses++
 	})
-	canceledRes := fileoutline.AnalyzeText(obsCanceled, "canceled_reuse.go", []byte("package p\nfunc NeverParsed() {}\n"))
+	canceledRes := fileoutline.AnalyzeText(obsCanceled, fmt.Sprintf("canceled_reuse_%d.go", run), []byte("package p\nfunc NeverParsed() {}\n"))
 	if canceledParses != 0 {
 		t.Fatalf("canceled AnalyzeText ran %d parses, want 0", canceledParses)
 	}
