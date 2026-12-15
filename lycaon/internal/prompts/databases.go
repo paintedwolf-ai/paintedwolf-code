@@ -60,6 +60,8 @@ func (c DatabaseCandidate) claim(reader Reader, writable, first bool) DatabaseCl
 		return f
 	}
 	switch c.Discovery {
+	case DatabaseAbsent, DatabaseUndisclosed, DatabaseNames:
+		return f
 	case DatabasePurpose:
 		f.Purpose = true
 	case DatabaseCompact, DatabaseNoPurpose, DatabaseNoDiscovery, DatabaseNoCoverage, DatabaseWithExample, DatabaseDirect:

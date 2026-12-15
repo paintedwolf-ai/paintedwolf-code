@@ -57,11 +57,7 @@ func TestProviderConstraintParity(t *testing.T) {
 		}
 		var insertErr error
 		for _, row := range test.rows {
-			args := make([]any, len(row))
-			for i := range row {
-				args[i] = row[i]
-			}
-			_, insertErr = c.ExecContext(ctx, "INSERT INTO "+test.table+" VALUES(?"+strings.Repeat(",?", len(row)-1)+")", args...)
+			_, insertErr = c.ExecContext(ctx, "INSERT INTO "+test.table+" VALUES(?"+strings.Repeat(",?", len(row)-1)+")", row...)
 			if insertErr != nil {
 				break
 			}
@@ -113,11 +109,7 @@ func TestAllProviderConstraints(t *testing.T) {
 			}
 			var stock error
 			for _, row := range rows {
-				args := make([]any, len(row))
-				for i, v := range row {
-					args[i] = v
-				}
-				_, stock = c.ExecContext(ctx, "INSERT INTO "+o.Name+" VALUES(?"+strings.Repeat(",?", len(args)-1)+")", args...)
+				_, stock = c.ExecContext(ctx, "INSERT INTO "+o.Name+" VALUES(?"+strings.Repeat(",?", len(row)-1)+")", row...)
 				if stock != nil {
 					break
 				}

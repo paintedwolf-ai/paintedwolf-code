@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -49,17 +50,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			}
 			write("pkg/current.py", "current")
 			if state == "indexed" {
-				repochange.EnsureRoot(ctx, root)
-				t.Cleanup(func() { repochange.CloseRoot(root) })
-				var dirs []repochange.WatchDirectory
-				for _, dir := range []string{"", "pkg", "pkg/private", "ignored"} {
-					full := filepath.Join(root, dir)
-					entries, err := os.ReadDir(full)
-					testutil.FailErr(t, "seed registration", err)
-					dirs = append(dirs, repochange.WatchDirectory{Path: full, EntryCount: len(entries)})
-				}
-				repochange.SeedExistingWatch(ctx, root, dirs)
-				testutil.WaitFor(t, "complete inventory watch", func() bool { return repochange.Coverage(root).Complete })
+				repochangetest.Watch(t, root)
 				_, err := catalog.Snapshot(ctx, "p", roots)
 				testutil.FailErr(t, "indexed snapshot", err)
 			}
