@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
@@ -78,7 +79,7 @@ func (m *ToolResults) EnrichTool(
 		output, postFacts = m.Policy.AfterTool(
 			ctx, sess, tool, args, output, doomCompletionCountAfter, raised,
 		)
-		facts = facts.Merge(postFacts)
+		facts = mergePostToolFacts(facts, postFacts)
 	}
 	// A parked call still crosses post-tool policy, but its operation is unfinished.
 	if !facts.Succeeded() || m.Enricher == nil || loopwake.ParkedCompletionEndsCycle(completion) {
@@ -117,4 +118,59 @@ func (m *ToolResults) EnrichTool(
 		_ = m.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sess.ID, anchor.PhaseAdvanced, anchor.GateBlocked, "", anchor.Envelope{})
 	}
 	return enriched.Output, merged
+}
+
+// mergePostToolFacts merges post-tool policy facts into raised tool facts,
+// replacing matching raw producer feedback entries in place using the trusted
+// ReplacedFeedback delivery identity so screened/bounded post-tool observations
+// supersede raw raised entries while preserving unaffected same-code
+// occurrences, subjects, and original order.
+func mergePostToolFacts(raised, post guidance.ToolResultFacts) guidance.ToolResultFacts {
+	if len(post.ReplacedFeedback) == 0 {
+		return raised.Merge(post)
+	}
+	mergedFeedback := append([]api.ToolFeedback(nil), raised.Feedback...)
+	consumedPost := make([]bool, len(post.Feedback))
+	for _, rep := range post.ReplacedFeedback {
+		postIdx := -1
+		for i, pf := range post.Feedback {
+			if !consumedPost[i] && pf.Code == rep.Code {
+				postIdx = i
+				break
+			}
+		}
+		if postIdx < 0 {
+			continue
+		}
+		for i, rf := range mergedFeedback {
+			if rf.Code == rep.Code && reflect.DeepEqual(rf.Subject, rep.Subject) {
+				mergedFeedback[i] = post.Feedback[postIdx]
+				consumedPost[postIdx] = true
+				break
+			}
+		}
+	}
+	base := raised
+	base.Feedback = mergedFeedback
+	remainingPost := post
+	remainingPost.ReplacedFeedback = nil
+	remainingPost.Feedback = make([]api.ToolFeedback, 0, len(post.Feedback))
+	consumedCodes := map[string]bool{}
+	remainingFeedbackCodes := map[string]bool{}
+	for i, pf := range post.Feedback {
+		if consumedPost[i] {
+			consumedCodes[pf.Code] = true
+			continue
+		}
+		remainingPost.Feedback = append(remainingPost.Feedback, pf)
+		remainingFeedbackCodes[pf.Code] = true
+	}
+	remainingPost.Codes = make([]string, 0, len(post.Codes))
+	for _, code := range post.Codes {
+		if consumedCodes[code] && !remainingFeedbackCodes[code] {
+			continue
+		}
+		remainingPost.Codes = append(remainingPost.Codes, code)
+	}
+	return base.Merge(remainingPost)
 }

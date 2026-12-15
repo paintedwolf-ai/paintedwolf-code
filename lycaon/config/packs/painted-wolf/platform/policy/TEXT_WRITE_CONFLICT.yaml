@@ -4,7 +4,7 @@ kind: policy
 on: tool.rejected
 selector: {}
 requires_facts: [paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.text_base_changed]
-when: paintedwolf.operation in ["write", "edit", "replace_lines", "restore_version", "code_rewrite", "jq_edit"] && paintedwolf.rejection_code == "TEXT_WRITE_CONFLICT"
+when: paintedwolf.operation in ["write", "restore_version", "command"] && paintedwolf.rejection_code == "TEXT_WRITE_CONFLICT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:text_write_base
@@ -19,4 +19,4 @@ x-paintedwolf-scenarios:
     vars:
       path: src/main.go
       profile: implement
-      tool: edit
+      tool: write

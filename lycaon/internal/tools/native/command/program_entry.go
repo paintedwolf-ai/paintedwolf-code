@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -76,19 +77,24 @@ type ProgramRuntime struct {
 	// Clock times program waits; nil is the system clock.
 	Clock commandprogram.Clock
 	// Effects records the file edits a program makes after its call returns.
-	Effects        tools.ProgramEffectSink
-	PostTool       func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
-	PathRefusals   PathRefusalReviewer
-	SourceRuns     SourceRunRecorder
-	FailureTracker *CommandFailureTracker
-	DerivedWatches DerivedWatchRegistrar
+	Effects               tools.ProgramEffectSink
+	PostTool              func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
+	ScratchExport         *scratchexport.Service
+	VerifyOrigin          scratchexport.VerifyOriginLookup
+	ScratchExportDirs     func(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error)
+	AuthorizeScratchWrite func(ctx context.Context, sessionID string, dest scratchexport.Destination) error
+	PathRefusals          PathRefusalReviewer
+	SourceRuns            SourceRunRecorder
+	FailureTracker        *CommandFailureTracker
+	DerivedWatches        DerivedWatchRegistrar
 	// PortablePython executes managed pytest and markdown-it
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
 
-	mu        sync.Mutex
-	outputs   map[string]*invocation.ProgramOutputRetention
-	resources map[string]*sessionOutputResources
+	mu             sync.Mutex
+	outputs        map[string]*invocation.ProgramOutputRetention
+	resources      map[string]*sessionOutputResources
+	outputRecovery commandOutputRecovery
 }
 
 func (r *ProgramRuntime) clock() commandprogram.Clock {
@@ -240,15 +246,10 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if preparedProgress != nil {
 		defer preparedProgress.Close()
 	}
-	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
-		return "", toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "$output"})
+	ctx, err = prepareProgramOutputAndObservers(ctx, tc, run)
+	if err != nil {
+		return "", err
 	}
-	run.windows = &tools.ProgramWindows{}
-	ctx = tools.WithProgramWindows(ctx, run.windows)
-	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, root, path string) error {
-		run.observeProvenanceFileRead(ctx, root, path)
-		return nil
-	})
 	failureAttempt, verification, err := beginProgramAttempt(ctx, r.FailureTracker, tc, args, paths.Cwd().Abs)
 	if err != nil {
 		return "", err
@@ -273,6 +274,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
 	ctx, err = jobs.BeginProgram(ctx, ProgramJobOrigin{
 		Tool: run.tool, ToolCallID: tc.Identity.ToolCallID, RootSessionID: tc.ChatSessionID(),
+		ProgramID: run.root.Identity.ProgramID, ParentReceiptID: run.parentReceipt,
 		ToolContext: tc, reviewPathRefusals: r.PathRefusals,
 	})
 	if err != nil {
@@ -886,4 +888,22 @@ func (r *programRun) setSourceText(unitID, text string) {
 	}
 	r.sources[unitID] = text
 	r.sourcesMu.Unlock()
+}
+
+func prepareProgramOutputAndObservers(ctx context.Context, tc tools.ToolContext, run *programRun) (context.Context, error) {
+	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
+		return ctx, toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "$output"})
+	}
+	if tc.Host.SessionOutputViews != nil {
+		if err := tc.Host.SessionOutputViews.EnsureSessionViews(ctx, tc.Identity.SessionID, tc.Host.SessionOutputDir); err != nil {
+			return ctx, err
+		}
+	}
+	run.windows = &tools.ProgramWindows{}
+	ctx = tools.WithProgramWindows(ctx, run.windows)
+	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, root, path string) error {
+		run.observeProvenanceFileRead(ctx, root, path)
+		return nil
+	})
+	return ctx, nil
 }

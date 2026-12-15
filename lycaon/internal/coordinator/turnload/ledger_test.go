@@ -92,7 +92,7 @@ func TestLedgerKeepsTheStandingSetAcrossWarmTurns(t *testing.T) {
 
 func TestLedgerBeginTurnKeepsRequestedToolsAcrossColdIdleBoundaries(t *testing.T) {
 	l := NewLedger()
-	all := []string{"command", "command_output", "command_stop", "edit", "git_commit"}
+	all := []string{"command", "wait", "command_stop", "edit", "git_commit"}
 	l.BeginTurn("s1", opening("u1", Boundary{Cache: CacheCold, Reason: ColdFirstTurn}, all...), predict("command", "edit"))
 	// Explicitly requesting an already-predicted tool upgrades its standing source to SourceRequested,
 	// and requesting a deferred tool adds it as SourceRequested.

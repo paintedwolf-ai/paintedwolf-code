@@ -1,0 +1,893 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repomap"
+	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
+	"github.com/lycaon/lycaon/internal/session/policyfacts"
+	"github.com/lycaon/lycaon/internal/session/policyfeedback"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
+	"github.com/lycaon/lycaon/internal/sourcenav"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func TestWorkspaceManifestProviderMultiRootBoundaryAndCancellation(t *testing.T) {
+	sess := &api.Session{ID: "sess-1", ProjectID: "proj-1"}
+	roots := []projectroot.RootRef{
+		{ID: "root-a", Path: t.TempDir()},
+		{ID: "root-b", Path: t.TempDir()},
+	}
+	snap := sourcecatalog.Snapshot{
+		State:    sourcecatalog.StateReady,
+		Revision: 7,
+		Entries: []sourcecatalog.Entry{
+			{RootID: "root-a", Path: "pkg/a.go", Size: 64},
+			{RootID: "root-b", Path: "pkg/b.go", Size: 64},
+		},
+	}
+	provider := workspaceManifestProvider{
+		getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
+		getRoots:   func(context.Context, *api.Session) ([]projectroot.RootRef, error) { return roots, nil },
+		currentSnapshot: func(_ context.Context, _ string, reqRoots []sourcecatalog.Root) sourcecatalog.Snapshot {
+			if len(reqRoots) != 1 || reqRoots[0].ID != "root-a" {
+				t.Errorf("expected snapshot request scoped strictly to root-a, got %+v", reqRoots)
+			}
+			return snap
+		},
+	}
+
+	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+		SessionID: "sess-1",
+		ProjectID: "proj-1",
+	})
+
+	// 1. Multi-root isolation: requesting root-a returns ONLY root-a entries.
+	m, ok := provider.SnapshotManifest(ctx, "root-a", "primary")
+	if !ok {
+		t.Fatal("expected manifest for root-a/primary")
+	}
+	if len(m.Files) != 1 || m.Files[0].RootID != "root-a" || m.Files[0].Path != "pkg/a.go" {
+		t.Fatalf("multi-root leak: got %+v", m.Files)
+	}
+	if m.Files[0].ContentDigest != "" || m.Files[0].Version.Known {
+		t.Fatalf("expected no foreground stat pin when catalog entry has no pin: %+v", m.Files[0])
+	}
+
+	// 2. Entry.Boundary directory marks manifest incomplete even when RootBoundary is false.
+	boundaryProvider := workspaceManifestProvider{
+		getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
+		getRoots:   func(context.Context, *api.Session) ([]projectroot.RootRef, error) { return roots, nil },
+		currentSnapshot: func(context.Context, string, []sourcecatalog.Root) sourcecatalog.Snapshot {
+			return sourcecatalog.Snapshot{
+				State:    sourcecatalog.StateReady,
+				Revision: 8,
+				Entries: []sourcecatalog.Entry{
+					{RootID: "root-a", Path: "pkg/a.go", Size: 64},
+					{RootID: "root-a", Path: "vendor", IsDir: true, Boundary: true},
+				},
+			}
+		},
+	}
+	bm, ok := boundaryProvider.SnapshotManifest(ctx, "root-a", "primary")
+	if !ok || bm.Enumerated || bm.IncompleteReason != "boundary_truncated" {
+		t.Fatalf("Entry.Boundary must mark manifest incomplete, got ok=%v enumerated=%v reason=%q", ok, bm.Enumerated, bm.IncompleteReason)
+	}
+
+	// 3. Non-primary/overlay view MUST NOT be represented with unrelated live workspace bytes.
+	if _, ok := provider.SnapshotManifest(ctx, "root-a", "overlay-branch-1"); ok {
+		t.Fatal("overlay view must not be satisfied with live primary workspace bytes")
+	}
+
+	// 4. Unattached root or mismatched project is refused.
+	if _, ok := provider.SnapshotManifest(ctx, "root-missing", "primary"); ok {
+		t.Fatal("unattached root must be refused")
+	}
+	wrongProjCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+		SessionID: "sess-1",
+		ProjectID: "proj-other",
+	})
+	if _, ok := provider.SnapshotManifest(wrongProjCtx, "root-a", "primary"); ok {
+		t.Fatal("project mismatch must be refused")
+	}
+
+	// 5. Pre-canceled context returns immediately without querying snapshot.
+	canceledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, ok := provider.SnapshotManifest(canceledCtx, "root-a", "primary"); ok {
+		t.Fatal("canceled context must refuse manifest")
+	}
+
+	// 6. Large catalog (10,000 entries) completes well inside the 25 ms foreground cap
+	// because no per-file stat sweep is performed.
+	largeEntries := make([]sourcecatalog.Entry, 0, 10000)
+	for i := 0; i < 10000; i++ {
+		largeEntries = append(largeEntries, sourcecatalog.Entry{
+			RootID: "root-a",
+			Path:   fmt.Sprintf("dir%02d/file%04d.go", i%50, i),
+			Size:   128,
+		})
+	}
+	largeProvider := workspaceManifestProvider{
+		getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
+		getRoots:   func(context.Context, *api.Session) ([]projectroot.RootRef, error) { return roots, nil },
+		currentSnapshot: func(context.Context, string, []sourcecatalog.Root) sourcecatalog.Snapshot {
+			return sourcecatalog.Snapshot{State: sourcecatalog.StateReady, Revision: 9, Entries: largeEntries}
+		},
+	}
+	dlCtx, dlCancel := context.WithTimeout(ctx, sourcenav.DefaultForegroundBudget)
+	defer dlCancel()
+	start := time.Now()
+	lm, ok := largeProvider.SnapshotManifest(dlCtx, "root-a", "primary")
+	if !ok || len(lm.Files) != 10000 {
+		t.Fatalf("large catalog manifest failed: ok=%v len=%d elapsed=%v", ok, len(lm.Files), time.Since(start))
+	}
+}
+
+func setup63FileSourceNavFixture(t *testing.T) (string, *api.Session, []projectroot.RootRef, sourcenav.EvaluateInput) {
+	t.Helper()
+	// Warm Go grammar once for steady-state 25 ms foreground measurement.
+	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
+
+	rootDir := t.TempDir()
+	before := "package pkg\n\nfunc Compute(x int) int {\n\treturn x + 1\n}\n"
+	after := "package pkg\n\nfunc Compute(x int) int {\n\treturn x + 2\n}\n"
+
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(rootDir, "pkg"), 0o755))
+	testutil.FailErr(t, "mkdir callers", os.MkdirAll(filepath.Join(rootDir, "callers"), 0o755))
+	testutil.FailErr(t, "write compute.go", os.WriteFile(filepath.Join(rootDir, "pkg", "compute.go"), []byte(after), 0o644))
+	for i := 1; i <= 63; i++ {
+		src := fmt.Sprintf("package c%d\n\nfunc Use%d() int {\n\treturn Compute(%d)\n}\n// Compute(99)\nvar marker = \"Compute(99)\"\nvar callback = Compute\n", i, i, i)
+		p := filepath.Join(rootDir, "callers", fmt.Sprintf("f%02d.go", i))
+		testutil.FailErr(t, "write caller", os.WriteFile(p, []byte(src), 0o644))
+	}
+
+	sess := &api.Session{ID: "sess-63", ProjectID: "proj-63"}
+	roots := []projectroot.RootRef{{ID: "r1", Path: rootDir}}
+	writeIn := sourcenav.EvaluateInput{
+		SessionID: sess.ID,
+		ProjectID: sess.ProjectID,
+		TurnID:    "turn-1",
+		CallerID:  sess.ID,
+		Observation: guidance.SourceNavObservation{
+			InvocationID: "inv-write-1",
+			Writes: []guidance.SourceNavCommittedWrite{{
+				RootID:         "r1",
+				ViewID:         "primary",
+				Path:           "pkg/compute.go",
+				BeforeRevision: "rev-1",
+				AfterRevision:  "rev-2",
+				BeforeBytes:    []byte(before),
+				AfterBytes:     []byte(after),
+			}},
+		},
+	}
+	return rootDir, sess, roots, writeIn
+}
+
+type gatedManifest struct {
+	workspaceManifestProvider
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (g *gatedManifest) SnapshotManifest(ctx context.Context, root, view string) (navcapture.CaptureManifest, bool) {
+	m, ok := g.workspaceManifestProvider.SnapshotManifest(ctx, root, view)
+	for i, f := range m.Files {
+		if f.Path == "callers/f63.go" {
+			m.Files[i].ReadBytes = func(ctx context.Context) ([]byte, error) {
+				g.once.Do(func() { close(g.entered) })
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-g.release:
+					return f.ReadBytes(ctx)
+				}
+			}
+		}
+	}
+	return m, ok
+}
+
+// readGeneration goes through the same authorized native reader as a tool.
+// Each reopen must observe one whole generation including all matching rows.
+func readGeneration(t *testing.T, tc tools.ToolContext, pointer string, matches int, complete bool, required ...string) string {
+	t.Helper()
+	var data string
+	for until := time.Now().Add(8 * time.Second); time.Now().Before(until); {
+		resolved, err := projectpaths.ResolveRead(t.Context(), nil, tc, pointer)
+		testutil.FailErr(t, "resolve reach", err)
+		body, err := resolved.ReadBounded(1 << 20)
+		testutil.FailErr(t, "read generation", err)
+		data = string(body)
+		seen := map[string]bool{}
+		for n := 1; n <= 63; n++ {
+			seen[fmt.Sprintf("callers/f%02d.go:4 Compute", n)] = false
+		}
+		count := 0
+		for line := range strings.Lines(data) {
+			if !strings.HasPrefix(line, "callers/f") {
+				continue
+			}
+			row := strings.TrimSpace(line)
+			if duplicate, exists := seen[row]; !exists || duplicate {
+				t.Fatalf("unexpected or duplicate row %q in %s", row, pointer)
+			}
+			seen[row] = true
+			count++
+		}
+		found := true
+		for _, fact := range required {
+			found = found && strings.Contains(data, fact)
+		}
+		if !strings.HasPrefix(data, "state: ") || !strings.HasSuffix(data, "\n") || !strings.Contains(data, fmt.Sprintf("matches: files=%d sites=%d\n", count, count)) {
+			t.Fatalf("torn generation at %s: %q", pointer, data)
+		}
+		if found && count == matches && strings.HasPrefix(data, "state: complete\n") == complete {
+			return data
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("missing generation at %s, want matches=%d complete=%t: %s", pointer, matches, complete, data)
+	return ""
+}
+
+func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
+	rootDir, sess, _, writeIn := setup63FileSourceNavFixture(t)
+
+	cat := sourcecatalog.New()
+	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
+	f, _, proj := documentProgram(t)
+	testutil.FailErr(t, "add second-root nonmatch", os.WriteFile(filepath.Join(f.Dir, "peer.go"), []byte("package peer\nfunc Outside(){ Compute(99) }\n"), 0o600))
+	sess.ID, sess.ProjectID = f.Session, proj.ID
+	writeIn.SessionID, writeIn.ProjectID, writeIn.CallerID, writeIn.SessionOutputDir = sess.ID, proj.ID, sess.ID, f.OutputDir
+	dataDir := t.TempDir()
+	views := outputviews.New(f.Database, dataDir, 0)
+	registry := project.NewSQLRegistry(f.Database)
+	attach, err := registry.AttachRoot(t.Context(), proj.ID, project.AttachRootParams{Path: rootDir, Label: "callsite"})
+	testutil.FailErr(t, "attach source root", err)
+	rootID := attach.Added.ID
+	rootDir = attach.Added.Path
+	writeIn.Observation.Writes[0].RootID = rootID
+	provider := workspaceManifestProvider{
+		getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
+		getRoots: func(ctx context.Context, _ *api.Session) ([]projectroot.RootRef, error) {
+			current, err := registry.Get(ctx, proj.ID)
+			if err != nil {
+				return nil, err
+			}
+			refs := make([]projectroot.RootRef, 0, len(current.Roots))
+			for _, r := range current.Roots {
+				refs = append(refs, projectroot.RootRef{ID: r.ID, Path: r.Path})
+			}
+			return refs, nil
+		},
+		currentSnapshot: cat.Current,
+	}
+	views.SetReachAuthorizer(provider.authorizeReach)
+	publisher := outputReachPublisher{dataDir: dataDir, outputViews: views, screenText: func(_ context.Context, _, text string) (string, error) { return text, nil }}
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: sess.ProjectID}, Host: tools.InvocationHost{SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir, SessionOutputViews: views}}
+	svc := sourcenav.NewService(cat.Captures, provider, publisher)
+
+	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+		SessionID: sess.ID,
+		ProjectID: sess.ProjectID,
+		TurnID:    "turn-1",
+		CallerID:  sess.ID,
+	})
+
+	ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
+	// 1. Cold catalog: SnapshotManifest and Prepare each observe a genuinely cold
+	// catalog on their first Current call (the first Current call starts background
+	// catalog warming, so using a dedicated coldCat for the SnapshotManifest check
+	// keeps svc.Prepare on a fresh catalog).
+	coldCat := sourcecatalog.New()
+	t.Cleanup(func() { _ = coldCat.Drain(context.Background()) })
+	coldProvider := workspaceManifestProvider{
+		getSession:      provider.getSession,
+		getRoots:        provider.getRoots,
+		currentSnapshot: coldCat.Current,
+	}
+	coldManifest, ok := coldProvider.SnapshotManifest(ctx, rootID, "primary")
+	if !ok || coldManifest.Enumerated {
+		t.Fatalf("cold catalog must be partial, got ok=%v enumerated=%v", ok, coldManifest.Enumerated)
+	}
+	coldStart := time.Now()
+	coldPending, coldOK := svc.Prepare(ctx, writeIn)
+	coldElapsed := time.Since(coldStart)
+	if !coldOK || !coldPending.HasNote() || coldPending.Note.CoverageComplete {
+		t.Fatalf("cold write must emit partial indexing note, got ok=%v note=%+v", coldOK, coldPending.Note)
+	}
+	if coldPending.Note.Pointer == "" {
+		t.Fatal("cold catalog had no pointer")
+	}
+	readGeneration(t, tc, coldPending.Note.Pointer, 0, false)
+	svc.Settle(coldPending, true, true)
+	readGeneration(t, tc, coldPending.Note.Pointer, 63, true)
+	recordReachTime(t, "cold", coldStart, coldElapsed, cat.Captures)
+	svc.ClearSession(sess.ID)
+
+	// 2. Warm the real sourcecatalog background snapshot -> entries carry real FileObservation pins.
+	snap, err := cat.Snapshot(t.Context(), sess.ProjectID, []sourcecatalog.Root{{ID: rootID, Path: rootDir}})
+	testutil.FailErr(t, "warm catalog snapshot", err)
+	if snap.State != sourcecatalog.StateReady || len(snap.Entries) < 64 {
+		t.Fatalf("expected ready snapshot with >=64 entries, got state=%s entries=%d", snap.State, len(snap.Entries))
+	}
+
+	warmManifest, ok := provider.SnapshotManifest(ctx, rootID, "primary")
+	if !ok || !warmManifest.Enumerated || len(warmManifest.Files) != 64 {
+		t.Fatalf("expected enumerated 64-file manifest, got ok=%v enum=%v files=%d", ok, warmManifest.Enumerated, len(warmManifest.Files))
+	}
+	for _, f := range warmManifest.Files {
+		if !f.Version.Known || f.Version.Links == 0 {
+			t.Fatalf("catalog entry %q missing authoritative FileObservation pin: %+v", f.Path, f.Version)
+		}
+	}
+
+	// 3. Ready catalog with deterministically isolated COLD captures: start with a
+	// fresh empty capture index and service against the ready production manifest
+	// so any possible prior background warming cannot leak into step 3.
+	captures := navcapture.NewCaptureIndex(cat.Literals, backgroundwork.Process(), 0, 0)
+	t.Cleanup(func() { captures.InvalidateScope(sess.ProjectID) })
+	gated := &gatedManifest{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(gated.release) })
+	defer release()
+	readySvc := sourcenav.NewService(captures, gated, publisher)
+	t.Cleanup(func() { readySvc.ClearSession(sess.ID) })
+
+	writeIn.TurnID = "turn-2"
+	writeIn.Observation.InvocationID = "inv-write-2"
+	readyColdStart := time.Now()
+	readyColdPending, readyColdOK := readySvc.Prepare(ctx, writeIn)
+	readyColdElapsed := time.Since(readyColdStart)
+	if !readyColdOK || !readyColdPending.HasNote() || readyColdPending.Note.CoverageComplete {
+		t.Fatalf("ready catalog with cold captures must return partial note, got ok=%v note=%+v elapsed=%v",
+			readyColdOK, readyColdPending.Note, readyColdElapsed)
+	}
+	if readyColdPending.Note.DistinctFiles != 0 || captures.Stats().Parses != 0 {
+		t.Fatalf("cold batch did not defer: note=%+v stats=%+v", readyColdPending.Note, captures.Stats())
+	}
+	ptr := readyColdPending.Note.Pointer
+	if ptr == "" {
+		t.Fatal("cold capture had no pointer")
+	}
+	readGeneration(t, tc, ptr, readyColdPending.Note.DistinctSites, false)
+	area := writeIn
+	area.Observation = guidance.SourceNavObservation{InvocationID: "area", AreaReads: []guidance.SourceNavAreaRead{{RootID: rootID, ViewID: "primary", Path: "pkg/compute.go", Dir: "pkg", Language: "go", FirstLine: 2, LastLine: 4, Revision: "rev-2", DeclaredCallables: []string{"Compute"}}}}
+	areaStart := time.Now()
+	other, ok := readySvc.Prepare(ctx, area)
+	areaElapsed := time.Since(areaStart)
+	if !ok || other.Note.Pointer == "" || other.Note.Pointer == ptr || other.Note.Policy != sourcenav.PolicyAreaContext {
+		t.Fatalf("independent area selection: %+v", other.Note)
+	}
+	readySvc.Settle(readyColdPending, true, true)
+	readySvc.Settle(other, true, true)
+	select {
+	case <-gated.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("build did not reach controlled tail")
+	}
+	for _, path := range []string{ptr, other.Note.Pointer} {
+		readGeneration(t, tc, path, 62, false)
+	}
+	if st := captures.Stats(); st.BackgroundBuilds != 1 {
+		t.Fatalf("expected one shared build: %+v", st)
+	}
+	release()
+	final := readGeneration(t, tc, ptr, 63, true)
+	recordReachTime(t, "capture_cold_blocked", readyColdStart, readyColdElapsed, captures)
+	if areaFinal := readGeneration(t, tc, other.Note.Pointer, 63, true); !strings.Contains(areaFinal, "area: pkg") || areaFinal == final {
+		t.Fatalf("lost distinct area projection: %q", areaFinal)
+	}
+
+	recordReachTime(t, "area_shared_blocked", areaStart, areaElapsed, captures)
+	// Wait deterministically for the production-started background build to finish
+	// (BackgroundBuilds >= 1 and ActiveBuildBytes == 0 confirms build completion).
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		st := captures.Stats()
+		if st.BackgroundBuilds >= 1 && st.ActiveBuildBytes == 0 && st.Entries >= 63 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	stDone := captures.Stats()
+	if stDone.BackgroundBuilds < 1 || stDone.ActiveBuildBytes != 0 || stDone.Entries < 63 {
+		t.Fatalf("production background StartPreparation did not complete: stats=%+v", stDone)
+	}
+
+	// 4. Warm captures: foreground Prepare returns COMPLETE 63/63 within 25 ms
+	// because warm cache hits do not consume the 8-file MaxParseFiles miss cap.
+	writeIn.TurnID = "turn-3"
+	writeIn.Observation.InvocationID = "inv-write-3"
+	warmStart := time.Now()
+	warmPending, warmOK := readySvc.Prepare(ctx, writeIn)
+	warmElapsed := time.Since(warmStart)
+	if !warmOK || !warmPending.HasNote() {
+		t.Fatalf("warm 63-file write must emit complete note within 25 ms, got ok=%v note=%+v elapsed=%v",
+			warmOK, warmPending.Note, warmElapsed)
+	}
+	if !warmPending.Note.CoverageComplete || warmPending.Note.DistinctFiles != 63 || warmPending.Note.DistinctSites != 63 {
+		t.Fatalf("got complete=%v files=%d sites=%d, want true/63/63 (elapsed=%v)",
+			warmPending.Note.CoverageComplete, warmPending.Note.DistinctFiles, warmPending.Note.DistinctSites, warmElapsed)
+	}
+	readySvc.Settle(warmPending, true, true)
+	readGeneration(t, tc, warmPending.Note.Pointer, 63, true)
+	recordReachTime(t, "warm", warmStart, warmElapsed, captures)
+
+	// 5. Mixed warm + cold: invalidate 10 caller files so 53 remain warm and 10 are cold.
+	// Foreground Prepare must fold all 53 warm hits plus <=8 cold misses (partial, >=53 files).
+	invalPaths := make([]string, 0, 10)
+	for i := 1; i <= 10; i++ {
+		invalPaths = append(invalPaths, fmt.Sprintf("callers/f%02d.go", i))
+	}
+	captures.InvalidateRoot(rootDir, invalPaths...)
+	writeIn.TurnID = "turn-4"
+	writeIn.Observation.InvocationID = "inv-write-4"
+	mixedStart := time.Now()
+	mixedPending, mixedOK := readySvc.Prepare(ctx, writeIn)
+	mixedElapsed := time.Since(mixedStart)
+	if !mixedOK || !mixedPending.HasNote() || mixedPending.Note.CoverageComplete {
+		t.Fatalf("mixed warm+cold must return partial note, got ok=%v note=%+v elapsed=%v",
+			mixedOK, mixedPending.Note, mixedElapsed)
+	}
+	if mixedPending.Note.DistinctFiles != 53 {
+		t.Fatalf("mixed warm+cold expected all 53 warm files and deferred misses, got %d",
+			mixedPending.Note.DistinctFiles)
+	}
+	readySvc.Settle(mixedPending, true, true)
+	readGeneration(t, tc, mixedPending.Note.Pointer, 63, true)
+	recordReachTime(t, "mixed", mixedStart, mixedElapsed, captures)
+
+	fgDeadline := sourcenav.DefaultForegroundBudget
+	t.Logf("63-file production timing (deadline=%v): ready_cold_fg=%v (overshoot=%v, files=%d partial), warm_fg=%v (overshoot=%v, files=%d complete), mixed_fg=%v (overshoot=%v, files=%d partial), bg_builds=%d",
+		fgDeadline,
+		readyColdElapsed, max(readyColdElapsed-fgDeadline, 0), readyColdPending.Note.DistinctFiles,
+		warmElapsed, max(warmElapsed-fgDeadline, 0), warmPending.Note.DistinctFiles,
+		mixedElapsed, max(mixedElapsed-fgDeadline, 0), mixedPending.Note.DistinctFiles,
+		captures.Stats().BackgroundBuilds)
+
+	checkUnservedReach(t, ctx, provider, publisher, writeIn)
+	checkInterruptedReach(t, ctx, tc, provider, publisher, writeIn, rootDir)
+	// 6. Scope invalidation reconciles with ScopeID == ProjectID (while RootID isolates roots).
+	if warmManifest.ScopeID != sess.ProjectID || warmManifest.RootID != rootID {
+		t.Fatalf("unexpected manifest keys: scope=%q root=%q", warmManifest.ScopeID, warmManifest.RootID)
+	}
+	captures.InvalidateScope(sess.ProjectID)
+	if captures.Stats().Entries != 0 {
+		t.Fatalf("InvalidateScope(%q) must drop cached entries, got %d", sess.ProjectID, captures.Stats().Entries)
+	}
+	readySvc.ClearSession(sess.ID)
+	// A fresh manager must recover the last generation only while the
+	// original root grant survives. Reattaching the path issues a new UUID.
+	recovered := outputviews.New(f.Database, dataDir, 0)
+	recovered.SetReachAuthorizer(provider.authorizeReach)
+	tc.Host.SessionOutputViews = recovered
+	if got := readGeneration(t, tc, ptr, 63, true); got != final {
+		t.Fatal("restart changed the pinned generation")
+	}
+	_, err = registry.DetachRoot(t.Context(), proj.ID, rootID)
+	testutil.FailErr(t, "detach original source", err)
+	reattached, err := registry.AttachRoot(t.Context(), proj.ID, project.AttachRootParams{Path: rootDir, Label: "callsite"})
+	testutil.FailErr(t, "reattach same path", err)
+	if reattached.Added.ID == rootID {
+		t.Fatal("registry reused an obsolete root grant")
+	}
+	testutil.FailErr(t, "prelaunch revalidation", recovered.EnsureSessionViews(t.Context(), sess.ID, f.OutputDir))
+	if _, err := projectpaths.ResolveRead(t.Context(), nil, tc, ptr); err == nil {
+		t.Fatal("reattached root inherited old grant")
+	}
+	if _, err := os.Lstat(filepath.Join(f.OutputDir, strings.TrimPrefix(ptr, "@output/"))); !os.IsNotExist(err) {
+		t.Fatalf("revoked file survived handoff check: %v", err)
+	}
+}
+
+var reachPointerPattern = regexp.MustCompile(`@output/reach/[A-Za-z0-9._-]+\.txt`)
+
+type noopTurnSurface struct{}
+
+func (noopTurnSurface) PromptTurnSurfaceID(string) string { return "" }
+
+func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
+	// Warm Go grammar once so steady-state 25 ms foreground budget is exercised.
+	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
+
+	f, proj, rootRef, outputViews, sess, pfSvc, getLastOut := setupEndToEndSourceNavFixture(t)
+
+	// 1. Run a REAL command reading pkg/target.go so SourceNav facts come from production command delivery.
+	raw1, err := f.Call(t, t.Context(), "cat pkg/target.go")
+	testutil.FailErr(t, "real command cat pkg/target.go", err)
+	lastOut := getLastOut()
+	if lastOut == nil || len(lastOut.Facts.SourceNav.AreaReads) == 0 {
+		t.Fatalf("real command did not record SourceNav.AreaReads: out=%+v", lastOut)
+	}
+
+	// 2. Run REAL OAR post-tool evaluation and verify rendered SOURCE_AREA_CONTEXT note with @output/reach/ pointer.
+	advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+		SessionID:        sess.ID,
+		ProjectID:        proj.ID,
+		TurnID:           "turn-e2e-1",
+		CallerID:         sess.ID,
+		OccurrenceKey:    "call-e2e-1",
+		SessionOutputDir: f.OutputDir,
+		Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+	})
+	advisoryCtx = toolreach.WithRequest(advisoryCtx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
+	delivered, afterFacts := pfSvc.AfterTool(advisoryCtx, sess, "command", map[string]any{"command": "cat pkg/target.go"}, raw1, 1, lastOut.Facts)
+	if !afterFacts.HasCode(sourcenav.PolicyAreaContext) {
+		t.Fatalf("expected SOURCE_AREA_CONTEXT from real command delivery, got codes=%v delivered=%q", afterFacts.Codes, delivered)
+	}
+	pointer := reachPointerPattern.FindString(delivered)
+	if pointer == "" {
+		t.Fatalf("rendered OAR note missing @output/reach/<host-id>.txt pointer: %q", delivered)
+	}
+
+	assertEndToEndReachReadAndControls(t, f, proj, rootRef, outputViews, sess, pointer)
+}
+
+func setupEndToEndSourceNavFixture(t *testing.T) (
+	*programtest.Fixture,
+	*project.Project,
+	projectroot.RootRef,
+	*outputviews.Manager,
+	*api.Session,
+	*policyfacts.Service,
+	func() *tools.ToolInvocationOut,
+) {
+	t.Helper()
+	f, _, proj := documentProgram(t)
+	pkgDir := filepath.Join(f.Dir, "pkg")
+	callerDir := filepath.Join(f.Dir, "caller")
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(pkgDir, 0o755))
+	testutil.FailErr(t, "mkdir caller", os.MkdirAll(callerDir, 0o755))
+	testutil.FailErr(t, "write target.go", os.WriteFile(filepath.Join(pkgDir, "target.go"),
+		[]byte("package pkg\n\nfunc Alpha() int {\n\treturn 1\n}\n"), 0o644))
+	testutil.FailErr(t, "write use.go", os.WriteFile(filepath.Join(callerDir, "use.go"),
+		[]byte("package caller\n\nimport \"example.com/pkg\"\n\nfunc Use() int {\n\treturn pkg.Alpha()\n}\n"), 0o644))
+	testutil.FailErr(t, "write README.md", os.WriteFile(filepath.Join(f.Dir, "README.md"), []byte("# repo guide\n"), 0o644))
+
+	dataDir := t.TempDir()
+	outputViews := outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	prevContext := f.Context
+	var lastOut *tools.ToolInvocationOut
+	f.Context = func(dir string, tc *tools.ToolContext) {
+		if prevContext != nil {
+			prevContext(dir, tc)
+		}
+		out := &tools.ToolInvocationOut{}
+		tc.Effects.Out = out
+		tc.Host.SessionOutputViews = outputViews
+		lastOut = out
+	}
+
+	cat := sourcecatalog.New()
+	rootRef := projectroot.RootRef{ID: "r1", Path: f.Dir, IsPrimary: true}
+	catRoot := sourcecatalog.Root{ID: "r1", Path: f.Dir}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		if snap := cat.Current(t.Context(), proj.ID, []sourcecatalog.Root{catRoot}); snap.State == sourcecatalog.StateReady && len(snap.Entries) >= 3 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	sess := &api.Session{ID: f.Session, ProjectID: proj.ID}
+	provider := workspaceManifestProvider{
+		getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
+		getRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
+			return []projectroot.RootRef{rootRef}, nil
+		},
+		currentSnapshot: cat.Current,
+	}
+	publisher := outputReachPublisher{
+		dataDir:     dataDir,
+		outputViews: outputViews,
+		screenText:  func(_ context.Context, _, text string) (string, error) { return text, nil },
+	}
+	navSvc := sourcenav.NewService(cat.Captures, provider, publisher)
+	t.Cleanup(func() { navSvc.ClearSession(sess.ID) })
+
+	moduleRoot := configlayout.FindModuleRoot()
+	repoRoot := filepath.Dir(moduleRoot)
+	testutil.FailErr(t, "install anchor catalog", anchorcatalog.InstallBundled())
+	testutil.FailErr(t, "install OAR engine declaration", oar.InstallEngineDeclarationBundled(filepath.Join(repoRoot, "schemas")))
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load hint config", err)
+	rejectFmt := guidance.NewStaticRejectFormatter(hints)
+	loader, err := oar.NewLoader(filepath.Join(repoRoot, "schemas"))
+	testutil.FailErr(t, "oar loader", err)
+	rs, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "load stock OAR policy", err)
+	pipeline := oar.NewGuardPipeline(rs, loader, oar.NewCounterStore())
+	pipeline.EnableAnchor(oar.AnchorToolPost)
+
+	fb := policyfeedback.New()
+	fb.SetRenderer(oar.NewRenderer(rejectFmt, nil))
+	fb.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
+		ScreenText: func(_ context.Context, _, text string) (string, error) { return text, nil },
+	})
+	pfSvc := policyfacts.New(nil)
+	pfSvc.SetPipeline(pipeline)
+	pfSvc.SetSources(nil, nil, nil, fb, nil)
+	pfSvc.SetSurface(noopTurnSurface{})
+	pfSvc.SetSourceNav(navSvc)
+	return f, proj, rootRef, outputViews, sess, pfSvc, func() *tools.ToolInvocationOut { return lastOut }
+}
+
+func assertEndToEndReachReadAndControls(
+	t *testing.T,
+	f *programtest.Fixture,
+	proj *project.Project,
+	rootRef projectroot.RootRef,
+	outputViews *outputviews.Manager,
+	sess *api.Session,
+	pointer string,
+) {
+	t.Helper()
+	// 3. Perform an AUTHORIZED structured read via @output/reach/ AND an AUTHORIZED
+	// REAL COMMAND READ from a nested working directory via $output/reach/ alongside
+	// an ordinary relative project path.
+	ownTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: proj.ID},
+		Host: tools.InvocationHost{
+			SessionScratchDir:  f.ScratchDir,
+			SessionOutputDir:   f.OutputDir,
+			SessionOutputViews: outputViews,
+		},
+	}
+	resolvedReach, err := projectpaths.ResolveRead(t.Context(), nil, ownTC, pointer)
+	testutil.FailErr(t, "authorized ResolveRead of "+pointer, err)
+	reachBytes, err := resolvedReach.ReadBounded(1 << 20)
+	testutil.FailErr(t, "ReadBounded of "+pointer, err)
+	if !strings.Contains(string(reachBytes), "caller/use.go") || !strings.Contains(string(reachBytes), "Alpha") {
+		t.Fatalf("structured read of %s missing expected caller evidence:\n%s", pointer, string(reachBytes))
+	}
+
+	shellReachPath := "$output/" + strings.TrimPrefix(pointer, "@output/")
+	out2 := callDocumentProgram(t, f, "cd pkg && cat target.go && cat "+shellReachPath)
+	if out2.Status != 0 {
+		t.Fatalf("authorized nested-cwd command read of %s failed: status=%d out=%+v", shellReachPath, out2.Status, out2)
+	}
+	if !strings.Contains(out2.Stdout, "func Alpha() int") {
+		t.Fatalf("nested-cwd relative project read missing target.go content:\n%s", out2.Stdout)
+	}
+	if !strings.Contains(out2.Stdout, "caller/use.go") || !strings.Contains(out2.Stdout, "Alpha") {
+		t.Fatalf("authorized command read of %s missing expected external caller evidence:\n%s", shellReachPath, out2.Stdout)
+	}
+
+	// 4. Permitted $scratch write + read from a nested working directory.
+	outScratch := callDocumentProgram(t, f, "cd pkg && cat target.go > $scratch/copied.go && cat $scratch/copied.go")
+	if outScratch.Status != 0 || !strings.Contains(outScratch.Stdout, "func Alpha() int") {
+		t.Fatalf("nested-cwd $scratch write/read failed: status=%d out=%+v", outScratch.Status, outScratch)
+	}
+
+	// 5. $output write refusal from a nested working directory (@output/$output stays read-only):
+	// assert the exact SURVEY_PATH_ESCAPE rejection code and structured target AND confirm no file was created.
+	forbiddenPath := filepath.Join(f.OutputDir, "reach", "forbidden.txt")
+	rawWrite, writeErr := f.Call(t, t.Context(), "cd pkg && cat target.go > $output/reach/forbidden.txt")
+	var rejectCode string
+	var rejectTarget string
+	if writeErr != nil {
+		reject := toolrejection.AsToolReject(writeErr)
+		if reject == nil {
+			t.Fatalf("expected typed ToolReject for $output write, got %v", writeErr)
+		}
+		rejectCode = reject.Code
+		rejectTarget, _ = reject.Data["path"].(string)
+	} else {
+		var writeOut command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal write refusal outcome", json.Unmarshal([]byte(rawWrite), &writeOut))
+		if writeOut.Refusal == nil || writeOut.Status == 0 {
+			t.Fatalf("expected typed refusal for $output write, got outcome=%+v", writeOut)
+		}
+		rejectCode = writeOut.Refusal.Code
+		rejectTarget, _ = writeOut.Refusal.Details["path"].(string)
+	}
+	if rejectCode != "SURVEY_PATH_ESCAPE" {
+		t.Fatalf("$output write rejection code = %q, want SURVEY_PATH_ESCAPE", rejectCode)
+	}
+	if filepath.Base(rejectTarget) != "forbidden.txt" {
+		t.Fatalf("$output write rejection target = %q, want base forbidden.txt", rejectTarget)
+	}
+	if _, statErr := os.Lstat(forbiddenPath); !os.IsNotExist(statErr) {
+		t.Fatalf("$output write mutated disk: lstat(%s) = %v", forbiddenPath, statErr)
+	}
+
+	// 6. Session isolation: give a second session valid roots and a working own-output
+	// positive control, then verify it cannot read the first session's @output/reach/ view.
+	otherOutDir := t.TempDir()
+	testutil.FailErr(t, "seed other session own output", os.WriteFile(filepath.Join(otherOutDir, "own.txt"), []byte("own-ok\n"), 0o444))
+	otherTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "other-session-id", ProjectID: proj.ID},
+		Source: tools.InvocationSource{
+			Roots:        []projectroot.RootRef{rootRef},
+			ActiveRootID: "r1",
+		},
+		Host: tools.InvocationHost{
+			SessionScratchDir:  t.TempDir(),
+			SessionOutputDir:   otherOutDir,
+			SessionOutputViews: outputViews,
+		},
+	}
+	ownResolved, ownErr := projectpaths.ResolveRead(t.Context(), nil, otherTC, "@output/own.txt")
+	testutil.FailErr(t, "other session own-output positive control", ownErr)
+	ownBytes, ownReadErr := ownResolved.ReadBounded(1024)
+	testutil.FailErr(t, "read other session own-output positive control", ownReadErr)
+	if string(ownBytes) != "own-ok\n" {
+		t.Fatalf("other session own-output positive control = %q, want own-ok\\n", string(ownBytes))
+	}
+	_, isoErr := projectpaths.ResolveRead(t.Context(), nil, otherTC, pointer)
+	if reject := toolrejection.AsToolReject(isoErr); reject == nil || reject.Code != tools.CommandOutputReadUnavailableCode {
+		t.Fatalf("session isolation expected %s, got %v", tools.CommandOutputReadUnavailableCode, isoErr)
+	}
+}
+
+func TestWorkspaceManifestDeclinesUnpinnedColdGenerations(t *testing.T) {
+	for _, mode := range []string{"late_external_write", "new_epoch", "superseded_build"} {
+		t.Run(mode, func(t *testing.T) {
+			cat := sourcecatalog.New()
+			t.Cleanup(func() { _ = cat.Drain(context.Background()) })
+			root := t.TempDir()
+			sess := &api.Session{ID: "sess", ProjectID: "project"}
+			ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{SessionID: sess.ID, ProjectID: sess.ProjectID})
+			provider := workspaceManifestProvider{
+				getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
+				getRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
+					return []projectroot.RootRef{{ID: "r", Path: root}}, nil
+				},
+				currentSnapshot: func(ctx context.Context, projectID string, roots []sourcecatalog.Root) sourcecatalog.Snapshot {
+					if mode == "late_external_write" {
+						time.Sleep(5 * time.Millisecond)
+						testutil.FailErr(t, "simulate unwatched write", os.WriteFile(filepath.Join(root, "later.go"), []byte("package later\nfunc Changed(){NewCaller()}\n"), 0o600))
+					}
+					return cat.Current(ctx, projectID, roots)
+				},
+			}
+			m, ok := provider.SnapshotManifest(ctx, "r", "primary")
+			if !ok || m.AwaitFirst == nil {
+				t.Fatal("missing original cold claim")
+			}
+			if mode == "new_epoch" {
+				repochange.Advance(root)
+			}
+			if mode == "superseded_build" {
+				rootSpec := []sourcecatalog.Root{{ID: "r", Path: root}}
+				_, err := cat.Snapshot(ctx, sess.ProjectID, rootSpec)
+				testutil.FailErr(t, "settle first claim", err)
+				cat.InvalidateRoot(root)
+				_, err = cat.Snapshot(ctx, sess.ProjectID, rootSpec)
+				testutil.FailErr(t, "supersede", err)
+			}
+			if later, ok := m.AwaitFirst(ctx); ok || len(later.Files) > 0 {
+				t.Fatalf("later generation entered old claim: %+v", later)
+			}
+		})
+	}
+}
+
+func recordReachTime(t *testing.T, state string, start time.Time, first time.Duration, captures *navcapture.CaptureIndex) {
+	t.Helper()
+	elapsed := time.Since(start)
+	st := captures.Stats()
+	t.Logf("A5 language=go size=64 catalog=%s eligible=1 emitted=1 reason=none first_us=%d final_us=%d peak_bytes=%d parses=%d builds=%d",
+		state, first.Microseconds(), elapsed.Microseconds(), st.PeakBytes, st.Parses, st.BackgroundBuilds)
+}
+
+func checkInterruptedReach(t *testing.T, ctx context.Context, tc tools.ToolContext, provider workspaceManifestProvider, publisher outputReachPublisher, input sourcenav.EvaluateInput, root string) {
+	t.Helper()
+	for _, reason := range []string{"quota_cap", "stale_pin"} {
+		t.Run(reason, func(t *testing.T) {
+			var maxBytes int64
+			if reason == "quota_cap" {
+				maxBytes = 1024
+			}
+			captures := navcapture.NewCaptureIndex(nil, nil, 0, maxBytes)
+			gated := &gatedManifest{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
+			service := sourcenav.NewService(captures, gated, publisher)
+			defer service.ClearSession(input.SessionID)
+			start := time.Now()
+			pending, ok := service.Prepare(ctx, input)
+			first := time.Since(start)
+			if !ok || pending.Note.Pointer == "" || pending.Note.CoverageComplete {
+				t.Fatalf("missing cold partial on %s: %+v", reason, pending.Note)
+			}
+			service.Settle(pending, true, true)
+			hits := pending.Note.DistinctSites
+			facts := []string{"gap: " + reason}
+			if reason == "stale_pin" {
+				select {
+				case <-gated.entered:
+				case <-time.After(5 * time.Second):
+					t.Fatal("edit did not intercept blocked tail")
+				}
+				path := filepath.Join(root, "callers", "f63.go")
+				testutil.FailErr(t, "edit blocked source", os.WriteFile(path, []byte("package late\nfunc Replaced(){Compute(0);Compute(1)}\n"), 0o600))
+				close(gated.release)
+				hits = 62
+				facts = append(facts, "pending=0 skipped=1")
+			}
+			body := readGeneration(t, tc, pending.Note.Pointer, hits, false, facts...)
+			if strings.Contains(body, "f63.go:") || strings.Contains(body, "peer.go:") {
+				t.Fatal("a later edit or another root contributed evidence")
+			}
+			recordReachTime(t, reason, start, first, captures)
+			if reason == "quota_cap" && captures.Stats().PeakBytes > maxBytes {
+				t.Fatalf("quota exceeded: %+v", captures.Stats())
+			}
+		})
+	}
+}
+
+func checkUnservedReach(t *testing.T, ctx context.Context, provider workspaceManifestProvider, publisher outputReachPublisher, input sourcenav.EvaluateInput) {
+	t.Helper()
+	for _, kind := range []string{"no_reader", "no_storage", "spent", "expired", "suppressed"} {
+		t.Run(kind, func(t *testing.T) {
+			request := input
+			callCtx := ctx
+			switch kind {
+			case "no_reader":
+				callCtx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "curl" }))
+			case "no_storage":
+				request.SessionOutputDir = ""
+			case "spent":
+				meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
+				meta.Budget = guidance.NewOptionalAdvisoryBudget(10)
+				meta.Budget.Record("0123456789", false)
+				callCtx = guidance.WithAdvisoryDeliveryMeta(ctx, meta)
+			case "expired":
+				request.Observation.CaptureWorkElapsed = sourcenav.DefaultForegroundBudget
+			}
+			captures := navcapture.NewCaptureIndex(nil, nil, 0, 0)
+			service := sourcenav.NewService(captures, provider, publisher)
+			defer service.ClearSession(request.SessionID)
+			candidate, ok := service.Prepare(callCtx, request)
+			stats := captures.Stats()
+			switch kind {
+			case "spent", "expired":
+				if candidate.HasNote() || stats.Parses != 0 {
+					t.Fatalf("expired optional work continued: %+v %+v", candidate.Note, stats)
+				}
+			case "no_reader", "no_storage":
+				if candidate.Note.Pointer != "" || stats.Parses == 0 || stats.Parses > 8 {
+					t.Fatalf("unexpected deferral without authority: %+v %+v", candidate.Note, stats)
+				}
+			case "suppressed":
+				if !candidate.HasNote() || candidate.Note.Pointer == "" || stats.Parses != 0 {
+					t.Fatalf("control not admitted: %+v %+v", candidate.Note, stats)
+				}
+			}
+			if ok {
+				service.Settle(candidate, true, false)
+			}
+			if st := captures.Stats(); st.BackgroundBuilds != 0 || st.ActiveBuildBytes != 0 {
+				t.Fatalf("ineligible or suppressed navigation started work: %+v", st)
+			}
+		})
+	}
+}

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"sync"
 	"syscall"
 
@@ -118,15 +117,6 @@ func (inv *invocation) usage(word, reason string) error {
 	return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{
 		"command": inv.name(), "word": word, "expected": reason, "reason": reason, "expected_form": inv.spec.Argv,
 	}}
-}
-
-// pinOpened records the published revision of a file a domain owner opens.
-func (inv *invocation) pinOpened(resolved projectpaths.Resolved, file *os.File) error {
-	revision, ok, err := inv.owners.Revisions.PinOpened(inv.ctx, resolved, file)
-	if err != nil || !ok {
-		return err
-	}
-	return inv.recordPin(revision)
 }
 
 // platformUnavailable refuses metadata this platform cannot observe; it never

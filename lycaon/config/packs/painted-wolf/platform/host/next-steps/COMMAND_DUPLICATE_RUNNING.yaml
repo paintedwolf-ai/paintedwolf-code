@@ -1,5 +1,8 @@
 steps:
-  - tool: "command_output"
+  - tool: "recall"
+    args:
+      record:
+        view: "job.output"
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} with the existing handle to inspect progress and observe exit."
     otherwise: "Wait for the existing job's observed exit."
   - tool: "command_stop"

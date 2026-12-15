@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -36,10 +37,13 @@ type PinnedFile struct {
 	ReadBytes func(ctx context.Context) ([]byte, error)
 }
 
-// CaptureManifest is an immutable snapshot manifest binding scope, view,
+// CaptureManifest is an immutable snapshot manifest binding scope, root, view,
 // revision, enumeration completeness, and authorized files.
 type CaptureManifest struct {
+	AwaitFirst       func(context.Context) (CaptureManifest, bool)
+	RootPath         string
 	ScopeID          string
+	RootID           string
 	ViewID           string
 	Revision         uint64
 	Enumerated       bool
@@ -56,10 +60,16 @@ type ReachRequest struct {
 	ExcludeRootID  string
 	ExcludePath    string
 	ExcludeSubtree string
-	MaxFileBytes   int64
-	MaxParseFiles  int
-	AllowPrefilter bool
-	Analyzer       CaptureAnalyzer
+	// ExcludedDeclarations counts normalized names in authorized, already parsed
+	// exclusions. These contribute to ambiguity, never call rows or cache keys.
+	ExcludedDeclarations map[string]int
+	MaxFileBytes         int64
+	MaxParseFiles        int
+	// ColdParseReserve allows progressive readers to defer cold work when
+	// the batch exceeds the parse cap or a parse could starve publication.
+	ColdParseReserve time.Duration
+	AllowPrefilter   bool
+	Analyzer         CaptureAnalyzer
 }
 
 // ReachRow is one confirmed syntactic match in a pinned snapshot.
@@ -103,15 +113,17 @@ type ReachAmbiguity struct {
 
 // ReachResult is one immutable atomic generation of snapshot-bound reach facts.
 type ReachResult struct {
-	Generation    uint64
-	ScopeID       string
-	ViewID        string
-	Revision      uint64
-	Coverage      ReachCoverage
-	Ambiguity     ReachAmbiguity
-	DistinctFiles int
-	DistinctSites int
-	Rows          []ReachRow
+	ScopeGeneration uint64
+	Finished        bool
+	Generation      uint64
+	ScopeID         string
+	ViewID          string
+	Revision        uint64
+	Coverage        ReachCoverage
+	Ambiguity       ReachAmbiguity
+	DistinctFiles   int
+	DistinctSites   int
+	Rows            []ReachRow
 }
 
 // LookupReach evaluates a bounded reach query against req.Manifest, reusing
@@ -120,7 +132,7 @@ type ReachResult struct {
 func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) ReachResult {
 	var startGen uint64
 	if idx != nil {
-		startGen = idx.scopeInvalidationGen(req.Manifest.ScopeID)
+		startGen = idx.ScopeInvalidationGen(req.Manifest.ScopeID)
 	}
 	role := req.Role
 	if role == "" {
@@ -128,6 +140,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 	}
 	family := filekind.LanguageFamily(req.Language)
 	res := newInitialReachResult(req.Manifest, family, role)
+	res.ScopeGeneration = startGen
 
 	if role == ReachRoleCall && !filekind.IsCallableLanguage(req.Language) {
 		res.Coverage.NonCallableGrammar = true
@@ -146,95 +159,23 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 	prefilterReq := buildPrefilterRequirement(req.Language, req.TargetNames)
 
 	acc := newReachAccumulator(role, normTargets)
-	parsedCount := 0
+	req.addExcludedDeclarations(acc.visibleDecls, normTargets)
 	var partialReason string
 
 	if !req.Manifest.Enumerated {
 		partialReason = defaultPartialReason(req.Manifest.IncompleteReason, "manifest_incomplete")
 	}
 
-	excludePath := filepath.ToSlash(strings.TrimSpace(req.ExcludePath))
-	excludeSubtree := strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(req.ExcludeSubtree)), "/")
+	queuedMisses, partialReason, invalidated := idx.scanReachManifest(
+		ctx, startGen, req, family, maxFileBytes, prefilterReq, &res, acc, partialReason,
+	)
+	if invalidated {
+		return invalidatedReachResult(res)
+	}
 
-	for i, file := range req.Manifest.Files {
-		rel := filepath.ToSlash(strings.TrimSpace(file.Path))
-		if rel == "" || isReachFileExcluded(file.RootID, rel, req.ExcludeRootID, excludePath, excludeSubtree) {
-			continue
-		}
-
-		lang := resolvePinnedFileLanguage(rel, file.Language)
-		if filekind.LanguageFamily(lang) != family {
-			res.Coverage.ExcludedFamilyFiles++
-			continue
-		}
-		res.Coverage.EligibleFiles++
-
-		if ctx.Err() != nil {
-			if req.Manifest.Enumerated {
-				res.Coverage.PendingFiles += countRemainingEligible(req.Manifest.Files[i:], family, req.ExcludeRootID, excludePath, excludeSubtree)
-			}
-			partialReason = firstNonEmpty(partialReason, "canceled")
-			break
-		}
-		if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
-			return invalidatedReachResult(res)
-		}
-
-		if effectiveFileSize(file) > maxFileBytes {
-			res.Coverage.SkippedFiles++
-			partialReason = firstNonEmpty(partialReason, "size_cap")
-			continue
-		}
-
-		contentID, hasPin := pinnedContentIdentity(file)
-		if !hasPin {
-			res.Coverage.SkippedFiles++
-			partialReason = firstNonEmpty(partialReason, "missing_pin")
-			continue
-		}
-
-		if idx.canDischargeViaPrefilter(req.AllowPrefilter, prefilterReq, file, rel) {
-			if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
-				return invalidatedReachResult(res)
-			}
-			res.Coverage.AnalyzedFiles++
-			res.Coverage.PrefilterDischarged++
-			continue
-		}
-
-		if req.MaxParseFiles > 0 && parsedCount >= req.MaxParseFiles {
-			if req.Manifest.Enumerated {
-				res.Coverage.PendingFiles += countRemainingEligible(req.Manifest.Files[i:], family, req.ExcludeRootID, excludePath, excludeSubtree)
-			}
-			partialReason = firstNonEmpty(partialReason, "indexing")
-			break
-		}
-
-		captured, skipReason, err := idx.fetchReachFileCapture(ctx, startGen, req, file, rel, contentID, maxFileBytes)
-		if err != nil {
-			if errors.Is(err, ErrScopeInvalidated) {
-				return invalidatedReachResult(res)
-			}
-			if ctx.Err() != nil {
-				if req.Manifest.Enumerated {
-					res.Coverage.PendingFiles += countRemainingEligible(req.Manifest.Files[i:], family, req.ExcludeRootID, excludePath, excludeSubtree)
-				}
-				partialReason = firstNonEmpty(partialReason, "canceled")
-				break
-			}
-			res.Coverage.SkippedFiles++
-			partialReason = firstNonEmpty(partialReason, classifyCaptureError(err))
-			continue
-		}
-		if skipReason != "" {
-			res.Coverage.SkippedFiles++
-			partialReason = firstNonEmpty(partialReason, skipReason)
-			continue
-		}
-
-		parsedCount++
-		res.Coverage.AnalyzedFiles++
-		acc.foldCapture(file.RootID, rel, contentID, firstNonEmpty(captured.Language, lang), captured)
+	partialReason, invalidated = idx.foldQueuedReachMisses(ctx, startGen, req, maxFileBytes, queuedMisses, &res, acc, partialReason)
+	if invalidated {
+		return invalidatedReachResult(res)
 	}
 
 	if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
@@ -257,6 +198,210 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		res.Coverage.PartialReason = defaultPartialReason(partialReason, "indexing")
 	}
 	return res
+}
+
+type queuedReachMiss struct {
+	file      PinnedFile
+	rel       string
+	lang      string
+	contentID string
+}
+
+// scanReachManifest performs phase 1 of LookupReach: discharging prefilter hits
+// and folding warm cache hits before either queueing bounded cold misses
+// (MaxParseFiles > 0) or parsing cold misses inline (MaxParseFiles <= 0).
+func (idx *CaptureIndex) scanReachManifest(
+	ctx context.Context,
+	startGen uint64,
+	req ReachRequest,
+	family string,
+	maxFileBytes int64,
+	prefilterReq litprefilter.Requirement,
+	res *ReachResult,
+	acc *reachAccumulator,
+	partialReason string,
+) ([]queuedReachMiss, string, bool) {
+	excludePath := filepath.ToSlash(strings.TrimSpace(req.ExcludePath))
+	excludeSubtree := strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(req.ExcludeSubtree)), "/")
+
+	var queuedMisses []queuedReachMiss
+	if req.MaxParseFiles > 0 {
+		capHint := req.MaxParseFiles
+		if len(req.Manifest.Files) < capHint {
+			capHint = len(req.Manifest.Files)
+		}
+		queuedMisses = make([]queuedReachMiss, 0, capHint)
+	}
+
+	for i, file := range req.Manifest.Files {
+		rel := filepath.ToSlash(strings.TrimSpace(file.Path))
+		if rel == "" || isReachFileExcluded(file.RootID, rel, req.ExcludeRootID, excludePath, excludeSubtree) {
+			continue
+		}
+
+		lang := resolvePinnedFileLanguage(rel, file.Language)
+		if filekind.LanguageFamily(lang) != family {
+			res.Coverage.ExcludedFamilyFiles++
+			continue
+		}
+		res.Coverage.EligibleFiles++
+
+		if ctx.Err() != nil {
+			if req.Manifest.Enumerated {
+				res.Coverage.PendingFiles += len(queuedMisses) + countRemainingEligible(req.Manifest.Files[i:], family, req.ExcludeRootID, excludePath, excludeSubtree)
+			}
+			return nil, firstNonEmpty(partialReason, "canceled"), false
+		}
+		if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
+			return nil, partialReason, true
+		}
+
+		if effectiveFileSize(file) > maxFileBytes {
+			res.Coverage.SkippedFiles++
+			partialReason = firstNonEmpty(partialReason, "size_cap")
+			continue
+		}
+
+		contentID, hasPin := pinnedContentIdentity(file)
+		if !hasPin {
+			res.Coverage.SkippedFiles++
+			partialReason = firstNonEmpty(partialReason, "missing_pin")
+			continue
+		}
+
+		if idx.canDischargeViaPrefilter(req.AllowPrefilter, prefilterReq, file, rel) {
+			if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
+				return nil, partialReason, true
+			}
+			res.Coverage.AnalyzedFiles++
+			res.Coverage.PrefilterDischarged++
+			continue
+		}
+
+		// Warm cache hits are folded without consuming the foreground parse budget,
+		// so warm catalogs complete even under tight MaxParseFiles caps and mixed
+		// warm/cold manifests still fold cached files before cold misses spend deadline.
+		cacheKey := captureCacheKey{
+			scopeID:   req.Manifest.ScopeID,
+			rootPath:  cleanAbs(file.RootPath),
+			relPath:   rel,
+			contentID: contentID,
+		}
+		if cached, hit, hitErr := idx.lookupCached(startGen, cacheKey); hitErr != nil {
+			if errors.Is(hitErr, ErrScopeInvalidated) {
+				return nil, partialReason, true
+			}
+		} else if hit {
+			if cached.ParseIncomplete || cached.ParseFailed {
+				res.Coverage.SkippedFiles++
+				partialReason = firstNonEmpty(partialReason, "parse_failure")
+				continue
+			}
+			res.Coverage.AnalyzedFiles++
+			acc.foldCapture(file.RootID, rel, contentID, firstNonEmpty(cached.Language, lang), cached)
+			continue
+		}
+
+		// For capped foreground requests, defer up to MaxParseFiles cold misses
+		// until all available warm hits have been folded within the deadline.
+		if req.MaxParseFiles > 0 {
+			if len(queuedMisses) >= req.MaxParseFiles {
+				if req.Manifest.Enumerated {
+					res.Coverage.PendingFiles++
+				}
+				partialReason = firstNonEmpty(partialReason, "indexing")
+				continue
+			}
+			queuedMisses = append(queuedMisses, queuedReachMiss{
+				file:      file,
+				rel:       rel,
+				lang:      lang,
+				contentID: contentID,
+			})
+			continue
+		}
+
+		captured, skipReason, err := idx.fetchReachFileCapture(ctx, startGen, req, file, rel, contentID, maxFileBytes)
+		if err != nil {
+			if errors.Is(err, ErrScopeInvalidated) {
+				return nil, partialReason, true
+			}
+			if ctx.Err() != nil {
+				if req.Manifest.Enumerated {
+					res.Coverage.PendingFiles += countRemainingEligible(req.Manifest.Files[i:], family, req.ExcludeRootID, excludePath, excludeSubtree)
+				}
+				return nil, firstNonEmpty(partialReason, "canceled"), false
+			}
+			res.Coverage.SkippedFiles++
+			partialReason = firstNonEmpty(partialReason, classifyCaptureError(err))
+			continue
+		}
+		if skipReason != "" {
+			res.Coverage.SkippedFiles++
+			partialReason = firstNonEmpty(partialReason, skipReason)
+			continue
+		}
+
+		res.Coverage.AnalyzedFiles++
+		acc.foldCapture(file.RootID, rel, contentID, firstNonEmpty(captured.Language, lang), captured)
+	}
+
+	return queuedMisses, partialReason, false
+}
+
+func (idx *CaptureIndex) foldQueuedReachMisses(
+	ctx context.Context,
+	startGen uint64,
+	req ReachRequest,
+	maxFileBytes int64,
+	queued []queuedReachMiss,
+	res *ReachResult,
+	acc *reachAccumulator,
+	partialReason string,
+) (string, bool) {
+	deadline, limited := ctx.Deadline()
+	for j, miss := range queued {
+		if ctx.Err() != nil {
+			if req.Manifest.Enumerated {
+				res.Coverage.PendingFiles += len(queued) - j
+			}
+			return firstNonEmpty(partialReason, "canceled"), false
+		}
+		if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
+			return partialReason, true
+		}
+
+		if req.ColdParseReserve > 0 && (res.Coverage.PendingFiles > 0 || (limited && time.Until(deadline) <= req.ColdParseReserve)) {
+			if req.Manifest.Enumerated {
+				res.Coverage.PendingFiles += len(queued) - j
+			}
+			return firstNonEmpty(partialReason, "indexing"), false
+		}
+		captured, skipReason, err := idx.fetchReachFileCapture(ctx, startGen, req, miss.file, miss.rel, miss.contentID, maxFileBytes)
+		if err != nil {
+			if errors.Is(err, ErrScopeInvalidated) {
+				return partialReason, true
+			}
+			if ctx.Err() != nil {
+				if req.Manifest.Enumerated {
+					res.Coverage.PendingFiles += len(queued) - j
+				}
+				return firstNonEmpty(partialReason, "canceled"), false
+			}
+			res.Coverage.SkippedFiles++
+			partialReason = firstNonEmpty(partialReason, classifyCaptureError(err))
+			continue
+		}
+		if skipReason != "" {
+			res.Coverage.SkippedFiles++
+			partialReason = firstNonEmpty(partialReason, skipReason)
+			continue
+		}
+
+		res.Coverage.AnalyzedFiles++
+		acc.foldCapture(miss.file.RootID, miss.rel, miss.contentID, firstNonEmpty(captured.Language, miss.lang), captured)
+	}
+	return partialReason, false
 }
 
 func newInitialReachResult(manifest CaptureManifest, family string, role ReachRole) ReachResult {
@@ -408,6 +553,17 @@ func classifyCaptureError(err error) string {
 		return "size_cap"
 	default:
 		return "missing_pin"
+	}
+}
+
+func (req ReachRequest) addExcludedDeclarations(counts map[string]int, targets map[string]string) {
+	if (req.ExcludePath == "" && req.ExcludeSubtree == "") || (req.Role != "" && req.Role != ReachRoleCall) {
+		return
+	}
+	for name, count := range req.ExcludedDeclarations {
+		if _, ok := targets[name]; ok && count > 0 {
+			counts[name] = count
+		}
 	}
 }
 

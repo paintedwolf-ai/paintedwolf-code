@@ -311,11 +311,11 @@ func (idx *CaptureIndex) InvalidateScope(scopeID string) {
 	}
 }
 
-// scopeInvalidationGen returns the current local invalidation generation for
+// ScopeInvalidationGen returns the current local invalidation generation for
 // scopeID. Snapshot/content pins establish file identity; generation equality
 // only proves InvalidateScope has not revoked scopeID and never proves
 // filesystem freshness.
-func (idx *CaptureIndex) scopeInvalidationGen(scopeID string) uint64 {
+func (idx *CaptureIndex) ScopeInvalidationGen(scopeID string) uint64 {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 	return idx.scopeInvalidationGens[scopeID]
@@ -325,7 +325,26 @@ func (idx *CaptureIndex) isScopeFenced(scopeID string, expectedGen uint64) bool 
 	if idx == nil {
 		return false
 	}
-	return idx.scopeInvalidationGen(scopeID) != expectedGen
+	return idx.ScopeInvalidationGen(scopeID) != expectedGen
+}
+
+// lookupCached returns an already-cached capture for key without counting
+// against foreground parse budgets, fenced against concurrent InvalidateScope.
+func (idx *CaptureIndex) lookupCached(expectedGen uint64, key captureCacheKey) (FileCapture, bool, error) {
+	if idx == nil {
+		return FileCapture{}, false, nil
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if idx.scopeInvalidationGens[key.scopeID] != expectedGen {
+		return FileCapture{}, false, ErrScopeInvalidated
+	}
+	if elem := idx.entries[key]; elem != nil {
+		idx.hits++
+		idx.order.MoveToFront(elem)
+		return cloneFileCapture(elem.Value.(*captureCacheEntry).capture), true, nil
+	}
+	return FileCapture{}, false, nil
 }
 
 // lookupOrParse returns cached captures for key or runs analyzer once under

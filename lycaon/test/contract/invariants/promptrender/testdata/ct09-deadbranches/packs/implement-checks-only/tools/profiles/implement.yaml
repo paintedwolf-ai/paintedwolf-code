@@ -36,7 +36,6 @@ tools:
   page_close: true
   terminal_open: sticky
   terminal_send: true
-  terminal_read: true
   terminal_snapshot: true
   terminal_close: sticky
   held_result: true
@@ -46,3 +45,5 @@ deny_tools:
   - plan_from_blueprint
   - state_*
 wait_conditions: [process_done, http_ready, port_ready]
+recall_views:
+  - terminal.output

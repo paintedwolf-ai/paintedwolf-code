@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -30,19 +31,22 @@ type terminalOpenArgs struct {
 
 // OpenResult is the terminal_open payload with a reference-bearing command.
 type OpenResult struct {
-	ID       string                  `json:"id"`
-	Command  string                  `json:"command,omitempty"`
-	Running  bool                    `json:"running"`
-	Observe  terminalObserveMode     `json:"observe"`
-	Surface  string                  `json:"surface,omitempty"`
-	State    *terminalSnapshotState  `json:"state,omitempty"`
-	Snapshot *terminalSnapshotGrid   `json:"snapshot,omitempty"`
-	Coverage *terminalScreenCoverage `json:"coverage,omitempty"`
-	Delta    *TerminalReadResult     `json:"delta,omitempty"`
-	Caption  string                  `json:"caption,omitempty"`
-	Mime     string                  `json:"mime,omitempty"`
-	Width    int                     `json:"width,omitempty"`
-	Height   int                     `json:"height,omitempty"`
+	ID              string                     `json:"id"`
+	Command         string                     `json:"command,omitempty"`
+	Running         bool                       `json:"running"`
+	OutputPath      string                     `json:"output_path,omitempty"`
+	ShellOutputPath string                     `json:"shell_output_path,omitempty"`
+	NextRequest     *recall.RecordContinuation `json:"next_request,omitempty"`
+	Observe         terminalObserveMode        `json:"observe"`
+	Surface         string                     `json:"surface,omitempty"`
+	State           *terminalSnapshotState     `json:"state,omitempty"`
+	Snapshot        *terminalSnapshotGrid      `json:"snapshot,omitempty"`
+	Coverage        *terminalScreenCoverage    `json:"coverage,omitempty"`
+	Delta           *TerminalReadResult        `json:"delta,omitempty"`
+	Caption         string                     `json:"caption,omitempty"`
+	Mime            string                     `json:"mime,omitempty"`
+	Width           int                        `json:"width,omitempty"`
+	Height          int                        `json:"height,omitempty"`
 	confine.Report
 	toolcontract.LaunchDrafts
 	Receipt *surveyreceipt.Receipt `json:"receipt,omitempty"`
@@ -164,8 +168,17 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			hosts := egressLease.Close(ledgerCtx)
 			tools.RecordMediatedEgress(ledgerCtx, tctx, OpenToolName, hosts)
 		})
+		outputPath, _ := bg.OutputPathForHandle(tctx.Identity.SessionID, handle)
 		outPayload := OpenResult{
 			ID: handle, Command: canonicalCommandEcho(tctx), Running: true,
+			OutputPath:      outputPath,
+			ShellOutputPath: tools.ShellOutputPath(ctx, tctx, outputPath, "terminal.txt"),
+			NextRequest: &recall.RecordContinuation{
+				Record: recall.RecordRequest{
+					View:   "terminal.output",
+					Params: map[string]any{"id": handle},
+				},
+			},
 			Observe: in.Observe, Report: report, LaunchDrafts: drafts,
 		}
 		switch in.Observe {

@@ -531,7 +531,12 @@ UNION
 SELECT DISTINCT r.project_id, r.rel_path
 FROM compaction_spill_refs r
 JOIN tree t ON t.id = r.session_id
-ORDER BY r.project_id, r.rel_path;
+UNION
+SELECT DISTINCT o.project_id, o.blob_rel_path AS rel_path
+FROM invocation_outcomes o
+JOIN tree t ON t.id = o.session_id
+WHERE o.blob_rel_path <> ''
+ORDER BY project_id, rel_path;
 
 -- name: ListSessionSpillRefsFromOrd :many
 SELECT DISTINCT r.project_id, r.rel_path
@@ -547,6 +552,12 @@ SELECT (
 ) + (
     SELECT COUNT(*) FROM compaction_spill_refs cref
     WHERE cref.project_id = sqlc.arg(target_project_id) AND cref.rel_path = sqlc.arg(target_rel_path)
+) + (
+    SELECT COUNT(*) FROM session_output_views vref
+    WHERE vref.project_id = sqlc.arg(target_project_id) AND vref.blob_rel_path = sqlc.arg(target_rel_path)
+) + (
+    SELECT COUNT(*) FROM invocation_outcomes oref
+    WHERE oref.project_id = sqlc.arg(target_project_id) AND oref.blob_rel_path = sqlc.arg(target_rel_path)
 ) AS count;
 
 

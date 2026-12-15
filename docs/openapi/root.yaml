@@ -905,12 +905,6 @@ components:
       $ref: components/schemas/debug.yaml#/components/schemas/DenPerfEvent
     DenPerfEventsRequest:
       $ref: components/schemas/debug.yaml#/components/schemas/DenPerfEventsRequest
-    SummarizeAnchor:
-      $ref: components/schemas/summarize.yaml#/components/schemas/SummarizeAnchor
-    SummarizeNextAction:
-      $ref: components/schemas/summarize.yaml#/components/schemas/SummarizeNextAction
-    SummarizeResponse:
-      $ref: components/schemas/summarize.yaml#/components/schemas/SummarizeResponse
     TokenTotals:
       $ref: components/schemas/cost.yaml#/components/schemas/TokenTotals
     LegStatus:

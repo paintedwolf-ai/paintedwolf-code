@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -71,6 +72,16 @@ func (a RoundAuthority) toolContext(base tools.ToolContext) tools.ToolContext {
 	}
 	base.Source.AskMode = a.Mode == api.SessionModeAsk
 	base.Source.ReadOnly = a.ReadOnly
+	prevAuth := base.Host.AuthorizeScratchWrite
+	base.Host.AuthorizeScratchWrite = func(ctx context.Context, dest scratchexport.Destination) error {
+		if a.ReadOnly || a.Mode != api.SessionModeAgent {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		if prevAuth == nil {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		return prevAuth(ctx, dest)
+	}
 	return base
 }
 

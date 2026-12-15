@@ -47,6 +47,7 @@ type PythonExecutionResponse struct {
 	Stderr                   string
 	StopCode                 string
 	StopMsg                  string
+	StopReject               *toolrejection.ToolReject
 	RedirectSecretReferences []string
 	SecretRequestPosition    string
 }
@@ -178,6 +179,20 @@ func runManagedPython(
 		if _, werr := io.WriteString(streams.Error, resp.Stderr); werr != nil {
 			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}, werr
 		}
+	}
+	if resp.StopReject != nil {
+		reject := resp.StopReject
+		if reject.Data == nil {
+			reject.Data = map[string]any{}
+		}
+		if _, hasCmd := reject.Data["command"]; !hasCmd {
+			reject.Data["command"] = cmdName
+		}
+		result := refusedResult(reject.Code)
+		if n, ok := reject.Data["prior_completed_effects"].(int); ok && n > 0 {
+			result.EffectCertainty = toolcontract.EffectCompleted
+		}
+		return result, reject
 	}
 	if resp.StopCode != "" {
 		facts := map[string]any{

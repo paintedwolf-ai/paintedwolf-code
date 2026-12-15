@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/contentblob"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -42,6 +43,51 @@ func (e *sqlEvidence) MintWatchMatchReceiptTx(ctx context.Context, tx *sql.Tx, s
 	}
 	rec := evidence.NewWatchMatchRecord(ordinal, delivered)
 	if _, err := writeEvidenceRecord(ctx, qtx, e.core.dataDir, sessionID, projectID, rec); err != nil {
+		return "", err
+	}
+	return rec.Handle, nil
+}
+
+// CommitAdvisoryDetail persists screened overflow detail for an optional inline
+// post-invoke advisory as a window-readable evidence record bound to sessionID.
+func (e *sqlEvidence) CommitAdvisoryDetail(ctx context.Context, sessionID, projectID, sourceTool, detail string, truncated bool) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if e == nil || e.core == nil {
+		return "", fmt.Errorf("session: advisory detail commit requires store")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return "", fmt.Errorf("session: advisory detail commit requires session_id")
+	}
+	unlock := e.core.lockMutation(sessionID)
+	defer unlock()
+	release := bloblifecycle.AcquirePublication(e.core.dataDir)
+	defer release()
+
+	tx, err := e.core.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	qtx := e.core.queries.WithTx(tx)
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		projectID, err = qtx.GetSessionProjectID(ctx, sessionID)
+		if err != nil {
+			return "", fmt.Errorf("resolve advisory detail project: %w", err)
+		}
+	}
+	ordinal, err := nextEvidenceOrdinal(ctx, qtx, sessionID, evidence.KindAdvisoryDetail)
+	if err != nil {
+		return "", err
+	}
+	rec := evidence.NewAdvisoryDetailRecord(ordinal, sourceTool, detail, truncated)
+	if _, err := writeEvidenceRecord(ctx, qtx, e.core.dataDir, sessionID, projectID, rec); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
 		return "", err
 	}
 	return rec.Handle, nil

@@ -7,7 +7,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session/profiles"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -123,6 +125,46 @@ func (m *Service) bindExecutionContext(ctx context.Context, sess *api.Session, p
 		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
 		tctx.Host.Databases = m.workspace.DatabaseFrame(ctx, sess, tctx.ProfileID())
+		tctx.Host.SessionScratchExportMetaDir = directories.ExportMeta
+		tctx.Host.SessionOutputViews = m.outputViews
+		if m.sourceNavDisabled != nil {
+			tctx.Host.SourceNavDisabled = m.sourceNavDisabled(ctx, tctx.Identity.SessionID)
+		}
+		if directories.Scratch != "" && directories.ExportMeta != "" {
+			tctx.Host.ScratchExport = m.scratchExport
+			// Always install an explicit write-door authorizer (never nil):
+			// verify root effective mode dynamically via sessionStore (not just
+			// the local session row) so a worker under an Ask root is denied
+			// even if its own row says Agent.
+			sessionID := ""
+			if sess != nil {
+				sessionID = sess.ID
+			}
+			sessionStore := m.sessionStore
+			tctx.Host.AuthorizeScratchWrite = func(authCtx context.Context, _ scratchexport.Destination) error {
+				if sessionID == "" || sessionStore == nil {
+					return scratchexport.ErrWriteNotAuthorized
+				}
+				if resolver, ok := sessionStore.(interface {
+					ResolveEffectiveMode(context.Context, string) (sessionstore.RootAuthority, error)
+				}); ok && resolver != nil {
+					rootAuth, authErr := resolver.ResolveEffectiveMode(authCtx, sessionID)
+					if authErr != nil || rootAuth.RootSessionID == "" || rootAuth.Mode != api.SessionModeAgent {
+						return scratchexport.ErrWriteNotAuthorized
+					}
+					return nil
+				}
+				rootID := sessiontree.RootID(authCtx, sessionStore, sessionID)
+				if rootID == "" {
+					return scratchexport.ErrWriteNotAuthorized
+				}
+				rootSess, rootErr := sessionStore.Get(authCtx, rootID)
+				if rootErr != nil || rootSess == nil || rootSess.Mode != api.SessionModeAgent {
+					return scratchexport.ErrWriteNotAuthorized
+				}
+				return nil
+			}
+		}
 	}
 	m.attachRepoSizeFact(ctx, &tctx)
 	m.AttachSkillReadRoots(ctx, sess, profileID, machine, &tctx)

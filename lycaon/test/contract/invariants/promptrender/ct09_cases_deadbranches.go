@@ -22,10 +22,21 @@ func deadBranchCases() []hoststate.CustomizationCase {
 		// with worker_history, a surface card that may only edit, and a
 		// rootless orchestrate turn without task.
 		ownCoordinatorProfile("coordinator-without-landing", pendingOverlaySeed(), investigateAllLoadedSeed(), rootlessOrchestrateSeed()),
-		// Previews and runs checks without worker_history, restores or
-		// dispatch: the inspect arm without worker_history, and a card that
-		// may only run.
-		ownCoordinatorProfile("coordinator-preview-only", pendingOverlaySeed()),
+		// Previews and runs checks without worker_history, source_history,
+		// read_review, restores or dispatch: the inspect arm without
+		// worker_history, a card that may only run, attached-git consent
+		// without source.history, and review adjudication / active-workflow /
+		// security-challenge without workflow.review.
+		ownCoordinatorProfileWith("coordinator-preview-only", func() ([]hoststate.CustomizationSeed, error) {
+			reviewAdjudicate, err := securitySurveyPhaseSeeds("claims")
+			if err != nil {
+				return nil, err
+			}
+			return append([]hoststate.CustomizationSeed{
+				pendingOverlaySeed(),
+				ambientSeed(api.SessionPostureBuild, hoststate.WorkflowAmbientIdle, hoststate.RootsDualNonGitFirst, hoststate.LoadingFloorOnly),
+			}, reviewAdjudicate...), nil
+		}),
 		// Restores files and dispatches without verify or mutating command: a
 		// surface card that may edit and dispatch without running commands.
 		ownCoordinatorProfile("coordinator-edit-and-dispatch", investigateAllLoadedSeed()),
@@ -63,9 +74,43 @@ func deadBranchCases() []hoststate.CustomizationCase {
 		ownCoordinatorProfileWith("coordinator-secplan-c", func() ([]hoststate.CustomizationSeed, error) {
 			return securitySurveyPhaseSeeds("plan", "execute")
 		}),
+		ownCoordinatorProfileWith("coordinator-no-scan-views", func() ([]hoststate.CustomizationSeed, error) {
+			surveySeeds, err := securitySurveyPhaseSeeds("claims")
+			if err != nil {
+				return nil, err
+			}
+			return append([]hoststate.CustomizationSeed{
+				{
+					Mode: api.SessionModeAgent, Posture: api.SessionPostureBuild, Workflow: hoststate.WorkflowActivePhase,
+					SurfaceID: "implement_routing", Roots: hoststate.RootsSingleGit, Loading: hoststate.LoadingFloorOnly,
+				},
+				{
+					Mode: api.SessionModeAgent, Posture: api.SessionPostureBuild, Workflow: hoststate.WorkflowActivePhase,
+					SurfaceID: "await_host", Roots: hoststate.RootsSingleGit, Loading: hoststate.LoadingFloorOnly,
+				},
+			}, surveySeeds...), nil
+		}),
+		{
+			ID: "own-explore-readonly-scan-list-only", Packs: []string{deadBranchFixture("packs", "explore-readonly-scan-list-only")},
+			Own:          map[string]string{"tools/profiles/explore_readonly": "fixture/explore-readonly-scan-list-only"},
+			WorkerAgents: []string{"security-reviewer"},
+			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
+		},
+		{
+			ID: "own-explore-readonly-recall-deferred", Packs: []string{deadBranchFixture("packs", "explore-readonly-recall-deferred")},
+			Own:          map[string]string{"tools/profiles/explore_readonly": "fixture/explore-readonly-recall-deferred"},
+			WorkerAgents: []string{"security-reviewer"},
+			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
+		},
 		{
 			ID: "own-implement-terminal-on-request", Packs: []string{deadBranchFixture("packs", "implement-terminal-on-request")},
 			Own:          map[string]string{"tools/profiles/implement": "fixture/implement-terminal-on-request"},
+			WorkerAgents: []string{"implementer"},
+			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
+		},
+		{
+			ID: "own-implement-no-output-views", Packs: []string{deadBranchFixture("packs", "implement-no-output-views")},
+			Own:          map[string]string{"tools/profiles/implement": "fixture/implement-no-output-views"},
 			WorkerAgents: []string{"implementer"},
 			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
 		},
