@@ -500,6 +500,12 @@
       "emit": "guard:command_operation_admission",
       "summary": "This operation{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %} is outside {% if paintedwolf.tool_profile %}profile **{{ paintedwolf.tool_profile }}**{% else %}the active permission profile{% endif %}."
     },
+    "COMMAND_OPTION_FILE_CHANGED": {
+      "branch_instruction": "Review the changed option file and retry the command",
+      "category": "recoverable",
+      "emit": "guard:command_option_file_changed",
+      "summary": "`{{ tool }}()` refused to run because its bound option file changed after approval."
+    },
     "COMMAND_OPTION_UNSUPPORTED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",

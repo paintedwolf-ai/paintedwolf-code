@@ -34,15 +34,16 @@ func (e entry) file() bool { return e.stat.Mode.IsRegular() }
 
 // Every listed name charges traversal_visits before read filtering.
 type walker struct {
-	inv       *invocation
-	visited   int64
-	maximum   int64
-	filters   map[string]sandbox.ReadFilter
-	roots     map[string]*fseffect.ReadRoot
-	worktrees *worktreeIdentityMemo
-	lazy      bool
-	work      discoveryWork
-	held      int64
+	inv            *invocation
+	visited        int64
+	logicalVisited int64
+	maximum        int64
+	filters        map[string]sandbox.ReadFilter
+	roots          map[string]*fseffect.ReadRoot
+	worktrees      *worktreeIdentityMemo
+	lazy           bool
+	work           discoveryWork
+	held           int64
 }
 
 func newWalker(inv *invocation) *walker {
@@ -130,8 +131,28 @@ func (w *walker) readRootFor(e entry) *fseffect.ReadRoot {
 
 func (w *walker) visit() error {
 	w.visited++
-	if w.maximum > 0 && w.visited > w.maximum {
-		return tools.CommandLimitExceeded("traversal_visits", w.maximum, w.visited)
+	w.logicalVisited++
+	if w.maximum > 0 && w.logicalVisited > w.maximum {
+		return tools.CommandLimitExceeded("traversal_visits", w.maximum, w.logicalVisited)
+	}
+	return nil
+}
+
+// visitPhysical records a physically inspected candidate from an indexed plan
+// whose logical traversal_visits budget is accounted for separately.
+func (w *walker) visitPhysical() {
+	w.visited++
+}
+
+// chargeLogical accounts for logical traversal_visits consumed by an indexed
+// subtree without inflating physical entry telemetry.
+func (w *walker) chargeLogical(n int64) error {
+	if n <= 0 {
+		return nil
+	}
+	w.logicalVisited += n
+	if w.maximum > 0 && w.logicalVisited > w.maximum {
+		return tools.CommandLimitExceeded("traversal_visits", w.maximum, w.logicalVisited)
 	}
 	return nil
 }
@@ -245,13 +266,13 @@ func (w *walker) readChildren(dir entry, follow bool, opened *projectpaths.Bound
 
 	maximum := 0
 	if w.maximum > 0 {
-		maximum = int(max(1, w.maximum-w.visited))
+		maximum = int(max(1, w.maximum-w.logicalVisited))
 	}
 	names, err := opened.Names(projectpaths.DirectoryNames{Maximum: maximum, IncludeHidden: true})
 	if err != nil {
 		var exceeded *projectpaths.DirectoryEntriesLimitError
 		if errors.As(err, &exceeded) {
-			w.visited = w.maximum
+			w.logicalVisited = w.maximum
 			return nil, w.visit()
 		}
 		return nil, err

@@ -279,13 +279,13 @@ func TestEffectModesFollowTheCatalog(t *testing.T) {
 		{[]string{"find", ".", "-exec", "printf", "{}", ";", "-delete"}, "-delete"},
 		{[]string{"tree", "-L", "2"}, "always"},
 	} {
-		prepared, err := h.owners.Prepare(mustPaths(t, h), h.dispatch, requestFor(h, c.argv...))
+		prepared, err := h.owners.Prepare(t.Context(), mustPaths(t, h), h.dispatch, requestFor(h, c.argv...))
 		testutil.FailErr(t, "prepare", err)
 		if got := EffectMode(prepared.Argv); got != c.mode || !modes[prepared.Argv.Command+" "+got] {
 			t.Fatalf("%v mode %q, want catalogued %q", c.argv, got, c.mode)
 		}
 	}
-	if !slices.Equal(h.owners.Commands(), []string{"find", "grep", "readtags", "rg", "tree"}) {
+	if !slices.Equal(h.owners.Commands(), []string{"find", "fzf", "grep", "readtags", "rg", "tree"}) {
 		t.Fatalf("commands %v", h.owners.Commands())
 	}
 }

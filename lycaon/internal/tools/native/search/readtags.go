@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -83,6 +84,15 @@ func runReadtags(inv *invocation) error {
 		return err
 	}
 
+	var preNegotiated *commandprogram.TypedPipeSender
+	if opts.projectTags && opts.list && !opts.listPseudo && !opts.withPseudo && !opts.canonicalize && !opts.absoluteInput && filterAST == nil && sorterAST == nil && formatterAST == nil {
+		sender, handled, pipeErr := tryReadtagsPreloadTypedPipeline(inv, opts)
+		if pipeErr != nil || handled {
+			return pipeErr
+		}
+		preNegotiated = sender
+	}
+
 	var pf *parsedTagFile
 	if opts.projectTags {
 		pf, err = loadProjectTags(inv, opts, ledger)
@@ -90,6 +100,9 @@ func runReadtags(inv *invocation) error {
 		pf, err = loadConcreteTags(inv, opts, ledger)
 	}
 	if err != nil {
+		if preNegotiated != nil {
+			preNegotiated.Decline("load_error")
+		}
 		return err
 	}
 
@@ -111,9 +124,33 @@ func runReadtags(inv *invocation) error {
 
 	selected, err := selectAndTransformTags(pf, opts, ledger)
 	if err != nil {
+		if preNegotiated != nil {
+			preNegotiated.Decline("select_error")
+		}
 		return err
 	}
 
+	// When streaming generated project tags into a private fzf pipe without
+	// custom postprocessors, attempt typed field/subsequence pushdown.
+	if opts.projectTags && !opts.listPseudo && !opts.withPseudo && filterAST == nil && sorterAST == nil && formatterAST == nil {
+		handled, pipeErr := tryReadtagsTypedPipeline(inv, opts, selected, ledger, preNegotiated)
+		if pipeErr != nil || handled {
+			return pipeErr
+		}
+	} else if preNegotiated != nil {
+		preNegotiated.Decline("ineligible_options")
+	}
+	return emitReadtagsResults(inv, opts, limits, ledger, selected, filterAST, sorterAST, formatterAST)
+}
+
+func emitReadtagsResults(
+	inv *invocation,
+	opts readtagsOptions,
+	limits readtagsExprLimits,
+	ledger *rtMemoryLedger,
+	selected []tagEntry,
+	filterAST, sorterAST, formatterAST *rtExpr,
+) error {
 	var engine textsearch.POSIXEngine
 	if filterAST != nil || sorterAST != nil || formatterAST != nil {
 		engine = textsearch.POSIXEngine{Limits: inv.owners.regex}
