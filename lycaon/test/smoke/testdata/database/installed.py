@@ -1,39 +1,96 @@
-"""Exercise the candidate's isolated credential variant with its native guest."""
+"""Run a disposable, offline database journey against a staged native guest."""
+import argparse
+import json
 import os
 import shutil
+import signal
 import subprocess
-import sys
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from smoke_journey import exercise, require
+from smoke_journey import exercise, require, terminate
+
+
+def digest(f):
+    with f.open("rb") as stream:
+        result = sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(chunk)
+        return result.hexdigest()
 
 
 def inventory(folder):
-    return {f.relative_to(folder): sha256(f.read_bytes()).hexdigest()
-            for f in folder.rglob("*") if f.is_file()}
+    return {f.relative_to(folder): digest(f) for f in folder.rglob("*") if f.is_file()}
 
 
-def main(exe, payload):
-    root = exe.parent
-    core = root / "pw-document-core"
-    shutil.copy2(Path(os.environ["LYCAON_DOCUMENT_CORE_BINARY"]), core)
-    shutil.copytree("lycaon/config", root / "config")
+def go(*args):
+    return subprocess.check_output(["go", *map(str, args)], cwd="lycaon", text=True).strip()
+
+
+def identify(binary, tags):
+    info = json.loads(go("version", "-m", "-json", binary))
+    settings = {item["Key"]: item["Value"] for item in info["Settings"]}
+    require(settings["-tags"] == tags and info["Path"] == "github.com/lycaon/lycaon/cmd/lycaon",
+            "unexpected engine variant")
+    print("engine", settings["GOOS"], settings["GOARCH"], tags, digest(binary), flush=True)
+    return settings["GOOS"], settings["GOARCH"], info["GoVersion"], info["Deps"]
+
+
+def baseline(exe, root):
+    # No serve, keychain or user state for the shipping executable.
+    output = subprocess.check_output([str(exe), "diagnostics", "schema-baseline"], cwd=root,
+                                     env={"HOME": str(root), "PATH": str(root), "GOPROXY": "off"})
+    return json.loads(output)
+
+
+def run(root, core, payload, shipping):
     engine = root / "engine-root"
-    shutil.copytree("schemas", engine / "schemas")
-    shutil.copytree("lycaon-den/src-tauri/engine-root/gitengine", engine / "gitengine")
-    guest = payload / "portable-python"
+    if payload is None:
+        require(shipping is None, "candidate requires the staged payload")
+        payload = engine
+        subprocess.run(["bash", "scripts/portable-python/stage-bundled.sh", "--root", str(engine)], check=True)
+        shutil.copytree("lycaon-den/src-tauri/engine-root/gitengine", engine / "gitengine")
+    elif payload != engine:
+        shutil.copytree(payload / "portable-python", engine / "portable-python")
+        shutil.copytree(payload / "gitengine", engine / "gitengine")
+    shutil.copytree(payload / "schemas" if shipping else Path("schemas"), engine / "schemas")
+    shutil.copytree("lycaon/config", root / "config")
+    shutil.copy2(core, root / "pw-document-core")
+    print("document", digest(core), flush=True)
+
+    identity = go("run", "./cmd/portable-python-artifact", "-mode", "identity")
+    require(identity, "missing native engine identity")
+    go("run", "./cmd/portable-python-artifact", "-mode", "verify-bundle",
+       "-root", engine, "-build-identity", identity)
+    guest = engine / "portable-python"
     expected = inventory(guest)
     require(expected and all((guest / part).is_dir() for part in ("engine", "image")), "missing native guest")
-    if payload != engine:
-        shutil.copytree(guest, engine / "portable-python")
-    print("candidate", sha256(exe.read_bytes()).hexdigest(), "document", sha256(core.read_bytes()).hexdigest(),
-          "guest files", len(expected), flush=True)
+    print("installed guest files", len(expected), flush=True)
+
+    exe = root / "pw"
+    tags = "paintedwolf_release,paintedwolf_performance"
+    go("build", "-tags=" + tags, "-ldflags=-X github.com/lycaon/lycaon/internal/pythonruntime.engineBuildIdentityBase64=" + identity,
+       "-o", exe, "./cmd/lycaon")
+    isolated = identify(exe, tags)
+    if shipping:
+        require(identify(shipping, "paintedwolf_release") == isolated, "isolated dependencies differ")
+        current = baseline(shipping, root)
+        require(current and current == baseline(exe, root), "isolated schema baseline differs")
     subprocess.run([str(exe), "diagnostics", "document-core"], cwd=root, check=True,
                    env={"HOME": str(root), "PATH": str(root)})
     exercise(root, exe, installed=True)
-    require(inventory(engine / "portable-python") == expected, "installed guest changed")
+    require(inventory(guest) == expected, "installed guest changed")
 
 
 if __name__ == "__main__":
-    main(*(Path(arg).resolve(strict=True) for arg in sys.argv[1:]))
+    signal.signal(signal.SIGTERM, terminate)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--core", required=True, type=Path)
+    parser.add_argument("--payload")
+    parser.add_argument("--shipping", type=Path)
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix="pw-installed-") as directory:
+        run(Path(directory).resolve(), args.core.resolve(strict=True),
+            Path(args.payload).resolve(strict=True) if args.payload else None,
+            args.shipping.resolve(strict=True) if args.shipping else None)
