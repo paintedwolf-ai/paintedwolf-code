@@ -4646,61 +4646,10 @@ func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pe
 	return pick
 }
 
-// pc11TrimCanonicalTailForView mirrors snapshot_projection.go:278,285-287 +
-// canonical_window.go:114-150 + working_set.go:382-393 (trimCanonicalTailWithLimit
-// with viewTailStop(covered, alloc) + PreserveRequestIntent) for APPLY_VIEW's
-// holdWorkingSetWithAdvance on the bounded canonical tail.
-func pc11TrimCanonicalTailForView(
-	canonTurns []pc11HistTurn,
-	coveredOrd, maxRows, allocRows, allocTokens, pendingRows, pendingTokens, pendingBytes int,
-) []pc11HistTurn {
-	if len(canonTurns) == 0 {
-		return nil
-	}
-	allocBytes := min(4<<20, allocTokens*4)
-	if pendingBytes <= 0 && pendingTokens > 0 {
-		pendingBytes = pendingTokens * 4
-	}
-	rowsCount, usedTokens, usedBytes := pendingRows, pendingTokens, pendingBytes
-	settled := rowsCount > allocRows || usedTokens > allocTokens || usedBytes > allocBytes
-	admittedStart := len(canonTurns)
-	hasProtected := false
-	for i := len(canonTurns) - 1; i >= 0; i-- {
-		t := canonTurns[i]
-		tEndOrd := t.startOrd + max(1, t.rows) - 1
-		if i < len(canonTurns)-1 || pendingRows > 0 {
-			if coveredOrd > 0 && tEndOrd <= coveredOrd && settled {
-				break
-			}
-			if maxRows > 0 && rowsCount+t.rows > maxRows {
-				break
-			}
-		}
-		admittedStart = i
-		rowsCount += t.rows
-		usedTokens += t.driverTokens()
-		usedBytes += t.driverBytes()
-		if t.isProtectedIntent {
-			hasProtected = true
-		}
-		settled = settled || rowsCount > allocRows || usedTokens > allocTokens || usedBytes > allocBytes || t.isProtectedIntent
-	}
-	tail := append([]pc11HistTurn(nil), canonTurns[admittedStart:]...)
-	if !hasProtected {
-		for i := len(canonTurns) - 1; i >= 0; i-- {
-			if canonTurns[i].isProtectedIntent {
-				tail = append([]pc11HistTurn{canonTurns[i]}, tail...)
-				break
-			}
-		}
-	}
-	return tail
-}
-
-// pc11ResolveWorkingSetStartOrd mirrors compaction.go:322 + working_set.go:211-220 +
-// stable_cutoff.go:388-412 on the provided history slice (loadCompactionPage's
-// view-seeded originals for BG_PAGE, or trimCanonicalTailWithLimit's tail for
-// APPLY_VIEW) plus the step's pending rows, starting from heldWorkOrd.
+// pc11ResolveWorkingSetStartOrd mirrors compaction.go:57-61,322 (loadCompactionPage)
+// and projection.go:256-289 + stable_cutoff.go:388-412 (applyViewWithSnapshot's
+// holdWorkingSet) on the supplied history slice plus the step's pending rows,
+// starting from heldWorkOrd (0 after cutoffViewChanged or cutoffRebuilt).
 func pc11ResolveWorkingSetStartOrd(turns []pc11HistTurn, heldWorkOrd, nextOrd, pendingRows, pendingTokens, pendingBytes, allocRows, allocTokens int) int {
 	if len(turns) <= 1 {
 		return heldWorkOrd
@@ -5252,7 +5201,6 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	})
 
 	var histTurns []pc11HistTurn
-	var canonTurns []pc11HistTurn // uncompacted durable transcript (compaction.go:322 originals)
 	curHistDriver := 0
 	curHistCap := 0
 	curHistMin := 0
@@ -5488,6 +5436,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					rows:             pc11CompactionReplacementRows,
 					isSummary:        true,
 				}
+				prePublishHist := histTurns
 				histTurns = append([]pc11HistTurn{summaryTurn}, updated...)
 				// CompactionView covers through coveredThroughOrd post-FilterPromptHistory,
 				// so initial workflow boundary chrome rows are never reloaded again, and
@@ -5496,13 +5445,13 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				workflowBoundaryChromeRows = 0
 				heldFitStart = 0
 				viewCoveredThroughOrd = coveredThroughOrd
-				// snapshot_projection.go:275-289 + stable_cutoff.go:271-283,397-410:
-				// APPLY_VIEW trims canonical tail with viewTailStop + PreserveRequestIntent,
-				// hits cutoffViewChanged (clearing st.work to 0), computes and persists the
-				// updated st.work in the same update, and splices with planViewSplice.
-				if len(canonTurns) > 1 {
-					viewTail := pc11TrimCanonicalTailForView(canonTurns, viewCoveredThroughOrd, maxLiveRows, wsAllocRows, wsAllocTokens, stepRows, stepNewBinding, stepBindingBytes)
-					wsStartOrd = pc11ResolveWorkingSetStartOrd(viewTail, 0, nextOrd, stepRows, stepNewBinding, stepBindingBytes, wsAllocRows, wsAllocTokens)
+				// projection.go:256-289 (applyViewWithSnapshot) + stable_cutoff.go:271-283:
+				// APPLY_VIEW calls holdWorkingSet on the supplied pre-view history
+				// (prePublishHist), hitting cutoffViewChanged (clearing st.work to 0) and
+				// computing + persisting the updated st.work in the same update, then
+				// splicing with planViewSplice.
+				if len(prePublishHist) > 1 {
+					wsStartOrd = pc11ResolveWorkingSetStartOrd(prePublishHist, 0, nextOrd, stepRows, stepNewBinding, stepBindingBytes, wsAllocRows, wsAllocTokens)
 					heldWorkOrd = wsStartOrd
 				} else {
 					heldWorkOrd = 0
@@ -5544,19 +5493,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				RetainedRows:    curRows,
 			})
 		}
-		if !authorizedCut && len(canonTurns) > 1 {
-			// snapshot_projection.go:278-289 + stable_cutoff.go:407-409: APPLY_VIEW
-			// runs holdWorkingSetWithAdvance on the view-trimmed canonical tail and
-			// persists st.work when start > st.work.ord on the same view generation.
-			viewTail := pc11TrimCanonicalTailForView(canonTurns, viewCoveredThroughOrd, maxLiveRows, wsAllocRows, wsAllocTokens, stepRows, stepNewBinding, stepBindingBytes)
-			applyWsOrd := pc11ResolveWorkingSetStartOrd(viewTail, heldWorkOrd, nextOrd, stepRows, stepNewBinding, stepBindingBytes, wsAllocRows, wsAllocTokens)
-			if applyWsOrd > heldWorkOrd {
-				heldWorkOrd = applyWsOrd
-			}
-			if heldWorkOrd > wsStartOrd {
-				wsStartOrd = heldWorkOrd
-				wsStart = pc11MapWorkingSetIndex(histTurns, wsStartOrd)
-			}
+		if !authorizedCut && len(histTurns) > 1 && wsStartOrd > heldWorkOrd {
+			// projection.go:289 + stable_cutoff.go:407-409: APPLY_VIEW's
+			// holdWorkingSet persists st.work when start > st.work.ord on the same
+			// view generation.
+			heldWorkOrd = wsStartOrd
 		}
 		// Foreground request fit operates on the visible held-fit slice of canonical
 		// history plus any active disjoint omission notices (request_fit.go:153-162,
@@ -5712,7 +5653,6 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			ckptTurn := pc11HistTurn{capTokens: ckptCap, minTokens: ckptCap, providerUsageCap: ckptProv, bindingTokens: ckptBind, bindingBytes: max(1, src.occ.restartCkptBytes), fitBindingTokens: ckptBind, oaiToolExtra: 0, startOrd: nextOrd, rows: 1, isProtectedIntent: false}
 			boot2Turn := pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Cap, providerUsageCap: boot2Prov, bindingTokens: boot2Bind, bindingBytes: max(1, src.occ.restartBoot2PromptBytes), fitBindingTokens: boot2Bind, oaiToolExtra: 0, startOrd: nextOrd + 1, rows: 1, isProtectedIntent: true}
 			histTurns = append(histTurns, ckptTurn, boot2Turn)
-			canonTurns = append(canonTurns, ckptTurn, boot2Turn)
 		} else {
 			newTurn := pc11HistTurn{
 				capTokens:         stepNewCap,
@@ -5730,7 +5670,6 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				isProtectedIntent: step == 1,
 			}
 			histTurns = append(histTurns, newTurn)
-			canonTurns = append(canonTurns, newTurn)
 		}
 		nextOrd += stepRows
 		curHistDriver += stepNewBinding
@@ -8897,19 +8836,22 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if wsIdx := pc11MapWorkingSetIndex(fgCanon, nextBGWorkOrd); wsIdx != 15 {
 		t.Fatalf("mapped working-set index for ord=32 = %d, want 15", wsIdx)
 	}
-	// Two-path BG_PAGE vs APPLY_VIEW control (compaction.go:57-61 vs
-	// snapshot_projection.go:275-289 + working_set.go:382-393): viewTailStop
-	// trims uncompacted Boot 2 originals (ord 302..464, 162 rows) to 130 rows
-	// (ord 335..464) + PreserveRequestIntent (ord 302), so APPLY_VIEW's
-	// cutoffViewChanged computes and persists workStart=385 in the same update,
-	// while BG_PAGE on view-seeded histTurns (110 rows) reads heldWorkOrd=385.
-	trimmedTail := pc11TrimCanonicalTailForView(boot2Canon, 464, 256, 128, 14745, 2, 226, 940)
-	if len(trimmedTail) != 65 || !trimmedTail[0].isProtectedIntent || trimmedTail[0].startOrd != 302 || trimmedTail[1].startOrd != 335 {
-		t.Fatalf("pc11TrimCanonicalTailForView = len %d [0]=ord:%d(prot=%v) [1]=ord:%d, want len 65 [0]=ord:302(prot=true) [1]=ord:335",
-			len(trimmedTail), trimmedTail[0].startOrd, trimmedTail[0].isProtectedIntent, trimmedTail[1].startOrd)
+	// Live applyViewWithSnapshot cutoffViewChanged control (projection.go:256-289 +
+	// stable_cutoff.go:271-283): pre-publish supplied history (ord 302 intent +
+	// 66 prior exchanges ord 331..462 + 2 pending rows ord 463..464 = 134 rows > 128)
+	// hits cutoffViewChanged (held=0), computes and persists workStart=385 in the
+	// same update, so the next BG_PAGE on the compacted view (110 rows) reads
+	// heldWorkOrd=385.
+	prePublishBoot2 := make([]pc11HistTurn, 0, 68)
+	prePublishBoot2 = append(prePublishBoot2,
+		pc11HistTurn{startOrd: 0, rows: 2, bindingTokens: 400, bindingBytes: 1600, isSummary: true},
+		pc11HistTurn{startOrd: 302, rows: 1, bindingTokens: 20, bindingBytes: 80, isProtectedIntent: true},
+	)
+	for i := 0; i < 66; i++ {
+		prePublishBoot2 = append(prePublishBoot2, pc11HistTurn{startOrd: 331 + i*2, rows: 2, bindingTokens: 226, bindingBytes: 940})
 	}
-	if gotApplyOrd := pc11ResolveWorkingSetStartOrd(trimmedTail, 0, 463, 2, 226, 940, 128, 14745); gotApplyOrd != 385 {
-		t.Fatalf("APPLY_VIEW cutoffViewChanged on trimmed tail must compute and persist ord=385, got %d", gotApplyOrd)
+	if gotApplyOrd := pc11ResolveWorkingSetStartOrd(prePublishBoot2, 0, 463, 2, 226, 940, 128, 14745); gotApplyOrd != 385 {
+		t.Fatalf("applyViewWithSnapshot cutoffViewChanged on pre-publish history (134 rows > 128) must compute and persist ord=385, got %d", gotApplyOrd)
 	}
 
 	// Working-set post-append + 32-row grid anchor control (stable_cutoff.go:88-113):
