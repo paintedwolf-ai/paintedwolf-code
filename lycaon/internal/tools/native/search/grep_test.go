@@ -281,7 +281,7 @@ func TestPatternRejectionPreservesEngineErrors(t *testing.T) {
 		&textsearch.PatternError{Code: "ENGINE_ONLY"},
 		errors.New("other failure"),
 	} {
-		if got := patternRejection(err); got != err || toolrejection.AsToolReject(got) != nil {
+		if got := patternRejection(err); !errors.Is(got, err) || toolrejection.AsToolReject(got) != nil {
 			t.Fatalf("engine error %T changed to %T: %v", err, got, got)
 		}
 	}
