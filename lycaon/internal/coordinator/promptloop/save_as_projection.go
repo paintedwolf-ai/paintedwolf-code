@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -53,8 +52,6 @@ func (l *promptContext) hasTurnScratchWriteAuthority(
 	ctx context.Context,
 	sess *api.Session,
 	profileID string,
-	_ toolsurface.Plan,
-	_ []tools.ToolMeta,
 ) bool {
 	if sess == nil || sess.Mode != api.SessionModeAgent || l == nil || l.Deps.Policy == nil {
 		return false
