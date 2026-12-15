@@ -54,89 +54,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
-	if err := cfg.ValidateToolContracts(); err != nil {
-		return err
-	}
-	// Grant scopes may name native or approval-catalog tools.
-	known := func(tool string) bool {
-		if cfg.HasTool(tool) {
-			return true
-		}
-		_, ok := cfg.Reversibility(tool)
-		return ok
-	}
-	if err := cfg.ValidateGrantTargetScopes(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSpawnsProcess(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSurveyNeutral(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateToolClasses(known); err != nil {
-		return err
-	}
-	retired := func(tool string) bool {
-		_, ok := retirements[tool]
-		return ok
-	}
-	if err := cfg.ValidateRetiredToolClasses(retired, known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateBoundedInProcess(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateChunkablePayload(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateDetachAfterBudget(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSessionScope(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSocketArg(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateCommandActivity(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSecretReferenceSurface(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSecretReferenceArgs(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateGrantIdentityNeutralArgs(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidatePaginatedArguments(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateKeystrokeArg(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateDisplayOnlyArgs(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateProgramResultVersion(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateRootlessCallArgs(known); err != nil {
-		return err
-	}
-	// Path mutations include host-produced tools without model schemas.
-	knownOrHostProduced := func(tool string) bool {
-		return known(tool) || cfg.HasHostProducedTool(tool)
-	}
-	if err := cfg.ValidateMutatesPath(knownOrHostProduced); err != nil {
-		return err
-	}
-	if err := cfg.ValidateMutatesContent(knownOrHostProduced); err != nil {
-		return err
-	}
-	if err := cfg.ValidateMultiRoot(known); err != nil {
+	if err := validateNativeManifest(cfg, retirements); err != nil {
 		return err
 	}
 
@@ -229,6 +147,95 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 }
 
 // gofmtSource canonicalizes generated Go before drift checks.
+func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]toolRetirement) error {
+	if err := cfg.ValidateToolContracts(); err != nil {
+		return err
+	}
+	// Grant scopes may name native or approval-catalog tools.
+	known := func(tool string) bool {
+		if cfg.HasTool(tool) {
+			return true
+		}
+		_, ok := cfg.Reversibility(tool)
+		return ok
+	}
+	if err := cfg.ValidateGrantTargetScopes(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateSpawnsProcess(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateSurveyNeutral(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateToolClasses(known); err != nil {
+		return err
+	}
+	retired := func(tool string) bool {
+		_, ok := retirements[tool]
+		return ok
+	}
+	if err := cfg.ValidateRetiredToolClasses(retired, known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateBoundedInProcess(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateChunkablePayload(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateDetachAfterBudget(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateSessionScope(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateSocketArg(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateCommandActivity(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateSecretReferenceSurface(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateSecretReferenceArgs(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateGrantIdentityNeutralArgs(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidatePaginatedArguments(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateKeystrokeArg(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateDisplayOnlyArgs(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateProgramResultVersion(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateRootlessCallArgs(known); err != nil {
+		return err
+	}
+	// Path mutations include host-produced tools without model schemas.
+	knownOrHostProduced := func(tool string) bool {
+		return known(tool) || cfg.HasHostProducedTool(tool)
+	}
+	if err := cfg.ValidateMutatesPath(knownOrHostProduced); err != nil {
+		return err
+	}
+	if err := cfg.ValidateMutatesContent(knownOrHostProduced); err != nil {
+		return err
+	}
+	if err := cfg.ValidateMultiRoot(known); err != nil {
+		return err
+	}
+	return nil
+}
+
 func gofmtSource(body []byte) ([]byte, error) {
 	formatted, err := format.Source(body)
 	if err != nil {
