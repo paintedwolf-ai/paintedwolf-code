@@ -339,7 +339,7 @@ func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navca
 	if ctx.Err() != nil {
 		return navcapture.FileCapture{}, ctx.Err()
 	}
-	out, err := AnalyzeSource(ctx, path, src)
+	out, err := analyzeRevision(ctx, path, src, repomap.DefaultWalkMaxFileBytes)
 	if err != nil {
 		return navcapture.FileCapture{}, fmt.Errorf("parse %s: %w", path, err)
 	}
