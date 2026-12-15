@@ -27,24 +27,24 @@ import (
 type stubDeclExtractor struct {
 	version string
 	calls   atomic.Int64
-	extract func(ctx context.Context, relPath string, content []byte) DeclarationExtraction
+	extract func(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction
 }
 
 func (e *stubDeclExtractor) ParserVersion() string { return e.version }
 
-func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	e.calls.Add(1)
 	if e.extract != nil {
 		return e.extract(ctx, relPath, content)
 	}
-	var decls []ExtractedDeclaration
+	var decls []declindex.ExtractedDeclaration
 	lines := strings.Split(string(content), "\n")
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "DECL ") {
 			parts := strings.Fields(trimmed)
 			if len(parts) >= 3 {
-				decls = append(decls, ExtractedDeclaration{
+				decls = append(decls, declindex.ExtractedDeclaration{
 					Kind:    parts[1],
 					Name:    parts[2],
 					Line:    i + 1,
@@ -52,7 +52,7 @@ func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath str
 				})
 			}
 		} else if strings.HasPrefix(trimmed, "BROKEN") {
-			return DeclarationExtraction{
+			return declindex.DeclarationExtraction{
 				Supported:    true,
 				Partial:      true,
 				Declarations: decls,
@@ -60,7 +60,7 @@ func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath str
 			}
 		}
 	}
-	return DeclarationExtraction{
+	return declindex.DeclarationExtraction{
 		Supported:    true,
 		Declarations: decls,
 	}
@@ -217,7 +217,7 @@ func TestDeclarationsCancellationRetainsCompletedWork(t *testing.T) {
 	var seen atomic.Int64
 	ext := &stubDeclExtractor{
 		version: "test-v1",
-		extract: func(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+		extract: func(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 			n := seen.Add(1)
 			if n == 7 {
 				cancel()
@@ -277,7 +277,7 @@ func TestDeclarationsSessionDraftOverlayIsolation(t *testing.T) {
 		ProjectID: "p1",
 		Root:      root,
 		Extractor: ext,
-		Drafts: DeclarationDraftOverlay{
+		Drafts: declindex.DeclarationDraftOverlay{
 			"svc.go": []byte("\n\nDECL function DraftRenamed\n"),
 			"new.go": []byte("DECL type UnsavedType\n"),
 		},
@@ -323,10 +323,10 @@ func TestDeclarationsParserVersionUpgradeDiscardsStaleRows(t *testing.T) {
 	// Upgrade to parser-v2 that extracts an additional symbol: stale v1 rows must be discarded and rebuilt.
 	extV2 := &stubDeclExtractor{
 		version: "parser-v2",
-		extract: func(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
-			return DeclarationExtraction{
+		extract: func(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
+			return declindex.DeclarationExtraction{
 				Supported: true,
-				Declarations: []ExtractedDeclaration{
+				Declarations: []declindex.ExtractedDeclaration{
 					{Name: "FooV2", Kind: "function", Line: 1, Ordinal: 0},
 				},
 			}
@@ -432,7 +432,7 @@ func TestDeclarationsSubseqAbbreviationsUnicodeAndDraftOverlay(t *testing.T) {
 	resDraft, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p1", Root: root, Extractor: ext,
 		Subseq: "pc", FoldCase: true,
-		Drafts: DeclarationDraftOverlay{
+		Drafts: declindex.DeclarationDraftOverlay{
 			"unicode.go": []byte("DECL function DraftParseConfig\n"),
 		},
 	})
@@ -491,7 +491,7 @@ type versionedDeclExtractor struct {
 
 func (e *versionedDeclExtractor) ParserVersion() string { return e.version }
 
-func (e *versionedDeclExtractor) ExtractDeclarations(_ context.Context, _ string, content []byte) DeclarationExtraction {
+func (e *versionedDeclExtractor) ExtractDeclarations(_ context.Context, _ string, content []byte) declindex.DeclarationExtraction {
 	base := (&stubDeclExtractor{version: e.version}).ExtractDeclarations(context.Background(), "", content)
 	for i := range base.Declarations {
 		base.Declarations[i].Name += e.suffix
@@ -911,9 +911,9 @@ func TestDeclarationsCancellationAfterInvalidationPreservesDirtyState(t *testing
 	cancelCtx, cancel := context.WithCancel(ctx)
 	cancelExt := &stubDeclExtractor{
 		version: "test-v1",
-		extract: func(c context.Context, relPath string, content []byte) DeclarationExtraction {
+		extract: func(c context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 			cancel()
-			return DeclarationExtraction{Supported: true}
+			return declindex.DeclarationExtraction{Supported: true}
 		},
 	}
 	_, err = cat.Trees.EnumerateDeclarations(cancelCtx, DeclarationQuery{
@@ -1284,7 +1284,7 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 		Root:      root,
 		Prefix:    "TargetTen_",
 		Extractor: ext,
-		Drafts: DeclarationDraftOverlay{
+		Drafts: declindex.DeclarationDraftOverlay{
 			"d000/f000000.go": []byte("DECL function TargetTen_Drafted\n"),
 		},
 	})
@@ -1307,14 +1307,14 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 }
 
 type recordingDeclExtractor struct {
-	inner DeclarationExtractor
+	inner declindex.DeclarationExtractor
 	mu    sync.Mutex
 	seen  []string
 }
 
 func (r *recordingDeclExtractor) ParserVersion() string { return r.inner.ParserVersion() }
 
-func (r *recordingDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+func (r *recordingDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	r.mu.Lock()
 	r.seen = append(r.seen, relPath)
 	r.mu.Unlock()
@@ -1402,7 +1402,7 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 		SubtreePrefix: "secret",
 		Admits:        admits,
 		AdmitsDir:     admitsDir,
-		Drafts: DeclarationDraftOverlay{
+		Drafts: declindex.DeclarationDraftOverlay{
 			"secret/cred.go": []byte("DECL function DraftSecretSym\n"),
 			"denied_file.go": []byte("DECL function DraftDeniedSym\n"),
 		},
@@ -1567,7 +1567,7 @@ type statefulNonConcurrentExtractor struct {
 
 func (e *statefulNonConcurrentExtractor) ParserVersion() string { return "stateful-seq-v1" }
 
-func (e *statefulNonConcurrentExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+func (e *statefulNonConcurrentExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	e.total++
 	e.calls[relPath]++
 	return e.inner.ExtractDeclarations(ctx, relPath, content)
@@ -1583,7 +1583,7 @@ type concurrentSafeStubExtractor struct {
 func (e *concurrentSafeStubExtractor) ParserVersion() string { return "concurrent-safe-v1" }
 func (e *concurrentSafeStubExtractor) ConcurrentSafe() bool  { return true }
 
-func (e *concurrentSafeStubExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+func (e *concurrentSafeStubExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	cur := e.inFly.Add(1)
 	for {
 		prev := e.maxFly.Load()
@@ -1686,7 +1686,7 @@ func TestDeclarationForegroundParallelSafetyAndStatefulCallbacks(t *testing.T) {
 	// Two simultaneous queries with tight MaxFileBytes must both observe oversized
 	// file as incomplete and return identical deterministic rows.
 	var wg sync.WaitGroup
-	results := make([]DeclarationResult, 2)
+	results := make([]declindex.DeclarationResult, 2)
 	errs := make([]error, 2)
 	for i := range 2 {
 		wg.Add(1)
@@ -1788,10 +1788,10 @@ func queryWarmSummaryForTest(
 	t *testing.T,
 	cat *Catalog,
 	root Root,
-	ext DeclarationExtractor,
+	ext declindex.DeclarationExtractor,
 	admits func(string) bool,
 	cacheKey string,
-) (WarmDeclarationPrefixResult, bool) {
+) (declindex.WarmDeclarationPrefixResult, bool) {
 	t.Helper()
 	allowAll := func(string) bool { return true }
 	res, ok, err := cat.Trees.QueryWarmDeclarationsWithSummary(context.Background(), DeclarationQuery{
@@ -1896,4 +1896,13 @@ func TestWarmDeclarationSummaryCacheIsolationAndPostEditInvalidation(t *testing.
 		t.Fatalf("post-edit summary #2 mismatch: got (ok=%t %d,%d,%d) want (true %d,%d,3)",
 			okAfter2, resAfter2.TotalRows, resAfter2.LogicalBytes, len(resAfter2.Rows), resAfter1.TotalRows, resAfter1.LogicalBytes)
 	}
+}
+
+func (c *TreeStores) declarationStoreFor(projectID string, root Root) (*declindex.Store, error) {
+	cleaned, err := cleanRoots([]Root{root})
+	if err != nil {
+		return nil, err
+	}
+	root = cleaned[0]
+	return c.declManager().StoreFor(rootKey(projectID, root), projectID, root.ID, root.Path)
 }

@@ -20,7 +20,7 @@ func TestTaggerCacheConcurrentTag(t *testing.T) {
 	for _, fixture := range fixtures {
 		entry := grammars.DetectLanguageByName(fixture.language)
 		parsed := cache.tag(t.Context(), *entry, []byte(fixture.source))
-		if parsed.failure != nil || parsed.noTagger || len(parsed.tags) == 0 {
+		if parsed.failure != nil || parsed.noTagger || len(parsed.facts.Tags) == 0 {
 			t.Fatalf("initialize %s tagger: %+v", fixture.language, parsed)
 		}
 	}
@@ -32,7 +32,7 @@ func TestTaggerCacheConcurrentTag(t *testing.T) {
 				defer wg.Done()
 				entry := grammars.DetectLanguageByName(fixture.language)
 				parsed := cache.tag(t.Context(), *entry, []byte(fixture.source))
-				if parsed.failure != nil || parsed.noTagger || len(parsed.tags) == 0 {
+				if parsed.failure != nil || parsed.noTagger || len(parsed.facts.Tags) == 0 {
 					t.Errorf("concurrent %s tag: %+v", fixture.language, parsed)
 				}
 			}()
@@ -83,7 +83,7 @@ func TestCachedQueryMatchesGotreesitterTaggerParity(t *testing.T) {
 		t.Run(fixture.language, func(t *testing.T) {
 			entry := *grammars.DetectLanguageByName(fixture.language)
 			src := []byte(fixture.source)
-			parsed := cache.tagWithOptions(t.Context(), entry, src, true)
+			parsed := cache.tagWithOptions(t.Context(), entry, src, DefinitionFacts, true)
 			if parsed.failure != nil || parsed.noTagger || parsed.tree == nil {
 				t.Fatalf("cached tag %s: %+v", fixture.language, parsed)
 			}
@@ -95,8 +95,8 @@ func TestCachedQueryMatchesGotreesitterTaggerParity(t *testing.T) {
 				t.Fatalf("NewTagger %s: %v", fixture.language, err)
 			}
 			want := tg.TagTree(parsed.tree)
-			if !reflect.DeepEqual(parsed.tags, want) {
-				t.Fatalf("tag parity mismatch for %s:\ngot:  %+v\nwant: %+v", fixture.language, parsed.tags, want)
+			if !reflect.DeepEqual(parsed.facts.Tags, want) {
+				t.Fatalf("tag parity mismatch for %s:\ngot:  %+v\nwant: %+v", fixture.language, parsed.facts.Tags, want)
 			}
 		})
 	}
@@ -119,7 +119,7 @@ func TestTagsFromBytesWithGrammarConcurrentAndRetainsTree(t *testing.T) {
 					parses++
 				})
 				entry := grammars.DetectLanguageByName(fixture.language)
-				outcome, tree := TagsFromBytesWithGrammar(ctx, fixture.file, []byte(fixture.source), entry)
+				outcome, tree := TagsFromBytesWithGrammar(ctx, fixture.file, []byte(fixture.source), entry, NavigationFacts)
 				if tree == nil {
 					t.Errorf("expected retained tree for %s", fixture.language)
 					return

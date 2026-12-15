@@ -6,8 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tsparse"
-	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
@@ -28,16 +26,10 @@ func TestDefinitionSpansReportsCanceledParse(t *testing.T) {
 	entry := grammars.DetectLanguageByName("go")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	query, err := gotreesitter.NewQuery(grammars.ResolveTagsQuery(*entry), entry.Language())
-	testutil.FailErr(t, "create Go tags query", err)
-	_, _, err = tagWithRecover(query, func() (*gotreesitter.Tree, error) {
-		return tsparse.Parse(ctx, entry.Language(), []byte("package p\nfunc Present() {}\n"), tsparse.Analysis)
-	}, false)
-	var failure *tsparse.Failure
-	if !errors.As(err, &failure) {
-		t.Fatalf("lost parse diagnostics: %v", err)
+	parsed := defaultTaggerCache.tag(ctx, *entry, []byte("package p\nfunc Present() {}\n"))
+	if parsed.failure == nil || !errors.Is(parsed.failure, context.Canceled) {
+		t.Fatalf("lost parse diagnostics: %v", parsed.failure)
 	}
-	parsed := tagParseResult{failure: failure}
 	spans, err := parsed.definitions()
 	if !errors.Is(err, ErrDefinitionIncomplete) || len(spans) != 0 {
 		t.Fatalf("canceled definition analysis = %v, %v; want typed incomplete", spans, err)

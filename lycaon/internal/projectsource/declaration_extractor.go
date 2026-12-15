@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fileoutline"
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 )
 
 // DeclarationParserVersion identifies the current fileoutline + projectsource
@@ -19,13 +19,13 @@ type fileOutlineDeclarationExtractor struct {
 }
 
 // DefaultDeclarationExtractor returns the production DeclarationExtractor backed
-// by fileoutline.AnalyzeText and projectsource's symbol kind projection.
-func DefaultDeclarationExtractor() sourcecatalog.DeclarationExtractor {
+// by fileoutline.AnalyzeDeclarations and projectsource's symbol kind projection.
+func DefaultDeclarationExtractor() declindex.DeclarationExtractor {
 	return NewDeclarationExtractor(DeclarationParserVersion)
 }
 
 // NewDeclarationExtractor returns a DeclarationExtractor stamped with version.
-func NewDeclarationExtractor(version string) sourcecatalog.DeclarationExtractor {
+func NewDeclarationExtractor(version string) declindex.DeclarationExtractor {
 	if strings.TrimSpace(version) == "" {
 		version = DeclarationParserVersion
 	}
@@ -42,21 +42,21 @@ func (e fileOutlineDeclarationExtractor) ConcurrentSafe() bool {
 	return true
 }
 
-func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) sourcecatalog.DeclarationExtraction {
+func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	if err := ctx.Err(); err != nil {
-		return sourcecatalog.DeclarationExtraction{Err: err}
+		return declindex.DeclarationExtraction{Err: err}
 	}
-	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
+	analysis := fileoutline.AnalyzeDeclarations(ctx, relPath, content)
 	if err := ctx.Err(); err != nil {
-		return sourcecatalog.DeclarationExtraction{Err: err}
+		return declindex.DeclarationExtraction{Err: err}
 	}
 	// Files without a detected source language, or non-declaration document
 	// formats (markdown headings, diffs, logs), fall outside the declaration inventory.
 	if analysis.Language == "" || analysis.Language == "markdown" || analysis.Source == "markdown" || analysis.Source == "diff" || analysis.Source == "log" {
-		return sourcecatalog.DeclarationExtraction{Supported: false}
+		return declindex.DeclarationExtraction{Supported: false}
 	}
 	if err := analysis.DefinitionError(); err != nil {
-		return sourcecatalog.DeclarationExtraction{
+		return declindex.DeclarationExtraction{
 			Supported: true,
 			Partial:   true,
 			Err:       err,
@@ -73,7 +73,7 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 				msg = fmt.Sprintf("syntax error at line %d", diag.Row+1)
 			}
 		}
-		return sourcecatalog.DeclarationExtraction{
+		return declindex.DeclarationExtraction{
 			Supported: true,
 			Partial:   true,
 			Err:       fmt.Errorf("parse error in %s: %s", relPath, msg),
@@ -81,13 +81,13 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 	}
 	symbols, err := sourceSymbolsFromAnalysis(analysis)
 	if err != nil {
-		return sourcecatalog.DeclarationExtraction{
+		return declindex.DeclarationExtraction{
 			Supported: true,
 			Partial:   true,
 			Err:       err,
 		}
 	}
-	decls := make([]sourcecatalog.ExtractedDeclaration, 0, len(symbols))
+	decls := make([]declindex.ExtractedDeclaration, 0, len(symbols))
 	ordinal := 0
 	for _, sym := range symbols {
 		if sym.Kind == SourceSymbolKindHeading {
@@ -97,7 +97,7 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 		if name == "" || sym.Line < 1 {
 			continue
 		}
-		decls = append(decls, sourcecatalog.ExtractedDeclaration{
+		decls = append(decls, declindex.ExtractedDeclaration{
 			Name:    name,
 			Kind:    string(sym.Kind),
 			Line:    sym.Line,
@@ -105,7 +105,7 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 		})
 		ordinal++
 	}
-	return sourcecatalog.DeclarationExtraction{
+	return declindex.DeclarationExtraction{
 		Supported:    true,
 		Declarations: decls,
 	}
