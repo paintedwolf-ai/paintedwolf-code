@@ -4,15 +4,13 @@ import fnmatch
 import pathlib
 import posixpath
 import shlex
-import yaml
 import ledger
 from ledger import instant
 from episode_evidence import read, member
 from grounding.delivery_log import GROUNDED_VERDICTS
+from vocab_catalog import native_tool_class
 
-_NATIVE_TOOLS_YAML = pathlib.Path(__file__).resolve().parents[2] / 'lycaon' / 'config' / 'packs' / 'painted-wolf' / 'platform' / 'tools' / 'native-tools.yaml'
-with _NATIVE_TOOLS_YAML.open('r', encoding='utf-8') as _f:
-    PROGRAM_EXECUTION_TOOLS = frozenset((yaml.safe_load(_f) or {}).get('tool_classes', {}).get('program_execution', ()))
+PROGRAM_EXECUTION_TOOLS = native_tool_class("program_execution")
 
 RETRY_SUBJECTS = {'SANDBOX_TRY_LOOPBACK_CONNECT': 'loopback_connect'}
 
