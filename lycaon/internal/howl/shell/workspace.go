@@ -5,9 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
@@ -54,12 +52,9 @@ type session struct {
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.IndexByte(path, 0) >= 0 {
-		return "", errors.New("invalid private database location")
-	}
-	path = filepath.ToSlash(path)
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
+	uri, err := sqlconn.FileURI(path)
+	if err != nil {
+		return "", err
 	}
 	mode := "rw"
 	if create {
@@ -79,7 +74,7 @@ func privatePath(path string, readonly, create bool) (string, error) {
 		}
 		mode = "ro"
 	}
-	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + mode + "&cache=private&_dqs=0&_defensive=1&_pragma=busy_timeout(0)"}
+	uri.RawQuery = "mode=" + mode + "&cache=private&_dqs=0&_defensive=1&_pragma=busy_timeout(0)"
 	return uri.String(), nil
 }
 func openWorkspace(ctx context.Context, in Invocation, operand string, readonly bool) (*session, error) {

@@ -4,13 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/howl/graph"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/relation"
 	_ "modernc.org/sqlite"
 )
@@ -21,11 +21,15 @@ func privateDB(dir string, mode string) (*sql.DB, error) {
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
 		return nil, ErrUnavailable
 	}
+	path := filepath.Join(dir, ledgerName)
+	uri, err := ledgerURI(path, mode)
+	if err != nil {
+		return nil, err
+	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
 		return nil, ErrUnavailable
 	}
-	path := filepath.Join(dir, ledgerName)
 	if err := checkLedger(dir); err != nil {
 		return nil, err
 	}
@@ -36,19 +40,19 @@ func privateDB(dir string, mode string) (*sql.DB, error) {
 	if err == nil && !file.Mode().IsRegular() {
 		return nil, ErrUnavailable
 	}
-	db, err := sql.Open("sqlite", ledgerURI(path, mode))
+	db, err := sql.Open("sqlite", uri)
 	if err == nil {
 		db.SetMaxOpenConns(1)
 	}
 	return db, err
 }
-func ledgerURI(path, mode string) string {
-	path = filepath.ToSlash(path)
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
+func ledgerURI(path, mode string) (string, error) {
+	uri, err := sqlconn.FileURI(path)
+	if err != nil {
+		return "", ErrUnavailable
 	}
-	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + mode + "&cache=private&_pragma=trusted_schema(0)&_pragma=busy_timeout(0)"}
-	return uri.String()
+	uri.RawQuery = "mode=" + mode + "&cache=private&_pragma=trusted_schema(0)&_pragma=busy_timeout(0)"
+	return uri.String(), nil
 }
 
 // RestoreDirectory returns an established namespace, or no reservation for an unused folder.
@@ -169,7 +173,11 @@ func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result
 	}
 	defer func() { _ = conn.Close() }()
 	path := filepath.Join(d.dir, ledgerName)
-	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS durable", ledgerURI(path, mode)); err != nil {
+	uri, err := ledgerURI(path, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS durable", uri); err != nil {
 		return err
 	}
 	defer func() {
