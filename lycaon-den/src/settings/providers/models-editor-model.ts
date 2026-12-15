@@ -3,7 +3,6 @@ import {
   LOCAL_MODEL_SELECTION_STATE,
   LOCAL_RUNTIME_STATE,
   PROVIDER_PICKER_GROUP,
-  THINKING_CAPABILITY_STATE,
 } from "../../api/vocab.generated.ts";
 import type {
   ModelPolicy,
@@ -626,8 +625,8 @@ export function providerToolCallSupport(
   let allUnsupported = true;
   for (const model of provider.models) {
     const state = model.capabilities?.tools.state;
-    if (state === THINKING_CAPABILITY_STATE.SUPPORTED) return THINKING_CAPABILITY_STATE.SUPPORTED;
-    if (state !== THINKING_CAPABILITY_STATE.UNSUPPORTED) allUnsupported = false;
+    if (state === "supported") return "supported";
+    if (state !== "unsupported") allUnsupported = false;
   }
   return allUnsupported ? "unsupported" : "unknown";
 }
