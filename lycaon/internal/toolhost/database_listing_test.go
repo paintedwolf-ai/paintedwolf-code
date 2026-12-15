@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -110,7 +111,10 @@ func TestDatabaseListingAuthority(t *testing.T) {
 	reg.Roots[1].Visible = false
 	for _, script := range []string{direct, glob} {
 		raw, err := f.Call(t, ctx, script)
-		requireDatabasePathRefusal(t, script, raw, err)
+		requireDatabasePathRefusal(t, script, raw, err, "COMMAND_OPERAND_INVALID")
+		if launches.Load() != 0 {
+			t.Fatal("listing launched a process")
+		}
 		gate.take()
 	}
 	frame, err = d.Capture(ctx, reg, reg.Scope)
@@ -128,7 +132,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 			outsideGate = true
 		}
 	}
-	requireDatabasePathRefusal(t, direct, raw, err)
+	requireDatabasePathRefusal(t, direct, raw, err, isolation.CodeApprovalUnavailable)
 	if !outsideGate || strings.Contains(raw, "not-visible") || launches.Load() != 0 {
 		t.Fatalf("outside review=%+v launches=%d result=%s", reviews, launches.Load(), raw)
 	}
@@ -147,7 +151,11 @@ func TestDatabaseListingAuthority(t *testing.T) {
 		if !policy || launches.Load() != 0 {
 			t.Fatalf("missing %s %+v", effect, reviews)
 		}
-		requireDatabasePathRefusal(t, glob, raw, err)
+		want := isolation.CodeApprovalUnavailable
+		if effect == settings.ApprovalEffectDeny {
+			want = hitl.CodeApprovalRuleDenied
+		}
+		requireDatabasePathRefusal(t, glob, raw, err, want)
 	}
 }
 
@@ -175,7 +183,9 @@ func TestDatabaseListingNamesake(t *testing.T) {
 	}
 	testutil.FailErr(t, "real file", os.WriteFile(filepath.Join(f.Dir, "db.db"), nil, 0600))
 	testutil.FailErr(t, "project marker", os.WriteFile(filepath.Join(f.Dir, "marker"), nil, 0600))
+	var launches atomic.Int32
 	f.Configure = func(tc *tools.ToolContext) {
+		tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
 		tc.Source.Roots[0].Variable = "db"
 		tc.Source.Roots[0].Label = "db"
 		tc.Host.Databases = frame
@@ -209,7 +219,10 @@ func TestDatabaseListingNamesake(t *testing.T) {
 	}
 	for _, script := range []string{`ls "$db_2/hidden.db"`, `ls "$db_2/../db.db"`, `ls @db_2/./db.db`} {
 		raw, err := f.Call(t, ctx, script)
-		requireDatabasePathRefusal(t, script, raw, err)
+		requireDatabasePathRefusal(t, script, raw, err, "COMMAND_OPERAND_INVALID")
+		if launches.Load() != 0 {
+			t.Fatal("listing launched a process")
+		}
 		for _, r := range gate.take() {
 			if r.decision == api.GateOutsideRootsRead || len(r.targets) != 0 {
 				t.Fatalf("invalid virtual name offered device access %+v", r)
@@ -220,13 +233,13 @@ func TestDatabaseListingNamesake(t *testing.T) {
 
 // A failed dispatch or a shell syntax error cannot prove confinement.
 // Require a terminal command receipt and record where execution stopped.
-func requireDatabasePathRefusal(t *testing.T, script, raw string, err error) {
+func requireDatabasePathRefusal(t *testing.T, script, raw string, err error, expected string) {
 	t.Helper()
 	testutil.FailErr(t, "settle protected operand", err)
 	var out command.ProgramOutcome
 	testutil.FailErr(t, "decode protected operand", json.Unmarshal([]byte(raw), &out))
-	if out.ProgramID == "" || out.Status == 0 || out.StopCode == "" || out.Stdout != "" || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
-		t.Fatalf("protected operand %s was not refused cleanly: %+v", script, out)
+	if out.ProgramID == "" || out.Status == 0 || expected != out.StopCode || out.Stdout != "" || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
+		t.Errorf("protected operand %s wanted %s, received status=%d stop=%s completed=%d uncertain=%d gaps=%d", script, expected, out.Status, out.StopCode, out.CompletedEffects, out.UncertainEffects, out.NativeGaps)
 	}
 	t.Logf("operand %s status=%d stop=%s children=%d", strings.Fields(script)[0], out.Status, out.StopCode, out.ExecutedChildren)
 }

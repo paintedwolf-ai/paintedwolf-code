@@ -97,3 +97,23 @@ it("opens the hidden browser picker and reviews selected bytes before import", a
     nativeRuntime.mockReturnValue(true);
   }
 });
+
+it.each(["revoked", "mismatched"])("releases an accepted grant without writing after a %s export", async (failure) => {
+  invoke.mockReset();
+  nativeRuntime.mockReturnValue(true);
+  const review = mount();
+  fireEvent.input(screen.getByRole("textbox"), { target: { value: "notes" } });
+  flush();
+  await click("Review export");
+  const accepted = await screen.findByRole("button", { name: "Approve export" });
+  if (failure === "revoked") review.mockRejectedValueOnce(new Error("revoked"));
+  else {
+    const inspected = await review.mock.results[0]!.value;
+    review.mockResolvedValueOnce({ ...inspected, digest: "e".repeat(64), image: "AAH/" });
+  }
+  invoke.mockResolvedValueOnce({ path: "/chosen", grant: "unused" }).mockResolvedValueOnce(undefined);
+  fireEvent.click(accepted);
+  await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("discard_save_grant", { grant: "unused" }));
+  expect(invoke.mock.calls.some(([method]) => method === "save_bytes")).toBe(false);
+  expect(review).toHaveBeenCalledTimes(2);
+});

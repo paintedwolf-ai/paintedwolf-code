@@ -137,7 +137,14 @@ SQL
 		`sqlite3 -readonly "` + filepath.Join(filepath.Dir(private), "other", "private.db") + `" '.schema'`,
 	} {
 		raw, err := f.Call(t, ctx, source)
-		requireDatabasePathRefusal(t, source, raw, err)
+		want := "COMMAND_OPERAND_INVALID"
+		if strings.HasPrefix(source, "sqlite3 ") && !strings.Contains(source, ">") {
+			want = "COMMAND_DATABASE_STOPPED"
+		}
+		requireDatabasePathRefusal(t, source, raw, err, want)
+		if spawned.Load() != 0 {
+			t.Fatal("protected operand launched a process")
+		}
 		if seen := f.Executions(t)["command"]; seen != "" {
 			t.Fatalf("protected path reached external dispatch %s %s", source, seen)
 		}
