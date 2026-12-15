@@ -330,9 +330,20 @@ func assertCopySourcePath(
 		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: "COPY_PATH_DENIED", Data: map[string]any{"path": filepath.ToSlash(relPath)}}
 	}
 	// Session @output ($output/...) is read-only by design: allow copying from
-	// it via ResolveRead while preserving assertCopyWritePath (including .git
-	// internals refusal) for all workspace and scratch sources.
-	if resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, relPath); err == nil && resolved.Root.ID == projectroot.VirtualOutputLabel {
+	// it via ResolveRead (requiring both VirtualOutputLabel and ToolOutput) and
+	// preserve any structured output read refusal without falling through to
+	// write validation. All workspace and scratch sources stay under
+	// assertCopyWritePath (preserving .git internals refusal in copy and copy_page).
+	resolved, readErr := projectpaths.ResolveRead(ctx, boundary, tctx, relPath)
+	if readErr != nil {
+		if area, _, ok := projectroot.SessionAddress(relPath); ok && area == projectroot.VirtualOutputLabel {
+			return projectpaths.Resolved{}, readErr
+		}
+		var reject *toolrejection.ToolReject
+		if errors.As(readErr, &reject) && reject.Code == tools.CommandOutputReadUnavailableCode {
+			return projectpaths.Resolved{}, readErr
+		}
+	} else if resolved.Root.ID == projectroot.VirtualOutputLabel && resolved.ToolOutput {
 		return resolved, nil
 	}
 	return assertCopyWritePath(ctx, boundary, tctx, relPath, profileID)

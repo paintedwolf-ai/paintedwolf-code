@@ -135,6 +135,60 @@ func TestCopyToolRejectsGitPath(t *testing.T) {
 	}
 }
 
+type failingOutputViewRepairer struct{ err error }
+
+func (f failingOutputViewRepairer) VerifyAndRepairView(context.Context, string, string, string) error {
+	return f.err
+}
+
+func (f failingOutputViewRepairer) EnsureSessionViews(context.Context, string, string) error {
+	return f.err
+}
+
+func TestCopySourcePreservesOutputReadRefusalAndRejectsGitInCopyPage(t *testing.T) {
+	tmpDir := t.TempDir()
+	outputDir := t.TempDir()
+	scratchDir := t.TempDir()
+	testutil.FailErr(t, "write output file", os.WriteFile(filepath.Join(outputDir, "prog.stdout"), []byte("payload\n"), 0o600))
+	testutil.FailErr(t, "mkdir .git", os.MkdirAll(filepath.Join(tmpDir, ".git"), 0o755))
+	testutil.FailErr(t, "write .git/config", os.WriteFile(filepath.Join(tmpDir, ".git", "config"), []byte("x"), 0o644))
+
+	tool := &CopyTool{Boundary: nativefixture.Boundary(t)}
+	tc := nativefixture.Context(tmpDir)
+	tc.Host.SessionOutputDir = outputDir
+	tc.Host.SessionScratchDir = scratchDir
+	tc.Host.SessionOutputViews = failingOutputViewRepairer{err: errors.New("view digest mismatch")}
+
+	// 1. Failed @output read verification must preserve COMMAND_OUTPUT_READ_UNAVAILABLE
+	// without falling through to write validation and without creating destination.
+	_, err := tool.Run(context.Background(), map[string]any{
+		"copies": []any{
+			map[string]any{"from": "$output/prog.stdout", "to": "$scratch/out-copy.txt"},
+		},
+	}, tc)
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != tools.CommandOutputReadUnavailableCode {
+		t.Fatalf("failed @output copy err = %v, want %s", err, tools.CommandOutputReadUnavailableCode)
+	}
+	if _, statErr := os.Lstat(filepath.Join(scratchDir, "out-copy.txt")); !os.IsNotExist(statErr) {
+		t.Fatalf("failed @output copy created destination: %v", statErr)
+	}
+
+	// 2. CopyPage (recursive/paged path) also refuses .git source with GIT_INTERNALS_WRITE_DENIED.
+	op, err := tool.Start(context.Background(), tc, CopyInput{
+		Pairs: []FilePair{{From: ".git/config", To: "git-copy"}},
+	})
+	testutil.FailErr(t, "Start CopyOperation", err)
+	_, err = op.Next(context.Background(), tc, 10)
+	reject = toolrejection.AsToolReject(err)
+	if reject == nil || reject.Code != "GIT_INTERNALS_WRITE_DENIED" {
+		t.Fatalf("CopyPage .git source err = %v, want GIT_INTERNALS_WRITE_DENIED", err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(tmpDir, "git-copy")); !os.IsNotExist(statErr) {
+		t.Fatalf("CopyPage .git source created destination: %v", statErr)
+	}
+}
+
 func TestMoveToolRenamesFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(tmpDir, "old.go"), []byte("package old"), 0o644); err != nil {
