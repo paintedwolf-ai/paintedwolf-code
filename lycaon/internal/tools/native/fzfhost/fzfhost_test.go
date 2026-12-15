@@ -673,12 +673,10 @@ func TestFzfHostAcceptPayloadByteFraming(t *testing.T) {
 					t.Fatalf("settlement payload bytes = %x (%q), want %x (%q)",
 						lastFrame, string(lastFrame), tc.wantOut, string(tc.wantOut))
 				}
-			} else {
-				// Cancel must emit no settlement frame: the last frame remains a rendered TUI screen.
-				if !bytes.HasPrefix(lastFrame, []byte("> ")) || !bytes.HasSuffix(lastFrame, []byte("\x1b[1;3H")) {
-					t.Fatalf("cancel emitted unexpected final frame (expected rendered TUI, no settlement): %x (%q)",
-						lastFrame, string(lastFrame))
-				}
+			} else if !bytes.HasPrefix(lastFrame, []byte("> ")) || !bytes.HasSuffix(lastFrame, []byte("\x1b[1;3H")) {
+				// Cancel must leave the rendered screen as the last frame.
+				t.Fatalf("cancel emitted unexpected final frame (expected rendered TUI, no settlement): %x (%q)",
+					lastFrame, string(lastFrame))
 			}
 		})
 	}
