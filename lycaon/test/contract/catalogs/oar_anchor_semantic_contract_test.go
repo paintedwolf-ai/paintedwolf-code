@@ -9,6 +9,17 @@ import (
 
 func TestSharedObservationFactsRegistered(t *testing.T) {
 	t.Parallel()
+	catalogue := oar.FactCatalogue()
+	if len(catalogue) == 0 {
+		t.Fatal("oar.FactCatalogue() returned no declared facts")
+	}
+	declared := make(map[string]bool, len(catalogue))
+	for _, info := range catalogue {
+		if info.Name == "" || info.Type == "" {
+			t.Fatalf("incomplete fact declaration in catalogue: %+v", info)
+		}
+		declared[info.Name] = true
+	}
 	for _, tc := range []struct {
 		name, condition string
 		observe         func(*oar.GuardContext)
@@ -22,8 +33,11 @@ func TestSharedObservationFactsRegistered(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			if !declared[tc.name] {
+				t.Fatalf("installed fact catalogue missing %q", tc.name)
+			}
 			if !oar.DeclaresCopyFact(tc.name) && !oar.DeclaresCopyFact("paintedwolf."+tc.name) {
-				t.Fatalf("catalogue missing %q", tc.name)
+				t.Fatalf("copy fact declaration missing %q", tc.name)
 			}
 			gc := oar.NewGuardContext()
 			matched, err := oar.EvaluateCondition(tc.condition, gc)
