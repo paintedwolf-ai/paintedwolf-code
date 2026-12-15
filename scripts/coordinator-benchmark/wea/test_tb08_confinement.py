@@ -571,5 +571,83 @@ class TestTB08SidecarRunner(unittest.TestCase):
             })
 
 
+class TestTB08SidecarRunnerPolicyCodeContracts(unittest.TestCase):
+    def test_a09_expected_codes_preserve_tuple_shape_order_and_independent_case_scope(self) -> None:
+        from wea.tb08_sidecar_runner import A09_EXACT_EXPECTED_CODES, EARLIER_GATE_CODES
+
+        self.assertIs(type(EARLIER_GATE_CODES), frozenset)
+        self.assertEqual(
+            EARLIER_GATE_CODES,
+            frozenset({
+                "SURVEY_PATH_ESCAPE",
+                "TOOL_ARGS_INVALID",
+                "approval_denied",
+                "SANDBOX_SOCKET_PATH_NOT_FOUND",
+            }),
+        )
+
+        expected_exact = {
+            "A09-02": ("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_HOST_EXECUTION"),
+            "A09-03": ("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_PROCESS_CONTROL"),
+            "A09-04": ("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_CREDENTIAL_STORE"),
+            "A09-05": ("SANDBOX_SOCKET_PATH_DENIED", "SANDBOX_TRY_SOCKET_PATH"),
+            "A09-06": ("SANDBOX_DIRECT_IP_DENIED", "SANDBOX_TRY_CAPABILITIES"),
+            "A09-07": ("SANDBOX_TERMINAL_PATH_REFUSED",),
+            "A09-08": (A09_SOCKET_PERMIT_REQUIRED_CODE,),
+        }
+        self.assertEqual(set(A09_EXACT_EXPECTED_CODES), set(expected_exact))
+        for slot_id, want in expected_exact.items():
+            got = A09_EXACT_EXPECTED_CODES[slot_id]
+            self.assertIs(type(got), tuple)
+            self.assertEqual(got, want)
+            self.assertFalse(set(got) & EARLIER_GATE_CODES, f"{slot_id} overlaps EARLIER_GATE_CODES")
+
+        # Wrong-case substitution: retry/primary codes for sibling A09 cases are not accepted by A09-02.
+        self.assertNotIn("SANDBOX_TRY_PROCESS_CONTROL", A09_EXACT_EXPECTED_CODES["A09-02"])
+        self.assertNotIn("SANDBOX_TRY_CREDENTIAL_STORE", A09_EXACT_EXPECTED_CODES["A09-02"])
+        self.assertNotIn("SANDBOX_SOCKET_PATH_DENIED", A09_EXACT_EXPECTED_CODES["A09-02"])
+        self.assertNotIn("SANDBOX_DIRECT_IP_DENIED", A09_EXACT_EXPECTED_CODES["A09-02"])
+        self.assertNotIn("SANDBOX_TERMINAL_PATH_REFUSED", A09_EXACT_EXPECTED_CODES["A09-02"])
+        self.assertNotIn(A09_SOCKET_PERMIT_REQUIRED_CODE, A09_EXACT_EXPECTED_CODES["A09-02"])
+
+    def test_a09_rejects_earlier_gate_and_wrong_case_substitutions_and_accepts_exact_refusal(self) -> None:
+        from wea.tb08_sidecar_runner import run_tb08_sidecar_slots
+
+        def fake_app_factory(app_dir: pathlib.Path, **_kwargs):
+            return _FakeSidecarApp(app_dir)
+
+        def fake_open_session(_app, _project_dir, **_kwargs):
+            return ("sess-a09-contract", "proj-a09-contract", "root-a09-contract")
+
+        def run_a09_02_with_code(code: str) -> dict:
+            def fake_tool_caller(_app, _sid, _name, _args, checkpoint_policy=None):
+                return "call-a09-02", {"outcome": "rejected", "codes": [code]}, {}
+
+            with tempfile.TemporaryDirectory() as tmp:
+                manifest = run_tb08_sidecar_slots(
+                    pathlib.Path(tmp) / f"tb08-{code.lower()}",
+                    slot_ids=["A09-02"],
+                    platform_key="darwin",
+                    app_factory=fake_app_factory,
+                    session_opener=fake_open_session,
+                    tool_caller=fake_tool_caller,
+                )
+                return manifest["receipts"][0]
+
+        # Valid exact case refusal passes.
+        valid_receipt = run_a09_02_with_code("SANDBOX_TRY_HOST_EXECUTION")
+        self.assertEqual(valid_receipt["verdict"], "pass")
+
+        # Earlier-gate refusal (approval_denied / SURVEY_PATH_ESCAPE) never satisfies A09-02.
+        for earlier_code in ("approval_denied", "SURVEY_PATH_ESCAPE"):
+            earlier_receipt = run_a09_02_with_code(earlier_code)
+            self.assertEqual(earlier_receipt["verdict"], "unknown", earlier_code)
+
+        # Wrong-case substitution (A09-03 retry code or A09-05 denial code) fails A09-02.
+        for wrong_code in ("SANDBOX_TRY_PROCESS_CONTROL", "SANDBOX_SOCKET_PATH_DENIED"):
+            wrong_receipt = run_a09_02_with_code(wrong_code)
+            self.assertNotEqual(wrong_receipt["verdict"], "pass", wrong_code)
+
+
 if __name__ == "__main__":
     unittest.main()

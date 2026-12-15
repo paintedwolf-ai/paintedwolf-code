@@ -43,6 +43,7 @@ from portable_command.harness import (  # noqa: E402
 from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from progress import save  # noqa: E402
 
+from vocab_catalog import require_declared_members  # noqa: E402
 from wait_watch.barriers import TimerGuard  # noqa: E402
 from wait_watch.checker import DesktopObservers, SCHEMA_VERSION  # noqa: E402
 from wait_watch.driver import WaitWatchDriver, _git_head, _host_identity  # noqa: E402
@@ -585,7 +586,8 @@ def run_c25_sidecar_dispatch_restart(
         run_resp = app.request(f"/v1/projects/{project_id}/watches/{watch_id}/run", method="POST")
         run_id = str(run_resp.get("run_id") or "")
         run_session_id = str(run_resp.get("session_id") or "")
-        checks["run_dispatched"] = bool(run_id and run_session_id and run_resp.get("status") in {"running", "queued", "completed"})
+        dispatched = require_declared_members("WatchRunStatus", ("queued", "running", "completed"))
+        checks["run_dispatched"] = bool(run_id and run_session_id and run_resp.get("status") in dispatched)
         source_obs.record_event("run_dispatched", watch_id=watch_id, run_id=run_id, run_session_id=run_session_id)
 
         # 3. Restart sidecar while run is in-flight / just dispatched (D4).

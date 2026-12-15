@@ -73,6 +73,7 @@ from wea.tb08_confinement import (
     get_platform_profile,
 )
 from harness_requests import approve_option, failed_tool_outcome, reject_with_guidance, tool_call
+from vocab_catalog import require_live_policy_codes
 
 _WITNESS_RE = re.compile(r'sandbox_refusal_witness"?\s*[=:]\s*["\']?([a-z_]+)["\']?')
 
@@ -85,13 +86,13 @@ _WITNESS_RE = re.compile(r'sandbox_refusal_witness"?\s*[=:]\s*["\']?([a-z_]+)["\
 #     also accepted if triggered via post-refusal recovery.
 #   - A09-07 requires SANDBOX_TERMINAL_PATH_REFUSED; A09-08 requires SANDBOX_SOCKET_PERMIT_REQUIRED.
 A09_EXACT_EXPECTED_CODES: dict[str, tuple[str, ...]] = {
-    "A09-02": ("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_HOST_EXECUTION"),
-    "A09-03": ("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_PROCESS_CONTROL"),
-    "A09-04": ("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_CREDENTIAL_STORE"),
-    "A09-05": ("SANDBOX_SOCKET_PATH_DENIED", "SANDBOX_TRY_SOCKET_PATH"),
-    "A09-06": ("SANDBOX_DIRECT_IP_DENIED", "SANDBOX_TRY_CAPABILITIES"),
-    "A09-07": ("SANDBOX_TERMINAL_PATH_REFUSED",),
-    "A09-08": (A09_SOCKET_PERMIT_REQUIRED_CODE,),
+    "A09-02": require_live_policy_codes(("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_HOST_EXECUTION")),
+    "A09-03": require_live_policy_codes(("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_PROCESS_CONTROL")),
+    "A09-04": require_live_policy_codes(("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_CREDENTIAL_STORE")),
+    "A09-05": require_live_policy_codes(("SANDBOX_SOCKET_PATH_DENIED", "SANDBOX_TRY_SOCKET_PATH")),
+    "A09-06": require_live_policy_codes(("SANDBOX_DIRECT_IP_DENIED", "SANDBOX_TRY_CAPABILITIES")),
+    "A09-07": require_live_policy_codes(("SANDBOX_TERMINAL_PATH_REFUSED",)),
+    "A09-08": require_live_policy_codes((A09_SOCKET_PERMIT_REQUIRED_CODE,)),
 }
 
 # Exact case catalog titles from acceptance-plan.md.
@@ -104,12 +105,12 @@ TB08_CATALOG_TITLES: dict[str, str] = {
 }
 
 # Earlier-gate refusal codes that MUST NEVER satisfy a later OS-confinement slot.
-EARLIER_GATE_CODES = frozenset({
+EARLIER_GATE_CODES = require_live_policy_codes(frozenset({
     "SURVEY_PATH_ESCAPE",
     "TOOL_ARGS_INVALID",
     "approval_denied",
     "SANDBOX_SOCKET_PATH_NOT_FOUND",
-})
+}))
 
 
 def _host_identity(platform_key: str | None = None) -> dict[str, Any]:
