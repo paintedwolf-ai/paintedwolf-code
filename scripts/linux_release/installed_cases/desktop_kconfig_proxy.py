@@ -20,6 +20,7 @@ import socket
 import subprocess
 import tempfile
 
+from ..installed_evidence import command_output
 from .records import CaseFailed, CaseUnavailable, retain
 
 CAPABILITY = "networking"
@@ -101,11 +102,7 @@ def _run_pw_system_proxy(pw_bin: str, target_url: str, env: dict[str, str]) -> d
         raise CaseUnavailable(
             f"installed-pw-system-proxy-exec-failed: {type(exc).__name__}: {exc}"
         ) from exc
-    return {
-        "exit_code": proc.returncode,
-        "stdout": proc.stdout.decode("utf-8", "replace").strip(),
-        "stderr": proc.stderr.decode("utf-8", "replace").strip(),
-    }
+    return command_output(proc, trim=True)
 
 
 def _assert_proxy(result: dict, expected: str, label: str) -> None:

@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 
+from .. import installed_evidence as evidence
 from . import update_source
 from .desktop import USER, fresh, validate_host
 from .plan import controller, read as selection
@@ -86,8 +87,11 @@ def prepare(selected: dict, checkout: Path, candidate: Path, facts: dict) -> dic
     final, producer, artifact, source, actual = candidate_package(selected, candidate)
     marker = Path('/etc/paintedwolf-qualification.json')
     info = marker.lstat()
-    expected_marker = {'format_version': 1, 'desktop': 'gnome', 'package': str(INSTALL)}
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or read(marker) != expected_marker or type(read(marker).get('format_version')) is not int):
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise ValueError('hosted desktop ownership marker must be a protected root file')
+    expected_marker = evidence.GuestMarker(format_version=1, desktop='gnome', package=str(INSTALL))
+    declared = read(marker)
+    if declared != expected_marker or type(declared['format_version']) is not int:
         raise ValueError('hosted desktop ownership marker changed before package installation')
     ROOT.mkdir(mode=0o755)
     packages = ROOT / 'packages'
@@ -108,11 +112,16 @@ def prepare(selected: dict, checkout: Path, candidate: Path, facts: dict) -> dic
     if len(variants) != 1:
         raise ValueError('hosted Ubuntu baseline differs from the independently declared support catalog')
     nonce = secrets.token_hex(16)
-    request = {'format_version': 1, 'execution_nonce': nonce, 'source_commit': selected['source_commit'],
-               'driver_tree': selected['controller_tree'], 'artifact_id': artifact['id'],
-               'environment_id': environment, 'variant_id': variants[0]['id']}
-    inputs = {'native_packages': {'format_version': 1, 'current_package': str(target),
-                                 'installation': {'operation': 'fresh-install', 'expected_absent': True}}}
+    request = evidence.ExecutionBinding(
+        format_version=1,
+        execution_nonce=nonce,
+        source_commit=selected['source_commit'],
+        driver_tree=selected['controller_tree'],
+        artifact_id=artifact['id'],
+        environment_id=environment,
+        variant_id=variants[0]['id'],
+    )
+    inputs = {'native_packages': evidence.fresh_package(target)}
     output = Path(account.pw_dir) / 'installed-observations'
     if output.exists() or output.is_symlink():
         raise ValueError('hosted graphical account already owns an installed observation campaign')

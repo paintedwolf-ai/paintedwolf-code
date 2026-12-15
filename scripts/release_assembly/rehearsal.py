@@ -27,8 +27,10 @@ import threading
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from linux_release.support_matrix import package_extensions
 import feed_signing  # noqa: E402
 from update_keys import ReleaseBinding, UpdaterFragment  # noqa: E402
+from release_assembly.disposable import disposable_key  # noqa: E402
 from release_assembly.artifact_limits import check as check_limits  # noqa: E402
 from release_distribution_contract.platforms import detached_signatures, load_platforms  # noqa: E402
 
@@ -57,8 +59,7 @@ class Key:
     def __init__(self, directory: Path):
         directory.mkdir(parents=True)
         self.secret, public = directory / "rehearsal.key", directory / "rehearsal.pub"
-        run(["minisign", "-G", "-W", "-p", str(public), "-s", str(self.secret)])
-        self.public = base64.b64encode(public.read_bytes()).decode()
+        self.public = disposable_key("minisign", public, self.secret)
 
     def sign(self, path: Path, version: str) -> str:
         signature = path.with_name(path.name + ".minisig")
@@ -106,9 +107,10 @@ def platform_results(directory: Path, release: str, key: Key) -> Path:
         (directory / "opengrep" / f"{stem}.json").write_text("{}\n")
         updater = row.get("updater_extension")
         if updater is None:
-            if row.get("goos") == "linux":
+            if set(row["package_extensions"]) & set(package_extensions().values()):
                 (directory / "candidate-packages.json").write_text(json.dumps(
                     {"schema_version": 1, "version": release, "packages": []}) + "\n")
+            if package_extensions()["pacman"] in row["package_extensions"]:
                 (directory / f"{stem}.pacman-candidate.json").write_text(json.dumps(
                     {"schema_version": 1, "platform": row["updater_key"]}) + "\n")
             continue

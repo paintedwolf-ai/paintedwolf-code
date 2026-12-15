@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import stat
 
+from ..installed_evidence import GuestMarker
+from ..support_matrix import support
 from .process import run
 from .records import retain
 
@@ -26,9 +28,10 @@ def require_owned_guest(binding: dict, marker=Path("/etc/paintedwolf-qualificati
             or info.st_size > 4096 or os.getuid() == 0):
         raise ValueError("installed execution requires an owned disposable guest and nonroot test account")
     data = json.loads(physical.read_text())
-    if (not isinstance(data, dict) or set(data) != {"format_version", "desktop", "package"}
+    if (not isinstance(data, dict) or set(data) != GuestMarker.__required_keys__
             or type(data["format_version"]) is not int or data["format_version"] != 1
-            or data["desktop"] not in ("gnome", "plasma", "xfce", "cinnamon", "mate", "lxqt", "cosmic", "sway", "hyprland", "i3")
+            or not isinstance(data["desktop"], str) or data["desktop"] not in {name.casefold() for name in support()["desktops"]}
+            or not isinstance(data["package"], str) or not data["package"].strip()
             or data["package"] not in (binding["install_root"], binding["artifact"]["identity"].get("store_path"))):
         raise ValueError("owned guest marker differs from the selected installed package")
     return data

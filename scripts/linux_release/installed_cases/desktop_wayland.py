@@ -21,7 +21,7 @@ import tempfile
 import time
 import urllib.request
 
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, failure_observations, retain
 
 PURE_WAYLAND_CASES = frozenset({
     ("clipboard", "no-xwayland"),
@@ -343,12 +343,10 @@ def _execute_pure_wayland_case_inprocess(
             handler(session, observations)
         status = "passed"
     except CaseUnavailable as error:
-        observations["error_type"], observations["reason"] = type(error).__name__, str(error)
-        observations["failure_observations"] = getattr(error, "observations", {})
+        observations.update(failure_observations(error))
         status = "unverified"
     except (CaseFailed, OSError, ValueError) as error:
-        observations["error_type"], observations["reason"] = type(error).__name__, str(error)
-        observations["failure_observations"] = getattr(error, "observations", {})
+        observations.update(failure_observations(error))
         status = "failed"
     finally:
         streams = session.streams()
@@ -389,11 +387,7 @@ def execute_pure_wayland_case(
             case,
             root,
             "unverified",
-            {
-                "error_type": type(error).__name__,
-                "reason": str(error),
-                "failure_observations": getattr(error, "observations", {}),
-            },
+            failure_observations(error),
         )
 
     scripts_root = str(Path(__file__).resolve().parents[2])

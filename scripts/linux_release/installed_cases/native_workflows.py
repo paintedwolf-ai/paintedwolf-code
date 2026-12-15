@@ -9,12 +9,13 @@ import platform
 import re
 import stat
 
+from ..support_matrix import native_dispatch, package_extensions
 from ..installed_evidence import artifacts
 from ..campaign.runtime import bind
 from .native_package.native import command, current_package, operations, owner_commands
 from .native_package.payload import MetadataMismatch, inspect
 from .products import require_owned_guest
-from .records import CaseUnavailable, retain
+from .records import CaseUnavailable, Installation, retain
 
 PACKAGE = "painted-wolf-code"
 
@@ -41,9 +42,11 @@ def native_lock():
 
 
 def query(family):
-    return {"deb": ["dpkg-query", "--show", "--showformat=${db:Status-Status}", PACKAGE],
-            "rpm": ["rpm", "--query", "--queryformat", "%{NAME}", PACKAGE],
-            "pacman": ["pacman", "--query", PACKAGE]}[family]
+    return native_dispatch(
+        deb=["dpkg-query", "--show", "--showformat=${db:Status-Status}", PACKAGE],
+        rpm=["rpm", "--query", "--queryformat", "%{NAME}", PACKAGE],
+        pacman=["pacman", "--query", PACKAGE],
+    )[family]
 
 
 def prepare_install(final, source, artifact_id, file_root, install_root, case_inputs, output):
@@ -57,7 +60,7 @@ def prepare_install(final, source, artifact_id, file_root, install_root, case_in
     if operation != {"operation": "fresh-install", "expected_absent": True} or type(operation.get("expected_absent")) is not bool:
         raise ValueError("native installation requires its exact fresh absent-package operation")
     selected = artifacts(final, source)
-    if artifact_id not in selected or selected[artifact_id]["installation"] not in {"deb", "rpm", "pacman"}:
+    if artifact_id not in selected or selected[artifact_id]["installation"] not in package_extensions():
         raise ValueError("fresh native installation requires its selected native artifact")
     host_architecture = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
     if platform.system() != "Linux" or host_architecture != selected[artifact_id]["architecture"]:
@@ -128,7 +131,7 @@ def prepare_install(final, source, artifact_id, file_root, install_root, case_in
             if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o700:
                 raise ValueError("native installation snapshot is not private and root owned")
             snapshot_identity = (info.st_dev, info.st_ino)
-            staged = snapshot / {"deb": "package.deb", "rpm": "package.rpm", "pacman": "package.pkg.tar.zst"}[family]
+            staged = snapshot / ("package." + package_extensions()[family])
             code, _ = run("snapshot-copy", ["sudo", "-n", "install", "--mode=0600", "--owner=0", "--group=0", "--", str(package), str(staged)], capture=False)
             if code:
                 raise ValueError("native installation could not retain selected bytes")
@@ -144,10 +147,11 @@ def prepare_install(final, source, artifact_id, file_root, install_root, case_in
                     raise ValueError("native pacman preparation did not complete a full system upgrade")
                 if not absent(entries, "absence-after-system-sync", capture=False):
                     raise CaseUnavailable("native system preparation changed package absence")
-            install = {
-                "deb": ["sudo", "-n", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "--assume-yes", "--no-install-recommends", "install", "--", str(staged)],
-                "rpm": ["sudo", "-n", "dnf", "--assumeyes", "--setopt=install_weak_deps=False", "install", "--", str(staged)],
-                "pacman": operations(family, staged, PACKAGE)[1]}[family]
+            install = native_dispatch(
+                deb=["sudo", "-n", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "--assume-yes", "--no-install-recommends", "install", "--", str(staged)],
+                rpm=["sudo", "-n", "dnf", "--assumeyes", "--setopt=install_weak_deps=False", "install", "--", str(staged)],
+                pacman=operations(family, staged, PACKAGE)[1],
+            )[family]
             observations["installation_attempted"] = True
             code, _ = run("install", install)
             if code:
@@ -190,5 +194,5 @@ def prepare_install(final, source, artifact_id, file_root, install_root, case_in
                     observations["snapshot_cleanup_error"] = str(error)
                     observations["recovery_required"], status = True, "failed"
     result = retain(binding, "installation", "preinstallation-transaction", output, status, observations, streams)
-    return {"format_version": 1, "status": status, "source_commit": source, "artifact_id": artifact_id,
-            "evidence": result["evidence"], "observations": observations}
+    return Installation(format_version=1, status=status, source_commit=source, artifact_id=artifact_id,
+                        evidence=result["evidence"], observations=observations)

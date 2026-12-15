@@ -14,7 +14,7 @@ from .app import InstalledApp, session_environment
 from .desktop_clipboard_image import verify_image_clipboard_paste
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
 from .provider import ProviderFixture
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, clipboard_unavailable, node_observation, retain
 from .ui_adapter import GuiToolTurn
 from .x11 import ownership as _x11_ownership
 
@@ -27,6 +27,14 @@ _ONBOARDING_SKIP_LABELS = (
 )
 _ONBOARDING_ADVANCE_LABELS = ("Continue", "Get started")
 _ATSPI_INTERFACE_UNAVAILABLE = (NotImplementedError, AttributeError)
+
+
+class ComposerOutsideWindow(CaseUnavailable):
+    pass
+
+
+class ComposerNotFound(CaseUnavailable):
+    pass
 
 
 def _is_stale_atspi_error(error: Exception) -> bool:
@@ -201,7 +209,7 @@ def _verify_point_in_x11_window(
         raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
     cx, cy = point
     if not (win_x <= cx < win_x + win_w and win_y <= cy < win_y + win_h):
-        raise CaseUnavailable("installed-app-composer-geometry-outside-window")
+        raise ComposerOutsideWindow("installed-app-composer-geometry-outside-window")
 
 
 def _require_active_x11_window(
@@ -450,10 +458,8 @@ def _refresh_composer_in_window(
             return False
         try:
             _verify_point_in_x11_window(env, xdotool_bin, target_wid, point)
-        except CaseUnavailable as err:
-            if str(err) == "installed-app-composer-geometry-outside-window":
-                return False
-            raise
+        except ComposerOutsideWindow:
+            return False
         verified_nodes.add(id(node))
         return True
 
@@ -748,7 +754,7 @@ def _find_installed_composer(
                 continue
             raise CaseUnavailable("installed-app-composer-inventory-unavailable") from None
         time.sleep(0.15)
-    raise CaseUnavailable("installed-app-composer-control-not-found")
+    raise ComposerNotFound("installed-app-composer-control-not-found")
 
 
 def _read_atspi_text(node) -> str:
@@ -811,8 +817,7 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
     if not xclip_bin or not xdotool_bin:
         return retain(
             binding, "clipboard", "text-and-image-clipboard", root, "unverified",
-            {"reason": "installed-desktop-clipboard-tools-unavailable",
-             "xclip_present": bool(xclip_bin), "xdotool_present": bool(xdotool_bin)},
+            clipboard_unavailable("installed-desktop-clipboard-tools-unavailable", xclip_bin, xdotool_bin),
         )
 
     marker = f"pw-clipboard-marker-{secrets.token_hex(8)}"
@@ -837,9 +842,7 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                 composer_win: list = []
                 try:
                     identity, composer = _find_installed_composer(ui, timeout=4.0, allow_settings_nav=False, window_out=composer_win)
-                except CaseUnavailable as first_err:
-                    if str(first_err) != "installed-app-composer-control-not-found":
-                        raise
+                except ComposerNotFound:
                     project_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="pw-clipboard-project-"))).resolve()
                     provider = stack.enter_context(ProviderFixture.gui([{"name": "command", "arguments": {"command": "true"}}]))
                     turn = stack.enter_context(GuiToolTurn(app, provider, project_dir))
@@ -847,7 +850,7 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                     _invoke_named_control(ui, ("Got it",), timeout=2.0)
                     identity, composer = _find_installed_composer(ui, timeout=20.0, allow_settings_nav=False, window_out=composer_win)
                 expected_window = composer_win[0] if composer_win else None
-                observations["composer"] = {"pid": identity.get("pid"), "role": int(composer.getRole()), "name": composer.name or ""}
+                observations["composer"] = node_observation(identity.get("pid"), int(composer.getRole()), composer.name or "")
                 target_wid: str | None = None
                 candidate_pids = [
                     pid for pid in (identity.get("pid"), getattr(app.process, "pid", None))

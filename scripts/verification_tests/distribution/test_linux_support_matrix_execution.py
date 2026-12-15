@@ -55,6 +55,24 @@ class LinuxSupportMatrixTests(unittest.TestCase):
         self.assertEqual(loaded_payload["document_probe"], {"engine": "pw", "document_core": "pw-document-core"})
         self.assertIn("pw-generations", loaded_payload["native_package_only"])
 
+    def test_native_publication_and_local_operations_require_complete_family_support(self):
+        from linux_release.release_repositories import repository_publishers
+        from linux_release.installed_cases.native_package.native import operations
+        families = support_matrix.package_families()
+        publishers = repository_publishers()
+        self.assertEqual(publishers.keys(), families.keys())
+        for family in families:
+            self.assertTrue(callable(publishers[family]))
+            remove, install = operations(family, Path("artifact"), "painted-wolf-code")
+            self.assertIn("painted-wolf-code", remove)
+            self.assertIn("artifact", install)
+        for modified in (dict(families, extra={}), {k: v for k, v in families.items() if k != "rpm"}):
+            with patch.object(support_matrix, "package_families", return_value=modified):
+                with self.assertRaises(ValueError):
+                    repository_publishers()
+                with self.assertRaises(ValueError):
+                    operations("deb", Path("artifact"), "painted-wolf-code")
+
     def test_native_arch_is_distinct_from_nix_and_does_not_invent_artix_arm(self):
         rows = expand(self.catalog)
         native_arm = [row for row in rows if row["architecture"] == "arm64"

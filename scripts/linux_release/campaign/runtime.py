@@ -13,6 +13,9 @@ import struct
 import subprocess
 import tempfile
 
+from ..payload import load as load_payload
+from ..payload_inventory import Executable, PackageManifest
+from ..support_matrix import architectures, machines
 from .. import installed_evidence as evidence
 from ..installed_cases.native_package.payload import (
     SETUID_LAUNCHER as RELATIVE_SETUID_LAUNCHER,
@@ -21,8 +24,8 @@ from ..installed_cases.native_package.payload import (
     verify,
 )
 
-ARCHES = {"x86_64": ("amd64", 62), "aarch64": ("arm64", 183)}
-ROLES = {"painted-wolf-code", "pw", "pw-logs", "pw-vault-identity", "pw-document-core", "bialy", "nativegen"}
+PAYLOAD = load_payload()
+ROLES = {PAYLOAD["application"], *PAYLOAD["runtime_attestation_helpers"]}
 SETUID_LAUNCHER = Path("/") / RELATIVE_SETUID_LAUNCHER
 MANIFEST_LIMIT = 16 << 20
 
@@ -46,7 +49,7 @@ def file_identity(path: Path) -> dict:
 
 def elf(path: Path, architecture: str, *, setuid: bool = False) -> dict:
     observed = file_identity(path)
-    machine = {"amd64": 62, "arm64": 183}[architecture]
+    machine = architectures()[architecture]["elf_machine"]
     header = observed.pop("header")
     if setuid:
         info = path.lstat()
@@ -110,7 +113,7 @@ def manifest(root: Path, architecture: str) -> dict:
     version = raw_manifest.get("format_version") if isinstance(raw_manifest, dict) else None
     if type(version) is not int or version != 2:
         raise ValueError("installed manifest differs from the selected native layout")
-    fields = {"format_version", "package", "version", "architecture", "install_root", "executables", "payload"}
+    fields = PackageManifest.__required_keys__
     record = evidence.object_fields(raw_manifest, fields)
     if (record["package"] != "painted-wolf-code"
             or record["install_root"] != str(root) or not isinstance(record["version"], str) or not record["version"]
@@ -121,7 +124,7 @@ def manifest(root: Path, architecture: str) -> dict:
     roles = {root / "bin" / role for role in ROLES}
     entry_points = {Path("/usr/bin") / role for role in ("painted-wolf-code", "pw", "pw-logs")}
     for raw in record["executables"]:
-        item = evidence.object_fields(raw, {"path", "sha256", "size"})
+        item = evidence.object_fields(raw, Executable.__required_keys__)
         image = Path(item["path"])
         allowed = (image.is_relative_to(root)
                    or root == Path("/opt/painted-wolf-code") and (image in entry_points or image == SETUID_LAUNCHER))
@@ -168,8 +171,8 @@ def bind(final: dict, source: str, artifact_id: str, file_root: Path, install_ro
     if artifact_id not in artifacts:
         raise ValueError("installed runtime does not identify a final artifact")
     artifact = artifacts[artifact_id]
-    native = ARCHES.get(platform.machine())
-    if platform.system() != "Linux" or native is None or artifact["architecture"] != native[0]:
+    native = machines().get(platform.machine())
+    if platform.system() != "Linux" or native is None or artifact["architecture"] != native["id"]:
         raise ValueError("actual installed execution requires its matching native Linux CPU")
     root = install_root.resolve(strict=True)
     if root != install_root or not root.is_absolute():
@@ -189,18 +192,18 @@ def bind(final: dict, source: str, artifact_id: str, file_root: Path, install_ro
         output = Path(identity["store_path"])
         if root != output / "lib/painted-wolf-code" or nix_program is None:
             raise ValueError("Nix execution requires its exact final output and explicit client")
-        client = elf(nix_program, native[0])
+        client = elf(nix_program, native["id"])
         nix_command(nix_program, "store", "verify", "--recursive", "--no-trust", str(output))
         rows = json.loads(nix_command(nix_program, "path-info", "--json", "--json-format", "1", str(output)))
         sri = "sha256-" + base64.b64encode(bytes.fromhex(identity["sha256"])).decode()
         if not isinstance(rows, dict) or set(rows) != {str(output)} or rows[str(output)].get("narHash") != sri:
             raise ValueError("actual installed output differs from the selected final NAR")
-        if elf(nix_program, native[0]) != client:
+        if elf(nix_program, native["id"]) != client:
             raise ValueError("Nix client changed while verifying the installed output")
         payload = {"status": "passed", "store_path": str(output), "nar_hash": sri,
                    "nix_client": {"path": str(nix_program), **client},
                    "content_verified": True, "publisher_or_custody_authority": False}
-    images = manifest(root, native[0])
+    images = manifest(root, native["id"])
     if identity["kind"] == "file" and any(str(Path(path).relative_to("/")) not in entries for path in images["images"]):
         raise ValueError("installed manifest names an executable outside the selected final package")
     if identity["kind"] == "file":

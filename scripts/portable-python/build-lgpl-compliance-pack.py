@@ -23,6 +23,7 @@ from typing import Any
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 from image_assets import apply_wasi_package_patches  # noqa: E402
+from license_policy import GuestLicense, guest_license
 
 
 def sha256_file(path: Path) -> str:
@@ -119,7 +120,7 @@ def export_fpdf2_patch(fpdf2_sdist: Path, patch_out: Path) -> str:
         return sha256_file(patch_out)
 
 
-def reconcile_staged_image(image_dir: Path) -> dict[str, Any]:
+def reconcile_staged_image(image_dir: Path, locked=()) -> dict[str, Any]:
     """Reconcile every staged distribution, resource, font, and transitive license
     against image-manifest.json and THIRD_PARTY_NOTICES.txt.
     """
@@ -151,9 +152,10 @@ def reconcile_staged_image(image_dir: Path) -> dict[str, Any]:
         expected_line = f"- {d['name']} {d['version']} ({d['license']})"
         if expected_line not in notices_text:
             missing_notices.append(expected_line)
-        if "LGPL" in d["license"].upper():
+        decision = guest_license(d, locked)
+        if decision == GuestLicense.LGPL_SOURCE:
             lgpl_entries.append({"name": d["name"], "version": d["version"], "license": d["license"]})
-        if "GPL" in d["license"].upper() and "LGPL" not in d["license"].upper():
+        if decision == GuestLicense.REFUSED:
             raise RuntimeError(f"Disallowed GPL-only distribution in guest image: {d['name']} ({d['license']})")
 
     # 2. Every bundled font and its license file must exist and appear in notices
@@ -270,6 +272,8 @@ def main() -> None:
 
     scripts_out = out_dir / "build-scripts"
     scripts_out.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(SCRIPT_DIR.parent / "license_policy", scripts_out / "license_policy", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("build-image.py", "image_assets.py", "lock.json", "stage-bundled.sh", "LGPL_COMPLIANCE.md"):
         src = SCRIPT_DIR / name
         if src.is_file():
@@ -278,7 +282,7 @@ def main() -> None:
         shutil.copy2(args.bundled_manifest, scripts_out / "bundled-manifest.yaml")
 
     if args.reconcile_image is not None:
-        report = reconcile_staged_image(args.reconcile_image)
+        report = reconcile_staged_image(args.reconcile_image, lock["distributions"])
         summary["reconciliation"] = report
         (out_dir / "reconciliation-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         shutil.copy2(args.reconcile_image / "THIRD_PARTY_NOTICES.txt", out_dir / "THIRD_PARTY_NOTICES.txt")
