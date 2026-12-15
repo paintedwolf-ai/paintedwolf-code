@@ -849,11 +849,19 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 		// on the first attempt so readAnchoredFile detects the identity mismatch
 		// and repairs cleanly on the automatic retry.
 		var swapped atomic.Bool
+		var swapErrMu sync.Mutex
+		var swapWriteErr, swapRenameErr error
 		files.index.onAnchoredHook = func(stage, rel string) {
 			if stage == "before_open" && rel == ".env" && swapped.CompareAndSwap(false, true) {
 				tmp := envPath + ".swap"
-				_ = os.WriteFile(tmp, []byte("TOKEN=after-swap-2222\n"), 0o600)
-				_ = os.Rename(tmp, envPath)
+				wErr := os.WriteFile(tmp, []byte("TOKEN=after-swap-2222\n"), 0o600)
+				var rErr error
+				if wErr == nil {
+					rErr = os.Rename(tmp, envPath)
+				}
+				swapErrMu.Lock()
+				swapWriteErr, swapRenameErr = wErr, rErr
+				swapErrMu.Unlock()
 			}
 		}
 
@@ -861,6 +869,11 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 		if !swapped.Load() {
 			t.Fatal("deterministic before_open hook did not fire")
 		}
+		swapErrMu.Lock()
+		gotWriteErr, gotRenameErr := swapWriteErr, swapRenameErr
+		swapErrMu.Unlock()
+		testutil.FailErr(t, "write swap temp file in before_open hook", gotWriteErr)
+		testutil.FailErr(t, "rename swap file in before_open hook", gotRenameErr)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.TotalCandidateOpens != 1 {
 			t.Fatalf("totalCandidateOpens = %d, want 1 (unproven swapped open must not be counted)", got.TotalCandidateOpens)
@@ -891,10 +904,18 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 
 		// Replace swapdir with a symlink to outsideDir right before watch seeding.
 		var swapped atomic.Bool
+		var swapErrMu sync.Mutex
+		var swapRemoveErr, swapSymlinkErr error
 		files.index.onAnchoredHook = func(stage, rel string) {
 			if stage == "before_seed" && rel == "swapdir" && swapped.CompareAndSwap(false, true) {
-				_ = os.RemoveAll(subDir)
-				_ = os.Symlink(outsideDir, subDir)
+				rmErr := os.RemoveAll(subDir)
+				var lnErr error
+				if rmErr == nil {
+					lnErr = os.Symlink(outsideDir, subDir)
+				}
+				swapErrMu.Lock()
+				swapRemoveErr, swapSymlinkErr = rmErr, lnErr
+				swapErrMu.Unlock()
 			}
 		}
 
@@ -903,6 +924,16 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 		testutil.FailErr(t, "await after dir-to-symlink swap", awaitCredentials(t.Context(), files))
 		if !swapped.Load() {
 			t.Fatal("before_seed hook did not fire")
+		}
+		swapErrMu.Lock()
+		gotRemoveErr, gotSymlinkErr := swapRemoveErr, swapSymlinkErr
+		swapErrMu.Unlock()
+		testutil.FailErr(t, "remove swapdir in before_seed hook", gotRemoveErr)
+		testutil.FailErr(t, "create outside symlink in before_seed hook", gotSymlinkErr)
+		gotTarget, readlinkErr := os.Readlink(subDir)
+		testutil.FailErr(t, "readlink swapdir after before_seed swap", readlinkErr)
+		if gotTarget != outsideDir {
+			t.Fatalf("swapdir symlink target = %q, want %q", gotTarget, outsideDir)
 		}
 		for _, v := range files.harvest.FileValues("proj-1") {
 			if v.Secret() == "outside-swapped-9999" {
