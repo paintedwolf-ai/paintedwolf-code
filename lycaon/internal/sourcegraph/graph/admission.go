@@ -138,3 +138,25 @@ func AdmitSyntax(ctx context.Context, count int) error {
 	a.releases = append(a.releases, release)
 	return nil
 }
+
+func (c *Cache) reserveProjection(ctx context.Context, root string, size int64, transient relation.Budget) (*arena, func(), error) {
+	select {
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	case c.slots <- struct{}{}:
+	}
+	free, err := c.reserveTransient(ctx, root, parseBytes(size), transient)
+	if err != nil {
+		<-c.slots
+		return nil, nil, err
+	}
+	a := &arena{cache: c, root: root, external: transient, nodes: initialNodes(size)}
+	done := func() {
+		for _, release := range a.releases {
+			release()
+		}
+		free()
+		<-c.slots
+	}
+	return a, done, nil
+}
