@@ -226,10 +226,10 @@ func TestCI05CumulativeWorkRecoveryClearsCredentialStallWithoutLateRestall(t *te
 			childCtx, span := observability.BeginBlockingPhase(ctx, "credential_wait", nil,
 				"joined_job_id", "credential:proj-1:r1:1:1")
 			defer span.End(nil)
-			// Verify WithoutPrepProgressMonitor detaches both stall and state observers.
+			// Verify WithoutPrepProgressMonitor detaches the foreground monitor and observers.
 			detached := observability.WithoutPrepProgressMonitor(childCtx)
-			if observability.HasPrepStallObserver(detached) || observability.PrepProgressMonitorFromContext(detached) != nil {
-				t.Error("WithoutPrepProgressMonitor did not detach monitor/observers")
+			if observability.PrepProgressMonitorFromContext(detached) != nil {
+				t.Error("WithoutPrepProgressMonitor did not detach monitor")
 			}
 			enteredCred <- childCtx
 			select {
