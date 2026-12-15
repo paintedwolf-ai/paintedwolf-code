@@ -1083,6 +1083,8 @@ type pc11ScriptedOccurrenceSizes struct {
 	openaiRecallIndexDelta     int // recall index tool_call JSON framing delta
 	openaiRecallRecordDelta    int // recall record tool_call JSON framing delta
 	writeImplTurn              int
+	writeImplBinding           int
+	writeImplFitBinding        int
 	restartBoot2Turn           int
 	restartCkptTok             int
 	restartBoot2PromptTok      int
@@ -2445,7 +2447,7 @@ func measurePC11ScriptedOccurrences(
 	}
 	writeCmd := fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode)
 	writeArgs := fmt.Sprintf(`{"command":%q}`, writeCmd)
-	writeBlocks, _, err := pc11ProjectCommandResultBlocksWithEffects("call_h48_write_296", "", "", 296, 1)
+	writeBlocks, writeRaw, err := pc11ProjectCommandResultBlocksWithEffects("call_h48_write_296", "", "", 296, 1)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -2453,6 +2455,8 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
+	writeImplBind := tokenest.EstimateDefault("command") + tokenest.EstimateDefault(writeArgs) + tokenest.EstimateDefault(writeRaw)
+	writeImplFitBind := tokenest.EstimateDefault("command") + tokenest.EstimateDefault(writeArgs) + tokenest.EstimateDefault(writeBlocks[0])
 	oaiWriteImplDelta, err := pc11OpenAIToolCallDelta(counter, pc11HostToolCallID(296), "command", writeArgs)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
@@ -2507,6 +2511,8 @@ func measurePC11ScriptedOccurrences(
 		openaiRecallIndexDelta:     oaiRecIdxDelta,
 		openaiRecallRecordDelta:    oaiRecBodyDelta,
 		writeImplTurn:              min(chunkThreshold, writeImplTok),
+		writeImplBinding:           min(chunkThreshold, writeImplBind),
+		writeImplFitBinding:        min(chunkThreshold, writeImplFitBind),
 		restartBoot2Turn:           min(chunkThreshold, restartBoot2Tok),
 		restartCkptTok:             min(chunkThreshold, restartCkptTok),
 		restartBoot2PromptTok:      min(chunkThreshold, restartBoot2PromptTok),
@@ -3722,7 +3728,9 @@ func pc11ScriptedCoordinatorTurnBindingTokens(workload string, step, totalCoord 
 		switch step {
 		case 2:
 			return occ.catModFirstBinding
-		case totalCoord - 3, totalCoord - 2, totalCoord - 1, totalCoord:
+		case totalCoord - 3:
+			return occ.writeImplBinding
+		case totalCoord - 2, totalCoord - 1, totalCoord:
 			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
 			return capTok
 		default:
@@ -3766,7 +3774,9 @@ func pc11ScriptedCoordinatorTurnFitBindingTokens(workload string, step, totalCoo
 		switch step {
 		case 2:
 			return occ.catModFirstFitBinding
-		case totalCoord - 3, totalCoord - 2, totalCoord - 1, totalCoord:
+		case totalCoord - 3:
+			return occ.writeImplFitBinding
+		case totalCoord - 2, totalCoord - 1, totalCoord:
 			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
 			return capTok
 		default:
@@ -4407,10 +4417,17 @@ func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pe
 	if wsRows <= allocRows && wsTokens <= allocTokens && wsBytes <= allocBytes {
 		return wsStart
 	}
+	// Protected latest exchange bound (stable_cutoff.go:90,99): when a separate
+	// pending exchange is present (pendingRows > 0), that pending exchange is the
+	// protected tail, so every existing histTurns entry is before protected.
+	maxSearchIdx := len(histTurns) - 1
+	if pendingRows > 0 {
+		maxSearchIdx = len(histTurns)
+	}
 	// Floor: earliest suffix fitting within alloc (stable_cutoff.go:58-70).
 	floor := wsStart
 	floorRows, floorTokens := wsRows, wsTokens
-	for floor < len(histTurns)-1 && (floorRows > allocRows || floorTokens > allocTokens || floorTokens*4 > allocBytes) {
+	for floor < maxSearchIdx-1 && (floorRows > allocRows || floorTokens > allocTokens || floorTokens*4 > allocBytes) {
 		floorRows -= histTurns[floor].rows
 		floorTokens -= histTurns[floor].driverTokens()
 		floor++
@@ -4425,7 +4442,7 @@ func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pe
 
 	pick := floor
 	pickRows, pickTokens := floorRows, floorTokens
-	for pick < len(histTurns)-1 && (pickRows > reserveRows || pickTokens > reserveTokens || pickTokens*4 > reserveBytes) {
+	for pick < maxSearchIdx-1 && (pickRows > reserveRows || pickTokens > reserveTokens || pickTokens*4 > reserveBytes) {
 		pickRows -= histTurns[pick].rows
 		pickTokens -= histTurns[pick].driverTokens()
 		pick++
@@ -4454,7 +4471,7 @@ func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pe
 			break
 		}
 	}
-	if anchor <= floor || anchor >= len(histTurns)-1 {
+	if anchor <= floor || anchor >= maxSearchIdx {
 		return pick
 	}
 	anchorRows, anchorTokens := pendingRows, pendingTokens
@@ -5146,19 +5163,8 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		authorizedCut := false
 		retCap := 0
 		retMin := 0
-		if workload == "restart_mid_session" && step == 151 && cutCount > 0 {
-			// Documented restart-after-compaction cutoff rebuild (stable_cutoff.go:255):
-			// losing in-memory cutoffTracker state after Boot 1 compaction costs one
-			// explained reset; uncompacted sessions (cutCount == 0) stay warm (I8).
-			authorizedCut = true
-			cutCount++
-			cutSteps = append(cutSteps, PC11AuthorizedCutStep{
-				CoordOccurrence: step,
-				PhysicalStep:    step + 1,
-				Trigger:         "cutoff_rebuilt",
-				RetainedRows:    curRows,
-			})
-		} else if backgroundEligible && pc11AttemptAdmitted(attemptSuppressedOrd, coveredThroughOrd) {
+		restartCutoffReset := workload == "restart_mid_session" && step == 151 && cutCount > 0
+		if backgroundEligible && pc11AttemptAdmitted(attemptSuppressedOrd, coveredThroughOrd) {
 			// Preview the first eligible slice of unprotected turns to render the real
 			// 2-row compaction replacement (checkpoint bridge + RenderContinuation).
 			estSlice := make([]pc11HistTurn, 0, min(len(histTurns), compPolicy.messageSlice/2))
@@ -5265,6 +5271,20 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				// and settleSynthesis records attemptNoReduction.
 				attemptSuppressedOrd = nextSup
 			}
+		}
+		if restartCutoffReset && !authorizedCut {
+			// Documented restart-after-compaction cutoff rebuild (stable_cutoff.go:255):
+			// losing in-memory cutoffTracker state after Boot 1 compaction costs one
+			// explained reset when Boot 2 cold-start BG_PAGE did not already publish;
+			// uncompacted sessions (cutCount == 0) stay warm (I8).
+			authorizedCut = true
+			cutCount++
+			cutSteps = append(cutSteps, PC11AuthorizedCutStep{
+				CoordOccurrence: step,
+				PhysicalStep:    step + 1,
+				Trigger:         "cutoff_rebuilt",
+				RetainedRows:    curRows,
+			})
 		}
 		// Foreground request fit operates on the visible held-fit slice of canonical
 		// history plus any active disjoint omission notices (request_fit.go:153-162,
@@ -8516,49 +8536,56 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if got := pc11AdvanceWorkingSetStartWithPending(wsSparseTurns, 1, 2, 226, 128, 16384); got != 18 {
 		t.Fatalf("sparse history must reject backward grid snap and keep pick=18, got %d", got)
 	}
-	// Negative control 2 (token-limited short window): when floorRows < 32 + protectedRows,
-	// gridWindowCapable is false (stable_cutoff.go:117-123) and grid snapping is skipped.
-	wsShortTurns := make([]pc11HistTurn, 25)
+	// Negative control 2 (token-limited short window): 26 turns (i=1..25, 411 tok each)
+	// with allocTokens=6000 -> floor=12 (floorRows=30 < 32+2=34, gridWindowCapable=false)
+	// and pick=17 (ord=34). An eligible anchor at ord=32 (idx=16) exists except for
+	// window size, so the unsnapped pick=17 must be returned.
+	wsShortTurns := make([]pc11HistTurn, 26)
 	wsShortTurns[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 20}
 	for i := 1; i < len(wsShortTurns); i++ {
 		wsShortTurns[i] = pc11HistTurn{startOrd: i * 2, rows: 2, bindingTokens: 411}
 	}
-	if got := pc11AdvanceWorkingSetStartWithPending(wsShortTurns, 1, 2, 411, 128, 6000); wsShortTurns[got].startOrd == 32 {
-		t.Fatalf("token-limited short window (floorRows < 34) must not grid-snap to ord=32 (got idx=%d)", got)
+	if got := pc11AdvanceWorkingSetStartWithPending(wsShortTurns, 1, 2, 411, 128, 6000); got != 17 {
+		t.Fatalf("token-limited short window (floorRows < 34) must keep unsnapped pick=17, got idx=%d (ord=%d)", got, wsShortTurns[got].startOrd)
 	}
-	// Negative control 3 (insufficient reserve): backward grid snap is rejected when
-	// anchor leaves less than half the token reserve (stable_cutoff.go:152-163).
+	// Negative control 3 (half-reserve boundary with floor < anchor < pick and dense history):
+	// 39 turns (400 tok each) + pending 400 = 16000 tok; reserve=2048, halfReserve=1024.
+	// - allocTokens=10400: floor=14, anchor=16 (ord=32, 9600 > 10400-1024=9376), pick=20 -> rejects snap (returns 20).
+	// - allocTokens=10800: floor=13, anchor=16 (ord=32, 9600 <= 10800-1024=9776), pick=19 -> accepts snap (returns 16).
 	wsTightRes := make([]pc11HistTurn, 40)
 	wsTightRes[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 20}
 	for i := 1; i < len(wsTightRes); i++ {
 		wsTightRes[i] = pc11HistTurn{startOrd: i * 2, rows: 2, bindingTokens: 400}
 	}
-	// allocTokens=10000 -> reserve=2048 -> halfReserve=1024 -> max anchorTokens=8976.
-	// 39 turns + pending = 16000; floor=16 (ord 32, 24+1=25 turns=10000); pick=21 (ord 42, 7600).
-	// anchor=16 (ord 32) is <= floor, so next anchor is ord 64 (forward), not backward to 32.
-	if got := pc11AdvanceWorkingSetStartWithPending(wsTightRes, 1, 2, 400, 128, 10000); wsTightRes[got].startOrd == 32 {
-		t.Fatalf("insufficient reserve must reject backward snap to ord=32, got idx=%d", got)
+	if got := pc11AdvanceWorkingSetStartWithPending(wsTightRes, 1, 2, 400, 128, 10400); got != 20 {
+		t.Fatalf("insufficient half-reserve must reject backward snap and keep pick=20, got idx=%d", got)
+	}
+	if got := pc11AdvanceWorkingSetStartWithPending(wsTightRes, 1, 2, 400, 128, 10800); got != 16 || wsTightRes[got].startOrd != 32 {
+		t.Fatalf("sufficient half-reserve must accept backward snap to idx=16 (ord=32), got idx=%d (ord=%d)", got, wsTightRes[got].startOrd)
 	}
 	// Tight-boundary omission-refit control (deterministic_fit.go:30 + request_fit.go:491-507):
-	// over budget, both trimNoticeTokens and pinned omission notice tokens are deducted.
+	// distinguish deducting trimNoticeTokens alongside pinned omission notices from
+	// ordinary budget pressure by comparing trimNoticeTokens=100 vs trimNoticeTokens=0
+	// at the exact same fgBudget=920.
 	refitTurns := []pc11HistTurn{
 		{startOrd: 1, rows: 1, bindingTokens: 20, fitBindingTokens: 20, capTokens: 20, minTokens: 20, isProtectedIntent: true},
 		{startOrd: 2, rows: 2, bindingTokens: 400, fitBindingTokens: 400, capTokens: 400, minTokens: 400},
 		{startOrd: 4, rows: 2, bindingTokens: 400, fitBindingTokens: 400, capTokens: 400, minTokens: 400},
 		{startOrd: 6, rows: 2, bindingTokens: 400, fitBindingTokens: 400, capTokens: 400, minTokens: 400},
 	}
-	_, _, _, _, _, dropTight, _, _, _, err := pc11ForegroundFitWithOmissionRefit(
+	_, _, _, _, _, dropWithTrim, _, omWithTrim, _, err := pc11ForegroundFitWithOmissionRefit(
 		refitTurns, 0, 0, refitTurns, 1220, 1220, 1220, 7,
-		900, 0, 100, 0, 0, 256, 2, counter,
+		920, 0, 100, 0, 0, 256, 2, counter,
 	)
-	testutil.FailErr(t, "pc11ForegroundFitWithOmissionRefit tight boundary", err)
-	_, _, _, _, _, dropLoose, _, _, _, err := pc11ForegroundFitWithOmissionRefit(
+	testutil.FailErr(t, "pc11ForegroundFitWithOmissionRefit with trim notice", err)
+	_, _, _, _, _, dropWithoutTrim, _, omWithoutTrim, _, err := pc11ForegroundFitWithOmissionRefit(
 		refitTurns, 0, 0, refitTurns, 1220, 1220, 1220, 7,
-		1000, 0, 100, 0, 0, 256, 2, counter,
+		920, 0, 0, 0, 0, 256, 2, counter,
 	)
-	testutil.FailErr(t, "pc11ForegroundFitWithOmissionRefit loose boundary", err)
-	if dropTight <= dropLoose {
-		t.Fatalf("expected tighter budget with trimNotice+omission deduction to drop more turns: tight=%d loose=%d", dropTight, dropLoose)
+	testutil.FailErr(t, "pc11ForegroundFitWithOmissionRefit without trim notice", err)
+	if omWithTrim <= 0 || omWithoutTrim <= 0 || dropWithTrim <= dropWithoutTrim {
+		t.Fatalf("expected trimNoticeTokens deduction alongside active omission notice (om=%d/%d) to drop more turns: withTrim=%d withoutTrim=%d",
+			omWithTrim, omWithoutTrim, dropWithTrim, dropWithoutTrim)
 	}
 	if strings.TrimSpace(wfBlock) == "" {
 		t.Fatalf("expected non-empty active-workflow inject for build surface implement_investigate")
