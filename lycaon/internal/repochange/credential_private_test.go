@@ -45,7 +45,11 @@ func TestCI03PrivateCredentialEntryKeepsParentIdentity(t *testing.T) {
 	}
 	testutil.FailErr(t, "remove sibling in original", os.Remove(filepath.Join(moved, ".paintedwolf", ".env")))
 	testutil.FailErr(t, "add outside sibling", os.WriteFile(filepath.Join(other, ".paintedwolf", ".env"), nil, 0o600))
-	check(".paintedwolf", true)
+	check(".paintedwolf", false)
+	check(".paintedwolf/recovery", true)
+	if !privateCredentialNotice(root, "moved/.paintedwolf") || privateCredentialWatch(root, "moved/.paintedwolf") {
+		t.Fatal("recovery-only overlay must be watched without publishing its private creation")
+	}
 }
 
 func TestCI03VerifiedOverlayRootIgnoresReplacement(t *testing.T) {
