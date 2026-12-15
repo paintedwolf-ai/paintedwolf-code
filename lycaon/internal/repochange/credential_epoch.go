@@ -142,13 +142,18 @@ func advanceCredential(root string) Epoch {
 // CredentialPublicationAfter returns the completion channel for a
 // credential-only event publishing the generation immediately after prior.
 func CredentialPublicationAfter(root string, prior Epoch) <-chan struct{} {
-	if prior.BootID != epochBoot {
+	return CredentialPublicationAfterByKey(physicalDir(root), prior)
+}
+
+// CredentialPublicationAfterByKey is the pre-resolved-key variant of
+// CredentialPublicationAfter that performs no filesystem canonicalization.
+func CredentialPublicationAfterByKey(key string, prior Epoch) <-chan struct{} {
+	if key == "" || prior.BootID != epochBoot {
 		return nil
 	}
-	root = physicalDir(root)
 	credEpochMu.Lock()
 	defer credEpochMu.Unlock()
-	return credPublishing[publicationKey{root: root, generation: prior.Value + 1}]
+	return credPublishing[publicationKey{root: key, generation: prior.Value + 1}]
 }
 
 func beginCredentialPublication(root string, done chan struct{}) Epoch {
