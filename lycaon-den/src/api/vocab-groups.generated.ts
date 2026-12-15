@@ -841,6 +841,7 @@ export type DraftStatusGroup = "discarded" | "open" | "settled";
 export const DRAFT_STATUS_GROUPS = {
   live: ["open"],
   committed: ["settled"],
+  step: ["settled"],
   withdrawn: ["discarded"],
   rejected: ["discarded"],
 } as const satisfies Record<DraftStatus, readonly DraftStatusGroup[]>;
@@ -1006,14 +1007,22 @@ export type InvocationStatusGroup = "terminal";
 export const INVOCATION_STATUS_GROUPS = {
   running: [],
   completed: ["terminal"],
-  rejected: ["terminal"],
-  error: ["terminal"],
-  interrupted: ["terminal"],
+  rejected: ["terminal", "unsuccessful"],
+  error: ["terminal", "unsuccessful", "settled_by_failure"],
+  interrupted: ["terminal", "unsuccessful", "settled_by_failure"],
 } as const satisfies Record<InvocationStatus, readonly InvocationStatusGroup[]>;
 
 /** Whether value is a InvocationStatus this build knows. */
 export function isInvocationStatus(value: string | undefined): value is InvocationStatus {
   return value !== undefined && Object.hasOwn(INVOCATION_STATUS_GROUPS, value);
+}
+
+/**
+ * settled_by_failure: The call stopped through an error or an interruption, so
+ * recovery may replay what it started.
+ */
+export function isInvocationStatusSettledByFailure(value: string | undefined): boolean {
+  return isInvocationStatus(value) && (INVOCATION_STATUS_GROUPS[value] as readonly InvocationStatusGroup[]).includes("settled_by_failure");
 }
 
 /**
@@ -1532,12 +1541,12 @@ export type WorkerSummaryStatusGroup = "finished" | "reactable" | "resumable" | 
 
 /** The groups each WorkerSummaryStatus value belongs to. */
 export const WORKER_SUMMARY_STATUS_GROUPS = {
-  complete: ["succeeded", "finished", "reactable"],
+  complete: ["satisfies_dependents", "succeeded", "finished", "reactable"],
   partial: ["finished", "reactable", "unfinished"],
   failed: ["reactable"],
   canceled: [],
   held: ["resumable"],
-  open: ["succeeded", "reactable", "resumable"],
+  open: ["satisfies_dependents", "succeeded", "reactable", "resumable"],
   needs_decision: ["reactable", "resumable", "unfinished"],
 } as const satisfies Record<WorkerSummaryStatus, readonly WorkerSummaryStatusGroup[]>;
 
@@ -1565,6 +1574,14 @@ export function isWorkerSummaryStatusReactable(value: string | undefined): boole
  */
 export function isWorkerSummaryStatusResumable(value: string | undefined): boolean {
   return isWorkerSummaryStatus(value) && (WORKER_SUMMARY_STATUS_GROUPS[value] as readonly WorkerSummaryStatusGroup[]).includes("resumable");
+}
+
+/**
+ * satisfies_dependents: The round finished with a result its dependents may
+ * build on.
+ */
+export function isWorkerSummaryStatusSatisfiesDependents(value: string | undefined): boolean {
+  return isWorkerSummaryStatus(value) && (WORKER_SUMMARY_STATUS_GROUPS[value] as readonly WorkerSummaryStatusGroup[]).includes("satisfies_dependents");
 }
 
 /**

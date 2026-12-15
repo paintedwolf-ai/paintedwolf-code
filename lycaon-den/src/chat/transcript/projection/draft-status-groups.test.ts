@@ -19,16 +19,16 @@ describe("draft status groups", () => {
     }
   });
 
-  it("treats only settled drafts as committed orchestration steps", () => {
+  it("treats only step drafts as committed orchestration steps", () => {
     for (const status of declared) {
       expect(
         isCoordinatorIntermediateStep({
-          kind: "draft",
           draft_status: status,
-          tool_calls: [{ id: "call", name: "read", args: {} }],
         }),
-      ).toBe(isDraftStatusSettled(status));
+      ).toBe(status === "step");
     }
+    expect(isDraftStatusSettled("committed")).toBe(true);
+    expect(isDraftStatusSettled("step")).toBe(true);
   });
 
   it("refuses a status this build does not declare", () => {
@@ -37,9 +37,7 @@ describe("draft status groups", () => {
     ).toBe(false);
     expect(
       isCoordinatorIntermediateStep({
-        kind: "draft",
         draft_status: unknownStatus,
-        tool_calls: [{ id: "call", name: "read", args: {} }],
       }),
     ).toBe(false);
   });

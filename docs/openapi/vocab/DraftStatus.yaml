@@ -9,6 +9,9 @@ values:
     groups: [open]
   - id: committed
     groups: [settled]
+  - id: step
+    groups: [settled]
+    comment: "A committed assistant tool step awaiting its tool results."
   - id: withdrawn
     groups: [discarded]
   - id: rejected

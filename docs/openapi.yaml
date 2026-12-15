@@ -22856,6 +22856,7 @@ components:
       enum:
         - live
         - committed
+        - step
         - withdrawn
         - rejected
     CommandProgramState:
@@ -33057,6 +33058,42 @@ components:
           format: int64
         skip_reason:
           type: string
+    InvocationLifecycle:
+      type: string
+      description: The kind of effect a tool call has, which decides how it recovers.
+      enum:
+        - read_only
+        - db_transaction
+        - journaled_mutation
+        - durable_job
+        - effect_attempt
+        - ephemeral_control
+    InvocationReversibility:
+      type: string
+      description: Whether a tool call's effect can be undone.
+      enum:
+        - reversible
+        - recoverable
+        - irreversible
+    InvocationEvidencePolicy:
+      type: string
+      description: The proof a settled tool call keeps.
+      enum:
+        - result
+        - commit
+        - journal
+        - job
+        - attempt
+        - control
+    InvocationRecoveryPolicy:
+      type: string
+      description: How a tool call left unfinished is settled after a restart.
+      enum:
+        - none
+        - owner
+        - journal
+        - resume
+        - abandon
     InvocationStatus:
       type: string
       description: Durable state of one registered tool call.
@@ -33160,37 +33197,17 @@ components:
         owner:
           type: string
         lifecycle:
-          type: string
-          enum:
-            - read_only
-            - db_transaction
-            - journaled_mutation
-            - durable_job
-            - effect_attempt
-            - ephemeral_control
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationLifecycle'
         reversibility:
-          type: string
-          enum:
-            - reversible
-            - recoverable
-            - irreversible
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationReversibility'
         evidence_policy:
-          type: string
-          enum:
-            - result
-            - commit
-            - journal
-            - job
-            - attempt
-            - control
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationEvidencePolicy'
         recovery_policy:
-          type: string
-          enum:
-            - none
-            - owner
-            - journal
-            - resume
-            - abandon
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationRecoveryPolicy'
         status:
           $ref: '#/components/schemas/InvocationStatus'
         invoked:
@@ -36410,11 +36427,12 @@ components:
             $ref: '#/components/schemas/CheckpointEvent'
     PresenceAuthenticator:
       type: string
+      description: User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation. A retired authenticator is refused.
       enum:
         - macos_user_presence
         - windows_user_presence
         - linux_user_presence
-      description: User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation.
+        - linux_app_password
     PresenceProof:
       x-go-generate: true
       type: object

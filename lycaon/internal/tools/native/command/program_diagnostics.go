@@ -145,7 +145,7 @@ func isAdmittedExecution(ex api.CommandExecutionReceipt) bool {
 		return true
 	}
 	return ex.OwnerStarted || ex.ApprovalRef != "" ||
-		toolcontract.EffectCertainty(ex.EffectCertainty) != toolcontract.NoEffect
+		toolcontract.EffectCertainty(ex.EffectCertainty) != toolcontract.EffectNone
 }
 
 // linkedOperationFact extracts an opaque source digest from the execution's
