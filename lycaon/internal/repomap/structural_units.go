@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 const maxStructuralUnits = 4096
@@ -73,6 +72,7 @@ func extractStructuralUnits(
 	tree *gotreesitter.Tree,
 	src []byte,
 	defs []DefinitionSpan,
+	region RegionVisitor,
 ) ([]StructuralUnit, embeddedAnalysis) {
 	if tree == nil || lang == nil || tree.RootNode() == nil {
 		return nil, embeddedAnalysis{}
@@ -99,7 +99,7 @@ func extractStructuralUnits(
 		if node == nil || !node.IsNamed() || node.HasError() && node.IsError() || node.IsMissing() {
 			return
 		}
-		if ctx.Err() != nil || embedded.failure != nil || len(units) >= maxStructuralUnits {
+		if ctx.Err() != nil || embedded.failure != nil {
 			return
 		}
 		kind := node.Type(lang)
@@ -111,7 +111,7 @@ func extractStructuralUnits(
 
 		// Handle embedded <script>/<style> in HTML and Vue with exact host-line mapping.
 		if (langName == "html" || langName == "vue") && (kind == "script_element" || kind == "style_element") {
-			emb := analyzeEmbeddedElement(ctx, lang, node, src, kind, &remaining)
+			emb := analyzeEmbeddedElement(ctx, lang, node, src, kind, &remaining, region)
 			if emb.failure != nil {
 				embedded.failure = emb.failure
 				return
@@ -149,6 +149,10 @@ func extractStructuralUnits(
 		}
 
 		if shouldEmitStructuralUnit(isRoot, kind, node.NamedChildCount(), firstLine, lastLine, hasDef) {
+			if len(units) >= maxStructuralUnits {
+				embedded.failure = unitLimit(langName, len(src))
+				return
+			}
 			unit := StructuralUnit{
 				Kind:      kind,
 				FirstLine: firstLine,
@@ -174,6 +178,9 @@ func extractStructuralUnits(
 	}
 
 	walk(root, "")
+	if embedded.failure != nil {
+		return nil, embedded
+	}
 
 	// Ensure any tagged definition that wasn't matched to a CST node by exact byte
 	// span is still represented.
@@ -194,7 +201,11 @@ func extractStructuralUnits(
 	}
 	units = append(units, embedded.units...)
 
-	return normalizeStructuralUnits(units), embedded
+	normalized, overflow := normalizeStructuralUnits(units)
+	if overflow {
+		return nil, embeddedAnalysis{failure: unitLimit(langName, len(src))}
+	}
+	return normalized, embedded
 }
 
 func shouldEmitStructuralUnit(isRoot bool, kind string, namedChildren int, firstLine, lastLine int, hasDef bool) bool {
@@ -237,9 +248,9 @@ func declarativePairKey(lang *gotreesitter.Language, node *gotreesitter.Node, sr
 
 // normalizeStructuralUnits deduplicates equal line spans, preferring named
 // constructs over anonymous wrappers, and sorts deterministically.
-func normalizeStructuralUnits(units []StructuralUnit) []StructuralUnit {
+func normalizeStructuralUnits(units []StructuralUnit) ([]StructuralUnit, bool) {
 	if len(units) == 0 {
-		return nil
+		return nil, false
 	}
 	sort.Slice(units, func(i, j int) bool {
 		a, b := units[i], units[j]
@@ -295,107 +306,13 @@ func normalizeStructuralUnits(units []StructuralUnit) []StructuralUnit {
 			seenAnon[ls] = struct{}{}
 			out = append(out, u)
 		}
-		if len(out) >= maxStructuralUnits {
-			break
+		if len(out) > maxStructuralUnits {
+			return nil, true
 		}
 	}
-	return out
+	return out, false
 }
 
-func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language, elem *gotreesitter.Node, src []byte, elemKind string, remaining *int) embeddedAnalysis {
-	var rawNode *gotreesitter.Node
-	embLangName := "javascript"
-	if elemKind == "style_element" {
-		embLangName = "css"
-	}
-	for i := 0; i < int(elem.NamedChildCount()); i++ {
-		child := elem.NamedChild(i)
-		ct := child.Type(hostLang)
-		if ct == "start_tag" && elemKind == "script_element" {
-			tagText := strings.ToLower(child.Text(src))
-			if strings.Contains(tagText, `lang="ts"`) || strings.Contains(tagText, `lang='ts'`) ||
-				strings.Contains(tagText, `lang="typescript"`) || strings.Contains(tagText, `lang='typescript'`) {
-				embLangName = "typescript"
-			} else if strings.Contains(tagText, `lang="tsx"`) || strings.Contains(tagText, `lang='tsx'`) {
-				embLangName = "tsx"
-			}
-		}
-		if ct == "raw_text" {
-			rawNode = child
-		}
-	}
-	if rawNode == nil {
-		return embeddedAnalysis{}
-	}
-	baseStartByte := int(rawNode.StartByte())
-	baseEndByte := int(rawNode.EndByte())
-	if baseEndByte <= baseStartByte || baseEndByte > len(src) {
-		return embeddedAnalysis{}
-	}
-	embSrc := src[baseStartByte:baseEndByte]
-	if len(strings.TrimSpace(string(embSrc))) == 0 {
-		return embeddedAnalysis{}
-	}
-	entry := grammars.DetectLanguageByName(embLangName)
-	if *remaining == 0 {
-		return embeddedAnalysis{failure: &tsparse.Failure{Reason: string(gotreesitter.ParseStopIterationLimit), Language: hostLang.Name, SourceBytes: len(src), Detail: "embedded analysis limit", ResourceLimit: maxEmbeddedElements, ResourceUnit: "embedded regions"}}
-	}
-	*remaining--
-	if entry == nil || entry.Language() == nil {
-		return unavailableRegion(embLangName, len(embSrc))
-	}
-	baseRow := int(rawNode.StartPoint().Row)
-	baseCol := int(rawNode.StartPoint().Column)
-
-	parsed := defaultTaggerCache.tagWithOptions(ctx, *entry, embSrc, NavigationFacts, false)
-	if parsed.failure != nil {
-		return embeddedAnalysis{failure: parsed.failure}
-	}
-	if parsed.noTagger {
-		return unavailableRegion(embLangName, len(embSrc))
-	}
-
-	var out embeddedAnalysis
-	for _, u := range parsed.facts.Units {
-		mapped := u
-		mapped.FirstLine += baseRow
-		mapped.LastLine += baseRow
-		if mapped.NameLine > 0 {
-			mapped.NameLine += baseRow
-		}
-		mapped.StartByte += baseStartByte
-		mapped.EndByte += baseStartByte
-		out.units = append(out.units, mapped)
-	}
-	for _, c := range parsed.facts.Calls {
-		mapped := c
-		mapped.Line += baseRow
-		if mapped.StartRow == 0 {
-			mapped.StartCol += baseCol
-		}
-		if mapped.EndRow == 0 {
-			mapped.EndCol += baseCol
-		}
-		mapped.StartRow += baseRow
-		mapped.EndRow += baseRow
-		mapped.StartByte += baseStartByte
-		mapped.EndByte += baseStartByte
-		out.calls = append(out.calls, mapped)
-	}
-	for _, f := range parsed.facts.Callables {
-		mapped := f
-		mapped.FirstLine += baseRow
-		mapped.LastLine += baseRow
-		if mapped.NameLine > 0 {
-			mapped.NameLine += baseRow
-		}
-		mapped.StartByte += baseStartByte
-		mapped.EndByte += baseStartByte
-		out.callables = append(out.callables, mapped)
-	}
-	return out
-}
-
-func unavailableRegion(lang string, size int) embeddedAnalysis {
-	return embeddedAnalysis{failure: &tsparse.Failure{Reason: "tagger_configuration", Language: lang, SourceBytes: size, Detail: "embedded language analysis unavailable"}}
+func unitLimit(language string, size int) *tsparse.Failure {
+	return &tsparse.Failure{Reason: string(gotreesitter.ParseStopIterationLimit), Language: language, SourceBytes: size, Detail: "structural unit limit", ResourceLimit: maxStructuralUnits, ResourceUnit: "structural units"}
 }

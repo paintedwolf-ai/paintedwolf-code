@@ -83,18 +83,18 @@ func (s *taggerSlot) extract(ctx context.Context, name string, tree *gotreesitte
 	facts := TreeFacts{HasTagger: true, Tags: tagTreeWithQuery(s.query, tree)}
 	facts.Definitions = definitionSpans(facts.Tags)
 	if scope == NavigationFacts {
-		return facts.navigation(ctx, name, tree)
+		return facts.navigation(ctx, name, tree, nil)
 	}
 	return facts, tsparse.CancellationFailure(ctx, name, len(src))
 }
 
-func (facts TreeFacts) navigation(ctx context.Context, name string, tree *gotreesitter.Tree) (TreeFacts, *tsparse.Failure) {
+func (facts TreeFacts) navigation(ctx context.Context, name string, tree *gotreesitter.Tree, region RegionVisitor) (TreeFacts, *tsparse.Failure) {
 	src := tree.Source()
 	if ctx.Err() == nil {
 		lang := tree.Language()
 		facts.Calls = callReferences(name, lang, tree, src, facts.Tags, facts.Definitions)
 		var embedded embeddedAnalysis
-		facts.Units, embedded = extractStructuralUnits(ctx, name, lang, tree, src, facts.Definitions)
+		facts.Units, embedded = extractStructuralUnits(ctx, name, lang, tree, src, facts.Definitions, region)
 		if embedded.failure != nil {
 			return TreeFacts{}, embedded.failure
 		}

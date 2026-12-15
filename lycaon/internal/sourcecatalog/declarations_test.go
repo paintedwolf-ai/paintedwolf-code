@@ -12,30 +12,31 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type stubDeclExtractor struct {
 	version string
 	calls   atomic.Int64
-	extract func(ctx context.Context, relPath string, content []byte) DeclarationExtraction
+	extract func(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction
 }
 
 func (e *stubDeclExtractor) ParserVersion() string { return e.version }
 
-func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	e.calls.Add(1)
 	if e.extract != nil {
 		return e.extract(ctx, relPath, content)
 	}
-	var decls []ExtractedDeclaration
+	var decls []declindex.ExtractedDeclaration
 	lines := strings.Split(string(content), "\n")
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "DECL ") {
 			parts := strings.Fields(trimmed)
 			if len(parts) >= 3 {
-				decls = append(decls, ExtractedDeclaration{
+				decls = append(decls, declindex.ExtractedDeclaration{
 					Kind:    parts[1],
 					Name:    parts[2],
 					Line:    i + 1,
@@ -43,7 +44,7 @@ func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath str
 				})
 			}
 		} else if strings.HasPrefix(trimmed, "BROKEN") {
-			return DeclarationExtraction{
+			return declindex.DeclarationExtraction{
 				Supported:    true,
 				Partial:      true,
 				Declarations: decls,
@@ -51,7 +52,7 @@ func (e *stubDeclExtractor) ExtractDeclarations(ctx context.Context, relPath str
 			}
 		}
 	}
-	return DeclarationExtraction{
+	return declindex.DeclarationExtraction{
 		Supported:    true,
 		Declarations: decls,
 	}
@@ -208,7 +209,7 @@ func TestDeclarationsCancellationRetainsCompletedWork(t *testing.T) {
 	var seen atomic.Int64
 	ext := &stubDeclExtractor{
 		version: "test-v1",
-		extract: func(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+		extract: func(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 			n := seen.Add(1)
 			if n == 7 {
 				cancel()
@@ -268,7 +269,7 @@ func TestDeclarationsSessionDraftOverlayIsolation(t *testing.T) {
 		ProjectID: "p1",
 		Root:      root,
 		Extractor: ext,
-		Drafts: DeclarationDraftOverlay{
+		Drafts: declindex.DeclarationDraftOverlay{
 			"svc.go": []byte("\n\nDECL function DraftRenamed\n"),
 			"new.go": []byte("DECL type UnsavedType\n"),
 		},
@@ -314,10 +315,10 @@ func TestDeclarationsParserVersionUpgradeDiscardsStaleRows(t *testing.T) {
 	// Upgrade to parser-v2 that extracts an additional symbol: stale v1 rows must be discarded and rebuilt.
 	extV2 := &stubDeclExtractor{
 		version: "parser-v2",
-		extract: func(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
-			return DeclarationExtraction{
+		extract: func(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
+			return declindex.DeclarationExtraction{
 				Supported: true,
-				Declarations: []ExtractedDeclaration{
+				Declarations: []declindex.ExtractedDeclaration{
 					{Name: "FooV2", Kind: "function", Line: 1, Ordinal: 0},
 				},
 			}
@@ -423,7 +424,7 @@ func TestDeclarationsSubseqAbbreviationsUnicodeAndDraftOverlay(t *testing.T) {
 	resDraft, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 		ProjectID: "p1", Root: root, Extractor: ext,
 		Subseq: "pc", FoldCase: true,
-		Drafts: DeclarationDraftOverlay{
+		Drafts: declindex.DeclarationDraftOverlay{
 			"unicode.go": []byte("DECL function DraftParseConfig\n"),
 		},
 	})
@@ -482,7 +483,7 @@ type versionedDeclExtractor struct {
 
 func (e *versionedDeclExtractor) ParserVersion() string { return e.version }
 
-func (e *versionedDeclExtractor) ExtractDeclarations(_ context.Context, _ string, content []byte) DeclarationExtraction {
+func (e *versionedDeclExtractor) ExtractDeclarations(_ context.Context, _ string, content []byte) declindex.DeclarationExtraction {
 	base := (&stubDeclExtractor{version: e.version}).ExtractDeclarations(context.Background(), "", content)
 	for i := range base.Declarations {
 		base.Declarations[i].Name += e.suffix

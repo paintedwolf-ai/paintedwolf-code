@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -636,7 +637,7 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 	return pf, nil
 }
 
-func collectSessionDeclarationDrafts(inv *invocation) (sourcecatalog.DeclarationDraftOverlay, error) {
+func collectSessionDeclarationDrafts(inv *invocation) (declindex.DeclarationDraftOverlay, error) {
 	cwd := inv.paths.Cwd()
 	documents, address, ok := sourceview.DocumentsFor(inv.tc, cwd)
 	if !ok {
@@ -649,7 +650,7 @@ func collectSessionDeclarationDrafts(inv *invocation) (sourcecatalog.Declaration
 	if len(dirty) == 0 {
 		return nil, nil
 	}
-	drafts := make(sourcecatalog.DeclarationDraftOverlay, len(dirty))
+	drafts := make(declindex.DeclarationDraftOverlay, len(dirty))
 	for _, doc := range dirty {
 		if doc.RootID != address.RootID || doc.Path == "" {
 			continue

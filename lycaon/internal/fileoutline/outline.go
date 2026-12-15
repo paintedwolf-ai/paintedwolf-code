@@ -177,7 +177,7 @@ func analyzeScope(ctx context.Context, filenameHint string, src []byte, scope re
 	if entry == nil || entry.Name == "markdown" || len(src) > repomap.DefaultWalkMaxFileBytes {
 		// Preserve Goldmark headings, unknown input and the distinct oversized
 		// direct-document fallback. Only this ownership-transfer path releases a tree.
-		tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar)
+		tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar, scope)
 		if tree != nil {
 			defer tree.Release()
 		}

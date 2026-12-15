@@ -187,8 +187,15 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 	if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
 		return tagParseResult{failure: failure}
 	}
+	if scope > NavigationFacts {
+		return tagParseResult{failure: &tsparse.Failure{Reason: "tagger_configuration", Language: entry.Name, SourceBytes: len(src), Detail: "unknown fact scope"}}
+	}
 	if entry.Name == "markdown" {
-		return markdownTags(src, scope)
+		parsed := markdownTags(src, scope)
+		if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
+			return tagParseResult{failure: failure}
+		}
+		return parsed
 	}
 	slot := c.slot(entry)
 	if failure := slot.failure(entry.Name, len(src)); failure != nil {
@@ -199,7 +206,7 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 	}
 	if group, _ := ctx.Value(analysisKey{}).(*analysisScope); !retainTree && group != nil {
 		var facts TreeFacts
-		err := group.borrow(ctx, entry, src, slot, scope, func(_ *gotreesitter.Tree, f TreeFacts) error { facts = f; return nil })
+		err := group.borrow(ctx, entry, src, slot, scope, nil, func(_ *gotreesitter.Tree, f TreeFacts) error { facts = f; return nil })
 		if err == nil {
 			return tagParseResult{facts: facts}
 		}
