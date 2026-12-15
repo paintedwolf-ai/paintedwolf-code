@@ -41,6 +41,7 @@ func investigationFixture(t *testing.T) (*workerHistoryTestEnv, string, func(str
 		}
 	}
 	testutil.FailErr(t, "bind databases", host.Workspace.BindDatabases(ctx, folders, sandbox.NewBoundary(sandbox.Config{}, profiles)))
+	t.Cleanup(func() { testutil.FailErr(t, "close database views", host.Workspace.CloseDatabases()) })
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	testutil.FailErr(t, "limits", err)
 	memory, err := toolcontract.NewProgramMemory(limits)

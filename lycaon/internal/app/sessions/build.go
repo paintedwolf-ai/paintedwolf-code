@@ -136,6 +136,12 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		}
 		slog.WarnContext(ctx, "session work areas awaiting migration", "error", err)
 	}
+	complete := false
+	defer func() {
+		if !complete {
+			_ = mgr.Workspace.CloseDatabases()
+		}
+	}()
 	if err := mgr.Workspace.BindDatabases(ctx, folders, deps.Execution.Host.Boundary); err != nil {
 		return nil, fmt.Errorf("restore session database reservations: %w", err)
 	}
@@ -175,6 +181,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		mgr.Runner.History.SetCompactor(compactor)
 	}
 
+	complete = true
 	return &Runtime{
 		Manager:      mgr,
 		Store:        deps.Storage.Sessions,

@@ -2,6 +2,7 @@ package scope
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -135,7 +136,7 @@ func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile 
 		}
 		return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, current.Mode, current.Posture), visible, !writable || current.Mode == api.SessionModeAsk, nil
 	})
-	d := m.databaseViews.get(name, dir, m.databases)
+	d := m.databaseViews.get(owner, name, dir, m.databases)
 	if d == nil {
 		return nil
 	}
@@ -150,28 +151,98 @@ type databaseViews struct {
 	python   databasePythonCheck
 	boundary *sandbox.Boundary
 	mu       sync.Mutex
-	views    map[string]*workspace.Directory
+	views    map[string]databaseView
+	closed   bool
+	shutdown sync.Once
+	closeErr error
 	blocked  sync.Map
 }
 
-func (v *databaseViews) get(name, dir string, folders *scratch.Folders) *workspace.Directory {
+type databaseView struct {
+	owner     string
+	directory *workspace.Directory
+	retiring  bool
+}
+
+// CloseDatabases ends host ownership, never the durable namespace. A concurrent
+// caller sees closed before a directory can disappear from the registry.
+func (m *Service) CloseDatabases() error {
+	if m == nil {
+		return nil
+	}
+	v := &m.databaseViews
+	v.shutdown.Do(func() {
+		v.mu.Lock()
+		v.closed = true
+		views := v.views
+		v.views = nil
+		v.mu.Unlock()
+		for _, entry := range views {
+			v.closeErr = errors.Join(v.closeErr, entry.directory.Retire())
+		}
+	})
+	return v.closeErr
+}
+
+// DisposeDatabases follows root chat disposal. A worker shares this directory
+// with its parent. Never release another chat's leases or erase reservations.
+func (m *Service) DisposeDatabases(_ context.Context, session string) error {
+	v := &m.databaseViews
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if _, blocked := v.blocked.Load(name); blocked {
+	for name, entry := range v.views {
+		if entry.owner != session {
+			continue
+		}
+		// An already pinned producer must release before another directory
+		// may claim the same private store. Its last release closes the ledger.
+		if err := entry.directory.Retire(); err != nil {
+			return err
+		}
+		if err := entry.directory.Close(); errors.Is(err, workspace.ErrBusy) {
+			entry.retiring = true
+			v.views[name] = entry
+		} else if err != nil {
+			return err
+		} else {
+			delete(v.views, name)
+		}
+	}
+	return nil
+}
+
+func (v *databaseViews) get(owner, name, dir string, folders *scratch.Folders) *workspace.Directory {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if _, blocked := v.blocked.Load(name); v.closed || blocked {
 		return nil
 	}
 	if v.views == nil {
-		v.views = map[string]*workspace.Directory{}
+		v.views = map[string]databaseView{}
 	}
-	if v.views[name] == nil {
-		v.views[name] = workspace.NewDirectory(dir, func() error { return folders.CreateDatabase(name) })
+	if entry, ok := v.views[name]; ok {
+		if entry.owner != owner {
+			return nil
+		}
+		if !entry.retiring {
+			return entry.directory
+		}
+		if entry.directory.Close() != nil {
+			return nil
+		}
+		delete(v.views, name)
 	}
-	return v.views[name]
+	d := workspace.NewDirectory(dir, func() error { return folders.CreateDatabase(name) })
+	v.views[name] = databaseView{owner: owner, directory: d}
+	return d
 }
 func (v *databaseViews) clear(ctx context.Context, name string, r *project.SQLRegistry) (func(bool) error, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if d := v.views[name]; d != nil {
+	if v.closed {
+		return nil, workspace.ErrUnavailable
+	}
+	if d := v.views[name].directory; d != nil {
 		if err := d.Close(); err != nil {
 			return nil, err
 		}

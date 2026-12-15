@@ -65,6 +65,7 @@ func composedRegistry(t *testing.T, python bool) {
 	folders := scratch.New(home)
 	folders.BindNames(session)
 	testutil.FailErr(t, "install namespace", service.BindDatabases(ctx, folders, f.Boundary))
+	t.Cleanup(func() { testutil.FailErr(t, "close database views", service.CloseDatabases()) })
 	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(f.Dir, "source.go"), []byte("package src\nfunc Caller(){ Callee() }\nfunc Callee(){}\n"), 0600))
 	life := new(execution.Lifetime)
 	life.SetScratch(folders)
