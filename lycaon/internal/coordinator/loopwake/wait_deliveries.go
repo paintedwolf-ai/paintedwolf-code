@@ -103,7 +103,7 @@ func (l *WaitDeliveries) runWaitResumeAsync(ctx context.Context, sessionID strin
 	})
 }
 func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, winner *waitWinner) {
-	if winner == nil || l.Turns.hostTurnBlocked(ctx, sessionID) || !l.sameWaitWinner(sessionID, winner) {
+	if winner == nil || winner.retryScheduled.Load() || l.Turns.hostTurnBlocked(ctx, sessionID) || !l.sameWaitWinner(sessionID, winner) {
 		return
 	}
 	if _, loaded := l.Turns.promptActive.LoadOrStore(sessionID, struct{}{}); loaded {
@@ -117,8 +117,8 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 		}
 		l.Turns.promptActive.Delete(sessionID)
 	}()
-	// Recheck winner identity and host-turn block after acquiring promptActive.
-	if l.Turns.hostTurnBlocked(ctx, sessionID) || !l.sameWaitWinner(sessionID, winner) {
+	// Recheck winner identity, retry backoff, and host-turn block after acquiring promptActive.
+	if winner.retryScheduled.Load() || l.Turns.hostTurnBlocked(ctx, sessionID) || !l.sameWaitWinner(sessionID, winner) {
 		redrain = !l.sameWaitWinner(sessionID, winner)
 		return
 	}

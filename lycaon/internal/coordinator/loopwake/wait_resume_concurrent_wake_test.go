@@ -205,11 +205,13 @@ func TestWaitResumePostAckPreservesActionableDeferredWake(t *testing.T) {
 }
 
 // TestWaitResumeFailurePreservesRetryBackoff verifies that a failed/unacknowledged
-// RunWaitResume releases promptActive without calling schedulePendingDrain, so
-// scheduleWaitResumeRetry's backoff is not bypassed in a tight retry loop.
+// RunWaitResume releases promptActive without bypassing scheduleWaitResumeRetry's
+// backoff — even when a concurrent nudge invokes resumePendingWait during backoff —
+// and that the scheduled retry itself then succeeds and clears the durable winner.
 func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 	f := newQueuedWaitFixture(t)
 	var attempts atomic.Int32
+	retrySucceeded := make(chan struct{})
 	f.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
 		return true, nil
 	}
@@ -220,12 +222,25 @@ func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 		if err := delivery.Admitted(); err != nil {
 			return nil, err
 		}
+		close(retrySucceeded)
 		return &promptresult.Result{}, nil
 	}
 	f.loop.SetDeps(f.deps)
 
+	deadline := time.Now().Add(time.Hour)
+	lease, err := f.store.Arm(t.Context(), awaitstore.Lease{
+		SessionID:  "session",
+		ProjectID:  testdbseed.DefaultProjectID,
+		ToolCallID: "wait-retry",
+		ProfileID:  "implement",
+		Deadline:   deadline,
+		Conditions: []awaitstore.Condition{{Kind: string(WaitTriggerAllWorkersIdle)}},
+	})
+	testutil.FailErr(t, "arm retry wait", err)
+	f.lease = lease
+
 	winner := f.loop.Deliveries.rememberWaitDelivery(
-		t.Context(), "session", "lease-retry",
+		t.Context(), "session", lease.ID,
 		awaitstore.Condition{Kind: string(WaitTriggerAllWorkersIdle), Outcome: "satisfied"},
 		WaitLease{},
 	)
@@ -233,35 +248,62 @@ func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 	if f.loop.Turns.Active("session") {
 		t.Fatal("expected promptActive to be released after failed RunWaitResume")
 	}
+	if !winner.retryScheduled.Load() {
+		t.Fatal("expected retryScheduled to be armed after failed RunWaitResume")
+	}
+	// A fresh nudge during backoff calls resumePendingWait -> runWaitResumeAsync;
+	// it must NOT bypass the armed retry timer.
+	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
+		t.Context(), "session", "job-during-backoff",
+		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
+	)
 	if got := attempts.Load(); got != 1 {
-		t.Fatalf("expected exactly 1 attempt before retry backoff timer fires (no tight-loop redrain), got %d", got)
+		t.Fatalf("concurrent nudge bypassed retry backoff: attempts=%d (want 1 while retryScheduled)", got)
 	}
-	// Verify the winner remains armed for the delayed retry and succeeds on retry.
-	if !f.loop.Deliveries.sameWaitWinner("session", winner) {
-		t.Fatal("expected unacknowledged winner to remain registered for delayed retry")
+	// Wait for the scheduled retry timer itself to fire, succeed, and clear the winner.
+	select {
+	case <-retrySucceeded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for scheduled retry to succeed")
 	}
-	f.loop.Deliveries.runWaitResume(t.Context(), "session", winner)
+	f.loop.Turns.WaitForAsyncTurns(t.Context())
 	if got := attempts.Load(); got != 2 {
-		t.Fatalf("expected second attempt to succeed on retry, got %d", got)
+		t.Fatalf("expected exactly 2 bounded attempts (initial + scheduled retry), got %d", got)
 	}
 	if f.loop.Deliveries.sameWaitWinner("session", winner) {
-		t.Fatal("expected winner to clear after successful retry admission")
+		t.Fatal("expected winner to clear after scheduled retry admission")
 	}
 	if f.loop.Turns.Active("session") {
-		t.Fatal("expected promptActive to be released after successful retry")
+		t.Fatal("expected promptActive to be released after scheduled retry")
 	}
 }
 
-// TestWaitResumeStaleWinnerReleasesOwnershipAndRedrains verifies that if a
-// winner is canceled/superseded before delivery, runWaitResume releases
-// promptActive cleanly and redrains queued pending work.
+// TestWaitResumeStaleWinnerReleasesOwnershipAndRedrains verifies that when a
+// winner is superseded while RunWaitResume holds promptActive and legitimate
+// pending work is already queued, runWaitResume releases ownership cleanly and
+// redrains that already-queued pending notice.
 func TestWaitResumeStaleWinnerReleasesOwnershipAndRedrains(t *testing.T) {
 	f := newQueuedWaitFixture(t)
+	enteredResume := make(chan struct{})
+	releaseResume := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-releaseResume:
+		default:
+			close(releaseResume)
+		}
+	})
 	f.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
 		return true, nil
 	}
-	f.deps.RunWaitResume = func(context.Context, string, WaitDelivery) (*promptresult.Result, error) {
-		t.Fatal("stale winner must not invoke RunWaitResume")
+	f.deps.RunWaitResume = func(ctx context.Context, _ string, _ WaitDelivery) (*promptresult.Result, error) {
+		close(enteredResume)
+		select {
+		case <-releaseResume:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		// Return without calling Admitted(); winner was superseded while held.
 		return nil, nil
 	}
 	f.loop.SetDeps(f.deps)
@@ -271,19 +313,30 @@ func TestWaitResumeStaleWinnerReleasesOwnershipAndRedrains(t *testing.T) {
 		awaitstore.Condition{Kind: string(WaitTriggerAllWorkersIdle), Outcome: "satisfied"},
 		WaitLease{},
 	)
-	// Cancel/delete the winner before runWaitResume runs.
-	f.loop.Deliveries.waitWinners.CompareAndDelete("session", stale)
-	f.loop.Deliveries.runWaitResume(t.Context(), "session", stale)
-	if f.loop.Turns.Active("session") {
-		t.Fatal("expected promptActive to remain clear after stale winner exit")
+	f.loop.Deliveries.runWaitResumeAsync(t.Context(), "session")
+	select {
+	case <-enteredResume:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for RunWaitResume to hold ownership")
 	}
-	// Subsequent actionable nudge drains normally.
+	// Supersede/cancel the winner while promptActive is held, then queue a
+	// legitimate pending notice before releasing RunWaitResume.
+	if !f.loop.Deliveries.waitWinners.CompareAndDelete("session", stale) {
+		t.Fatal("expected stale winner to be present while held")
+	}
 	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
-		t.Context(), "session", "job-after-stale",
+		t.Context(), "session", "job-queued-while-held",
 		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
 	)
+	if f.prompts.Load() != 0 {
+		t.Fatalf("expected queued notice to wait while superseded RunWaitResume holds ownership, got prompts=%d", f.prompts.Load())
+	}
+	close(releaseResume)
 	f.loop.Turns.WaitForAsyncTurns(t.Context())
+	if f.loop.Turns.Active("session") {
+		t.Fatal("expected promptActive to be released after superseded RunWaitResume")
+	}
 	if f.prompts.Load() != 1 {
-		t.Fatalf("expected actionable nudge after stale winner to drain, got prompts=%d", f.prompts.Load())
+		t.Fatalf("expected already-queued pending notice to redrain automatically after superseded RunWaitResume exit, got prompts=%d", f.prompts.Load())
 	}
 }
