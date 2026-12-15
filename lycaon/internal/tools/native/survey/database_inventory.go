@@ -71,7 +71,7 @@ func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog
 		if err != nil {
 			return sandbox.SurveyStop, err
 		}
-		step := visit(sourcecatalog.Entry{Name: item.DirEntry.Name(), Path: item.Rel, IsDir: item.IsDir, IsSymlink: item.IsSymlink, Mode: uint32(info.Mode()), Size: info.Size()})
+		step := visit(sourcecatalog.Entry{Depth: item.Depth, Name: item.DirEntry.Name(), Path: item.Rel, IsDir: item.IsDir, IsSymlink: item.IsSymlink, Mode: uint32(info.Mode()), Size: info.Size()})
 		switch step {
 		case sourcecatalog.WalkStop:
 			return sandbox.SurveyStop, nil
