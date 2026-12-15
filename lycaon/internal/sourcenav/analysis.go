@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	ts "github.com/odvcencio/gotreesitter"
 )
 
@@ -35,6 +36,11 @@ func analyzeRevision(ctx context.Context, path string, src []byte, limit int) (r
 			return repomap.FileTagOutcome{}, out.Failure
 		}
 		return out, ctx.Err()
+	}
+	if limit > MaxRevisionBytes {
+		if out, used, err := navcapture.CaptureNavigation(ctx, path, entry.Name, src); used {
+			return out, err
+		}
 	}
 	var out repomap.FileTagOutcome
 	err := repomap.BorrowFacts(ctx, *entry, src, repomap.NavigationFacts, func(tree *ts.Tree, facts repomap.TreeFacts) error {

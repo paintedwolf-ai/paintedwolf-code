@@ -214,11 +214,22 @@ func (s *Service) followReach(d *reachDelivery) {
 		extends := extendsSelection(prior, result)
 		if extends {
 			d.list.Result = result
+			if result.Finished && d.request.BindCalls {
+				d.bindCalls(prep)
+			}
+			if !d.mayDeliver(d.ctx, prep) {
+				d.withdraw()
+				return
+			}
 			if !d.view.Advance(d.ctx, FormatReachList(d.list)) {
 				return
 			}
 		}
 		if result.Finished {
+			if len(d.list.bindings) > 0 && !d.mayDeliver(d.ctx, prep) {
+				d.withdraw()
+				return
+			}
 			if !extends {
 				reason := result.Coverage.PartialReason
 				if reason == "" || reason == "indexing" {
@@ -253,6 +264,7 @@ func extendsSelection(previous, next navcapture.ReachResult) bool {
 func (d *reachDelivery) closePartial(reason string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(d.ctx), time.Second)
 	defer cancel()
+	d.list.bindings = nil
 	d.list.Result.Coverage.PartialReason = reason
 	d.view.Advance(ctx, FormatReachList(d.list))
 }

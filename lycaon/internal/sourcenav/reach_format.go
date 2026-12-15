@@ -12,11 +12,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 )
 
 // ReachListInput holds the verified facts formatted into one atomic generation
 // of a progressive reach list (@output/reach/<host-id>.txt).
 type ReachListInput struct {
+	targets         []graph.CallTarget
+	bindings        []targetEvidence
 	Policy          string
 	TargetPath      string
 	TargetNames     []string
@@ -66,6 +69,7 @@ func FormatReachList(in ReachListInput) string {
 	for _, row := range in.Result.Rows {
 		fmt.Fprintf(&b, "%s:%d %s\n", sanitizeDisplay(row.Path), row.Line, sanitizeDisplay(row.Name))
 	}
+	writeCallEvidence(&b, in)
 	return b.String()
 }
 

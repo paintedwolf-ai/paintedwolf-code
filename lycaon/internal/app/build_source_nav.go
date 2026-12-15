@@ -214,9 +214,19 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 		return navcapture.CaptureManifest{}, false
 	}
 
-	manifest := reachManifest(ctx, meta.ProjectID, targetRoot, snap)
+	grant := outputviews.View{SessionID: sess.ID, ProjectID: meta.ProjectID, OccurrenceKey: reachAuthority(targetRoot.ID, targetRoot.Path)}
+	pin := func(ctx context.Context, snapshot sourcecatalog.Snapshot) navcapture.CaptureManifest {
+		m := reachManifest(ctx, grant.ProjectID, targetRoot, snapshot)
+		m.Visibility = grant.ProjectID + "\x00" + grant.SessionID + "\x00" + m.ViewID
+		m.BindingCurrent = func() bool { return repochange.EpochCurrent(targetRoot.Path, epoch) }
+		m.Authorize = func(check context.Context) bool {
+			ok, err := p.authorizeReach(check, grant)
+			return err == nil && ok
+		}
+		return m
+	}
+	manifest := pin(ctx, snap)
 	if snap.State == sourcecatalog.StateWarming {
-		projectID := meta.ProjectID
 		manifest.AwaitFirst = func(wait context.Context) (navcapture.CaptureManifest, bool) {
 			ready, ok := snap.AwaitFirst(wait)
 			if !ok || ready.Epochs[targetRoot.ID] != epoch || !repochange.EpochCurrent(targetRoot.Path, epoch) {
@@ -229,7 +239,7 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 					return navcapture.CaptureManifest{}, false
 				}
 			}
-			return reachManifest(wait, projectID, targetRoot, ready), wait.Err() == nil
+			return pin(wait, ready), wait.Err() == nil
 		}
 	}
 	return manifest, ctx.Err() == nil

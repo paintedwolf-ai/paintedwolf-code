@@ -47,6 +47,8 @@ type completedBuildFile struct {
 // subscribers maintain incremental O(1)-per-file projected state accounted in
 // CaptureIndex.activeBytes.
 type snapshotBuild struct {
+	bind            bool
+	bindings        *bindingView
 	mu              sync.Mutex
 	key             string
 	scopeID         string
@@ -82,6 +84,8 @@ func (b *snapshotBuild) notifyLocked() {
 func (b *snapshotBuild) invalidate() {
 	b.mu.Lock()
 	b.invalidated = true
+	bindings := b.bindings
+	b.bindings = nil
 	b.closed = true
 	b.partialWhy = "scope_invalidated"
 	b.completed = nil
@@ -94,6 +98,7 @@ func (b *snapshotBuild) invalidate() {
 	b.notifyLocked()
 	b.mu.Unlock()
 
+	bindings.close()
 	if b.index != nil && releaseBuild > 0 {
 		b.index.releaseActiveBytes(releaseBuild)
 	}
@@ -196,6 +201,7 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 	manifestBytes := manifestRetainedBytes(manifestCopy)
 
 	build = &snapshotBuild{
+		bind:            req.BindCalls,
 		key:             key,
 		scopeID:         manifestCopy.ScopeID,
 		viewID:          manifestCopy.ViewID,
@@ -399,6 +405,12 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 	}
 	build.mu.Unlock()
 
+	view := build.bindingView(ctx)
+	if view != nil {
+		defer func() { view.close() }()
+		ctx = context.WithValue(view.parser.FreshScope(ctx), bindingContextKey{}, view)
+	}
+
 	for _, item := range items {
 		if ctx.Err() != nil || idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen {
 			finishBuildCanceled(build, idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen)
@@ -459,7 +471,11 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 		build.mu.Unlock()
 	}
 
+	ready := view != nil && view.prepare(ctx, len(items), excludedFam)
 	build.mu.Lock()
+	if ready && !build.closed && !build.invalidated {
+		build.bindings, view = view, nil
+	}
 	build.finished = true
 	build.notifyLocked()
 	build.mu.Unlock()
