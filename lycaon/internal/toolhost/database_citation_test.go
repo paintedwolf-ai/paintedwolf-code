@@ -38,12 +38,18 @@ func checkQueryCitations(t *testing.T, f *programtest.Fixture) {
 	if !strings.HasPrefix(handle, "command#") || ledger.Handles[handle].SourceDelivery != nil || len(ledger.ByPath["source.go"]) != 0 {
 		t.Fatalf("query minted unexpected authority for handle %s", handle)
 	}
+	// A bare citation traces the receipt. A quoted excerpt must have
+	// reached stdout or stderr, even when the envelope has a status field.
+	trace := evidence.ResolveObservation(roots, ledger, handle, evidence.Triple{})
+	if page.Program.StatusCode == nil || *page.Program.StatusCode != result.Status || trace.Verdict != evidence.VerdictTraced {
+		t.Fatalf("missing durable execution status or bare receipt %+v", trace)
+	}
 	for _, claim := range []struct {
 		triple   evidence.Triple
 		accepted bool
 	}{
 		{evidence.Triple{Excerpt: row}, true},
-		{evidence.Triple{Excerpt: "status_code: 0"}, true},
+		{evidence.Triple{Excerpt: "status_code: 0"}, false},
 		{evidence.Triple{Excerpt: "Callee|source.go|2"}, false},
 		{evidence.Triple{Excerpt: "status_code: 7"}, false},
 		{evidence.Triple{Path: "source.go", Line: 2, Excerpt: row}, false},
