@@ -239,6 +239,8 @@ func (m *Service) ScheduleChunks(ctx context.Context, sess *api.Session) error {
 	return nil
 }
 
+// Wait blocks until in-flight baseline compaction passes finish. Callers that
+// require asynchronous continuation synthesis to settle use Runner.WaitContext.
 func (m *Service) Wait() {
 	if m != nil && m.Runner != nil {
 		m.Runner.Wait()

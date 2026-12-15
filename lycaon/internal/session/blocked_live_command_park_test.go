@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -372,7 +373,18 @@ func assertImmediateRecoveryDeliveryAndBudget(
 		cfg.HardCeilingTokens-assembledInput, effectiveCeiling-assembledInput, retryReq.MaxTokens, cfg.ModelContextWindow-headroom-retryReq.MaxTokens-assembledInput)
 }
 
-func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) {
+type recoveryFixture struct {
+	cfg     compaction.CompactionConfig
+	store   *store.Repositories
+	mgr     *Host
+	capture *recoveryCaptureClient
+	sess    *api.Session
+	block   string
+	seed    []api.Message
+}
+
+func newFailedSynthesisRecoveryFixture(t *testing.T) recoveryFixture {
+	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
@@ -387,6 +399,10 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: llm.NewMockProvider(testMockConfig(t)), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
+	t.Cleanup(func() {
+		mgr.BeginEngineShutdown()
+		testutil.FailErr(t, "drain session host", mgr.WaitForEngineShutdown(context.Background()))
+	})
 	capture := &recoveryCaptureClient{LLMClient: mgr.Coordinator.Model.LLM}
 	mgr.Coordinator.Model.LLM = capture
 	oartest.InstallCloseoutPolicy(t, mgr)
@@ -408,6 +424,12 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	}
 	testutil.FailErr(t, "append canonical history", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID, seed...))
 	mgr.Runner.History.ObserveTokens(sess.ID, sess.ProviderID, sess.Model, cfg.ModelContextWindow, cfg.ModelContextWindow)
+	return recoveryFixture{cfg: cfg, store: sessionStore, mgr: mgr, capture: capture, sess: sess, block: block, seed: seed}
+}
+
+func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) {
+	f := newFailedSynthesisRecoveryFixture(t)
+	cfg, sessionStore, mgr, capture, sess, block, seed := f.cfg, f.store, f.mgr, f.capture, f.sess, f.block, f.seed
 
 	assertSeedIntact := func(phase string) {
 		t.Helper()
@@ -424,9 +446,9 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	}
 
 	// Phase 1: failed synthesis publishes a recoverable references_only baseline.
-	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "first attempt")
+	_, err := mgr.Submissions.Prompt(t.Context(), sess.ID, "first attempt")
 	testutil.FailErr(t, "first prompt", err)
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait failed synthesis", mgr.Runner.History.Runner.WaitContext(t.Context()))
 	failedView, ordByID, retainedTail := assertFailedRecoveryBaseline(t, sessionStore, sess.ID)
 	assertSeedIntact("after failure")
 
@@ -436,7 +458,7 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "validated continuation"}))
 	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "retry")
 	testutil.FailErr(t, "immediate retry prompt", err)
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait immediate retry compaction", mgr.Runner.History.Runner.WaitContext(t.Context()))
 	if len(capture.requests) <= reqsBeforeRetry {
 		t.Fatalf("immediate retry did not dispatch a provider request: before=%d after=%d", reqsBeforeRetry, len(capture.requests))
 	}
@@ -464,7 +486,7 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	mgr.Runner.History.ObserveTokens(sess.ID, sess.ProviderID, sess.Model, cfg.ModelContextWindow, cfg.ModelContextWindow)
 	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "enrich")
 	testutil.FailErr(t, "enrichment prompt", err)
-	mgr.Runner.History.Wait()
+	testutil.FailErr(t, "wait continuation enrichment", mgr.Runner.History.Runner.WaitContext(t.Context()))
 	got, err = sessionStore.Sessions.Get(t.Context(), sess.ID)
 	testutil.FailErr(t, "get session after enrichment", err)
 	if got.CompactionGeneration <= failedView.Generation {
@@ -512,6 +534,100 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 		if !exists || gotMsg.Role != added.Role || gotMsg.Content != added.Content {
 			t.Fatalf("canonical retry addition %q mutated or missing: exists=%v role=%q len=%d", added.ID, exists, gotMsg.Role, len(gotMsg.Content))
 		}
+	}
+}
+
+type blockingContinuationSummarizer struct {
+	once     sync.Once
+	entered  chan struct{}
+	release  chan struct{}
+	delegate compaction.Summarizer
+}
+
+func (b *blockingContinuationSummarizer) Summarize(ctx context.Context, systemPrompt, content string, maxTokens int) (string, error) {
+	b.once.Do(func() { close(b.entered) })
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	return b.delegate.Summarize(ctx, systemPrompt, content, maxTokens)
+}
+
+func TestDelayedContinuationEnrichmentKeepsBaselineIndependentAndSettlesOnWaitContext(t *testing.T) {
+	f := newFailedSynthesisRecoveryFixture(t)
+	cfg, sessionStore, mgr, sess, block := f.cfg, f.store, f.mgr, f.sess, f.block
+
+	_, err := mgr.Submissions.Prompt(t.Context(), sess.ID, "first attempt")
+	testutil.FailErr(t, "first prompt", err)
+	testutil.FailErr(t, "wait failed synthesis", mgr.Runner.History.Runner.WaitContext(t.Context()))
+	failedView, _, _ := assertFailedRecoveryBaseline(t, sessionStore, sess.ID)
+
+	delayed := &blockingContinuationSummarizer{
+		entered:  make(chan struct{}),
+		release:  make(chan struct{}),
+		delegate: llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "validated continuation"},
+	}
+	t.Cleanup(func() {
+		select {
+		case <-delayed.release:
+		default:
+			close(delayed.release)
+		}
+	})
+	mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, delayed))
+
+	retrySeed := []api.Message{
+		{ID: "retry-seed-0", Role: api.MessageRoleUser, Content: block},
+		{ID: "retry-seed-1", Role: api.MessageRoleAssistant, Content: block},
+		{ID: "retry-seed-2", Role: api.MessageRoleUser, Content: block},
+		{ID: "retry-seed-3", Role: api.MessageRoleAssistant, Content: block},
+	}
+	testutil.FailErr(t, "append retry pressure", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID, retrySeed...))
+	mgr.Runner.History.ObserveTokens(sess.ID, sess.ProviderID, sess.Model, cfg.ModelContextWindow, cfg.ModelContextWindow)
+
+	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "enrich")
+	testutil.FailErr(t, "enrichment prompt", err)
+
+	// Baseline compaction and prompt dispatch finish without waiting for optional synthesis.
+	mgr.Runner.History.Wait()
+	testutil.AwaitClosed(t, "delayed enrichment starts", delayed.entered)
+
+	baselineView, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)
+	if viewErr != nil || !ok || baselineView == nil || baselineView.Continuation == nil {
+		t.Fatalf("baseline view while synthesis blocked: ok=%v err=%v", ok, viewErr)
+	}
+	if baselineView.Generation <= failedView.Generation ||
+		baselineView.Continuation.Reason != "references_only" ||
+		baselineView.Continuation.SummaryThroughOrd != 0 ||
+		baselineView.Continuation.ThroughOrd <= failedView.Continuation.ThroughOrd {
+		t.Fatalf("baseline view while synthesis blocked = gen:%d reason:%q summary_through:%d through:%d, want advanced references_only baseline",
+			baselineView.Generation, baselineView.Continuation.Reason, baselineView.Continuation.SummaryThroughOrd, baselineView.Continuation.ThroughOrd)
+	}
+
+	close(delayed.release)
+	testutil.FailErr(t, "wait delayed continuation enrichment", mgr.Runner.History.Runner.WaitContext(t.Context()))
+
+	enrichedView, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)
+	if viewErr != nil || !ok || enrichedView == nil || enrichedView.Continuation == nil {
+		t.Fatalf("enriched view after WaitContext: ok=%v err=%v", ok, viewErr)
+	}
+	if enrichedView.Generation <= baselineView.Generation ||
+		enrichedView.Continuation.Reason == "references_only" ||
+		enrichedView.Continuation.SummaryThroughOrd <= failedView.Continuation.ThroughOrd ||
+		enrichedView.Continuation.ThroughOrd < enrichedView.Continuation.SummaryThroughOrd {
+		t.Fatalf("enriched view = gen:%d reason:%q summary_through:%d through:%d, want enriched continuation past failed through=%d",
+			enrichedView.Generation, enrichedView.Continuation.Reason, enrichedView.Continuation.SummaryThroughOrd, enrichedView.Continuation.ThroughOrd, failedView.Continuation.ThroughOrd)
+	}
+	hasSummary := false
+	for _, fact := range enrichedView.Continuation.Summary.Facts {
+		if strings.Contains(fact.Text, "validated continuation") {
+			hasSummary = true
+			break
+		}
+	}
+	if !hasSummary {
+		t.Fatalf("enriched continuation facts = %+v, want validated continuation", enrichedView.Continuation.Summary.Facts)
 	}
 }
 
