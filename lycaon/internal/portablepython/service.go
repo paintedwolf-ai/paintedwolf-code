@@ -511,6 +511,7 @@ type TempLayoutConfig struct {
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
 type ToolResponse struct {
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
+	OutsidePaths             *pythonruntime.OutsidePathSummary        `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
 	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
 	EngineTag                string                                   `json:"engine_tag,omitempty"`
@@ -741,6 +742,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 
 	resp := &ToolResponse{
+		OutsidePaths:       res.OutsidePaths,
 		ExecutionID:        res.ExecutionID,
 		Backend:            res.Backend,
 		EngineTag:          res.EngineTag,

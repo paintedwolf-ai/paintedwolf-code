@@ -134,6 +134,8 @@ Path addressing is agent-public too. Structured fields and `cwd` use `@<label>/p
 
 Python receipts add metadata-only `set_times` (zero bytes) and root-qualified preview directories; the host executes the resolved script target separately while the ledger hashes submitted `script` spelling before screening it for display. Historical receipts remain readable without remapping.
 
+`PYTHON_PATH_OUTSIDE_FOLDERS` is an additive `agent-public` post-invoke advisory with host facts `python_outside_attempts`, `python_outside_paths_display`, `python_folders_display`, and `python_outside_read_route` (`command|read|attach`; OAR derives `python_outside_route_command` and `python_outside_route_read`). See [Agent tool feedback](agent-tool-feedback.md#portable-python-outside-path-advisory).
+
 - do not reuse a retired id for a different meaning;
 - mark it deprecated and name a successor;
 - keep the transition explicit in the defining catalog or schema;
@@ -149,7 +151,7 @@ Approvals are one grant store for paths, ports, sockets, direct network and host
 
 Local model activation and trust are device configuration; model payloads are reacquirable, signed content ([providers](providers.md)). Device-only paths, such as worker branch folders on other volumes, never travel in backups.
 
-An unknown format, an incompatible entry or an unknown `approval_posture` stops startup with the file unchanged, and the error names the file and the entry. A posture is never read as the default, which would quietly lower an ask-line someone chose. To recover, make a private copy of the file, correct or remove only the reported entry (for an incompatible secret lease, remove only that grant and approve its next request), and restart. Do not delete the approvals file or the database to recover.
+An unknown format, incompatible entry, or unknown `approval_posture` stops startup unchanged and names the file and entry; postures never default. Recover by fixing or removing only that entry (or incompatible secret lease) in a private copy and restarting, without deleting the approvals file or database.
 
 ## Ephemeral data
 

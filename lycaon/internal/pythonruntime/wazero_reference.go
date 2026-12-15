@@ -268,6 +268,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	}
 	meter := NewWorkMeter(inv.Limits.MaxGuestWork, inv.Limits.MaxHostWork, inv.Limits.MaxStagedBytes, latch)
 	gate := resolveInvocationViewGate(r.useTrustedBootstrap, inv)
+	outsideRecorder := NewOutsidePathRecorder(gate)
 	accounting := NewExecutionAccounting()
 	procExit := &procExitTracker{}
 	execCtx = context.WithValue(execCtx, procExitContextKey{}, procExit)
@@ -318,7 +319,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	sealedStdout := NewSealedWriter(inv.Stdout, latch, inv.Limits.MaxOutputBytes)
 	sealedStderr := NewSealedWriter(stderrTarget, latch, inv.Limits.MaxOutputBytes)
 
-	modCfg, err := r.buildModuleConfig(execCtx, inv, gate, accounting, argv, sealedStdout, sealedStderr, latch, meter, privateTempFS, tempGuestPath)
+	modCfg, err := r.buildModuleConfig(execCtx, inv, gate, outsideRecorder, accounting, argv, sealedStdout, sealedStderr, latch, meter, privateTempFS, tempGuestPath)
 	if err != nil {
 		return nil, err
 	}
@@ -348,9 +349,10 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	}
 
 	res := &ExecutionResult{
-		ExecutionID: inv.ExecutionID,
-		Backend:     r.Info().Backend,
-		GuestStderr: stderrCapture.String(),
+		ExecutionID:  inv.ExecutionID,
+		Backend:      r.Info().Backend,
+		OutsidePaths: outsideRecorder.Summary(),
+		GuestStderr:  stderrCapture.String(),
 		Usage: ResourceUsage{
 			GuestWork:       meter.GuestWork(),
 			HostWork:        meter.HostWork(),
@@ -456,6 +458,7 @@ func (r *WazeroRuntime) buildModuleConfig(
 	execCtx context.Context,
 	inv Invocation,
 	gate *ViewGate,
+	outsideRecorder *OutsidePathRecorder,
 	accounting *ExecutionAccounting,
 	argv []string,
 	stdout, stderr io.Writer,
@@ -491,37 +494,52 @@ func (r *WazeroRuntime) buildModuleConfig(
 	}
 
 	fsCfg := wazero.NewFSConfig()
+	var refusingRoot *refusingRootFS
+	var activeMounts []string
+	if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
+		if !hasSlashMount(docMounts, inv.ExtraSysMounts) {
+			refusingRoot = newRefusingRootFS(outsideRecorder)
+			fsCfg = sysCfg.WithSysFSMount(refusingRoot, "/")
+		}
+	}
 	if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 		fsCfg = sysCfg.WithSysFSMount(NullDeviceFS{}, "/dev")
+		activeMounts = append(activeMounts, "/dev")
 	}
 	if r.imageDir != "" && r.manifest != nil {
 		if stdlibAbs, err := resolveInsideDir(r.imageDir, r.manifest.Interpreter.StdlibPath); err == nil {
 			fsCfg = fsCfg.WithReadOnlyDirMount(stdlibAbs, "/usr/local/lib")
+			activeMounts = append(activeMounts, "/usr/local/lib")
 		}
 		if r.manifest.PackagesRoot != "" {
 			if pkgAbs, err := resolveInsideDir(r.imageDir, r.manifest.PackagesRoot); err == nil {
 				fsCfg = fsCfg.WithReadOnlyDirMount(pkgAbs, DefaultGuestPackagesMount)
+				activeMounts = append(activeMounts, DefaultGuestPackagesMount)
 			}
 		}
 	}
 	if inv.TempHostFS != nil && tempGuestPath != "" {
 		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 			fsCfg = sysCfg.WithSysFSMount(inv.TempHostFS, tempGuestPath)
+			activeMounts = append(activeMounts, tempGuestPath)
 		}
 	} else if privateTempFS != nil && tempGuestPath != "" {
 		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 			fsCfg = sysCfg.WithSysFSMount(privateTempFS, tempGuestPath)
+			activeMounts = append(activeMounts, tempGuestPath)
 		}
 	}
 	for _, dm := range docMounts {
 		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 			fsCfg = sysCfg.WithSysFSMount(dm.fs, dm.guestPath)
+			activeMounts = append(activeMounts, dm.guestPath)
 		}
 	}
 	httpBridgeFS := inv.ExtraSysMounts[GuestControlBridgeMount]
 	if gate != nil || httpBridgeFS != nil {
 		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 			fsCfg = sysCfg.WithSysFSMount(newControlBridgeFS(gate, httpBridgeFS, latch), GuestControlBridgeMount)
+			activeMounts = append(activeMounts, GuestControlBridgeMount)
 		}
 	}
 	if len(inv.ExtraSysMounts) > 0 {
@@ -537,9 +555,13 @@ func (r *WazeroRuntime) buildModuleConfig(
 			if fsys := inv.ExtraSysMounts[m]; fsys != nil {
 				if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 					fsCfg = sysCfg.WithSysFSMount(fsys, m)
+					activeMounts = append(activeMounts, m)
 				}
 			}
 		}
+	}
+	if refusingRoot != nil {
+		refusingRoot.setActiveMounts(activeMounts)
 	}
 	return cfg.WithFSConfig(fsCfg), nil
 }

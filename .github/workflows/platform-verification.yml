@@ -138,6 +138,17 @@ jobs:
           ./task test:digest -- ./internal/pythonruntime ./internal/portablepython \
             -run '^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation|TestCommandPythonParityDuplicateScriptAndTempHandoff|TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange|TestManagedPytestAndMarkdownItFromSiblingAfterCD|TestStagedPythonScratchToProjectRealDocumentMove|TestSharedTempRejectsSymlinkAndReadOnlyParentCannotWriteSharedTemp|TestHostSpelledMountsActivationAndTimesBothEngines)' -count=1
 
+      - name: Portable Python outside-path advisory
+        if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          LYCAON_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/image
+          PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/engine
+        run: |
+          ./task test:digest -- ./internal/pythonruntime ./internal/portablepython ./internal/toolhost \
+            -run '^(TestRealEnginesOutsidePathObservations|TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage|TestDirectAndManagedPythonOutsidePathsReachInvocationFacts)$' -count=1
+
       - name: Portable Python performance and installed refusal controls
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
         timeout-minutes: 15
