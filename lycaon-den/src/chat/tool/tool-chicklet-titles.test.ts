@@ -28,7 +28,6 @@ const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   mkdir: { paths: ["internal/newpkg/sub"] },
   list_dir: { path: "internal" },
   command: { command: "./task check-fast" },
-  command_output: { handle: "handle-1" },
   command_stop: { handle: "handle-1" },
   verify: { command: "./task check-fast" },
   git_diff: { paths: ["README.md"] },
@@ -97,9 +96,6 @@ const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
     command: "python3 -i",
   },
   terminal_send: {
-    id: "pty-1",
-  },
-  terminal_read: {
     id: "pty-1",
   },
   terminal_snapshot: {
@@ -185,6 +181,55 @@ describe("tool-chicklet-titles", () => {
       "asst",
     );
     expect(toolSummaryFields(part).title).toBe("git_status");
+  });
+
+  it("builds contextual subtitles for scoped recall live-output views and output_idle waits, and preserves retired reader history fallback", () => {
+    const recallJob = toolPartFromCall(
+      { id: "tc-job-out", name: "recall", args: { record: { view: "job.output", params: { handle: "handle-1", cursor: 0 } } } },
+      {
+        id: "tr-job-out",
+        role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
+        content: "{}", tool_result: { content: "{}", outcome: "completed" }, created_at: "t",
+      },
+      "asst",
+    );
+    expect(toolSummaryFields(recallJob).title).toBe("job.output · handle-1");
+
+    const recallTerm = toolPartFromCall(
+      { id: "tc-term-out", name: "recall", args: { record: { view: "terminal.output", params: { id: "pty-1", cursor: 0 } } } },
+      {
+        id: "tr-term-out",
+        role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
+        content: "{}", tool_result: { content: "{}", outcome: "completed" }, created_at: "t",
+      },
+      "asst",
+    );
+    expect(toolSummaryFields(recallTerm).title).toBe("terminal.output · pty-1");
+
+    const waitIdle = toolPartFromCall(
+      { id: "tc-wait-idle", name: "wait", args: { conditions: [{ kind: "output_idle", handles: ["handle-1"], quiet_seconds: 5 }] } },
+      {
+        id: "tr-wait-idle",
+        role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
+        content: "{}", tool_result: { content: "{}", outcome: "completed" }, created_at: "t",
+      },
+      "asst",
+    );
+    expect(toolSummaryFields(waitIdle).title).toBe("Waiting for command output to settle");
+
+    for (const tc of [
+      { tool: "command_output", args: { handle: "handle-1" } },
+      { tool: "terminal_read", args: { id: "pty-1" } },
+    ]) {
+      const result = {
+        id: `tr-hist-${tc.tool}`,
+        role: "tool" as const, origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
+        content: "ok", tool_result: { content: "ok", outcome: "completed" as const }, created_at: "t",
+      };
+      const part = toolPartFromCall({ id: `tc-hist-${tc.tool}`, name: tc.tool, args: tc.args }, result, "asst");
+      expect(resolveChickletTitle(tc.tool, tc.args), tc.tool).toBeUndefined();
+      expect(toolSummaryFields(part).title, tc.tool).toBe(tc.tool);
+    }
   });
 
   it("renders historical retired edit-family receipts with distinct mapped and uncatalogued fallbacks", () => {

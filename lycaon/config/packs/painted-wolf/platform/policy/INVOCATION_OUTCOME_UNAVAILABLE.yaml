@@ -1,0 +1,23 @@
+spec_version: "1.0"
+id: INVOCATION_OUTCOME_UNAVAILABLE
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - recall
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "INVOCATION_OUTCOME_UNAVAILABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:recall
+message: The durable outcome record is currently unavailable.
+what: The host could not retrieve the persisted outcome for this held call.
+cause: Durable outcome storage is unavailable, or the persisted outcome record could not be loaded for this session.
+why: An unavailable outcome does not establish whether the original call succeeded, failed, or caused side effects. Repeating the call without confirming its state can duplicate side effects.
+fix: Do not assume the call never ran or that re-execution is safe. Continue from confirmed evidence and report the unavailable outcome as a blocker.
+instead: Report the unavailable outcome without assuming absence or re-running the call
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      profile: coordinator
+      tool: recall

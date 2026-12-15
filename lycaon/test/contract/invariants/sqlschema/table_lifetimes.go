@@ -129,6 +129,7 @@ var tableLifetimes = map[string]tableLifetime{
 	"artifact_refs":                   cascadeOwnedBy("artifacts"),
 	"artifacts":                       cascadeOwnedBy("projects"),
 	"assessment_scan_bindings":        cascadeOwnedBy("security_assessments"),
+	"invocation_outcomes":             cascadeOwnedBy("invocation_receipts"),
 	"invocation_programs":             cascadeOwnedBy("invocation_receipts"),
 	"invocation_program_publications": cascadeOwnedBy("invocation_programs"),
 	"invocation_program_progress":     cascadeOwnedBy("invocation_programs"),

@@ -118,6 +118,13 @@ describe("thinking-activity-label", () => {
         tool_name: "wait", tool_call_id: "a1-call", wait_delivery: "waiting", wait_triggers: ["process_done"],
       }],
     })).toBe("Waiting for a command to finish...");
+    expect(resolveThinkingActivityLabel({
+      messages,
+      activities: [{
+        activity_id: "host-wait", session_id: "s1", kind: "awaiting_wake", status: "active", started_at: "t",
+        tool_name: "wait", tool_call_id: "a1-call", wait_delivery: "waiting", wait_triggers: ["output_idle"],
+      }],
+    })).toBe("Waiting for command output to settle...");
   });
 
   describe("cut marker vs thinking dots", () => {
