@@ -67,13 +67,15 @@ func (s *Service) Preflight(ctx context.Context, scratchRoot, hostMetaRoot, rawD
 	if err != nil {
 		return Destination{}, err
 	}
-	if authorize != nil {
-		if err := authorize(ctx, dest); err != nil {
-			if errors.Is(err, ErrWriteNotAuthorized) {
-				return Destination{}, err
-			}
-			return Destination{}, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
+	// Fail closed when no write authorizer is provided.
+	if authorize == nil {
+		return Destination{}, fmt.Errorf("%w: scratch write authorizer is required", ErrWriteNotAuthorized)
+	}
+	if err := authorize(ctx, dest); err != nil {
+		if errors.Is(err, ErrWriteNotAuthorized) {
+			return Destination{}, err
 		}
+		return Destination{}, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
 	}
 	return PreflightDestination(scratchRoot, rawDest)
 }

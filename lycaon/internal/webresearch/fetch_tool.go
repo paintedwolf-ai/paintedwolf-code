@@ -31,7 +31,7 @@ func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {
 			return "", saveErr
 		}
 		if hasSaveAs {
-			if _, err := tools.PreflightSaveAs(ctx, tctx, saveAs); err != nil {
+			if _, err := tools.PreflightSaveAs(ctx, tctx, FetchURLToolName, saveAs); err != nil {
 				return "", err
 			}
 		}

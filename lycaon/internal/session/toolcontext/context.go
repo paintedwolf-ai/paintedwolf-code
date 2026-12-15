@@ -114,10 +114,14 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		tctx.Host.SessionOutputViews = m.outputViews
 		if directories.Scratch != "" && directories.ExportMeta != "" {
 			tctx.Host.ScratchExport = m.scratchExport
-			if sess != nil && sess.Mode == api.SessionModeAsk {
-				tctx.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error {
+			// Always install an explicit write-door authorizer (never nil):
+			// only an active Agent-mode writable session/worker may create scratch exports.
+			writableSession := sess != nil && sess.Mode == api.SessionModeAgent && !tctx.Source.AskMode && !tctx.Source.ReadOnly
+			tctx.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error {
+				if !writableSession {
 					return scratchexport.ErrWriteNotAuthorized
 				}
+				return nil
 			}
 		}
 	}

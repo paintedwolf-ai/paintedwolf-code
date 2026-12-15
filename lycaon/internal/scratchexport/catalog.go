@@ -132,10 +132,11 @@ func ProjectDeferredSchemas(schemas map[string]map[string]any, elig ProjectionEl
 	return out
 }
 
-// HasEffectiveReader reports whether any tool name in names provides an
-// effective command or Python reader for scratch files.
-func HasEffectiveReader(names []string) bool {
-	return slices.Contains(names, "command") || slices.Contains(names, "python") || slices.Contains(names, "read")
+// HasEffectiveReader reports whether any callable tool name in callableNames
+// provides an effective command or Python reader for scratch files.
+// Deferred tool names must NOT be passed here.
+func HasEffectiveReader(callableNames []string) bool {
+	return slices.Contains(callableNames, "command") || slices.Contains(callableNames, "python")
 }
 
 // SavedSummary is the compact model-facing saved metadata returned inline on

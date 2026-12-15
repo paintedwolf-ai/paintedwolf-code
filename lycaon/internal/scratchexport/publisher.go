@@ -282,7 +282,11 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
 	}
 	intentRel := intentsSubdir + "/" + intentID + ".json"
-	origin := NormalizeOrigin(req.Origin)
+	originInput := req.Origin
+	if framed.Origin != nil {
+		originInput = *framed.Origin
+	}
+	origin := NormalizeOrigin(originInput)
 	sum := sha256.Sum256(framed.Bytes)
 	payloadSHA := hex.EncodeToString(sum[:])
 

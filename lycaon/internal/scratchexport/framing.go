@@ -40,6 +40,9 @@ type FramedPayload struct {
 	Rows              *int64
 	OriginalTotal     *int64
 	Continuation      any
+	// Origin, when non-nil, overrides PublishRequest.Origin so producers can
+	// bind provenance strictly to the records included after framing.
+	Origin *OriginInput
 }
 
 // FrameText bounds UTF-8 text to limit without splitting a multi-byte UTF-8

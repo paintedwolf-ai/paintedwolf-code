@@ -83,7 +83,7 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 		return "", saveErr
 	}
 	if hasSaveAs {
-		if _, err := tools.PreflightSaveAs(ctx, tctx, saveAs); err != nil {
+		if _, err := tools.PreflightSaveAs(ctx, tctx, recall.ToolName, saveAs); err != nil {
 			return "", err
 		}
 	}
@@ -99,12 +99,13 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 		callCtx, saveHandled = tools.WithSaveAsDispatch(callCtx, saveAs)
 	}
 	result, err := svc.Answer(callCtx, recall.Request{
-		History: history,
-		Record:  recordReq,
-		Window:  windowReq,
-		Query:   query,
-		Widen:   widen,
-		Limit:   intArgOrZero(args, "limit"),
+		History:    history,
+		Record:     recordReq,
+		Window:     windowReq,
+		Query:      query,
+		Widen:      widen,
+		Limit:      intArgOrZero(args, "limit"),
+		ExportMode: hasSaveAs && history == nil && recordReq == nil && windowReq == nil,
 		Caller: recall.Caller{
 			SessionID:       tctx.Identity.SessionID,
 			ParentSessionID: tctx.Identity.ParentSessionID,

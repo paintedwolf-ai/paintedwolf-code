@@ -189,7 +189,9 @@ type InvocationIdentity struct {
 	SessionID  string
 	MessageID  string
 	ToolCallID string
-	Agent      string
+	// InvocationID is the host-minted unique receipt identity for this occurrence.
+	InvocationID string
+	Agent        string
 	// UserTurn attributes writes to a user-turn ordinal.
 	UserTurn         int
 	WorkerJobID      string

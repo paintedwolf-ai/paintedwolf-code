@@ -119,7 +119,7 @@ func QuerySecurityFindings(scanID string, findings []api.SecurityFinding, guidan
 
 func paginateQueryResponse(scanID string, findings []api.SecurityFinding, guidance []api.ScanGuidanceSummary, req QueryRequest) (*api.ScanQueryResponse, error) {
 	scope := queryScope(req)
-	offset := 0
+	offset := max(req.Offset, 0)
 	if req.Cursor != "" {
 		dec, err := scanQueryPages.Decode(req.Cursor, scope)
 		if err != nil {
@@ -161,6 +161,16 @@ func paginateQueryResponse(scanID string, findings []api.SecurityFinding, guidan
 		resp.NextCursor = token
 	}
 	return resp, nil
+}
+
+// EncodeQueryCursor encodes a resumable scan query cursor for req at nextOffset.
+func EncodeQueryCursor(req QueryRequest, nextOffset int) (string, error) {
+	return scanQueryPages.Encode(queryScope(req), max(nextOffset, 0))
+}
+
+// DecodeQueryCursor decodes cursor against req's scope and returns its offset.
+func DecodeQueryCursor(req QueryRequest, cursor string) (int, error) {
+	return scanQueryPages.Decode(cursor, queryScope(req))
 }
 
 func nonNilGuidance(in []api.ScanGuidanceSummary) []api.ScanGuidanceSummary {

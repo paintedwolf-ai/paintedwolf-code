@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/scratchexport"
@@ -33,14 +34,44 @@ func SaveAsArg(args map[string]any) (string, bool, error) {
 	return s, true, nil
 }
 
-// PreflightSaveAs validates scratch availability, write-door authorization,
-// and the live rooted destination BEFORE invoking any consuming/effectful tool.
-func PreflightSaveAs(ctx context.Context, tc ToolContext, rawDest string) (scratchexport.Destination, error) {
+// TrustedSaveAsInvocationID derives a non-reusable host occurrence ID for
+// save_as intents and replay. It requires either a host-minted InvocationID or
+// a trusted (MessageID, ToolCallID) pair; it NEVER falls back to SessionID or
+// a bare model-supplied ToolCallID alone.
+func TrustedSaveAsInvocationID(id InvocationIdentity) (string, error) {
+	if inv := strings.TrimSpace(id.InvocationID); inv != "" {
+		return inv, nil
+	}
+	msgID := strings.TrimSpace(id.MessageID)
+	callID := strings.TrimSpace(id.ToolCallID)
+	if msgID != "" && callID != "" {
+		return msgID + ":" + callID, nil
+	}
+	return "", fmt.Errorf("%w: trusted invocation identity (invocation_id or message_id+tool_call_id) is required", scratchexport.ErrInvalidDestination)
+}
+
+// PreflightSaveAs validates scratch availability, offered-schema currency
+// (rejecting stale offers), read-only/Ask posture, explicit scratch write
+// authority, trusted invocation identity, and the live rooted destination
+// BEFORE invoking any consuming/effectful tool.
+func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest string) (scratchexport.DestinationEffect, error) {
 	if tc.Host.ScratchExport == nil || strings.TrimSpace(tc.Host.SessionScratchDir) == "" {
-		return scratchexport.Destination{}, &toolrejection.ToolReject{
+		return scratchexport.DestinationEffect{}, &toolrejection.ToolReject{
 			Code: SessionScratchUnavailableCode,
 			Data: map[string]any{"path": rawDest},
 		}
+	}
+	if tc.Source.AskMode || tc.Source.ReadOnly {
+		return scratchexport.DestinationEffect{}, MapSaveAsReject(rawDest, fmt.Errorf("%w: read-only or Ask posture forbids save_as", scratchexport.ErrWriteNotAuthorized))
+	}
+	// Reject stale or unoffered save_as when the turn's offered schema is frozen.
+	if toolName != "" && len(tc.Turn.TurnOfferedToolSchemas) > 0 {
+		if !offeredSchemaAllowsSaveAs(tc.Turn.TurnOfferedToolSchemas[toolName]) {
+			return scratchexport.DestinationEffect{}, MapSaveAsReject(rawDest, fmt.Errorf("%w: save_as is not offered on %s under current turn surface", scratchexport.ErrWriteNotAuthorized, toolName))
+		}
+	}
+	if _, err := TrustedSaveAsInvocationID(tc.Identity); err != nil {
+		return scratchexport.DestinationEffect{}, MapSaveAsReject(rawDest, err)
 	}
 	dest, err := tc.Host.ScratchExport.Preflight(
 		ctx,
@@ -50,13 +81,30 @@ func PreflightSaveAs(ctx context.Context, tc ToolContext, rawDest string) (scrat
 		tc.Host.AuthorizeScratchWrite,
 	)
 	if err != nil {
-		return scratchexport.Destination{}, MapSaveAsReject(rawDest, err)
+		return scratchexport.DestinationEffect{}, MapSaveAsReject(rawDest, err)
 	}
-	return dest, nil
+	effect, err := scratchexport.BuildDestinationEffect(toolName, dest.RelPath)
+	if err != nil {
+		return scratchexport.DestinationEffect{}, MapSaveAsReject(rawDest, err)
+	}
+	return effect, nil
+}
+
+func offeredSchemaAllowsSaveAs(schema map[string]any) bool {
+	if schema == nil {
+		return false
+	}
+	props, ok := schema["properties"].(map[string]any)
+	if !ok {
+		return false
+	}
+	_, allowed := props[scratchexport.SaveAsArgName]
+	return allowed
 }
 
 // PublishSaveAs stages, frames, binds custody, and atomically publishes a
-// save_as export using the invocation's authoritative scratch export service.
+// save_as export using the invocation's authoritative scratch export service
+// and trusted invocation identity.
 func PublishSaveAs(
 	ctx context.Context,
 	tc ToolContext,
@@ -68,9 +116,12 @@ func PublishSaveAs(
 	if tc.Host.ScratchExport == nil || strings.TrimSpace(tc.Host.SessionScratchDir) == "" {
 		return scratchexport.Receipt{}, scratchexport.ErrScratchUnavailable
 	}
-	invID := strings.TrimSpace(tc.Identity.ToolCallID)
-	if invID == "" {
-		invID = "save-as:" + strings.TrimSpace(tc.Identity.SessionID)
+	if tc.Source.AskMode || tc.Source.ReadOnly {
+		return scratchexport.Receipt{}, scratchexport.ErrWriteNotAuthorized
+	}
+	invID, err := TrustedSaveAsInvocationID(tc.Identity)
+	if err != nil {
+		return scratchexport.Receipt{}, err
 	}
 	return tc.Host.ScratchExport.Publish(ctx, scratchexport.ServiceRequest{
 		SessionID:              tc.Identity.SessionID,
@@ -88,9 +139,10 @@ func PublishSaveAs(
 
 // PublishSingleJSONResponse implements the shared single-response publisher
 // path: hands the immutable screened JSON bytes from one producer invocation
-// directly to scratch publication before inline shortening. On publication
-// failure after the operation succeeded, returns the original outcome with
-// export_error attached (never reporting the operation itself as failed).
+// directly to scratch publication before inline shortening. Transformed JSON
+// envelopes are never marked as exact source mappings by default. On
+// publication failure after the operation succeeded, returns the original
+// outcome with export_error attached.
 func PublishSingleJSONResponse(
 	ctx context.Context,
 	tc ToolContext,
@@ -99,6 +151,11 @@ func PublishSingleJSONResponse(
 	origin scratchexport.OriginInput,
 	metadata map[string]any,
 ) (string, error) {
+	// Never label a host-serialized JSON envelope as exact source by default.
+	origin.ExactMappingValid = false
+	for i := range origin.Ranges {
+		origin.Ranges[i].ExactMapping = false
+	}
 	receipt, err := PublishSaveAs(ctx, tc, rawDest, 0, origin, func(ceiling int64) (scratchexport.FramedPayload, error) {
 		return scratchexport.FrameJSONEnvelope(json.RawMessage(rawJSON), ceiling, false, nil, nil, nil)
 	})

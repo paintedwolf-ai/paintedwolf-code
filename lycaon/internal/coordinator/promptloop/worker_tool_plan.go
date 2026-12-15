@@ -150,7 +150,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 		}
 		out.Metas, out.Plan = trimPromptToolMetas(filtered), plan
 		out.DeferredSchemas = deferredToolSchemas(plan, all, nil, false, nil)
-		applySaveAsProjection(&out, sess, frame)
+		applySaveAsProjection(&out, sess, frame, sess == nil || sess.Mode != api.SessionModeAgent)
 		return out, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
@@ -183,7 +183,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 	verdict := phaseVerdictSchema(frame)
 	out.Metas, out.Plan = trimCoordinatorToolMetasForPlan(plan, all, taskAllowlist, verdict), plan
 	out.DeferredSchemas = deferredToolSchemas(plan, all, taskAllowlist, true, verdict)
-	applySaveAsProjection(&out, sess, frame)
+	applySaveAsProjection(&out, sess, frame, ask || sess == nil || sess.Mode != api.SessionModeAgent)
 	return out, nil
 }
 

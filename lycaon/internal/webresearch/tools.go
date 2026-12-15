@@ -99,7 +99,7 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 			return "", saveErr
 		}
 		if hasSaveAs {
-			if _, err := tools.PreflightSaveAs(ctx, tctx, saveAs); err != nil {
+			if _, err := tools.PreflightSaveAs(ctx, tctx, SearchToolName, saveAs); err != nil {
 				return "", err
 			}
 		}

@@ -15,8 +15,15 @@ import (
 
 // decorate adds attribution, currency, and — on narrow answers — bodies.
 func (s *Service) decorate(ctx context.Context, caller Caller, scope Scope, hits []search.Hit) ([]Hit, []string) {
+	return s.decorateWithOptions(ctx, caller, scope, hits, false)
+}
+
+// decorateWithOptions adds attribution, currency, and bodies. When fullBodies
+// is true (for save_as exports), it attaches complete retained bodies for all
+// matching hits, bypassing BodyInlineMaxHits and BodyMaxLines inline caps.
+func (s *Service) decorateWithOptions(ctx context.Context, caller Caller, scope Scope, hits []search.Hit, fullBodies bool) ([]Hit, []string) {
 	out := make([]Hit, 0, len(hits))
-	inline := distinctObservationCount(hits) <= BodyInlineMaxHits
+	inline := fullBodies || distinctObservationCount(hits) <= BodyInlineMaxHits
 	var issues []string
 	for _, h := range hits {
 		out = append(out, Hit{
@@ -52,7 +59,7 @@ func (s *Service) decorate(ctx context.Context, caller Caller, scope Scope, hits
 	}
 	s.enrichFromEvidenceRecords(ctx, out)
 	if inline {
-		issues = append(issues, s.attachBodies(ctx, hits, out)...)
+		issues = append(issues, s.attachBodies(ctx, hits, out, fullBodies)...)
 	}
 	s.attachSourceContexts(ctx, hits, out)
 	for i := range out {
@@ -65,7 +72,7 @@ func (s *Service) decorate(ctx context.Context, caller Caller, scope Scope, hits
 }
 
 // attachBodies reads bodies from evidence_records once per distinct observation.
-func (s *Service) attachBodies(ctx context.Context, sources []search.Hit, hits []Hit) []string {
+func (s *Service) attachBodies(ctx context.Context, sources []search.Hit, hits []Hit, fullBodies bool) []string {
 	primaryIdx := make(map[string]int, len(hits))
 	for i := range hits {
 		handle := strings.TrimSpace(hits[i].Handle)
@@ -113,7 +120,7 @@ func (s *Service) attachBodies(ctx context.Context, sources []search.Hit, hits [
 			issues = append(issues, fmt.Sprintf("%s: decode recorded body: %v", handle, err))
 			continue
 		}
-		if len(body) > BodyMaxLines {
+		if !fullBodies && len(body) > BodyMaxLines {
 			body = body[:BodyMaxLines]
 			hits[i].BodyTruncated = true
 		}

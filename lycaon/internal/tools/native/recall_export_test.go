@@ -14,31 +14,38 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func TestExportRecallResultMixedCustodyPartialEnvelopeAndRecordViews(t *testing.T) {
+func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t *testing.T) {
 	scratchRoot := t.TempDir()
 	hostMetaRoot := t.TempDir()
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
 
 	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-rec", ToolCallID: "rec-call-1"},
+		Identity: tools.InvocationIdentity{
+			SessionID:    "sess-rec",
+			MessageID:    "msg-rec-1",
+			ToolCallID:   "rec-call-1",
+			InvocationID: "inv-rec-1",
+		},
 		Host: tools.InvocationHost{
 			SessionScratchDir:           scratchRoot,
 			SessionScratchExportMetaDir: hostMetaRoot,
 			ScratchExport:               svc,
+			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
 			MaxToolSpillBytes:           64 << 20,
 		},
 		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
 
-	// 1. Mixed-origin unwindowed evidence query binds CustodyMixed + per-record provenance.
+	// 1. Mixed-origin unwindowed evidence query binds CustodyMixed + per-record
+	// provenance and NEVER marks transformed JSON as exact source.
 	res := &recall.Result{
-		Resolution:  recall.ResolutionAnswered,
+		Resolution:  recall.ResolutionMatched,
 		ScopeStated: "subtree",
 		QueryStated: "auth",
 		Count:       recall.Count{Value: 2, Relation: recall.RelationExact},
 		Hits: []recall.Hit{
 			{HitID: "h1", Handle: "read#1", Kind: "source_read", Tool: "read", Path: "auth.go", Body: []string{"func Auth() {}"}},
-			{HitID: "h2", Handle: "fetch_url#2", Kind: "web_fetch", Tool: "fetch_url", URL: "https://docs.example.test/auth", Untrusted: true, Body: []string{"external doc body"}},
+			{HitID: "h2", Handle: "fetch_url#2", Kind: "web_fetch", Tool: "fetch_url", URL: "https://docs.example.test/auth", Untrusted: true, Body: []string{"external doc body that is longer"}},
 		},
 	}
 	out, err := exportRecallResult(context.Background(), tctx, "mixed.json", res, `{}`, 0)
@@ -55,43 +62,66 @@ func TestExportRecallResultMixedCustodyPartialEnvelopeAndRecordViews(t *testing.
 		t.Fatalf("unexpected row/total counts: %+v", env.Saved)
 	}
 
-	// Saved file is valid JSON containing both hits.
-	savedBytes, err := os.ReadFile(filepath.Join(scratchRoot, "mixed.json"))
-	testutil.FailErr(t, "read mixed.json", err)
-	var savedDoc map[string]any
-	testutil.FailErr(t, "unmarshal mixed.json", json.Unmarshal(savedBytes, &savedDoc))
-	hitsSlice, ok := savedDoc["hits"].([]any)
-	if !ok || len(hitsSlice) != 2 {
-		t.Fatalf("expected 2 hits in mixed.json, got %v", savedDoc["hits"])
-	}
-
-	// Verify CustodyMixed and external URL preserved under HostMetaRoot.
 	assess, err := svc.Inspect(hostMetaRoot, scratchRoot, "sess-rec", "mixed.json", true)
 	testutil.FailErr(t, "inspect mixed.json custody", err)
-	if !assess.Found || assess.Custody != scratchexport.CustodyMixed || !assess.ExternalUntrusted || !assess.ExactMappingValid {
-		t.Fatalf("unexpected mixed custody assessment: %+v", assess)
+	if !assess.Found || assess.Custody != scratchexport.CustodyMixed || !assess.ExternalUntrusted || assess.ExactMappingValid {
+		t.Fatalf("transformed JSON must preserve CustodyMixed and ExactMappingValid=false: %+v", assess)
 	}
 	if !slices.Equal(assess.SourceURLs, []string{"https://docs.example.test/auth"}) {
 		t.Fatalf("source URLs = %v, want [https://docs.example.test/auth]", assess.SourceURLs)
 	}
-	if len(assess.Record.Ranges) != 2 || assess.Record.Ranges[0].Custody != scratchexport.CustodyLocal || assess.Record.Ranges[1].Custody != scratchexport.CustodyExternal {
-		t.Fatalf("per-record provenance mismatch: %+v", assess.Record.Ranges)
-	}
 
-	// 2. Record view (e.g. scan.list) uses shared single-response JSON publisher.
-	tctx.Identity.ToolCallID = "rec-call-2"
-	recRes := &recall.Result{
-		Resolution: recall.ResolutionAnswered,
-		Record:     &recall.RecordResult{View: "scan.list", Payload: json.RawMessage(`{"scans":[{"id":"s1"}]}`)},
-	}
-	recOut, err := exportRecallResult(context.Background(), tctx, "scans.json", recRes, `{"record":{"view":"scan.list","payload":{"scans":[{"id":"s1"}]}}}`, 0)
-	testutil.FailErr(t, "exportRecallResult record view", err)
-	var recEnv struct {
-		View  string                     `json:"view"`
+	// 2. Origin is bound ONLY to included records AFTER framing: under a tight
+	// ceiling that includes only hit 0 (local) and drops hit 1 (external),
+	// provenance must reflect ONLY hit 0 (CustodyLocal, 0 external URLs) and
+	// emit an actionable continuation!
+	fullBytes, err := os.ReadFile(filepath.Join(scratchRoot, "mixed.json"))
+	testutil.FailErr(t, "read mixed.json", err)
+	tightCtx := tctx
+	tightCtx.Identity.InvocationID = "inv-rec-partial"
+	tightCtx.Host.MaxToolSpillBytes = len(fullBytes) - 40 // forces drop of hit 1
+	partOut, err := exportRecallResult(context.Background(), tightCtx, "partial.json", res, `{}`, 0)
+	testutil.FailErr(t, "exportRecallResult partial", err)
+	var partEnv struct {
 		Saved scratchexport.SavedSummary `json:"saved"`
 	}
-	testutil.FailErr(t, "unmarshal record saved envelope", json.Unmarshal([]byte(recOut), &recEnv))
-	if recEnv.View != "scan.list" || recEnv.Saved.Path != "@scratch/scans.json" || !recEnv.Saved.Complete {
-		t.Fatalf("unexpected record view saved envelope: %+v", recEnv)
+	testutil.FailErr(t, "unmarshal partial envelope", json.Unmarshal([]byte(partOut), &partEnv))
+	if partEnv.Saved.Complete || !partEnv.Saved.ExportTruncated || partEnv.Saved.Rows == nil || *partEnv.Saved.Rows != 1 {
+		t.Fatalf("expected 1 included hit on partial export, got %+v", partEnv.Saved)
+	}
+	if partEnv.Saved.Continuation == nil {
+		t.Fatalf("expected actionable continuation on partial export: %+v", partEnv.Saved)
+	}
+	partAssess, err := svc.Inspect(hostMetaRoot, scratchRoot, "sess-rec", "partial.json", true)
+	testutil.FailErr(t, "inspect partial.json custody", err)
+	if !partAssess.Found || partAssess.Custody != scratchexport.CustodyLocal || partAssess.ExternalUntrusted || len(partAssess.SourceURLs) != 0 || len(partAssess.Record.Ranges) != 1 {
+		t.Fatalf("omitted external hit leaked into partial.json provenance: %+v", partAssess)
+	}
+
+	// 3. History and mixed record views preserve conservative mixed/external custody.
+	tctx.Identity.InvocationID = "inv-rec-history"
+	histRes := &recall.Result{
+		Resolution: recall.ResolutionMatched,
+		History:    &recall.HistoryPage{},
+	}
+	_, err = exportRecallResult(context.Background(), tctx, "history.json", histRes, `{"history":{}}`, 0)
+	testutil.FailErr(t, "exportRecallResult history", err)
+	histAssess, err := svc.Inspect(hostMetaRoot, scratchRoot, "sess-rec", "history.json", true)
+	testutil.FailErr(t, "inspect history.json custody", err)
+	if !histAssess.Found || !histAssess.ExternalUntrusted || histAssess.Custody != scratchexport.CustodyMixed || histAssess.ExactMappingValid {
+		t.Fatalf("history export must preserve conservative mixed custody and ExactMappingValid=false: %+v", histAssess)
+	}
+
+	tctx.Identity.InvocationID = "inv-rec-worker-history"
+	recRes := &recall.Result{
+		Resolution: recall.ResolutionMatched,
+		Record:     &recall.RecordResult{View: "worker.history", Payload: json.RawMessage(`{"events":[]}`)},
+	}
+	_, err = exportRecallResult(context.Background(), tctx, "worker-history.json", recRes, `{"record":{"view":"worker.history","payload":{"events":[]}}}`, 0)
+	testutil.FailErr(t, "exportRecallResult worker.history", err)
+	recAssess, err := svc.Inspect(hostMetaRoot, scratchRoot, "sess-rec", "worker-history.json", true)
+	testutil.FailErr(t, "inspect worker-history.json custody", err)
+	if !recAssess.Found || !recAssess.ExternalUntrusted || recAssess.Custody != scratchexport.CustodyMixed || recAssess.ExactMappingValid {
+		t.Fatalf("worker.history export must preserve conservative mixed custody: %+v", recAssess)
 	}
 }

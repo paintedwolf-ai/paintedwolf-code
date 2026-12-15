@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -43,6 +44,14 @@ func TestProjectSchemaEligibilityMatrix(t *testing.T) {
 		}
 	}
 
+	// HasEffectiveReader requires command or python (never read alone).
+	if !HasEffectiveReader([]string{"command"}) || !HasEffectiveReader([]string{"python"}) {
+		t.Fatalf("command and python must qualify as effective readers")
+	}
+	if HasEffectiveReader([]string{"read", "recall"}) {
+		t.Fatalf("read/recall alone must not qualify as an effective command/Python reader")
+	}
+
 	// Any missing gate withholds save_as (including stripping if pre-populated).
 	withheldCases := []struct {
 		name string
@@ -78,14 +87,34 @@ func TestProjectSchemaEligibilityMatrix(t *testing.T) {
 	}
 }
 
-func TestServicePreflightAuthorizationAndFallbackEnvelope(t *testing.T) {
+func TestServicePreflightFailClosedNilAuthorizerAndDestinationEffect(t *testing.T) {
 	scratchRoot := t.TempDir()
 	hostMetaRoot := t.TempDir()
 	svc := NewService(NewSessionQuota(4096), nil)
 
-	// Ask/read-only write authorizer denies BEFORE invoking Frame.
+	// Nil authorizer MUST fail closed (absent authority) BEFORE invoking Frame.
 	frameCalled := false
 	_, err := svc.Publish(context.Background(), ServiceRequest{
+		SessionID:      "sess-nil-auth",
+		InvocationID:   "inv-nil-auth-1",
+		ScratchRoot:    scratchRoot,
+		HostMetaRoot:   hostMetaRoot,
+		Destination:    "out.json",
+		AuthorizeWrite: nil,
+		Frame: func(limit int64) (FramedPayload, error) {
+			frameCalled = true
+			return FrameText([]byte("nope"), limit, false, nil)
+		},
+	})
+	if !errors.Is(err, ErrWriteNotAuthorized) {
+		t.Fatalf("nil authorizer err = %v, want ErrWriteNotAuthorized", err)
+	}
+	if frameCalled {
+		t.Fatalf("Frame ran despite nil authorizer")
+	}
+
+	// Ask/read-only write authorizer denies BEFORE invoking Frame.
+	_, err = svc.Publish(context.Background(), ServiceRequest{
 		SessionID:    "sess-ask",
 		InvocationID: "inv-ask-1",
 		ScratchRoot:  scratchRoot,
@@ -107,8 +136,20 @@ func TestServicePreflightAuthorizationAndFallbackEnvelope(t *testing.T) {
 	}
 
 	// Traversal destination fails preflight before authorization/producer.
-	if _, err := svc.Preflight(context.Background(), scratchRoot, hostMetaRoot, "../escape.json", nil); !errors.Is(err, ErrInvalidDestination) {
+	allowAll := func(context.Context, Destination) error { return nil }
+	if _, err := svc.Preflight(context.Background(), scratchRoot, hostMetaRoot, "../escape.json", allowAll); !errors.Is(err, ErrInvalidDestination) {
 		t.Fatalf("traversal err = %v, want ErrInvalidDestination", err)
+	}
+
+	// DestinationEffect includes normalized path in preview, grant, conflict key, and audit.
+	eff, err := BuildDestinationEffect("recall", "@scratch/reports/findings.jsonl")
+	testutil.FailErr(t, "BuildDestinationEffect", err)
+	if eff.NormalizedPath != "@scratch/reports/findings.jsonl" ||
+		eff.BatchConflictKey != "scratch_write:@scratch/reports/findings.jsonl" ||
+		eff.GrantIdentity != "save_as:recall:@scratch/reports/findings.jsonl" ||
+		!strings.Contains(eff.ApprovalPreview, "@scratch/reports/findings.jsonl") ||
+		eff.AuditFields["save_as_normalized"] != "@scratch/reports/findings.jsonl" {
+		t.Fatalf("unexpected DestinationEffect: %+v", eff)
 	}
 
 	// AttachExportFailure preserves original JSON result alongside export_error.

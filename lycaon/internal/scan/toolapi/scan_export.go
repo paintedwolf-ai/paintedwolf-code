@@ -6,7 +6,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/scratchexport"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -23,12 +25,26 @@ func (v ResultViews) exportScanFindingsJSONL(
 	rawDest string,
 	scanIDs []string,
 	req scanbase.QueryRequest,
+	explicitPage bool,
 	coord scanbase.ScanCoordinator,
 	rejectFmt *guidance.StaticRejectFormatter,
 ) (string, error) {
-	explicitPage := req.Limit > 0 || req.Offset > 0 || req.Cursor != ""
+	cursorReq := req
+	if len(scanIDs) > 1 {
+		cursorReq.ScanID = scanPackIdentity(scanIDs)
+	}
+
+	startOffset := max(req.Offset, 0)
+	if req.Cursor != "" {
+		dec, err := scanbase.DecodeQueryCursor(cursorReq, req.Cursor)
+		if err != nil {
+			return "", scanbase.MapDrilldownReject(err, rejectFmt)
+		}
+		startOffset = max(dec, 0)
+	}
 
 	var (
+		pinnedRevision    string
 		allFindings       []api.SecurityFinding
 		firstResp         *api.ScanQueryResponse
 		lastResp          *api.ScanQueryResponse
@@ -51,8 +67,18 @@ func (v ResultViews) exportScanFindingsJSONL(
 		allFindings = resp.Findings
 		producerTruncated = resp.Truncated
 	} else {
+		// Pin inventory revision across all scanIDs (single scan or scan pack)
+		// before enumerating all rows, and re-verify after enumeration so any
+		// visibility or inventory change aborts BEFORE publication.
+		rev, err := v.pinScanInventoryRevision(ctx, coord, scanIDs)
+		if err != nil {
+			return "", scanbase.MapDrilldownReject(err, rejectFmt)
+		}
+		pinnedRevision = rev
+
 		pageReq := req
 		pageReq.Limit = scanExportPageSize
+		expectedTotal := -1
 		for range scanExportMaxPages {
 			if err := ctx.Err(); err != nil {
 				return "", err
@@ -63,6 +89,16 @@ func (v ResultViews) exportScanFindingsJSONL(
 			}
 			if firstResp == nil {
 				firstResp = resp
+				expectedTotal = resp.TotalMatch
+			} else if resp.TotalMatch != expectedTotal {
+				return "", &toolrejection.ToolReject{
+					Code: "SCAN_INVENTORY_STALE",
+					Data: map[string]any{
+						"reason":         "scan finding count changed during all-rows export",
+						"expected_total": expectedTotal,
+						"observed_total": resp.TotalMatch,
+					},
+				}
 			}
 			lastResp = resp
 			allFindings = append(allFindings, resp.Findings...)
@@ -72,6 +108,25 @@ func (v ResultViews) exportScanFindingsJSONL(
 			}
 			pageReq.Cursor = resp.NextCursor
 			producerTruncated = true
+		}
+
+		if pinnedRevision != "" {
+			afterRev, err := v.pinScanInventoryRevision(ctx, coord, scanIDs)
+			if err != nil {
+				return "", &toolrejection.ToolReject{
+					Code: "SCAN_INVENTORY_STALE",
+					Data: map[string]any{"reason": "scan visibility changed during all-rows export"},
+				}
+			}
+			if afterRev != pinnedRevision {
+				return "", &toolrejection.ToolReject{
+					Code: "SCAN_INVENTORY_STALE",
+					Data: map[string]any{
+						"inventory_revision": afterRev,
+						"expected_revision":  pinnedRevision,
+					},
+				}
+			}
 		}
 	}
 
@@ -91,12 +146,35 @@ func (v ResultViews) exportScanFindingsJSONL(
 	}
 
 	tools.MarkSaveAsHandled(ctx)
+	var resumeCursor string
+	var resumeOffset *int
+
 	receipt, err := tools.PublishSaveAs(ctx, tctx, rawDest, 0, scratchexport.OriginInput{
 		Custody:           scratchexport.CustodyLocal,
 		SourceTool:        "recall",
-		ExactMappingValid: true,
+		ExactMappingValid: false,
 	}, func(ceiling int64) (scratchexport.FramedPayload, error) {
-		return scratchexport.FrameJSONL(rows, ceiling, producerTruncated, totalPtr)
+		framed, frameErr := scratchexport.FrameJSONL(rows, ceiling, producerTruncated, totalPtr)
+		if frameErr != nil {
+			return scratchexport.FramedPayload{}, frameErr
+		}
+		// When quota/ceiling drops rows, compute continuation strictly from the
+		// first omitted row (startOffset + included) rather than lastResp.NextCursor
+		// so resuming never skips or duplicates findings.
+		if framed.ExportTruncated && framed.Rows != nil {
+			firstOmitted := startOffset + int(*framed.Rows)
+			token, encErr := scanbase.EncodeQueryCursor(cursorReq, firstOmitted)
+			if encErr != nil {
+				return scratchexport.FramedPayload{}, encErr
+			}
+			resumeCursor = token
+			resumeOffset = &firstOmitted
+			framed.Continuation = scratchexport.PartialContinuation{
+				NextOffset: firstOmitted,
+				NextCursor: token,
+			}
+		}
+		return framed, nil
 	})
 	if err != nil {
 		fallback, marshalErr := marshalDrilldownJSON(firstResp)
@@ -115,8 +193,46 @@ func (v ResultViews) exportScanFindingsJSONL(
 		meta["scan_id"] = firstResp.ScanID
 		meta["total_match"] = firstResp.TotalMatch
 	}
-	if lastResp != nil && lastResp.NextCursor != "" {
+	if pinnedRevision != "" {
+		meta["inventory_revision"] = pinnedRevision
+	}
+	if resumeCursor != "" {
+		meta["next_cursor"] = resumeCursor
+		if resumeOffset != nil {
+			meta["next_offset"] = *resumeOffset
+		}
+	} else if lastResp != nil && lastResp.Truncated && lastResp.NextCursor != "" {
 		meta["next_cursor"] = lastResp.NextCursor
 	}
 	return scratchexport.FormatSavedEnvelope(receipt, meta)
+}
+
+func (v ResultViews) pinScanInventoryRevision(ctx context.Context, coord scanbase.ScanCoordinator, scanIDs []string) (string, error) {
+	if len(scanIDs) == 0 {
+		return "", nil
+	}
+	readScan := func(id string) (*api.CodeScan, error) {
+		if len(scanIDs) > 1 && v.Reads != nil {
+			return v.Reads.Get(ctx, id)
+		}
+		if coord != nil {
+			return coord.Get(ctx, id)
+		}
+		return nil, nil
+	}
+	scans := make([]api.CodeScan, 0, len(scanIDs))
+	for _, id := range scanIDs {
+		rec, err := readScan(id)
+		if err != nil {
+			return "", err
+		}
+		if rec == nil {
+			return "", &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotFound, Data: map[string]any{"scan_id": id}}
+		}
+		if rec.Status != api.CodeScanStatusComplete {
+			return "", &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotComplete, Data: map[string]any{"scan_id": id, "status": string(rec.Status)}}
+		}
+		scans = append(scans, *rec)
+	}
+	return scanfindings.InventoryRevision(scans)
 }

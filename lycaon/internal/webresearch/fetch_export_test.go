@@ -38,18 +38,69 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	}))
 
 	baseCtx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-fetch", ToolCallID: "call-1"},
+		Identity: tools.InvocationIdentity{
+			SessionID:    "sess-fetch",
+			MessageID:    "msg-1",
+			ToolCallID:   "call-1",
+			InvocationID: "inv-fetch-1",
+		},
 		Host: tools.InvocationHost{
 			SessionScratchDir:           scratchRoot,
 			SessionScratchExportMetaDir: hostMetaRoot,
 			ScratchExport:               svc,
+			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
 			MaxToolSpillBytes:           64 << 20,
 		},
 		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
 
-	// 1. Negative control: traversal destination fails BEFORE any HTTP fetch.
+	// 1. Negative control: absent authorizer fails closed BEFORE any HTTP fetch.
+	noAuthCtx := baseCtx
+	noAuthCtx.Host.AuthorizeScratchWrite = nil
 	_, err := reg.Execute(context.Background(), "fetch_url", map[string]any{
+		"url":     srv.URL + "/doc1.txt",
+		"save_as": "noauth.txt",
+	}, noAuthCtx)
+	if !toolrejection.IsCode(err, "SCRATCH_EXPORT_WRITE_DENIED") {
+		t.Fatalf("absent authorizer err = %v, want SCRATCH_EXPORT_WRITE_DENIED", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("HTTP server hit %d times with absent authorizer, want 0", hits.Load())
+	}
+
+	// 2. Negative control: stale offer (save_as absent from frozen offered schema) fails BEFORE fetch.
+	staleCtx := baseCtx
+	staleCtx.Turn.TurnOfferedToolSchemas = map[string]map[string]any{
+		"fetch_url": {"type": "object", "properties": map[string]any{"url": map[string]any{"type": "string"}}},
+	}
+	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
+		"url":     srv.URL + "/doc1.txt",
+		"save_as": "stale.txt",
+	}, staleCtx)
+	if !toolrejection.IsCode(err, "SCRATCH_EXPORT_WRITE_DENIED") {
+		t.Fatalf("stale offer err = %v, want SCRATCH_EXPORT_WRITE_DENIED", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("HTTP server hit %d times on stale offer, want 0", hits.Load())
+	}
+
+	// 3. Negative control: untrusted invocation identity (bare ToolCallID without MessageID/InvocationID) fails BEFORE fetch.
+	untrustedIDCtx := baseCtx
+	untrustedIDCtx.Identity.InvocationID = ""
+	untrustedIDCtx.Identity.MessageID = ""
+	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
+		"url":     srv.URL + "/doc1.txt",
+		"save_as": "untrusted-id.txt",
+	}, untrustedIDCtx)
+	if !toolrejection.IsCode(err, "SCRATCH_EXPORT_INVALID_DESTINATION") {
+		t.Fatalf("untrusted identity err = %v, want SCRATCH_EXPORT_INVALID_DESTINATION", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("HTTP server hit %d times on untrusted identity, want 0", hits.Load())
+	}
+
+	// 4. Negative control: traversal destination fails BEFORE any HTTP fetch.
+	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "../escape.txt",
 	}, baseCtx)
@@ -60,11 +111,9 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		t.Fatalf("HTTP server hit %d times on invalid save_as, want 0", hits.Load())
 	}
 
-	// 2. Negative control: Ask / read-only write denial fails BEFORE any HTTP fetch.
+	// 5. Negative control: Ask / read-only write denial fails BEFORE any HTTP fetch.
 	askCtx := baseCtx
-	askCtx.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error {
-		return scratchexport.ErrWriteNotAuthorized
-	}
+	askCtx.Source.ReadOnly = true
 	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "denied.txt",
@@ -76,7 +125,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		t.Fatalf("HTTP server hit %d times on read-only save_as, want 0", hits.Load())
 	}
 
-	// 3. Full extracted document export (no offset/limit) saves full body with no inline body.
+	// 6. Full extracted document export (no offset/limit) saves full body with no inline body.
 	rawOut, err := reg.Execute(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "full.txt",
@@ -97,15 +146,15 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	if string(savedBytes) != longBody {
 		t.Fatalf("saved full.txt length = %d, want %d", len(savedBytes), len(longBody))
 	}
-	// Verify external custody bound under hostMetaRoot.
 	assess, err := svc.Inspect(hostMetaRoot, scratchRoot, "sess-fetch", "full.txt", true)
 	testutil.FailErr(t, "inspect full.txt custody", err)
 	if !assess.Found || !assess.ExternalUntrusted || assess.Custody != scratchexport.CustodyExternal || !assess.ExactMappingValid {
 		t.Fatalf("unexpected custody for fetch_url export: %+v", assess)
 	}
 
-	// 4. Explicit offset/limit selects exact 1-based line slice from cached version (no extra HTTP fetch!).
+	// 7. Explicit offset/limit selects exact 1-based line slice from cached version (no extra HTTP fetch!).
 	sliceCtx := baseCtx
+	sliceCtx.Identity.InvocationID = "inv-fetch-2"
 	sliceCtx.Identity.ToolCallID = "call-2"
 	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
