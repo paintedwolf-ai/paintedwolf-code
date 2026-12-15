@@ -57,10 +57,10 @@ type markdownRun struct {
 	retained guidance.RetainedCloseout
 }
 
-// newMarkdownRun drives the loop with a redacting store and a fixed ledger; the
-// first model response follows whatever history the caller gives Run.
+// The fixture redacts stored output against a fixed evidence ledger.
 func newMarkdownRun(t *testing.T, completions ...*modelcall.Completion) *markdownRun {
 	t.Helper()
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	r := &markdownRun{store: storetest.New(t, "project")}
 	session, err := r.store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, "project")
 	testutil.FailErr(t, "create session", err)
@@ -169,8 +169,6 @@ func citedHistory() []api.Message {
 	}
 }
 
-// D2, D5: over Markdown the real run commits a grounded completion report that
-// satisfies topology_report_delivered.
 func TestMarkdownRunCommitsDeliverableReport(t *testing.T) {
 	r := newMarkdownRun(t, &modelcall.Completion{Content: "The cause is here [read#1:2].\n[verify: targeted - Ran it]"})
 	_, message := r.run(t, citedHistory())
@@ -185,7 +183,6 @@ func TestMarkdownRunCommitsDeliverableReport(t *testing.T) {
 	}
 }
 
-// AC-CLO-02: a tool-free reply is published, honestly evidence-optional, and delivers no report.
 func TestMarkdownRunPublishesEvidenceOptionalReplyWithoutReporting(t *testing.T) {
 	r := newMarkdownRun(t, &modelcall.Completion{Content: "You're welcome."})
 	_, message := r.run(t, []api.Message{{ID: "user", Role: api.MessageRoleUser, Content: "Thanks."}})
@@ -198,10 +195,7 @@ func TestMarkdownRunPublishesEvidenceOptionalReplyWithoutReporting(t *testing.T)
 	}
 }
 
-// Decision 003: training reads model_outputs for the screened text exactly as the
-// model wrote it, citations and directives included; messages hold what the user
-// reads. Decision 004: the parse runs on that screened revision, so a redaction that
-// shifts bytes cannot shift a citation.
+// Citation offsets refer to the screened model output, before presentation.
 func TestModelOutputsKeepScreenedModelTextAndMessagesHoldPresentation(t *testing.T) {
 	const raw = "The key s3cret lives here [read#1:2].\n[verify: inspection - Read it]\n\n```\n[read#1:3]\n```"
 	const screened = "The key [REDACTED VALUE] lives here [read#1:2].\n[verify: inspection - Read it]\n\n```\n[read#1:3]\n```"
@@ -216,9 +210,7 @@ func TestModelOutputsKeepScreenedModelTextAndMessagesHoldPresentation(t *testing
 	}
 }
 
-// AC-CLO-06, AC-CLO-11: a repair runs through the real loop; the rejected raw draft
-// stays for inspection, training keeps both responses, and the narrative is the
-// first response's.
+// Training retains both responses while the repair preserves the original narrative.
 func TestMarkdownRunRepairsByOccurrence(t *testing.T) {
 	r := newMarkdownRun(t,
 		&modelcall.Completion{Content: "The cause is here [read#9:2]."},
@@ -242,8 +234,6 @@ func TestMarkdownRunRepairsByOccurrence(t *testing.T) {
 	}
 }
 
-// A JSON-only response states nothing the host can accept: no report is delivered
-// and no grounding claims otherwise.
 func TestMarkdownRunNeverAcceptsBareJSON(t *testing.T) {
 	for _, tc := range []struct{ name, content string }{
 		{"report envelope", `{"synthesis":"All done.","cited_evidence":[{"evidence":"read#1"}]}`},
@@ -279,8 +269,7 @@ func (promptloopStreamStub) Project(context.Context, string, api.Message) error 
 }
 func (promptloopStreamStub) Finish(context.Context, string) {}
 
-// Replay reads the row, which holds what the user was shown. A coordinator's raw
-// nodes never sit in the replay cache for a reconnect to pick up.
+// Replay must use the persisted presentation.
 func TestReplayCacheHoldsNoRawCitationNodes(t *testing.T) {
 	r := newMarkdownRun(t, &modelcall.Completion{Content: "The cause is here [read#1:2]."})
 	replay := &recordedReplay{}
@@ -294,8 +283,6 @@ func TestReplayCacheHoldsNoRawCitationNodes(t *testing.T) {
 	}
 }
 
-// An unobserved image is refused and its retry replaces the body. The delivered
-// answer is the retry's, with nothing left of the fake capture.
 func TestMarkdownRunRepairsAnUnobservedImageByReplacingTheBody(t *testing.T) {
 	r := newMarkdownRun(t,
 		&modelcall.Completion{Content: "The cause is here [read#1:2].\n\n![capture](https://placeholder.example/648x440?text=Capture)"},
@@ -346,7 +333,6 @@ func TestFinalTurnRefusalStillDeliversTheAnswer(t *testing.T) {
 	}
 }
 
-// With a turn left, the same refusal still earns the repair.
 func TestRefusalWithATurnLeftStillRepairs(t *testing.T) {
 	r := newMarkdownRun(t, &modelcall.Completion{Content: "It holds [read#99:2]."}, &modelcall.Completion{Content: "[cite: c1 => read#1:2]"})
 	r.deps.Context.Limits = loopTestLimits(2)
@@ -356,7 +342,6 @@ func TestRefusalWithATurnLeftStillRepairs(t *testing.T) {
 	}
 }
 
-// withAssembler wires the assembler a live session has.
 func (r *markdownRun) withAssembler() {
 	ledger := r.deps.Closeout.EvidenceLedger.(markdownRunLedger).ledger
 	r.deps.Closeout.AssembleLedgerCloseout = func(_ context.Context, _, surface string, codes []string, draft guidance.CloseoutDraft, retries int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
@@ -413,10 +398,8 @@ func TestFinalTurnWithNoAnswerStillEndsWithSomething(t *testing.T) {
 	}
 }
 
-// The workflow live shape, through the loop and the real kick: a coordinate on a worker's
-// record that no numbered record shows. The feedback names the repair and that repair lands.
+// An unnumbered record supports a bare handle but cannot prove a line number.
 func TestWorkerCoordinateRepairsToTheOfferedBareHandle(t *testing.T) {
-	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	reg, err := anchor.LoadRegistryFromConfigRoot()
 	testutil.FailErr(t, "load anchor registry", err)
 	defer anchor.SetAnchorsFor(func(context.Context, string) *anchor.Registry { return reg })()
@@ -458,8 +441,7 @@ func TestWorkerCoordinateRepairsToTheOfferedBareHandle(t *testing.T) {
 	}
 }
 
-// refusingFinalTurnClient answers until a request forbids tools, then refuses it, as an
-// API that needs definitions beside tool history would.
+// This provider refuses tool history without matching definitions.
 type refusingFinalTurnClient struct {
 	sequentialLLMClient
 	refusal error
@@ -521,7 +503,6 @@ func (f failingStream) Stream(context.Context, modelcall.CompletionRequest) (<-c
 }
 
 func TestCloseoutReferencesScopeToCurrentTurnAndCitations(t *testing.T) {
-	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	record := func(handle, path string, count int) evidence.Record {
 		body := make([]string, count)
 		for i := range body {
