@@ -3,6 +3,7 @@ package repomap
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -176,4 +177,15 @@ func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {
 	s := &taggerSlot{language: key.language, query: compiled}
 	c.by[key] = s
 	return s
+}
+
+func parseFailure(err error, name string, size int) *tsparse.Failure {
+	var failure *tsparse.Failure
+	if errors.As(err, &failure) {
+		// Every waiter owns its diagnostics, including shared parse failures.
+		owned := *failure
+		owned.Language, owned.SourceBytes = name, size
+		return &owned
+	}
+	return &tsparse.Failure{Reason: "parser_error", Language: name, SourceBytes: size, Cause: err, Detail: err.Error()}
 }
