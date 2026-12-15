@@ -63,7 +63,7 @@ func (p *countedParser) Parse(ctx context.Context, _ File, b []byte) (Syntax, er
 }
 
 func TestScopeCacheReusesBytesAcrossRevisionsOnlyWithinAuthority(t *testing.T) {
-	c := NewCache()
+	c := NewCacheWithBudget(nil)
 	p := &countedParser{}
 	v := fixture(map[string]string{"a.py": "one"})
 	load := func() {
@@ -100,7 +100,7 @@ func TestScopeCacheReusesBytesAcrossRevisionsOnlyWithinAuthority(t *testing.T) {
 
 func TestConcurrentParseHasIndependentCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c := NewCache()
+		c := NewCacheWithBudget(nil)
 		p := &countedParser{gate: make(chan struct{})}
 		v := fixture(map[string]string{"a.py": "one"})
 		files, _ := v.Files(t.Context())
@@ -133,7 +133,7 @@ func TestChangedBytesWithoutInventoryAdvanceAbort(t *testing.T) {
 	files, _ := v.Files(t.Context())
 	v.data["a.py"] = "two"
 	p := &countedParser{}
-	_, err := NewCache().get(t.Context(), key{file: files[0]}, p, v, nil)
+	_, err := NewCacheWithBudget(nil).get(t.Context(), key{file: files[0]}, p, v, nil)
 	if !errors.Is(err, ErrRevoked) || p.calls.Load() != 0 {
 		t.Fatalf("parsed stale bytes: %v", err)
 	}
@@ -270,7 +270,7 @@ func TestCloseRetiresEveryRootAndChargesOutstandingPins(t *testing.T) {
 	if retained.bytes.Load() == 0 || c.Stats().Evicted != 2 {
 		t.Fatal("released active pins or failed to drop resident entries")
 	}
-	leases = append(leases, NewSource(c, fixture(nil), p))
+	leases = append(leases, NewSourceWithBudget(c, fixture(nil), p, c.memory.external))
 	for _, src := range leases {
 		if _, err := src.Load(t.Context(), []string{"snapshot"}); !errors.Is(err, ErrRevoked) {
 			t.Fatalf("accepted closed cache: %v", err)
@@ -292,7 +292,7 @@ func TestFinalWaiterReturnsOnlyAfterCancellationCleanup(t *testing.T) {
 		defer cancel()
 		finished := make(chan int64, 1)
 		go func() {
-			s := NewSource(c, v, p)
+			s := NewSourceWithBudget(c, v, p, c.memory.external)
 			_, err := s.Load(ctx, []string{"calls"})
 			if !errors.Is(err, context.Canceled) {
 				t.Errorf("cancellation: %v", err)
@@ -324,7 +324,7 @@ func TestRepeatedFailedParsesConsumeCumulativeAllowance(t *testing.T) {
 	budget := &heldBudget{}
 	cache := NewCacheWithBudget(budget)
 	p := &refusedParser{}
-	src := NewSource(cache, fixture(files), p)
+	src := NewSourceWithBudget(cache, fixture(files), p, cache.memory.external)
 	for range 2 {
 		snap, err := src.LoadCallee(t.Context(), []string{"calls"}, "lib.f")
 		if err != nil {

@@ -22,8 +22,8 @@ func TestVerifiedRenameRanges(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			original := maps.Clone(tc.files)
-			c, p := graph.NewCache(), New()
-			s := graph.NewSource(c, tc.files, p)
+			c, p := graph.NewCacheWithBudget(nil), New()
+			s := graph.NewSourceWithBudget(c, tc.files, p, nil)
 			defer s.Close()
 			r, err := s.Load(t.Context(), []string{"definitions"})
 			testutil.FailErr(t, "list definitions", err)
@@ -76,7 +76,7 @@ func TestVerifiedRenameRanges(t *testing.T) {
 func TestRetargetRequiresExactOwnerAndArguments(t *testing.T) {
 	const text = "def old(x): return x\ndef fresh(x): return x + 1\ndef mismatch(x,y): return x\ndef g(): return old(2)\n"
 	w := workspace{"app.py": text}
-	s := graph.NewSource(graph.NewCache(), w, New())
+	s := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
 	defer s.Close()
 	r, err := s.Load(t.Context(), []string{"calls"})
 	testutil.FailErr(t, "resolve calls", err)

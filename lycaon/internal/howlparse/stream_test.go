@@ -44,9 +44,9 @@ func TestStreamedCallsRebindImports(t *testing.T) {
 	if c.cache.Stats().ModuleHits < 64*8 {
 		t.Fatalf("streamed summaries rebuilt: %+v", c.cache.Stats())
 	}
-	cache := graph.NewCache()
+	cache := graph.NewCacheWithBudget(nil)
 	defer cache.Close()
-	src := graph.NewSource(cache, w, New())
+	src := graph.NewSourceWithBudget(cache, w, New(), nil)
 	defer src.Close()
 	tables := []string{"calls"}
 	for _, target := range []string{"lib.f", "pkg.m0.f", "lib.f"} {
@@ -122,9 +122,9 @@ func TestRepeatedTargetLookupDoesNotAccumulate(t *testing.T) {
 	for i := range 32 {
 		w[fmt.Sprintf("empty%d.py", i)] = "# unrelated\n"
 	}
-	cache := graph.NewCache()
+	cache := graph.NewCacheWithBudget(nil)
 	defer cache.Close()
-	s := graph.NewSource(cache, w, New())
+	s := graph.NewSourceWithBudget(cache, w, New(), nil)
 	defer s.Close()
 	load := func(ctx context.Context, name string) error {
 		_, err := s.LoadCallee(ctx, []string{"calls"}, name)
@@ -150,11 +150,11 @@ func TestDefinitionIdentityAtPathAcrossGrammars(t *testing.T) {
 	for _, sample := range grammar.Samples {
 		t.Run(sample.Lang, func(t *testing.T) {
 			p := New()
-			cache := graph.NewCache()
+			cache := graph.NewCacheWithBudget(nil)
 			defer cache.Close()
 			path := "pkg/" + sample.Path
 			w := workspace{path: sample.Text, "other/" + sample.Path: sample.Text}
-			s := graph.NewSource(cache, w, p)
+			s := graph.NewSourceWithBudget(cache, w, p, nil)
 			defer s.Close()
 			tables := []string{"definitions"}
 			for pass := range 2 {

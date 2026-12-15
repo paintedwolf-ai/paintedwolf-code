@@ -8,27 +8,27 @@ import "strings"
 func (d *document) outsideDeclarations() string {
 	offset := 0
 	var text strings.Builder
-	for i, n := range d.nodes {
+	for i, n := range d.unit.nodes {
 		if i == 0 || n.Start < offset {
 			continue
 		}
 		if _, bound := d.definitions[i]; !bound {
 			continue
 		}
-		text.WriteString(d.text[offset:n.Start])
+		text.WriteString(d.unit.text[offset:n.Start])
 		offset = n.End
 	}
-	text.WriteString(d.text[offset:])
+	text.WriteString(d.unit.text[offset:])
 	return strings.TrimSpace(text.String())
 }
 func moduleChanges(out rows, old, current *analysis, complete bool) {
 	prior := map[string]*document{}
 	for _, d := range old.docs {
-		prior[d.file.Path] = d
+		prior[d.unit.file.Path] = d
 	}
 	for _, d := range current.docs {
-		b := prior[d.file.Path]
-		delete(prior, d.file.Path)
+		b := prior[d.unit.file.Path]
+		delete(prior, d.unit.file.Path)
 		if b == nil {
 			if d.outsideDeclarations() != "" {
 				if complete {
@@ -39,10 +39,10 @@ func moduleChanges(out rows, old, current *analysis, complete bool) {
 			}
 			continue
 		}
-		if b.file.Digest == d.file.Digest || b.outsideDeclarations() == d.outsideDeclarations() {
+		if b.unit.file.Digest == d.unit.file.Digest || b.outsideDeclarations() == d.outsideDeclarations() {
 			continue
 		}
-		if b.malformed || d.malformed || b.file.Lang != d.file.Lang {
+		if b.unit.malformed || d.unit.malformed || b.unit.file.Lang != d.unit.file.Lang {
 			change(out, b.definitions[0], d.definitions[0], "uncertain", "different_construct")
 			continue
 		}
@@ -50,7 +50,7 @@ func moduleChanges(out rows, old, current *analysis, complete bool) {
 		change(out, b.definitions[0], d.definitions[0], "modified", "matched")
 	}
 	for _, d := range old.docs {
-		if prior[d.file.Path] == nil || d.outsideDeclarations() == "" {
+		if prior[d.unit.file.Path] == nil || d.outsideDeclarations() == "" {
 			continue
 		}
 		if complete {

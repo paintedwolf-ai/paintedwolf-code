@@ -20,27 +20,27 @@ func (d *document) directScope() bool {
 		switch b.kind {
 		case "module", "class":
 			if b.index > 0 {
-				j := d.field(b.index, "name")
+				j := d.unit.field(b.index, "name")
 				names[j] = true
-				if j > 0 && d.nodes[j].Kind == "module_identity" {
-					names[d.field(j, "module")] = true
+				if j > 0 && d.unit.nodes[j].Kind == "module_identity" {
+					names[d.unit.field(j, "module")] = true
 				}
 			}
 		case "tag":
-			if d.file.Lang != "vue" {
+			if d.unit.file.Lang != "vue" {
 				return false
 			}
 		case "function":
 			count++
-			name := d.declarationName(b.index)
-			if name <= 0 || d.raw(name) != b.name || !identifier(b.name) {
+			name := d.unit.declarationName(b.index)
+			if name <= 0 || d.unit.raw(name) != b.name || !identifier(b.name) {
 				return false
 			}
 			names[name] = true
-			if has("java c_sharp apex groovy", d.file.Lang) && !d.static(b) {
+			if has("java c_sharp apex groovy", d.unit.file.Lang) && !d.static(b) {
 				return false
 			}
-			if d.file.Lang == "lua" && !strings.HasPrefix(d.raw(b.index), "local function") {
+			if d.unit.file.Lang == "lua" && !strings.HasPrefix(d.unit.raw(b.index), "local function") {
 				return false
 			}
 		default:
@@ -50,38 +50,38 @@ func (d *document) directScope() bool {
 	if count == 0 {
 		return false
 	}
-	for i := range d.nodes {
+	for i := range d.unit.nodes {
 		if d.callSite(i) {
-			name := d.callName(i)
-			if name <= 0 || !identifier(d.raw(name)) || d.raw(name) != d.target(i) {
+			name := d.unit.callName(i)
+			if name <= 0 || !identifier(d.unit.raw(name)) || d.unit.raw(name) != d.unit.target(i) {
 				return false
 			}
 			names[name] = true
 		}
 	}
-	for i, n := range d.nodes {
-		if d.first[i] != 0 {
+	for i, n := range d.unit.nodes {
+		if d.unit.first[i] != 0 {
 			continue
 		}
-		if d.directLeaf(i) {
+		if d.unit.directLeaf(i) {
 			continue
 		}
 		if names[i] || has("numerical_address int number_literal number integer integer_literal decimal_integer_literal float num_literal int_literal decimal_lit", n.Kind) {
 			continue
 		}
-		if has("operator", n.Kind) && has("<- =", d.raw(i)) {
+		if has("operator", n.Kind) && has("<- =", d.unit.raw(i)) {
 			continue
 		}
-		if has("static modifier modifiers storage_class_specifier visibility visibility_modifier state_mutability primitive_type builtintype integral_type type_identifier predefined_type type_specifier php_tag", n.Kind) && has("static public private internal pure int uint Integer Int u64 <?php <?hh", d.raw(i)) {
+		if has("static modifier modifiers storage_class_specifier visibility visibility_modifier state_mutability primitive_type builtintype integral_type type_identifier predefined_type type_specifier php_tag", n.Kind) && has("static public private internal pure int uint Integer Int u64 <?php <?hh", d.unit.raw(i)) {
 			continue
 		}
-		if has("parameters parameter_list formal_parameters formal_parameter_list function_value_parameters function_parameters arguments argument_list value_arguments arg_list stub_expression params args", n.Kind) && strings.TrimSpace(d.raw(i)) == "()" {
+		if has("parameters parameter_list formal_parameters formal_parameter_list function_value_parameters function_parameters arguments argument_list value_arguments arg_list stub_expression params args", n.Kind) && strings.TrimSpace(d.unit.raw(i)) == "()" {
 			continue
 		}
 		if has("command_name dotted_identifier name_access_chain expression qualified_identifier function", n.Kind) && names[n.Parent] {
 			continue
 		}
-		if d.file.Lang == "bash" && n.Kind == "null_command" || strings.TrimSpace(d.raw(i)) == "" {
+		if d.unit.file.Lang == "bash" && n.Kind == "null_command" || strings.TrimSpace(d.unit.raw(i)) == "" {
 			continue
 		}
 		return false

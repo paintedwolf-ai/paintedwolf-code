@@ -26,18 +26,18 @@ func goEvidence(ctx context.Context, a *analysis) error {
 		return nil
 	}
 	for _, d := range a.docs {
-		if d.file.Lang != "go" || path.Dir(d.file.Path) != "." || strings.HasSuffix(d.file.Path, "_test.go") {
+		if d.unit.file.Lang != "go" || path.Dir(d.unit.file.Path) != "." || strings.HasSuffix(d.unit.file.Path, "_test.go") {
 			continue
 		}
-		for i, n := range d.nodes {
+		for i, n := range d.unit.nodes {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if n.Kind != "import_spec" || d.field(i, "name") >= 0 {
+			if n.Kind != "import_spec" || d.unit.field(i, "name") >= 0 {
 				continue
 			}
-			j := d.field(i, "path")
-			literal := d.raw(j)
+			j := d.unit.field(i, "path")
+			literal := d.unit.raw(j)
 			if len(literal) < 3 || len(literal) > 512 || literal[0] != '"' || literal[len(literal)-1] != '"' {
 				continue
 			}

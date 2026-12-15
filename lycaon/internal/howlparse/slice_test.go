@@ -47,7 +47,7 @@ def unused(): return 99
 
 func TestWideResultDependenciesExposeABoundedCut(t *testing.T) {
 	w := workspace{"many.py": "def choose(x):\n" + strings.Repeat("    if x: return 1\n", 80) + "    return 2\n" + strings.Repeat("choose(0)\n", 80)}
-	r := w.inspect(t, graph.NewCache(), New())
+	r := w.inspect(t, graph.NewCacheWithBudget(nil), New())
 	count := 0
 	for _, row := range r.Tables["edges"] {
 		if row[2] == "result" {

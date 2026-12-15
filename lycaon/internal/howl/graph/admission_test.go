@@ -35,7 +35,7 @@ func (b *scratchBudget) Reserve(_ context.Context, _ string, n int64) (func(), e
 }
 
 func TestScratchGrowthIsTransactionalAndPreservesWarmEntries(t *testing.T) {
-	c := NewCache()
+	c := NewCacheWithBudget(nil)
 	defer c.Close()
 	p := &denseParser{}
 	v := fixture(map[string]string{"small.py": "x"})

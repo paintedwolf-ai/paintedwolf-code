@@ -55,14 +55,14 @@ func summarize(ctx context.Context, u *unit) (*moduleSummary, error) {
 		return nil, err
 	}
 	d := a.docs[0]
-	m := &moduleSummary{file: d.file, module: d.module, nodes: len(d.nodes), recovered: d.malformed}
+	m := &moduleSummary{file: d.unit.file, module: d.module, nodes: len(d.unit.nodes), recovered: d.unit.malformed}
 	slots := make(map[int]int, len(d.definitions))
-	for i, n := range d.nodes {
+	for i, n := range d.unit.nodes {
 		if b, ok := d.definitions[i]; ok {
 			slots[i] = len(m.defs)
 			m.defs = append(m.defs, namedPoint{point{i, n}, strings.Clone(b.name), strings.Clone(b.qualified), strings.Clone(b.kind), i != 0 && d.owner[i] == 0})
 		}
-		if !d.malformed {
+		if !d.unit.malformed {
 			d.loadImport(i)
 			d.slots(i)
 		}
@@ -72,10 +72,10 @@ func summarize(ctx context.Context, u *unit) (*moduleSummary, error) {
 			m.defs[i].top = false
 		}
 	}
-	if d.malformed {
+	if d.unit.malformed {
 		return m, nil
 	}
-	for i, n := range d.nodes {
+	for i, n := range d.unit.nodes {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -84,7 +84,7 @@ func summarize(ctx context.Context, u *unit) (*moduleSummary, error) {
 		}
 		m.sites++
 		site := invocation{point: point{i, n}, owner: slots[d.owner[i]], target: -1}
-		options, _ := d.lookup(i, d.target(i), &site.external)
+		options, _ := d.lookup(i, d.unit.target(i), &site.external)
 		if site.external.module != "" && site.external.name != "" {
 			site.external.module = strings.Clone(site.external.module)
 			site.external.name = strings.Clone(site.external.name)

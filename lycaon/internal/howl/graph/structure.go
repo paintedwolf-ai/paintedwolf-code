@@ -18,7 +18,7 @@ type structuralIndex struct {
 // resolve emits semantic relationships for document constructs.
 // Delimiters and strings alone never constitute a reference.
 func (idx *structuralIndex) resolve(d *document) {
-	switch d.file.Lang {
+	switch d.unit.file.Lang {
 	case "dockerfile":
 		linkStages(d)
 	case "hcl":
@@ -46,7 +46,7 @@ func (u *unit) ancestor(i int, kinds string) int {
 }
 
 func (d *document) link(i int, to *document, target int, name string) {
-	n := d.nodes[i]
+	n := d.unit.nodes[i]
 	var dest any
 	resolution := "unresolved"
 	if target >= 0 {
@@ -57,25 +57,25 @@ func (d *document) link(i int, to *document, target int, name string) {
 		d.gap(i, "refs", "unresolved_reference")
 		d.gap(i, "edges", "unresolved_reference")
 	}
-	d.analysis.emit("refs", d.ids[i], name, dest, d.ids[d.owner[i]], d.file.Path, int64(n.Line), int64(n.Column), resolution)
+	d.analysis.emit("refs", d.ids[i], name, dest, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), resolution)
 }
 
 func linkStages(d *document) {
 	prior := map[string]int{}
-	for i, n := range d.nodes {
+	for i, n := range d.unit.nodes {
 		switch n.Kind {
 		case "image_alias":
-			name := strings.ToLower(d.name(i))
+			name := strings.ToLower(d.unit.name(i))
 			if _, exists := prior[name]; exists {
 				prior[name] = -1
 			} else {
 				prior[name] = i
 			}
 		case "param":
-			if d.nodes[n.Parent].Kind != "copy_instruction" {
+			if d.unit.nodes[n.Parent].Kind != "copy_instruction" {
 				continue
 			}
-			if raw, ok := strings.CutPrefix(d.raw(i), "--from="); ok {
+			if raw, ok := strings.CutPrefix(d.unit.raw(i), "--from="); ok {
 				if stage, found := prior[strings.ToLower(raw)]; found {
 					d.link(i, d, stage, raw)
 				}
@@ -86,20 +86,20 @@ func linkStages(d *document) {
 
 func linkAnchors(d *document) {
 	var previous map[string]int
-	for i, n := range d.nodes {
+	for i, n := range d.unit.nodes {
 		switch n.Kind {
 		case "document":
 			previous = map[string]int{}
 		case "anchor_name":
 			if previous != nil {
-				previous[d.name(i)] = i
+				previous[d.unit.name(i)] = i
 			}
 		case "alias_name":
-			target, ok := previous[d.name(i)]
+			target, ok := previous[d.unit.name(i)]
 			if !ok {
 				target = -1
 			}
-			d.link(i, d, target, d.name(i))
+			d.link(i, d, target, d.unit.name(i))
 		}
 	}
 }
@@ -108,35 +108,35 @@ func linkLabels(d *document) {
 	ids := map[string][]int{}
 	hidden := map[int]bool{}
 	var uses []int
-	for i, n := range d.nodes {
+	for i, n := range d.unit.nodes {
 		if n.Kind != "attribute" {
 			continue
 		}
-		key := d.first[i]
-		if key == 0 || d.next[key] == 0 {
+		key := d.unit.first[i]
+		if key == 0 || d.unit.next[key] == 0 {
 			continue
 		}
-		value := d.next[key]
-		switch strings.ToLower(d.name(key)) {
+		value := d.unit.next[key]
+		switch strings.ToLower(d.unit.name(key)) {
 		case "type":
-			if strings.EqualFold(d.name(value), "hidden") {
+			if strings.EqualFold(d.unit.name(value), "hidden") {
 				hidden[n.Parent] = true
 			}
 		case "id":
-			ids[d.name(value)] = append(ids[d.name(value)], value)
+			ids[d.unit.name(value)] = append(ids[d.unit.name(value)], value)
 		case "for":
-			if strings.EqualFold(d.name(d.first[n.Parent]), "label") {
+			if strings.EqualFold(d.unit.name(d.unit.first[n.Parent]), "label") {
 				uses = append(uses, value)
 			}
 		}
 	}
 	for _, i := range uses {
-		name := d.name(i)
+		name := d.unit.name(i)
 		target := -1
 		if matched := ids[name]; name != "" && len(matched) == 1 {
 			j := matched[0]
-			tag := d.nodes[d.nodes[j].Parent].Parent
-			if !hidden[tag] && has("input button meter output progress select textarea", strings.ToLower(d.name(d.first[tag]))) && !strings.Contains(name, "&") {
+			tag := d.unit.nodes[d.unit.nodes[j].Parent].Parent
+			if !hidden[tag] && has("input button meter output progress select textarea", strings.ToLower(d.unit.name(d.unit.first[tag]))) && !strings.Contains(name, "&") {
 				target = j
 			}
 		}
@@ -147,26 +147,26 @@ func linkLabels(d *document) {
 func linkNamespaces(d *document) {
 	bindings := map[symbol]int{}
 	var names []int
-	for i, n := range d.nodes {
+	for i, n := range d.unit.nodes {
 		switch n.Kind {
 		case "Attribute":
-			key := d.first[i]
-			if key == 0 || d.next[key] == 0 {
+			key := d.unit.first[i]
+			if key == 0 || d.unit.next[key] == 0 {
 				continue
 			}
-			if prefix, ok := strings.CutPrefix(d.raw(key), "xmlns:"); ok {
-				bindings[symbol{d.ancestor(i, "element"), prefix}] = d.next[key]
+			if prefix, ok := strings.CutPrefix(d.unit.raw(key), "xmlns:"); ok {
+				bindings[symbol{d.unit.ancestor(i, "element"), prefix}] = d.unit.next[key]
 			}
 		case "Name":
-			if has("STag EmptyElemTag ETag Attribute", d.nodes[n.Parent].Kind) && strings.Contains(d.raw(i), ":") && !strings.HasPrefix(d.raw(i), "xmlns:") {
+			if has("STag EmptyElemTag ETag Attribute", d.unit.nodes[n.Parent].Kind) && strings.Contains(d.unit.raw(i), ":") && !strings.HasPrefix(d.unit.raw(i), "xmlns:") {
 				names = append(names, i)
 			}
 		}
 	}
 	for _, i := range names {
-		prefix, _, _ := strings.Cut(d.raw(i), ":")
+		prefix, _, _ := strings.Cut(d.unit.raw(i), ":")
 		target := -1
-		for j := d.ancestor(i, "element"); j >= 0; j = d.ancestor(j, "element") {
+		for j := d.unit.ancestor(i, "element"); j >= 0; j = d.unit.ancestor(j, "element") {
 			if v, ok := bindings[symbol{j, prefix}]; ok {
 				target = v
 				break
@@ -186,33 +186,33 @@ func indexStructures(docs []*document) *structuralIndex {
 	idx.byPath = map[string]*document{}
 	idx.messages = map[string][]binding{}
 	for _, d := range docs {
-		if d.malformed {
+		if d.unit.malformed {
 			continue
 		}
-		switch d.file.Lang {
+		switch d.unit.file.Lang {
 		case "hcl":
-			for i, n := range d.nodes {
+			for i, n := range d.unit.nodes {
 				if n.Kind != "attribute" {
 					continue
 				}
-				group := d.ancestor(i, "block")
-				if group < 0 || d.raw(d.first[group]) != "locals" || d.ancestor(group, "block") >= 0 {
+				group := d.unit.ancestor(i, "block")
+				if group < 0 || d.unit.raw(d.unit.first[group]) != "locals" || d.unit.ancestor(group, "block") >= 0 {
 					continue
 				}
-				key := d.first[i]
-				k := fieldName{path.Dir(d.file.Path), d.name(key)}
+				key := d.unit.first[i]
+				k := fieldName{path.Dir(d.unit.file.Path), d.unit.name(key)}
 				idx.fields[k] = append(idx.fields[k], binding{doc: d, index: key})
 			}
 		case "proto":
-			idx.byPath[d.file.Path] = d
+			idx.byPath[d.unit.file.Path] = d
 			pkg := ""
-			for j := d.first[0]; j != 0; j = d.next[j] {
-				if d.nodes[j].Kind == "package" {
-					pkg = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(d.raw(j), "package"), ";"))
+			for j := d.unit.first[0]; j != 0; j = d.unit.next[j] {
+				if d.unit.nodes[j].Kind == "package" {
+					pkg = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(d.unit.raw(j), "package"), ";"))
 				}
 			}
 			for _, b := range d.definitions {
-				if b.kind != "type" || d.nodes[b.index].Parent != 0 {
+				if b.kind != "type" || d.unit.nodes[b.index].Parent != 0 {
 					continue
 				}
 				name := strings.TrimPrefix(pkg+"."+b.name, ".")
@@ -223,18 +223,18 @@ func indexStructures(docs []*document) *structuralIndex {
 	return idx
 }
 func (idx *structuralIndex) linkLocalFields(d *document) {
-	for i, n := range d.nodes {
-		if n.Kind != "variable_expr" || d.raw(i) != "local" {
+	for i, n := range d.unit.nodes {
+		if n.Kind != "variable_expr" || d.unit.raw(i) != "local" {
 			continue
 		}
-		j := d.next[i]
-		if j == 0 || d.nodes[j].Kind != "get_attr" || d.first[j] == 0 {
+		j := d.unit.next[i]
+		if j == 0 || d.unit.nodes[j].Kind != "get_attr" || d.unit.first[j] == 0 {
 			d.link(i, d, -1, "local")
 			continue
 		}
-		use := d.first[j]
-		key := d.name(use)
-		matches := idx.fields[fieldName{path.Dir(d.file.Path), key}]
+		use := d.unit.first[j]
+		key := d.unit.name(use)
+		matches := idx.fields[fieldName{path.Dir(d.unit.file.Path), key}]
 		if len(matches) == 1 && key != "" && len(d.analysis.omissions) == 0 {
 			d.link(use, matches[0].doc, matches[0].index, key)
 		} else {
@@ -243,11 +243,11 @@ func (idx *structuralIndex) linkLocalFields(d *document) {
 	}
 }
 func linkSelectors(d *document) {
-	for i, n := range d.nodes {
+	for i, n := range d.unit.nodes {
 		if n.Kind != "range_vector_selector" {
 			continue
 		}
-		if parent := d.ancestor(i, "function_call"); parent >= 0 {
+		if parent := d.unit.ancestor(i, "function_call"); parent >= 0 {
 			d.edge(i, parent, "selector_input", "proven")
 		}
 	}
@@ -282,7 +282,7 @@ func (p *pointerBuilder) pointer(d *document, i int) string {
 	if p.cut {
 		return ""
 	}
-	parent := d.nodes[i].Parent
+	parent := d.unit.nodes[i].Parent
 	if parent < 0 {
 		return ""
 	}
@@ -290,9 +290,9 @@ func (p *pointerBuilder) pointer(d *document, i int) string {
 	if parent == 0 {
 		prefix = ""
 	}
-	if d.nodes[i].Kind == "pair" {
+	if d.unit.nodes[i].Kind == "pair" {
 		var key string
-		if err := json.Unmarshal([]byte(d.raw(d.field(i, "key"))), &key); err != nil {
+		if err := json.Unmarshal([]byte(d.unit.raw(d.unit.field(i, "key"))), &key); err != nil {
 			d.gap(i, "nodes", "invalid_key")
 			return ""
 		}
@@ -304,7 +304,7 @@ func (p *pointerBuilder) pointer(d *document, i int) string {
 		p.keys[k] = true
 		return p.segment(d, i, prefix, pointerEscape.Replace(key))
 	}
-	if d.nodes[parent].Kind == "array" {
+	if d.unit.nodes[parent].Kind == "array" {
 		position := p.items[parent]
 		p.items[parent]++
 		return p.segment(d, i, prefix, strconv.Itoa(position))
@@ -314,27 +314,27 @@ func (p *pointerBuilder) pointer(d *document, i int) string {
 
 func (idx *structuralIndex) linkMessageTypes(d *document) {
 	visible := map[*document]bool{d: true}
-	for i, n := range d.nodes {
+	for i, n := range d.unit.nodes {
 		if n.Kind != "import" {
 			continue
 		}
-		file := d.name(d.field(i, "path"))
+		file := d.unit.name(d.unit.field(i, "path"))
 		target := idx.byPath[file]
 		if target == nil {
-			d.analysis.emit("imports", d.ids[i], d.file.Path, int64(n.Line), file, nil, nil, "unresolved")
+			d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(n.Line), file, nil, nil, "unresolved")
 			d.gap(i, "imports", "missing_import")
 			d.gap(i, "refs", "missing_import")
 			d.gap(i, "edges", "missing_import")
 			continue
 		}
-		d.analysis.emit("imports", d.ids[i], d.file.Path, int64(n.Line), file, nil, target.file.Path, "resolved")
+		d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(n.Line), file, nil, target.unit.file.Path, "resolved")
 		visible[target] = true
 	}
-	for i, n := range d.nodes {
+	for i, n := range d.unit.nodes {
 		if n.Kind != "message_or_enum_type" {
 			continue
 		}
-		name := strings.TrimPrefix(d.name(i), ".")
+		name := strings.TrimPrefix(d.unit.name(i), ".")
 		matches := idx.messages[name]
 		if len(matches) > MaxCandidates {
 			d.link(i, d, -1, name)

@@ -14,9 +14,12 @@ import (
 func TestGeneratedReference(t *testing.T) {
 	doc, err := Markdown()
 	testutil.FailErr(t, "markdown", err)
+	if os.Getenv("UPDATE_WORKSPACE_SCHEMA") == "1" {
+		testutil.FailErr(t, "update schema reference", os.WriteFile("README.md", []byte(doc), 0o600))
+	}
 	committed, err := os.ReadFile("README.md")
 	if err != nil || string(committed) != doc {
-		t.Fatalf("regenerate schema/README.md from the staged module: %v", err)
+		t.Fatalf("regenerate schema/README.md with UPDATE_WORKSPACE_SCHEMA=1: %v", err)
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(Reference())))
 	if !strings.Contains(doc, fmt.Sprintf("v%d\n", relation.SchemaVersion)) || !strings.Contains(doc, digest) {

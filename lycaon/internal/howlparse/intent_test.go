@@ -45,7 +45,7 @@ func selectedPreview(t *testing.T, w workspace, request string) relation.Preview
 	c.cache = graph.NewCacheWithBudget(c)
 	defer c.cache.Revoke(frame.Entries()[0].Key)
 	broker, err := frame.StoredBroker("/db", true, func(ctx context.Context, key, id string) (relation.Source, io.Closer, error) {
-		q.source = graph.NewSource(c.cache, leased{w, key, 1}, c.p)
+		q.source = graph.NewSourceWithBudget(c.cache, leased{w, key, 1}, c.p, c)
 		return q.source, q.source, nil
 	})
 	testutil.FailErr(t, "bind analysis", err)

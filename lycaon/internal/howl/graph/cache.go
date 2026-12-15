@@ -56,7 +56,6 @@ type Stats struct {
 	Bytes, HighWater                                                                 int64
 }
 
-func NewCache() *Cache { return NewCacheWithBudget(nil) }
 func NewCacheWithBudget(b relation.Budget) *Cache {
 	return &Cache{modules: make(map[key]*list.Element),
 		byKey: make(map[key]*list.Element), pending: make(map[key]*work),

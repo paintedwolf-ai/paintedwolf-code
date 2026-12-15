@@ -47,7 +47,7 @@ func (d *document) narrow(options []binding, args []int) []binding {
 	if len(options) == 0 || len(options) > MaxCandidates {
 		return options
 	}
-	switch d.file.Lang {
+	switch d.unit.file.Lang {
 	case "cpp":
 		if len(options) > 1 {
 			return d.literalOverload(options, args)
@@ -60,10 +60,10 @@ func (d *document) narrow(options []binding, args []int) []binding {
 				continue
 			}
 			ok := true
-			if d.file.Lang == "swift" {
+			if d.unit.file.Lang == "swift" {
 				for pos, p := range params {
-					name := b.doc.name(b.doc.field(p, "external_name", "name"))
-					actual := d.name(d.field(args[pos], "name"))
+					name := b.doc.unit.name(b.doc.unit.field(p, "external_name", "name"))
+					actual := d.unit.name(d.unit.field(args[pos], "name"))
 					if name == "_" {
 						name = ""
 					}

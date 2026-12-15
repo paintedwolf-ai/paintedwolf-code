@@ -59,7 +59,7 @@ var editable = map[string]struct{ path, source string }{
 
 func TestExecutableEditObligations(t *testing.T) {
 	p := New()
-	s := graph.NewSource(graph.NewCache(), workspace{}, p)
+	s := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), workspace{}, p, nil)
 	defer s.Close()
 	capabilities, err := s.EditCapabilities(t.Context())
 	testutil.FailErr(t, "edit capabilities", err)
@@ -104,7 +104,7 @@ func TestExecutableEditObligations(t *testing.T) {
 				t.Logf("selection projection: %v malformed=%t %s", err, syn.Malformed, details.String())
 			}()
 			w := workspace{tc.path: tc.source}
-			src := graph.NewSource(graph.NewCache(), w, New())
+			src := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
 			defer src.Close()
 			facts, err := src.Load(t.Context(), []string{"calls"})
 			testutil.FailErr(t, "load selections", err)
@@ -173,7 +173,7 @@ func TestRenameRefusesUnownedReferences(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := workspace{tc.path: tc.source}
-			s := graph.NewSource(graph.NewCache(), w, New())
+			s := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
 			defer s.Close()
 			snap, err := s.Load(t.Context(), []string{"definitions"})
 			testutil.FailErr(t, "source definitions", err)
@@ -215,7 +215,7 @@ class Pricing {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := workspace{"Pricing.java": preamble + tc.extra + "\n}\n"}
-			src := graph.NewSource(graph.NewCache(), w, New())
+			src := graph.NewSourceWithBudget(graph.NewCacheWithBudget(nil), w, New(), nil)
 			defer src.Close()
 			facts, err := src.Load(t.Context(), []string{"definitions"})
 			testutil.FailErr(t, "definitions", err)

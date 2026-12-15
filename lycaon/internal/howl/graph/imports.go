@@ -15,49 +15,49 @@ func (d *document) loadImport(i int) {
 	if d.languageImport(i) {
 		return
 	}
-	switch d.nodes[i].Kind {
+	switch d.unit.nodes[i].Kind {
 	case "import_from_statement":
-		module := d.field(i, "module_name")
+		module := d.unit.field(i, "module_name")
 		if module < 0 {
 			d.gap(i, "imports", "unsupported_import")
 			return
 		}
-		for j := d.first[i]; j != 0; j = d.next[j] {
+		for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
 			if j == module {
 				continue
 			}
 			name, alias := d.importName(j)
-			d.bind(j, d.relative(d.name(module)), name, alias)
+			d.bind(j, d.relative(d.unit.name(module)), name, alias)
 		}
 	case "export_statement":
-		if has("javascript typescript", d.file.Lang) {
+		if has("javascript typescript", d.unit.file.Lang) {
 			d.webImport(i)
 		}
 	case "import_statement":
-		if d.file.Lang == "python" {
-			for j := d.first[i]; j != 0; j = d.next[j] {
+		if d.unit.file.Lang == "python" {
+			for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
 				name, alias := d.importName(j)
 				d.bind(j, name, "", alias)
 			}
-		} else if has("javascript typescript", d.file.Lang) {
+		} else if has("javascript typescript", d.unit.file.Lang) {
 			d.webImport(i)
 		}
 	case "import_spec":
-		m := d.name(d.field(i, "path"))
-		alias := d.name(d.field(i, "name"))
+		m := d.unit.name(d.unit.field(i, "path"))
+		alias := d.unit.name(d.unit.field(i, "name"))
 		if alias == "" {
 			alias = path.Base(m)
 		}
 		d.bind(i, strings.ReplaceAll(m, "/", "."), "", alias)
 	case "use_declaration":
-		j := d.field(i, "argument")
+		j := d.unit.field(i, "argument")
 		if j < 0 {
 			d.gap(i, "imports", "unsupported_import")
 			return
 		}
 		name, alias := d.importName(j)
-		if d.nodes[j].Kind == "scoped_identifier" {
-			name = d.name(j)
+		if d.unit.nodes[j].Kind == "scoped_identifier" {
+			name = d.unit.name(j)
 			alias = name
 		}
 		if k := strings.LastIndex(name, "::"); k >= 0 {
@@ -69,10 +69,10 @@ func (d *document) loadImport(i int) {
 			d.gap(i, "imports", "unsupported_import")
 		}
 	case "import_declaration", "import_header":
-		if !has("java kotlin", d.file.Lang) {
+		if !has("java kotlin", d.unit.file.Lang) {
 			return
 		}
-		text := strings.TrimSuffix(strings.TrimSpace(d.raw(i)), ";")
+		text := strings.TrimSuffix(strings.TrimSpace(d.unit.raw(i)), ";")
 		parts := strings.Fields(text)
 		if len(parts) < 2 {
 			return
@@ -94,24 +94,24 @@ func (d *document) loadImport(i int) {
 }
 
 func (d *document) webImport(i int) {
-	source := d.field(i, "source")
+	source := d.unit.field(i, "source")
 	if source < 0 {
 		return
 	}
-	name := d.name(source)
+	name := d.unit.name(source)
 	if strings.HasPrefix(name, ".") {
-		name = path.Clean(path.Join(path.Dir(d.file.Path), name))
+		name = path.Clean(path.Join(path.Dir(d.unit.file.Path), name))
 		if ext := path.Ext(name); has(".js .ts .tsx .jsx", ext) {
 			name = strings.TrimSuffix(name, ext)
 		}
 	}
 	name = strings.ReplaceAll(name, "/", ".")
-	for j := i + 1; j < len(d.nodes) && d.nodes[j].Start < d.nodes[i].End; j++ {
-		if !has("import_specifier export_specifier", d.nodes[j].Kind) {
+	for j := i + 1; j < len(d.unit.nodes) && d.unit.nodes[j].Start < d.unit.nodes[i].End; j++ {
+		if !has("import_specifier export_specifier", d.unit.nodes[j].Kind) {
 			continue
 		}
 		symbol, alias := d.importName(j)
-		if strings.HasPrefix(strings.TrimSpace(d.raw(i)), "export type ") || strings.HasPrefix(strings.TrimSpace(d.raw(i)), "import type ") || strings.HasPrefix(d.raw(j), "type ") {
+		if strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "export type ") || strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "import type ") || strings.HasPrefix(d.unit.raw(j), "type ") {
 			d.mask(j, alias)
 			continue
 		}
@@ -120,10 +120,10 @@ func (d *document) webImport(i int) {
 }
 
 func (d *document) importName(j int) (string, string) {
-	alias := d.name(d.field(j, "alias"))
-	name := d.name(d.field(j, "name", "path"))
+	alias := d.unit.name(d.unit.field(j, "alias"))
+	name := d.unit.name(d.unit.field(j, "name", "path"))
 	if name == "" {
-		name = d.name(j)
+		name = d.unit.name(j)
 	}
 	if alias == "" {
 		alias = name
@@ -135,10 +135,10 @@ func (d *document) relative(m string) string {
 	if !strings.HasPrefix(m, ".") {
 		return m
 	}
-	prefix := strings.Split(strings.ReplaceAll(path.Dir(d.file.Path), "/", "."), ".")
+	prefix := strings.Split(strings.ReplaceAll(path.Dir(d.unit.file.Path), "/", "."), ".")
 	rest := strings.TrimLeft(m, ".")
 	count := len(m) - len(rest) - 1
-	if path.Dir(d.file.Path) == "." || count >= len(prefix) {
+	if path.Dir(d.unit.file.Path) == "." || count >= len(prefix) {
 		// A relative import cannot cross the attached package boundary.
 		return ""
 	}
@@ -153,7 +153,7 @@ func (d *document) bind(i int, module, name, alias string) {
 	}
 	key := symbol{d.owner[i], alias}
 	table := d.imports
-	if d.nodes[i].Kind == "export_specifier" {
+	if d.unit.nodes[i].Kind == "export_specifier" {
 		if d.reexports == nil {
 			d.reexports = map[symbol]imported{}
 		}
@@ -169,7 +169,7 @@ func (d *document) bind(i int, module, name, alias string) {
 	resolution := "unresolved"
 	if len(matched) == 1 {
 		resolution = "resolved"
-		target = matched[0].doc.file.Path
+		target = matched[0].doc.unit.file.Path
 		d.analysis.emit("edges", d.ids[i], matched[0].id(), "imports", "proven", d.ids[i])
 	} else if len(matched) > 1 {
 		resolution = "ambiguous"
@@ -177,7 +177,7 @@ func (d *document) bind(i int, module, name, alias string) {
 	} else {
 		d.gap(i, "imports", "unresolved_import")
 	}
-	d.analysis.emit("imports", d.ids[i], d.file.Path, int64(d.nodes[i].Line), module, nullable(alias), target, resolution)
+	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), module, nullable(alias), target, resolution)
 }
 
 func (d *document) mask(i int, name string) {

@@ -50,9 +50,9 @@ func TestDatabaseScopedRelationParity(t *testing.T) {
 	tc := testfixture.Context(root)
 	tc.Identity.ProjectID = "p"
 	view, disk, authority := scopedSource(t, root, tc)
-	cache := graph.NewCache()
+	cache := graph.NewCacheWithBudget(nil)
 	defer cache.Close()
-	memory := graph.NewSource(cache, memorySource{view.Identity(), content}, howlparse.New())
+	memory := graph.NewSourceWithBudget(cache, memorySource{view.Identity(), content}, howlparse.New(), nil)
 	defer memory.Close()
 	for i, tables := range [][]string{{"files", "definitions"}, {"nodes", "calls", "refs", "imports", "edges", "arguments", "parameters", "returns"}, {"calls", "nodes"}} {
 		expected, err := memory.Load(t.Context(), tables)
@@ -96,7 +96,7 @@ func TestDraftDependencyRebindsAfterMissAndEviction(t *testing.T) {
 			tc.Source.EditorDocuments = docs
 			blank, _, _ := scopedSource(t, root, tc)
 			p := howlparse.New()
-			cache := graph.NewCache()
+			cache := graph.NewCacheWithBudget(nil)
 			defer func() { cache.Close() }()
 			const valid = "def price(n): return n+1\n"
 			for i, step := range []struct {
@@ -119,7 +119,7 @@ func TestDraftDependencyRebindsAfterMissAndEviction(t *testing.T) {
 					if cache.Stats().Bytes != 0 {
 						t.Fatal("closed cache retained a draft")
 					}
-					cache = graph.NewCache()
+					cache = graph.NewCacheWithBudget(nil)
 				}
 				if step.text == "" {
 					delete(docs.drafts, "lib.py")
@@ -132,13 +132,13 @@ func TestDraftDependencyRebindsAfterMissAndEviction(t *testing.T) {
 				view := *blank
 				view.IdentityValue.SnapshotID = fmt.Sprint(i)
 				before := p.ParseCount()
-				src := graph.NewSource(cache, &view, p)
+				src := graph.NewSourceWithBudget(cache, &view, p, nil)
 				got, err := src.Load(t.Context(), []string{"calls"})
 				src.Close()
 				view.Close()
 				testutil.FailErr(t, "load draft", err)
-				fresh := graph.NewCache()
-				reference := graph.NewSource(fresh, memorySource{view.Identity(), content}, howlparse.New())
+				fresh := graph.NewCacheWithBudget(nil)
+				reference := graph.NewSourceWithBudget(fresh, memorySource{view.Identity(), content}, howlparse.New(), nil)
 				expected, err := reference.Load(t.Context(), []string{"calls"})
 				reference.Close()
 				fresh.Close()

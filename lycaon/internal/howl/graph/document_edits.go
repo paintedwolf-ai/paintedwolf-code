@@ -3,31 +3,31 @@ package graph
 import "strings"
 
 func (d *document) documentName(i int) (string, string) {
-	n := d.nodes[i]
-	switch d.file.Lang {
+	n := d.unit.nodes[i]
+	switch d.unit.file.Lang {
 	case "xml":
-		if n.Kind == "AttValue" && d.nodes[n.Parent].Kind == "Attribute" {
-			if prefix, ok := strings.CutPrefix(d.raw(d.first[n.Parent]), "xmlns:"); ok {
+		if n.Kind == "AttValue" && d.unit.nodes[n.Parent].Kind == "Attribute" {
+			if prefix, ok := strings.CutPrefix(d.unit.raw(d.unit.first[n.Parent]), "xmlns:"); ok {
 				return "namespace", prefix
 			}
 		}
 	case "yaml":
 		if n.Kind == "anchor_name" {
-			return "anchor", d.name(i)
+			return "anchor", d.unit.name(i)
 		}
 	case "dockerfile":
 		if n.Kind == "image_alias" {
-			return "stage", d.name(i)
+			return "stage", d.unit.name(i)
 		}
 	case "html":
-		if has("quoted_attribute_value attribute_value", n.Kind) && d.nodes[n.Parent].Kind == "attribute" && strings.EqualFold(d.raw(d.first[n.Parent]), "id") {
-			return "control", d.name(i)
+		if has("quoted_attribute_value attribute_value", n.Kind) && d.unit.nodes[n.Parent].Kind == "attribute" && strings.EqualFold(d.unit.raw(d.unit.first[n.Parent]), "id") {
+			return "control", d.unit.name(i)
 		}
 	case "hcl":
-		if n.Kind == "identifier" && d.nodes[n.Parent].Kind == "attribute" && d.first[n.Parent] == i {
-			block := d.ancestor(i, "block")
-			if block > 0 && d.raw(d.first[block]) == "locals" && d.ancestor(block, "block") < 0 {
-				return "local", d.name(i)
+		if n.Kind == "identifier" && d.unit.nodes[n.Parent].Kind == "attribute" && d.unit.first[n.Parent] == i {
+			block := d.unit.ancestor(i, "block")
+			if block > 0 && d.unit.raw(d.unit.first[block]) == "locals" && d.unit.ancestor(block, "block") < 0 {
+				return "local", d.unit.name(i)
 			}
 		}
 	}
@@ -39,32 +39,32 @@ func (d *document) documentName(i int) (string, string) {
 func (q *selection) editLabel(b binding, old, name string) bool {
 	d := b.doc
 	i := b.index
-	if d.file.Lang == "xml" && d.nodes[i].Kind == "AttValue" {
-		i = d.first[d.nodes[i].Parent]
+	if d.unit.file.Lang == "xml" && d.unit.nodes[i].Kind == "AttValue" {
+		i = d.unit.first[d.unit.nodes[i].Parent]
 	}
-	if d.file.Lang == "proto" && d.nodes[i].Kind == "message" {
-		if d.nodes[i].Parent != 0 {
+	if d.unit.file.Lang == "proto" && d.unit.nodes[i].Kind == "message" {
+		if d.unit.nodes[i].Parent != 0 {
 			return false
 		}
-		i = d.first[i]
+		i = d.unit.first[i]
 	}
-	if d.nodes[i].Kind == "pair" {
-		i = d.field(i, "key")
+	if d.unit.nodes[i].Kind == "pair" {
+		i = d.unit.field(i, "key")
 	}
 	if i <= 0 {
 		return false
 	}
-	raw := d.raw(i)
+	raw := d.unit.raw(i)
 	if raw == old {
 		return q.edit(d, i, old, name, b.id())
 	}
 	var offset int
 	switch {
-	case d.file.Lang == "xml" && raw == "xmlns:"+old:
+	case d.unit.file.Lang == "xml" && raw == "xmlns:"+old:
 		offset = len("xmlns:")
-	case d.file.Lang == "xml" && strings.HasPrefix(raw, old+":"):
+	case d.unit.file.Lang == "xml" && strings.HasPrefix(raw, old+":"):
 		offset = 0
-	case d.file.Lang == "proto" && strings.HasSuffix(raw, "."+old):
+	case d.unit.file.Lang == "proto" && strings.HasSuffix(raw, "."+old):
 		offset = len(raw) - len(old)
 	case raw == "--from="+old:
 		offset = len("--from=")
@@ -88,7 +88,7 @@ func (q *selection) renameLabel(b binding, name string) bool {
 		return false
 	}
 	d := b.doc
-	if b.kind == "type" && d.file.Lang != "proto" || b.kind == "field" && d.file.Lang != "json" {
+	if b.kind == "type" && d.unit.file.Lang != "proto" || b.kind == "field" && d.unit.file.Lang != "json" {
 		return false
 	}
 	for _, other := range q.defs {

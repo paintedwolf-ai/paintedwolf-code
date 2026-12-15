@@ -26,7 +26,7 @@ func TestDocumentBindingsAtOriginalSpans(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.path, func(t *testing.T) {
 			w := workspace{tc.path: tc.text}
-			f := w.inspect(t, graph.NewCache(), New())
+			f := w.inspect(t, graph.NewCacheWithBudget(nil), New())
 			spans := map[any]string{}
 			for _, r := range f.Tables["nodes"] {
 				spans[r[0]] = tc.text[r[6].(int64):r[7].(int64)]
@@ -46,7 +46,7 @@ func TestDocumentBindingsAtOriginalSpans(t *testing.T) {
 
 func TestPointerAndSelectorDistinguishSyntaxFromText(t *testing.T) {
 	w := workspace{"a.json": "{\"a/b\": [{\"~leaf\":1}],\"~leaf\":2}", "a.promql": "rate(metric[5m])"}
-	r := w.inspect(t, graph.NewCache(), New())
+	r := w.inspect(t, graph.NewCacheWithBudget(nil), New())
 	found := false
 	for _, n := range r.Tables["nodes"] {
 		if n[1] == "number" && n[2] == "/a~1b/0/~0leaf" {
@@ -76,7 +76,7 @@ func TestModuleAndScopeExclusions(t *testing.T) {
 		{"a.proto", "syntax=\"proto3\"; import \"b.proto\"; message A { B value = 1; }", "b.proto", "syntax=\"proto3\"; package another; message B {}", false},
 	} {
 		w := workspace{tc.use: tc.source, tc.path: tc.decl}
-		r := w.inspect(t, graph.NewCache(), New())
+		r := w.inspect(t, graph.NewCacheWithBudget(nil), New())
 		paths := map[any]any{}
 		for _, row := range r.Tables["nodes"] {
 			paths[row[0]] = row[3]
@@ -93,7 +93,7 @@ func TestDuplicateAndBoundedPointers(t *testing.T) {
 	deep := strings.Repeat("[", 512) + "1" + strings.Repeat("]", 512)
 	for doc, reason := range map[string]string{dup: "duplicate_key", deep: "pointer_limit"} {
 		w := workspace{"input.json": doc}
-		r := w.inspect(t, graph.NewCache(), New())
+		r := w.inspect(t, graph.NewCacheWithBudget(nil), New())
 		seen := false
 		for _, diag := range r.Tables["diagnostics"] {
 			if diag[0] == reason && diag[2] == "nodes" && diag[7] != nil {

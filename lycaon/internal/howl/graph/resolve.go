@@ -17,14 +17,14 @@ func (a *analysis) resolve(ctx context.Context) error {
 		structures = indexStructures(a.docs)
 	}
 	for _, d := range a.docs {
-		if d.malformed {
+		if d.unit.malformed {
 			continue
 		}
-		for i := range d.nodes {
+		for i := range d.unit.nodes {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if d.file.Lang == "circom" && d.nodes[i].Kind == "signal_declaration_statement" {
+			if d.unit.file.Lang == "circom" && d.unit.nodes[i].Kind == "signal_declaration_statement" {
 				d.signal(i)
 			}
 			d.formImport(i)
@@ -33,20 +33,20 @@ func (a *analysis) resolve(ctx context.Context) error {
 		}
 	}
 	for _, d := range a.docs {
-		if d.malformed {
+		if d.unit.malformed {
 			continue
 		}
-		if a.request["edges"] && d.file.Lang == "python" {
+		if a.request["edges"] && d.unit.file.Lang == "python" {
 			d.versionLimits()
 		}
-		if a.request["refs"] || a.request["edges"] || d.file.Lang == "proto" && a.request["imports"] {
+		if a.request["refs"] || a.request["edges"] || d.unit.file.Lang == "proto" && a.request["imports"] {
 			structures.resolve(d)
 		}
-		for i, n := range d.nodes {
+		for i, n := range d.unit.nodes {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if d.file.Lang == "circom" && n.Kind == "member_expression" && (a.request["refs"] || a.request["edges"]) {
+			if d.unit.file.Lang == "circom" && n.Kind == "member_expression" && (a.request["refs"] || a.request["edges"]) {
 				d.wire(i)
 			}
 			if a.request.calls() && d.callSite(i) {
@@ -61,10 +61,10 @@ func (a *analysis) resolve(ctx context.Context) error {
 }
 
 func (d *document) callSite(i int) bool {
-	if !d.provider.call(d.nodes[i].Kind) {
+	if !d.provider.call(d.unit.nodes[i].Kind) {
 		return false
 	}
-	return d.formSite(i)
+	return d.unit.formSite(i)
 }
 func (u *unit) target(i int) string {
 	if u.file.Lang == "dart" && u.nodes[i].Kind == "selector" {
@@ -83,9 +83,9 @@ func (u *unit) target(i int) string {
 }
 
 func (d *document) lookup(i int, target string, deferred *externalName) ([]binding, string) {
-	if d.file.Lang == "vue" {
-		for p := d.nodes[i].Parent; p > 0; p = d.nodes[p].Parent {
-			if d.nodes[p].Field == "scoped_event" {
+	if d.unit.file.Lang == "vue" {
+		for p := d.unit.nodes[i].Parent; p > 0; p = d.unit.nodes[p].Parent {
+			if d.unit.nodes[p].Field == "scoped_event" {
 				return nil, "template_scope"
 			}
 		}
@@ -98,7 +98,7 @@ func (d *document) lookup(i int, target string, deferred *externalName) ([]bindi
 		return nil, "dynamic_receiver"
 	}
 	head, suffix, qualified := strings.Cut(target, ".")
-	if d.file.Lang == "move" && qualified {
+	if d.unit.file.Lang == "move" && qualified {
 		module, method, ok := strings.Cut(suffix, ".")
 		if ok {
 			head += "::" + module
@@ -106,7 +106,7 @@ func (d *document) lookup(i int, target string, deferred *externalName) ([]bindi
 		}
 	}
 	for owner := d.owner[i]; ; owner = d.owner[owner] {
-		if d.file.Lang == "python" {
+		if d.unit.file.Lang == "python" {
 			// An enclosing class is not a closure for a method's free names.
 			if owner != d.owner[i] && d.definitions[owner].kind == "class" {
 				continue
@@ -120,11 +120,11 @@ func (d *document) lookup(i int, target string, deferred *externalName) ([]bindi
 			return nil, "shadowed_binding"
 		}
 		local := d.symbols[k]
-		if owner == 0 && d.file.Lang == "go" && !qualified && d.packageName != "" {
+		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
 			if d.analysis.incomplete || d.analysis.missingModules[namespace{"go", d.module}] {
 				return nil, "incomplete_package"
 			}
-			local = d.analysis.goFunctions[goFunction{path.Dir(d.file.Path), d.packageName, head}]
+			local = d.analysis.goFunctions[goFunction{path.Dir(d.unit.file.Path), d.packageName, head}]
 		}
 		imp, ok := d.imports[k]
 		if ok && len(local) > 0 {
@@ -138,14 +138,14 @@ func (d *document) lookup(i int, target string, deferred *externalName) ([]bindi
 				}
 				name = suffix
 			}
-			if deferred != nil && !imp.invalid && d.file.Lang == "python" {
+			if deferred != nil && !imp.invalid && d.unit.file.Lang == "python" {
 				*deferred = externalName{imp.module, name}
 				return nil, "import_binding"
 			}
-			if d.file.Lang == "python" && (d.analysis.incomplete || len(imp.origins) > 1 || d.analysis.missingModules[namespace{d.file.Lang, imp.module}]) {
+			if d.unit.file.Lang == "python" && (d.analysis.incomplete || len(imp.origins) > 1 || d.analysis.missingModules[namespace{d.unit.file.Lang, imp.module}]) {
 				return nil, "ambiguous_import"
 			}
-			if has("javascript typescript", d.file.Lang) {
+			if has("javascript typescript", d.unit.file.Lang) {
 				return webOrigin(imp, name)
 			}
 			var found []binding
@@ -183,10 +183,10 @@ func (d *document) lookup(i int, target string, deferred *externalName) ([]bindi
 }
 
 func (d *document) invoke(i int) {
-	n := d.nodes[i]
-	target := d.target(i)
+	n := d.unit.nodes[i]
+	target := d.unit.target(i)
 	owner := d.definitions[d.owner[i]]
-	args := d.args(i)
+	args := d.unit.args(i)
 	candidates, basis := d.lookup(i, target, nil)
 	candidates = d.narrow(candidates, args)
 	if len(candidates) != 1 || candidates[0].kind != "function" {
@@ -198,12 +198,12 @@ func (d *document) invoke(i int) {
 	if returned == nil {
 		d.gap(i, "calls", "unknown_result_use")
 	}
-	if d.file.Lang == "circom" && (d.analysis.request["refs"] || d.analysis.request["edges"]) {
+	if d.unit.file.Lang == "circom" && (d.analysis.request["refs"] || d.analysis.request["edges"]) {
 		d.component(i, b)
 	}
 	r := d.analysis
-	r.emit("calls", owner.qualified, b.qualified, d.file.Path, int64(n.Line), returned, d.ids[i], owner.id(), b.id(), int64(n.Column), use, d.file.Lang)
-	r.emit("refs", d.ids[i], target, b.id(), owner.id(), d.file.Path, int64(n.Line), int64(n.Column), "resolved")
+	r.emit("calls", owner.qualified, b.qualified, d.unit.file.Path, int64(n.Line), returned, d.ids[i], owner.id(), b.id(), int64(n.Column), use, d.unit.file.Lang)
+	r.emit("refs", d.ids[i], target, b.id(), owner.id(), d.unit.file.Path, int64(n.Line), int64(n.Column), "resolved")
 	r.emit("edges", owner.id(), b.id(), "invokes", "proven", d.ids[i])
 	r.emit("edges", d.ids[i], b.id(), "resolves", "proven", d.ids[i])
 	if d.analysis.request["edges"] || d.analysis.request["arguments"] {
@@ -213,11 +213,11 @@ func (d *document) invoke(i int) {
 
 func (d *document) unresolved(i int, name string, options []binding, basis string) {
 	r := d.analysis
-	n := d.nodes[i]
+	n := d.unit.nodes[i]
 	reason := basis
 	limit := min(len(options), MaxCandidates, d.candidateRemaining)
 	d.candidateRemaining -= limit
-	bounded := len(options) > 1 && limit == len(options) && basis == "lexical_binding" && d.file.Lang == "ql" && len(r.omissions) == 0
+	bounded := len(options) > 1 && limit == len(options) && basis == "lexical_binding" && d.unit.file.Lang == "ql" && len(r.omissions) == 0
 	if len(options) > limit && limit < MaxCandidates {
 		reason = "candidate_budget"
 		d.gap(i, "call_candidates", reason)
@@ -229,8 +229,8 @@ func (d *document) unresolved(i int, name string, options []binding, basis strin
 	} else if len(options) == 1 {
 		reason = "unknown_callable"
 	}
-	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(name), d.file.Path, int64(n.Line), int64(n.Column), reason, bit(bounded))
-	r.emit("refs", d.ids[i], name, nil, d.ids[d.owner[i]], d.file.Path, int64(n.Line), int64(n.Column), reason)
+	r.emit("unresolved_calls", d.ids[i], d.ids[d.owner[i]], nullable(name), d.unit.file.Path, int64(n.Line), int64(n.Column), reason, bit(bounded))
+	r.emit("refs", d.ids[i], name, nil, d.ids[d.owner[i]], d.unit.file.Path, int64(n.Line), int64(n.Column), reason)
 	for _, b := range options[:limit] {
 		r.emit("call_candidates", d.ids[i], b.id(), basis)
 	}
@@ -242,19 +242,19 @@ func (d *document) unresolved(i int, name string, options []binding, basis strin
 func (d *document) result(i int) (driver.Value, string) {
 	owner := d.owner[i]
 	for child := i; ; {
-		parent := d.nodes[child].Parent
+		parent := d.unit.nodes[child].Parent
 		if parent < 0 {
 			return nil, "unknown"
 		}
-		n := d.nodes[parent]
+		n := d.unit.nodes[parent]
 		switch n.Kind {
 		case "let_binding":
-			if d.file.Lang == "ocaml" && d.nodes[child].Field == "body" && (parent == owner || n.Parent == owner) {
+			if d.unit.file.Lang == "ocaml" && d.unit.nodes[child].Field == "body" && (parent == owner || n.Parent == owner) {
 				return int64(1), "implicit"
 			}
 			return int64(0), "wrapped"
 		case "function_definition":
-			if d.file.Lang == "r" && d.nodes[child].Field == "body" {
+			if d.unit.file.Lang == "r" && d.unit.nodes[child].Field == "body" {
 				return int64(1), "implicit"
 			}
 			if parent == owner && d.provider.tail {
@@ -262,15 +262,15 @@ func (d *document) result(i int) (driver.Value, string) {
 			}
 			return int64(0), "wrapped"
 		case "list", "list_lit":
-			if d.file.Lang == "clojure" && parent == owner && d.next[child] == 0 {
+			if d.unit.file.Lang == "clojure" && parent == owner && d.unit.next[child] == 0 {
 				return int64(1), "implicit"
 			}
-			if d.file.Lang == "scheme" && d.raw(d.first[parent]) == "letrec" && d.next[child] == 0 {
+			if d.unit.file.Lang == "scheme" && d.unit.raw(d.unit.first[parent]) == "letrec" && d.unit.next[child] == 0 {
 				return int64(1), "implicit"
 			}
 			return int64(0), "wrapped"
 		case "parenthesized_expression", "expression_list", "arguments_list", "expression":
-			if d.next[child] != 0 || d.first[parent] != child {
+			if d.unit.next[child] != 0 || d.unit.first[parent] != child {
 				return int64(0), "wrapped"
 			}
 		case "return_statement", "return_expression", "return", "arrow_expression_clause":
@@ -278,17 +278,17 @@ func (d *document) result(i int) (driver.Value, string) {
 		case "await", "await_expression":
 			return int64(0), "awaited"
 		case "assignment", "assignment_expression", "short_var_declaration", "variable_declarator", "assignment_statement":
-			if d.file.Lang == "julia" && parent == owner && d.next[child] == 0 {
+			if d.unit.file.Lang == "julia" && parent == owner && d.unit.next[child] == 0 {
 				return int64(1), "implicit"
 			}
 			return int64(0), "assigned"
 		case "argument_list", "arguments", "argument", "value_arguments", "value_argument":
 			return int64(0), "argument"
 		case "block", "body_statement", "expression_statement", "statements", "function_body", "do_block":
-			if n.Kind == "function_body" && has("kotlin dart", d.file.Lang) && strings.HasPrefix(strings.TrimSpace(d.raw(parent)), "=") {
+			if n.Kind == "function_body" && has("kotlin dart", d.unit.file.Lang) && strings.HasPrefix(strings.TrimSpace(d.unit.raw(parent)), "=") {
 				return int64(1), "implicit"
 			}
-			if !d.provider.tail || d.next[child] != 0 || strings.HasSuffix(strings.TrimSpace(d.raw(parent)), ";") {
+			if !d.provider.tail || d.unit.next[child] != 0 || strings.HasSuffix(strings.TrimSpace(d.unit.raw(parent)), ";") {
 				return int64(0), "discarded"
 			}
 		default:
@@ -311,8 +311,8 @@ func (d *document) shadowed(k symbol, site int) bool {
 	if len(masks) == 0 {
 		return false
 	}
-	if d.file.Lang != "lua" {
-		return masks[0] <= site || d.file.Lang == "python"
+	if d.unit.file.Lang != "lua" {
+		return masks[0] <= site || d.unit.file.Lang == "python"
 	}
 	for index, mask := range masks {
 		if mask > site {
@@ -321,19 +321,19 @@ func (d *document) shadowed(k symbol, site int) bool {
 		if index >= MaxCandidates {
 			return true
 		}
-		stmt := d.ancestor(mask, "variable_declaration assignment_statement parameters")
-		if stmt < 0 || d.nodes[stmt].Kind == "parameters" {
+		stmt := d.unit.ancestor(mask, "variable_declaration assignment_statement parameters")
+		if stmt < 0 || d.unit.nodes[stmt].Kind == "parameters" {
 			return true
 		}
-		if d.nodes[stmt].End > d.nodes[site].Start {
+		if d.unit.nodes[stmt].End > d.unit.nodes[site].Start {
 			continue
 		}
-		parent := d.nodes[stmt].Parent
-		if parent > 0 && d.nodes[parent].Kind == "variable_declaration" {
+		parent := d.unit.nodes[stmt].Parent
+		if parent > 0 && d.unit.nodes[parent].Kind == "variable_declaration" {
 			stmt = parent
 		}
-		if d.nodes[stmt].Kind == "variable_declaration" {
-			if block := d.ancestor(stmt, "block"); block > 0 && d.nodes[block].End <= d.nodes[site].Start {
+		if d.unit.nodes[stmt].Kind == "variable_declaration" {
+			if block := d.unit.ancestor(stmt, "block"); block > 0 && d.unit.nodes[block].End <= d.unit.nodes[site].Start {
 				continue
 			}
 		}

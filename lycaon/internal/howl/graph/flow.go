@@ -34,16 +34,16 @@ func (u *unit) args(i int) []int {
 }
 
 func (d *document) slots(i int) {
-	n := d.nodes[i]
+	n := d.unit.nodes[i]
 	owner := d.owner[i]
 	if b, ok := d.definitions[i]; ok && b.kind == "function" {
-		if params := d.params(i); len(params) != 0 {
+		if params := d.unit.params(i); len(params) != 0 {
 			for position, p := range params {
-				name := d.name(p)
-				if !isName(d.nodes[p].Kind) {
-					name = d.name(d.field(p, "name", "pattern", "declarator"))
-					if name == "" && d.file.Lang == "cairo" && d.nodes[p].Kind == "parameter" {
-						name = d.name(d.firstName(p))
+				name := d.unit.name(p)
+				if !isName(d.unit.nodes[p].Kind) {
+					name = d.unit.name(d.unit.field(p, "name", "pattern", "declarator"))
+					if name == "" && d.unit.file.Lang == "cairo" && d.unit.nodes[p].Kind == "parameter" {
+						name = d.unit.name(d.unit.firstName(p))
 					}
 				}
 				if name != "" {
@@ -56,9 +56,9 @@ func (d *document) slots(i int) {
 	}
 	if has("return_statement return_expression return", n.Kind) && owner != 0 {
 		slot := 0
-		for _, value := range d.children(i) {
-			if d.nodes[value].Kind == "expression_list" {
-				for _, expr := range d.children(value) {
+		for _, value := range d.unit.children(i) {
+			if d.unit.nodes[value].Kind == "expression_list" {
+				for _, expr := range d.unit.children(value) {
 					d.returnValue(owner, expr, slot, false)
 					slot++
 				}
@@ -74,24 +74,24 @@ func (d *document) slots(i int) {
 			d.returnValue(owner, i, 0, true)
 		}
 	}
-	if d.file.Lang == "lua" && n.Kind == "variable_list" {
-		for j := d.first[i]; j > 0; j = d.next[j] {
-			if isName(d.nodes[j].Kind) {
-				d.mask(j, d.name(j))
+	if d.unit.file.Lang == "lua" && n.Kind == "variable_list" {
+		for j := d.unit.first[i]; j > 0; j = d.unit.next[j] {
+			if isName(d.unit.nodes[j].Kind) {
+				d.mask(j, d.unit.name(j))
 			}
 		}
 	}
 	if assignment(n.Kind) {
-		j := d.field(i, "left", "name", "pattern")
+		j := d.unit.field(i, "left", "name", "pattern")
 		if j < 0 {
 			return
 		}
-		if isName(d.nodes[j].Kind) {
-			d.mask(j, d.name(j))
-		} else if has("expression_list pattern_list tuple_pattern", d.nodes[j].Kind) {
-			for c := d.first[j]; c > 0; c = d.next[c] {
-				if isName(d.nodes[c].Kind) {
-					d.mask(c, d.name(c))
+		if isName(d.unit.nodes[j].Kind) {
+			d.mask(j, d.unit.name(j))
+		} else if has("expression_list pattern_list tuple_pattern", d.unit.nodes[j].Kind) {
+			for c := d.unit.first[j]; c > 0; c = d.unit.next[c] {
+				if isName(d.unit.nodes[c].Kind) {
+					d.mask(c, d.unit.name(c))
 				}
 			}
 		}
@@ -113,7 +113,7 @@ func (d *document) connect(i int, b binding, args []int) {
 	invalidMapping := len(args) != len(params)
 	for pos, j := range args {
 		var param driver.Value
-		if len(args) == len(params) && !has("keyword_argument splat_argument list_splat dictionary_splat", d.nodes[j].Kind) {
+		if len(args) == len(params) && !has("keyword_argument splat_argument list_splat dictionary_splat", d.unit.nodes[j].Kind) {
 			param = b.doc.ids[params[pos]]
 			r.emit("edges", d.ids[j], param, "argument", "proven", d.ids[i])
 		} else {
@@ -140,40 +140,40 @@ func (d *document) connect(i int, b binding, args []int) {
 }
 
 func (d *document) flow(i int) {
-	n := d.nodes[i]
+	n := d.unit.nodes[i]
 	if n.Parent < 0 {
 		return
 	}
 	if n.Kind == "defer_statement" && d.owner[i] != 0 {
-		for j := d.first[i]; j != 0; j = d.next[j] {
+		for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
 			d.edge(j, d.owner[i], "effect", "possible")
 		}
 		d.gap(i, "edges", "deferred_effect")
 	}
 	if assignment(n.Kind) {
-		from, to := d.field(i, "right", "value"), d.field(i, "left", "name", "pattern")
+		from, to := d.unit.field(i, "right", "value"), d.unit.field(i, "left", "name", "pattern")
 		if from >= 0 && to >= 0 {
 			d.edge(from, to, "value", "proven")
 			if b, _ := d.versionChoice(to); b.arm > 0 {
-				if cond := d.field(b.condition, "condition"); cond > 0 {
+				if cond := d.unit.field(b.condition, "condition"); cond > 0 {
 					d.edge(cond, to, "control", "possible")
 				}
 			}
-			if !isName(d.nodes[to].Kind) {
+			if !isName(d.unit.nodes[to].Kind) {
 				d.edge(from, to, "effect", "possible")
 				d.gap(to, "edges", "unknown_writer")
 			}
 		}
 	}
 	if has("binary_operator binary_expression unary_expression parenthesized_expression expression_list string_interpolation", n.Kind) {
-		for j := d.first[i]; j != 0; j = d.next[j] {
+		for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
 			d.edge(j, i, "value", "proven")
 		}
 	}
 	if has("if_statement if_expression conditional_expression while_statement", n.Kind) {
-		cond := d.field(i, "condition", "predicate")
+		cond := d.unit.field(i, "condition", "predicate")
 		if cond >= 0 {
-			for j := d.first[i]; j != 0; j = d.next[j] {
+			for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
 				if j != cond {
 					d.edge(cond, j, "control", "possible")
 				}
@@ -183,10 +183,10 @@ func (d *document) flow(i int) {
 	if !isName(n.Kind) || has("name field attribute property", n.Field) {
 		return
 	}
-	if parent := d.nodes[n.Parent]; assignment(parent.Kind) && has("left pattern", n.Field) {
+	if parent := d.unit.nodes[n.Parent]; assignment(parent.Kind) && has("left pattern", n.Field) {
 		return
 	}
-	d.reaches(i, d.name(i))
+	d.reaches(i, d.unit.name(i))
 }
 
 // Calls with many possible returns and branch joins can otherwise form a

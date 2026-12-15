@@ -11,20 +11,20 @@ type choice struct {
 // A loop, exception handler or nested conditional prevents that proof.
 func (d *document) versionChoice(i int) (choice, bool) {
 	var branch choice
-	for prev, p := i, d.nodes[i].Parent; p > 0 && p != d.owner[i]; prev, p = p, d.nodes[p].Parent {
-		switch d.nodes[p].Kind {
+	for prev, p := i, d.unit.nodes[i].Parent; p > 0 && p != d.owner[i]; prev, p = p, d.unit.nodes[p].Parent {
+		switch d.unit.nodes[p].Kind {
 		case "if_statement", "if_expression":
-			if branch.arm != 0 || d.file.Lang != "python" {
+			if branch.arm != 0 || d.unit.file.Lang != "python" {
 				return choice{}, true
 			}
-			switch d.nodes[prev].Field {
+			switch d.unit.nodes[prev].Field {
 			case "consequence", "alternative":
-				branch = choice{p, prev, d.nodes[prev].Field == "alternative"}
+				branch = choice{p, prev, d.unit.nodes[prev].Field == "alternative"}
 			default:
 				return choice{}, true
 			}
-			alt := d.field(p, "alternative")
-			if alt > 0 && d.nodes[alt].Kind != "else_clause" {
+			alt := d.unit.field(p, "alternative")
+			if alt > 0 && d.unit.nodes[alt].Kind != "else_clause" {
 				return choice{}, true
 			}
 		case "while_statement", "for_statement", "try_statement", "switch_statement", "match_statement", "conditional_expression", "case_clause", "for_expression", "while_expression", "except_clause", "with_statement", "else_if_clause":
@@ -64,7 +64,7 @@ func (d *document) reaches(i int, name string) {
 			if !d.flowAdmit(i) {
 				return
 			}
-			if parent := d.nodes[write].Parent; parent >= 0 && assignment(d.nodes[parent].Kind) && d.nodes[parent].End >= d.nodes[i].End {
+			if parent := d.unit.nodes[write].Parent; parent >= 0 && assignment(d.unit.nodes[parent].Kind) && d.unit.nodes[parent].End >= d.unit.nodes[i].End {
 				continue
 			}
 			branch, conditional := d.versionChoice(write)
@@ -98,7 +98,7 @@ func (d *document) reaches(i int, name string) {
 				return
 			}
 		}
-		if d.file.Lang == "python" && len(writes) > 0 {
+		if d.unit.file.Lang == "python" && len(writes) > 0 {
 			if !capture {
 				d.gap(i, "edges", "uninitialized_local")
 			}
@@ -116,7 +116,7 @@ func (d *document) reaches(i int, name string) {
 // unconditional version claims for reads in the affected owner.
 func (d *document) versionLimits() {
 	d.ambiguousFlow = map[int]bool{}
-	for i, n := range d.nodes {
+	for i, n := range d.unit.nodes {
 		var reason string
 		switch n.Kind {
 		case "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
@@ -133,7 +133,7 @@ func (d *document) versionLimits() {
 			if _, nested := d.versionChoice(i); nested {
 				reason = "nested_branch"
 			}
-			if alt := d.field(i, "alternative"); alt > 0 && d.nodes[alt].Kind != "else_clause" {
+			if alt := d.unit.field(i, "alternative"); alt > 0 && d.unit.nodes[alt].Kind != "else_clause" {
 				reason = "branch_chain"
 			}
 		}

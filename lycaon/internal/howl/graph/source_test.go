@@ -7,9 +7,9 @@ import (
 )
 
 func TestMetadataAndInventoryDemand(t *testing.T) {
-	c, p := NewCache(), &countedParser{}
+	c, p := NewCacheWithBudget(nil), &countedParser{}
 	l := fixture(map[string]string{"a.py": "# no declarations"})
-	s := NewSource(c, l, p)
+	s := NewSourceWithBudget(c, l, p, c.memory.external)
 	for _, rel := range []string{"snapshot", "capabilities", "files"} {
 		out, err := s.Load(t.Context(), []string{rel})
 		if err != nil || len(out.Tables[rel]) == 0 || l.reads.Load() != 0 || p.calls.Load() != 0 {
@@ -45,7 +45,7 @@ func (lowBudget) Reserve(_ context.Context, _ string, n int64) (func(), error) {
 func TestIncompleteInventoryAndResourceDenialRemainExplicit(t *testing.T) {
 	l := fixture(map[string]string{"a.py": "# no declarations"})
 	l.incomplete = true
-	s := NewSource(NewCacheWithBudget(lowBudget{}), l, &countedParser{})
+	s := NewSourceWithBudget(NewCacheWithBudget(lowBudget{}), l, &countedParser{}, lowBudget{})
 	defer s.Close()
 	r, err := s.Load(t.Context(), []string{"calls"})
 	if err != nil {
@@ -64,8 +64,8 @@ func TestIncompleteInventoryAndResourceDenialRemainExplicit(t *testing.T) {
 
 func TestMixedRepeatedLoadsKeepOneSyntaxLease(t *testing.T) {
 	v := fixture(map[string]string{"a.py": "# stable"})
-	p, c := &countedParser{}, NewCache()
-	s := NewSource(c, v, p)
+	p, c := &countedParser{}, NewCacheWithBudget(nil)
+	s := NewSourceWithBudget(c, v, p, c.memory.external)
 	var previous Stats
 	for trial := range 4 {
 		for _, tables := range [][]string{{"calls"}, {"edges", "nodes"}, {"files", "definitions"}, {"calls", "refs"}, {"changes", "coverage"}} {
@@ -115,8 +115,8 @@ func (l *limitedLease) FilesAt(ctx context.Context, path string) ([]File, error)
 }
 func TestPathDemandPreservesPinnedScope(t *testing.T) {
 	v := &limitedLease{lease: fixture(map[string]string{"a.py": "one", "b.py": "two"})}
-	c, p := NewCache(), &countedParser{}
-	src := NewSource(c, v, p)
+	c, p := NewCacheWithBudget(nil), &countedParser{}
+	src := NewSourceWithBudget(c, v, p, c.memory.external)
 	for _, name := range []string{"a.py", "missing.py", "a.py", "b.py"} {
 		out, err := src.LoadPath(t.Context(), []string{"nodes", "files", "definitions"}, name)
 		if err != nil || out.ID != v.id.SnapshotID {
@@ -147,11 +147,11 @@ func TestPathDemandPreservesPinnedScope(t *testing.T) {
 
 func TestContentDigestTracksOnlyCommittedInputs(t *testing.T) {
 	v := fixture(map[string]string{"a.py": "first", "other.py": "second"})
-	c := NewCache()
+	c := NewCacheWithBudget(nil)
 	defer c.Close()
 	p := &countedParser{}
 	capture := func() [3]string {
-		src := NewSource(c, v, p)
+		src := NewSourceWithBudget(c, v, p, c.memory.external)
 		defer src.Close()
 		meta, err := src.Load(t.Context(), []string{"snapshot"})
 		if err != nil {

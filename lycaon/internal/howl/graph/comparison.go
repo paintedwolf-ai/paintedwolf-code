@@ -50,7 +50,7 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 	out["base_calls"] = snapshot.Tables["calls"]
 	for _, a := range []*analysis{base.live, s.live} {
 		for _, d := range a.docs {
-			if err := s.charge(ctx, int64(768*len(d.definitions)+128*len(d.nodes))); err != nil {
+			if err := s.charge(ctx, int64(768*len(d.definitions)+128*len(d.unit.nodes))); err != nil {
 				return err
 			}
 		}
@@ -104,9 +104,9 @@ func missingBase(r rows) error {
 func declarationSets(a *analysis) map[string][]binding {
 	out := make(map[string][]binding)
 	for _, d := range a.docs {
-		for i := 1; i < len(d.nodes); i++ {
+		for i := 1; i < len(d.unit.nodes); i++ {
 			if b, ok := d.definitions[i]; ok {
-				k := fingerprint(d.file.Path, b.kind, b.qualified)
+				k := fingerprint(d.unit.file.Path, b.kind, b.qualified)
 				out[k] = append(out[k], b)
 			}
 		}
@@ -123,7 +123,7 @@ func sameDeclarations(old, next []binding) bool {
 	}
 	for i, b := range old {
 		n := next[i]
-		if b.doc.file != n.doc.file || b.index != n.index || b.doc.nodes[b.index] != n.doc.nodes[n.index] || b.name != n.name {
+		if b.doc.unit.file != n.doc.unit.file || b.index != n.index || b.doc.unit.nodes[b.index] != n.doc.unit.nodes[n.index] || b.name != n.name {
 			return false
 		}
 	}
@@ -163,14 +163,14 @@ func compareDeclarations(out rows, before, after map[string][]binding, complete 
 			continue
 		}
 		b, r := old[0], next[0]
-		if b.doc.nodes[b.index].Kind != r.doc.nodes[r.index].Kind {
+		if b.doc.unit.nodes[b.index].Kind != r.doc.unit.nodes[r.index].Kind {
 			certain = false
 			change(out, b, r, "uncertain", "different_construct")
 		} else {
 			paired[b.id()] = true
 			paired[r.id()] = true
 			out.add("definition_pairs", b.id(), r.id(), "matched")
-			if b.doc.raw(b.index) != r.doc.raw(r.index) {
+			if b.doc.unit.raw(b.index) != r.doc.unit.raw(r.index) {
 				change(out, b, r, "modified", "matched")
 			}
 		}
@@ -241,18 +241,18 @@ func signatures(groups map[string][]binding, kind string, paired map[string]bool
 		if b.kind != "function" || owner != 0 && (kind != "renamed" || !paired[d.ids[owner]]) {
 			continue
 		}
-		n := d.nodes[b.index]
-		key := fingerprint(d.file.Lang, n.Kind, b.name, d.raw(b.index))
+		n := d.unit.nodes[b.index]
+		key := fingerprint(d.unit.file.Lang, n.Kind, b.name, d.unit.raw(b.index))
 		if kind == "renamed" {
-			j := d.declarationName(b.index)
-			if j <= 0 || d.raw(j) != b.name {
+			j := d.unit.declarationName(b.index)
+			if j <= 0 || d.unit.raw(j) != b.name {
 				continue
 			}
-			name := d.nodes[j]
+			name := d.unit.nodes[j]
 			if name.Start < n.Start || name.End > n.End {
 				continue
 			}
-			key = fingerprint(d.file.Lang, d.file.Path, d.definitions[owner].qualified, n.Kind, d.text[n.Start:name.Start], d.text[name.End:n.End])
+			key = fingerprint(d.unit.file.Lang, d.unit.file.Path, d.definitions[owner].qualified, n.Kind, d.unit.text[n.Start:name.Start], d.unit.text[name.End:n.End])
 		}
 		result[key] = append(result[key], k)
 	}
@@ -263,13 +263,13 @@ func change(out rows, old, new binding, kind, state string) {
 	var oldID, newID, oldName, oldPath, newPath, oldLine, newLine driver.Value
 	name := new.qualified
 	if old.doc != nil {
-		oldID, oldName, oldPath, oldLine = old.id(), old.qualified, old.doc.file.Path, int64(old.doc.nodes[old.index].Line)
+		oldID, oldName, oldPath, oldLine = old.id(), old.qualified, old.doc.unit.file.Path, int64(old.doc.unit.nodes[old.index].Line)
 		if name == "" {
 			name = old.qualified
 		}
 	}
 	if new.doc != nil {
-		newID, newPath, newLine = new.id(), new.doc.file.Path, int64(new.doc.nodes[new.index].Line)
+		newID, newPath, newLine = new.id(), new.doc.unit.file.Path, int64(new.doc.unit.nodes[new.index].Line)
 	}
 	id := fingerprint(kind, name, old.qualified)
 	if new.doc != nil {

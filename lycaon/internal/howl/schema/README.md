@@ -2,7 +2,7 @@
 
 DDL SHA-256 47629c50565353823bf86bbd2338145ab50e27e39bf55f4acdf85d7ff9dee95d
 
-Generated from [schema.sql](schema.sql). From the repository root run `go -C lycaon run ./internal/howl/schema/generate.go > lycaon/internal/howl/schema/README.md` to regenerate this reference.
+Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
 Graph relations are read-only virtual tables. Their logical indexes describe planner lookups. SQLite reports virtual declarations in sqlite_master and omits physical graph indexes. Use .schema for the logical declarations.
 

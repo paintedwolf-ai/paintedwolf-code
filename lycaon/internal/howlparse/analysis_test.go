@@ -32,7 +32,7 @@ func (w workspace) Validate(context.Context) error { return nil }
 
 func (w workspace) inspect(t *testing.T, c *graph.Cache, p *Parser) relation.Snapshot {
 	t.Helper()
-	s := graph.NewSource(c, w, p)
+	s := graph.NewSourceWithBudget(c, w, p, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "release snapshot", s.Close()) })
 	r, err := s.Load(t.Context(), []string{"calls", "nodes", "edges", "imports", "coverage"})
 	testutil.FailErr(t, "bind workspace", err)
@@ -52,7 +52,7 @@ func TestLexicalAliasesAndDirectResultOwnership(t *testing.T) {
 		"helpers.py": "def f(x):\n    return x\n",
 		"app.py":     "from helpers import f as h\ndef run(x):\n    h(x); h(x)\n    return h(h(x))\ndef shadow(h):\n    return h(2)\n",
 	}
-	c, p := graph.NewCache(), New()
+	c, p := graph.NewCacheWithBudget(nil), New()
 	for range 2 {
 		r := files.inspect(t, c, p)
 		calls := r.Tables["calls"]
@@ -80,7 +80,7 @@ func TestLexicalAliasesAndDirectResultOwnership(t *testing.T) {
 
 func TestCairoUseAndRecoveryCoverage(t *testing.T) {
 	files := workspace{"a.cairo": "pub fn f() -> felt252 { 1 }\n", "b.cairo": "use a::f;\nfn g() -> felt252 { f() }\n"}
-	p, c := New(), graph.NewCache()
+	p, c := New(), graph.NewCacheWithBudget(nil)
 	r := files.inspect(t, c, p)
 	if calls := r.Tables["calls"]; len(calls) != 1 || calls[0][1] != "a.f" {
 		t.Fatalf("cross module call: %v, imports: %v", calls, r.Tables["imports"])
@@ -104,7 +104,7 @@ func TestCairoUseAndRecoveryCoverage(t *testing.T) {
 
 func TestRustTailAndSemicolon(t *testing.T) {
 	files := workspace{"src.rs": "fn f()->i32{1}\nfn g()->i32{f()}\nfn h(){f();}\n"}
-	r := files.inspect(t, graph.NewCache(), New())
+	r := files.inspect(t, graph.NewCacheWithBudget(nil), New())
 	calls := r.Tables["calls"]
 	if len(calls) != 2 || calls[0][4] != int64(1) || calls[1][4] != int64(0) {
 		t.Fatalf("tail semantics lost: %v", calls)
@@ -113,8 +113,8 @@ func TestRustTailAndSemicolon(t *testing.T) {
 
 func TestRelationScopeAndIncompleteZero(t *testing.T) {
 	w := workspace{"a.py": "def f():\n    pass\n", "payload.json": "{\"name\": \"f()\"}"}
-	p, c := New(), graph.NewCache()
-	s := graph.NewSource(c, w, p)
+	p, c := New(), graph.NewCacheWithBudget(nil)
+	s := graph.NewSourceWithBudget(c, w, p, nil)
 	defer s.Close()
 	for _, name := range []string{"snapshot", "capabilities", "files"} {
 		_, err := s.Load(t.Context(), []string{name})

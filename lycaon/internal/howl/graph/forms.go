@@ -84,45 +84,45 @@ func (u *unit) formSite(i int) bool {
 }
 
 func (d *document) formDefinition(i int, tag Declaration) (Declaration, bool) {
-	n := d.nodes[i]
-	switch d.file.Lang {
+	n := d.unit.nodes[i]
+	switch d.unit.file.Lang {
 	case "commonlisp", "scheme":
-		if d.recursiveBinding(i) && !d.quoted(i) {
-			return Declaration{Name: d.name(d.first[i]), Kind: "function"}, true
+		if d.unit.recursiveBinding(i) && !d.unit.quoted(i) {
+			return Declaration{Name: d.unit.name(d.unit.first[i]), Kind: "function"}, true
 		}
 	case "clojure":
-		if n.Kind == "list_lit" && (d.quoted(i) || d.raw(d.first[i]) == "ns") {
+		if n.Kind == "list_lit" && (d.unit.quoted(i) || d.unit.raw(d.unit.first[i]) == "ns") {
 			return Declaration{}, false
 		}
 	case "r":
-		if n.Kind == "function_definition" && n.Parent > 0 && d.nodes[n.Parent].Kind == "binary_operator" && d.definitions[n.Parent].kind == "function" {
+		if n.Kind == "function_definition" && n.Parent > 0 && d.unit.nodes[n.Parent].Kind == "binary_operator" && d.definitions[n.Parent].kind == "function" {
 			return Declaration{}, false
 		}
 	case "jsonnet":
 		if n.Kind == "bind" {
-			key := d.field(i, "function")
+			key := d.unit.field(i, "function")
 			if key < 0 {
 				return Declaration{}, false
 			}
-			return Declaration{Name: d.name(key), Kind: "function"}, true
+			return Declaration{Name: d.unit.name(key), Kind: "function"}, true
 		}
 	case "julia":
 		// A short function definition may contain calls on both sides.
 		// Only the left-hand call supplies the declaration name.
-		if head := d.first[i]; n.Kind == "assignment" && head > 0 && d.nodes[head].Kind == "call_expression" {
-			if name := d.first[head]; name > 0 && d.nodes[name].Kind == "identifier" {
-				return Declaration{Name: d.name(name), Kind: "function"}, true
+		if head := d.unit.first[i]; n.Kind == "assignment" && head > 0 && d.unit.nodes[head].Kind == "call_expression" {
+			if name := d.unit.first[head]; name > 0 && d.unit.nodes[name].Kind == "identifier" {
+				return Declaration{Name: d.unit.name(name), Kind: "function"}, true
 			}
 		}
 	case "ocaml":
-		if n.Kind == "let_binding" && d.nodes[n.Parent].Kind == "value_definition" && d.definitions[n.Parent].kind == "function" && d.first[n.Parent] == i {
+		if n.Kind == "let_binding" && d.unit.nodes[n.Parent].Kind == "value_definition" && d.definitions[n.Parent].kind == "function" && d.unit.first[n.Parent] == i {
 			return Declaration{}, false
 		}
 		if n.Kind == "value_definition" {
-			if inner := d.first[i]; inner > 0 && d.nodes[inner].Kind == "let_binding" && d.next[inner] == 0 {
-				pat := d.field(inner, "pattern")
-				if pat > 0 && d.nodes[pat].Kind == "value_name" && d.next[pat] > 0 && d.nodes[d.next[pat]].Kind == "parameter" {
-					return Declaration{Name: d.name(pat), Kind: "function"}, true
+			if inner := d.unit.first[i]; inner > 0 && d.unit.nodes[inner].Kind == "let_binding" && d.unit.next[inner] == 0 {
+				pat := d.unit.field(inner, "pattern")
+				if pat > 0 && d.unit.nodes[pat].Kind == "value_name" && d.unit.next[pat] > 0 && d.unit.nodes[d.unit.next[pat]].Kind == "parameter" {
+					return Declaration{Name: d.unit.name(pat), Kind: "function"}, true
 				}
 			}
 		}
@@ -141,14 +141,14 @@ func (d *document) formDefinition(i int, tag Declaration) (Declaration, bool) {
 }
 
 func (d *document) formLookup(i int, target string) (string, bool) {
-	if d.file.Lang == "clojure" {
+	if d.unit.file.Lang == "clojure" {
 		return strings.ReplaceAll(target, "/", "."), true
 	}
 	head, tail, qualified := strings.Cut(target, ".")
 	if !qualified {
 		return target, true
 	}
-	switch d.file.Lang {
+	switch d.unit.file.Lang {
 	case "perl":
 		if d.packageName != head {
 			return "", false
@@ -156,7 +156,7 @@ func (d *document) formLookup(i int, target string) (string, bool) {
 		return tail, true
 	case "ocaml":
 		if alias := d.aliases[head]; alias != "" {
-			if d.ancestor(i, "let_expression") > 0 {
+			if d.unit.ancestor(i, "let_expression") > 0 {
 				return "", false
 			}
 			return alias + "." + tail, true
@@ -166,40 +166,40 @@ func (d *document) formLookup(i int, target string) (string, bool) {
 }
 
 func (d *document) formImport(i int) {
-	n := d.nodes[i]
-	switch d.file.Lang {
+	n := d.unit.nodes[i]
+	switch d.unit.file.Lang {
 	case "ocaml":
 		if n.Kind != "module_binding" {
 			return
 		}
-		body := d.field(i, "body")
-		if body > 0 && d.nodes[body].Kind == "module_path" {
+		body := d.unit.field(i, "body")
+		if body > 0 && d.unit.nodes[body].Kind == "module_path" {
 			if d.aliases == nil {
 				d.aliases = map[string]string{}
 			}
-			d.aliases[d.name(d.first[i])] = d.name(body)
+			d.aliases[d.unit.name(d.unit.first[i])] = d.unit.name(body)
 		}
 	case "clojure":
-		if n.Kind != "vec_lit" || d.quoted(i) {
+		if n.Kind != "vec_lit" || d.unit.quoted(i) {
 			return
 		}
-		elems := d.children(i)
-		if len(elems) == 3 && d.raw(elems[1]) == ":as" && d.raw(d.first[n.Parent]) == ":require" {
-			d.bind(i, d.name(elems[0]), "", d.name(elems[2]))
+		elems := d.unit.children(i)
+		if len(elems) == 3 && d.unit.raw(elems[1]) == ":as" && d.unit.raw(d.unit.first[n.Parent]) == ":require" {
+			d.bind(i, d.unit.name(elems[0]), "", d.unit.name(elems[2]))
 		}
 	case "elixir":
-		if n.Kind != "call" || d.raw(d.first[i]) != "alias" || d.quoted(i) {
+		if n.Kind != "call" || d.unit.raw(d.unit.first[i]) != "alias" || d.unit.quoted(i) {
 			return
 		}
-		args := d.next[d.first[i]]
-		if args == 0 || d.first[args] == 0 {
+		args := d.unit.next[d.unit.first[i]]
+		if args == 0 || d.unit.first[args] == 0 {
 			return
 		}
-		mod := d.name(d.first[args])
+		mod := d.unit.name(d.unit.first[args])
 		alias := mod[strings.LastIndex(mod, ".")+1:]
-		for j := args + 1; j < len(d.nodes) && d.nodes[j].Start < d.nodes[i].End; j++ {
-			if d.nodes[j].Kind == "pair" && strings.TrimSpace(d.raw(d.field(j, "key"))) == "as:" {
-				alias = d.name(d.field(j, "value"))
+		for j := args + 1; j < len(d.unit.nodes) && d.unit.nodes[j].Start < d.unit.nodes[i].End; j++ {
+			if d.unit.nodes[j].Kind == "pair" && strings.TrimSpace(d.unit.raw(d.unit.field(j, "key"))) == "as:" {
+				alias = d.unit.name(d.unit.field(j, "value"))
 			}
 		}
 		d.bind(i, mod, "", alias)

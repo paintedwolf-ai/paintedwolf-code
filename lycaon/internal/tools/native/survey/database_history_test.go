@@ -53,9 +53,16 @@ func TestDatabaseDraftHistoryPinsBothSides(t *testing.T) {
 	if !slices.Equal(changes, []string{"added:tracked.draft", "removed:tracked.base"}) {
 		t.Fatalf("wrong base or live revisions: %v %v", changes, snapshot.Tables["diagnostics"])
 	}
+	var base graph.View
 	for range 2 {
-		base, err := v.Base(t.Context())
+		base, err = v.Base(t.Context())
 		testutil.FailErr(t, "pinned base", err)
+		if _, ok := base.(graph.History); ok {
+			t.Fatal("historical view acquired nested history authority")
+		}
+		if _, ok := base.(graph.GoModuleView); ok {
+			t.Fatal("historical view exposed the live module manifest")
+		}
 		files, err := base.Files(t.Context())
 		testutil.FailErr(t, "history inventory", err)
 		if len(files) != 1 || files[0] != databaseFile("tracked.py", "def base(): return 1\n") {
@@ -63,6 +70,9 @@ func TestDatabaseDraftHistoryPinsBothSides(t *testing.T) {
 		}
 	}
 	gittest.CommitAll(t, root, "advance")
+	if _, err := base.Files(t.Context()); !errors.Is(err, graph.ErrRevoked) {
+		t.Fatalf("historical inventory escaped a changed HEAD: %v", err)
+	}
 	if _, err := src.Load(t.Context(), []string{"changes"}); !errors.Is(err, graph.ErrRevoked) {
 		t.Fatalf("published stale history: %v", err)
 	}
@@ -90,7 +100,7 @@ func scopedSource(t *testing.T, root string, tc tools.ToolContext) (*DatabaseVie
 		return disk.Content, disk.Close, err
 	}}
 	cache := graph.NewCacheWithBudget(projectpaths.DatabaseBudget{Memory: m})
-	src := graph.NewSource(cache, v, howlparse.New())
+	src := graph.NewSourceWithBudget(cache, v, howlparse.New(), projectpaths.DatabaseBudget{Memory: m})
 	t.Cleanup(func() {
 		src.Close()
 		v.Close()

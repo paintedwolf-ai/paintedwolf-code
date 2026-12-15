@@ -50,7 +50,7 @@ type selection struct {
 func selectNodes(a *analysis) *selection {
 	q := &selection{docs: map[string]*document{}, defs: map[string]binding{}, nodes: map[string]binding{}, calls: map[string]binding{}, refs: map[string]binding{}, replace: map[location]location{}}
 	for _, d := range a.docs {
-		q.docs[d.file.Path] = d
+		q.docs[d.unit.file.Path] = d
 		for i, id := range d.ids {
 			q.nodes[id] = binding{doc: d, index: i}
 		}
@@ -70,7 +70,7 @@ func selectNodes(a *analysis) *selection {
 	return q
 }
 
-func (b binding) location() location { return location{b.doc.file.Path, b.index} }
+func (b binding) location() location { return location{b.doc.unit.file.Path, b.index} }
 
 func refusal(reason string) (relation.Preview, error) { return relation.Preview{Reason: reason}, nil }
 
@@ -190,7 +190,7 @@ func (a *analysis) editable() bool {
 func (a *analysis) editBytes() int64 {
 	var n int64
 	for _, d := range a.docs {
-		n += int64(384*len(d.nodes) + 4*len(d.text))
+		n += int64(384*len(d.unit.nodes) + 4*len(d.unit.text))
 	}
 	return n
 }
@@ -223,28 +223,28 @@ func (o overlay) apply(a *analysis, edits []relation.Hunk) bool {
 		if len(edits) == 0 {
 			break
 		}
-		if d.file.Path != edits[0].Path {
+		if d.unit.file.Path != edits[0].Path {
 			continue
 		}
 		var b strings.Builder
 		pos := 0
-		for len(edits) > 0 && edits[0].Path == d.file.Path {
+		for len(edits) > 0 && edits[0].Path == d.unit.file.Path {
 			h := edits[0]
-			if h.Start < pos || h.End > len(d.text) || h.Start >= h.End || d.text[h.Start:h.End] != h.Original {
+			if h.Start < pos || h.End > len(d.unit.text) || h.Start >= h.End || d.unit.text[h.Start:h.End] != h.Original {
 				return false
 			}
-			b.WriteString(d.text[pos:h.Start])
+			b.WriteString(d.unit.text[pos:h.Start])
 			b.WriteString(h.Replacement)
 			pos = h.End
 			edits = edits[1:]
 		}
-		b.WriteString(d.text[pos:])
+		b.WriteString(d.unit.text[pos:])
 		if b.Len() > MaxFileBytes {
 			return false
 		}
 		text := b.String()
 		hash := sha256.Sum256([]byte(text))
-		o.content[d.file.Path] = text
+		o.content[d.unit.file.Path] = text
 		o.files[k].Digest = hex.EncodeToString(hash[:])
 		o.files[k].Size = int64(len(text))
 	}
@@ -256,11 +256,11 @@ func (q *selection) preserved(after *selection) bool {
 		return false
 	}
 	for id, old := range q.nodes {
-		other := after.docs[old.doc.file.Path]
-		if other == nil || old.index >= len(other.nodes) {
+		other := after.docs[old.doc.unit.file.Path]
+		if other == nil || old.index >= len(other.unit.nodes) {
 			return false
 		}
-		n, next := old.doc.nodes[old.index], other.nodes[old.index]
+		n, next := old.doc.unit.nodes[old.index], other.unit.nodes[old.index]
 		if n.Kind != next.Kind || n.Parent != next.Parent || n.Field != next.Field {
 			return false
 		}

@@ -37,15 +37,15 @@ func seeds(a *analysis) map[string]*seedSet {
 				add(owner, v, "return")
 			}
 		}
-		for i, n := range d.nodes {
+		for i, n := range d.unit.nodes {
 			owner := d.owner[i]
 			switch {
 			case assignment(n.Kind):
-				add(owner, d.field(i, "right", "value"), "write")
+				add(owner, d.unit.field(i, "right", "value"), "write")
 			case has("if_statement if_expression conditional_expression while_statement", n.Kind):
-				add(owner, d.field(i, "condition", "predicate"), "condition")
+				add(owner, d.unit.field(i, "condition", "predicate"), "condition")
 			case d.callSite(i):
-				for _, arg := range d.args(i) {
+				for _, arg := range d.unit.args(i) {
 					add(owner, arg, "input")
 				}
 			}
@@ -58,7 +58,7 @@ type occurrence struct{ role, kind, text string }
 
 func (s *seedSet) key(v seed) occurrence {
 	d := s.owner.doc
-	return occurrence{v.role, d.nodes[v.index].Kind, d.raw(v.index)}
+	return occurrence{v.role, d.unit.nodes[v.index].Kind, d.unit.raw(v.index)}
 }
 func (s *seedSet) counts() map[occurrence]int {
 	counts := map[occurrence]int{}
@@ -76,22 +76,22 @@ func (s *seedSet) counts() map[occurrence]int {
 // of complete attribution.
 func (s *seedSet) skeleton() string {
 	d := s.owner.doc
-	owner := d.nodes[s.owner.index]
+	owner := d.unit.nodes[s.owner.index]
 	offset := owner.Start
 	var b strings.Builder
 	slices.SortFunc(s.items, func(a, b seed) int { return cmp.Compare(a.index, b.index) })
 	for _, v := range s.items {
-		n := d.nodes[v.index]
+		n := d.unit.nodes[v.index]
 		if n.Start < offset || n.End > owner.End {
 			continue
 		}
-		b.WriteString(d.text[offset:n.Start])
+		b.WriteString(d.unit.text[offset:n.Start])
 		b.WriteByte(0)
 		b.WriteString(v.role)
 		b.WriteByte(0)
 		offset = n.End
 	}
-	b.WriteString(d.text[offset:owner.End])
+	b.WriteString(d.unit.text[offset:owner.End])
 	return b.String()
 }
 
@@ -116,7 +116,7 @@ func seedChanges(out rows, old, current *analysis) bool {
 		}
 		if c[1] == "modified" && left != nil {
 			if span, ok := commentEdit(left.owner, right.owner); ok {
-				out.add("diagnostics", "documentation_only", "comparison", "changes", right.owner.doc.file.Lang, c[3], int64(span.Line), int64(span.Column), c[0], "Only existing line-comment prose changed within the compared span")
+				out.add("diagnostics", "documentation_only", "comparison", "changes", right.owner.doc.unit.file.Lang, c[3], int64(span.Line), int64(span.Column), c[0], "Only existing line-comment prose changed within the compared span")
 				continue
 			}
 		}

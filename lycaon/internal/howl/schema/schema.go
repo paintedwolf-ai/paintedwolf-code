@@ -24,7 +24,7 @@ var ddl string
 // Reference is executable with stock SQLite on an empty connection.
 func Reference() string { return ddl }
 
-func Digest() string { return fmt.Sprintf("%x", sha256.Sum256([]byte(ddl))) }
+func Digest() string { return fmt.Sprintf("%x", sha256.Sum256([]byte(Reference()))) }
 
 type Kind uint8
 
@@ -100,7 +100,7 @@ func inspect() ([]Object, error) {
 	}
 	defer func() { _ = db.Close() }()
 	defer func() { _ = c.Close() }()
-	if _, err = c.ExecContext(ctx, ddl); err != nil {
+	if _, err = c.ExecContext(ctx, Reference()); err != nil {
 		return nil, fmt.Errorf("compile reference schema: %w", err)
 	}
 	var out []Object

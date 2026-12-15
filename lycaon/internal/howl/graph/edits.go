@@ -20,11 +20,11 @@ func identifier(s string) bool {
 }
 
 func (q *selection) edit(d *document, index int, original, next, evidence string) bool {
-	if len(q.hunks) >= 4096 || index <= 0 || d.generated() || d.raw(index) != original || original == next || !identifier(next) {
+	if len(q.hunks) >= 4096 || index <= 0 || d.unit.generated() || d.unit.raw(index) != original || original == next || !identifier(next) {
 		return false
 	}
-	n := d.nodes[index]
-	q.hunks = append(q.hunks, relation.Hunk{Path: d.file.Path, EvidenceID: evidence, Original: original, Replacement: next, Digest: d.file.Digest, Start: n.Start, End: n.End})
+	n := d.unit.nodes[index]
+	q.hunks = append(q.hunks, relation.Hunk{Path: d.unit.file.Path, EvidenceID: evidence, Original: original, Replacement: next, Digest: d.unit.file.Digest, Start: n.Start, End: n.End})
 	return true
 }
 
@@ -47,49 +47,49 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 		return false
 	}
 	spans := map[location]string{}
-	name := b.doc.declarationName(b.index)
-	if name <= 0 || b.doc.raw(name) != b.name {
+	name := b.doc.unit.declarationName(b.index)
+	if name <= 0 || b.doc.unit.raw(name) != b.name {
 		return false
 	}
-	spans[location{b.doc.file.Path, name}] = b.id()
+	spans[location{b.doc.unit.file.Path, name}] = b.id()
 	for site, target := range q.calls {
 		if target.id() != b.id() {
 			continue
 		}
 		source := q.nodes[site]
 		d := source.doc
-		j := d.callName(source.index)
+		j := d.unit.callName(source.index)
 		if j < 0 {
 			return false
 		}
-		if d.raw(j) != b.name {
-			if d.file.Lang != "python" {
+		if d.unit.raw(j) != b.name {
+			if d.unit.file.Lang != "python" {
 				return false
 			}
-			imp, ok := d.imports[symbol{0, d.name(j)}]
+			imp, ok := d.imports[symbol{0, d.unit.name(j)}]
 			if !ok || imp.name != b.name || len(imp.origins) != 1 || imp.origins[0].doc != b.doc {
 				return false
 			}
 			continue
 		}
-		spans[location{d.file.Path, j}] = site
+		spans[location{d.unit.file.Path, j}] = site
 	}
 	for _, d := range a.docs {
-		for i := range d.nodes {
-			if i == 0 || d.first[i] != 0 {
+		for i := range d.unit.nodes {
+			if i == 0 || d.unit.first[i] != 0 {
 				continue
 			}
-			text := d.raw(i)
+			text := d.unit.raw(i)
 			if text == req.NewName || d.provider.direct() && (strings.EqualFold(text, req.NewName) || text != b.name && strings.EqualFold(text, b.name)) {
 				return false
 			}
 			if text != b.name {
 				continue
 			}
-			key := location{d.file.Path, i}
+			key := location{d.unit.file.Path, i}
 			evidence, ok := spans[key]
 			if !ok {
-				if d.file.Lang != "python" || !d.importsDefinition(i, b) {
+				if d.unit.file.Lang != "python" || !d.importsDefinition(i, b) {
 					return false
 				}
 				evidence = d.ids[i]
@@ -105,20 +105,20 @@ func (q *selection) rename(a *analysis, req relation.Rename) bool {
 }
 
 func (d *document) importsDefinition(i int, target binding) bool {
-	parent := d.nodes[i].Parent
-	if parent < 0 || d.nodes[parent].Kind != "dotted_name" {
+	parent := d.unit.nodes[i].Parent
+	if parent < 0 || d.unit.nodes[parent].Kind != "dotted_name" {
 		return false
 	}
-	top := d.nodes[parent].Parent
+	top := d.unit.nodes[parent].Parent
 	if top < 0 {
 		return false
 	}
-	alias := d.name(i)
-	if d.nodes[top].Kind == "aliased_import" {
-		alias = d.name(d.field(top, "alias"))
-		top = d.nodes[top].Parent
+	alias := d.unit.name(i)
+	if d.unit.nodes[top].Kind == "aliased_import" {
+		alias = d.unit.name(d.unit.field(top, "alias"))
+		top = d.unit.nodes[top].Parent
 	}
-	if top < 0 || d.nodes[top].Kind != "import_from_statement" || d.field(top, "module_name") == parent {
+	if top < 0 || d.unit.nodes[top].Kind != "import_from_statement" || d.unit.field(top, "module_name") == parent {
 		return false
 	}
 	imp, ok := d.imports[symbol{d.owner[i], alias}]
@@ -137,11 +137,11 @@ func (q *selection) retarget(req relation.Retarget) bool {
 	if !ok || next.doc != d || old.doc != d || next.kind != "function" || old.kind != "function" || d.owner[next.index] != d.owner[old.index] || kind != callable {
 		return false
 	}
-	field := d.callName(site.index)
-	if field <= 0 || d.raw(field) != old.name || !d.sameSignature(old.index, next.index) {
+	field := d.unit.callName(site.index)
+	if field <= 0 || d.unit.raw(field) != old.name || !d.sameSignature(old.index, next.index) {
 		return false
 	}
-	if len(d.args(site.index)) != len(d.parameters[old.index]) {
+	if len(d.unit.args(site.index)) != len(d.parameters[old.index]) {
 		return false
 	}
 	if _, duplicate := q.replace[site.location()]; duplicate {
@@ -154,15 +154,15 @@ func (q *selection) retarget(req relation.Retarget) bool {
 // Require identical declaration headers apart from the name, preserving
 // receiver, modifiers, labels, parameter types and declared results.
 func (d *document) sameSignature(left, right int) bool {
-	if d.nodes[left].Kind != d.nodes[right].Kind {
+	if d.unit.nodes[left].Kind != d.unit.nodes[right].Kind {
 		return false
 	}
 	header := func(i int) (string, bool) {
-		name, body := d.declarationName(i), d.functionBody(i)
-		if name <= 0 || body <= 0 || d.nodes[name].Start < d.nodes[i].Start || d.nodes[name].End > d.nodes[body].Start {
+		name, body := d.unit.declarationName(i), d.unit.functionBody(i)
+		if name <= 0 || body <= 0 || d.unit.nodes[name].Start < d.unit.nodes[i].Start || d.unit.nodes[name].End > d.unit.nodes[body].Start {
 			return "", false
 		}
-		return strings.TrimSpace(d.text[d.nodes[i].Start:d.nodes[name].Start] + "#" + d.text[d.nodes[name].End:d.nodes[body].Start]), true
+		return strings.TrimSpace(d.unit.text[d.unit.nodes[i].Start:d.unit.nodes[name].Start] + "#" + d.unit.text[d.unit.nodes[name].End:d.unit.nodes[body].Start]), true
 	}
 	before, ok := header(left)
 	after, valid := header(right)

@@ -41,7 +41,7 @@ func TestCapturedAuthorityScalesByChunksAndRejectsRevokedResults(t *testing.T) {
 			for i := 0; i < n; i++ {
 				files[fmt.Sprintf("a%d.py", i)] = "one"
 			}
-			c := NewCache()
+			c := NewCacheWithBudget(nil)
 			defer c.Close()
 			p := &countedParser{}
 			for _, test := range []struct {
@@ -54,7 +54,7 @@ func TestCapturedAuthorityScalesByChunksAndRejectsRevokedResults(t *testing.T) {
 				if test.calls == 2*n {
 					v.id.Visibility = "other"
 				}
-				s := NewSource(c, v, p)
+				s := NewSourceWithBudget(c, v, p, c.memory.external)
 				got, err := s.Load(t.Context(), []string{table})
 				s.Close()
 				if test.deny != 0 {
@@ -75,11 +75,11 @@ func TestCapturedAuthorityScalesByChunksAndRejectsRevokedResults(t *testing.T) {
 func TestCapturedAuthorityRetirementDuringPin(t *testing.T) {
 	for _, warm := range []bool{false, true} {
 		for _, retireAt := range []int64{1, 2} {
-			c := NewCache()
+			c := NewCacheWithBudget(nil)
 			p := &countedParser{}
 			v := &captures{lease: fixture(map[string]string{"a.py": "one"})}
 			if warm {
-				s := NewSource(c, v, p)
+				s := NewSourceWithBudget(c, v, p, c.memory.external)
 				_, err := s.Load(t.Context(), []string{"nodes"})
 				s.Close()
 				if err != nil {
@@ -90,7 +90,7 @@ func TestCapturedAuthorityRetirementDuringPin(t *testing.T) {
 			v.retireAt = retireAt
 			v.captures.Store(0)
 			v.retire = func() { c.Revoke(v.id.RootID) }
-			s := NewSource(c, v, p)
+			s := NewSourceWithBudget(c, v, p, c.memory.external)
 			got, err := s.Load(t.Context(), []string{"nodes"})
 			s.Close()
 			if !errors.Is(err, ErrRevoked) || got.Tables != nil || c.Stats().Bytes != 0 {

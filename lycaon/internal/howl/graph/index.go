@@ -15,14 +15,14 @@ type document struct {
 	reexports     map[symbol]imported
 	packageName   string
 	aliases       map[string]string
-	*unit
-	components map[symbol][]binding
-	signals    map[symbol][]int
-	analysis   *analysis
-	provider   descriptor
-	module     string
-	ids        []string
-	owner      []int
+	unit          *unit
+	components    map[symbol][]binding
+	signals       map[symbol][]int
+	analysis      *analysis
+	provider      descriptor
+	module        string
+	ids           []string
+	owner         []int
 
 	flowRemaining      int
 	candidateRemaining int
@@ -84,7 +84,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	}
 	prefix := filePrefix(root, u.file)
 	tags := make(map[[2]int]Declaration)
-	for _, tag := range d.decls {
+	for _, tag := range d.unit.decls {
 		tags[[2]int{tag.Start, tag.End}] = tag
 	}
 	var pointers pointerBuilder
@@ -108,17 +108,17 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		if root != "" {
 			d.ids[i] = nodeID(prefix, i, v)
 		}
-		if d.file.Lang == "dart" && v.Kind == "function_signature" && d.next[i] > 0 && d.nodes[d.next[i]].Kind == "function_body" {
-			dartBodies[d.next[i]] = i
+		if d.unit.file.Lang == "dart" && v.Kind == "function_signature" && d.unit.next[i] > 0 && d.unit.nodes[d.unit.next[i]].Kind == "function_body" {
+			dartBodies[d.unit.next[i]] = i
 		}
-		if d.file.Lang == "dart" && dartBodies[i] != 0 {
+		if d.unit.file.Lang == "dart" && dartBodies[i] != 0 {
 			d.owner[i] = dartBodies[i]
 		}
 		d.identify(i, tags[[2]int{v.Start, v.End}])
-		if i != 0 && d.file.Lang == "json" && a.request["nodes"] {
+		if i != 0 && d.unit.file.Lang == "json" && a.request["nodes"] {
 			d.names[i] = pointers.pointer(d, i)
 		}
-		if i != 0 && d.file.Lang == "json" && a.request["edges"] && has("object array", d.nodes[v.Parent].Kind) {
+		if i != 0 && d.unit.file.Lang == "json" && a.request["edges"] && has("object array", d.unit.nodes[v.Parent].Kind) {
 			d.edge(v.Parent, i, "member", "proven")
 		}
 		if a.request["nodes"] {
@@ -130,7 +130,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	}
 	if len(u.text) > 0 && !u.malformed {
 		d.directProof = d.directScope()
-		a.recordScope(d.file, d.nodes[0], d.ids[0], d.directProof)
+		a.recordScope(d.unit.file, d.unit.nodes[0], d.ids[0], d.directProof)
 	}
 	return nil
 }
@@ -153,31 +153,31 @@ func (d *document) edge(from, to int, kind, certainty string) {
 	d.analysis.emit("edges", d.ids[from], d.ids[to], kind, certainty, d.ids[to])
 }
 func (d *document) gap(i int, rel, reason string) {
-	n := d.nodes[i]
-	d.analysis.gap(d.file, rel, reason, "resolution", int64(n.Line), int64(n.Column), d.ids[i])
+	n := d.unit.nodes[i]
+	d.analysis.gap(d.unit.file, rel, reason, "resolution", int64(n.Line), int64(n.Column), d.ids[i])
 }
 
 func (d *document) identify(i int, tag Declaration) {
-	v := d.nodes[i]
+	v := d.unit.nodes[i]
 	if i == 0 {
 		owner := d.module
 		if owner == "" {
-			owner = d.file.Path
+			owner = d.unit.file.Path
 		}
 		d.define(0, "module", owner, owner)
 		return
 	}
 	if d.analysis.request["nodes"] && isName(v.Kind) {
-		d.names[i] = d.name(i)
+		d.names[i] = d.unit.name(i)
 	}
-	if d.malformed {
+	if d.unit.malformed {
 		return
 	}
 	// Taggers may span transparent wrappers such as a QL module member
 	// or Ruby body_statement. Let the concrete declaration own that range.
 	if tag.Name != "" && !d.provider.function(v.Kind) && !d.provider.container(v.Kind) {
-		for c := d.first[i]; c > 0 && d.nodes[c].Start == v.Start && d.nodes[c].End == v.End; c = d.first[c] {
-			if d.provider.function(d.nodes[c].Kind) || d.provider.container(d.nodes[c].Kind) {
+		for c := d.unit.first[i]; c > 0 && d.unit.nodes[c].Start == v.Start && d.unit.nodes[c].End == v.End; c = d.unit.first[c] {
+			if d.provider.function(d.unit.nodes[c].Kind) || d.provider.container(d.unit.nodes[c].Kind) {
 				return
 			}
 		}
@@ -204,14 +204,14 @@ func (d *document) identify(i int, tag Declaration) {
 		return
 	}
 	if name == "" {
-		j := d.field(i, "name", "declarator", "operator")
+		j := d.unit.field(i, "name", "declarator", "operator")
 		if j < 0 {
-			j = d.firstName(i)
+			j = d.unit.firstName(i)
 		}
-		if j >= 0 && d.nodes[j].Kind == "function_declarator" {
-			j = d.field(j, "declarator")
+		if j >= 0 && d.unit.nodes[j].Kind == "function_declarator" {
+			j = d.unit.field(j, "declarator")
 		}
-		name = d.name(j)
+		name = d.unit.name(j)
 	}
 	if name == "" && kind == "function" {
 		name = "<anonymous@" + strconv.Itoa(v.Start) + ">"
@@ -237,8 +237,8 @@ func (d *document) define(i int, kind, name, qualified string) {
 	if i != 0 {
 		d.symbols[k] = append(d.symbols[k], b)
 	}
-	v := d.nodes[i]
-	d.analysis.definition(d.ids[i], name, qualified, kind, d.file, v)
+	v := d.unit.nodes[i]
+	d.analysis.definition(d.ids[i], name, qualified, kind, d.unit.file, v)
 }
 func (u *unit) firstName(i int) int {
 	for j := u.first[i]; j != 0; j = u.next[j] {

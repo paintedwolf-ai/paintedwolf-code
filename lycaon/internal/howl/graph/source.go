@@ -40,10 +40,6 @@ type Source struct {
 
 var _ relation.Source = (*Source)(nil)
 
-func NewSource(cache *Cache, view View, parser Parser) *Source {
-	return NewSourceWithBudget(cache, view, parser, cache.memory.external)
-}
-
 // NewSourceWithBudget charges parser scratch and invocation facts to the
 // supplied budget. Only resident syntax uses the shared cache's budget.
 func NewSourceWithBudget(cache *Cache, view View, parser Parser, transient relation.Budget) *Source {

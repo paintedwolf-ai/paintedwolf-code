@@ -26,11 +26,11 @@ func (a *analysis) packageEvidence(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if seen[d.file.Lang] {
+		if seen[d.unit.file.Lang] {
 			continue
 		}
-		seen[d.file.Lang] = true
-		if p := packageProviders[d.file.Lang]; p.collect != nil {
+		seen[d.unit.file.Lang] = true
+		if p := packageProviders[d.unit.file.Lang]; p.collect != nil {
 			if err := p.collect(ctx, a); err != nil {
 				return err
 			}
@@ -46,8 +46,8 @@ type packageWitness struct {
 }
 
 func (d *document) packageFact(i int, ecosystem, role, member string, w packageWitness) {
-	n := d.nodes[i]
-	d.analysis.emit(packageRelation, ecosystem, w.name, w.version, member, role, d.file.Path, int64(n.Line), int64(n.Column), int64(n.Start), int64(n.End), w.path, int64(w.line), d.file.Digest, w.digest)
+	n := d.unit.nodes[i]
+	d.analysis.emit(packageRelation, ecosystem, w.name, w.version, member, role, d.unit.file.Path, int64(n.Line), int64(n.Column), int64(n.Start), int64(n.End), w.path, int64(w.line), d.unit.file.Digest, w.digest)
 }
 
 func exactRelease(s string) bool {
