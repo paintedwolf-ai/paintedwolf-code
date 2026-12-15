@@ -381,7 +381,11 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 		}
 	}
 	for _, root := range roots {
-		i.kickLocked(ctx, root, covs[root.key()])
+		cov := covs[root.key()]
+		if _, irrelevant := i.pendingProvenIrrelevantLocked(root, cov); irrelevant {
+			continue
+		}
+		i.kickLocked(ctx, root, cov)
 	}
 	i.mu.Unlock()
 	for _, unreg := range releaseUnregs {

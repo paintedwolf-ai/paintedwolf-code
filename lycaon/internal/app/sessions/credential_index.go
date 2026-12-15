@@ -353,13 +353,14 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 				i.mu.Unlock()
 				return false, nil
 			}
-			withdrawn, current := i.confirmAwaitStructuralProof(root, cov, proof)
+			withdrawn, current, postCov := i.confirmAwaitStructuralProof(root, cov, proof)
 			if withdrawn {
 				return true, nil
 			}
 			if current {
 				return false, nil
 			}
+			cov = postCov
 		}
 		if !root.running {
 			if !probed && (root.failure.kind == credentialFailureDenied || root.failure.kind == credentialFailureOversized) {
