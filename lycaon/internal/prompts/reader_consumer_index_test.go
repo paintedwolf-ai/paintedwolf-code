@@ -114,45 +114,40 @@ func TestIndexReaderFactConsumersFailsOnMissingSkillResource(t *testing.T) {
 	resPath := filepath.Join(skillDir, "extra.md")
 	testutil.FailErr(t, "write extra.md", os.WriteFile(resPath, []byte("{{ has_git }}\n"), 0o600))
 
-	// Clone basePacks and attach a stock pack carrying our on-disk skill.
-	packs := append([]extpacks.PackContent(nil), basePacks...)
-	packs = append(packs, extpacks.PackContent{
-		Pack: extpacks.Pack{
-			ID:   "painted-wolf/probe-skill-pack",
-			Root: extpacks.OnDisk(tmpDir),
-		},
-		Manifest: extpacks.Manifest{
-			ManifestVersion: 1,
-			ID:              "painted-wolf/probe-skill-pack",
-			Name:            "Probe Skill Pack",
-			Version:         "1.0.0",
-			Compatibility:   extpacks.ManifestCompatibility{ExtensionAPI: "^1.0.0"},
-		},
-		Kind: extpacks.PackKindStock,
-		Units: []extpacks.InventoriedUnit{
-			{
+	// Attach the on-disk skill unit to the existing painted-wolf/platform stock pack.
+	packs := make([]extpacks.PackContent, len(basePacks))
+	copy(packs, basePacks)
+	attached := false
+	for i := range packs {
+		if packs[i].Manifest.ID == "painted-wolf/platform" {
+			packs[i].Units = append(append([]extpacks.InventoriedUnit(nil), packs[i].Units...), extpacks.InventoriedUnit{
 				ID:      "skills/probe-skill",
 				Kind:    "skills",
 				Path:    extpacks.OnDisk(filepath.Join(skillDir, "SKILL.md")),
 				Content: []byte(skillMD),
-			},
-		},
-	})
+			})
+			attached = true
+			break
+		}
+	}
+	if !attached {
+		t.Fatal("painted-wolf/platform stock pack not found")
+	}
 	eff := extpacks.Resolve(context.Background(), extpacks.ResolveInput{
 		Packs:   packs,
 		Desired: extpacks.EmptyDesired(),
 	})
 
-	// Sanity check: succeeds while resource exists.
+	// Sanity check: succeeds while resource exists and is readable.
 	idx, err := prompts.IndexReaderFactConsumers(eff)
 	testutil.FailErr(t, "IndexReaderFactConsumers with readable resource", err)
 	if !slices.Contains(idx.ConsumersForScalar("has_git"), "skills/probe-skill/extra.md") {
 		t.Fatalf("expected skills/probe-skill/extra.md in has_git consumers, got %v", idx.ConsumersForScalar("has_git"))
 	}
 
-	// Replace resource with a dangling symlink so discovery sees the path but reading fails.
-	testutil.FailErr(t, "remove resource", os.Remove(resPath))
-	testutil.FailErr(t, "symlink missing target", os.Symlink(filepath.Join(skillDir, "missing-target.md"), resPath))
+	// Make resource unreadable so discovery lists it but reading fails.
+	testutil.FailErr(t, "chmod unreadable", os.Chmod(resPath, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(resPath, 0o600) })
 	if _, err := prompts.IndexReaderFactConsumers(eff); err == nil {
 		t.Fatal("expected IndexReaderFactConsumers to fail when a stock skill resource cannot be read")
 	}
