@@ -323,7 +323,7 @@ func (ci04MaterializedRepoProvider) KnownEmpty(context.Context, string) (bool, e
 	return false, nil
 }
 func (ci04MaterializedRepoProvider) Warm(string)                          {}
-func (ci04MaterializedRepoProvider) Changed(string)                       {}
+func (ci04MaterializedRepoProvider) Changed(context.Context, string)      {}
 func (ci04MaterializedRepoProvider) SetOnSettled(func(projectDir string)) {}
 func (ci04MaterializedRepoProvider) Wait(context.Context) error           { return nil }
 func (ci04MaterializedRepoProvider) Epoch() uint64                        { return 1 }
