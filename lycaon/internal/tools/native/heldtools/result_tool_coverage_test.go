@@ -97,14 +97,14 @@ func TestResultToolProtectedAndDurableFallbackBehavior(t *testing.T) {
 
 		seedAssistantCall := func(msgID, callID string, args map[string]any) {
 			t.Helper()
-			testutil.FailErr(t, "append assistant tool call", st.Transcript.Append(t.Context(), sessionID, api.Message{
+			testutil.FailErr(t, "append assistant tool call", st.Transcript.AppendMessages(t.Context(), sessionID, api.Message{
 				ID:     msgID,
 				Role:   api.MessageRoleAssistant,
 				Origin: api.MessageOriginModel,
 				ToolCalls: []api.ToolCall{{
-					ID:        callID,
-					Name:      "recall",
-					Arguments: args,
+					ID:   callID,
+					Name: "recall",
+					Args: args,
 				}},
 			}))
 		}
