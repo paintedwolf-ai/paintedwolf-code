@@ -149,7 +149,7 @@ func (r *Reviews) proposal(ctx context.Context, in relation.Intent) (Review, err
 		}
 	}
 	result.Preview, result.Bases, result.State = p, bases, "ready"
-	wire, err := json.Marshal(result)
+	wire, err := result.proposalWire()
 	if err != nil {
 		return Review{}, ErrUnavailable
 	}

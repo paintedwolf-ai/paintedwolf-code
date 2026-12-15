@@ -20,29 +20,34 @@ type Assignment struct {
 	Input, Output                              int64
 	Guard                                      func(context.Context, func() error) error
 }
-type handoffBroker struct {
-	*broker
-	peer       *broker
+type handoffGuard struct {
+	peer       *Frame
 	sourceKeys map[string]string
 	registry   peerRegistry
 	assignment Assignment
 }
 
-func (b *handoffBroker) Guard(ctx context.Context, keys []string, publish func() error) error {
+// Open and lease activation validate their owning frame. Delivery and
+// publication must also hold the peer and assignment for a handoff.
+func (b *broker) Guard(ctx context.Context, keys []string, publish func() error) error {
+	pair := b.paired
+	if pair == nil {
+		return b.frame.Guard(ctx, keys, publish)
+	}
 	if len(keys) == 0 || publish == nil {
 		return ErrUnavailable
 	}
 	source := make([]string, len(keys))
 	for i, k := range keys {
-		source[i] = b.sourceKeys[k]
+		source[i] = pair.sourceKeys[k]
 		if source[i] == "" {
 			return ErrUnavailable
 		}
 	}
-	return b.registry.WithPeer(ctx, b.peer.area.registry, func(dst, src Inventory) error {
-		return b.guard(ctx, dst, keys, func() error {
-			return b.peer.guard(ctx, src, source, func() error {
-				return b.assignment.Guard(ctx, publish)
+	return pair.registry.WithPeer(ctx, pair.peer.area.registry, func(dst, src Inventory) error {
+		return b.frame.guard(ctx, dst, keys, func() error {
+			return pair.peer.guard(ctx, src, source, func() error {
+				return pair.assignment.Guard(ctx, publish)
 			})
 		})
 	})
@@ -54,33 +59,34 @@ func Handoff(ctx context.Context, from, to shell.Invocation, a Assignment) (shel
 	denied := shell.Result{Status: 1}
 	src, ok := from.Broker.(*broker)
 	dst, valid := to.Broker.(*broker)
-	if !ok || !valid || src == nil || dst == nil || a.Guard == nil || a.ID == "" || a.From == "" || a.To == "" || a.Input < 0 || a.Output < 0 {
+	if !ok || !valid || src == nil || dst == nil || src.paired != nil || dst.paired != nil || a.Guard == nil || a.ID == "" || a.From == "" || a.To == "" || a.Input < 0 || a.Output < 0 {
 		return denied, ErrUnavailable
 	}
-	x, y := src.area.scope, dst.area.scope
-	reg, ok := dst.area.registry.(peerRegistry)
-	if !ok || a.Project == "" || x.Project != a.Project || x.Principal == "" || y.Principal == "" || x.Principal == y.Principal || x.Principal != a.SourceSession || y.Principal != a.DestinationSession || x.Project != y.Project || x.Session != y.Session || x.Actor == y.Actor || src.area.directory != dst.area.directory || !dst.disk {
+	x, y := src.frame.area.scope, dst.frame.area.scope
+	reg, ok := dst.frame.area.registry.(peerRegistry)
+	if !ok || a.Project == "" || x.Project != a.Project || x.Principal == "" || y.Principal == "" || x.Principal == y.Principal || x.Principal != a.SourceSession || y.Principal != a.DestinationSession || x.Project != y.Project || x.Session != y.Session || x.Actor == y.Actor || src.frame.area.directory != dst.frame.area.directory || !dst.disk {
 		return denied, ErrUnavailable
 	}
-	paired := &handoffBroker{broker: dst, peer: src, registry: reg, sourceKeys: map[string]string{}, assignment: a}
+	target := *dst
+	target.paired = &handoffGuard{peer: src.frame, registry: reg, sourceKeys: map[string]string{}, assignment: a}
 	h := shell.Handoff{Assignment: a.ID, SourceRoot: a.From, DestinationRoot: a.To, SourceGeneration: a.Input, DestinationGeneration: a.Output, Table: a.Table, As: a.As, Projection: map[string]string{}}
 	byID := map[string]Entry{}
-	for _, e := range src.entries {
+	for _, e := range src.frame.entries {
 		byID[e.root.ID] = e
 	}
-	for _, e := range dst.entries {
+	for _, e := range dst.frame.entries {
 		if prior, ok := byID[e.root.ID]; ok {
-			paired.sourceKeys[e.Key] = prior.Key
+			target.paired.sourceKeys[e.Key] = prior.Key
 			h.Projection[prior.Key] = e.Key
 		}
 	}
-	if paired.sourceKeys[a.To] != a.From || !src.matches(from.Args, a.From) || !dst.matches(to.Args, a.To) {
+	if target.paired.sourceKeys[a.To] != a.From || !src.matches(from.Args, a.From) || !dst.matches(to.Args, a.To) {
 		return denied, ErrUnavailable
 	}
-	if err := paired.Guard(ctx, []string{a.To}, func() error { return nil }); err != nil {
+	if err := target.Guard(ctx, []string{a.To}, func() error { return nil }); err != nil {
 		return denied, err
 	}
-	to.Broker = paired
+	to.Broker = &target
 	return shell.CopyInvestigation(ctx, from, to, h)
 }
 
@@ -88,7 +94,7 @@ func (b *broker) matches(args []string, key string) bool {
 	if len(args) != 1 {
 		return false
 	}
-	for _, e := range b.entries {
+	for _, e := range b.frame.entries {
 		if e.Key == key {
 			return args[0] == filepath.Join(b.dir, e.Name)
 		}

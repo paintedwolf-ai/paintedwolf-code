@@ -43,14 +43,20 @@ func (r *Reviews) Close() {
 	r.release = nil
 }
 
+// proposalWire binds the original ready proposal, regardless of later
+// disposition or journal updates. Normalize only this value copy.
+func (item Review) proposalWire() ([]byte, error) {
+	item.Digest, item.State, item.Reason, item.JournalIDs = "", "ready", "", nil
+	return json.Marshal(item)
+}
+
 func (r *Reviews) decode(b []byte, id, state string) (Review, error) {
 	var item Review
 	if len(b) > maxReviewBytes || json.Unmarshal(b, &item) != nil || item.Intent.RootID != r.entry.Key || item.Intent.PlanID != id || !item.Intent.ValidID() || item.State != state && !(state == "canceled" && item.State == "ready") {
 		return Review{}, ErrUnavailable
 	}
 	if item.Digest != "" {
-		canonical := Review{Intent: item.Intent, Preview: item.Preview, Bases: item.Bases, State: "ready"}
-		wire, err := json.Marshal(canonical)
+		wire, err := item.proposalWire()
 		if err != nil || opaque(r.entry.Key, r.entry.root.Authority, string(wire)) != item.Digest {
 			return Review{}, ErrUnavailable
 		}

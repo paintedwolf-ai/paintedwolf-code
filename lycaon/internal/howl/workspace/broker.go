@@ -20,7 +20,8 @@ import (
 type OpenSource func(ctx context.Context, key, rootID string) (relation.Source, io.Closer, error)
 
 type broker struct {
-	*Frame
+	frame   *Frame
+	paired  *handoffGuard
 	acquire OpenSource
 	dir     string
 	disk    bool
@@ -32,31 +33,31 @@ func (f *Frame) StoredBroker(dir string, allowDisk bool, source OpenSource) (she
 	if f == nil || f.area.directory == nil || source == nil || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == f.area.directory.dir {
 		return nil, ErrUnavailable
 	}
-	return &broker{Frame: f, acquire: source, dir: dir, disk: allowDisk}, nil
+	return &broker{frame: f, acquire: source, dir: dir, disk: allowDisk}, nil
 }
 
 func (b *broker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
 	if !filepath.IsAbs(operand) || strings.ContainsRune(operand, 0) || filepath.Clean(operand) != operand || filepath.Dir(operand) != b.dir {
 		return nil, ErrUnavailable
 	}
-	e, err := b.Lookup(filepath.Base(operand))
+	e, err := b.frame.Lookup(filepath.Base(operand))
 	if err != nil {
 		return nil, err
 	}
 	var lease *shell.Lease
 	var closed atomic.Bool
 	validate := func(ctx context.Context, key string) error {
-		return b.Guard(ctx, []string{e.Key, key}, func() error {
+		return b.frame.Guard(ctx, []string{e.Key, key}, func() error {
 			if closed.Load() {
 				return ErrStale
 			}
 			return nil
 		})
 	}
-	err = b.Guard(ctx, []string{e.Key}, func() error {
+	err = b.frame.Guard(ctx, []string{e.Key}, func() error {
 		ro := readonly || e.root.ReadOnly
 		candidate := &shell.Lease{RootID: e.Key, ReadOnly: ro || !b.disk, Validate: func(ctx context.Context) error { return validate(ctx, e.Key) }, Authorize: validate}
-		unpin, err := b.area.directory.pin(ctx, !candidate.ReadOnly)
+		unpin, err := b.frame.area.directory.pin(ctx, !candidate.ReadOnly)
 		if err != nil {
 			return err
 		}
@@ -102,16 +103,16 @@ var initializing sync.Map
 func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	key := l.RootID
 	if !l.ReadOnly {
-		l.Acquire = func(ctx context.Context) (func(), error) { return b.area.directory.acquire(ctx, key) }
+		l.Acquire = func(ctx context.Context) (func(), error) { return b.frame.area.directory.acquire(ctx, key) }
 		l.Publish = func(ctx context.Context, n int64, commit func() error) error {
-			return b.area.directory.publish(ctx, key, n, commit)
+			return b.frame.area.directory.publish(ctx, key, n, commit)
 		}
 	}
-	path := filepath.Join(b.area.directory.dir, key+".sqlite")
+	path := filepath.Join(b.frame.area.directory.dir, key+".sqlite")
 	mode := "rw"
 	if l.ReadOnly {
 		mode = "ro"
-		if !b.area.directory.persisted() {
+		if !b.frame.area.directory.persisted() {
 			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 				return nil, ErrUnavailable
 			}
@@ -120,7 +121,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			return func() {}, nil
 		}
 	}
-	db, err := privateDB(b.area.directory.dir, mode)
+	db, err := privateDB(b.frame.area.directory.dir, mode)
 	if err != nil {
 		return nil, ErrUnavailable
 	}
@@ -152,7 +153,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	}
 	l.Path = path
 	if !missing {
-		if err := b.area.directory.observeImage(key, info); err != nil {
+		if err := b.frame.area.directory.observeImage(key, info); err != nil {
 			return nil, err
 		}
 	}
@@ -170,15 +171,15 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	}
 	l.New = true
 	l.Initialized = func(ctx context.Context) error {
-		return b.Guard(ctx, []string{key}, func() error {
+		return b.frame.Guard(ctx, []string{key}, func() error {
 			info, err := os.Lstat(path)
 			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 				return ErrUnavailable
 			}
-			if err := b.area.directory.observeImage(key, info); err != nil {
+			if err := b.frame.area.directory.observeImage(key, info); err != nil {
 				return err
 			}
-			db, err := privateDB(b.area.directory.dir, "rw")
+			db, err := privateDB(b.frame.area.directory.dir, "rw")
 			if err != nil {
 				return ErrUnavailable
 			}
