@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -275,9 +276,12 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 		{name: "incomplete watch coverage", watch: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e, leg := candidateFixtureWithWatch(t, 5, tc.watch)
+			var e *CodeExecutor
+			var leg *CodePlanLeg
 			if tc.disableSentinel {
-				repochangetest.DisableSentinel(t)
+				e, leg = unprovenCandidateFixture(t)
+			} else {
+				e, leg = candidateFixtureWithWatch(t, 5, tc.watch)
 			}
 			seen := map[string]bool{}
 			for attempt, want := range []int{2, 2, 1} {
@@ -305,8 +309,7 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 	}
 
 	t.Run("unchanged multi-page progress with unsaved editor draft under unproven watch", func(t *testing.T) {
-		e, leg := candidateFixtureWithWatch(t, 5, true)
-		repochangetest.DisableSentinel(t)
+		e, leg := unprovenCandidateFixture(t)
 		e.drafts = func(context.Context, string, string, int, int64, int64) (CodeDraftOverlay, error) {
 			return CodeDraftOverlay{
 				Drafts: []CodeDraft{{Path: "000.go", Content: "package p\nfunc Target() { /* unsaved draft */ }\n"}},
@@ -372,4 +375,94 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 			t.Fatalf("expected refreshing when watch coverage drops mid-scan: next=%+v progress=%+v", next, leg.Progress)
 		}
 	})
+}
+
+func TestCandidateWatchIdentityAcrossSettlement(t *testing.T) {
+	for _, change := range []string{"unchanged", "detached", "replaced", "before"} {
+		t.Run(change, func(t *testing.T) {
+			root, replace := repochangetest.RebindableWatch(t)
+			epoch := repochange.CurrentEpoch(root)
+			continuity := repochange.Coverage(root).Continuity()
+			if change == "before" {
+				replace()
+			}
+			// Simulate the acknowledgement from the original stream arriving
+			// after a concurrent detach or rebind, without depending on timing.
+			settle := func(context.Context, string, time.Duration) repochange.SettleStatus {
+				switch change {
+				case "detached":
+					repochange.CloseRoot(root)
+				case "replaced":
+					replace()
+				}
+				return repochange.SettleQuiet
+			}
+			stale, proven, err := checkCandidateWatchFreshness(t.Context(), root, epoch, continuity, repochange.Coverage(root), settle)
+			testutil.FailErr(t, "settle candidate watch", err)
+			if !repochange.EpochCurrent(root, epoch) {
+				t.Fatal("unexpected epoch change")
+			}
+			if stale != (change != "unchanged") || proven != (change == "unchanged") {
+				t.Errorf("watch %s with unchanged epoch %v yielded stale=%t, proven=%t", change, epoch, stale, proven)
+			}
+			if change == "before" {
+				finished := appendFinishedCandidateRoot(nil, finishedCandidateRoot{rootPath: root, epoch: epoch, continuity: continuity})
+				stale, _, err := validateFinishedCandidateRoots(t.Context(), finished)
+				testutil.FailErr(t, "validate completed candidate watch", err)
+				if !stale {
+					t.Fatal("finished root continued across continuity replacement")
+				}
+			}
+		})
+	}
+}
+
+func TestCandidatePageRejectsEqualEpochReplacement(t *testing.T) {
+	root, replace := repochangetest.RebindableWatch(t)
+	catalog := sourcecatalog.New()
+	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
+	r := sourcecatalog.Root{ID: "r", Path: root}
+	testutil.FailErr(t, "prepare empty root", catalogtest.AwaitIndex(t.Context(), catalog, "p", r))
+	reader, _, err := catalog.Trees.OpenIndex(t.Context(), "p", r, 0)
+	testutil.FailErr(t, "pin original revision", err)
+	if reader == nil {
+		t.Fatal("original index unavailable")
+	}
+	defer func() { _ = reader.Close() }()
+	e := NewCodeExecutor(decide.Reranker{})
+	e.catalog = catalog
+	gen := codeGeneration{root: CodeRoot{ProjectID: "p", RootID: r.ID, Path: root}, rootID: r.ID, rootPath: root, reader: reader}
+	var report ExecutorReport
+	var cursor CodeProgress
+	scan := func() bool {
+		t.Helper()
+		done, err := e.candidatePageScan(t.Context(), gen, pathGlobFilter{}, codeScanSpec{}, 2, &cursor, &report)
+		testutil.FailErr(t, "scan candidate page", err)
+		return done
+	}
+	if !scan() || cursor.Revision == 0 || cursor.continuity == 0 || len(report.Issues) != 0 {
+		t.Fatalf("first scan cursor=%+v report=%+v", cursor, report)
+	}
+	replace()
+	// Keep the reader pinned so neither revision nor instance can hide the
+	// loss of the watcher that justified earlier pages.
+	if scan() || !hasIssueReason(report.Issues, IssueCatalogRefreshing) || len(report.Hits) != 0 {
+		t.Fatalf("reused candidate reader across continuity replacement: %+v", report)
+	}
+}
+
+func unprovenCandidateFixture(t *testing.T) (*CodeExecutor, *CodePlanLeg) {
+	t.Helper()
+	// Darwin chooses its sentinel at attachment. Denying it later leaves an
+	// already ordered stream in place and does not exercise this fallback.
+	repochangetest.DisableSentinel(t)
+	e, leg := candidateFixtureWithWatch(t, 5, true)
+	root := leg.PathRoots[0].Path
+	if coverage := repochange.Coverage(root); !coverage.Complete {
+		t.Fatalf("want complete watch coverage: %+v", coverage)
+	}
+	if status := repochange.SettleRootStatus(t.Context(), root, time.Duration(math.MaxInt64)); status != repochange.SettleUnproven {
+		t.Fatalf("want an unproven platform barrier, got %v", status)
+	}
+	return e, leg
 }

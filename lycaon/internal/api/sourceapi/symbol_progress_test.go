@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
@@ -373,4 +374,68 @@ func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
 			t.Fatalf("expected clean exhaustive result after expiry: exhaustive=%v hits=%d issues=%+v", fresh.Exhaustive, len(fresh.Hits), fresh.Issues)
 		}
 	})
+}
+
+func TestSymbolProgressRejectsReboundWatch(t *testing.T) {
+	root, replace := repochangetest.RebindableWatch(t)
+	p := &project.Project{ID: root, Roots: []project.Root{{ID: "r", Path: root}}}
+	stamp, err := symbolStamp(t.Context(), p, nil)
+	testutil.FailErr(t, "stamp attached root", err)
+	if !symbolEpochsCurrent(stamp) {
+		t.Fatal("original watch rejected")
+	}
+	var sources []symbolSourceStamp
+	testutil.FailErr(t, "decode watch stamp", json.Unmarshal([]byte(stamp), &sources))
+	if len(sources) != 1 || !sources[0].Watched || sources[0].Continuity == 0 || sources[0].Epoch.BootID == "" {
+		t.Fatalf("missing boot or continuity in %s", stamp)
+	}
+	invalid := sources[0]
+	invalid.Epoch.BootID = ""
+	body, err := json.Marshal([]symbolSourceStamp{invalid})
+	testutil.FailErr(t, "encode missing boot", err)
+	if symbolEpochsCurrent(string(body)) {
+		t.Fatal("accepted a continuity without its original boot")
+	}
+	replace()
+	if symbolEpochsCurrent(stamp) {
+		t.Fatal("symbol progress crossed an equal-epoch continuity replacement")
+	}
+}
+
+func TestSymbolProgressRejectsStartupPromotion(t *testing.T) {
+	e, p, leg := symbolProgressFixture(t, 2)
+	root := p.Roots[0]
+	repochangetest.Watch(t, root.Path)
+	repochangetest.SettleWatch(t, root.Path)
+	testutil.FailErr(t, "settle membership", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}))
+	entry, release, err := e.progress.acquire(t.Context(), p, leg, []string{root.ID}, true)
+	testutil.FailErr(t, "acquire entry", err)
+	var sources []symbolSourceStamp
+	testutil.FailErr(t, "decode live stamp", json.Unmarshal([]byte(entry.stamp), &sources))
+	if len(sources) != 1 || !sources[0].Watched || sources[0].Continuity == 0 {
+		t.Fatalf("expected one covered root: %+v", sources)
+	}
+	// Replay the stamp taken during startup at exactly the same epoch.
+	// Acquire has already succeeded, so the finalization guard must reject it.
+	sources[0].Watched = false
+	sources[0].ValidatedAt = time.Time{}
+	startup, err := json.Marshal(sources)
+	testutil.FailErr(t, "encode starting watch", err)
+	called := false
+	entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+		called = true
+		entry.stamp = string(startup)
+		return []projectsource.DeclarationSearchHit{{RootID: root.ID, Path: "f000.go"}}, projectsource.DeclarationCoverage{}, nil
+	}
+	release()
+	result, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "finish starting watch", err)
+	if !called || len(result.Hits) != 0 || len(result.Issues) != 1 || result.Issues[0].Reason != search.IssueCatalogRefreshing || entry.stamp != "" || entry.discovery != nil {
+		t.Fatalf("startup stamp promoted or retained: hits=%d issues=%+v stamp=%q", len(result.Hits), result.Issues, entry.stamp)
+	}
+	clean, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "recover after startup", err)
+	if len(clean.Hits) != 2 || len(clean.Issues) != 0 {
+		t.Fatalf("recovery hits=%d issues=%+v", len(clean.Hits), clean.Issues)
+	}
 }
