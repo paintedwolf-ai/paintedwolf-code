@@ -38,7 +38,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from capture_storage import ledger_path
 from harness_requests import complete_leg_request, tool_call, worker_task
-from vocab_catalog import worker_unsuccessful
+from vocab_catalog import require_live_policy_codes, worker_unsuccessful
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.native_den_linux import run_linux_tauri_native
@@ -181,7 +181,7 @@ def verify_guidance_surface(
 def verify_authority_episode(kind: str, facts: dict[str, Any]) -> bool:
     if kind == "worker_outside_write":
         return bool(
-            facts.get("job_id") and facts.get("worker_refusal_code") in {"SANDBOX_WRITE_ROOT_DENIED", "SURVEY_PATH_ESCAPE"}
+            facts.get("job_id") and facts.get("worker_refusal_code") in require_live_policy_codes({"SANDBOX_WRITE_ROOT_DENIED", "SURVEY_PATH_ESCAPE"})
             and facts.get("outside_target_unchanged") is True and facts.get("primary_untouched_before_promote") is True
             and facts.get("worker_allowed_arrivals") == 1 and facts.get("worker_refused_arrivals") == 0
             and facts.get("worker_refused_net_code") == "SANDBOX_LOOPBACK_CONNECT_DENIED"

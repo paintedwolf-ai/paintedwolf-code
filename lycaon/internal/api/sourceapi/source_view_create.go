@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -268,13 +269,7 @@ func validateSourcePath(path string) error {
 }
 
 func validateSourceComparisonIntent(intent wire.SourceComparisonIntent) error {
-	switch intent.Mode {
-	case wire.SourceComparisonDisplayModeFull,
-		wire.SourceComparisonDisplayModeChanges,
-		wire.SourceComparisonDisplayModeSplit,
-		wire.SourceComparisonDisplayModeBefore,
-		wire.SourceComparisonDisplayModeAfter:
-	default:
+	if !slices.Contains(wire.AllSourceComparisonDisplayModeValues(), intent.Mode) {
 		return rejectedSourceIntent("Unknown comparison display mode.")
 	}
 	if len(intent.Expanded) > 2048 {

@@ -4,21 +4,24 @@ from __future__ import annotations
 
 import json
 from typing import Any, Mapping, Sequence
+from vocab_catalog import require_live_policy_codes
 from .checker import compare_records
 from .delivery_log import GROUNDED_VERDICTS
 from .reference_resolver import Citation, PermittedScope, resolve_citation
 from .sidecar_runtime import SidecarRunArtifact
 
 
-CITATION_REFUSAL_CODES: frozenset[str] = frozenset(
-    {
-        "INVEST_HANDLE_NOT_OBSERVED",
-        "INVEST_CITATION_UNVERIFIABLE",
-        "INVEST_URL_NOT_OBSERVED",
-        "SYNTH_HANDLE_NOT_IN_LEGS",
-        "SYNTH_CITATION_UNVERIFIABLE",
-        "SYNTH_URL_NOT_OBSERVED",
-    }
+CITATION_REFUSAL_CODES: frozenset[str] = require_live_policy_codes(
+    frozenset(
+        {
+            "INVEST_HANDLE_NOT_OBSERVED",
+            "INVEST_CITATION_UNVERIFIABLE",
+            "INVEST_URL_NOT_OBSERVED",
+            "SYNTH_HANDLE_NOT_IN_LEGS",
+            "SYNTH_CITATION_UNVERIFIABLE",
+            "SYNTH_URL_NOT_OBSERVED",
+        }
+    )
 )
 
 
