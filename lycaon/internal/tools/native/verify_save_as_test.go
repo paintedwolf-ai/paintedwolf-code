@@ -892,97 +892,161 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	}
 }
 
-type refusingParking struct{}
+type refusingParking struct {
+	calls  atomic.Int32
+	called chan struct{}
+}
 
-func (refusingParking) ParkProgram(context.Context, tools.ToolContext, tools.ProgramPark) (tools.ParkedProgram, error) {
+func (p *refusingParking) ParkProgram(context.Context, tools.ToolContext, tools.ProgramPark) (tools.ParkedProgram, error) {
+	p.calls.Add(1)
+	select {
+	case p.called <- struct{}{}:
+	default:
+	}
 	return nil, tools.ErrParkUnavailable
 }
 
+//nolint:funlen // Exercises both failed-persist and successful-persist refused-park fallbacks deterministically.
 func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError(t *testing.T) {
 	ctx := t.Context()
-	f := programtest.New(t, programtest.Options{})
-	bgClock := programtest.NewManualClock()
-	f.Runtime.Clock = bgClock
-	f.Runtime.Parking = refusingParking{}
-	f.Runtime.ParkThreshold = 10 * time.Millisecond
+	runCase := func(t *testing.T, name string, blockMeta bool, dest string) {
+		t.Helper()
+		f := programtest.New(t, programtest.Options{})
+		bgClock := programtest.NewManualClock()
+		parker := &refusingParking{called: make(chan struct{}, 1)}
+		f.Runtime.Clock = bgClock
+		f.Runtime.Parking = parker
+		f.Runtime.ParkThreshold = 10 * time.Millisecond
 
-	scratchDir := t.TempDir()
-	blockedMeta := t.TempDir()
-	// Block pending-verify subdir so PreflightSaveAs succeeds while
-	// persistPendingVerify fails on BOTH parkProgram and continueProgram.
-	testutil.FailErr(t, "block pending-verify subdir", os.WriteFile(filepath.Join(blockedMeta, "pending-verify"), []byte("block"), 0o600))
-
-	outcomeStore := invocation.NewOutcomeStore(f.Database, t.TempDir())
-	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), invocation.NewScratchExportOutcomeAdapter(outcomeStore))
-	f.Runtime.ScratchExport = exportSvc
-	f.Runtime.ScratchExportDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
-		if sessionID == f.Session {
-			return scratchDir, blockedMeta, true, nil
+		scratchDir := t.TempDir()
+		metaDir := t.TempDir()
+		if blockMeta {
+			testutil.FailErr(t, "block pending-verify subdir", os.WriteFile(filepath.Join(metaDir, "pending-verify"), []byte("block"), 0o600))
 		}
-		return "", "", false, nil
-	}
-	f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratchexport.Destination) error { return nil }
-
-	verifyTool := &native.VerifyTool{Programs: f.Runtime}
-	testutil.FailErr(t, "register verify", f.Runtime.Registry.Register("verify", verifyTool.Run))
-
-	startedPath := filepath.Join(f.Dir, "verify-refused-park.started")
-	gatePath := filepath.Join(f.Dir, "verify-refused-park.gate")
-	t.Cleanup(func() { _ = os.WriteFile(gatePath, []byte("cleanup\n"), 0o600) })
-
-	type runRes struct {
-		raw string
-		err error
-	}
-	resCh := make(chan runRes, 1)
-	go func() {
-		raw, err := f.Invoke(t, ctx, "verify", map[string]any{
-			"command": "sh -c 'touch verify-refused-park.started; while [ ! -f verify-refused-park.gate ]; do sleep 0.02; done; echo refused-park-ok'",
-			"save_as": "verify-refused-park.json",
-		}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-			tc.Host.SessionScratchDir = scratchDir
-			tc.Host.SessionScratchExportMetaDir = blockedMeta
-			tc.Host.ScratchExport = exportSvc
-			tc.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error { return nil }
-			return f.Runtime.Executor.Invoke(runCtx, "verify", args, tc)
-		})
-		resCh <- runRes{raw: raw, err: err}
-	}()
-
-	startDeadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(startDeadline) {
-		select {
-		case early := <-resCh:
-			t.Fatalf("verify exited before starting command: raw=%s err=%v", early.raw, early.err)
-		default:
+		outcomeStore := invocation.NewOutcomeStore(f.Database, t.TempDir())
+		exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), invocation.NewScratchExportOutcomeAdapter(outcomeStore))
+		f.Runtime.ScratchExport = exportSvc
+		f.Runtime.ScratchExportDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
+			if sessionID == f.Session {
+				return scratchDir, metaDir, true, nil
+			}
+			return "", "", false, nil
 		}
-		if _, statErr := os.Stat(startedPath); statErr == nil {
-			break
+		f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratchexport.Destination) error { return nil }
+
+		verifyTool := &native.VerifyTool{Programs: f.Runtime}
+		testutil.FailErr(t, "register verify", f.Runtime.Registry.Register("verify", verifyTool.Run))
+
+		startedPath := filepath.Join(f.Dir, name+".started")
+		gatePath := filepath.Join(f.Dir, name+".gate")
+		t.Cleanup(func() { _ = os.WriteFile(gatePath, []byte("cleanup\n"), 0o600) })
+
+		type runRes struct {
+			raw string
+			err error
 		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	if _, statErr := os.Stat(startedPath); statErr != nil {
-		t.Fatalf("verify command did not start before deadline: %v", statErr)
+		resCh := make(chan runRes, 1)
+		go func() {
+			raw, err := f.Invoke(t, ctx, "verify", map[string]any{
+				"command":        "sh -c 'touch " + name + ".started; while [ ! -f " + name + ".gate ]; do sleep 0.02; done; echo " + name + "-ok'",
+				"save_as":        dest,
+				"until_complete": true,
+			}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+				tc.Host.SessionScratchDir = scratchDir
+				tc.Host.SessionScratchExportMetaDir = metaDir
+				tc.Host.ScratchExport = exportSvc
+				tc.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error { return nil }
+				return f.Runtime.Executor.Invoke(runCtx, "verify", args, tc)
+			})
+			resCh <- runRes{raw: raw, err: err}
+		}()
+
+		startDeadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(startDeadline) {
+			select {
+			case early := <-resCh:
+				t.Fatalf("%s: verify exited before starting command: raw=%s err=%v", name, early.raw, early.err)
+			default:
+			}
+			if _, statErr := os.Stat(startedPath); statErr == nil {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if _, statErr := os.Stat(startedPath); statErr != nil {
+			t.Fatalf("%s: verify command did not start before deadline: %v", name, statErr)
+		}
+
+		// Advance past ParkThreshold and deterministically wait for the refusing
+		// ParkProgram call BEFORE advancing past ProgramInlineWait into continueProgram.
+		parkDeadline := time.Now().Add(5 * time.Second)
+		parkedRefused := false
+		for !parkedRefused && time.Now().Before(parkDeadline) {
+			bgClock.Advance(20 * time.Millisecond)
+			select {
+			case <-parker.called:
+				parkedRefused = true
+			case <-time.After(15 * time.Millisecond):
+			}
+		}
+		if !parkedRefused || parker.calls.Load() < 1 {
+			t.Fatalf("%s: ParkProgram was never invoked (calls=%d)", name, parker.calls.Load())
+		}
+
+		bgClock.Advance(toolcontract.ProgramInlineWait + time.Second)
+		got := testutil.Receive(t, name+" running response after refused park", resCh)
+		testutil.FailErr(t, name+" verify refused park fallback", got.err)
+
+		var running command.RunningProgramResult
+		testutil.FailErr(t, name+" decode running result", json.Unmarshal([]byte(got.raw), &running))
+		if running.State != "running" || running.Handle == "" {
+			t.Fatalf("%s: expected running state with handle, got: %s", name, got.raw)
+		}
+		if blockMeta {
+			if !strings.Contains(got.raw, `"export_error"`) ||
+				!strings.Contains(got.raw, `"operation_completed":false`) ||
+				strings.Contains(got.raw, `"save_as_pending"`) ||
+				strings.Contains(got.raw, metaDir) ||
+				strings.Contains(got.raw, scratchDir) {
+				t.Fatalf("%s: failed-persist refused park must report export_error (operation_completed=false) without save_as_pending or host paths: %s", name, got.raw)
+			}
+		} else {
+			if !strings.Contains(got.raw, `"save_as_pending"`) || strings.Contains(got.raw, `"export_error"`) {
+				t.Fatalf("%s: successful fallback persist after refused park must report save_as_pending without export_error: %s", name, got.raw)
+			}
+		}
+
+		// Release gate and await actual background job settlement BEFORE checking
+		// publication state on disk.
+		testutil.FailErr(t, name+" release gate", os.WriteFile(gatePath, []byte("go\n"), 0o600))
+		settleDeadline := time.Now().Add(5 * time.Second)
+		settled := false
+		for time.Now().Before(settleDeadline) {
+			known, isRunning := f.Background.State(f.Session, running.Handle)
+			if known && !isRunning {
+				settled = true
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if !settled {
+			t.Fatalf("%s: background verify job %s did not settle after releasing gate", name, running.Handle)
+		}
+
+		destAbs := filepath.Join(scratchDir, dest)
+		if blockMeta {
+			if _, statErr := os.Lstat(destAbs); !errors.Is(statErr, fs.ErrNotExist) {
+				t.Fatalf("%s: failed persist published scratch file after settlement: %v", name, statErr)
+			}
+		} else {
+			savedBytes, err := os.ReadFile(destAbs)
+			testutil.FailErr(t, name+" read settled scratch export", err)
+			if !json.Valid(savedBytes) || !strings.Contains(string(savedBytes), name+"-ok") {
+				t.Fatalf("%s: settled scratch export invalid or missing output: %s", name, string(savedBytes))
+			}
+		}
 	}
 
-	// Advance past ParkThreshold (triggers refused parkProgram with failed persist)
-	// and then past ProgramInlineWait (triggers continueProgram fallback).
-	bgClock.Advance(20 * time.Millisecond)
-	time.Sleep(30 * time.Millisecond)
-	bgClock.Advance(toolcontract.ProgramInlineWait + time.Second)
-
-	got := testutil.Receive(t, "verify running response after refused park", resCh)
-	testutil.FailErr(t, "verify refused park fallback", got.err)
-	if !strings.Contains(got.raw, `"state":"running"`) ||
-		!strings.Contains(got.raw, `"export_error"`) ||
-		!strings.Contains(got.raw, `"operation_completed":false`) ||
-		strings.Contains(got.raw, `"save_as_pending"`) ||
-		strings.Contains(got.raw, blockedMeta) ||
-		strings.Contains(got.raw, scratchDir) {
-		t.Fatalf("refused park with failed persist must report running + export_error (operation_completed=false) without save_as_pending or host paths: %s", got.raw)
-	}
-	testutil.FailErr(t, "release gate", os.WriteFile(gatePath, []byte("go\n"), 0o600))
-	if _, statErr := os.Lstat(filepath.Join(scratchDir, "verify-refused-park.json")); !errors.Is(statErr, fs.ErrNotExist) {
-		t.Fatalf("failed persist must not publish scratch file: %v", statErr)
-	}
+	runCase(t, "failed-persist", true, "verify-refused-park-fail.json")
+	runCase(t, "fallback-settle", false, "verify-refused-park-ok.json")
 }
