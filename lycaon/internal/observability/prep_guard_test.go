@@ -333,7 +333,8 @@ func TestPrepProgressMonitorNestedStackUtilityIsolationAndSlowObserver(t *testin
 	}
 	utilSpan.End(nil)
 
-	// Advance 30s -> parent_required_wait (restored on stack!) must be surfaced, NOT nested_helper_step or utility_title_phase.
+	// Advance 30s -> parent_required_wait (restored on stack) must be surfaced,
+	// not nested_helper_step or utility_title_phase.
 	clock.advance(30 * time.Second)
 	select {
 	case <-observerStarted:
@@ -426,7 +427,8 @@ func TestPrepProgressMonitorCumulativeWorkAndRunnerIsolation(t *testing.T) {
 		t.Fatalf("monitor canceled despite monotonic cumulative progress: %v", context.Cause(monCtx))
 	}
 
-	// Duplicate count 6 does not reset the 30s stall timer; stalled phase must still be credential_wait (not credential_step).
+	// Duplicate count 6 does not reset the 30s stall timer; stalled phase must
+	// still be credential_wait (not credential_step).
 	if mon.RecordCumulativeWork("credential:p1:r1:9:3", 6) {
 		t.Fatal("duplicate unit 6 unexpectedly accepted")
 	}
