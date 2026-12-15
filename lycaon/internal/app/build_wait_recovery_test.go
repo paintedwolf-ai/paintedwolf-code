@@ -18,14 +18,12 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
-	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/session/coordinatorcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/toolcontext"
@@ -409,12 +407,12 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 		byName:    map[string]string{"alpha": "sess-a", "beta": "sess-b"},
 	})
 
-	scratchA, err := folders.Ensure(ctx, "sess-a")
-	testutil.FailErr(t, "ensure scratchA", err)
-	metaA, err := folders.EnsureExportMeta(ctx, "sess-a")
-	testutil.FailErr(t, "ensure metaA", err)
-	scratchB, err := folders.Ensure(ctx, "sess-b")
-	testutil.FailErr(t, "ensure scratchB", err)
+	dirsA, err := folders.Ensure("sess-a")
+	testutil.FailErr(t, "ensure sess-a dirs", err)
+	scratchA, metaA := dirsA.Scratch, dirsA.ExportMeta
+	dirsB, err := folders.Ensure("sess-b")
+	testutil.FailErr(t, "ensure sess-b dirs", err)
+	scratchB := dirsB.Scratch
 	testutil.FailErr(t, "write unrelated sess-b file", os.WriteFile(filepath.Join(scratchB, "other.txt"), []byte("untouched-b"), 0o600))
 
 	// Seed an interrupted post-rename publication for sess-a: file is already at
@@ -578,19 +576,11 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	seedWorkerJob("job-rw", "sess-worker-rw-scope", `{"mode":"write"}`)
 
 	policy := &stubAppWritePolicy{writeVisible: true}
-	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
-		Context: promptloop.ContextDeps{Policy: policy},
-	})
 	b := &serveBuilder{
 		storage: persistence.Runtime{
 			Database:  database,
 			Directory: stateRoot,
 			Sessions:  sessionstore.NewSQL(database),
-		},
-		sessions: &sessions.Runtime{
-			Manager: &session.Host{
-				Coordinator: &coordinatorcontrol.Service{Runtime: loop},
-			},
 		},
 	}
 
@@ -598,36 +588,40 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	testutil.FailErr(t, "normalize dest", err)
 
 	// 1. Invalid destination rejected.
-	if err := b.authorizeScratchWrite(ctx, "sess-agent", scratchexport.Destination{RelPath: "../escape.json"}); err == nil {
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-agent", scratchexport.Destination{RelPath: "../escape.json"}, policy); err == nil {
 		t.Fatal("expected invalid destination rejection")
 	}
 	// 2. Ask-mode root session denied.
-	if err := b.authorizeScratchWrite(ctx, "sess-ask", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-ask", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("ask-mode err = %v, want ErrWriteNotAuthorized", err)
 	}
 	// 3. Worker whose own row says Agent AND write is visible, BUT effective root
 	// is Ask -> MUST BE DENIED via ResolveEffectiveMode!
-	if err := b.authorizeScratchWrite(ctx, "sess-worker-under-ask", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-under-ask", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker under ask root err = %v, want ErrWriteNotAuthorized", err)
 	}
 	// 4. Worker under Agent root with visible write, BUT real read-only worker_jobs
 	// scope -> MUST BE DENIED!
-	if err := b.authorizeScratchWrite(ctx, "sess-worker-ro-scope", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-ro-scope", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("read-only worker scope with visible write err = %v, want ErrWriteNotAuthorized", err)
 	}
 	// 5. Worker under Agent root with missing worker_jobs row (failed lookup) -> DENIED!
-	if err := b.authorizeScratchWrite(ctx, "sess-worker-missing-job", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-missing-job", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("worker with missing job row err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 6. Worker under Agent root with real writable scope -> ALLOWED!
-	if err := b.authorizeScratchWrite(ctx, "sess-worker-rw-scope", validDest); err != nil {
+	// 6. Worker with unwired policy via b.authorizeScratchWrite fails closed!
+	if err := b.authorizeScratchWrite(ctx, "sess-worker-rw-scope", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("worker with unwired policy err = %v, want ErrWriteNotAuthorized", err)
+	}
+	// 7. Worker under Agent root with real writable scope -> ALLOWED!
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-rw-scope", validDest, policy); err != nil {
 		t.Fatalf("writable worker scope denied: %v", err)
 	}
-	// 7. Writable Agent-mode coordinator session -> ALLOWED!
+	// 8. Writable Agent-mode coordinator session -> ALLOWED!
 	if err := b.authorizeScratchWrite(ctx, "sess-agent", validDest); err != nil {
 		t.Fatalf("writable agent session denied: %v", err)
 	}
-	// 8. Unavailable authority (missing session) fails closed AND creates ZERO
+	// 9. Unavailable authority (missing session) fails closed AND creates ZERO
 	// scratch directories under stateRoot!
 	if err := b.authorizeScratchWrite(ctx, "sess-nonexistent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("missing session err = %v, want ErrWriteNotAuthorized", err)

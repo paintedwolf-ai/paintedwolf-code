@@ -253,6 +253,7 @@ func TestScratchExportAdapterComposesWithOrdinarySettlementAndPreservesFirstTerm
 	r1, tuple1 := beginRecall("asst-c1", "call-c1")
 	firstBody := `{"view":"scan.findings","next_cursor":"cur-10","saved":{"path":"@scratch/c1.jsonl","format":"jsonl","bytes":42,"complete":false,"export_truncated":true}}`
 	firstReceipt := scratchexport.Receipt{
+		RelPath:   "c1.jsonl",
 		SavedPath: "@scratch/c1.jsonl",
 		Format:    scratchexport.FormatJSONL,
 		Bytes:     42,
@@ -304,7 +305,7 @@ func TestScratchExportAdapterComposesWithOrdinarySettlementAndPreservesFirstTerm
 	freshAdapter := invocation.NewScratchExportOutcomeAdapter(freshStore)
 	loaded1, err := freshStore.LoadByTuple(ctx, tuple1, allowOutcomeAuth)
 	testutil.FailErr(t, "freshStore.LoadByTuple after restart", err)
-	if loaded1.Record.Tuple.ViewName != "scan.findings" || loaded1.Record.Export.Status != "succeeded" || loaded1.Record.Export.Path != "@scratch/c1.jsonl" {
+	if loaded1.Record.Tuple.ViewName != "scan.findings" || loaded1.Record.Export.Status != "succeeded" || loaded1.Record.Export.RelPath != "c1.jsonl" {
 		t.Fatalf("ordinary settlement clobbered view_name or export fields: %+v", loaded1.Record)
 	}
 	if loaded1.Record.FactsJSON != `{"source":"scan.findings"}` || len(loaded1.Body) != 0 {

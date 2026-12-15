@@ -548,6 +548,7 @@ func (p *Publisher) failBeforeStaging(ctx context.Context, req PublishRequest, d
 				IntentID:          intentID,
 				SessionID:         req.SessionID,
 				InvocationID:      req.InvocationID,
+				DestRel:           strings.TrimPrefix(destDisplay, scratchVirtualPrefix),
 				DisplayPath:       destDisplay,
 				StagedRel:         stagedRel,
 				Origin:            req.Origin,
@@ -581,6 +582,12 @@ func (p *Publisher) RecordTerminalDenial(ctx context.Context, hostMetaRoot, sess
 		return nil
 	}
 	if strings.TrimSpace(hostMetaRoot) != "" {
+		// Never add a conflicting intentFailed if a terminal published/failed
+		// intent is already durably recorded for this exact occurrence.
+		if _, existing, foundExisting, _ := findIntentForOccurrence(hostMetaRoot, sessionID, invocationID); foundExisting &&
+			(existing.State == intentPublished || existing.State == intentFailed) {
+			return recErr
+		}
 		intentID := uuid.NewString()
 		stagedRel, _ := expectedStagedRel(intentID)
 		failedIntent := PublicationIntent{

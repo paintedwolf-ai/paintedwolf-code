@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
@@ -548,6 +550,14 @@ func (a derivedCommandWatchAdapter) ReconcileShellJoin(ctx context.Context, tc t
 // ResolveEffectiveMode), destination validity, and worker write restrictions
 // without calling ToolContext.Build or provisioning session directories.
 func (b *serveBuilder) authorizeScratchWrite(ctx context.Context, sessionID string, dest scratchexport.Destination) error {
+	var policy toolpolicy.Engine
+	if b != nil && b.sessions != nil && b.sessions.Manager != nil && b.sessions.Manager.Coordinator != nil && b.sessions.Manager.Coordinator.Guards != nil {
+		policy = b.sessions.Manager.Coordinator.Guards.Policy()
+	}
+	return b.authorizeScratchWriteWithPolicy(ctx, sessionID, dest, policy)
+}
+
+func (b *serveBuilder) authorizeScratchWriteWithPolicy(ctx context.Context, sessionID string, dest scratchexport.Destination, policy toolpolicy.Engine) error {
 	if _, err := scratchexport.NormalizeDestination(dest.RelPath); err != nil {
 		return err
 	}
@@ -563,20 +573,18 @@ func (b *serveBuilder) authorizeScratchWrite(ctx context.Context, sessionID stri
 		return scratchexport.ErrWriteNotAuthorized
 	}
 	if sess.IsWorkerChild() {
-		if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Coordinator == nil ||
-			b.sessions.Manager.Coordinator.Runtime == nil || b.sessions.Manager.Coordinator.Runtime.Context == nil ||
-			!toolpolicy.IsOperationVisible(ctx, b.sessions.Manager.Coordinator.Runtime.Context.Deps.Policy, sess, "write") {
+		if !toolpolicy.IsOperationVisible(ctx, policy, sess, "write") {
 			return scratchexport.ErrWriteNotAuthorized
 		}
 		if b.storage.Database == nil {
 			return scratchexport.ErrWriteNotAuthorized
 		}
-		job, jobErr := db.New(b.storage.Database).GetLatestWorkerJobByChildSession(ctx, sessionID)
-		if jobErr != nil || strings.TrimSpace(job.ID) == "" || strings.TrimSpace(job.ScopeJson) == "" {
+		job, jobErr := db.New(b.storage.Database).GetLatestWorkerJobByChildSession(ctx, sql.NullString{String: sessionID, Valid: true})
+		if jobErr != nil || strings.TrimSpace(job.ID) == "" || !job.ScopeJson.Valid || strings.TrimSpace(job.ScopeJson.String) == "" {
 			return scratchexport.ErrWriteNotAuthorized
 		}
 		var scope wire.TaskScope
-		if unmarshalErr := json.Unmarshal([]byte(job.ScopeJson), &scope); unmarshalErr != nil || !scope.Normalized().IsWrite() {
+		if unmarshalErr := json.Unmarshal([]byte(job.ScopeJson.String), &scope); unmarshalErr != nil || !scope.Normalized().IsWrite() {
 			return scratchexport.ErrWriteNotAuthorized
 		}
 		if b.workerRuntime.Queue != nil {
