@@ -120,3 +120,99 @@ func TestLoadEmittersTracksHostBindingHintCodes(t *testing.T) {
 		t.Fatal("expected non-nil emitters")
 	}
 }
+
+func TestCompatibilityOnlyFactsReachability(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(p), 0o755))
+		testutil.FailErr(t, "write "+rel, os.WriteFile(p, []byte(body), 0o600))
+	}
+	write("registry.json", `{"hint_codes":{"LIVE_HINT":{"summary":"ok"}}}`)
+	write("anchors.yaml", "anchors:\n  - id: anchor.live\n")
+	write("packs/demo/policy/LIVE_HINT.yaml", "spec_version: \"1.0\"\nid: LIVE_HINT\nkind: hint\nmessage: ok\n")
+	write("packs/demo/facts.yaml", `host_facts:
+  - name: paintedwolf.generated_only_active
+    type: string
+    diagnostic: true
+  - name: paintedwolf.real_published
+    type: string
+    diagnostic: true
+  - name: paintedwolf.compat_valid
+    type: string
+    diagnostic: true
+    compatibility_only: true
+  - name: paintedwolf.compat_non_diag
+    type: string
+    compatibility_only: true
+  - name: paintedwolf.compat_stale_produced
+    type: string
+    diagnostic: true
+    compatibility_only: true
+`)
+	write("mod/go.mod", "module example.com/compat\n\ngo 1.24\n")
+	write("mod/facts/fact_keys.generated.go", `package facts
+
+var (
+	KeyGeneratedOnlyActive = "paintedwolf.generated_only_active"
+	KeyCompatValid         = "paintedwolf.compat_valid"
+)
+`)
+	write("mod/cmd/app/main.go", `package main
+
+import (
+	"fmt"
+	"example.com/compat/facts"
+)
+
+func main() {
+	m := map[string]string{
+		"paintedwolf.real_published":        "ok",
+		"paintedwolf.compat_stale_produced": "stale",
+	}
+	fmt.Println("anchor.live", "LIVE_HINT", m, facts.KeyGeneratedOnlyActive, facts.KeyCompatValid)
+}
+`)
+
+	emitters, err := reach.LoadEmitters(dir, reach.EmitterSpec{
+		Registry: "registry.json",
+		Policies: "packs",
+		Facts:    "packs/demo/facts.yaml",
+		Anchors:  "anchors.yaml",
+		Plumbing: []string{"facts/fact_keys.generated.go"},
+	})
+	testutil.FailErr(t, "load emitters", err)
+
+	got, err := reach.Run(reach.Config{
+		Dir:      filepath.Join(dir, "mod"),
+		Patterns: []string{"./cmd/..."},
+		GOOS:     []string{"linux"},
+		Report:   regexp.MustCompile(`^example\.com/compat/`),
+		Product:  []string{"./cmd/app"},
+		Emitters: emitters,
+	})
+	testutil.FailErr(t, "reach.Run", err)
+
+	var keys []string
+	for _, f := range got {
+		switch f.Kind {
+		case reach.KindUnproducedFact, reach.KindRetainedCompatibilityFact, reach.KindInvalidCompatibilityFact:
+			keys = append(keys, f.Kind+" "+f.Key)
+		}
+	}
+	sort.Strings(keys)
+	want := []string{
+		"invalid-compatibility-fact paintedwolf.compat_non_diag",
+		"invalid-compatibility-fact paintedwolf.compat_stale_produced",
+		"retained-compatibility-fact paintedwolf.compat_valid",
+		"unproduced-fact paintedwolf.generated_only_active",
+	}
+	if len(keys) != len(want) {
+		t.Fatalf("findings = %q, want %q", keys, want)
+	}
+	for i := range want {
+		if keys[i] != want[i] {
+			t.Fatalf("findings = %q, want %q", keys, want)
+		}
+	}
+}

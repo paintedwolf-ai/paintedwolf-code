@@ -11,11 +11,14 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// ReaderFactConsumerIndex maps declared Reader scalar names and family patterns
-// to the sorted stock template and skill unit IDs that reference them.
+// ReaderFactConsumerIndex maps declared Reader scalar names, family patterns,
+// and raw parsed variable references to the sorted stock template and skill
+// unit IDs that reference them.
 type ReaderFactConsumerIndex struct {
-	Scalars  map[string][]string
-	Families map[string][]string
+	Scalars         map[string][]string
+	Families        map[string][]string
+	Raw             map[string][]string
+	DeclaredScalars map[string]bool
 }
 
 // ConsumersForScalar returns the sorted stock template/skill unit IDs reading name.
@@ -26,6 +29,40 @@ func (idx ReaderFactConsumerIndex) ConsumersForScalar(name string) []string {
 // ConsumersForFamily returns the sorted stock template/skill unit IDs reading pattern.
 func (idx ReaderFactConsumerIndex) ConsumersForFamily(pattern string) []string {
 	return append([]string(nil), idx.Families[pattern]...)
+}
+
+// RawConsumersFor returns the sorted stock template/skill unit IDs whose parsed
+// template expressions reference ref (exact match or dotted child path ref.*),
+// before declared-only Reader filtering.
+func (idx ReaderFactConsumerIndex) RawConsumersFor(ref string) []string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return nil
+	}
+	prefix := ref + "."
+	set := make(map[string]bool)
+	for rawRef, units := range idx.Raw {
+		if rawRef == ref || strings.HasPrefix(rawRef, prefix) {
+			for _, u := range units {
+				set[u] = true
+			}
+		}
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for u := range set {
+		out = append(out, u)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// HasDeclaredScalar reports whether name is a declared Reader scalar fact
+// (distinguishing an actual Reader alias from an unrelated same-spelled variable).
+func (idx ReaderFactConsumerIndex) HasDeclaredScalar(name string) bool {
+	return idx.DeclaredScalars[strings.TrimSpace(name)]
 }
 
 // ResolveReference classifies a parsed template variable path against v,
@@ -86,8 +123,8 @@ func familyMatchesReference(v ReaderFactVocabulary, fam ReaderFactFamilySpec, re
 }
 
 // IndexReaderFactConsumers parses every stock template and skill unit in eff
-// with the pongo template parser and records which declared Reader scalars and
-// families each shipped unit reads.
+// with the pongo template parser and records raw variable references plus
+// declared Reader scalars and families each shipped unit reads.
 func IndexReaderFactConsumers(eff *extpacks.EffectiveCatalog) (ReaderFactConsumerIndex, error) {
 	if eff == nil {
 		return ReaderFactConsumerIndex{}, fmt.Errorf("reader consumer index: nil effective catalog")
@@ -99,10 +136,20 @@ func IndexReaderFactConsumers(eff *extpacks.EffectiveCatalog) (ReaderFactConsume
 
 	scalarSets := make(map[string]map[string]bool)
 	familySets := make(map[string]map[string]bool)
+	rawSets := make(map[string]map[string]bool)
 
 	indexSource := func(unitID, source string) {
 		for _, ref := range pongoplain.VariableReferences(source) {
-			kind, target, ok := vocab.ResolveReference(ref)
+			trimmed := strings.TrimSpace(ref)
+			if trimmed == "" {
+				continue
+			}
+			if rawSets[trimmed] == nil {
+				rawSets[trimmed] = make(map[string]bool)
+			}
+			rawSets[trimmed][unitID] = true
+
+			kind, target, ok := vocab.ResolveReference(trimmed)
 			if !ok {
 				continue
 			}
@@ -141,7 +188,12 @@ func IndexReaderFactConsumers(eff *extpacks.EffectiveCatalog) (ReaderFactConsume
 		}
 	}
 
-	loadedSkills, _ := extpacks.LoadEffectiveSkills(eff)
+	loadedSkills, skillDiags := extpacks.LoadEffectiveSkills(eff)
+	for _, diag := range skillDiags {
+		if diag.Severity == extpacks.SeverityError && eff.StockAuthority(diag.PackID) {
+			return ReaderFactConsumerIndex{}, fmt.Errorf("load stock skill %s: %s", diag.UnitID, diag.Message)
+		}
+	}
 	for _, sk := range loadedSkills {
 		if sk.UserProvided || !eff.StockAuthority(sk.PackID) {
 			continue
@@ -151,15 +203,22 @@ func IndexReaderFactConsumers(eff *extpacks.EffectiveCatalog) (ReaderFactConsume
 		for _, res := range sk.MarkdownResources() {
 			raw, err := sk.ReadResource(res)
 			if err != nil {
-				continue
+				return ReaderFactConsumerIndex{}, fmt.Errorf("read stock skill resource %s/%s: %w", unitID, res, err)
 			}
 			indexSource(unitID+"/"+res, string(raw))
 		}
 	}
 
+	declaredScalars := make(map[string]bool, len(vocab.Scalars))
+	for name := range vocab.Scalars {
+		declaredScalars[name] = true
+	}
+
 	return ReaderFactConsumerIndex{
-		Scalars:  flattenStringSets(scalarSets),
-		Families: flattenStringSets(familySets),
+		Scalars:         flattenStringSets(scalarSets),
+		Families:        flattenStringSets(familySets),
+		Raw:             flattenStringSets(rawSets),
+		DeclaredScalars: declaredScalars,
 	}, nil
 }
 

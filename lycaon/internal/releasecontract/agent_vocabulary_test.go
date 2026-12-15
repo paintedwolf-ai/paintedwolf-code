@@ -110,3 +110,83 @@ func TestHostFactRetiresIntoThePortableVocabulary(t *testing.T) {
 		t.Fatal("successor outside the vocabulary was accepted")
 	}
 }
+
+func TestCompatibilityOnlyHostFactsRequireReleasedSignatureAndDiagnosticOnly(t *testing.T) {
+	before := map[string]factSignature{
+		"paintedwolf.hunk_count": {Name: "paintedwolf.hunk_count", Type: "string"},
+	}
+	for _, tc := range []struct {
+		name    string
+		current map[string]factDeclaration
+		want    string
+	}{
+		{
+			name: "valid released diagnostic compatibility fact",
+			current: map[string]factDeclaration{
+				"paintedwolf.hunk_count": {
+					Name:              "paintedwolf.hunk_count",
+					Type:              "string",
+					Diagnostic:        true,
+					CompatibilityOnly: true,
+				},
+			},
+		},
+		{
+			name: "newly invented compatibility marker rejected",
+			current: map[string]factDeclaration{
+				"paintedwolf.invented": {
+					Name:              "paintedwolf.invented",
+					Type:              "string",
+					Diagnostic:        true,
+					CompatibilityOnly: true,
+				},
+			},
+			want: "without a released baseline signature",
+		},
+		{
+			name: "incompatible signature rejected",
+			current: map[string]factDeclaration{
+				"paintedwolf.hunk_count": {
+					Name:              "paintedwolf.hunk_count",
+					Type:              "int",
+					Diagnostic:        true,
+					CompatibilityOnly: true,
+				},
+			},
+			want: "signature differing from released baseline",
+		},
+		{
+			name: "non-diagnostic marker rejected",
+			current: map[string]factDeclaration{
+				"paintedwolf.hunk_count": {
+					Name:              "paintedwolf.hunk_count",
+					Type:              "string",
+					CompatibilityOnly: true,
+				},
+			},
+			want: "without diagnostic-only classification",
+		},
+		{
+			name: "review_detail binding rejected",
+			current: map[string]factDeclaration{
+				"paintedwolf.hunk_count": {
+					Name:              "paintedwolf.hunk_count",
+					Type:              "string",
+					Diagnostic:        true,
+					CompatibilityOnly: true,
+					ReviewDetail:      "hunk_count",
+				},
+			},
+			want: "without diagnostic-only classification",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkCompatibilityOnlyFacts(before, tc.current)
+			if tc.want == "" {
+				testutil.FailErr(t, "checkCompatibilityOnlyFacts", err)
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("checkCompatibilityOnlyFacts = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}

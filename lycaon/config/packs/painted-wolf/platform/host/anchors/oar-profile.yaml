@@ -1633,6 +1633,7 @@ host_facts:
  - name: paintedwolf.hunk_count
    type: string
    diagnostic: true
+   compatibility_only: true
  - name: paintedwolf.id
    type: string
    diagnostic: true
@@ -1940,6 +1941,7 @@ host_facts:
  - name: paintedwolf.pending_count
    type: string
    diagnostic: true
+   compatibility_only: true
  - name: paintedwolf.period
    type: string
    diagnostic: true
@@ -2066,6 +2068,7 @@ host_facts:
  - name: paintedwolf.tool_loops_used
    type: string
    diagnostic: true
+   compatibility_only: true
  - name: paintedwolf.total_lines
    type: string
    diagnostic: true
