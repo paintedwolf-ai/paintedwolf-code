@@ -268,6 +268,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) {
 		}
 		s.retired = true
 		s.retiring = true
+		s.coverage = nil
 		s.retireUnlink = unlinkFiles
 		s.retireDone = make(chan struct{})
 		if s.warming && s.warmCancel != nil {
@@ -366,6 +367,8 @@ type Store struct {
 	dbClosing       bool
 	dbIdle          chan struct{}
 	dbParserVersion string
+	dbIdentity      os.FileInfo
+	dbIncarnation   string
 
 	// genSeq issues strictly monotonic write generations so an older scan
 	// finishing last can never overwrite rows published by a newer scan.
@@ -382,9 +385,16 @@ type Store struct {
 	warming         bool
 	warmDone        chan struct{}
 	warmCancel      context.CancelFunc
+	coverage        *coverageSnapshot
 
-	// test-only hook invoked right before pre-publish recheck & commit.
-	beforePublish func(paths []string)
+	// summaryMu guards cachedSummary for O(1) warm summary reuse on unchanged
+	// complete snapshots.
+	summaryMu     sync.Mutex
+	cachedSummary *declWarmSummaryCache
+
+	// test-only hooks.
+	beforePublish       func(paths []string)
+	beforeRecordWatched func()
 }
 
 // File returns the SQLite file path for this store.
@@ -393,6 +403,14 @@ func (s *Store) File() string { return s.file }
 // SetBeforePublish installs a test hook invoked right before pre-publish recheck & commit.
 func (s *Store) SetBeforePublish(fn func(paths []string)) {
 	s.beforePublish = fn
+}
+
+// SetBeforeRecordWatched installs a test hook invoked right before
+// recordCoverage acquires s.mu.
+func (s *Store) SetBeforeRecordWatched(fn func()) {
+	s.mu.Lock()
+	s.beforeRecordWatched = fn
+	s.mu.Unlock()
 }
 
 // IsRetired reports whether the store has been retired.
@@ -437,6 +455,7 @@ func (s *Store) markDirty(paths []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.invalidationSeq++
+	s.coverage = nil
 	seq := s.invalidationSeq
 	if len(paths) == 0 {
 		s.dirtyAllSeq = seq
@@ -467,18 +486,6 @@ func (d dirtySnapshot) requiredSeq(rel string) uint64 {
 		req = ps
 	}
 	return req
-}
-
-func (d dirtySnapshot) hasAnyAfter(verifiedSeq uint64) bool {
-	if d.allSeq > verifiedSeq {
-		return true
-	}
-	for _, s := range d.pathSeq {
-		if s > verifiedSeq {
-			return true
-		}
-	}
-	return false
 }
 
 // snapshotDirty reads the current invalidation state WITHOUT consuming it.
@@ -513,6 +520,83 @@ func (s *Store) markPathsCleaned(paths []string, verifiedSeq uint64) {
 			delete(s.dirtyPathSeq, p)
 		}
 	}
+}
+
+// A catalog instance or watch generation is meaningful only to the owner
+// of the live reader. A persisted declaration revision alone is not proof.
+type coverageProof struct {
+	watch              WatchProof
+	catalog            bool
+	instance, revision uint64
+}
+
+func currentProof(ctx context.Context, req Query, idx CleanIndex) coverageProof {
+	if idx != nil {
+		instance, revision, ok := idx.ValidateCoverage(ctx)
+		if ok && instance == idx.Instance() && revision == idx.Revision() {
+			return coverageProof{catalog: true, instance: instance, revision: revision}
+		}
+	} else if req.WatchState != nil {
+		return coverageProof{watch: req.WatchState(ctx)}
+	}
+	return coverageProof{}
+}
+
+func (p coverageProof) valid() bool { return p.catalog || p.watch.Valid }
+
+type coverageSnapshot struct {
+	proof          coverageProof
+	parserVersion  string
+	revision       uint64
+	verifiedSeq    uint64
+	verifiedScope  int
+	completeRoot   bool
+	admitsCacheKey string
+}
+
+func (s *Store) hasDirtyAfterLocked(verifiedSeq uint64) bool {
+	if s.invalidationSeq > verifiedSeq || s.dirtyAllSeq > verifiedSeq {
+		return true
+	}
+	for _, seq := range s.dirtyPathSeq {
+		if seq > verifiedSeq {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) recordCoverage(ws coverageSnapshot) {
+	if !ws.proof.catalog {
+		s.mu.Lock()
+		hook := s.beforeRecordWatched
+		s.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.retired || s.hasDirtyAfterLocked(ws.verifiedSeq) {
+		return
+	}
+	// Independent scopes do not prove their union.
+	s.coverage = &ws
+}
+
+func (s *Store) matchesCoverage(proof coverageProof, meta metaRecord, req Query) (uint64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ws := s.coverage
+	if s.retired || ws == nil || !proof.valid() || ws.proof != proof ||
+		ws.parserVersion != meta.parserVersion || ws.revision != meta.revision ||
+		req.Scope.Mask()&^ws.verifiedScope != 0 || s.hasDirtyAfterLocked(ws.verifiedSeq) {
+		return 0, false
+	}
+	if !ws.completeRoot && (ws.admitsCacheKey == "" || ws.admitsCacheKey != req.AdmitsCacheKey) {
+		return 0, false
+	}
+	return ws.verifiedSeq, true
 }
 
 func (s *Store) waitIdleLocked() <-chan struct{} {
@@ -651,6 +735,15 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 				s.releaseDB()
 				return nil, metaRecord{}, nil, err
 			}
+			// A different owner can switch the persisted parser without
+			// consulting this process's lease. Re-enter exclusive setup.
+			if meta.parserVersion != parserVersion {
+				s.dbMu.Lock()
+				s.dbParserVersion = ""
+				s.dbMu.Unlock()
+				s.releaseDB()
+				continue
+			}
 			return db, meta, s.releaseDB, nil
 		}
 		if s.dbUsers > 0 {
@@ -673,6 +766,9 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 		var openErr error
 		if db == nil {
 			db, openErr = openDB(ctx, s.file)
+			if openErr == nil {
+				s.bindDatabaseFile(ctx, db)
+			}
 		}
 		var meta metaRecord
 		var metaErr error
@@ -729,4 +825,34 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 		}
 		return db, meta, s.releaseDB, nil
 	}
+}
+
+func (s *Store) hasCoverage(parser string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.retired && s.coverage != nil && s.coverage.parserVersion == parser
+}
+
+// bindDatabaseFile runs during an exclusive switch with no live DB leases.
+// Idle handle eviction preserves the same owner's proof. Replacing the file
+// discards it, even when parser and revision numbers coincide.
+func (s *Store) bindDatabaseFile(ctx context.Context, db *sql.DB) bool {
+	info, err := os.Stat(s.file)
+	var incarnation string
+	if err == nil {
+		err = db.QueryRowContext(ctx, "SELECT token FROM decl_incarnation WHERE id=1").Scan(&incarnation)
+	}
+	same := err == nil && len(incarnation) == 16 && s.dbIdentity != nil && os.SameFile(info, s.dbIdentity) && incarnation == s.dbIncarnation
+	s.dbIdentity = info
+	s.dbIncarnation = incarnation
+	if same {
+		return true
+	}
+	s.mu.Lock()
+	s.coverage = nil
+	s.mu.Unlock()
+	s.summaryMu.Lock()
+	s.cachedSummary = nil
+	s.summaryMu.Unlock()
+	return false
 }

@@ -20,7 +20,15 @@ const (
 
 // schema is the derived SQLite schema for persisted per-revision source
 // declarations. No source line text or credential values are stored.
+// The incarnation belongs only to this derived database. It survives handle
+// eviction but changes if the database is recreated, including inode reuse.
 const schema = `
+CREATE TABLE IF NOT EXISTS decl_incarnation (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    token BLOB NOT NULL CHECK(length(token)=16)
+);
+INSERT INTO decl_incarnation(id, token)
+    SELECT 1, randomblob(16) WHERE NOT EXISTS(SELECT 1 FROM decl_incarnation);
 CREATE TABLE IF NOT EXISTS decl_meta (
 	id INTEGER PRIMARY KEY CHECK(id=1),
 	parser_version TEXT NOT NULL,
@@ -59,10 +67,19 @@ CREATE INDEX IF NOT EXISTS decl_by_path ON decl_rows(path);
 
 // openDB opens and initializes a declaration SQLite database in a single DDL transaction.
 func openDB(ctx context.Context, file string) (*sql.DB, error) {
+	return connectDB(ctx, file, true)
+}
+
+// Warm probes can lease an existing database but must not initialize one.
+func connectDB(ctx context.Context, file string, initialize bool) (*sql.DB, error) {
 	u := url.URL{Scheme: "file", Path: file}
+	mode := "rw"
+	if initialize {
+		mode = "rwc&_pragma=auto_vacuum(INCREMENTAL)&_pragma=journal_mode(WAL)"
+	}
 	db, err := catalogdb.OpenCatalog(u.String() + fmt.Sprintf(
-		"?_txlock=immediate&_pragma=busy_timeout(%d)&_pragma=auto_vacuum(INCREMENTAL)&_pragma=cache_size(-4096)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)",
-		busyTimeoutMS, journalSizeLimit,
+		"?mode=%s&_txlock=immediate&_pragma=busy_timeout(%d)&_pragma=cache_size(-4096)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)",
+		mode, busyTimeoutMS, journalSizeLimit,
 	))
 	if err != nil {
 		return nil, err
@@ -72,6 +89,9 @@ func openDB(ctx context.Context, file string) (*sql.DB, error) {
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
+	}
+	if !initialize {
+		return db, nil
 	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -94,14 +114,14 @@ func openDB(ctx context.Context, file string) (*sql.DB, error) {
 // readMeta reads the singleton decl_meta record.
 func readMeta(ctx context.Context, db *sql.DB) (metaRecord, error) {
 	var meta metaRecord
-	var completeInt int
+
 	err := db.QueryRowContext(ctx,
-		"SELECT parser_version, revision, updated_at, catalog_instance, catalog_revision, verified_seq, verified_scope, complete_snapshot, total_files FROM decl_meta WHERE id=1",
-	).Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.catalogInstance, &meta.catalogRevision, &meta.verifiedSeq, &meta.verifiedScope, &completeInt, &meta.totalFiles)
+		"SELECT parser_version, revision, updated_at, total_files FROM decl_meta WHERE id=1",
+	).Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.totalFiles)
 	if err != nil {
 		return metaRecord{}, err
 	}
-	meta.completeSnapshot = completeInt != 0
+
 	return meta, nil
 }
 
@@ -115,10 +135,10 @@ func ensureParserVersion(ctx context.Context, db *sql.DB, parserVersion string) 
 	defer func() { _ = tx.Rollback() }()
 
 	var meta metaRecord
-	var completeInt int
+
 	err = tx.QueryRowContext(ctx,
-		"SELECT parser_version, revision, updated_at, catalog_instance, catalog_revision, verified_seq, verified_scope, complete_snapshot, total_files FROM decl_meta WHERE id=1",
-	).Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.catalogInstance, &meta.catalogRevision, &meta.verifiedSeq, &meta.verifiedScope, &completeInt, &meta.totalFiles)
+		"SELECT parser_version, revision, updated_at, total_files FROM decl_meta WHERE id=1",
+	).Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.totalFiles)
 	if errors.Is(err, sql.ErrNoRows) {
 		now := time.Now().UnixNano()
 		if _, err := tx.ExecContext(ctx,
@@ -135,7 +155,7 @@ func ensureParserVersion(ctx context.Context, db *sql.DB, parserVersion string) 
 	if err != nil {
 		return metaRecord{}, false, err
 	}
-	meta.completeSnapshot = completeInt != 0
+
 	if meta.parserVersion == parserVersion {
 		return meta, false, nil
 	}
@@ -345,7 +365,7 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 	var revision uint64
 	now := time.Now().UnixNano()
 	if err := tx.QueryRowContext(ctx,
-		`UPDATE decl_meta SET revision=revision+1, updated_at=?, total_files=(SELECT COUNT(*) FROM decl_files) WHERE id=1 RETURNING revision`, now,
+		`UPDATE decl_meta SET revision=revision+1, updated_at=?, complete_snapshot=0, total_files=(SELECT COUNT(*) FROM decl_files) WHERE id=1 AND parser_version=? RETURNING revision`, now, parserVersion,
 	).Scan(&revision); err != nil {
 		return 0, nil, err
 	}
@@ -376,26 +396,6 @@ func loadFileIssues(ctx context.Context, db *sql.DB) ([]fileIssue, error) {
 		out = append(out, item)
 	}
 	return out, rows.Err()
-}
-
-// recordCatalogSnapshot records pinned clean catalog coverage in decl_meta.
-func recordCatalogSnapshot(ctx context.Context, db *sql.DB, instance, catalogRev, verifiedSeq uint64, scopeMask int, complete bool) error {
-	completeInt := 0
-	if complete {
-		completeInt = 1
-	}
-	_, err := db.ExecContext(ctx,
-		`UPDATE decl_meta
-		 SET catalog_instance=?,
-		     catalog_revision=?,
-		     verified_seq=MAX(verified_seq, ?),
-		     verified_scope=CASE WHEN catalog_instance=? AND catalog_revision=? THEN (verified_scope | ?) ELSE ? END,
-		     complete_snapshot=?,
-		     updated_at=?
-		 WHERE id=1 AND (catalog_instance<>? OR catalog_revision<=?)`,
-		instance, catalogRev, verifiedSeq, instance, catalogRev, scopeMask, scopeMask, completeInt, time.Now().UnixNano(), instance, catalogRev,
-	)
-	return err
 }
 
 func distinctRunes(s string, maxCount int) []rune {

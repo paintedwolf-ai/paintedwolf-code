@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -605,18 +604,24 @@ func TestDeclarationsAttachedRootAutoWarmsAndReadtagsAdmitsEstablishesWarmSnapsh
 	}
 }
 
-// TestDeclarationsWarmSelective100kScaleAndLatency seeds a 100,000-file persisted
-// declaration inventory bound to a clean watched catalog and verifies O(log N + K)
-// SQL work (zero full decl_files load, zero tree walks, zero file opens), exact
-// work bounds for exact/prefix lookups, and diagnostic latency logging.
-// 250-hit complete delivery, and session draft overlay without mutating shared state.
-func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
+type bulkDeclarationIndex struct {
+	declindex.CleanIndex
+	files []declindex.DiscoveredFile
+}
+
+func (idx *bulkDeclarationIndex) DiscoverFiles(context.Context, string) ([]declindex.DiscoveredFile, error) {
+	return idx.files, nil
+}
+
+// Verify bounded exact and prefix queries on a clean, watched 100k inventory,
+// including complete 250-hit delivery and isolation of session drafts.
+func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-100k")
 	writeDeclFile(t, root.Path, "seed.go", "DECL function Seed\n")
 	startWatch()
 
 	ctx := context.Background()
-	var proof ScopeCoverageProof
+
 	testutil.WaitFor(t, "clean watched index 100k", func() bool {
 		idx, _, oErr := cat.Trees.OpenIndex(ctx, "p-100k", root, 2*time.Second)
 		if oErr != nil || idx == nil {
@@ -625,7 +630,6 @@ func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
 		p, frontier, pErr := idx.ValidateScopeCoverage(ctx, ".")
 		_ = idx.Close()
 		if pErr == nil && p.Clean() && len(frontier) == 0 {
-			proof = p
 			return true
 		}
 		return false
@@ -670,8 +674,10 @@ func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
 	testutil.FailErr(t, "prepare insRow", err)
 	defer func() { _ = insRow.Close() }()
 
+	files := make([]declindex.DiscoveredFile, 0, totalFiles)
 	for i := range totalFiles {
 		rel := fmt.Sprintf("d%03d/f%06d.go", i/100, i)
+		files = append(files, declindex.DiscoveredFile{Path: rel, RevisionKey: "rev1"})
 		var name string
 		switch {
 		case i < 10:
@@ -691,30 +697,38 @@ func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
 	_ = insFile.Close()
 	_ = insRow.Close()
 	_, err = tx.ExecContext(ctx,
-		`UPDATE decl_meta SET revision=2, catalog_instance=?, catalog_revision=?, verified_seq=0, verified_scope=3, complete_snapshot=1, total_files=?, updated_at=? WHERE id=1`,
-		proof.Instance, proof.Revision, totalFiles, time.Now().UnixNano(),
+		`UPDATE decl_meta SET revision=2, total_files=?, updated_at=? WHERE id=1`,
+		totalFiles, time.Now().UnixNano(),
 	)
 	testutil.FailErr(t, "update decl_meta 100k", err)
 	testutil.FailErr(t, "commit bulk 100k", tx.Commit())
 	_ = db.Close()
 
-	// Run 5 warmups followed by 30 measured warm selective 10-hit prefix lookups,
-	// enforcing all correctness and zero-open/zero-walk assertions on every call.
-	const (
-		warmups = 5
-		samples = 30
-	)
-	warmupLatencies := make([]time.Duration, 0, warmups)
-	latencies := make([]time.Duration, 0, samples)
-	for i := range warmups + samples {
-		start := time.Now()
+	// Verify synthetic entries via the same reader binding used by ordinary
+	// discovery. A SQL row cannot establish a live coverage proof.
+	seed := cat.Trees.toDeclQuery(ctx, DeclarationQuery{ProjectID: "p-100k", Root: root, Extractor: ext, Prefix: "TargetTen_"}, root)
+	open := seed.OpenCleanIndex
+	seed.OpenCleanIndex = func(ctx context.Context) (declindex.CleanIndex, bool) {
+		idx, ok := open(ctx)
+		if !ok {
+			t.Fatal("missing clean reader for bulk fixture")
+		}
+		return &bulkDeclarationIndex{idx, files}, true
+	}
+	verified, err := cat.Trees.declManager().Enumerate(ctx, rootKey("p-100k", root), seed)
+	testutil.FailErr(t, "verify bulk seed", err)
+	if verified.FilesReused != totalFiles || verified.FilesScanned != 0 || verified.Incomplete {
+		t.Fatalf("seed reused %d scanned %d incomplete %v", verified.FilesReused, verified.FilesScanned, verified.Incomplete)
+	}
+
+	// Repeated reads must reuse the same complete generation without opening files.
+	for i := range 35 {
 		res, qErr := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 			ProjectID: "p-100k",
 			Root:      root,
 			Prefix:    "TargetTen_",
 			Extractor: ext,
 		})
-		elapsed := time.Since(start)
 		testutil.FailErr(t, "warm 100k 10-hit", qErr)
 		if res.Incomplete || res.TreeWalks != 0 || res.FilesScanned != 0 || ext.calls.Load() != 0 {
 			t.Fatalf("warm 100k opened files or walked (call %d): incomplete=%v walks=%d scanned=%d extCalls=%d",
@@ -723,18 +737,7 @@ func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
 		if len(res.Rows) != 10 || res.RowsExamined != 10 {
 			t.Fatalf("10-hit query (call %d) returned %d rows (examined=%d), want 10 and 10", i, len(res.Rows), res.RowsExamined)
 		}
-		if i < warmups {
-			warmupLatencies = append(warmupLatencies, elapsed)
-		} else {
-			latencies = append(latencies, elapsed)
-		}
 	}
-	sorted := append([]time.Duration(nil), latencies...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
-	p50 := sorted[len(sorted)/2]
-	p95 := sorted[(len(sorted)*95)/100]
-	t.Logf("100k warm 10-hit selective lookup (diagnostic): p50=%v p95=%v rows_examined=10 files_opened=0 tree_walks=0 warmups=%v samples_raw=%v",
-		p50, p95, warmupLatencies, latencies)
 
 	// Verify exact-name lookup on 100k warm store examines exactly 1 row with zero walks/opens.
 	resExact, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{

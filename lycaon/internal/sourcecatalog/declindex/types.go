@@ -103,7 +103,7 @@ type Scope struct {
 	IncludeHidden bool
 }
 
-// Mask encodes Scope into the persisted verified_scope bitmask.
+// Mask encodes Scope into a coverage bitmask.
 func (s Scope) Mask() int {
 	mask := 0
 	if s.HumanAudience {
@@ -125,10 +125,23 @@ type FileStamp struct {
 // Returning an empty string means the path is not bounded out.
 type BoundaryFunc func(rel string, isDir bool) string
 
+// WatchProof is a process-local freshness token for a root whose filesystem
+// watcher has complete, non-faulted coverage. Two valid proofs with equal
+// BootID, Epoch, Opened, and PolicyIdentity prove no filesystem mutation,
+// watcher gap, or discovery-policy change occurred on the root between them.
+type WatchProof struct {
+	BootID         string
+	Epoch          uint64
+	Opened         uint64
+	PolicyIdentity string
+	Valid          bool
+}
+
 // CleanIndex supplies pinned, watched catalog coverage without a filesystem walk.
 type CleanIndex interface {
 	Instance() uint64
 	Revision() uint64
+	ValidateCoverage(ctx context.Context) (instance uint64, revision uint64, clean bool)
 	DiscoverFiles(ctx context.Context, subtree string) ([]DiscoveredFile, error)
 	Close() error
 }
@@ -158,8 +171,10 @@ type Query struct {
 	Extractor        DeclarationExtractor
 	Admits           func(relPath string) bool
 	AdmitsDir        func(relPath string) bool
+	AdmitsCacheKey   string
 	Boundary         BoundaryFunc
 	OpenCleanIndex   func(ctx context.Context) (CleanIndex, bool)
+	WatchState       func(ctx context.Context) WatchProof
 	MaxFilesPerBatch int
 	MaxFileBytes     int64
 	WarmOnly         bool
@@ -170,15 +185,10 @@ type Query struct {
 
 // metaRecord holds one row from decl_meta.
 type metaRecord struct {
-	parserVersion    string
-	revision         uint64
-	updatedAt        int64
-	catalogInstance  uint64
-	catalogRevision  uint64
-	verifiedSeq      uint64
-	verifiedScope    int
-	completeSnapshot bool
-	totalFiles       int
+	parserVersion string
+	revision      uint64
+	updatedAt     int64
+	totalFiles    int
 }
 
 // fileRecord holds one row from decl_files.
