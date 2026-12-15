@@ -267,7 +267,7 @@ func main() {
 	facts.RegisterRecoveryProvider(out, facts.NilCompute, nil)
 	PublishFact(out, facts.Imitation, 4)
 	facts.Run(out)
-	fmt.Println(facts.LoggedOnly(), facts.Logged, out, "unused")
+	fmt.Println(facts.LoggedOnly(), facts.Logged, out, "unused", "paintedwolf.unused")
 	fmt.Println(map[string]any{"discarded": 2})
 	m := map[string]string{
 		"paintedwolf.real_published":        "ok",

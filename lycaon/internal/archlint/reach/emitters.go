@@ -327,7 +327,7 @@ func (e *Emitters) findings(passes []*pass) []archlint.Finding {
 		// A bare key can flow through a declared provider or a projected
 		// field. General observation metadata can only supply diagnostic
 		// values, never a typed authority binding.
-		isProduced := flows[name] || produced[name] || produced[bare] || (decl.diagnostic && observations[bare]) || inFamily(name, families)
+		isProduced := produced[name] || produced[bare] || (decl.diagnostic && observations[bare]) || inFamily(name, families)
 		if decl.compatibilityOnly {
 			out = append(out, judgeCompatibilityFact(name, decl, isProduced))
 			continue

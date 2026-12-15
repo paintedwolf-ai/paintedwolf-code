@@ -110,6 +110,7 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 	for key, name := range keys {
 		if published[key] {
 			flow.flows[name] = true
+			flow.providers[name] = true
 		}
 	}
 	return flow
@@ -163,6 +164,9 @@ func (f productFlow) scan(instr ssa.Instruction, declaring bool) {
 			// produced under that name.
 			if _, isConst := in.Value.(*ssa.Const); !isConst || !declaring {
 				f.flows[key] = true
+				if strings.HasPrefix(key, factNamespace) {
+					f.providers[key] = true
+				}
 				if m, ok := in.Map.Type().Underlying().(*types.Map); ok && types.Identical(m.Elem(), types.Universe.Lookup("any").Type()) {
 					f.observations[key] = true
 				}
