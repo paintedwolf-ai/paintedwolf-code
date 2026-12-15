@@ -11,7 +11,7 @@ from ...campaign.runtime import file_identity
 from ..app import InstalledApp
 from ..profile_observer import wait_session_idle
 from ..gui_host_approval import approve_gui_host_once
-from ..nix.remote import SCRIPT, select, successful
+from ..nix.remote import SCRIPT, remote_observations, select, successful
 from ..nix_workflows import witness
 from .command import PlannedCommandFixture
 from ..records import CaseFailed
@@ -68,7 +68,7 @@ def run_phase(turn, provider, fixture, mode):
 def scenario(binding):
     fixture, remote = select(native_binding(binding))
     namespace = Path('/proc/self/ns/pid').stat().st_ino
-    observations = {'endpoint': remote['uri'], 'server': remote['server'], 'derivation': remote['derivation'], 'phases': []}
+    observations = remote_observations(remote)
     with tempfile.TemporaryDirectory(prefix='paintedwolf-native-ssh-') as directory, InstalledApp(binding) as app:
         ordinary = Path(directory).resolve() / 'ordinary'
         approved = ordinary.parent / 'approved'
