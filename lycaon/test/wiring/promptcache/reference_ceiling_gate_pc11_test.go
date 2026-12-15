@@ -898,70 +898,21 @@ func pc11RenderScriptedCompactionReplacement(
 	if err != nil {
 		return nil, 0, 0, 0, fmt.Errorf("render scripted foreground continuation: %w", err)
 	}
-	// Project the 2 replacement rows through transcript.ProjectFor (compactor.go:142-177,
-	// assembly/engine.go:352) to capture the exact host provenance wrappers on wire.
-	ckptMsg := api.Message{
-		ID:        "00000000-0000-4000-8000-000000000901",
-		Role:      api.MessageRoleUser,
-		Content:   checkpointBridge,
-		Origin:    api.MessageOriginHost,
-		Authority: api.ContentAuthorityNone,
-		TrustTier: api.ContentTrustTierTrusted,
-		ContentParts: []api.MessageContentPart{{
-			Content:   checkpointBridge,
-			Origin:    api.MessageOriginHost,
-			Authority: api.ContentAuthorityNone,
-			TrustTier: api.ContentTrustTierTrusted,
-			Source:    "compaction",
-		}},
-		CompactionCheckpoint: true,
-	}
-	summaryMsg := api.Message{
-		ID:        "00000000-0000-4000-8000-000000000902",
-		Role:      api.MessageRoleAssistant,
-		Content:   rendered,
-		Origin:    api.MessageOriginModel,
-		Authority: api.ContentAuthorityNone,
-		TrustTier: api.ContentTrustTierUntrusted,
-		ContentParts: []api.MessageContentPart{{
-			Content:   rendered,
-			Origin:    api.MessageOriginModel,
-			Authority: api.ContentAuthorityNone,
-			TrustTier: api.ContentTrustTierUntrusted,
-			Source:    messageview.CompactionSummarySource,
-		}},
-	}
-	projected := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{ckptMsg, summaryMsg})
-	var projCkpt, projCont string
-	ckptCount, contCount := 0, 0
-	ckptIdx, contIdx := -1, -1
-	for i, m := range projected {
-		switch m.ID {
-		case ckptMsg.ID:
-			ckptCount++
-			ckptIdx = i
-			projCkpt = m.Content
-		case summaryMsg.ID:
-			contCount++
-			contIdx = i
-			projCont = m.Content
-		}
-	}
-	if ckptCount != 1 || contCount != 1 || ckptIdx < 0 || contIdx <= ckptIdx ||
-		strings.TrimSpace(projCkpt) == "" || strings.TrimSpace(projCont) == "" {
-		return nil, 0, 0, 0, fmt.Errorf("transcript.ProjectFor continuation replacement invalid (ckptCount=%d idx=%d len=%d, contCount=%d idx=%d len=%d)",
-			ckptCount, ckptIdx, len(projCkpt), contCount, contIdx, len(projCont))
-	}
+	// ApplyView (request_fit.go:78, projection.go:271-278) runs after
+	// assembly/engine.go:352 (transcript.ProjectFor), so the 2 compaction
+	// replacement rows (checkpointBridge + rendered continuation) are NOT
+	// re-projected with "Data from host (compaction):\n" before request_fit,
+	// turn_request, or wire serialization.
 	// Keep all three measurement domains strictly separate:
-	//   - bindingTok: unprojected canonical EstimateDefault (compaction.go:76)
-	//   - fitBindingTok: publisher-projected EstimateDefault (compaction/tokens.go:132, request_fit.go:103)
+	//   - bindingTok: schema-less canonical EstimateDefault (compaction.go:76)
+	//   - fitBindingTok: recall-schema foreground EstimateDefault (request_fit.go:103)
 	//   - wireTok: simulator billing counter.Count (never feeds fit boundaries)
-	fitBindingTok = tokenest.EstimateDefault(projCkpt) + tokenest.EstimateDefault(projCont)
-	wCkpt, err := counter.Count(projCkpt)
+	fitBindingTok = tokenest.EstimateDefault(checkpointBridge) + tokenest.EstimateDefault(rendered)
+	wCkpt, err := counter.Count(checkpointBridge)
 	if err != nil {
 		return nil, 0, 0, 0, err
 	}
-	wCont, err := counter.Count(projCont)
+	wCont, err := counter.Count(rendered)
 	if err != nil {
 		return nil, 0, 0, 0, err
 	}
@@ -1217,7 +1168,7 @@ func pc11ProjectCommandResultBlocksWithEffects(callID, relPath, stdout string, r
 	// ResultVersion, Outcome, and ReplayAvailable are left at zero values.
 	outcome := command.ProgramOutcome{
 		ProgramID: progID,
-		DetailRef: "program_receipt:" + progID,
+		DetailRef: "output:program-source:" + progID, // program_entry.go:688
 		State:     "completed",
 		Status:    status,
 		Stdout:    stdout,
@@ -1512,7 +1463,19 @@ func pc11RenderProgressTurnState(state string) (string, error) {
 	if strings.TrimSpace(block) == "" {
 		return "", fmt.Errorf("rendered progress turn state (%s) returned empty", state)
 	}
-	return block, nil
+	// pre_history_injects.go:188-190 emits turn-state with Authority=None, so
+	// assembly/engine.go:352 (transcript.ProjectFor) wraps it with "Data from host:\n".
+	proj := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{{
+		Role:      api.MessageRoleSystem,
+		Content:   block,
+		Origin:    api.MessageOriginHost,
+		Authority: api.ContentAuthorityNone,
+		TrustTier: api.ContentTrustTierTrusted,
+	}})
+	if len(proj) != 1 || strings.TrimSpace(proj[0].Content) == "" {
+		return "", fmt.Errorf("project progress turn state (%s): unexpected result len=%d", state, len(proj))
+	}
+	return proj[0].Content, nil
 }
 
 // pc11MeasureFanoutDispatch3 models the three separate task invocations from
@@ -2613,7 +2576,9 @@ func pc11CompileSurfaceToolPlan(surfaceID string) (prompts.Reader, error) {
 	if err != nil {
 		return prompts.Reader{}, fmt.Errorf("new prompt reader %s: %w", surfaceID, err)
 	}
-	return reader, nil
+	// surface_capabilities.go:215 sets vision from the active model's catalog
+	// capability (both gpt-5.4 and claude-sonnet-4-6 support vision).
+	return reader.WithVision(true), nil
 }
 
 // pc11ProjectAmbientHostResources projects the bundled host-resources catalog
@@ -2809,10 +2774,15 @@ func pc11RenderCoordinatorStandingPrompt(
 		}
 	}
 	// Apply host content-authority provenance directly through production
-	// transcript.ProjectFor(AudiencePrivate, ...) so separator and audience
-	// match ProjectContentParts verbatim (content_provenance.go:143,182,221).
+	// transcript.ProjectFor using surface.PublishesMidTurnText(surfaceID)
+	// matching assembly/engine.go:352,357-360 (coordinator-surfaces.yaml sets
+	// publishes_mid_turn_text: true for both observe_investigate and implement_investigate).
+	audience := transcript.AudiencePrivate
+	if surface.PublishesMidTurnText(surfaceID) {
+		audience = transcript.AudiencePublisher
+	}
 	standingBody := strings.Join(parts, "\n\n")
-	projectedSys := transcript.ProjectFor(transcript.AudiencePrivate, []api.Message{{
+	projectedSys := transcript.ProjectFor(audience, []api.Message{{
 		Role:      api.MessageRoleSystem,
 		Content:   standingBody,
 		Origin:    api.MessageOriginHost,
@@ -3100,7 +3070,7 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 // workflows/implement/workflow.yaml at phase "work" after boot board orientation).
 // Ask-mode sessions (review_short, restart_mid_session) have WorkflowID == ""
 // and do not emit this block.
-func pc11RenderActiveWorkflowInject(surfaceID string, offered []string) (string, error) {
+func pc11RenderActiveWorkflowInject(workload, surfaceID string, offered []string) (string, error) {
 	const synthSessionID = "00000000-0000-4000-8000-000000000043"
 	const synthRunID = "00000000-0000-4000-8000-000000000044"
 	root := configlayout.FindModuleRoot()
@@ -3131,23 +3101,40 @@ func pc11RenderActiveWorkflowInject(surfaceID string, offered []string) (string,
 	if err != nil {
 		return "", fmt.Errorf("load stock hint config for active workflow: %w", err)
 	}
-	declaredAgents := spawn.AmbientAllowedAgents()
+	// workflow.yaml declares coordinator + the 6 ambient worker agents;
+	// ResolveAgentRoster places coordinator in Excluded (NOT_A_WORKER).
+	declaredAgents := append([]string{"coordinator"}, spawn.AmbientAllowedAgents()...)
 	roster := inject.ResolveAgentRoster(surfaceID, declaredAgents, 1, false, true)
 	runCtx := api.CoordinatorRunContext{
 		WorkflowID:      "implement",
 		WorkflowVersion: "1.0.0",
 		RunID:           synthRunID,
-		RunStatus:       "active",
+		RunStatus:       "running",
 		CurrentPhase:    "work",
 		AllowedAgents:   declaredAgents,
+		Request: &api.WorkflowRequestState{
+			Status:   "resolved",
+			Text:     pc11ScriptedWorkloadOpener(workload),
+			Source:   "explicit",
+			Sequence: 1,
+		},
 	}
 	frame := inject.CoordinatorTurnFrame{
 		RunContext: runCtx,
 		Runtime: inject.WorkflowRuntimeSnapshot{
 			Phases: []inject.WorkflowPhaseRow{
 				{ID: "boot", CompleteWhen: "gates_satisfied", Next: "work"},
-				{ID: "work", CompleteWhen: "gates_satisfied", Next: "work"},
-				{ID: "done", CompleteWhen: "orchestration_complete", Terminal: true},
+				{
+					ID:           "work",
+					CompleteWhen: "gates_satisfied",
+					Gates:        []inject.WorkflowGateState{{ID: "worker_cycle_ready", Dormant: true}},
+					Next:         "work",
+				},
+			},
+			PhaseExit: &inject.PhaseExitView{
+				Kind:         "gates_satisfied",
+				CompleteWhen: "gates_satisfied",
+				DormantGates: []string{"worker_cycle_ready"},
 			},
 		},
 		Roster: &roster,
@@ -3342,7 +3329,7 @@ func measurePC11ExecutableScriptedSources(
 	}
 	var renderedActiveWorkflow string
 	if isBuild {
-		renderedActiveWorkflow, err = pc11RenderActiveWorkflowInject(coordSurfaceID, coordOffered)
+		renderedActiveWorkflow, err = pc11RenderActiveWorkflowInject(workload, coordSurfaceID, coordOffered)
 		if err != nil {
 			return pc11ExecutableSourceCounts{}, err
 		}
@@ -8203,27 +8190,45 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	testutil.FailErr(t, "pc11CountProjectedToolSchemas build", err)
 	t.Logf("PC11 standing breakdown (counter=%s): observe_investigate prompt=%d tools=%d total=%d | implement_investigate prompt=%d tools=%d total=%d",
 		counter.Identity, askPromptDiag, askToolDiag, askPromptDiag+askToolDiag, implWithOverlay, buildToolDiag, implWithOverlay+buildToolDiag)
-	// Digit-width read-handle control: 2-digit (command#10) and 3-digit
-	// (command#100) handles are measured distinctly from 1-digit (command#2).
+	// Digit-width read-handle selector control: distinct sentinel sizes verify
+	// exact 9/10 and 99/100 boundaries (and post-restart step 152 -> seq 150)
+	// for cap, canonical binding, and projected fit binding.
 	rbModSizes, err := pc11MeasureModReadTurns("restart_mid_session", "32k_auto", 4096, counter)
 	testutil.FailErr(t, "pc11MeasureModReadTurns restart_mid_session", err)
-	if rbModSizes.turnFitBinding2 < rbModSizes.turnFitBinding || rbModSizes.turnFitBinding3 < rbModSizes.turnFitBinding2 {
-		t.Fatalf("expected monotonic digit-width fit bindings: 1d=%d 2d=%d 3d=%d",
-			rbModSizes.turnFitBinding, rbModSizes.turnFitBinding2, rbModSizes.turnFitBinding3)
+	t.Logf("PC11 restart_mid_session read sizes: 1d(cap=%d bind=%d fit=%d) 2d(cap=%d bind=%d fit=%d) 3d(cap=%d bind=%d fit=%d)",
+		rbModSizes.turnCap, rbModSizes.turnBinding, rbModSizes.turnFitBinding,
+		rbModSizes.turnCap2, rbModSizes.turnBinding2, rbModSizes.turnFitBinding2,
+		rbModSizes.turnCap3, rbModSizes.turnBinding3, rbModSizes.turnFitBinding3)
+	sentinelOcc := pc11ScriptedOccurrenceSizes{
+		catModTurnCap:         101,
+		catModTurnCap2:        202,
+		catModTurnCap3:        303,
+		catModTurnBinding:     111,
+		catModTurnBinding2:    222,
+		catModTurnBinding3:    333,
+		catModTurnFitBinding:  121,
+		catModTurnFitBinding2: 232,
+		catModTurnFitBinding3: 343,
 	}
-	rbOcc := pc11ScriptedOccurrenceSizes{
-		catModTurnFitBinding:  rbModSizes.turnFitBinding,
-		catModTurnFitBinding2: rbModSizes.turnFitBinding2,
-		catModTurnFitBinding3: rbModSizes.turnFitBinding3,
-	}
-	if got1 := pc11ScriptedCoordinatorTurnFitBindingTokens("restart_mid_session", 3, 300, rbOcc); got1 != rbModSizes.turnFitBinding {
-		t.Fatalf("step 3 (command#2) fit binding = %d, want 1-digit %d", got1, rbModSizes.turnFitBinding)
-	}
-	if got2 := pc11ScriptedCoordinatorTurnFitBindingTokens("restart_mid_session", 11, 300, rbOcc); got2 != rbModSizes.turnFitBinding2 {
-		t.Fatalf("step 11 (command#10) fit binding = %d, want 2-digit %d", got2, rbModSizes.turnFitBinding2)
-	}
-	if got3 := pc11ScriptedCoordinatorTurnFitBindingTokens("restart_mid_session", 101, 300, rbOcc); got3 != rbModSizes.turnFitBinding3 {
-		t.Fatalf("step 101 (command#100) fit binding = %d, want 3-digit %d", got3, rbModSizes.turnFitBinding3)
+	for _, tc := range []struct {
+		step     int
+		wantCap  int
+		wantBind int
+		wantFit  int
+	}{
+		{step: 10, wantCap: 101, wantBind: 111, wantFit: 121},  // cmdSeq=9 (1-digit)
+		{step: 11, wantCap: 202, wantBind: 222, wantFit: 232},  // cmdSeq=10 (2-digit)
+		{step: 100, wantCap: 202, wantBind: 222, wantFit: 232}, // cmdSeq=99 (2-digit)
+		{step: 101, wantCap: 303, wantBind: 333, wantFit: 343}, // cmdSeq=100 (3-digit)
+		{step: 152, wantCap: 303, wantBind: 333, wantFit: 343}, // post-restart cmdSeq=150 (3-digit)
+	} {
+		gotCap, _ := pc11ScriptedCoordinatorTurnTokens("restart_mid_session", tc.step, 300, sentinelOcc)
+		gotBind := pc11ScriptedCoordinatorTurnBindingTokens("restart_mid_session", tc.step, 300, sentinelOcc)
+		gotFit := pc11ScriptedCoordinatorTurnFitBindingTokens("restart_mid_session", tc.step, 300, sentinelOcc)
+		if gotCap != tc.wantCap || gotBind != tc.wantBind || gotFit != tc.wantFit {
+			t.Fatalf("restart_mid_session step=%d got (cap=%d bind=%d fit=%d), want (%d %d %d)",
+				tc.step, gotCap, gotBind, gotFit, tc.wantCap, tc.wantBind, tc.wantFit)
+		}
 	}
 	for _, surfaceID := range []string{"observe_investigate", "implement_investigate"} {
 		rdr, rErr := pc11CompileSurfaceToolPlan(surfaceID)
@@ -8268,7 +8273,7 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if askBoardAltEnv != askBoard {
 		t.Fatalf("board orientation must be invariant to replay-host PATH: len %d vs %d", len(askBoardAltEnv), len(askBoard))
 	}
-	wfBlock, err := pc11RenderActiveWorkflowInject("implement_investigate", buildList)
+	wfBlock, err := pc11RenderActiveWorkflowInject("implementation_long", "implement_investigate", buildList)
 	testutil.FailErr(t, "pc11RenderActiveWorkflowInject", err)
 	if strings.TrimSpace(wfBlock) == "" {
 		t.Fatalf("expected non-empty active-workflow inject for build surface implement_investigate")
