@@ -6,11 +6,13 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -175,10 +177,11 @@ func checkReachGeneration(t *testing.T, view sourcenav.PublishedReach, lookup re
 	if latest.Status != recall.WindowStatusOK || !latest.CaptureComplete || latest.Segments[0].Lines[1].Text != "latest" {
 		t.Fatalf("unexpected latest window: %+v", latest)
 	}
-
 }
 
 func TestDualReachDeliveryAndRecall(t *testing.T) {
+	// This checks steady-state presentation. The cold lifecycle has its own fixture.
+	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w(){}\n"))
 	f, proj, root, manager, sess, svc, last := setupEndToEndSourceNavFixture(t)
 	provider := workspaceManifestProvider{
 		getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
@@ -195,11 +198,12 @@ func TestDualReachDeliveryAndRecall(t *testing.T) {
 		SessionID: sess.ID, ProjectID: proj.ID, TurnID: "turn-dual", CallerID: sess.ID, OccurrenceKey: "dual", SessionOutputDir: f.OutputDir,
 		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
+	start := time.Now()
 	delivered, facts := svc.AfterTool(ctx, sess, "command", map[string]any{"command": "cat pkg/target.go"}, raw, 1, last().Facts)
 	path := reachPointerPattern.FindString(delivered)
 	query := reachQueryPattern.FindString(delivered)
 	if !facts.HasCode(sourcenav.PolicyAreaContext) || len(delivered)-len(raw) > sourcenav.MaxNoteBytes || path == "" || query == "" || !strings.Contains(path, strings.TrimPrefix(query, "handle:reach#")) {
-		t.Fatalf("dual delivery missing or over budget: %q", delivered)
+		t.Fatalf("dual delivery missing or over budget: capture=%v evaluation=%v areaReads=%d codes=%v result=%q", last().Facts.SourceNav.CaptureWorkElapsed, time.Since(start), len(last().Facts.SourceNav.AreaReads), facts.Codes, delivered)
 	}
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", native.RegisterRecallTool(registry, recall.NewService(f.Database, t.TempDir())))
