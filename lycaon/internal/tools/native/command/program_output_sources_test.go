@@ -995,7 +995,7 @@ func TestRecordSourceNavReadDeliveryPreservesAreaContextForSmallDirArmBAndNested
 	root := t.TempDir()
 	pkgDir := filepath.Join(root, "pkg")
 	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(pkgDir, 0o755))
-	// Nested markdown section: complete ### Inner subsection (lines 6-8) inside a larger ## Outer section (lines 3-13).
+	// Nested markdown section: complete ### Inner subsection (lines 6-9, including trailing blank line before ### Next) inside a larger ## Outer section (lines 3-13).
 	mdSrc := []byte("# Doc\n\n## Outer\nIntro.\n\n### Inner\nLine 1.\nLine 2.\n\n### Next\nMore outer lines.\nLine A.\nLine B.\n")
 	testutil.FailErr(t, "write doc.md", os.WriteFile(filepath.Join(pkgDir, "doc.md"), mdSrc, 0o600))
 	testutil.FailErr(t, "write sibling.md", os.WriteFile(filepath.Join(pkgDir, "sibling.md"), []byte("# sib\n"), 0o600))
@@ -1009,7 +1009,7 @@ func TestRecordSourceNavReadDeliveryPreservesAreaContextForSmallDirArmBAndNested
 		EndByte:        int64(len(mdSrc)),
 	}
 	innerOff := bytes.Index(mdSrc, []byte("### Inner"))
-	innerDelivered := []byte("### Inner\nLine 1.\nLine 2.\n")
+	innerDelivered := []byte("### Inner\nLine 1.\nLine 2.\n\n")
 	innerMap := toolcontract.StreamSourceMapping{
 		Source: pin, SourceStartByte: int64(innerOff), SourceEndByte: int64(innerOff + len(innerDelivered)),
 		OutputStartByte: 0, OutputEndByte: int64(len(innerDelivered)),
