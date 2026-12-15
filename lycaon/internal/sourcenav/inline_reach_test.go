@@ -1,0 +1,115 @@
+package sourcenav_test
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
+	"github.com/lycaon/lycaon/internal/sourcenav"
+)
+
+type checkedManifests struct {
+	stubManifests
+	allow func(context.Context, navcapture.CaptureManifest) bool
+}
+
+func (c checkedManifests) AllowReachSummary(ctx context.Context, m navcapture.CaptureManifest) bool {
+	return c.allow(ctx, m)
+}
+
+func TestReachInlineAfterSlowPublication(t *testing.T) {
+	warmGoGrammar(t)
+	for _, policy := range []string{sourcenav.PolicyWriteCalls, sourcenav.PolicyAreaContext} {
+		for _, mode := range []string{"timely", "late", "revoked", "invalidated", "parent-expired", "no-match"} {
+			t.Run(policy+"/"+mode, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
+					manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
+						{RootID: "a", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){Run()}\n")},
+					}}
+					if mode == "no-match" {
+						manifest.Files = nil
+						manifest.Enumerated = false
+						manifest.IncompleteReason = "indexing"
+					}
+					checks := 0
+					provider := checkedManifests{stubManifests{manifest: manifest, ok: true}, func(ctx context.Context, m navcapture.CaptureManifest) bool {
+						checks++
+						if ctx.Err() != nil || m.RootID != manifest.RootID || m.Revision != manifest.Revision {
+							t.Fatal("lost original snapshot")
+						}
+						if mode == "invalidated" {
+							captures.InvalidateScope(m.ScopeID)
+						}
+						return mode != "revoked"
+					}}
+					const path = "@output/reach/only-if-ready.txt"
+					withdrawn := make(chan struct{})
+					release := make(chan struct{})
+					started := time.Now()
+					called := make(chan time.Duration, 1)
+					pub := reachPublisherFunc(func(ctx context.Context, _ sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+						deadline, _ := ctx.Deadline()
+						called <- deadline.Sub(started)
+						if mode != "timely" {
+							<-ctx.Done()
+							<-release
+						}
+						return sourcenav.PublishedReach{Path: path, Withdraw: func() { close(withdrawn) }, Advance: func(context.Context, string) bool { t.Error("unexpected subscriber"); return false }}
+					})
+					svc := sourcenav.NewService(captures, provider, pub)
+					defer svc.ClearSession("s")
+					input := sourcenav.EvaluateInput{SessionID: "s", TurnID: "turn", CallerID: "coordinator"}
+					if policy == sourcenav.PolicyWriteCalls {
+						input.Observation.Writes = []guidance.SourceNavCommittedWrite{{RootID: "a", ViewID: "primary", Path: "pkg/core.go", BeforeAbsent: true, AfterRevision: "after", AfterBytes: []byte("package pkg\nfunc Run(){}\n")}}
+					} else {
+						input.Observation.AreaReads = []guidance.SourceNavAreaRead{{RootID: "a", ViewID: "primary", Path: "pkg/core.go", Dir: "pkg", FirstLine: 1, LastLine: 2, Language: "go", DeclaredCallables: []string{"Run"}}}
+					}
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					if mode == "parent-expired" {
+						time.AfterFunc(time.Millisecond, cancel)
+					}
+					p, _ := svc.Prepare(ctx, input)
+					elapsed := time.Since(started)
+					close(release)
+					synctest.Wait()
+					select {
+					case budget := <-called:
+						if budget <= 0 || budget > sourcenav.DefaultForegroundBudget || (mode == "no-match") != (budget == sourcenav.DefaultForegroundBudget) {
+							t.Fatalf("invalid publication allowance %s", budget)
+						}
+					default:
+						t.Fatal("did not exercise publication")
+					}
+					if elapsed > sourcenav.DefaultForegroundBudget {
+						t.Fatalf("foreground elapsed %s", elapsed)
+					}
+					svc.Settle(p, true, p.HasNote())
+					if mode == "timely" {
+						if p.Note.Pointer != path || !strings.Contains(p.Note.Summary, path) {
+							t.Fatalf("lost timely selector: %+v", p.Note)
+						}
+						return
+					}
+					select {
+					case <-withdrawn:
+					default:
+						t.Fatal("late generation retained")
+					}
+					if mode == "late" {
+						if checks != 1 || !p.HasNote() || p.Note.Policy != policy || p.Note.DistinctSites != 1 || p.Note.DistinctFiles != 1 || p.Note.Pointer != "" || strings.Contains(p.Note.Summary, path) || strings.Contains(p.Note.Summary, "caller/use.go") || len(p.Note.Summary) > sourcenav.MaxNoteBytes {
+							t.Fatalf("unsafe fallback: %+v checks=%d", p.Note, checks)
+						}
+					} else if p.HasNote() {
+						t.Fatalf("unexpected note after %s: %+v", mode, p.Note)
+					}
+				})
+			})
+		}
+	}
+}
