@@ -201,8 +201,10 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, requestKey 
 		return CollectedBatch{}, false, err
 	}
 	for _, m := range claimed {
-		if _, err := claimPresentationTx(ctx, tx, now, owner, m.OccurrenceID, ClaimCollectedFrame, false, deliveryID); err != nil {
-			return CollectedBatch{}, false, err
+		if m.SharedPresentation {
+			if err := promoteExistingPresentationClaimTx(ctx, tx, owner, m.OccurrenceID, ClaimCollectedFrame, deliveryID); err != nil {
+				return CollectedBatch{}, false, err
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

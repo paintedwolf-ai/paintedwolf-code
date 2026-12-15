@@ -76,17 +76,8 @@ func presentationScope(owner Owner) string {
 	return owner.Destination()
 }
 
-// isWatchLocalOccurrence reports whether occurrenceID belongs to a single watch
-// registration's level state rather than a destination-wide producer occurrence.
-func isWatchLocalOccurrence(occurrenceID string) bool {
-	occ := strings.TrimSpace(occurrenceID)
-	return strings.HasPrefix(occ, "all_workers_idle:") ||
-		strings.HasPrefix(occ, "all_workers_idle_interrupt:") ||
-		strings.HasPrefix(occ, "overlay_promote_pending:")
-}
-
 func claimPresentationTx(ctx context.Context, tx *sql.Tx, now time.Time, owner Owner, occurrenceID string, kind PresentationKind, admitted bool, receiptID string) (PresentationDecision, error) {
-	if occurrenceID == "" || isWatchLocalOccurrence(occurrenceID) {
+	if strings.TrimSpace(occurrenceID) == "" {
 		return PresentationDecision{Granted: true}, nil
 	}
 	owner = owner.Normalized()
@@ -179,9 +170,27 @@ func MarkPresentationAdmittedByHandle(ctx context.Context, s *Store, sessionID, 
 	return err
 }
 
+// promoteExistingPresentationClaimTx promotes an existing queued producer claim
+// (watch_evidence, collected_frame, or fallback_kick) without creating a new
+// claim row for watch-local occurrences that no producer claimed.
+func promoteExistingPresentationClaimTx(ctx context.Context, tx *sql.Tx, owner Owner, occurrenceID string, kind PresentationKind, receiptID string) error {
+	occ := strings.TrimSpace(occurrenceID)
+	if occ == "" {
+		return nil
+	}
+	owner = owner.Normalized()
+	scope := presentationScope(owner)
+	_, err := tx.ExecContext(ctx, `UPDATE watch_presentation_claims
+		SET claim_kind = ?, receipt_id = CASE WHEN ? != '' THEN ? ELSE receipt_id END
+		WHERE session_id = ? AND destination_scope = ? AND producer_occurrence_id = ? AND state = 'queued'`,
+		string(kind), strings.TrimSpace(receiptID), strings.TrimSpace(receiptID),
+		owner.SessionID, scope, occ)
+	return err
+}
+
 func presentationClaimStateTx(ctx context.Context, tx *sql.Tx, owner Owner, occurrenceID string) (exists bool, admitted bool, receiptID string, err error) {
 	occ := strings.TrimSpace(occurrenceID)
-	if occ == "" || isWatchLocalOccurrence(occ) {
+	if occ == "" {
 		return false, false, "", nil
 	}
 	owner = owner.Normalized()
@@ -211,7 +220,7 @@ func retireAdmittedPendingMatchTx(ctx context.Context, tx *sql.Tx, reg *Registra
 
 func admitPresentation(ctx context.Context, tx *sql.Tx, owner Owner, occurrenceID, receiptID string) error {
 	occ := strings.TrimSpace(occurrenceID)
-	if occ == "" || isWatchLocalOccurrence(occ) {
+	if occ == "" {
 		return nil
 	}
 	owner = owner.Normalized()
