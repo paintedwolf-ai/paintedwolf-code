@@ -255,6 +255,34 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 	return deps, nil
 }
 
+func (s *workspaceStore) userObjects(ctx context.Context, db string) (result map[string]string, err error) {
+	// #nosec G202 -- Only quoted main or temp identifiers vary. Values use placeholders.
+	rows, err := s.c.QueryContext(ctx, "SELECT name,type FROM "+quote(db)+".sqlite_schema WHERE sql IS NOT NULL")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	objects := map[string]string{}
+	for rows.Next() {
+		var name, kind string
+		if err := rows.Scan(&name, &kind); err != nil {
+			return nil, err
+		}
+		if !s.policy.Reserved(name) {
+			objects[name] = kind
+		} else if db == "temp" && name != "howl_objects" && name != "howl_metadata" && name != "sqlite_sequence" {
+			return nil, errors.New("reserved TEMP declaration")
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(objects) > 256 {
+		return nil, errors.New("workspace object quota exceeded")
+	}
+	return objects, nil
+}
+
 // Reconcile DDL by actual post-statement names. SQLite rolls the private
 // metadata back with the user statement at every savepoint boundary.
 func (s *workspaceStore) record(ctx context.Context, p *admit.Plan, deps proof) error {
@@ -268,30 +296,9 @@ func (s *workspaceStore) record(ctx context.Context, p *admit.Plan, deps proof) 
 		if len(written) == 0 {
 			continue
 		}
-		// #nosec G202 -- Only quoted main or temp identifiers vary. Values use placeholders.
-		rows, err := s.c.QueryContext(ctx, "SELECT name,type FROM "+quote(db)+".sqlite_schema WHERE sql IS NOT NULL")
+		objects, err := s.userObjects(ctx, db)
 		if err != nil {
 			return err
-		}
-		objects := map[string]string{}
-		for rows.Next() {
-			var name, kind string
-			if err := rows.Scan(&name, &kind); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			if !s.policy.Reserved(name) {
-				objects[name] = kind
-			} else if db == "temp" && name != "howl_objects" && name != "howl_metadata" && name != "sqlite_sequence" {
-				_ = rows.Close()
-				return errors.New("reserved TEMP declaration")
-			}
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return err
-		}
-		if len(objects) > 256 {
-			return errors.New("workspace object quota exceeded")
 		}
 		if p.DDL {
 			// #nosec G202 -- Only quoted main or temp identifiers vary. Values use placeholders.

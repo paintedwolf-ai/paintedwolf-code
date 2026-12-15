@@ -173,14 +173,14 @@ func (s *session) parameter(line string) error {
 func (s *session) list(ctx context.Context, cmd, pattern string) error {
 	var lines []string
 	combined := proof{}
-	for db := range s.store.policy.Schemas {
+	scanSchema := func(db string) (err error) {
 		// #nosec G202 -- quote escapes schema identifiers. LIKE patterns are bound.
 		query := "SELECT type,name,tbl_name,coalesce(sql,'') FROM " + quote(db) + ".sqlite_schema WHERE name LIKE ? OR tbl_name LIKE ? ORDER BY rowid"
 		rows, err := s.store.c.QueryContext(ctx, query, pattern, pattern)
 		if err != nil {
 			return err
 		}
-		defer func() { _ = rows.Close() }()
+		defer func() { err = errors.Join(err, rows.Close()) }()
 		for rows.Next() {
 			var kind, name, table, ddl string
 			if err := rows.Scan(&kind, &name, &table, &ddl); err != nil {
@@ -221,7 +221,10 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 				}
 			}
 		}
-		if err := rows.Err(); err != nil {
+		return rows.Err()
+	}
+	for db := range s.store.policy.Schemas {
+		if err := scanSchema(db); err != nil {
 			return err
 		}
 	}

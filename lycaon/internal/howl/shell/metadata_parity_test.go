@@ -46,13 +46,15 @@ func TestMetadataParity(t *testing.T) {
 	var virtual, logicalIndexes int
 	var cliQueries, cliExpected strings.Builder
 	var callIndexes []string
-	for _, dbName := range []string{"main", "howl"} {
+	checkSchema := func(dbName string) {
+		t.Helper()
 		prefix := ""
 		if dbName != "main" {
 			prefix = dbName + "."
 		}
 		scan, err := c.QueryContext(ctx, "SELECT type,name,tbl_name,sql FROM "+dbName+".sqlite_schema ORDER BY name")
 		testutil.FailErr(t, "query context", err)
+		defer func() { testutil.FailErr(t, "close schema rows", scan.Close()) }()
 
 		var master strings.Builder
 		for scan.Next() {
@@ -108,7 +110,7 @@ func TestMetadataParity(t *testing.T) {
 			}
 			fmt.Fprintf(&master, "%s|%s|%s|%s\n", kind, name, owner, actual)
 		}
-		testutil.FailErr(t, "close schema rows", scan.Close())
+
 		if err := scan.Err(); err != nil {
 			testutil.FailErr(t, "drain result rows", err)
 		}
@@ -119,6 +121,8 @@ func TestMetadataParity(t *testing.T) {
 			}
 		}
 	}
+	checkSchema("main")
+	checkSchema("howl")
 	for q, want := range map[string][]string{".tables": tables, ".indexes": indexes, ".schema": ddls, ".schema calls": {strings.TrimSpace(stockRows(t, c, "SELECT sql FROM sqlite_master WHERE name='calls'")) + ";"}, ".indexes custom": {"custom_n"}} {
 		raw := strings.TrimSuffix(managed(q), "\n")
 		var got []string
