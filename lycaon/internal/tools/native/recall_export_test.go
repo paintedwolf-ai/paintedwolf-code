@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -516,26 +518,49 @@ func (m *memRecallExportOutcomes) LookupExportOutcome(_ context.Context, session
 }
 
 func TestRecallTerminalOutputSaveAsConsumesPTYCursorOnceAndReplays(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix openpty")
+	}
 	ctx := t.Context()
 	sqlDB := testdbfixture.Open(t, "recall-terminal-saveas.db")
-	sessionID := testdbseed.Session(t, sqlDB)
+	sessionID := "sess-pty-saveas"
+	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
 
-	var ptyCursor atomic.Int64
-	var ptyReads atomic.Int32
-	ptyHandler := func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-		ptyReads.Add(1)
-		start := ptyCursor.Load()
-		next := ptyCursor.Add(5)
-		return fmt.Sprintf(`{"id":"pty-1","text":"abcde","bytes_returned":5,"truncated":false,"page_continuation":true,"evicted_bytes":0,"running":true,"start_cursor":%d,"next_cursor":%d,"available_through_cursor":10}`, start, next), nil
+	bg := newTestBackgroundRegistry(t)
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "RegisterTerminalSessionTools", RegisterTerminalSessionTools(reg, bg))
+
+	workDir := t.TempDir()
+	script := filepath.Join(workDir, "emit.sh")
+	testutil.FailErr(t, "write pty script", os.WriteFile(script, []byte("#!/bin/sh\nprintf 'PTY-CHUNK-ONE\\n'\nIFS= read -r _\n"), 0o755))
+
+	openCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: workDir, IsPrimary: true}}},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
+	openRaw, err := reg.Run(ctx, terminal.OpenToolName, map[string]any{
+		"command": script,
+		"winsize": map[string]any{"cols": 80.0, "rows": 24.0},
+	}, openCtx)
+	testutil.FailErr(t, "terminal_open", err)
+	var opened terminal.OpenResult
+	testutil.FailErr(t, "decode terminal_open", json.Unmarshal([]byte(openRaw), &opened))
+	t.Cleanup(func() {
+		_, _ = reg.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": opened.ID}, openCtx)
+	})
 
+	realRead := terminal.ReadHandler(bg)
+	var ptyReads atomic.Int32
 	svc := recall.NewService(sqlDB, "")
 	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
 	svc.SetRecordOperationGate(func(context.Context, recall.Caller, string, string, map[string]any) error { return nil })
 	testutil.FailErr(t, "BindRecallDomainViews", BindRecallDomainViews(svc, DomainViewBindings{
-		TerminalOutput: ptyHandler,
+		TerminalOutput: func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+			ptyReads.Add(1)
+			return realRead(c, a, tc)
+		},
 	}))
-	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "RegisterRecallTool", RegisterRecallTool(reg, svc))
 
 	scratchRoot := t.TempDir()
@@ -546,7 +571,7 @@ func TestRecallTerminalOutputSaveAsConsumesPTYCursorOnceAndReplays(t *testing.T)
 	offered := []string{recall.ToolName}
 	tctx := tools.ToolContext{
 		Invocation: tools.Invocation{ID: "inv-pty-saveas-1"},
-		Identity:   tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, InvocationID: "inv-pty-saveas-1"},
+		Identity:   tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-pty-1"},
 		Host: tools.InvocationHost{
 			SessionScratchDir:           scratchRoot,
 			SessionScratchExportMetaDir: metaRoot,
@@ -557,61 +582,80 @@ func TestRecallTerminalOutputSaveAsConsumesPTYCursorOnceAndReplays(t *testing.T)
 		Turn: tools.InvocationTurn{
 			TurnOfferedToolNames: offered,
 			TurnToolPlan:         toolsurface.Compile(offered, nil),
-			OfferedSaveAs:        map[string]bool{recall.ToolName: true},
 			RecallViewGrants:     map[string]bool{"terminal.output": true},
 			TurnRootCount:        1,
 			TurnRootCountKnown:   true,
 		},
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
 	callCtx := toolreach.WithRequest(ctx, tools.TurnReach(tctx))
 	args := map[string]any{
-		"record":  map[string]any{"view": "terminal.output", "params": map[string]any{"id": "pty-1"}},
+		"record": map[string]any{
+			"view":   "terminal.output",
+			"params": map[string]any{"id": opened.ID, "idle_ms": 150.0, "timeout_ms": 2000.0},
+		},
 		"save_as": "pty-out.json",
 	}
 
 	raw, err := reg.Run(callCtx, recall.ToolName, args, tctx)
 	testutil.FailErr(t, "initial terminal.output save_as", err)
-	if ptyReads.Load() != 1 || ptyCursor.Load() != 5 {
-		t.Fatalf("expected 1 PTY read and cursor=5, got reads=%d cursor=%d", ptyReads.Load(), ptyCursor.Load())
+	if ptyReads.Load() != 1 {
+		t.Fatalf("expected 1 real terminal.ReadHandler call, got %d", ptyReads.Load())
 	}
 	savedBytes, err := os.ReadFile(filepath.Join(scratchRoot, "pty-out.json"))
 	testutil.FailErr(t, "read saved pty-out.json", err)
-	if !strings.Contains(string(savedBytes), `"start_cursor":0`) || !strings.Contains(string(savedBytes), `"next_cursor":5`) {
-		t.Fatalf("saved terminal.output missing expected cursor span: %s", string(savedBytes))
+	var saved recall.Result
+	testutil.FailErr(t, "decode saved terminal.output", json.Unmarshal(savedBytes, &saved))
+	data, _ := saved.Record.Data.(map[string]any)
+	firstNext, _ := data["next_cursor"].(float64)
+	if data["start_cursor"] != float64(0) || firstNext <= 0 || !strings.Contains(fmt.Sprint(data["text"]), "PTY-CHUNK-ONE") {
+		t.Fatalf("unexpected initial PTY read payload: %+v", data)
 	}
 
-	// Replay on same invocation ID after removing working copy must NOT advance the PTY cursor again.
+	// Replay on same invocation ID after removing working copy must NOT advance the real PTY cursor.
 	testutil.FailErr(t, "remove working copy", os.Remove(filepath.Join(scratchRoot, "pty-out.json")))
 	replayed, err := reg.Run(callCtx, recall.ToolName, args, tctx)
 	testutil.FailErr(t, "replay terminal.output save_as", err)
-	if replayed != raw || ptyReads.Load() != 1 || ptyCursor.Load() != 5 {
-		t.Fatalf("replay re-consumed PTY cursor: reads=%d cursor=%d replayed=%s", ptyReads.Load(), ptyCursor.Load(), replayed)
+	if replayed != raw || ptyReads.Load() != 1 {
+		t.Fatalf("replay re-invoked terminal.ReadHandler: reads=%d replayed=%s", ptyReads.Load(), replayed)
+	}
+
+	// Verify the live PTY cursor sits at firstNext (did not advance on replay).
+	probeRaw, err := realRead(ctx, map[string]any{"id": opened.ID, "idle_ms": 50.0, "timeout_ms": 200.0}, openCtx)
+	testutil.FailErr(t, "probe real PTY cursor", err)
+	var probe map[string]any
+	testutil.FailErr(t, "decode PTY probe", json.Unmarshal([]byte(probeRaw), &probe))
+	if probe["start_cursor"] != firstNext || probe["next_cursor"] != firstNext {
+		t.Fatalf("real PTY cursor drifted across replay: want %v, got start=%v next=%v", firstNext, probe["start_cursor"], probe["next_cursor"])
 	}
 }
 
 func TestRecallHitsSaveAsProducerTruncatedVsExportTruncated(t *testing.T) {
 	ctx := t.Context()
 	result := &recall.Result{
-		Resolution:  recall.ResolutionComplete,
+		Resolution:  recall.ResolutionMatched,
 		ScopeStated: "session",
 		QueryStated: "errors",
 		Count:       recall.Count{Relation: recall.RelationAtLeast, Value: 3},
 		Truncated:   true,
 		Hits: []recall.Hit{
-			{Handle: "h1", Tool: "read_file", Path: "a.go", Text: strings.Repeat("a", 80)},
-			{Handle: "h2", Tool: "read_file", Path: "b.go", Text: strings.Repeat("b", 80)},
-			{Handle: "h3", Tool: "read_file", Path: "c.go", Text: strings.Repeat("c", 80)},
+			{HitID: "h1", Handle: "read#1", Kind: "source_read", Tool: "read", Path: "a.go", Body: []string{strings.Repeat("a", 80)}},
+			{HitID: "h2", Handle: "read#2", Kind: "source_read", Tool: "read", Path: "b.go", Body: []string{strings.Repeat("b", 80)}},
+			{HitID: "h3", Handle: "read#3", Kind: "source_read", Tool: "read", Path: "c.go", Body: []string{strings.Repeat("c", 80)}},
 		},
 	}
 
-	run := func(name string, maxBytes int, invID, dest string) map[string]any {
+	type savedEnv struct {
+		Saved scratchexport.SavedSummary `json:"saved"`
+	}
+	run := func(name string, maxBytes int, invID, dest string) scratchexport.SavedSummary {
 		t.Helper()
 		scratchRoot := t.TempDir()
 		metaRoot := t.TempDir()
 		svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
 		tctx := tools.ToolContext{
 			Invocation: tools.Invocation{ID: invID},
-			Identity:   tools.InvocationIdentity{SessionID: "sess-trunc", InvocationID: invID},
+			Identity:   tools.InvocationIdentity{SessionID: "sess-trunc", MessageID: "msg-trunc", ToolCallID: invID},
 			Host: tools.InvocationHost{
 				SessionScratchDir:           scratchRoot,
 				SessionScratchExportMetaDir: metaRoot,
@@ -619,33 +663,30 @@ func TestRecallHitsSaveAsProducerTruncatedVsExportTruncated(t *testing.T) {
 				ScratchExport:               svc,
 				AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
 			},
-			Turn: tools.InvocationTurn{OfferedSaveAs: map[string]bool{recall.ToolName: true}},
+			Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		}
 		raw, err := exportRecallResult(ctx, tctx, dest, result, 0)
 		testutil.FailErr(t, name, err)
-		var env map[string]any
+		var env savedEnv
 		testutil.FailErr(t, name+" decode", json.Unmarshal([]byte(raw), &env))
-		return env
+		return env.Saved
 	}
 
 	// 1. Producer-truncated only (fits within generous ceiling):
-	// complete=false, producer_truncated=true, export_truncated absent/false.
+	// complete=false, producer_truncated=true, export_truncated=false.
 	prodOnly := run("producer-truncated-only", 1<<20, "inv-prod-only", "prod-only.json")
-	if prodOnly["complete"] != false || prodOnly["producer_truncated"] != true {
-		t.Fatalf("expected complete=false and producer_truncated=true, got %+v", prodOnly)
-	}
-	if prodOnly["export_truncated"] == true {
-		t.Fatalf("expected export_truncated=false for generous ceiling, got %+v", prodOnly)
+	if prodOnly.Complete || !prodOnly.ProducerTruncated || prodOnly.ExportTruncated {
+		t.Fatalf("expected complete=false, producer_truncated=true, export_truncated=false; got %+v", prodOnly)
 	}
 
 	// 2. Both producer-truncated AND export-truncated (tight ceiling fits 1 hit + envelope):
 	// complete=false, producer_truncated=true, export_truncated=true, continuation.next_offset=1.
-	both := run("producer-and-export-truncated", 520, "inv-both-trunc", "both-trunc.json")
-	if both["complete"] != false || both["producer_truncated"] != true || both["export_truncated"] != true {
-		t.Fatalf("expected complete=false, producer_truncated=true, export_truncated=true, got %+v", both)
+	both := run("producer-and-export-truncated", 620, "inv-both-trunc", "both-trunc.json")
+	if both.Complete || !both.ProducerTruncated || !both.ExportTruncated {
+		t.Fatalf("expected complete=false, producer_truncated=true, export_truncated=true; got %+v", both)
 	}
-	cont, _ := both["continuation"].(map[string]any)
+	cont, _ := both.Continuation.(map[string]any)
 	if cont == nil || cont["next_offset"] != float64(1) {
-		t.Fatalf("expected continuation.next_offset=1, got %+v", both["continuation"])
+		t.Fatalf("expected continuation.next_offset=1, got %+v", both.Continuation)
 	}
 }

@@ -137,9 +137,9 @@ func (m *memHistoryOutcomes) LookupExportOutcome(_ context.Context, sessionID, i
 
 func TestSourceHistorySaveAsRealHandlerSelectedCoordsAndUnavailableEvidence(t *testing.T) {
 	h := newHistoryHarness(t, sourceledger.Timing{})
-	h.record(effectSeed{path: "app.go", content: "package app\n\nfunc v1() {}\n", session: "s0", op: api.SourceChangeOpCreate})
+	h.record(effectSeed{path: "app.go", content: "package app\n// line2 v1\n// line3 v1\n// line4 v1\n// line5 v1\n", session: "s0", op: api.SourceChangeOpCreate})
 	h.beginSession(historySession)
-	h.record(effectSeed{path: "app.go", content: "package app\n\nfunc v2() {}\n", op: api.SourceChangeOpWrite})
+	h.record(effectSeed{path: "app.go", content: "package app\n// line2 v2\n// line3 v2\n// line4 v1\n// line5 v1\n", op: api.SourceChangeOpWrite})
 	v2 := h.head("app.go").VersionID
 
 	var calls atomic.Int32
@@ -162,24 +162,27 @@ func TestSourceHistorySaveAsRealHandlerSelectedCoordsAndUnavailableEvidence(t *t
 	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
 
 	tctx := h.tctx
-	tctx.Identity.InvocationID = "inv-source-history-1"
+	tctx.Invocation.ID = "inv-source-history-1"
 	tctx.Host.SessionScratchDir = scratchDir
 	tctx.Host.SessionScratchExportMetaDir = metaDir
 	tctx.Host.MaxToolSpillBytes = 1 << 20
 	tctx.Host.ScratchExport = exportSvc
 	tctx.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error { return nil }
+	tctx.Effects.Out = &tools.ToolInvocationOut{}
 	tctx.Turn.TurnOfferedToolNames = []string{"recall"}
-	tctx.Turn.OfferedSaveAs = map[string]bool{"recall": true}
 	tctx.Turn.RecallViewGrants = map[string]bool{"source.history": true}
 	tctx.Turn.TurnRootCount = 1
 	tctx.Turn.TurnRootCountKnown = true
 
-	// 1. Export real selected line history with save_as.
+	// 1. Export a PROPER SUBSET (lines 2..3 of a 5-line file) and compare decoded JSON against the reader.
+	subsetParams := map[string]any{"mode": "lines", "path": "app.go", "start_line": 2, "end_line": 3}
+	expectedRaw, err := h.tool.Run(t.Context(), subsetParams, tctx)
+	testutil.FailErr(t, "direct source_history subset", err)
+	var expectedData any
+	testutil.FailErr(t, "decode direct subset", json.Unmarshal([]byte(expectedRaw), &expectedData))
+
 	args := map[string]any{
-		"record": map[string]any{
-			"view":   "source.history",
-			"params": map[string]any{"mode": "lines", "path": "app.go", "start_line": 1, "end_line": 3},
-		},
+		"record":  map[string]any{"view": "source.history", "params": subsetParams},
 		"save_as": "lines.json",
 	}
 	raw, err := reg.Run(t.Context(), recall.ToolName, args, tctx)
@@ -188,15 +191,27 @@ func TestSourceHistorySaveAsRealHandlerSelectedCoordsAndUnavailableEvidence(t *t
 		t.Fatalf("source.history calls = %d, want 1", calls.Load())
 	}
 
-	var env map[string]any
+	var env struct {
+		Saved scratchexport.SavedSummary `json:"saved"`
+		View  string                     `json:"view"`
+	}
 	testutil.FailErr(t, "decode compact envelope", json.Unmarshal([]byte(raw), &env))
-	if env["saved_path"] != "@scratch/lines.json" || env["view"] != "source.history" {
+	if env.Saved.Path != "@scratch/lines.json" || env.View != "source.history" {
 		t.Fatalf("unexpected envelope: %+v", env)
 	}
 	savedBytes, err := os.ReadFile(filepath.Join(scratchDir, "lines.json"))
 	testutil.FailErr(t, "read saved lines.json", err)
-	if !strings.Contains(string(savedBytes), v2) || !strings.Contains(string(savedBytes), "app.go") {
-		t.Fatalf("saved source.history missing real version/path attribution (%s): %s", v2, string(savedBytes))
+	var saved recall.Result
+	testutil.FailErr(t, "decode saved recall.Result", json.Unmarshal(savedBytes, &saved))
+	if saved.Record == nil || saved.Record.View != "source.history" || !reflect.DeepEqual(saved.Record.Data, expectedData) {
+		t.Fatalf("saved decoded source.history subset mismatch:\ngot:  %#v\nwant: %#v", saved.Record, expectedData)
+	}
+	dataMap, _ := saved.Record.Data.(map[string]any)
+	if dataMap["path"] != "app.go" || dataMap["start_line"] != float64(2) || dataMap["end_line"] != float64(3) {
+		t.Fatalf("expected decoded proper subset coordinates (app.go:2-3), got %+v", dataMap)
+	}
+	if !strings.Contains(expectedRaw, v2) || strings.Contains(string(savedBytes), "line5") {
+		t.Fatalf("expected v2 attribution without unselected line5: %s", string(savedBytes))
 	}
 
 	// 2. Replay after removing working copy does not rerun source.history.
@@ -207,9 +222,9 @@ func TestSourceHistorySaveAsRealHandlerSelectedCoordsAndUnavailableEvidence(t *t
 		t.Fatalf("replay mismatch or extra call: calls=%d replayed=%s", calls.Load(), replayed)
 	}
 
-	// 3. Unavailable evidence (unknown version_id) rejects without publishing a scratch file.
+	// 3. Unavailable evidence (unknown version_id) emits structured rejection without publishing a file.
 	missingCtx := tctx
-	missingCtx.Identity.InvocationID = "inv-source-history-missing"
+	missingCtx.Invocation.ID = "inv-source-history-missing"
 	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
 		"record": map[string]any{
 			"view":   "source.history",
@@ -217,8 +232,9 @@ func TestSourceHistorySaveAsRealHandlerSelectedCoordsAndUnavailableEvidence(t *t
 		},
 		"save_as": "missing.json",
 	}, missingCtx)
-	if err == nil {
-		t.Fatal("expected unavailable evidence rejection for nonexistent version_id")
+	var rej *toolrejection.ToolReject
+	if !errors.As(err, &rej) || strings.TrimSpace(rej.Code) == "" {
+		t.Fatalf("expected structured ToolReject for unavailable version_id, got %v", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(scratchDir, "missing.json")); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("unavailable evidence must not publish scratch file, stat err = %v", statErr)

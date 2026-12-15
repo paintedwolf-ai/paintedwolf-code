@@ -505,13 +505,13 @@ func TestScanFindingsAccountingSaveAsPreservesRevisionCountsAndGaps(t *testing.T
 	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
 
 	tctx := recallToolContext("sess-acct", projectA, []string{"scan.findings"}, "recall")
-	tctx.Identity.InvocationID = "inv-scan-acct-1"
+	tctx.Invocation.ID = "inv-scan-acct-1"
 	tctx.Host.SessionScratchDir = scratchDir
 	tctx.Host.SessionScratchExportMetaDir = metaDir
 	tctx.Host.MaxToolSpillBytes = 1 << 20
 	tctx.Host.ScratchExport = exportSvc
 	tctx.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error { return nil }
-	tctx.Turn.OfferedSaveAs = map[string]bool{"recall": true}
+	tctx.Effects.Out = &tools.ToolInvocationOut{}
 
 	args := map[string]any{
 		"record": map[string]any{
@@ -531,9 +531,12 @@ func TestScanFindingsAccountingSaveAsPreservesRevisionCountsAndGaps(t *testing.T
 		t.Fatalf("accounting calls = %d, want 1", acct.called)
 	}
 
-	var env map[string]any
+	var env struct {
+		Saved scratchexport.SavedSummary `json:"saved"`
+		View  string                     `json:"view"`
+	}
 	testutil.FailErr(t, "decode compact saved envelope", json.Unmarshal([]byte(raw), &env))
-	if env["saved_path"] != "@scratch/accounting.json" || env["view"] != "scan.findings" {
+	if env.Saved.Path != "@scratch/accounting.json" || env.View != "scan.findings" {
 		t.Fatalf("unexpected compact envelope: %+v", env)
 	}
 
