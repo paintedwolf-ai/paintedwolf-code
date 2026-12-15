@@ -600,6 +600,9 @@ func SocketPathReject(path string, err error) *toolrejection.ToolReject {
 func SocketResolveReject(err error) *toolrejection.ToolReject {
 	var se *confine.SocketResolveError
 	if !errors.As(err, &se) || se == nil {
+		if err == nil {
+			return toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathRefused, nil)
+		}
 		return toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathRefused, map[string]any{"reason": err.Error()})
 	}
 	code := policycode.SandboxSocketPathRefused
