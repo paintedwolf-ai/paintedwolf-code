@@ -6,9 +6,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -16,11 +18,28 @@ import (
 func TestPendingWorkContinuationOwnership(t *testing.T) {
 	open := progress.NewSnapshot("run-1", progress.Row{ID: "p1", State: progress.ProgressStatePending, Label: "Open step"})
 	for _, tc := range []struct {
-		name                                     string
-		denied, escalated, transient, persistent bool
-		want                                     api.SessionStatus
+		name                             string
+		deny                             func(*loopwake.LoopDeps)
+		escalated, transient, persistent bool
+		want                             api.SessionStatus
 	}{
-		{name: "wrong role", denied: true, want: api.SessionStatusIdle},
+		{name: "wrong role", deny: func(d *loopwake.LoopDeps) {
+			d.IsCoordinatorSession = func(context.Context, *api.Session) bool { return false }
+		}, want: api.SessionStatusIdle},
+		{name: "disabled loop", deny: func(d *loopwake.LoopDeps) {
+			d.Limits = func(context.Context, *api.Session) settings.SessionLimits {
+				limits := settings.DefaultSessionLimits()
+				disabled := false
+				limits.CoordinatorLoop = &disabled
+				return limits
+			}
+		}, want: api.SessionStatusIdle},
+		{name: "already escalated", deny: func(d *loopwake.LoopDeps) {
+			d.IsEscalated = func(string) bool { return true }
+		}, want: api.SessionStatusIdle},
+		{name: "no active run", deny: func(d *loopwake.LoopDeps) {
+			d.WorkflowSource.Runs = completedNoActiveRunWorkflow{}
+		}, want: api.SessionStatusIdle},
 		{name: "escalated before dispatch", escalated: true, want: api.SessionStatusIdle},
 		{name: "recovered admission", transient: true, want: api.SessionStatusBusy},
 		{name: "read recovery exhausted", persistent: true, want: api.SessionStatusIdle},
@@ -29,7 +48,8 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			var prompts, failures atomic.Int32
-			var escalated, failedOnce atomic.Bool
+			var escalated, unavailable atomic.Bool
+			unavailable.Store(tc.transient || tc.persistent)
 			var h *quiescenceHarness
 			h = newQuiescenceHarness(t, open, nil, func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 				prompts.Add(1)
@@ -38,10 +58,9 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 			})
 			loop := h.rt.CoordinatorLoop()
 			deps := h.deps
-			deps.IsCoordinatorSession = func(context.Context, *api.Session) bool { return !tc.denied }
 			deps.IsEscalated = func(string) bool { return escalated.Load() }
 			deps.GetSession = func(c context.Context, id string) (*api.Session, error) {
-				if tc.persistent || tc.transient && failedOnce.CompareAndSwap(false, true) {
+				if unavailable.Load() {
 					return nil, errors.New("session unavailable")
 				}
 				return h.store.Sessions.Get(c, id)
@@ -52,12 +71,18 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 					t.Errorf("settle exhausted retry: %v", settleErr)
 				}
 			}
+			if tc.deny != nil {
+				tc.deny(&deps)
+			}
 			loop.SetDeps(deps)
 			release := loop.Admission.BeginPromptExecution(ctx, h.sess.ID)
 			h.svc.Begin(h.sess.ID)
 			testutil.FailErr(t, "finish predecessor", h.svc.Finish(ctx, h.sess.ID, false, false, ""))
-			if !tc.denied && !loop.Nudges.HasPendingLoopWakes(h.sess.ID) {
-				t.Fatal("expected continuation or retry before releasing predecessor")
+			if got := loop.Nudges.HasPendingLoopWakes(h.sess.ID); got != (tc.deny == nil) {
+				t.Fatalf("pending before predecessor release = %v", got)
+			}
+			if tc.transient {
+				unavailable.Store(false)
 			}
 			escalated.Store(tc.escalated)
 			release()
@@ -72,6 +97,9 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 			testutil.FailErr(t, "read persisted status", err)
 			if updated.Status != tc.want || h.svc.Pending(h.sess.ID) || loop.Nudges.HasPendingLoopWakes(h.sess.ID) {
 				t.Fatalf("status=%s want=%s deferred=%v pending=%v", updated.Status, tc.want, h.svc.Pending(h.sess.ID), loop.Nudges.HasPendingLoopWakes(h.sess.ID))
+			}
+			if loop.Waits.IsSleeping(h.sess.ID) {
+				t.Fatal("open progress cannot arm idle sleep")
 			}
 			idle := collectIdleDispositions(t, h.eventCh)
 			if tc.want == api.SessionStatusBusy {
@@ -88,6 +116,50 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 			}
 			if prompts.Load() != 0 || failures.Load() != wantFailures || len(idle) != 1 || idle[0] != wantDisposition {
 				t.Fatalf("prompts=%d failures=%d idle=%v", prompts.Load(), failures.Load(), idle)
+			}
+		})
+	}
+}
+
+func TestDeniedContinuationAfterIdleVersionRace(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fresh bool
+		want  api.SessionIdleDisposition
+	}{
+		{name: "fresh version settles", fresh: true, want: api.SessionIdleDispositionCompleted},
+		{name: "persistent mismatch closes with an error", want: api.SessionIdleDispositionTurnError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			done := progress.NewSnapshot("run-1", progress.Row{ID: "p1", State: progress.ProgressStateDone, Label: "Complete"})
+			h := newQuiescenceHarness(t, done, nil, func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+				t.Error("ineligible coordinator ran a continuation")
+				return &promptresult.Result{}, nil
+			})
+			loop := h.rt.CoordinatorLoop()
+			h.deps.IsCoordinatorSession = func(context.Context, *api.Session) bool { return false }
+			loop.SetDeps(h.deps)
+			loop.Subscriptions.SetWaitStore(&awaitstore.Store{DB: h.store.DB()})
+			var reads atomic.Int32
+			h.svc.SetProgress(hookProgressReader{onSnapshot: func(context.Context, string) (progress.Snapshot, error) {
+				if n := reads.Add(1); n > 2 {
+					t.Errorf("unexpected repeated settlement attempt %d", n)
+					return done.WithDocumentVersion(0), nil
+				} else if n == 2 && tc.fresh {
+					return done.WithDocumentVersion(0), nil
+				}
+				return done.WithDocumentVersion(1), nil
+			}})
+			h.svc.Begin(h.sess.ID)
+			testutil.FailErr(t, "finish on mismatched version", h.svc.Finish(ctx, h.sess.ID, false, true, ""))
+			if !h.svc.Pending(h.sess.ID) || loop.Waits.IsSleeping(h.sess.ID) {
+				t.Fatal("stale version should defer settlement without arming sleep")
+			}
+			testutil.FailErr(t, "recheck idle version", h.svc.Drain(ctx, h.sess.ID))
+			idle := collectIdleDispositions(t, h.eventCh)
+			if reads.Load() != 2 || len(idle) != 1 || idle[0] != tc.want || h.svc.Pending(h.sess.ID) || loop.Waits.IsSleeping(h.sess.ID) != tc.fresh {
+				t.Fatalf("reads=%d idle=%v pending=%t sleeping=%t", reads.Load(), idle, h.svc.Pending(h.sess.ID), loop.Waits.IsSleeping(h.sess.ID))
 			}
 		})
 	}

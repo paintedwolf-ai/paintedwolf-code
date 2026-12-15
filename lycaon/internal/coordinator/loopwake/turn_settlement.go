@@ -616,8 +616,9 @@ func (l *Waits) drainAfterIdleRace(ctx context.Context, sessionID string, facts 
 			l.Nudges.schedulePendingDrain(ctx, sessionID, true)
 			return UserTurnContinues
 		}
-		l.Nudges.scheduleSettlementContinuation(ctx, sessionID, facts, elig)
+		if l.Nudges.scheduleSettlementContinuation(ctx, sessionID, facts, elig) == UserTurnSettleOnQuiescence {
+			return UserTurnSettleOnQuiescence
+		}
 	}
-	// A rejected continuation still needs a fresh projection after the version race.
-	return UserTurnSettleOnQuiescence
+	return UserTurnStale
 }

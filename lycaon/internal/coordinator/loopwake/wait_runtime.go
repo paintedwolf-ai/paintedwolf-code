@@ -62,6 +62,8 @@ const (
 	UserTurnContinues
 	// Recheck after pending wakes drain unless a successor takes ownership.
 	UserTurnSettleOnQuiescence
+	// A version guard failed and no wake can own a fresh read.
+	UserTurnStale
 )
 
 func alwaysBreaksSleep(wake anchor.ID, completingJobID string) bool {

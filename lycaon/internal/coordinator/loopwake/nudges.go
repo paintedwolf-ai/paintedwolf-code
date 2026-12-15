@@ -633,7 +633,10 @@ func (l *Nudges) scheduleSettlementContinuation(
 	facts TurnSettlementFacts,
 	elig workeroutcomes.EligibilityInputs,
 ) UserTurnContinuation {
-	if l.Turns.loopDeps().RunPrompt == nil || l.Waits.isExplicitlyStopped(sessionID) {
+	if l.Turns.loopDeps().RunPrompt == nil {
+		return UserTurnContinues
+	}
+	if l.Waits.isExplicitlyStopped(sessionID) {
 		return UserTurnSettled
 	}
 	state, reason, err := l.Admission.decision(ctx, sessionID, planContinuation)
