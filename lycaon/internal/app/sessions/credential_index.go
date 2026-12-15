@@ -120,6 +120,7 @@ type credentialIndex struct {
 	onStep         func(credentialStepRecord)
 	onWait         func(rootID, waitMode string)
 	onPubWait      func(stream string)
+	onAwaitWait    func(rootID string)
 
 	mu        sync.Mutex
 	roots     map[string]*credentialRoot
@@ -484,6 +485,9 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 		}
 		if observe != nil && started.IsZero() {
 			started = i.now()
+		}
+		if i.onAwaitWait != nil {
+			i.onAwaitWait(root.id)
 		}
 		select {
 		case <-ctx.Done():
