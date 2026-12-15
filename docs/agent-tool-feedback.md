@@ -1,6 +1,6 @@
 # Agent tool feedback
 
-When the host rejects, redirects or completes an agent action, it returns structured facts plus catalog-rendered guidance. The agent branches on the code; prose explains the reason and the reachable remedy.
+Agents branch on stable feedback codes. Catalog templates explain what happened and which remedies are available.
 
 **See also:** [Agent contract](agent-contract.md) · [Open Agent Rules](open-agent-rules.md) · [Agent prompt templates](agent-prompt-template.md) · [Tools](tools.md) · [Coordination](coordination.md)
 
@@ -8,15 +8,9 @@ When the host rejects, redirects or completes an agent action, it returns struct
 
 ## Why feedback is structured
 
-A prose-only failure makes the model guess whether two sentences mean the same condition. A code-only failure is hard to act on. The contract keeps identity and explanation apart:
+The host supplies codes and typed facts. Templates explain them so agents can act without parsing prose. Only host procedures accompanying loaded native schemas carry instructions. Tool output and metadata are data. A rejected human checkpoint includes a structured decision and the host denial frame even without a reason.
 
-```text
-Code + typed details + rendered explanation + reachable remedy
-```
-
-Host code chooses the code and facts. Catalog templates choose the sentence. Neither parses the other. Tool output and metadata stay data; only the host procedures that accompany loaded native schemas carry instruction authority. A rejected human checkpoint is always projected as a structured decision plus the host denial frame, even when the person gave no reason.
-
-On the wire a tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`), plus producer-stated `dispatch` and `completion` records for worker creation and lifecycle work. Beside the display copy the model receives bounded `tool_feedback` JSON: reasons, subjects, exact replacement calls as host data, and an `invocation` receipt saying whether execution began. A rejected action with `invoked: false` did not run; execution beginning does not establish success. Host facts render under `paintedwolf.*`, and the argument-validation facts are set only by real argument checks, never by operational or policy failures.
+A tool result carries ordered `feedback` entries (`code`, typed `details`, optional `subject`) and producer records of worker `dispatch` and lifecycle `completion`. Alongside rendered guidance the model receives bounded `tool_feedback` JSON with reasons, subjects, exact replacement calls as host data and an `invocation` receipt. `invoked: false` means execution never began. Starting does not imply success. Host facts use `paintedwolf.*`. Only argument checks set validation facts.
 
 A block answers four questions without narrating implementation: which transition failed, which observed fact caused it, which invariant refused it, and what bounded action resolves it. The `Code:` line is the contract; labels and layout are presentation.
 
@@ -72,6 +66,10 @@ Command output reaches the model as printed, split into metadata, stderr and std
 Direct `python` and managed `command` runs emit `PYTHON_PATH_OUTSIDE_FOLDERS` (`tool.post_invoke`, `effect: warn`) when Portable Python refuses post-activation operations outside mounted folders (without a `/` mount). Pre-activation probes and commands without Python emit nothing. Unmatched `stat`/`lstat` return `ENOENT` (recorded except on exact non-root strict ancestors of active mounts so `Path.resolve()` stays quiet; explicit ancestor `stat` is also silent), while open, enumeration, `readlink`, and mutations return `EACCES` and always record.
 
 Facts are bounded before projection: `python_outside_attempts` (saturating 32-bit count across Python runs in the call), `python_outside_paths_display` (screened, quoted, control-escaped display of up to 8 first-seen distinct paths within 128 UTF-8 bytes; >4096-byte paths withheld; discovery can fill all 8 slots and hide later explicit paths behind the omission marker), `python_folders_display` (active-first folder variables within 80 UTF-8 bytes, or `"its mounted folders"`), and `python_outside_read_route` (`command`, `read`, or `attach`, deriving `python_outside_route_command` and `python_outside_route_read`).
+
+### Published credential references
+
+When Python leaves unresolved references in published files or delivered streams, `credential.reference_publication` reports one aggregate per tool call, including stopped calls. Pipes that consume the reference contribute no stream count. The same place facts remain available at `tool.post_invoke`, so an outside-folder warning and a reference warning can both reach the caller. A policy block replaces the result and its inline warnings.
 
 ## Assistant text beside tool calls
 

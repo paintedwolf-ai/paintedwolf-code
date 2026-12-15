@@ -26,9 +26,9 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-func pythonRecordSession(t *testing.T) (*secretSinkRun, string) {
+func pythonRecordSession(t *testing.T, opts ...wiring.Option) (*secretSinkRun, string) {
 	t.Helper()
-	run, sess := newSecretSinkRun(t)
+	run, sess := newSecretSinkRun(t, opts...)
 	requirePythonHTTPRuntime(t, run)
 	put, err := run.h.Server.Admin.Capabilities.CheckpointActions.ManagedSecrets.Put(t.Context(), secretcap.PutRequest{
 		ProjectID: sess.ProjectID, ChatSessionID: run.session, SessionID: run.session, OperationID: uuid.NewString(),

@@ -29,11 +29,11 @@ type secretSinkRun struct {
 	script  *wiring.CitableScriptLLM
 }
 
-func newSecretSinkRun(t *testing.T) (*secretSinkRun, *wire.Session) {
+func newSecretSinkRun(t *testing.T, opts ...wiring.Option) (*secretSinkRun, *wire.Session) {
 	t.Helper()
 	dir := t.TempDir()
 	script := &wiring.CitableScriptLLM{}
-	h := wiring.BuildForTest(t, wiring.WithLLMClient(script))
+	h := wiring.BuildForTest(t, append(opts, wiring.WithLLMClient(script))...)
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create session", err)
 	wiring.AttachDefaultAmbient(t, h, t.Context(), sess.ID)

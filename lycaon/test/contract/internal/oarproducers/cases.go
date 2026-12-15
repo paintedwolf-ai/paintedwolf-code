@@ -42,6 +42,7 @@ const (
 	entryBlock
 	entryAfterTool
 	entryCredential
+	entryPublication
 )
 
 // caseEntry is the production hook that delivers an anchor's occurrences and
@@ -62,6 +63,7 @@ type caseEntry struct {
 var caseEntries = map[string]caseEntry{
 	oar.AnchorToolRejected:             {entryRejected, []string{RecipientCoordinator, RecipientWorker, RecipientUnscoped}, "command"},
 	oar.AnchorToolPost:                 {entryAfterTool, []string{RecipientCoordinator, RecipientUnscoped}, "command"},
+	oar.AnchorReferencePublication:     {entryPublication, []string{RecipientCoordinator, RecipientUnscoped}, "python"},
 	oar.AnchorCredentialAssignment:     {entryCredential, []string{RecipientCoordinator, RecipientUnscoped}, "write"},
 	oar.AnchorSessionPreInvoke:         {entryBlock, []string{RecipientCoordinator, RecipientUnscoped}, "task"},
 	oar.AnchorCoordinatorPreInvoke:     {entryBlock, []string{RecipientCoordinator}, "verify"},
@@ -410,6 +412,12 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 				},
 				Values: []any{"", "command", "read", "attach", "invalid"},
 			})
+	case entryPublication:
+		knobs = append(knobs, casegen.Knob{
+			Name:   "reference_stream",
+			Facts:  []string{"paintedwolf.secret_unresolved_places", "paintedwolf.secret_unresolved_places_display"},
+			Values: []any{defaultReferenceStream, "stderr"},
+		})
 	case entryCredential:
 		values := make([]any, len(credentialValues))
 		for i, v := range credentialValues {
@@ -681,6 +689,7 @@ type occurrence struct {
 	worktree              string
 	pythonOutsideAttempts int32
 	pythonOutsideRoute    string
+	referenceStream       string
 	count                 int
 	content               string
 	harvested             bool
@@ -764,6 +773,8 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.pythonOutsideAttempts = v.(int32)
 		case name == "python_outside_read_route":
 			o.pythonOutsideRoute = v.(string)
+		case name == "reference_stream":
+			o.referenceStream = v.(string)
 		case name == "content":
 			o.content = v.(string)
 		case name == "harvested":
@@ -933,6 +944,8 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			facts.IndexWatch = snap
 		}
 		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, maps.Clone(o.args), "ok", o.count, facts)
+	case entryPublication:
+		_, _ = h.Policy.AfterTool(cctx, sess, o.tool, maps.Clone(o.args), "ok", 1, PublicationFacts(o.referenceStream))
 	case entryCredential:
 		if o.harvested {
 			for _, root := range []string{o.sessID, "coord-parent-" + o.sessID} {

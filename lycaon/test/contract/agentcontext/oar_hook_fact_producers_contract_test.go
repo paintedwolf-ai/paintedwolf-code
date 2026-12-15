@@ -4,6 +4,7 @@ package contract
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
 
@@ -12,11 +13,13 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
+	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
 
 func TestOARHookProducersPopulateRequiredFactsAcrossAllEffectiveHooks(t *testing.T) {
@@ -140,6 +143,19 @@ func verifyContentAndPostToolHooks(t *testing.T, ctx context.Context, h *hookPro
 	})
 	if !postFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") || postOut == "ok" {
 		t.Fatalf("tool.post_invoke positive witness facts=%+v out=%q", postFacts, postOut)
+	}
+	for _, stream := range []string{"stdout", "stderr"} {
+		_, reported := h.policy.AfterTool(ctx, cell.sess, "command", nil, "ok", 1, oarproducers.PublicationFacts(stream))
+		if !reported.RenderedCode(toolrejection.SecretReferenceNotResolvedCode) || len(reported.Feedback) != 1 {
+			t.Fatalf("expected one inline publication advisory, got %v", reported.Codes)
+		}
+		raw, err := json.Marshal(reported.FeedbackFor(toolrejection.SecretReferenceNotResolvedCode).Details["secret_unresolved_places"])
+		contractcheck.FailErr(t, "encode published places", err)
+		var places []pythonruntime.ReferencePlace
+		contractcheck.FailErr(t, "decode published places", json.Unmarshal(raw, &places))
+		if len(places) != 1 || places[0].Kind != stream || places[0].Count != 1 {
+			t.Fatalf("incorrect published place for %s", stream)
+		}
 	}
 	cleanOut, cleanFacts := h.policy.AfterTool(ctx, cell.sess, "command", map[string]any{"command": "ls"}, "ok", 1, guidance.ToolResultFacts{
 		Confine: confine.Observation{Applied: true, FailedStages: []string{}, Refusals: confine.SandboxRefusals{Refusals: []confine.SandboxRefusal{}}},
@@ -295,7 +311,7 @@ func verifyUnknownReachAndEmptyCollections(t *testing.T, h *hookProducerHarness,
 		t.Fatal("bare context must leave gc.Reach.Known() == false")
 	}
 	for _, anchor := range expectedActiveHooks {
-		if anchor == oar.AnchorWorkerReportCheck || anchor == oar.AnchorCredentialAssignment {
+		if anchor == oar.AnchorWorkerReportCheck || anchor == oar.AnchorCredentialAssignment || anchor == oar.AnchorReferencePublication {
 			continue
 		}
 		res, err := h.pipeline.EvaluateBlock(t.Context(), anchor, gc)
