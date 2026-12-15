@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -28,7 +29,7 @@ type CriteriaEvaluator func(
 
 // SQLQueue persists admitted worker rounds and their outcomes.
 type SQLQueue struct {
-	*investigationAssignments
+	workerresults.InvestigationAssignments
 	Branches          *BranchService
 	maxRunning        int
 	defaultTarget     api.ExecutionTarget
@@ -114,7 +115,7 @@ func NewSQLServices(database db.Handle, maxRunning int) SQLServices {
 		Branches: &BranchService{store: store, changes: changes, preparations: make(map[string]*api.WorkspacePreparation)},
 	}
 
-	q.investigationAssignments = &investigationAssignments{store: store, admit: q.WithTaskAdmission}
+	q.InvestigationAssignments = &investigationAssignments{store: store, admit: q.WithTaskAdmission}
 	return SQLServices{Queue: q, Promotions: &PromotionStore{store: store, changes: changes, runnable: runnable}}
 }
 

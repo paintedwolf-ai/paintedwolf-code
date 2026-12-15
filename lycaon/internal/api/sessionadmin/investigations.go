@@ -108,9 +108,9 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 		if err != nil {
 			continue
 		}
-		c.review = workerresults.InvestigationReview{JobID: task.ID, ChildSessionID: sess.ID, Attempt: task.Attempt, ParentKey: base.entry.Key, ChildKey: actor.entry.Key, ParentGeneration: base.meta.Generation, ChildGeneration: actor.meta.Generation}
-		if adopt {
-			c.review.ResultHandle = task.ResultHandle
+		c.review = workerresults.InvestigationReview{ResultHandle: task.ResultHandle, JobID: task.ID, ChildSessionID: sess.ID, Attempt: task.Attempt, ParentKey: base.entry.Key, ChildKey: actor.entry.Key, ParentGeneration: base.meta.Generation, ChildGeneration: actor.meta.Generation}
+		if !adopt {
+			c.review.ResultHandle = ""
 		}
 		owner := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%q/%d", base.entry.Key, actor.entry.Key, task.ID, task.Attempt))))
 		if retry != nil {

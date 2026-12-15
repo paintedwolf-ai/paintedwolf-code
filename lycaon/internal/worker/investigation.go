@@ -38,7 +38,7 @@ func (q *investigationAssignments) TransferInvestigation(ctx context.Context, ta
 		return out, workspace.ErrUnavailable
 	}
 	a.Guard = func(ctx context.Context, publish func() error) error {
-		return q.guardInvestigation(ctx, task, result, publish)
+		return q.store.guardInvestigation(ctx, task, result, publish)
 	}
 	err = q.admit(ctx, task, func() error {
 		var e error
@@ -51,7 +51,7 @@ func (q *investigationAssignments) TransferInvestigation(ctx context.Context, ta
 // Serialize assignment identity with claim turnover and cancellation. Only
 // read the admission rows inside the writer transaction. The workspace owns
 // its independent receipt and is the sole commit point.
-func (q *investigationAssignments) guardInvestigation(ctx context.Context, task api.WorkerTask, result string, publish func() error) (err error) {
+func (s *SQLStore) guardInvestigation(ctx context.Context, task api.WorkerTask, result string, publish func() error) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
 	defer cancel()
 	// Keep assignment ownership until publish returns, even if the
@@ -61,12 +61,12 @@ func (q *investigationAssignments) guardInvestigation(ctx context.Context, task 
 	defer release()
 	stop := context.AfterFunc(ctx, release)
 	defer stop()
-	tx, err := q.store.db.BeginTx(ownership, nil)
+	tx, err := s.db.BeginTx(ownership, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, tx.Rollback()) }()
-	look := q.store.queries.WithTx(tx)
+	look := s.queries.WithTx(tx)
 	row, err := look.GetWorkerJob(ctx, task.ID)
 	if err != nil || row.CancelRequestedAt.Valid || row.ProjectID != task.ProjectID || row.Attempt != int64(task.Attempt) || row.ParentSessionID.String != task.ParentSessionID || row.ChildSessionID.String != task.ChildSessionID || row.Status != string(task.Status) {
 		return workspace.ErrStale
@@ -77,7 +77,7 @@ func (q *investigationAssignments) guardInvestigation(ctx context.Context, task 
 		}
 		if row.LeaseExpiresAt.Valid {
 			until, e := time.Parse(time.RFC3339Nano, row.LeaseExpiresAt.String)
-			if e != nil || !q.store.now().Before(until) {
+			if e != nil || !s.now().Before(until) {
 				return workspace.ErrStale
 			}
 		}

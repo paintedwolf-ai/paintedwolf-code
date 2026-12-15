@@ -17,8 +17,14 @@ type InvestigationReview struct {
 	ParentGeneration, ChildGeneration   int64
 }
 type investigationQueue interface {
-	InvestigationTasks(context.Context, string, string) ([]api.WorkerTask, error)
+	InvestigationAssignments
 	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
+}
+
+// InvestigationAssignments publishes and lists parent-reviewed transfers.
+// Assignment and result identity are verified against durable worker state.
+type InvestigationAssignments interface {
+	InvestigationTasks(context.Context, string, string) ([]api.WorkerTask, error)
 	TransferInvestigation(context.Context, api.WorkerTask, string, shell.Invocation, shell.Invocation, workspace.Assignment) (shell.Result, error)
 }
 

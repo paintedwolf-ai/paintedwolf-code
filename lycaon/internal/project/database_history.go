@@ -137,7 +137,7 @@ func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
 				}
 				inv := workspace.Inventory{Retired: r.retiredVariablesLocked(p.ID)}
 				for _, root := range p.Roots {
-					inv.Roots = append(inv.Roots, workspace.Root{Label: root.Label, Variable: root.Variable})
+					inv.Roots = append(inv.Roots, workspace.Root{ID: root.ID, Label: root.Label, Variable: root.Variable})
 				}
 				ns = inv.AvailableNamespace()
 				projects[p.ID] = ns

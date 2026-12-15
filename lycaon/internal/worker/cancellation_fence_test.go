@@ -453,7 +453,7 @@ func TestInvestigationAssignmentTransaction(t *testing.T) {
 	require := func(task api.WorkerTask, result string, want bool) {
 		t.Helper()
 		published := false
-		err := q.guardInvestigation(ctx, task, result, func() error { published = true; return nil })
+		err := q.store.guardInvestigation(ctx, task, result, func() error { published = true; return nil })
 		if published != want || (err == nil) != want {
 			t.Fatalf("attempt=%d state=%v published=%v error=%v", task.Attempt, task.Status, published, err)
 		}
@@ -482,12 +482,12 @@ func TestInvestigationAssignmentTransaction(t *testing.T) {
 	stats := q.db.(*db.Store)
 	waited := stats.Stats().Writer.WaitCount
 	go func() {
-		done <- q.guardInvestigation(publisher, current, "", func() error { close(entered); <-release; return nil })
+		done <- q.store.guardInvestigation(publisher, current, "", func() error { close(entered); <-release; return nil })
 	}()
 	<-entered
 	stop, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := q.guardInvestigation(stop, current, "", func() error { t.Fatal("canceled publish"); return nil }); err == nil {
+	if err := q.store.guardInvestigation(stop, current, "", func() error { t.Fatal("canceled publish"); return nil }); err == nil {
 		t.Fatal("cancellation")
 	}
 	interrupt()
