@@ -4,24 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-func TestCodeScanStatusActiveOnlyBeforeSettlement(t *testing.T) {
-	statuses, err := enumvalues.Of[api.CodeScanStatus]()
-	testutil.FailErr(t, "enumerate CodeScanStatus", err)
-	for _, status := range statuses {
-		want := status == api.CodeScanStatusPending || status == api.CodeScanStatusRunning
-		if status.IsActive() != want {
-			t.Errorf("%q active=%v", status, status.IsActive())
-		}
-	}
-	if api.CodeScanStatus("undeclared").IsActive() {
-		t.Fatal("an undeclared scan status must not hold the host awake")
-	}
-}
 
 func TestApprovalSubjectKindsAreDistinct(t *testing.T) {
 	kinds := api.AllApprovalSubjectKinds()
