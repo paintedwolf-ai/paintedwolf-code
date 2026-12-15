@@ -37,21 +37,47 @@ func ListEffective() ([]Entry, error) {
 }
 
 // ListEffectiveWithCatalog compiles policy units from the resolved winners'
-// captured bytes. Parsed entries are cached by policy contribution digest.
+// captured bytes. Callers own their copy, including both mutable bodies.
 func ListEffectiveWithCatalog(catalog *extpacks.EffectiveCatalog) ([]Entry, error) {
 	if catalog == nil {
 		return nil, fmt.Errorf("policy registry: effective catalog required")
 	}
 	key := EffectivePolicyKey(catalog)
 	if entries, ok := effectiveEntries.lookup(key); ok {
-		return entries, nil
+		return copyEntries(entries), nil
 	}
 	entries, err := parseEffectiveEntries(catalog)
 	if err != nil {
 		return nil, err
 	}
-	effectiveEntries.store(key, entries)
-	return entries, nil
+	// Decoded bodies may still reference the input catalog.
+	snapshot := copyEntries(entries)
+	effectiveEntries.store(key, snapshot)
+	return copyEntries(snapshot), nil
+}
+
+// Keep one byte allocation per snapshot. Cap each view at its length to
+// prevent append to one document from modifying another.
+func copyEntries(entries []Entry) []Entry {
+	size := 0
+	for _, item := range entries {
+		size += len(item.Body) + len(item.NextSteps)
+	}
+	buf := make([]byte, size)
+	own := func(data []byte) []byte {
+		if data == nil {
+			return nil
+		}
+		n := copy(buf, data)
+		data, buf = buf[:n:n], buf[n:]
+		return data
+	}
+	out := slices.Clone(entries)
+	for i := range out {
+		out[i].Body = own(out[i].Body)
+		out[i].NextSteps = own(out[i].NextSteps)
+	}
+	return out
 }
 
 // effectiveEntriesCap bounds retained registries: one stock set plus a few
@@ -73,7 +99,7 @@ func (c *policyRegistryCache) lookup(key string) ([]Entry, bool) {
 	if !ok {
 		return nil, false
 	}
-	return slices.Clone(entries), true
+	return entries, true
 }
 
 func (c *policyRegistryCache) store(key string, entries []Entry) {
@@ -86,13 +112,13 @@ func (c *policyRegistryCache) store(key string, entries []Entry) {
 		delete(c.entries, c.order[0])
 		c.order = c.order[1:]
 	}
-	c.entries[key] = slices.Clone(entries)
+	c.entries[key] = entries
 	c.order = append(c.order, key)
 }
 
 // EffectivePolicyKey digests everything the registry reads: each policy
 // contribution, because validation examines losers as well as winners, and
-// each winning body.
+// each loaded policy and next-step winner, including its provenance.
 func EffectivePolicyKey(catalog *extpacks.EffectiveCatalog) string {
 	if catalog == nil {
 		return ""
@@ -109,18 +135,38 @@ func EffectivePolicyKey(catalog *extpacks.EffectiveCatalog) string {
 		_, _ = fmt.Fprintf(h, "%s\x1f%d\x1f", label, len(body))
 		_, _ = h.Write(body)
 	}
+	path := func(p extpacks.Source) {
+		if p.IsBundled() {
+			field("bundled", []byte(p.String()))
+		} else {
+			field("disk", []byte(p.String()))
+		}
+	}
 	for _, id := range ids {
 		unit := catalog.Units[id]
 		field("unit", []byte(id))
+		field("status", []byte(unit.Status))
 		for _, contribution := range unit.Contributions {
 			field("pack", []byte(contribution.PackID))
-			field("path", []byte(contribution.Path.String()))
+			path(contribution.Path)
 			field("content", contribution.Content)
 		}
-		if content, packID, ok := catalog.UnitContent(id); ok {
-			field("winner", []byte(packID))
-			field("body", content)
+	}
+	ids = ids[:0]
+	for id := range catalog.Loaded {
+		if strings.HasPrefix(id, "policy/") || strings.HasPrefix(id, extpacks.NextStepsKindRoot+"/") {
+			ids = append(ids, id)
 		}
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		field("loaded", []byte(id))
+		if at, present := catalog.UnitPath(id); present {
+			path(at)
+		}
+		content, packID, _ := catalog.UnitContent(id)
+		field("winner", []byte(packID))
+		field("body", content)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
