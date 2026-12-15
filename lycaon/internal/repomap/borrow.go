@@ -79,12 +79,27 @@ func AttachAnalysisScope(child, owner context.Context, version string) (context.
 	return context.WithValue(child, analysisKey{}, g), nil
 }
 
+// RegionVisitor borrows a child tree and detached local facts. Start and
+// end are the half-open host byte range. Release belongs to the host.
+type RegionVisitor func(start, end int, language string, tree *gotreesitter.Tree, facts TreeFacts) error
+
+// BorrowNavigation visits each mapped child before visiting the host.
+// If a peer already derived navigation, only the released child trees are
+// reacquired, under the same parse limits and observation as the cold path.
+func BorrowNavigation(ctx context.Context, entry grammars.LangEntry, src []byte, region RegionVisitor, visit func(*gotreesitter.Tree, TreeFacts) error) error {
+	return borrowFacts(ctx, entry, src, NavigationFacts, region, visit)
+}
+
 // BorrowFacts supplies a read-only, exclusively borrowed tree during visit.
 // Never edit, release or keep tree, its source or any node. Facts are detached.
 // Without a scope this owns a single parse. Concurrent scoped readers can
 // share one parse and one tags query. Missing tag support still permits a
 // syntax visitor. The ...WithTree ownership-transfer APIs remain exclusive.
-func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, scope FactScope, visit func(*gotreesitter.Tree, TreeFacts) error) (err error) {
+func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, scope FactScope, visit func(*gotreesitter.Tree, TreeFacts) error) error {
+	return borrowFacts(ctx, entry, src, scope, nil, visit)
+}
+
+func borrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, scope FactScope, region RegionVisitor, visit func(*gotreesitter.Tree, TreeFacts) error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = analysisPanic(entry.Name, len(src), r)
@@ -101,16 +116,27 @@ func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, scop
 		if failure := slot.failure(entry.Name, len(src)); failure != nil {
 			return failure
 		}
-		return group.borrow(ctx, entry, src, slot, scope, visit)
+		return group.borrow(ctx, entry, src, slot, scope, region, visit)
 	}
 	tree, err := tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
 	if err != nil {
 		return err
 	}
 	defer tree.Release()
-	facts, err := AnalyzeTree(ctx, entry, tree, scope)
+	requested := scope
+	if region != nil {
+		requested = DefinitionFacts
+	}
+	facts, err := AnalyzeTree(ctx, entry, tree, requested)
 	if err != nil {
 		return err
+	}
+	if region != nil && facts.HasTagger {
+		var failure *tsparse.Failure
+		facts, failure = facts.navigation(ctx, entry.Name, tree, region)
+		if failure != nil {
+			return failure
+		}
 	}
 	if err := visit(tree, facts); err != nil {
 		return err
@@ -118,7 +144,7 @@ func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, scop
 	return ctx.Err()
 }
 
-func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, src []byte, slot *taggerSlot, scope FactScope, visit func(*gotreesitter.Tree, TreeFacts) error) error {
+func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, src []byte, slot *taggerSlot, scope FactScope, region RegionVisitor, visit func(*gotreesitter.Tree, TreeFacts) error) error {
 	if err := s.parent.Err(); err != nil {
 		return err
 	}
@@ -154,7 +180,7 @@ func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, sr
 	if err := s.parent.Err(); err != nil {
 		return err
 	}
-	if err := w.consume(ctx, entry.Name, slot, scope, visit); err != nil {
+	if err := w.consume(ctx, entry.Name, slot, scope, region, visit); err != nil {
 		return err
 	}
 	return s.parent.Err()
@@ -225,7 +251,7 @@ func (s *analysisScope) drop(key borrowKey, w *borrowWork, size int) {
 	s.mu.Unlock()
 }
 
-func (w *borrowWork) consume(ctx context.Context, name string, slot *taggerSlot, scope FactScope, visit func(*gotreesitter.Tree, TreeFacts) error) error {
+func (w *borrowWork) consume(ctx context.Context, name string, slot *taggerSlot, scope FactScope, region RegionVisitor, visit func(*gotreesitter.Tree, TreeFacts) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -243,11 +269,19 @@ func (w *borrowWork) consume(ctx context.Context, name string, slot *taggerSlot,
 	selected := w.defs
 	if scope == NavigationFacts && selected.HasTagger {
 		if w.nav == nil {
-			facts, failure := selected.navigation(ctx, name, w.tree)
+			facts, failure := selected.navigation(ctx, name, w.tree, region)
 			if failure != nil {
 				return failure
 			}
 			w.nav = &facts
+		} else if region != nil && (name == "html" || name == "vue") {
+			// A prior visitor could not retain the child trees. Run the
+			// canonical region walk on this live host for the new visitor,
+			// including its own syntax health and admission checks.
+			_, child := extractStructuralUnits(ctx, name, w.tree.Language(), w.tree, w.tree.Source(), selected.Definitions, region)
+			if child.failure != nil {
+				return child.failure
+			}
 		}
 		selected = w.nav
 	}

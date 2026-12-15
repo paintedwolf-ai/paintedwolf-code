@@ -29,18 +29,26 @@ func (p *Parser) Version() string {
 
 func (p *Parser) ParseCount() uint64 { return p.parses.Load() }
 
-func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syntax, error) {
+func grammarFor(f graph.File, src []byte) (*grammars.LangEntry, error) {
 	if len(src) > graph.MaxFileBytes {
-		return graph.Syntax{}, graph.ErrLimit
+		return nil, graph.ErrLimit
 	}
 	entry := filekind.GrammarForPath(f.Path)
 	if entry == nil || entry.Name != f.Lang || filekind.LanguageForPath(f.Path) != f.Lang {
-		return graph.Syntax{}, errors.New("unavailable grammar")
+		return nil, errors.New("unavailable grammar")
+	}
+	return entry, nil
+}
+
+func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syntax, error) {
+	entry, err := grammarFor(f, src)
+	if err != nil {
+		return graph.Syntax{}, err
 	}
 	ctx = p.Scope(ctx)
-	r, err := p.project(ctx, *entry, src)
+	r, err := p.project(ctx, *entry, src, 0)
 	if err == nil && f.Lang == "vue" {
-		return p.regions(ctx, src, r)
+		return p.regions(ctx, src, r, nil)
 	}
 	return r, err
 }
@@ -53,35 +61,21 @@ func (p *Parser) Scope(ctx context.Context) context.Context {
 	return p.FreshScope(ctx)
 }
 
+type observerKey struct{ parser *Parser }
+
 // FreshScope starts an independent acquisition for a new authorized generation.
 func (p *Parser) FreshScope(ctx context.Context) context.Context {
-	ctx = tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) { p.parses.Add(1) })
+	if ctx.Value(observerKey{p}) == nil {
+		ctx = tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) { p.parses.Add(1) })
+		ctx = context.WithValue(ctx, observerKey{p}, true)
+	}
 	return repomap.WithAnalysisScope(ctx, p.Version())
 }
 
-func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []byte) (graph.Syntax, error) {
+func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []byte, base int) (graph.Syntax, error) {
 	var out graph.Syntax
 	err := repomap.BorrowFacts(ctx, entry, src, repomap.DefinitionFacts, func(tree *ts.Tree, facts repomap.TreeFacts) error {
-		lang := entry.Language()
-		root := tree.RootNode()
-		if root == nil {
-			return graph.ErrSyntax
-		}
-		out.Malformed = root.HasErrorOrMissing()
-		if entry.Name == "cairo" && out.Malformed && publicModifier(root, src, lang) {
-			out.Malformed = false
-			out.RecoveredPublic = true
-		}
-		if err := walk(ctx, &out, root, lang, entry.Name == "go" || entry.Name == "python"); err != nil {
-			return err
-		}
-		if entry.Name == "yaml" && yamlLostScalar(out.Nodes, src) {
-			out.Malformed = true
-		}
-		for _, s := range facts.Definitions {
-			out.Declarations = append(out.Declarations, graph.Declaration{Name: s.Name, Kind: s.Kind, Start: s.StartByte, End: s.EndByte})
-		}
-		return ctx.Err()
+		return projectTree(ctx, &out, entry.Name, tree, facts, base)
 	})
 	if err != nil {
 		return graph.Syntax{}, err
@@ -89,8 +83,36 @@ func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []by
 	return out, nil
 }
 
+func projectTree(ctx context.Context, out *graph.Syntax, name string, tree *ts.Tree, facts repomap.TreeFacts, base int) error {
+	root := tree.RootNode()
+	if root == nil {
+		return graph.ErrSyntax
+	}
+	lang, src := tree.Language(), tree.Source()
+	out.Malformed = root.HasErrorOrMissing()
+	if name == "cairo" && out.Malformed && publicModifier(root, src, lang) {
+		out.Malformed = false
+		out.RecoveredPublic = true
+	}
+	base += len(facts.Definitions)
+	if err := graph.AdmitSyntax(ctx, base+1); err != nil {
+		return err
+	}
+	if err := walk(ctx, out, root, lang, name == "go" || name == "python", base); err != nil {
+		return err
+	}
+	if name == "yaml" && yamlLostScalar(out.Nodes, src) {
+		out.Malformed = true
+	}
+	out.Declarations = make([]graph.Declaration, 0, len(facts.Definitions))
+	for _, d := range facts.Definitions {
+		out.Declarations = append(out.Declarations, graph.Declaration{Name: d.Name, Kind: d.Kind, Start: d.StartByte, End: d.EndByte})
+	}
+	return ctx.Err()
+}
+
 // Keep stack growth proportional to depth, even for very wide lists.
-func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Language, comments bool) error {
+func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Language, comments bool, base int) error {
 	type cursor struct {
 		n         *ts.Node
 		next, idx int
@@ -121,7 +143,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		if comments && child.Type(lang) == "comment" {
 			if len(out.Comments) == cap(out.Comments) {
 				size := len(out.Comments) + max(8, len(out.Comments)/2)
-				if err := graph.AdmitSyntax(ctx, cap(out.Nodes)+size); err != nil {
+				if err := graph.AdmitSyntax(ctx, base+cap(out.Nodes)+size); err != nil {
 					return err
 				}
 				grown := make([]graph.CommentSpan, len(out.Comments), size)
@@ -139,7 +161,7 @@ func walk(ctx context.Context, out *graph.Syntax, root *ts.Node, lang *ts.Langua
 		}
 		if len(out.Nodes) == cap(out.Nodes) {
 			next := min(graph.MaxNodes, len(out.Nodes)+max(256, len(out.Nodes)/3))
-			if err := graph.AdmitSyntax(ctx, next+cap(out.Comments)); err != nil {
+			if err := graph.AdmitSyntax(ctx, base+next+cap(out.Comments)); err != nil {
 				return err
 			}
 			grown := make([]graph.Node, len(out.Nodes), next)

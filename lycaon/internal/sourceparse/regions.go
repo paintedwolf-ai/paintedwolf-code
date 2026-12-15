@@ -4,18 +4,26 @@ import (
 	"context"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 // Vue embeds source only at CST-delimited script and directive leaves. Keep
 // the original nodes and insert parsed children with parent/file coordinates.
-func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (graph.Syntax, error) {
-	type region struct{ path, field string }
+func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, children *childSyntax) (graph.Syntax, error) {
+	type region struct{ language, field string }
+	held := cap(outer.Nodes) + cap(outer.Comments) + cap(outer.Declarations)
+	if children != nil {
+		held += children.cost
+	}
+	if err := graph.AdmitSyntax(ctx, held+len(outer.Nodes)); err != nil {
+		return graph.Syntax{}, err
+	}
 	leaves := map[int]region{}
 	scoped := make([]bool, len(outer.Nodes))
-	setup := map[int]bool{}
-	languages := map[int]string{}
+	scripts := map[int]repomap.ScriptAttributes{}
+
 	raw := func(i int) string { n := outer.Nodes[i]; return string(src[n.Start:n.End]) }
 	for i, n := range outer.Nodes {
 		if n.Parent < 0 || outer.Nodes[n.Parent].Kind != "start_tag" {
@@ -25,19 +33,12 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (g
 		if element < 0 {
 			continue
 		}
-		switch n.Kind {
-		case "attribute":
-			if outer.Nodes[element].Kind != "script_element" {
-				continue
-			}
-			key, value, _ := strings.Cut(raw(i), "=")
-			switch strings.TrimSpace(key) {
-			case "setup":
-				setup[element] = true
-			case "lang":
-				languages[element] = strings.Trim(strings.TrimSpace(value), "'\"")
-			}
-		case "directive_attribute":
+		if (n.Kind == "attribute" || n.Kind == "directive_attribute") && outer.Nodes[element].Kind == "script_element" {
+			attrs := scripts[element]
+			attrs.Add(raw(i))
+			scripts[element] = attrs
+		}
+		if n.Kind == "directive_attribute" {
 			directive := raw(i)
 			if strings.HasPrefix(directive, "v-slot") || strings.HasPrefix(directive, "v-for") || strings.HasPrefix(directive, "#") {
 				scoped[element] = true
@@ -50,15 +51,15 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (g
 		}
 		switch n.Kind {
 		case "raw_text":
-			if !setup[n.Parent] {
+			attrs := scripts[n.Parent]
+			if !attrs.Setup() {
 				continue
 			}
-			switch languages[n.Parent] {
-			case "", "js":
-				leaves[i] = region{"region.js", "script_setup"}
-			case "ts":
-				leaves[i] = region{"region.ts", "script_setup"}
+			language := attrs.Language()
+			if language == "" {
+				return graph.Syntax{}, graph.ErrSyntax
 			}
+			leaves[i] = region{language, "script_setup"}
 		case "attribute_value":
 			value := n.Parent
 			if outer.Nodes[value].Kind == "quoted_attribute_value" {
@@ -78,7 +79,7 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (g
 					break
 				}
 			}
-			leaves[i] = region{"region.js", field}
+			leaves[i] = region{"javascript", field}
 		}
 	}
 	if len(leaves) == 0 {
@@ -87,7 +88,38 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (g
 	if len(leaves) > 256 {
 		return graph.Syntax{}, graph.ErrLimit
 	}
-	out := graph.Syntax{Malformed: outer.Malformed, Declarations: append([]graph.Declaration(nil), outer.Declarations...)}
+	parsedLeaves := make(map[int]graph.Syntax, len(leaves))
+	nodes, decls := len(outer.Nodes), len(outer.Declarations)
+	for i, n := range outer.Nodes {
+		region, ok := leaves[i]
+		if !ok {
+			continue
+		}
+		grammar := grammars.DetectLanguageByName(region.language)
+		if grammar == nil {
+			return graph.Syntax{}, graph.ErrSyntax
+		}
+		parsed, ok := children.take(n.Start, n.End, grammar.Name)
+		if !ok {
+			if children != nil && region.field == "script_setup" {
+				return graph.Syntax{}, graph.ErrSyntax
+			}
+			var err error
+			parsed, err = p.project(ctx, *grammar, src[n.Start:n.End], held+len(outer.Nodes))
+			if err != nil {
+				return graph.Syntax{}, err
+			}
+			held += cap(parsed.Nodes) + cap(parsed.Comments) + cap(parsed.Declarations)
+		}
+		parsedLeaves[i] = parsed
+		nodes += len(parsed.Nodes)
+		decls += len(parsed.Declarations)
+	}
+	if err := graph.AdmitSyntax(ctx, held+len(outer.Nodes)+nodes+decls); err != nil {
+		return graph.Syntax{}, err
+	}
+	out := graph.Syntax{Malformed: outer.Malformed, Nodes: make([]graph.Node, 0, nodes), Declarations: make([]graph.Declaration, len(outer.Declarations), decls)}
+	copy(out.Declarations, outer.Declarations)
 	positions := make([]int, len(outer.Nodes))
 	for i, n := range outer.Nodes {
 		if n.Parent >= 0 {
@@ -95,21 +127,11 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax) (g
 		}
 		positions[i] = len(out.Nodes)
 		out.Nodes = append(out.Nodes, n)
-		region, ok := leaves[i]
+		parsed, ok := parsedLeaves[i]
 		if !ok {
 			continue
 		}
-		grammar := filekind.GrammarForPath(region.path)
-		if grammar == nil {
-			return graph.Syntax{}, graph.ErrSyntax
-		}
-		parsed, err := p.project(ctx, *grammar, src[n.Start:n.End])
-		if err != nil {
-			return graph.Syntax{}, err
-		}
-		if err := graph.AdmitSyntax(ctx, len(out.Nodes)+len(outer.Nodes)-i-1+len(parsed.Nodes)); err != nil {
-			return graph.Syntax{}, err
-		}
+		region := leaves[i]
 		out.Malformed = out.Malformed || parsed.Malformed
 		base := len(out.Nodes)
 		for _, child := range parsed.Nodes {

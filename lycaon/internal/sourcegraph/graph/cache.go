@@ -25,11 +25,12 @@ type entry struct {
 	refs    int
 }
 type work struct {
-	done   chan struct{}
-	cancel context.CancelFunc
-	users  int
-	item   *entry
-	err    error
+	done      chan struct{}
+	ownerDone <-chan struct{}
+	cancel    context.CancelFunc
+	users     int
+	item      *entry
+	err       error
 }
 
 // Cache shares immutable syntax only. Import bindings, negative lookups and
@@ -98,6 +99,31 @@ func (e *entry) drop() {
 }
 
 func (c *Cache) get(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, error) {
+	id := v.Identity()
+	item, err := c.acquire(ctx, k, p, v, transient)
+	if !errors.Is(err, errOwnerCanceled) {
+		return item, err
+	}
+	// The initiating reader's analysis scope ended while a different
+	// authorized reader was waiting. Reacquire once using that reader's
+	// context, its own view and a new file validation and digest check.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if id != v.Identity() || id.RootID != k.root || id.Visibility != k.visibility || p.Version() != k.parser {
+		return nil, ErrRevoked
+	}
+	if err := v.Validate(ctx); err != nil {
+		return nil, err
+	}
+	item, err = c.acquire(ctx, k, p, v, transient)
+	if errors.Is(err, errOwnerCanceled) {
+		return nil, errParse
+	}
+	return item, err
+}
+
+func (c *Cache) acquire(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -123,7 +149,7 @@ func (c *Cache) get(ctx context.Context, k key, p Parser, v View, transient rela
 	switch {
 	case hit != nil:
 	case w != nil:
-		hit, err = c.wait(ctx, k, w)
+		hit, err = c.wait(ctx, k, w, true)
 	default:
 		hit, err = c.read(ctx, k, p, v, transient)
 	}
@@ -149,23 +175,9 @@ func (c *Cache) get(ctx context.Context, k key, p Parser, v View, transient rela
 // Read through the caller's view. Transfer only immutable bytes and the
 // allocation reservation to shared work, never an editor lease or path.
 func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient relation.Budget) (*entry, error) {
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case c.slots <- struct{}{}:
-	}
-	free, err := c.reserveTransient(ctx, k.root, parseBytes(k.file.Size), transient)
+	a, done, err := c.reserveProjection(ctx, k.root, k.file.Size, transient)
 	if err != nil {
-		<-c.slots
 		return nil, err
-	}
-	a := &arena{cache: c, root: k.root, external: transient, nodes: initialNodes(k.file.Size)}
-	done := func() {
-		for _, release := range a.releases {
-			release()
-		}
-		free()
-		<-c.slots
 	}
 	data, err := v.Read(ctx, k.file)
 	if err != nil {
@@ -193,9 +205,10 @@ func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient rel
 		return item, nil
 	}
 	w := c.pending[k]
+	joined := w != nil
 	if w == nil {
 		shared, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		w = &work{done: make(chan struct{}), cancel: cancel}
+		w = &work{ownerDone: ctx.Done(), done: make(chan struct{}), cancel: cancel}
 		c.pending[k] = w
 		c.stats.Misses++
 		go c.run(context.WithValue(shared, projectionKey{}, a), k, w, p, append([]byte(nil), data...), done)
@@ -205,12 +218,20 @@ func (c *Cache) read(ctx context.Context, k key, p Parser, v View, transient rel
 	}
 	w.users++
 	c.mu.Unlock()
-	return c.wait(ctx, k, w)
+	return c.wait(ctx, k, w, joined)
 }
 
-func (c *Cache) wait(ctx context.Context, k key, w *work) (*entry, error) {
+func (c *Cache) wait(ctx context.Context, k key, w *work, joined bool) (*entry, error) {
 	select {
 	case <-w.done:
+		if errors.Is(w.err, errOwnerCanceled) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if !joined {
+				return nil, errParse
+			}
+		}
 		return w.item, w.err
 	case <-ctx.Done():
 		c.mu.Lock()
@@ -236,6 +257,14 @@ func (c *Cache) run(ctx context.Context, k key, w *work, p Parser, data []byte, 
 	defer close(w.done)
 	defer done()
 	u, err := parseUnit(ctx, k, p, data)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		select {
+		case <-w.ownerDone:
+			err = errOwnerCanceled
+		default:
+			err = errParse
+		}
+	}
 	var release func()
 	if err == nil {
 		release, err = c.reserveResult(ctx, k.root, u)
@@ -302,6 +331,7 @@ func (c *Cache) discard(root string) {
 	}
 }
 
+var errOwnerCanceled = errors.New("source parse owner canceled")
 var errParse = errors.New("source parse unavailable")
 
 func parseUnit(ctx context.Context, k key, p Parser, data []byte) (*unit, error) {
@@ -311,6 +341,9 @@ func parseUnit(ctx context.Context, k key, p Parser, data []byte) (*unit, error)
 	}
 	if p.Version() != k.parser {
 		return nil, ErrRevoked
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
 	}
 	if errors.Is(err, ErrLimit) {
 		return nil, ErrLimit
