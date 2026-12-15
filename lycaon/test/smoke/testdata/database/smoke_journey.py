@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import signal
 import subprocess
 import sys
 import time
@@ -63,7 +64,7 @@ class Script:
                     self.content = str(msg.get("content"))
         return reply(request, delta, reason)
 
-    def command(self, client, session, command, evidence, *, tool="command"):
+    def command(self, client, session, command, evidence, *, tool="command", expected_status=0):
         self.args = dict(command=command) if tool == "command" else dict(code=command)
         self.tool = tool
         self.operands = set()
@@ -76,13 +77,13 @@ class Script:
         # The invoking harness owns cancellation and its deadlock guard.
         while True:
             state = client.request("/v1/sessions/" + session)
-            if state["status"] == "idle":
-                with closing(sqlite3.connect(client.store.as_uri() + "?mode=ro", uri=True)) as db:
-                    terminal = db.execute("SELECT status,error_code FROM prompt_submissions WHERE session_id=? AND id=?",
-                                          (session, submission["operation_id"])).fetchone()
-                if terminal and terminal[0] not in ("queued", "running"):
-                    require(terminal[0] == "complete", f"failed submission {terminal}")
-                    break
+            require(state["status"] in ("idle", "preparing", "busy"), "session failed")
+            with closing(sqlite3.connect(client.store.as_uri() + "?mode=ro", uri=True)) as db:
+                terminal = db.execute("SELECT status,error_code FROM prompt_submissions WHERE session_id=? AND id=?",
+                                      (session, submission["operation_id"])).fetchone()
+            require(terminal and terminal[0] in ("complete", "queued", "running"), f"failed submission {terminal}")
+            if terminal[0] == "complete" and state["status"] == "idle":
+                break
             time.sleep(.15)
         require(self.content is not None and state["status"] == "idle", f"undelivered call offered={self.call is None} status={state['status']}")
         with closing(sqlite3.connect(client.store.as_uri() + "?mode=ro", uri=True)) as db:
@@ -107,7 +108,9 @@ class Script:
         if evidence is None:
             require(status != 0 and result.get("outcome") in {"error", "rejected"}, "missing refusal")
         else:
-            require(status == 0 and result.get("outcome") == "completed", "failed command")
+            outcome = "completed" if expected_status == 0 else "error"
+            require(status == expected_status and result.get("outcome") == outcome,
+                    f"unexpected status={status} outcome={result.get('outcome')} settled={bool(receipt.get('settled_at'))}")
             require(bool(re.search(r"(?:(?<![A-Za-z0-9_:])|\\n)" + re.escape(evidence) + r"(?![A-Za-z0-9_:])", self.content)),
                     "missing " + evidence)
         print("verified model delivery", evidence, status, flush=True)
@@ -377,7 +380,13 @@ def peers(script, client, session, databases, url, root):
             raise AssertionError("reattachment revived proposal")
 
 
+def terminate(_signum, _frame):
+    # Unwind the running sidecar context on CI shutdown.
+    raise SystemExit("database qualification terminated")
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
     exe = Path(sys.argv[1]).resolve(strict=True)
     root = Path(sys.argv[2]).resolve(strict=True)
     core = Path(os.environ["LYCAON_DOCUMENT_CORE_BINARY"]).resolve(strict=True)
