@@ -50,6 +50,7 @@ func isRejectCode(err error, code string) bool {
 }
 
 func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
+	recordGate(t, true)
 	var hits atomic.Int32
 	longBody := strings.Repeat("line-of-extracted-document-content\n", 400)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
