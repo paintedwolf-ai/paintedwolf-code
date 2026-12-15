@@ -126,6 +126,7 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	testutil.FailErr(t, "create fixture approval store", err)
 	authority := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	ruleGate := authority.(*settings.RuleApprovalGate)
+	t.Cleanup(ruleGate.Close)
 	writeRT := approvalstate.NewSandboxPathGrantRuntime()
 	writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
 	readRT := approvalstate.NewSandboxPathGrantRuntime()
