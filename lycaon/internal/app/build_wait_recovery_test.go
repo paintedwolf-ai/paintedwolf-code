@@ -430,7 +430,7 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 		"invocation_id": "inv-interrupted-a",
 		"dest_rel":      "interrupted.txt",
 		"display_path":  "@scratch/interrupted.txt",
-		"staged_rel":    ".pw-export-stage/deadbeef.tmp",
+		"staged_rel":    scratchexport.InternalDirName + "/stage/interrupted-a.tmp",
 		"staged_stat":   fileVersion,
 		"format":        "text",
 		"bytes":         len(payload),
@@ -513,13 +513,16 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 		t.Fatalf("quota available = %d, want %d", availAfterFirst, 1024-int64(len(payload)))
 	}
 
-	// Re-running recovery must NOT double-charge quota!
-	_, err = exportSvc.Recover(ctx, metaA, scratchA, "sess-a")
-	testutil.FailErr(t, "second Recover", err)
+	// Re-running production PhaseServe boot recovery must NOT double-charge quota!
+	secondBoot, err := reg.Run(ctx, bootrecovery.PhaseServe)
+	testutil.FailErr(t, "second bootrecovery Run PhaseServe", err)
+	if degraded := secondBoot.Degraded(); len(degraded) != 0 {
+		t.Fatalf("degraded outcomes on second boot recovery: %+v", degraded)
+	}
 	availAfterSecond, err := quota.Available(ctx, "sess-a")
-	testutil.FailErr(t, "quota after second recovery", err)
+	testutil.FailErr(t, "quota after second boot recovery", err)
 	if availAfterSecond != availAfterFirst {
-		t.Fatalf("repeated recovery double-charged quota: first=%d second=%d", availAfterFirst, availAfterSecond)
+		t.Fatalf("repeated boot recovery double-charged quota: first=%d second=%d", availAfterFirst, availAfterSecond)
 	}
 
 	// Zero cross-session effects: sess-b file untouched.
