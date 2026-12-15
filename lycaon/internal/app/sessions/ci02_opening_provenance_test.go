@@ -467,11 +467,11 @@ func TestCI02WatchedNestedAndCuratedBoundaryWritesPreserveCatalogGeometry(t *tes
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sharedBefore := repochange.CurrentEpoch(root)
-			credBefore := repochange.CurrentCredentialEpoch(root)
+			credBefore := repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root))
 			testutil.FailErr(t, "rotate "+tc.rel, os.WriteFile(filepath.Join(root, filepath.FromSlash(tc.rel)), []byte("SECRET="+tc.rotated+"\n"), 0o600))
 
 			testutil.WaitFor(t, "credential stream observes "+tc.rel, func() bool {
-				return !repochange.CredentialEpochCurrent(root, credBefore)
+				return !repochange.CredentialEpochCurrentByKey(repochange.PhysicalKey(root), credBefore)
 			})
 			testutil.FailErr(t, "await after "+tc.rel+" write", awaitCredentials(t.Context(), files))
 			if !activeCredentialSecrets(files, "proj-1")[tc.rotated] {

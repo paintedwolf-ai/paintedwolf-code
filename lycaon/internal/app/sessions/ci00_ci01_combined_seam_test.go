@@ -121,10 +121,10 @@ func (f *dualStreamSeamFixture) exerciseCoincideAndDiverge(t *testing.T) (coinci
 	// 1. Align both streams to the same numeric epoch so they explicitly coincide,
 	// without writing to disk (avoiding live watcher double-delivery).
 	sharedNow := repochange.CurrentEpoch(f.root).Value
-	credNow := repochange.CurrentCredentialEpoch(f.root).Value
+	credNow := repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(f.root)).Value
 	for credNow < sharedNow {
 		f.notifyCred()
-		credNow = repochange.CurrentCredentialEpoch(f.root).Value
+		credNow = repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(f.root)).Value
 	}
 	for sharedNow < credNow {
 		f.notifyShared()
@@ -133,7 +133,7 @@ func (f *dualStreamSeamFixture) exerciseCoincideAndDiverge(t *testing.T) (coinci
 	f.awaitCall(t, "settle aligned baseline", "call-det-align")
 
 	coincideShared := repochange.CurrentEpoch(f.root).Value
-	coincideCred = repochange.CurrentCredentialEpoch(f.root).Value
+	coincideCred = repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(f.root)).Value
 	if coincideShared != coincideCred {
 		t.Fatalf("expected coinciding epoch values, shared=%d cred=%d", coincideShared, coincideCred)
 	}
@@ -149,7 +149,7 @@ func (f *dualStreamSeamFixture) exerciseCoincideAndDiverge(t *testing.T) (coinci
 	}
 	f.awaitCall(t, "await shared divergence", "call-det-diverge")
 	divergedShared := repochange.CurrentEpoch(f.root).Value
-	divergedCred = repochange.CurrentCredentialEpoch(f.root).Value
+	divergedCred = repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(f.root)).Value
 	if divergedShared == divergedCred {
 		t.Fatalf("expected diverged epoch sequences, both=%d", divergedShared)
 	}
@@ -207,7 +207,7 @@ func (f *dualStreamSeamFixture) exerciseCredentialGap(t *testing.T) (sharedBefor
 	// 4. Inject an actual credential gap alongside a shared event and verify the
 	// full repair preserves trigger_stream="credential" AND both validation cuts.
 	sharedBeforeGap = repochange.CurrentEpoch(f.root).Value
-	credBeforeGap = repochange.CurrentCredentialEpoch(f.root).Value
+	credBeforeGap = repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(f.root)).Value
 	repochange.AdvanceCredentialEpoch(f.root) // unpublished gap on credential stream
 	f.notifyCred()
 	f.notifyShared()
@@ -310,18 +310,18 @@ func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
 		ProjectID: "proj-1", SessionID: "sess-native-seam", CallID: "call-native-1", Role: string(observability.CallRoleCoordinator),
 	}))
 
-	credBefore := repochange.CurrentCredentialEpoch(root).Value
+	credBefore := repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root)).Value
 	// Real filesystem write ONLY — zero synthetic NotifyCredential calls.
 	testutil.FailErr(t, "rotate build env natively", os.WriteFile(envPath, []byte("TOKEN=native-seam-after-2222\n"), 0o600))
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if repochange.CurrentCredentialEpoch(root).Value > credBefore {
+		if repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root)).Value > credBefore {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if repochange.CurrentCredentialEpoch(root).Value <= credBefore {
+	if repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root)).Value <= credBefore {
 		t.Fatalf("native boundary rotation did not advance credential epoch (remained %d)", credBefore)
 	}
 
