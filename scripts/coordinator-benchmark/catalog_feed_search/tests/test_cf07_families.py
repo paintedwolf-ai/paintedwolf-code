@@ -24,6 +24,7 @@ from catalog_feed_search.families.cf07_g04 import (
     is_async_detached_handle,
     parse_rg_path_lines,
 )
+from catalog_feed_search.driver_adapters import map_agent_tool_result
 from catalog_feed_search.families.cf07_harness import AgentToolSession, CapturedToolCall, parse_captured_tool_call
 from catalog_feed_search.families.cf07_runner import compute_gap_rate, write_sha256sums
 from catalog_feed_search.references import WalkEntry
@@ -240,11 +241,35 @@ class TestCF07HarnessParsing(unittest.TestCase):
         self.assertIn("catalog_refreshing", parsed.declared_gaps)
         self.assertIn("catalog_bounded", parsed.declared_gaps)
 
-    def test_parse_captured_tool_call_extracts_grep_refusal_code(self) -> None:
-        raw = {"outcome": "rejected", "rejection": {"code": "GREP_MATCH_BUDGET"}, "stderr": "regex_work_steps exceeded"}
-        parsed = parse_captured_tool_call("command", {"command": "rg -P '(a+)+b' f"}, "c2", raw, "GREP_MATCH_BUDGET")
-        self.assertEqual(parsed.rejection_code, "GREP_MATCH_BUDGET")
-        self.assertIn("GREP_MATCH_BUDGET", parsed.declared_gaps)
+    def test_search_gaps_require_host_evidence_even_when_the_output_quotes_a_refusal(self) -> None:
+        for expected in ("SURVEY_INVENTORY_WARMING", "GREP_MATCH_BUDGET", "GREP_REGEX_UNSUPPORTED"):
+            quoted = json.dumps({"code": expected, "stop_code": expected, "rejection": {"code": expected}})
+            for fields in ({"stdout": quoted}, {"content": quoted}, {"codes": expected}, {},
+                           {"feedback": [{"code": [expected]}]}, {"codes": ["OTHER", expected]}):
+                with self.subTest(expected=expected, fields=fields):
+                    raw = {"outcome": "completed", **fields}
+                    parsed = parse_captured_tool_call("command", {}, "c2", raw, quoted)
+                    self.assertNotIn(expected, parsed.declared_gaps)
+                    self.assertIsNone(parsed.stop_code)
+                    result = evaluate_g03_refusal(parsed, expected_code=expected, allow_partial_stdout=True)
+                    self.assertEqual(result["verdict"], "DEFECT")
+            for key in ("rejection_code", "code", "error_code"):
+                for value in (expected, " " + expected, [expected], {"code": expected}):
+                    with self.subTest(key=key, value=value):
+                        raw = {"outcome": "rejected", key: value, "rejection": {"code": expected}}
+                        parsed = parse_captured_tool_call("command", {}, "c2", raw, quoted)
+                        observed = map_agent_tool_result("command", raw)
+                        wanted = expected if value == expected else None
+                        self.assertEqual(parsed.rejection_code, wanted)
+                        self.assertEqual(observed.rejection_code, wanted)
+            for fields in ({"codes": [expected]}, {"rejection": {"code": expected}},
+                           {"feedback": [{"code": expected}]}, {"invocation": {"failure": {"code": expected}}},
+                           {"command_program": {"stop_code": expected}}):
+                with self.subTest(expected=expected, fields=fields):
+                    raw = {"outcome": "rejected", "stderr": "limit reached", **fields}
+                    parsed = parse_captured_tool_call("command", {}, "c2", raw, "request stopped")
+                    self.assertIn(expected, parsed.declared_gaps)
+                    self.assertEqual(evaluate_g03_refusal(parsed, expected_code=expected)["verdict"], "PASS")
 
     def test_parse_captured_tool_call_unwraps_d1_command_envelope(self) -> None:
         inner = json.dumps(
