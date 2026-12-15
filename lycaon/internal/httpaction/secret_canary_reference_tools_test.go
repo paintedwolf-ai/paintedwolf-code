@@ -377,12 +377,22 @@ func runCanaryHarnessCall(
 		if env.Record == nil || env.Record.View != "job.output" {
 			t.Fatalf("recall record = %+v, want view job.output", env.Record)
 		}
-		dataMap, ok := env.Record.Data.(map[string]any)
-		if !ok || dataMap["handle"] != jobs[0].ProcessID {
-			t.Fatalf("recall record data = %+v, want handle %q", env.Record.Data, jobs[0].ProcessID)
+		rawData, marshalErr := json.Marshal(env.Record.Data)
+		testutil.FailErr(t, "marshal recall job.output data", marshalErr)
+		var delivered struct {
+			Handle string                  `json:"handle"`
+			Chunks []bgprocess.OutputChunk `json:"chunks"`
 		}
-		if outputText, _ := dataMap["output"].(string); strings.TrimSpace(outputText) == "" {
-			t.Fatalf("recall record data missing non-empty output: %+v", dataMap)
+		testutil.FailErr(t, "decode recall job.output data", json.Unmarshal(rawData, &delivered))
+		if delivered.Handle != jobs[0].ProcessID {
+			t.Fatalf("recall record handle = %q, want %q", delivered.Handle, jobs[0].ProcessID)
+		}
+		var stream strings.Builder
+		for _, chunk := range delivered.Chunks {
+			stream.WriteString(chunk.Text)
+		}
+		if !strings.Contains(stream.String(), "plain=") {
+			t.Fatalf("recall job.output chunks missing expected stream marker: %+v", delivered.Chunks)
 		}
 	}
 	if err != nil && toolrejection.AsToolReject(err) == nil && !strings.HasPrefix(tool, "mcp_") {
