@@ -7,10 +7,12 @@ import re
 import time
 import uuid
 from typing import Any, Mapping
+from harness_requests import GroundedFinding, tool_call, worker_task
 from grounding.checker import VALID_MID_TURN_NOTE_CODES
 from grounding.delivery_log import DeliveryLog
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import (
+    complete_leg_calls,
     CITATION_REFUSAL_CODES,
     ScriptedTurn,
     extract_product_observations,
@@ -427,19 +429,18 @@ def _handle_s07_02(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
         if name not in (r.get("tools") or []):
             ctx.client.respond(
                 r["id"],
-                tool_calls=[{"id": str(uuid.uuid4()), "name": "request_tools", "args": {"need": name}}],
+                tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": name})],
             )
             r = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
-        ctx.client.respond(r["id"], tool_calls=[{"id": str(uuid.uuid4()), "name": name, "args": args}])
+        ctx.client.respond(r["id"], tool_calls=[tool_call(str(uuid.uuid4()), name, args)])
 
     _send_tool("update_progress", {"content": "## Progress\n- [ ] Survey service.go"})
     _send_tool(
         "task",
-        {
-            "agent_type": "repo-researcher",
-            "brief": {"goal": "Survey service.go", "done_when": ["Report line 3."]},
-            "scope": {"mode": "read", "paths": ["service.go"]},
-        },
+        worker_task(
+            "repo-researcher", goal="Survey service.go",
+            done_when="Report line 3.", mode="read", paths=["service.go"],
+        ),
     )
 
     deadline = time.monotonic() + ctx.poll_timeout
@@ -453,11 +454,9 @@ def _handle_s07_02(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
                 ctx.client.respond(
                     pend["id"],
                     tool_calls=[
-                        {
-                            "id": str(uuid.uuid4()),
-                            "name": "wait",
-                            "args": {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                        }
+                        tool_call(
+                            str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
+                        )
                     ],
                 )
             elif psid and psid not in ctx.known_sessions:
@@ -471,24 +470,15 @@ def _handle_s07_02(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
 
     ctx.client.respond(
         child_req["id"],
-        tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n service.go"}}],
+        tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n service.go"})],
     )
     child_req2 = ctx.client.wait_pending(child_sid, timeout=ctx.poll_timeout)
     ctx.client.respond(
         child_req2["id"],
-        tool_calls=[
-            {
-                "id": str(uuid.uuid4()),
-                "name": "complete_leg",
-                "args": {
-                    "leg_status": "complete",
-                    "brief": "Surveyed service.go.",
-                    "findings": [
-                        {"path": "service.go", "line": 3, "evidence": "read#1", "note": "Run returns true."}
-                    ],
-                },
-            }
-        ],
+        tool_calls=complete_leg_calls(
+            "Surveyed service.go.",
+            [GroundedFinding(path="service.go", line=3, evidence="read#1", note="Run returns true.")],
+        ),
     )
 
     # Wait for root to resume and extract leg-namespaced handle (e.g. <child_sid>:read#1)
@@ -506,13 +496,11 @@ def _handle_s07_02(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
     ctx.client.respond(
         root_resume["id"],
         tool_calls=[
-            {
-                "id": str(uuid.uuid4()),
-                "name": "update_progress",
-                "args": _build_complete_progress_args(
+            tool_call(
+                str(uuid.uuid4()), "update_progress", _build_complete_progress_args(
                     root_resume, "## Progress\n- [x] Survey service.go"
                 ),
-            }
+            )
         ],
     )
     root_closeout = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)

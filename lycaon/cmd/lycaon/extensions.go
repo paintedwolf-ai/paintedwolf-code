@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/theme"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func runExtensions(ctx context.Context, args []string) error {
@@ -757,12 +758,16 @@ func printPackageChanges(changes []extpacks.PackageChange) {
 	}
 	for _, c := range changes {
 		switch c.Kind {
-		case "added":
+		case api.ExtensionPackageChangeKindAdded:
 			fmt.Printf("  + %s %s\n", c.PackID, c.CandidateVersion)
-		case "removed":
+		case api.ExtensionPackageChangeKindRemoved:
 			fmt.Printf("  - %s %s\n", c.PackID, c.CurrentVersion)
-		default:
+		case api.ExtensionPackageChangeKindUnchanged:
+			fmt.Printf("  = %s %s\n", c.PackID, c.CurrentVersion)
+		case api.ExtensionPackageChangeKindUpgraded, api.ExtensionPackageChangeKindDowngraded, api.ExtensionPackageChangeKindRevised:
 			fmt.Printf("  ~ %s %s → %s\n", c.PackID, c.CurrentVersion, c.CandidateVersion)
+		default:
+			fmt.Printf("  ? %s (unknown change %q)\n", c.PackID, c.Kind)
 		}
 	}
 }

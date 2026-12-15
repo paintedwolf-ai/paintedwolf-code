@@ -155,16 +155,17 @@ func assertPythonProgramReceipt(t *testing.T, rec *httptest.ResponseRecorder, st
 	if execution.Owner != "python" || execution.ParentExecutionID != "call-1" || execution.ProgramID != page.Program.ID {
 		t.Fatalf("Python execution lost its causal identity: %+v", execution)
 	}
-	if !slices.Contains(wire.AllCommandExecutionStateValues(), execution.State) ||
+	if !slices.Contains(wire.AllCommandActivityStateValues(), event.State) ||
+		!slices.Contains(wire.AllCommandExecutionStateValues(), execution.State) ||
 		!slices.Contains(wire.AllCommandProgramProgressStateValues(), page.Program.ProgressState) {
 		t.Fatalf("Python receipt carries an undeclared state: %+v", page)
 	}
 	if state == wire.CommandProgramStateCompleted {
-		if *page.Program.StatusCode != 0 || event.ID != "publication-1" || event.Subject != "report.txt" ||
+		if event.Phase != wire.CommandActivityPhaseMutate || *page.Program.StatusCode != 0 || event.ID != "publication-1" || event.Subject != "report.txt" ||
 			!execution.OwnerStarted || !execution.OwnerInvoked || event.CompletedEffects != 1 {
 			t.Fatalf("expected a committed publication and observed owner: %+v", page)
 		}
-	} else if *page.Program.StatusCode != 1 || page.Program.StopCode != string(pythonruntime.StopEffectNotAllowed) ||
+	} else if event.Phase != "" || *page.Program.StatusCode != 1 || page.Program.StopCode != string(pythonruntime.StopEffectNotAllowed) ||
 		event.ID != "refused-open" || event.Subject != "restricted.txt" || execution.OwnerStarted || execution.OwnerInvoked {
 		t.Fatalf("refused operation reported host activity or lost its refusal: %+v", page)
 	}

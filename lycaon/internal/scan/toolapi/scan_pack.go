@@ -205,6 +205,8 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 				errMsg = rec.Error
 			}
 		case api.CodeScanStatusComplete:
+		case api.CodeScanStatusPending, api.CodeScanStatusRunning:
+			anyRunning = true
 		default:
 			anyRunning = true
 		}

@@ -228,6 +228,15 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 			if errMsg == "" {
 				errMsg = strings.TrimSpace(s.Error)
 			}
+		case api.CodeScanStatusPending, api.CodeScanStatusRunning:
+			engine := strings.TrimSpace(s.ScannerID)
+			if engine == "" {
+				engine = scanCategoryLabel(s.Categories)
+			}
+			enginesPending = append(enginesPending, engine)
+			if s.SourceSnapshotID == api.SourceSnapshotWarming {
+				warming = true
+			}
 		default:
 			engine := strings.TrimSpace(s.ScannerID)
 			if engine == "" {

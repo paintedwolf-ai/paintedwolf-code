@@ -52,12 +52,10 @@ func durableTurnOrigin(sess *api.Session, in promptinput.Input) store.TurnOrigin
 	if in.HostSignal == nil {
 		return store.TurnOriginUser
 	}
-	switch in.HostSignal.Kind {
-	case api.MessageKindHostLoopWake:
+	if in.HostSignal.Kind == api.MessageKindHostLoopWake {
 		return store.TurnOriginLoopWake
-	default:
-		return store.TurnOriginGroundingRetry
 	}
+	return store.TurnOriginGroundingRetry
 }
 
 func FinalizingCheckpoint(sessionID, messageID, finalOutputID string) (string, error) {

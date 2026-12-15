@@ -66,6 +66,7 @@ func (p *Provider) WithAdaptiveOrchestrationEffort(effort string) *Provider {
 // WithPromptCache sets the provider's prompt-cache policy.
 func (p *Provider) WithPromptCache(policy providerprofile.PromptCachePolicy) *Provider {
 	p.profile.PromptCache = policy
+	p.profile.ModelIDNamespace = policy.ModelIDNamespace
 	return p
 }
 
@@ -78,11 +79,12 @@ func (p *Provider) Prepare(req modelcall.CompletionRequest, stream bool) Request
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
 	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	proj := providerwire.ProjectPromptCache(req, p.profile.PromptCache, entry.EffectiveCapabilities())
+	rules := req.EffectiveCatalogRules()
+	proj := providerwire.ProjectPromptCacheWith(rules, req, p.profile.PromptCache, entry.EffectiveCapabilities())
 	breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
-	system, messages := ProjectMessages(req.Messages, breakpoints, vision, req.Debug.SessionID, p.id, model)
+	system, messages := ProjectMessagesWith(rules, req.Messages, breakpoints, vision, req.Debug.SessionID, p.id, model)
 
-	out := p.resolveRequestControls(req, model)
+	out := p.resolveRequestControlsWith(rules, req, model)
 	out.System = system
 	out.Messages = messages
 	out.Stream = stream

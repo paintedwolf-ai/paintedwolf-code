@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -31,8 +32,13 @@ func ledgerFactsFor(finding api.SecurityFinding) (ledgerRowFacts, error) {
 		return ledgerRowFacts{}, err
 	}
 	level := finding.Level
-	if level == "" {
+	switch level {
+	case api.FindingLevelCritical, api.FindingLevelHigh, api.FindingLevelMedium,
+		api.FindingLevelLow, api.FindingLevelInfo, api.FindingLevelUnknown:
+	case "":
 		level = api.FindingLevelUnknown
+	default:
+		return ledgerRowFacts{}, fmt.Errorf("finding %q has unknown severity level %q", finding.RuleID, level)
 	}
 	uri, line := primaryLocation(finding)
 	facts := ledgerRowFacts{

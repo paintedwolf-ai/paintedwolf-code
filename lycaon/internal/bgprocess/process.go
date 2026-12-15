@@ -86,13 +86,12 @@ func (p *Process) settledActivityLocked() *api.BackgroundProcessActivity {
 	}
 	// A process no program settled is judged by its exit alone.
 	state := p.activityState
-	if state == "" {
-		state = api.CommandActivityStateCompleted
-		if p.failure != nil || p.exitCode != 0 {
-			state = api.CommandActivityStateFailed
-		}
-	}
 	switch state {
+	case "":
+		if p.failure != nil || p.exitCode != 0 {
+			return &api.BackgroundProcessActivity{State: api.CommandActivityStateFailed, Outcome: fmt.Sprintf("Failed · exit %d", p.exitCode)}
+		}
+		return &api.BackgroundProcessActivity{State: api.CommandActivityStateCompleted, Outcome: fmt.Sprintf("Completed · exit %d", p.exitCode)}
 	case api.CommandActivityStateRefused:
 		return &api.BackgroundProcessActivity{State: state, Outcome: "Refused"}
 	case api.CommandActivityStateInterrupted:
@@ -101,9 +100,9 @@ func (p *Process) settledActivityLocked() *api.BackgroundProcessActivity {
 		return &api.BackgroundProcessActivity{State: state, Outcome: fmt.Sprintf("Failed · exit %d", p.exitCode)}
 	case api.CommandActivityStateCompleted:
 		return &api.BackgroundProcessActivity{State: state, Outcome: fmt.Sprintf("Completed · exit %d", p.exitCode)}
-	default:
-		return &api.BackgroundProcessActivity{State: api.CommandActivityStateUnknown, Outcome: "Outcome unknown"}
+	case api.CommandActivityStateRunning, api.CommandActivityStateWaiting, api.CommandActivityStateUnknown:
 	}
+	return &api.BackgroundProcessActivity{State: api.CommandActivityStateUnknown, Outcome: "Outcome unknown"}
 }
 
 type processIOState struct {

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 )
 
 // LanguageCatalog is a fresh snapshot of the versioned contract, not execution authority.
@@ -63,7 +65,8 @@ type CommandSpecification struct {
 	Encoding             string              `json:"encoding"`
 	Statuses             map[string]string   `json:"statuses"`
 	Effects              []EffectRequirement `json:"effects"`
-	PlatformCapabilities []string            `json:"platform_capabilities"`
+	PlatformCapabilities []string                       `json:"platform_capabilities"`
+	Activity             []nativemanifest.ActivityEntry `json:"activity,omitempty"`
 	Limits               []string            `json:"limits"`
 	Example              json.RawMessage     `json:"example"`
 	Notes                string              `json:"notes"`
@@ -280,6 +283,9 @@ func cloneCommandSpecification(c CommandSpecification) CommandSpecification {
 		c.Effects = effects
 	}
 	c.PlatformCapabilities = cloneStringSlice(c.PlatformCapabilities)
+	if c.Activity != nil {
+		c.Activity = append([]nativemanifest.ActivityEntry(nil), c.Activity...)
+	}
 	c.Limits = cloneStringSlice(c.Limits)
 	c.Example = cloneRawBytes(c.Example)
 	c.Reuse.Tests = cloneStringSlice(c.Reuse.Tests)

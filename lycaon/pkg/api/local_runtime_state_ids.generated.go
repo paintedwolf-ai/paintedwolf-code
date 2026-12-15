@@ -36,3 +36,18 @@ var allLocalRuntimeStateValues = []LocalRuntimeState{
 func AllLocalRuntimeStateValues() []LocalRuntimeState {
 	return append([]LocalRuntimeState(nil), allLocalRuntimeStateValues...)
 }
+
+// IsBusy reports whether the value is in the busy group: The local runtime is
+// loading, repairing, or downloading.
+func (v LocalRuntimeState) IsBusy() bool {
+	switch v {
+	case LocalRuntimeStateLoading, LocalRuntimeStateRepairing, LocalRuntimeStateDownloading:
+		return true
+	}
+	return false
+}
+
+// LocalRuntimeStateBusyValues returns the busy group in vocab order.
+func LocalRuntimeStateBusyValues() []LocalRuntimeState {
+	return []LocalRuntimeState{LocalRuntimeStateLoading, LocalRuntimeStateRepairing, LocalRuntimeStateDownloading}
+}

@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
+from capture_storage import ledger_path
 from wea import tb06_sidecar_runner as tb06
 
 
@@ -27,7 +28,8 @@ class TestTB06SidecarRestores(unittest.TestCase):
                 app = Mock(directory=root)
                 app.wait_for.side_effect = lambda observe, *_args, **_kwargs: observe()
                 target = root / "project/notes.txt"
-                with closing(sqlite3.connect(root / "store.db")) as db, db:
+                ledger_path(root).parent.mkdir(exist_ok=True)
+                with closing(sqlite3.connect(ledger_path(root))) as db, db:
                     db.executescript("""
                         CREATE TABLE source_versions (id TEXT, file_id TEXT, project_id TEXT, root_id TEXT, path TEXT,
                                                       content_sha256 TEXT, branch_id TEXT, seq INTEGER, operation_id TEXT);
@@ -42,7 +44,7 @@ class TestTB06SidecarRestores(unittest.TestCase):
                 def tool(_app, _sid, name, args):
                     if name == "command" and args["command"].startswith("git "):
                         tb06._git(target.parent, "checkout", "tb06-retained")
-                        with closing(sqlite3.connect(root / "store.db")) as db, db:
+                        with closing(sqlite3.connect(ledger_path(root))) as db, db:
                             db.execute("INSERT INTO source_versions VALUES ('original','file','project','root','notes.txt',?,'',1,'operation')",
                                        (v1_sha,))
                             db.execute("INSERT INTO source_operations VALUES ('operation',?,?)",
@@ -105,7 +107,8 @@ class TestTB06SidecarRestores(unittest.TestCase):
                 original_rel = variants[variant]
                 original_path = proj / original_rel
                 app = Mock(directory=root)
-                db_path = root / "store.db"
+                ledger_path(root).parent.mkdir(exist_ok=True)
+                db_path = ledger_path(root)
                 with closing(sqlite3.connect(db_path)) as db, db:
                     db.execute("""
                         CREATE TABLE source_versions (

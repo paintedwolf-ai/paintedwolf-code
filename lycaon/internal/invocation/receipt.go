@@ -410,13 +410,7 @@ func ToolArgsDigest(tool string, args map[string]any) (string, error) {
 }
 
 func terminalStatus(status api.InvocationStatus) bool {
-	switch status {
-	case api.InvocationStatusCompleted, api.InvocationStatusRejected,
-		api.InvocationStatusError, api.InvocationStatusInterrupted:
-		return true
-	default:
-		return false
-	}
+	return status.IsTerminal()
 }
 
 func receiptFromRow(row db.InvocationReceipts) (*api.InvocationReceipt, error) {

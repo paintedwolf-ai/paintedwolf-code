@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
@@ -267,7 +268,7 @@ func collectUnleasedPacksLocked(
 			continue
 		}
 		ext := filepath.Ext(pe.Name())
-		if ext != ".pack" && ext != ".idx" && ext != ".rev" {
+		if !slices.Contains(packMemberExtensions(), ext) {
 			continue
 		}
 		base := strings.TrimSuffix(pe.Name(), ext)
@@ -302,7 +303,7 @@ func collectUnleasedPacksLocked(
 		}
 		var staged []stagedFile
 		hasPack := false
-		for _, ext := range []string{".pack", ".idx", ".rev"} {
+		for _, ext := range packMemberExtensions() {
 			if err := gcBeforeStageRename(ctx, base, ext); err != nil {
 				if len(staged) > 0 {
 					_ = syncStoreDirectory(packDir)

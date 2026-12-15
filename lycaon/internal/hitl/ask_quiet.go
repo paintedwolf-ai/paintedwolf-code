@@ -143,6 +143,10 @@ func quietLabel(segment string, secret *SecretScreen) string {
 		if secret != nil {
 			return secretQuietLabel(secret)
 		}
+	case api.GateConsentDrift, api.GateRemotePackageExecution, api.GateRemotePackageExecutionKnown,
+		api.GateAgentPolicyChange, api.GateAgentChosenOutbound, api.GateSecretExposedOutbound,
+		api.GateExplicitApprovalRequest, api.GateCapabilityWidening, api.GateFirstHost,
+		api.GateMCPUnleased, api.GateIncompleteFacts:
 	default:
 	}
 	if secret != nil {

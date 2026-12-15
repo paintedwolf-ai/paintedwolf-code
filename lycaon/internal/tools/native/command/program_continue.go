@@ -143,6 +143,7 @@ func programReceiptCertainty(outcome ProgramOutcome) toolcontract.EffectCertaint
 		return toolcontract.EffectUnknown
 	}
 	var certainty toolcontract.EffectCertainty
+	observedNone := false
 	if outcome.CompletedEffects > 0 {
 		certainty = toolcontract.EffectCompleted
 	}
@@ -157,10 +158,15 @@ func programReceiptCertainty(outcome ProgramOutcome) toolcontract.EffectCertaint
 				certainty = toolcontract.EffectCompleted
 			}
 		case toolcontract.NoEffect:
-			if certainty == "" {
-				certainty = toolcontract.NoEffect
-			}
+			observedNone = true
+		case "":
+			// An omitted child fact supplies no evidence of an effect.
+		default:
+			return toolcontract.EffectUnknown
 		}
+	}
+	if observedNone && certainty == "" {
+		return toolcontract.NoEffect
 	}
 	return certainty
 }

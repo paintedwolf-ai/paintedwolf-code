@@ -96,30 +96,26 @@ func TestBulkCommitLeavesAnOutsideEditMadeBetweenProcessesOfAProgram(t *testing.
 	retireObservedStreams(t, f.Dir)
 	f.Runtime.ParkThreshold = time.Hour
 	gate := make(chan time.Time)
+	endSettlePeriod := sync.OnceFunc(func() { close(gate) })
+	defer endSettlePeriod()
 	ledger := f.AttachLedger(t, sourceledger.Timing{After: func(time.Duration) <-chan time.Time { return gate }})
 	manager := git.NewManager()
 	ledger.Git.SetGitReader(walkGitReader{manager})
 	seedRepository(t, f.Dir)
 
-	done := make(chan error, 1)
-	go func() {
-		_, err := f.Call(t, t.Context(), `external -- /bin/sh -c 'echo generated > gen.txt'; until [ -e done.flag ]; do sleep 0.01; done`)
-		done <- err
-	}()
-	testutil.WaitFor(t, "the launch writes gen.txt", func() bool {
-		_, err := os.Stat(filepath.Join(f.Dir, "gen.txt"))
-		return err == nil
-	})
-	close(gate)
-	f.AwaitIdleWindow(t, ledger.Commands)
+	done := f.StartCall(t, `external -- /bin/sh -c 'echo generated > gen.txt'; until [ -e done.flag ]; do sleep 0.01; done`)
+	done.AwaitFile(t, filepath.Join(f.Dir, "gen.txt"))
+	endSettlePeriod()
+	f.AwaitIdleWindow(t, ledger.Commands, done)
 	testutil.FailErr(t, "outside edit", os.WriteFile(filepath.Join(f.Dir, "notes.md"), []byte("a person's note\n"), 0o644))
 	testutil.FailErr(t, "pass during the gap", ledger.Inventory.EnsureInventory(t.Context(), sourceledger.InventoryRequest{
 		ProjectID: testdbseed.DefaultProjectID, Roots: []sourceledger.RootSpec{{ID: "r1", Path: f.Dir}}, Force: true, Wait: true,
 	}))
 	testutil.FailErr(t, "end the program", os.WriteFile(filepath.Join(f.Dir, "done.flag"), nil, 0o644))
-	testutil.FailErr(t, "run program", testutil.Receive(t, "program result", done))
+	_, err := done.Result(t)
+	testutil.FailErr(t, "run program", err)
 
-	_, _, err := commitSession(t, manager, commitContext(f, ledger, f.Session), GitCommitRequest{Message: "Generate"})
+	_, _, err = commitSession(t, manager, commitContext(f, ledger, f.Session), GitCommitRequest{Message: "Generate"})
 	testutil.FailErr(t, "commit session work", err)
 	committed := strings.Fields(gittest.Run(t, f.Dir, "show", "--name-only", "--format=", "HEAD"))
 	if !slices.Contains(committed, "gen.txt") || slices.Contains(committed, "notes.md") {

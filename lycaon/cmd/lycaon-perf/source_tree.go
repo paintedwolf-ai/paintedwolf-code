@@ -47,10 +47,10 @@ func (s *runState) measureSourceTree(ctx context.Context) error {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if view.State == "failed" {
+		if view.State == api.SourceViewStateFailed {
 			return fmt.Errorf("source tree preparation failed: %+v", view.Failure)
 		}
-		if view.State == "ready" && !painted {
+		if view.State == api.SourceViewStateReady && !painted {
 			var pres api.SourcePresentation
 			presReq := api.SourcePresentationCreate{
 				OperationID:    uuid.NewString(),

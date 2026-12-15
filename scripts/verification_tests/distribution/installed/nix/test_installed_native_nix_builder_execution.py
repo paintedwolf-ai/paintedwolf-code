@@ -67,7 +67,7 @@ class NativeBuilderTests(unittest.TestCase):
                 patch.object(native, 'PlannedCommandFixture',return_value=nullcontext(provider)), \
                 patch.object(native,'GuiToolTurn',side_effect=manager), patch.object(native,'approve_remote_once') as approve, \
                 patch.object(native,'command_receipt',return_value={'invoked':True}) as receipt, \
-                patch.object(native,'_wait_session_idle',return_value=(True,{})), \
+                patch.object(native,'wait_session_idle',return_value=(True,{})), \
                 patch.object(native,'witness',side_effect=[{'phase':'ordinary'},{'phase':'approved'}]), \
                 patch.object(nix_fixture,'load',return_value=FIXTURE), patch.object(native,'successful',return_value=True):
             status, facts, streams = native.scenario({})

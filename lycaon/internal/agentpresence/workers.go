@@ -69,14 +69,15 @@ func (t *Tracker) ObserveDelivered(ctx context.Context, topic api.EventTopic, da
 		return nil
 	}
 	ctx = context.WithoutCancel(ctx)
-	switch topic {
-	case api.EventTopicWorker:
+	if topic == api.EventTopicWorker {
 		var ev api.WorkerEvent
 		if err := json.Unmarshal(data, &ev); err != nil {
 			return err
 		}
 		t.enqueue(func() { t.workerEvent(ctx, ev) })
-	case api.EventTopicSourceChanged:
+		return nil
+	}
+	if topic == api.EventTopicSourceChanged {
 		var ev api.SourceChangesEvent
 		if err := json.Unmarshal(data, &ev); err != nil {
 			return err
@@ -84,7 +85,6 @@ func (t *Tracker) ObserveDelivered(ctx context.Context, topic api.EventTopic, da
 		if ev.WorkspaceKind == api.SourceWorkspaceKindWorker {
 			t.enqueue(func() { t.workerSourceChanges(ctx, ev) })
 		}
-	default:
 	}
 	return nil
 }
@@ -107,6 +107,8 @@ func (t *Tracker) workerEvent(ctx context.Context, ev api.WorkerEvent) {
 		t.workerReady(ctx, chat, job, files)
 	case api.WorkerMergeStatusApplying:
 		t.workerLanding(ctx, chat, job)
+	case api.WorkerMergeStatusRebasing:
+		// Rebasing is still in flight; wait for a settled or ready merge status.
 	case api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted, api.WorkerMergeStatusOrphaned:
 		t.workerSettled(ctx, chat, job)
 	default:

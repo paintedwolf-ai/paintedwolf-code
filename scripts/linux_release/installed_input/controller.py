@@ -81,13 +81,16 @@ def verify_deliveries(directory, execution, selected):
         for ordinal, event in enumerate(events):
             row = rows[offset]
             offset += 1
-            if set(row) != {'request', 'acknowledgment'} or set(event) != {'request', 'delivery', 'focus_after'}:
+            if (not isinstance(row, dict) or set(row) != {'request', 'acknowledgment'}
+                    or not isinstance(event, dict) or set(event) != protocol.GuestEvent.__required_keys__):
                 raise ValueError('native input retained delivery has an unknown shape')
             pending = protocol.request(row['request'], execution)
             delivered = protocol.acknowledgment(row['acknowledgment'], pending, selected['vm_id'])
             if (pending['transaction_id'] != transaction or pending['operation'] != operation
                     or pending['ordinal'] != ordinal
-                    or event != {'request': pending, 'delivery': delivered, 'focus_after': pending['focus']}):
+                    or protocol.canonical(event['request']) != protocol.canonical(pending)
+                    or protocol.canonical(event['delivery']) != protocol.canonical(delivered)
+                    or protocol.canonical(event['focus_after']) != protocol.canonical(pending['focus'])):
                 raise ValueError('native input host and guest focus or physical delivery differ')
 
 
@@ -161,8 +164,9 @@ class Bridge:
                     raise ValueError('fixed native input controller log is full before delivery')
                 delivered = self.actor.send(pending['operation'], pending['ordinal'],
                                             transaction_id=pending['transaction_id'])
-                acknowledgment = {'format_version': 1, 'request_sha256': protocol.request_sha256(pending),
-                                  'delivery': delivered}
+                acknowledgment = protocol.Acknowledgment(
+                    format_version=1, request_sha256=protocol.request_sha256(pending), delivery=delivered,
+                )
                 protocol.acknowledgment(acknowledgment, pending, self.selected['vm_id'])
                 raw = protocol.canonical({'request': pending, 'acknowledgment': acknowledgment})
                 self.log.write(raw)

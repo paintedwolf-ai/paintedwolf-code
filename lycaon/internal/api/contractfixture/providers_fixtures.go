@@ -62,6 +62,7 @@ agent_pool:
 func FakeProvidersYAML(baseURL string) string {
 	return `providers:
   - id: prov-a
+    kind: openai-compatible
     base_url: ` + baseURL + `
     api_key_env: ""
     models:

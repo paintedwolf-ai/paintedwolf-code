@@ -286,6 +286,20 @@
         "tar-option-X-excludefrom",
         "tar-option-excludevcs",
         "tar-option-T-filesfrom"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Archiving files",
+          "label": "Extract or archive",
+          "phase": "mutate"
+        },
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "List archive",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -466,6 +480,20 @@
         "unzip-option-x",
         "unzip-option-j",
         "unzip-option-n"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Archiving files",
+          "label": "Extract or archive",
+          "phase": "mutate"
+        },
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "List archive",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -602,6 +630,20 @@
         "zip-option-q",
         "zip-option-x-exclude",
         "zip-option-j-junkpaths"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Archiving files",
+          "label": "Extract or archive",
+          "phase": "mutate"
+        },
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "List archive",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -841,6 +883,20 @@
         "gzip-option-N-name",
         "gzip-option-q-quiet",
         "gzip-option-t-test"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Archiving files",
+          "label": "Extract or archive",
+          "phase": "mutate"
+        },
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "List archive",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1002,6 +1058,20 @@
         "gunzip-option-l-list",
         "gunzip-option-q-quiet",
         "gunzip-option-t-test"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Archiving files",
+          "label": "Extract or archive",
+          "phase": "mutate"
+        },
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "List archive",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1079,6 +1149,14 @@
       "fixture_ids": [
         "zcat-operands-valid",
         "zcat-rejection"
+      ],
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Archiving files",
+          "label": "Extract or archive",
+          "phase": "mutate"
+        }
       ]
     }
   ]

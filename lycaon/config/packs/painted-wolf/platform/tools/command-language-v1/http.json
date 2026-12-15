@@ -679,6 +679,14 @@
         "curl-option-managed-cookie-jar",
         "curl-option-managed-token-jar",
         "curl-option-capture-token"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Accessing the network",
+          "label": "Fetch URL",
+          "phase": "execute"
+        }
       ]
     }
   ]

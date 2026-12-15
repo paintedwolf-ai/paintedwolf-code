@@ -272,6 +272,8 @@ func classifyChunk(m ContextMessage) ChunkKind {
 			return ChunkKindAssistantOutput
 		}
 		return ChunkKindUnknown
+	case api.MessageRoleSystem:
+		return ChunkKindUnknown
 	default:
 		return ChunkKindUnknown
 	}

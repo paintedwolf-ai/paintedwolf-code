@@ -10,15 +10,18 @@ export const DEFAULT_RUN_SPEND_LIMIT_NANO_USD = 2_000_000_000;
 export const DEFAULT_DAILY_RUN_CAP = 8;
 export const DEFAULT_MIN_GAP_MINUTES = 15;
 
-const WEEKDAY_LABELS: Record<string, string> = {
-  monday: "Monday",
-  tuesday: "Tuesday",
-  wednesday: "Wednesday",
-  thursday: "Thursday",
-  friday: "Friday",
-  saturday: "Saturday",
-  sunday: "Sunday",
-};
+// Calendar wire days are the lowercase English weekday names, independent
+// of the viewer's locale. Derive labels from the same calendar as preview.
+const weekdayFormat = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" });
+const weekdayLabels = new Map<string, string>();
+for (let day = 1; day <= 7; day++) {
+  const label = weekdayFormat.format(Date.UTC(1970, 0, day));
+  weekdayLabels.set(label.toLowerCase(), label);
+}
+
+export function isCalendarWeekday(day: string): boolean {
+  return weekdayLabels.has(day);
+}
 
 export function viewerTimeZone(): string {
   try {
@@ -65,7 +68,7 @@ function formatCalendarSchedule(
   } else if (cal.days.includes("weekdays")) {
     daysLabel = "Weekdays";
   } else if (cal.days.length > 0) {
-    daysLabel = cal.days.map((d) => WEEKDAY_LABELS[d] ?? d).join(", ");
+    daysLabel = cal.days.map((d) => weekdayLabels.get(d) ?? d).join(", ");
   }
   const timesLabel = cal.times.join(", ");
   const zoneSuffix = timeZone?.trim() ? ` (${timeZone.trim()})` : "";

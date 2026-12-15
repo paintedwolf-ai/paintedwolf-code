@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerauth"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -82,7 +83,7 @@ func (r *registryRouting) ensureConfigured(ctx context.Context, providerID strin
 	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: providers, Entries: current.cloneEntries(), CredentialValues: credentials,
 		CredentialStored: stored, DefaultID: defaultID, Configured: configured, Readiness: readiness,
-		Observations: current.cloneObservations(), Generations: generations,
+		Observations: current.cloneObservations(), Generations: generations, Rules: current.rules,
 	}))
 	r.InvalidateListCache()
 	return ready, buildErr
@@ -106,7 +107,12 @@ func (r *registryRouting) rebuildLocked(ctx context.Context, invalidateObservati
 	readiness := make(map[string]providerReadiness)
 	feedDoc, feedStatus, feedUsable := r.feedSnapshot()
 	defaultID := ""
-	for _, entry := range r.catalog.List() {
+	catState := r.catalog.currentState()
+	var catEntries []CatalogEntry
+	if catState != nil && catState.entries != nil {
+		catEntries = listCatalogEntries(catState.entries)
+	}
+	for _, entry := range catEntries {
 		key := r.resolveAPIKey(entry)
 		entries[entry.ID] = entry
 		credentialValues[entry.ID] = key
@@ -169,11 +175,15 @@ func (r *registryRouting) rebuildLocked(ctx context.Context, invalidateObservati
 			generations[trimmed]++
 		}
 	}
+	var catRules *providerprofile.CatalogRules
+	if catState != nil {
+		catRules = catState.rules
+	}
 	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: next, Entries: entries, CredentialValues: credentialValues,
 		CredentialStored: credentialStored,
 		DefaultID:        defaultID, Configured: configured, Readiness: readiness,
-		Observations: observations, Generations: generations,
+		Observations: observations, Generations: generations, Rules: catRules,
 	}))
 	// Publish the snapshot before advancing the cache generation.
 	r.InvalidateListCache()
@@ -246,12 +256,16 @@ func (r *registryCatalog) Register(p modelcall.Provider) error {
 		credentialStored = current.cloneCredentialStored()
 		generations = current.cloneGenerations()
 	}
+	var currentRules *providerprofile.CatalogRules
+	if current != nil {
+		currentRules = current.rules
+	}
 	generations[p.ID()]++
 	r.publishSnapshot(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: next, Entries: entries, CredentialValues: credentialValues,
 		CredentialStored: credentialStored,
 		DefaultID:        defaultID, Configured: configured, Readiness: readiness,
-		Observations: observations, Generations: generations,
+		Observations: observations, Generations: generations, Rules: currentRules,
 	}))
 	r.InvalidateListCache()
 	return nil
@@ -279,7 +293,7 @@ func (r *registryCore) publishHydratedProviders(
 		Providers: next, Entries: current.cloneEntries(), CredentialValues: current.cloneCredentialValues(),
 		CredentialStored: current.cloneCredentialStored(),
 		DefaultID:        current.defaultID, Configured: current.cloneConfigured(), Readiness: current.cloneReadiness(),
-		Observations: current.cloneObservations(), Generations: current.cloneGenerations(),
+		Observations: current.cloneObservations(), Generations: current.cloneGenerations(), Rules: current.rules,
 	}))
 }
 
@@ -330,7 +344,7 @@ func (r *registryCore) publishObservationResult(
 		Providers: next, Entries: current.cloneEntries(), CredentialValues: current.cloneCredentialValues(),
 		CredentialStored: current.cloneCredentialStored(),
 		DefaultID:        current.defaultID, Configured: current.cloneConfigured(), Readiness: current.cloneReadiness(),
-		Observations: observations, Generations: current.cloneGenerations(),
+		Observations: observations, Generations: current.cloneGenerations(), Rules: current.rules,
 	}))
 	r.InvalidateListCache()
 	return true
@@ -354,7 +368,7 @@ func (r *registryCore) recordConnectivityFailure(
 		Providers: current.cloneProviders(), Entries: current.cloneEntries(), CredentialValues: current.cloneCredentialValues(),
 		CredentialStored: current.cloneCredentialStored(),
 		DefaultID:        current.defaultID, Configured: current.cloneConfigured(), Readiness: current.cloneReadiness(),
-		Observations: observations, Generations: current.cloneGenerations(),
+		Observations: observations, Generations: current.cloneGenerations(), Rules: current.rules,
 	}))
 	r.InvalidateListCache()
 	return true

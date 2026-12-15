@@ -269,7 +269,11 @@ func validateSourcePath(path string) error {
 
 func validateSourceComparisonIntent(intent wire.SourceComparisonIntent) error {
 	switch intent.Mode {
-	case "full", "changes", "split", "before", "after":
+	case wire.SourceComparisonDisplayModeFull,
+		wire.SourceComparisonDisplayModeChanges,
+		wire.SourceComparisonDisplayModeSplit,
+		wire.SourceComparisonDisplayModeBefore,
+		wire.SourceComparisonDisplayModeAfter:
 	default:
 		return rejectedSourceIntent("Unknown comparison display mode.")
 	}

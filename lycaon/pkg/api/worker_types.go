@@ -8,16 +8,6 @@ import (
 	"time"
 )
 
-// IsTerminal reports whether the worker task status has reached a terminal state.
-func (s WorkerStatus) IsTerminal() bool {
-	switch s {
-	case WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled:
-		return true
-	default:
-		return false
-	}
-}
-
 // ParseWorkerSummaryStatus returns the settlement status a value names, and
 // false for any value outside the WorkerSummaryStatus vocabulary.
 func ParseWorkerSummaryStatus(value string) (WorkerSummaryStatus, bool) {
@@ -68,14 +58,6 @@ const (
 	ExecutionTargetRunner ExecutionTarget = "runner"
 )
 
-// TaskScopeMode selects read-only or write-overlay worker behavior.
-type TaskScopeMode string
-
-const (
-	TaskScopeModeRead  TaskScopeMode = "read"
-	TaskScopeModeWrite TaskScopeMode = "write"
-)
-
 // WorkerTaskCharter is a bounded worker assignment.
 type WorkerTaskCharter struct {
 	SharedContext string   `json:"shared_context,omitempty"`
@@ -86,22 +68,42 @@ type WorkerTaskCharter struct {
 	ContextRefs   []string `json:"context_refs,omitempty"`
 }
 
+// ResolveExecutionTarget applies the documented local target only to an
+// omitted selection. An unknown target must never schedule a local job.
+func ResolveExecutionTarget(target ExecutionTarget) (ExecutionTarget, error) {
+	switch target {
+	case "", ExecutionTargetLocal:
+		return ExecutionTargetLocal, nil
+	case ExecutionTargetRunner:
+		return target, nil
+	}
+	return "", fmt.Errorf("unknown execution target %q", target)
+}
+
+func readScope() TaskScope {
+	return TaskScope{Mode: TaskScopeModeRead}
+}
+
 // TaskScopeFromArgs reads scope out of task() tool args. Absent scope is read mode.
 func TaskScopeFromArgs(args map[string]any) (TaskScope, error) {
-	if args == nil {
-		return TaskScope{Mode: TaskScopeModeRead}, nil
-	}
 	raw, ok := args["scope"]
 	if !ok || raw == nil {
-		return TaskScope{Mode: TaskScopeModeRead}, nil
+		return readScope(), nil
 	}
 	m, ok := raw.(map[string]any)
 	if !ok {
 		return TaskScope{}, fmt.Errorf("scope must be an object")
 	}
 	var scope TaskScope
-	if mode, _ := m["mode"].(string); strings.TrimSpace(mode) != "" {
+	if rawMode, present := m["mode"]; present {
+		mode, ok := rawMode.(string)
+		if !ok {
+			return TaskScope{}, fmt.Errorf("scope mode must be a string")
+		}
 		scope.Mode = TaskScopeMode(strings.TrimSpace(mode))
+		if scope.Mode != "" && !slices.Contains(allTaskScopeModeValues, scope.Mode) {
+			return TaskScope{}, fmt.Errorf("unknown task scope mode %q", scope.Mode)
+		}
 	}
 	if base, _ := m["base_overlay_id"].(string); strings.TrimSpace(base) != "" {
 		scope.BaseOverlayID = strings.TrimSpace(base)
@@ -125,9 +127,9 @@ func TaskScopeFromArgs(args map[string]any) (TaskScope, error) {
 
 // Normalized returns scope with default read mode and trimmed paths.
 func (s TaskScope) Normalized() TaskScope {
-	mode := s.Mode
-	if mode == "" {
-		mode = TaskScopeModeRead
+	result := readScope()
+	if s.Mode != "" {
+		result.Mode = s.Mode
 	}
 	paths := make([]string, 0, len(s.Paths))
 	for _, p := range s.Paths {
@@ -136,11 +138,9 @@ func (s TaskScope) Normalized() TaskScope {
 			paths = append(paths, p)
 		}
 	}
-	return TaskScope{
-		Mode:          mode,
-		Paths:         paths,
-		BaseOverlayID: strings.TrimSpace(s.BaseOverlayID),
-	}
+	result.Paths = paths
+	result.BaseOverlayID = strings.TrimSpace(s.BaseOverlayID)
+	return result
 }
 
 // IsWrite reports whether task mode uses a write overlay.
@@ -160,19 +160,6 @@ func (s TaskScope) Summary() string {
 	}
 	return mode + " · focus: " + s.Paths[0] + " (+ " + strconv.Itoa(len(s.Paths)-1) + " more)"
 }
-
-// WorkerMergeStatus tracks the observable write-overlay lifecycle.
-type WorkerMergeStatus string
-
-const (
-	WorkerMergeStatusPending  WorkerMergeStatus = "pending"
-	WorkerMergeStatusApplying WorkerMergeStatus = "applying"
-	WorkerMergeStatusMerged   WorkerMergeStatus = "merged"
-	WorkerMergeStatusRebasing WorkerMergeStatus = "rebasing"
-	WorkerMergeStatusOrphaned WorkerMergeStatus = "orphaned"
-	WorkerMergeStatusRejected WorkerMergeStatus = "rejected"
-	WorkerMergeStatusAborted  WorkerMergeStatus = "aborted"
-)
 
 // WorkerPromotePathOutcome tracks one observed path through promotion.
 type WorkerPromotePathOutcome string
@@ -418,7 +405,7 @@ func (t WorkerTask) EffectiveScope() TaskScope {
 	if t.Scope != nil {
 		return t.Scope.Normalized()
 	}
-	return TaskScope{Mode: TaskScopeModeRead}
+	return readScope()
 }
 
 // PrimaryRootPath returns the active workspace root path denormalized on the job row.

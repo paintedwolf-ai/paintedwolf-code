@@ -82,6 +82,8 @@ func oarContentOrigin(origin api.MessageOrigin) string {
 		return "resource"
 	case api.MessageOriginRetrieval:
 		return "retrieval"
+	case api.MessageOriginUnknown:
+		return "unknown"
 	default:
 		return "unknown"
 	}
@@ -97,6 +99,8 @@ func oarContentAuthority(authority api.ContentAuthority) string {
 		return "user"
 	case api.ContentAuthorityUnknown, "":
 		return "unknown"
+	case api.ContentAuthorityNone:
+		return "none"
 	default:
 		return "none"
 	}
@@ -108,6 +112,8 @@ func oarContentTrustTier(trustTier api.ContentTrustTier) string {
 		return "trusted"
 	case api.ContentTrustTierUntrusted:
 		return "untrusted"
+	case api.ContentTrustTierUnknown:
+		return "unknown"
 	default:
 		return "unknown"
 	}

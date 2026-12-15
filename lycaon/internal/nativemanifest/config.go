@@ -58,6 +58,7 @@ type Config struct {
 	Operations            map[string][]string `yaml:"operations"`
 	ApprovalReversibility map[string]string   `yaml:"approval_reversibility"`
 	Owner                 map[string]string   `yaml:"owner"`
+	CommandActivity       CommandActivity     `yaml:"command_activity"`
 	BatchPolicy           map[string]string   `yaml:"batch_policy"`
 	// BatchOptInArg names the argument that enables sibling concurrency.
 	BatchOptInArg         map[string]string   `yaml:"batch_opt_in_arg"`
@@ -78,6 +79,8 @@ type Config struct {
 	ChunkablePayload []string `yaml:"chunkable_payload"`
 	// SurveyNeutral names bookkeeping tools that neither observe nor act.
 	SurveyNeutral []string `yaml:"survey_neutral"`
+	// ToolClasses lists each tool class's members; ToolClassNames is the closed set.
+	ToolClasses map[string][]string `yaml:"tool_classes"`
 	// DetachAfterBudget names read-only tools whose call may outlive its foreground wait.
 	DetachAfterBudget []string `yaml:"detach_after_budget"`
 	// MutatesPath names tools that write a path their own arguments declare.
@@ -147,6 +150,14 @@ func (c *Config) absorb(part Config) error {
 					return fmt.Errorf("%s declared in both manifests", key)
 				}
 			}
+		case reflect.Struct:
+			if src.IsZero() {
+				continue
+			}
+			if !dst.IsZero() {
+				return fmt.Errorf("%s declared in both manifests", into.Type().Field(i).Name)
+			}
+			dst.Set(src)
 		default:
 			return fmt.Errorf("unsupported manifest field kind %s", dst.Kind())
 		}

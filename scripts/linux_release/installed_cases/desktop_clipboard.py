@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import contextlib
-import os
 from pathlib import Path
 import secrets
 import shutil
@@ -12,21 +11,24 @@ import time
 
 from .app import InstalledApp, session_environment
 from .desktop_clipboard_image import verify_image_clipboard_paste
-from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from .desktop_ui import (
+    ONBOARDING_LAYOUT, ONBOARDING_SKIP, ONBOARDING_STEPS, DesktopUI,
+    interactive_window, retry_inventory, x11_session_environment,
+)
 from .provider import ProviderFixture
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, clipboard_unavailable, node_observation, retain
 from .ui_adapter import GuiToolTurn
 from .x11 import ownership as _x11_ownership
 
-_ONBOARDING_LAYOUT_LABELS = ("Files and chat", "Chat only")
-_ONBOARDING_SKIP_LABELS = (
-    "Skip",
-    "Skip for now",
-    "Continue without a local model",
-    "Continue without configuring a model",
-)
-_ONBOARDING_ADVANCE_LABELS = ("Continue", "Get started")
 _ATSPI_INTERFACE_UNAVAILABLE = (NotImplementedError, AttributeError)
+
+
+class ComposerOutsideWindow(CaseUnavailable):
+    pass
+
+
+class ComposerNotFound(CaseUnavailable):
+    pass
 
 
 def _is_stale_atspi_error(error: Exception) -> bool:
@@ -38,14 +40,7 @@ def _is_stale_atspi_error(error: Exception) -> bool:
 
 def _clipboard_env(app: InstalledApp) -> dict[str, str]:
     session_env = session_environment(app.observations.get("session", {}))
-    env = dict(os.environ)
-    for key in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"):
-        env.pop(key, None)
-    env.update(session_env)
-    env["LC_ALL"] = "C"
-    if not env.get("DISPLAY"):
-        raise CaseUnavailable("installed-desktop-x11-display-unavailable")
-    return env
+    return x11_session_environment(session_env)
 
 
 def _set_x11_clipboard(text: str, env: dict[str, str], xclip_bin: str) -> None:
@@ -182,26 +177,15 @@ def _verify_point_in_x11_window(
     )
     if geo.returncode != 0:
         raise CaseUnavailable(f"installed-app-x11-window-geometry-unavailable: rc={geo.returncode}")
-    parsed: dict[str, int] = {}
-    for line in geo.stdout.decode("utf-8", errors="replace").splitlines():
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip().upper()
-        if key in {"X", "Y", "WIDTH", "HEIGHT"}:
-            try:
-                parsed[key] = int(value.strip())
-            except ValueError:
-                raise CaseUnavailable("installed-app-x11-window-geometry-invalid") from None
-    if not {"X", "Y", "WIDTH", "HEIGHT"}.issubset(parsed):
-        raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
-    win_x, win_y = parsed["X"], parsed["Y"]
-    win_w, win_h = parsed["WIDTH"], parsed["HEIGHT"]
+    try:
+        win_x, win_y, win_w, win_h = _x11_ownership.window_rectangle(geo)
+    except ValueError:
+        raise CaseUnavailable("installed-app-x11-window-geometry-invalid") from None
     if win_w <= 0 or win_h <= 0:
         raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
     cx, cy = point
     if not (win_x <= cx < win_x + win_w and win_y <= cy < win_y + win_h):
-        raise CaseUnavailable("installed-app-composer-geometry-outside-window")
+        raise ComposerOutsideWindow("installed-app-composer-geometry-outside-window")
 
 
 def _require_active_x11_window(
@@ -450,10 +434,8 @@ def _refresh_composer_in_window(
             return False
         try:
             _verify_point_in_x11_window(env, xdotool_bin, target_wid, point)
-        except CaseUnavailable as err:
-            if str(err) == "installed-app-composer-geometry-outside-window":
-                return False
-            raise
+        except ComposerOutsideWindow:
+            return False
         verified_nodes.add(id(node))
         return True
 
@@ -591,7 +573,7 @@ def _invoke_named_control(ui: DesktopUI, labels: tuple[str, ...], timeout: float
 def _dismiss_onboarding_if_present(ui: DesktopUI) -> list[str]:
     clicked: list[str] = []
     # Step 1/2: "How do you want to work?" layout choice -> Continue
-    layout = _invoke_named_control(ui, _ONBOARDING_LAYOUT_LABELS, timeout=2.0)
+    layout = _invoke_named_control(ui, ONBOARDING_LAYOUT, timeout=2.0)
     if layout:
         clicked.append(layout)
         time.sleep(0.3)
@@ -600,7 +582,7 @@ def _dismiss_onboarding_if_present(ui: DesktopUI) -> list[str]:
             clicked.append(cont)
             time.sleep(0.5)
     # Step 2/2: Model / local-model skip or Get started
-    for step_labels in (_ONBOARDING_SKIP_LABELS, _ONBOARDING_ADVANCE_LABELS):
+    for step_labels in (ONBOARDING_SKIP, ONBOARDING_STEPS):
         chosen = _invoke_named_control(ui, step_labels, timeout=2.0)
         if chosen:
             clicked.append(chosen)
@@ -748,7 +730,7 @@ def _find_installed_composer(
                 continue
             raise CaseUnavailable("installed-app-composer-inventory-unavailable") from None
         time.sleep(0.15)
-    raise CaseUnavailable("installed-app-composer-control-not-found")
+    raise ComposerNotFound("installed-app-composer-control-not-found")
 
 
 def _read_atspi_text(node) -> str:
@@ -811,8 +793,7 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
     if not xclip_bin or not xdotool_bin:
         return retain(
             binding, "clipboard", "text-and-image-clipboard", root, "unverified",
-            {"reason": "installed-desktop-clipboard-tools-unavailable",
-             "xclip_present": bool(xclip_bin), "xdotool_present": bool(xdotool_bin)},
+            clipboard_unavailable("installed-desktop-clipboard-tools-unavailable", xclip_bin, xdotool_bin),
         )
 
     marker = f"pw-clipboard-marker-{secrets.token_hex(8)}"
@@ -837,9 +818,7 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                 composer_win: list = []
                 try:
                     identity, composer = _find_installed_composer(ui, timeout=4.0, allow_settings_nav=False, window_out=composer_win)
-                except CaseUnavailable as first_err:
-                    if str(first_err) != "installed-app-composer-control-not-found":
-                        raise
+                except ComposerNotFound:
                     project_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="pw-clipboard-project-"))).resolve()
                     provider = stack.enter_context(ProviderFixture.gui([{"name": "command", "arguments": {"command": "true"}}]))
                     turn = stack.enter_context(GuiToolTurn(app, provider, project_dir))
@@ -847,7 +826,7 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                     _invoke_named_control(ui, ("Got it",), timeout=2.0)
                     identity, composer = _find_installed_composer(ui, timeout=20.0, allow_settings_nav=False, window_out=composer_win)
                 expected_window = composer_win[0] if composer_win else None
-                observations["composer"] = {"pid": identity.get("pid"), "role": int(composer.getRole()), "name": composer.name or ""}
+                observations["composer"] = node_observation(identity.get("pid"), int(composer.getRole()), composer.name or "")
                 target_wid: str | None = None
                 candidate_pids = [
                     pid for pid in (identity.get("pid"), getattr(app.process, "pid", None))

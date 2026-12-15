@@ -18,12 +18,34 @@ import (
 const denVocabGroupsPath = "lycaon-den/src/api/vocab-groups.generated.ts"
 
 type groupedVocabDecl struct {
-	Name   string            `yaml:"name"`
-	Groups map[string]string `yaml:"groups"`
-	Values []struct {
+	Name      string            `yaml:"name"`
+	GoPackage string            `yaml:"go_package"`
+	GoType    string            `yaml:"go_type"`
+	GoUntyped bool              `yaml:"go_untyped"`
+	OpenAPI   bool              `yaml:"openapi"`
+	Groups    map[string]string `yaml:"groups"`
+	Values    []struct {
 		ID     string   `yaml:"id"`
 		Groups []string `yaml:"groups"`
 	} `yaml:"values"`
+}
+
+func (d groupedVocabDecl) goPkgDir() string {
+	if strings.TrimSpace(d.GoPackage) == "" {
+		return "pkg/api"
+	}
+	return strings.TrimPrefix(strings.Trim(d.GoPackage, "/"), "lycaon/")
+}
+
+func (d groupedVocabDecl) goTypeName() string {
+	if strings.TrimSpace(d.GoType) != "" {
+		return d.GoType
+	}
+	return d.Name
+}
+
+func (d groupedVocabDecl) inDenGroups() bool {
+	return strings.TrimSpace(d.GoPackage) == "" || d.OpenAPI
 }
 
 // groupedVocabulariesMatchGenerated derives every grouped wire vocabulary
@@ -63,15 +85,82 @@ func loadGroupedVocabDecls(r *invariants.Run) map[string]groupedVocabDecl {
 }
 
 func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDecl) {
-	pkg := r.TypedPackage("pkg/api")
-	constVals := pkgStringConstValues(pkg.Types)
+	byPkg := map[string][]groupedVocabDecl{}
+	for _, name := range sortedMapKeys(declared) {
+		doc := declared[name]
+		if doc.GoUntyped {
+			continue
+		}
+		dir := doc.goPkgDir()
+		byPkg[dir] = append(byPkg[dir], doc)
+	}
+	r.Expect(len(byPkg), "Go packages with typed grouped vocabularies")
 
-	// Index generated Go group predicates (func (v Type) Is<Group>() bool)
-	// and value list functions (func <Type><Group>Values() []<Type>).
-	goPreds := map[string]map[string][]string{}  // TypeName -> PascalGroup -> sorted values
-	goSlices := map[string]map[string][]string{} // TypeName -> PascalGroup -> sorted values
+	// Track expected generated group helpers by (pkgImportPath, symbolKey) to
+	// confirm production consumers call them.
+	wantGoFuncs := map[string]map[string]bool{}
+	for _, dir := range sortedMapKeys(byPkg) {
+		pkg := r.TypedPackage(dir)
+		constVals := pkgStringConstValues(pkg.Types)
+		goPreds, goSlices := collectGeneratedGoGroups(pkg, constVals)
+		r.Expect(len(goPreds), dir+" generated Go group predicate methods")
+		r.Expect(len(goSlices), dir+" generated Go group slice functions")
+		pkgPath := pkg.Types.Path()
+		if wantGoFuncs[pkgPath] == nil {
+			wantGoFuncs[pkgPath] = map[string]bool{}
+		}
+
+		wantTypes := make([]string, 0, len(byPkg[dir]))
+		for _, doc := range byPkg[dir] {
+			wantTypes = append(wantTypes, doc.goTypeName())
+		}
+		slices.Sort(wantTypes)
+		r.Diff(dir+" Go grouped types (predicates) vs YAML", wantTypes, sortedMapKeys(goPreds))
+		r.Diff(dir+" Go grouped types (slices) vs YAML", wantTypes, sortedMapKeys(goSlices))
+
+		for _, doc := range byPkg[dir] {
+			typeName := doc.goTypeName()
+			wantGroups := map[string][]string{}
+			for g := range doc.Groups {
+				pg := toPascal(g)
+				wantGroups[pg] = nil
+				wantGoFuncs[pkgPath][typeName+".Is"+pg] = true
+				wantGoFuncs[pkgPath][typeName+pg+"Values"] = true
+			}
+			for _, v := range doc.Values {
+				for _, g := range v.Groups {
+					pg := toPascal(g)
+					wantGroups[pg] = append(wantGroups[pg], v.ID)
+				}
+			}
+			for pg, list := range wantGroups {
+				slices.Sort(list)
+				wantGroups[pg] = list
+			}
+
+			gotPreds := goPreds[typeName]
+			gotSlices := goSlices[typeName]
+			r.Diff(doc.Name+" Go group predicate methods vs YAML", sortedMapKeys(wantGroups), sortedMapKeys(gotPreds))
+			r.Diff(doc.Name+" Go group slice functions vs YAML", sortedMapKeys(wantGroups), sortedMapKeys(gotSlices))
+			for _, pg := range sortedMapKeys(wantGroups) {
+				if got, ok := gotPreds[pg]; ok {
+					r.Diff(fmt.Sprintf("%s.Is%s() Go vs YAML", doc.Name, pg), wantGroups[pg], got)
+				}
+				if got, ok := gotSlices[pg]; ok {
+					r.Diff(fmt.Sprintf("%s%sValues() Go vs YAML", doc.Name, pg), wantGroups[pg], got)
+				}
+			}
+		}
+	}
+
+	verifyGroupedVocabGoConsumers(r, wantGoFuncs)
+}
+
+func collectGeneratedGoGroups(pkg *invariants.TypedPackage, constVals map[string]string) (preds, sliceFns map[string]map[string][]string) {
+	preds = map[string]map[string][]string{}
+	sliceFns = map[string]map[string][]string{}
 	for _, f := range pkg.Files {
-		if !strings.HasSuffix(f.Rel, "_ids.generated.go") {
+		if !strings.HasSuffix(f.Rel, ".generated.go") {
 			continue
 		}
 		for _, decl := range f.Syntax().Decls {
@@ -84,10 +173,10 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 				group := strings.TrimPrefix(fn.Name.Name, "Is")
 				if recvName != "" && group != "" {
 					if vals, ok := switchCaseConstValues(fn.Body, constVals); ok {
-						if goPreds[recvName] == nil {
-							goPreds[recvName] = map[string][]string{}
+						if preds[recvName] == nil {
+							preds[recvName] = map[string][]string{}
 						}
-						goPreds[recvName][group] = vals
+						preds[recvName][group] = vals
 					}
 				}
 			}
@@ -95,80 +184,16 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 				if typeName, vals, ok := returnSliceConstValues(fn.Body, constVals); ok {
 					group := strings.TrimSuffix(strings.TrimPrefix(fn.Name.Name, typeName), "Values")
 					if typeName != "" && group != "" {
-						if goSlices[typeName] == nil {
-							goSlices[typeName] = map[string][]string{}
+						if sliceFns[typeName] == nil {
+							sliceFns[typeName] = map[string][]string{}
 						}
-						goSlices[typeName][group] = vals
+						sliceFns[typeName][group] = vals
 					}
 				}
 			}
 		}
 	}
-
-	for _, name := range sortedMapKeys(declared) {
-		doc := declared[name]
-		wantGroups := map[string][]string{} // PascalGroup -> sorted member IDs
-		for g := range doc.Groups {
-			wantGroups[toPascal(g)] = nil
-		}
-		for _, v := range doc.Values {
-			for _, g := range v.Groups {
-				pg := toPascal(g)
-				wantGroups[pg] = append(wantGroups[pg], v.ID)
-			}
-		}
-		for pg, list := range wantGroups {
-			slices.Sort(list)
-			wantGroups[pg] = list
-		}
-
-		gotPreds := goPreds[name]
-		gotSlices := goSlices[name]
-		r.Diff(name+" Go group predicate methods vs YAML", sortedMapKeys(wantGroups), sortedMapKeys(gotPreds))
-		r.Diff(name+" Go group slice functions vs YAML", sortedMapKeys(wantGroups), sortedMapKeys(gotSlices))
-		for _, pg := range sortedMapKeys(wantGroups) {
-			if got, ok := gotPreds[pg]; ok {
-				r.Diff(fmt.Sprintf("%s.Is%s() Go vs YAML", name, pg), wantGroups[pg], got)
-			}
-			if got, ok := gotSlices[pg]; ok {
-				r.Diff(fmt.Sprintf("%s%sValues() Go vs YAML", name, pg), wantGroups[pg], got)
-			}
-		}
-	}
-
-	// Verify that production Go code actually consumes generated group predicates
-	// or group slice accessors (non-empty consumer selection).
-	wantGoFuncs := map[string]bool{}
-	for name, doc := range declared {
-		for g := range doc.Groups {
-			pg := toPascal(g)
-			wantGoFuncs[name+".Is"+pg] = true
-			wantGoFuncs[name+pg+"Values"] = true
-		}
-	}
-	goConsumers := 0
-	for _, p := range r.TypedPackages("internal", "cmd") {
-		for _, obj := range p.Info.Uses {
-			fn, ok := obj.(*types.Func)
-			if !ok || fn.Pkg() == nil || fn.Pkg().Path() != pkg.Types.Path() {
-				continue
-			}
-			sig, ok := fn.Type().(*types.Signature)
-			if !ok {
-				continue
-			}
-			key := fn.Name()
-			if recv := sig.Recv(); recv != nil {
-				if named, ok := recv.Type().(*types.Named); ok {
-					key = named.Obj().Name() + "." + fn.Name()
-				}
-			}
-			if wantGoFuncs[key] {
-				goConsumers++
-			}
-		}
-	}
-	r.Expect(goConsumers, "production Go callers of generated vocabulary group helpers")
+	return preds, sliceFns
 }
 
 func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabDecl) {
@@ -212,8 +237,12 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 
 	wantByConst := map[string]groupedVocabDecl{}
 	for name, doc := range declared {
+		if !doc.inDenGroups() {
+			continue
+		}
 		wantByConst[toScreamingSnake(name)] = doc
 	}
+	r.Expect(len(wantByConst), "wire-exposed grouped vocabularies for Den")
 	r.Diff("Den vocab-groups.generated.ts tables vs YAML", sortedMapKeys(wantByConst), sortedMapKeys(denTables))
 
 	for _, constKey := range sortedMapKeys(wantByConst) {
@@ -247,6 +276,8 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 		}
 		r.Diff(doc.Name+" Den group predicates vs YAML", wantPreds, gotPreds)
 	}
+
+	verifyGroupedVocabDenConsumers(r, declared, denPreds)
 }
 
 func parseDenGroupTable(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (map[string][]string, bool) {
