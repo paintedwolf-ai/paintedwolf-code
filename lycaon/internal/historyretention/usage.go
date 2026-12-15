@@ -3,9 +3,12 @@ package historyretention
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/editoroutbox"
@@ -36,37 +39,61 @@ func (s *Service) classBytes(ctx context.Context, class, projectID string) (int6
 	return size, err
 }
 
+// databaseLaneID projects one physical SQLite file from enginepaths.SQLiteFiles
+// onto its declared HistoryStorageLaneId, preserving nonstandard store paths.
+func databaseLaneID(storePath, filePath string) (api.HistoryStorageLaneId, bool) {
+	suffix, ok := strings.CutPrefix(filePath, storePath)
+	if !ok {
+		return "", false
+	}
+	id := api.HistoryStorageLaneId(string(api.HistoryStorageLaneStoreDB) + suffix)
+	return id, slices.Contains(api.AllHistoryStorageLaneIdValues(), id)
+}
+
+// directoryLanes are stores with no body-object counters; each lane is named
+// by its directory.
+func directoryLanes() []string {
+	return []string{editoroutbox.Directory(), db.UpgradeRecoveryDirName, enginepaths.WorkerBranchesDirName, enginepaths.SessionCheckpointsDirName, enginepaths.DraftsDirName, enginepaths.WorkerBaselinesDirName}
+}
+
 func (s *Service) refreshUsage(ctx context.Context) error {
 	classUsage, err := s.classUsage(ctx)
 	if err != nil {
 		return err
 	}
 	lanes := []api.HistoryStorageLane{}
-	for _, suffix := range append([]string{""}, enginepaths.SQLiteSidecarSuffixes()...) {
-		info, err := os.Stat(s.StorePath + suffix)
+	for _, filePath := range enginepaths.SQLiteFiles(s.StorePath) {
+		laneID, ok := databaseLaneID(s.StorePath, filePath)
+		if !ok {
+			return fmt.Errorf("historyretention: undeclared database lane for %q (store %q)", filePath, s.StorePath)
+		}
+		info, err := os.Stat(filePath)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		lanes = append(lanes, api.HistoryStorageLane{ID: "store.db" + suffix, StoredBytes: info.Size()})
+		lanes = append(lanes, api.HistoryStorageLane{ID: laneID, StoredBytes: info.Size()})
 	}
-	queries := []struct{ id, query string }{
-		{"artifact_cleanup", `SELECT COALESCE(SUM(stored_size),0),0 FROM artifact_gc_queue q WHERE NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.project_id=q.project_id AND a.content_hash=q.content_hash AND a.deleted_at IS NULL)`},
-		{"attachments", `SELECT COALESCE(SUM(byte_size),0),COALESCE(SUM(byte_size),0) FROM prompt_attachment_blobs`},
-		{"checkpoint_content", `SELECT COALESCE(SUM(stored_size),0),COALESCE(SUM(size),0) FROM source_blob_objects b WHERE EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.sha256=b.sha256)`},
-		{"source_content", `SELECT COALESCE(SUM(stored_size),0),COALESCE(SUM(size),0) FROM source_blob_objects b WHERE NOT EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.sha256=b.sha256)`},
-		{"model_and_evidence", `SELECT COALESCE(SUM(stored_size),0),COALESCE(SUM(byte_size),0) FROM content_blob_objects`},
-		{"recordings", `SELECT COALESCE(SUM(stored),0),COALESCE(SUM(bytes),0) FROM (SELECT MAX(stored_size) stored,MAX(byte_size) bytes FROM artifacts WHERE deleted_at IS NULL GROUP BY project_id,content_hash HAVING MAX(retention_class='artifact')=0)`},
-		{"artifacts", `SELECT COALESCE(SUM(stored),0),COALESCE(SUM(bytes),0) FROM (SELECT MAX(stored_size) stored,MAX(byte_size) bytes FROM artifacts WHERE deleted_at IS NULL GROUP BY project_id,content_hash HAVING MAX(retention_class='artifact')=1)`},
+	queries := []struct {
+		id    api.HistoryStorageLaneId
+		query string
+	}{
+		{api.HistoryStorageLaneArtifactCleanup, `SELECT COALESCE(SUM(stored_size),0),0 FROM artifact_gc_queue q WHERE NOT EXISTS(SELECT 1 FROM artifacts a WHERE a.project_id=q.project_id AND a.content_hash=q.content_hash AND a.deleted_at IS NULL)`},
+		{api.HistoryStorageLaneAttachments, `SELECT COALESCE(SUM(byte_size),0),COALESCE(SUM(byte_size),0) FROM prompt_attachment_blobs`},
+		{api.HistoryStorageLaneCheckpointContent, `SELECT COALESCE(SUM(stored_size),0),COALESCE(SUM(size),0) FROM source_blob_objects b WHERE EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.sha256=b.sha256)`},
+		{api.HistoryStorageLaneSourceContent, `SELECT COALESCE(SUM(stored_size),0),COALESCE(SUM(size),0) FROM source_blob_objects b WHERE NOT EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.sha256=b.sha256)`},
+		{api.HistoryStorageLaneModelAndEvidence, `SELECT COALESCE(SUM(stored_size),0),COALESCE(SUM(byte_size),0) FROM content_blob_objects`},
+		{api.HistoryStorageLaneRecordings, `SELECT COALESCE(SUM(stored),0),COALESCE(SUM(bytes),0) FROM (SELECT MAX(stored_size) stored,MAX(byte_size) bytes FROM artifacts WHERE deleted_at IS NULL GROUP BY project_id,content_hash HAVING MAX(retention_class='artifact')=0)`},
+		{api.HistoryStorageLaneArtifacts, `SELECT COALESCE(SUM(stored),0),COALESCE(SUM(bytes),0) FROM (SELECT MAX(stored_size) stored,MAX(byte_size) bytes FROM artifacts WHERE deleted_at IS NULL GROUP BY project_id,content_hash HAVING MAX(retention_class='artifact')=1)`},
 	}
 	for _, item := range queries {
 		lane := api.HistoryStorageLane{ID: item.id}
 		if err := s.Database.QueryRowContext(ctx, item.query).Scan(&lane.StoredBytes, &lane.LogicalBytes); err != nil {
 			return err
 		}
-		if item.id == "attachments" {
+		if item.id == api.HistoryStorageLaneAttachments {
 			var err error
 			lane.StoredBytes, err = s.attachmentBytes(ctx)
 			if err != nil {
@@ -76,12 +103,12 @@ func (s *Service) refreshUsage(ctx context.Context) error {
 		lanes = append(lanes, lane)
 	}
 	// These stores have no body-object counters. Inventory is background-only.
-	for _, name := range []string{editoroutbox.Directory(), db.UpgradeRecoveryDirName, enginepaths.WorkerBranchesDirName, enginepaths.SessionCheckpointsDirName, enginepaths.DraftsDirName, enginepaths.WorkerBaselinesDirName} {
+	for _, name := range directoryLanes() {
 		size, err := directoryBytes(ctx, filepath.Join(s.DataDir, name))
 		if err != nil {
 			return err
 		}
-		lane := api.HistoryStorageLane{ID: name, StoredBytes: size}
+		lane := api.HistoryStorageLane{ID: api.HistoryStorageLaneId(name), StoredBytes: size}
 		if name == enginepaths.WorkerBranchesDirName {
 			placed, err := placedBranchBytes(ctx, s.DataDir)
 			if err != nil {
@@ -101,7 +128,7 @@ func (s *Service) refreshUsage(ctx context.Context) error {
 		return err
 	}
 	if preImageBytes > 0 {
-		lanes = append(lanes, api.HistoryStorageLane{ID: "restore_recovery", StoredBytes: preImageBytes})
+		lanes = append(lanes, api.HistoryStorageLane{ID: api.HistoryStorageLaneRestoreRecovery, StoredBytes: preImageBytes})
 	}
 	registry, err := localdata.New(s.DataDir)
 	if err != nil {
@@ -115,10 +142,10 @@ func (s *Service) refreshUsage(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		lanes = append(lanes, api.HistoryStorageLane{ID: id, StoredBytes: status.Bytes})
+		lanes = append(lanes, api.HistoryStorageLane{ID: api.HistoryStorageLaneId(id), StoredBytes: status.Bytes})
 	}
 	for i := range lanes {
-		if lanes[i].ID != "checkpoint_content" {
+		if lanes[i].ID != api.HistoryStorageLaneCheckpointContent {
 			continue
 		}
 		if err := s.Database.QueryRowContext(ctx, `SELECT COALESCE(SUM(stored_size),0) FROM source_blob_objects b

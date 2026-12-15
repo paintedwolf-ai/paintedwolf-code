@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestShellCommandsCompileOnlyDeclaredFactOperandsAndDestinations(t *testing.T) {
@@ -64,7 +66,7 @@ func TestShellScopesAndChordModifiersRespectTheirPositions(t *testing.T) {
 	shell := Shell()
 	checkScope := func(scope string, commandOK, bindingOK bool) {
 		t.Helper()
-		cmd := Command{Title: "Navigate", Scope: scope, Action: Action{Kind: ActionNavigate, Destination: "home"}}
+		cmd := Command{Title: "Navigate", Scope: scope, Action: Action{Kind: api.ContributionActionNavigate, Destination: "home"}}
 		binding := Keybinding{Command: "acme/a:x", Scope: scope, Bindings: map[string][]string{"macos": {"Mod+Alt+E"}}}
 		if err := validateCommand(&cmd, false); (err == nil) != commandOK {
 			t.Errorf("command scope %q: err=%v, want accepted=%t", scope, err, commandOK)

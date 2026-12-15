@@ -2,11 +2,15 @@
 name: ContributionResultTreatment
 description: Where a successful command result goes.
 go_const_prefix: ContributionResult
+groups:
+  mcp_tool: Result treatments an mcp_tool command may declare.
 values:
   - id: output
     comment: shows the result as output.
+    groups: [mcp_tool]
   - id: discard
     comment: drops the result.
+    groups: [mcp_tool]
   - id: effect
     comment: the command's effect is its result.
   - id: receipt

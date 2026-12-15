@@ -551,3 +551,47 @@ func WorkerLegOutcomes() []string {
 func WorkerReviewSucceeded(task WorkerTask) bool {
 	return WorkerTaskLegStatus(task) == string(CompletionLegStatusComplete) && !WorkerTaskOverlayOpen(&task)
 }
+
+// ResolveExecutionTarget applies the documented local target only to an
+// omitted selection. An unknown target must never schedule a local job.
+func ResolveExecutionTarget(target ExecutionTarget) (ExecutionTarget, error) {
+	switch target {
+	case "", ExecutionTargetLocal:
+		return ExecutionTargetLocal, nil
+	case ExecutionTargetRunner:
+		return target, nil
+	}
+	return "", fmt.Errorf("unknown execution target %q", target)
+}
+
+// ValidateWorkerMergeStatus refuses unrecognized non-empty merge statuses
+// while preserving empty status for read-only workers.
+func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
+	switch status {
+	case "",
+		WorkerMergeStatusPending, WorkerMergeStatusApplying, WorkerMergeStatusRebasing,
+		WorkerMergeStatusMerged, WorkerMergeStatusRejected, WorkerMergeStatusOrphaned, WorkerMergeStatusAborted:
+		return nil
+	default:
+		return fmt.Errorf("unknown worker merge status %q", status)
+	}
+}
+
+// Empty reports whether the summary carries no changed entries or manifest reference.
+func (s ChangedPathSummary) Empty() bool {
+	return s.Files == 0 && s.Deleted == 0 && s.Directories == 0 &&
+		len(s.Groups) == 0 && s.GroupsOmitted == 0 && s.GroupsOmittedFiles == 0 &&
+		len(s.Sample) == 0 && s.Omitted == 0 && s.PathsRef == ""
+}
+
+// Clone returns a deep copy of s.
+func (s ChangedPathSummary) Clone() *ChangedPathSummary {
+	cp := s
+	if len(s.Groups) > 0 {
+		cp.Groups = append([]ChangedPathGroup(nil), s.Groups...)
+	}
+	if len(s.Sample) > 0 {
+		cp.Sample = append([]string(nil), s.Sample...)
+	}
+	return &cp
+}

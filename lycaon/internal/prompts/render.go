@@ -118,7 +118,10 @@ func (e *FileTemplateEngine) PrepareRepairKick(ctx context.Context, reader Reade
 	if err != nil {
 		return nil, wrapPongoError(path, err)
 	}
-	available := withAgentSkillMembershipVars(merged)
+	available, err := applyAgentSkillMembershipVars(e.layers.Catalog, merged)
+	if err != nil {
+		return nil, wrapPongoError(path, err)
+	}
 	inputs := make(map[string]any, len(graph.kickInputs))
 	for key := range graph.kickInputs {
 		if value, ok := available[key]; ok {

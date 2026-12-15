@@ -12,7 +12,7 @@ func TestCitationsRequiredCodesProjectSingleObservationToken(t *testing.T) {
 		policycode.InvestCitationsRequired,
 		policycode.SynthCitationsRequired,
 	} {
-		got := (&toolrejection.ToolReject{Code: code.String()}).ObservationToken()
+		got := (&toolrejection.ToolReject{Code: code}).ObservationToken()
 		if got != toolrejection.RejectObservationCitationsRequired {
 			t.Fatalf("ObservationToken(%q) = %q, want %q", code, got, toolrejection.RejectObservationCitationsRequired)
 		}

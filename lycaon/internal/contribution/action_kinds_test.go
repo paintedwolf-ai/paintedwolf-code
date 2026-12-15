@@ -50,3 +50,27 @@ func TestEditorTargetRequirementsFollowDeclaredShape(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPToolActionResultTreatmentValidation(t *testing.T) {
+	t.Parallel()
+	spec, ok := actionKindSpecs[api.ContributionActionMCPTool]
+	if !ok {
+		t.Fatal("missing actionKindSpecs entry for mcp_tool")
+	}
+	if spec.DefaultResult != api.ContributionResultOutput {
+		t.Fatalf("mcp_tool DefaultResult = %q, want %q", spec.DefaultResult, api.ContributionResultOutput)
+	}
+	if got, want := spec.Results, api.ContributionResultTreatmentMcpToolValues(); !slices.Equal(got, want) {
+		t.Fatalf("mcp_tool Results = %v, want generated mcp_tool group %v", got, want)
+	}
+	for _, allowed := range []api.ContributionResultTreatment{"", api.ContributionResultOutput, api.ContributionResultDiscard} {
+		if err := validateResult(api.ContributionActionMCPTool, allowed); err != nil {
+			t.Fatalf("validateResult(mcp_tool, %q) = %v, want nil", allowed, err)
+		}
+	}
+	for _, rejected := range []api.ContributionResultTreatment{api.ContributionResultEffect, api.ContributionResultReceipt, "unknown_sink"} {
+		if err := validateResult(api.ContributionActionMCPTool, rejected); err == nil {
+			t.Fatalf("validateResult(mcp_tool, %q) = nil, want rejection", rejected)
+		}
+	}
+}

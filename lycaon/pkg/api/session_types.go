@@ -310,6 +310,7 @@ const (
 	// blueprint still a draft. BlueprintTranscriptStatus says whether that was the
 	// human answering no or the run being superseded.
 	BlueprintCardPhaseRejected BlueprintCardPhase = "rejected"
+	BlueprintCardPhaseUnknown  BlueprintCardPhase = "unknown"
 )
 
 

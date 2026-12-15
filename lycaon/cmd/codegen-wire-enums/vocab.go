@@ -30,6 +30,9 @@ type EnumDef struct {
 	// same membership as the host.
 	TSGroups     *TSGroups     `yaml:"ts_groups"`
 	StateMachine *StateMachine `yaml:"state_machine"`
+	// ToolSchemas are repository paths of pack tool schemas whose lines marked
+	// "# codegen:<Name>" carry the complete value list as a flow sequence.
+	ToolSchemas []string `yaml:"tool_schemas"`
 	// GoPackage is the repository directory of the package that owns a
 	// storage vocabulary. Such a vocabulary is not on the wire: it renders Go
 	// into that package and SQL regions, and no OpenAPI schema.
@@ -48,7 +51,8 @@ type EnumDef struct {
 	Groups map[string]string `yaml:"groups"`
 	// Ranks names orderings over the values, each with what it orders. Every
 	// value declares its position in every rank.
-	Ranks  map[string]string `yaml:"ranks"`
+	Ranks       map[string]string `yaml:"ranks"`
+	Restrictive string            `yaml:"restrictive"`
 	Values []EnumValue       `yaml:"values"`
 	// PolicyFamily makes the enum the codes of one policy code family, in
 	// place of listed values.
