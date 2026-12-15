@@ -1574,7 +1574,7 @@ func pc11MeasureFanoutDispatch3WithOAIDelta(chunkThreshold int, counter promptca
 		args["name"] = s.name
 		argsJSON, mErr := json.Marshal(args)
 		if mErr != nil {
-			return 0, 0, fmt.Errorf("marshal task args %s: %w", s.callID, mErr)
+			return 0, 0, 0, fmt.Errorf("marshal task args %s: %w", s.callID, mErr)
 		}
 		resJSON, mErr := json.Marshal(map[string]any{
 			"worker":             s.name,
@@ -1585,7 +1585,7 @@ func pc11MeasureFanoutDispatch3WithOAIDelta(chunkThreshold int, counter promptca
 			"workspace_kind":     "primary",
 		})
 		if mErr != nil {
-			return 0, 0, fmt.Errorf("marshal task result %s: %w", s.callID, mErr)
+			return 0, 0, 0, fmt.Errorf("marshal task result %s: %w", s.callID, mErr)
 		}
 		blocks, pErr := pc11ProjectGenericToolBlocksWithIDs("task", s.callID, s.invID, s.msgID, string(resJSON), []string{s.handle})
 		if pErr != nil {
@@ -8158,7 +8158,7 @@ func TestPC11RecallIndexScriptedMatches(t *testing.T) {
 	}
 	_, restartRaw, err := pc11ProjectCommandResultBlocks("call_h48_001", "package h48rb\nfunc H48RestartAnchor001() string { return \"rb-001\" }\n")
 	testutil.FailErr(t, "project restart mod001", err)
-	restartIdxTok, restartIdxRes, err := pc11MeasureRecallIndexTurn(
+	restartIdxTok, _, restartIdxRes, err := pc11MeasureRecallIndexTurn(
 		"restart_mid_session", "H48RestartAnchor001", restartOpener, restartRaw, userID, toolID, asstID, handles, 1800, counter,
 	)
 	testutil.FailErr(t, "pc11MeasureRecallIndexTurn restart_mid_session", err)
@@ -8175,14 +8175,14 @@ func TestPC11RecallIndexScriptedMatches(t *testing.T) {
 		t.Fatalf("restart_mid_session first match MessageID = %q, want tool %q", restartIdxRes.History.Entries[0].MessageID, toolID)
 	}
 	// Step 2 record lookup must still select the tool entry and pass structural verification.
-	_, err = pc11MeasureRecallRecordTurn(restartIdxRes, restartRaw, 1800, counter)
+	_, _, err = pc11MeasureRecallRecordTurn(restartIdxRes, restartRaw, 1800, counter)
 	testutil.FailErr(t, "pc11MeasureRecallRecordTurn restart_mid_session", err)
 
 	// review_short: opener DOES contain H48Anchor001 -> exact [user, tool, assistant].
 	reviewOpener := host48FirstPrompt("review_short")
 	_, reviewRaw, err := pc11ProjectCommandResultBlocks("call_h48_001", "package h48pkg\nfunc H48Anchor001() string { return \"v-001\" }\n")
 	testutil.FailErr(t, "project review mod001", err)
-	_, reviewIdxRes, err := pc11MeasureRecallIndexTurn(
+	_, _, reviewIdxRes, err := pc11MeasureRecallIndexTurn(
 		"review_short", "H48Anchor001", reviewOpener, reviewRaw, userID, toolID, asstID, handles, 1800, counter,
 	)
 	testutil.FailErr(t, "pc11MeasureRecallIndexTurn review_short", err)
@@ -8195,13 +8195,13 @@ func TestPC11RecallIndexScriptedMatches(t *testing.T) {
 
 	// Nonmatching opener on review_short must fail fixture verification (never silently
 	// drop a required match or grant phantom write allowance).
-	if _, _, err := pc11MeasureRecallIndexTurn(
+	if _, _, _, err := pc11MeasureRecallIndexTurn(
 		"review_short", "H48Anchor001", "unrelated opener without anchor", reviewRaw, userID, toolID, asstID, handles, 1800, counter,
 	); err == nil {
 		t.Fatal("expected error when review_short opener omits anchorQuery")
 	}
 	// Extra phantom opener match on restart_mid_session must also fail fixture verification.
-	if tok, _, err := pc11MeasureRecallIndexTurn(
+	if tok, _, _, err := pc11MeasureRecallIndexTurn(
 		"restart_mid_session", "H48RestartAnchor001", "phantom opener H48RestartAnchor001", restartRaw, userID, toolID, asstID, handles, 1800, counter,
 	); err == nil {
 		t.Fatalf("expected error when restart_mid_session opener grants phantom 4th entry (tok=%d vs %d)", tok, restartIdxTok)
