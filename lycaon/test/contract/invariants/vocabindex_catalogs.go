@@ -1,6 +1,7 @@
 package invariants
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -194,7 +195,7 @@ func parsePolicyCodesCatalog(registryRaw, outcomesRaw, retiredRaw []byte, packPo
 	if err := config.DecodeYAML(outcomesRaw, &outcomesCfg); err != nil {
 		return nil, nil, fmt.Errorf("parse approval outcomes: %w", err)
 	}
-	if err := approvaloutcome.ValidateRows(&outcomesCfg); err != nil {
+	if err := approvaloutcome.ValidateRows(context.Background(), &outcomesCfg); err != nil {
 		return nil, nil, fmt.Errorf("validate approval outcomes: %w", err)
 	}
 	if len(outcomesCfg.Outcomes) == 0 {

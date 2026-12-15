@@ -1,6 +1,7 @@
 package releasecontract
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -25,7 +26,7 @@ type codeSignature struct {
 	Severity string `json:"severity"`
 }
 
-func checkAgentVocabulary(release releaseSource, current releaseSource) error {
+func checkAgentVocabulary(ctx context.Context, release releaseSource, current releaseSource) error {
 	raw, err := current.show(retirementCatalogPath)
 	if err != nil {
 		return err
@@ -79,7 +80,7 @@ func checkAgentVocabulary(release releaseSource, current releaseSource) error {
 	if err := checkVocabulary("rejection code", oldCodes, newCodes, retired.Vocabularies["rejection_codes"], nil); err != nil {
 		return err
 	}
-	if err := checkPolicyReceipts(release, current, oldCodes, newCodes); err != nil {
+	if err := checkPolicyReceipts(ctx, release, current, oldCodes, newCodes); err != nil {
 		return err
 	}
 	beforePublic, err := publicVocabularies(release)
