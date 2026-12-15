@@ -376,10 +376,10 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 
 		// Unclaimed arbitrary ID stays independent across separate committed batches.
 		_, ok, err := oStore.RecordMatch(oCtx, wA.WatchID, MatchInput{
-			SourceKind:   "scan_done",
+			SourceKind:   "worker_decision_needed",
 			OccurrenceID: "opaque-local-alpha",
 			Outcome:      "satisfied",
-			Evidence:     map[string]any{"kind": "scan_done"},
+			Evidence:     map[string]any{"kind": "worker_decision_needed"},
 		}, nil)
 		testutil.FailErr(t, "RecordMatch opaque local A", err)
 		if !ok {
@@ -393,10 +393,10 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 		testutil.FailErr(t, "CommitCollectBatch opaque local A", CommitCollectBatch(oCtx, oStore, oOwner.SessionID, batchLocalA.DeliveryID))
 
 		_, ok, err = oStore.RecordMatch(oCtx, wB.WatchID, MatchInput{
-			SourceKind:   "scan_done",
+			SourceKind:   "worker_decision_needed",
 			OccurrenceID: "opaque-local-alpha",
 			Outcome:      "satisfied",
-			Evidence:     map[string]any{"kind": "scan_done"},
+			Evidence:     map[string]any{"kind": "worker_decision_needed"},
 		}, nil)
 		testutil.FailErr(t, "RecordMatch opaque local B", err)
 		if !ok {
@@ -411,10 +411,10 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 
 		// Producer-claimed arbitrary ID deduplicates presentation without depending on spelling.
 		sharedInput := MatchInput{
-			SourceKind:   "scan_done",
+			SourceKind:   "worker_decision_needed",
 			OccurrenceID: "opaque-shared-beta",
 			Outcome:      "satisfied",
-			Evidence:     map[string]any{"kind": "scan_done"},
+			Evidence:     map[string]any{"kind": "worker_decision_needed"},
 		}
 		_, ok, err = recordObservation(oCtx, oStore, wA.WatchID, sharedInput, nil, &PresentationDecision{})
 		testutil.FailErr(t, "recordObservation opaque shared A", err)

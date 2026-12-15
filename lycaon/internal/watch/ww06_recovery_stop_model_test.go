@@ -244,8 +244,8 @@ func checkWW06RestartAtDeliveryClaim(t *testing.T, base time.Time) {
 		Report:       "exit_code=0",
 	})
 	testutil.FailErr(t, "record process completion", err)
-	if len(pubOut.Matches) != 1 {
-		t.Fatalf("expected 1 published match, got %+v", pubOut)
+	if len(pubOut.Matches) != 1 || pubOut.Matches[0].WatchID != rec.WatchID {
+		t.Fatalf("expected 1 published match for watch %q, got %+v", rec.WatchID, pubOut)
 	}
 
 	// Boundary 3a: Restart BEFORE delivery claim.
