@@ -1,6 +1,7 @@
 package releasecontract
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -15,12 +16,12 @@ import (
 // Replacing a rejection's guidance does not rewrite a persisted receipt.
 // Its original identity and visibility must still resolve, including on a
 // subsequent upgrade where the released catalog already retired the code.
-func checkPolicyReceipts(release, current releaseSource, before, after map[string]codeSignature) error {
-	old, err := receiptCodes(release, before, true)
+func checkPolicyReceipts(ctx context.Context, release, current releaseSource, before, after map[string]codeSignature) error {
+	old, err := receiptCodes(ctx, release, before, true)
 	if err != nil {
 		return fmt.Errorf("released policy receipts: %w", err)
 	}
-	next, err := receiptCodes(current, after, false)
+	next, err := receiptCodes(ctx, current, after, false)
 	if err != nil {
 		return fmt.Errorf("candidate policy receipts: %w", err)
 	}
@@ -51,7 +52,7 @@ type receiptCode struct {
 
 // Read each tree independently. The check must see the candidate's edits
 // even if the checking binary was built with a different embedded catalog.
-func receiptCodes(source releaseSource, live map[string]codeSignature, historical bool) (map[string]receiptCode, error) {
+func receiptCodes(ctx context.Context, source releaseSource, live map[string]codeSignature, historical bool) (map[string]receiptCode, error) {
 	paths, err := source.paths(packsRoot)
 	if err != nil {
 		return nil, err
@@ -109,7 +110,7 @@ func receiptCodes(source releaseSource, live map[string]codeSignature, historica
 			if err := config.DecodeYAML(raw, &approvals); err != nil {
 				return nil, err
 			}
-			if err := approvaloutcome.ValidateRows(&approvals); err != nil {
+			if err := approvaloutcome.ValidateRows(ctx, &approvals); err != nil {
 				return nil, err
 			}
 		}
