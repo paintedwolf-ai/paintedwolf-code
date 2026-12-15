@@ -14,10 +14,14 @@ import (
 // query. A caller may supply an analysis scope for concurrent readers. Only
 // detached facts leave the callback, never a tree or borrowed node.
 func AnalyzeSource(ctx context.Context, path string, src []byte) (repomap.FileTagOutcome, error) {
+	return analyzeRevision(ctx, path, src, MaxRevisionBytes)
+}
+
+func analyzeRevision(ctx context.Context, path string, src []byte, limit int) (repomap.FileTagOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return repomap.FileTagOutcome{}, err
 	}
-	if len(src) > MaxRevisionBytes {
+	if len(src) > limit {
 		return repomap.FileTagOutcome{}, errors.New("navigation revision exceeds capture limit")
 	}
 	entry := filekind.Detect(ctx, filekind.DetectReq{Filename: filepath.Base(path), HeadSample: src, Mode: filekind.DepthDeep}).Grammar

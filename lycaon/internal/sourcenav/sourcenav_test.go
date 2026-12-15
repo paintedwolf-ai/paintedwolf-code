@@ -1063,7 +1063,7 @@ func TestNavigationAndGraphUseOneAuthorizedParse(t *testing.T) {
 			t.Fatalf("parses=%d graph=%v navigation=%v declarations=%v navigation facts=%+v", parses.Load(), graphErr, navErr, syntax.Declarations, nav)
 		}
 		// A different grant never reuses the prior scope or its completed tree.
-		if _, err := sourcenav.AnalyzeSource(parser.Scope(ctx), path, src); err != nil || parses.Load() != 2 {
+		if _, err := sourcenav.AnalyzeSource(parser.FreshScope(ctx), path, src); err != nil || parses.Load() != 2 {
 			t.Fatalf("new grant parse count=%d err=%v", parses.Load(), err)
 		}
 	})

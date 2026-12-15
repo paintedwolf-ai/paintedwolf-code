@@ -27,6 +27,8 @@ func TestSplitPhysicalLinesMultipartSemantics(t *testing.T) {
 	}{
 		{"empty slice", nil, []string{}},
 		{"single empty part", []string{""}, []string{}},
+		{"leading and interior empty parts", []string{"", "a", "", "b", ""}, []string{"", "a", "", "b"}},
+		{"two empty parts", []string{"", ""}, []string{""}},
 		{"single line no newline", []string{"alpha"}, []string{"alpha"}},
 		{"single line terminal newline", []string{"alpha\n"}, []string{"alpha"}},
 		{"two parts lacking terminator", []string{"alpha", "beta"}, []string{"alpha", "beta"}},
