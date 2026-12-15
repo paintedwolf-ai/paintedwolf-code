@@ -73,12 +73,17 @@ func TestEveryCapabilityRequestFieldRecordsItsCapabilityOrRefuses(t *testing.T) 
 		map[string]any{}, map[string]any{"ports": []any{float64(8080)}}, map[string]any{"unknown": true},
 		[]any{}, []any{"gpu"}, []any{"/tmp/sample"},
 	}
-	for _, field := range toolcontract.CapabilityRequestFieldTable[*toolrejection.ToolReject]() {
-		recorded := false
+	fields := toolcontract.CapabilityRequestFieldTable[*toolrejection.ToolReject]()
+	if len(fields) == 0 {
+		t.Fatal("no declared capability fields")
+	}
+	for _, field := range fields {
+		recorded, refused := false, false
 		for _, value := range values {
 			args := map[string]any{"capability_request": map[string]any{field.Field: value}}
 			request, reject := capabilityrequest.ParseCapabilityRequest(args)
 			if reject != nil {
+				refused = true
 				if request != nil || reject.Code.IsZero() || !reject.ArgumentValidation {
 					t.Fatalf("%s %#v = (%v, %+v), want a typed argument refusal alone", field.Field, value, request, reject)
 				}
@@ -95,8 +100,8 @@ func TestEveryCapabilityRequestFieldRecordsItsCapabilityOrRefuses(t *testing.T) 
 				t.Fatalf("%s %#v refused by a contract declaring its capability: %+v", field.Field, value, reject)
 			}
 		}
-		if !recorded {
-			t.Fatalf("no value shape records %s", field.Field)
+		if !recorded || !refused {
+			t.Fatalf("%s did not exercise both outcomes: recorded=%t refused=%t", field.Field, recorded, refused)
 		}
 	}
 }
