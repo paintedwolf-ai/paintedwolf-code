@@ -82,7 +82,7 @@ func (u *unit) target(i int) string {
 	return strings.ReplaceAll(target, "::", ".")
 }
 
-func (d *document) lookup(i int, target string, deferred *externalName) ([]binding, string) {
+func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]binding, string) {
 	if d.unit.file.Lang == "vue" {
 		for p := d.unit.nodes[i].Parent; p > 0; p = d.unit.nodes[p].Parent {
 			if d.unit.nodes[p].Field == "scoped_event" {
@@ -116,7 +116,7 @@ func (d *document) lookup(i int, target string, deferred *externalName) ([]bindi
 			}
 		}
 		k := symbol{owner, head}
-		if d.shadowed(k, i) {
+		if d.pyWrites[k] || d.shadowed(k, i) {
 			return nil, "shadowed_binding"
 		}
 		local := d.symbols[k]
@@ -134,12 +134,31 @@ func (d *document) lookup(i int, target string, deferred *externalName) ([]bindi
 			name := imp.name
 			if qualified {
 				if name != "" {
-					return nil, "dynamic_receiver"
+					child, valid := d.fromChild(imp, i, suffix)
+					if !valid {
+						return nil, "dynamic_receiver"
+					}
+					if deferred != nil {
+						*deferred = child
+						return nil, "import_binding"
+					}
+					if !child.eligible(d.module, d.analysis.pythonModule) {
+						return nil, "unproven_submodule"
+					}
+					origin := d.importOrigins(child.target.module)
+					if len(origin) != 1 {
+						return nil, "ambiguous_import"
+					}
+					opts := origin[0].doc.symbols[symbol{0, suffix}]
+					if len(opts) != 1 || !opts[0].exported() || opts[0].doc.unit.nodes[opts[0].index].Parent != 0 {
+						return nil, "unproven_submodule"
+					}
+					return opts, "import_binding"
 				}
 				name = suffix
 			}
 			if deferred != nil && !imp.invalid && d.unit.file.Lang == "python" {
-				*deferred = externalName{imp.module, name}
+				*deferred = pythonExternal{target: externalName{imp.module, name}}
 				return nil, "import_binding"
 			}
 			if d.unit.file.Lang == "python" && (d.analysis.incomplete || len(imp.origins) > 1 || d.analysis.missingModules[namespace{d.unit.file.Lang, imp.module}]) {

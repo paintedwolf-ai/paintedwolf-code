@@ -17,7 +17,7 @@ func (b binding) exported() bool {
 		k := symbol{d.owner[b.index], b.name}
 		_, competing := d.imports[k]
 		_, wildcard := d.imports[symbol{k.scope, "*"}]
-		return !competing && !wildcard && len(d.masks[k]) == 0
+		return !competing && !wildcard && !d.pyWrites[k] && len(d.masks[k]) == 0
 	case "go":
 		r, _ := utf8.DecodeRuneInString(b.name)
 		return unicode.IsUpper(r) && d.unit.nodes[b.index].Kind != "method_declaration"

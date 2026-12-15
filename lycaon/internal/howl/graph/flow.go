@@ -34,6 +34,9 @@ func (u *unit) args(i int) []int {
 }
 
 func (d *document) slots(i int) {
+	if d.unit.file.Lang == "python" {
+		d.pythonWrite(i)
+	}
 	n := d.unit.nodes[i]
 	owner := d.owner[i]
 	if b, ok := d.definitions[i]; ok && b.kind == "function" {

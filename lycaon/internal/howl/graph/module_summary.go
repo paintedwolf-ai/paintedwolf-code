@@ -22,11 +22,12 @@ type externalName struct{ module, name string }
 type invocation struct {
 	point
 	owner, target int
-	external      externalName
+	external      pythonExternal
 	returned      driver.Value
 	use           string
 }
 type moduleSummary struct {
+	py                 pythonModule
 	sites              int
 	file               File
 	module             string
@@ -37,12 +38,12 @@ type moduleSummary struct {
 }
 
 func (m *moduleSummary) bytes() int64 {
-	n := int64(768 + len(m.file.Path) + len(m.module) + cap(m.defs)*192 + cap(m.calls)*208)
+	n := int64(768 + len(m.file.Path) + len(m.module) + cap(m.defs)*192 + cap(m.calls)*216)
 	for _, d := range m.defs {
 		n += int64(len(d.name) + len(d.qualified) + len(d.kind))
 	}
 	for _, c := range m.calls {
-		n += int64(len(c.external.module) + len(c.external.name))
+		n += int64(len(c.external.target.module) + len(c.external.target.name))
 	}
 	return n
 }
@@ -67,6 +68,7 @@ func summarize(ctx context.Context, u *unit) (*moduleSummary, error) {
 			d.slots(i)
 		}
 	}
+	m.py = d.py
 	for i, b := range m.defs {
 		if b.top && !d.definitions[b.index].exported() {
 			m.defs[i].top = false
@@ -85,9 +87,9 @@ func summarize(ctx context.Context, u *unit) (*moduleSummary, error) {
 		m.sites++
 		site := invocation{point: point{i, n}, owner: slots[d.owner[i]], target: -1}
 		options, _ := d.lookup(i, d.unit.target(i), &site.external)
-		if site.external.module != "" && site.external.name != "" {
-			site.external.module = strings.Clone(site.external.module)
-			site.external.name = strings.Clone(site.external.name)
+		if site.external.target.module != "" && site.external.target.name != "" {
+			site.external.target.module = strings.Clone(site.external.target.module)
+			site.external.target.name = strings.Clone(site.external.target.name)
 		} else if len(options) == 1 && options[0].kind == "function" && options[0].doc == d {
 			site.target = slots[options[0].index]
 		} else {

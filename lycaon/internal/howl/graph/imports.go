@@ -6,6 +6,7 @@ import (
 )
 
 type imported struct {
+	node         int
 	invalid      bool
 	module, name string
 	origins      []binding
@@ -164,7 +165,7 @@ func (d *document) bind(i int, module, name, alias string) {
 		matched = nil
 		d.gap(i, "imports", "duplicate_binding")
 	}
-	table[key] = imported{invalid, module, name, matched}
+	table[key] = imported{i, invalid, module, name, matched}
 	var target any
 	resolution := "unresolved"
 	if len(matched) == 1 {

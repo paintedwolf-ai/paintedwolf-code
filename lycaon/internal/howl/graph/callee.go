@@ -162,8 +162,11 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 			targetPrefix := prefix
 			if site.target >= 0 {
 				target = &m.defs[site.target]
-			} else if other := s.compact.modules[site.external.module]; other != nil && !s.partial {
-				target = s.compact.exports[site.external]
+			} else if other := s.compact.modules[site.external.target.module]; other != nil && !s.partial && site.external.eligible(m.module, s.compact.pythonModule) {
+				target = s.compact.exports[site.external.target]
+				if site.external.child && target != nil && target.node.Parent != 0 {
+					target = nil
+				}
 				if target != nil {
 					targetPrefix = filePrefix(root, other.file)
 				}
