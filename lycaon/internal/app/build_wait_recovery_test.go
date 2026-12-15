@@ -193,7 +193,8 @@ func TestWireWaitRecoveryLiveOutputViewsLeavesReclaimedAndUnassignedAbsentWhileR
 	testdbseed.InsertSession(t, database, "sess-reclaimed", "proj-live")
 	testdbseed.InsertSession(t, database, "sess-interrupted", "proj-live")
 
-	stateRoot := t.TempDir()
+	stateRoot, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval symlinks stateRoot", err)
 	folders := scratch.New(stateRoot)
 	folders.BindNames(recoveryTestNames{
 		bySession: map[string]string{
@@ -266,7 +267,8 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 	testdbseed.InsertProject(t, database, "proj-sink")
 	testdbseed.InsertSession(t, database, "sess-sink", "proj-sink")
 
-	stateRoot := t.TempDir()
+	stateRoot, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "eval symlinks stateRoot", err)
 	folders := scratch.New(stateRoot)
 	folders.BindNames(recoveryTestNames{
 		bySession: map[string]string{"sess-sink": "work-sink"},
@@ -344,7 +346,7 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 		gotComplete, gotMaterialized                                             int
 	)
 	wantOccKey := "live:" + scratch.JobOutputsSubdir + ":job-retain:stdout.log"
-	err := database.QueryRowContext(t.Context(), `
+	err = database.QueryRowContext(t.Context(), `
 		SELECT session_id, project_id, tool_name, tool_call_id, rel_path, blob_sha256, retained_bytes, complete, materialized
 		FROM session_output_views
 		WHERE session_id = ? AND occurrence_key = ?`,
