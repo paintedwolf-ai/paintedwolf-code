@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -45,7 +46,7 @@ func TestProgramDeclarationsReadThePersonsDraft(t *testing.T) {
 			host.Commands.SetBackgroundRegistry(f.Background)
 			t.Cleanup(func() { repochange.CloseRoot(f.Dir) })
 			registry := &declarationRoots{work: workspace.Inventory{
-				Scope: workspace.Scope{Project: p.ID, Session: f.Session, Actor: "fixture"},
+				Scope: workspace.Scope{Project: p.ID, Session: f.Session, Actor: prompts.CoordinatorProfileID},
 				Roots: []workspace.Root{{ID: "r1", Label: "root", Variable: "root", Authority: "1", Visible: true, ReadOnly: true}},
 			}}
 			session := workspace.NewDirectory(filepath.Join(t.TempDir(), "private"), func() error { t.Error("declaration reads created private state"); return workspace.ErrUnavailable })
@@ -54,6 +55,8 @@ func TestProgramDeclarationsReadThePersonsDraft(t *testing.T) {
 			testutil.FailErr(t, "capture project", err)
 			var launches atomic.Int32
 			f.Configure = func(tc *tools.ToolContext) {
+				tc.Identity.Agent = prompts.CoordinatorProfileID
+				tc.Source.Roots[0].Variable = registry.work.Roots[0].Variable
 				tc.Host.Databases = frame
 				tc.Source.ReadOnly = true
 				tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return workspace.ErrUnavailable }
@@ -66,7 +69,7 @@ func TestProgramDeclarationsReadThePersonsDraft(t *testing.T) {
 				if err != nil {
 					reject := toolrejection.AsToolReject(err)
 					if allow || reject == nil || reject.Code != "COMMAND_DATABASE_STOPPED" || reject.Data["database_kind"] != string(shell.Stale) || reject.Data["database_commits"] != int64(0) || strings.Contains(raw, "Witness") {
-						t.Fatalf("unexpected refusal on %s: %v %q", source, err, raw)
+						t.Fatalf("unexpected refusal on %s allow=%t: %+v %#v %q", source, allow, err, reject, raw)
 					}
 					return ""
 				}
