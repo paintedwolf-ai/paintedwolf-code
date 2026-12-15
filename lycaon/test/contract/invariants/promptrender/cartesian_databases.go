@@ -144,7 +144,11 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 						if err != nil {
 							return err
 						}
-						if strings.TrimSpace(help) == "" || !strings.Contains(rendered, strings.TrimSpace(help)) {
+						connection, err := engine.Render(ctx, "partials/workspace-python.md", prompts.WorkspacePythonFacts(refs[i].Variable))
+						if err != nil {
+							return err
+						}
+						if strings.TrimSpace(connection) == "" || !strings.Contains(help, connection) || !strings.Contains(rendered, connection) {
 							return fmt.Errorf("Python help disagrees with database projection %s axis %d root %d", label, axis, i)
 						}
 					}
