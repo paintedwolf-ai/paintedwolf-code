@@ -9,6 +9,7 @@ import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import smoke_workers
+from vocab_catalog import load_wire_enum_group, require_declared_members
 import runtime_checks as write_boundary_probe
 from artifacts import retain_outside
 from capture_storage import ledger_path
@@ -76,11 +77,17 @@ def resolve(application,session,call,kind):
         application.request(f"/v1/sessions/{session}/checkpoints/{checkpoint['id']}",request)
 
 
+UNSUCCESSFUL_INVOCATION_STATUSES = (
+    load_wire_enum_group('InvocationStatus', 'terminal')
+    - require_declared_members('InvocationStatus', ('completed',))
+)
+
+
 def service_command_completed(database, session, call):
     with contextlib.closing(sqlite3.connect(database.resolve().as_uri()+'?mode=ro',uri=True)) as db:
         receipt=db.execute('SELECT status,invoked FROM invocation_receipts WHERE session_id=? AND tool_call_id=?',
                            (session,call)).fetchone()
-        if receipt and receipt[0] in {'rejected','error','interrupted'}:
+        if receipt and receipt[0] in UNSUCCESSFUL_INVOCATION_STATUSES:
             raise RuntimeError('service command did not execute successfully: '+receipt[0])
         windows=db.execute('SELECT state FROM source_command_windows WHERE session_id=? AND tool_call_id=?',
                            (session,call)).fetchall()
@@ -94,7 +101,7 @@ def command_receipt_completed(database, session, call):
     with contextlib.closing(sqlite3.connect(database.resolve().as_uri()+'?mode=ro',uri=True)) as db:
         receipt=db.execute('SELECT status,invoked FROM invocation_receipts WHERE session_id=? AND tool_call_id=?',
                            (session,call)).fetchone()
-    if receipt and receipt[0] in {'rejected','error','interrupted'}:
+    if receipt and receipt[0] in UNSUCCESSFUL_INVOCATION_STATUSES:
         raise RuntimeError('command did not execute successfully: '+receipt[0])
     return receipt==('completed',1)
 

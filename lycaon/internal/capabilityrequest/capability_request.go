@@ -578,11 +578,9 @@ var socketResolveRejectCodes = map[wire.ApiErrorCode]string{
 func SocketResolveReject(err error) *toolrejection.ToolReject {
 	var se *confine.SocketResolveError
 	if errors.As(err, &se) && se != nil {
-		code := isolation.CodeSocketPathRefused
-		if se.Code.IsSocketResolution() {
-			if mapped, ok := socketResolveRejectCodes[se.Code]; ok {
-				code = mapped
-			}
+		code, ok := socketResolveRejectCodes[se.Code]
+		if !ok {
+			code = isolation.CodeSocketPathRefused
 		}
 		return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})
 	}
