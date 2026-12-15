@@ -180,7 +180,7 @@ func TestCheckCompatibilityOnlyConsumersReaderAndDeclarations(t *testing.T) {
 	testutil.FailErr(t, "IndexReaderFactConsumers", err)
 
 	// Compiled hint proof: OAR's own compiler rejects any dynamic fact binding in
-	// a hint ([OAR-HINT-3]), and the consumer guard also rejects any hint index entry.
+	// a hint ([OAR-HINT-3]).
 	loader, err := oar.NewLoader("")
 	testutil.FailErr(t, "NewLoader", err)
 	loader.SetDeclaration(decl)
@@ -190,13 +190,34 @@ func TestCheckCompatibilityOnlyConsumersReaderAndDeclarations(t *testing.T) {
 	if _, err := loader.LoadDir(extpacks.OnDisk(hintDir)); err == nil || !strings.Contains(err.Error(), "OAR-HINT-3") {
 		t.Fatalf("compiled hint with binding = %v, want OAR-HINT-3 rejection", err)
 	}
-	hintIdx := oar.ShippedConsumerIndex{
-		Facts: map[string][]oar.FactConsumer{
-			"paintedwolf.pending_count": {{Kind: oar.ConsumerHintCopy, ID: "COMPAT_HINT"}},
-		},
+
+	// Compiled observation-function proof: build a real declaration with a
+	// compatibility_only observation function, compile a rule calling it, and
+	// verify both IndexRuleSetConsumers and CheckCompatibilityOnlyConsumers catch it.
+	fnDecl := *decl
+	fnDecl.HostFacts = append(append([]oar.HostFactDecl(nil), decl.HostFacts...), oar.HostFactDecl{
+		Name:              "paintedwolf.compat_fn",
+		Type:              "(string) -> string",
+		Diagnostic:        true,
+		CompatibilityOnly: true,
+	})
+	fnEnv, err := fnDecl.Environment()
+	testutil.FailErr(t, "fnDecl.Environment", err)
+	fnLoader, err := oar.NewLoader("")
+	testutil.FailErr(t, "fn NewLoader", err)
+	fnLoader.SetDeclaration(&fnDecl)
+	fnDir := t.TempDir()
+	fnYAML := "spec_version: \"1.0\"\nid: COMPAT_FN\non: tool.pre_invoke\nkind: policy\nselector: {}\neffect: block\nrequires_facts:\n  - paintedwolf.compat_fn\nwhen: 'paintedwolf.compat_fn(\"x\") == \"y\"'\nwhat: test\n"
+	testutil.FailErr(t, "write fn rule", os.WriteFile(filepath.Join(fnDir, "COMPAT_FN.yaml"), []byte(fnYAML), 0o600))
+	fnRS, err := fnLoader.LoadDir(extpacks.OnDisk(fnDir))
+	testutil.FailErr(t, "fn LoadDir", err)
+	fnIdx, err := oar.IndexRuleSetConsumers(fnRS, fnEnv)
+	testutil.FailErr(t, "fn IndexRuleSetConsumers", err)
+	if len(fnIdx.ConsumersForFunction("paintedwolf.compat_fn")) == 0 {
+		t.Fatal("IndexRuleSetConsumers missed compiled observation function paintedwolf.compat_fn")
 	}
-	if err := CheckCompatibilityOnlyConsumers(decl, hintIdx, cleanReaderIdx); err == nil || !strings.Contains(err.Error(), "paintedwolf.pending_count") {
-		t.Fatalf("hint consumer index = %v, want error naming paintedwolf.pending_count", err)
+	if err := CheckCompatibilityOnlyConsumers(&fnDecl, fnIdx, cleanReaderIdx); err == nil || !strings.Contains(err.Error(), "paintedwolf.compat_fn") {
+		t.Fatalf("compiled observation function consumer = %v, want error naming paintedwolf.compat_fn", err)
 	}
 
 	// Reader template boundaries:
