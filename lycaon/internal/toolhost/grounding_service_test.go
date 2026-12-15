@@ -53,8 +53,8 @@ func TestFindingBreakerPublicationTracksLiveAudit(t *testing.T) {
 			toolfeedback.ApplyToolRejectObservations(gc, tr)
 			values, err := oar.ProjectActivation(gc)
 			testutil.FailErr(t, "publish finding rejection", err)
-			if got := values["paintedwolf.grounding_escalated"]; got != (ambient || want) {
-				t.Fatalf("%s: ambient=%t blocked=%t yielded %v", session, ambient, want, got)
+			if got, _ := values["paintedwolf.grounding_escalated"].(bool); got != (ambient || want) {
+				t.Fatalf("%s: ambient=%t blocked=%t yielded %v (%T)", session, ambient, want, values["paintedwolf.grounding_escalated"], values["paintedwolf.grounding_escalated"])
 			}
 		}
 	}
