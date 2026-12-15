@@ -187,6 +187,7 @@ func (s *Service) followReach(d *reachDelivery) {
 		return
 	}
 	d.request.MaxParseFiles = 0
+	d.request.ColdParseReserve = 0
 	prep := s.captures.StartPreparation(d.ctx, d.request)
 	defer prep.Unsubscribe()
 	var generation uint64
