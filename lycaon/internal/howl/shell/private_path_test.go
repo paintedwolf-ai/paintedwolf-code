@@ -4,12 +4,21 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestPrivateImageNativePath(t *testing.T) {
+	if filepath.Separator == '\\' {
+		dir := strings.TrimPrefix(t.TempDir(), `\\?\`)
+		checkPrivateImage(t, `\\?\`+filepath.Join(dir, "verbatim #50%.sqlite"))
+		if _, err := privatePath(`C:\dir\AUX.db`, false, true); err == nil {
+			t.Error("accepted reserved device")
+		}
+	}
+
 	checkPrivateImage(t, filepath.Join(t.TempDir(), "cost #42 %3fmode=rw & 雪.sqlite"))
 }
 

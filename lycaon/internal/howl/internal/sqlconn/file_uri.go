@@ -14,35 +14,28 @@ func FileURI(path string) (url.URL, error) {
 		return url.URL{}, errors.New("invalid private database location")
 	}
 	if filepath.Separator == '\\' {
-		drive, extended := strings.CutPrefix(path, `\\?\`)
-		if !localDriveFile(drive) {
-			return url.URL{}, errors.New("invalid private database drive path")
-		}
-		// SQLite's Windows VFS removes the URI slash before a drive or
-		// verbatim prefix. A verbatim path must retain native separators,
-		// including the literal backslashes around the escaped question mark.
-		if !extended {
-			path = filepath.ToSlash(path)
-		}
-		path = "/" + path
+		return windowsFileURI(path)
 	}
 	return url.URL{Scheme: "file", Path: path}, nil
 }
 
-func localDriveFile(path string) bool {
-	if len(path) < 4 || path[1:3] != `:\` || !(path[0] >= 'a' && path[0] <= 'z' || path[0] >= 'A' && path[0] <= 'Z') {
-		return false
+func windowsFileURI(path string) (url.URL, error) {
+	drive, extended := strings.CutPrefix(path, `\\?\`)
+	if len(drive) < 4 || drive[1:3] != `:\` || !(drive[0] >= 'a' && drive[0] <= 'z' || drive[0] >= 'A' && drive[0] <= 'Z') {
+		return url.URL{}, errors.New("invalid private database drive path")
 	}
-	relative := path[3:]
-	// IsLocal excludes reserved devices and alternate data streams.
-	// Win32 also aliases trailing spaces and dots on ordinary paths.
-	if !filepath.IsLocal(relative) {
-		return false
-	}
-	for part := range strings.SplitSeq(relative, `\`) {
-		if strings.HasSuffix(part, " ") || strings.HasSuffix(part, ".") {
-			return false
+	// IsLocal applies the native reserved-device check on Windows. Reject
+	// alternate data streams and trailing-dot/space aliases before URI encoding.
+	for part := range strings.SplitSeq(drive[3:], `\`) {
+		if !filepath.IsLocal(part) || strings.ContainsAny(part, ":/?*<>|\"\x00") || strings.HasSuffix(part, " ") || strings.HasSuffix(part, ".") {
+			return url.URL{}, errors.New("invalid private database path component")
 		}
 	}
-	return true
+	// SQLite's Windows VFS removes the URI slash before a drive or
+	// verbatim prefix. A verbatim path must retain native separators,
+	// including the literal backslashes around the escaped question mark.
+	if !extended {
+		path = strings.ReplaceAll(path, `\`, "/")
+	}
+	return url.URL{Scheme: "file", Path: "/" + path}, nil
 }
