@@ -311,25 +311,35 @@ func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode)
 
 func assertCI06NoLogLeakage(t *testing.T, logs *ci01LogCapture, rootDir string, secrets ...string) {
 	t.Helper()
-	for _, rec := range logs.records(t) {
-		component, _ := rec["component"].(string)
-		msg, _ := rec["msg"].(string)
-		for k, v := range rec {
-			raw, _ := json.Marshal(v)
-			s := string(raw)
-			for _, secret := range secrets {
-				if secret != "" && strings.Contains(s, secret) {
-					t.Fatalf("structured log leaked secret in field %q (component=%q msg=%q)", k, component, msg)
+	for idx, rec := range logs.records(t) {
+		fullRaw, _ := json.Marshal(rec)
+		fullStr := string(fullRaw)
+		for _, secret := range secrets {
+			if secret != "" && strings.Contains(fullStr, secret) {
+				t.Fatalf("structured log record %d leaked secret", idx)
+			}
+		}
+		if rootDir == "" {
+			continue
+		}
+		pathStr := fullStr
+		if component, _ := rec["component"].(string); component == "sandbox" {
+			if msg, _ := rec["msg"].(string); msg == "process boundary selected" {
+				// Preexisting confine.LogApplied emits granted roots under "roots";
+				// scan a shallow copy omitting only "roots" while leaving rec intact.
+				filtered := make(map[string]any, len(rec))
+				for k, v := range rec {
+					if k == "roots" {
+						continue
+					}
+					filtered[k] = v
 				}
+				filteredRaw, _ := json.Marshal(filtered)
+				pathStr = string(filteredRaw)
 			}
-			// Preexisting sandbox boundary selection logs its granted root in the
-			// "roots" field by design; validate every other field and every other event.
-			if component == "sandbox" && msg == "process boundary selected" && k == "roots" {
-				continue
-			}
-			if rootDir != "" && strings.Contains(s, rootDir) {
-				t.Fatalf("structured log leaked root path in field %q (component=%q msg=%q)", k, component, msg)
-			}
+		}
+		if strings.Contains(pathStr, rootDir) {
+			t.Fatalf("structured log record %d leaked root path", idx)
 		}
 	}
 }
