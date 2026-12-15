@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -569,40 +570,66 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		strings.Contains(parkedFailRaw, scratchDir) {
 		t.Fatalf("interrupted pending persistence must report running state + operation_completed=false without save_as_pending or host paths: %s", parkedFailRaw)
 	}
+}
 
-	// 7. Model-facing background delivery through registered recall job.output:
-	// confirm the real verify foreground-budget continuation trigger
-	// (toolcontract.ProgramInlineWait on the runtime clock), synchronize the
-	// running-to-settled transition deterministically via gate files, enforce
-	// real job.output view reach, and assert save_as_result is delivered in the
-	// nested recall record on settlement AND duplicate read.
+func TestVerifyBackgroundRecallJobOutputDelivery(t *testing.T) {
+	ctx := t.Context()
+	f := programtest.New(t, programtest.Options{})
 	bgClock := programtest.NewManualClock()
 	f.Runtime.Clock = bgClock
 	f.Runtime.Parking = nil
 	f.Runtime.ParkThreshold = 0
 
+	scratchDir := t.TempDir()
+	metaDir := t.TempDir()
+	outcomeStore := invocation.NewOutcomeStore(f.Database, t.TempDir())
+	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), invocation.NewScratchExportOutcomeAdapter(outcomeStore))
+	f.Runtime.ScratchExport = exportSvc
+	f.Runtime.SessionScratchDirs = func(sessionID string) (string, string, bool) {
+		if sessionID == f.Session {
+			return scratchDir, metaDir, true
+		}
+		return "", "", false
+	}
+	f.Runtime.AuthorizeScratchWrite = func(context.Context, string, scratchexport.Destination) error { return nil }
+
+	verifyTool := &native.VerifyTool{Programs: f.Runtime}
+	testutil.FailErr(t, "register verify", f.Runtime.Registry.Register("verify", verifyTool.Run))
+
 	startedPath := filepath.Join(f.Dir, "verify-bg.started")
 	gatePath := filepath.Join(f.Dir, "verify-bg.gate")
+	t.Cleanup(func() { _ = os.WriteFile(gatePath, []byte("cleanup\n"), 0o600) })
+
 	type bgStartRes struct {
 		raw string
 		err error
 	}
 	bgCh := make(chan bgStartRes, 1)
 	go func() {
-		raw, _, runErr := invokeVerify(map[string]any{
+		raw, runErr := f.Invoke(t, ctx, "verify", map[string]any{
 			"command": "touch verify-bg.started && while [ ! -f verify-bg.gate ]; do sleep 0.02; done && echo verify-bg-ok",
 			"save_as": "verify-bg.json",
+		}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			tc.Host.SessionScratchDir = scratchDir
+			tc.Host.SessionScratchExportMetaDir = metaDir
+			tc.Host.ScratchExport = exportSvc
+			tc.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error { return nil }
+			return f.Runtime.Executor.Invoke(runCtx, "verify", args, tc)
 		})
 		bgCh <- bgStartRes{raw: raw, err: runErr}
 	}()
 
 	// Wait deterministically for the verify process to start AND arm its
-	// foreground wait budget timer, then advance the manual clock past
-	// toolcontract.ProgramInlineWait to trigger background continuation.
+	// foreground wait budget timer (surfacing any early command exit/error
+	// immediately), then advance the manual clock past ProgramInlineWait.
 	startDeadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(startDeadline) {
-		_, statErr := os.Stat(startedPath)
-		if statErr == nil && bgClock.Pending() > 0 {
+		select {
+		case early := <-bgCh:
+			t.Fatalf("verify exited before background continuation: err=%v raw=%s", early.err, early.raw)
+		default:
+		}
+		if _, statErr := os.Stat(startedPath); statErr == nil && bgClock.Pending() > 0 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -676,61 +703,72 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		t.Fatalf("expected structured refusal when job.output view is not granted, got %v", denyErr)
 	}
 
-	decodeJobOutputRecord := func(raw string) map[string]any {
+	type nestedSavedEnvelope struct {
+		Saved *scratchexport.SavedSummary `json:"saved"`
+		Tool  string                      `json:"tool"`
+	}
+	type jobOutputData struct {
+		Running      bool                 `json:"running"`
+		SaveAsResult *nestedSavedEnvelope `json:"save_as_result"`
+	}
+	decodeJobOutputRecord := func(raw string) jobOutputData {
 		t.Helper()
-		var wrap recall.Result
-		testutil.FailErr(t, "unmarshal recall.Result", json.Unmarshal([]byte(raw), &wrap))
+		var wrap struct {
+			Record *struct {
+				View   string        `json:"view"`
+				Status string        `json:"status"`
+				Data   jobOutputData `json:"data"`
+			} `json:"record"`
+		}
+		testutil.FailErr(t, "unmarshal structured recall job.output", json.Unmarshal([]byte(raw), &wrap))
 		if wrap.Record == nil || wrap.Record.View != "job.output" || wrap.Record.Status != "ok" {
 			t.Fatalf("unexpected recall record envelope: %s", raw)
 		}
-		data, ok := wrap.Record.Data.(map[string]any)
-		if !ok {
-			t.Fatalf("recall job.output data type = %T, want map[string]any", wrap.Record.Data)
-		}
-		return data
+		return wrap.Record.Data
 	}
 
 	// While gate is closed, recall job.output reports running=true with no save_as_result.
 	rawRunning, err := recallReg.Run(recallCtx, recall.ToolName, jobOutputArgs, recallTC)
 	testutil.FailErr(t, "recall job.output while running", err)
 	runningData := decodeJobOutputRecord(rawRunning)
-	if running, _ := runningData["running"].(bool); !running {
+	if !runningData.Running {
 		t.Fatalf("expected running=true before releasing gate, got: %s", rawRunning)
 	}
-	if _, hasEarlySave := runningData["save_as_result"]; hasEarlySave {
+	if runningData.SaveAsResult != nil {
 		t.Fatalf("unexpected save_as_result before background job settled: %s", rawRunning)
 	}
 
 	// Release gate so the background verify job completes deterministically, then
-	// observe settlement through registered recall job.output (first AND duplicate read).
+	// observe structured save_as_result in the nested recall record (first AND duplicate read).
 	testutil.FailErr(t, "write release gate", os.WriteFile(gatePath, []byte("go\n"), 0o600))
-	var settledData1 map[string]any
+	var settled1 *jobOutputData
 	var rawSettled1 string
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		rawOut, outErr := recallReg.Run(recallCtx, recall.ToolName, jobOutputArgs, recallTC)
 		testutil.FailErr(t, "recall job.output poll", outErr)
 		data := decodeJobOutputRecord(rawOut)
-		if running, _ := data["running"].(bool); !running {
-			settledData1 = data
+		if !data.Running {
+			settled1 = &data
 			rawSettled1 = rawOut
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if settledData1 == nil {
+	if settled1 == nil {
 		t.Fatal("background verify job did not settle after releasing gate")
 	}
-	saveRes1, _ := settledData1["save_as_result"].(string)
-	if !strings.Contains(saveRes1, `"@scratch/verify-bg.json"`) {
-		t.Fatalf("settled recall job.output nested record missing save_as_result: %s", rawSettled1)
+	if settled1.SaveAsResult == nil || settled1.SaveAsResult.Saved == nil ||
+		settled1.SaveAsResult.Saved.Path != "@scratch/verify-bg.json" ||
+		settled1.SaveAsResult.Saved.RelPath != "verify-bg.json" ||
+		!settled1.SaveAsResult.Saved.Complete {
+		t.Fatalf("settled recall job.output nested save_as_result invalid: %s", rawSettled1)
 	}
 	rawSettled2, err := recallReg.Run(recallCtx, recall.ToolName, jobOutputArgs, recallTC)
 	testutil.FailErr(t, "duplicate recall job.output read", err)
-	settledData2 := decodeJobOutputRecord(rawSettled2)
-	saveRes2, _ := settledData2["save_as_result"].(string)
-	if saveRes2 != saveRes1 {
-		t.Fatalf("duplicate recall job.output read diverged:\nfirst:  %s\nsecond: %s", saveRes1, saveRes2)
+	settled2 := decodeJobOutputRecord(rawSettled2)
+	if !reflect.DeepEqual(settled2.SaveAsResult, settled1.SaveAsResult) {
+		t.Fatalf("duplicate recall job.output save_as_result diverged:\nfirst:  %+v\nsecond: %+v", settled1.SaveAsResult, settled2.SaveAsResult)
 	}
 	savedBGBytes, err := os.ReadFile(filepath.Join(scratchDir, "verify-bg.json"))
 	testutil.FailErr(t, "read settled verify-bg.json", err)
