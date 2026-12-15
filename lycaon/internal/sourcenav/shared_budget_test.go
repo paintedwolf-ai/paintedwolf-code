@@ -1,11 +1,13 @@
 package sourcenav_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 )
 
@@ -280,4 +282,88 @@ func TestPrepareRejectsPostDeadlineEvaluationEvenWithParsedUnits(t *testing.T) {
 		t.Fatalf("expected no post-deadline note when budget exhausted, got %+v", cand.Note)
 	}
 	svc.Settle(cand, true, false)
+}
+
+type reachPublisherFunc func(context.Context, sourcenav.ReachPublishRequest) sourcenav.PublishedReach
+
+func (f reachPublisherFunc) PublishReach(ctx context.Context, req sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+	return f(ctx, req)
+}
+
+func TestReachSettlementLifetimeAndDeadline(t *testing.T) {
+	for _, mode := range []string{"deadline", "suppressed", "cleared_before_settlement", "cleared_while_waiting", "invalidated_before_settlement"} {
+		t.Run(mode, func(t *testing.T) {
+			entered := make(chan struct{})
+			started := make(chan struct{})
+			canceled := make(chan struct{})
+			withdrawn := make(chan struct{})
+			release := make(chan struct{})
+			publisher := reachPublisherFunc(func(ctx context.Context, _ sourcenav.ReachPublishRequest) sourcenav.PublishedReach {
+				close(entered)
+				if mode == "deadline" {
+					<-ctx.Done()
+					<-release
+				}
+				return sourcenav.PublishedReach{Path: "@output/reach/pinned.txt",
+					Advance:  func(context.Context, string) bool { t.Error("unsettled or revoked generation advanced"); return false },
+					Withdraw: func() { close(withdrawn) }}
+			})
+			provider := stubManifests{ok: true, manifest: navcapture.CaptureManifest{ScopeID: "scope", RootID: "r", ViewID: "primary", IncompleteReason: "indexing",
+				AwaitFirst: func(ctx context.Context) (navcapture.CaptureManifest, bool) {
+					close(started)
+					<-ctx.Done()
+					close(canceled)
+					return navcapture.CaptureManifest{}, false
+				}}}
+			captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
+			svc := sourcenav.NewService(captures, provider, publisher)
+			defer svc.ClearSession("session")
+			input := sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", ForegroundBudget: time.Second, Observation: guidance.SourceNavObservation{
+				AreaReads: []guidance.SourceNavAreaRead{{RootID: "r", ViewID: "primary", Path: "pkg/source.go", Dir: "pkg", FirstLine: 1, LastLine: 3, Language: "go", DeclaredCallables: []string{"Target"}}},
+			}}
+			wait := func(ch <-chan struct{}, what string) {
+				t.Helper()
+				select {
+				case <-ch:
+				case <-time.After(time.Second):
+					t.Fatalf("timeout waiting for %s", what)
+				}
+			}
+			ready := make(chan struct{})
+			var pending sourcenav.PendingNote
+			go func() { pending, _ = svc.Prepare(t.Context(), input); close(ready) }()
+			wait(entered, "publisher")
+			wait(ready, "bounded foreground return")
+			close(release)
+			if mode == "deadline" {
+				if pending.HasNote() {
+					t.Fatalf("expired publisher delivered: %+v", pending.Note)
+				}
+			} else {
+				if !pending.HasNote() || pending.Note.Pointer == "" {
+					t.Fatalf("no authorized staged pointer: %+v", pending.Note)
+				}
+				if mode == "cleared_before_settlement" {
+					svc.ClearSession("session")
+				}
+				if mode == "invalidated_before_settlement" {
+					captures.InvalidateScope("scope")
+				}
+				svc.Settle(pending, true, mode != "suppressed")
+				if mode == "cleared_while_waiting" {
+					wait(started, "admitted wait")
+					svc.ClearSession("session")
+					wait(canceled, "wait cancellation")
+				}
+			}
+			wait(withdrawn, "withdrawal")
+			if mode != "cleared_while_waiting" {
+				select {
+				case <-started:
+					t.Fatal("unadmitted background work")
+				default:
+				}
+			}
+		})
+	}
 }

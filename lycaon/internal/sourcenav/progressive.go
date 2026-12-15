@@ -63,7 +63,6 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	}
 	ready := make(chan PublishedReach)
 	go func() {
-
 		view := s.publisher.PublishReach(ctx, publication)
 		select {
 		case ready <- view:
@@ -82,7 +81,7 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	}
 	d := &reachDelivery{sessionID: in.SessionID, request: req, list: list, view: view, release: sync.OnceFunc(func() { <-publicationSlots })}
 	s.mu.Lock()
-	if view.Path == "" || s.sessionGen[in.SessionID] != generation || !foregroundActive(ctx) || !d.current(s.captures) {
+	if view.Path == "" || sanitizeDisplay(view.Path) != view.Path || s.sessionGen[in.SessionID] != generation || !foregroundActive(ctx) || !d.current(s.captures) {
 		s.mu.Unlock()
 		go d.withdraw()
 		return nil
@@ -110,6 +109,7 @@ func (s *Service) settleReach(d *reachDelivery, delivered bool) {
 	delivered = delivered && d.ctx.Err() == nil
 	cov := d.list.Result.Coverage
 	follow := delivered && d.view.Advance != nil && !cov.Complete && !cov.NonCallableGrammar && (len(d.request.Manifest.Files) > 0 || d.request.Manifest.AwaitFirst != nil)
+	needsProgress := follow
 	if follow {
 		n, local := 0, 0
 		for other := range s.activePreps {
@@ -122,16 +122,26 @@ func (s *Service) settleReach(d *reachDelivery, delivered bool) {
 		}
 		follow = n <= maxSubscriptions && local <= maxSessionSubscriptions
 	}
-	if !follow {
+	if !needsProgress {
 		delete(s.activePreps, d)
 		d.cancel()
 	}
 	s.mu.Unlock()
 	if !delivered || !d.current(s.captures) {
 		go d.withdraw()
-		if follow {
+		if needsProgress {
 			s.finishReach(d)
 		}
+		return
+	}
+	if needsProgress && !follow {
+		go func() {
+			defer d.release()
+			defer s.finishReach(d)
+			if d.ctx.Err() == nil {
+				d.closePartial("admission_limit")
+			}
+		}()
 		return
 	}
 	d.release()
@@ -149,12 +159,21 @@ func (s *Service) finishReach(d *reachDelivery) {
 
 func (s *Service) followReach(d *reachDelivery) {
 	defer s.finishReach(d)
+	defer func() {
+		if d.ctx.Err() == context.DeadlineExceeded && !d.list.Result.Coverage.Complete {
+			d.closePartial("budget_exhausted")
+		}
+	}()
 	if d.ctx.Err() != nil {
 		return
 	}
 	if await := d.request.Manifest.AwaitFirst; await != nil {
 		ready, ok := await(d.ctx)
 		if !ok {
+			if !d.current(s.captures) {
+				d.withdraw()
+				return
+			}
 			if d.ctx.Err() == nil {
 				d.list.Result.Coverage.PartialReason = "manifest_changed"
 				d.view.Advance(d.ctx, FormatReachList(d.list))
@@ -191,14 +210,48 @@ func (s *Service) followReach(d *reachDelivery) {
 		}
 		// A late subscriber may still be catching up to its foreground evidence.
 		prior := d.list.Result
-		if result.Coverage.AnalyzedFiles >= prior.Coverage.AnalyzedFiles && result.DistinctSites >= prior.DistinctSites {
+		extends := extendsSelection(prior, result)
+		if extends {
 			d.list.Result = result
 			if !d.view.Advance(d.ctx, FormatReachList(d.list)) {
 				return
 			}
 		}
 		if result.Finished {
+			if !extends {
+				reason := result.Coverage.PartialReason
+				if reason == "" || reason == "indexing" {
+					reason = "capture_gap"
+				}
+				d.closePartial(reason)
+			}
 			return
 		}
 	}
+}
+
+// Retain already-delivered evidence when a cold subscriber encounters a
+// stale pin or quota gap replaying a foreground cache hit. Both selections
+// use the same stable row ordering, so a single pass proves containment.
+func extendsSelection(previous, next navcapture.ReachResult) bool {
+	if previous.Coverage.AnalyzedFiles > next.Coverage.AnalyzedFiles || len(previous.Rows) > len(next.Rows) {
+		return false
+	}
+	i := 0
+	for _, row := range next.Rows {
+		if i == len(previous.Rows) {
+			break
+		}
+		if row == previous.Rows[i] {
+			i++
+		}
+	}
+	return i == len(previous.Rows)
+}
+
+func (d *reachDelivery) closePartial(reason string) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	d.list.Result.Coverage.PartialReason = reason
+	d.view.Advance(ctx, FormatReachList(d.list))
 }

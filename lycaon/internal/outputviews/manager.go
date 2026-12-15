@@ -323,12 +323,23 @@ func (m *Manager) RecoverPending(ctx context.Context, outputDir func(context.Con
 			unlock := m.lockView(view.SessionID, view.RelPath)
 			if view.Origin == "reach" {
 				// Recovery must use the latest authorized generation under the path lock.
-				unlock()
-				err := m.verifyAndRepairCommitted(ctx, view.SessionID, dir, view.RelPath)
-				if err != nil && !errors.Is(err, ErrOutputViewNotFound) && !errors.Is(err, ErrOutputViewUnavailable) {
+				latest, found, lookupErr := m.lookupByRelPath(ctx, view.SessionID, view.RelPath)
+				if lookupErr != nil {
+					unlock()
+					return lookupErr
+				}
+				if !found {
+					unlock()
+					continue
+				}
+				view = latest
+				if err := m.checkReachLocked(ctx, view, dir); err != nil {
+					unlock()
+					if errors.Is(err, ErrOutputViewUnavailable) {
+						continue
+					}
 					return err
 				}
-				continue
 			}
 			matErr := m.materializeViewLocked(ctx, view, dir)
 			if matErr == nil {

@@ -1,6 +1,8 @@
 package outputviews_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,5 +75,70 @@ func TestReachViewPublishVerifyAndTamperRepair(t *testing.T) {
 	testutil.FailErr(t, "sentinel inside substituted dir must survive", err)
 	if string(kept) != "precious" {
 		t.Fatalf("sentinel content = %q, want precious", string(kept))
+	}
+}
+
+func TestReachGenerationCustodyAndEviction(t *testing.T) {
+	f := newFixture(t)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, 64)
+	request := func(body string) outputviews.PublishRequest {
+		rel, sha := f.putRetainedBlob(t, body)
+		return outputviews.PublishRequest{SessionID: f.sessionID, ProjectID: f.projectID, Origin: "reach",
+			OccurrenceKey: "reach:occ", Representation: "text", Complete: true, OutputDir: f.outputDir,
+			BlobRelPath: rel, BlobSHA256: sha, RetainedBytes: int64(len(body)), OriginalBytes: int64(len(body))}
+	}
+	initial := request("partial")
+	v, err := mgr.Publish(t.Context(), initial)
+	testutil.FailErr(t, "open reach", err)
+	stable := filepath.Join(f.outputDir, v.RelPath)
+	next := request("partial with rows")
+	if _, err := mgr.Publish(t.Context(), next); !errors.Is(err, outputviews.ErrOccurrenceConflict) {
+		t.Fatalf("immutable publication replaced generation: %v", err)
+	}
+	if _, err := mgr.AdvanceReach(t.Context(), v, request(strings.Repeat("x", 65))); !errors.Is(err, outputviews.ErrQuotaExceeded) {
+		t.Fatalf("quota bypass: %v", err)
+	}
+	corrupt := next
+	corrupt.BlobSHA256 = strings.Repeat("0", 64)
+	if _, err := mgr.AdvanceReach(t.Context(), v, corrupt); err == nil {
+		t.Fatal("accepted corrupt backing")
+	}
+	old, err := os.Open(stable)
+	testutil.FailErr(t, "open original generation", err)
+	defer func() { _ = old.Close() }()
+	current, err := mgr.AdvanceReach(t.Context(), v, next)
+	testutil.FailErr(t, "advance generation", err)
+	if current.OutputPath != v.OutputPath || current.HostID != v.HostID {
+		t.Fatal("pointer changed")
+	}
+	previous := make([]byte, len("partial"))
+	if _, err := old.Read(previous); err != nil || string(previous) != "partial" {
+		t.Fatalf("previous reader lost pinned generation: %q %v", previous, err)
+	}
+	final := request("complete")
+	if _, err := mgr.AdvanceReach(t.Context(), v, final); !errors.Is(err, outputviews.ErrOccurrenceConflict) {
+		t.Fatalf("stale publisher resumed: %v", err)
+	}
+	// Fail the atomic replacement after committing custody. Restart must
+	// materialize the latest digest and never fall back to the old file.
+	testutil.FailErr(t, "remove previous generation", os.Remove(stable))
+	testutil.FailErr(t, "replace path by directory", os.Mkdir(stable, 0o700))
+	if _, err := mgr.AdvanceReach(t.Context(), current, final); err == nil {
+		t.Fatal("unexpected replacement of directory")
+	}
+	testutil.FailErr(t, "remove test directory", os.Remove(stable))
+	restarted := outputviews.New(f.sqlDB, f.dataDir, 64)
+	testutil.FailErr(t, "recover committed generation", restarted.RecoverPending(t.Context(), func(context.Context, string) (string, error) { return f.outputDir, nil }))
+	body, err := os.ReadFile(stable)
+	testutil.FailErr(t, "read recovered", err)
+	if string(body) != "complete" {
+		t.Fatalf("wrong digest after recovery: %q", body)
+	}
+	testutil.FailErr(t, "evict", restarted.EvictView(t.Context(), f.sessionID, v.HostID, f.outputDir))
+	if _, err := mgr.AdvanceReach(t.Context(), current, final); err == nil {
+		t.Fatal("late writer restored revoked binding")
+	}
+	if _, err := os.Stat(stable); !os.IsNotExist(err) {
+		t.Fatalf("revoked reach remains: %v", err)
 	}
 }
