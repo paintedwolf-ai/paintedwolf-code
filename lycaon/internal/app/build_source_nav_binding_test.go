@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/outputviews"
@@ -182,11 +181,7 @@ func checkBindingOrder(t *testing.T, first string, aliasOnly bool) {
 		return pointer
 	}
 	pointer := deliver(first)
-	select {
-	case <-gate.entered:
-	case <-time.After(8 * time.Second):
-		t.Fatal("missing caller capture")
-	}
+	testutil.AwaitClosed(t, "caller capture", gate.entered)
 	second := "area"
 	if first == "area" {
 		second = "write"
@@ -246,24 +241,14 @@ func assertBindingGeneration(t *testing.T, body string, aliasOnly bool) {
 }
 func waitBoundSelector(t *testing.T, tc tools.ToolContext, path string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-	defer cancel()
-	tick := time.NewTicker(15 * time.Millisecond)
-	defer tick.Stop()
 	var body string
-	for {
-		select {
-		case <-ctx.Done():
-			t.Fatalf("no bound generation: %s", body)
-		case <-tick.C:
-			resolved, err := projectpaths.ResolveRead(ctx, nil, tc, path)
-			testutil.FailErr(t, "resolve selector", err)
-			raw, err := resolved.ReadBounded(1 << 20)
-			testutil.FailErr(t, "read selector", err)
-			body = string(raw)
-			if strings.HasPrefix(body, "state: complete\n") {
-				return body
-			}
-		}
-	}
+	testutil.WaitFor(t, "caller generation "+path, func() bool {
+		resolved, err := projectpaths.ResolveRead(t.Context(), nil, tc, path)
+		testutil.FailErr(t, "resolve selector", err)
+		raw, err := resolved.ReadBounded(1 << 20)
+		testutil.FailErr(t, "read selector", err)
+		body = string(raw)
+		return strings.HasPrefix(body, "state: complete\n")
+	})
+	return body
 }

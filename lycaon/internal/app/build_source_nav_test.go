@@ -127,29 +127,38 @@ func TestWorkspaceManifestProviderMultiRootBoundaryAndCancellation(t *testing.T)
 		t.Fatal("canceled context must refuse manifest")
 	}
 
-	// 6. Large catalog (10,000 entries) completes well inside the 25 ms foreground cap
-	// because no per-file stat sweep is performed.
-	largeEntries := make([]sourcecatalog.Entry, 0, 10000)
-	for i := 0; i < 10000; i++ {
-		largeEntries = append(largeEntries, sourcecatalog.Entry{
-			RootID: "root-a",
-			Path:   fmt.Sprintf("dir%02d/file%04d.go", i%50, i),
-			Size:   128,
-		})
-	}
-	largeProvider := workspaceManifestProvider{
-		getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
-		getRoots:   func(context.Context, *api.Session) ([]projectroot.RootRef, error) { return roots, nil },
-		currentSnapshot: func(context.Context, string, []sourcecatalog.Root) sourcecatalog.Snapshot {
-			return sourcecatalog.Snapshot{State: sourcecatalog.StateReady, Revision: 9, Entries: largeEntries}
-		},
-	}
-	dlCtx, dlCancel := context.WithTimeout(ctx, sourcenav.DefaultForegroundBudget)
-	defer dlCancel()
-	start := time.Now()
-	lm, ok := largeProvider.SnapshotManifest(dlCtx, "root-a", "primary")
-	if !ok || len(lm.Files) != 10000 {
-		t.Fatalf("large catalog manifest failed: ok=%v len=%d elapsed=%v", ok, len(lm.Files), time.Since(start))
+	// One inventory must suffice without opening any source files.
+	// These paths deliberately do not exist on disk.
+	for _, count := range []int{1, 10000} {
+		entries := make([]sourcecatalog.Entry, count)
+		for i := range entries {
+			entries[i] = sourcecatalog.Entry{RootID: "root-a", Path: fmt.Sprintf("dir%02d/file%04d.go", i%50, i), Size: int64(i + 1)}
+		}
+		calls := 0
+		large := provider
+		large.currentSnapshot = func(context.Context, string, []sourcecatalog.Root) sourcecatalog.Snapshot {
+			calls++
+			return sourcecatalog.Snapshot{State: sourcecatalog.StateReady, Revision: 9, Entries: entries}
+		}
+		lm, ok := large.SnapshotManifest(ctx, "root-a", "primary")
+		if !ok || !lm.Enumerated || len(lm.Files) != count || calls != 1 {
+			t.Fatalf("manifest: ok=%v files=%d want=%d snapshots=%d", ok, len(lm.Files), count, calls)
+		}
+		for i, f := range lm.Files {
+			e := entries[i]
+			if f.RootID != e.RootID || f.Path != e.Path || f.Size != e.Size || f.Version != e.Version || f.ReadBytes == nil {
+				t.Fatalf("lost catalog metadata at %d: %+v", i, f)
+			}
+		}
+		stopCtx, stop := context.WithCancel(ctx)
+		snapshot := large.currentSnapshot
+		large.currentSnapshot = func(ctx context.Context, project string, roots []sourcecatalog.Root) sourcecatalog.Snapshot {
+			stop()
+			return snapshot(ctx, project, roots)
+		}
+		if canceled, ok := large.SnapshotManifest(stopCtx, "root-a", "primary"); ok || len(canceled.Files) != 0 || calls != 2 {
+			t.Fatalf("canceled inventory yielded %d files from %d snapshots", len(canceled.Files), calls)
+		}
 	}
 }
 
@@ -196,13 +205,12 @@ func checkReachSummaryGrant(t *testing.T, ctx context.Context, provider workspac
 	roots[0] = original
 }
 
-// Keep real SQL, disk, rendering and cancellation in the functional tests.
-// Hold only the foreground timer. These timings are not A5 measurements.
-// The production clock is exercised separately from these delivery assertions.
+// Keep real SQL, disk, renderer and delivery, controlling only foreground
+// expiration. The deadline ceiling is exercised under virtual time.
 func functionalNavigation(t *testing.T, captures *navcapture.CaptureIndex, manifests sourcenav.ManifestProvider, publisher sourcenav.ReachPublisher) *sourcenav.Service {
 	t.Helper()
 	return sourcenav.NewServiceWithForegroundDeadline(captures, manifests, publisher, func(ctx context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
-		if deadline.IsZero() || time.Until(deadline) > sourcenav.DefaultForegroundBudget {
+		if deadline.IsZero() {
 			t.Errorf("invalid requested navigation deadline %v", deadline)
 		}
 		child, cancel := context.WithCancel(ctx)
@@ -292,7 +300,7 @@ func (g *gatedManifest) SnapshotManifest(ctx context.Context, root, view string)
 func readGeneration(t *testing.T, tc tools.ToolContext, pointer string, matches int, complete bool, required ...string) string {
 	t.Helper()
 	var data string
-	for until := time.Now().Add(8 * time.Second); time.Now().Before(until); {
+	testutil.WaitFor(t, "authorized generation "+pointer, func() bool {
 		resolved, err := projectpaths.ResolveRead(t.Context(), nil, tc, pointer)
 		testutil.FailErr(t, "resolve reach", err)
 		body, err := resolved.ReadBounded(1 << 20)
@@ -321,13 +329,9 @@ func readGeneration(t *testing.T, tc tools.ToolContext, pointer string, matches 
 		if !strings.HasPrefix(data, "state: ") || !strings.HasSuffix(data, "\n") || !strings.Contains(data, fmt.Sprintf("matches: files=%d sites=%d\n", count, count)) {
 			t.Fatalf("torn generation at %s: %q", pointer, data)
 		}
-		if found && count == matches && strings.HasPrefix(data, "state: complete\n") == complete {
-			return data
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("missing generation at %s, want matches=%d complete=%t: %s", pointer, matches, complete, data)
-	return ""
+		return found && count == matches && strings.HasPrefix(data, "state: complete\n") == complete
+	})
+	return data
 }
 
 func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
@@ -391,11 +395,9 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	if !ok || coldManifest.Enumerated {
 		t.Fatalf("cold catalog must be partial, got ok=%v enumerated=%v", ok, coldManifest.Enumerated)
 	}
-	coldStart := time.Now()
 	coldPending, coldOK := svc.Prepare(ctx, writeIn)
-	coldElapsed := time.Since(coldStart)
 	if !coldOK || !coldPending.HasNote() || coldPending.Note.CoverageComplete {
-		t.Fatalf("cold write must emit partial indexing note, got ok=%v note=%+v elapsed=%v", coldOK, coldPending.Note, coldElapsed)
+		t.Fatalf("cold write must emit partial indexing note, got ok=%v note=%+v", coldOK, coldPending.Note)
 	}
 	if coldPending.Note.Pointer == "" {
 		t.Fatal("cold catalog had no pointer")
@@ -403,7 +405,6 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	readGeneration(t, tc, coldPending.Note.Pointer, 0, false)
 	svc.Settle(coldPending, true, true)
 	readGeneration(t, tc, coldPending.Note.Pointer, 63, true)
-	recordReachTime(t, "cold", coldStart, coldElapsed, cat.Captures)
 	svc.ClearSession(sess.ID)
 
 	// 2. Warm the real sourcecatalog background snapshot -> entries carry real FileObservation pins.
@@ -439,26 +440,23 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	readySvc := functionalNavigation(t, captures, gated, publisher)
 	t.Cleanup(func() { readySvc.ClearSession(sess.ID) })
 
-	ptr, final, readyColdElapsed := checkSharedColdReach(t, ctx, tc, writeIn, rootID, captures, readySvc, gated, release)
+	ptr, final := checkSharedColdReach(t, ctx, tc, writeIn, rootID, captures, readySvc, gated, release)
 
 	// 4. Warm captures: foreground Prepare returns COMPLETE 63/63
 	// because warm cache hits do not consume the 8-file MaxParseFiles miss cap.
 	writeIn.TurnID = "turn-3"
 	writeIn.Observation.InvocationID = "inv-write-3"
-	warmStart := time.Now()
 	warmPending, warmOK := readySvc.Prepare(ctx, writeIn)
-	warmElapsed := time.Since(warmStart)
 	if !warmOK || !warmPending.HasNote() {
-		t.Fatalf("warm 63-file write must emit complete note, got ok=%v note=%+v elapsed=%v",
-			warmOK, warmPending.Note, warmElapsed)
+		t.Fatalf("warm 63-file write must emit complete note, got ok=%v note=%+v",
+			warmOK, warmPending.Note)
 	}
 	if !warmPending.Note.CoverageComplete || warmPending.Note.DistinctFiles != 63 || warmPending.Note.DistinctSites != 63 {
-		t.Fatalf("got complete=%v files=%d sites=%d, want true/63/63 (elapsed=%v)",
-			warmPending.Note.CoverageComplete, warmPending.Note.DistinctFiles, warmPending.Note.DistinctSites, warmElapsed)
+		t.Fatalf("got complete=%v files=%d sites=%d, want true/63/63",
+			warmPending.Note.CoverageComplete, warmPending.Note.DistinctFiles, warmPending.Note.DistinctSites)
 	}
 	readySvc.Settle(warmPending, true, true)
 	readGeneration(t, tc, warmPending.Note.Pointer, 63, true)
-	recordReachTime(t, "warm", warmStart, warmElapsed, captures)
 
 	// 5. Mixed warm + cold: invalidate 10 caller files so 53 remain warm and 10 are cold.
 	// Foreground Prepare must fold all 53 warm hits plus <=8 cold misses (partial, >=53 files).
@@ -469,12 +467,10 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	captures.InvalidateRoot(rootDir, invalPaths...)
 	writeIn.TurnID = "turn-4"
 	writeIn.Observation.InvocationID = "inv-write-4"
-	mixedStart := time.Now()
 	mixedPending, mixedOK := readySvc.Prepare(ctx, writeIn)
-	mixedElapsed := time.Since(mixedStart)
 	if !mixedOK || !mixedPending.HasNote() || mixedPending.Note.CoverageComplete {
-		t.Fatalf("mixed warm+cold must return partial note, got ok=%v note=%+v elapsed=%v",
-			mixedOK, mixedPending.Note, mixedElapsed)
+		t.Fatalf("mixed warm+cold must return partial note, got ok=%v note=%+v",
+			mixedOK, mixedPending.Note)
 	}
 	if mixedPending.Note.DistinctFiles != 53 {
 		t.Fatalf("mixed warm+cold expected all 53 warm files and deferred misses, got %d",
@@ -482,15 +478,6 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	}
 	readySvc.Settle(mixedPending, true, true)
 	readGeneration(t, tc, mixedPending.Note.Pointer, 63, true)
-	recordReachTime(t, "mixed", mixedStart, mixedElapsed, captures)
-
-	fgDeadline := sourcenav.DefaultForegroundBudget
-	t.Logf("63-file functional-only timing (deadline=%v): ready_cold_fg=%v (overshoot=%v, files=0 partial), warm_fg=%v (overshoot=%v, files=%d complete), mixed_fg=%v (overshoot=%v, files=%d partial), bg_builds=%d",
-		fgDeadline,
-		readyColdElapsed, max(readyColdElapsed-fgDeadline, 0),
-		warmElapsed, max(warmElapsed-fgDeadline, 0), warmPending.Note.DistinctFiles,
-		mixedElapsed, max(mixedElapsed-fgDeadline, 0), mixedPending.Note.DistinctFiles,
-		captures.Stats().BackgroundBuilds)
 
 	checkUnservedReach(t, ctx, provider, publisher, writeIn)
 	checkInterruptedReach(t, ctx, tc, provider, publisher, writeIn, rootDir)
@@ -532,16 +519,14 @@ func checkRecoveredReach(t *testing.T, f *programtest.Fixture, tc tools.ToolCont
 	}
 }
 
-func checkSharedColdReach(t *testing.T, ctx context.Context, tc tools.ToolContext, writeIn sourcenav.EvaluateInput, rootID string, captures *navcapture.CaptureIndex, readySvc *sourcenav.Service, gated *gatedManifest, release func()) (string, string, time.Duration) {
+func checkSharedColdReach(t *testing.T, ctx context.Context, tc tools.ToolContext, writeIn sourcenav.EvaluateInput, rootID string, captures *navcapture.CaptureIndex, readySvc *sourcenav.Service, gated *gatedManifest, release func()) (string, string) {
 	t.Helper()
 	writeIn.TurnID = "turn-2"
 	writeIn.Observation.InvocationID = "inv-write-2"
-	readyColdStart := time.Now()
 	readyColdPending, readyColdOK := readySvc.Prepare(ctx, writeIn)
-	readyColdElapsed := time.Since(readyColdStart)
 	if !readyColdOK || !readyColdPending.HasNote() || readyColdPending.Note.CoverageComplete {
-		t.Fatalf("ready catalog with cold captures must return partial note, got ok=%v note=%+v elapsed=%v",
-			readyColdOK, readyColdPending.Note, readyColdElapsed)
+		t.Fatalf("ready catalog with cold captures must return partial note, got ok=%v note=%+v",
+			readyColdOK, readyColdPending.Note)
 	}
 	if readyColdPending.Note.DistinctFiles != 0 || captures.Stats().Parses != 0 {
 		t.Fatalf("cold batch did not defer: note=%+v stats=%+v", readyColdPending.Note, captures.Stats())
@@ -553,19 +538,13 @@ func checkSharedColdReach(t *testing.T, ctx context.Context, tc tools.ToolContex
 	readGeneration(t, tc, ptr, readyColdPending.Note.DistinctSites, false)
 	area := writeIn
 	area.Observation = guidance.SourceNavObservation{InvocationID: "area", AreaReads: []guidance.SourceNavAreaRead{{RootID: rootID, ViewID: "primary", Path: "pkg/compute.go", Dir: "pkg", Language: "go", FirstLine: 2, LastLine: 4, Revision: "rev-2", DeclaredCallables: []string{"Compute"}}}}
-	areaStart := time.Now()
 	other, ok := readySvc.Prepare(ctx, area)
-	areaElapsed := time.Since(areaStart)
 	if !ok || other.Note.Pointer == "" || other.Note.Pointer == ptr || other.Note.Policy != sourcenav.PolicyAreaContext {
 		t.Fatalf("independent area selection: %+v", other.Note)
 	}
 	readySvc.Settle(readyColdPending, true, true)
 	readySvc.Settle(other, true, true)
-	select {
-	case <-gated.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("build did not reach controlled tail")
-	}
+	testutil.AwaitClosed(t, "controlled disk tail", gated.entered)
 	for _, path := range []string{ptr, other.Note.Pointer} {
 		readGeneration(t, tc, path, 62, false)
 	}
@@ -574,28 +553,21 @@ func checkSharedColdReach(t *testing.T, ctx context.Context, tc tools.ToolContex
 	}
 	release()
 	final := readGeneration(t, tc, ptr, 63, true)
-	recordReachTime(t, "capture_cold_blocked", readyColdStart, readyColdElapsed, captures)
 	if areaFinal := readGeneration(t, tc, other.Note.Pointer, 63, true); !strings.Contains(areaFinal, "area: pkg") || areaFinal == final {
 		t.Fatalf("lost distinct area projection: %q", areaFinal)
 	}
 
-	recordReachTime(t, "area_shared_blocked", areaStart, areaElapsed, captures)
 	// Wait deterministically for the production-started background build to finish
 	// (BackgroundBuilds >= 1 and ActiveBuildBytes == 0 confirms build completion).
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	testutil.WaitFor(t, "shared capture retirement", func() bool {
 		st := captures.Stats()
-		if st.BackgroundBuilds >= 1 && st.ActiveBuildBytes == 0 && st.Entries >= 63 {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	stDone := captures.Stats()
-	if stDone.BackgroundBuilds < 1 || stDone.ActiveBuildBytes != 0 || stDone.Entries < 63 {
-		t.Fatalf("production background StartPreparation did not complete: stats=%+v", stDone)
+		return st.BackgroundBuilds >= 1 && st.ActiveBuildBytes == 0
+	})
+	if st := captures.Stats(); st.BackgroundBuilds != 1 || st.Entries < 63 {
+		t.Fatalf("unexpected shared capture work: %+v", st)
 	}
 
-	return ptr, final, readyColdElapsed
+	return ptr, final
 }
 
 var reachPointerPattern = regexp.MustCompile(`@output/reach/[A-Za-z0-9._-]+\.txt`)
@@ -689,12 +661,10 @@ func setupEndToEndSourceNavFixture(t *testing.T) (
 	cat := sourcecatalog.New()
 	rootRef := projectroot.RootRef{ID: "r1", Path: f.Dir, IsPrimary: true}
 	catRoot := sourcecatalog.Root{ID: "r1", Path: f.Dir}
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
-		if snap := cat.Current(t.Context(), proj.ID, []sourcecatalog.Root{catRoot}); snap.State == sourcecatalog.StateReady && len(snap.Entries) >= 3 {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
+	testutil.WaitFor(t, "initial inventory", func() bool {
+		snap := cat.Current(t.Context(), proj.ID, []sourcecatalog.Root{catRoot})
+		return snap.State == sourcecatalog.StateReady && len(snap.Entries) >= 3
+	})
 
 	sess := &api.Session{ID: f.Session, ProjectID: proj.ID}
 	provider := workspaceManifestProvider{
@@ -911,14 +881,6 @@ func TestWorkspaceManifestDeclinesUnpinnedColdGenerations(t *testing.T) {
 	}
 }
 
-func recordReachTime(t *testing.T, state string, start time.Time, first time.Duration, captures *navcapture.CaptureIndex) {
-	t.Helper()
-	elapsed := time.Since(start)
-	st := captures.Stats()
-	t.Logf("functional-only language=go size=64 catalog=%s eligible=1 emitted=1 reason=none first_us=%d final_us=%d peak_bytes=%d parses=%d builds=%d",
-		state, first.Microseconds(), elapsed.Microseconds(), st.PeakBytes, st.Parses, st.BackgroundBuilds)
-}
-
 func checkInterruptedReach(t *testing.T, ctx context.Context, tc tools.ToolContext, provider workspaceManifestProvider, publisher outputReachPublisher, input sourcenav.EvaluateInput, root string) {
 	t.Helper()
 	for _, reason := range []string{"quota_cap", "stale_pin"} {
@@ -929,11 +891,11 @@ func checkInterruptedReach(t *testing.T, ctx context.Context, tc tools.ToolConte
 			}
 			captures := navcapture.NewCaptureIndex(nil, nil, 0, maxBytes)
 			gated := &gatedManifest{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
+			release := sync.OnceFunc(func() { close(gated.release) })
+			defer release()
 			service := functionalNavigation(t, captures, gated, publisher)
 			defer service.ClearSession(input.SessionID)
-			start := time.Now()
 			pending, ok := service.Prepare(ctx, input)
-			first := time.Since(start)
 			if !ok || pending.Note.Pointer == "" || pending.Note.CoverageComplete {
 				t.Fatalf("missing cold partial on %s: %+v", reason, pending.Note)
 			}
@@ -941,14 +903,10 @@ func checkInterruptedReach(t *testing.T, ctx context.Context, tc tools.ToolConte
 			hits := pending.Note.DistinctSites
 			facts := []string{"gap: " + reason}
 			if reason == "stale_pin" {
-				select {
-				case <-gated.entered:
-				case <-time.After(5 * time.Second):
-					t.Fatal("edit did not intercept blocked tail")
-				}
+				testutil.AwaitClosed(t, "controlled disk tail", gated.entered)
 				path := filepath.Join(root, "callers", "f63.go")
 				testutil.FailErr(t, "edit blocked source", os.WriteFile(path, []byte("package late\nfunc Replaced(){Compute(0);Compute(1)}\n"), 0o600))
-				close(gated.release)
+				release()
 				hits = 62
 				facts = append(facts, "pending=0 skipped=1")
 			}
@@ -956,7 +914,6 @@ func checkInterruptedReach(t *testing.T, ctx context.Context, tc tools.ToolConte
 			if strings.Contains(body, "f63.go:") || strings.Contains(body, "peer.go:") {
 				t.Fatal("a later edit or another root contributed evidence")
 			}
-			recordReachTime(t, reason, start, first, captures)
 			if reason == "quota_cap" && captures.Stats().PeakBytes > maxBytes {
 				t.Fatalf("quota exceeded: %+v", captures.Stats())
 			}
