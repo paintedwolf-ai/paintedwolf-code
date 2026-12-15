@@ -199,7 +199,7 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 	}
 	if group, _ := ctx.Value(analysisKey{}).(*analysisScope); !retainTree && group != nil {
 		var facts TreeFacts
-		err := group.borrow(ctx, entry, src, slot, scope, func(_ *gotreesitter.Tree, f TreeFacts) error { facts = f; return nil })
+		err := group.borrow(ctx, entry, src, slot, scope, nil, func(_ *gotreesitter.Tree, f TreeFacts) error { facts = f; return nil })
 		if err == nil {
 			return tagParseResult{facts: facts}
 		}
