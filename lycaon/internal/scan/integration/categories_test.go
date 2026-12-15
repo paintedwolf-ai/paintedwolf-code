@@ -13,7 +13,7 @@ import (
 func TestResolveScanCategoriesAll(t *testing.T) {
 	cfg, err := scancatalog.LoadScannerConfig()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("load scanner catalog: %v", err)
 	}
 	want := make(map[api.ScanCategory]bool)
 	for _, entry := range cfg.Scanners {
@@ -34,7 +34,7 @@ func TestResolveScanCategoriesAll(t *testing.T) {
 	for _, input := range [][]any{{"all"}, {"all", "all"}, {"", "all", string(api.ScanCategorySecurity)}} {
 		got, err := scan.ParseScanCategoryArgs(input)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("parse category request %v: %v", input, err)
 		}
 		if len(want) == 0 || len(got) != len(want) {
 			t.Fatalf("request %v resolved to %v, expected bundled categories %v", input, got, want)
