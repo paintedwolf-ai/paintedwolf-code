@@ -60,7 +60,7 @@ func (l *Nudges) loopDeps() NudgesDeps {
 	return l.deps
 }
 func (l *Nudges) Nudge(ctx context.Context, sessionID string, wake, inform anchor.ID, legID string, env anchor.Envelope) *actionoutcome.Ticket {
-	return l.nudgeNow(ctx, sessionID, wake, inform, legID, "", env)
+	return l.nudgeNow(ctx, sessionID, pendingLoopWake{wake: wake, inform: inform, legID: legID, env: env}, false)
 }
 func (l *Nudges) NudgeAfterWorkerJobTerminal(
 	ctx context.Context,
@@ -69,7 +69,12 @@ func (l *Nudges) NudgeAfterWorkerJobTerminal(
 	legID string,
 	env anchor.Envelope,
 ) *actionoutcome.Ticket {
-	return l.nudgeNow(ctx, sessionID, wake, inform, legID, completingJobID, env)
+	return l.nudgeNow(ctx, sessionID, pendingLoopWake{wake: wake, inform: inform, legID: legID, completingJobID: completingJobID, env: env}, false)
+}
+
+// The workflow caller registers the action. Only an async owner may run the prompt.
+func (l *Nudges) ResumeWorkflow(ctx context.Context, sessionID string, inform anchor.ID) {
+	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{wake: anchor.PhaseAdvanced, inform: inform}, true)
 }
 
 // RunWatchWake records a watch's existing admission path without queuing a second turn.
@@ -105,13 +110,8 @@ func (l *Nudges) routeProgramRefusal(ctx context.Context, sessionID, leaseID str
 	ticket.Routed(leaseID, handoff)
 }
 
-func (l *Nudges) nudgeNow(
-	ctx context.Context,
-	sessionID string,
-	wake, inform anchor.ID,
-	legID, completingJobID string,
-	env anchor.Envelope,
-) *actionoutcome.Ticket {
+func (l *Nudges) nudgeNow(ctx context.Context, sessionID string, pending pendingLoopWake, workflowRelease bool) *actionoutcome.Ticket {
+	wake := pending.wake
 	if l == nil || strings.TrimSpace(sessionID) == "" || wake == "" {
 		return nil
 	}
@@ -123,7 +123,8 @@ func (l *Nudges) nudgeNow(
 	defer finish()
 	q := l.sessionPendingQueue(sessionID)
 	ticket := l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, string(wake))
-	pending := pendingLoopWake{queue: q, ticket: ticket, wake: wake, inform: inform, legID: legID, completingJobID: completingJobID, env: env, seq: seq, raisedAt: l.Waits.nowUTC()}
+	pending.queue, pending.ticket = q, ticket
+	pending.seq, pending.raisedAt = seq, l.Waits.nowUTC()
 	if wake == anchor.PhaseAdvanced {
 		if run, _, ok := l.Facts.activeRunAndVars(ctx, sessionID); ok && run != nil {
 			pending.runID, pending.revision = run.ID, run.Revision
@@ -131,8 +132,14 @@ func (l *Nudges) nudgeNow(
 	} else {
 		pending.runID = l.Facts.activeRunID(ctx, sessionID)
 	}
-	pending.dedupKey = buildWakeDedupKey(sessionID, pending.runID, wake, legID, completingJobID, pending.leaseID, env)
+	pending.dedupKey = buildWakeDedupKey(sessionID, pending.runID, wake, pending.legID, pending.completingJobID, pending.leaseID, pending.env)
 	l.deliverNudge(ctx, sessionID, pending)
+	if workflowRelease && !l.Waits.isExplicitlyStopped(sessionID) {
+		l.Waits.clearStaleGenuineHoldSleep(ctx, sessionID)
+		if _, ready := q.peek(); !ready && (q.hasHeld() || q.hasDeferred()) {
+			l.schedulePendingDrain(actionoutcome.IndependentWork(ctx), sessionID, false)
+		}
+	}
 	return ticket
 }
 
@@ -360,11 +367,11 @@ func (l *Nudges) DrainPending(ctx context.Context, sessionID string) {
 		return
 	}
 	drainCtx := context.WithoutCancel(ctx)
-	l.releaseHeldIfClear(drainCtx, sessionID)
+	l.releaseHeldIfClear(drainCtx, sessionID, l.sessionPendingQueue(sessionID))
 	l.drainPending(drainCtx, sessionID, false)
 }
 
-func (l *Nudges) releaseHeldIfClear(ctx context.Context, sessionID string) {
+func (l *Nudges) releaseHeldIfClear(ctx context.Context, sessionID string, q *sessionNudgeQueue) {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
@@ -375,7 +382,6 @@ func (l *Nudges) releaseHeldIfClear(ctx context.Context, sessionID string) {
 		return
 	}
 	l.Waits.clearStaleGenuineHoldSleep(ctx, sessionID)
-	q := l.sessionPendingQueue(sessionID)
 	held, _ := q.release(&q.held, func(item *pendingLoopWake) {
 		seq := l.nextSequence()
 		item.seq = seq
@@ -482,12 +488,21 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 		return
 	}
-	if l.sessionPendingQueue(sessionID).hasHeld() && !l.Waits.hasActiveGenuineHold(ctx, sessionID) {
-		l.releaseHeldIfClear(ctx, sessionID)
-	}
-	if _, pending := l.sessionPendingQueue(sessionID).peek(); !pending {
+	value, ok := l.pendingQueues.Load(sessionID)
+	if !ok {
 		l.notifyLoopQuiescent(ctx, sessionID)
 		return
+	}
+	q := value.(*sessionNudgeQueue)
+	if q.hasHeld() {
+		l.releaseHeldIfClear(ctx, sessionID, q)
+	}
+	if _, pending := q.peek(); !pending {
+		if !q.hasDeferred() || q.retry.hasPending() || l.Waits.isExplicitlyStopped(sessionID) ||
+			l.Waits.hasActiveGenuineHold(ctx, sessionID) || !l.Cycles.workerCycleIdle(ctx, sessionID, "") {
+			l.notifyLoopQuiescent(ctx, sessionID)
+			return
+		}
 	}
 	l.Turns.spawnAsyncTurn(ctx, sessionID, func(ctx context.Context) {
 		l.drainPending(ctx, sessionID, postTurn)
@@ -500,7 +515,12 @@ func (l *Nudges) HasPendingLoopWakes(sessionID string) bool {
 	if _, ok := l.Deliveries.waitWinner(sessionID); ok {
 		return true
 	}
-	q := l.sessionPendingQueue(sessionID)
+	value, ok := l.pendingQueues.Load(sessionID)
+	if !ok {
+		_, draining := l.pendingDrain.Load(sessionID)
+		return draining
+	}
+	q := value.(*sessionNudgeQueue)
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	_, draining := l.pendingDrain.Load(sessionID)
