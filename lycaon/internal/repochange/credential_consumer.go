@@ -381,7 +381,7 @@ func (r *watcherRegistry) seedCredentialWatcher(key string, w *worktreeWatcher, 
 			continue
 		}
 		relSlash := filepath.ToSlash(rel)
-		if isGitMetadataPath(relSlash) || privateCredentialNotice(key, relSlash) {
+		if isGitMetadataPath(relSlash) || privateCredentialWatch(key, relSlash) {
 			continue
 		}
 		if w.scope != nil && w.scope.InControlPlane(relSlash) {
@@ -817,7 +817,7 @@ func (w *worktreeWatcher) handleCredentialBoundaryEvent(ctx context.Context, ev 
 	if !w.isCredentialRegistered() || w.cred.debounce == nil {
 		return
 	}
-	if isGitMetadataPath(relSlash) || privateCredentialNotice(w.root, relSlash) {
+	if isGitMetadataPath(relSlash) || privateCredentialWatch(w.root, relSlash) {
 		return
 	}
 	if w.scope != nil && w.scope.InControlPlane(relSlash) {
@@ -855,7 +855,7 @@ func (w *worktreeWatcher) adoptCredentialTree(absDir, relDir string) []WorktreeC
 		cur := queue[0]
 		queue = queue[1:]
 
-		if isGitMetadataPath(cur.rel) || privateCredentialNotice(w.root, cur.rel) || (w.scope != nil && w.scope.InControlPlane(cur.rel)) {
+		if isGitMetadataPath(cur.rel) || privateCredentialWatch(w.root, cur.rel) || (w.scope != nil && w.scope.InControlPlane(cur.rel)) {
 			continue
 		}
 		dirFile, preRead, outcome := w.openAndAddAnchoredCredentialDir(rootHandle, cur.abs, cur.rel, 0, true)
@@ -890,7 +890,7 @@ func (w *worktreeWatcher) adoptCredentialTree(absDir, relDir string) []WorktreeC
 				}
 				childAbs := filepath.Join(cur.abs, name)
 				childRel := cur.rel + "/" + name
-				if privateCredentialNotice(w.root, childRel) {
+				if privateCredentialWatch(w.root, childRel) {
 					continue
 				}
 				if isGitMetadataPath(childRel) || (w.scope != nil && w.scope.InControlPlane(childRel)) {
