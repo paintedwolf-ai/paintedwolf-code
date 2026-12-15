@@ -119,9 +119,9 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				for i, row := range rows {
 					root := roots[i]
 					row["requires_exact_approval"] = root.hidden
-					prompts.BindPythonFolder(row, refs[i], auth.Reader.ProfileID(), false)
+					row["python_folder_candidate"] = prompts.BindFolder(refs[i], auth.Reader.ProfileID())
 					row["database_root_generation"] = int64(axis)
-					row["database_candidate"] = prompts.DatabaseCandidate{Discovery: arm, Profile: auth.Reader.ProfileID(), RootID: refs[i].ID, Variable: refs[i].Variable, Python: py, Basename: root.basename, Label: root.label, RootGeneration: int64(axis), Namespace: root.namespace, Operand: root.operand, Writable: root.save}
+					row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(refs[i], auth.Reader.ProfileID()), Discovery: arm, Python: py, Basename: root.basename, RootGeneration: int64(axis), Namespace: root.namespace, Operand: root.operand, Writable: root.save}
 				}
 				if auth.Reader.ProfileID() == prompts.CoordinatorProfileID && (arm == prompts.DatabaseNames || arm == prompts.DatabaseIndex) && len(rows) > 0 {
 					if err := databaseChangeNotice(ctx, engine, auth, refs, rows, roots, disclose, arm == prompts.DatabaseIndex); err != nil {
@@ -213,7 +213,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 }
 
 // Exercise the same typed root event and recipient projection as a delivered
-// attachment. Both the change item and the current inventory use its binding.
+// attachment. Only the current inventory may publish database bindings.
 func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngine, auth hoststate.TurnAuthority, refs []projectroot.RootRef, rows []map[string]any, roots []databaseAxis, disclose, index bool) error {
 	kick := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, refs[0].ID)
 	after := kick["after"].([]map[string]any)
@@ -222,7 +222,7 @@ func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngin
 		row["requires_exact_approval"] = roots[i].hidden
 		row["database_candidate"] = rows[i]["database_candidate"]
 		row["database_root_generation"] = rows[i]["database_root_generation"]
-		prompts.BindPythonFolder(row, refs[i], auth.Reader.ProfileID(), true)
+		row["python_folder_candidate"] = prompts.BindFolder(refs[i], auth.Reader.ProfileID())
 		if folderKey == "" && !roots[i].hidden && auth.PythonRuntime && auth.Reach.Status("python") == toolreach.Callable && auth.Reach.AcceptsField("python", "code") {
 			folderKey = refs[i].Variable
 		}

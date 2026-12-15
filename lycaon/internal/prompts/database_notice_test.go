@@ -45,7 +45,7 @@ func TestRootNoticesUseCurrentDatabaseBindings(t *testing.T) {
 					expected := map[string]prompts.DatabaseClaim{}
 					for i, row := range input["after"].([]map[string]any) {
 						ref := tc.after[i]
-						c := prompts.DatabaseCandidate{RootID: ref.ID, RootGeneration: 42, Variable: ref.Variable, Label: ref.Label, Operand: "\"$db/" + ref.Label + ".db\"", Namespace: "db", Profile: profile.ID, Writable: ref.ID != "b", Python: true, Basename: ref.Label + ".db", Discovery: arm}
+						c := prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(ref, profile.ID), RootGeneration: 42, Operand: "\"$db/" + ref.Label + ".db\"", Namespace: "db", Writable: ref.ID != "b", Python: true, Basename: ref.Label + ".db", Discovery: arm}
 						if stale != "" && i == 0 {
 							if stale == "generation" {
 								c.RootGeneration--
@@ -87,9 +87,7 @@ func checkNoticeBindings(t *testing.T, input, out map[string]any, kinds []string
 				if row["kind"] != kinds[i] {
 					t.Fatalf("wrong change %v", row)
 				}
-				if kinds[i] == "removed" {
-					want, visible = prompts.DatabaseClaim{}, false
-				}
+				want, visible = prompts.DatabaseClaim{}, false
 			}
 			got, ok := row["database"].(prompts.DatabaseClaim)
 			if ok != visible || got != want || row["database_candidate"] != nil || row["database_root_generation"] != nil || row["id"] != nil {
@@ -141,9 +139,9 @@ func TestDatabaseFolderProjectionScope(t *testing.T) {
 					if mutation == "all" || mutation == "profile" && i == 0 {
 						owner = "former"
 					}
-					prompts.BindPythonFolder(rows[i], r, owner, kick)
+					rows[i]["python_folder_candidate"] = prompts.BindFolder(r, owner)
 					rows[i]["python_folder"] = "stale"
-					rows[i]["database_candidate"] = prompts.DatabaseCandidate{RootID: r.ID, RootGeneration: 42, Profile: profile.ID, Discovery: prompts.DatabaseIndex, Variable: r.Variable, Label: r.Label, Operand: "\"$db/" + r.Label + ".db\"", Namespace: "db", Basename: r.Label + ".db"}
+					rows[i]["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(r, owner), RootGeneration: 42, Discovery: prompts.DatabaseIndex, Operand: "\"$db/" + r.Label + ".db\"", Namespace: "db", Basename: r.Label + ".db"}
 					rows[i]["database_root_generation"] = int64(42)
 				}
 				switch mutation {
@@ -173,7 +171,8 @@ func TestDatabaseFolderProjectionScope(t *testing.T) {
 					if shown != (i == want) || shown && folder != strconv.Quote(refs[i].Variable) || row["python_folder_candidate"] != nil {
 						t.Fatalf("audience=%s changed=%s kick=%t root=%d key=%q want root %d", audience, mutation, kick, i, folder, want)
 					}
-					if i == 1 && (row["database"] != nil) != (audience != "no-command" && audience != "no-command-field") {
+					wantSQL := audience != "no-command" && audience != "no-command-field" && mutation != "all" && (mutation == "" || i == 1)
+					if (row["database"] != nil) != wantSQL {
 						t.Fatalf("%s: independent command grant lost", audience)
 					}
 				}
