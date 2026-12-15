@@ -66,10 +66,19 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				disk = append(disk, filepath.Base(path))
 				return capture(ctx, path)
 			}
-			// The public catalog uses live/merged fallback when a watch is
-			// absent and the snapshot directly only with complete coverage.
-			if covered := repochange.Coverage(root).Complete; covered != (state == "indexed") {
-				t.Fatalf("origin %s has coverage %v", state, covered)
+			v.ensureScope()
+			v.watched = repochange.Coverage(root).Complete
+			indexed, found := false, false
+			err := v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+				if e.Path == "pkg/current.py" {
+					found = true
+					indexed = e.RootID == v.Root.ID
+				}
+				return sourcecatalog.WalkContinue
+			})
+			testutil.FailErr(t, "inventory origin", err)
+			if !found || indexed != (state == "indexed") || indexed != v.watched {
+				t.Fatalf("expected %s, found=%v indexed=%v watched=%v", state, found, indexed, v.watched)
 			}
 			// A selected path can arrive without an earlier full walk.
 			// Excluded parents must prevent both editor opens and disk
