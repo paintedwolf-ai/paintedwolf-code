@@ -36,6 +36,14 @@ func TestReachInlineAfterSlowPublication(t *testing.T) {
 						manifest.Enumerated = false
 						manifest.IncompleteReason = "indexing"
 					}
+					advanced := make(chan bool, 1)
+					if mode == "timely" {
+						manifest.Enumerated = false
+						manifest.IncompleteReason = "indexing"
+						manifest.AwaitFirst = func(ctx context.Context) (navcapture.CaptureManifest, bool) {
+							return navcapture.CaptureManifest{}, false
+						}
+					}
 					checks := 0
 					provider := checkedManifests{stubManifests{manifest: manifest, ok: true}, func(ctx context.Context, m navcapture.CaptureManifest) bool {
 						checks++
@@ -59,7 +67,10 @@ func TestReachInlineAfterSlowPublication(t *testing.T) {
 							<-ctx.Done()
 							<-release
 						}
-						return sourcenav.PublishedReach{Path: path, Withdraw: func() { close(withdrawn) }, Advance: func(context.Context, string) bool { t.Error("unexpected subscriber"); return false }}
+						return sourcenav.PublishedReach{Path: path, Withdraw: func() { close(withdrawn) }, Advance: func(ctx context.Context, _ string) bool {
+							advanced <- ctx.Err() == nil
+							return true
+						}}
 					})
 					svc := sourcenav.NewService(captures, provider, pub)
 					defer svc.ClearSession("s")
@@ -91,6 +102,15 @@ func TestReachInlineAfterSlowPublication(t *testing.T) {
 					}
 					svc.Settle(p, true, p.HasNote())
 					if mode == "timely" {
+						synctest.Wait()
+						select {
+						case active := <-advanced:
+							if !active {
+								t.Fatal("short publication deadline canceled accepted subscription")
+							}
+						default:
+							t.Fatal("accepted subscriber never ran")
+						}
 						if p.Note.Pointer != path || !strings.Contains(p.Note.Summary, path) {
 							t.Fatalf("lost timely selector: %+v", p.Note)
 						}
@@ -112,4 +132,72 @@ func TestReachInlineAfterSlowPublication(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestIndexingReservationsDoNotStartBeforeDelivery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		started := make(chan string, 32)
+		ended := make(chan string, 32)
+		provider := stubManifests{ok: true, manifest: navcapture.CaptureManifest{
+			ScopeID: "project", RootID: "a", ViewID: "primary", IncompleteReason: "indexing",
+			AwaitFirst: func(ctx context.Context) (navcapture.CaptureManifest, bool) {
+				started <- "building"
+				<-ctx.Done()
+				ended <- "released"
+				return navcapture.CaptureManifest{}, false
+			},
+		}}
+		pub := &stubPublisher{pointer: "@output/reach/staged.txt", ok: true}
+		svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), provider, pub)
+		prepare := func(dir string) sourcenav.PendingNote {
+			p, _ := svc.Prepare(t.Context(), sourcenav.EvaluateInput{SessionID: "s", TurnID: "turn", CallerID: "coordinator", Observation: guidance.SourceNavObservation{
+				AreaReads: []guidance.SourceNavAreaRead{{RootID: "a", ViewID: "primary", Path: dir + "/core.go", Dir: dir, FirstLine: 1, LastLine: 2, Language: "go", DeclaredCallables: []string{"Run"}}},
+			}})
+			return p
+		}
+		const limit = 8
+		prepared := make(chan sourcenav.PendingNote, limit+1)
+		for i := 0; i <= limit; i++ {
+			go func() { prepared <- prepare(string(rune('a' + i))) }()
+		}
+		synctest.Wait()
+		var held []sourcenav.PendingNote
+		for i := 0; i <= limit; i++ {
+			p := <-prepared
+			if p.HasNote() {
+				held = append(held, p)
+			}
+		}
+		if len(held) != limit || len(started) != 0 {
+			t.Fatalf("reserved=%d started=%d", len(held), len(started))
+		}
+		svc.Settle(held[0], true, false)
+		held[0] = prepare("replacement")
+		if held[0].Note.Pointer == "" {
+			t.Fatal("discarded result retained its slot")
+		}
+		for _, p := range held {
+			svc.Settle(p, true, true)
+		}
+		synctest.Wait()
+		if len(started) != limit || prepare("overflow").HasNote() {
+			t.Fatal("indexing did not track actual admitted subscriptions")
+		}
+		svc.ClearSession("s")
+		synctest.Wait()
+		if len(ended) != limit {
+			t.Fatalf("remaining subscriptions after clear: %d", limit-len(ended))
+		}
+		for i := 0; i < limit; i++ {
+			if !prepare(string(rune('a' + i))).HasNote() {
+				t.Fatal("reopened session inherited old reservations")
+			}
+		}
+		time.Sleep(3 * time.Minute)
+		synctest.Wait()
+		if !prepare("after-expiry").HasNote() || len(started) != limit {
+			t.Fatal("unsettled claims did not expire cleanly")
+		}
+		svc.ClearSession("s")
+	})
 }

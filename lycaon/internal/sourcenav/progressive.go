@@ -19,7 +19,7 @@ const (
 	publicationInterval     = 100 * time.Millisecond
 )
 
-// A durable reach view may need two filesystem syncs. Leave a small part of
+// A reach view can require two durable file publications. Leave part of
 // the original foreground budget for rendering and a fresh grant check when
 // the snapshot already contains verified matches that can stand alone.
 const inlineReachReserve = 6 * time.Millisecond
@@ -39,7 +39,7 @@ func currentSummary(ctx context.Context, provider ManifestProvider, index *navca
 }
 
 func (v PublishedReach) canProgress(manifest navcapture.CaptureManifest, result navcapture.ReachResult) bool {
-	return v.Path != "" && v.Advance != nil && (result.Coverage.PendingFiles > 0 || manifest.AwaitFirst != nil)
+	return v.Path != "" && v.Advance != nil && !result.Coverage.Complete && !result.Coverage.NonCallableGrammar && ((result.Coverage.PendingFiles > 0 && len(manifest.Files) > 0) || manifest.AwaitFirst != nil)
 }
 
 type stageReach func(navcapture.ReachRequest, ReachListInput) PublishedReach
@@ -114,7 +114,7 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	}
 	d := &reachDelivery{sessionID: in.SessionID, request: req, list: list, view: view, release: sync.OnceFunc(func() { <-publicationSlots })}
 	s.mu.Lock()
-	if view.Path == "" || sanitizeDisplay(view.Path) != view.Path || s.sessionGen[in.SessionID] != generation || !foregroundActive(ctx) || !d.current(s.captures) {
+	if view.Path == "" || sanitizeDisplay(view.Path) != view.Path || s.sessionGen[in.SessionID] != generation || !foregroundActive(ctx) || !d.current(s.captures) || (d.indexing() && !s.subscriptionAvailableLocked(d.sessionID)) {
 		s.mu.Unlock()
 		go d.withdraw()
 		return nil
@@ -137,6 +137,26 @@ func (d *reachDelivery) current(index *navcapture.CaptureIndex) bool {
 	return index.ScopeInvalidationGen(d.request.Manifest.ScopeID) == d.list.Result.ScopeGeneration
 }
 
+// A staged zero can only describe indexing when it has reserved capacity.
+// activePreps already tracks every staged view until withdrawal or settlement.
+func (d *reachDelivery) indexing() bool {
+	return d.list.Result.DistinctSites == 0 && d.view.canProgress(d.request.Manifest, d.list.Result)
+}
+
+func (s *Service) subscriptionAvailableLocked(sessionID string) bool {
+	n, local := 0, 0
+	for other := range s.activePreps {
+		// A settled subscriber may be advancing its list off-lock.
+		if other.settled || other.indexing() {
+			n++
+			if other.sessionID == sessionID {
+				local++
+			}
+		}
+	}
+	return n < maxSubscriptions && local < maxSessionSubscriptions
+}
+
 // Settle is the admission boundary. A dropped or superseded optional note
 // never starts a build, even when its first generation was already staged.
 func (s *Service) settleReach(d *reachDelivery, delivered bool) {
@@ -145,23 +165,11 @@ func (s *Service) settleReach(d *reachDelivery, delivered bool) {
 		s.mu.Unlock()
 		return
 	}
-	d.settled = true
 	delivered = delivered && d.ctx.Err() == nil
 	cov := d.list.Result.Coverage
-	follow := delivered && d.view.Advance != nil && !cov.Complete && !cov.NonCallableGrammar && (len(d.request.Manifest.Files) > 0 || d.request.Manifest.AwaitFirst != nil)
-	needsProgress := follow
-	if follow {
-		n, local := 0, 0
-		for other := range s.activePreps {
-			if other.settled {
-				n++
-				if other.sessionID == d.sessionID {
-					local++
-				}
-			}
-		}
-		follow = n <= maxSubscriptions && local <= maxSessionSubscriptions
-	}
+	needsProgress := delivered && d.view.Advance != nil && !cov.Complete && !cov.NonCallableGrammar && (len(d.request.Manifest.Files) > 0 || d.request.Manifest.AwaitFirst != nil)
+	follow := needsProgress && (d.indexing() || s.subscriptionAvailableLocked(d.sessionID))
+	d.settled = true
 	if !needsProgress {
 		delete(s.activePreps, d)
 		d.cancel()
