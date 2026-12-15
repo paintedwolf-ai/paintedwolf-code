@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/archlint/reach"
@@ -228,7 +229,7 @@ var toolPropertyBindings = []ToolPropertyBinding{
 var Other = []ToolPropertyBinding{{"paintedwolf.property_other", func() int { return 1 }}}
 func ToolPropertyBindings() []ToolPropertyBinding { return slices.Clone(toolPropertyBindings) }
 `)
-	write("mod/facts/providers.go", `package facts
+	const providers = `package facts
 import "example.com/compat/toolcontract"
 func buildToolPropertyIndexes() map[string]toolcontract.ToolPropertyBinding {
 	out := make(map[string]toolcontract.ToolPropertyBinding)
@@ -307,7 +308,8 @@ func RegisterRecoveryProvider[T any](out map[string]T, k FactKey[T], compute fun
 	if compute != nil { out[k.Name] = compute() }
 }
 func unused() { PublishFact(map[string]int{}, Unused, 1) }
-`)
+`
+	write("mod/facts/providers.go", providers)
 	write("mod/cmd/app/main.go", `package main
 
 import (
@@ -343,14 +345,15 @@ func main() {
 	})
 	testutil.FailErr(t, "load emitters", err)
 
-	got, err := reach.Run(reach.Config{
+	cfg := reach.Config{
 		Dir:      filepath.Join(dir, "mod"),
 		Patterns: []string{"./cmd/..."},
 		GOOS:     []string{"linux"},
 		Report:   regexp.MustCompile(`^example\.com/compat/`),
 		Product:  []string{"./cmd/app"},
 		Emitters: emitters,
-	})
+	}
+	got, err := reach.Run(cfg)
 	testutil.FailErr(t, "reach.Run", err)
 
 	var keys []string
@@ -389,4 +392,16 @@ func main() {
 			t.Fatalf("findings = %q, want %q", keys, want)
 		}
 	}
+
+	// Leave the accessor, descriptor, and reader reachable. Logging the
+	// descriptor instead of indexing it must remove its publication proof.
+	write("mod/facts/providers.go", strings.Replace(providers, "out[b.FactName] = b", "println(b.FactName)", 1))
+	withoutIndex, err := reach.Run(cfg)
+	testutil.FailErr(t, "recheck uninstalled properties", err)
+	for _, f := range withoutIndex {
+		if f.Kind == reach.KindUnproducedFact && f.Key == "paintedwolf.property" {
+			return
+		}
+	}
+	t.Fatal("logging a descriptor without indexing it still counted as publication")
 }
