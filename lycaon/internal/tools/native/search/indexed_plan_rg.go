@@ -200,7 +200,7 @@ func (t *indexedRgTraversal) run(dir entry) (bool, error) {
 	}
 	frontiers := it.Frontier()
 	if t.selection.hidden {
-		frontiers, _ = appendRootVCSFrontier(frontiers, catPath, catRel)
+		frontiers = appendRootVCSFrontier(frontiers, catPath, catRel)
 	}
 
 	if t.walker.maximum > 0 {
@@ -372,7 +372,7 @@ func (t *indexedRgTraversal) visitFrontier(
 	}
 	if front.Path == catRel && front.ResumeAfter != "" {
 		it.RecordFrontierVisit(1)
-		return t.walkResume(dir, map[[2]uint64]bool{}, catRel, front.ResumeAfter)
+		return t.walkResume(dir, map[[2]uint64]bool{}, front.ResumeAfter)
 	}
 	if isRecoveryExcluded(catPath, front.Path) {
 		return nil
@@ -407,7 +407,7 @@ func (t *indexedRgTraversal) visitFrontier(
 	case fe.dir():
 		ancestors := t.frontierAncestors(dir, catRel, front.Path)
 		if front.ResumeAfter != "" {
-			return t.walkResume(fe, ancestors, catRel, front.ResumeAfter)
+			return t.walkResume(fe, ancestors, front.ResumeAfter)
 		}
 		return t.walkDir(fe, ancestors)
 	case fe.file():
@@ -422,7 +422,7 @@ func (t *indexedRgTraversal) visitFrontier(
 // walkResume walks dir in ordinary byte order, skipping entries <= resumeAfter
 // while descending into ancestors of resumeAfter so mid-iteration invalidation
 // never duplicates already-emitted output or re-walks consumed frontiers.
-func (t *indexedRgTraversal) walkResume(dir entry, ancestors map[[2]uint64]bool, catRel, resumeAfter string) error {
+func (t *indexedRgTraversal) walkResume(dir entry, ancestors map[[2]uint64]bool, resumeAfter string) error {
 	inv := t.inv
 	if id, ok := identity(dir.stat); ok {
 		if ancestors[id] {
@@ -460,7 +460,7 @@ func (t *indexedRgTraversal) walkResume(dir entry, ancestors map[[2]uint64]bool,
 					return err
 				}
 				if admitted {
-					if err := t.walkResume(child, ancestors, catRel, resumeAfter); err != nil {
+					if err := t.walkResume(child, ancestors, resumeAfter); err != nil {
 						return err
 					}
 				}
