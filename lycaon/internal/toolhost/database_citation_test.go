@@ -47,9 +47,9 @@ func checkQueryCitations(t *testing.T, f *programtest.Fixture) {
 		status int
 		shown  string
 	}{
-		{"SELECT count(*) FROM definitions WHERE name='Absent'", 0, "0"},
+		{"SELECT 'absent definitions',count(*) FROM definitions WHERE name='Absent'", 0, "absent definitions|0"},
 		{"SELECT '" + literal + "'", 0, literal},
-		{"WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<12000) SELECT CASE i WHEN 1 THEN 'shown-marker' WHEN 12000 THEN 'omitted-marker' ELSE '' END FROM c", 3, "shown-marker"},
+		{".mode column\nWITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<12000) SELECT CASE i WHEN 1 THEN 'shown-marker' WHEN 12000 THEN 'omitted-marker' ELSE '' END FROM c", 3, "shown-marker"},
 	} {
 		raw, err := f.Call(t, ctx, `sqlite3 "$db/root.db" "`+sample.sql+`"`)
 		testutil.FailErr(t, "mixed citation command", err)
@@ -78,7 +78,8 @@ func checkQueryCitations(t *testing.T, f *programtest.Fixture) {
 		claim evidence.Triple
 		match bool
 	}{
-		{handles[0], evidence.Triple{Excerpt: "0"}, true},
+		{handles[0], evidence.Triple{Excerpt: "absent definitions|0"}, true},
+		{handles[0], evidence.Triple{Excerpt: "0"}, false},
 		{handles[1], evidence.Triple{Excerpt: literal}, true},
 		{handles[1], evidence.Triple{Path: "source.go", Line: 2, Excerpt: literal}, false},
 		{handles[2], evidence.Triple{Excerpt: "shown-marker"}, true},
