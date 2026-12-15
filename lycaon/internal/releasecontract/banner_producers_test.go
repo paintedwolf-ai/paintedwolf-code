@@ -1,0 +1,153 @@
+package releasecontract
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+)
+
+const guidanceRegistry = "schemas/guidance_registry.json"
+
+func fixtureRegistry(t *testing.T, codes map[string]string) []byte {
+	t.Helper()
+	entries := map[string]codeSignature{}
+	for name, emit := range codes {
+		entries[name] = codeSignature{Emit: emit, Severity: "info"}
+	}
+	raw, err := json.Marshal(map[string]any{"hint_codes": entries})
+	testutil.FailErr(t, "encode public registry", err)
+	return raw
+}
+
+func TestStableHintProducerAndSuccessorChanges(t *testing.T) {
+	repo := t.TempDir()
+	files := stableCheckTree(t)
+	const producer = "lycaon/internal/document/results.go"
+	const shipped = `package document
+ import hints "github.com/lycaon/lycaon/internal/guidance"
+ func render(body string,extra bool)string{
+  code:="SOURCE_FINISHED"
+  if extra{code="SOURCE_EXTENDED"}
+  return hints.AppendOutputBanner(body,code,"")
+ }`
+	const surviving = `package document
+ import hints "github.com/lycaon/lycaon/internal/guidance"
+ func render(body string)string{return hints.AppendOutputBanner(body,"SOURCE_FINISHED","")}`
+	const contract = `"content_contracts":{"document.observed":{"version":3,"summary":"The source was observed."}},`
+	const migration = `"SOURCE_EXTENDED":{"content_contract":"document.observed","version":3}`
+	public := map[string]string{"SOURCE_FINISHED": "banner", "SOURCE_EXTENDED": "banner", "TRACKER_EMPTY": "guard:tracker"}
+	files[producer] = []byte(shipped)
+	files[guidanceRegistry] = fixtureRegistry(t, public)
+	writeReleaseTree(t, repo, files)
+	gittest.InitCommit(t, repo, "published observation codes")
+	gittest.Run(t, repo, "tag", "v1.0.1")
+	check := func(t *testing.T, body string, codes map[string]string, contracts, entries, want string) {
+		t.Helper()
+		catalog := bytes.Replace(retirementCatalog(contracts, ""), []byte(`"rejection_codes":{}`), []byte(`"rejection_codes":{`+entries+`}`), 1)
+		writeReleaseTree(t, repo, treeRelease{producer: []byte(body), guidanceRegistry: fixtureRegistry(t, codes), retirementCatalogPath: catalog})
+		err := CheckCompatibility(t.Context(), repo, "", io.Discard)
+		if want == "" {
+			testutil.FailErr(t, "release compatibility", err)
+			return
+		}
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("release compatibility = %v, expected failure identifying %q", err, want)
+		}
+	}
+	check(t, shipped, public, "", "", "")
+	check(t, surviving, public, "", "", "SOURCE_EXTENDED")
+	check(t, "package document", public, "", "", "SOURCE_EXTENDED, SOURCE_FINISHED")
+	check(t, "package document\nfunc bad(", public, "", "", "parse banner producer")
+	after := map[string]string{"SOURCE_FINISHED": "banner", "TRACKER_EMPTY": "guard:tracker"}
+	check(t, surviving, after, "", "", "SOURCE_EXTENDED was removed")
+	check(t, surviving, after, "", migration, "undeclared content contract")
+	check(t, surviving, after, contract, strings.Replace(migration, "3", "2", 1), "version 2, declared 3")
+	check(t, surviving, after, "", `"SOURCE_EXTENDED":["MISSING"]`, "unavailable successor")
+	check(t, surviving, after, "", `"SOURCE_EXTENDED":["SOURCE_FINISHED"]`, "")
+	check(t, surviving, after, contract, migration, "")
+	writeReleaseTree(t, repo, treeRelease{"VERSION": []byte("1.0.2\n")})
+	gittest.CommitAll(t, repo, "publish content contract")
+	gittest.Run(t, repo, "tag", "v1.0.2")
+	check(t, surviving, after, contract, migration, "")
+	check(t, surviving, after, contract, "", "released retirement")
+	check(t, shipped, public, contract, migration, "was reused")
+}
+
+func TestStableHintRemovalAcrossChannels(t *testing.T) {
+	repo := t.TempDir()
+	files := stableCheckTree(t)
+	channels := map[string]string{"GUARD": "guard:dispatch", "RULE": "rule:author", "PROMPT": "inject:phase", "UI": "ui:status", "IMPLICIT": ""}
+	files[guidanceRegistry] = fixtureRegistry(t, channels)
+	writeReleaseTree(t, repo, files)
+	gittest.InitCommit(t, repo, "published channels")
+	gittest.Run(t, repo, "tag", "v1.0.1")
+	for code, channel := range channels {
+		candidate := maps.Clone(channels)
+		delete(candidate, code)
+		writeReleaseTree(t, repo, treeRelease{guidanceRegistry: fixtureRegistry(t, candidate)})
+		if err := CheckCompatibility(t.Context(), repo, "", io.Discard); err == nil || !strings.Contains(err.Error(), code+" was removed") {
+			t.Fatalf("removing %s from channel %q: %v", code, channel, err)
+		}
+
+	}
+}
+
+// Check the entire released hint vocabulary without broadening unrelated
+// extension and migration comparisons to earlier releases.
+func TestStableTagsPreservePublicHints(t *testing.T) {
+	repo := filepath.Dir(configlayout.FindModuleRoot())
+	source := gitRelease{ctx: t.Context(), repoRoot: repo}
+	versions, err := mergedReleaseVersions(source)
+	testutil.FailErr(t, "enumerate merged releases", err)
+	current, err := codeVocabulary(diskRelease{root: repo})
+	testutil.FailErr(t, "read candidate hints", err)
+	data, err := os.ReadFile(filepath.Join(repo, retirementCatalogPath))
+	testutil.FailErr(t, "read retirement catalog", err)
+	catalog, err := parseRetirements(data)
+	testutil.FailErr(t, "decode retirement catalog", err)
+	count := 0
+	for _, version := range versions {
+		if version.Prerelease() != "" {
+			continue
+		}
+		source.tag = "v" + version.String()
+		old, err := codeVocabulary(source)
+		testutil.FailErr(t, "read released hints for "+source.tag, err)
+		if len(old) == 0 {
+			t.Fatalf("empty released vocabulary at %s", source.tag)
+		}
+		err = checkVocabulary("rejection code", old, current, catalog.Vocabularies["rejection_codes"], nil)
+		testutil.FailErr(t, "compare public hints for "+source.tag, err)
+		count++
+	}
+	if count == 0 {
+		t.Fatal("no stable release supplied a hint vocabulary")
+	}
+}
+
+type missingProducer struct{ treeRelease }
+
+func (r missingProducer) show(path string) ([]byte, error) {
+	if path == "lycaon/internal/tracker/emit.go" {
+		return nil, os.ErrNotExist
+	}
+	return r.treeRelease.show(path)
+}
+
+func TestBannerProducerReadFailureIsNotAnEmptyInventory(t *testing.T) {
+	tree := missingProducer{treeRelease{"lycaon/internal/tracker/emit.go": nil}}
+	err := checkBannerProducers(tree, map[string]codeSignature{"TRACKER_ENDED": {Emit: "banner"}})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("producer read failure = %v", err)
+	}
+}
