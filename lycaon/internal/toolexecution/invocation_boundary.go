@@ -324,7 +324,11 @@ func (e *Executor) applyPreInvokePolicy(
 	}
 	if decision.Blocked {
 		e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+		reject, rejectErr := toolprofiles.PolicyBlockReject(decision, tool, profileID)
+		if rejectErr != nil {
+			return nil, rejectErr
+		}
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 	}
 	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 		return nil, fmt.Errorf("agent policy write requires the approval gate")
@@ -380,7 +384,11 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 		if decision.Blocked {
 			e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+			reject, rejectErr := toolprofiles.PolicyBlockReject(decision, tool, profileID)
+			if rejectErr != nil {
+				return nil, rejectErr
+			}
+			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 		}
 	}
 	return args, nil
