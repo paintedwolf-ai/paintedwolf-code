@@ -232,7 +232,7 @@ func validateBindingMetadata(reg BindingRegistration) error {
 	if !validCapturePoints[reg.Capture] {
 		return fmt.Errorf("oar binding %s: invalid capture point %q", reg.Name, reg.Capture)
 	}
-	if !validAbsenceSemantics[reg.Absence] {
+	if !reg.Absence.Valid() {
 		return fmt.Errorf("oar binding %s: invalid absence semantics %q", reg.Name, reg.Absence)
 	}
 	if !reg.Authority.valid() {

@@ -503,9 +503,6 @@ host_facts:
    type: bool
  - name: paintedwolf.reject_observation
    type: string
- - name: paintedwolf.read_empty_file
-   type: bool
-   diagnostic: true
  - name: paintedwolf.rejection_code
    type: string
  - name: paintedwolf.credential_length

@@ -30,11 +30,6 @@ const (
 	HitKindOutcome  = string(wire.SearchHitKindOutcome)
 )
 
-// IsLiveTreeHitKind reports whether kind reads the live working tree rather than indexed session records.
-func IsLiveTreeHitKind(kind string) bool {
-	return kind == HitKindCode || kind == HitKindFile
-}
-
 const SourceCode = "code"
 
 // IndexRow is one projected observation in evidence_index.
