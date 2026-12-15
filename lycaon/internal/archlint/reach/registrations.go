@@ -3,6 +3,7 @@ package reach
 import (
 	"go/token"
 	"go/types"
+	"path"
 
 	"golang.org/x/tools/go/callgraph/rta"
 	"golang.org/x/tools/go/ssa"
@@ -83,36 +84,71 @@ func (f productFlow) catalogProviders(pkg *ssa.Package, res *rta.Result) {
 			return
 		}
 	}
-	for _, block := range pkg.Func("buildToolPropertyIndexes").Blocks {
+	index := pkg.Func("buildToolPropertyIndexes")
+	for _, block := range index.Blocks {
 		for _, instr := range block.Instrs {
-			call, ok := instr.(*ssa.Call)
-			if !ok || len(*call.Referrers()) == 0 {
+			update, ok := instr.(*ssa.MapUpdate)
+			if !ok || !returnedIndex(update.Map) {
 				continue
 			}
-			fn := call.Call.StaticCallee()
-			if fn == nil || fn.Pkg == nil || fn.Pkg.Pkg.Name() != "toolcontract" || fn != fn.Pkg.Func("ToolPropertyBindings") {
-				continue
-			}
-			for _, b := range fn.Blocks {
-				ret, ok := b.Instrs[len(b.Instrs)-1].(*ssa.Return)
-				if !ok || len(ret.Results) != 1 {
-					continue
-				}
-				clone, ok := ret.Results[0].(*ssa.Call)
-				if !ok || len(clone.Call.Args) != 1 {
-					continue
-				}
-				callee := clone.Call.StaticCallee()
-				if callee == nil || callee.Object() == nil || callee.Object().Pkg().Path() != "slices" || callee.Object().Name() != "Clone" {
-					continue
-				}
-				load, ok := clone.Call.Args[0].(*ssa.UnOp)
-				if ok && load.Op == token.MUL && load.X == fn.Pkg.Var("toolPropertyBindings") {
-					f.catalogReaders(fn.Pkg)
-				}
+			if source := catalogSource(update.Value, pkg); source != nil {
+				f.catalogReaders(source)
+				return
 			}
 		}
 	}
+}
+
+func returnedIndex(value ssa.Value) bool {
+	if value.Referrers() == nil {
+		return false
+	}
+	for _, ref := range *value.Referrers() {
+		if _, ok := ref.(*ssa.Return); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// Follow the entry stored in a returned lookup map back through the range
+// operation. Merely logging the descriptor table cannot install a binding.
+func catalogSource(value ssa.Value, host *ssa.Package) *ssa.Package {
+	load, ok := value.(*ssa.UnOp)
+	if !ok || load.Op != token.MUL {
+		return nil
+	}
+	index, ok := load.X.(*ssa.IndexAddr)
+	if !ok {
+		return nil
+	}
+	call, ok := index.X.(*ssa.Call)
+	if !ok {
+		return nil
+	}
+	fn := call.Call.StaticCallee()
+	if fn == nil || fn.Pkg == nil || fn.Pkg.Pkg.Path() != path.Join(path.Dir(host.Pkg.Path()), "toolcontract") || fn != fn.Pkg.Func("ToolPropertyBindings") {
+		return nil
+	}
+	for _, block := range fn.Blocks {
+		ret, ok := block.Instrs[len(block.Instrs)-1].(*ssa.Return)
+		if !ok || len(ret.Results) != 1 {
+			continue
+		}
+		clone, ok := ret.Results[0].(*ssa.Call)
+		if !ok || len(clone.Call.Args) != 1 {
+			continue
+		}
+		callee := clone.Call.StaticCallee()
+		if callee == nil || callee.Object() == nil || callee.Object().Pkg() == nil || callee.Object().Pkg().Path() != "slices" || callee.Object().Name() != "Clone" {
+			continue
+		}
+		source, ok := clone.Call.Args[0].(*ssa.UnOp)
+		if ok && source.Op == token.MUL && source.X == fn.Pkg.Var("toolPropertyBindings") {
+			return fn.Pkg
+		}
+	}
+	return nil
 }
 
 func (f productFlow) catalogReaders(pkg *ssa.Package) {

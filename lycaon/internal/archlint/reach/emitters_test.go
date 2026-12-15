@@ -230,7 +230,11 @@ func ToolPropertyBindings() []ToolPropertyBinding { return slices.Clone(toolProp
 `)
 	write("mod/facts/providers.go", `package facts
 import "example.com/compat/toolcontract"
-func buildToolPropertyIndexes() []toolcontract.ToolPropertyBinding { return toolcontract.ToolPropertyBindings() }
+func buildToolPropertyIndexes() map[string]toolcontract.ToolPropertyBinding {
+	out := make(map[string]toolcontract.ToolPropertyBinding)
+	for _, b := range toolcontract.ToolPropertyBindings() { out[b.FactName] = b }
+	return out
+}
 func bindToolProperty(p toolcontract.ToolPropertyBinding) binding { return binding{p.FactName,p.Read} }
 func toolPropertyRegistrations() []binding {
 	var list []binding
