@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -289,7 +290,7 @@ func spillSortAndEmitTags(
 			if err := inv.ctx.Err(); err != nil {
 				return err
 			}
-			payload, encErr := json.Marshal(spilledTagRecord{Ordinal: item.ordinal, Entry: item.entry})
+			payload, encErr := literaljson.Marshal(spilledTagRecord{Ordinal: item.ordinal, Entry: item.entry})
 			if encErr != nil {
 				return encErr
 			}
