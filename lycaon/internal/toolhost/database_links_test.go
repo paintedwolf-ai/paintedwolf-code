@@ -117,7 +117,7 @@ func TestDatabaseLinkAdmission(t *testing.T) {
 				}
 				defer os.Remove(alias)
 				prior := launches()
-				for _, probe := range []struct{ name, script string }{{"read", "cat '%s'"}, {"sqlite", "sqlite3 -readonly '%s' 'select 1'"}, {"write", "printf damaged > '%s'"}} {
+				for _, probe := range []struct{ name, script string }{{"read", "cat '%s'"}, {"bounded-read", "head -c 12 '%s'"}, {"sqlite", "sqlite3 -readonly '%s' 'select 1'"}, {"write", "printf damaged > '%s'"}} {
 					raw, err := f.Call(t, ctx, fmt.Sprintf(probe.script, operand))
 					var out command.ProgramOutcome
 					if err != nil {
