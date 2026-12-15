@@ -1671,3 +1671,159 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 		})
 	}
 }
+
+func TestCI03TargetedSpellingAndWideParentCaching(t *testing.T) {
+	repochangetest.Acquire(t)
+
+	t.Run("old-spelling-only-delivery-and-ancestor-case-rename", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		rootDir := attachCredentialRoot(t, files)
+		// Probe whether temp volume is case-insensitive before running rename assertions.
+		probeLower := filepath.Join(rootDir, "caseprobe")
+		testutil.FailErr(t, "write caseprobe", os.WriteFile(probeLower, []byte("1"), 0o600))
+		_, upperErr := os.Lstat(filepath.Join(rootDir, "CASEPROBE"))
+		_ = os.Remove(probeLower)
+		if upperErr != nil {
+			t.Skip("case-sensitive filesystem: old-spelling rename is tested as absence")
+		}
+
+		subDir := filepath.Join(rootDir, "sub")
+		testutil.FailErr(t, "mkdir sub", os.MkdirAll(subDir, 0o700))
+		testutil.FailErr(t, "seed sub/.env", os.WriteFile(filepath.Join(subDir, ".env"), []byte("TOKEN=old-spell-init-1111\n"), 0o600))
+
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 71}
+		}
+		files.startCredentialIndex()
+		t.Cleanup(func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+		})
+		testutil.FailErr(t, "initial admit", files.awaitCredentials(t.Context(), "proj-1"))
+
+		// Rename sub/.env -> sub/.ENV, rotate value, and deliver ONLY old spelling "sub/.env".
+		testutil.FailErr(t, "rename leaf", os.Rename(filepath.Join(subDir, ".env"), filepath.Join(subDir, ".ENV")))
+		testutil.FailErr(t, "rotate renamed leaf", os.WriteFile(filepath.Join(subDir, ".ENV"), []byte("TOKEN=old-spell-rot-2222\n"), 0o600))
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: "sub/.env", Kind: repochange.WorktreeChangeStructural}},
+		})
+		testutil.FailErr(t, "await old-spelling-only delivery", files.awaitCredentials(t.Context(), "proj-1"))
+
+		var sawOldRetired, sawNewActive bool
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "old-spell-init-1111" && v.Retired {
+				sawOldRetired = true
+			}
+			if v.Secret() == "old-spell-rot-2222" && !v.Retired {
+				sawNewActive = true
+			}
+		}
+		if !sawOldRetired || !sawNewActive {
+			t.Fatalf("old-spelling-only delivery missed rotated value or retirement: %+v", files.harvest.FileValues("proj-1"))
+		}
+		files.index.mu.Lock()
+		r := files.index.roots[credentialRootKey{projectID: "proj-1", rootID: "r1"}]
+		hasLower, hasUpper := r.known["sub/.env"], r.known["sub/.ENV"]
+		files.index.mu.Unlock()
+		if hasLower || !hasUpper {
+			t.Fatalf("known after old-spelling leaf rename: sub/.env=%v sub/.ENV=%v, want false/true", hasLower, hasUpper)
+		}
+
+		// Rename ancestor directory sub -> SUB, rotate value, deliver ONLY "sub/.ENV".
+		upperDir := filepath.Join(rootDir, "SUB")
+		testutil.FailErr(t, "rename ancestor", os.Rename(subDir, upperDir))
+		testutil.FailErr(t, "rotate under renamed ancestor", os.WriteFile(filepath.Join(upperDir, ".ENV"), []byte("TOKEN=ancestor-rot-3333\n"), 0o600))
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: "sub/.ENV", Kind: repochange.WorktreeChangeStructural}},
+		})
+		testutil.FailErr(t, "await ancestor-spelling delivery", files.awaitCredentials(t.Context(), "proj-1"))
+
+		var sawAncestorRot bool
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "ancestor-rot-3333" && !v.Retired {
+				sawAncestorRot = true
+			}
+		}
+		if !sawAncestorRot {
+			t.Fatalf("ancestor-spelling delivery missed rotated value: %+v", files.harvest.FileValues("proj-1"))
+		}
+		files.index.mu.Lock()
+		hasOldAnc, hasNewAnc := r.known["sub/.ENV"], r.known["SUB/.ENV"]
+		files.index.mu.Unlock()
+		if hasOldAnc || !hasNewAnc {
+			t.Fatalf("known after ancestor rename: sub/.ENV=%v SUB/.ENV=%v, want false/true", hasOldAnc, hasNewAnc)
+		}
+	})
+
+	t.Run("multiple-targeted-candidates-in-wide-parent-single-enum", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		rootDir := attachCredentialRoot(t, files)
+		wideDir := filepath.Join(rootDir, "wide")
+		testutil.FailErr(t, "mkdir wide", os.MkdirAll(wideDir, 0o700))
+		for idx := range 300 {
+			testutil.FailErr(t, "seed ordinary", os.WriteFile(filepath.Join(wideDir, fmt.Sprintf("item-%03d.txt", idx)), []byte("x"), 0o600))
+		}
+		targets := []string{".env.a", ".env.b", ".env.c", ".env.d"}
+		for _, name := range targets {
+			testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(wideDir, name), []byte("TOKEN=init-"+name+"-1111\n"), 0o600))
+		}
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 72}
+		}
+		files.startCredentialIndex()
+		t.Cleanup(func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+		})
+		testutil.FailErr(t, "initial admit", files.awaitCredentials(t.Context(), "proj-1"))
+
+		before := rootCounters(files, "proj-1", "r1")
+		var workCallbacks atomic.Int32
+		files.index.onWorkUnit = func(_, _, _ string, _ uint64) { workCallbacks.Add(1) }
+
+		// Rotate all 4 targeted candidates in wide/ and deliver in one batch.
+		changes := make([]repochange.WorktreeChange, 0, len(targets))
+		for _, name := range targets {
+			testutil.FailErr(t, "rotate "+name, os.WriteFile(filepath.Join(wideDir, name), []byte("TOKEN=rot-"+name+"-2222\n"), 0o600))
+			changes = append(changes, repochange.WorktreeChange{Path: "wide/" + name, Kind: repochange.WorktreeChangeContent})
+		}
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    changes,
+		})
+		testutil.FailErr(t, "await 4 targeted candidates", files.awaitCredentials(t.Context(), "proj-1"))
+
+		after := rootCounters(files, "proj-1", "r1")
+		// Cached parent listing: at most 2 dir enums ("." + "wide") total for all 4 candidates,
+		// NOT 4 separate wide-dir enumerations.
+		dirDelta := after.TotalDirectories - before.TotalDirectories
+		if dirDelta != 2 {
+			t.Fatalf("directory enumerations for 4 targeted candidates in wide/ = %d, want 2 (1 root + 1 cached wide)", dirDelta)
+		}
+		if workCallbacks.Load() < 3 {
+			t.Fatalf("expected progress callbacks for wide ReadDir chunks + candidates, got %d", workCallbacks.Load())
+		}
+		active := map[string]bool{}
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if !v.Retired {
+				active[v.Secret()] = true
+			}
+		}
+		for _, name := range targets {
+			want := "rot-" + name + "-2222"
+			if !active[want] {
+				t.Fatalf("missing rotated candidate %q in active bindings: %v", want, active)
+			}
+		}
+	})
+}

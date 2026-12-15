@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -11,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretharvest"
 )
 
-func (i *credentialIndex) retireUnseenInScope(root *credentialRoot, rootHandle *os.Root, scope string, seen, walkedDirs map[string]bool, stats *credentialStepStats, batch *credentialBatch) error {
+func (i *credentialIndex) retireUnseenInScope(ctx context.Context, root *credentialRoot, rootHandle *os.Root, scope string, seen, walkedDirs map[string]bool, dirCache map[string]map[string]struct{}, stats *credentialStepStats, batch *credentialBatch) error {
 	// Snapshot known paths before staging deletions so failures retain uncommitted
 	// entries for the next full reconciliation.
 	lowerScope := strings.ToLower(scope)
@@ -29,7 +30,7 @@ func (i *credentialIndex) retireUnseenInScope(root *credentialRoot, rootHandle *
 		// while renamed aliases on case-insensitive volumes are retired cleanly.
 		lowerKnown := strings.ToLower(known)
 		if lowerKnown == lowerScope || strings.HasPrefix(lowerKnown, lowerScope+"/") {
-			retire, err := i.shouldRetireCaseAlias(root, rootHandle, known, seen, walkedDirs, stats)
+			retire, err := i.shouldRetireCaseAlias(ctx, root, rootHandle, known, seen, walkedDirs, dirCache, stats)
 			if err != nil {
 				return err
 			}
@@ -51,7 +52,7 @@ func (i *credentialIndex) retireUnseenInScope(root *credentialRoot, rootHandle *
 // same file in seen. Any non-ErrNotExist lookup or ReadDir error is propagated
 // so uncertain reconciliation blocks readiness rather than silently retiring or
 // leaving stale membership.
-func (i *credentialIndex) shouldRetireCaseAlias(root *credentialRoot, rootHandle *os.Root, known string, seen, walkedDirs map[string]bool, stats *credentialStepStats) (bool, error) {
+func (i *credentialIndex) shouldRetireCaseAlias(ctx context.Context, root *credentialRoot, rootHandle *os.Root, known string, seen, walkedDirs map[string]bool, dirCache map[string]map[string]struct{}, stats *credentialStepStats) (bool, error) {
 	if i.onAnchoredHook != nil {
 		i.onAnchoredHook("before_alias_lookup", known)
 	}
@@ -86,7 +87,7 @@ func (i *credentialIndex) shouldRetireCaseAlias(root *credentialRoot, rootHandle
 		if walkedDirs[parentRel] {
 			return true, nil
 		}
-		exists, existsErr := i.exactSpellingExistsInRoot(root, rootHandle, known, stats)
+		exists, existsErr := i.exactSpellingExistsInRoot(ctx, root, rootHandle, known, dirCache, stats)
 		if existsErr != nil {
 			return false, existsErr
 		}
@@ -142,7 +143,7 @@ func anchoredLstatByComponents(rootHandle *os.Root, rel string) (fs.FileInfo, er
 	return nil, fs.ErrNotExist
 }
 
-func (i *credentialIndex) exactSpellingExistsInRoot(root *credentialRoot, rootHandle *os.Root, rel string, stats *credentialStepStats) (bool, error) {
+func (i *credentialIndex) exactSpellingExistsInRoot(ctx context.Context, root *credentialRoot, rootHandle *os.Root, rel string, dirCache map[string]map[string]struct{}, stats *credentialStepStats) (bool, error) {
 	segments := strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/")
 	cur := rootHandle
 	ownCur := false
@@ -153,21 +154,11 @@ func (i *credentialIndex) exactSpellingExistsInRoot(root *credentialRoot, rootHa
 	}()
 	curRel := "."
 	for idx, seg := range segments {
-		dirFile, err := cur.Open(".")
+		names, err := i.listAnchoredDirNames(ctx, root, cur, curRel, stats, dirCache)
 		if err != nil {
 			return false, qualifyAnchoredPathError(curRel, err)
 		}
-		root.directories.Add(1)
-		root.counts.totalDirectories.Add(1)
-		if stats != nil {
-			stats.directories.Add(1)
-		}
-		found, readErr := dirContainsExactName(dirFile, seg)
-		_ = dirFile.Close()
-		if readErr != nil {
-			return false, qualifyAnchoredPathError(curRel, readErr)
-		}
-		if !found {
+		if _, found := names[seg]; !found {
 			return false, nil
 		}
 		if idx == len(segments)-1 {
@@ -194,28 +185,130 @@ func (i *credentialIndex) exactSpellingExistsInRoot(root *credentialRoot, rootHa
 	return true, nil
 }
 
-func dirEntryHasExactName(dirRoot *os.Root, target string) (bool, error) {
+// listAnchoredDirNames returns the exact entry names in dirRoot, reusing
+// dirCache across multiple targeted candidates in the same batch so a wide
+// parent directory is enumerated at most once per batch. Every real directory
+// enumeration is counted, respects ctx cancellation, and reports nonempty
+// ReadDir batches via reportWorkUnit.
+func (i *credentialIndex) listAnchoredDirNames(
+	ctx context.Context,
+	root *credentialRoot,
+	dirRoot *os.Root,
+	dirRel string,
+	stats *credentialStepStats,
+	dirCache map[string]map[string]struct{},
+) (map[string]struct{}, error) {
+	if dirCache != nil {
+		if cached, ok := dirCache[dirRel]; ok {
+			return cached, nil
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	dirFile, err := dirRoot.Open(".")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer func() { _ = dirFile.Close() }()
-	return dirContainsExactName(dirFile, target)
-}
-
-func dirContainsExactName(dirFile *os.File, target string) (bool, error) {
+	root.directories.Add(1)
+	root.counts.totalDirectories.Add(1)
+	if stats != nil {
+		stats.directories.Add(1)
+	}
+	names := map[string]struct{}{}
 	for {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		entries, readErr := dirFile.ReadDir(credentialDirReadBatch)
 		for _, entry := range entries {
-			if entry.Name() == target {
-				return true, nil
-			}
+			names[entry.Name()] = struct{}{}
+		}
+		if len(entries) > 0 {
+			i.reportWorkUnit(root, uint64(len(entries)))
 		}
 		if errors.Is(readErr, io.EOF) {
-			return false, nil
+			if dirCache != nil {
+				dirCache[dirRel] = names
+			}
+			return names, nil
 		}
 		if readErr != nil {
-			return false, readErr
+			return nil, readErr
 		}
 	}
+}
+
+// resolveCanonicalTargetedPath resolves the actual on-disk spelling of a
+// targeted path (both ancestor directories and final segment) using cached
+// anchored parent listings. Exact matches return immediately; a unique
+// case-folded match resolves to the on-disk spelling so old-spelling-only
+// deliveries still harvest the renamed file or directory and retire stale
+// keys; ambiguous multi-match spellings fail closed with
+// errCredentialIdentityMismatch.
+func (i *credentialIndex) resolveCanonicalTargetedPath(
+	ctx context.Context,
+	root *credentialRoot,
+	rootHandle *os.Root,
+	rel string,
+	dirCache map[string]map[string]struct{},
+	stats *credentialStepStats,
+) (canonicalRel, canonicalLeaf string, found bool, err error) {
+	segments := strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/")
+	cur := rootHandle
+	ownCur := false
+	defer func() {
+		if ownCur && cur != nil {
+			_ = cur.Close()
+		}
+	}()
+	curRel := "."
+	resolved := make([]string, 0, len(segments))
+	for idx, seg := range segments {
+		names, listErr := i.listAnchoredDirNames(ctx, root, cur, curRel, stats, dirCache)
+		if listErr != nil {
+			return "", "", false, qualifyAnchoredPathError(curRel, listErr)
+		}
+		chosen := ""
+		if _, exact := names[seg]; exact {
+			chosen = seg
+		} else {
+			var matches []string
+			for name := range names {
+				if strings.EqualFold(name, seg) {
+					matches = append(matches, name)
+				}
+			}
+			if len(matches) == 0 {
+				return "", "", false, nil
+			}
+			if len(matches) > 1 {
+				return "", "", false, errCredentialIdentityMismatch
+			}
+			chosen = matches[0]
+		}
+		resolved = append(resolved, chosen)
+		if idx == len(segments)-1 {
+			return strings.Join(resolved, "/"), chosen, true, nil
+		}
+		if curRel == "." {
+			curRel = chosen
+		} else {
+			curRel = curRel + "/" + chosen
+		}
+		nextRoot, _, childErr := openVerifiedChildDir(cur, chosen)
+		if childErr != nil {
+			if errors.Is(childErr, fs.ErrNotExist) {
+				return "", "", false, nil
+			}
+			return "", "", false, qualifyAnchoredPathError(curRel, childErr)
+		}
+		if ownCur {
+			_ = cur.Close()
+		}
+		cur = nextRoot
+		ownCur = true
+	}
+	return "", "", false, nil
 }

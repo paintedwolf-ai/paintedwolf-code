@@ -105,8 +105,9 @@ func (b *credentialBatch) commit() error {
 func (i *credentialIndex) refresh(ctx context.Context, root *credentialRoot, paths []string, stats *credentialStepStats) (err error) {
 	batch := i.newCredentialBatch(root, stats)
 	defer func() { err = errors.Join(err, batch.commit()) }()
+	dirCache := map[string]map[string]struct{}{}
 	for _, path := range paths {
-		if err := i.scan(ctx, root, path, batch); err != nil {
+		if err := i.scanWithCache(ctx, root, path, batch, dirCache); err != nil {
 			return err
 		}
 	}
@@ -129,6 +130,10 @@ func (i *credentialIndex) newCredentialBatch(root *credentialRoot, stats *creden
 }
 
 func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path string, batch *credentialBatch) error {
+	return i.scanWithCache(ctx, root, path, batch, map[string]map[string]struct{}{})
+}
+
+func (i *credentialIndex) scanWithCache(ctx context.Context, root *credentialRoot, path string, batch *credentialBatch, dirCache map[string]map[string]struct{}) error {
 	var stats *credentialStepStats
 	if batch != nil {
 		stats = batch.stats
@@ -178,16 +183,33 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 	switch target.outcome {
 	case scanTargetTraverse:
 		if target.isDir {
-			if err := i.walkAnchoredDir(ctx, root, target.dirRoot, target.dirInfo, target.rel, target.abs, batch, stats, seen, walkedDirs, &seeds, flushSeeds); err != nil {
-				return err
+			dirRel := target.rel
+			dirAbs := target.abs
+			traverseDir := true
+			if dirRel != "." {
+				canonRel, _, found, canonErr := i.resolveCanonicalTargetedPath(ctx, root, rootHandle, dirRel, dirCache, stats)
+				if canonErr != nil {
+					return canonErr
+				}
+				if !found {
+					traverseDir = false
+				} else {
+					dirRel = canonRel
+					dirAbs = filepath.Join(root.path, filepath.FromSlash(canonRel))
+				}
+			}
+			if traverseDir && !repochange.IsPrivatePath(dirAbs) {
+				if err := i.walkAnchoredDir(ctx, root, target.dirRoot, target.dirInfo, dirRel, dirAbs, batch, stats, seen, walkedDirs, dirCache, &seeds, flushSeeds); err != nil {
+					return err
+				}
 			}
 		} else if isCredentialCandidatePath(target.rel) && !repochange.IsPrivatePath(target.abs) {
-			exactMatch, exactErr := dirEntryHasExactName(target.dirRoot, target.leafName)
-			if exactErr != nil {
-				return qualifyAnchoredPathError(filepath.ToSlash(filepath.Dir(target.rel)), exactErr)
+			canonRel, canonLeaf, found, canonErr := i.resolveCanonicalTargetedPath(ctx, root, rootHandle, target.rel, dirCache, stats)
+			if canonErr != nil {
+				return canonErr
 			}
-			if exactMatch {
-				observed, readErr := i.readAnchoredFile(ctx, root, target.dirRoot, target.leafName, target.rel, target.leafInfo, batch)
+			if found && !repochange.IsPrivatePath(filepath.Join(root.path, filepath.FromSlash(canonRel))) {
+				observed, readErr := i.readAnchoredFile(ctx, root, target.dirRoot, canonLeaf, canonRel, target.leafInfo, batch)
 				if readErr != nil {
 					return readErr
 				}
@@ -197,7 +219,7 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 					if stats != nil {
 						stats.candidates.Add(1)
 					}
-					seen[target.rel] = true
+					seen[canonRel] = true
 					i.reportWorkUnit(root, 1)
 				}
 			}
@@ -209,7 +231,7 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 	case scanTargetRetireOnly:
 		// Target is absent, symlink, .git dir, or private: retire known entries without traversing.
 	}
-	return i.retireUnseenInScope(root, rootHandle, path, seen, walkedDirs, stats, batch)
+	return i.retireUnseenInScope(ctx, root, rootHandle, path, seen, walkedDirs, dirCache, stats, batch)
 }
 
 func openVerifiedRoot(rootPath string, expected fs.FileInfo) (*os.Root, fs.FileInfo, error) {
@@ -418,6 +440,7 @@ func (i *credentialIndex) walkAnchoredDir(
 	stats *credentialStepStats,
 	seen map[string]bool,
 	walkedDirs map[string]bool,
+	dirCache map[string]map[string]struct{},
 	seeds *[]repochange.WatchDirectory,
 	flushSeeds func(),
 ) error {
@@ -446,13 +469,16 @@ func (i *credentialIndex) walkAnchoredDir(
 	if i.onAnchoredHook != nil {
 		i.onAnchoredHook("before_list", rel)
 	}
-	subdirs, err := i.streamAnchoredDirEntries(ctx, root, dirRoot, dirFile, rel, abs, batch, stats, seen)
+	subdirs, names, err := i.streamAnchoredDirEntries(ctx, root, dirRoot, dirFile, rel, abs, batch, stats, seen)
 	_ = dirFile.Close()
 	if err != nil {
 		return err
 	}
 	walkedDirs[rel] = true
-	return i.descendAnchoredSubdirs(ctx, root, dirRoot, subdirs, batch, stats, seen, walkedDirs, seeds, flushSeeds)
+	if dirCache != nil {
+		dirCache[rel] = names
+	}
+	return i.descendAnchoredSubdirs(ctx, root, dirRoot, subdirs, batch, stats, seen, walkedDirs, dirCache, seeds, flushSeeds)
 }
 
 func openVerifiedDir(dirRoot *os.Root, expectedInfo fs.FileInfo) (*os.File, fs.FileInfo, error) {
@@ -481,20 +507,22 @@ func (i *credentialIndex) streamAnchoredDirEntries(
 	batch *credentialBatch,
 	stats *credentialStepStats,
 	seen map[string]bool,
-) ([]childDirEntry, error) {
+) ([]childDirEntry, map[string]struct{}, error) {
 	var subdirs []childDirEntry
+	names := map[string]struct{}{}
 	for {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 		entries, readErr := dirFile.ReadDir(credentialDirReadBatch)
 		for _, entry := range entries {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return nil, nil, ctx.Err()
 			}
+			names[entry.Name()] = struct{}{}
 			child, err := i.processAnchoredEntry(ctx, root, dirRoot, rel, abs, entry, batch, stats, seen)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if child.name != "" {
 				subdirs = append(subdirs, child)
@@ -504,10 +532,10 @@ func (i *credentialIndex) streamAnchoredDirEntries(
 			i.reportWorkUnit(root, uint64(len(entries)))
 		}
 		if errors.Is(readErr, io.EOF) {
-			return subdirs, nil
+			return subdirs, names, nil
 		}
 		if readErr != nil {
-			return nil, qualifyAnchoredPathError(rel, readErr)
+			return nil, nil, qualifyAnchoredPathError(rel, readErr)
 		}
 	}
 }
@@ -589,6 +617,7 @@ func (i *credentialIndex) descendAnchoredSubdirs(
 	stats *credentialStepStats,
 	seen map[string]bool,
 	walkedDirs map[string]bool,
+	dirCache map[string]map[string]struct{},
 	seeds *[]repochange.WatchDirectory,
 	flushSeeds func(),
 ) error {
@@ -603,7 +632,7 @@ func (i *credentialIndex) descendAnchoredSubdirs(
 			}
 			return qualifyAnchoredPathError(child.rel, err)
 		}
-		walkErr := i.walkAnchoredDir(ctx, root, childRoot, childInfo, child.rel, child.abs, batch, stats, seen, walkedDirs, seeds, flushSeeds)
+		walkErr := i.walkAnchoredDir(ctx, root, childRoot, childInfo, child.rel, child.abs, batch, stats, seen, walkedDirs, dirCache, seeds, flushSeeds)
 		_ = childRoot.Close()
 		if walkErr != nil {
 			return walkErr
