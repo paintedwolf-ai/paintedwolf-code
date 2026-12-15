@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -272,6 +273,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		CallerID:  sess.ID,
 	})
 
+	ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
 	// 1. Cold catalog: SnapshotManifest and Prepare each observe a genuinely cold
 	// catalog on their first Current call (the first Current call starts background
 	// catalog warming, so using a dedicated coldCat for the SnapshotManifest check
@@ -488,6 +490,7 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 		SessionOutputDir: f.OutputDir,
 		Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
+	advisoryCtx = toolreach.WithRequest(advisoryCtx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
 	delivered, afterFacts := pfSvc.AfterTool(advisoryCtx, sess, "command", map[string]any{"command": "cat pkg/target.go"}, raw1, 1, lastOut.Facts)
 	if !afterFacts.HasCode(sourcenav.PolicyAreaContext) {
 		t.Fatalf("expected SOURCE_AREA_CONTEXT from real command delivery, got codes=%v delivered=%q", afterFacts.Codes, delivered)
