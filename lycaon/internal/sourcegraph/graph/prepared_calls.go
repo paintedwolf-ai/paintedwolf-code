@@ -69,7 +69,7 @@ func (x *callIndex) detachedBytes(ctx context.Context, scope Identity) (int64, e
 			}
 			n += int64(len(s))
 		}
-		return n <= rootCapacity
+		return n <= MaxRootBytes
 	}
 	if !charge(0, scope.RootID, scope.Label, scope.SnapshotID, scope.Visibility) {
 		return 0, ErrLimit
