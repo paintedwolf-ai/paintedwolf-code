@@ -18,34 +18,24 @@ func databaseLocation(path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func DatabaseRootMatches(row map[string]any, ref projectroot.RootRef, kick bool) bool {
-	if ref.ID == "" || ref.Label == "" || ref.Variable == "" || ref.Path == "" || row["id"] != ref.ID || row["variable"] != ref.Variable || row["label"] != ref.Label {
-		return false
+// FolderBinding records the recipient and live mount identity. Its location
+// digest can be compared with a kick without storing the host path.
+type FolderBinding struct{ Profile, RootID, Label, Variable, Location string }
+
+func BindFolder(root projectroot.RootRef, profile string) FolderBinding {
+	if root.Path == "" || root.Outside {
+		return FolderBinding{}
 	}
-	if kick {
-		return row["database_location"] == databaseLocation(ref.Path)
-	}
-	return row["path"] == ref.Path
+	return FolderBinding{profile, root.ID, root.Label, root.Variable, databaseLocation(root.Path)}
 }
 
-// A key is advisory only while the exact recipient and mount identity match.
-// Use the same path digest as kick rows so no host paths leave the resolver.
-type pythonFolder struct{ Profile, ID, Label, Variable, Location string }
-
-func BindPythonFolder(row map[string]any, root projectroot.RootRef, profile string, kick bool) {
-	delete(row, "python_folder_candidate")
-	if root.PythonVariable() != "" && DatabaseRootMatches(row, root, kick) {
-		row["python_folder_candidate"] = pythonFolder{profile, root.ID, root.Label, root.Variable, databaseLocation(root.Path)}
-	}
-}
-
-func (f pythonFolder) matches(row map[string]any, profile string, standing bool) bool {
-	if f.Profile != profile || f.ID == "" || f.ID != row["id"] || f.Label != row["label"] ||
-		f.Variable != row["variable"] || row["requires_exact_approval"] == true {
+func (f FolderBinding) Matches(row map[string]any, profile string, standing bool) bool {
+	if f.Profile != profile || f.RootID == "" || f.RootID != row["id"] || f.Label == "" || f.Label != row["label"] ||
+		f.Variable == "" || f.Variable != row["variable"] || row["requires_exact_approval"] == true {
 		return false
 	}
 	if !standing {
-		return f.Location == row["database_location"]
+		return f.Location != "" && f.Location == row["database_location"]
 	}
 	path, _ := row["path"].(string)
 	return path != "" && f.Location == databaseLocation(path)
@@ -54,12 +44,12 @@ func (f pythonFolder) matches(row map[string]any, profile string, standing bool)
 // DatabaseCandidate is an input to final projection, never a permission.
 // Epoch, identity and route also partition the standing prompt cache.
 type DatabaseCandidate struct {
-	Discovery                                            DatabaseDiscovery
-	Variable                                             string
-	Python                                               bool
-	Profile, RootID, Label, Namespace, Operand, Basename string
-	RootGeneration                                       int64
-	Writable                                             bool
+	Discovery DatabaseDiscovery
+	FolderBinding
+	Python                       bool
+	Namespace, Operand, Basename string
+	RootGeneration               int64
+	Writable                     bool
 }
 
 // CompactHints selects parts of the same pack lesson. None of these
@@ -152,13 +142,14 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 		row := maps.Clone(src)
 		out[i] = row
 		c, ok := row["database_candidate"].(DatabaseCandidate)
-		folder, _ := row["python_folder_candidate"].(pythonFolder)
+		folder, _ := row["python_folder_candidate"].(FolderBinding)
 		ClearDatabaseClaims(row)
-		if python && folder.matches(row, reader.ProfileID(), standing) {
+		if python && folder.Matches(row, reader.ProfileID(), standing) {
 			row["python_folder"] = strconv.Quote(folder.Variable)
 			python = false
 		}
-		if !visible || !ok || c.Discovery == DatabaseAbsent || c.Discovery == DatabaseUndisclosed || c.Profile != reader.ProfileID() || c.RootID == "" || c.RootID != row["id"] || c.Variable == "" || c.Variable != row["variable"] || c.RootGeneration != src["database_root_generation"] || c.Label != row["label"] || c.Operand == "" || c.Namespace == "" || row["requires_exact_approval"] == true {
+		if !visible || !ok || c.Discovery == DatabaseAbsent || c.Discovery == DatabaseUndisclosed || !c.Matches(row, reader.ProfileID(), standing) ||
+			c.RootGeneration != src["database_root_generation"] || c.Operand == "" || c.Namespace == "" {
 			continue
 		}
 		claim := c.claim(reader, writable, first < 0 && (standing || c.Discovery == DatabaseIndex))
@@ -218,11 +209,7 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 		reader = Reader{}
 	}
 	projected := projectRoots(reader, rows, false)
-	byID := make(map[string]map[string]any, len(projected))
 	for _, row := range projected {
-		if id, ok := row["id"].(string); ok && id != "" {
-			byID[id] = row
-		}
 		clearDatabaseIdentity(row)
 	}
 	next := make([]map[string]any, len(items))
@@ -230,11 +217,6 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 		next[i] = maps.Clone(item)
 		clearDatabaseIdentity(next[i])
 		ClearDatabaseClaims(next[i])
-		if id, ok := item["id"].(string); ok && (item["kind"] == "added" || item["kind"] == "renamed") {
-			if target := byID[id]; target != nil && item["label"] == target["label"] && item["variable"] == target["variable"] && target["database"] != nil {
-				next[i]["database"] = target["database"]
-			}
-		}
 	}
 	if hasAfter {
 		out["after"] = projected

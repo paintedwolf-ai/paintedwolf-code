@@ -23,7 +23,7 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 	for _, candidate := range prompts.DatabaseTrials() {
 		t.Setenv(prompts.DatabaseTrialEnv, string(candidate))
 		if arm := prompts.DatabaseDiscoveryFor("unqualified", "any"); arm != prompts.DatabaseIndex {
-			t.Fatal("unqualified route taught", arm)
+			t.Fatal("unqualified route ignored the default", arm)
 		}
 	}
 	if !configdir.IsDevelopmentBuild() {
@@ -51,7 +51,7 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 				}
 				rows, _ := prompts.WorkspaceRootRows(refs, "src")
 				rows[0]["database_root_generation"] = int64(24)
-				rows[0]["database_candidate"] = prompts.DatabaseCandidate{RootID: "src", RootGeneration: 24, Label: label, Variable: "src", Python: true, Basename: label + ".db", Namespace: "db_2", Operand: "\"$db_2/" + label + ".db\"", Writable: true, Profile: profile.ID, Discovery: discovery}
+				rows[0]["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(refs[0], profile.ID), RootGeneration: 24, Python: true, Basename: label + ".db", Namespace: "db_2", Operand: "\"$db_2/" + label + ".db\"", Writable: true, Discovery: discovery}
 				vars, err := prompts.Vars(reader, map[string]any{"workspace_roots": rows})
 				testutil.FailErr(t, "vars", err)
 				row := vars["workspace_roots"].([]map[string]any)[0]
@@ -67,6 +67,15 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 				}
 				text, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
 				testutil.FailErr(t, "workspace", err)
+				// An optional lesson must never consume the first word of the
+				// following block, even when the lesson has no trailing line break.
+				address, err := engine.Render(ctx, "partials/multi-root-addressing.md", vars)
+				testutil.FailErr(t, "addressing", err)
+				block := strings.TrimSpace(address)
+				prefix, _, found := strings.Cut(text, block)
+				if !found || block == "" || !strings.HasSuffix(prefix, "\n") {
+					t.Fatalf("%s: merged addressing block", arm)
+				}
 				kick := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, "src")
 				noticeVars, err := prompts.Vars(reader, kick)
 				testutil.FailErr(t, "notice vars", err)
@@ -76,7 +85,9 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 						t.Fatal("notice metadata leaked or mutated", name)
 					}
 				}
-				kick["after"] = rows
+				noticeRow := kick["after"].([]map[string]any)[0]
+				noticeRow["database_candidate"] = rows[0]["database_candidate"]
+				noticeRow["database_root_generation"] = rows[0]["database_root_generation"]
 				notice, err := engine.RenderKick(ctx, reader, "coordinator-roots-changed", kick)
 				testutil.FailErr(t, "root notice", err)
 				return text, notice
@@ -99,8 +110,8 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 					}
 					continue
 				}
-				if notice != namesNotice {
-					t.Fatalf("%s repeated guidance on change", arm)
+				if (notice != namesNotice) != (arm == prompts.DatabaseIndex) {
+					t.Fatalf("%s wrong discovery on change", arm)
 				}
 				if prev, ok := seen[text]; ok {
 					t.Fatalf("%s collapsed into %s", arm, prev)
@@ -206,12 +217,13 @@ func TestDatabaseClaimOrigins(t *testing.T) {
 		label := "root_" + strconv.Itoa(i+1)
 		ns := "db_" + strconv.Itoa(i+2)
 		operand := `"$` + ns + "/" + label + `.db"`
-		candidate := prompts.DatabaseCandidate{RootID: "id", RootGeneration: 1, Label: label, Variable: v, Python: true, Namespace: ns, Operand: operand, Basename: v + ".db", Writable: true, Profile: profile.ID, Discovery: prompts.DatabaseWorked}
-		input := map[string]any{"id": "id", "label": label, "variable": v, "database_root_generation": int64(1), "database_candidate": candidate}
+		ref := projectroot.RootRef{ID: "id", Label: label, Variable: v, Path: "/input"}
+		candidate := prompts.DatabaseCandidate{FolderBinding: prompts.BindFolder(ref, profile.ID), RootGeneration: 1, Python: true, Namespace: ns, Operand: operand, Basename: v + ".db", Writable: true, Discovery: prompts.DatabaseWorked}
+		input := map[string]any{"id": "id", "label": label, "variable": v, "path": ref.Path, "database_root_generation": int64(1), "database_candidate": candidate}
 		got := prompts.DatabaseClaims(reader, []map[string]any{input})[0]
 		claim := prompts.DatabaseClaim{Operand: operand, Namespace: ns, Writable: true, Save: true, Example: true}
 		claim.PythonOperand = prompts.PythonDatabase{Namespace: strconv.Quote(ns), Basename: strconv.Quote(v + ".db")}
-		want := map[string]any{"id": "id", "label": label, "variable": v, "database": claim}
+		want := map[string]any{"id": "id", "label": label, "variable": v, "path": ref.Path, "database": claim}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("unexpected facts for %q: %#v", v, got)
 		}

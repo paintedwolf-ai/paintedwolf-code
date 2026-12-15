@@ -89,8 +89,10 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 	// Folder keys belong to the guest environment even without a SQL grant.
 	for _, row := range rows {
 		id, _ := row["id"].(string)
-		if ref, ok := byID[id]; ok {
-			prompts.BindPythonFolder(row, ref, profile, kick)
+		if ref, ok := byID[id]; ok && ref.PythonVariable() != "" {
+			if binding := prompts.BindFolder(ref, profile); binding.Matches(row, profile, !kick) {
+				row["python_folder_candidate"] = binding
+			}
 		}
 	}
 	if m.databases == nil {
@@ -105,7 +107,8 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 	for _, row := range rows {
 		id, _ := row["id"].(string)
 		ref, ok := byID[id]
-		if !ok || !prompts.DatabaseRootMatches(row, ref, kick) {
+		binding := prompts.BindFolder(ref, profile)
+		if !ok || !binding.Matches(row, profile, !kick) {
 			continue
 		}
 		operand, basename, ro := f.Operand(ref.ID, ref.Label)
@@ -113,7 +116,7 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 			continue
 		}
 		row["database_root_generation"] = f.Epoch()
-		row["database_candidate"] = prompts.DatabaseCandidate{Discovery: discovery, Profile: profile, Python: python && !ref.Outside, Basename: basename, Variable: ref.Variable, RootID: ref.ID, Label: ref.Label, Namespace: f.Namespace(), Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
+		row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: binding, Discovery: discovery, Python: python, Basename: basename, Namespace: f.Namespace(), Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
 	}
 }
 
