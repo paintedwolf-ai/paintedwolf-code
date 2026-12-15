@@ -348,7 +348,8 @@ func (m *fsnotifyMux) route(fw backendStream, be backendEvent) {
 		return
 	}
 	delivered := map[*fsnotifyPlatformWatcher]struct{}{}
-	for _, stream := range []string{filepath.Dir(ev.Name), ev.Name} {
+	parentStream := filepath.Dir(ev.Name)
+	for _, stream := range []string{parentStream, ev.Name} {
 		if be.regID != 0 {
 			if currentReg, ok := m.routeReg[stream]; !ok || currentReg != be.regID {
 				continue
@@ -357,6 +358,15 @@ func (m *fsnotifyMux) route(fw backendStream, be backendEvent) {
 		for w, path := range m.routes[stream] {
 			if _, ok := delivered[w]; ok {
 				continue
+			}
+			// When a watched child emits IN_DELETE_SELF, a watcher subscribed to
+			// both parent and child already receives the parent's IN_DELETE for
+			// the same path; skip the duplicate self-delete for that watcher while
+			// still delivering to independent child-only subscribers.
+			if be.regID != 0 && stream == ev.Name && ev.Op&fsnotify.Remove != 0 && parentStream != ev.Name {
+				if _, alsoWatchesParent := m.routes[parentStream][w]; alsoWatchesParent {
+					continue
+				}
 			}
 			delivered[w] = struct{}{}
 			renamed := ev

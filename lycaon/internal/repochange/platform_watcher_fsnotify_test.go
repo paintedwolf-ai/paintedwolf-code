@@ -447,3 +447,29 @@ func TestStaleBackendEventDoesNotReachFreshRebindOrSupersededStream(t *testing.T
 		}
 	})
 }
+
+func TestNestedParentAndChildWatchersBothReceiveChildRemovalWithoutDuplicate(t *testing.T) {
+	m := &fsnotifyMux{}
+	parent := t.TempDir()
+	child := filepath.Join(parent, "nested")
+	testutil.FailErr(t, "mkdir child", os.MkdirAll(child, 0o755))
+
+	parentOnly := subscribeForTest(t, m)
+	childOnly := subscribeForTest(t, m)
+	both := subscribeForTest(t, m)
+
+	testutil.FailErr(t, "parentOnly add", parentOnly.Add(parent))
+	testutil.FailErr(t, "childOnly add", childOnly.Add(child))
+	testutil.FailErr(t, "both add parent", both.Add(parent))
+	testutil.FailErr(t, "both add child", both.Add(child))
+
+	testutil.FailErr(t, "remove child", os.Remove(child))
+
+	awaitEventNamed(t, parentOnly, child)
+	awaitEventNamed(t, childOnly, child)
+	awaitEventNamed(t, both, child)
+
+	// Confirm the dual parent+child watcher does not receive a second duplicate
+	// removal for the same child directory.
+	awaitNoEventNamed(t, both, child)
+}

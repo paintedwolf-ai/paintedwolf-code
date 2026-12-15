@@ -255,9 +255,6 @@ func (s *inotifyStream) handleEvent(wd, mask uint32, nameBytes []byte) (backendE
 		if s.byPath[entry.path] == entry {
 			delete(s.byPath, entry.path)
 		}
-		if _, parentWatched := s.byPath[filepath.Dir(entry.path)]; parentWatched {
-			return backendEvent{}, watchLoss{}, true
-		}
 	}
 	if mask&unix.IN_MOVE_SELF != 0 {
 		delete(s.byWd, wd)
