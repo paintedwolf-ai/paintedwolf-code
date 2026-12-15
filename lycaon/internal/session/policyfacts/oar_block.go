@@ -252,7 +252,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveSourceParsingFeedback(gc, raised)
 	if pendingNav, hasNav := m.observeSourceNavigation(ctx, gc, sess, tool, raised); hasNav {
 		defer func() {
-			m.settleSourceNavigation(pendingNav, facts)
+			m.settleSourceNavigation(pendingNav, facts, delivered)
 		}()
 	}
 	m.ObserveDeferredUnactivated(ctx, gc, sess.ID)

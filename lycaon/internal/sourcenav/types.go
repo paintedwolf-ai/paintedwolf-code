@@ -51,7 +51,6 @@ type Note struct {
 // the session output namespace publisher (bound to CT05 when available).
 type ReachPublishRequest struct {
 	RootID, RootPath string
-	ScopeGeneration  uint64
 	SessionID        string
 	ProjectID        string
 	SessionOutputDir string

@@ -83,14 +83,14 @@ func firstNonEmptyTrimmed(values ...string) string {
 	return ""
 }
 
-func (m *Service) settleSourceNavigation(pending sourcenav.PendingNote, deliveredFacts guidance.ToolResultFacts) {
+func (m *Service) settleSourceNavigation(pending sourcenav.PendingNote, deliveredFacts guidance.ToolResultFacts, delivered string) {
 	if m == nil || m.sourceNav == nil {
 		return
 	}
 	linesDelivered := !deliveredFacts.ContentReplaced && deliveredFacts.Succeeded()
 	noteDelivered := linesDelivered && pending.HasNote() &&
 		deliveredFacts.HasCode(pending.Note.Policy) &&
-		deliveredFacts.RenderedCode(pending.Note.Policy)
+		deliveredFacts.RenderedCode(pending.Note.Policy) && (pending.Note.Pointer == "" || strings.Contains(delivered, pending.Note.Pointer))
 	m.sourceNav.Settle(pending, linesDelivered, noteDelivered)
 }
 

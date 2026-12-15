@@ -83,6 +83,7 @@ type Entry struct {
 
 // Snapshot is an immutable source-tree generation.
 type Snapshot struct {
+	awaitFirst func(context.Context) (Snapshot, bool)
 	State      State
 	Revision   uint64
 	Refreshing bool

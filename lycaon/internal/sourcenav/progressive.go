@@ -30,10 +30,12 @@ type reachDelivery struct {
 	cancel    context.CancelFunc
 	settled   bool
 	once      sync.Once
+	release   func()
 }
 
 func (d *reachDelivery) withdraw() {
 	d.once.Do(func() {
+		defer d.release()
 		if d.view.Withdraw != nil {
 			d.view.Withdraw()
 		}
@@ -52,7 +54,7 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	publication := ReachPublishRequest{
 		SessionID: in.SessionID, ProjectID: in.ProjectID, SessionOutputDir: in.SessionOutputDir,
 		Policy: list.Policy, ScopeID: req.Manifest.ScopeID, ViewID: req.Manifest.ViewID, RootID: req.Manifest.RootID, RootPath: req.Manifest.RootPath,
-		ScopeGeneration: list.Result.ScopeGeneration, Generation: list.Result.Generation, Body: FormatReachList(list),
+		Generation: list.Result.Generation, Body: FormatReachList(list),
 	}
 	select {
 	case publicationSlots <- struct{}{}:
@@ -61,11 +63,12 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 	}
 	ready := make(chan PublishedReach)
 	go func() {
-		defer func() { <-publicationSlots }()
+
 		view := s.publisher.PublishReach(ctx, publication)
 		select {
 		case ready <- view:
 		case <-ctx.Done():
+			defer func() { <-publicationSlots }()
 			if view.Withdraw != nil {
 				view.Withdraw()
 			}
@@ -77,18 +80,16 @@ func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation u
 		return nil
 	case view = <-ready:
 	}
-	if view.Path == "" {
-		return nil
-	}
-	d := &reachDelivery{sessionID: in.SessionID, request: req, list: list, view: view}
+	d := &reachDelivery{sessionID: in.SessionID, request: req, list: list, view: view, release: sync.OnceFunc(func() { <-publicationSlots })}
 	s.mu.Lock()
-	if s.sessionGen[in.SessionID] != generation || !foregroundActive(ctx) || !d.current(s.captures) {
+	if view.Path == "" || s.sessionGen[in.SessionID] != generation || !foregroundActive(ctx) || !d.current(s.captures) {
 		s.mu.Unlock()
-		d.withdraw()
+		go d.withdraw()
 		return nil
 	}
 	d.ctx, d.cancel = context.WithTimeout(context.Background(), preparationLifetime)
 	s.activePreps[d] = struct{}{}
+	context.AfterFunc(d.ctx, func() { s.settleReach(d, false) })
 	s.mu.Unlock()
 	return d
 }
@@ -106,8 +107,9 @@ func (s *Service) settleReach(d *reachDelivery, delivered bool) {
 		return
 	}
 	d.settled = true
+	delivered = delivered && d.ctx.Err() == nil
 	cov := d.list.Result.Coverage
-	follow := delivered && d.view.Advance != nil && !cov.Complete && !cov.NonCallableGrammar && len(d.request.Manifest.Files) > 0 && d.ctx.Err() == nil
+	follow := delivered && d.view.Advance != nil && !cov.Complete && !cov.NonCallableGrammar && (len(d.request.Manifest.Files) > 0 || d.request.Manifest.AwaitFirst != nil)
 	if follow {
 		n, local := 0, 0
 		for other := range s.activePreps {
@@ -126,12 +128,13 @@ func (s *Service) settleReach(d *reachDelivery, delivered bool) {
 	}
 	s.mu.Unlock()
 	if !delivered || !d.current(s.captures) {
-		d.withdraw()
+		go d.withdraw()
 		if follow {
 			s.finishReach(d)
 		}
 		return
 	}
+	d.release()
 	if follow {
 		go s.followReach(d)
 	}
@@ -147,6 +150,21 @@ func (s *Service) finishReach(d *reachDelivery) {
 func (s *Service) followReach(d *reachDelivery) {
 	defer s.finishReach(d)
 	if d.ctx.Err() != nil {
+		return
+	}
+	if await := d.request.Manifest.AwaitFirst; await != nil {
+		ready, ok := await(d.ctx)
+		if !ok {
+			if d.ctx.Err() == nil {
+				d.list.Result.Coverage.PartialReason = "manifest_changed"
+				d.view.Advance(d.ctx, FormatReachList(d.list))
+			}
+			return
+		}
+		d.request.Manifest = ready
+	}
+	if !d.current(s.captures) {
+		d.withdraw()
 		return
 	}
 	d.request.MaxParseFiles = 0

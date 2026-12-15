@@ -39,6 +39,7 @@ type PinnedFile struct {
 // CaptureManifest is an immutable snapshot manifest binding scope, root, view,
 // revision, enumeration completeness, and authorized files.
 type CaptureManifest struct {
+	AwaitFirst       func(context.Context) (CaptureManifest, bool)
 	RootPath         string
 	ScopeID          string
 	RootID           string

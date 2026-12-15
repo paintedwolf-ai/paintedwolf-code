@@ -189,7 +189,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyWriteCalls] && len(in.Observation.Writes) > 0 {
 		if note, ok := evaluateWriteCalls(ctx, evalCtx, in, s.captures, s.manifests, publish); ok && foregroundActive(evalCtx) && strings.TrimSpace(note.Summary) != "" {
 			pending.Note = note
-			return pending, true
+			return s.finalize(evalCtx, pending)
 		}
 	}
 
@@ -210,7 +210,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 				}
 				pending.readUnit = &unitCopy
 				pending.readToken = tok
-				return pending, true
+				return s.finalize(evalCtx, pending)
 			}
 		}
 	}
@@ -223,7 +223,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 				pending.Note = note
 				pending.areaKey = &areaCopy
 				pending.areaToken = tok
-				return pending, true
+				return s.finalize(evalCtx, pending)
 			}
 		}
 	}
@@ -473,4 +473,21 @@ func collectDeliveredReads(in EvaluateInput) []deliveredReadRecord {
 		})
 	}
 	return out
+}
+
+// finalize fences deadline and session changes that raced publication or a
+// claim. Failed optional work still records any delivered source lines.
+func (s *Service) finalize(ctx context.Context, p PendingNote) (PendingNote, bool) {
+	s.mu.Lock()
+	active := s.sessionGen[p.sessionID] == p.sessionGen
+	s.mu.Unlock()
+	if active && foregroundActive(ctx) && (p.reach == nil || strings.Contains(p.Note.Summary, p.reach.view.Path)) {
+		return p, true
+	}
+	s.Settle(p, false, false)
+	p.Note = Note{}
+	p.reach = nil
+	p.areaKey = nil
+	p.readUnit = nil
+	return p, len(p.deliveredReads) > 0
 }

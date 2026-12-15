@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
@@ -29,8 +31,8 @@ type outputReachPublisher struct {
 	screenText  func(ctx context.Context, sessionID, text string) (string, error)
 }
 
-func reachAuthority(rootID, rootPath string, generation uint64) string {
-	return fmt.Sprintf("reach:%x:", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", rootID, rootPath, generation))))
+func reachAuthority(rootID, rootPath string) string {
+	return fmt.Sprintf("reach:%x:", sha256.Sum256([]byte(rootID+"\x00"+rootPath)))
 }
 
 // authorizeReach rechecks current grants, never catalog freshness. Ordinary
@@ -50,9 +52,9 @@ func (p workspaceManifestProvider) authorizeReach(ctx context.Context, v outputv
 	if err != nil {
 		return false, err
 	}
-	gen := sourcecatalog.Process().Captures.ScopeInvalidationGen(v.ProjectID)
+
 	for _, root := range roots {
-		if root.ID != "" && root.Path != "" && strings.HasPrefix(v.OccurrenceKey, reachAuthority(root.ID, root.Path, gen)) {
+		if root.ID != "" && root.Path != "" && strings.HasPrefix(v.OccurrenceKey, reachAuthority(root.ID, root.Path)) {
 			return true, nil
 		}
 	}
@@ -83,7 +85,7 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 		return sourcenav.PublishedReach{}
 	}
 	binding := outputviews.PublishRequest{
-		SessionID: req.SessionID, ProjectID: req.ProjectID, OccurrenceKey: reachAuthority(req.RootID, req.RootPath, req.ScopeGeneration) + uuid.NewString(),
+		SessionID: req.SessionID, ProjectID: req.ProjectID, OccurrenceKey: reachAuthority(req.RootID, req.RootPath) + uuid.NewString(),
 		ToolName: req.Policy, Representation: "text", Complete: true, Origin: "reach", OutputDir: req.SessionOutputDir,
 	}
 	if !p.stageBlob(ctx, &binding, req.Body) {
@@ -173,11 +175,34 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 	if currentFn == nil {
 		currentFn = sourcecatalog.Process().Current
 	}
+	started := time.Now().UnixNano()
+	epoch := repochange.CurrentEpoch(targetRoot.Path)
 	snap := currentFn(ctx, meta.ProjectID, []sourcecatalog.Root{{ID: targetRoot.ID, Path: targetRoot.Path}})
 	if ctx.Err() != nil {
 		return navcapture.CaptureManifest{}, false
 	}
 
+	manifest := reachManifest(ctx, meta.ProjectID, targetRoot, snap)
+	if snap.State == sourcecatalog.StateWarming {
+		projectID := meta.ProjectID
+		manifest.AwaitFirst = func(wait context.Context) (navcapture.CaptureManifest, bool) {
+			ready, ok := snap.AwaitFirst(wait)
+			if !ok || ready.Epochs[targetRoot.ID] != epoch || !repochange.EpochCurrent(targetRoot.Path, epoch) {
+				return navcapture.CaptureManifest{}, false
+			}
+			// An external editor may beat the watcher. Never bind a source whose
+			// change time postdates this operation, even on the first enumeration.
+			for _, entry := range ready.Entries {
+				if !entry.IsDir && !entry.IsSymlink && entry.Version.Changed > started {
+					return navcapture.CaptureManifest{}, false
+				}
+			}
+			return reachManifest(wait, projectID, targetRoot, ready), wait.Err() == nil
+		}
+	}
+	return manifest, ctx.Err() == nil
+}
+func reachManifest(ctx context.Context, projectID string, targetRoot projectroot.RootRef, snap sourcecatalog.Snapshot) navcapture.CaptureManifest {
 	enumerated := snap.State == sourcecatalog.StateReady && !snap.RootBoundary && !snap.Moving
 	incompleteReason := ""
 	if !enumerated {
@@ -234,12 +259,12 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 	}
 	return navcapture.CaptureManifest{
 		RootPath:         targetRoot.Path,
-		ScopeID:          meta.ProjectID,
+		ScopeID:          projectID,
 		RootID:           targetRoot.ID,
-		ViewID:           reqViewID,
+		ViewID:           "primary",
 		Revision:         snap.Revision,
 		Enumerated:       enumerated,
 		IncompleteReason: incompleteReason,
 		Files:            files,
-	}, true
+	}
 }
