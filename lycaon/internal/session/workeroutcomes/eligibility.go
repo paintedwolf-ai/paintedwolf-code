@@ -60,6 +60,14 @@ type ReportEligibilityRequest struct {
 	WorkerChild      bool
 	AskMode          bool
 	PendingUserInput bool
+	// ReportPhaseActive is true when the active workflow run's current phase
+	// declares the report delivery gate (never an unrelated side reply).
+	ReportPhaseActive bool
+	// BlockedVerificationRowIDs holds pending progress row IDs whose
+	// host-recorded failed verification objective has been affirmatively
+	// verified current (non-stale) against a matching durable failed settlement
+	// and the active source revision by the host verification service.
+	BlockedVerificationRowIDs map[string]struct{}
 }
 
 // ReportEligibilityDecision is the single shared assignment report eligibility
@@ -92,7 +100,7 @@ type ReportEligibilityDecision struct {
 // eligibility decision from EligibilityInputs, current scoped progress,
 // surface declaration, and typed turn ownership.
 func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDecision {
-	pendingIDs, planTerminalWithNA := progressEligibilityFacts(req.Progress)
+	pendingIDs, allPendingBlockedVerif, planTerminalWithNA := progressEligibilityFacts(req.Progress, req.BlockedVerificationRowIDs)
 	docVersion, docVersionOK := progressVersionInt64(req.Progress.DocumentVersion())
 	progressReadFailed := req.ProgressReadFailed || !docVersionOK || req.Inputs.ProgressVersion < 0
 	d := ReportEligibilityDecision{
@@ -137,7 +145,7 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 	// 2. Separate informational side reply to a direct user turn while a
 	// prior assignment has outstanding work (active workers, open progress, or
 	// delivered/unaccounted results) and this turn has not adopted or modified it.
-	if req.DirectUserSideReply && !req.HostCycleTurn && known && !progressReadFailed &&
+	if req.DirectUserSideReply && !req.ReportPhaseActive && !req.HostCycleTurn && known && !progressReadFailed &&
 		(d.HasActiveWorkers || d.PendingProgressCount > 0 || d.HasUnaccountedResults || d.HasPendingDeliveries) &&
 		!d.HasUnresolvedOverlays && !d.HasAskingDecisions &&
 		!d.HasActionablePrereqs && req.SurfaceMayFinish {
@@ -195,7 +203,11 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		d.BlockReason = EligibilityBlockActiveWorkers
 		d.RemedyCode = remedyHostTurnWait
 	case d.PendingProgressCount > 0:
-		d.Status = promptresult.EligibilityStatusBlocked
+		if allPendingBlockedVerif && !(req.HostCycleTurn && !req.SurfaceMayFinish) {
+			d.Status = promptresult.EligibilityStatusBlockedReport
+		} else {
+			d.Status = promptresult.EligibilityStatusBlocked
+		}
 		d.BlockReason = EligibilityBlockOpenProgress
 		d.RemedyCode = remedyOpenProgress
 	case req.HostCycleTurn && !req.SurfaceMayFinish:
@@ -273,14 +285,18 @@ func progressVersionInt64(v uint64) (int64, bool) {
 	return int64(v), true
 }
 
-func progressEligibilityFacts(snap progress.Snapshot) (pendingIDs []string, terminalWithNA bool) {
+func progressEligibilityFacts(snap progress.Snapshot, blockedRowIDs map[string]struct{}) (pendingIDs []string, allPendingBlockedVerif bool, terminalWithNA bool) {
 	hasNA := false
+	unblockedPending := 0
 	for _, row := range snap.Rows {
 		switch row.State {
 		case progress.ProgressStatePending:
 			id := strings.TrimSpace(row.ID)
 			if id == "" {
 				id = "pending"
+				unblockedPending++
+			} else if _, ok := blockedRowIDs[id]; !ok {
+				unblockedPending++
 			}
 			pendingIDs = append(pendingIDs, id)
 		case progress.ProgressStateNA:
@@ -288,7 +304,7 @@ func progressEligibilityFacts(snap progress.Snapshot) (pendingIDs []string, term
 		}
 	}
 	sort.Strings(pendingIDs)
-	return pendingIDs, snap.AllTerminal() && hasNA
+	return pendingIDs, len(pendingIDs) > 0 && unblockedPending == 0, snap.AllTerminal() && hasNA
 }
 
 func hasUnaccountedOutcomeJobs(outcomes []WorkerOutcomeFact) bool {
@@ -318,10 +334,11 @@ func hasLatestPartialOutcome(outcomes []WorkerOutcomeFact) bool {
 // labels), and substantive outstanding worker/obligation identities.
 func buildSubstantiveKey(req ReportEligibilityRequest, d ReportEligibilityDecision, known bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "owner=%s|run=%s|intent=%s|reason=%s|known=%t",
+	fmt.Fprintf(&b, "owner=%s|run=%s|intent=%s|status=%s|reason=%s|known=%t",
 		strings.TrimSpace(req.Inputs.CoordinatorSessionID),
 		d.RunID,
 		d.IntentID,
+		d.Status,
 		d.BlockReason,
 		known,
 	)

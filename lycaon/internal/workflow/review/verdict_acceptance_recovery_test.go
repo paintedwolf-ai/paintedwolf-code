@@ -120,6 +120,13 @@ func TestVerdictAcceptancePrecedesEvidenceAndRecoveryDoesNotRevalidate(t *testin
 			ledger := &failingReviewEvidence{EvidenceStore: inspector.NewJSONLStore(inspector.DefaultEvidenceDir), fail: !race}
 			mgr.Verdicts.EvidenceStore = ledger
 			mgr.Verdicts.EvidenceProjectDir = func(context.Context, string) (string, error) { return dir, nil }
+			var accountedCalls int
+			var accountedJobs []string
+			mgr.Verdicts.OnVerdictWorkersAccounted = func(_ context.Context, _, _ string, jobIDs []string) error {
+				accountedCalls++
+				accountedJobs = append([]string(nil), jobIDs...)
+				return nil
+			}
 			store := mgr.Store.Verdicts
 			if race {
 				mgr.Verdicts.Records = beforeVerdictCommitStore{VerdictsRepository: store, before: func() {
@@ -151,12 +158,12 @@ func TestVerdictAcceptancePrecedesEvidenceAndRecoveryDoesNotRevalidate(t *testin
 				testutil.FailErr(t, "recover rejected operation", mgr.Verdicts.RecoverVerdictOperations(t.Context()))
 				pending, err := store.PendingVerdictOperations(t.Context())
 				testutil.FailErr(t, "read pending", err)
-				if len(pending) != 0 || ledger.appended != 0 {
-					t.Fatal("fenced verdict replayed")
+				if len(pending) != 0 || ledger.appended != 0 || accountedCalls != 0 {
+					t.Fatalf("fenced verdict replayed: pending=%d appended=%d accounted=%d", len(pending), ledger.appended, accountedCalls)
 				}
 			} else {
-				if err == nil || op.Status != "committed" || op.EvidencePublished {
-					t.Fatalf("publication failure lost committed receipt: %+v / %v", op, err)
+				if err == nil || op.Status != "committed" || op.EvidencePublished || accountedCalls != 0 {
+					t.Fatalf("publication failure lost committed receipt: %+v / %v / accounted=%d", op, err, accountedCalls)
 				}
 				ledger.fail = false
 				setReviewWorkerTasks(mgr, func(context.Context, string) ([]api.WorkerTask, error) {
@@ -166,10 +173,58 @@ func TestVerdictAcceptancePrecedesEvidenceAndRecoveryDoesNotRevalidate(t *testin
 				testutil.FailErr(t, "repeat recovery", mgr.Verdicts.RecoverVerdictOperations(t.Context()))
 				op, _, err = store.GetVerdictOperation(t.Context(), tctx.Identity.ToolCallID)
 				testutil.FailErr(t, "read published receipt", err)
-				if !op.EvidencePublished || ledger.appended != 1 {
-					t.Fatalf("publication replay mismatch: %+v / %d", op, ledger.appended)
+				if !op.EvidencePublished || ledger.appended != 1 || accountedCalls != 1 || len(accountedJobs) != 1 || accountedJobs[0] != task.ID {
+					t.Fatalf("publication replay mismatch: %+v / appended=%d accountedCalls=%d jobs=%v", op, ledger.appended, accountedCalls, accountedJobs)
 				}
 			}
 		})
 	}
+
+	t.Run("missing accounting hook fails closed and recovers when restored", func(t *testing.T) {
+		mgr, run, manifest, _ := reviewAssignmentDatabaseFixture(t)
+		task := api.WorkerTask{ID: "review-missing-hook", WorkflowRunID: run.ID, WorkflowPhase: run.CurrentPhase, AgentType: "auditor"}
+		testutil.FailErr(t, "bind review", mgr.Assignments.Bind(t.Context(), run, &task))
+		binding, err := mgr.Assignments.TaskCoverageAssignment(t.Context(), &task)
+		testutil.FailErr(t, "read binding", err)
+		task.Status = api.WorkerStatusComplete
+		task.Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete", CoverageReview: &api.CoverageReview{Revision: binding.Subject.Facts.Revision, Assessments: []api.CoverageAssessment{}}}}
+		setReviewWorkerTasks(mgr, func(context.Context, string) ([]api.WorkerTask, error) { return []api.WorkerTask{task}, nil })
+		facts, err := mgr.Coverage.CoverageFacts(t.Context(), run, manifest)
+		testutil.FailErr(t, "read facts", err)
+		dir := t.TempDir()
+		mgr.Verdicts.EvidenceStore = inspector.NewJSONLStore(inspector.DefaultEvidenceDir)
+		mgr.Verdicts.EvidenceProjectDir = func(context.Context, string) (string, error) { return dir, nil }
+		mgr.Verdicts.OnVerdictWorkersAccounted = nil
+
+		reg := catalogRegistry(t)
+		testutil.FailErr(t, "register submit", workflowreview.RegisterSubmitVerdictTool(reg, mgr.Verdicts))
+		tctx := toolContext("coordinator", "sess-1", dir)
+		tctx.Identity.ToolCallID = "missing-hook-verdict"
+		tctx.Effects.Out = &tools.ToolInvocationOut{}
+		args := map[string]any{"verdict": map[string]any{"verdict": "SELECTED", "coverage": map[string]any{"revision": facts.Revision, "assessments": []any{}}}, "cited_evidence": []any{map[string]any{"handle": "read#1"}}}
+		_, err = reg.Run(t.Context(), "submit_verdict", args, tctx)
+		if err == nil {
+			t.Fatal("expected error when OnVerdictWorkersAccounted is nil for nonempty AcceptedWorkerJobs")
+		}
+		op, found, readErr := mgr.Store.Verdicts.GetVerdictOperation(t.Context(), tctx.Identity.ToolCallID)
+		testutil.FailErr(t, "read journal", readErr)
+		if !found || op.Status != "committed" || op.EvidencePublished {
+			t.Fatalf("expected retryable committed operation when accounting hook is missing: found=%v op=%+v", found, op)
+		}
+
+		var accountedCalls int
+		var accountedJobs []string
+		mgr.Verdicts.OnVerdictWorkersAccounted = func(_ context.Context, _, _ string, jobIDs []string) error {
+			accountedCalls++
+			accountedJobs = append([]string(nil), jobIDs...)
+			return nil
+		}
+		testutil.FailErr(t, "recover after restoring hook", mgr.Verdicts.RecoverVerdictOperations(t.Context()))
+		testutil.FailErr(t, "repeat recovery", mgr.Verdicts.RecoverVerdictOperations(t.Context()))
+		op, _, err = mgr.Store.Verdicts.GetVerdictOperation(t.Context(), tctx.Identity.ToolCallID)
+		testutil.FailErr(t, "read published receipt", err)
+		if !op.EvidencePublished || accountedCalls != 1 || len(accountedJobs) != 1 || accountedJobs[0] != task.ID {
+			t.Fatalf("recovery after restoring hook mismatch: op=%+v calls=%d jobs=%v", op, accountedCalls, accountedJobs)
+		}
+	})
 }

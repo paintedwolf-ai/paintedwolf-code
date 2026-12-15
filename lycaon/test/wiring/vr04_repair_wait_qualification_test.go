@@ -815,7 +815,7 @@ func TestVR04_CombinedMixedOutcomeAndMidTurnRepair(t *testing.T) {
 			{
 				text: func(req modelcall.CompletionRequest) string {
 					handle := lastObservedHandle(req)
-					return "Full gate failed (exit 255); 2-file subset passed [" + handle + "].\n[verify: blocked]"
+					return "Full gate failed (exit 255); 2-file subset passed [" + handle + "].\n[verify: blocked - Full gate failed with exit 255]"
 				},
 			},
 		}}

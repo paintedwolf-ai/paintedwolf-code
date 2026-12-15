@@ -273,7 +273,7 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 					}
 					return "Full verification gate failed (exit 255: lane-a FAIL, lane-b FAIL). " +
 						"Two-file variant passed 6 tests with existing image and TMPDIR=./tmp " + cite + ". " +
-						"Fresh rerun was refused before launch.\n[verify: blocked]"
+						"Fresh rerun was refused before launch.\n[verify: blocked - Full gate failed and fresh rerun was refused]"
 				},
 			},
 		}}
@@ -997,7 +997,7 @@ func TestVR04_A10_TransferAcrossTasksDocumentExportAndQueuedImport(t *testing.T)
 		{
 			text: func(req modelcall.CompletionRequest) string {
 				handle := lastObservedHandle(req)
-				return "Full document export failed; 1-page export and queued import (2/5 rows observed) remain scoped [" + handle + "].\n[verify: blocked]"
+				return "Full document export failed; 1-page export and queued import (2/5 rows observed) remain scoped [" + handle + "].\n[verify: blocked - Full document export failed]"
 			},
 		},
 	}}
