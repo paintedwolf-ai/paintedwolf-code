@@ -577,7 +577,8 @@ func runCI06CmdProbeUnderChurn(
 	}
 }
 
-func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
+func setupCI06A4Fixture(t *testing.T, mode ci06ChurnMode) (*programtest.Fixture, string, *credentialFiles, *ci01LogCapture) {
+	t.Helper()
 	repochangetest.Acquire(t)
 	if mode.simulatedCoverage {
 		t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
@@ -610,9 +611,35 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
 		repochange.CloseRoot(rootDir)
 	})
+	return f, rootDir, files, logs
+}
 
-	var orderSeq atomic.Int64
-	var writer *ci06WriterHandle
+func ci06DiagState(files *credentialFiles, rootDir string) string {
+	cov := files.index.sampleCoverage(rootDir)
+	files.index.mu.Lock()
+	r := files.index.roots[credentialRootKey("proj-1", "r1")]
+	if r == nil {
+		files.index.mu.Unlock()
+		return "root=nil"
+	}
+	liveEp := repochange.CurrentEpochByKey(r.physicalKey)
+	liveCred := repochange.CurrentCredentialEpochByKey(r.physicalKey)
+	_, pendChanges, pendOK := repochange.PendingDebounceChangesByKey(r.physicalKey, r.epoch)
+	s := fmt.Sprintf("ready=%v full=%v running=%v applying=%v err=%v epoch=%v live=%v credEp=%v liveCred=%v pendLen=%d credPendLen=%d debOK=%v debLen=%d cov=%+v counts=%+v",
+		r.ready, r.full, r.running, r.applying, r.err, r.epoch.Value, liveEp.Value, r.credEpoch.Value, liveCred.Value,
+		r.pending.len(), r.credPending.len(), pendOK, len(pendChanges), cov, r.counts.snapshot())
+	files.index.mu.Unlock()
+	return s
+}
+
+func registerCI06A4Command(
+	t *testing.T,
+	f *programtest.Fixture,
+	files *credentialFiles,
+	orderSeq *atomic.Int64,
+	writerPtr **ci06WriterHandle,
+) (<-chan struct{}, func() (int64, ci06PubSnapshot)) {
+	t.Helper()
 	var cmdExecMu sync.Mutex
 	var cmdExecSeq int64
 	var cmdExecPubSnap ci06PubSnapshot
@@ -620,8 +647,8 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		cmdExecMu.Lock()
 		if cmdExecSeq == 0 {
 			cmdExecSeq = orderSeq.Add(1)
-			if writer != nil {
-				cmdExecPubSnap = writer.snapshot()
+			if *writerPtr != nil {
+				cmdExecPubSnap = (*writerPtr).snapshot()
 			}
 		}
 		cmdExecMu.Unlock()
@@ -641,6 +668,19 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		tc.Identity.ProjectID = "proj-1"
 		tc.Effects.CredentialFiles = cmdFiles
 	}
+	return cmdEnteredAwait, func() (int64, ci06PubSnapshot) {
+		cmdExecMu.Lock()
+		defer cmdExecMu.Unlock()
+		return cmdExecSeq, cmdExecPubSnap
+	}
+}
+
+func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
+	f, rootDir, files, logs := setupCI06A4Fixture(t, mode)
+
+	var orderSeq atomic.Int64
+	var writer *ci06WriterHandle
+	cmdEnteredAwait, getCmdExec := registerCI06A4Command(t, f, files, &orderSeq, &writer)
 
 	var bodyMu sync.Mutex
 	var recordedBodies []string
@@ -703,14 +743,12 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 			}
 		}
 		stepMu.Unlock()
-		if causalBarrierNeeded {
-			if !writer.publishAndAwaitCausal(mode.structuralChurn, 5*time.Second) {
-				stepMu.Lock()
-				if stepFailure == "" {
-					stepFailure = "causal writer did not complete post-release publication before recipient"
-				}
-				stepMu.Unlock()
+		if causalBarrierNeeded && !writer.publishAndAwaitCausal(mode.structuralChurn, 5*time.Second) {
+			stepMu.Lock()
+			if stepFailure == "" {
+				stepFailure = "causal writer did not complete post-release publication before recipient"
 			}
+			stepMu.Unlock()
 		}
 	}
 	files.index.onScan = func(_, rel string) {
@@ -753,30 +791,10 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 			}
 			return baselineCommitSeq
 		},
-		func() string {
-			cov := files.index.sampleCoverage(rootDir)
-			files.index.mu.Lock()
-			r := files.index.roots[credentialRootKey("proj-1", "r1")]
-			if r == nil {
-				files.index.mu.Unlock()
-				return "root=nil"
-			}
-			liveEp := repochange.CurrentEpochByKey(r.physicalKey)
-			liveCred := repochange.CurrentCredentialEpochByKey(r.physicalKey)
-			_, pendChanges, pendOK := repochange.PendingDebounceChangesByKey(r.physicalKey, r.epoch)
-			s := fmt.Sprintf("ready=%v full=%v running=%v applying=%v err=%v epoch=%v live=%v credEp=%v liveCred=%v pendLen=%d credPendLen=%d debOK=%v debLen=%d cov=%+v counts=%+v",
-				r.ready, r.full, r.running, r.applying, r.err, r.epoch.Value, liveEp.Value, r.credEpoch.Value, liveCred.Value,
-				r.pending.len(), r.credPending.len(), pendOK, len(pendChanges), cov, r.counts)
-			files.index.mu.Unlock()
-			return s
-		},
+		func() string { return ci06DiagState(files, rootDir) },
 	)
 	runCI06CmdProbeUnderChurn(t, f, rootDir, writer, mode, &orderSeq, &cmdHoldArmed, &cmdHoldReleased, atCmdHold, cmdEnteredAwait, releaseCmdHold,
-		func() (int64, ci06PubSnapshot) {
-			cmdExecMu.Lock()
-			defer cmdExecMu.Unlock()
-			return cmdExecSeq, cmdExecPubSnap
-		},
+		getCmdExec,
 		func() int64 {
 			stepMu.Lock()
 			defer stepMu.Unlock()
