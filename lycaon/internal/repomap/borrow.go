@@ -22,6 +22,7 @@ type analysisKey struct{}
 type activeHostKey struct{}
 type analysisScope struct {
 	parent                  context.Context
+	lease                   func(context.Context) (context.Context, context.CancelFunc, error)
 	mu                      sync.Mutex
 	version                 string
 	pending                 map[borrowKey]*borrowWork
@@ -49,7 +50,20 @@ type borrowWork struct {
 // Attach parse observers before establishing this scope; the first caller
 // can return independently, so its private context never drives a shared parse.
 func WithAnalysisScope(ctx context.Context, version string) context.Context {
-	return context.WithValue(ctx, analysisKey{}, &analysisScope{parent: ctx, version: version, pending: make(map[borrowKey]*borrowWork)})
+	// Admission belongs to each reader. Parse lifetime, deadlines and
+	// observers belong to the authorized operation, even if the first
+	// reader leaves. Only a private embedded visit follows both lifetimes.
+	lease := func(reader context.Context) (context.Context, context.CancelFunc, error) {
+		if err := reader.Err(); err != nil {
+			return nil, nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		work, cancel := context.WithCancel(ctx)
+		return work, cancel, nil
+	}
+	return context.WithValue(ctx, analysisKey{}, &analysisScope{parent: ctx, lease: lease, version: version, pending: make(map[borrowKey]*borrowWork)})
 }
 
 // WithinAnalysisScope reports whether an analysis scope is already attached.
@@ -157,9 +171,9 @@ func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, sr
 		return pressure(entry.Name, len(src))
 	}
 	key := borrowKey{s.version, slot, sha256.Sum256(src)}
-	w := s.acquire(key, entry.Name, src)
-	if w == nil {
-		return pressure(entry.Name, len(src))
+	w, err := s.acquire(ctx, key, entry.Name, src)
+	if err != nil {
+		return err
 	}
 	defer s.drop(key, w, len(src))
 	select {
@@ -195,20 +209,23 @@ func pressure(name string, size int) *tsparse.Failure {
 	return &tsparse.Failure{Reason: string(gotreesitter.ParseStopMemoryBudget), Language: name, SourceBytes: size, Detail: "analysis scope is at capacity"}
 }
 
-func (s *analysisScope) acquire(key borrowKey, name string, src []byte) *borrowWork {
+func (s *analysisScope) acquire(ctx context.Context, key borrowKey, name string, src []byte) (*borrowWork, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if w := s.pending[key]; w != nil {
 		w.readers++
-		return w
+		return w, nil
 	}
 	if s.active >= maxAnalysisFiles {
-		return nil
+		return nil, pressure(name, len(src))
+	}
+	shared, cancel, err := s.lease(ctx)
+	if err != nil {
+		return nil, err
 	}
 	// The initiating reader can leave independently, including while the
 	// parser is using these bytes. Charge one copy per active host parse.
 	data := bytes.Clone(src)
-	shared, cancel := context.WithCancel(s.parent)
 	w := &borrowWork{done: make(chan struct{}), visit: make(chan struct{}, 1), readers: 1, cancel: cancel}
 	s.pending[key] = w
 	s.active++
@@ -228,7 +245,7 @@ func (s *analysisScope) acquire(key borrowKey, name string, src []byte) *borrowW
 		}()
 		w.tree, w.err = tsparse.Parse(shared, key.query.language, data, tsparse.Analysis)
 	}()
-	return w
+	return w, nil
 }
 
 func (s *analysisScope) drop(key borrowKey, w *borrowWork, size int) {
