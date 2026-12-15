@@ -1,4 +1,4 @@
-import type { ActionDescriptor, ActionFact, ActionFactKind, ActionResultOutcome } from "../../api/types.ts";
+import type { ActionDescriptor, ActionFact, ActionFactKind, ActionResultOutcome, WorkerSummaryStatus } from "../../api/types.ts";
 import { ACTION_FACT_KIND, ACTION_RESULT_OUTCOME } from "../../api/vocab.generated.ts";
 import { isActionResultOutcome } from "../../api/vocab-groups.generated.ts";
 
@@ -28,11 +28,7 @@ const OUTCOMES: Readonly<Record<ActionResultOutcome, string>> = {
   loaded: "Loaded", canceled: "Canceled", cancellation_requested: "Cancellation requested",
 };
 
-const WORKER_STATES: Readonly<Record<string, string>> = {
-  started: "Started",
-  applied: "Applied",
-  queued: "Queued",
-  not_applied: "Not applied",
+const WORKER_SUMMARY_STATE_LABELS: Readonly<Record<WorkerSummaryStatus, string>> = {
   complete: "Finished",
   partial: "Partly finished",
   failed: "Failed",
@@ -40,6 +36,14 @@ const WORKER_STATES: Readonly<Record<string, string>> = {
   held: "Paused",
   open: "Not landed yet",
   needs_decision: "Needs a decision",
+};
+
+const WORKER_STATES: Readonly<Record<string, string>> = {
+  ...WORKER_SUMMARY_STATE_LABELS,
+  started: "Started",
+  applied: "Applied",
+  queued: "Queued",
+  not_applied: "Not applied",
 };
 
 const SINGULAR: Readonly<Record<string, string>> = {

@@ -12,7 +12,7 @@ import {
   untrack,
 } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import type { ManagedSecret, ManagedSecretUse } from "../../api/types.ts";
+import type { ManagedSecret, ManagedSecretOrigin, ManagedSecretUse } from "../../api/types.ts";
 import { InlineNotice } from "../../notices/InlineNotice.tsx";
 import {
   noticeFromCaught,
@@ -71,16 +71,22 @@ export const SECRETS_PAGE_SIZE = 10;
 
 const COPIED_MS = 1400;
 
+const ORIGIN_FILTER_ORDER: Readonly<Record<ManagedSecretOrigin, number>> = {
+  generated: 0,
+  settings_entered: 1,
+  ask_user_response: 2,
+  file_marked: 3,
+  composer_marked: 4,
+  detected: 5,
+  cookie_jar: 6,
+  token_jar: 7,
+};
+
 const ORIGIN_FILTERS: SecretOriginFilter[] = [
   "all",
-  "generated",
-  "settings_entered",
-  "ask_user_response",
-  "file_marked",
-  "composer_marked",
-  "detected",
-  "cookie_jar",
-  "token_jar",
+  ...(Object.values(MANAGED_SECRET_ORIGIN) as ManagedSecretOrigin[]).sort(
+    (a, b) => ORIGIN_FILTER_ORDER[a] - ORIGIN_FILTER_ORDER[b],
+  ),
 ];
 
 export function ManagedSecretsPanel(props: Props) {

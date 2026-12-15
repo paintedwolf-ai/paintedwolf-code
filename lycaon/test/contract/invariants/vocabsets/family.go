@@ -33,6 +33,17 @@ var Family = invariants.Family{
 			Check:  literalSetsDoNotCopyDeclaredVocabularies,
 		},
 		{
+			Name: "literal-sets-do-not-pad-declared-vocabularies",
+			Anchors: []invariants.Anchor{
+				invariants.Dir("docs/openapi/vocab"),
+				invariants.Dir("lycaon/config/packs/painted-wolf"),
+				invariants.Dir("lycaon-den/src"),
+				invariants.Dir("scripts"),
+			},
+			Exempt: paddedVocabExemptions,
+			Check:  literalSetsDoNotPadDeclaredVocabularies,
+		},
+		{
 			Name: "literal-sets-do-not-duplicate-across-files",
 			Anchors: []invariants.Anchor{
 				invariants.Dir("lycaon/config"),
