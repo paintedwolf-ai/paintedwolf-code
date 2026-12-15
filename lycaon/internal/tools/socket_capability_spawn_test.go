@@ -161,10 +161,18 @@ func (r *memorySocketRuntime) AppliedGrants(string) []confine.SocketGrant {
 	return append([]confine.SocketGrant(nil), r.task...)
 }
 
+func socketPermitTestKey(identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) string {
+	idKey, err := identity.Key()
+	if err != nil {
+		panic(err)
+	}
+	return idKey.String() + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
+}
+
 func (r *memorySocketRuntime) AuthorizedGrants(_ string, identity hitl.EffectPermitIdentity, actionDigest string, requested []confine.SocketGrant) []confine.SocketGrant {
 	out := make([]confine.SocketGrant, 0, len(requested))
 	for _, g := range requested {
-		key := identity.Key() + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
+		key := socketPermitTestKey(identity, actionDigest, g)
 		if r.used[key] {
 			continue
 		}
@@ -189,12 +197,12 @@ func (r *memorySocketRuntime) IssuePermit(_ string, identity hitl.EffectPermitId
 	if r.permits == nil {
 		r.permits = map[string]confine.SocketGrant{}
 	}
-	key := identity.Key() + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
+	key := socketPermitTestKey(identity, actionDigest, g)
 	r.permits[key] = g
 }
 
 func (r *memorySocketRuntime) ConsumePermit(identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) (bool, error) {
-	key := identity.Key() + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
+	key := socketPermitTestKey(identity, actionDigest, g)
 	if r.used == nil {
 		r.used = map[string]bool{}
 	}

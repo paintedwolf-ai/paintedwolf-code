@@ -6,7 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/grounding"
-	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -67,8 +67,8 @@ func TestGroundingServiceAuditFindingModesAndCircuitBreaker(t *testing.T) {
 		}
 		err := svc.AuditFinding(ctx, ungroundedSummary, ungroundedRef, tctx)
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != guidance.FindingUngroundedCode {
-			t.Fatalf("AuditFinding(block, nil state) = %v, want ToolReject %s", err, guidance.FindingUngroundedCode)
+		if reject == nil || reject.Code != policycode.FindingUngrounded {
+			t.Fatalf("AuditFinding(block, nil state) = %v, want ToolReject %s", err, policycode.FindingUngrounded)
 		}
 	})
 
@@ -91,8 +91,8 @@ func TestGroundingServiceAuditFindingModesAndCircuitBreaker(t *testing.T) {
 		}
 		err := svc.AuditFinding(ctx, ungroundedSummary, ungroundedRef, tctx)
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != guidance.FindingUngroundedCode {
-			t.Fatalf("first AuditFinding(escalating) = %v, want ToolReject %s", err, guidance.FindingUngroundedCode)
+		if reject == nil || reject.Code != policycode.FindingUngrounded {
+			t.Fatalf("first AuditFinding(escalating) = %v, want ToolReject %s", err, policycode.FindingUngrounded)
 		}
 		if !store.IsEscalated(tctx.Identity.SessionID) {
 			t.Fatal("expected session state to be escalated after hitting breaker threshold")
@@ -101,7 +101,7 @@ func TestGroundingServiceAuditFindingModesAndCircuitBreaker(t *testing.T) {
 		callsBefore := ledger.calls
 		err = svc.AuditFinding(ctx, "any summary", "", tctx)
 		reject = toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != guidance.FindingUngroundedCode || reject.Data["reason"] != "grounding_escalated" {
+		if reject == nil || reject.Code != policycode.FindingUngrounded || reject.Data["reason"] != "grounding_escalated" {
 			t.Fatalf("escalated AuditFinding = %v, want grounding_escalated reject", err)
 		}
 		if ledger.calls != callsBefore {
@@ -128,8 +128,8 @@ func TestGroundingServiceAuditFindingModesAndCircuitBreaker(t *testing.T) {
 		if err := svc.AuditFinding(ctx, ungroundedSummary, ungroundedRef, tctx); err != nil {
 			t.Fatalf("AuditFinding(warn) = %v, want nil", err)
 		}
-		if len(nudger.codes) != 1 || nudger.codes[0] != guidance.FindingUngroundedCode {
-			t.Fatalf("nudger codes = %v, want [%s]", nudger.codes, guidance.FindingUngroundedCode)
+		if len(nudger.codes) != 1 || nudger.codes[0] != policycode.FindingUngrounded.String() {
+			t.Fatalf("nudger codes = %v, want [%s]", nudger.codes, policycode.FindingUngrounded)
 		}
 	})
 }

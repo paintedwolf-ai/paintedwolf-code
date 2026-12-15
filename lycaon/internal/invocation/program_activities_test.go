@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func makeActivityRule(role, group, label, phase string) activityRule {
+func makeActivityRule(role, group, label string, phase api.CommandActivityPhase) activityRule {
 	return activityRule{role: role, group: group, label: label, phase: phase}
 }
 

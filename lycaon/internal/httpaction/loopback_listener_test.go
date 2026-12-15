@@ -248,7 +248,7 @@ func TestReportLoopbackListenerWarnsForEveryOtherSessionHolder(t *testing.T) {
 				t.Errorf("kind %q on fact %v: listener not attached", kind, onFact)
 			}
 			want := kind == api.LoopbackHolderKindOtherSession
-			if got := outcome.Facts.HasCode(toolrejection.HTTPRequestLoopbackOtherSessionCode); got != want {
+			if got := outcome.Facts.HasCode(policycode.HttpRequestLoopbackOtherSession); got != want {
 				t.Errorf("kind %q on fact %v: warned %v, want %v", kind, onFact, got, want)
 			}
 		}
