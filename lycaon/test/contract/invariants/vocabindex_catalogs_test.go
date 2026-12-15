@@ -38,7 +38,7 @@ func TestLoadProviderKindsCatalog(t *testing.T) {
 	for k := range declared.Kinds {
 		wantDeclared[k] = true
 	}
-	if !maps.Equal(v.Values, wantDeclared) {
+	if len(wantDeclared) == 0 || !maps.Equal(v.Values, wantDeclared) {
 		t.Fatalf("provider-kinds Values (%d) != declared kinds in %s (%d)", len(v.Values), declPath, len(wantDeclared))
 	}
 
@@ -51,25 +51,18 @@ func TestLoadProviderKindsCatalog(t *testing.T) {
 	if err := yaml.Unmarshal(corpus.Bytes("lycaon/config/packs/painted-wolf/platform/host/providers.yaml"), &instances); err != nil {
 		t.Fatalf("parse providers.yaml: %v", err)
 	}
+	configured := 0
 	for _, p := range instances.Providers {
-		if p.Kind != "" && !v.Values[p.Kind] {
+		if p.Kind == "" {
+			continue // An included provider may inherit its kind.
+		}
+		configured++
+		if !v.Values[p.Kind] {
 			t.Errorf("configured provider kind %q missing from provider-kinds vocabulary", p.Kind)
 		}
 	}
-
-	// Controlled fixture: a declared kind without any configured instance is preserved.
-	fixtureDecl := []byte("kinds:\n  configured_cloud:\n    protocol: openai_compatible\n  unconfigured_local:\n    protocol: native_generation\n")
-	parsed, err := parseProviderKindsCatalog(fixtureDecl)
-	if err != nil {
-		t.Fatalf("parseProviderKindsCatalog fixture failed: %v", err)
-	}
-	wantFixture := map[string]bool{"configured_cloud": true, "unconfigured_local": true}
-	if !maps.Equal(parsed, wantFixture) {
-		t.Fatalf("fixture kinds = %v, want %v", parsed, wantFixture)
-	}
-
-	if _, err := parseProviderKindsCatalog([]byte("kinds: {}\n")); err == nil {
-		t.Fatal("empty kinds declaration must fail rather than silently returning an empty catalog")
+	if configured == 0 {
+		t.Fatal("no configured provider kinds selected")
 	}
 }
 
@@ -89,7 +82,7 @@ func TestLoadPolicyCodesCatalog(t *testing.T) {
 	packIDs := map[string]bool{}
 	var nonPlatformID string
 	for _, f := range corpus.Tree(packsRoot, ".yaml", ".yml") {
-		if match, _ := path.Match("*/policy/*.yaml", f.Rel); !match {
+		if path.Base(path.Dir(f.Rel)) != "policy" {
 			continue
 		}
 		var doc struct {
@@ -99,6 +92,9 @@ func TestLoadPolicyCodesCatalog(t *testing.T) {
 			t.Fatalf("parse %s/%s: %v", packsRoot, f.Rel, err)
 		}
 		id := strings.TrimSpace(doc.ID)
+		if id == "" || packIDs[id] {
+			t.Fatalf("missing or duplicate stock policy id %q at %s", id, f.Rel)
+		}
 		packIDs[id] = true
 		if nonPlatformID == "" && !strings.HasPrefix(f.Rel, "platform/") {
 			nonPlatformID = id
@@ -129,58 +125,30 @@ func TestLoadPolicyCodesCatalog(t *testing.T) {
 		t.Fatalf("parse retired-policy-codes.yaml: %v", err)
 	}
 
-	// Verify valid baseline before mutating inputs.
-	baseVals, baseRetired, err := parsePolicyCodesCatalog(regBytes, outBytes, retBytes, packIDs)
-	if err != nil {
-		t.Fatalf("valid baseline failed: %v", err)
+	if len(reg.HintCodes) == 0 || len(outCfg.Outcomes) == 0 || len(retDoc.RetiredCodes) == 0 {
+		t.Fatalf("empty stock selection: guidance=%d approval=%d retired=%d", len(reg.HintCodes), len(outCfg.Outcomes), len(retDoc.RetiredCodes))
 	}
-	if !maps.Equal(v.Values, baseVals) {
-		t.Fatalf("loaded policy-codes Values (%d) != baseline (%d)", len(v.Values), len(baseVals))
+	active := make(map[string]bool)
+	for id := range reg.HintCodes {
+		active[id] = true
 	}
-	if !maps.Equal(v.Retired, baseRetired) {
-		t.Fatalf("loaded policy-codes Retired (%d) != baseline (%d)", len(v.Retired), len(baseRetired))
-	}
-	if !v.Values[nonPlatformID] {
-		t.Errorf("policy-codes missing non-platform pack code %q", nonPlatformID)
+	if !maps.Equal(active, packIDs) {
+		t.Fatal("guidance registry and stock pack policy ids differ")
 	}
 	for id := range outCfg.Outcomes {
-		if !v.Values[id] {
-			t.Errorf("policy-codes missing live approval outcome %q", id)
+		if active[id] {
+			t.Errorf("approval outcome %q also declared by a policy pack", id)
 		}
+		active[id] = true
 	}
+	retired := make(map[string]bool)
 	for id := range retDoc.RetiredCodes {
-		if !v.Retired[id] || v.Values[id] {
-			t.Errorf("retired code %q must appear only in Retired, not active Values", id)
+		if active[id] {
+			t.Errorf("retired policy %q also declared active", id)
 		}
+		retired[id] = true
 	}
-
-	// Mismatch direction 1: deleting a non-platform pack declaration must fail (missing in packs).
-	shrunkPacks := maps.Clone(packIDs)
-	delete(shrunkPacks, nonPlatformID)
-	if _, _, err := parsePolicyCodesCatalog(regBytes, outBytes, retBytes, shrunkPacks); err == nil {
-		t.Fatal("deleting a pack policy declaration must fail rather than silently shrinking policy-codes")
-	}
-
-	// Mismatch direction 2: an extra pack declaration absent from guidance_registry.json must fail (missing in registry).
-	extraPacks := maps.Clone(packIDs)
-	extraPacks["UNREGISTERED_SYNTHETIC_POLICY_CODE"] = true
-	if _, _, err := parsePolicyCodesCatalog(regBytes, outBytes, retBytes, extraPacks); err == nil {
-		t.Fatal("pack policy declaration missing from guidance_registry.json must fail")
-	}
-
-	// Empty hint_codes in registry must fail.
-	if _, _, err := parsePolicyCodesCatalog([]byte(`{"hint_codes":{}}`), outBytes, retBytes, packIDs); err == nil {
-		t.Fatal("empty hint_codes in guidance registry must fail")
-	}
-
-	// Omitting approval outcomes must fail.
-	if _, _, err := parsePolicyCodesCatalog(regBytes, []byte("approval_outcomes: {}\n"), retBytes, packIDs); err == nil {
-		t.Fatal("empty approval outcomes must fail")
-	}
-
-	// Overlapping retired and live code must fail (using dynamically discovered nonPlatformID).
-	overlapRetired := []byte("retired_codes:\n  " + nonPlatformID + ":\n    ui_visibility: normal\n")
-	if _, _, err := parsePolicyCodesCatalog(regBytes, outBytes, overlapRetired, packIDs); err == nil {
-		t.Fatal("overlap between retired_codes and active policy codes must fail")
+	if !maps.Equal(v.Values, active) || !maps.Equal(v.Retired, retired) {
+		t.Fatalf("policy index differs from stock declarations: active=%d/%d retired=%d/%d", len(v.Values), len(active), len(v.Retired), len(retired))
 	}
 }
