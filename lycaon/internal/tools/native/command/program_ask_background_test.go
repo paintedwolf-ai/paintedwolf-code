@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -126,18 +125,31 @@ func (f *askBarrierFixture) setAskMode(ask bool) {
 func (f *askBarrierFixture) pageOutput(t *testing.T, handle string, cursor float64) (string, string, bool) {
 	t.Helper()
 	svc := recall.NewService(f.Database, f.Dir)
-	testutil.FailErr(t, "bind job.output", native.BindRecallDomainViews(svc, native.DomainViewBindings{
-		JobOutput: (&command.CommandOutputTool{Registry: f.Background}).Run,
+	reader := (&command.CommandOutputTool{Registry: f.Background}).Run
+	var activeCtx tools.ToolContext
+	testutil.FailErr(t, "bind job.output", svc.RecordRegistry().BindHandler("job.output", func(ctx context.Context, _ recall.Caller, params map[string]any) (*recall.RecordResult, error) {
+		raw, err := reader(ctx, params, activeCtx)
+		if err != nil {
+			return nil, err
+		}
+		var data any
+		if err := json.Unmarshal([]byte(raw), &data); err != nil {
+			data = map[string]any{"raw": raw}
+		}
+		return &recall.RecordResult{View: "job.output", Status: "ok", Data: data}, nil
 	}))
-	svc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordAuthorizer(func(_ context.Context, caller recall.Caller, view string) error {
+		if view != "job.output" || caller.SessionID != f.Session {
+			return &recall.ErrRecordForbidden{View: view, Reason: "not authorized for ask fixture"}
+		}
+		return nil
+	})
 	svc.SetRecordOperationGate(func(_ context.Context, caller recall.Caller, view, op string, _ map[string]any) error {
 		if view != "job.output" || op != "command_output" || caller.SessionID != f.Session {
 			return fmt.Errorf("unexpected recall gate call: session=%q view=%q op=%q", caller.SessionID, view, op)
 		}
 		return nil
 	})
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, svc))
 
 	args := map[string]any{
 		"record": map[string]any{
@@ -153,7 +165,23 @@ func (f *askBarrierFixture) pageOutput(t *testing.T, handle string, cursor float
 		tc.Turn.RecallViewGrants = map[string]bool{"job.output": true}
 		tc.Turn.TurnRootCount = 1
 		tc.Turn.TurnRootCountKnown = true
-		return reg.Run(ctx, "recall", callArgs, tc)
+		activeCtx = tc
+		recReq, err := recall.ParseAndValidateRecordArgs(callArgs)
+		if err != nil {
+			return "", err
+		}
+		res, err := svc.Answer(ctx, recall.Request{
+			Record: recReq,
+			Caller: recall.Caller{SessionID: tc.Session.ID, ProjectID: tc.Session.ProjectID},
+		})
+		if err != nil {
+			return "", err
+		}
+		encoded, err := json.Marshal(res)
+		if err != nil {
+			return "", err
+		}
+		return string(encoded), nil
 	})
 	testutil.FailErr(t, "run recall job.output", err)
 	var env recall.Result
