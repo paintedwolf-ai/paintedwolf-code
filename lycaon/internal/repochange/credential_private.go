@@ -13,15 +13,15 @@ import (
 )
 
 // IsPrivateCredentialEntry checks a single child of an admitted directory.
-// Only resolve the physical root. Canonicalizing a descendant or listing an
-// overlay by its absolute path could follow a substituted ancestor.
+// A recovery-only .paintedwolf still needs a watch before enumeration so
+// the first ordinary sibling cannot appear unnoticed. Only the recovery
+// subtree and active holds are excluded from credential discovery.
 func IsPrivateCredentialEntry(parent *os.Root, root, rel string) (bool, error) {
 	return privateCredentialPath(parent, nil, root, rel)
 }
 
 // IsPrivateCredentialDirectory classifies an already verified scan target.
-// Use the held directory for recovery lookahead even for a project root
-// named .paintedwolf, whose public spelling might already be rebound.
+// A staging hold must match the same directory generation.
 func IsPrivateCredentialDirectory(dir *os.Root, root, rel string) (bool, error) {
 	if dir == nil {
 		return false, os.ErrInvalid
@@ -54,7 +54,7 @@ func privateCredentialPath(parent, target *os.Root, root, rel string) (bool, err
 		}
 	}
 	name := filepath.Base(path)
-	staged, err := fseffect.IsStagingAt(name, func() (string, error) {
+	return fseffect.IsStagingAt(name, func() (string, error) {
 		dir, closeDir, err := credentialEntryParent(parent, root, rel)
 		if err != nil {
 			return "", err
@@ -77,39 +77,6 @@ func privateCredentialPath(parent, target *os.Root, root, rel string) (bool, err
 		defer func() { _ = file.Close() }()
 		return fspath.FileIdentity(file)
 	})
-	if err != nil || staged || name != settingsoverlay.DirName() {
-		return staged, err
-	}
-	if target != nil {
-		return recoveryOnly(target)
-	}
-	dir, closeDir, err := credentialEntryParent(parent, root, rel)
-	if err != nil {
-		return false, err
-	}
-	defer closeDir()
-	overlay, err := openPrivateCheckDir(dir, name)
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, errNotPrivateDirectory) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = overlay.Close() }()
-	return recoveryOnly(overlay)
-}
-
-func recoveryOnly(overlay *os.Root) (bool, error) {
-	file, err := overlay.Open(".")
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = file.Close() }()
-	names, err := file.Readdirnames(2)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return false, err
-	}
-	return len(names) == 1 && names[0] == settingsoverlay.RecoveryDirName, nil
 }
 
 var errNotPrivateDirectory = errors.New("private check requires a directory")
@@ -175,8 +142,37 @@ func credentialEntryParent(parent *os.Root, root, rel string) (*os.Root, func(),
 	return cur, func() { _ = cur.Close() }, nil
 }
 
-func privateCredentialNotice(root, rel string) bool {
+func privateCredentialWatch(root, rel string) bool {
 	// Uncertain metadata must still trigger credential reconciliation.
 	private, err := IsPrivateCredentialEntry(nil, root, rel)
 	return err == nil && private
+}
+
+// Only publication suppresses a recovery-only container. A metadata
+// failure or a partial enumeration must still trigger reconciliation.
+func privateCredentialNotice(root, rel string) bool {
+	private, err := IsPrivateCredentialEntry(nil, root, rel)
+	if err != nil || private || filepath.Base(rel) != settingsoverlay.DirName() {
+		return err == nil && private
+	}
+	dir, closeDir, err := credentialEntryParent(nil, root, rel)
+	if err != nil {
+		return false
+	}
+	defer closeDir()
+	overlay, err := openPrivateCheckDir(dir, settingsoverlay.DirName())
+	if err != nil {
+		return false
+	}
+	defer func() { _ = overlay.Close() }()
+	file, err := overlay.Open(".")
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	names, err := file.Readdirnames(2)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false
+	}
+	return len(names) == 1 && names[0] == settingsoverlay.RecoveryDirName
 }
