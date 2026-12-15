@@ -245,8 +245,9 @@ func evaluateAreaContext(
 		return Note{}, sessionAreaKey{}, false
 	}
 
-	summary := formatAreaContextSummary(evalCtx, best, reachRes, hasReach, view)
-	if summary == "" {
+	showCalls := hasReach && (reachRes.DistinctSites > 0 || view.canProgress(req.Manifest, reachRes))
+	summary := formatAreaContextSummary(evalCtx, best, reachRes, showCalls, view)
+	if summary == "" || (view.Path == "" && hasReach && !currentSummary(evalCtx, manifests, captures, req.Manifest, reachRes)) {
 		return Note{}, sessionAreaKey{}, false
 	}
 	return Note{

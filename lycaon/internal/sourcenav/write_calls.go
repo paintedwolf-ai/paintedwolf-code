@@ -289,8 +289,11 @@ func buildWriteCallsNote(
 		return Note{}, false
 	}
 
+	if res.DistinctSites == 0 && !view.canProgress(manifest, res) {
+		return Note{}, false
+	}
 	summary := formatWriteCallsSummary(evalCtx, cand, multiFile, res, view)
-	if summary == "" {
+	if summary == "" || (view.Path == "" && !currentSummary(evalCtx, manifests, captures, manifest, res)) {
 		return Note{}, false
 	}
 	return Note{

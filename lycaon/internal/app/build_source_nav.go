@@ -159,6 +159,17 @@ type workspaceManifestProvider struct {
 	currentSnapshot func(ctx context.Context, projectID string, roots []sourcecatalog.Root) sourcecatalog.Snapshot
 }
 
+// AllowReachSummary rechecks a pointerless count against the original grant.
+// A publication timeout has no usable binding to perform this check for us.
+func (p workspaceManifestProvider) AllowReachSummary(ctx context.Context, manifest navcapture.CaptureManifest) bool {
+	meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
+	if ctx.Err() != nil || meta.SessionID == "" || meta.ProjectID == "" || manifest.ScopeID != meta.ProjectID || manifest.ViewID != "primary" || manifest.RootID == "" || manifest.RootPath == "" {
+		return false
+	}
+	ok, err := p.authorizeReach(ctx, outputviews.View{SessionID: meta.SessionID, ProjectID: meta.ProjectID, OccurrenceKey: reachAuthority(manifest.RootID, manifest.RootPath)})
+	return err == nil && ok && ctx.Err() == nil
+}
+
 func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID, viewID string) (navcapture.CaptureManifest, bool) {
 	if ctx.Err() != nil || p.getSession == nil || p.getRoots == nil {
 		return navcapture.CaptureManifest{}, false

@@ -19,6 +19,29 @@ const (
 	publicationInterval     = 100 * time.Millisecond
 )
 
+// A durable reach view may need two filesystem syncs. Leave a small part of
+// the original foreground budget for rendering and a fresh grant check when
+// the snapshot already contains verified matches that can stand alone.
+const inlineReachReserve = 6 * time.Millisecond
+
+type summaryAuthority interface {
+	AllowReachSummary(context.Context, navcapture.CaptureManifest) bool
+}
+
+func currentSummary(ctx context.Context, provider ManifestProvider, index *navcapture.CaptureIndex, manifest navcapture.CaptureManifest, result navcapture.ReachResult) bool {
+	if result.Coverage.PartialReason == "scope_invalidated" || !foregroundActive(ctx) {
+		return false
+	}
+	if checker, ok := provider.(summaryAuthority); ok && !checker.AllowReachSummary(ctx, manifest) {
+		return false
+	}
+	return foregroundActive(ctx) && index.ScopeInvalidationGen(manifest.ScopeID) == result.ScopeGeneration
+}
+
+func (v PublishedReach) canProgress(manifest navcapture.CaptureManifest, result navcapture.ReachResult) bool {
+	return v.Path != "" && v.Advance != nil && (result.Coverage.PendingFiles > 0 || manifest.AwaitFirst != nil)
+}
+
 type stageReach func(navcapture.ReachRequest, ReachListInput) PublishedReach
 
 type reachDelivery struct {
@@ -50,6 +73,16 @@ func foregroundActive(ctx context.Context) bool {
 func (s *Service) stageReach(ctx context.Context, in EvaluateInput, generation uint64, req navcapture.ReachRequest, list ReachListInput) *reachDelivery {
 	if s.publisher == nil || !foregroundActive(ctx) || list.Result.Coverage.PartialReason == "scope_invalidated" {
 		return nil
+	}
+	if deadline, limited := ctx.Deadline(); limited && list.Result.DistinctSites > 0 {
+		if _, canCheck := s.manifests.(summaryAuthority); canCheck {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, deadline.Add(-inlineReachReserve))
+			defer cancel()
+			if !foregroundActive(ctx) {
+				return nil
+			}
+		}
 	}
 	publication := ReachPublishRequest{
 		SessionID: in.SessionID, ProjectID: in.ProjectID, SessionOutputDir: in.SessionOutputDir,
