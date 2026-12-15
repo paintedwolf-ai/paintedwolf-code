@@ -138,6 +138,7 @@ type credentialIndex struct {
 	work               workscope.Group
 	events             activityPublisher
 	coverage           func(string) repochange.CredentialWatchCoverage
+	register           func(context.Context, string) func()
 	now                func() time.Time
 	after              func(time.Duration) <-chan time.Time
 	startupTimeout     time.Duration
@@ -163,6 +164,7 @@ func newCredentialIndex(files *credentialFiles, events activityPublisher) *crede
 		files:     files,
 		events:    events,
 		coverage:  repochange.CredentialCoverage,
+		register:  repochange.RegisterCredentialRoot,
 		now:       time.Now,
 		after:     time.After,
 		roots:     map[string]*credentialRoot{},
