@@ -253,7 +253,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 	testutil.FailErr(t, "render", err)
 	cold, err := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}).Render(ctx, "partials/workspace-roots.md", vars)
 	testutil.FailErr(t, "fresh render", err)
-	if _, claimed := projected[0]["database_python"]; claimed || strings.Contains(rendered, "workspace.connect(") {
+	if claim.PythonVariable != "" || strings.Contains(rendered, "workspace.connect(") {
 		t.Fatal("workspace guest advertised without a verified runtime")
 	}
 	if rendered != cold {
@@ -285,7 +285,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 			example = segment
 		}
 	}
-	if projected[0]["database_example"] != true || !strings.HasPrefix(example, "sqlite3 "+claim.Operand+" ") {
+	if !claim.Example || !strings.HasPrefix(example, "sqlite3 "+claim.Operand+" ") {
 		t.Fatalf("missing executable example for %s", route)
 	}
 
