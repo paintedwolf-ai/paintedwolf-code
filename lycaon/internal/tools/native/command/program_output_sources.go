@@ -359,6 +359,9 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 	// Check remaining optional-work budget before reuse lookup or byte copying.
 	// Always record the delivered line span so post-invoke settlement remains intact.
 	nav := &run.tc.Effects.Out.Facts.SourceNav
+	if nav.InvocationID == "" {
+		nav.InvocationID = firstNonEmptyStr(strings.TrimSpace(run.tc.Invocation.ID), strings.TrimSpace(run.tc.Identity.ToolCallID))
+	}
 	parseCtx, parseCancel, ok := optionalNavWorkContext(ctx, nav, 0, 0)
 	if !ok {
 		nav.Reads = append(nav.Reads, guidance.SourceNavReadWindow{

@@ -1073,3 +1073,87 @@ func TestRecordSourceNavReadDeliveryPreservesAreaContextForSmallDirArmBAndNested
 		t.Fatalf("expected SOURCE_AREA_CONTEXT when SOURCE_READ_CONTEXT is disabled (Arm B), got ok=%v cand=%+v", okB, candB)
 	}
 }
+
+func TestRecordSourceNavReadDeliverySetsInvocationIDAndPreventsDoubleMerge(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	root := t.TempDir()
+	pkgDir := filepath.Join(root, "pkg")
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(pkgDir, 0o755))
+	mdSrc := []byte("# Doc\n\n## Outer\nIntro.\n\n### Inner\nLine 1.\nLine 2.\n\n### Next\nMore.\n")
+	testutil.FailErr(t, "write doc.md", os.WriteFile(filepath.Join(pkgDir, "doc.md"), mdSrc, 0o600))
+	testutil.FailErr(t, "write sib.md", os.WriteFile(filepath.Join(pkgDir, "sib.md"), []byte("# sib\n"), 0o600))
+
+	sum := sha256.Sum256(mdSrc)
+	pin := toolcontract.SourcePin{
+		SourceID:       "disk:r1/pkg/doc.md",
+		Revision:       "rev-inv-id",
+		Representation: toolcontract.UTF8SourceBytes,
+		SHA256:         hex.EncodeToString(sum[:]),
+		EndByte:        int64(len(mdSrc)),
+	}
+	partOff := bytes.Index(mdSrc, []byte("## Outer"))
+	partDelivered := []byte("## Outer\nIntro.\n")
+	partMap := toolcontract.StreamSourceMapping{
+		Source: pin, SourceStartByte: int64(partOff), SourceEndByte: int64(partOff + len(partDelivered)),
+		OutputStartByte: 0, OutputEndByte: int64(len(partDelivered)),
+	}
+	obs, err := evidence.ConfirmDeliveredSource("pkg/doc.md", pin, mdSrc, partDelivered, partMap, "resp-1", "del-1")
+	testutil.FailErr(t, "confirm delivered", err)
+
+	captureWithID := func(invID, callID string) guidance.SourceNavObservation {
+		out := &tools.ToolInvocationOut{}
+		run := &programRun{
+			tc: tools.ToolContext{
+				Invocation: tools.Invocation{ID: invID},
+				Identity:   tools.InvocationIdentity{ToolCallID: callID},
+				Source: tools.InvocationSource{
+					Roots:        []projectroot.RootRef{{ID: "r1", Path: root}},
+					ActiveRootID: "r1",
+				},
+				Effects: tools.InvocationEffects{Out: out},
+			},
+		}
+		recordSourceNavReadDelivery(ctx, run, pin, mdSrc, obs)
+		return out.Facts.SourceNav
+	}
+
+	first := captureWithID("inv-1", "call-1")
+	if first.InvocationID != "inv-1" {
+		t.Fatalf("expected InvocationID %q, got %q", "inv-1", first.InvocationID)
+	}
+	if len(first.Reads) != 1 || len(first.AreaReads) != 1 || first.CaptureWorkElapsed <= 0 {
+		t.Fatalf("expected 1 read, 1 area read, positive capture elapsed; got reads=%d areas=%d elapsed=%v",
+			len(first.Reads), len(first.AreaReads), first.CaptureWorkElapsed)
+	}
+
+	// Merging the same invocation's observation with itself must be idempotent
+	// and never double Reads, AreaReads, or CaptureWorkElapsed.
+	mergedSame := first
+	mergedSame.Merge(first)
+	if len(mergedSame.Reads) != len(first.Reads) ||
+		len(mergedSame.AreaReads) != len(first.AreaReads) ||
+		mergedSame.CaptureWorkElapsed != first.CaptureWorkElapsed {
+		t.Fatalf("same-invocation merge doubled facts: before=(reads=%d areas=%d elapsed=%v) after=(reads=%d areas=%d elapsed=%v)",
+			len(first.Reads), len(first.AreaReads), first.CaptureWorkElapsed,
+			len(mergedSame.Reads), len(mergedSame.AreaReads), mergedSame.CaptureWorkElapsed)
+	}
+
+	// Fallback to Identity.ToolCallID when Invocation.ID is empty, and distinct
+	// InvocationIDs still accumulate Reads, AreaReads, and CaptureWorkElapsed.
+	second := captureWithID("", "call-2")
+	if second.InvocationID != "call-2" {
+		t.Fatalf("expected fallback InvocationID %q, got %q", "call-2", second.InvocationID)
+	}
+	mergedDistinct := first
+	mergedDistinct.Merge(second)
+	if len(mergedDistinct.Reads) != len(first.Reads)+len(second.Reads) ||
+		len(mergedDistinct.AreaReads) != len(first.AreaReads)+len(second.AreaReads) ||
+		mergedDistinct.CaptureWorkElapsed != first.CaptureWorkElapsed+second.CaptureWorkElapsed {
+		t.Fatalf("distinct-invocation merge did not sum: first=(%d,%d,%v) second=(%d,%d,%v) merged=(%d,%d,%v)",
+			len(first.Reads), len(first.AreaReads), first.CaptureWorkElapsed,
+			len(second.Reads), len(second.AreaReads), second.CaptureWorkElapsed,
+			len(mergedDistinct.Reads), len(mergedDistinct.AreaReads), mergedDistinct.CaptureWorkElapsed)
+	}
+}

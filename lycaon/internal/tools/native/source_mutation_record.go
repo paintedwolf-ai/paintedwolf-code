@@ -366,7 +366,15 @@ func recordSourceNavCommittedWrite(tctx tools.ToolContext, m agentMutation) {
 		afterCopy = make([]byte, len(m.After))
 		copy(afterCopy, m.After)
 	}
-	tctx.Effects.Out.Facts.SourceNav.Writes = append(tctx.Effects.Out.Facts.SourceNav.Writes, guidance.SourceNavCommittedWrite{
+	nav := &tctx.Effects.Out.Facts.SourceNav
+	if nav.InvocationID == "" {
+		if id := strings.TrimSpace(tctx.Invocation.ID); id != "" {
+			nav.InvocationID = id
+		} else {
+			nav.InvocationID = strings.TrimSpace(tctx.Identity.ToolCallID)
+		}
+	}
+	nav.Writes = append(nav.Writes, guidance.SourceNavCommittedWrite{
 		RootID:         root.ID,
 		ViewID:         viewID,
 		Path:           rel,
