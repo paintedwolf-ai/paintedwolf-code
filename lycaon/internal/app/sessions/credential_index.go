@@ -272,6 +272,7 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 	defer finish()
 	ctx = observability.WithCallIdentity(ctx, callIdentityForWait(ctx, wait))
 	shownAt := c.index.now().Add(credentialWaitShown)
+	targets := map[*credentialRoot]credentialAwaitTarget{}
 	for {
 		roots, err := c.index.admit(ctx, wait.ProjectID)
 		if err != nil {
@@ -279,7 +280,12 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 		}
 		replaced := false
 		for _, root := range roots {
-			withdrawn, err := c.index.await(ctx, root, c.index.waitActivity(wait, root), shownAt, wait.ObserveRootWait)
+			target, ok := targets[root]
+			if !ok {
+				target = snapshotAwaitTarget(root.path)
+				targets[root] = target
+			}
+			withdrawn, err := c.index.awaitTarget(ctx, root, target, c.index.waitActivity(wait, root), shownAt, wait.ObserveRootWait)
 			if err != nil {
 				return err
 			}
@@ -288,8 +294,8 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 		if replaced {
 			continue
 		}
-		// Recheck root membership and all relevant epochs together after waiting.
-		current, err := c.index.projectCurrent(ctx, wait.ProjectID)
+		// Recheck root membership and all admission-watermark epochs together after waiting.
+		current, err := c.index.projectCurrentAt(ctx, wait.ProjectID, targets)
 		if err != nil {
 			return err
 		}
@@ -299,9 +305,14 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 	}
 }
 
-// await blocks until root is current. It reports a withdrawn root so the
-// caller can admit its replacement.
+// await blocks until root has reconciled at least the current admission
+// watermark. It reports a withdrawn root so the caller can admit its replacement.
 func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activity *credentialWaitActivity,
+	shownAt time.Time, observe func(tools.CredentialRootWait)) (withdrawn bool, err error) {
+	return i.awaitTarget(ctx, root, snapshotAwaitTarget(root.path), activity, shownAt, observe)
+}
+
+func (i *credentialIndex) awaitTarget(ctx context.Context, root *credentialRoot, target credentialAwaitTarget, activity *credentialWaitActivity,
 	shownAt time.Time, observe func(tools.CredentialRootWait)) (withdrawn bool, err error) {
 	var started time.Time
 	var waitSpan *observability.PhaseSpan
@@ -327,7 +338,7 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 			i.mu.Unlock()
 			return true, nil
 		}
-		if i.currentLocked(root, cov) {
+		if i.reachedTargetLocked(root, cov, target) {
 			i.mu.Unlock()
 			return false, nil
 		}
