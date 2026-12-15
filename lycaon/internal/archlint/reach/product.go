@@ -59,6 +59,8 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 	for _, rel := range declarations {
 		plumbing[filepath.Join(cfg.Dir, filepath.FromSlash(rel))] = true
 	}
+	keys := make(map[*ssa.Global]string)
+	published := make(map[*ssa.Global]bool)
 	for fn := range res.Reachable {
 		providers := map[ssa.Value]*providedEntry{}
 		for _, b := range fn.Blocks {
@@ -73,6 +75,18 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 				if declaring {
 					recordProvider(providers, instr)
 				}
+				switch in := instr.(type) {
+				case *ssa.Store:
+					if fn.Name() == "init" {
+						if key, name := declaredFactKey(in, prog, plumbing); key != nil {
+							keys[key] = name
+						}
+					}
+				case *ssa.Call:
+					if key := publishedFactKey(in); !declaring && key != nil {
+						published[key] = true
+					}
+				}
 				flow.scan(instr, declaring)
 			}
 		}
@@ -82,6 +96,11 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 					flow.flows[name] = true
 				}
 			}
+		}
+	}
+	for key, name := range keys {
+		if published[key] {
+			flow.flows[name] = true
 		}
 	}
 	return flow
@@ -300,4 +319,105 @@ func stringConst(v ssa.Value) (string, bool) {
 	}
 	s := constant.StringVal(c.Value)
 	return s, strings.TrimSpace(s) != ""
+}
+
+// The string in a generated FactKey initializer is a declaration. Only count
+// a key when its global also reaches a typed producer in the shipped program.
+// SSA visits functions in arbitrary order, so join by global identity last.
+func declaredFactKey(store *ssa.Store, prog *ssa.Program, plumbing map[string]bool) (*ssa.Global, string) {
+	global, ok := store.Addr.(*ssa.Global)
+	if !ok || global.Object() == nil || !plumbing[prog.Fset.Position(global.Pos()).Filename] {
+		return nil, ""
+	}
+	call, ok := store.Val.(*ssa.Call)
+	if !ok || len(call.Call.Args) == 0 {
+		return nil, ""
+	}
+	switch factOperation(call, global) {
+	case "NewFactKey", "NewProfileFactKey":
+		if name, ok := stringConst(call.Call.Args[0]); ok {
+			return global, name
+		}
+	}
+	return nil, ""
+}
+
+// Resolve a generic function through its declaration. Neither a method nor
+// a function in another package can represent the key's publication API.
+func factOperation(call *ssa.Call, global *ssa.Global) string {
+	callee := call.Call.StaticCallee()
+	if callee == nil || callee.Signature.Recv() != nil {
+		return ""
+	}
+	fn, ok := callee.Object().(*types.Func)
+	if !ok || fn.Origin().Pkg() != global.Pkg.Pkg || global.Object() == nil {
+		return ""
+	}
+	key, ok := global.Object().Type().(*types.Named)
+	if !ok || key.Obj().Name() != "FactKey" || key.Obj().Pkg() != global.Pkg.Pkg {
+		return ""
+	}
+	return fn.Origin().Name()
+}
+
+func publishedFactKey(call *ssa.Call) *ssa.Global {
+	args := call.Call.Args
+	for i := 0; i < 2 && i < len(args); i++ {
+		load, ok := args[i].(*ssa.UnOp)
+		if !ok || load.Op != token.MUL {
+			continue
+		}
+		key, ok := load.X.(*ssa.Global)
+		if !ok {
+			continue
+		}
+		switch factOperation(call, key) {
+		case "PublishFact", "PublishRecoveryFact":
+			if i == 1 && len(args) == 3 {
+				return key
+			}
+		case "RegisterRecoveryProvider":
+			if i == 1 && len(args) == 3 && concreteProvider(args[2]) {
+				return key
+			}
+		case "bindScalar", "bindOptionalScalar":
+			if i == 0 && concreteProvider(args[len(args)-1]) && installedBinding(call) {
+				return key
+			}
+		}
+	}
+	return nil
+}
+
+func concreteProvider(v ssa.Value) bool {
+	switch v.(type) {
+	case *ssa.Function, *ssa.MakeClosure:
+		return true
+	}
+	return false
+}
+
+// Domain bindings are installed in the returned binding slices. Dropping,
+// logging or inspecting a standalone registration does not install it.
+func installedBinding(call *ssa.Call) bool {
+	for _, ref := range *call.Referrers() {
+		store, ok := ref.(*ssa.Store)
+		if !ok || store.Val != call {
+			continue
+		}
+		slot, ok := store.Addr.(*ssa.IndexAddr)
+		if !ok {
+			continue
+		}
+		for _, block := range call.Parent().Blocks {
+			ret, ok := block.Instrs[len(block.Instrs)-1].(*ssa.Return)
+			if !ok || len(ret.Results) != 1 {
+				continue
+			}
+			if list, ok := ret.Results[0].(*ssa.Slice); ok && list.X == slot.X {
+				return true
+			}
+		}
+	}
+	return false
 }

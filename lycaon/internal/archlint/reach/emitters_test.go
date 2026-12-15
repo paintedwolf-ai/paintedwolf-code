@@ -132,6 +132,28 @@ func TestCompatibilityOnlyFactsReachability(t *testing.T) {
 	write("anchors.yaml", "anchors:\n  - id: anchor.live\n")
 	write("packs/demo/policy/LIVE_HINT.yaml", "spec_version: \"1.0\"\nid: LIVE_HINT\nkind: hint\nmessage: ok\n")
 	write("packs/demo/facts.yaml", `host_facts:
+  - name: paintedwolf.scalar
+    type: int
+  - name: paintedwolf.optional
+    type: int
+  - name: paintedwolf.published
+    type: int
+  - name: paintedwolf.recovered
+    type: int
+  - name: paintedwolf.computed
+    type: int
+  - name: paintedwolf.logged
+    type: int
+  - name: paintedwolf.imitation
+    type: int
+  - name: paintedwolf.nil_compute
+    type: int
+  - name: paintedwolf.nil_reader
+    type: int
+  - name: paintedwolf.discarded
+    type: int
+  - name: paintedwolf.unused
+    type: int
   - name: paintedwolf.generated_only_active
     type: string
     diagnostic: true
@@ -153,10 +175,49 @@ func TestCompatibilityOnlyFactsReachability(t *testing.T) {
 	write("mod/go.mod", "module example.com/compat\n\ngo 1.24\n")
 	write("mod/facts/fact_keys.generated.go", `package facts
 
+type FactKey[T any] struct { Name string }
+func NewFactKey[T any](name string) FactKey[T] { return FactKey[T]{name} }
+func NewProfileFactKey[T any](name, profile string) FactKey[T] { return FactKey[T]{name} }
+
 var (
 	KeyGeneratedOnlyActive = "paintedwolf.generated_only_active"
 	KeyCompatValid         = "paintedwolf.compat_valid"
+	Scalar = NewFactKey[int]("paintedwolf.scalar")
+	Optional = NewProfileFactKey[int]("paintedwolf.optional", "demo")
+	Published = NewFactKey[int]("paintedwolf.published")
+	Recovered = NewFactKey[int]("paintedwolf.recovered")
+	Computed = NewFactKey[int]("paintedwolf.computed")
+	Logged = NewFactKey[int]("paintedwolf.logged")
+	Imitation = NewFactKey[int]("paintedwolf.imitation")
+	NilCompute = NewFactKey[int]("paintedwolf.nil_compute")
+	NilReader = NewFactKey[int]("paintedwolf.nil_reader")
+	Discarded = NewFactKey[int]("paintedwolf.discarded")
+	Unused = NewFactKey[int]("paintedwolf.unused")
 )
+`)
+	write("mod/facts/providers.go", `package facts
+
+type binding struct { name string; read func() int }
+func bindScalar[T ~int](k FactKey[T], read func() T) binding {
+	return binding{k.Name, func() int { return int(read()) }}
+}
+func bindOptionalScalar[T ~int](k FactKey[T], read func() (T, bool)) binding {
+	return binding{k.Name, func() int { v, _ := read(); return int(v) }}
+}
+func Bindings(n int) []binding {
+	bindScalar(Discarded, func() int { return n })
+	return []binding{
+		bindScalar(Scalar, func() int { return n }),
+		bindOptionalScalar(Optional, func() (int, bool) { return n, true }),
+		bindScalar(NilReader, nil),
+	}
+}
+func PublishFact[T any](out map[string]T, k FactKey[T], v T) { out[k.Name] = v }
+func PublishRecoveryFact[T any](out map[string]T, k FactKey[T], v T) { out[k.Name] = v }
+func RegisterRecoveryProvider[T any](out map[string]T, k FactKey[T], compute func() T) {
+	if compute != nil { out[k.Name] = compute() }
+}
+func unused() { PublishFact(map[string]int{}, Unused, 1) }
 `)
 	write("mod/cmd/app/main.go", `package main
 
@@ -165,7 +226,15 @@ import (
 	"example.com/compat/facts"
 )
 
+func PublishFact(out map[string]int, key facts.FactKey[int], value int) { println(key.Name) }
 func main() {
+	out := map[string]int{}
+	facts.PublishFact(out, facts.Published, 1)
+	facts.PublishRecoveryFact(out, facts.Recovered, 2)
+	facts.RegisterRecoveryProvider(out, facts.Computed, func() int { return 3 })
+	facts.RegisterRecoveryProvider(out, facts.NilCompute, nil)
+	PublishFact(out, facts.Imitation, 4)
+	fmt.Println(facts.Bindings(5), facts.Logged, out)
 	m := map[string]string{
 		"paintedwolf.real_published":        "ok",
 		"paintedwolf.compat_stale_produced": "stale",
@@ -205,7 +274,13 @@ func main() {
 		"invalid-compatibility-fact paintedwolf.compat_non_diag",
 		"invalid-compatibility-fact paintedwolf.compat_stale_produced",
 		"retained-compatibility-fact paintedwolf.compat_valid",
+		"unproduced-fact paintedwolf.discarded",
 		"unproduced-fact paintedwolf.generated_only_active",
+		"unproduced-fact paintedwolf.imitation",
+		"unproduced-fact paintedwolf.logged",
+		"unproduced-fact paintedwolf.nil_compute",
+		"unproduced-fact paintedwolf.nil_reader",
+		"unproduced-fact paintedwolf.unused",
 	}
 	if len(keys) != len(want) {
 		t.Fatalf("findings = %q, want %q", keys, want)
