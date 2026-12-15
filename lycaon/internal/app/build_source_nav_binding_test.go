@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,6 +74,15 @@ func checkBindingOrder(t *testing.T, first string) {
 		}
 		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root.Path, name), []byte(src), 0600))
 	}
+	// Keep cold selection beyond the foreground parse cap in both
+	// projections, including when the area excludes the entire package.
+	// The held file must be reached by the background subscriber.
+	const extra = 12
+	for i := range extra {
+		path := filepath.Join(root.Path, fmt.Sprintf("support_%d.py", i))
+		testutil.FailErr(t, "write support", os.WriteFile(path, []byte("pass\n"), 0600))
+	}
+	const files = 5 + extra
 	var revoked atomic.Bool
 	cat := sourcecatalog.New()
 	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
@@ -91,7 +101,7 @@ func checkBindingOrder(t *testing.T, first string) {
 	gate := &heldCallFile{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(gate.release) })
 	defer release()
-	svc := sourcenav.NewService(cat.Captures, gate, publisher)
+	svc := functionalNavigation(t, cat.Captures, gate, publisher)
 	t.Cleanup(func() { svc.ClearSession(sess.ID) })
 	pf.SetSourceNav(svc)
 	_, err := cat.Snapshot(t.Context(), proj.ID, []sourcecatalog.Root{{ID: root.ID, Path: root.Path}})
@@ -138,7 +148,7 @@ func checkBindingOrder(t *testing.T, first string) {
 		assertBindingGeneration(t, waitBoundSelector(t, tc, ptr), first == "alias-only")
 	}
 	assertBindingGeneration(t, waitBoundSelector(t, tc, deliver("warm")), first == "alias-only")
-	if stats := cat.Captures.Stats(); stats.Parses != 5 || stats.BackgroundBuilds != 1 {
+	if stats := cat.Captures.Stats(); stats.Parses != files || stats.BackgroundBuilds != 1 {
 		t.Fatalf("repeated caller capture: %+v", stats)
 	}
 	if first == "alias-only" {
@@ -147,7 +157,7 @@ func checkBindingOrder(t *testing.T, first string) {
 		// authorized occurrence even though its spelling lookup returns zero.
 		cat.Captures.ClearBindings(sess.ID)
 		assertBindingGeneration(t, waitBoundSelector(t, tc, deliver("recover")), true)
-		if st := cat.Captures.Stats(); st.BackgroundBuilds != 2 || st.Parses != 10 {
+		if st := cat.Captures.Stats(); st.BackgroundBuilds != 2 || st.Parses != 2*files {
 			t.Fatalf("unexpected rebind work %+v", st)
 		}
 	}
