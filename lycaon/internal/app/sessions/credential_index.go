@@ -152,6 +152,7 @@ type credentialIndex struct {
 	onWorkUnit             func(projectID, rootID, joinedJobID string, cumulativeUnits uint64)
 	onStep                 func(credentialStepRecord)
 	onWait                 func(rootID, waitMode string)
+	onAwaitWait            func(rootID, callID string)
 	onPubWait              func(stream string)
 
 	mu        sync.Mutex
@@ -376,6 +377,9 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 		}
 		if observe != nil && started.IsZero() {
 			started = i.now()
+		}
+		if i.onAwaitWait != nil {
+			i.onAwaitWait(root.id, observability.CallIdentityFromContext(ctx).CallID)
 		}
 		select {
 		case <-ctx.Done():
