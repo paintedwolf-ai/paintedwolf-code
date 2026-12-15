@@ -104,6 +104,7 @@ else
   case "${GITHUB_ACTIONS:-}:${GITHUB_JOB:-}:${HOST_KIND}:${PHASE}" in
     true:linux-packages:linux:all|true:macos-app:darwin:compile)
       (cd "${ROOT}" && env -i HOME="${HOME}" PATH="${PATH}" TMPDIR="${TMPDIR:-/tmp}" \
+        GOMAXPROCS="${GOMAXPROCS:-1}" GOFLAGS="-p=${GO_TEST_P:-1}" \
         python3 -B lycaon/test/smoke/testdata/database/installed.py \
           --payload "${ENGINE_ROOT}" --core "${DOCUMENT_CORE_BIN}" --shipping "${SIDECAR_BIN}")
       ;;
