@@ -599,8 +599,12 @@ func SocketPathReject(path string, err error) *toolrejection.ToolReject {
 // SocketResolveReject maps a socket resolution failure to its refusal.
 func SocketResolveReject(err error) *toolrejection.ToolReject {
 	var se *confine.SocketResolveError
-	if !errors.As(err, &se) || se == nil {
-		return toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathRefused, map[string]any{"reason": err.Error()})
+	if resolved := errors.As(err, &se); !resolved || se == nil {
+		var data map[string]any
+		if !resolved && err != nil {
+			data = map[string]any{"reason": err.Error()}
+		}
+		return toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathRefused, data)
 	}
 	code := policycode.SandboxSocketPathRefused
 	switch se.Code {

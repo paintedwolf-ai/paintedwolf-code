@@ -130,9 +130,30 @@ func assertBuiltWatchScanProducer(t *testing.T, built *ServeApp, probe watchIngr
 	}
 	testutil.FailErr(t, "seed requested scan", scan.NewSQLStore(built.DB).Runs.Insert(ctx, scanRow, nil, ""))
 	receipt := probe.register(t, awaitstore.Condition{Kind: "scan_done"}, watch.Authority{})
+	scans := built.Sessions.Manager.Coordinator.Scans
+	for _, status := range append(api.AllCodeScanStatusValues(), "", "future") {
+		scanRow.Status = status
+		fact, ok := scanCompletionFact(scanRow)
+		if status.IsTerminal() {
+			if !ok || fact.ScanID != scanRow.ID || fact.Status != string(status) {
+				t.Fatalf("terminal scan %q lost its identity or status: %+v", status, fact)
+			}
+			continue
+		}
+		if ok || scans.OnWatchScanFinished(ctx, scanRow.SessionID, scanRow) {
+			t.Fatalf("scan status %q produced completion evidence", status)
+		}
+	}
 	scanRow.Status = api.CodeScanStatusComplete
-	built.Sessions.Manager.Coordinator.Scans.Finished(ctx, scanRow)
+	_, err := built.DB.ExecContext(ctx, "UPDATE code_scans SET status = ? WHERE id = ?", scanRow.Status, scanRow.ID)
+	testutil.FailErr(t, "persist completed scan", err)
+	scans.Finished(ctx, scanRow)
 	probe.expectMatch(t, receipt, "scan_done")
+	replay, err := probe.store.Register(ctx, watch.RegisterRequest{
+		Owner: probe.owner, InvocationID: "replay-scan", Conditions: []awaitstore.Condition{{Kind: "scan_done"}},
+	})
+	testutil.FailErr(t, "reconcile completed scan", err)
+	probe.expectMatch(t, replay, "scan_done")
 }
 
 func assertBuiltWatchWorkerProducers(t *testing.T, built *ServeApp, probe watchIngressProbe) {
