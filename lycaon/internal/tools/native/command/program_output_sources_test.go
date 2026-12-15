@@ -1123,15 +1123,19 @@ func TestRecordSourceNavReadDeliverySetsInvocationIDAndPreventsDoubleMerge(t *te
 	if first.InvocationID != "inv-1" {
 		t.Fatalf("expected InvocationID %q, got %q", "inv-1", first.InvocationID)
 	}
-	if len(first.Reads) != 1 || len(first.AreaReads) != 1 || first.CaptureWorkElapsed <= 0 {
-		t.Fatalf("expected 1 read, 1 area read, positive capture elapsed; got reads=%d areas=%d elapsed=%v",
-			len(first.Reads), len(first.AreaReads), first.CaptureWorkElapsed)
+	if len(first.Reads) != 1 {
+		t.Fatalf("expected 1 read, got reads=%d", len(first.Reads))
+	}
+	// Seed deterministic AreaReads and elapsed so assertions do not depend on
+	// real-time directory scans beating 25 ms under -race load.
+	first.AreaReads = []guidance.SourceNavAreaRead{{RootID: "r1", ViewID: "primary", Dir: "pkg", Revision: "rev-inv-id"}}
+	if first.CaptureWorkElapsed == 0 {
+		first.CaptureWorkElapsed = 7 * time.Millisecond
 	}
 
 	// Merging the same invocation's observation with itself must be idempotent
 	// and never double Reads, AreaReads, or CaptureWorkElapsed.
-	mergedSame := first
-	mergedSame.Merge(first)
+	mergedSame := first.Merge(first)
 	if len(mergedSame.Reads) != len(first.Reads) ||
 		len(mergedSame.AreaReads) != len(first.AreaReads) ||
 		mergedSame.CaptureWorkElapsed != first.CaptureWorkElapsed {
@@ -1140,14 +1144,42 @@ func TestRecordSourceNavReadDeliverySetsInvocationIDAndPreventsDoubleMerge(t *te
 			len(mergedSame.Reads), len(mergedSame.AreaReads), mergedSame.CaptureWorkElapsed)
 	}
 
+	// Same-invocation incremental merge (e.g., compound sub-commands or
+	// TakeCommitted stages) must preserve later distinct read spans, committed
+	// writes, and distinct area reads without duplicating identical entries.
+	laterSameInv := guidance.SourceNavObservation{
+		InvocationID: "inv-1",
+		Reads: []guidance.SourceNavReadWindow{
+			first.Reads[0],
+			{RootID: "r1", ViewID: "primary", Path: "pkg/doc.md", Revision: "rev-inv-id", FirstLine: 6, LastLine: 9},
+		},
+		Writes: []guidance.SourceNavCommittedWrite{
+			{RootID: "r1", ViewID: "primary", Path: "pkg/out.go", BeforeRevision: "r0", AfterRevision: "r1"},
+		},
+		AreaReads: []guidance.SourceNavAreaRead{
+			first.AreaReads[0],
+			{RootID: "r1", ViewID: "primary", Dir: "other", Revision: "rev-inv-id"},
+		},
+		CaptureWorkElapsed: first.CaptureWorkElapsed + 2*time.Millisecond,
+	}
+	mergedIncremental := first.Merge(laterSameInv)
+	if len(mergedIncremental.Reads) != 2 || len(mergedIncremental.Writes) != 1 || len(mergedIncremental.AreaReads) != 2 ||
+		mergedIncremental.CaptureWorkElapsed != laterSameInv.CaptureWorkElapsed {
+		t.Fatalf("same-invocation incremental merge lost distinct facts: reads=%d writes=%d areas=%d elapsed=%v",
+			len(mergedIncremental.Reads), len(mergedIncremental.Writes), len(mergedIncremental.AreaReads), mergedIncremental.CaptureWorkElapsed)
+	}
+
 	// Fallback to Identity.ToolCallID when Invocation.ID is empty, and distinct
 	// InvocationIDs still accumulate Reads, AreaReads, and CaptureWorkElapsed.
 	second := captureWithID("", "call-2")
 	if second.InvocationID != "call-2" {
 		t.Fatalf("expected fallback InvocationID %q, got %q", "call-2", second.InvocationID)
 	}
-	mergedDistinct := first
-	mergedDistinct.Merge(second)
+	second.AreaReads = []guidance.SourceNavAreaRead{{RootID: "r1", ViewID: "primary", Dir: "pkg", Revision: "rev-inv-id"}}
+	if second.CaptureWorkElapsed == 0 {
+		second.CaptureWorkElapsed = 5 * time.Millisecond
+	}
+	mergedDistinct := first.Merge(second)
 	if len(mergedDistinct.Reads) != len(first.Reads)+len(second.Reads) ||
 		len(mergedDistinct.AreaReads) != len(first.AreaReads)+len(second.AreaReads) ||
 		mergedDistinct.CaptureWorkElapsed != first.CaptureWorkElapsed+second.CaptureWorkElapsed {

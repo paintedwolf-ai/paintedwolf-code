@@ -627,16 +627,13 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 	if l.Deps.AfterToolRun != nil {
 		toolContent = l.Deps.AfterToolRun(ctx, sess, run.call.Name, run.call.Args, toolContent, true, run.toolCtx.Effects.Out)
 	}
-	// Lifecycle hooks contribute facts before this merge.
-	facts := guidance.ToolResultFacts{}
-	if run.toolCtx.Effects.Out != nil {
-		facts = facts.Merge(run.toolCtx.Effects.Out.Facts)
-	}
+	// Lifecycle hooks contribute facts to Effects.Out.Facts; the deferred exit
+	// hook merges them once into result.facts before enrichment.
 	// Record search outcomes before enrichment changes structured output.
 	l.Nudges.recordSearchOutcome(ctx, run.sessionID, run.call.Name, run.call.Args, run.output)
 	return toolInvocation{
 		content:  toolContent,
-		facts:    facts,
+		facts:    guidance.ToolResultFacts{},
 		invoked:  ownerInvoked,
 		receipt:  run.receipt,
 		contract: run.contract,

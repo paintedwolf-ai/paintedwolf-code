@@ -178,9 +178,22 @@ func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObserva
 		return out
 	}
 	if o.InvocationID != "" && other.InvocationID != "" && o.InvocationID == other.InvocationID {
-		out := o
-		out.CaptureDeadline = deadline
-		out.CaptureWorkElapsed = maxDuration(o.CaptureWorkElapsed, other.CaptureWorkElapsed)
+		out := SourceNavObservation{
+			InvocationID:       o.InvocationID,
+			TurnID:             o.TurnID,
+			CallerID:           o.CallerID,
+			Reads:              mergeDistinctReadWindows(o.Reads, other.Reads),
+			Writes:             mergeDistinctCommittedWrites(o.Writes, other.Writes),
+			AreaReads:          mergeDistinctAreaReads(o.AreaReads, other.AreaReads),
+			CaptureDeadline:    deadline,
+			CaptureWorkElapsed: maxDuration(o.CaptureWorkElapsed, other.CaptureWorkElapsed),
+		}
+		if out.TurnID == "" {
+			out.TurnID = other.TurnID
+		}
+		if out.CallerID == "" {
+			out.CallerID = other.CallerID
+		}
 		return out
 	}
 	out := SourceNavObservation{
@@ -201,6 +214,97 @@ func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObserva
 	}
 	if out.CallerID == "" {
 		out.CallerID = other.CallerID
+	}
+	return out
+}
+
+type readWindowMergeKey struct {
+	rootID, viewID, path, revision string
+	firstLine, lastLine            int
+	clipped                        bool
+}
+
+func mergeDistinctReadWindows(a, b []SourceNavReadWindow) []SourceNavReadWindow {
+	if len(a) == 0 {
+		return append([]SourceNavReadWindow(nil), b...)
+	}
+	if len(b) == 0 {
+		return append([]SourceNavReadWindow(nil), a...)
+	}
+	out := append(make([]SourceNavReadWindow, 0, len(a)+len(b)), a...)
+	index := make(map[readWindowMergeKey]int, len(out))
+	for i, w := range out {
+		k := readWindowMergeKey{w.RootID, w.ViewID, w.Path, w.Revision, w.FirstLine, w.LastLine, w.Clipped}
+		index[k] = i
+	}
+	for _, w := range b {
+		k := readWindowMergeKey{w.RootID, w.ViewID, w.Path, w.Revision, w.FirstLine, w.LastLine, w.Clipped}
+		if idx, exists := index[k]; exists {
+			if out[idx].ParsedUnits == nil && w.ParsedUnits != nil {
+				out[idx].ParsedUnits = w.ParsedUnits
+			}
+			if len(out[idx].SourceBytes) == 0 && len(w.SourceBytes) > 0 {
+				out[idx].SourceBytes = w.SourceBytes
+			}
+			continue
+		}
+		index[k] = len(out)
+		out = append(out, w)
+	}
+	return out
+}
+
+type committedWriteMergeKey struct {
+	rootID, viewID, path, beforeRev, afterRev string
+	beforeAbsent, afterAbsent                 bool
+}
+
+func mergeDistinctCommittedWrites(a, b []SourceNavCommittedWrite) []SourceNavCommittedWrite {
+	if len(a) == 0 {
+		return append([]SourceNavCommittedWrite(nil), b...)
+	}
+	if len(b) == 0 {
+		return append([]SourceNavCommittedWrite(nil), a...)
+	}
+	out := append(make([]SourceNavCommittedWrite, 0, len(a)+len(b)), a...)
+	seen := make(map[committedWriteMergeKey]struct{}, len(out))
+	for _, w := range out {
+		seen[committedWriteMergeKey{w.RootID, w.ViewID, w.Path, w.BeforeRevision, w.AfterRevision, w.BeforeAbsent, w.AfterAbsent}] = struct{}{}
+	}
+	for _, w := range b {
+		k := committedWriteMergeKey{w.RootID, w.ViewID, w.Path, w.BeforeRevision, w.AfterRevision, w.BeforeAbsent, w.AfterAbsent}
+		if _, exists := seen[k]; exists {
+			continue
+		}
+		seen[k] = struct{}{}
+		out = append(out, w)
+	}
+	return out
+}
+
+type areaReadMergeKey struct {
+	rootID, viewID, dir, revision string
+}
+
+func mergeDistinctAreaReads(a, b []SourceNavAreaRead) []SourceNavAreaRead {
+	if len(a) == 0 {
+		return append([]SourceNavAreaRead(nil), b...)
+	}
+	if len(b) == 0 {
+		return append([]SourceNavAreaRead(nil), a...)
+	}
+	out := append(make([]SourceNavAreaRead, 0, len(a)+len(b)), a...)
+	seen := make(map[areaReadMergeKey]struct{}, len(out))
+	for _, r := range out {
+		seen[areaReadMergeKey{r.RootID, r.ViewID, r.Dir, r.Revision}] = struct{}{}
+	}
+	for _, r := range b {
+		k := areaReadMergeKey{r.RootID, r.ViewID, r.Dir, r.Revision}
+		if _, exists := seen[k]; exists {
+			continue
+		}
+		seen[k] = struct{}{}
+		out = append(out, r)
 	}
 	return out
 }
