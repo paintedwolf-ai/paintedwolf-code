@@ -1339,8 +1339,9 @@ tasks:
 
   codegen:native-tool-contracts:
     desc: >-
-      Generate host approval membership, exact invocation contracts and HTTP
-      argument egress from pack native-tools.yaml and tool schemas
+      Generate host approval membership, exact invocation contracts, wait/watch
+      condition kinds, and HTTP argument egress from pack native-tools.yaml and
+      tool schemas
     dir: '{{.GO_DIR}}'
     sources:
       - config/packs/painted-wolf/platform/tools/native-tools.yaml
@@ -1354,12 +1355,18 @@ tasks:
     generates:
       - internal/settings/approval_tiers.generated.go
       - internal/toolcontract/contracts.generated.go
+      - internal/watchkind/kinds.generated.go
+      - pkg/api/watch_condition_kinds.generated.go
+      - ../docs/openapi/components/schemas/watch-condition-kind.generated.yaml
       - internal/secretmatch/http_arguments.generated.go
     cmds:
       - >-
         go run ./cmd/codegen-native-tool-contracts
         --out-go ./internal/settings/approval_tiers.generated.go
         --out-contract-go ./internal/toolcontract/contracts.generated.go
+        --out-condition-kinds-go ./internal/watchkind/kinds.generated.go
+        --out-condition-kinds-api-go ./pkg/api/watch_condition_kinds.generated.go
+        --out-condition-kinds-openapi ../docs/openapi/components/schemas/watch-condition-kind.generated.yaml
         --out-http-arguments-go ./internal/secretmatch/http_arguments.generated.go
         --retirements ../schemas/agent-public-retirements.json
 
@@ -1371,6 +1378,9 @@ tasks:
         go run ./cmd/codegen-native-tool-contracts
         --out-go ./internal/settings/approval_tiers.generated.go
         --out-contract-go ./internal/toolcontract/contracts.generated.go
+        --out-condition-kinds-go ./internal/watchkind/kinds.generated.go
+        --out-condition-kinds-api-go ./pkg/api/watch_condition_kinds.generated.go
+        --out-condition-kinds-openapi ../docs/openapi/components/schemas/watch-condition-kind.generated.yaml
         --out-http-arguments-go ./internal/secretmatch/http_arguments.generated.go
         --retirements ../schemas/agent-public-retirements.json
         --check

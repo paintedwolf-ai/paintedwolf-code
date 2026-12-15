@@ -1,10 +1,20 @@
 package watch
 
-import "github.com/lycaon/lycaon/internal/watchkind"
+import (
+	"slices"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // AllConditionKindsForTest returns the sorted list of every watch condition kind.
 func AllConditionKindsForTest() []string {
-	return watchkind.WatchNames()
+	values := api.AllWatchConditionKindValues()
+	out := make([]string, len(values))
+	for i, v := range values {
+		out[i] = string(v)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // ModelDeliveryDestinationsForTest returns every watch delivery destination
