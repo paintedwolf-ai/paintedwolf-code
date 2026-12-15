@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ActivityEvent, Message } from "../../api/types.ts";
-import { resolveThinkingActivityLabel } from "./thinking-activity-label.ts";
+import { resolveThinkingActivityLabel, selectThinkingActivityCandidate } from "./thinking-activity-label.ts";
 import {
   terminalWaitDeliveryLabel,
   waitLeaseForCall,
@@ -121,6 +121,16 @@ describe("wait-target-activity", () => {
       role: "background",
     };
 
+    const secondary: ActivityEvent[] = [
+      titleUtilityWait, warmSeedWait,
+      { ...fgPrep, activity_id: "utility-prep", role: "utility", stalled: true },
+    ];
+    expect(resolveBlockingHostPhaseLabel(secondary, "s1")).toBeUndefined();
+    expect(selectThinkingActivityCandidate({ activities: secondary, promptStarting: true }).source)
+      .toBe("prompt_starting");
+    expect(selectThinkingActivityCandidate({ activities: [titleUtilityWait, warmSeedWait] }))
+      .toEqual(selectThinkingActivityCandidate({ activities: [] }));
+
     // Secondary utility and warm-seed waits must never mask the active foreground coordinator phase.
     expect(resolveBlockingHostPhaseLabel([fgPrep, titleUtilityWait, warmSeedWait], "s1"))
       .toBe("Loading policy rules");
@@ -155,6 +165,16 @@ describe("wait-target-activity", () => {
       .toBe("Repairing credential coverage in web_app · 120 folders · 4 files");
     expect(resolveThinkingActivityLabel({ sessionId: "s1", messages: [], activities: [fgPrep, titleUtilityWait, fgCred] }))
       .toBe("Repairing credential coverage in web_app · 120 folders · 4 files...");
+
+    // A delayed heartbeat keeps the original lease start and cannot revive a prior attempt.
+    const retry: ActivityEvent = {
+      ...fgPrep, activity_id: "retry", attempt_id: "attempt-2", started_at: "2026-12-14T22:00:07Z",
+    };
+    const delayed = { ...fgCred, indexing: { ...fgCred.indexing!, step_sequence: 10 } };
+    const retried = [retry, titleUtilityWait, delayed];
+    expect(resolveBlockingHostPhaseLabel(retried, "s1")).toBe("Loading policy rules");
+    expect(resolveThinkingActivityLabel({ activities: retried })).toBe("Loading policy rules...");
+    expect(hasImmediateWaitTransition("s1", retried)).toBe(false);
   });
 
   it("handles two simultaneous roots, stalled local phases, same-phase recovery, and legacy payloads", () => {
@@ -197,6 +217,9 @@ describe("wait-target-activity", () => {
     expect(resolveBlockingHostPhaseLabel([rootA, rootB], "s1"))
       .toBe("Checking credential files in alpha (+1 more) · 40 folders · 2 files");
 
+    expect(resolveThinkingActivityLabel({ activities: [rootB, rootA] }))
+      .toBe("Checking credential files in alpha (+1 more) · 40 folders · 2 files...");
+
     // Stalled local preparation child -> recovery clears stalled -> outbound_gate stays separate from provider transport.
     const stalledPolicy: ActivityEvent = {
       activity_id: "fg-prep-2",
@@ -227,5 +250,15 @@ describe("wait-target-activity", () => {
       .toBe("Checking credential files in legacy_app · 7 folders · 1 file");
     expect(resolveBlockingHostPhaseLabel([stalledPolicy, legacyIndexing], "s1"))
       .toBe("Loading policy rules · stalled");
+    const legacyParent: ActivityEvent = {
+      activity_id: "legacy-parent", session_id: "s1", kind: "preparing_context", status: "active",
+      started_at: "2026-12-14T22:00:10Z", stalled: true,
+    };
+    const current = [{ ...stalledPolicy, stalled: false }, legacyParent, legacyIndexing];
+    expect(resolveThinkingActivityLabel({ activities: current })).toBe("Loading policy rules...");
+    expect(hasImmediateWaitTransition("s1", current)).toBe(false);
+    expect(hasImmediateWaitTransition("s1", [legacyIndexing])).toBe(true);
+    expect(resolveThinkingActivityLabel({ activities: [legacyParent, legacyIndexing, rootA] }))
+      .toBe("Checking credential files in alpha · 40 folders · 2 files...");
   });
 });

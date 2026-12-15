@@ -28,16 +28,12 @@ const LOCAL_PHASE_LABELS: Record<ActivityLocalPhase, string> = {
   stalled: "Preparing context",
 };
 
-export type ActivityAttributionTier = "foreground" | "legacy" | "secondary";
+type ActivityAttributionTier = "foreground" | "legacy" | "secondary";
 
-export function classifyActivityAttribution(activity: ActivityEvent): ActivityAttributionTier {
+function classifyActivityAttribution(activity: ActivityEvent): ActivityAttributionTier {
   if (activity.role === "utility" || activity.role === "background") return "secondary";
   if (activity.role === "coordinator" || activity.role === "tool" || activity.role === "worker") return "foreground";
   return "legacy";
-}
-
-export function isSecondaryUtilityActivity(activity: ActivityEvent): boolean {
-  return classifyActivityAttribution(activity) === "secondary";
 }
 
 export function formatDecidingActivity(activity: ActivityEvent): string {
@@ -170,7 +166,7 @@ function compareTimestampDesc(a: ActivityEvent, b: ActivityEvent): number {
  * Selects the active foreground attempt ID (if any) from coordinator leases
  * so stale attempts cannot mask the current foreground attempt.
  */
-export function activeForegroundAttemptId(activities: readonly ActivityEvent[]): string | undefined {
+function activeForegroundAttemptId(activities: readonly ActivityEvent[]): string | undefined {
   const coordWithAttempt = activities
     .filter((a) => a.status === "active" && a.role === "coordinator" && !!a.attempt_id?.trim())
     .sort(compareTimestampDesc);
@@ -178,10 +174,9 @@ export function activeForegroundAttemptId(activities: readonly ActivityEvent[]):
 }
 
 /**
- * Filters active session leases to those eligible to represent the foreground
- * blocker: prefers active foreground dependencies for the current attempt,
- * excludes secondary utility/background waits unless nothing else exists,
- * and preserves legacy unattributed leases as session-level information.
+ * Secondary leases never block the foreground. Keep legacy preparation and
+ * indexing only as fallbacks, while retaining distinct host events such as
+ * a local decision that has no role on the wire.
  */
 export function filterForegroundCandidateActivities(
   activities: readonly ActivityEvent[] | undefined,
@@ -201,20 +196,14 @@ export function filterForegroundCandidateActivities(
     }
     return true;
   });
-  const legacy = active.filter((a) => classifyActivityAttribution(a) === "legacy");
-  if (foreground.length > 0) {
-    return [...foreground, ...legacy];
-  }
-  if (legacy.length > 0) {
-    return legacy;
-  }
-  return [];
+  const legacy = active.filter((a) =>
+    classifyActivityAttribution(a) === "legacy" &&
+    (!foreground.length || (a.kind !== "preparing_context" && a.kind !== "indexing_credentials")),
+  );
+  return [...foreground.sort(compareLeasePriority), ...legacy.sort(compareLeasePriority)];
 }
 
-function compareIndexingPriority(a: ActivityEvent, b: ActivityEvent): number {
-  const aTier = classifyActivityAttribution(a) === "foreground" ? 0 : 1;
-  const bTier = classifyActivityAttribution(b) === "foreground" ? 0 : 1;
-  if (aTier !== bTier) return aTier - bTier;
+function compareLeasePriority(a: ActivityEvent, b: ActivityEvent): number {
   const aSeq = a.indexing?.step_sequence ?? 0;
   const bSeq = b.indexing?.step_sequence ?? 0;
   if (aSeq !== bSeq) return bSeq - aSeq;
@@ -269,21 +258,7 @@ export function resolveBlockingHostPhaseLabel(
   const deciding = candidates.find((a) => a.kind === "deciding");
   if (deciding) return formatDecidingActivity(deciding);
 
-  const fgPreparing = candidates.find(
-    (a) => a.kind === "preparing_context" && classifyActivityAttribution(a) === "foreground",
-  );
-  const indexingList = candidates
-    .filter((a) => a.kind === "indexing_credentials" && !!a.indexing)
-    .sort(compareIndexingPriority);
-
-  const fgIndexing = indexingList.filter((a) => classifyActivityAttribution(a) === "foreground");
-  if (fgIndexing.length > 0) {
-    const distinctRoots = new Set(fgIndexing.map((a) => a.indexing?.root_id ?? a.activity_id));
-    return formatIndexingCredentialsActivity(fgIndexing[0]!, Math.max(0, distinctRoots.size - 1));
-  }
-  if (fgPreparing) {
-    return formatPreparingContextActivity(fgPreparing);
-  }
+  const indexingList = candidates.filter((a) => a.kind === "indexing_credentials" && !!a.indexing);
   if (indexingList.length > 0) {
     const distinctRoots = new Set(indexingList.map((a) => a.indexing?.root_id ?? a.activity_id));
     return formatIndexingCredentialsActivity(indexingList[0]!, Math.max(0, distinctRoots.size - 1));
@@ -298,11 +273,8 @@ export function hasImmediateWaitTransition(
   sessionId: string | undefined,
   activities: readonly ActivityEvent[] | undefined,
 ): boolean {
-  return activities?.some((activity) =>
-    activity.status === "active" &&
-    !isSecondaryUtilityActivity(activity) &&
-    (!sessionId || !activity.session_id || activity.session_id === sessionId) &&
-    ((activity.kind === "indexing_credentials" && !!activity.indexing) ||
-      (activity.kind === "awaiting_wake" && !!activity.tool_call_id && !!activity.wait_delivery)),
-  ) ?? false;
+  return filterForegroundCandidateActivities(activities, sessionId).some((activity) =>
+    (activity.kind === "indexing_credentials" && !!activity.indexing) ||
+    (activity.kind === "awaiting_wake" && !!activity.tool_call_id && !!activity.wait_delivery),
+  );
 }
