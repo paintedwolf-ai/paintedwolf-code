@@ -8,10 +8,14 @@ import (
 // ConditionKind is one condition kind's entry in a schema's
 // x-paintedwolf-condition-kinds map.
 type ConditionKind struct {
-	Arguments    []string `yaml:"arguments,omitempty"`
-	SourceBacked bool     `yaml:"source_backed,omitempty"`
-	OneShot      bool     `yaml:"one_shot,omitempty"`
-	OneShotWith  string   `yaml:"one_shot_with,omitempty"`
+	Arguments           []string `yaml:"arguments,omitempty"`
+	Standing            bool     `yaml:"standing,omitempty"`
+	SourceBacked        bool     `yaml:"source_backed,omitempty"`
+	Scheduled           bool     `yaml:"scheduled,omitempty"`
+	OneShot             bool     `yaml:"one_shot,omitempty"`
+	OneShotWith         string   `yaml:"one_shot_with,omitempty"`
+	CoordinatorSnapshot bool     `yaml:"coordinator_snapshot,omitempty"`
+	WorkerDecision      bool     `yaml:"worker_decision,omitempty"`
 }
 
 // conditionKindArgument names the condition field that selects a kind.
