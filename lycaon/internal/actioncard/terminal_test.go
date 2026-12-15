@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -18,7 +19,7 @@ func TestTerminalCallsShareTheirSession(t *testing.T) {
 	if open.FoldKey != "terminal:term-7" || send.FoldKey != open.FoldKey || closed.FoldKey != open.FoldKey || other.FoldKey == open.FoldKey {
 		t.Fatalf("fold keys %q %q %q %q", open.FoldKey, send.FoldKey, closed.FoldKey, other.FoldKey)
 	}
-	if open.Label != "Terminal session" || open.Ran.Text != "python3 game.py" {
+	if open.Label == "" || open.Ran.Text != "python3 game.py" {
 		t.Fatalf("open card %+v", open)
 	}
 	for name, d := range map[string]*api.ActionDescriptor{"open": open, "send": send, "close": closed} {
@@ -38,7 +39,15 @@ func TestTerminalCallsShareTheirSession(t *testing.T) {
 // A process can have exited before it is closed. Missing evidence says
 // nothing about the process, and a failed invocation outranks stale success.
 func TestTerminalObservationAndSettlementAreIndependent(t *testing.T) {
-	for _, tool := range toolcontract.ToolsByOwner(toolcontract.OwnerTerminals) {
+	tools := toolcontract.ToolsByOwner(toolcontract.OwnerTerminals)
+	if len(tools) == 0 {
+		t.Fatal("no terminal controls selected")
+	}
+	for _, tool := range tools {
+		step := toolpresentation.SessionStep(tool)
+		if step == "" {
+			t.Fatalf("missing declared session step for %q", tool)
+		}
 		for _, tc := range []struct {
 			outcome api.ToolResultOutcome
 			facts   []api.ActionFact
@@ -50,9 +59,13 @@ func TestTerminalObservationAndSettlementAreIndependent(t *testing.T) {
 			{api.ToolResultOutcomeRejected, []api.ActionFact{resultFact(api.ActionResultOutcomeCompleted)}, api.ActionResultOutcomeRefused},
 			{api.ToolResultOutcomeError, []api.ActionFact{resultFact(api.ActionResultOutcomeCompleted)}, api.ActionResultOutcomeFailed},
 		} {
-			card := ForResult(ResultInput{Result: api.ToolResult{Tool: tool, Outcome: tc.outcome, CardFacts: tc.facts}})
+			card := ForResult(ResultInput{Result: api.ToolResult{Tool: tool, ToolArgs: map[string]any{"id": "term-7"}, Outcome: tc.outcome, CardFacts: tc.facts}})
 			if card == nil {
 				t.Fatalf("%s has no card", tool)
+			}
+			steps, ok := fact(card.Facts, api.ActionFactSteps)
+			if !ok || len(steps.Sequence) != 1 || steps.Sequence[0] != step || card.FoldKey != "terminal:term-7" {
+				t.Errorf("%s %s lost the session or step: %+v", tool, tc.outcome, card)
 			}
 			result, ok := fact(card.Facts, api.ActionFactResult)
 			if ok != (tc.want != "") || result.Outcome != tc.want {

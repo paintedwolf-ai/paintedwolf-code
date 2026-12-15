@@ -217,15 +217,11 @@ func TestWorkerMergeStatusBoundaryReadsAndWrites(t *testing.T) {
 		t.Fatalf("expected empty MergeStatus for NULL/absent column, got %q", task.MergeStatus)
 	}
 
-	for _, valid := range []api.WorkerMergeStatus{
-		api.WorkerMergeStatusPending,
-		api.WorkerMergeStatusApplying,
-		api.WorkerMergeStatusMerged,
-		api.WorkerMergeStatusRebasing,
-		api.WorkerMergeStatusOrphaned,
-		api.WorkerMergeStatusRejected,
-		api.WorkerMergeStatusAborted,
-	} {
+	statuses := api.AllWorkerMergeStatusValues()
+	if len(statuses) == 0 {
+		t.Fatal("no persisted merge states to round-trip")
+	}
+	for _, valid := range statuses {
 		testutil.FailErr(t, "set valid merge status", prom.SetMergeStatus(ctx, producerID, valid))
 		row, err := db.New(database).GetWorkerJob(ctx, producerID)
 		testutil.FailErr(t, "get producer row", err)
