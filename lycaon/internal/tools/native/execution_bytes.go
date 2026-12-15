@@ -70,18 +70,19 @@ func (e ExecutionRevisions) captureBytes(ctx context.Context, tctx tools.ToolCon
 	if err != nil {
 		return nil, revision, nil, err
 	}
-	revision = publishedSourceRevision(resolved, content)
-	if err := revision.Validate(); err != nil {
+	revision, err = publishedSourceRevision(resolved, content)
+	if err != nil {
 		release()
 		return nil, revision, nil, err
 	}
 	return content, revision, release, nil
 }
 
-func publishedSourceRevision(resolved projectpaths.Resolved, content []byte) toolcontract.ExecutionRevision {
+func publishedSourceRevision(resolved projectpaths.Resolved, content []byte) (toolcontract.ExecutionRevision, error) {
 	root, rel := revisionLocation(resolved)
 	digest := textfile.SHA256(content)
-	return toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.PublishedDiskRevision, Basis: toolcontract.CapturedRevision, RootID: root, Path: rel, Representation: toolcontract.OriginalEncodedBytes, DiskSHA256: digest, ContentSHA256: digest, ContentBytes: int64(len(content))}
+	revision := toolcontract.ExecutionRevision{Role: toolcontract.SourceRevision, Mode: toolcontract.PublishedDiskRevision, Basis: toolcontract.CapturedRevision, RootID: root, Path: rel, Representation: toolcontract.OriginalEncodedBytes, DiskSHA256: digest, ContentSHA256: digest, ContentBytes: int64(len(content))}
+	return revision, revision.Validate()
 }
 
 // recaptureBytes reads a literal pin's current state for Verify.

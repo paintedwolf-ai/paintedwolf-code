@@ -6,13 +6,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
@@ -116,5 +119,95 @@ func TestDatabaseDraftInventory(t *testing.T) {
 		if usage := m.InUse(); usage != (toolcontract.ProgramMemoryUsage{}) {
 			t.Fatalf("leaked view: %+v", usage)
 		}
+	}
+}
+
+type inventoryDraftCount struct {
+	databaseDrafts
+	visits int
+}
+
+func (d *inventoryDraftCount) VisitUnsavedDocuments(ctx context.Context, project string, branch sourcebranch.ID, root, path string, descend bool, visit func(tools.EditorDocumentState) error) error {
+	d.visits++
+	return d.databaseDrafts.VisitUnsavedDocuments(ctx, project, branch, root, path, descend, visit)
+}
+
+// Exercise the actual disk, overlay, path and memory owners. Work scales
+// with admitted entries, not path depth times file count. Repeating a
+// query does not reread siblings or ask the editor for another generation.
+func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
+	for _, n := range []int{1, 32} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			root, peer := t.TempDir(), t.TempDir()
+			tc := testfixture.Context(root)
+			tc.Identity.ProjectID = "project"
+			tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "peer", Label: "peer", Path: peer})
+			docs := new(inventoryDraftCount)
+			tc.Source.EditorDocuments = docs
+			write := func(dir, rel string) {
+				path := filepath.Join(dir, filepath.FromSlash(rel))
+				testutil.FailErr(t, "prepare", os.MkdirAll(filepath.Dir(path), 0700))
+				testutil.FailErr(t, "source", os.WriteFile(path, []byte("answer = 42\n"), 0600))
+			}
+			for i := range n {
+				write(root, "src/pkg/"+strconv.Itoa(i)+".py")
+			}
+			write(root, "blocked/private.py")
+			write(peer, "peer.py")
+			boundary := testfixture.Boundary(t)
+			scope, err := boundary.CompileReadScope(t.Context(), root, tc.ProfileID())
+			testutil.FailErr(t, "scope", err)
+			filter := scope.Filter
+			visits := map[string]int{}
+			scope.Filter = func(rel string, dir bool) bool {
+				visits[rel]++
+				return rel != "blocked" && filter(rel, dir)
+			}
+			reads := map[string]int{}
+			ctx := tools.WithCommandReadObserver(t.Context(), func(_ context.Context, id, name string) error {
+				if id != "r1" {
+					t.Fatal("misattributed read", id)
+				}
+				reads[name]++
+				return nil
+			})
+			m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20})
+			testutil.FailErr(t, "budget", err)
+			owner := native.ExecutionRevisions{Boundary: boundary, Memory: m}
+			capture, closeReads := owner.InventorySources(tc, "r1")
+			defer closeReads()
+			view := &DatabaseView{Root: tc.Source.Roots[0], Tools: tc, Scope: scope, Boundary: boundary, Memory: m, Capture: capture}
+			defer view.Close()
+			for range 2 {
+				files, err := view.Files(ctx)
+				testutil.FailErr(t, "inventory", err)
+				if len(files) != n || docs.visits != 1 || len(reads) != n || visits["src"] != 1 || visits["src/pkg"] != 1 || visits["blocked/private.py"] != 0 {
+					t.Fatalf("unexpected visits=%v reads=%v editor=%d", visits, reads, docs.visits)
+				}
+				for _, file := range files {
+					if visits[file.Path] != 1 || reads[file.Path] != 1 || file != databaseFile(file.Path, "answer = 42\n") {
+						t.Fatalf("wrong capture %+v", file)
+					}
+				}
+			}
+			denied := func(ctx context.Context, path string) {
+				text, release, err := capture(ctx, path)
+				if err == nil || text != "" || release != nil {
+					t.Fatalf("capture retained denied path %s", path)
+				}
+			}
+			denied(ctx, filepath.Join(peer, "peer.py"))
+			path := filepath.Join(root, "src", "pkg", "0.py")
+			cancelled, cancel := context.WithCancel(ctx)
+			cancel()
+			denied(cancelled, path)
+			denied(tools.WithCommandReadObserver(ctx, func(context.Context, string, string) error { return graph.ErrRevoked }), path)
+			view.Close()
+			closeReads()
+			denied(ctx, path)
+			if m.InUse() != (toolcontract.ProgramMemoryUsage{}) {
+				t.Fatal("state retained", m.InUse())
+			}
+		})
 	}
 }

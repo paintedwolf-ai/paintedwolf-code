@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -255,7 +256,11 @@ func (e ExecutionRevisions) InventorySources(tc tools.ToolContext, rootID string
 		if err != nil {
 			return "", nil, err
 		}
-		revision := publishedSourceRevision(resolved, raw)
+		revision, err := publishedSourceRevision(resolved, raw)
+		if err != nil {
+			release()
+			return "", nil, err
+		}
 		source, err := e.decodeSource(ctx, tc, resolved, raw, revision, release)
 		if err != nil {
 			return "", nil, err
