@@ -157,7 +157,10 @@ func ForegroundNow(ctx context.Context) time.Time { return clockFor(ctx).now() }
 // ForegroundElapsed measures a stage admitted by ForegroundBudget.Begin,
 // including deadline setup but excluding idle time between stages.
 func ForegroundElapsed(ctx context.Context) time.Duration {
-	clock := clockFor(ctx)
+	clock, bound := ctx.Value(foregroundClockKey{}).(foregroundClock)
+	if !bound {
+		return 0
+	}
 	return clock.now().Sub(clock.started)
 }
 

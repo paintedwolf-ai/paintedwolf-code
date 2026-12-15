@@ -441,3 +441,33 @@ func TestForegroundAdmissionAcrossStages(t *testing.T) {
 		}
 	})
 }
+
+func TestForegroundAdmissionChargesDeadlineSetup(t *testing.T) {
+	if elapsed := sourcenav.ForegroundElapsed(t.Context()); elapsed != 0 {
+		t.Fatalf("unbound context charged %v", elapsed)
+	}
+	const setup = 3 * time.Millisecond
+	now := time.Now()
+	ctx := sourcenav.WithForegroundClock(t.Context(), func() time.Time { return now }, func(ctx context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
+		if !deadline.Equal(now.Add(setup)) {
+			t.Fatalf("deadline %v not pinned before setup", deadline)
+		}
+		now = now.Add(setup)
+		return context.WithCancel(ctx)
+	})
+	nav := guidance.SourceNavObservation{}
+	budget := sourcenav.ForegroundBudget{Total: setup}
+	stage, release, ok := budget.Begin(ctx, &nav)
+	if !ok {
+		t.Fatal("first stage refused")
+	}
+	nav.CaptureWorkElapsed = sourcenav.ForegroundElapsed(stage)
+	release()
+	if nav.CaptureWorkElapsed != setup || stage.Err() != context.Canceled {
+		t.Fatalf("charged %v, stage error %v", nav.CaptureWorkElapsed, stage.Err())
+	}
+	if _, cancel, admitted := budget.Begin(ctx, &nav); admitted {
+		cancel()
+		t.Fatal("deadline setup was charged twice as available time")
+	}
+}
