@@ -62,6 +62,10 @@ func (q *sessionNudgeQueue) push(n pendingLoopWake) {
 	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.pushLocked(n)
+}
+
+func (q *sessionNudgeQueue) pushLocked(n pendingLoopWake) {
 	if q.closed != "" {
 		n.ticket.Record(api.WakeStateDropped, q.closed, "", "")
 		return
@@ -191,21 +195,32 @@ func (q *sessionNudgeQueue) holdForRelease(d pendingLoopWake, holdReason api.Wak
 	q.held = append(q.held, d)
 }
 
-func (q *sessionNudgeQueue) drainHeld() []pendingLoopWake {
+// Move continuations straight to the ready queue so settlement cannot observe a gap.
+func (q *sessionNudgeQueue) release(batch *[]pendingLoopWake, reissue func(*pendingLoopWake)) ([]pendingLoopWake, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if len(q.held) == 0 {
-		return nil
+	items := *batch
+	*batch = nil
+	others := items[:0]
+	queued := false
+	for _, item := range items {
+		if reissue != nil {
+			reissue(&item)
+		}
+		if item.settlementContinuation {
+			q.pushLocked(item)
+			queued = true
+		} else {
+			others = append(others, item)
+		}
 	}
-	out := append([]pendingLoopWake(nil), q.held...)
-	q.held = nil
-	return out
+	return others, queued
 }
 
-// A held continuation still owns the pending turn until release.
-func (q *sessionNudgeQueue) hasHeldContinuation() bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
+func (q *sessionNudgeQueue) hasPendingLocked() bool {
+	if len(q.nudges) != 0 || len(q.deferred) != 0 {
+		return true
+	}
 	for _, wake := range q.held {
 		if wake.settlementContinuation {
 			return true
@@ -240,21 +255,4 @@ func (q *sessionNudgeQueue) removeRunningWorkerWakesForJob(jobID string) bool {
 	}
 	q.deferred = kept
 	return found
-}
-
-func (q *sessionNudgeQueue) drainDeferred() []pendingLoopWake {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if len(q.deferred) == 0 {
-		return nil
-	}
-	out := append([]pendingLoopWake(nil), q.deferred...)
-	q.deferred = nil
-	return out
-}
-
-func (q *sessionNudgeQueue) hasDeferred() bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return len(q.deferred) > 0
 }

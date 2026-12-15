@@ -378,16 +378,14 @@ func (l *Nudges) releaseHeldIfClear(ctx context.Context, sessionID string) {
 	}
 	l.Waits.clearStaleGenuineHoldSleep(ctx, sessionID)
 	q := l.sessionPendingQueue(sessionID)
-	if !q.hasHeld() {
-		return
-	}
-	held := q.drainHeld()
-	for _, item := range held {
+	held, _ := q.release(&q.held, func(item *pendingLoopWake) {
 		seq := l.nextSequence()
 		item.seq = seq
 		if l.outcomes != nil {
 			item.ticket = l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, string(item.wake))
 		}
+	})
+	for _, item := range held {
 		l.deliverNudge(ctx, sessionID, item)
 	}
 }
@@ -501,20 +499,14 @@ func (l *Nudges) HasPendingLoopWakes(sessionID string) bool {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
-	if _, draining := l.pendingDrain.Load(sessionID); draining {
-		return true
-	}
 	if _, ok := l.Deliveries.waitWinner(sessionID); ok {
 		return true
 	}
-	if _, ok := l.Pending(sessionID); ok {
-		return true
-	}
-	if l.hasReadRetryPending(sessionID) {
-		return true
-	}
 	q := l.sessionPendingQueue(sessionID)
-	return q.hasDeferred() || q.hasHeldContinuation()
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	_, draining := l.pendingDrain.Load(sessionID)
+	return draining || q.hasPendingLocked() || q.retry.hasPending()
 }
 func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDrain bool) {
 	if _, draining := l.pendingDrain.LoadOrStore(sessionID, struct{}{}); draining {
@@ -585,7 +577,11 @@ func (l *Nudges) flushDeferredNudges(ctx context.Context, sessionID string) {
 	if l == nil {
 		return
 	}
-	items := l.sessionPendingQueue(sessionID).drainDeferred()
+	q := l.sessionPendingQueue(sessionID)
+	items, queued := q.release(&q.deferred, nil)
+	if queued {
+		l.schedulePendingDrain(ctx, sessionID, true)
+	}
 	for _, d := range items {
 		l.deliverNudge(ctx, sessionID, d)
 	}

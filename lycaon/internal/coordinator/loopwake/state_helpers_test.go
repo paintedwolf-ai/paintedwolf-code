@@ -58,3 +58,9 @@ func evaluateForTest(l *Admission, ctx context.Context, sessionID string, wake a
 	state, reason, _ := l.decision(ctx, sessionID, dispatchWake)
 	return state == "" || reason == api.WakeReasonPromptActive, reason == api.WakeReasonPromptActive
 }
+
+func (q *sessionNudgeQueue) hasDeferred() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.deferred) > 0
+}

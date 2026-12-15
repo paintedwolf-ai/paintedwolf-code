@@ -809,7 +809,7 @@ func TestCaseC_UnknownStateUsesBoundedRecoveryAndSurfacesFailure(t *testing.T) {
 	)
 	testutil.AwaitClosed(t, "bounded read recovery exhausts and surfaces failure", exhaustedDone)
 	testutil.WaitFor(t, "read retry ownership drains after exhaustion", func() bool {
-		return !h.loop.Nudges.hasReadRetryPending(h.sessionID)
+		return !h.loop.Nudges.sessionPendingQueue(h.sessionID).retry.hasPending()
 	})
 	if h.loop.Nudges.readRetryArmed(h.sessionID) {
 		t.Fatal("read retry must not remain armed after exhaustion")
