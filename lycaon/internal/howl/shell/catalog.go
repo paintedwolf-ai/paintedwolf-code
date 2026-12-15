@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
-func (s *session) refresh(ctx context.Context, visible proof) error {
+func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 	if _, err := s.c.ExecContext(ctx, "DELETE FROM howl.investigations; DELETE FROM howl.investigation_sources"); err != nil {
 		return err
 	}
@@ -88,7 +88,7 @@ func (s *session) dot(ctx context.Context, line string) error {
 	if s.statements > MaxStatements {
 		return fail(BudgetExceeded, "statement count exceeded")
 	}
-	if err := s.leases["main"].Validate(ctx); err != nil {
+	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
 	if err := s.advancePrefix("dot", line, nil); err != nil {
@@ -134,7 +134,7 @@ func (s *session) dot(ctx context.Context, line string) error {
 	return nil
 }
 func (s *session) parameter(line string) error {
-	toks, _, err := sqlconn.Lex(s.c, line)
+	toks, _, err := sqlconn.Lex(s.store.c, line)
 	if err != nil {
 		return err
 	}
@@ -173,10 +173,10 @@ func (s *session) parameter(line string) error {
 func (s *session) list(ctx context.Context, cmd, pattern string) error {
 	var lines []string
 	combined := proof{}
-	for db := range s.policy.Schemas {
+	for db := range s.store.policy.Schemas {
 		// #nosec G202 -- quote escapes schema identifiers. LIKE patterns are bound.
 		query := "SELECT type,name,tbl_name,coalesce(sql,'') FROM " + quote(db) + ".sqlite_schema WHERE name LIKE ? OR tbl_name LIKE ? ORDER BY rowid"
-		rows, err := s.c.QueryContext(ctx, query, pattern, pattern)
+		rows, err := s.store.c.QueryContext(ctx, query, pattern, pattern)
 		if err != nil {
 			return err
 		}
@@ -189,14 +189,14 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 			if strings.HasPrefix(table, "howl_") || strings.HasPrefix(name, "sqlite_") {
 				continue
 			}
-			deps, err := s.objects(ctx, db, table)
+			deps, err := s.store.objects(ctx, db, table)
 			if err != nil {
 				if kind == "view" {
 					continue
 				}
 				return err
 			}
-			if err := s.authorize(ctx, deps); err != nil {
+			if err := s.store.authorize(ctx, deps); err != nil {
 				continue
 			}
 			combined.merge(deps)
@@ -213,7 +213,7 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 					lines = append(lines, name)
 				}
 			case ".schema":
-				if o := s.policy.Objects[table]; o.Kind == schema.Graph {
+				if o := s.store.policy.Objects[table]; o.Kind == schema.Graph {
 					ddl = o.SQL
 				}
 				if ddl != "" {

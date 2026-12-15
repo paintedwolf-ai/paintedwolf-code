@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/schema"
 )
 
-func (s *session) validateSchema(ctx context.Context, alias string) error {
+func (s *workspaceStore) validateSchema(ctx context.Context, alias string) error {
 	required := map[string]string{}
 	version, err := s.catalogVersion(ctx, alias)
 	if err != nil {

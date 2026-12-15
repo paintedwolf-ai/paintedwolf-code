@@ -25,7 +25,7 @@ type imageManifest struct {
 	Sources               []Source
 }
 
-func (s *session) withImage(ctx context.Context, b []byte, fn func(context.Context, *sql.Conn) error) (err error) {
+func (s *workspaceStore) withImage(ctx context.Context, b []byte, fn func(context.Context, *sql.Conn) error) (err error) {
 	if len(b) > ImageBytes {
 		return errors.New("transfer quota")
 	}
@@ -60,7 +60,7 @@ func (s *session) withImage(ctx context.Context, b []byte, fn func(context.Conte
 	return sqlconn.Meter(ctx, c, sqlconn.StorageDeadline, func(ctx context.Context) error { return fn(ctx, c) })
 }
 
-func (s *session) snapshotTable(ctx context.Context, name string) ([]byte, proof, error) {
+func (s *workspaceStore) snapshotTable(ctx context.Context, name string) ([]byte, proof, error) {
 	if s.policy.Reserved(name) {
 		return nil, nil, errors.New("protected table")
 	}

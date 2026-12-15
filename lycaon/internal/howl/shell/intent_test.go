@@ -112,7 +112,7 @@ func TestHistoricalRequestSelection(t *testing.T) {
 	invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE q AS SELECT snapshot_id FROM snapshot")
 	s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h}, mainPath, false)
 	testutil.FailErr(t, "open workspace", err)
-	if _, err := s.c.ExecContext(t.Context(), "UPDATE main.howl_objects SET evidence=replace(evidence,'pinned','prior') WHERE name='q'"); err != nil {
+	if _, err := s.store.c.ExecContext(t.Context(), "UPDATE main.howl_objects SET evidence=replace(evidence,'pinned','prior') WHERE name='q'"); err != nil {
 		testutil.FailErr(t, "exec context", err)
 	}
 	if err := s.close(t.Context()); err != nil {

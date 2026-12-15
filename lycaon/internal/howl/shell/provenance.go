@@ -56,14 +56,14 @@ func (p proof) roots(main string) []string {
 	}
 	return slices.Sorted(maps.Keys(ids))
 }
-func (s *session) authorize(ctx context.Context, p proof) error {
+func (s *workspaceStore) authorize(ctx context.Context, p proof) error {
 	return classify(UnknownObject, s.in.Broker.Guard(ctx, p.roots(s.leases["main"].RootID), func() error { return nil }))
 }
-func (s *session) objects(ctx context.Context, db, name string) (proof, error) {
+func (s *workspaceStore) objects(ctx context.Context, db, name string) (proof, error) {
 	return s.objectEvidence(ctx, db, name, true)
 }
 
-func (s *session) objectEvidence(ctx context.Context, db, name string, expand bool) (proof, error) {
+func (s *workspaceStore) objectEvidence(ctx context.Context, db, name string, expand bool) (proof, error) {
 	if db == "howl" {
 		return nil, nil
 	}
@@ -116,7 +116,7 @@ func (s *session) objectEvidence(ctx context.Context, db, name string, expand bo
 // Preparing all columns expands nested views through SQLite without
 // executing graph scans. Re-evaluate metadata privileges after a base table
 // acquires new provenance, even if no columns of this view are read.
-func (s *session) viewEvidence(ctx context.Context, db, name string, deps proof) error {
+func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps proof) error {
 	text := "SELECT * FROM " + quote(db) + "." + quote(name) + " LIMIT 0"
 	plan, err := s.policy.Compile(s.c, text, []string{"SELECT"})
 	if err != nil {
@@ -161,10 +161,10 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 	catalog, capabilities, plans := false, false, false
 	metadataOnly := p.Explain != 0 || strings.EqualFold(p.Tokens[0], "pragma")
 	if !metadataOnly && !p.DDL && len(p.Writes) == 0 {
-		s.tracing = &viewTrace{views: map[string]map[string]bool{}, graph: map[string]Source{}}
+		s.store.tracing = &viewTrace{views: map[string]map[string]bool{}, graph: map[string]Source{}}
 	}
 	for o := range reads {
-		if !metadataOnly && (o.DB == "howl" || o.DB == "") && s.policy.Objects["howl."+o.Name].Kind == schema.Catalog {
+		if !metadataOnly && (o.DB == "howl" || o.DB == "") && s.store.policy.Objects["howl."+o.Name].Kind == schema.Catalog {
 			switch o.Name {
 			case "edit_plans", "edit_hunks":
 				plans = true
@@ -177,9 +177,9 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 		if o.DB == "howl" {
 			continue
 		}
-		if s.policy.Objects[o.Name].Kind == schema.Graph {
+		if s.store.policy.Objects[o.Name].Kind == schema.Graph {
 			if metadataOnly {
-				for alias, l := range s.leases {
+				for alias, l := range s.store.leases {
 					if o.DB == "" || o.DB == alias {
 						deps.add(Source{Root: l.RootID, Relation: "workspace"})
 					}
@@ -189,11 +189,11 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 			demands[o.DB] = append(demands[o.DB], o.Name)
 			continue
 		}
-		for db := range s.policy.Schemas {
+		for db := range s.store.policy.Schemas {
 			if db == "howl" || o.DB != "" && o.DB != db {
 				continue
 			}
-			src, err := s.objects(ctx, db, o.Name)
+			src, err := s.store.objects(ctx, db, o.Name)
 			if err != nil {
 				return nil, err
 			}
@@ -204,22 +204,22 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 		demands["main"] = append(demands["main"], "snapshot")
 	}
 	if catalog || capabilities || plans {
-		s.tracing = nil
+		s.store.tracing = nil
 	}
-	if err := s.refreshEdits(ctx, capabilities, plans); err != nil {
+	if err := s.store.refreshEdits(ctx, capabilities, plans); err != nil {
 		return nil, err
 	}
 	if catalog {
-		if err := s.refresh(ctx, deps); err != nil {
+		if err := s.store.refresh(ctx, deps); err != nil {
 			return nil, err
 		}
 	}
-	if err := s.authorize(ctx, deps); err != nil {
+	if err := s.store.authorize(ctx, deps); err != nil {
 		return nil, err
 	}
 	scope := evidence.Recognize(p, s.bindings)
 	for alias, names := range demands {
-		lease := s.leases[alias]
+		lease := s.store.leases[alias]
 		if err := validLease(ctx, lease); err != nil {
 			return nil, err
 		}
@@ -231,7 +231,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 			cols := p.Reads[admit.Object{DB: alias, Name: name}]
 			why := evidence.Reason(data, name, cols, scope)
 			inputs := data.ID
-			if data.ContentDigest != "" && !s.policy.ReadOnly {
+			if data.ContentDigest != "" && !s.store.policy.ReadOnly {
 				inputs, err = s.module.EvidenceDigest(alias, name, cols)
 				if err != nil {
 					return nil, err
@@ -244,12 +244,12 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 			digest := fmt.Sprintf("%x", sha256.Sum256(body))
 			src := Source{lease.RootID, data.ID, name, why, digest}
 			deps.add(src)
-			if alias == "main" && s.tracing != nil {
-				s.tracing.graph[name] = src
+			if alias == "main" && s.store.tracing != nil {
+				s.store.tracing.graph[name] = src
 			}
 		}
 	}
-	if err := s.authorize(ctx, deps); err != nil {
+	if err := s.store.authorize(ctx, deps); err != nil {
 		return nil, err
 	}
 	return deps, nil
@@ -257,7 +257,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 
 // Reconcile DDL by actual post-statement names. SQLite rolls the private
 // metadata back with the user statement at every savepoint boundary.
-func (s *session) record(ctx context.Context, p *admit.Plan, deps proof) error {
+func (s *workspaceStore) record(ctx context.Context, p *admit.Plan, deps proof) error {
 	for _, db := range []string{"main", "temp"} {
 		written := map[string]bool{}
 		for o := range p.Writes {
@@ -346,7 +346,7 @@ type viewTrace struct {
 
 // Retain only live graph evidence belonging to the view. Reauthorize the
 // historical dependencies separately whenever its catalog row is read.
-func (s *session) retainViews() {
+func (s *workspaceStore) retainViews() {
 	if s.tracing == nil {
 		return
 	}

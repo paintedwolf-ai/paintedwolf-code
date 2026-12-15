@@ -13,7 +13,7 @@ func (c Commit) InputGenerations() map[string]int64 {
 	_ = json.Unmarshal([]byte(c.inputs), &out)
 	return out
 }
-func (s *session) inputGenerations(deps proof) map[string]int64 {
+func (s *workspaceStore) inputGenerations(deps proof) map[string]int64 {
 	v := map[string]int64{}
 	for _, id := range deps.roots(s.leases["main"].RootID) {
 		v[id] = -1
@@ -25,7 +25,7 @@ func (s *session) inputGenerations(deps proof) map[string]int64 {
 	}
 	return v
 }
-func (s *session) receiptInputs() (string, error) {
+func (s *workspaceStore) receiptInputs() (string, error) {
 	b, err := json.Marshal(s.inputGenerations(s.tx.deps))
 	return string(b), err
 }

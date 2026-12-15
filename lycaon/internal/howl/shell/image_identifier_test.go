@@ -15,7 +15,7 @@ func TestCopyValuesTreatsSchemaNamesAsIdentifiers(t *testing.T) {
 	const target = `dst" (v) VALUES(0); DELETE FROM sentinel; --`
 	const value = "'); DELETE FROM sentinel; --"
 	var s session
-	err := s.withImage(t.Context(), nil, func(ctx context.Context, c *sql.Conn) error {
+	err := s.store.withImage(t.Context(), nil, func(ctx context.Context, c *sql.Conn) error {
 		if _, err := c.ExecContext(ctx, `
 CREATE TABLE sentinel(n INTEGER);
 INSERT INTO sentinel VALUES(42);

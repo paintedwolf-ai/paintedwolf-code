@@ -45,7 +45,7 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	pending := s.deliverIntents(ctx)
+	pending := s.store.deliverIntents(ctx)
 	if err := s.checkDelivery(ctx); err != nil {
 		return s.result, errors.Join(err, pending)
 	}
@@ -83,14 +83,14 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	if s.statements > MaxStatements {
 		return fail(BudgetExceeded, "statement count exceeded")
 	}
-	if err := s.leases["main"].Validate(ctx); err != nil {
+	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
 	start := len(s.result.Evidence)
-	err := sqlconn.Meter(ctx, s.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
+	err := sqlconn.Meter(ctx, s.store.c, sqlconn.StatementDeadline, func(ctx context.Context) error {
 		switch admit.Fold(toks[0]) {
 		case "attach", "detach":
-			clear(s.evaluated)
+			clear(s.store.evaluated)
 			return s.attach(ctx, toks)
 		}
 		if db, query, err := metadataQuery(toks); err != nil {
@@ -99,12 +99,12 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return s.metadata(ctx, db, query)
 		}
 		before := s.module.Declarations()
-		p, err := s.policy.Compile(s.c, text, toks)
+		p, err := s.store.policy.Compile(s.store.c, text, toks)
 		// On first connect SQLite also authorizes primary key reads from the
 		// module's trusted schema declaration. Reprepare after declarations
 		// settle to distinguish those from actual SQL dependencies.
 		if err == nil && before != s.module.Declarations() {
-			p, err = s.policy.Compile(s.c, text, toks)
+			p, err = s.store.policy.Compile(s.store.c, text, toks)
 		}
 		if err != nil {
 			return prepareError(toks, err)
@@ -113,14 +113,14 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return err
 		}
 		if p.Control != "" {
-			clear(s.evaluated)
+			clear(s.store.evaluated)
 			return s.control(ctx, p)
 		}
 		s.module.Begin(ctx)
 		defer s.module.End()
-		defer func() { s.tracing = nil }()
+		defer func() { s.store.tracing = nil }()
 		if len(p.Writes) != 0 {
-			clear(s.evaluated)
+			clear(s.store.evaluated)
 		}
 		deps, err := s.dependencies(ctx, p)
 		if err != nil {
@@ -140,7 +140,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			return err
 		}
 		if p.Persistent() && !p.DDL && p.Intent == "" {
-			s.tx.affected += s.changes
+			s.store.tx.affected += s.changes
 		}
 		if p.Intent != "" {
 			if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
@@ -148,7 +148,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 			}
 		}
 		if p.Explain == 0 && len(p.Writes) != 0 {
-			if err := s.record(ctx, p, deps); err != nil {
+			if err := s.store.record(ctx, p, deps); err != nil {
 				return err
 			}
 		}
@@ -157,11 +157,11 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 				return err
 			}
 		}
-		s.retainViews()
+		s.store.retainViews()
 		s.result.Evidence = append(s.result.Evidence, deps.ordered()...)
 		if reason := deps.reason(); reason != "" {
 			s.result.Partial = true
-			fmt.Fprintf(s.in.Stderr, "partial %.120s; inspect SELECT * FROM coverage WHERE complete=0;\n", reason)
+			fmt.Fprintf(s.store.in.Stderr, "partial %.120s; inspect SELECT * FROM coverage WHERE complete=0;\n", reason)
 		}
 		return nil
 	})
@@ -172,26 +172,26 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 }
 
 func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err error) {
-	if err := sqlconn.Authorize(s.c, p.Check); err != nil {
+	if err := sqlconn.Authorize(s.store.c, p.Check); err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, sqlconn.Authorize(s.c, nil)) }()
+	defer func() { err = errors.Join(err, sqlconn.Authorize(s.store.c, nil)) }()
 	// Catalog writes and receipt inserts share this connection. Restore
 	// the user-visible SQLite counters before every user statement, even
 	// when it reads them through a view or inside another expression.
-	if err := sqlconn.Access(s.c, func(raw sqlconn.Control) error {
+	if err := sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
 		raw.RestoreStatementEffects(s.changes, s.rowID)
 		return nil
 	}); err != nil {
 		return err
 	}
 	defer func() {
-		err = errors.Join(err, sqlconn.Access(s.c, func(raw sqlconn.Control) error {
+		err = errors.Join(err, sqlconn.Access(s.store.c, func(raw sqlconn.Control) error {
 			s.changes, s.rowID = raw.StatementEffects()
 			return nil
 		}))
 	}()
-	rows, err := s.c.QueryContext(ctx, p.SQL, s.arguments...)
+	rows, err := s.store.c.QueryContext(ctx, p.SQL, s.arguments...)
 	if err != nil {
 		return err
 	}
@@ -205,12 +205,12 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	}
 	s.delivered += out.rows
 	if out.truncated {
-		s.tracing = nil
+		s.store.tracing = nil
 		if len(p.Writes) > 0 {
 			return errors.New("truncated write output")
 		}
 		s.result.Partial = true
-		fmt.Fprintln(s.in.Stderr, "output truncated")
+		fmt.Fprintln(s.store.in.Stderr, "output truncated")
 	}
 	return nil
 }
@@ -221,11 +221,11 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte) error {
 	if len(b) > maxOutput-s.bytes {
 		return fail(BudgetExceeded, "delivery limit exceeded")
 	}
-	if s.tx.dirty {
+	if s.store.tx.dirty {
 		return s.hold(ctx, deps, b)
 	}
 	var admitted []byte
-	err := s.in.Broker.Guard(ctx, deps.roots(s.leases["main"].RootID), func() error {
+	err := s.store.in.Broker.Guard(ctx, deps.roots(s.store.leases["main"].RootID), func() error {
 		admitted = bytes.Clone(b)
 		return nil
 	})
@@ -235,7 +235,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	n, err := s.in.Stdout.Write(admitted)
+	n, err := s.store.in.Stdout.Write(admitted)
 	s.bytes += n
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite

@@ -136,7 +136,7 @@ func TestCheckpointIdentity(t *testing.T) {
 		if mutation != "" {
 			s, err := openWorkspace(t.Context(), in, mainPath, false)
 			testutil.FailErr(t, "open workspace", err)
-			if _, err = s.c.ExecContext(t.Context(), "UPDATE main."+backupName("q")+" SET "+mutation+" WHERE rowid=1"); err != nil {
+			if _, err = s.store.c.ExecContext(t.Context(), "UPDATE main."+backupName("q")+" SET "+mutation+" WHERE rowid=1"); err != nil {
 				testutil.FailErr(t, "exec context", err)
 			}
 			if err := s.close(t.Context()); err != nil {

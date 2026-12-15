@@ -21,10 +21,10 @@ func TestCatalogMigration(t *testing.T) {
 			in := Invocation{Broker: h, Budget: h}
 			s, err := openWorkspace(ctx, in, mainPath, false)
 			testutil.FailErr(t, "open workspace", err)
-			path := s.leases["main"].Path
+			path := s.store.leases["main"].Path
 			// The previous catalog's tables are unchanged. Remove only the
 			// post-baseline addition, retaining the prior user data and receipt.
-			if _, err = s.c.ExecContext(ctx, "DROP TABLE main.howl_affected;PRAGMA main.user_version=0;"+tc.mutation); err != nil {
+			if _, err = s.store.c.ExecContext(ctx, "DROP TABLE main.howl_affected;PRAGMA main.user_version=0;"+tc.mutation); err != nil {
 				testutil.FailErr(t, "exec context", err)
 			}
 			if err = s.close(t.Context()); err != nil {

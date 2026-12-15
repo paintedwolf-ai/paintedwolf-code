@@ -13,7 +13,7 @@ import (
 const catalogVersion = 1
 const affectedSchema = "CREATE TABLE howl_affected(generation INTEGER PRIMARY KEY,rows INTEGER NOT NULL CHECK(rows>=0))"
 
-func (s *session) catalogVersion(ctx context.Context, alias string) (int, error) {
+func (s *workspaceStore) catalogVersion(ctx context.Context, alias string) (int, error) {
 	var version int
 	err := s.c.QueryRowContext(ctx, "PRAGMA "+quote(alias)+".user_version").Scan(&version)
 	if err != nil || version < 0 || version > catalogVersion {
@@ -26,7 +26,7 @@ func (s *session) catalogVersion(ctx context.Context, alias string) (int, error)
 // Recheck the previous generation under the writer. The rollback journal
 // retains the prior header and catalog until the entire validated upgrade
 // publishes. Reader opens and secondary databases never trigger upgrades.
-func (s *session) openCatalog(ctx context.Context) error {
+func (s *workspaceStore) openCatalog(ctx context.Context) error {
 	v, err := s.catalogVersion(ctx, "main")
 	if err != nil {
 		return err
@@ -71,7 +71,7 @@ func (s *session) openCatalog(ctx context.Context) error {
 	return nil
 }
 
-func (s *session) installCurrent(ctx context.Context, alias string) error {
+func (s *workspaceStore) installCurrent(ctx context.Context, alias string) error {
 	ddl := strings.Replace(affectedSchema, "CREATE TABLE ", "CREATE TABLE "+quote(alias)+".", 1)
 	if _, err := s.c.ExecContext(ctx, ddl); err != nil {
 		return err

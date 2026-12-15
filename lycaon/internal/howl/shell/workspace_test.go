@@ -76,7 +76,7 @@ func TestEmptyWorkspace(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open workspace readonly=%t: %v", ro, err)
 		}
-		if s.generations["main"] != 0 || s.policy.ReadOnly != ro {
+		if s.store.generations["main"] != 0 || s.store.policy.ReadOnly != ro {
 			t.Error("wrong starting state")
 		}
 		if err := s.close(t.Context()); err != nil {
@@ -96,9 +96,9 @@ func TestDamagedWorkspace(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
-		path := s.leases["main"].Path
+		path := s.store.leases["main"].Path
 		if fault == "changed" {
-			if _, err := s.c.ExecContext(ctx, "ALTER TABLE main.howl_objects ADD COLUMN extra TEXT"); err != nil {
+			if _, err := s.store.c.ExecContext(ctx, "ALTER TABLE main.howl_objects ADD COLUMN extra TEXT"); err != nil {
 				t.Fatalf("alter: %v", err)
 			}
 		}
@@ -187,7 +187,7 @@ func TestRefuseRecoveryAndLostProvenance(t *testing.T) {
 			if fault == "orphan proof" {
 				q = "DROP TABLE main.q"
 			}
-			if _, err := s.c.ExecContext(t.Context(), q); err != nil {
+			if _, err := s.store.c.ExecContext(t.Context(), q); err != nil {
 				testutil.FailErr(t, "exec context", err)
 			}
 			if err := s.close(t.Context()); err != nil {

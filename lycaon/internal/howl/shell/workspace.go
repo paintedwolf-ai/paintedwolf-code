@@ -17,12 +17,28 @@ import (
 	"modernc.org/sqlite"
 )
 
+// workspaceStore owns the SQLite connection, lease identities, generation
+// fences, and durable object provenance. Catalog and checkpoint operations
+// cannot reach the shell parser, cursor, output queue or command results.
+type workspaceStore struct {
+	tracing     *viewTrace
+	evaluated   map[string]proof
+	catalog     int
+	writer      func()
+	tx          transaction
+	in          Invocation
+	c           *sql.Conn
+	db          *sql.DB
+	driver      *sqlite.Driver
+	leases      map[string]*Lease
+	policy      admit.Policy
+	generations map[string]int64
+}
+
+// session adds the ephemeral execution and presentation state for one invocation.
 type session struct {
-	tracing                      *viewTrace
-	evaluated                    map[string]proof
+	store                        workspaceStore
 	prefix                       string
-	catalog                      int
-	writer                       func()
 	pending                      []pendingOutput
 	changes, rowID               int64
 	reader                       *Cursor
@@ -31,19 +47,10 @@ type session struct {
 	opts                         Options
 	bindings                     map[string]any
 	delivered, bytes, statements int
-	tx                           transaction
 	retired                      map[string]bool
-
-	in          Invocation
-	result      Result
-	c           *sql.Conn
-	db          *sql.DB
-	driver      *sqlite.Driver
-	module      *graphsql.Module
-	leases      map[string]*Lease
-	policy      admit.Policy
-	generations map[string]int64
-	release     func()
+	result                       Result
+	module                       *graphsql.Module
+	release                      func()
 }
 
 func privatePath(path string, readonly, create bool) (string, error) {
@@ -94,7 +101,10 @@ func openWorkspace(ctx context.Context, in Invocation, operand string, readonly 
 }
 func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (*session, error) {
 	var err error
-	s := &session{retired: map[string]bool{}, in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}}
+	s := &session{
+		retired: map[string]bool{},
+		store:   workspaceStore{in: in, driver: sqlite.NewPrivateDriver(), leases: map[string]*Lease{"main": main}, generations: map[string]int64{}},
+	}
 	ok := false
 	defer func() {
 		if !ok {
@@ -108,21 +118,21 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err != nil {
 		return nil, err
 	}
-	s.module, err = graphsql.Register(s.driver)
+	s.module, err = graphsql.Register(s.store.driver)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.module.Bind("main", main.RootID, main.Source, in.Budget); err != nil {
 		return nil, err
 	}
-	s.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}}
-	if err := s.openMain(ctx, main); err != nil {
+	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}}
+	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
 	ok = true
 	return s, nil
 }
-func (s *session) openMain(ctx context.Context, main *Lease) error {
+func (s *workspaceStore) openMain(ctx context.Context, main *Lease) error {
 	if main.Memory && (!main.New || !s.policy.ReadOnly) {
 		return errors.New("invalid memory-only lease")
 	}
@@ -165,15 +175,15 @@ func validLease(ctx context.Context, l *Lease) error {
 }
 func (s *session) closeConnection(ctx context.Context) error {
 	s.discard(0)
-	defer s.releaseWriter()
+	defer s.store.releaseWriter()
 	var err error
-	if s.c != nil {
-		if !s.autocommit() {
-			_, err = s.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+	if s.store.c != nil {
+		if !s.store.autocommit() {
+			_, err = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
 		}
-		err = errors.Join(err, s.c.Close(), s.db.Close())
+		err = errors.Join(err, s.store.c.Close(), s.store.db.Close())
 	}
-	s.driver.ReleasePrivateModules()
+	s.store.driver.ReleasePrivateModules()
 	if s.module != nil {
 		s.module.Close()
 	}
@@ -183,7 +193,7 @@ func (s *session) closeConnection(ctx context.Context) error {
 	}
 	return err
 }
-func (s *session) autocommit() bool {
+func (s *workspaceStore) autocommit() bool {
 	var auto bool
 	err := sqlconn.Access(s.c, func(c sqlconn.Control) error { auto = c.Autocommit(); return nil })
 	return err == nil && auto
@@ -196,7 +206,7 @@ CREATE TABLE howl_outbox(id TEXT NOT NULL PRIMARY KEY,payload TEXT NOT NULL);
 CREATE TABLE howl_commits(operation TEXT NOT NULL,ordinal INTEGER NOT NULL,generation INTEGER NOT NULL,partial INTEGER NOT NULL,binding TEXT NOT NULL,inputs TEXT NOT NULL,PRIMARY KEY(operation,ordinal));
 CREATE TABLE howl_objects(name TEXT COLLATE NOCASE NOT NULL PRIMARY KEY,kind TEXT NOT NULL,generation INTEGER NOT NULL,evidence TEXT NOT NULL);`
 
-func (s *session) initialize(ctx context.Context, bootstrap bool) error {
+func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	if err := sqlconn.Limits(s.c); err != nil {
 		return err
 	}
@@ -253,7 +263,7 @@ func (s *session) initialize(ctx context.Context, bootstrap bool) error {
 	}
 	return s.openCatalog(ctx)
 }
-func (s *session) create(ctx context.Context, objects []schema.Object) (err error) {
+func (s *workspaceStore) create(ctx context.Context, objects []schema.Object) (err error) {
 	if !s.policy.ReadOnly {
 		if err := s.acquireWriter(ctx); err != nil {
 			return err
@@ -284,7 +294,7 @@ func (s *session) create(ctx context.Context, objects []schema.Object) (err erro
 
 // createLayout is shared between the durable owner and transient read-only
 // schemas. Only host-owned DDL enters this path.
-func (s *session) createLayout(ctx context.Context, alias string, objects []schema.Object) error {
+func (s *workspaceStore) createLayout(ctx context.Context, alias string, objects []schema.Object) error {
 	qualify := func(ddl string) string {
 		for _, prefix := range []string{"CREATE TABLE ", "CREATE VIRTUAL TABLE ", "CREATE VIEW "} {
 			if rest, ok := strings.CutPrefix(ddl, prefix); ok {
@@ -316,7 +326,7 @@ func (s *session) createLayout(ctx context.Context, alias string, objects []sche
 	return err
 }
 
-func (s *session) identity(ctx context.Context, alias string) error {
+func (s *workspaceStore) identity(ctx context.Context, alias string) error {
 	var root, digest string
 	var gen int64
 	err := s.c.QueryRowContext(ctx, "SELECT root,digest,generation FROM "+quote(alias)+".howl_owner WHERE id=1").Scan(&root, &digest, &gen)
@@ -332,7 +342,7 @@ func (s *session) identity(ctx context.Context, alias string) error {
 
 func (s *session) close(ctx context.Context) error {
 	err := s.closeConnection(ctx)
-	for _, lease := range s.leases {
+	for _, lease := range s.store.leases {
 		err = errors.Join(err, lease.Close())
 	}
 	return err

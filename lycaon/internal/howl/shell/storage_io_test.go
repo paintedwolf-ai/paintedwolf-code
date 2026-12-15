@@ -20,7 +20,7 @@ type pageWork struct {
 
 func pages(t *testing.T, s *session) (p pageWork) {
 	t.Helper()
-	err := s.c.Raw(func(conn any) error {
+	err := s.store.c.Raw(func(conn any) error {
 		status := conn.(sqlite.DBStatus)
 		var err error
 		if p.misses, _, err = status.Status(sqlite.DBStatusCacheMiss, true); err != nil {

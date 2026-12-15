@@ -12,7 +12,7 @@ var ErrQuota = errors.New("workspace storage limit")
 
 // publish performs all page growth checks after recording the receipt. Read-
 // only bootstrap uses a private memory database, never a persistent callback.
-func (s *session) publish(ctx context.Context, ids []string, commit func() error) error {
+func (s *workspaceStore) publish(ctx context.Context, ids []string, commit func() error) error {
 	if s.policy.ReadOnly {
 		return s.in.Broker.Guard(ctx, ids, commit)
 	}
@@ -33,7 +33,7 @@ func (s *session) publish(ctx context.Context, ids []string, commit func() error
 	return s.in.Broker.Guard(ctx, ids, func() error { return l.Publish(ctx, page*count, commit) })
 }
 
-func (s *session) acquireWriter(ctx context.Context) error {
+func (s *workspaceStore) acquireWriter(ctx context.Context) error {
 	if s.writer != nil {
 		return ctx.Err()
 	}
@@ -54,7 +54,7 @@ func (s *session) acquireWriter(ctx context.Context) error {
 	s.writer = release
 	return nil
 }
-func (s *session) releaseWriter() {
+func (s *workspaceStore) releaseWriter() {
 	if s.writer != nil {
 		s.writer()
 		s.writer = nil

@@ -17,10 +17,10 @@ import (
 // Requests are a statement-local collection point. Only the typed outbox is
 // durable. A savepoint rolls both objects back through SQLite itself.
 func (s *session) stageIntent(ctx context.Context, table string, deps proof) error {
-	if s.in.Previews == nil {
+	if s.store.in.Previews == nil {
 		return errors.New("preview service unavailable")
 	}
-	intent := relation.Intent{Origin: s.in.Origin, RootID: s.leases["main"].RootID, OperationID: s.in.OperationID, Ordinal: len(s.result.Commits) + 1, Statement: s.statements}
+	intent := relation.Intent{Origin: s.store.in.Origin, RootID: s.store.leases["main"].RootID, OperationID: s.store.in.OperationID, Ordinal: len(s.result.Commits) + 1, Statement: s.statements}
 	for _, src := range deps {
 		if src.Root != intent.RootID || src.Reason != "" {
 			return errors.New("request requires a complete single-root selection")
@@ -41,7 +41,7 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 		}
 	}
 	// #nosec G202 -- quote escapes table names and any values use placeholders.
-	rows, err := s.c.QueryContext(ctx, "SELECT * FROM main."+quote(table)+" ORDER BY rowid")
+	rows, err := s.store.c.QueryContext(ctx, "SELECT * FROM main."+quote(table)+" ORDER BY rowid")
 	if err != nil {
 		return err
 	}
@@ -49,7 +49,7 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 	sites := map[string]bool{}
 	for rows.Next() {
 		var values [4]any
-		n := len(s.policy.Objects[table].Columns)
+		n := len(s.store.policy.Objects[table].Columns)
 		if n != 3 && n != 4 {
 			return errors.New("unexpected request schema")
 		}
@@ -91,27 +91,27 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 		return err
 	}
 	if intent.Rename == nil && len(intent.Retarget) == 0 {
-		fmt.Fprintln(s.in.Stderr, "empty edit selection, no preview queued")
+		fmt.Fprintln(s.store.in.Stderr, "empty edit selection, no preview queued")
 		return nil
 	}
 	// #nosec G202 -- quote escapes table names and any values use placeholders.
-	if _, err := s.c.ExecContext(ctx, "DELETE FROM main."+quote(table)); err != nil {
+	if _, err := s.store.c.ExecContext(ctx, "DELETE FROM main."+quote(table)); err != nil {
 		return err
 	}
 	id, payload, err := intent.Outbox()
 	if err != nil {
 		return err
 	}
-	if _, err = s.c.ExecContext(ctx, "INSERT INTO main.howl_outbox VALUES(?,?)", id, string(payload)); err != nil {
+	if _, err = s.store.c.ExecContext(ctx, "INSERT INTO main.howl_outbox VALUES(?,?)", id, string(payload)); err != nil {
 		return err
 	}
-	s.tx.mark(deps)
+	s.store.tx.mark(deps)
 	return nil
 }
 
 // Drain only after a durable commit or on a writable reopen. A crash between
 // enqueue and deletion is safe because the host deduplicates by PlanID.
-func (s *session) deliverIntents(ctx context.Context) error {
+func (s *workspaceStore) deliverIntents(ctx context.Context) error {
 	if s.policy.ReadOnly || s.in.Previews == nil {
 		return nil
 	}
@@ -156,7 +156,7 @@ func (s *session) deliverIntents(ctx context.Context) error {
 	}
 }
 
-func (s *session) refreshEdits(ctx context.Context, capabilities, plans bool) error {
+func (s *workspaceStore) refreshEdits(ctx context.Context, capabilities, plans bool) error {
 	if capabilities {
 		planner, ok := s.leases["main"].Source.(relation.Planner)
 		if !ok {
@@ -190,7 +190,7 @@ func (s *session) refreshEdits(ctx context.Context, capabilities, plans bool) er
 	}
 	return nil
 }
-func (s *session) fillCatalog(ctx context.Context, name string, rows [][]driver.Value) error {
+func (s *workspaceStore) fillCatalog(ctx context.Context, name string, rows [][]driver.Value) error {
 	o := s.policy.Objects["howl."+name]
 	if err := o.Validate(ctx, rows); err != nil {
 		return err

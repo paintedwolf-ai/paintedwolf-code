@@ -13,7 +13,7 @@ import (
 
 // Keep the first preimage per affected table in the current publication.
 // SQLite rolls this change back with the user's effects, including savepoints.
-func (s *session) checkpoint(ctx context.Context, w Write) error {
+func (s *workspaceStore) checkpoint(ctx context.Context, w Write) error {
 	generation := w.Generation + 1
 	if err := s.clearCheckpoints(ctx, generation); err != nil {
 		return err
@@ -43,20 +43,20 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 		if err := s.checkDelivery(ctx); err != nil {
 			return err
 		}
-		if expectedGeneration != s.generations["main"] {
+		if expectedGeneration != s.store.generations["main"] {
 			return errors.New("stale restore request")
 		}
-		if err := s.acquireWriter(ctx); err != nil {
+		if err := s.store.acquireWriter(ctx); err != nil {
 			return err
 		}
-		if _, err := s.c.ExecContext(ctx, "PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE"); err != nil {
+		if _, err := s.store.c.ExecContext(ctx, "PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE"); err != nil {
 			return err
 		}
-		if err := s.pin(ctx); err != nil {
+		if err := s.store.pin(ctx); err != nil {
 			return err
 		}
-		w := Write{Destructive: true, RootID: s.leases["main"].RootID, Generation: expectedGeneration, PriorRows: map[string]int64{}}
-		rows, err := s.c.QueryContext(ctx, "SELECT name,generation,digest FROM main.howl_checkpoint ORDER BY name")
+		w := Write{Destructive: true, RootID: s.store.leases["main"].RootID, Generation: expectedGeneration, PriorRows: map[string]int64{}}
+		rows, err := s.store.c.QueryContext(ctx, "SELECT name,generation,digest FROM main.howl_checkpoint ORDER BY name")
 		if err != nil {
 			return err
 		}
@@ -69,24 +69,24 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 			if err := rows.Scan(&name, &generation, &digest); err != nil {
 				return err
 			}
-			if s.policy.Reserved(name) || generation > expectedGeneration || generation < 1 {
+			if s.store.policy.Reserved(name) || generation > expectedGeneration || generation < 1 {
 				return errors.New("invalid checkpoint")
 			}
-			deps, err := s.objects(ctx, "main", name)
+			deps, err := s.store.objects(ctx, "main", name)
 			if err != nil {
 				return err
 			}
-			if err := s.authorize(ctx, deps); err != nil {
+			if err := s.store.authorize(ctx, deps); err != nil {
 				return err
 			}
-			s.tx.mark(deps)
+			s.store.tx.mark(deps)
 			var exists bool
-			if err := s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE AND type='table')", name).Scan(&exists); err != nil {
+			if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE AND type='table')", name).Scan(&exists); err != nil {
 				return err
 			}
 			if exists {
 				var n int64
-				if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main."+quote(name)).Scan(&n); err != nil {
+				if err := s.store.c.QueryRowContext(ctx, "SELECT count(*) FROM main."+quote(name)).Scan(&n); err != nil {
 					return err
 				}
 				w.PriorRows[name] = n
@@ -109,7 +109,7 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 		}
 		// A previously granted decision only. An interactive review must
 		// reject the current call and retry under a new generation check.
-		w.Sources = s.tx.deps.ordered()
+		w.Sources = s.store.tx.deps.ordered()
 		if err := s.approve(ctx, w); err != nil {
 			return err
 		}
@@ -121,13 +121,13 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 		// Check the entire restored set before publication. Suppress cascades
 		// only on this dedicated restore connection while replacing tables.
 		var invalid bool
-		if err := s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&invalid); err != nil {
+		if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&invalid); err != nil {
 			return err
 		}
 		if invalid {
 			return errors.New("inconsistent restored constraints")
 		}
-		if err := s.clearCheckpoints(ctx, -1); err != nil {
+		if err := s.store.clearCheckpoints(ctx, -1); err != nil {
 			return err
 		}
 		return s.finish(ctx, "COMMIT")
@@ -138,23 +138,23 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	var descriptor string
 	var generation int64
 	var columns int
-	if err := s.c.QueryRowContext(ctx, "SELECT generation,columns,descriptor FROM main.howl_checkpoint WHERE name=?", name).Scan(&generation, &columns, &descriptor); err != nil {
+	if err := s.store.c.QueryRowContext(ctx, "SELECT generation,columns,descriptor FROM main.howl_checkpoint WHERE name=?", name).Scan(&generation, &columns, &descriptor); err != nil {
 		return err
 	}
 	var m preimage
-	if json.Unmarshal([]byte(descriptor), &m) != nil || m.Generation != generation || m.Root != s.leases["main"].RootID || admit.Fold(m.Table) != admit.Fold(name) {
+	if json.Unmarshal([]byte(descriptor), &m) != nil || m.Generation != generation || m.Root != s.store.leases["main"].RootID || admit.Fold(m.Table) != admit.Fold(name) {
 		return fail(Recovery, "invalid checkpoint")
 	}
 	deps := proof{}
 	for _, src := range m.Sources {
 		deps.add(src)
 	}
-	if err := s.authorize(ctx, deps); err != nil {
+	if err := s.store.authorize(ctx, deps); err != nil {
 		return err
 	}
 	if !apply {
-		s.tx.mark(deps)
-		got, err := s.preimageDigest(ctx, name, descriptor, columns, m.Rows)
+		s.store.tx.mark(deps)
+		got, err := s.store.preimageDigest(ctx, name, descriptor, columns, m.Rows)
 		if err != nil {
 			return err
 		}
@@ -165,11 +165,11 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	}
 	// #nosec G202 -- quote escapes object and stored column names. Backup names use fixed hex digits.
 	text := "DROP TABLE IF EXISTS main." + quote(name)
-	toks, _, err := sqlconn.Lex(s.c, text)
+	toks, _, err := sqlconn.Lex(s.store.c, text)
 	if err != nil {
 		return err
 	}
-	plan, err := s.policy.Compile(s.c, text, toks)
+	plan, err := s.store.policy.Compile(s.store.c, text, toks)
 	if err != nil {
 		return err
 	}
@@ -178,26 +178,26 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 			return errors.New("checkpoint would change dependent objects")
 		}
 	}
-	if err := sqlconn.Authorize(s.c, plan.Check); err != nil {
+	if err := sqlconn.Authorize(s.store.c, plan.Check); err != nil {
 		return err
 	}
-	_, step := s.c.ExecContext(ctx, text)
-	if err := errors.Join(step, sqlconn.Authorize(s.c, nil)); err != nil {
+	_, step := s.store.c.ExecContext(ctx, text)
+	if err := errors.Join(step, sqlconn.Authorize(s.store.c, nil)); err != nil {
 		return err
 	}
-	if err := s.record(ctx, plan, deps); err != nil {
+	if err := s.store.record(ctx, plan, deps); err != nil {
 		return err
 	}
-	created, err := createTable(ctx, s.c, m.Table, s.policy, m.DDL)
+	created, err := createTable(ctx, s.store.c, m.Table, s.store.policy, m.DDL)
 	if err != nil {
 		return err
 	}
-	cols, err := storedColumns(ctx, s.c, m.Table)
+	cols, err := storedColumns(ctx, s.store.c, m.Table)
 	if err != nil {
 		return err
 	}
 	// #nosec G202 -- quote escapes object and stored column names. Backup names use fixed hex digits.
-	r, err := s.c.ExecContext(ctx, "INSERT INTO main."+quote(m.Table)+"("+strings.Join(cols, ",")+") SELECT * FROM main."+backupName(name))
+	r, err := s.store.c.ExecContext(ctx, "INSERT INTO main."+quote(m.Table)+"("+strings.Join(cols, ",")+") SELECT * FROM main."+backupName(name))
 	if err != nil {
 		return err
 	}
@@ -205,12 +205,12 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 		return fail(Recovery, "incomplete restored table")
 	}
 	if m.Sequence.Valid {
-		if _, err := s.c.ExecContext(ctx, "UPDATE main.sqlite_sequence SET seq=? WHERE name=?", m.Sequence.Int64, m.Table); err != nil {
+		if _, err := s.store.c.ExecContext(ctx, "UPDATE main.sqlite_sequence SET seq=? WHERE name=?", m.Sequence.Int64, m.Table); err != nil {
 			return err
 		}
 	}
-	s.tx.mark(deps)
+	s.store.tx.mark(deps)
 	s.result.Partial = s.result.Partial || deps.reason() != ""
 	s.result.Evidence = append(s.result.Evidence, deps.ordered()...)
-	return s.record(ctx, created, deps)
+	return s.store.record(ctx, created, deps)
 }

@@ -40,35 +40,35 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 			err = errors.Join(err, e)
 		}
 	}()
-	if source.leases["main"].RootID != h.SourceRoot || source.policy.Reserved(h.Table) {
+	if source.store.leases["main"].RootID != h.SourceRoot || source.store.policy.Reserved(h.Table) {
 		return out, fail(UnknownObject, "unavailable input")
 	}
-	err = sqlconn.Meter(ctx, source.c, sqlconn.StorageDeadline, func(ctx context.Context) error {
-		if _, e := source.c.ExecContext(ctx, "BEGIN"); e != nil {
+	err = sqlconn.Meter(ctx, source.store.c, sqlconn.StorageDeadline, func(ctx context.Context) error {
+		if _, e := source.store.c.ExecContext(ctx, "BEGIN"); e != nil {
 			return e
 		}
-		if e := source.pin(ctx); e != nil {
+		if e := source.store.pin(ctx); e != nil {
 			return e
 		}
-		if h.SourceGeneration != source.generations["main"] {
+		if h.SourceGeneration != source.store.generations["main"] {
 			return fail(Stale, "input generation changed")
 		}
-		deps, e := source.objects(ctx, "main", h.Table)
+		deps, e := source.store.objects(ctx, "main", h.Table)
 		if e != nil {
 			return e
 		}
-		if e := source.authorize(ctx, deps); e != nil {
+		if e := source.store.authorize(ctx, deps); e != nil {
 			return e
 		}
 		var name string
-		if e := source.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", h.Table).Scan(&name); e != nil {
+		if e := source.store.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", h.Table).Scan(&name); e != nil {
 			return fail(UnknownObject, "unknown input")
 		}
 		target := h.As
 		if target == "" {
 			target = name
 		}
-		if source.policy.Reserved(target) || strings.ContainsRune(target, 0) || len(target) > 1024 {
+		if source.store.policy.Reserved(target) || strings.ContainsRune(target, 0) || len(target) > 1024 {
 			return fail(Admission, "invalid destination")
 		}
 		projected := proof{}
@@ -90,26 +90,26 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 		// independent schema image is retired before admission of the writer.
 		var renamed []declaration
 		if target != name {
-			renamed, e = source.renamedLayout(ctx, name, target, stamp)
+			renamed, e = source.store.renamedLayout(ctx, name, target, stamp)
 			if e != nil {
 				return e
 			}
 		}
 		out, e = runTransfer(ctx, to, func(ctx context.Context, dest *session) error {
-			if dest.leases["main"].RootID != h.DestinationRoot {
+			if dest.store.leases["main"].RootID != h.DestinationRoot {
 				return fail(Admission, "wrong destination")
 			}
 			if e := dest.checkDelivery(ctx); e != nil {
 				return e
 			}
-			if dest.generations["main"] != h.DestinationGeneration {
+			if dest.store.generations["main"] != h.DestinationGeneration {
 				return fail(Stale, "destination changed")
 			}
-			if e := dest.authorize(ctx, projected); e != nil {
+			if e := dest.store.authorize(ctx, projected); e != nil {
 				return e
 			}
 			var collision bool
-			if e := dest.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", target).Scan(&collision); e != nil {
+			if e := dest.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", target).Scan(&collision); e != nil {
 				return e
 			}
 			if collision {
@@ -120,9 +120,9 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 				return e
 			}
 			if target != name {
-				plan, e := createTable(ctx, dest.c, target, dest.policy, renamed)
+				plan, e := createTable(ctx, dest.store.c, target, dest.store.policy, renamed)
 				if e == nil {
-					e = copyValues(ctx, source.c, dest.c, name, target)
+					e = copyValues(ctx, source.store.c, dest.store.c, name, target)
 				}
 				if e != nil {
 					return e
@@ -130,7 +130,7 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 				if e := dest.recordTransfer(ctx, plan, projected); e != nil {
 					return e
 				}
-			} else if e := dest.restoreImage(ctx, source.c, imageManifest{Table: name}, projected); e != nil {
+			} else if e := dest.restoreImage(ctx, source.store.c, imageManifest{Table: name}, projected); e != nil {
 				return e
 			}
 			return dest.finish(ctx, "COMMIT")

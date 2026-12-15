@@ -135,7 +135,7 @@ func (b *batch) run(ctx context.Context, s *session) error {
 func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 	text := b.text.String()
 	b.lexed += len(text)
-	toks, complete, err := sqlconn.Lex(s.c, text)
+	toks, complete, err := sqlconn.Lex(s.store.c, text)
 	if err != nil {
 		return err
 	}

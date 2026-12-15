@@ -62,14 +62,14 @@ func inspect(ctx context.Context, in Invocation, names *[]string) (out Metadata,
 	if err != nil {
 		return out, diagnostic{err}
 	}
-	defer settle(s.closeConnection)
-	err = s.inspect(ctx, &out, names)
+	defer settle(func() error { return s.closeConnection(ctx) })
+	err = s.store.inspect(ctx, &out, names)
 	if err != nil {
 		return Metadata{}, diagnostic{err}
 	}
 	return out, nil
 }
-func (s *session) inspect(ctx context.Context, out *Metadata, names *[]string) error {
+func (s *workspaceStore) inspect(ctx context.Context, out *Metadata, names *[]string) error {
 	if _, err := s.c.ExecContext(ctx, "BEGIN"); err != nil {
 		return err
 	}

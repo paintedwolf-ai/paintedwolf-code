@@ -32,7 +32,7 @@ func backupDDL(name string, n int) string {
 	return "CREATE TABLE " + backupName(name) + "(" + strings.Join(cols, ",") + ")"
 }
 
-func (s *session) checkpointLayout(ctx context.Context, db string, required map[string]string) error {
+func (s *workspaceStore) checkpointLayout(ctx context.Context, db string, required map[string]string) error {
 	// #nosec G202 -- quote escapes schema and stored names. Backup names are hex and rowid aliases are fixed.
 	rows, err := s.c.QueryContext(ctx, "SELECT name,columns FROM "+quote(db)+".howl_checkpoint")
 	if err != nil {
@@ -55,7 +55,7 @@ func (s *session) checkpointLayout(ctx context.Context, db string, required map[
 	return rows.Err()
 }
 
-func (s *session) clearCheckpoints(ctx context.Context, except int64) error {
+func (s *workspaceStore) clearCheckpoints(ctx context.Context, except int64) error {
 	rows, err := s.c.QueryContext(ctx, "SELECT name FROM main.howl_checkpoint WHERE generation<>?", except)
 	if err != nil {
 		return err
@@ -81,7 +81,7 @@ func (s *session) clearCheckpoints(ctx context.Context, except int64) error {
 	return err
 }
 
-func (s *session) capture(ctx context.Context, name string, generation, rowCount int64) error {
+func (s *workspaceStore) capture(ctx context.Context, name string, generation, rowCount int64) error {
 	deps, err := s.objects(ctx, "main", name)
 	if err != nil {
 		return err

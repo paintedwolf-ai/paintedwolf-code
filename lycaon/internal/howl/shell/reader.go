@@ -47,7 +47,7 @@ func OpenReader(ctx context.Context, in Invocation) (*Reader, error) {
 	if err != nil {
 		return nil, diagnostic{err}
 	}
-	if err = sqlconn.LimitRows(s.c, ReaderRowLimit); err != nil {
+	if err = sqlconn.LimitRows(s.store.c, ReaderRowLimit); err != nil {
 		return nil, diagnostic{errors.Join(err, s.close(ctx))}
 	}
 	child, cancel := context.WithCancel(ctx)
@@ -69,7 +69,7 @@ func (r *Reader) Close() error {
 		}
 		r.active = nil
 	}
-	err = errors.Join(err, r.s.leases["main"].Validate(r.parent), r.s.close(r.parent))
+	err = errors.Join(err, r.s.store.leases["main"].Validate(r.parent), r.s.close(r.parent))
 	r.s = nil
 	if err != nil {
 		return diagnostic{err}
@@ -95,7 +95,7 @@ func (r *Reader) attachment(operand, alias string, add bool) error {
 	}
 	defer func() { r.s.bindings = nil }()
 	if err := r.s.statement(r.ctx, "", toks); err != nil {
-		if add && r.s.leases[alias] != nil && !r.s.policy.Schemas[alias] {
+		if add && r.s.store.leases[alias] != nil && !r.s.store.policy.Schemas[alias] {
 			r.cancel()
 		}
 		return diagnostic{err}
@@ -176,7 +176,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	if len(text) > sqlconn.MaxSQL {
 		return nil, fail(BudgetExceeded, "oversized SQL")
 	}
-	toks, _, err := sqlconn.Lex(r.s.c, text)
+	toks, _, err := sqlconn.Lex(r.s.store.c, text)
 	if err != nil || len(toks) == 0 {
 		return nil, fail(Syntax, "invalid SQL")
 	}
@@ -184,7 +184,7 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	case "attach", "detach", ".", ";":
 		return nil, fail(Unsupported, "unsupported reader operation")
 	}
-	cur := &Cursor{owner: r, broker: r.s.in.Broker, roots: []string{r.s.leases["main"].RootID}, ready: make(chan struct{}), next: make(chan struct{}), row: make(chan []any), stop: make(chan struct{}), done: make(chan struct{})}
+	cur := &Cursor{owner: r, broker: r.s.store.in.Broker, roots: []string{r.s.store.leases["main"].RootID}, ready: make(chan struct{}), next: make(chan struct{}), row: make(chan []any), stop: make(chan struct{}), done: make(chan struct{})}
 	r.active = cur
 	go func() {
 		defer close(cur.done)
@@ -223,14 +223,14 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		return rows.Err()
 	}
 	c.Columns = cols
-	c.roots = deps.roots(c.owner.s.leases["main"].RootID)
+	c.roots = deps.roots(c.owner.s.store.leases["main"].RootID)
 	close(c.ready)
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-c.stop:
-			c.owner.s.tracing = nil
+			c.owner.s.store.tracing = nil
 			return nil
 		case <-c.next:
 		}
@@ -252,7 +252,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		if err := rows.Scan(args...); err != nil {
 			return err
 		}
-		if err := s.authorize(ctx, deps); err != nil {
+		if err := s.store.authorize(ctx, deps); err != nil {
 			return err
 		}
 		s.delivered++
@@ -260,7 +260,7 @@ func (c *Cursor) consume(ctx context.Context, rows *sql.Rows, deps proof) error 
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-c.stop:
-			c.owner.s.tracing = nil
+			c.owner.s.store.tracing = nil
 			return nil
 		case c.row <- values:
 		}

@@ -13,7 +13,7 @@ import (
 
 // Ask SQLite to rewrite a schema-only copy, including quoted self-references,
 // generated columns and partial indexes. Stream the real values just once.
-func (s *session) renamedLayout(ctx context.Context, old, target, stamp string) ([]declaration, error) {
+func (s *workspaceStore) renamedLayout(ctx context.Context, old, target, stamp string) ([]declaration, error) {
 	release, err := s.in.Budget.Reserve(ctx, s.leases["main"].RootID, 2*ImageBytes)
 	if err != nil {
 		return nil, err

@@ -53,25 +53,25 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 		return t, errors.New("missing export authority")
 	}
 	_, err := runTransfer(ctx, in, func(ctx context.Context, s *session) error {
-		if _, err := s.c.ExecContext(ctx, "BEGIN"); err != nil {
+		if _, err := s.store.c.ExecContext(ctx, "BEGIN"); err != nil {
 			return err
 		}
-		if err := s.pin(ctx); err != nil {
+		if err := s.store.pin(ctx); err != nil {
 			return err
 		}
-		release, err := in.Budget.Reserve(ctx, s.leases["main"].RootID, 3*ImageBytes)
+		release, err := in.Budget.Reserve(ctx, s.store.leases["main"].RootID, 3*ImageBytes)
 		if err != nil {
 			return err
 		}
 		defer release()
-		b, deps, err := s.snapshotTable(ctx, table)
+		b, deps, err := s.store.snapshotTable(ctx, table)
 		if err != nil {
 			return err
 		}
-		if _, err := s.c.ExecContext(ctx, "COMMIT"); err != nil {
+		if _, err := s.store.c.ExecContext(ctx, "COMMIT"); err != nil {
 			return err
 		}
-		t = Transfer{Sources: deps.ordered(), RootID: s.leases["main"].RootID, Table: table, Generation: s.generations["main"]}
+		t = Transfer{Sources: deps.ordered(), RootID: s.store.leases["main"].RootID, Table: table, Generation: s.store.generations["main"]}
 		t.Tag, err = transferTag(t, b, key)
 		if err != nil {
 			return err
@@ -80,7 +80,7 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 			return err
 		}
 		for len(b) > 0 {
-			if err := s.authorize(ctx, deps); err != nil {
+			if err := s.store.authorize(ctx, deps); err != nil {
 				return err
 			}
 			n := min(32<<10, len(b))
@@ -93,7 +93,7 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 			}
 			b = b[n:]
 		}
-		return s.authorize(ctx, deps)
+		return s.store.authorize(ctx, deps)
 	})
 	if err != nil {
 		return Transfer{}, err
@@ -111,10 +111,10 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 		if err := s.checkDelivery(ctx); err != nil {
 			return err
 		}
-		if s.generations["main"] != expectedGeneration {
+		if s.store.generations["main"] != expectedGeneration {
 			return errors.New("stale import generation")
 		}
-		release, err := in.Budget.Reserve(ctx, s.leases["main"].RootID, ImageBytes+1)
+		release, err := in.Budget.Reserve(ctx, s.store.leases["main"].RootID, ImageBytes+1)
 		if err != nil {
 			return err
 		}
@@ -128,17 +128,17 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 		if !t.Verified(b, key) {
 			return errors.New("unverified transfer")
 		}
-		if s.policy.Reserved(t.Table) {
+		if s.store.policy.Reserved(t.Table) {
 			return errors.New("reserved destination")
 		}
 		p := &admit.Plan{SQL: "IMPORT " + quote(t.Table) + " " + t.Tag, Writes: map[admit.Object]bool{{DB: "main", Name: admit.Fold(t.Table)}: true}}
-		releaseImage, err := in.Budget.Reserve(ctx, s.leases["main"].RootID, int64(2*len(b)))
+		releaseImage, err := in.Budget.Reserve(ctx, s.store.leases["main"].RootID, int64(2*len(b)))
 		if err != nil {
 			return err
 		}
 		defer releaseImage()
-		if err := s.withImage(ctx, b, func(ctx context.Context, c *sql.Conn) error {
-			m, deps, err := s.readManifest(ctx, c)
+		if err := s.store.withImage(ctx, b, func(ctx context.Context, c *sql.Conn) error {
+			m, deps, err := s.store.readManifest(ctx, c)
 			if err != nil {
 				return err
 			}
@@ -146,7 +146,7 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 				return errors.New("transfer scope mismatch")
 			}
 			var collision bool
-			if err := s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", m.Table).Scan(&collision); err != nil {
+			if err := s.store.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE)", m.Table).Scan(&collision); err != nil {
 				return err
 			}
 			if collision {
@@ -163,7 +163,7 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 	})
 }
 
-func (s *session) readManifest(ctx context.Context, c *sql.Conn) (imageManifest, proof, error) {
+func (s *workspaceStore) readManifest(ctx context.Context, c *sql.Conn) (imageManifest, proof, error) {
 	var m imageManifest
 	var value string
 	if err := c.QueryRowContext(ctx, "SELECT value FROM main.howl_manifest").Scan(&value); err != nil {
@@ -181,19 +181,19 @@ func (s *session) readManifest(ctx context.Context, c *sql.Conn) (imageManifest,
 }
 
 func (s *session) restoreImage(ctx context.Context, c *sql.Conn, m imageManifest, deps proof) error {
-	p, err := copyTable(ctx, c, s.c, m.Table, s.policy)
+	p, err := copyTable(ctx, c, s.store.c, m.Table, s.store.policy)
 	if err != nil {
 		return err
 	}
 	return s.recordTransfer(ctx, p, deps)
 }
 func (s *session) recordTransfer(ctx context.Context, p *admit.Plan, deps proof) error {
-	s.tx.mark(deps)
+	s.store.tx.mark(deps)
 	if deps.reason() != "" {
 		s.result.Partial = true
 	}
 	s.result.Evidence = append(s.result.Evidence, deps.ordered()...)
-	return s.record(ctx, p, deps)
+	return s.store.record(ctx, p, deps)
 }
 
 func runTransfer(ctx context.Context, in Invocation, fn func(context.Context, *session) error) (result Result, err error) {
@@ -215,9 +215,9 @@ func runTransfer(ctx context.Context, in Invocation, fn func(context.Context, *s
 		return result, err
 	}
 	defer func() { err = errors.Join(err, s.close(ctx)) }()
-	if s.policy.ReadOnly {
+	if s.store.policy.ReadOnly {
 		return result, errors.New("read-only database")
 	}
-	err = sqlconn.Meter(ctx, s.c, sqlconn.StorageDeadline, func(ctx context.Context) error { return fn(ctx, s) })
+	err = sqlconn.Meter(ctx, s.store.c, sqlconn.StorageDeadline, func(ctx context.Context) error { return fn(ctx, s) })
 	return s.result, err
 }

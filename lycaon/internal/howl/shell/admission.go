@@ -17,16 +17,16 @@ import (
 func quote(name string) string { return "\"" + strings.ReplaceAll(name, "\"", "\"\"") + "\"" }
 
 func (s *session) admit(ctx context.Context, p *admit.Plan, deps proof) (Write, error) {
-	if s.in.AdmitWrite == nil {
+	if s.store.in.AdmitWrite == nil {
 		return Write{}, fail(Admission, "missing analytical write admission")
 	}
 	all := proof{}
-	all.merge(s.tx.deps)
+	all.merge(s.store.tx.deps)
 	all.merge(deps)
 	w := Write{
 		Effects: map[string]string{},
 		Sources: all.ordered(),
-		SQL:     p.SQL, RootID: s.leases["main"].RootID, Generation: s.generations["main"],
+		SQL:     p.SQL, RootID: s.store.leases["main"].RootID, Generation: s.store.generations["main"],
 		Parameters: map[string]any{}, PriorRows: map[string]int64{},
 	}
 	for _, name := range p.Params {
@@ -39,7 +39,7 @@ func (s *session) admit(ctx context.Context, p *admit.Plan, deps proof) (Write, 
 		w.Objects = append(w.Objects, o.Name)
 		w.Effects[o.Name], _ = p.Effect(o, nil)
 		var ddl string
-		err := s.c.QueryRowContext(ctx, "SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=? COLLATE NOCASE", o.Name).Scan(&ddl)
+		err := s.store.c.QueryRowContext(ctx, "SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=? COLLATE NOCASE", o.Name).Scan(&ddl)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -48,11 +48,11 @@ func (s *session) admit(ctx context.Context, p *admit.Plan, deps proof) (Write, 
 		}
 		if ddl != "" {
 			var n int64
-			if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main."+quote(o.Name)).Scan(&n); err != nil {
+			if err := s.store.c.QueryRowContext(ctx, "SELECT count(*) FROM main."+quote(o.Name)).Scan(&n); err != nil {
 				return Write{}, err
 			}
 			w.PriorRows[o.Name] = n
-			toks, _, err := sqlconn.Lex(s.c, ddl)
+			toks, _, err := sqlconn.Lex(s.store.c, ddl)
 			if err != nil {
 				return Write{}, err
 			}
@@ -68,7 +68,7 @@ func (s *session) admit(ctx context.Context, p *admit.Plan, deps proof) (Write, 
 }
 
 func (s *session) approve(ctx context.Context, w Write) error {
-	if s.in.AdmitWrite == nil {
+	if s.store.in.AdmitWrite == nil {
 		return fail(Admission, "missing analytical write admission")
 	}
 	deps := proof{}
@@ -76,16 +76,16 @@ func (s *session) approve(ctx context.Context, w Write) error {
 		deps.add(src)
 	}
 	w.Prefix = s.prefix
-	w.Peers = s.inputGenerations(deps)
-	delete(w.Peers, s.leases["main"].RootID)
+	w.Peers = s.store.inputGenerations(deps)
+	delete(w.Peers, s.store.leases["main"].RootID)
 	for id, generation := range w.Peers {
 		if generation < 0 {
-			if err := s.leases["main"].Authorize(ctx, id); err != nil {
+			if err := s.store.leases["main"].Authorize(ctx, id); err != nil {
 				return classify(UnknownObject, err)
 			}
 		}
 	}
-	if err := s.authorize(ctx, deps); err != nil {
+	if err := s.store.authorize(ctx, deps); err != nil {
 		return err
 	}
 	types := map[string]string{}
@@ -102,7 +102,7 @@ func (s *session) approve(ctx context.Context, w Write) error {
 		return err
 	}
 	w.Digest = fmt.Sprintf("%x", sha256.Sum256(b))
-	return classify(ReviewDenied, s.in.AdmitWrite(ctx, w))
+	return classify(ReviewDenied, s.store.in.AdmitWrite(ctx, w))
 }
 
 // Hash raw bytes rather than JSON strings for statement text. Even invalid
@@ -113,9 +113,9 @@ func (s *session) advancePrefix(kind, text string, sources []Source) error {
 		Root       string
 		Generation int64
 	}
-	roots := make(map[string]input, len(s.leases))
-	for alias, l := range s.leases {
-		roots[alias] = input{l.RootID, s.generations[alias]}
+	roots := make(map[string]input, len(s.store.leases))
+	for alias, l := range s.store.leases {
+		roots[alias] = input{l.RootID, s.store.generations[alias]}
 	}
 	data, err := json.Marshal(struct {
 		Prior, Kind string

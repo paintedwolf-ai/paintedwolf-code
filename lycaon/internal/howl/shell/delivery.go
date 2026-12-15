@@ -16,7 +16,7 @@ type pendingOutput struct {
 
 func (s *session) hold(ctx context.Context, deps proof, b []byte) error {
 	// Account for the slice, reservation and frame alongside the bytes.
-	release, err := s.in.Budget.Reserve(ctx, s.leases["main"].RootID, int64(len(b)+192))
+	release, err := s.store.in.Budget.Reserve(ctx, s.store.leases["main"].RootID, int64(len(b)+192))
 	if err != nil {
 		return err
 	}
