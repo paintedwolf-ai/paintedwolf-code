@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func bumpWatchParentGen(t *testing.T, database *db.Store, parentID string) int64 {
@@ -831,6 +832,139 @@ func TestWholeSetInterruptIdentityAcrossLifecycle(t *testing.T) {
 		testutil.FailErr(t, "SelectOrPark multi-alt watch", err)
 		if len(sel.Matches) != 2 || sel.Matches[0].OccurrenceID == sel.Matches[1].OccurrenceID {
 			t.Fatalf("multi-alt matches = %+v, want 2 independent occurrence IDs", sel.Matches)
+		}
+	})
+
+	t.Run("shared_decision_presentation_and_watch_local_interrupt_boundary", func(t *testing.T) {
+		database := testdbfixture.Open(t, "watch_presentation_boundary.db")
+		parentID := "parent-presentation-boundary"
+		testdbseed.InsertSession(t, database, parentID, testdbseed.DefaultProjectID)
+		store := NewStore(database, nil)
+		ctx := t.Context()
+		owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: parentID}
+		expires := time.Now().UTC().Add(5 * time.Minute)
+
+		genInit := bumpWatchParentGen(t, database, owner.SessionID)
+		store.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
+			return WorkerWatchStateSnapshot{
+				HasWorkerCycle:      true,
+				AllWorkersIdle:      false,
+				ParentGeneration:    genInit,
+				HasParentGeneration: true,
+			}, nil
+		})
+
+		// Two explicit worker_decision_needed watches share presentation scope for the same destination.
+		wDec1, err := store.Register(ctx, RegisterRequest{
+			Owner:      owner,
+			Conditions: []awaitstore.Condition{{Kind: "worker_decision_needed"}},
+			Repeat:     true,
+			ExpiresAt:  expires,
+		})
+		testutil.FailErr(t, "Register explicit decision watch 1", err)
+		wDec2, err := store.Register(ctx, RegisterRequest{
+			Owner:      owner,
+			Conditions: []awaitstore.Condition{{Kind: "worker_decision_needed"}},
+			Repeat:     true,
+			ExpiresAt:  expires,
+		})
+		testutil.FailErr(t, "Register explicit decision watch 2", err)
+
+		// Two all_workers_idle watches own independent watch-local level interrupts.
+		wIdle1, err := store.Register(ctx, RegisterRequest{
+			Owner:      owner,
+			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+			Repeat:     true,
+			ExpiresAt:  expires,
+		})
+		testutil.FailErr(t, "Register idle watch 1", err)
+		wIdle2, err := store.Register(ctx, RegisterRequest{
+			Owner:      owner,
+			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+			Repeat:     true,
+			ExpiresAt:  expires,
+		})
+		testutil.FailErr(t, "Register idle watch 2", err)
+
+		// Episode 1: explicit decision opens -> exactly ONE explicit presentation across wDec1+wDec2,
+		// while BOTH wIdle1 and wIdle2 independently receive their watch-local whole-set interrupt.
+		genDec1 := bumpWatchParentGen(t, database, owner.SessionID)
+		req1 := api.WorkerDecisionRequest{Question: "Approve migration?", Options: []string{"yes", "no"}}
+		claimedDec1, err := store.RecordWorkerDecisionOpened(ctx, owner.SessionID, "worker-a", "job-dec-1", req1)
+		testutil.FailErr(t, "RecordWorkerDecisionOpened ep1", err)
+		if !claimedDec1 {
+			t.Fatal("expected first explicit decision to claim presentation")
+		}
+		claimedInt1, err := store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                     "state",
+			JobID:                    "job-dec-1",
+			AllWorkersIdle:           false,
+			WholeSetInterruptReason:  wholeSetInterruptDecision,
+			WholeSetInterruptHandles: []string{"worker-a"},
+			ParentGeneration:         genDec1,
+			HasParentGeneration:      true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent interrupt ep1", err)
+		if !claimedInt1 {
+			t.Fatal("expected whole-set interrupt ep1 to record on idle watches")
+		}
+
+		selDec1, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark explicit decision watches ep1", err)
+		if len(selDec1.Matches) != 1 || selDec1.Matches[0].Outcome != "needs_decision" {
+			t.Fatalf("explicit decision matches ep1 = %+v, want exactly 1 (deduplicated across wDec1+wDec2)", selDec1.Matches)
+		}
+		selIdle1A, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wIdle1.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark wIdle1 ep1", err)
+		selIdle1B, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wIdle2.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark wIdle2 ep1", err)
+		if len(selIdle1A.Matches) != 1 || len(selIdle1B.Matches) != 1 {
+			t.Fatalf("independent idle watches ep1 = (%d, %d), want (1, 1)", len(selIdle1A.Matches), len(selIdle1B.Matches))
+		}
+
+		// Resolution clears active interrupt signature on both idle watches.
+		genBusy := bumpWatchParentGen(t, database, owner.SessionID)
+		_, err = store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                "state",
+			AllWorkersIdle:      false,
+			ParentGeneration:    genBusy,
+			HasParentGeneration: true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent busy after ep1 resolution", err)
+
+		// Episode 2: later distinct decision for the SAME worker handle is NOT suppressed on either layer.
+		genDec2 := bumpWatchParentGen(t, database, owner.SessionID)
+		req2 := api.WorkerDecisionRequest{Question: "Approve rollback?", Options: []string{"yes", "no"}}
+		claimedDec2, err := store.RecordWorkerDecisionOpened(ctx, owner.SessionID, "worker-a", "job-dec-2", req2)
+		testutil.FailErr(t, "RecordWorkerDecisionOpened ep2", err)
+		if !claimedDec2 {
+			t.Fatal("later distinct decision must not be suppressed on explicit decision watches")
+		}
+		claimedInt2, err := store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                     "state",
+			JobID:                    "job-dec-2",
+			AllWorkersIdle:           false,
+			WholeSetInterruptReason:  wholeSetInterruptDecision,
+			WholeSetInterruptHandles: []string{"worker-a"},
+			ParentGeneration:         genDec2,
+			HasParentGeneration:      true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent interrupt ep2", err)
+		if !claimedInt2 {
+			t.Fatal("later distinct decision must not be suppressed on idle watches")
+		}
+
+		selDec2, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark explicit decision watches ep2", err)
+		if len(selDec2.Matches) != 1 || selDec2.Matches[0].OccurrenceID == selDec1.Matches[0].OccurrenceID {
+			t.Fatalf("explicit decision matches ep2 = %+v, want 1 distinct match", selDec2.Matches)
+		}
+		selIdle2A, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wIdle1.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark wIdle1 ep2", err)
+		selIdle2B, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wIdle2.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark wIdle2 ep2", err)
+		if len(selIdle2A.Matches) != 1 || len(selIdle2B.Matches) != 1 {
+			t.Fatalf("independent idle watches ep2 = (%d, %d), want (1, 1)", len(selIdle2A.Matches), len(selIdle2B.Matches))
 		}
 	})
 }
