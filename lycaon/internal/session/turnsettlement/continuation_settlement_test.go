@@ -15,13 +15,21 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type continuationApproval struct {
+	waiting atomic.Bool
+}
+
+func (a *continuationApproval) HumanApprovalAwaiting(context.Context, string) (bool, error) {
+	return a.waiting.Load(), nil
+}
+
 func TestPendingWorkContinuationOwnership(t *testing.T) {
 	open := progress.NewSnapshot("run-1", progress.Row{ID: "p1", State: progress.ProgressStatePending, Label: "Open step"})
 	for _, tc := range []struct {
-		name                             string
-		deny                             func(*loopwake.LoopDeps)
-		escalated, transient, persistent bool
-		want                             api.SessionStatus
+		name                                   string
+		deny                                   func(*loopwake.LoopDeps)
+		escalated, transient, persistent, hold bool
+		want                                   api.SessionStatus
 	}{
 		{name: "wrong role", deny: func(d *loopwake.LoopDeps) {
 			d.IsCoordinatorSession = func(context.Context, *api.Session) bool { return false }
@@ -41,6 +49,8 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 			d.WorkflowSource.Runs = completedNoActiveRunWorkflow{}
 		}, want: api.SessionStatusIdle},
 		{name: "escalated before dispatch", escalated: true, want: api.SessionStatusIdle},
+		{name: "approval released", hold: true, want: api.SessionStatusBusy},
+		{name: "escalated during hold", hold: true, escalated: true, want: api.SessionStatusIdle},
 		{name: "recovered admission", transient: true, want: api.SessionStatusBusy},
 		{name: "read recovery exhausted", persistent: true, want: api.SessionStatusIdle},
 		{name: "successor owns the turn", want: api.SessionStatusBusy},
@@ -58,6 +68,8 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 			})
 			loop := h.rt.CoordinatorLoop()
 			deps := h.deps
+			approval := &continuationApproval{}
+			deps.WorkflowSource.Approvals = approval
 			deps.IsEscalated = func(string) bool { return escalated.Load() }
 			deps.GetSession = func(c context.Context, id string) (*api.Session, error) {
 				if unavailable.Load() {
@@ -84,9 +96,20 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 			if tc.transient {
 				unavailable.Store(false)
 			}
-			escalated.Store(tc.escalated)
+			escalated.Store(tc.escalated && !tc.hold)
+			approval.waiting.Store(tc.hold)
 			release()
 			testutil.FailErr(t, "drain predecessor", h.svc.Drain(ctx, h.sess.ID))
+			if tc.hold {
+				loop.Turns.WaitForAsyncTurns(ctx)
+				record, armed := loop.Waits.ActiveSleepRecord(h.sess.ID)
+				if !armed || record.Kind != loopwake.SleepHoldHumanApproval || !h.svc.Pending(h.sess.ID) || prompts.Load() != 0 {
+					t.Fatalf("approval hold lost ownership: armed=%v kind=%v pending=%v prompts=%d", armed, record.Kind, h.svc.Pending(h.sess.ID), prompts.Load())
+				}
+				escalated.Store(tc.escalated)
+				approval.waiting.Store(false)
+				testutil.FailErr(t, "release approval", h.svc.Drain(ctx, h.sess.ID))
+			}
 			if tc.persistent || tc.transient {
 				testutil.WaitFor(t, "settlement retry completes", func() bool {
 					return !loop.Nudges.HasPendingLoopWakes(h.sess.ID) && !loop.Turns.Active(h.sess.ID)

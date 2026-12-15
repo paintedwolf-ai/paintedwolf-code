@@ -202,6 +202,18 @@ func (q *sessionNudgeQueue) drainHeld() []pendingLoopWake {
 	return out
 }
 
+// A held continuation still owns the pending turn until release.
+func (q *sessionNudgeQueue) hasHeldContinuation() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, wake := range q.held {
+		if wake.settlementContinuation {
+			return true
+		}
+	}
+	return false
+}
+
 func (q *sessionNudgeQueue) hasHeld() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()

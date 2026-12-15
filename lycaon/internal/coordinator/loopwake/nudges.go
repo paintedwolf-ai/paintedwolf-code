@@ -513,7 +513,8 @@ func (l *Nudges) HasPendingLoopWakes(sessionID string) bool {
 	if l.hasReadRetryPending(sessionID) {
 		return true
 	}
-	return l.sessionPendingQueue(sessionID).hasDeferred()
+	q := l.sessionPendingQueue(sessionID)
+	return q.hasDeferred() || q.hasHeldContinuation()
 }
 func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDrain bool) {
 	if _, draining := l.pendingDrain.LoadOrStore(sessionID, struct{}{}); draining {
