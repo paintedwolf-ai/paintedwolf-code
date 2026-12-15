@@ -62,6 +62,17 @@ func TestUnknownToolRecoveryPagesAndLoadsThroughProductionLoader(t *testing.T) {
 	active.Activate("s", []string{names[0]}, "already loaded")
 	allowed := append(slices.Clone(names[:24]), "mcp_unregistered")
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s", Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnSurfaceID: "fixture", TurnOfferedToolNames: []string{"request_tools", names[0]}, TurnToolPlan: toolsurface.Compile([]string{"request_tools"}, allowed)}}
+	var offer promptLoopTurnState
+	var metas []tools.ToolMeta
+	for _, name := range tctx.Turn.TurnOfferedToolNames {
+		def, ok := reg.Definition(name)
+		if !ok {
+			t.Fatalf("no definition for %s", name)
+		}
+		metas = append(metas, def.Meta)
+	}
+	offer.stampOfferedToolNames(metas)
+	tctx.Turn.TurnOfferedToolBindings = offer.offeredToolBindings
 	loop := discoveryRecoveryLoop(t, reg, active.Active)
 	sess := &api.Session{ID: "s"}
 	rejected := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "create_file", Args: map[string]any{"payload": strings.Repeat("private", 10000)}}, tctx, "TOOL_NOT_OFFERED", nil)

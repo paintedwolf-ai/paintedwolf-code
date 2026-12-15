@@ -91,8 +91,11 @@ func checkDeniedWrite(t *testing.T, st hoststate.CoordinatorState, formatter *gu
 	if first.Debug.Surface != st.TurnProfile.SurfaceID || slices.ContainsFunc(first.Tools, func(meta tools.ToolMeta) bool { return meta.Name == call.Name }) {
 		t.Fatalf("%s: expected %s without write, got %s", st.ID, st.TurnProfile.SurfaceID, first.Debug.Surface)
 	}
-	if len(results) != 1 || results[0].Outcome != api.ToolResultOutcomeRejected || results[0].Invocation != nil || len(results[0].Feedback) == 0 || results[0].Feedback[0].Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
-		t.Fatalf("%s: expected one refused write, got %d results", st.ID, len(results))
+	if len(results) != 1 {
+		t.Fatalf("%s: got %d settlements for one write", st.ID, len(results))
+	}
+	if results[0].Outcome != api.ToolResultOutcomeRejected || results[0].Invocation != nil || len(results[0].Feedback) == 0 || results[0].Feedback[0].Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+		t.Fatalf("%s: write outcome=%s codes=%v feedback=%+v invocation=%v", st.ID, results[0].Outcome, results[0].Codes, results[0].Feedback, results[0].Invocation)
 	}
 	data := results[0].Feedback[0].Details
 	if data["workers_in_flight"] != st.ImplementState.WorkersInFlight || data["results_pending"] != surface.ResultsPending(st.ImplementState) || data["direct_work_returns"] != st.DirectWorkReturns {

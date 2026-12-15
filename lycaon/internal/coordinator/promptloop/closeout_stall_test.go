@@ -119,11 +119,11 @@ func TestCloseoutToolRecoveryRetiresBeforeEveryOutcome(t *testing.T) {
 			}}})
 			st := &promptLoopTurnState{
 				turnBatchState:    turnBatchState{turnToolPlan: toolsurface.Compile([]string{"write"}, nil)},
-				turnStreamState:   turnStreamState{offeredToolNames: []string{"write"}},
 				turnID:            "turn",
 				attemptID:         "attempt",
 				turnCloseoutState: turnCloseoutState{closeoutRetry: closeoutRetryState{attempt: 2, documentAttempt: 1, prevKey: "old", codes: []string{"citation"}}},
 			}
+			st.stampOfferedToolNames([]tools.ToolMeta{{Name: "write"}})
 			st.reader = testCoordinatorReader(t, st.offeredToolNames...)
 			sess := &api.Session{ID: "session"}
 			for i := 0; i < 7; i++ {
