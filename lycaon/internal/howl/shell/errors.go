@@ -1,0 +1,151 @@
+package shell
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+)
+
+// ErrorKind is host-facing. It is intentionally independent of SQLite's
+// localized diagnostic strings and the shell's human-readable output.
+type ErrorKind string
+
+const (
+	ReadOnly         ErrorKind = "read_only"
+	Unsupported      ErrorKind = "unsupported"
+	Syntax           ErrorKind = "syntax"
+	UnknownObject    ErrorKind = "unknown_object"
+	Missing          ErrorKind = "missing"
+	Recovery         ErrorKind = "recovery"
+	Stale            ErrorKind = "stale"
+	ReviewDenied     ErrorKind = "review_denied"
+	Admission        ErrorKind = "admission"
+	Execution        ErrorKind = "execution"
+	Uncertain        ErrorKind = "uncertain"
+	Interrupted      ErrorKind = "interrupted"
+	BudgetExceeded   ErrorKind = "budget_exceeded"
+	AlreadyPublished ErrorKind = "already_published"
+)
+
+type StatementError struct {
+	Index int
+	Err   error
+}
+
+func (e *StatementError) Error() string { return string(Kind(e.Err)) }
+func (e *StatementError) Unwrap() error { return e.Err }
+
+type failure struct {
+	kind  ErrorKind
+	cause error
+}
+
+func (e *failure) Error() string { return string(e.kind) }
+func (e *failure) Unwrap() error { return e.cause }
+func classify(kind ErrorKind, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &failure{kind, err}
+}
+func fail(kind ErrorKind, msg string) error { return classify(kind, errors.New(msg)) }
+func Kind(err error) ErrorKind {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrClosedPipe) {
+		return Interrupted
+	}
+	if errors.Is(err, sqlconn.ErrBudget) || errors.Is(err, sqlite.ErrRowLimit) || errors.Is(err, ErrQuota) {
+		return BudgetExceeded
+	}
+	var duplicate *AlreadyCommittedError
+	if errors.As(err, &duplicate) {
+		return AlreadyPublished
+	}
+	var wrapped *failure
+	if errors.As(err, &wrapped) {
+		return wrapped.kind
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		return Missing
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		return Admission
+	}
+	var e *sqlite.Error
+	if errors.As(err, &e) {
+		switch e.Code() & 255 {
+		case lib.SQLITE_AUTH, lib.SQLITE_PERM:
+			return Admission
+		case lib.SQLITE_READONLY:
+			return ReadOnly
+		case lib.SQLITE_NOTADB, lib.SQLITE_CORRUPT:
+			return Recovery
+		case lib.SQLITE_BUSY, lib.SQLITE_LOCKED, lib.SQLITE_SCHEMA:
+			return Stale
+		case lib.SQLITE_INTERRUPT:
+			return Interrupted
+		case lib.SQLITE_FULL, lib.SQLITE_TOOBIG, lib.SQLITE_NOMEM:
+			return BudgetExceeded
+		case lib.SQLITE_IOERR:
+			return Uncertain
+		}
+	}
+	return Execution
+}
+
+func prepareError(tokens []string, err error) error {
+	var denied *admit.Refusal
+	if errors.As(err, &denied) {
+		if denied.ReadOnly {
+			return classify(ReadOnly, err)
+		}
+		return classify(Admission, err)
+	}
+	var e *sqlite.Error
+	if !errors.As(err, &e) {
+		return classify(Unsupported, err)
+	}
+	if e.Code() != lib.SQLITE_ERROR {
+		return err
+	}
+	// SQLite returns SQLITE_ERROR for both invalid SQL and unresolved
+	// names. Never probe the hidden schema to distinguish those cases.
+	depth := 0
+	for _, tok := range tokens {
+		switch tok {
+		case "(":
+			depth++
+		case ")":
+			depth--
+		}
+		if depth < 0 {
+			break
+		}
+	}
+	if depth != 0 {
+		return classify(Syntax, err)
+	}
+	return classify(UnknownObject, err)
+}
+
+// Public diagnostics must never include raw provider or SQLite messages.
+// Keep the typed causes available to the host through errors.As and Is.
+type diagnostic struct{ cause error }
+
+func (e diagnostic) Unwrap() error { return e.cause }
+func (e diagnostic) Error() string {
+	var stmt *StatementError
+	if errors.As(e.cause, &stmt) {
+		return fmt.Sprintf("statement %d: %s", stmt.Index, Kind(e.cause))
+	}
+	return string(Kind(e.cause))
+}

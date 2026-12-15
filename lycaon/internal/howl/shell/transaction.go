@@ -1,0 +1,281 @@
+package shell
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+)
+
+type transaction struct {
+	affected int64
+	dirty    bool
+	deps     proof
+	marks    []mark
+	outer    bool
+}
+type mark struct {
+	affected int64
+	output   int
+	name     string
+	dirty    bool
+	deps     proof
+}
+
+func (s *session) beginWrite(ctx context.Context, p *admit.Plan, deps proof) (bool, error) {
+	if !p.Persistent() {
+		auto := s.autocommit()
+		if auto {
+			if _, err := s.c.ExecContext(ctx, "BEGIN"); err != nil {
+				return false, err
+			}
+		}
+		return auto, s.pin(ctx)
+	}
+	if s.in.OperationID == "" {
+		return false, fail(Admission, "persistent SQL requires operation identity")
+	}
+	auto := s.autocommit()
+	if auto {
+		if _, err := s.c.ExecContext(ctx, "BEGIN"); err != nil {
+			return false, err
+		}
+	}
+	if err := s.pin(ctx); err != nil {
+		return false, err
+	}
+	w, err := s.admit(ctx, p, deps)
+	if err != nil {
+		return false, err
+	}
+	if auto {
+		if _, err := s.c.ExecContext(ctx, "COMMIT"); err != nil {
+			return false, err
+		}
+	}
+	if err := s.acquireWriter(ctx); err != nil {
+		return false, err
+	}
+	if auto {
+		if _, err := s.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+			return false, err
+		}
+	}
+	if err := s.pin(ctx); err != nil {
+		return false, err
+	}
+	if len(s.result.Commits) == 0 && !s.tx.dirty {
+		if err := s.checkDelivery(ctx); err != nil {
+			return false, err
+		}
+	}
+	if w.Destructive {
+		if err := s.checkpoint(ctx, w); err != nil {
+			return false, err
+		}
+	}
+	if p.Intent == "" {
+		s.tx.mark(deps)
+	}
+	return auto, nil
+}
+
+func (tx *transaction) mark(deps proof) {
+	if tx.deps == nil {
+		tx.deps = proof{}
+	}
+	tx.deps.merge(deps)
+	tx.dirty = true
+}
+
+func (s *session) finish(ctx context.Context, sql string) error {
+	if !s.tx.dirty {
+		if _, err := s.c.ExecContext(ctx, sql); err != nil {
+			return err
+		}
+		s.tx = transaction{}
+		s.releaseWriter()
+		return nil
+	}
+	if err := s.validateSchema(ctx, "main"); err != nil {
+		return err
+	}
+	current := s.generations["main"]
+	commit := Commit{AffectedKnown: true, Affected: s.tx.affected, inputs: s.receiptInputs(), Ordinal: len(s.result.Commits) + 1, OperationID: s.in.OperationID, Generation: current + 1, Partial: s.tx.deps.reason() != ""}
+	r, err := s.c.ExecContext(ctx, "UPDATE howl_owner SET generation=generation+1 WHERE generation=?", current)
+	if err != nil {
+		return err
+	}
+	n, err := r.RowsAffected()
+	if err != nil || n != 1 {
+		return fail(Stale, "stale generation")
+	}
+	if _, err := s.c.ExecContext(ctx, "INSERT INTO howl_commits VALUES(?,?,?,?,?,?)", commit.OperationID, commit.Ordinal, commit.Generation, commit.Partial, s.in.Binding, commit.inputs); err != nil {
+		return err
+	}
+	if _, err := s.c.ExecContext(ctx, "INSERT INTO main.howl_affected VALUES(?,?)", commit.Generation, commit.Affected); err != nil {
+		return err
+	}
+	ids := s.tx.deps.roots(s.leases["main"].RootID)
+	err = s.publish(ctx, ids, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Commit is now the point of no return. Do not obscure a successful
+		// commit with a late cancellation from the caller.
+		_, err := s.c.ExecContext(context.WithoutCancel(ctx), sql)
+		if err == nil {
+			s.generations["main"] = commit.Generation
+			s.result.Commits = append(s.result.Commits, commit)
+			s.tx = transaction{}
+		}
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("workspace publication: %w", err)
+	}
+	s.releaseWriter()
+	if commit.Partial {
+		fmt.Fprintf(s.in.Stderr, "committed partial generation %d; inspect SELECT * FROM howl.investigation_sources;\n", commit.Generation)
+	}
+	return errors.Join(s.flush(ctx), s.deliverIntents(ctx))
+}
+func (s *session) control(ctx context.Context, p *admit.Plan) error {
+	tx := &s.tx
+	if p.Control == "COMMIT" {
+		return s.finish(ctx, p.SQL)
+	}
+	if p.Control == "BEGIN" && !s.policy.ReadOnly && len(p.Tokens) > 1 && (strings.EqualFold(p.Tokens[1], "immediate") || strings.EqualFold(p.Tokens[1], "exclusive")) {
+		if err := s.acquireWriter(ctx); err != nil {
+			return err
+		}
+	}
+	outer := s.autocommit()
+	index := -1
+	if p.Control == "SAVEPOINT RELEASE" || p.Control == "SAVEPOINT ROLLBACK" {
+		for i := len(tx.marks) - 1; i >= 0; i-- {
+			if tx.marks[i].name == p.Savepoint {
+				index = i
+				break
+			}
+		}
+		if index < 0 {
+			return errors.New("unknown savepoint")
+		}
+		if tx.outer && index == 0 && p.Control == "SAVEPOINT RELEASE" {
+			return s.finish(ctx, p.SQL)
+		}
+	}
+	if _, err := s.c.ExecContext(ctx, p.SQL); err != nil {
+		return err
+	}
+	switch p.Control {
+	case "SAVEPOINT BEGIN":
+		if outer {
+			tx.outer = true
+		}
+		saved := proof{}
+		saved.merge(tx.deps)
+		tx.marks = append(tx.marks, mark{affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
+	case "SAVEPOINT ROLLBACK":
+		m := tx.marks[index]
+		tx.affected = m.affected
+		s.discard(m.output)
+		tx.dirty = m.dirty
+		tx.deps = proof{}
+		tx.deps.merge(m.deps)
+		tx.marks = tx.marks[:index+1]
+	case "SAVEPOINT RELEASE":
+		tx.marks = tx.marks[:index]
+	case "ROLLBACK":
+		s.discard(0)
+		s.releaseWriter()
+		*tx = transaction{}
+	case "BEGIN":
+	default:
+		return fmt.Errorf("unsupported control %s", strings.ToLower(p.Control))
+	}
+	return nil
+}
+
+// AlreadyCommittedError prevents a delivery retry from replaying even a
+// prefix. Result.Commits contains the complete durable receipt sequence.
+type AlreadyCommittedError struct{ OperationID string }
+
+func (*AlreadyCommittedError) Error() string { return "operation already committed" }
+
+func (s *session) checkDelivery(ctx context.Context) error {
+	if s.in.OperationID == "" {
+		return nil
+	}
+	count := "NULL"
+	if s.catalog == catalogVersion {
+		count = "(SELECT rows FROM main.howl_affected AS a WHERE a.generation=c.generation)"
+	}
+	rows, err := s.c.QueryContext(ctx, "SELECT ordinal,generation,partial,binding,inputs,"+count+" FROM main.howl_commits AS c WHERE operation=? ORDER BY ordinal", s.in.OperationID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var prior []Commit
+	deps := proof{}
+	for rows.Next() {
+		c := Commit{OperationID: s.in.OperationID}
+		var binding string
+		var affected *int64
+		if err := rows.Scan(&c.Ordinal, &c.Generation, &c.Partial, &binding, &c.inputs, &affected); err != nil {
+			return err
+		}
+		if affected != nil {
+			c.Affected = *affected
+			c.AffectedKnown = true
+		}
+		if binding != s.in.Binding {
+			return fail(Stale, "operation identity conflict")
+		}
+		inputs := c.InputGenerations()
+		if gen, ok := inputs[s.leases["main"].RootID]; !ok || gen != c.Generation-1 {
+			return fail(Recovery, "invalid receipt identity")
+		}
+		for id, g := range inputs {
+			if id == "" || g < -1 {
+				return fail(Recovery, "invalid receipt generation")
+			}
+			deps.add(Source{Root: id, Relation: "workspace"})
+		}
+		if c.Ordinal != len(prior)+1 || c.Generation <= 0 || c.Generation > s.generations["main"] || len(prior) >= MaxStatements {
+			return fail(Recovery, "invalid operation receipt")
+		}
+		prior = append(prior, c)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(prior) == 0 {
+		return nil
+	}
+	if err := s.authorize(ctx, deps); err != nil {
+		return err
+	}
+	s.result.Commits = prior
+	for _, c := range prior {
+		s.result.Partial = s.result.Partial || c.Partial
+	}
+	return &AlreadyCommittedError{s.in.OperationID}
+}
+
+// Assert the generation vector while SQLite holds the read locks. A change
+// between dependency discovery and this point invalidates the whole plan.
+func (s *session) pin(ctx context.Context) error {
+	for alias, l := range s.leases {
+		if err := l.Validate(ctx); err != nil {
+			return err
+		}
+		if err := s.identity(ctx, alias); err != nil {
+			return err
+		}
+	}
+	return nil
+}

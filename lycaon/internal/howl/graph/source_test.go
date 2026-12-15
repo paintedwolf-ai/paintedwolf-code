@@ -1,0 +1,200 @@
+package graph
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+func TestMetadataAndInventoryDemand(t *testing.T) {
+	c, p := NewCache(), &countedParser{}
+	l := fixture(map[string]string{"a.py": "# no declarations"})
+	s := NewSource(c, l, p)
+	for _, rel := range []string{"snapshot", "capabilities", "files"} {
+		out, err := s.Load(t.Context(), []string{rel})
+		if err != nil || len(out.Tables[rel]) == 0 || l.reads.Load() != 0 || p.calls.Load() != 0 {
+			t.Fatalf("unexpected %s work: %v", rel, err)
+		}
+	}
+	for range 2 {
+		out, err := s.Load(t.Context(), []string{"calls"})
+		if err != nil || len(out.Tables["calls"]) != 0 || l.reads.Load() != 1 || p.calls.Load() != 1 {
+			t.Fatalf("unexpected call work: %v", err)
+		}
+	}
+	l.revoked.Store(true)
+	if _, err := s.Load(t.Context(), []string{"calls"}); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("revocation missed: %v", err)
+	}
+	s.Close()
+	c.Revoke(l.id.RootID)
+	if c.Stats().Bytes != 0 {
+		t.Fatalf("leak: %+v", c.Stats())
+	}
+}
+
+type lowBudget struct{}
+
+func (lowBudget) Reserve(_ context.Context, _ string, n int64) (func(), error) {
+	if n > 1<<14 {
+		return nil, ErrLimit
+	}
+	return func() {}, nil
+}
+
+func TestIncompleteInventoryAndResourceDenialRemainExplicit(t *testing.T) {
+	l := fixture(map[string]string{"a.py": "# no declarations"})
+	l.incomplete = true
+	s := NewSource(NewCacheWithBudget(lowBudget{}), l, &countedParser{})
+	defer s.Close()
+	r, err := s.Load(t.Context(), []string{"calls"})
+	if err != nil {
+		t.Fatalf("partial evidence: %v", err)
+	}
+	gaps := map[string]bool{}
+	for _, row := range r.Tables["coverage"] {
+		if row[1] == "calls" && row[2] == int64(0) {
+			gaps[row[0].(string)] = true
+		}
+	}
+	if !gaps[""] || !gaps["a.py"] || l.reads.Load() != 0 {
+		t.Fatalf("expected root and path gaps before reading: %v", gaps)
+	}
+}
+
+func TestMixedRepeatedLoadsKeepOneSyntaxLease(t *testing.T) {
+	v := fixture(map[string]string{"a.py": "# stable"})
+	p, c := &countedParser{}, NewCache()
+	s := NewSource(c, v, p)
+	var previous Stats
+	for trial := range 4 {
+		for _, tables := range [][]string{{"calls"}, {"edges", "nodes"}, {"files", "definitions"}, {"calls", "refs"}, {"changes", "coverage"}} {
+			r, err := s.Load(t.Context(), tables)
+			if err != nil {
+				t.Fatalf("load %v: %v", tables, err)
+			}
+			for _, name := range tables {
+				if _, ok := r.Tables[name]; !ok {
+					t.Errorf("missing %s", name)
+				}
+			}
+		}
+		after := c.Stats()
+		if trial > 0 && after != previous {
+			t.Fatalf("work accumulated: before %+v after %+v", previous, after)
+		}
+		previous = after
+	}
+	if p.calls.Load() != 1 || v.reads.Load() != 1 {
+		t.Fatalf("repeated work: %+v", previous)
+	}
+	s.Close()
+	c.Revoke(v.id.RootID)
+	if c.Stats().Bytes != 0 {
+		t.Fatal("unit remained pinned")
+	}
+}
+
+type limitedLease struct {
+	*lease
+	opened []string
+}
+
+func (l *limitedLease) Files(context.Context) ([]File, error) {
+	return nil, errors.New("unexpected full enumeration")
+}
+func (l *limitedLease) FilesAt(ctx context.Context, path string) ([]File, error) {
+	l.opened = append(l.opened, path)
+	files, err := l.lease.Files(ctx)
+	for _, f := range files {
+		if f.Path == path {
+			return []File{f}, err
+		}
+	}
+	return nil, err
+}
+func TestPathDemandPreservesPinnedScope(t *testing.T) {
+	v := &limitedLease{lease: fixture(map[string]string{"a.py": "one", "b.py": "two"})}
+	c, p := NewCache(), &countedParser{}
+	src := NewSource(c, v, p)
+	for _, name := range []string{"a.py", "missing.py", "a.py", "b.py"} {
+		out, err := src.LoadPath(t.Context(), []string{"nodes", "files", "definitions"}, name)
+		if err != nil || out.ID != v.id.SnapshotID {
+			t.Fatalf("path scan: %v", err)
+		}
+		for _, row := range out.Tables["nodes"] {
+			if row[3] != name {
+				t.Fatalf("leaked path %v", row)
+			}
+		}
+	}
+	if p.calls.Load() != 2 || v.reads.Load() != 2 || len(v.opened) != 3 {
+		t.Fatalf("speculative work: reads=%d, paths=%v", v.reads.Load(), v.opened)
+	}
+	if _, err := src.LoadPath(t.Context(), []string{"calls"}, "a.py"); err == nil {
+		t.Fatal("cross-file query accepted a path-only universe")
+	}
+	v.revoked.Store(true)
+	if _, err := src.LoadPath(t.Context(), []string{"nodes"}, "a.py"); !errors.Is(err, ErrRevoked) {
+		t.Fatal("served after revocation")
+	}
+	src.Close()
+	c.Close()
+	if c.Stats().Bytes != 0 {
+		t.Fatal("subset charges survived close")
+	}
+}
+
+func TestContentDigestTracksOnlyCommittedInputs(t *testing.T) {
+	v := fixture(map[string]string{"a.py": "first", "other.py": "second"})
+	c := NewCache()
+	defer c.Close()
+	p := &countedParser{}
+	capture := func() [3]string {
+		src := NewSource(c, v, p)
+		defer src.Close()
+		meta, err := src.Load(t.Context(), []string{"snapshot"})
+		if err != nil {
+			t.Fatalf("metadata: %v", err)
+		}
+		path, err := src.LoadPath(t.Context(), []string{"definitions"}, "a.py")
+		if err != nil {
+			t.Fatalf("path: %v", err)
+		}
+		broad, err := src.Load(t.Context(), []string{"definitions"})
+		if err != nil {
+			t.Fatalf("broad: %v", err)
+		}
+		repeated, err := src.Load(t.Context(), []string{"snapshot"})
+		if err != nil || repeated.ContentDigest != meta.ContentDigest || meta.ContentDigest == "" || path.ContentDigest == "" || broad.ContentDigest == "" {
+			t.Fatalf("order or empty digest: %v", err)
+		}
+		return [3]string{meta.ContentDigest, path.ContentDigest, broad.ContentDigest}
+	}
+	first := capture()
+	v.id.SnapshotID = "another"
+	if next := capture(); next != first {
+		t.Fatal("invocation identity entered the source digest")
+	}
+	v.data["other.py"] = "change"
+	if next := capture(); next[0] != first[0] || next[1] != first[1] || next[2] == first[2] {
+		t.Fatal("unrelated file changed a scoped digest or escaped full digest")
+	}
+	v.data["a.py"] = "other"
+	if next := capture(); next[1] == first[1] {
+		t.Fatal("same-length edit escaped digest")
+	}
+	v.data["a.py"] = "first"
+	v.data["other.py"] = "second"
+	v.incomplete = true
+	if next := capture(); next[1] == first[1] || next[2] == first[2] {
+		t.Fatal("partial inventory escaped digest")
+	}
+	v.incomplete = false
+	v.id.Visibility = "worker"
+	for i, digest := range capture() {
+		if digest == first[i] {
+			t.Fatalf("authority escaped digest %d", i)
+		}
+	}
+}

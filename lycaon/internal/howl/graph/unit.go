@@ -1,0 +1,106 @@
+package graph
+
+import (
+	"strings"
+)
+
+// unit retains the syntax necessary for lowering. It never points at a
+// parser arena or a mutable editor buffer. Sibling chains end in zero.
+type unit struct {
+	specialComments bool
+	comments        []CommentSpan
+	file            File
+	text            string
+	nodes           []Node
+	first, next     []int
+	decls           []Declaration
+	malformed       bool
+	recoveredPublic bool
+}
+
+func compact(f File, src []byte, syn Syntax) (*unit, error) {
+	n := len(syn.Nodes)
+	if n == 0 {
+		return nil, ErrSyntax
+	}
+	if len(syn.Comments) > MaxNodes-n || n > MaxNodes || len(syn.Declarations) > MaxNodes {
+		return nil, ErrLimit
+	}
+	end := 0
+	for _, c := range syn.Comments {
+		if c.Start < end || c.End <= c.Start || c.End > len(src) || c.Line < 1 || c.Column < 1 {
+			return nil, ErrSyntax
+		}
+		end = c.End
+	}
+	u := &unit{comments: syn.Comments, file: f, text: string(src), nodes: syn.Nodes, first: make([]int, n), next: make([]int, n), decls: syn.Declarations, malformed: syn.Malformed, recoveredPublic: syn.RecoveredPublic}
+	if f.Lang == "go" {
+		// Cgo consumes the preamble and example tests consume comment output.
+		u.specialComments = strings.Contains(u.text, `"C"`) || strings.Contains(u.text, "`C`") || strings.Contains(u.text, "func Example")
+	}
+	for i := n - 1; i >= 0; i-- {
+		v := u.nodes[i]
+		if v.Start < 0 || v.End > len(src) || v.Start > v.End || v.Kind == "" || v.Line < 1 || v.Column < 1 {
+			return nil, ErrSyntax
+		}
+		if i == 0 {
+			if v.Parent != -1 {
+				return nil, ErrSyntax
+			}
+			continue
+		}
+		if v.Parent < 0 || v.Parent >= i {
+			return nil, ErrSyntax
+		}
+		parent := u.nodes[v.Parent]
+		if v.Start < parent.Start || v.End > parent.End {
+			return nil, ErrSyntax
+		}
+		u.next[i] = u.first[v.Parent]
+		u.first[v.Parent] = i
+	}
+	return u, nil
+}
+
+func (u *unit) bytes() int64 {
+	n := int64(512 + len(u.file.Path) + len(u.text) + cap(u.comments)*32 + cap(u.nodes)*80 + len(u.first)*16 + cap(u.decls)*48)
+	for _, d := range u.decls {
+		n += int64(len(d.Kind) + len(d.Name))
+	}
+	return n
+}
+
+func (u *unit) raw(i int) string {
+	if i < 0 {
+		return ""
+	}
+	n := u.nodes[i]
+	return u.text[n.Start:n.End]
+}
+
+func (u *unit) field(i int, keys ...string) int {
+	for _, key := range keys {
+		for j := u.first[i]; j != 0; j = u.next[j] {
+			if u.nodes[j].Field == key {
+				return j
+			}
+		}
+	}
+	return -1
+}
+
+func (u *unit) children(i int) []int {
+	var list []int
+	for j := u.first[i]; j != 0; j = u.next[j] {
+		list = append(list, j)
+	}
+	return list
+}
+
+func (u *unit) name(i int) string {
+	text := u.raw(i)
+	if len(text) > 1024 {
+		return ""
+	}
+	return strings.Trim(text, " `'\"\t\n")
+}

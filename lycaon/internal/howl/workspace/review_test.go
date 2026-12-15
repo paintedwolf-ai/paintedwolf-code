@@ -1,0 +1,196 @@
+package workspace_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func TestReviewedIntentDisposition(t *testing.T) {
+	ctx := t.Context()
+	r := roots(root("src", "src"))
+	dir := t.TempDir()
+	d := workspace.NewDirectory(dir, nil)
+	f, err := d.Capture(ctx, r, r.Scope)
+	testutil.FailErr(t, "capture", err)
+	key := f.Entries()[0].Key
+	path := t.TempDir()
+	b, err := f.StoredBroker(path, true, func(context.Context, string, string) (relation.Source, io.Closer, error) {
+		return fakeSource{}, closer(func() error { return nil }), nil
+	})
+	testutil.FailErr(t, "review", err)
+	lease, err := b.Open(ctx, filepath.Join(path, "src.db"), false)
+	testutil.FailErr(t, "open", err)
+	if err := lease.Close(); err != nil {
+		testutil.FailErr(t, "close", err)
+	}
+	base := "v1"
+	calls := 0
+	proposal := func(ctx context.Context, in relation.Intent) (relation.Preview, []string, error) {
+		calls++
+		return relation.Preview{Digest: "proof", Hunks: []relation.Hunk{{Path: "a.go", Start: 0, End: 1, Original: "X", Replacement: in.Rename.NewName, Digest: "source"}}}, []string{base}, nil
+	}
+	reviews, err := f.Reviews(key, reviewBudget{}, proposal)
+	testutil.FailErr(t, "reviews", err)
+	newIntent := func(name string) relation.Intent {
+		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", Statement: 1, Ordinal: 1, SnapshotID: "exec", Rename: &relation.Rename{DefinitionID: "x", NewName: name}}
+		b, _ := json.Marshal(in)
+		in.PlanID = fmt.Sprintf("%x", sha256.Sum256(b))
+		return in
+	}
+	submit := func(name string) workspace.Review {
+		in := newIntent(name)
+		if err := reviews.Enqueue(ctx, in); err != nil {
+			testutil.FailErr(t, "enqueue", err)
+		}
+		list, err := reviews.List(ctx)
+		if err != nil || len(list) == 0 || list[0].State != "ready" || list[0].Digest == "" || list[0].Intent.PlanID != in.PlanID || list[0].Intent.Origin != in.Origin {
+			t.Fatalf("proposal %+v err %v", list, err)
+		}
+		return list[0]
+	}
+	first := submit("Y")
+	for _, change := range []func(*relation.Origin){
+		func(o *relation.Origin) { o.Agent = "parent" },
+		func(o *relation.Origin) { o.SessionID = "other" },
+		func(o *relation.Origin) { o.Turn++ },
+		func(o *relation.Origin) { o.MessageID = "later" },
+		func(o *relation.Origin) { o.ToolCallID = "other-call" },
+	} {
+		changed := first.Intent
+		change(&changed.Origin)
+		if err := reviews.Enqueue(ctx, changed); err == nil || calls != 1 {
+			t.Fatal("accepted reattribution", changed.Origin, err)
+		}
+	}
+	if err := reviews.Enqueue(ctx, first.Intent); err != nil || calls != 1 {
+		t.Fatal("replayed intent", err, calls)
+	}
+	second := submit("Z")
+	c, err := reviews.Catalog(ctx, key)
+	if err != nil || len(c["edit_hunks"]) != 2 || c["edit_plans"][1][3] != "canceled" {
+		t.Fatal("missing supersession", c, err)
+	}
+	publications := 0
+	apply := func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) (int, bool, error) {
+		if err := prepared([]string{"journal"}); err != nil {
+			return 0, false, err
+		}
+		if d.Close() != workspace.ErrBusy {
+			t.Fatal("cleared during review")
+		}
+		publications++
+		return 1, false, nil
+	}
+	if _, err := reviews.Decide(ctx, first.Intent.PlanID, first.Digest, true, apply); !errors.Is(err, workspace.ErrStale) {
+		t.Fatal("superseded", err)
+	}
+	if _, err := reviews.Decide(ctx, second.Intent.PlanID, first.Digest, true, apply); err == nil {
+		t.Fatal("forged")
+	}
+	base = "v2"
+	if _, err := reviews.Decide(ctx, second.Intent.PlanID, second.Digest, true, apply); !errors.Is(err, workspace.ErrStale) {
+		t.Fatal("edited after review", err)
+	}
+	third := submit("W")
+	ro, _ := f.Reviews(key, reviewBudget{}, nil)
+	if _, err := ro.Decide(ctx, third.Intent.PlanID, third.Digest, true, apply); err == nil || publications != 0 {
+		t.Fatal("read-only apply")
+	}
+	for i := 0; i < 2; i++ {
+		result, err := reviews.Decide(ctx, third.Intent.PlanID, third.Digest, true, apply)
+		if err != nil || result.State != "applied" || publications != 1 || len(result.JournalIDs) != 1 {
+			t.Fatal(result, err, publications)
+		}
+		if err := d.Close(); err != nil {
+			testutil.FailErr(t, "close", err)
+		}
+		d = workspace.NewDirectory(dir, nil)
+		f, err = d.Capture(ctx, r, r.Scope)
+		testutil.FailErr(t, "capture", err)
+		reviews, err = f.Reviews(key, reviewBudget{}, proposal)
+		testutil.FailErr(t, "reviews", err)
+	}
+	defer d.Close()
+	fourth := submit("V")
+	result, err := reviews.Decide(ctx, fourth.Intent.PlanID, fourth.Digest, true, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, prepared func([]string) error) (int, bool, error) {
+		if err := prepared([]string{"next"}); err != nil {
+			testutil.FailErr(t, "prepared", err)
+		}
+		return 0, true, context.Canceled
+	})
+	if !errors.Is(err, context.Canceled) || result.State != "partial" {
+		t.Fatal("lost uncertainty", result, err)
+	}
+	for _, prepared := range []bool{false, true} {
+		item := submit(fmt.Sprintf("interruption-%t", prepared))
+		observe := func(ctx context.Context, ref string) (bool, bool) {
+			if ref != "durable" {
+				t.Fatal(ref)
+			}
+			return true, true
+		}
+		contender, _ := f.Reviews(key, reviewBudget{}, proposal)
+		func() {
+			defer func() {
+				if recover() != "interrupted" {
+					t.Fatal("did not interrupt")
+				}
+			}()
+			_, _ = reviews.Decide(ctx, item.Intent.PlanID, item.Digest, true, func(_ context.Context, _ relation.Intent, _ relation.Preview, _ []string, record func([]string) error) (int, bool, error) {
+				if _, err := contender.Reconcile(ctx, item.Intent.PlanID, item.Digest, observe); !errors.Is(err, workspace.ErrBusy) {
+					t.Fatal("active decision reclaimed", err)
+				}
+				if _, err := contender.Decide(ctx, item.Intent.PlanID, item.Digest, true, apply); !errors.Is(err, workspace.ErrBusy) {
+					t.Fatal("duplicate publication", err)
+				}
+				if prepared {
+					if err := record([]string{"durable"}); err != nil {
+						testutil.FailErr(t, "record", err)
+					}
+				}
+				panic("interrupted")
+			})
+		}()
+		if err := d.Close(); err != nil {
+			testutil.FailErr(t, "close", err)
+		}
+		d = workspace.NewDirectory(dir, nil)
+		f, err = d.Capture(ctx, r, r.Scope)
+		testutil.FailErr(t, "capture", err)
+		reviews, _ = f.Reviews(key, reviewBudget{}, proposal)
+		ro, _ := f.Reviews(key, reviewBudget{}, nil)
+		if _, err := ro.Reconcile(ctx, item.Intent.PlanID, item.Digest, observe); err == nil {
+			t.Fatal("read-only altered disposition")
+		}
+		got, err := reviews.Reconcile(ctx, item.Intent.PlanID, item.Digest, observe)
+		if err != nil || prepared && got.State != "applied" || !prepared && got.State != "failed" {
+			t.Fatal("bad recovery", err, got)
+		}
+	}
+	defer d.Close()
+	r.Roots[0].Authority = "new"
+	if _, err := reviews.List(ctx); err == nil {
+		t.Fatal("stale list")
+	}
+	f, err = d.Capture(ctx, r, r.Scope)
+	testutil.FailErr(t, "capture", err)
+	reviews, _ = f.Reviews(key, reviewBudget{}, proposal)
+	list, err := reviews.List(ctx)
+	if err != nil || len(list) != 0 {
+		t.Fatal("visible after authority change", list, err)
+	}
+}
+
+type reviewBudget struct{}
+
+func (reviewBudget) Reserve(context.Context, string, int64) (func(), error) { return func() {}, nil }

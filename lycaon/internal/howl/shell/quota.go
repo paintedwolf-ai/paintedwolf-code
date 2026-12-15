@@ -1,0 +1,62 @@
+package shell
+
+import (
+	"context"
+	"errors"
+)
+
+const PageBytes = 4096
+const RootBytes = 64 << 20
+
+var ErrQuota = errors.New("workspace storage limit")
+
+// publish performs all page growth checks after recording the receipt. Read-
+// only bootstrap uses a private memory database, never a persistent callback.
+func (s *session) publish(ctx context.Context, ids []string, commit func() error) error {
+	if s.policy.ReadOnly {
+		return s.in.Broker.Guard(ctx, ids, commit)
+	}
+	l := s.leases["main"]
+	if l.Publish == nil {
+		return fail(Admission, "missing storage owner")
+	}
+	var page, count int64
+	if err := s.c.QueryRowContext(ctx, "PRAGMA main.page_size").Scan(&page); err != nil {
+		return err
+	}
+	if err := s.c.QueryRowContext(ctx, "PRAGMA main.page_count").Scan(&count); err != nil {
+		return err
+	}
+	if page <= 0 || count <= 0 || count > RootBytes/page {
+		return ErrQuota
+	}
+	return s.in.Broker.Guard(ctx, ids, func() error { return l.Publish(ctx, page*count, commit) })
+}
+
+func (s *session) acquireWriter(ctx context.Context) error {
+	if s.writer != nil {
+		return ctx.Err()
+	}
+	l := s.leases["main"]
+	if l.ReadOnly || l.Acquire == nil {
+		return fail(Admission, "no durable write authority")
+	}
+	if err := l.Validate(ctx); err != nil {
+		return err
+	}
+	release, err := l.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	if release == nil {
+		return fail(Admission, "missing reservation")
+	}
+	s.writer = release
+	return nil
+}
+func (s *session) releaseWriter() {
+	if s.writer != nil {
+		s.writer()
+		s.writer = nil
+	}
+}

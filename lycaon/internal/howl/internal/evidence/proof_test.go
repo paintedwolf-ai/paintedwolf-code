@@ -1,0 +1,86 @@
+package evidence
+
+import (
+	"database/sql/driver"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/howl/schema"
+	"modernc.org/sqlite"
+)
+
+func TestNarrowingRequiresBoundCallColumn(t *testing.T) {
+	ctx := t.Context()
+	db, c, err := sqlconn.Open(ctx, sqlite.NewPrivateDriver(), ":memory:?_dqs=0")
+	if err != nil {
+		t.Fatalf("open proof control: %v", err)
+	}
+	defer db.Close()
+	defer c.Close()
+	if _, err := c.ExecContext(ctx, schema.Reference()); err != nil {
+		t.Fatalf("install schema: %v", err)
+	}
+	a := admit.Policy{Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true}}
+	for _, test := range []struct {
+		sql  string
+		want Scope
+	}{
+		{"SELECT path FROM calls WHERE 'path'='path'", Scope{}},
+		{"SELECT callee FROM calls WHERE 'callee'='callee'", Scope{}},
+		{"SELECT * FROM calls WHERE callee='a' OR 1", Scope{}},
+		{"SELECT * FROM calls WHERE callee='a' ORDER BY (SELECT count(*) FROM calls)", Scope{}},
+		{"SELECT * FROM calls WHERE callee='a' COLLATE NOCASE", Scope{}},
+		{"SELECT * FROM calls WHERE path=:path", Scope{Path: "dir/a.py"}},
+		{"SELECT name FROM definitions WHERE path='p0017.go'", Scope{Path: "p0017.go"}},
+		{"SELECT d.name FROM definitions d WHERE d.path=:path", Scope{Path: "dir/a.py"}},
+		{"SELECT path FROM definitions WHERE 'path'='path'", Scope{}},
+		{"SELECT name FROM definitions WHERE path='x' COLLATE NOCASE", Scope{}},
+		{"SELECT * FROM nodes WHERE path=:path", Scope{Path: "dir/a.py"}},
+		{"SELECT f.lang FROM files f WHERE f.path='a.py'", Scope{Path: "a.py"}},
+		{"SELECT path FROM files WHERE 'path'='path'", Scope{}},
+		{"SELECT path FROM nodes WHERE path='s' COLLATE NOCASE", Scope{}},
+		{"SELECT f.path FROM files f,nodes n WHERE n.path='a.py'", Scope{}},
+		{"SELECT count(*) FROM main.calls c WHERE c.callee='a''b' AND c.path='x' GROUP BY caller ORDER BY caller LIMIT 10", Scope{Path: "x", Callee: "a'b"}},
+	} {
+		toks, _, err := sqlconn.Lex(c, test.sql)
+		if err != nil {
+			t.Fatalf("lex: %v", err)
+		}
+		p, err := a.Compile(c, test.sql, toks)
+		if err != nil {
+			t.Fatalf("prepare %s: %v", test.sql, err)
+		}
+		got := Recognize(p, map[string]any{":path": "dir/a.py"})
+		if got != test.want {
+			t.Errorf("%s got %+v want %+v", test.sql, got, test.want)
+		}
+	}
+}
+func TestEvidence(t *testing.T) {
+	s := relation.Snapshot{ID: "x", Tables: map[string][][]driver.Value{
+		"coverage":         {{"file", "calls", int64(0), int64(1), nil}},
+		"unresolved_calls": {{"site", "caller", "f", "file", int64(1), int64(1), "ambiguous", int64(1)}},
+		"diagnostics":      {{"ambiguous", "resolution", "calls", "go", "file", nil, nil, "site", nil}},
+		"call_candidates":  {{"site", "b", "lexical"}},
+	}}
+	check := func(target string, partial bool) {
+		t.Helper()
+		reason := Reason(s, "calls", nil, Scope{CalleeID: target})
+		if (reason != "") != partial {
+			t.Errorf("target %s expected partial %t, reason %q", target, partial, reason)
+		}
+	}
+	check("a", false)
+	check("b", true)
+	check("", true)
+	s.Tables["call_candidates"] = nil
+	check("a", true)
+	s.Tables["unresolved_calls"][0][6] = "proven_empty"
+	check("a", false)
+	s.Tables["unresolved_calls"][0][7] = int64(0)
+	check("a", true)
+	s.Tables["coverage"] = nil
+	check("a", true)
+}

@@ -1,0 +1,159 @@
+package shell
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func transferOwner(h *testHost, op, path string) Invocation {
+	return Invocation{Broker: h, Budget: h, OperationID: op, Args: []string{path}, AdmitWrite: func(context.Context, Write) error { return nil }}
+}
+
+func TestTableHandoff(t *testing.T) {
+	h := graphHost(t)
+	key := [32]byte{1, 2, 3}
+	const peer = "/db/peer.db"
+	invoke(t, h, "seed", 0, "", mainPath, `
+ BEGIN;
+ CREATE TABLE queue(id INTEGER PRIMARY KEY AUTOINCREMENT,n TEXT UNIQUE,value,created TIMESTAMP,nlen AS(length(n)));
+ CREATE INDEX reviewer ON queue(value);
+ INSERT INTO queue VALUES (1,'José',x'00ff','2024-01-01'),(3,NULL,NULL,NULL),(8,'drop',1,'old');
+ DELETE FROM queue WHERE id=8;
+ CREATE TABLE private_notes AS SELECT 'excluded-content' AS note;
+ COMMIT;`)
+	var image bytes.Buffer
+	tfr, err := Export(t.Context(), transferOwner(h, "export", mainPath), "queue", &image, key)
+	if err != nil || !strings.HasPrefix(image.String(), "SQLite format 3") || strings.Contains(image.String(), "excluded-content") || tfr.Generation != 1 {
+		t.Fatalf("export %+v %v", tfr, err)
+	}
+	corrupted := bytes.Clone(image.Bytes())
+	corrupted[0]++
+	for _, data := range [][]byte{corrupted, image.Bytes()[1:], nil} {
+		r, err := Import(t.Context(), transferOwner(h, "deny", peer), bytes.NewReader(data), key, tfr, 0)
+		if err == nil || len(r.Commits) > 0 {
+			t.Fatalf("unverified import %+v", r)
+		}
+	}
+	rejected := func(gen int64, id string, tfr Transfer) {
+		t.Helper()
+		r, err := Import(t.Context(), transferOwner(h, id, peer), bytes.NewReader(image.Bytes()), key, tfr, gen)
+		if err == nil || len(r.Commits) > 0 {
+			t.Fatalf("forbidden import %+v", r)
+		}
+	}
+	forged := tfr
+	forged.Table = "calls"
+	rejected(0, "forged", forged)
+	h.blocked["rootA"] = true
+	rejected(0, "revoked", tfr)
+	h.blocked["rootA"] = false
+	invoke(t, h, "other", 0, "", peer, "CREATE TABLE existing(x)")
+	rejected(0, "stale", tfr)
+	r, err := Import(t.Context(), transferOwner(h, "ok", peer), bytes.NewReader(image.Bytes()), key, tfr, 1)
+	if err != nil || len(r.Commits) != 1 || r.Commits[0].Generation != 2 {
+		t.Fatalf("import %+v %v", r, err)
+	}
+	rejected(2, "collision", tfr)
+	invoke(t, h, "check", 0, "1|José|blob|00FF|2024-01-01|4\n3||null|||\n9\n", peer, "SELECT id,n,typeof(value),hex(value),+created,nlen FROM queue INDEXED BY reviewer ORDER BY id; INSERT INTO queue(n) VALUES('new') RETURNING id")
+	h.blocked["rootA"] = true
+	invoke(t, h, "hidden", 1, "", peer, "SELECT count(*) FROM queue")
+}
+
+func TestCheckpointRestore(t *testing.T) {
+	h := graphHost(t)
+	invoke(t, h, "seed", 0, "", mainPath, `
+ BEGIN;
+ CREATE TABLE queue(id INTEGER PRIMARY KEY,n,note);
+ CREATE INDEX on_n ON queue(n);
+ INSERT INTO queue VALUES(3,1,'precious');
+ COMMIT;`)
+	seen := false
+	owner := transferOwner(h, "destructive", mainPath)
+	owner.Args = append(owner.Args, "DROP TABLE IF EXISTS queue")
+	owner.AdmitWrite = func(ctx context.Context, w Write) error {
+		if !w.Destructive || w.PriorRows["queue"] != 1 || w.Generation != 1 || w.Digest == "" {
+			t.Fatalf("unreviewed %+v", w)
+		}
+		seen = true
+		return context.Canceled
+	}
+	if r, err := Run(t.Context(), owner); err == nil || !seen || len(r.Commits) != 0 {
+		t.Fatalf("refusal %+v %v", r, err)
+	}
+	invoke(t, h, "retained", 0, "precious\n", mainPath, "SELECT note FROM queue")
+	invoke(t, h, "drop", 0, "", mainPath, "BEGIN; UPDATE queue SET note='changed'; DROP TABLE queue; COMMIT;")
+	invoke(t, h, "missing", 1, "", mainPath, "SELECT note FROM queue")
+	invoke(t, h, "later", 0, "", mainPath, "CREATE TABLE other(x)")
+	if r, err := Restore(t.Context(), transferOwner(h, "stale", mainPath), 2); err == nil || len(r.Commits) != 0 {
+		t.Fatalf("stale restore %+v", r)
+	}
+	r, err := Restore(t.Context(), transferOwner(h, "restore", mainPath), 3)
+	if err != nil || len(r.Commits) != 1 || r.Commits[0].Generation != 4 {
+		t.Fatalf("restore %+v %v", r, err)
+	}
+	invoke(t, h, "recovered", 0, "3|1|precious\n0\n", mainPath, "SELECT * FROM queue INDEXED BY on_n; SELECT count(*) FROM other")
+	if r, err := Restore(t.Context(), transferOwner(h, "replay", mainPath), 4); err == nil || len(r.Commits) != 0 {
+		t.Fatalf("reused checkpoint %+v", r)
+	}
+}
+
+func TestCheckpointTierAndCascades(t *testing.T) {
+	h := graphHost(t)
+	invoke(t, h, "seed-fk", 0, "", mainPath, `
+ BEGIN;
+ CREATE TABLE parent(id INTEGER PRIMARY KEY AUTOINCREMENT,n TEXT);
+ CREATE TABLE child(id INTEGER PRIMARY KEY,p REFERENCES parent(id) ON DELETE CASCADE);
+ INSERT INTO parent(n) VALUES('ok');
+ INSERT INTO child VALUES(4,1);
+ COMMIT;`)
+	invoke(t, h, "cascade", 0, "0\n", mainPath, "DELETE FROM parent; SELECT count(*) FROM child")
+	if r, err := Restore(t.Context(), transferOwner(h, "revert", mainPath), 2); err != nil || len(r.Commits) != 1 {
+		t.Fatalf("cascade recovery %+v %v", r, err)
+	}
+	invoke(t, h, "reopened", 0, "4|ok\n", mainPath, "SELECT child.id,parent.n FROM child JOIN parent ON parent.id=child.p")
+	invoke(t, h, "big", 0, "", mainPath, "CREATE TABLE payload AS SELECT zeroblob(8388609) AS v")
+	var b bytes.Buffer
+	if _, err := Export(t.Context(), transferOwner(h, "too-big", mainPath), "payload", &b, [32]byte{1}); err == nil || b.Len() != 0 {
+		t.Fatal("oversized portable output")
+	}
+	invoke(t, h, "remove", 0, "", mainPath, "DELETE FROM payload")
+	if r, err := Restore(t.Context(), transferOwner(h, "repair", mainPath), 5); err != nil || len(r.Commits) != 1 {
+		t.Fatalf("large checkpoint %+v %v", r, err)
+	}
+	invoke(t, h, "verify", 0, "8388609\n", mainPath, "SELECT length(v) FROM payload")
+}
+
+func TestCheckpointIdentity(t *testing.T) {
+	for _, mutation := range []string{"", "c0=1", "c0=x'31'", "c2=8"} {
+		h := graphHost(t)
+		invoke(t, h, "prepare", 0, "", mainPath, `BEGIN; CREATE TABLE q(v,score REAL); CREATE UNIQUE INDEX by_value ON q(v); INSERT INTO q(rowid,v,score) VALUES(7,'1',-1.5),(40,NULL,2); COMMIT;`)
+		invoke(t, h, "discard", 0, "", mainPath, "CREATE TEMP TABLE q(v); DROP TABLE main.q")
+		in := transferOwner(h, "recover", mainPath)
+		if mutation != "" {
+			s, err := openWorkspace(t.Context(), in, mainPath, false)
+			testutil.FailErr(t, "open workspace", err)
+			if _, err = s.c.ExecContext(t.Context(), "UPDATE main."+backupName("q")+" SET "+mutation+" WHERE rowid=1"); err != nil {
+				testutil.FailErr(t, "exec context", err)
+			}
+			if err := s.close(); err != nil {
+				testutil.FailErr(t, "close", err)
+			}
+			in.AdmitWrite = func(context.Context, Write) error { t.Fatal("approved tampered data"); return nil }
+		}
+		r, err := Restore(t.Context(), in, 2)
+		if mutation != "" {
+			if Kind(err) != Recovery || len(r.Commits) != 0 {
+				t.Fatalf("tamper %s %+v %v", mutation, r, err)
+			}
+			continue
+		}
+		if err != nil || len(r.Commits) != 1 {
+			t.Fatalf("restore %+v %v", r, err)
+		}
+		invoke(t, h, "values", 0, "7|text|1|-1.5\n40|null||2.0\n", mainPath, "SELECT rowid,typeof(v),v,score FROM q INDEXED BY by_value ORDER BY rowid")
+	}
+}

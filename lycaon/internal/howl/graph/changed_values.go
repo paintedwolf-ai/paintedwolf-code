@@ -1,0 +1,148 @@
+package graph
+
+import (
+	"cmp"
+	"slices"
+	"strings"
+)
+
+type seed struct {
+	role  string
+	index int
+}
+type seedSet struct {
+	owner binding
+	items []seed
+}
+
+// Collect each declaration's expressions in syntax order. Nested calls and
+// returns are distinct roles, even when their byte ranges intersect.
+func seeds(a *analysis) map[string]*seedSet {
+	values := map[string]*seedSet{}
+	for _, d := range a.docs {
+		for _, b := range d.definitions {
+			values[b.id()] = &seedSet{owner: b}
+		}
+		add := func(owner, i int, role string) {
+			if i <= 0 {
+				return
+			}
+			dest := values[d.ids[owner]]
+			if dest != nil {
+				dest.items = append(dest.items, seed{role, i})
+			}
+		}
+		for owner, list := range d.returns {
+			for _, v := range list {
+				add(owner, v, "return")
+			}
+		}
+		for i, n := range d.nodes {
+			owner := d.owner[i]
+			switch {
+			case assignment(n.Kind):
+				add(owner, d.field(i, "right", "value"), "write")
+			case has("if_statement if_expression conditional_expression while_statement", n.Kind):
+				add(owner, d.field(i, "condition", "predicate"), "condition")
+			case d.callSite(i):
+				for _, arg := range d.args(i) {
+					add(owner, arg, "input")
+				}
+			}
+		}
+	}
+	return values
+}
+
+type occurrence struct{ role, kind, text string }
+
+func (s *seedSet) key(v seed) occurrence {
+	d := s.owner.doc
+	return occurrence{v.role, d.nodes[v.index].Kind, d.raw(v.index)}
+}
+func (s *seedSet) counts() map[occurrence]int {
+	counts := map[occurrence]int{}
+	if s != nil {
+		for _, v := range s.items {
+			counts[s.key(v)]++
+		}
+	}
+	return counts
+}
+
+// Compare every non-value byte between selected expressions, including call
+// target, write destination, punctuation and intervening side effects. A
+// candidate with unmatched syntax still has useful live seeds but no proof
+// of complete attribution.
+func (s *seedSet) skeleton() string {
+	d := s.owner.doc
+	owner := d.nodes[s.owner.index]
+	offset := owner.Start
+	var b strings.Builder
+	slices.SortFunc(s.items, func(a, b seed) int { return cmp.Compare(a.index, b.index) })
+	for _, v := range s.items {
+		n := d.nodes[v.index]
+		if n.Start < offset || n.End > owner.End {
+			continue
+		}
+		b.WriteString(d.text[offset:n.Start])
+		b.WriteByte(0)
+		b.WriteString(v.role)
+		b.WriteByte(0)
+		offset = n.End
+	}
+	b.WriteString(d.text[offset:owner.End])
+	return b.String()
+}
+
+func seedChanges(out rows, old, current *analysis) bool {
+	before, after := seeds(old), seeds(current)
+	complete := true
+	for _, c := range out["changes"] {
+		if c[1] == "moved" || c[1] == "renamed" {
+			continue
+		}
+		if c[1] == "uncertain" {
+			complete = false
+			continue
+		}
+		base, _ := c[5].(string)
+		live, _ := c[6].(string)
+		left, right := before[base], after[live]
+		if right == nil {
+			complete = false
+			out.add("diagnostics", "no_live_value", "comparison", "changed_values", nil, c[8], c[9], nil, nil, nil)
+			continue
+		}
+		if c[1] == "modified" && left != nil {
+			if span, ok := commentEdit(left.owner, right.owner); ok {
+				out.add("diagnostics", "documentation_only", "comparison", "changes", right.owner.doc.file.Lang, c[3], int64(span.Line), int64(span.Column), c[0], "Only existing line-comment prose changed within the compared span")
+				continue
+			}
+		}
+		previous, next := left.counts(), right.counts()
+		mapped := left != nil && len(left.items) == len(right.items) && left.skeleton() == right.skeleton()
+		published := 0
+		for index, v := range right.items {
+			key := right.key(v)
+			if previous[key] != 0 {
+				// A shifted or duplicated old value has no uniquely new
+				// occurrence. Never seed it just because its ordinal moved.
+				if next[key] != previous[key] || index >= len(left.items) || left.key(left.items[index]) != key {
+					mapped = false
+				}
+				continue
+			}
+			if next[key] > 1 && left != nil {
+				mapped = false
+			}
+			out.add("changed_values", c[0], right.owner.doc.ids[v.index], v.role)
+			published++
+		}
+		if !mapped || published == 0 {
+			complete = false
+			out.add("diagnostics", "unmapped_edit", "comparison", "changed_values", nil, c[3], c[4], nil, live, nil)
+		}
+	}
+	return complete
+}

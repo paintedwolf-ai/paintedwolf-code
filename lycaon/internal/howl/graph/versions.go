@@ -1,0 +1,145 @@
+package graph
+
+import "slices"
+
+type choice struct {
+	condition, arm int
+	alternative    bool
+}
+
+// A complete if/else kill needs two exclusive arms in the same entry scope.
+// A loop, exception handler or nested conditional prevents that proof.
+func (d *document) versionChoice(i int) (choice, bool) {
+	var branch choice
+	for prev, p := i, d.nodes[i].Parent; p > 0 && p != d.owner[i]; prev, p = p, d.nodes[p].Parent {
+		switch d.nodes[p].Kind {
+		case "if_statement", "if_expression":
+			if branch.arm != 0 || d.file.Lang != "python" {
+				return choice{}, true
+			}
+			switch d.nodes[prev].Field {
+			case "consequence", "alternative":
+				branch = choice{p, prev, d.nodes[prev].Field == "alternative"}
+			default:
+				return choice{}, true
+			}
+			alt := d.field(p, "alternative")
+			if alt > 0 && d.nodes[alt].Kind != "else_clause" {
+				return choice{}, true
+			}
+		case "while_statement", "for_statement", "try_statement", "switch_statement", "match_statement", "conditional_expression", "case_clause", "for_expression", "while_expression", "except_clause", "with_statement", "else_if_clause":
+			return choice{}, true
+		}
+	}
+	return branch, branch.arm != 0
+}
+
+// Walk backwards over storage versions, not spelling matches. A writer
+// in an exclusive sibling never reaches this read. A full two-arm join
+// consumes older versions even when no single writer dominates the read.
+func (d *document) reaches(i int, name string) {
+	possible := d.ambiguousFlow[d.owner[i]]
+	use, _ := d.versionChoice(i)
+	for owner := d.owner[i]; ; owner = d.owner[owner] {
+		writes := d.masks[symbol{owner, name}]
+		end, defining := slices.BinarySearch(writes, i)
+		if defining {
+			return
+		}
+		capture := owner != d.owner[i]
+		possible = possible || d.ambiguousFlow[owner]
+		if capture {
+			// A closure may run after later assignments in its defining
+			// scope. Source order alone cannot pick one captured version.
+			for _, w := range writes[end:] {
+				if !d.flowAdmit(i) {
+					return
+				}
+				d.edge(w, i, "value", "possible")
+			}
+		}
+		var seen map[int]choice
+		for j := end - 1; j >= 0; j-- {
+			write := writes[j]
+			if !d.flowAdmit(i) {
+				return
+			}
+			if parent := d.nodes[write].Parent; parent >= 0 && assignment(d.nodes[parent].Kind) && d.nodes[parent].End >= d.nodes[i].End {
+				continue
+			}
+			branch, conditional := d.versionChoice(write)
+			closed := false
+			if branch.arm != 0 {
+				if branch.condition == use.condition {
+					if use.arm != branch.arm {
+						continue
+					}
+					conditional = false
+				} else {
+					if seen == nil {
+						seen = map[int]choice{}
+					}
+					if prior, ok := seen[branch.condition]; ok {
+						if prior.arm == branch.arm {
+							continue
+						}
+						closed = prior.alternative != branch.alternative
+					}
+					seen[branch.condition] = branch
+				}
+			}
+			possible = possible || capture || conditional
+			certainty := "proven"
+			if possible {
+				certainty = "possible"
+			}
+			d.edge(write, i, "value", certainty)
+			if !conditional || closed {
+				return
+			}
+		}
+		if d.file.Lang == "python" && len(writes) > 0 {
+			if !capture {
+				d.gap(i, "edges", "uninitialized_local")
+			}
+			return
+		}
+		if owner == 0 {
+			break
+		}
+	}
+}
+
+// Python comprehensions introduce an implicit scope. Loop-carried values,
+// non-local writes and early exits need a control-flow proof beyond direct
+// if/else joins. Emit one witness per unsupported construct and prohibit
+// unconditional version claims for reads in the affected owner.
+func (d *document) versionLimits() {
+	d.ambiguousFlow = map[int]bool{}
+	for i, n := range d.nodes {
+		var reason string
+		switch n.Kind {
+		case "list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression":
+			reason = "comprehension_scope"
+		case "nonlocal_statement", "global_statement", "delete_statement", "named_expression", "augmented_assignment":
+			reason = "unknown_writer"
+		case "while_statement", "for_statement", "try_statement", "match_statement", "with_statement", "break_statement", "continue_statement":
+			reason = "control_transfer"
+		case "raise_statement", "return_statement":
+			if _, conditional := d.versionChoice(i); conditional {
+				reason = "control_transfer"
+			}
+		case "if_statement":
+			if _, nested := d.versionChoice(i); nested {
+				reason = "nested_branch"
+			}
+			if alt := d.field(i, "alternative"); alt > 0 && d.nodes[alt].Kind != "else_clause" {
+				reason = "branch_chain"
+			}
+		}
+		if reason != "" {
+			d.ambiguousFlow[d.owner[i]] = true
+			d.gap(i, "edges", reason)
+		}
+	}
+}

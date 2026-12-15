@@ -1,0 +1,404 @@
+package shell
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/rivo/uniseg"
+)
+
+const maxOutput = 16 << 20
+const maxRows = 10_000
+
+type output struct {
+	bytes.Buffer
+	rows      int
+	truncated bool
+}
+
+func text(v any, null string) string {
+	switch value := v.(type) {
+	case nil:
+		return null
+	case []byte:
+		return visible(string(value))
+	case string:
+		v, _, _ := strings.Cut(value, "\x00")
+		return visible(v)
+	case float64:
+		if value == 0 {
+			return "0.0"
+		}
+		if math.IsInf(value, 1) {
+			return "Inf"
+		}
+		if math.IsInf(value, -1) {
+			return "-Inf"
+		}
+		format := byte('f')
+		if x := math.Abs(value); x < 1e-4 || x >= 1e17 {
+			format = 'e'
+		}
+		mant, exp, ok := strings.Cut(strconv.FormatFloat(value, format, -1, 64), "e")
+		if !strings.Contains(mant, ".") {
+			mant += ".0"
+		}
+		if ok {
+			return mant + "e" + exp
+		}
+		return mant
+	default:
+		return fmt.Sprint(v)
+	}
+}
+func visible(s string) string {
+	var out strings.Builder
+	start := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 32 || c == '\t' || c == '\n' || c == '\r' && i+1 < len(s) && s[i+1] == '\n' {
+			continue
+		}
+		out.WriteString(s[start:i])
+		out.WriteByte('^')
+		out.WriteByte(c + 64)
+		start = i + 1
+	}
+	if start == 0 {
+		return s
+	}
+	out.WriteString(s[start:])
+	return out.String()
+}
+
+func encodeJSON(value any) ([]byte, error) {
+	var data bytes.Buffer
+	enc := json.NewEncoder(&data)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(data.Bytes(), []byte("\n")), nil
+}
+
+func csvCell(s, sep string) string {
+	if s == "" || strings.Contains(s, sep) || strings.IndexFunc(s, func(r rune) bool { return r <= 32 || r >= 127 || r == '"' || r == '\'' }) >= 0 {
+		return "\"" + strings.ReplaceAll(s, "\"", "\"\"") + "\""
+	}
+	return s
+}
+
+func (f format) line(cols []string, values []any, header bool) (string, error) {
+	var b strings.Builder
+	width := 0
+	if f.mode == "line" {
+		for _, c := range cols {
+			width = max(width, uniseg.StringWidth(c))
+		}
+	}
+	if f.mode == "json" {
+		b.WriteByte('{')
+	}
+	for i, k := range cols {
+		v := values[i]
+		s := text(v, f.null)
+		switch f.mode {
+		case "json":
+			if i != 0 {
+				b.WriteByte(',')
+			}
+			label, _ := encodeJSON(k)
+			b.Write(label)
+			b.WriteByte(':')
+			switch val := v.(type) {
+			case float64:
+				b.WriteString(s)
+			case []byte:
+				if len(val) > (maxOutput-b.Len())/6 {
+					return "", errors.New("row exceeds output quota")
+				}
+				b.WriteByte('"')
+				for _, x := range val {
+					fmt.Fprintf(&b, "\\u%04x", x)
+				}
+				b.WriteByte('"')
+			default:
+				if vString, ok := v.(string); ok {
+					v, _, _ = strings.Cut(vString, "\x00")
+				}
+				data, err := encodeJSON(v)
+				if err != nil {
+					return "", err
+				}
+				b.Write(data)
+			}
+		case "line":
+			b.WriteString(strings.Repeat(" ", width-uniseg.StringWidth(k)))
+			b.WriteString(k + ": ")
+			s = strings.TrimSuffix(s, "\n")
+			for {
+				part, rest, more := strings.Cut(s, "\n")
+				b.WriteString(part)
+				b.WriteByte('\n')
+				if !more {
+					break
+				}
+				if b.Len()+width+2 > maxOutput {
+					return "", errors.New("row exceeds output quota")
+				}
+				b.WriteString(strings.Repeat(" ", width+2))
+				s = rest
+			}
+		default:
+			if i != 0 {
+				b.WriteString(f.sep)
+			}
+			if f.mode == "csv" && (v != nil || header) {
+				s = csvCell(s, f.sep)
+			}
+			b.WriteString(s)
+		}
+		if b.Len() > maxOutput {
+			return "", errors.New("row exceeds output quota")
+		}
+	}
+	switch f.mode {
+	case "json":
+		b.WriteByte('}')
+	case "csv":
+		b.WriteString("\r\n")
+	case "line":
+	default:
+		b.WriteByte('\n')
+	}
+	return b.String(), nil
+}
+
+func (f format) render(ctx context.Context, rows *sql.Rows, left, remaining int, emit func([]byte) error) (*output, error) {
+	cols, err := rows.Columns()
+	if err != nil {
+		return nil, err
+	}
+	out := &output{}
+	if len(cols) == 0 {
+		return out, rows.Err()
+	}
+	if f.mode == "column" {
+		out, err := f.columns(ctx, rows, cols, left, remaining)
+		if err != nil {
+			return nil, err
+		}
+		return out, emit(out.Bytes())
+	}
+	values := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	for i := range ptrs {
+		ptrs[i] = &values[i]
+	}
+	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if out.rows >= remaining {
+			out.truncated = true
+			break
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, err
+		}
+		prefix := ""
+		if out.rows == 0 {
+			if f.mode == "json" {
+				prefix = "["
+			} else if f.header && f.mode != "line" {
+				names := make([]any, len(cols))
+				for i, k := range cols {
+					names[i] = k
+				}
+				prefix, err = f.line(cols, names, true)
+				if err != nil {
+					return nil, err
+				}
+			}
+		} else if f.mode == "json" {
+			prefix = ",\n"
+		} else if f.mode == "line" {
+			prefix = "\n"
+		}
+		row, err := f.line(cols, values, false)
+		if err != nil {
+			return nil, err
+		}
+		reserve := 0
+		if f.mode == "json" {
+			reserve = 2
+		}
+		if len(prefix)+len(row)+reserve > left {
+			out.truncated = true
+			break
+		}
+		chunk := []byte(prefix + row)
+		if err := emit(chunk); err != nil {
+			return nil, err
+		}
+		left -= len(chunk)
+		out.rows++
+	}
+	if out.rows != 0 && f.mode == "json" {
+		if err := emit([]byte("]\n")); err != nil {
+			return nil, err
+		}
+	}
+	return out, rows.Err()
+}
+func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left, remaining int) (*output, error) {
+	out := &output{}
+	widths := make([]int, len(cols))
+	values := make([]any, len(cols))
+	ptrs := make([]any, len(cols))
+	for i, k := range cols {
+		ptrs[i] = &values[i]
+		if f.header {
+			widths[i] = uniseg.StringWidth(k)
+		}
+	}
+	var cells [][]string
+	var align [][]bool
+	charge := 0
+	multiline := false
+	for rows.Next() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if len(cells) >= remaining {
+			out.truncated = true
+			break
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, err
+		}
+		row := make([]string, len(cols))
+		numeric := make([]bool, len(cols))
+		for i, v := range values {
+			row[i] = text(v, f.null)
+			switch v.(type) {
+			case int64, float64:
+				numeric[i] = true
+			}
+			row[i] = strings.TrimSuffix(strings.ReplaceAll(row[i], "\r\n", "\n"), "\n")
+			if strings.Contains(row[i], "\t") {
+				var ok bool
+				row[i], ok = expandTabs(row[i], maxOutput-charge)
+				if !ok {
+					out.truncated = true
+					break
+				}
+			}
+			if strings.Contains(row[i], "\n") {
+				multiline = true
+			}
+			for part := range strings.SplitSeq(row[i], "\n") {
+				widths[i] = max(widths[i], uniseg.StringWidth(part))
+			}
+			charge += len(row[i]) + 16
+		}
+		if out.truncated || charge > maxOutput {
+			out.truncated = true
+			break
+		}
+		cells = append(cells, row)
+		align = append(align, numeric)
+	}
+	if len(cells) == 0 {
+		return out, rows.Err()
+	}
+	render := func(row []string, numeric []bool) bool {
+		start := out.Len()
+		for i, s := range row {
+			if i > 0 {
+				out.WriteString("  ")
+			}
+			gap := widths[i] - uniseg.StringWidth(s)
+			leading := 0
+			if numeric == nil {
+				leading = gap / 2
+			} else if numeric[i] {
+				leading = gap
+			}
+			out.WriteString(strings.Repeat(" ", leading))
+			out.WriteString(s)
+			out.WriteString(strings.Repeat(" ", gap-leading))
+			if out.Len()+1 > left {
+				out.Truncate(start)
+				out.truncated = true
+				return false
+			}
+		}
+		out.Truncate(start + len(bytes.TrimRight(out.Bytes()[start:], " ")))
+		out.WriteByte('\n')
+		return true
+	}
+	if f.header {
+		under := make([]string, len(cols))
+		for i, w := range widths {
+			under[i] = strings.Repeat("-", w)
+		}
+		if !render(cols, nil) || !render(under, nil) {
+			out.Reset()
+			return out, rows.Err()
+		}
+	}
+	parts := make([]string, len(cols))
+	for i, row := range cells {
+		start := out.Len()
+		if i > 0 && multiline {
+			out.WriteByte('\n')
+		}
+		for {
+			more := false
+			for j, s := range row {
+				var ok bool
+				parts[j], row[j], ok = strings.Cut(s, "\n")
+				more = more || ok
+			}
+			if !render(parts, align[i]) {
+				out.Truncate(start)
+				return out, rows.Err()
+			}
+			if !more {
+				break
+			}
+		}
+		out.rows++
+	}
+	return out, rows.Err()
+}
+func expandTabs(s string, limit int) (string, bool) {
+	var b strings.Builder
+	col := 0
+	for _, c := range s {
+		if b.Len() > limit {
+			return "", false
+		}
+		switch c {
+		case '\t':
+			gap := 8 - col%8
+			b.WriteString(strings.Repeat(" ", gap))
+			col += gap
+		case '\n':
+			b.WriteRune(c)
+			col = 0
+		default:
+			b.WriteRune(c)
+			col += uniseg.StringWidth(string(c))
+		}
+	}
+	return b.String(), b.Len() <= limit
+}

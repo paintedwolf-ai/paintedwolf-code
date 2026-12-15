@@ -1,0 +1,47 @@
+package workspace
+
+import (
+	"context"
+	"strings"
+)
+
+// Operand quotes the variable and the literal filename separately from any
+// presentation markup. Only the registered command variable can expand.
+func (f *Frame) Operand(rootID, label string) (operand string, readOnly bool) {
+	if f == nil {
+		return "", false
+	}
+	for _, e := range f.entries {
+		if e.root.ID != rootID || e.Label != label || e.root.Frozen {
+			continue
+		}
+		suffix := strings.NewReplacer("\\", "\\\\", "$", "\\$", "\x60", "\\\x60", "\"", "\\\"").Replace(e.Name)
+		return "\"$" + f.namespace + "/" + suffix + "\"", e.root.ReadOnly
+	}
+	return "", false
+}
+
+// Variable returns the registry binding in this captured frame only.
+func (e Entry) Variable() string { return e.root.Variable }
+func (e Entry) RootID() string   { return e.root.ID }
+
+// Visible snapshots only current active identities. Listing never opens the
+// storage broker. Direct stat requires the additional dependency check.
+func (f *Frame) Visible(ctx context.Context) ([]Entry, error) {
+	if f == nil {
+		return nil, ErrUnavailable
+	}
+	var keys []string
+	var entries []Entry
+	for _, entry := range f.entries {
+		if !entry.root.Visible || entry.root.Frozen {
+			continue
+		}
+		entries = append(entries, entry)
+		keys = append(keys, entry.Key)
+	}
+	if err := f.Guard(ctx, keys, func() error { return nil }); err != nil {
+		return nil, err
+	}
+	return entries, nil
+}

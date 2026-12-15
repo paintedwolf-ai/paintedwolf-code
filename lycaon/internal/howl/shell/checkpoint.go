@@ -1,0 +1,214 @@
+package shell
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
+)
+
+// Keep the first preimage per affected table in the current publication.
+// SQLite rolls this change back with the user's effects, including savepoints.
+func (s *session) checkpoint(ctx context.Context, w Write) error {
+	generation := w.Generation + 1
+	if err := s.clearCheckpoints(ctx, generation); err != nil {
+		return err
+	}
+	for _, name := range w.Objects {
+		if w.PriorRows[name] == 0 {
+			continue
+		}
+		var exists bool
+		if err := s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.howl_checkpoint WHERE name=?)", name).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		if err := s.capture(ctx, name, generation, w.PriorRows[name]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Restore is host-only. The approval binds both the current destination
+// generation and the exact preceding images, including intervening changes.
+func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Result, error) {
+	return runTransfer(ctx, in, func(ctx context.Context, s *session) error {
+		if err := s.checkDelivery(ctx); err != nil {
+			return err
+		}
+		if expectedGeneration != s.generations["main"] {
+			return errors.New("stale restore request")
+		}
+		if err := s.acquireWriter(ctx); err != nil {
+			return err
+		}
+		if _, err := s.c.ExecContext(ctx, "PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE"); err != nil {
+			return err
+		}
+		if err := s.pin(ctx); err != nil {
+			return err
+		}
+		w := Write{Destructive: true, RootID: s.leases["main"].RootID, Generation: expectedGeneration, PriorRows: map[string]int64{}}
+		rows, err := s.c.QueryContext(ctx, "SELECT name,generation,digest FROM main.howl_checkpoint ORDER BY name")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		hashes := map[string]string{}
+		var sqlText strings.Builder
+		for rows.Next() {
+			var name, digest string
+			var generation int64
+			if err := rows.Scan(&name, &generation, &digest); err != nil {
+				return err
+			}
+			if s.policy.Reserved(name) || generation > expectedGeneration || generation < 1 {
+				return errors.New("invalid checkpoint")
+			}
+			deps, err := s.objects(ctx, "main", name)
+			if err != nil {
+				return err
+			}
+			if err = s.authorize(ctx, deps); err != nil {
+				return err
+			}
+			s.tx.mark(deps)
+			var exists bool
+			if err = s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE AND type='table')", name).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
+				var n int64
+				if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main."+quote(name)).Scan(&n); err != nil {
+					return err
+				}
+				w.PriorRows[name] = n
+			}
+			w.Objects = append(w.Objects, name)
+			hashes[name] = digest
+			fmt.Fprintf(&sqlText, "RESTORE %s %d %s\n", quote(name), generation, digest)
+		}
+		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		if len(w.Objects) == 0 {
+			return errors.New("no reversible checkpoint")
+		}
+		w.SQL = sqlText.String()
+		for _, name := range w.Objects {
+			if err := s.readCheckpoint(ctx, name, hashes[name], false); err != nil {
+				return err
+			}
+		}
+		// A previously granted decision only. An interactive review must
+		// reject the current call and retry under a new generation check.
+		w.Sources = s.tx.deps.ordered()
+		if err := s.approve(ctx, w); err != nil {
+			return err
+		}
+		for _, name := range w.Objects {
+			if err := s.readCheckpoint(ctx, name, hashes[name], true); err != nil {
+				return err
+			}
+		}
+		// Check the entire restored set before publication. Suppress cascades
+		// only on this dedicated restore connection while replacing tables.
+		var invalid bool
+		if err := s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&invalid); err != nil {
+			return err
+		}
+		if invalid {
+			return errors.New("inconsistent restored constraints")
+		}
+		if err := s.clearCheckpoints(ctx, -1); err != nil {
+			return err
+		}
+		return s.finish(ctx, "COMMIT")
+	})
+}
+
+func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply bool) error {
+	var descriptor string
+	var generation int64
+	var columns int
+	if err := s.c.QueryRowContext(ctx, "SELECT generation,columns,descriptor FROM main.howl_checkpoint WHERE name=?", name).Scan(&generation, &columns, &descriptor); err != nil {
+		return err
+	}
+	var m preimage
+	if json.Unmarshal([]byte(descriptor), &m) != nil || m.Generation != generation || m.Root != s.leases["main"].RootID || admit.Fold(m.Table) != admit.Fold(name) {
+		return fail(Recovery, "invalid checkpoint")
+	}
+	deps := proof{}
+	for _, src := range m.Sources {
+		deps.add(src)
+	}
+	if err := s.authorize(ctx, deps); err != nil {
+		return err
+	}
+	if !apply {
+		s.tx.mark(deps)
+		got, err := s.preimageDigest(ctx, name, descriptor, columns, m.Rows)
+		if err != nil {
+			return err
+		}
+		if got != digest {
+			return fail(Recovery, "checkpoint content changed")
+		}
+		return nil
+	}
+	text := "DROP TABLE IF EXISTS main." + quote(name)
+	toks, _, err := sqlconn.Lex(s.c, text)
+	if err != nil {
+		return err
+	}
+	plan, err := s.policy.Compile(s.c, text, toks)
+	if err != nil {
+		return err
+	}
+	for obj := range plan.Writes {
+		if obj.DB != "main" || obj.Name != admit.Fold(name) {
+			return errors.New("checkpoint would change dependent objects")
+		}
+	}
+	if err = sqlconn.Authorize(s.c, plan.Check); err != nil {
+		return err
+	}
+	_, step := s.c.ExecContext(ctx, text)
+	if err = errors.Join(step, sqlconn.Authorize(s.c, nil)); err != nil {
+		return err
+	}
+	if err = s.record(ctx, plan, deps); err != nil {
+		return err
+	}
+	created, err := createTable(ctx, s.c, m.Table, s.policy, m.DDL)
+	if err != nil {
+		return err
+	}
+	cols, err := storedColumns(ctx, s.c, m.Table)
+	if err != nil {
+		return err
+	}
+	r, err := s.c.ExecContext(ctx, "INSERT INTO main."+quote(m.Table)+"("+strings.Join(cols, ",")+") SELECT * FROM main."+backupName(name))
+	if err != nil {
+		return err
+	}
+	if n, err := r.RowsAffected(); err != nil || n != m.Rows {
+		return fail(Recovery, "incomplete restored table")
+	}
+	if m.Sequence.Valid {
+		if _, err := s.c.ExecContext(ctx, "UPDATE main.sqlite_sequence SET seq=? WHERE name=?", m.Sequence.Int64, m.Table); err != nil {
+			return err
+		}
+	}
+	s.tx.mark(deps)
+	s.result.Partial = s.result.Partial || deps.reason() != ""
+	s.result.Evidence = append(s.result.Evidence, deps.ordered()...)
+	return s.record(ctx, created, deps)
+}
