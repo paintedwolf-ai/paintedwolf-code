@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -165,7 +166,12 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 				return rel != "blocked" && filter(rel, dir)
 			}
 			reads := map[string]int{}
-			ctx := tools.WithCommandReadObserver(t.Context(), func(_ context.Context, id, name string) error {
+			profiles := 0
+			boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+				profiles++
+				return []sandbox.ToolProfile{{ID: tc.ProfileID()}}
+			})
+			ctx := tools.WithCommandReadObserver(sandbox.WithSessionID(t.Context(), tc.Identity.SessionID), func(_ context.Context, id, name string) error {
 				if id != "r1" {
 					t.Fatal("misattributed read", id)
 				}
@@ -182,6 +188,9 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 			for range 2 {
 				files, err := view.Files(ctx)
 				testutil.FailErr(t, "inventory", err)
+				if profiles != 1 {
+					t.Fatalf("%d files used %d effective profile resolutions", n, profiles)
+				}
 				if len(files) != n || docs.visits != 1 || len(reads) != n || visits["src"] != 1 || visits["src/pkg"] != 1 || visits["blocked/private.py"] != 0 {
 					t.Fatalf("unexpected visits=%v reads=%v editor=%d", visits, reads, docs.visits)
 				}
@@ -217,7 +226,7 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 // authority change. Trigger each transition during capture, before any
 // result can be accepted from the newly built or cached graph.
 func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
-	for _, phase := range []string{"arrival", "revision", "retired", "reopened", "workspace", "authority", "reassigned", "frozen"} {
+	for _, phase := range []string{"arrival", "revision", "retired", "reopened", "workspace", "authority", "reassigned", "frozen", "profile"} {
 		for _, when := range []string{"capture", "replay"} {
 			t.Run(phase+"/"+when, func(t *testing.T) {
 				root := t.TempDir()
@@ -231,6 +240,7 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 				}
 				tc.Source.EditorDocuments = docs
 				view, source, authority := scopedSource(t, root, tc)
+				ctx := sandbox.WithSessionID(t.Context(), tc.Identity.SessionID)
 				changed := false
 				change := func() {
 					changed = true
@@ -256,6 +266,11 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 					case "frozen":
 						authority.Frozen = true
 						return
+					case "profile":
+						view.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+							return []sandbox.ToolProfile{{ID: tc.ProfileID(), ReadGlobs: []string{"other/**"}}}
+						})
+						return
 					}
 					docs.drafts[draft.Path] = draft
 				}
@@ -269,7 +284,7 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 						return text, free, err
 					}
 				} else {
-					initial, err := source.Load(t.Context(), []string{"definitions"})
+					initial, err := source.Load(ctx, []string{"definitions"})
 					testutil.FailErr(t, "initial delivery", err)
 					wantFunctions := []string{"disk.py:published"}
 					if len(docs.drafts) != 0 {
@@ -287,7 +302,7 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 					}
 					change()
 				}
-				result, err := source.Load(t.Context(), []string{"definitions"})
+				result, err := source.Load(ctx, []string{"definitions"})
 				want := graph.ErrRevoked
 				switch phase {
 				case "authority":
