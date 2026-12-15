@@ -85,9 +85,5 @@ func boundarySkillsRevision(baseRev string, list []skills.Skill) string {
 	h.Write([]byte(baseRev))
 	h.Write([]byte{0})
 	h.Write([]byte(skillsKey(list)))
-	for _, sk := range list {
-		h.Write([]byte{0})
-		h.Write([]byte(sk.Body))
-	}
 	return baseRev + ":subset:" + hex.EncodeToString(h.Sum(nil)[:12])
 }
