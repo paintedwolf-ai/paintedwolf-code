@@ -435,7 +435,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	for _, id := range []string{
 		"shared/units/managed-secret-tools@L3:C225:if",
 		"shared/units/managed-secret-tools@L3:C1065:if",
-		"skills/use-secrets-without-reading-them/SKILL.md@L13:C155:if",
 	} {
 		tracker.ExpectZeroTemplateBranch(id, hoststate.ExpectedZeroFalse, secretVarNaming)
 	}
