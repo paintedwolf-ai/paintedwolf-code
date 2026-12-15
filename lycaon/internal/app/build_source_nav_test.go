@@ -710,10 +710,17 @@ func assertEndToEndReachReadAndControls(
 			SessionOutputViews: outputViews,
 		},
 	}
-	resolvedReach, err := projectpaths.ResolveRead(t.Context(), nil, ownTC, pointer)
-	testutil.FailErr(t, "authorized ResolveRead of "+pointer, err)
-	reachBytes, err := resolvedReach.ReadBounded(1 << 20)
-	testutil.FailErr(t, "ReadBounded of "+pointer, err)
+	// A first delivery may legitimately publish an indexing generation.
+	// Reopen the authorized selector until the fixture's eligible file has
+	// settled, then validate evidence independently of its publication order.
+	var reachBytes []byte
+	testutil.WaitFor(t, "caller capture settled", func() bool {
+		resolvedReach, err := projectpaths.ResolveRead(t.Context(), nil, ownTC, pointer)
+		testutil.FailErr(t, "authorized ResolveRead of "+pointer, err)
+		reachBytes, err = resolvedReach.ReadBounded(1 << 20)
+		testutil.FailErr(t, "ReadBounded of "+pointer, err)
+		return strings.Contains(string(reachBytes), " pending=0 ")
+	})
 	if !strings.Contains(string(reachBytes), "caller/use.go") || !strings.Contains(string(reachBytes), "Alpha") {
 		t.Fatalf("structured read of %s missing expected caller evidence:\n%s", pointer, string(reachBytes))
 	}
