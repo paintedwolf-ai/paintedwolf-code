@@ -1,12 +1,12 @@
 package oar
 
 import (
-	"strings"
-	"strconv"
-	"math"
 	"context"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
