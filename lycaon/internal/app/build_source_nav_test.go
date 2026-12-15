@@ -9,7 +9,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -242,7 +241,7 @@ func readGeneration(t *testing.T, tc tools.ToolContext, pointer string, matches 
 }
 
 func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
-	rootDir, sess, roots, writeIn := setup63FileSourceNavFixture(t)
+	rootDir, sess, _, writeIn := setup63FileSourceNavFixture(t)
 
 	cat := sourcecatalog.New()
 	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
@@ -251,14 +250,24 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	writeIn.SessionID, writeIn.ProjectID, writeIn.CallerID, writeIn.SessionOutputDir = sess.ID, proj.ID, sess.ID, f.OutputDir
 	dataDir := t.TempDir()
 	views := outputviews.New(f.Database, dataDir, 0)
-	var reattached atomic.Bool
+	registry := project.NewSQLRegistry(f.Database)
+	attach, err := registry.AttachRoot(t.Context(), proj.ID, project.AttachRootParams{Path: rootDir, Label: "callsite"})
+	testutil.FailErr(t, "attach source root", err)
+	rootID := attach.Added.ID
+	rootDir = attach.Added.Path
+	writeIn.Observation.Writes[0].RootID = rootID
 	provider := workspaceManifestProvider{
 		getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
-		getRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
-			if reattached.Load() {
-				return []projectroot.RootRef{{ID: "reattached", Path: rootDir}}, nil
+		getRoots: func(ctx context.Context, _ *api.Session) ([]projectroot.RootRef, error) {
+			current, err := registry.Get(ctx, proj.ID)
+			if err != nil {
+				return nil, err
 			}
-			return roots, nil
+			refs := make([]projectroot.RootRef, 0, len(current.Roots))
+			for _, r := range current.Roots {
+				refs = append(refs, projectroot.RootRef{ID: r.ID, Path: r.Path})
+			}
+			return refs, nil
 		},
 		currentSnapshot: cat.Current,
 	}
@@ -286,7 +295,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		getRoots:        provider.getRoots,
 		currentSnapshot: coldCat.Current,
 	}
-	coldManifest, ok := coldProvider.SnapshotManifest(ctx, "r1", "primary")
+	coldManifest, ok := coldProvider.SnapshotManifest(ctx, rootID, "primary")
 	if !ok || coldManifest.Enumerated {
 		t.Fatalf("cold catalog must be partial, got ok=%v enumerated=%v", ok, coldManifest.Enumerated)
 	}
@@ -303,13 +312,13 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	svc.ClearSession(sess.ID)
 
 	// 2. Warm the real sourcecatalog background snapshot -> entries carry real FileObservation pins.
-	snap, err := cat.Snapshot(t.Context(), sess.ProjectID, []sourcecatalog.Root{{ID: "r1", Path: rootDir}})
+	snap, err := cat.Snapshot(t.Context(), sess.ProjectID, []sourcecatalog.Root{{ID: rootID, Path: rootDir}})
 	testutil.FailErr(t, "warm catalog snapshot", err)
 	if snap.State != sourcecatalog.StateReady || len(snap.Entries) < 64 {
 		t.Fatalf("expected ready snapshot with >=64 entries, got state=%s entries=%d", snap.State, len(snap.Entries))
 	}
 
-	warmManifest, ok := provider.SnapshotManifest(ctx, "r1", "primary")
+	warmManifest, ok := provider.SnapshotManifest(ctx, rootID, "primary")
 	if !ok || !warmManifest.Enumerated || len(warmManifest.Files) != 64 {
 		t.Fatalf("expected enumerated 64-file manifest, got ok=%v enum=%v files=%d", ok, warmManifest.Enumerated, len(warmManifest.Files))
 	}
@@ -348,7 +357,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	}
 	readGeneration(t, tc, ptr, readyColdPending.Note.DistinctSites, false)
 	area := writeIn
-	area.Observation = guidance.SourceNavObservation{InvocationID: "area", AreaReads: []guidance.SourceNavAreaRead{{RootID: "r1", ViewID: "primary", Path: "pkg/compute.go", Dir: "pkg", Language: "go", FirstLine: 2, LastLine: 4, Revision: "rev-2", DeclaredCallables: []string{"Compute"}}}}
+	area.Observation = guidance.SourceNavObservation{InvocationID: "area", AreaReads: []guidance.SourceNavAreaRead{{RootID: rootID, ViewID: "primary", Path: "pkg/compute.go", Dir: "pkg", Language: "go", FirstLine: 2, LastLine: 4, Revision: "rev-2", DeclaredCallables: []string{"Compute"}}}}
 	other, ok := readySvc.Prepare(ctx, area)
 	if !ok || other.Note.Pointer == "" || other.Note.Pointer == ptr || other.Note.Policy != sourcenav.PolicyAreaContext {
 		t.Fatalf("independent area selection: %+v", other.Note)
@@ -435,7 +444,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		captures.Stats().BackgroundBuilds)
 
 	// 6. Scope invalidation reconciles with ScopeID == ProjectID (while RootID isolates roots).
-	if warmManifest.ScopeID != sess.ProjectID || warmManifest.RootID != "r1" {
+	if warmManifest.ScopeID != sess.ProjectID || warmManifest.RootID != rootID {
 		t.Fatalf("unexpected manifest keys: scope=%q root=%q", warmManifest.ScopeID, warmManifest.RootID)
 	}
 	captures.InvalidateScope(sess.ProjectID)
@@ -451,7 +460,13 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	if got := readGeneration(t, tc, ptr, 63, true); got != final {
 		t.Fatal("restart changed the pinned generation")
 	}
-	reattached.Store(true)
+	_, err = registry.DetachRoot(t.Context(), proj.ID, rootID)
+	testutil.FailErr(t, "detach original source", err)
+	reattached, err := registry.AttachRoot(t.Context(), proj.ID, project.AttachRootParams{Path: rootDir, Label: "callsite"})
+	testutil.FailErr(t, "reattach same path", err)
+	if reattached.Added.ID == rootID {
+		t.Fatal("registry reused an obsolete root grant")
+	}
 	testutil.FailErr(t, "prelaunch revalidation", recovered.EnsureSessionViews(t.Context(), sess.ID, f.OutputDir))
 	if _, err := projectpaths.ResolveRead(t.Context(), nil, tc, ptr); err == nil {
 		t.Fatal("reattached root inherited old grant")
