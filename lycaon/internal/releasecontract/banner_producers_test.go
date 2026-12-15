@@ -65,6 +65,9 @@ func TestStableHintProducerAndSuccessorChanges(t *testing.T) {
 		}
 	}
 	check(t, shipped, public, "", "", "")
+	newCode := maps.Clone(public)
+	newCode["UNPUBLISHED_EVENT"] = "banner"
+	check(t, shipped, newCode, "", "", "UNPUBLISHED_EVENT")
 	check(t, surviving, public, "", "", "SOURCE_EXTENDED")
 	check(t, "package document", public, "", "", "SOURCE_EXTENDED, SOURCE_FINISHED")
 	check(t, "package document\nfunc bad(", public, "", "", "parse banner producer")
@@ -98,7 +101,6 @@ func TestStableHintRemovalAcrossChannels(t *testing.T) {
 		if err := CheckCompatibility(t.Context(), repo, "", io.Discard); err == nil || !strings.Contains(err.Error(), code+" was removed") {
 			t.Fatalf("removing %s from channel %q: %v", code, channel, err)
 		}
-
 	}
 }
 

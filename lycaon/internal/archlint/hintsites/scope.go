@@ -5,7 +5,6 @@ import (
 	"go/token"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -58,9 +57,8 @@ func (s *source) value(expr ast.Expr) []string {
 	switch n := ast.Unparen(expr).(type) {
 	case *ast.BasicLit:
 		if n.Kind == token.STRING {
-			if text, err := strconv.Unquote(n.Value); err == nil {
-				return []string{text}
-			}
+			// Keep the quotes to distinguish literal text from symbolic references.
+			return []string{n.Value}
 		}
 	case *ast.Ident:
 		if local, ok := s.locals[n.Name]; ok {
@@ -95,6 +93,31 @@ func (s *source) function(recv *ast.FieldList, typ *ast.FuncType, body *ast.Bloc
 	s.locals = outer
 }
 
+// Package functions and methods occupy different namespaces. In particular,
+// an unrelated method must not inherit the identity of a package function.
+func (s *source) callOwner(c *ast.CallExpr, producer sink) string {
+	method := strings.Contains(producer.owner, ".")
+	switch fun := ast.Unparen(c.Fun).(type) {
+	case *ast.Ident:
+		if _, shadow := s.locals[fun.Name]; !shadow && !method {
+			return s.pkg
+		}
+	case *ast.SelectorExpr:
+		if base, ok := ast.Unparen(fun.X).(*ast.Ident); ok {
+			if _, local := s.locals[base.Name]; !local {
+				if !method {
+					return s.imports[base.Name]
+				}
+				return ""
+			}
+		}
+		if method {
+			return s.qualified(fun.X)
+		}
+	}
+	return ""
+}
+
 func (s *source) calls(expr ast.Node) {
 	if expr == nil {
 		return
@@ -109,9 +132,8 @@ func (s *source) calls(expr ast.Node) {
 			if !ok || len(n.Args) <= producer.arg {
 				return true
 			}
-			name := s.qualified(n.Fun)
-			owner, ok := strings.CutSuffix(name, "."+callName(n))
-			if !ok {
+			owner := s.callOwner(n, producer)
+			if owner == "" {
 				return true
 			}
 			if v := s.value(n.Args[producer.arg]); len(v) > 0 {
@@ -161,7 +183,47 @@ func (s *source) block(block *ast.BlockStmt) {
 			}
 			maps.Copy(s.locals, pending)
 		case *ast.IfStmt:
-			s.branch(n)
+			if n.Init != nil {
+				body := *n
+				body.Init = nil
+				s.block(&ast.BlockStmt{List: []ast.Stmt{n.Init, &body}})
+				continue
+			}
+			s.calls(n.Cond)
+			other := &ast.BlockStmt{}
+			if n.Else != nil {
+				other.List = []ast.Stmt{n.Else}
+			}
+			s.alternatives(n.Body, other)
+		case *ast.SwitchStmt:
+			if n.Init != nil {
+				body := *n
+				body.Init = nil
+				s.block(&ast.BlockStmt{List: []ast.Stmt{n.Init, &body}})
+				continue
+			}
+			s.calls(n.Tag)
+			s.cases(n.Body)
+		case *ast.RangeStmt:
+			s.calls(n.X)
+			names := []ast.Expr{}
+			for _, name := range []ast.Expr{n.Key, n.Value} {
+				if name != nil {
+					names = append(names, name)
+				}
+			}
+			assignment := &ast.AssignStmt{Lhs: names, Tok: n.Tok}
+			s.alternatives(&ast.BlockStmt{List: []ast.Stmt{assignment, n.Body}}, &ast.BlockStmt{})
+		case *ast.ForStmt:
+			if n.Init != nil {
+				body := *n
+				body.Init = nil
+				s.block(&ast.BlockStmt{List: []ast.Stmt{n.Init, &body}})
+				continue
+			}
+			s.calls(n.Cond)
+			s.alternatives(n.Body, &ast.BlockStmt{})
+			s.calls(n.Post)
 		case *ast.BlockStmt:
 			s.block(n)
 		default:
@@ -176,41 +238,47 @@ func (s *source) block(block *ast.BlockStmt) {
 	s.locals = outer
 }
 
-func (s *source) branch(n *ast.IfStmt) {
+func (s *source) cases(body *ast.BlockStmt) {
+	var branches []*ast.BlockStmt
+	hasDefault := false
+	for _, stmt := range body.List {
+		clause := stmt.(*ast.CaseClause)
+		hasDefault = hasDefault || clause.List == nil
+		for _, cond := range clause.List {
+			s.calls(cond)
+		}
+		branches = append(branches, &ast.BlockStmt{List: clause.Body})
+	}
+	if !hasDefault {
+		branches = append(branches, &ast.BlockStmt{})
+	}
+	s.alternatives(branches...)
+}
+
+// A value survives a conditional only when at least one arm retains it.
+func (s *source) alternatives(branches ...*ast.BlockStmt) {
 	base := s.locals
-	s.locals = maps.Clone(base)
-	if n.Init != nil {
-		s.calls(n.Init)
-		if init, ok := n.Init.(*ast.AssignStmt); ok {
-			for _, lhs := range init.Lhs {
-				if id, ok := lhs.(*ast.Ident); ok {
-					s.locals[id.Name] = binding{}
+	var joined map[string]binding
+	for _, branch := range branches {
+		s.locals = maps.Clone(base)
+		s.block(branch)
+		if joined == nil {
+			joined = s.locals
+			continue
+		}
+		for name, left := range joined {
+			right := s.locals[name]
+			if left.typ != right.typ {
+				left.typ = ""
+			}
+			for _, v := range right.values {
+				if !slices.Contains(left.values, v) {
+					left.values = append(slices.Clone(left.values), v)
 				}
 			}
+			joined[name] = left
 		}
 	}
-	s.calls(n.Cond)
-	other := maps.Clone(s.locals)
-	s.block(n.Body)
-	then := s.locals
-	s.locals = other
-	switch alt := n.Else.(type) {
-	case *ast.BlockStmt:
-		s.block(alt)
-	case *ast.IfStmt:
-		s.branch(alt)
-	}
-	for name := range base {
-		left, right := then[name], other[name]
-		if left.typ != right.typ {
-			left.typ = ""
-		}
-		for _, v := range right.values {
-			if !slices.Contains(left.values, v) {
-				left.values = append(slices.Clone(left.values), v)
-			}
-		}
-		base[name] = left
-	}
+	maps.Copy(base, joined)
 	s.locals = base
 }

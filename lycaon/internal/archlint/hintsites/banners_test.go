@@ -69,3 +69,37 @@ func TestBannerSitesFollowCodeArguments(t *testing.T) {
 		t.Fatalf("unproduced hints %v, expected %v", got, missing)
 	}
 }
+
+func TestBannerSitesRespectScopesAndReplay(t *testing.T) {
+	const body = `package subject
+ import g "github.com/lycaon/lycaon/internal/guidance"
+ const Alias="UNUSED_ALIAS"
+ func WithFeedback(string,any,any){}
+ func build(facts g.ToolResultFacts,ok bool){
+  code:="LIVE"
+  if code:="IF_LOCAL";ok{_=code}
+  g.AppendOutputBanner("",code,"")
+  code="OUTER_UNUSED"
+  switch ok{
+  case true:
+   code:="CASE_LOCAL"
+   g.AppendOutputBanner("",code,"")
+  }
+  for _,code:=range []string{"input"}{g.AppendOutputBanner("",code,"")}
+  for code:="LOOP_LOCAL";ok;{g.AppendOutputBanner("",code,"");break}
+  if ok{code="LEFT"}else{code="RIGHT"}
+  g.AppendOutputBanner("",code,"")
+  g.AppendOutputBanner("","@subject.Alias","")
+  WithFeedback("UNRELATED_FUNCTION",nil,nil)
+  facts.WithRendered("REPLAY_ONLY")
+ }`
+	inv := hintsites.New()
+	f, err := parser.ParseFile(token.NewFileSet(), "subject.go", body, parser.ParseComments|parser.SkipObjectResolution)
+	testutil.FailErr(t, "parse scoped emissions", err)
+	inv.File("internal/subject/subject.go", f)
+	candidates := []string{"LIVE", "IF_LOCAL", "CASE_LOCAL", "LOOP_LOCAL", "OUTER_UNUSED", "LEFT", "RIGHT", "UNUSED_ALIAS", "UNRELATED_FUNCTION", "REPLAY_ONLY"}
+	want := []string{"IF_LOCAL", "OUTER_UNUSED", "REPLAY_ONLY", "UNRELATED_FUNCTION", "UNUSED_ALIAS"}
+	if got := inv.Missing(candidates); !slices.Equal(got, want) {
+		t.Fatalf("scoped missing hints = %v, expected %v", got, want)
+	}
+}

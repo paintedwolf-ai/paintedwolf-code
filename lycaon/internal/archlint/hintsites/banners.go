@@ -33,7 +33,6 @@ var producers = map[string]sink{
 	"raiseRejection":          {"guidance.enrichAccumulator", 0, false},
 	"toolReject":              {"coordinator/promptloop.toolInvocations", 0, false},
 	"WithFeedback":            {"guidance.ToolResultFacts", 0, false},
-	"WithRendered":            {"guidance.ToolResultFacts", 0, false},
 	"EvidenceCheckMeta":       {"guidance.HintConfig", 0, false},
 }
 
@@ -52,8 +51,13 @@ type Inventory struct {
 	templates map[string][]string
 }
 
+// New constructs an inventory for one candidate source tree.
 func New() *Inventory {
-	return &Inventory{constants: map[string]string{}, fields: map[string]string{}, templates: map[string][]string{}}
+	return &Inventory{
+		constants: map[string]string{},
+		fields:    map[string]string{},
+		templates: map[string][]string{},
+	}
 }
 
 var codeLine = regexp.MustCompile(`(?m)^[ \t]*Code:[ \t]+([A-Z][A-Z0-9_]*)[ \t]*\r?$`)
@@ -152,7 +156,8 @@ func (i *Inventory) resolve(value string) string {
 		}
 		value = i.constants[value[1:]]
 	}
-	return value
+	literal, _ := strconv.Unquote(value)
+	return literal
 }
 
 func (i *Inventory) owner(expr string) string {

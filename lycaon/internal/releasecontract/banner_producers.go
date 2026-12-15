@@ -2,10 +2,11 @@ package releasecontract
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/archlint/hintsites"
 	"go/parser"
 	"go/token"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/archlint/hintsites"
 )
 
 // Inspect the candidate checkout, including uncommitted changes. Neither
