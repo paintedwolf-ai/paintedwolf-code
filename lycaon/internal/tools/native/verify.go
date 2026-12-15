@@ -76,6 +76,7 @@ func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.Tool
 	tc.Execution.VerificationCheck = true
 	if hasSaveAs {
 		tc.Execution.PendingSaveAs = saveAs
+		tc.Execution.PendingSaveAsArgs = maps.Clone(args)
 	}
 	raw, err := t.Programs.Run(ctx, "verify", program, tc)
 	if err != nil || !hasSaveAs {
@@ -100,6 +101,15 @@ func SettlePendingVerifySaveAs(ctx context.Context, tc tools.ToolContext, rawDes
 }
 
 func publishVerifySaveAs(ctx context.Context, tc tools.ToolContext, saveAs, raw string) (string, error) {
+	// If pending-export persistence already failed before relinquishing control,
+	// return the running/parked response with its export_error intact without
+	// attaching a contradictory save_as_pending promise.
+	var probe map[string]any
+	if json.Unmarshal([]byte(raw), &probe) == nil && probe != nil {
+		if _, hasExportErr := probe["export_error"]; hasExportErr {
+			return raw, nil
+		}
+	}
 	// Never publish a parked, held, or background start receipt as a completed
 	// save_as export! Inspect authoritative lifecycle facts even when raw JSON
 	// does not decode as ProgramOutcome, distinguish settled from running when

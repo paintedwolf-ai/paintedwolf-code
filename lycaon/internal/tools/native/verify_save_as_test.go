@@ -527,8 +527,29 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		t.Fatalf("duplicate ReceiptResult lost late export_error:\ngot:  %s\nwant: %s", dupCollisionOut, settled2)
 	}
 
-	// 3. Mismatched occurrence identity in persisted pending record fails closed!
-	tamperedPath := filepath.Join(metaDir, "pending-verify", parkedDoc.ProgramID+".json")
+	// 3. Different valid destination with the same session/program/invocation IDs
+	// in the persisted pending record MUST fail closed against invocation_receipts.args_digest!
+	tamperedDestPath := filepath.Join(metaDir, "pending-verify", parkedDoc.ProgramID+".json")
+	tamperedDestRaw, err := json.Marshal(map[string]any{
+		"session_id":    f.Session,
+		"invocation_id": invID1,
+		"program_id":    parkedDoc.ProgramID,
+		"dest_rel":      "other-valid-dest.json",
+		"original_args": map[string]any{
+			"command":        "sleep 0.2 && echo verify-parked-ok",
+			"save_as":        "other-valid-dest.json",
+			"until_complete": true,
+		},
+	})
+	testutil.FailErr(t, "marshal tampered destination pending record", err)
+	testutil.FailErr(t, "write tampered destination pending record", os.WriteFile(tamperedDestPath, tamperedDestRaw, 0o600))
+	diffDestOut, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDoc.ProgramID)
+	testutil.FailErr(t, "ReceiptResult with different valid destination", err)
+	if !strings.Contains(diffDestOut, `"SCRATCH_EXPORT_WRITE_DENIED"`) {
+		t.Fatalf("different valid destination with same IDs must fail closed: %s", diffDestOut)
+	}
+
+	// 4. Mismatched occurrence identity in persisted pending record fails closed!
 	tamperedRaw, err := json.Marshal(map[string]any{
 		"session_id":    f.Session,
 		"invocation_id": "wrong-occurrence-id",
@@ -536,16 +557,43 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		"dest_rel":      "verify-parked.json",
 	})
 	testutil.FailErr(t, "marshal tampered pending record", err)
-	testutil.FailErr(t, "write tampered pending record", os.WriteFile(tamperedPath, tamperedRaw, 0o600))
+	testutil.FailErr(t, "write tampered pending record", os.WriteFile(tamperedDestPath, tamperedRaw, 0o600))
 	mismatchOut, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDoc.ProgramID)
 	testutil.FailErr(t, "ReceiptResult with mismatched occurrence", err)
 	if !strings.Contains(mismatchOut, `"SCRATCH_EXPORT_WRITE_DENIED"`) {
 		t.Fatalf("mismatched occurrence must fail closed: %s", mismatchOut)
 	}
 
-	// 4. Interrupted persistence of pending record BEFORE relinquishing control:
-	// surfaces export_error visibly on the parked response without promising
-	// pending export or leaking raw host paths!
+	// 5. Previously denied settlement CANNOT become a later successful write
+	// even if write policy is subsequently re-enabled!
+	parkedDeniedRaw, _, err := invokeVerify(map[string]any{
+		"command":        "sleep 0.2 && echo verify-denied-terminal",
+		"save_as":        "verify-denied-terminal.json",
+		"until_complete": true,
+	})
+	testutil.FailErr(t, "VerifyTool.Run parked for terminal denial", err)
+	var parkedDeniedDoc command.ParkedProgramResult
+	testutil.FailErr(t, "unmarshal parked denied", json.Unmarshal([]byte(parkedDeniedRaw), &parkedDeniedDoc))
+	authAllowed.Store(false)
+	leaseDenied := parking.lastLease()
+	settledDenied := testutil.Receive(t, "parked denied verify settles", leaseDenied.settled)
+	if !strings.Contains(settledDenied, `"SCRATCH_EXPORT_WRITE_DENIED"`) {
+		t.Fatalf("expected SCRATCH_EXPORT_WRITE_DENIED on revoked settlement: %s", settledDenied)
+	}
+	// Now re-enable policy: ReceiptResult MUST replay the recorded denial and MUST NOT write!
+	authAllowed.Store(true)
+	replayedDenied, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDeniedDoc.ProgramID)
+	testutil.FailErr(t, "ReceiptResult after policy re-enabled", err)
+	if !strings.Contains(replayedDenied, `"SCRATCH_EXPORT_WRITE_DENIED"`) || strings.Contains(replayedDenied, `"saved"`) {
+		t.Fatalf("previously denied settlement became a successful write after policy change: %s", replayedDenied)
+	}
+	if _, statErr := os.Lstat(filepath.Join(scratchDir, "verify-denied-terminal.json")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("denied settlement wrote scratch file after policy change: %v", statErr)
+	}
+
+	// 6. Interrupted persistence of pending record BEFORE relinquishing control:
+	// reports actual parked state + export_error with operation_completed=false,
+	// NO save_as_pending promise, and NO raw host paths!
 	blockedMeta := filepath.Join(t.TempDir(), "not-a-dir")
 	testutil.FailErr(t, "create blocking file for metaDir", os.WriteFile(blockedMeta, []byte("block"), 0o600))
 	parkedFailRaw, _, err := invokeVerifyWithMeta(map[string]any{
@@ -554,7 +602,48 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		"until_complete": true,
 	}, blockedMeta)
 	testutil.FailErr(t, "VerifyTool.Run with unwritable metaDir", err)
-	if !strings.Contains(parkedFailRaw, `"export_error"`) || strings.Contains(parkedFailRaw, blockedMeta) || strings.Contains(parkedFailRaw, scratchDir) {
-		t.Fatalf("interrupted pending persistence must attach safe export_error without leaking host paths: %s", parkedFailRaw)
+	if !strings.Contains(parkedFailRaw, `"export_error"`) ||
+		!strings.Contains(parkedFailRaw, `"operation_completed":false`) ||
+		strings.Contains(parkedFailRaw, `"save_as_pending"`) ||
+		strings.Contains(parkedFailRaw, blockedMeta) ||
+		strings.Contains(parkedFailRaw, scratchDir) {
+		t.Fatalf("interrupted pending persistence must report running state + operation_completed=false without save_as_pending or host paths: %s", parkedFailRaw)
+	}
+
+	// 7. Actual background command_output delivery preserves bounded SaveAsResult
+	// across duplicate reads when a verify call continues as a background job!
+	f.Runtime.Parking = nil
+	f.Runtime.ParkThreshold = 15 * time.Millisecond
+	bgRaw, _, err := invokeVerify(map[string]any{
+		"command": "sleep 0.2 && echo verify-bg-ok",
+		"save_as": "verify-bg.json",
+	})
+	testutil.FailErr(t, "VerifyTool.Run backgrounded", err)
+	var bgDoc command.RunningProgramResult
+	testutil.FailErr(t, "unmarshal backgrounded verify", json.Unmarshal([]byte(bgRaw), &bgDoc))
+	if bgDoc.Handle == "" {
+		t.Fatalf("expected background job handle, got: %s", bgRaw)
+	}
+	// Poll command_output until background job exits, then verify SaveAsResult on
+	// first settled delivery AND duplicate read!
+	outTool := &command.CommandOutputTool{Registry: f.Runtime.Supervisor.Background}
+	var bgOut1 string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		rawOut, outErr := f.Invoke(t, ctx, "command_output", map[string]any{"handle": bgDoc.Handle}, outTool.Run)
+		testutil.FailErr(t, "command_output poll", outErr)
+		if strings.Contains(rawOut, `"running":false`) {
+			bgOut1 = rawOut
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if !strings.Contains(bgOut1, `"save_as_result"`) || !strings.Contains(bgOut1, `"@scratch/verify-bg.json"`) {
+		t.Fatalf("actual background command_output delivery missing SaveAsResult: %s", bgOut1)
+	}
+	bgOut2, err := f.Invoke(t, ctx, "command_output", map[string]any{"handle": bgDoc.Handle}, outTool.Run)
+	testutil.FailErr(t, "duplicate command_output read", err)
+	if !strings.Contains(bgOut2, `"save_as_result"`) || !strings.Contains(bgOut2, `"@scratch/verify-bg.json"`) {
+		t.Fatalf("duplicate background command_output delivery lost SaveAsResult: %s", bgOut2)
 	}
 }

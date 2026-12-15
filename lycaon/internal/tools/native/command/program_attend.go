@@ -268,7 +268,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	out := string(content)
 	if pendingPersistErr != nil {
-		out = scratchexport.AttachExportFailure(out, pendingDest, pendingPersistErr)
+		out = scratchexport.AttachPendingExportFailure(out, pendingDest, pendingPersistErr)
 	}
 	return out, true, false
 }

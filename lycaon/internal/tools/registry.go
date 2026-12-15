@@ -415,8 +415,9 @@ type InvocationExecution struct {
 	// destination for an in-flight verify program so parked/backgrounded
 	// completion and restart recovery settle write-once against the original
 	// authorized occurrence.
-	PendingSaveAs       string
-	ProcessReview       ProcessReviewer
+	PendingSaveAs     string
+	PendingSaveAsArgs map[string]any
+	ProcessReview     ProcessReviewer
 	ProcessControl      bool
 	CredentialStore     bool
 	HostExecution       bool

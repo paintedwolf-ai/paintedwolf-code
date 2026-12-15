@@ -286,3 +286,37 @@ func safeExportFailureGuidance(err error) (action, detail string) {
 		return "use_inline_result", "scratch export publication failed; original operation result was preserved"
 	}
 }
+
+// AttachPendingExportFailure attaches a safe export_error to a still-running or
+// parked operation response when durable pending-export ownership could not be
+// persisted before relinquishing control. Unlike AttachExportFailure, it sets
+// operation_completed=false so callers do not confuse a running operation with
+// a completed one or promise pending export settlement.
+func AttachPendingExportFailure(raw, rawDest string, exportErr error) string {
+	action, detail := safeExportFailureGuidance(exportErr)
+	errObj := map[string]any{
+		"code":                ErrorCode(exportErr),
+		"operation_completed": false,
+		"rerun_operation":     false,
+		"export_action":       action,
+		"detail":              detail,
+	}
+	if disp := SafeScratchDestDisplay(rawDest); disp != "" {
+		errObj["destination"] = disp
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(raw), &obj); err == nil && obj != nil {
+		obj["export_error"] = errObj
+		if encoded, mErr := json.Marshal(obj); mErr == nil {
+			return string(encoded)
+		}
+	}
+	encoded, err := json.Marshal(map[string]any{
+		"result":       raw,
+		"export_error": errObj,
+	})
+	if err != nil {
+		return raw
+	}
+	return string(encoded)
+}

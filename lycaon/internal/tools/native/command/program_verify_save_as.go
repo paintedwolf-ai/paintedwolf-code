@@ -13,26 +13,53 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
 const pendingVerifySaveAsSubdir = "pending-verify"
 
-var pendingVerifyLocks sync.Map // programID -> *sync.Mutex
+type refCountLock struct {
+	mu   sync.Mutex
+	refs int
+}
 
+var (
+	pendingVerifyLocksMu sync.Mutex
+	pendingVerifyLocks   = map[string]*refCountLock{}
+)
+
+// lockPendingVerify acquires a reference-counted per-program mutex and deletes
+// the map entry when the last holder releases it so lock retention stays bounded.
 func lockPendingVerify(programID string) func() {
-	v, _ := pendingVerifyLocks.LoadOrStore(programID, &sync.Mutex{})
-	mu := v.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	pendingVerifyLocksMu.Lock()
+	l := pendingVerifyLocks[programID]
+	if l == nil {
+		l = &refCountLock{}
+		pendingVerifyLocks[programID] = l
+	}
+	l.refs++
+	pendingVerifyLocksMu.Unlock()
+
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		pendingVerifyLocksMu.Lock()
+		l.refs--
+		if l.refs == 0 && pendingVerifyLocks[programID] == l {
+			delete(pendingVerifyLocks, programID)
+		}
+		pendingVerifyLocksMu.Unlock()
+	}
 }
 
 type pendingVerifySaveAsRecord struct {
-	SessionID    string `json:"session_id"`
-	InvocationID string `json:"invocation_id"`
-	ProgramID    string `json:"program_id"`
-	DestRel      string `json:"dest_rel"`
+	SessionID    string         `json:"session_id"`
+	InvocationID string         `json:"invocation_id"`
+	ProgramID    string         `json:"program_id"`
+	DestRel      string         `json:"dest_rel"`
+	OriginalArgs map[string]any `json:"original_args,omitempty"`
 }
 
 func pendingVerifyRecordRel(programID string) string {
@@ -78,6 +105,7 @@ func (r *ProgramRuntime) persistPendingVerifySaveAs(run *programRun) error {
 		InvocationID: invID,
 		ProgramID:    programID,
 		DestRel:      dest.RelPath,
+		OriginalArgs: run.tc.Execution.PendingSaveAsArgs,
 	}
 	raw, err := json.Marshal(rec)
 	if err != nil {
@@ -174,12 +202,17 @@ func (r *ProgramRuntime) settlePendingVerifySaveAsByProgramID(ctx context.Contex
 	if destErr != nil {
 		return scratchexport.AttachExportFailure(settledRaw, "", destErr)
 	}
-	// Verify exact session, program, and authoritative occurrence identity before
-	// settling or replaying. Mismatched occurrence fails closed.
-	if rec.SessionID != strings.TrimSpace(sessionID) ||
+	// Require positive match to non-empty authoritative parent receipt identity
+	// AND original destination bound to invocation_receipts.args_digest.
+	parentReceiptID = strings.TrimSpace(parentReceiptID)
+	if parentReceiptID == "" ||
+		rec.SessionID != strings.TrimSpace(sessionID) ||
 		rec.ProgramID != programID ||
 		strings.TrimSpace(rec.InvocationID) == "" ||
-		(strings.TrimSpace(parentReceiptID) != "" && rec.InvocationID != strings.TrimSpace(parentReceiptID)) {
+		rec.InvocationID != parentReceiptID {
+		return scratchexport.AttachExportFailure(settledRaw, dest.RelPath, scratchexport.ErrWriteNotAuthorized)
+	}
+	if !r.verifyPendingDestinationAgainstReceipt(ctx, sessionID, parentReceiptID, dest.RelPath, rec.OriginalArgs) {
 		return scratchexport.AttachExportFailure(settledRaw, dest.RelPath, scratchexport.ErrWriteNotAuthorized)
 	}
 	// Fail closed if no real runtime scratch write authorizer is configured.
@@ -195,6 +228,29 @@ func (r *ProgramRuntime) settlePendingVerifySaveAsByProgramID(ctx context.Contex
 		},
 	}
 	return settleVerifyExportOnce(ctx, settleTC, dest.RelPath, settledRaw)
+}
+
+func (r *ProgramRuntime) verifyPendingDestinationAgainstReceipt(ctx context.Context, sessionID, receiptID, destRel string, origArgs map[string]any) bool {
+	if r == nil || r.Recorder == nil || len(origArgs) == 0 {
+		return false
+	}
+	rawSaveAs, hasSaveAs, saveErr := tools.SaveAsArg(origArgs)
+	if saveErr != nil || !hasSaveAs {
+		return false
+	}
+	origDest, normErr := scratchexport.NormalizeDestination(rawSaveAs)
+	if normErr != nil || origDest.RelPath != destRel {
+		return false
+	}
+	gotDigest, digestErr := invocation.ToolArgsDigest("verify", origArgs)
+	if digestErr != nil || gotDigest == "" {
+		return false
+	}
+	toolName, wantDigest, ok, err := r.Recorder.ReceiptVerifyOrigin(ctx, sessionID, receiptID)
+	if err != nil || !ok || toolName != "verify" || wantDigest == "" || gotDigest != wantDigest {
+		return false
+	}
+	return true
 }
 
 func settleVerifyExportOnce(ctx context.Context, settleTC tools.ToolContext, destRel, settledRaw string) string {
@@ -214,7 +270,15 @@ func settleVerifyExportOnce(ctx context.Context, settleTC tools.ToolContext, des
 		settleTC.Host.AuthorizeScratchWrite,
 	)
 	if lookupErr != nil {
-		return scratchexport.AttachExportFailure(settledRaw, destRel, lookupErr)
+		failedBody := scratchexport.AttachExportFailure(settledRaw, destRel, lookupErr)
+		// Persist terminal denial so a previously denied settlement cannot
+		// become a later successful write if policy is later relaxed!
+		if errors.Is(lookupErr, scratchexport.ErrWriteNotAuthorized) {
+			out := scratchexport.NewExportFailure(scratchexport.SafeScratchDestDisplay(destRel), lookupErr)
+			out.ResponseBody = failedBody
+			_ = svc.RecordFinalResponse(ctx, settleTC.Identity.SessionID, settleTC.Invocation.ID, out)
+		}
+		return failedBody
 	}
 	if found {
 		if body, fmtErr := tools.FormatReplayedSaveAs(&replayed); fmtErr == nil && strings.TrimSpace(body) != "" {

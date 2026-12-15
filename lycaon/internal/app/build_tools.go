@@ -419,10 +419,20 @@ func (b *serveBuilder) wireMCP() error {
 				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
 				ScratchExport:     b.sessions.Manager.ToolContext.ScratchExport(),
 				ScratchExportDirs: b.existingScratchExportDirectories,
-				AuthorizeScratchWrite: func(authCtx context.Context, sessionID string, _ scratchexport.Destination) error {
+				AuthorizeScratchWrite: func(authCtx context.Context, sessionID string, dest scratchexport.Destination) error {
+					if _, err := scratchexport.NormalizeDestination(dest.RelPath); err != nil {
+						return err
+					}
 					sess, sessErr := b.storage.Sessions.Sessions.Get(authCtx, sessionID)
 					if sessErr != nil || sess == nil || sess.Mode == wire.SessionModeAsk {
 						return scratchexport.ErrWriteNotAuthorized
+					}
+					if sess.ParentSessionID != "" {
+						if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Coordinator == nil ||
+							b.sessions.Manager.Coordinator.Context == nil || b.sessions.Manager.Coordinator.Context.Deps.Policy == nil ||
+							!b.sessions.Manager.Coordinator.Context.Deps.Policy.IsOperationVisible(authCtx, sess, "write") {
+							return scratchexport.ErrWriteNotAuthorized
+						}
 					}
 					return nil
 				},

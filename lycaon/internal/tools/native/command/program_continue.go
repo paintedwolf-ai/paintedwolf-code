@@ -69,7 +69,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 		return "", err
 	}
 	if pendingPersistErr != nil {
-		running = scratchexport.AttachExportFailure(running, pendingDest, pendingPersistErr)
+		running = scratchexport.AttachPendingExportFailure(running, pendingDest, pendingPersistErr)
 	}
 	return running, nil
 }
