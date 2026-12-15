@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from http.server import HTTPServer
 from unittest.mock import Mock, patch
 import yaml
@@ -286,6 +287,56 @@ class OutcomeControlTests(unittest.TestCase):
         self.assertIs(seen['focused'], execute)
         self.assertIs(seen['fixture'], execute)
         self.assertEqual(count, seen['cases'])
+
+
+class WorkerDecisionRoutingTests(unittest.TestCase):
+    def test_swapped_answers_follow_held_jobs_and_only_reject_unmerged_results(self):
+        dispatches = [{"label": label, "mode": "write", "paths": [label]} for label in ("first", "second")]
+        spec = {"id": "routing", "prompt": "work", "setup": {"dispatches": dispatches}}
+        operation = {"decisions": {"second": {"option": "B"}, "first": {"option": "A"}}}
+        results = [{"dispatch": {"job_id": job}} for job in ("job-8", "job-3")]
+        for status in ("failed", "canceled", "unknown"):
+            with self.subTest(settlement=status), tempfile.TemporaryDirectory() as directory:
+                app = Mock(directory=directory, flows=[])
+                app.prepare_workers.return_value = ("root", directory, {})
+                app.wait_for.side_effect = lambda observe, *_: observe()
+                db_path = ledger_path(directory)
+                db_path.parent.mkdir(parents=True)
+                with closing(sqlite3.connect(db_path)) as db:
+                    db.executescript("""
+                        CREATE TABLE worker_jobs(id TEXT, child_session_id TEXT, status TEXT, merge_status TEXT, error TEXT);
+                        CREATE TABLE workers(child_session_id TEXT, name TEXT);
+                        CREATE TABLE worker_results(id TEXT, worker_job_id TEXT);
+                        INSERT INTO workers VALUES ('s3','Beta'), ('s8','Alpha');
+                        INSERT INTO worker_jobs VALUES ('job-3','s3','held','',NULL), ('job-8','s8','held','pending',NULL);
+                        INSERT INTO worker_results VALUES ('overlay-7','job-8');
+                    """)
+                    answers, rejected = {}, []
+
+                    def invoke(_, session, tool, args):
+                        self.assertEqual(session, "root")
+                        if tool == "answer_decision":
+                            self.assertNotIn(args["worker"], answers)
+                            answers[args["worker"]] = args["answer"]
+                        elif tool == "wait":
+                            self.assertEqual(answers, {"Alpha": "B", "Beta": "A"})
+                            with db:
+                                db.execute("UPDATE worker_jobs SET status=CASE id WHEN 'job-8' THEN 'complete' ELSE ? END", (status,))
+                        elif tool == "reject_overlay":
+                            rejected.append(args["overlay_id"])
+
+                    with patch.object(smoke_workers, "respond", return_value=results), \
+                         patch.object(smoke_workers, "invoke", side_effect=invoke), \
+                         patch.object(smoke_workers, "reconcile_progress"), patch.object(smoke_workers, "finish"):
+                        if status == "failed":
+                            smoke_workers.swapped_decisions(app, spec, operation)
+                            self.assertEqual(rejected, ["overlay-7"])
+                            self.assertEqual(app.flows[0]["must_pass"], ["decision-answer-count"])
+                            self.assertCountEqual(app.flows[0]["must_fail"], ["decision-answered-first", "decision-answered-second"])
+                        else:
+                            with self.assertRaises(RuntimeError):
+                                smoke_workers.swapped_decisions(app, spec, operation)
+                            self.assertEqual(app.flows, [])
 
 
 class ShortcutPrerequisiteTests(unittest.TestCase):
