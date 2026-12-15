@@ -815,9 +815,9 @@ func TestCI03PinnedRootReplacementRealWatcherContinuity(t *testing.T) {
 	if origAnchor == nil || origAnchor.isClosed() {
 		t.Fatal("missing live pinned anchor after baseline")
 	}
-	origRaw := origAnchor.rawRoot()
+	origRaw := origAnchor.rawHandle()
 	if origRaw == nil {
-		t.Fatal("missing underlying *os.Root on baseline anchor")
+		t.Fatal("missing underlying pinned handle on baseline anchor")
 	}
 
 	// Delete and immediately recreate the attached root while origAnchor is live.
@@ -837,8 +837,8 @@ func TestCI03PinnedRootReplacementRealWatcherContinuity(t *testing.T) {
 	if !origAnchor.isClosed() || origAnchor.refCount() != 0 {
 		t.Fatalf("origAnchor not closed after real-watcher recovery: closed=%v refs=%d", origAnchor.isClosed(), origAnchor.refCount())
 	}
-	if _, statErr := origRaw.Stat("."); statErr == nil {
-		t.Fatal("retired *os.Root handle still open after replacement recovery")
+	if _, statErr := origRaw.Stat(); statErr == nil {
+		t.Fatal("retired pinned handle still open after replacement recovery")
 	}
 	if !harvestContainsSecret(files, "proj-1", "real-watch-v2-2202") {
 		t.Fatal("replacement root secret not harvested after real-watcher recovery")
