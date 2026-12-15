@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type stubNames struct {
@@ -154,9 +155,7 @@ func TestExistingScratchExportDirsRecoveryRequiresOwnedPair(t *testing.T) {
 	const session, name = "session-id", "work-area"
 	f := New(t.TempDir())
 	dirs, err := f.Ensure(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "create named work area", err)
 	names := stubNames{bySession: map[string]string{session: name}, byName: map[string]string{name: session}}
 	f.BindNames(names)
 	scratch, meta, ok, err := f.ExistingScratchExportDirs(t.Context(), session)
@@ -176,9 +175,8 @@ func TestExistingScratchExportDirsRecoveryRequiresOwnedPair(t *testing.T) {
 	names.byName[name] = "other"
 	checkDenied(t.Context(), nil)
 	names.byName[name] = session
-	if _, err := f.Ensure(session); err != nil {
-		t.Fatal(err)
-	}
+	_, err = f.Ensure(session)
+	testutil.FailErr(t, "create unmigrated session", err)
 	checkDenied(t.Context(), ErrMigrationPending)
 	f.BindNames(nil)
 	checkDenied(t.Context(), ErrNameUnavailable)
@@ -190,16 +188,12 @@ func TestExistingScratchExportDirsNeverRecreatesOrFollowsReplacements(t *testing
 			f := New(t.TempDir())
 			f.BindNames(stubNames{bySession: map[string]string{"s": "work"}, byName: map[string]string{"work": "s"}})
 			dirs, err := f.Ensure("work")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "create scratch and metadata pair", err)
 			path := dirs.Scratch
 			if part == "export-meta" {
 				path = dirs.ExportMeta
 			}
-			if err := os.RemoveAll(path); err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "reclaim directory", os.RemoveAll(path))
 			s, m, ok, err := f.ExistingScratchExportDirs(t.Context(), "s")
 			if err != nil || ok || s != "" || m != "" {
 				t.Fatalf("reclaimed pair returned %q %q %t %v", s, m, ok, err)
@@ -207,9 +201,7 @@ func TestExistingScratchExportDirsNeverRecreatesOrFollowsReplacements(t *testing
 			if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("missing folder was recreated: %v", err)
 			}
-			if err := os.Symlink(t.TempDir(), path); err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "substitute directory link", os.Symlink(t.TempDir(), path))
 			s, m, ok, err = f.ExistingScratchExportDirs(t.Context(), "s")
 			if err == nil || ok || s != "" || m != "" {
 				t.Fatalf("substituted pair returned %q %q %t %v", s, m, ok, err)
