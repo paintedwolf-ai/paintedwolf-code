@@ -347,6 +347,50 @@ func contextCauseOrErr(ctx context.Context) error {
 	return ctx.Err()
 }
 
+func (l *modelTurn) recordTurnToolReach(ctx context.Context, sessionID, profileID string, st *promptLoopTurnState, turn coordinatorTurnRequest) {
+	if st == nil {
+		return
+	}
+	st.turnToolPlan = turn.ToolPlan
+	resolve := l.Tools.Deps.ProgramReach
+	if resolve == nil {
+		return
+	}
+	reachCtx := ctx
+	if strings.TrimSpace(sessionID) != "" {
+		reachCtx = sandbox.WithSessionID(ctx, sessionID)
+	}
+	st.turnPrograms = resolve(reachCtx, profileID, turn.SurfaceID)
+}
+
+func (l *modelTurn) prepareTurnWithMonitor(
+	ctx, prepBaseCtx context.Context,
+	prepLease *activityLease,
+	sess *api.Session,
+	sessionID, turnID, attemptID, llmCallID string,
+	callRole observability.CallRole,
+	history []api.Message,
+	profileID string,
+	iterIndex, maxIter int,
+	hostTurn bool,
+	st *promptLoopTurnState,
+) (coordinatorTurnRequest, error) {
+	preparationStarted := time.Now()
+	prepCtx, prepMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, "turn_preparation", l.Deps.PrepClock)
+	prepLease.advanceMonitor(prepMon.ID(), api.ActivityLocalPhaseTurnPreparation)
+	prepCtx, prepSpan := observability.BeginBlockingPhase(prepCtx, "turn_preparation", nil)
+	prepSpan.MarkInfoTerminal()
+	turn, err := l.buildTurnRequest(prepCtx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
+	prepMon.Stop()
+	if prepCtx.Err() != nil {
+		err = contextCauseOrErr(prepCtx)
+	}
+	prepSpan.End(err)
+	_, prepStalled := observability.AsLocalPreparationStalled(err)
+	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "turn_id", turnID, "attempt_id", attemptID, "role", string(callRole), "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil, "local_preparation_stalled", prepStalled)
+	return turn, err
+}
+
 func (l *modelTurn) completeStreamWithOverflowRetry(
 	ctx context.Context,
 	sess *api.Session,
@@ -373,20 +417,8 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	finishPreparing := prepLease.finish
 	defer finishPreparing()
-	preparationStarted := time.Now()
 	prepBaseCtx := l.withPrepStallObserver(ctx, prepLease, sessionID, turnID, attemptID, llmCallID)
-	prepCtx, prepMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, "turn_preparation", l.Deps.PrepClock)
-	prepLease.advanceMonitor(prepMon.ID(), api.ActivityLocalPhaseTurnPreparation)
-	prepCtx, prepSpan := observability.BeginBlockingPhase(prepCtx, "turn_preparation", nil)
-	prepSpan.MarkInfoTerminal()
-	turn, err := l.buildTurnRequest(prepCtx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
-	prepMon.Stop()
-	if prepCtx.Err() != nil {
-		err = contextCauseOrErr(prepCtx)
-	}
-	prepSpan.End(err)
-	_, prepStalled := observability.AsLocalPreparationStalled(err)
-	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "turn_id", turnID, "attempt_id", attemptID, "role", string(callRole), "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil, "local_preparation_stalled", prepStalled)
+	turn, err := l.prepareTurnWithMonitor(ctx, prepBaseCtx, prepLease, sess, sessionID, turnID, attemptID, llmCallID, callRole, history, profileID, iterIndex, maxIter, hostTurn, st)
 	if err != nil {
 		if !overflowRecovered {
 			if tooSmall, ok := failure.AsProviderContextTooSmall(err); ok && tooSmall != nil {
@@ -402,16 +434,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, nil, context.Cause(ctx)
 	}
-	if st != nil {
-		st.turnToolPlan = turn.ToolPlan
-		if resolve := l.Tools.Deps.ProgramReach; resolve != nil {
-			reachCtx := ctx
-			if strings.TrimSpace(sessionID) != "" {
-				reachCtx = sandbox.WithSessionID(ctx, sessionID)
-			}
-			st.turnPrograms = resolve(reachCtx, profileID, turn.SurfaceID)
-		}
-	}
+	l.recordTurnToolReach(ctx, sessionID, profileID, st, turn)
 	req, surfaceID, transcriptEstimate := turn.Req, turn.SurfaceID, turn.TranscriptEstimate
 	// One id joins usage and completion records.
 	req.Debug.CallID = llmCallID
