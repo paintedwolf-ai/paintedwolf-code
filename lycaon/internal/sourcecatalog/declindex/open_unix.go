@@ -41,7 +41,7 @@ func (o *rootFileOpener) initRootFD() {
 	)
 	for {
 		fd, err = unix.Open(o.osRoot.Name(), rootSearchOpenFlags(), 0)
-		if err != unix.EINTR {
+		if !errors.Is(err, unix.EINTR) {
 			break
 		}
 	}
@@ -76,7 +76,7 @@ func sameRootFD(fd int, osRoot *os.Root) bool {
 	var st unix.Stat_t
 	for {
 		err = unix.Fstat(fd, &st)
-		if err != unix.EINTR {
+		if !errors.Is(err, unix.EINTR) {
 			break
 		}
 	}
