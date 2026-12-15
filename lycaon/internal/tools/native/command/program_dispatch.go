@@ -331,16 +331,14 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		d.writeStatementRefusal(streams, command, reject)
 		return refusedResult(reject.Code), reject
 	}
-	if missingDatabaseNamespace(request.Argv) || projectpaths.DatabaseMention(d.paths, request.Argv.Values()) {
-		return refusedResult("COMMAND_OPERAND_INVALID"), errors.New("managed database cannot be launched on device")
-	}
 	spec := d.run.commands["external"]
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
 		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "requires a program"})
 	}
-	if !d.paths.DeviceDatabaseAllowed(ctx, argv) {
-		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
+	if missingDatabaseNamespace(request.Argv) || projectpaths.DatabaseMention(d.paths, argv) || !d.paths.DeviceDatabaseAllowed(ctx, argv) {
+		reject := toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
+		return d.refuseArgv(ctx, spec, request, reject, streams)
 	}
 	definition, err := d.run.externalDefinition()
 	if err != nil {

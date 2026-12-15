@@ -87,11 +87,13 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 		byID[ref.ID] = ref
 	}
 	// Folder keys belong to the guest environment even without a SQL grant.
-	for _, row := range rows {
-		id, _ := row["id"].(string)
-		if ref, ok := byID[id]; ok && ref.PythonVariable() != "" {
-			if binding := prompts.BindFolder(ref, profile); binding.Matches(row, profile, !kick) {
-				row["python_folder_candidate"] = binding
+	if m.databaseViews.boundary.PythonFolderAllowed(ctx, sess.ID, profile) {
+		for _, row := range rows {
+			id, _ := row["id"].(string)
+			if ref, ok := byID[id]; ok && ref.PythonVariable() != "" {
+				if binding := prompts.BindFolder(ref, profile); binding.Matches(row, profile, !kick) {
+					row["python_folder_candidate"] = binding
+				}
 			}
 		}
 	}
