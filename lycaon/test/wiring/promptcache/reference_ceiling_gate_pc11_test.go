@@ -3128,7 +3128,7 @@ func pc11RenderActiveWorkflowInject(workload, surfaceID string, offered []string
 		AllowedAgents:   declaredAgents,
 		Request: &api.WorkflowRequestState{
 			Status:   "resolved",
-			Text:     pc11ScriptedWorkloadOpener(workload),
+			Text:     host48FirstPrompt(workload),
 			Source:   "explicit",
 			Sequence: 1,
 		},
