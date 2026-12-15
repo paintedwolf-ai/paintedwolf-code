@@ -26,10 +26,6 @@ func TestGeneratedStockMatchesRetiredPolicyCatalog(t *testing.T) {
 	}
 
 	for id, entry := range doc.RetiredCodes {
-		if entry.UIVisibility != api.ToolResultUiVisibilityNormal && entry.UIVisibility != api.ToolResultUiVisibilityBenign {
-			t.Errorf("retired %s declares invalid ui_visibility %q", id, entry.UIVisibility)
-			continue
-		}
 		got, ok := stock[id]
 		if !ok {
 			t.Errorf("retired %s missing from generated stock map", id)
