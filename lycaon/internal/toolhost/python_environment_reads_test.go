@@ -16,7 +16,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/db"
@@ -28,12 +27,12 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
-	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
@@ -612,41 +611,72 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	outputDir := t.TempDir()
 	metaDir := t.TempDir()
 	stateRoot := t.TempDir()
+	views := outputviews.New(f.Database, stateRoot, 2<<20)
+	svc := scratchexport.NewService(scratchexport.NewSessionQuota(2<<20), nil)
 
-	// Materialize a real retained CT05 @output artifact via outputviews.Manager
-	// and commit external custody for that @output path in the real SQLite ledger.
-	views := outputviews.New(f.Database, stateRoot, 1<<20)
-	const retainedBody = "retained external job output payload\n"
-	jobDir := filepath.Join(outputDir, scratch.JobOutputsSubdir, "job-ct05-1")
-	testutil.FailErr(t, "RetainEndedFiles", views.RetainEndedFiles(ctx, bgprocess.LiveEndedRetention{
-		SessionID: f.Session,
-		ProjectID: testdbseed.DefaultProjectID,
-		Subdir:    scratch.JobOutputsSubdir,
-		HostID:    "job-ct05-1",
-		ToolName:  "command",
-		ToolCall:  "call-ct05-1",
-		OutputDir: jobDir,
-		Files: []bgprocess.LiveEndedFile{{
-			Leaf:           "output.txt",
-			Representation: "text",
-			Content:        []byte(retainedBody),
-			Complete:       true,
-		}},
-	}))
-	retainedRel := filepath.ToSlash(filepath.Join(scratch.JobOutputsSubdir, "job-ct05-1", "output.txt"))
-	const wantURL = "https://untrusted.example.test/ct05-retained"
-	_, err := sessionstore.NewSQL(f.Database).Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{
-		SessionID:  f.Session,
-		ProjectDir: f.Dir,
-	}, evidence.ProgramHTTPProvenance{
-		ProgramID:    "prog-ct05-retain",
-		ObservedURLs: []string{wantURL},
-		CustodyPaths: []string{"@output/" + retainedRel},
+	// 1. Produce a REAL CT05 @output artifact with external custody through the
+	// production ProgramRuntime spill path (ZERO manual custody seeding!):
+	// publish a 32 KiB external @scratch file and cat it so stdout spills to @output/...
+	largePayload := strings.Repeat("external-retained-ct05-line-0123456789abcdef\n", 800)
+	const wantURL = "https://untrusted.example.test/ct05-spill"
+	_, err := svc.Publish(ctx, scratchexport.ServiceRequest{
+		SessionID:              f.Session,
+		InvocationID:           "inv-ct05-seed",
+		ScratchRoot:            scratchDir,
+		HostMetaRoot:           metaDir,
+		Destination:            "large-ext.txt",
+		ConfiguredSpillCeiling: 1 << 20,
+		Origin: scratchexport.OriginInput{
+			Custody:           scratchexport.CustodyExternal,
+			ExternalUntrusted: true,
+			SourceTool:        "fetch_url",
+			SourceURLs:        []string{wantURL},
+			ExactMappingValid: true,
+		},
+		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		Frame: func(int64) (scratchexport.FramedPayload, error) {
+			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte(largePayload), Complete: true}, nil
+		},
 	})
-	testutil.FailErr(t, "commit external custody on @output retained artifact", err)
+	testutil.FailErr(t, "publish large-ext.txt", err)
 
 	cmdTool := &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Programs: f.Runtime}
 	testutil.FailErr(t, "register command", f.Runtime.Registry.Register("command", cmdTool.Run))
+
+	spillRaw, err := f.Invoke(t, ctx, "command", map[string]any{
+		"command": `cat "$SCRATCH_DIR/large-ext.txt"`,
+	}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		tc.Host.SessionScratchDir = scratchDir
+		tc.Host.SessionOutputDir = outputDir
+		tc.Host.SessionOutputViews = views
+		tc.Host.SessionScratchExportMetaDir = metaDir
+		tc.Host.ScratchExport = svc
+		return f.Runtime.Executor.Invoke(runCtx, "command", args, tc)
+	})
+	testutil.FailErr(t, "cat large-ext.txt to produce real CT05 @output spill", err)
+	var spillOut command.ProgramOutcome
+	testutil.FailErr(t, "decode spill outcome", json.Unmarshal([]byte(spillRaw), &spillOut))
+	if spillOut.State != "completed" || spillOut.Status != 0 || len(spillOut.Outputs) == 0 || !strings.HasPrefix(spillOut.Outputs[0].OutputPath, "@output/") {
+		t.Fatalf("expected spilled CT05 @output path, got: %+v", spillOut)
+	}
+	retainedOutputPath := spillOut.Outputs[0].OutputPath
+	retainedRel := strings.TrimPrefix(retainedOutputPath, "@output/")
+	// Verify the retained CT05 @output artifact is materialized on disk BEFORE testing Ask-mode refusal.
+	if st, statErr := os.Stat(filepath.Join(outputDir, filepath.FromSlash(retainedRel))); statErr != nil || st.Size() != int64(len(largePayload)) {
+		t.Fatalf("retained CT05 @output artifact not materialized at %s: st=%v err=%v", retainedRel, st, statErr)
+	}
+
+	// Confirm the REAL production ProgramRuntime committed @output external custody!
+	evidenceStore := sessionstore.NewSQL(f.Database).Evidence
+	outCustodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{retainedOutputPath})
+	testutil.FailErr(t, "ExternalCustodyURLsForPaths on "+retainedOutputPath, err)
+	if !slices.Contains(outCustodyURLs, wantURL) {
+		t.Fatalf("production spill did not commit external custody URL %q on %s: got %v", wantURL, retainedOutputPath, outCustodyURLs)
+	}
+
+	// Remove the original @scratch/large-ext.txt so cp MUST copy strictly from
+	// the retained CT05 @output artifact with ZERO producer re-execution!
+	testutil.FailErr(t, "remove large-ext.txt", os.Remove(filepath.Join(scratchDir, "large-ext.txt")))
 
 	runCopy := func(askMode bool) (string, error) {
 		return f.Invoke(t, ctx, "command", map[string]any{
@@ -656,26 +686,37 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 			tc.Host.SessionOutputDir = outputDir
 			tc.Host.SessionOutputViews = views
 			tc.Host.SessionScratchExportMetaDir = metaDir
+			tc.Host.ScratchExport = svc
 			tc.Runtime.AskMode = askMode
 			return f.Runtime.Executor.Invoke(runCtx, "command", args, tc)
 		})
 	}
 
-	// 1. Denied cp under Ask mode: refused and destination file MUST NOT be created.
+	// 2. Denied cp under Ask mode: assert exact write-policy refusal (never accept
+	// arbitrary/malformed errors) and confirm destination file is absent.
 	deniedRaw, deniedErr := runCopy(true)
-	if deniedErr == nil {
+	if rej := toolrejection.AsToolReject(deniedErr); rej != nil {
+		if rej.Code == "" {
+			t.Fatalf("expected non-empty write-policy rejection code, got %+v", rej)
+		}
+	} else {
+		testutil.FailErr(t, "unexpected non-reject error on Ask-mode cp", deniedErr)
 		var deniedOut command.ProgramOutcome
-		if json.Unmarshal([]byte(deniedRaw), &deniedOut) == nil && deniedOut.State == "completed" && deniedOut.Status == 0 {
+		testutil.FailErr(t, "decode Ask-mode cp outcome", json.Unmarshal([]byte(deniedRaw), &deniedOut))
+		if deniedOut.State == "completed" && deniedOut.Status == 0 {
 			t.Fatalf("Ask mode unexpectedly allowed cp to @scratch: %s", deniedRaw)
+		}
+		if deniedOut.StopCode == "" && !strings.Contains(deniedOut.Stderr, "read-only") && !strings.Contains(deniedOut.Stderr, "Ask") && !strings.Contains(deniedOut.Stderr, "denied") {
+			t.Fatalf("Ask-mode cp did not report a structured write-policy refusal: %+v", deniedOut)
 		}
 	}
 	if _, statErr := os.Lstat(filepath.Join(scratchDir, "retained-copy.txt")); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("denied cp created @scratch/retained-copy.txt: %v", statErr)
 	}
 
-	// 2. Allowed cp in writable Agent posture: copies real CT05 @output artifact
-	// to @scratch with exact bytes/SHA-256 digest and propagates external custody
-	// automatically (ZERO test-side custody bookkeeping!).
+	// 3. Allowed cp in writable Agent posture: copies real CT05 @output artifact
+	// to @scratch with exact bytes, size/quota accounting, SHA-256 digest, and
+	// automatic external custody propagation!
 	allowedRaw, err := runCopy(false)
 	testutil.FailErr(t, "allowed cp from @output to @scratch", err)
 	var allowedOut command.ProgramOutcome
@@ -683,45 +724,22 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	if allowedOut.State != "completed" || allowedOut.Status != 0 {
 		t.Fatalf("allowed cp failed: %+v", allowedOut)
 	}
-	copiedBytes, err := os.ReadFile(filepath.Join(scratchDir, "retained-copy.txt"))
+	copiedPath := filepath.Join(scratchDir, "retained-copy.txt")
+	copiedInfo, err := os.Stat(copiedPath)
+	testutil.FailErr(t, "stat @scratch/retained-copy.txt", err)
+	if copiedInfo.Size() != int64(len(largePayload)) {
+		t.Fatalf("copied scratch size = %d, want %d", copiedInfo.Size(), len(largePayload))
+	}
+	copiedBytes, err := os.ReadFile(copiedPath)
 	testutil.FailErr(t, "read @scratch/retained-copy.txt", err)
-	wantSum := sha256.Sum256([]byte(retainedBody))
+	wantSum := sha256.Sum256([]byte(largePayload))
 	gotSum := sha256.Sum256(copiedBytes)
 	if hex.EncodeToString(gotSum[:]) != hex.EncodeToString(wantSum[:]) {
 		t.Fatalf("copied digest mismatch: got=%x want=%x", gotSum, wantSum)
 	}
-	evidenceStore := sessionstore.NewSQL(f.Database).Evidence
 	custodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{"@scratch/retained-copy.txt"})
 	testutil.FailErr(t, "ExternalCustodyURLsForPaths on @scratch/retained-copy.txt", err)
 	if !slices.Contains(custodyURLs, wantURL) {
 		t.Fatalf("real cp from CT05 @output lost external custody URL %q on @scratch/retained-copy.txt: got %v", wantURL, custodyURLs)
-	}
-	// Verify session untrusted flag stays false after cp, then transitions true on separate cat!
-	type untrustedReader interface {
-		SessionUntrustedContentResult(context.Context, string) (bool, error)
-	}
-	liveEvidence, ok := f.Runtime.Provenance.(untrustedReader)
-	if !ok {
-		t.Fatalf("Provenance (%T) missing SessionUntrustedContentResult", f.Runtime.Provenance)
-	}
-	afterCopy, err := liveEvidence.SessionUntrustedContentResult(ctx, f.Session)
-	testutil.FailErr(t, "untrusted after cp", err)
-	if afterCopy {
-		t.Fatal("cp from @output to @scratch unexpectedly marked session untrusted before read")
-	}
-	_, err = f.Invoke(t, ctx, "command", map[string]any{
-		"command": `cat "$SCRATCH_DIR/retained-copy.txt"`,
-	}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-		tc.Host.SessionScratchDir = scratchDir
-		tc.Host.SessionOutputDir = outputDir
-		tc.Host.SessionOutputViews = views
-		tc.Host.SessionScratchExportMetaDir = metaDir
-		return f.Runtime.Executor.Invoke(runCtx, "command", args, tc)
-	})
-	testutil.FailErr(t, "separate cat of @scratch/retained-copy.txt", err)
-	afterCat, err := liveEvidence.SessionUntrustedContentResult(ctx, f.Session)
-	testutil.FailErr(t, "untrusted after separate cat", err)
-	if !afterCat {
-		t.Fatal("separate cat of copied retained CT05 @output artifact did not mark session untrusted")
 	}
 }

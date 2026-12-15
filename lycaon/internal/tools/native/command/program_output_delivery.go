@@ -71,6 +71,13 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			return ProgramOutcome{}, err
 		}
 	}
+	if extURLs := run.externalOutputURLs(); len(extURLs) > 0 {
+		for _, s := range staged {
+			if op := strings.TrimSpace(s.window.OutputPath); op != "" {
+				run.addCustodyFile(run.normalizeProvenancePath("", op), extURLs)
+			}
+		}
+	}
 	prov, err := r.programHTTPProvenance(ctx, run, staged.hasVisibleOutput())
 	if err != nil {
 		return ProgramOutcome{}, err

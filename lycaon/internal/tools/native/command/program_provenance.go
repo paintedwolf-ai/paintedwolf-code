@@ -351,6 +351,15 @@ func (r *programRun) pipedExternalURLs() []string {
 	return append([]string(nil), r.provenance.externalURLs...)
 }
 
+func (r *programRun) externalOutputURLs() []string {
+	r.provenance.mu.Lock()
+	defer r.provenance.mu.Unlock()
+	if !r.provenance.directExternalOutput && !r.provenance.pipedExternalOutput {
+		return nil
+	}
+	return append([]string(nil), r.provenance.externalURLs...)
+}
+
 func (r *programRun) addCustodyFile(normPath string, urls []string) {
 	if normPath == "" || len(urls) == 0 {
 		return

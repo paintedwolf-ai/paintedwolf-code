@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -236,14 +237,10 @@ func TestA8LiveGenerationOverwriteConsumingRecallJobOutput(t *testing.T) {
 	p1 := make(chan struct{})
 	rel := make(chan struct{})
 	done := make(chan struct{})
-	t.Cleanup(func() {
-		select {
-		case <-rel:
-		default:
-			close(rel)
-		}
-		<-done
-	})
+	var closeRelOnce sync.Once
+	releaseJob := func() {
+		closeRelOnce.Do(func() { close(rel) })
+	}
 	handle, err := bg.StartProgram(ctx, bgprocess.ProgramJobSpec{
 		SessionID:   "sess-a8-live",
 		ProjectID:   testdbseed.DefaultProjectID,
@@ -260,7 +257,18 @@ func TestA8LiveGenerationOverwriteConsumingRecallJobOutput(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "StartProgram", err)
-	<-p1
+	t.Cleanup(func() {
+		releaseJob()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	select {
+	case <-p1:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for background job gen1 output")
+	}
 	waitForLiveOutputContains(t, outputRoot, scratch.JobOutputsSubdir, handle, "output.txt", "gen1-live-chunk\n")
 
 	var jobCalls atomic.Int32
@@ -353,8 +361,12 @@ func TestA8LiveGenerationOverwriteConsumingRecallJobOutput(t *testing.T) {
 
 	// 3. Release job so gen-2 streams, then read at nextCursor: proves real
 	// cursor consumption advances to post-cursor bytes without repeating gen-1!
-	close(rel)
-	<-done
+	releaseJob()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for background job completion after releasing gate")
+	}
 	var postRaw string
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -371,6 +383,9 @@ func TestA8LiveGenerationOverwriteConsumingRecallJobOutput(t *testing.T) {
 	}
 	if postRaw == "" || strings.Contains(postRaw, "gen1-live-chunk") {
 		t.Fatalf("post-cursor job.output read did not advance cleanly past gen1: %s", postRaw)
+	}
+	if jobCalls.Load() < 2 {
+		t.Fatalf("expected post-cursor read to invoke job.output after initial consuming save_as, got %d calls", jobCalls.Load())
 	}
 }
 
