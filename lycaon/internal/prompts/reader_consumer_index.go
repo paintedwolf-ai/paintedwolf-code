@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
 	"github.com/lycaon/lycaon/internal/skills"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ReaderFactConsumerIndex maps declared Reader scalar names, family patterns,
@@ -107,21 +106,7 @@ func familyMatchesReference(v ReaderFactVocabulary, fam readerfactspec.Family, r
 	if !matched || member == "" {
 		return false
 	}
-	switch fam.Over {
-	case "tools":
-		if fam.Prefix == "receipt_kind" {
-			return v.ReceiptTools[member]
-		}
-		return v.Tools[member]
-	case "evidence_kinds":
-		return v.EvidenceKinds[member]
-	case "skills":
-		return v.Skills[member]
-	case "command_programs":
-		return toolcontract.IsDeclaredCommandProgram(member)
-	default:
-		return false
-	}
+	return v.memberInDomain(fam, member)
 }
 
 // IndexReaderFactConsumers parses every stock template and skill unit in eff
