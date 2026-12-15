@@ -68,13 +68,13 @@ func (g *saveAsRecordingGate) Evaluate(_ context.Context, action hitl.ProposedAc
 	}
 	if g.askOnce {
 		if g.grantedKeys[hitl.GrantKey(action)] {
-			return nil, nil
+			return &hitl.ApprovalResult{}, nil
 		}
 		return &hitl.ApprovalResult{
 			Decision: &gate.Decision{Primary: api.GateAuthorityMisuse},
 		}, nil
 	}
-	return nil, nil
+	return &hitl.ApprovalResult{}, nil
 }
 
 func (g *saveAsRecordingGate) GrantCovers(action hitl.ProposedAction) bool {
