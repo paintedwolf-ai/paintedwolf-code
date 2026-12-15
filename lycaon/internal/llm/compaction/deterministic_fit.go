@@ -28,8 +28,12 @@ func DeterministicFitWithReserve(cfg CompactionConfig, messages []ContextMessage
 
 	// Over budget here, so a notice is certain; reserve its cost before sizing.
 	budget := maxTokens - EstimateMessagesTokens(head) - EstimateMessagesTokens([]ContextMessage{contextTrimNotice()})
+	reserveBudget := budget
+	if reserve > 0 {
+		reserveBudget = max(1, budget-reserve)
+	}
 	defaultFloor := len(body) - recentCompactionStart(body, max(1, cfg.KeepRecentMessages))
-	recent := recentCompactionCount(cfg, body, budget)
+	recent := recentCompactionCount(cfg, body, reserveBudget)
 	keepFloor := len(body) - recentCompactionStart(body, recent)
 	kickBoundary := liveHostKickBoundary(body)
 	drop := fitFrontDropCount(body, keepFloor, defaultFloor, budget, reserve, kickBoundary)
@@ -180,23 +184,35 @@ func fitFrontDropCount(body []ContextMessage, keepFloor, defaultFloor, budget, r
 		if pinnedPrefix[drop]+remaining[drop] > budget {
 			continue
 		}
-		if drop >= blockCap {
-			return drop
-		}
 		if drop == 0 {
 			return 0
 		}
 		target := drop
-		for target < blockCap && pinnedPrefix[target]+remaining[target] > budget-reserve {
-			target++
+		if reserve > 0 {
+			targetCap := maxDrop
+			if intentIdx >= 0 && drop <= intentIdx {
+				targetCap = min(targetCap, intentIdx)
+			}
+			for target < targetCap && pinnedPrefix[target]+remaining[target] > budget-reserve {
+				target++
+			}
+		}
+		if target >= blockCap {
+			return target
 		}
 		// Stay on the grid, but never past the recent window floor or into the
 		// active turn when shedding earlier turns satisfies the budget.
 		if intentIdx >= 0 && drop <= intentIdx {
 			blocked := min(intentIdx, fitAnchorDrop(body, drop, min(target, intentIdx)))
+			if reserve > 0 && blocked < target {
+				return target
+			}
 			return min(blockCap, max(drop, blocked))
 		}
 		blocked := fitAnchorDrop(body, drop, target)
+		if reserve > 0 && blocked < target {
+			return target
+		}
 		if blocked > blockCap {
 			return blockCap
 		}

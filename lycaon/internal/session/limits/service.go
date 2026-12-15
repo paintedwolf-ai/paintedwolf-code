@@ -84,7 +84,7 @@ func (m *Service) Effective(ctx context.Context, sess *api.Session) settings.Ses
 	if provider != nil && sess != nil {
 		lim = provider.SessionLimits(projectDir)
 	}
-	_, derived := m.ResolveRoots(rootPaths)
+	_, derived := m.resolveForSession(rootPaths, sess)
 	eff := settings.ApplyDerivedSessionLimits(lim, derived)
 	return eff
 }
@@ -94,20 +94,27 @@ func (m *Service) Compaction(ctx context.Context, sess *api.Session) compaction.
 	if m.roots != nil {
 		paths = m.roots.SettingsRoots(ctx, sess)
 	}
-	cfg, _ := m.ResolveRoots(paths)
-	if sess == nil {
-		return cfg
-	}
-	if sess.Model != "" {
-		m.mu.RLock()
-		lookup := m.windows
-		m.mu.RUnlock()
-		policy := llm.ModelPolicy{Coordinator: llm.ModelRef{ProviderID: sess.ProviderID, Model: sess.Model}}
-		if resolved, _, err := llm.ApplyLiveBudget(cfg, policy, lookup, modelinfo.DefaultModelContextWindows()); err == nil {
-			cfg = resolved
-		}
-	}
+	cfg, _ := m.resolveForSession(paths, sess)
 	return cfg
+}
+
+func (m *Service) resolveForSession(projectDirs []string, sess *api.Session) (compaction.CompactionConfig, llm.SessionLimitFields) {
+	cfg, derived := m.ResolveRoots(projectDirs)
+	if sess == nil || sess.Model == "" {
+		return cfg, derived
+	}
+	m.mu.RLock()
+	lookup, fallbackConfig := m.windows, m.fallback
+	m.mu.RUnlock()
+	base := compaction.DefaultCompactionConfig()
+	if fallbackConfig != nil {
+		base = fallbackConfig.Config()
+	}
+	policy := llm.ModelPolicy{Coordinator: llm.ModelRef{ProviderID: sess.ProviderID, Model: sess.Model}}
+	if resolved, resolvedDerived, err := llm.ApplyLiveBudget(base, policy, lookup, modelinfo.DefaultModelContextWindows()); err == nil {
+		return resolved, resolvedDerived
+	}
+	return cfg, derived
 }
 
 func (m *Service) ResolveRoots(projectDirs []string) (compaction.CompactionConfig, llm.SessionLimitFields) {
@@ -126,7 +133,11 @@ func (m *Service) ResolveRoots(projectDirs []string) (compaction.CompactionConfi
 	if err != nil {
 		return fallbackBudget(fallbackConfig)
 	}
-	cfg, derived, err := llm.ApplyLiveBudget(compaction.DefaultCompactionConfig(), policy, lookup, modelinfo.DefaultModelContextWindows())
+	base := compaction.DefaultCompactionConfig()
+	if fallbackConfig != nil {
+		base = fallbackConfig.Config()
+	}
+	cfg, derived, err := llm.ApplyLiveBudget(base, policy, lookup, modelinfo.DefaultModelContextWindows())
 	if err != nil {
 		return fallbackBudget(fallbackConfig)
 	}
@@ -138,8 +149,10 @@ func fallbackBudget(source ConfigSource) (compaction.CompactionConfig, llm.Sessi
 	if source != nil {
 		cfg = source.Config()
 	}
-	derived := llm.ScaleLimitsFromTrueWindow(modelinfo.DefaultFallbackTrueWindow)
-	if cfg.MaxWorkerSummaryChars <= 0 {
+	sizingWindow := llm.SizingWindowForBudget(modelinfo.DefaultFallbackTrueWindow, cfg.LiveBudgetPct, cfg.MaxLiveBudgetTokens)
+	derived := llm.ScaleLimitsFromTrueWindow(sizingWindow)
+	derived.MaxCoordinatorLoopCycles = llm.ScaleLimitsFromTrueWindow(modelinfo.DefaultFallbackTrueWindow).MaxCoordinatorLoopCycles
+	if cfg.MaxWorkerSummaryChars <= 0 || cfg.MaxWorkerSummaryChars > derived.MaxWorkerSummaryChars {
 		cfg.MaxWorkerSummaryChars = derived.MaxWorkerSummaryChars
 	}
 	return cfg, derived

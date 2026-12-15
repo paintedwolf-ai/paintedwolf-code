@@ -36,6 +36,7 @@ type Nudges struct {
 	pendingQueues           sync.Map
 	settlementContinuations sync.Map // sessionID -> *settlementContinuationState
 
+	kickDedupMu          sync.Mutex
 	kickDedup            sync.Map
 	retryBaseDelay       time.Duration
 	maxReadRetryAttempts int
@@ -207,6 +208,9 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	if l.Observations.wakeConsumed(ctx, sessionID, pending) || l.Subscriptions.routeWaitWake(ctx, sessionID, pending) {
 		return
 	}
+	if wake == anchor.WorkerTaskFinished && l.Deliveries.retainBatchCompletion(sessionID, pending) {
+		return
+	}
 	blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
 	// A wake about a running worker is actionable while its job runs.
 	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake)
@@ -256,7 +260,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		}
 	}
 	dedupLegID := kickDedupLegID(inform, legID, completingJobID)
-	shouldKick := !pending.informHandled && inform != "" && !l.recentKick(sessionID, runID, dedupLegID, wake)
+	shouldKick := !pending.informHandled && inform != ""
 	if shouldKick && inform == anchor.LegFinished && anchor.OmitInformWhenBoardReinjected(inform) &&
 		deps.BoardWillForceInject != nil && deps.CoordinatorFrame != nil {
 		if sess, err := deps.GetSession(ctx, sessionID); err == nil && sess != nil {
@@ -266,7 +270,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			}
 		}
 	}
-	if shouldKick && deps.QueueInform != nil {
+	if shouldKick && deps.QueueInform != nil && l.claimKick(sessionID, runID, dedupLegID, wake) {
 		emitEnv := env
 		// A per-subject fact queues beside the same kick for other subjects.
 		emitEnv.Subject = dedupLegID
@@ -275,7 +279,6 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			emitEnv.BatchSeqSet = true
 		}
 		deps.QueueInform(ctx, sessionID, inform, emitEnv)
-		l.markKick(sessionID, runID, dedupLegID, wake)
 	}
 	pending.informHandled = true
 	if blocked {
@@ -355,6 +358,9 @@ func (l *Nudges) DrainPending(ctx context.Context, sessionID string) {
 	if l == nil {
 		return
 	}
+	if l.Admission.PromptExecutionActive(sessionID) || l.Turns.Active(sessionID) {
+		return
+	}
 	drainCtx := context.WithoutCancel(ctx)
 	l.releaseHeldIfClear(drainCtx, sessionID)
 	l.drainPending(drainCtx, sessionID, false)
@@ -414,24 +420,21 @@ func (l *Nudges) notifyLoopQuiescent(ctx context.Context, sessionID string) {
 		notify(ctx, sessionID)
 	}
 }
-func (l *Nudges) recentKick(sessionID, runID, legID string, wake anchor.ID) bool {
+func (l *Nudges) claimKick(sessionID, runID, legID string, wake anchor.ID) bool {
 	if strings.TrimSpace(runID) == "" {
-		return false
+		return true
 	}
+	now := time.Now().UTC()
 	key := loopKickKey{sessionID: sessionID, runID: runID, legID: legID, wake: wake}
+	l.kickDedupMu.Lock()
+	defer l.kickDedupMu.Unlock()
 	if v, ok := l.kickDedup.Load(key); ok {
-		if stamp, ok := v.(loopKickStamp); ok && time.Since(stamp.at) < 30*time.Second {
-			return true
+		if stamp, ok := v.(loopKickStamp); ok && now.Sub(stamp.at) < 30*time.Second {
+			return false
 		}
 	}
-	return false
-}
-func (l *Nudges) markKick(sessionID, runID, legID string, wake anchor.ID) {
-	if strings.TrimSpace(runID) == "" {
-		return
-	}
-	key := loopKickKey{sessionID: sessionID, runID: runID, legID: legID, wake: wake}
-	l.kickDedup.Store(key, loopKickStamp{at: time.Now().UTC()})
+	l.kickDedup.Store(key, loopKickStamp{at: now})
+	return true
 }
 func (l *Nudges) Pending(sessionID string) (anchor.ID, bool) {
 	if l == nil {
@@ -480,12 +483,16 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 		return
 	}
-	if l.sessionPendingQueue(sessionID).hasHeld() && !l.Waits.hasActiveGenuineHold(ctx, sessionID) {
+	q := l.sessionPendingQueue(sessionID)
+	if q.hasHeld() && !l.Waits.hasActiveGenuineHold(ctx, sessionID) {
 		l.releaseHeldIfClear(ctx, sessionID)
 	}
-	if _, pending := l.sessionPendingQueue(sessionID).peek(); !pending {
-		l.notifyLoopQuiescent(ctx, sessionID)
-		return
+	if _, pending := q.peek(); !pending {
+		if !q.hasDeferred() || l.hasReadRetryPending(sessionID) || l.Waits.isExplicitlyStopped(sessionID) ||
+			l.Waits.hasActiveGenuineHold(ctx, sessionID) || !l.Cycles.workerCycleIdle(ctx, sessionID, "") {
+			l.notifyLoopQuiescent(ctx, sessionID)
+			return
+		}
 	}
 	l.Turns.spawnAsyncTurn(ctx, sessionID, func(ctx context.Context) {
 		l.drainPending(ctx, sessionID, postTurn)

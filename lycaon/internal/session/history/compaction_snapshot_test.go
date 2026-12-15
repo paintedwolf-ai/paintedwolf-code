@@ -64,7 +64,7 @@ func TestDelayedSynthesisLeavesNewerProjectionIntact(t *testing.T) {
 			enriched := &messageview.Continuation{ThroughOrd: rows[0].Ord, SummaryThroughOrd: rows[0].Ord,
 				Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "delayed clue", StartOrd: rows[0].Ord, EndOrd: rows[0].Ord}}}}
 			history := &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction}
-			if err := history.publishSynthesis(t.Context(), compaction.SessionInfo{ID: sess.ID}, snapshot, enriched); !errors.Is(err, synthesisStale) {
+			if err := publishTestSynthesis(t.Context(), history, compaction.SessionInfo{ID: sess.ID}, snapshot, enriched); !errors.Is(err, synthesisStale) {
 				t.Fatalf("expected stale synthesis, got %v", err)
 			}
 			view, _, err := sessionStore.Compaction.GetCompactionView(t.Context(), sess.ID)
@@ -97,7 +97,7 @@ func TestDelayedSynthesisRejectsChangedCanonicalSource(t *testing.T) {
 	testutil.FailErr(t, "correct source", err)
 	enriched := &messageview.Continuation{ThroughOrd: source.Ord, SummaryThroughOrd: source.Ord,
 		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "original fact", StartOrd: source.Ord, EndOrd: source.Ord}}}}
-	if err := (&Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction}).publishSynthesis(t.Context(), compaction.SessionInfo{ID: sess.ID}, snapshot, enriched); !errors.Is(err, synthesisStale) {
+	if err := publishTestSynthesis(t.Context(), &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction}, compaction.SessionInfo{ID: sess.ID}, snapshot, enriched); !errors.Is(err, synthesisStale) {
 		t.Fatalf("expected stale synthesis, got %v", err)
 	}
 	current, err := sessionStore.Sessions.Get(t.Context(), sess.ID)

@@ -11,6 +11,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,11 +32,12 @@ type WaitSubscriptionsDeps struct {
 type WaitSubscriptions struct {
 	Policy *HostWakePolicy
 
-	depsMu     sync.RWMutex
-	deps       WaitSubscriptionsDeps
-	waitStore  *awaitstore.Store
-	watchStore *watch.Store
-	clockVal   commandprogram.Clock
+	depsMu       sync.RWMutex
+	deps         WaitSubscriptionsDeps
+	waitStore    *awaitstore.Store
+	watchStore   *watch.Store
+	clockVal     commandprogram.Clock
+	cacheRefresh *cacherefresh.Manager
 	// parkedPrograms holds each session's parked command call.
 	parkedPrograms            sync.Map
 	lostProgramResult         func(ctx context.Context, sessionID, programID string) (string, error)
@@ -75,6 +77,22 @@ func (l *WaitSubscriptions) SetClock(c commandprogram.Clock) {
 	l.depsMu.Lock()
 	l.clockVal = c
 	l.depsMu.Unlock()
+}
+func (l *WaitSubscriptions) SetCacheRefresh(mgr *cacherefresh.Manager) {
+	if l == nil {
+		return
+	}
+	l.depsMu.Lock()
+	l.cacheRefresh = mgr
+	l.depsMu.Unlock()
+}
+func (l *WaitSubscriptions) cacheRefreshManager() *cacherefresh.Manager {
+	if l == nil {
+		return nil
+	}
+	l.depsMu.RLock()
+	defer l.depsMu.RUnlock()
+	return l.cacheRefresh
 }
 func (l *WaitSubscriptions) clock() commandprogram.Clock {
 	if l == nil {
@@ -149,6 +167,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 				pending.recordLeaseRefusal(settleErr)
 				return true, false
 			}
+			l.settleRefreshLease(lease)
 			pending.ticket.Record(api.WakeStateHeld, api.WakeReasonActiveHold, "", lease.ID)
 			l.Waits.breakSleep(ctx, sessionID, string(wake), true)
 			return true, false
@@ -191,6 +210,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			pending.recordLeaseRefusal(err)
 			return true, false
 		}
+		l.settleRefreshLease(lease)
 		activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)
 		winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ProjectID, lease.ID, condition, activity)
 		pending.ticket.Routed(lease.ID, &winner.handoff)

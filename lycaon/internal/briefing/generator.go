@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
 
 // MockText stands in for model output under LYCAON_LLM_MOCK.
@@ -20,7 +21,7 @@ func NewModelGenerator(service *llm.Service, tracker cost.CostTracker) Generator
 	if llm.MockOnlyFromEnv() {
 		return mockGenerator{}
 	}
-	if !llm.ProviderUtilityCallsEnabled() || service == nil || service.Policy == nil || service.Registry == nil {
+	if service == nil || !service.UtilityCallsEnabled() || service.Policy == nil || service.Registry == nil {
 		return nil
 	}
 	return &modelGenerator{service: service, cost: tracker}
@@ -31,7 +32,12 @@ func (g *modelGenerator) Generate(ctx context.Context, invocation Invocation) (s
 	if invocation.Requested {
 		class = llm.UtilityClassRequested
 	}
-	summarizer := &llm.RegistrySummarizer{Cost: g.cost, Purpose: invocation.Purpose, Class: class}
+	summarizer := &llm.RegistrySummarizer{
+		Cost:         g.cost,
+		Purpose:      invocation.Purpose,
+		ProducerKind: modelcall.SessionProducerKindForPurpose(invocation.Purpose),
+		Class:        class,
+	}
 	if invocation.ProjectID != "" {
 		summarizer.Scope, summarizer.ProjectID, summarizer.ProjectDir = llm.SettingsScopeProject, invocation.ProjectID, invocation.ProjectDir
 	}

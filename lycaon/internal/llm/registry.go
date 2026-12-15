@@ -57,7 +57,9 @@ type registryCore struct {
 	modelFeed atomic.Pointer[modelfeed.Feed]
 	listCache *catalogruntime.SnapshotCache[[]api.ProviderMeta]
 	// outboundSecretScreen is the final provider boundary.
-	outboundSecretScreen OutboundSecretScreen
+	outboundSecretScreen  OutboundSecretScreen
+	outboundScreenRev     atomic.Uint64
+	foregroundDecoratorFn func(modelcall.Provider) modelcall.Provider
 }
 
 type registryState struct {
@@ -132,7 +134,17 @@ func (r *Registry) SetOutboundSecretScreen(screen OutboundSecretScreen) {
 	}
 	r.screenMu.Lock()
 	r.outboundSecretScreen = screen
+	r.outboundScreenRev.Add(1)
 	r.screenMu.Unlock()
+}
+
+// OutboundScreenRevision returns the monotonic revision of the installed
+// outbound secret screen so cached refresh scopes invalidate on screen changes.
+func (r *Registry) OutboundScreenRevision() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.outboundScreenRev.Load()
 }
 
 // ScreenOutbound applies the final plaintext screen a provider request passes.
@@ -344,7 +356,64 @@ func (r *Registry) decorateProvider(snapshot *providerRegistrySnapshot, p modelc
 		limit:              limit,
 		capacity:           capacity,
 	}
-	return &lifecycleProvider{limit: limit, Provider: &thinkingPolicyProvider{Provider: p, registry: r}, capacity: capacity}
+	if dec := r.foregroundDecorator(); dec != nil {
+		p = dec(p)
+	}
+	p = &lifecycleProvider{limit: limit, Provider: &thinkingPolicyProvider{Provider: p, registry: r}, capacity: capacity}
+	return p
+}
+
+// SetForegroundDecorator registers an optional provider wrapper applied to
+// decorated foreground providers returned by Registry.
+func (r *Registry) SetForegroundDecorator(fn func(modelcall.Provider) modelcall.Provider) {
+	if r == nil {
+		return
+	}
+	r.screenMu.Lock()
+	r.foregroundDecoratorFn = fn
+	r.screenMu.Unlock()
+}
+
+func (r *Registry) foregroundDecorator() func(modelcall.Provider) modelcall.Provider {
+	if r == nil {
+		return nil
+	}
+	r.screenMu.RLock()
+	defer r.screenMu.RUnlock()
+	return r.foregroundDecoratorFn
+}
+
+// ProviderGeneration returns the current provider reload generation for id.
+func (r *Registry) ProviderGeneration(id string) (uint64, bool) {
+	if r == nil {
+		return 0, false
+	}
+	snap := r.snapshot.Load()
+	if snap == nil {
+		return 0, false
+	}
+	gen, ok := snap.generations[id]
+	return gen, ok
+}
+
+// rawProviderWithGeneration atomically reads the underlying undecorated provider
+// and its snapshot generation from one registry snapshot.
+func (r *Registry) rawProviderWithGeneration(id string) (modelcall.Provider, uint64, error) {
+	if r == nil {
+		return nil, 0, context.Canceled
+	}
+	snap := r.snapshot.Load()
+	if snap == nil {
+		return nil, 0, context.Canceled
+	}
+	p, ok := snap.providers[id]
+	if !ok || p == nil {
+		return nil, 0, context.Canceled
+	}
+	if lp, ok := p.(*loggingProvider); ok {
+		p = lp.inner
+	}
+	return p, snap.generations[id], nil
 }
 
 // Catalog exposes the underlying catalog.

@@ -76,6 +76,61 @@ describe("project cost model", () => {
     expect(rolePercent(costRoles(free)[0]!, free, "usd")).toBe(0);
   });
 
+  it("keeps cache refresh distinct from summarizer in mixed and refresh-only summaries", () => {
+    const mixed: CostSummary = {
+      ...cost(10, 100, 0),
+      estimated_nano_usd: 11_000_000_000,
+      summarizer: {
+        estimated_nano_usd: 200_000_000,
+        token_totals: { prompt: 10, completion: 0 },
+      },
+      cache_refresh: {
+        estimated_nano_usd: 800_000_000,
+        token_totals: { prompt: 0, completion: 0, cache_read: 4000 },
+      },
+    };
+    const mixedRoles = costRoles(mixed);
+    expect(mixedRoles.map((r) => r.id)).toEqual([
+      "coordinator",
+      "workers",
+      "summarizer",
+      "cache_refresh",
+    ]);
+    expect(mixedRoles[2]?.label).toBe("Summarizer");
+    expect(mixedRoles[2]?.nano_usd).toBe(200_000_000);
+    expect(mixedRoles[3]?.label).toBe("Cache refresh");
+    expect(mixedRoles[3]?.nano_usd).toBe(800_000_000);
+
+    const refreshOnly: CostSummary = {
+      scope: "session",
+      estimated_nano_usd: 40_000_000,
+      estimate_coverage: "complete",
+      pricing_provenance: [],
+      token_totals: { prompt: 0, completion: 0, cache_read: 3000 },
+      coordinator: {
+        estimated_nano_usd: 0,
+        token_totals: { prompt: 0, completion: 0 },
+      },
+      workers: {
+        estimated_nano_usd: 0,
+        token_totals: { prompt: 0, completion: 0 },
+        task_count: 0,
+      },
+      summarizer: {
+        estimated_nano_usd: 0,
+        token_totals: { prompt: 0, completion: 0 },
+      },
+      cache_refresh: {
+        estimated_nano_usd: 40_000_000,
+        token_totals: { prompt: 0, completion: 0, cache_read: 3000 },
+      },
+    };
+    const refreshRoles = costRoles(refreshOnly);
+    expect(refreshRoles.find((r) => r.id === "summarizer")?.nano_usd).toBe(0);
+    expect(rolePercent(refreshRoles.find((r) => r.id === "cache_refresh")!, refreshOnly, "usd")).toBe(100);
+    expect(rolePercent(refreshRoles.find((r) => r.id === "summarizer")!, refreshOnly, "usd")).toBe(0);
+  });
+
   it("exports one auditable row per session", () => {
     const partialSessions = sessions.map((session, index) =>
       index === 0

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -633,23 +632,13 @@ func (l *toolBatch) executeOneToolCall(
 	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
 	}
-	projected := l.fitToolOutput(ctx, sess, tc.Name, tc.Args, run.content, run.succeeded())
-	if projected.reject != nil {
-		run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, run, projected.reject.Code, projected.reject.Data)
-		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
-	}
-	run.content = projected.content
-	run.facts = run.facts.Merge(projected.facts)
-	run.captures.sourceReads = agentpresence.WithinLimit(run.captures.sourceReads, projected.limit)
-	// Spill refusal ends the call.
-	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
-		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
-	}
-
 	// Policy and transcript use the same result provenance.
 	toolOrigin := api.MessageOriginTool
 	if ingestion.IsRetrievalTool(tc.Name) {
 		toolOrigin = api.MessageOriginRetrieval
+	}
+	if refused, ok := l.fitToolOutputToProjectedWire(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, toolCtx, &run); ok {
+		return refused
 	}
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentToolResult, oar.ContentObservation{Segments: []oar.ContentSegment{
 		oarContentSegment(run.content, api.MessageRoleTool, toolOrigin, api.ContentAuthorityNone, api.ContentTrustTierUntrusted, tc.Name),
