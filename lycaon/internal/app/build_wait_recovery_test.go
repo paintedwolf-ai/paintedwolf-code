@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session"
@@ -34,6 +35,10 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -685,5 +690,102 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	}
 	if _, statErr := os.Stat(enginepaths.ScratchRootUnder(stateRoot)); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("authorizeScratchWrite must not provision scratch directories: %v", statErr)
+	}
+}
+
+func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.OpenDB(t)
+	testdbseed.InsertProject(t, database, "proj-prof")
+	testdbseed.InsertSession(t, database, "sess-coord", "proj-prof")
+
+	insertWorker := func(id, agentType string) {
+		t.Helper()
+		_, err := database.ExecContext(ctx, `
+			INSERT INTO sessions (id, project_id, mode, started, posture, parent_session_id, root_session_id, owner_person_id, agent_type, created_at, updated_at, activity_at)
+			SELECT ?, 'proj-prof', NULL, 0, posture, 'sess-coord', 'sess-coord', owner_person_id, ?, created_at, updated_at, activity_at
+			FROM sessions WHERE id = 'sess-coord'
+		`, id, agentType)
+		testutil.FailErr(t, "insert worker "+id, err)
+		_, err = database.ExecContext(ctx, `
+			INSERT INTO worker_jobs (
+				id, project_id, parent_session_id, child_session_id, agent_type, status,
+				prompt, brief, files_json, scope_json, created_at
+			) VALUES (?, 'proj-prof', 'sess-coord', ?, ?, 'running', 'p', 'b', '[]', '{"mode":"write"}', '2026-01-01T00:00:00Z')
+		`, "job-"+id, id, agentType)
+		testutil.FailErr(t, "seed worker_job "+id, err)
+	}
+	insertWorker("sess-worker-explorer", "explorer")
+	insertWorker("sess-worker-impl", "implementer")
+
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
+	exec := toolexecution.NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), tools.NewDefaultRegistry(), toolprofiles.DefaultToolProfileID)
+	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{ToolLister: exec.Metadata})
+
+	b := &serveBuilder{
+		storage: persistence.Runtime{
+			Database: database,
+			Sessions: sessionstore.NewSQL(database),
+		},
+	}
+	validDest, err := scratchexport.NormalizeDestination("stale.json")
+	testutil.FailErr(t, "normalize dest", err)
+
+	routingCtx := toolpolicy.WithCoordinatorSurface(ctx, "implement_routing")
+	if err := b.authorizeScratchWriteWithPolicy(routingCtx, "sess-coord", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("coordinator implement_routing err = %v, want ErrWriteNotAuthorized", err)
+	}
+	investigateCtx := toolpolicy.WithCoordinatorSurface(ctx, "implement_investigate")
+	testutil.FailErr(t, "coordinator implement_investigate must be allowed", b.authorizeScratchWriteWithPolicy(investigateCtx, "sess-coord", validDest, policy))
+
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-explorer", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("explore_readonly worker even with write job scope err = %v, want ErrWriteNotAuthorized", err)
+	}
+	testutil.FailErr(t, "implement worker with write job scope must be allowed", b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-impl", validDest, policy))
+
+	// Stale save_as preflight on both implement_routing coordinator and explore_readonly worker
+	// refuses with SCRATCH_EXPORT_WRITE_DENIED, zero producer calls, and zero published files.
+	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
+	for _, tcCase := range []struct {
+		name      string
+		callCtx   context.Context
+		sessionID string
+	}{
+		{name: "coordinator implement_routing", callCtx: routingCtx, sessionID: "sess-coord"},
+		{name: "worker explore_readonly", callCtx: ctx, sessionID: "sess-worker-explorer"},
+	} {
+		t.Run(tcCase.name, func(t *testing.T) {
+			scratchDir := t.TempDir()
+			metaDir := t.TempDir()
+			producerCalls := 0
+			tctx := tools.ToolContext{
+				Invocation: tools.Invocation{ID: "inv-stale-" + tcCase.sessionID},
+				Identity:   tools.InvocationIdentity{SessionID: tcCase.sessionID},
+				Host: tools.InvocationHost{
+					SessionScratchDir:           scratchDir,
+					SessionScratchExportMetaDir: metaDir,
+					ScratchExport:               svc,
+					AuthorizeScratchWrite: func(authCtx context.Context, d scratchexport.Destination) error {
+						return b.authorizeScratchWriteWithPolicy(authCtx, tcCase.sessionID, d, policy)
+					},
+				},
+			}
+			_, _, preErr := tools.PreflightSaveAs(tcCase.callCtx, tctx, "recall", "stale.json")
+			var rej *toolrejection.ToolReject
+			if !errors.As(preErr, &rej) || rej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
+				t.Fatalf("stale PreflightSaveAs err = %v, want SCRATCH_EXPORT_WRITE_DENIED", preErr)
+			}
+			if preErr == nil {
+				producerCalls++
+			}
+			if producerCalls != 0 {
+				t.Fatalf("producerCalls = %d, want 0", producerCalls)
+			}
+			if _, statErr := os.Stat(filepath.Join(scratchDir, "stale.json")); !errors.Is(statErr, fs.ErrNotExist) {
+				t.Fatalf("expected no published file, stat err = %v", statErr)
+			}
+		})
 	}
 }

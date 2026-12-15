@@ -719,3 +719,141 @@ func TestWorkerTurnPlanSaveAsWithheldWhenWritesDenied(t *testing.T) {
 		t.Fatalf("writable Agent-mode worker with callable reader should project save_as")
 	}
 }
+
+type stubScratchWritePolicy struct {
+	stubWorkerPolicy
+	allowProfile map[string]bool
+}
+
+func (s stubScratchWritePolicy) IsScratchWriteAllowed(ctx context.Context, sess *api.Session, profileID string) bool {
+	if sess == nil || sess.Mode != api.SessionModeAgent {
+		return false
+	}
+	if !s.allowProfile[profileID] {
+		return false
+	}
+	return s.IsOperationVisible(ctx, sess, "write")
+}
+
+func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReader(t *testing.T) {
+	makeSchema := func() map[string]any {
+		return map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"query": map[string]any{"type": "string"},
+			},
+		}
+	}
+	hasSaveAs := func(metas []tools.ToolMeta, name string) bool {
+		for _, m := range metas {
+			if m.Name == name {
+				props, _ := m.ArgsSchema["properties"].(map[string]any)
+				_, ok := props[scratchexport.SaveAsArgName]
+				return ok
+			}
+		}
+		return false
+	}
+
+	frame := inject.CoordinatorTurnFrame{}
+	frame.Machine.Surface.SessionScratchDir = t.TempDir()
+	workerSess := &api.Session{
+		ID:              "worker-profile-authority",
+		ParentSessionID: "parent-1",
+		Mode:            api.SessionModeAgent,
+		AgentType:       "explorer",
+	}
+	baseMetas := []tools.ToolMeta{
+		{Name: "recall", ArgsSchema: makeSchema()},
+		{Name: "python", ArgsSchema: makeSchema()},
+		{Name: "web_search", Deferred: true, ArgsSchema: makeSchema()},
+	}
+
+	// 1. Read-only profile withholds save_as even when IsOperationVisible("write") is true,
+	// and wrapTurnScratchWriteAuthorizer refuses stale save_as even without TurnOfferedToolSchemas.
+	roPolicy := stubScratchWritePolicy{
+		stubWorkerPolicy: stubWorkerPolicy{metas: baseMetas, writeVisible: true},
+		allowProfile:     map[string]bool{"explore_readonly": false},
+	}
+	turnRO, err := (&promptContext{Deps: ContextDeps{Policy: roPolicy}}).coordinatorToolsForTurn(
+		context.Background(), workerSess, "explore_readonly", nil, 0, 10, frame, &promptLoopTurnState{},
+	)
+	if err != nil {
+		t.Fatalf("coordinatorToolsForTurn (explore_readonly): %v", err)
+	}
+	if hasSaveAs(turnRO.Metas, "recall") {
+		t.Fatalf("read-only profile must withhold save_as on callable recall even when IsOperationVisible is true")
+	}
+	if props, _ := turnRO.DeferredSchemas["web_search"]["properties"].(map[string]any); props[scratchexport.SaveAsArgName] != nil {
+		t.Fatalf("read-only profile must withhold save_as on deferred web_search")
+	}
+	staleTC := tools.ToolContext{
+		Invocation: tools.Invocation{ID: "inv-ro-stale"},
+		Identity:   tools.InvocationIdentity{SessionID: workerSess.ID, Agent: "explorer"},
+		Host: tools.InvocationHost{
+			SessionScratchDir:           frame.Machine.Surface.SessionScratchDir,
+			SessionScratchExportMetaDir: t.TempDir(),
+			ScratchExport:               scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil),
+			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+		},
+	}
+	wrapTurnScratchWriteAuthorizer(roPolicy, workerSess, &staleTC)
+	var rej *toolrejection.ToolReject
+	if _, _, err := tools.PreflightSaveAs(context.Background(), staleTC, "recall", "stale.json"); !errors.As(err, &rej) || rej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
+		t.Fatalf("stale save_as on explore_readonly err = %v, want SCRATCH_EXPORT_WRITE_DENIED", err)
+	}
+
+	// 2. Writable profile with Python-only reader (no command tool) projects save_as.
+	rwPolicy := stubScratchWritePolicy{
+		stubWorkerPolicy: stubWorkerPolicy{metas: baseMetas, writeVisible: true},
+		allowProfile:     map[string]bool{"implement": true},
+	}
+	turnRW, err := (&promptContext{Deps: ContextDeps{Policy: rwPolicy}}).coordinatorToolsForTurn(
+		context.Background(), workerSess, "implement", nil, 0, 10, frame, &promptLoopTurnState{},
+	)
+	if err != nil {
+		t.Fatalf("coordinatorToolsForTurn (implement python-only): %v", err)
+	}
+	if !hasSaveAs(turnRW.Metas, "recall") {
+		t.Fatalf("writable profile with python-only reader should project save_as on recall")
+	}
+	if props, _ := turnRW.DeferredSchemas["web_search"]["properties"].(map[string]any); props[scratchexport.SaveAsArgName] == nil {
+		t.Fatalf("writable profile with python-only reader should project save_as on deferred web_search")
+	}
+
+	// 3. Deferred write on a stub policy (without ScratchWriteAuthority) keeps positive projection,
+	// while absent write in plan fails closed even if writeVisible is true.
+	deferredWritePolicy := stubWorkerPolicy{
+		metas: []tools.ToolMeta{
+			{Name: "recall", ArgsSchema: makeSchema()},
+			{Name: "python", ArgsSchema: makeSchema()},
+			{Name: "write", Deferred: true, ArgsSchema: makeSchema()},
+		},
+		writeVisible: true,
+	}
+	turnDef, err := (&promptContext{Deps: ContextDeps{Policy: deferredWritePolicy}}).coordinatorToolsForTurn(
+		context.Background(), workerSess, "custom", nil, 0, 10, frame, &promptLoopTurnState{},
+	)
+	if err != nil {
+		t.Fatalf("coordinatorToolsForTurn (deferred write): %v", err)
+	}
+	if !hasSaveAs(turnDef.Metas, "recall") {
+		t.Fatalf("authorized deferred write with python reader should project save_as")
+	}
+	noWritePolicy := stubWorkerPolicy{
+		metas: []tools.ToolMeta{
+			{Name: "recall", ArgsSchema: makeSchema()},
+			{Name: "python", ArgsSchema: makeSchema()},
+		},
+		writeVisible: true,
+	}
+	turnNoWrite, err := (&promptContext{Deps: ContextDeps{Policy: noWritePolicy}}).coordinatorToolsForTurn(
+		context.Background(), workerSess, "custom", nil, 0, 10, frame, &promptLoopTurnState{},
+	)
+	if err != nil {
+		t.Fatalf("coordinatorToolsForTurn (no write in plan): %v", err)
+	}
+	if hasSaveAs(turnNoWrite.Metas, "recall") {
+		t.Fatalf("stub policy without write in plan must fail closed even when writeVisible is true")
+	}
+}

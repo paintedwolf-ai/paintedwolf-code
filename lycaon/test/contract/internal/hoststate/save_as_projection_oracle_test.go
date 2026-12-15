@@ -88,6 +88,18 @@ func TestFreezeTurnAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T) {
 	contractcheck.FailErr(t, "coordinator Ask mode", err)
 	assertSaveAsOnEligibleSchemas(t, "coord/ask/current", askAuth.Schemas, false)
 	assertSaveAsOnEligibleSchemas(t, "coord/ask/post-load", askAuth.PostLoadSchemas, false)
+
+	// 4. Negative control: read-only coordinator surface (implement_routing)
+	// with scratch present and callable readers omits save_as.
+	routingState := withScratch
+	routingState.ID = "save-as/coord-routing"
+	routingState.TurnProfile.SurfaceID = "implement_routing"
+	routingAuth, err := hoststate.FreezeTurnAuthority(ctx, routingState)
+	contractcheck.FailErr(t, "coordinator implement_routing", err)
+	if !scratchexport.HasEffectiveReader(routingAuth.Offered) {
+		t.Fatalf("expected implement_routing coordinator to have a callable reader, offered=%v", routingAuth.Offered)
+	}
+	assertSaveAsOnEligibleSchemas(t, "coord/implement_routing/all", mergedSchemas(routingAuth.Schemas, routingAuth.PostLoadSchemas), false)
 }
 
 func TestFreezeWorkerAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T) {
@@ -140,7 +152,21 @@ func TestFreezeWorkerAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T)
 	contractcheck.FailErr(t, "worker Ask parent", err)
 	assertSaveAsOnEligibleSchemas(t, "worker/ask/current", askAuth.Schemas, false)
 
-	// 4. Negative control: no-reader worker profile (web_research) omits save_as even with scratch present.
+	// 4. Negative control: Agent-mode explore_readonly worker with scratch
+	// present and callable readers (command/python/recall) omits save_as
+	// because the profile denies write/mutation.
+	roWorker := withScratch
+	roWorker.ID = "save-as/worker-explore-readonly"
+	roWorker.AgentID = "explorer"
+	roWorker.ToolProfile = "explore_readonly"
+	roAuth, err := hoststate.FreezeWorkerAuthority(ctx, roWorker)
+	contractcheck.FailErr(t, "worker explore_readonly", err)
+	if !scratchexport.HasEffectiveReader(roAuth.Offered) {
+		t.Fatalf("expected explore_readonly worker to have a callable reader, offered=%v", roAuth.Offered)
+	}
+	assertSaveAsOnEligibleSchemas(t, "worker/explore_readonly/all", mergedSchemas(roAuth.Schemas, roAuth.PostLoadSchemas), false)
+
+	// 5. Negative control: no-reader worker profile (web_research) omits save_as even with scratch present.
 	noReaderWorker := withScratch
 	noReaderWorker.AgentID = "web-researcher"
 	noReaderWorker.ToolProfile = "web_research"

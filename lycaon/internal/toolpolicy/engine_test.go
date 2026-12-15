@@ -418,3 +418,52 @@ func TestEngineListForPromptFiltersDeniedRecallViewsAndDropsEmptyRecordOnlyRecal
 		t.Fatalf("ListForPrompt mutated original lister catalog RecallViews: %+v", origMetas[0].RecallViews)
 	}
 }
+
+type scratchWriteListInvoker struct {
+	listInvoker
+	gotFilter platform.ToolFilter
+	allowed   bool
+}
+
+func (s *scratchWriteListInvoker) ProfileScratchWriteAllowed(_ context.Context, filter platform.ToolFilter) bool {
+	s.gotFilter = filter
+	return s.allowed
+}
+
+func TestIsScratchWriteAllowed(t *testing.T) {
+	sess := &api.Session{ID: "sess-scratch-write", Mode: api.SessionModeAgent}
+	if allowed, supported := IsScratchWriteAllowed(t.Context(), nil, sess, "explore_readonly"); allowed || supported {
+		t.Fatalf("nil engine = (%t, %t), want (false, false)", allowed, supported)
+	}
+	plainEng := NewEngine(EngineDeps{ToolLister: listInvoker{}})
+	if allowed, supported := IsScratchWriteAllowed(t.Context(), plainEng, sess, "explore_readonly"); allowed || !supported {
+		t.Fatalf("lister without ProfileScratchWriteAllowed = (%t, %t), want (false, true)", allowed, supported)
+	}
+	lister := &scratchWriteListInvoker{allowed: true}
+	eng := NewEngine(EngineDeps{ToolLister: lister})
+	ctx := WithCoordinatorSurface(t.Context(), "implement_routing")
+	if allowed, supported := IsScratchWriteAllowed(ctx, eng, sess, "coordinator"); !allowed || !supported {
+		t.Fatalf("allowed lister = (%t, %t), want (true, true)", allowed, supported)
+	}
+	if lister.gotFilter.ProfileID != "coordinator" || lister.gotFilter.SurfaceID != "implement_routing" {
+		t.Fatalf("unexpected filter forwarded: %+v", lister.gotFilter)
+	}
+	lister.allowed = false
+	if allowed, supported := IsScratchWriteAllowed(ctx, eng, sess, "coordinator"); allowed || !supported {
+		t.Fatalf("denied lister = (%t, %t), want (false, true)", allowed, supported)
+	}
+	// Session-level rule denial still overrides an allowed profile.
+	lister.allowed = true
+	engDenyRule := NewEngine(EngineDeps{
+		ToolLister: lister,
+		Rules:      perToolRuleEvaluator{deny: map[string]string{"write": "WRITE_RULE_DENIED"}},
+	})
+	if allowed, supported := IsScratchWriteAllowed(ctx, engDenyRule, sess, "coordinator"); allowed || !supported {
+		t.Fatalf("rule-denied write = (%t, %t), want (false, true)", allowed, supported)
+	}
+	// Ask mode fails closed.
+	askSess := &api.Session{ID: "sess-ask", Mode: api.SessionModeAsk}
+	if allowed, supported := IsScratchWriteAllowed(ctx, eng, askSess, "coordinator"); allowed || !supported {
+		t.Fatalf("Ask mode = (%t, %t), want (false, true)", allowed, supported)
+	}
+}

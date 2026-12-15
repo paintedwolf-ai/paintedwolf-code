@@ -347,6 +347,9 @@ func (l *toolInvocations) executeToolCall(
 		MessageID: assistantMessageID, ToolCallID: tc.ID, ToolName: tc.Name,
 		ArgsDigest: argsDigest, ContractDigest: def.Contract.Digest(), Contract: def.Contract,
 	}
+	if l.Context != nil {
+		wrapTurnScratchWriteAuthorizer(l.Context.Deps.Policy, sess, &toolCtx)
+	}
 	activity := l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindRunningTool, tc.Name, tc.ID)
 	defer activity.finish()
 	toolCtx.Effects.ReportProgress = activity.report

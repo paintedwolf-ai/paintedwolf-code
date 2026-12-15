@@ -59,6 +59,53 @@ func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects
 	return meta
 }
 
+// ProfileScratchWriteAllowed reports whether filter's profile and optional
+// coordinator surface admit scratch writes:
+//   - profile+surface command effects must resolve and allow CommandMutation
+//     (restriction, never sufficient alone), AND
+//   - "write" must not be explicitly denied by profile or runtime policy.
+//
+// Fails closed on any lookup error or missing policy boundary.
+func (e *Metadata) ProfileScratchWriteAllowed(ctx context.Context, filter platform.ToolFilter) bool {
+	if e == nil || e.policy == nil || strings.TrimSpace(filter.ProfileID) == "" {
+		return false
+	}
+	if e.listingProfile != nil {
+		ctx = e.listingProfile(ctx, filter.ProfileID)
+	}
+	var allowed toolcontract.CommandEffects
+	if _, frozen, err := e.FreezeCommandEffects(ctx, filter); err == nil {
+		allowed = frozen
+	} else {
+		source, ok := e.policy.(interface {
+			CommandEffects(context.Context, string) (toolcontract.CommandEffects, error)
+		})
+		if !ok {
+			return false
+		}
+		profileEffects, cErr := source.CommandEffects(ctx, filter.ProfileID)
+		if cErr != nil {
+			return false
+		}
+		restricted, rErr := surfacecatalog.RestrictCommandEffects(profileEffects, filter.SurfaceID)
+		if rErr != nil {
+			return false
+		}
+		allowed = restricted
+	}
+	if !allowed.Allows(commandEffectMutation) {
+		return false
+	}
+	checker, ok := e.policy.(interface {
+		ExplicitToolDenied(context.Context, string, string) (bool, error)
+	})
+	if !ok {
+		return false
+	}
+	denied, err := checker.ExplicitToolDenied(ctx, filter.ProfileID, "write")
+	return err == nil && !denied
+}
+
 func (e *Metadata) commandEffectsForFilter(ctx context.Context, filter platform.ToolFilter) toolcontract.CommandEffects {
 	if e == nil || e.policy == nil {
 		return 0

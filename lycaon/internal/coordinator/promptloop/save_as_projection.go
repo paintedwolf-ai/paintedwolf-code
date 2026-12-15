@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -42,28 +43,69 @@ func applySaveAsProjection(out *TurnTools, sess *api.Session, frame inject.Coord
 	out.DeferredSchemas = scratchexport.ProjectDeferredSchemas(out.DeferredSchemas, elig)
 }
 
-// hasTurnScratchWriteAuthority checks the turn's real write plan and policy
-// authority. It NEVER infers scratch write authority merely because a command
-// or python reader is callable.
+// hasTurnScratchWriteAuthority checks the turn's profile/surface write
+// authority, write plan, and session policy authority. It NEVER infers scratch
+// write authority merely because a command or python reader is callable, NEVER
+// lets profile-less operation visibility override an explicit profile or
+// surface read-only/write denial, and fails closed when authority is unresolved.
 func (l *promptContext) hasTurnScratchWriteAuthority(
 	ctx context.Context,
 	sess *api.Session,
+	profileID string,
 	plan toolsurface.Plan,
 	metas []tools.ToolMeta,
 ) bool {
-	if sess == nil || sess.Mode != api.SessionModeAgent {
+	if sess == nil || sess.Mode != api.SessionModeAgent || l == nil || l.Deps.Policy == nil {
 		return false
 	}
+	if allowed, supported := toolpolicy.IsScratchWriteAllowed(ctx, l.Deps.Policy, sess, profileID); supported {
+		return allowed
+	}
+	hasWriteInPlan := plan.Compiled() && (plan.Immediate("write") || plan.Deferred("write"))
 	for _, m := range metas {
 		if m.Name == "write" {
-			return true
+			hasWriteInPlan = true
+			break
 		}
 	}
-	if plan.Compiled() && plan.Immediate("write") {
-		return true
+	if !hasWriteInPlan {
+		return false
 	}
-	if l != nil && l.Deps.Policy != nil {
-		return toolpolicy.IsOperationVisible(ctx, l.Deps.Policy, sess, "write")
+	return toolpolicy.IsOperationVisible(ctx, l.Deps.Policy, sess, "write")
+}
+
+// wrapTurnScratchWriteAuthorizer narrows toolCtx.Host.AuthorizeScratchWrite
+// with the turn's effective profile and coordinator surface so runtime
+// execution refuses save_as on read-only surfaces (such as implement_routing)
+// or write-denied profiles (such as explore_readonly) even if a stale save_as
+// argument reaches preflight without TurnOfferedToolSchemas.
+func wrapTurnScratchWriteAuthorizer(pol toolpolicy.Engine, sess *api.Session, toolCtx *tools.ToolContext) {
+	if pol == nil || sess == nil || toolCtx == nil || toolCtx.Host.AuthorizeScratchWrite == nil {
+		return
 	}
-	return false
+	profileID := prompts.CoordinatorProfileID
+	if sess.IsWorkerChild() {
+		agent := strings.TrimSpace(toolCtx.Identity.Agent)
+		if agent == "" {
+			agent = strings.TrimSpace(sess.AgentType)
+		}
+		resolved, err := prompts.ToolProfileForAgent(agent)
+		if err != nil {
+			profileID = ""
+		} else {
+			profileID = resolved
+		}
+	}
+	turnSurface := strings.TrimSpace(toolCtx.Turn.TurnSurfaceID)
+	prevAuth := toolCtx.Host.AuthorizeScratchWrite
+	toolCtx.Host.AuthorizeScratchWrite = func(authCtx context.Context, dest scratchexport.Destination) error {
+		checkCtx := authCtx
+		if turnSurface != "" {
+			checkCtx = toolpolicy.WithCoordinatorSurface(checkCtx, turnSurface)
+		}
+		if allowed, supported := toolpolicy.IsScratchWriteAllowed(checkCtx, pol, sess, profileID); supported && !allowed {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		return prevAuth(authCtx, dest)
+	}
 }

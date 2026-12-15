@@ -151,7 +151,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 		out.Metas, out.Plan = trimPromptToolMetas(filtered), plan
 		out.DeferredSchemas = deferredToolSchemas(plan, all, nil, false, nil)
 		workerReadOnly := sess == nil || sess.Mode != api.SessionModeAgent || (st != nil && st.roundReadOnly)
-		writeAllowed := !workerReadOnly && l.hasTurnScratchWriteAuthority(listCtx, sess, out.Plan, out.Metas)
+		writeAllowed := !workerReadOnly && l.hasTurnScratchWriteAuthority(listCtx, sess, profileID, out.Plan, out.Metas)
 		applySaveAsProjection(&out, sess, frame, workerReadOnly, writeAllowed)
 		return out, nil
 	}
@@ -186,7 +186,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 	out.Metas, out.Plan = trimCoordinatorToolMetasForPlan(plan, all, taskAllowlist, verdict), plan
 	out.DeferredSchemas = deferredToolSchemas(plan, all, taskAllowlist, true, verdict)
 	coordReadOnly := ask || sess == nil || sess.Mode != api.SessionModeAgent || (st != nil && st.roundReadOnly)
-	writeAllowed := !coordReadOnly && l.hasTurnScratchWriteAuthority(listCtx, sess, out.Plan, out.Metas)
+	writeAllowed := !coordReadOnly && l.hasTurnScratchWriteAuthority(listCtx, sess, profileID, out.Plan, out.Metas)
 	applySaveAsProjection(&out, sess, frame, coordReadOnly, writeAllowed)
 	return out, nil
 }
