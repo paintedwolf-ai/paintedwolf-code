@@ -165,7 +165,7 @@ func exerciseDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.
 	for _, owner := range []string{"stock", relationships.Trace, relationships.Dedicated} {
 		for _, recovery := range []string{"targeted", "tables"} {
 			t.Run(owner+"/"+recovery, func(t *testing.T) {
-				catalog := relationships.Install(t, owner, recovery)
+				catalog := installDatabaseCandidate(t, owner, recovery)
 				roster, diags := extpacks.LoadEffectiveSkills(catalog)
 				if len(diags) != 0 {
 					t.Fatalf("skills: %v", diags)

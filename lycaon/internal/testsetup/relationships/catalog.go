@@ -3,9 +3,7 @@
 package relationships
 
 import (
-	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -28,46 +26,40 @@ func Fixture(t *testing.T, name string) string {
 	return string(data)
 }
 
-// The same arm assembler prepares config roots for the installed harness
-// and the compact deltas used by the high-frequency projection tests.
-func assemble(t *testing.T, owner, feedback string, mode ...string) []byte {
+// Resources specifies the complete permitted delta from the bundled pack.
+// The installed candidate test verifies the external harness against it.
+func Resources(t *testing.T, owner string, tables bool) map[config.Rel]string {
 	t.Helper()
-	if owner == "" {
-		owner = "stock"
+	files := map[config.Rel]string{}
+	if tables {
+		files[config.Platform.Join("host", "next-steps", "COMMAND_DATABASE_STOPPED.yaml")] = Fixture(t, "tables.yaml")
 	}
-	script := filepath.Join(testutil.CheckoutRoot(t), "scripts", "coordinator-benchmark", "workspace_candidates.py")
-	args := []string{"-I", "-B", script, "--skill", owner, "--recovery", feedback}
-	cmd := exec.CommandContext(t.Context(), "python3", append(args, mode...)...)
-	raw, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("assemble candidate: %v (%s)", err, raw)
+	if owner != "" {
+		dir := config.Platform.Join("skills", owner)
+		entry := dir.Join("SKILL.md")
+		var body string
+		switch owner {
+		case Trace:
+			base, err := config.Read(entry)
+			testutil.FailErr(t, "read trace procedure", err)
+			body = string(base) + Fixture(t, "pointer.md")
+		case Dedicated:
+			body = Fixture(t, "SKILL.md")
+		default:
+			t.Fatalf("unknown owner %q", owner)
+		}
+		files[entry] = body
+		files[dir.Join(Reference)] = Fixture(t, "callers.md")
 	}
-	return raw
+	return files
 }
 
+// Stage keeps isolated routing and Cartesian tests in memory.
 func Stage(t *testing.T, owner string) *extpacks.EffectiveCatalog {
 	t.Helper()
-	if owner != "" {
-		var files map[config.Rel]string
-		testutil.FailErr(t, "decode pack delta", json.Unmarshal(assemble(t, owner, "targeted", "--changes"), &files))
+	if files := Resources(t, owner, false); len(files) > 0 {
 		configtest.Overlay(t, files)
 	}
-	return resolve(t)
-}
-
-// Install selects the complete on-disk config root, with the same authoritative
-// directory listings as LYCAON_CONFIG_ROOT on the isolated sidecar.
-func Install(t *testing.T, owner, feedback string) *extpacks.EffectiveCatalog {
-	t.Helper()
-	root := filepath.Join(t.TempDir(), "candidate")
-	receipt := assemble(t, owner, feedback, "--root", root)
-	t.Logf("candidate=%s", receipt)
-	configtest.Use(t, os.DirFS(filepath.Join(root, config.ConfigDirName)))
-	return resolve(t)
-}
-
-func resolve(t *testing.T) *extpacks.EffectiveCatalog {
-	t.Helper()
 	catalog, err := extpacks.ResolveStockCatalog(t.Context(), nil)
 	testutil.FailErr(t, "inventory study pack", err)
 	return catalog

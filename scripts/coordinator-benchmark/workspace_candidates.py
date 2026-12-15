@@ -78,11 +78,9 @@ def stage(root, skill, recovery):
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--root", type=Path)
-    mode.add_argument("--changes", action="store_true")
+    parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--skill", choices=SKILLS, required=True)
     parser.add_argument("--recovery", choices=RECOVERY, required=True)
     args = parser.parse_args()
-    data = changes(args.skill, args.recovery) if args.changes else stage(args.root, args.skill, args.recovery)
+    data = stage(args.root, args.skill, args.recovery)
     print(json.dumps(data, sort_keys=True))
