@@ -92,6 +92,7 @@ func TestCI03NestedDeniedCandidateRetainsFullRelativeProbePath(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
+	files.index.register = func(context.Context, string) func() { return func() {} }
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 42}
 	}
