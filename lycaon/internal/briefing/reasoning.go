@@ -9,6 +9,9 @@ import (
 // SourceReasoning is the source kind of the model's own reasoning excerpt.
 const SourceReasoning = "reasoning"
 
+// WorkerResultQuestion is the template id of the worker round summary.
+const WorkerResultQuestion = "worker_result"
+
 // Evidence quality values a reasoning item implies, as the wire declares them.
 const (
 	QualityReasoningIncluded    = "reasoning_included"

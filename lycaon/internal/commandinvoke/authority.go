@@ -45,12 +45,12 @@ func (a PolicyAuthority) Authorize(ctx context.Context, in Input) error {
 		}
 		actionProvider = operationID.Provider
 	}
-	if contribution.ProviderPolicyFor(in.Resolved.Action.Kind) == contribution.PolicyStockOnly &&
+	if contribution.ProviderPolicyFor(contribution.ActionKind(in.Resolved.Action.Kind)) == contribution.PolicyStockOnly &&
 		!catalog.StockAuthority(actionProvider) {
 		return deny("Action %s requires the stock trust root; %s does not hold it",
 			in.Resolved.Action.Kind, actionProvider)
 	}
-	if in.Resolved.Action.Kind == api.ContributionActionEditorAction {
+	if contribution.ActionKind(in.Resolved.Action.Kind) == contribution.ActionEditorAction {
 		return a.authorizeEditorAction(ctx, in)
 	}
 	return nil
