@@ -38,6 +38,7 @@ class CandidateDatabaseTests(unittest.TestCase):
                     self.fixture(root, target, mac)
                     env = {**os.environ, "PATH": str(root / "tools") + os.pathsep + os.environ["PATH"],
                            "RUNNER_TEMP": str(root), "GITHUB_ACTIONS": "true", "GITHUB_JOB": job,
+                           "GOMAXPROCS": "3", "GO_TEST_P": "2", "GOFLAGS": "-p=50",
                            "PACKAGE_EXTENSIONS": ",".join(row["package_extensions"]), "GH_TOKEN": "forbidden"}
                     for changes, expected in (({}, 31), ({"GITHUB_ACTIONS": ""}, 32), ({"GITHUB_JOB": "other"}, 32)):
                         run = subprocess.run(["bash", "-eu", "-c", command], cwd=root, env={**env, **changes},
@@ -78,6 +79,8 @@ import os, sys
 from pathlib import Path
 if 'GH_TOKEN' in os.environ:
     raise SystemExit('ambient runner credentials')
+if os.environ.get("GOMAXPROCS") != "3" or os.environ.get("GOFLAGS") != "-p=2":
+    raise SystemExit("scheduler limits lost")
 args = dict(zip(sys.argv[1::2], sys.argv[2::2], strict=True))
 for key in ('payload', 'core', 'shipping'):
     path = Path(args['--' + key])
