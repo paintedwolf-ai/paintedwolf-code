@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/readerfactspec"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -89,7 +90,7 @@ func (v ReaderFactVocabulary) ResolveReference(ref string) (ReaderBindingKind, s
 	return "", "", false
 }
 
-func familyMatchesReference(v ReaderFactVocabulary, fam ReaderFactFamilySpec, ref string) bool {
+func familyMatchesReference(v ReaderFactVocabulary, fam readerfactspec.Family, ref string) bool {
 	var member string
 	var matched bool
 	if fam.Nested {
