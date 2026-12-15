@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/session/loading"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -135,48 +136,10 @@ func (c failoverStubClient) Stream(_ context.Context, _ modelcall.CompletionRequ
 	return ch, nil
 }
 
-func reconcileWithLedger(ledger *turnload.Ledger, reg tools.ToolRegistry) func(context.Context, *api.Session, []tools.ToolMeta) []string {
-	return func(_ context.Context, sess *api.Session, permitted []tools.ToolMeta) []string {
-		if sess == nil {
-			return nil
-		}
-		active := ledger.Active(sess.ID)
-		deferred := ledger.DeferredSpeculative(sess.ID)
-		if len(active) == 0 && len(deferred) == 0 {
-			return nil
-		}
-		candidates := make(map[string]bool, len(active)+len(deferred))
-		for name := range active {
-			candidates[name] = true
-		}
-		for _, name := range deferred {
-			candidates[name] = true
-		}
-		permittedSet := make(map[string]bool, len(permitted))
-		for _, meta := range permitted {
-			permittedSet[meta.Name] = true
-		}
-		var unavailable, revoked []string
-		for name := range candidates {
-			if _, ok := reg.Definition(name); !ok {
-				unavailable = append(unavailable, name)
-				continue
-			}
-			if !permittedSet[name] {
-				revoked = append(revoked, name)
-			}
-		}
-		var out []string
-		if len(unavailable) > 0 {
-			sort.Strings(unavailable)
-			out = append(out, ledger.Withdraw(sess.ID, unavailable, turnload.WithdrawalUnavailability)...)
-		}
-		if len(revoked) > 0 {
-			sort.Strings(revoked)
-			out = append(out, ledger.Withdraw(sess.ID, revoked, turnload.WithdrawalPolicyRevocation)...)
-		}
-		sort.Strings(out)
-		return out
+func reconcileWithLedger(ledger *turnload.Ledger, reg tools.ToolRegistry) func(context.Context, *api.Session, []tools.ToolMeta) {
+	svc := &loading.Service{Ledger: ledger}
+	return func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta) {
+		svc.ReconcileStandingTools(ctx, sess, permitted, reg)
 	}
 }
 
@@ -242,12 +205,6 @@ func newWarmStandingHarness(t *testing.T) *warmStandingHarness {
 			ContextSurfaceDeps: ContextSurfaceDeps{
 				WebSearchEnabled:       func() bool { return true },
 				ReconcileStandingTools: reconcileWithLedger(ledger, reg),
-				ProposeSpeculativeTools: func(_ context.Context, sess *api.Session, proposed map[string]float64) ([]string, []string) {
-					return ledger.AddSpeculative(sess.ID, proposed)
-				},
-				OnModelFailover: func(_ context.Context, sess *api.Session, fp, fm, tp, tm string) []string {
-					return ledger.FailoverModel(sess.ID, fp, fm, tp, tm)
-				},
 			},
 		},
 	})
@@ -255,11 +212,13 @@ func newWarmStandingHarness(t *testing.T) *warmStandingHarness {
 	loadable := []string{"survey_repo", "verify", "code_rewrite", "web_search", "mcp_alpha", "mcp_beta"}
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
+		Identities:       map[string]string{"mcp_alpha": "mcp:alpha", "mcp_beta": "mcp:beta"},
 		Loadable:         loadable,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
 	}, turnload.Decision{Tools: map[string]float64{"survey_repo": 0.9, "verify": 0.9, "mcp_alpha": 0.8, "mcp_beta": 0.8}})
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u2",
+		Identities:       map[string]string{"mcp_alpha": "mcp:alpha", "mcp_beta": "mcp:beta"},
 		Loadable:         loadable,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheWarm},
 	}, turnload.Decision{Tools: map[string]float64{"code_rewrite": 0.9}})
@@ -303,7 +262,7 @@ func (h *warmStandingHarness) assertToolDenied(t *testing.T, turn coordinatorTur
 	}
 }
 
-func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.T) {
+func TestCoordinatorWarmStandingWithdrawalAndExecutionDenial(t *testing.T) {
 	ctx := context.Background()
 	h := newWarmStandingHarness(t)
 
@@ -316,23 +275,16 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 		}
 	}
 
-	// Mid-turn speculative proposal via coordinator MUST defer and keep req.Tools byte-identical.
-	applied, deferred := h.loop.ProposeSpeculativeTools(ctx, h.sess, map[string]float64{"web_search": 0.95})
-	if len(applied) != 0 || !slices.Equal(deferred, []string{"web_search"}) {
-		t.Fatalf("expected web_search deferred mid-turn, got applied=%v deferred=%v", applied, deferred)
-	}
 	turn2 := h.buildTurn(t, 1, "buildTurnRequest 2")
 	raw2, err := json.Marshal(turn2.Req.Tools)
 	testutil.FailErr(t, "marshal tools 2", err)
 	if string(raw1) != string(raw2) {
-		t.Fatalf("standing tools changed mid-turn after deferred speculative addition:\nbefore=%s\nafter=%s", raw1, raw2)
+		t.Fatalf("standing tools changed between sends:\nbefore=%s\nafter=%s", raw1, raw2)
 	}
 	if slices.Contains(offeredNames(turn2.Req.Tools), "web_search") {
-		t.Fatal("deferred speculative tool web_search must not be offered mid-turn")
+		t.Fatal("unrequested tool web_search must not be offered mid-turn")
 	}
 
-	// Two consecutive unavailability events (mcp_alpha, then mcp_beta) + one policy revocation (verify)
-	// within the same warm turn MUST take effect immediately on the next send and deny execution.
 	h.reg.remove("mcp_alpha")
 	h.policy.revoke("mcp_alpha")
 	if turn3 := h.buildTurn(t, 2, "buildTurnRequest after mcp_alpha unavailable"); slices.Contains(offeredNames(turn3.Req.Tools), "mcp_alpha") {
@@ -347,9 +299,6 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 	turn5 := h.buildTurn(t, 4, "buildTurnRequest after verify policy revocation")
 	if slices.Contains(offeredNames(turn5.Req.Tools), "verify") {
 		t.Fatalf("policy-revoked verify still offered: %v", offeredNames(turn5.Req.Tools))
-	}
-	if c := h.ledger.TurnCounters(h.sess.ID); c.SpeculativeDecisions != 1 || c.MandatoryWithdrawals != 3 {
-		t.Fatalf("withdrawals must be counted independently of speculative decisions: %+v", c)
 	}
 	for _, denied := range []string{"verify", "mcp_alpha", "mcp_beta"} {
 		h.assertToolDenied(t, turn5, "tc-"+denied, denied, "a1", 0)
@@ -410,6 +359,7 @@ func TestCoordinatorWarmStandingMidTurnFailoverAndTurnOpenPromotion(t *testing.T
 	}
 	policy := &mutablePolicyStub{metas: metas}
 
+	var routes [][4]string
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
 			Tools:            reg,
@@ -423,11 +373,8 @@ func TestCoordinatorWarmStandingMidTurnFailoverAndTurnOpenPromotion(t *testing.T
 			ContextSurfaceDeps: ContextSurfaceDeps{
 				WebSearchEnabled:       func() bool { return true },
 				ReconcileStandingTools: reconcileWithLedger(ledger, reg),
-				ProposeSpeculativeTools: func(_ context.Context, sess *api.Session, proposed map[string]float64) ([]string, []string) {
-					return ledger.AddSpeculative(sess.ID, proposed)
-				},
-				OnModelFailover: func(_ context.Context, sess *api.Session, fp, fm, tp, tm string) []string {
-					return ledger.FailoverModel(sess.ID, fp, fm, tp, tm)
+				OnModelFailover: func(_ context.Context, _ *api.Session, fp, fm, tp, tm string) {
+					routes = append(routes, [4]string{fp, fm, tp, tm})
 				},
 			},
 		},
@@ -445,7 +392,6 @@ func TestCoordinatorWarmStandingMidTurnFailoverAndTurnOpenPromotion(t *testing.T
 	}
 	loadable := []string{"command", "web_search"}
 
-	// Part A: warm turn defers web_search, then next warm turn open promotes it.
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
 		Loadable:         loadable,
@@ -457,30 +403,23 @@ func TestCoordinatorWarmStandingMidTurnFailoverAndTurnOpenPromotion(t *testing.T
 		Boundary:         turnload.Boundary{Cache: turnload.CacheWarm},
 	}, turnload.Decision{})
 
-	_, deferred := loop.ProposeSpeculativeTools(ctx, sess, map[string]float64{"web_search": 0.9})
-	if !slices.Equal(deferred, []string{"web_search"}) {
-		t.Fatalf("expected web_search deferred, got %v", deferred)
-	}
 	st := &promptLoopTurnState{}
 	midTurn, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 0, 8, false, st)
 	testutil.FailErr(t, "mid-turn build", err)
 	if slices.Contains(offeredNames(midTurn.Req.Tools), "web_search") {
 		t.Fatal("deferred web_search must remain absent mid-turn")
 	}
-	// Next warm turn open promotes web_search.
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u3",
 		Loadable:         loadable,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheWarm},
-	}, turnload.Decision{})
+	}, turnload.Decision{Tools: map[string]float64{"web_search": 0.9}})
 	nextOpen, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 0, 8, false, st)
 	testutil.FailErr(t, "next turn open build", err)
 	if !slices.Contains(offeredNames(nextOpen.Req.Tools), "web_search") {
-		t.Fatalf("deferred web_search must promote on next turn open: %v", offeredNames(nextOpen.Req.Tools))
+		t.Fatalf("predicted web_search must appear on next turn open: %v", offeredNames(nextOpen.Req.Tools))
 	}
 
-	// Part B: mid-turn failover during completeStream promotes deferred speculative tools
-	// and records a typed StandingChangeFailover event.
 	sess2 := &api.Session{
 		ID:            "sess-failover-midturn",
 		WorkspacePath: t.TempDir(),
@@ -498,10 +437,6 @@ func TestCoordinatorWarmStandingMidTurnFailoverAndTurnOpenPromotion(t *testing.T
 		Loadable:         loadable,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheWarm},
 	}, turnload.Decision{})
-	_, deferred2 := loop.ProposeSpeculativeTools(ctx, sess2, map[string]float64{"web_search": 0.9})
-	if !slices.Equal(deferred2, []string{"web_search"}) {
-		t.Fatalf("expected web_search deferred on sess2, got %v", deferred2)
-	}
 
 	st2 := &promptLoopTurnState{}
 	// completeStream sees initial route anthropic-primary/claude-sonnet-4-6 fail over to openai-backup/gpt-5.
@@ -511,31 +446,17 @@ func TestCoordinatorWarmStandingMidTurnFailoverAndTurnOpenPromotion(t *testing.T
 		t.Fatalf("unexpected failover completion route: %s/%s", comp.ProviderID, comp.Model)
 	}
 
-	// Subsequent send on the failed-over route offers the promoted web_search tool.
 	afterFailover, err := loop.Model.buildTurnRequest(ctx, sess2, sess2.ID, nil, prompts.CoordinatorProfileID, 1, 8, false, st2)
 	testutil.FailErr(t, "buildTurnRequest after failover", err)
-	if !slices.Contains(offeredNames(afterFailover.Req.Tools), "web_search") {
-		t.Fatalf("mid-turn failover must promote deferred web_search for subsequent send: %v", offeredNames(afterFailover.Req.Tools))
+	if slices.Contains(offeredNames(afterFailover.Req.Tools), "web_search") {
+		t.Fatalf("failover granted an unrequested tool: %v", offeredNames(afterFailover.Req.Tools))
 	}
-	sawFailover := false
-	for _, ev := range ledger.ChangeEvents(sess2.ID) {
-		if ev.Kind == turnload.StandingChangeFailover && ev.Reason == string(turnload.ColdModelChanged) {
-			sawFailover = true
-		}
-	}
-	if !sawFailover {
-		t.Fatalf("expected typed StandingChangeFailover event after mid-turn failover: %+v", ledger.ChangeEvents(sess2.ID))
+	want := [4]string{sess2.ProviderID, sess2.Model, comp.ProviderID, comp.Model}
+	if len(routes) != 1 || routes[0] != want {
+		t.Fatalf("route changes = %v, want %v", routes, want)
 	}
 }
 
-// TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool proves:
-//   - On a closed coordinator surface (implement_park, where request_tools is not offered
-//     by default), an activated non-catalog MCP tool that remains policy-permitted stays
-//     offered, whereas a policy-revoked, still-registered non-catalog MCP tool is
-//     withdrawn immediately, absent from req.Tools on the next send, cannot be resurrected
-//     via Activate, and is denied at executeToolCall with TOOL_NOT_OFFERED.
-//   - On an open-world surface, a policy-revoked, still-registered AlwaysLoad MCP tool
-//     is also withdrawn immediately and never re-added by liveMCPMetas.
 func TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool(t *testing.T) {
 	ctx := context.Background()
 	ledger := turnload.NewLedger()
@@ -606,8 +527,13 @@ func TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool(t *
 	loadable := []string{"mcp_github_permitted", "mcp_github_revoked", "mcp_always_revoked"}
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
-		Loadable:         loadable,
-		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
+		Identities: map[string]string{
+			mcpPermitted.Name:     loading.ToolIdentity(mcpPermitted),
+			mcpRevoked.Name:       loading.ToolIdentity(mcpRevoked),
+			mcpAlwaysRevoked.Name: loading.ToolIdentity(mcpAlwaysRevoked),
+		},
+		Loadable: loadable,
+		Boundary: turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
 	}, turnload.Decision{Tools: map[string]float64{"mcp_github_permitted": 0.9, "mcp_github_revoked": 0.9, "mcp_always_revoked": 0.9}})
 
 	// Force closed surface (implement_park) via CoordinatorTurnFrame with workers in flight.
@@ -677,11 +603,10 @@ func TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool(t *
 		t.Fatalf("revoked non-catalog tool handler must never run, invoked=%d", invoked["mcp_github_revoked"])
 	}
 
-	// Also verify open-world surface does not re-add revoked AlwaysLoad MCP via liveMCPMetas.
 	openState := &promptLoopTurnState{}
 	openTurn, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 0, 8, false, openState)
 	testutil.FailErr(t, "buildTurnRequest on open-world surface", err)
 	if slices.Contains(offeredNames(openTurn.Req.Tools), "mcp_always_revoked") {
-		t.Fatalf("revoked AlwaysLoad MCP must not be re-added by liveMCPMetas: %v", offeredNames(openTurn.Req.Tools))
+		t.Fatalf("revoked AlwaysLoad MCP was offered: %v", offeredNames(openTurn.Req.Tools))
 	}
 }

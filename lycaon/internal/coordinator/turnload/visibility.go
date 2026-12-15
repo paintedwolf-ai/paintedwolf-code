@@ -61,11 +61,6 @@ func (s *sessionLoads) applySurface(surface Surface) (visibilityChanged bool) {
 		}
 	}
 	// A replacement binding cannot inherit a prediction or request.
-	for name := range s.deferredSpeculative {
-		if !loadable[name] || s.identities[name] != identities[name] {
-			delete(s.deferredSpeculative, name)
-		}
-	}
 	for name := range s.requested {
 		if !authorized[name] || s.identities[name] != identities[name] {
 			delete(s.requested, name)
@@ -171,23 +166,13 @@ func (l *Ledger) ReconcileCatalog(sessionID, openingMessageID string, surface Su
 	prevActive := s.activeSet()
 	visibilityChanged := s.applySurface(surface)
 	changed := false
-	var removed []string
+
 	for name, load := range s.standing {
 		if !s.retainLoad(name, load, true) {
 			changed = true
 			delete(s.standing, name)
-			removed = append(removed, name)
+
 		}
-	}
-	if len(removed) > 0 {
-		sort.Strings(removed)
-		s.mandatoryWithdrawals++
-		s.appendChange(StandingChangeEvent{
-			Kind:   StandingChangeMandatoryWithdrawal,
-			Turn:   s.openingMessageID,
-			Tools:  removed,
-			Reason: string(WithdrawalPolicyRevocation),
-		})
 	}
 	wasFull, count := s.fullCatalog, len(s.standing)
 	if s.fullCatalog || failure.RequiresFullCatalog() {
@@ -196,4 +181,28 @@ func (l *Ledger) ReconcileCatalog(sessionID, openingMessageID string, surface Su
 	nextActive := s.activeSet()
 	restoredMovedToFloor := wasRestored && len(s.standing) > 0 && len(nextActive) < len(s.standing)
 	return changed || visibilityChanged || restoredMovedToFloor || !sameBoolSet(prevActive, nextActive) || wasFull != s.fullCatalog || count != len(s.standing)
+}
+
+// Withdraw removes only the bindings observed during the policy check.
+func (l *Ledger) Withdraw(sessionID string, stale []Load) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.sessions[strings.TrimSpace(sessionID)]
+	if s == nil {
+		return nil
+	}
+	var removed []string
+	for _, load := range stale {
+		name := load.Tool
+		if current, ok := s.standing[name]; !ok || !identityMatches(current, load.Identity) {
+			continue
+		}
+		delete(s.standing, name)
+		delete(s.requested, name)
+		delete(s.loadable, name)
+		delete(s.authorized, name)
+		removed = append(removed, name)
+	}
+	sort.Strings(removed)
+	return removed
 }

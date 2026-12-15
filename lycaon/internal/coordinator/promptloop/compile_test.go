@@ -78,7 +78,8 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_park"}, 1)
 	testutil.FailErr(t, "compile tool plan", err)
 	active := loop.Context.activeDeferredTools(sess)
-	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), plan, "implement_park", api.CoordinatorRunContext{}, nil, active, tools.MCPToolPlan{}, false, sess)
+	permitted := []tools.ToolMeta{{Name: "mcp_github_create_pr"}}
+	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), plan, "implement_park", api.CoordinatorRunContext{}, permitted, active, tools.MCPToolPlan{}, false, sess)
 	if !plan.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass surface: %v", plan.ImmediateNames())
 	}
@@ -93,7 +94,7 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 
 	closed, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "workflow_compose"}, 1)
 	testutil.FailErr(t, "compile workflow compose plan", err)
-	closed = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), closed, "workflow_compose", api.CoordinatorRunContext{}, nil, active, tools.MCPToolPlan{}, false, sess)
+	closed = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), closed, "workflow_compose", api.CoordinatorRunContext{}, permitted, active, tools.MCPToolPlan{}, false, sess)
 	if !closed.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass workflow compose: %v", closed.ImmediateNames())
 	}
@@ -250,7 +251,7 @@ func TestCompiledTurnPlanIncludesMCPOnInvestigate(t *testing.T) {
 	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 1)
 	testutil.FailErr(t, "compile investigate plan", err)
 	metas := reg.List()
-	mcpPlan := loop.Context.mcpToolPlan(context.Background(), sess, metas, nil)
+	mcpPlan := tools.PlanMCPTools(metas, nil)
 	plan = loop.Context.compileRuntimeToolPlan(plan, api.CoordinatorRunContext{}, metas, nil, mcpPlan, true, sess)
 	if !plan.Addressable("mcp_coropa_intel_search") {
 		t.Fatalf("investigate must allow MCP invoke without request_tools: %v", plan.AddressableNames())
@@ -263,49 +264,62 @@ func TestCompiledTurnPlanIncludesMCPOnInvestigate(t *testing.T) {
 	}
 }
 
-func TestCoordinatorToolsForTurnDefersRegistryMCPMissingFromList(t *testing.T) {
+func TestCoordinatorMCPAuthorityAcrossLoadingModes(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register mcp", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "mcp_coropa_intel_search", Source: tools.ToolSourceMCP, SourceID: "coropa", ArgsSchema: map[string]any{"type": "object"}},
-		Contract: toolcontract.External("mcp:coropa"),
-		Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
+	const name = "mcp_catalog_lookup"
+	meta := tools.ToolMeta{Name: name, Source: tools.ToolSourceMCP, SourceID: "catalog", AlwaysLoad: true, ArgsSchema: map[string]any{"type": "object"}}
+	testutil.FailErr(t, "register", reg.RegisterDefinition(tools.Definition{
+		Meta: meta, Contract: toolcontract.External("mcp:catalog"),
+		Handler: func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
 	}))
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{
-			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}}},
-			Tools:  reg,
-		},
-	})
-	sess := &api.Session{ID: "s1", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/repo", Posture: api.SessionPostureBuild}
-	got, plan := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
-	if containsMeta(got, "mcp_coropa_intel_search") {
-		t.Fatalf("automatic registry MCP must not be eager: %v", namesOf(got))
-	}
-	if !plan.Deferred("mcp_coropa_intel_search") {
-		t.Fatalf("investigate must append registry MCP as deferred: %v", plan.DeferredNames())
+	for _, tc := range []struct {
+		label                     string
+		authorized, active, eager bool
+	}{
+		{"missing", false, false, false},
+		{"withdrawn", false, true, false},
+		{"eager", true, false, true},
+		{"activated", true, true, false},
+		{"deferred", true, false, false},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			permitted := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}}
+			if tc.authorized {
+				permitted = append(permitted, reg.List()...)
+			}
+			loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{
+				Policy: registryTestPolicy{metas: permitted}, Tools: reg,
+				LoadedTools: func(string) map[string]bool {
+					if tc.active {
+						return map[string]bool{name: true}
+					}
+					return nil
+				},
+				ContextSurfaceDeps: ContextSurfaceDeps{MCPAlwaysLoad: func(context.Context, *api.Session) map[string]bool { return map[string]bool{meta.SourceID: tc.eager} }},
+			}})
+			sess := &api.Session{ID: "session", AgentType: prompts.CoordinatorProfileID, WorkspacePath: t.TempDir(), Posture: api.SessionPostureBuild}
+			got, plan := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
+			want := tc.authorized && (tc.active || tc.eager)
+			if containsMeta(got, name) != want || plan.Immediate(name) != want || plan.Addressable(name) != tc.authorized {
+				t.Fatalf("wire=%v immediate=%v deferred=%v", namesOf(got), plan.ImmediateNames(), plan.DeferredNames())
+			}
+		})
 	}
 }
 
-func TestCoordinatorToolsForTurnAlwaysLoadedRegistryMCPIsEager(t *testing.T) {
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register mcp", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "mcp_coropa_intel_search", Source: tools.ToolSourceMCP, SourceID: "coropa", AlwaysLoad: true, ArgsSchema: map[string]any{"type": "object"}},
-		Contract: toolcontract.External("mcp:coropa"),
-		Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
-	}))
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{
-			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}}},
-			Tools:  reg,
-		},
-	})
-	sess := &api.Session{ID: "s1", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/repo", Posture: api.SessionPostureBuild}
-	got, plan := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
-	if !containsMeta(got, "mcp_coropa_intel_search") {
-		t.Fatalf("always-loaded MCP must be eager in wire tools: %v", namesOf(got))
-	}
-	if !plan.Immediate("mcp_coropa_intel_search") {
-		t.Fatalf("always-loaded MCP must be immediate in plan: %v", plan.AddressableNames())
+func TestAskMCPRequiresEnabledProvider(t *testing.T) {
+	meta := tools.ToolMeta{Name: "mcp_catalog_lookup", Source: tools.ToolSourceMCP, SourceID: "catalog", ReadOnlyHint: true, AlwaysLoad: true}
+	sess := &api.Session{ID: "session", Mode: api.SessionModeAsk, AgentType: prompts.CoordinatorProfileID, WorkspacePath: t.TempDir()}
+	deps := ContextDeps{Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "request_tools"}, meta}}, LoadedTools: func(string) map[string]bool { return map[string]bool{meta.Name: true} }}
+	for _, modes := range []map[string]bool{nil, {}, {meta.SourceID: false}, {meta.SourceID: true}} {
+		if modes != nil {
+			deps.MCPAlwaysLoad = func(context.Context, *api.Session) map[string]bool { return modes }
+		}
+		loop := NewPromptLoopForTest(PromptLoopDeps{Context: deps})
+		got, plan := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
+		if _, enabled := modes[meta.SourceID]; containsMeta(got, meta.Name) != enabled || plan.Addressable(meta.Name) != enabled {
+			t.Fatalf("modes=%v offered=%v addressable=%v", modes, namesOf(got), plan.AddressableNames())
+		}
 	}
 }
 
@@ -369,29 +383,6 @@ func TestCoordinatorToolsForTurnHidesMCPOnPark(t *testing.T) {
 	got, _ := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
 	if containsMeta(got, "mcp_coropa_intel_search") {
 		t.Fatalf("park must not offer unactivated MCP: %v", namesOf(got))
-	}
-}
-
-func TestCoordinatorToolsForTurnAppendsActivatedMissingFromList(t *testing.T) {
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register mcp", reg.RegisterDefinition(tools.Definition{
-		Meta:     tools.ToolMeta{Name: "mcp_coropa_intel_search", Description: "search", ArgsSchema: map[string]any{"type": "object"}},
-		Contract: toolcontract.External("mcp:coropa"),
-		Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "", nil },
-	}))
-	loop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{
-			Policy: registryTestPolicy{metas: []tools.ToolMeta{{Name: "read"}}},
-			Tools:  reg,
-			LoadedTools: func(string) map[string]bool {
-				return map[string]bool{"mcp_coropa_intel_search": true}
-			},
-		},
-	})
-	sess := &api.Session{ID: "s1", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/repo", Posture: api.SessionPostureBuild}
-	got, _ := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
-	if !containsMeta(got, "mcp_coropa_intel_search") {
-		t.Fatalf("activated MCP missing from ListForPrompt must still be offered: %v", namesOf(got))
 	}
 }
 

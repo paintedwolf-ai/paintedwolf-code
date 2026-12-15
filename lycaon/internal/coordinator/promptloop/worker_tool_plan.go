@@ -25,7 +25,7 @@ import (
 
 // compileWorkerToolPlan starts from profile-filtered capabilities, never the coordinator roster.
 func (l *promptContext) compileWorkerToolPlan(ctx context.Context, sess *api.Session, metas []tools.ToolMeta, activated map[string]bool) toolsurface.Plan {
-	mcp := l.mcpToolPlan(ctx, sess, metas, activated)
+	mcp := tools.PlanMCPTools(metas, activated)
 	var immediate, deferred []string
 	for _, meta := range metas {
 		if !l.webSearchEnabled() && (meta.Name == webresearch.SearchToolName || meta.Name == webresearch.FetchURLToolName) {
@@ -116,15 +116,15 @@ func (l *promptContext) coordinatorToolsForTurn(
 	if surfaceID != "" {
 		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
 	}
-	all := l.Deps.Policy.ListForPrompt(listCtx, sess, profileID)
+	all := l.resolveMCPMetas(ctx, sess, l.Deps.Policy.ListForPrompt(listCtx, sess, profileID))
+	// Presentation filters cannot revoke a standing grant.
+	if l.Deps.ReconcileStandingTools != nil {
+		l.Deps.ReconcileStandingTools(ctx, sess, all)
+	}
 	if frame.Machine.Compiled() {
 		all = tools.HideSkillsReadWhenEmpty(all, frame.Machine.SkillCount)
 	}
 	if !isCoordinator || profileID != prompts.CoordinatorProfileID {
-		all = l.askEnabledMCPMetas(ctx, sess, all)
-		if l.Deps.ReconcileStandingTools != nil {
-			l.Deps.ReconcileStandingTools(ctx, sess, all)
-		}
 		activated := l.activeDeferredTools(sess)
 		plan := l.compileWorkerToolPlan(ctx, sess, all, activated)
 		if sess != nil && sess.Mode == api.SessionModeAsk {
@@ -161,20 +161,8 @@ func (l *promptContext) coordinatorToolsForTurn(
 		plan = addAskWorkflowTools(plan, frame.RunContext, rootCount)
 	}
 	openWorld := plan.Immediate("request_tools")
-	if l.Deps.ReconcileStandingTools != nil {
-		policyPermitted := l.askEnabledMCPMetas(ctx, sess, all)
-		l.Deps.ReconcileStandingTools(ctx, sess, policyPermitted)
-	}
 	activated := l.activeDeferredTools(sess)
-	all = l.appendActivatedOpenWorldMetas(all, activated)
-	// When standing reconciliation is wired (production policy engine),
-	// Policy.ListForPrompt is authoritative for permitted MCP tools; do not
-	// re-inject policy-revoked still-registered MCP tools from the raw registry.
-	if openWorld && l.Deps.ReconcileStandingTools == nil {
-		all = appendMissingMetas(all, l.liveMCPMetas())
-	}
-	all = l.askEnabledMCPMetas(ctx, sess, all)
-	mcpPlan := l.mcpToolPlan(ctx, sess, all, activated)
+	mcpPlan := tools.PlanMCPTools(all, activated)
 	workerAff := l.derivedWorkerAffordances(ctx, sess, history)
 	plan = l.compileRuntimeToolPlanForSurface(ctx, plan, surfaceID, frame.RunContext, all, activated, mcpPlan, openWorld, sess, workerAff.Tools...)
 	plan = filterToolPlanForRootCount(plan, rootCount)
@@ -332,16 +320,13 @@ func (l *promptContext) compileRuntimeToolPlanForSurface(
 	for _, meta := range metas {
 		permitted[meta.Name] = true
 	}
-	allowedByPolicy := func(name string) bool {
-		return len(permitted) == 0 || permitted[name]
-	}
 	for _, name := range derivedWorkerTools {
-		if plan.Addressable(name) && allowedByPolicy(name) {
+		if plan.Addressable(name) && permitted[name] {
 			plan = plan.Promote(name)
 		}
 	}
 	for name := range activated {
-		if (plan.Addressable(name) || !toolcontract.IsCatalog(name)) && allowedByPolicy(name) {
+		if (plan.Addressable(name) || !toolcontract.IsCatalog(name)) && permitted[name] {
 			plan = plan.Promote(name)
 		}
 	}
@@ -361,67 +346,28 @@ func (l *promptContext) compileRuntimeToolPlanForSurface(
 	return plan
 }
 
-func (l *promptContext) mcpToolPlan(ctx context.Context, sess *api.Session, metas []tools.ToolMeta, activated map[string]bool) tools.MCPToolPlan {
-	if l != nil && l.Deps.MCPAlwaysLoad != nil {
-		modes := l.Deps.MCPAlwaysLoad(ctx, sess)
-		resolved := make([]tools.ToolMeta, len(metas))
-		copy(resolved, metas)
-		for i := range resolved {
-			if resolved[i].IsMCP() && strings.TrimSpace(resolved[i].SourceID) != "" {
-				if always, ok := modes[resolved[i].SourceID]; ok {
-					resolved[i].AlwaysLoad = always
-				}
+// Resolve enabled providers and loading modes from one project catalog.
+func (l *promptContext) resolveMCPMetas(ctx context.Context, sess *api.Session, metas []tools.ToolMeta) []tools.ToolMeta {
+	ask := sess != nil && sess.Mode == api.SessionModeAsk
+	var modes map[string]bool
+	if l.Deps.MCPAlwaysLoad != nil {
+		modes = l.Deps.MCPAlwaysLoad(ctx, sess)
+	}
+	if !ask && len(modes) == 0 {
+		return metas
+	}
+	out := make([]tools.ToolMeta, 0, len(metas))
+	for _, meta := range metas {
+		if meta.IsMCP() {
+			if always, enabled := modes[meta.SourceID]; enabled {
+				meta.AlwaysLoad = always
+			} else if ask {
+				continue
 			}
 		}
-		metas = resolved
+		out = append(out, meta)
 	}
-	return tools.PlanMCPTools(metas, activated)
-}
-
-// appendActivatedOpenWorldMetas adds activated non-catalog tools that ListForPrompt omitted.
-func (l *promptContext) appendActivatedOpenWorldMetas(all []tools.ToolMeta, activated map[string]bool) []tools.ToolMeta {
-	if l == nil || l.Deps.Tools == nil || len(activated) == 0 {
-		return all
-	}
-	have := make(map[string]bool, len(all))
-	for _, meta := range all {
-		have[meta.Name] = true
-	}
-	extras := make([]tools.ToolMeta, 0)
-	for name := range activated {
-		if have[name] || toolcontract.IsCatalog(name) {
-			continue
-		}
-		def, ok := l.Deps.Tools.Definition(name)
-		if !ok {
-			continue
-		}
-		extras = append(extras, def.Meta)
-	}
-	return appendMissingMetas(all, extras)
-}
-
-func appendMissingMetas(all, extras []tools.ToolMeta) []tools.ToolMeta {
-	if len(extras) == 0 {
-		return all
-	}
-	have := make(map[string]bool, len(all))
-	for _, meta := range all {
-		have[meta.Name] = true
-	}
-	add := make([]tools.ToolMeta, 0)
-	for _, meta := range extras {
-		if have[meta.Name] || strings.TrimSpace(meta.Name) == "" {
-			continue
-		}
-		have[meta.Name] = true
-		add = append(add, meta)
-	}
-	if len(add) == 0 {
-		return all
-	}
-	sort.Slice(add, func(i, j int) bool { return add[i].Name < add[j].Name })
-	return append(all, add...)
+	return out
 }
 
 // trimPromptToolMetas applies the provider-safe schema projection.
@@ -446,19 +392,6 @@ func (l *promptContext) derivedWorkerAffordances(ctx context.Context, sess *api.
 		return WorkerToolAffordances{}
 	}
 	return l.Deps.WorkerAffordances(ctx, sess, history)
-}
-
-func (l *promptContext) liveMCPMetas() []tools.ToolMeta {
-	if l == nil || l.Deps.Tools == nil {
-		return nil
-	}
-	out := make([]tools.ToolMeta, 0)
-	for _, meta := range l.Deps.Tools.List() {
-		if meta.IsMCP() {
-			out = append(out, meta)
-		}
-	}
-	return out
 }
 
 // taskSpawnAllowlistForTurn returns nil for no roster and empty for no agents.
@@ -487,15 +420,6 @@ func (l *promptContext) activeDeferredTools(sess *api.Session) map[string]bool {
 		return nil
 	}
 	return l.Deps.LoadedTools(sess.ID)
-}
-
-// ProposeSpeculativeTools submits mid-turn speculative tool additions through
-// the wired standing-surface authority (Decision 003).
-func (l *PromptLoop) ProposeSpeculativeTools(ctx context.Context, sess *api.Session, proposed map[string]float64) (applied, deferred []string) {
-	if l == nil || l.Context == nil || l.Context.Deps.ProposeSpeculativeTools == nil || sess == nil || len(proposed) == 0 {
-		return nil, nil
-	}
-	return l.Context.Deps.ProposeSpeculativeTools(ctx, sess, proposed)
 }
 
 func (l *promptContext) resolveTurnProfile(
