@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -358,9 +358,7 @@ func buildPortablePythonRequest(
 }
 
 func renderWorkspaceHelp(ctx context.Context, variable string) (string, error) {
-	return guidance.RenderGuidanceWithReach(ctx, toolreach.FromContext(ctx), "workspace-python", map[string]any{
-		"workspace_variable": strconv.Quote(variable),
-	})
+	return guidance.RenderGuidanceWithReach(ctx, toolreach.FromContext(ctx), "workspace-python", prompts.WorkspacePythonFacts(variable))
 }
 
 func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmission.PolicyEvaluator {
