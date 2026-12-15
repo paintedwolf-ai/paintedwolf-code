@@ -122,7 +122,6 @@ type ci06ChurnMode struct {
 	simulatedCoverage bool
 	causal            bool
 	structuralChurn   bool
-	cadence           time.Duration
 }
 
 type ci06PubSnapshot struct {
@@ -280,32 +279,20 @@ func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode)
 		}
 
 		emit()
-		if mode.causal {
-			for {
-				for h.pendingCausal.Load() > 0 {
-					select {
-					case <-stopCh:
-						return
-					default:
-					}
-					h.pendingCausal.Add(-1)
-					emit()
-				}
+		for {
+			for h.pendingCausal.Load() > 0 {
 				select {
 				case <-stopCh:
 					return
-				case <-causalCh:
+				default:
 				}
+				h.pendingCausal.Add(-1)
+				emit()
 			}
-		}
-		ticker := time.NewTicker(mode.cadence)
-		defer ticker.Stop()
-		for {
 			select {
 			case <-stopCh:
 				return
-			case <-ticker.C:
-				emit()
+			case <-causalCh:
 			}
 		}
 	}()
@@ -325,17 +312,24 @@ func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode)
 func assertCI06NoLogLeakage(t *testing.T, logs *ci01LogCapture, rootDir string, secrets ...string) {
 	t.Helper()
 	for _, rec := range logs.records(t) {
-		raw, _ := json.Marshal(rec)
-		s := string(raw)
-		for _, secret := range secrets {
-			if secret != "" && strings.Contains(s, secret) {
-				t.Fatalf("structured log leaked secret %q: %s", secret, s)
+		component, _ := rec["component"].(string)
+		msg, _ := rec["msg"].(string)
+		for k, v := range rec {
+			raw, _ := json.Marshal(v)
+			s := string(raw)
+			for _, secret := range secrets {
+				if secret != "" && strings.Contains(s, secret) {
+					t.Fatalf("structured log leaked secret in field %q (component=%q msg=%q)", k, component, msg)
+				}
 			}
-		}
-		// Sandbox boundary selection logs its granted root path by design;
-		// credential-index and observability logs must never emit raw root paths.
-		if rec["component"] != "sandbox" && rootDir != "" && strings.Contains(s, rootDir) {
-			t.Fatalf("structured log leaked root path %q: %s", rootDir, s)
+			// Preexisting sandbox boundary selection logs its granted root in the
+			// "roots" field by design; validate every other field and every other event.
+			if component == "sandbox" && msg == "process boundary selected" && k == "roots" {
+				continue
+			}
+			if rootDir != "" && strings.Contains(s, rootDir) {
+				t.Fatalf("structured log leaked root path in field %q (component=%q msg=%q)", k, component, msg)
+			}
 		}
 	}
 }
@@ -434,16 +428,11 @@ func awaitClosedBounded(t *testing.T, label string, ch <-chan struct{}, timeout 
 	}
 }
 
-func assertCI06CommitBeforeRecipient(t *testing.T, label string, commitAt, recipientAt time.Time) {
+func assertCI06StrictOrder(t *testing.T, label string, beforeSeq, afterSeq int64) {
 	t.Helper()
-	if commitAt.IsZero() || recipientAt.IsZero() {
-		t.Fatalf("%s missing nonzero timestamps: commit=%v recipient=%v", label, commitAt, recipientAt)
+	if beforeSeq <= 0 || afterSeq <= 0 || afterSeq <= beforeSeq {
+		t.Fatalf("%s violated strict causal order: before_seq=%d after_seq=%d", label, beforeSeq, afterSeq)
 	}
-	delta := recipientAt.Sub(commitAt)
-	if delta < 0 {
-		t.Fatalf("%s recipient preceded commit: commit=%v recipient=%v delta=%s", label, commitAt, recipientAt, delta)
-	}
-	t.Logf("%s commit_to_recipient=%s", label, delta)
 }
 
 func awaitCI06WriterProgress(t *testing.T, label string, writer *ci06WriterHandle, mode ci06ChurnMode, beforeFS, beforeStruct, beforeObs int64) {
@@ -473,8 +462,8 @@ func runCI06CoordTurnUnderChurn(
 	mode ci06ChurnMode,
 	atBaseline <-chan struct{},
 	releaseBaseline func(),
-	getFirstHTTP func() (string, time.Time, ci06PubSnapshot),
-	getBaselineCommit func() time.Time,
+	getFirstHTTP func() (string, int64, ci06PubSnapshot),
+	getBaselineCommitSeq func() int64,
 	diagState func() string,
 ) {
 	t.Helper()
@@ -500,13 +489,13 @@ func runCI06CoordTurnUnderChurn(
 		t.Fatalf("coordinator turn under active churn (%s) did not complete within 30s (%s)", mode.name, diagState())
 	}
 
-	firstBody, httpAt, httpPubSnap := getFirstHTTP()
-	assertCI06CommitBeforeRecipient(t, "coordinator HTTP recipient", getBaselineCommit(), httpAt)
+	firstBody, httpSeq, httpPubSnap := getFirstHTTP()
+	assertCI06StrictOrder(t, "coordinator commit -> HTTP recipient", getBaselineCommitSeq(), httpSeq)
 	if mode.causal {
 		assertCI06FrozenOverlap(t, "coordinator HTTP recipient", releaseSnap, httpPubSnap, mode.structuralChurn)
 	}
 	if strings.Contains(firstBody, "synthetic-value-a-9901") || !strings.Contains(firstBody, "Status check") || strings.Contains(firstBody, `"cache_control"`) {
-		t.Fatalf("final serialized HTTP screening/cache check failed: %s", firstBody)
+		t.Fatalf("final serialized HTTP screening/cache check failed")
 	}
 }
 
@@ -516,11 +505,12 @@ func runCI06CmdProbeUnderChurn(
 	rootDir string,
 	writer *ci06WriterHandle,
 	mode ci06ChurnMode,
+	orderSeq *atomic.Int64,
 	cmdHoldArmed, cmdHoldReleased *atomic.Bool,
 	atCmdHold, cmdEnteredAwait <-chan struct{},
 	releaseCmdHold func(),
-	getCmdExec func() (time.Time, ci06PubSnapshot),
-	getCmdCommitAt func() time.Time,
+	getCmdExec func() (int64, ci06PubSnapshot),
+	getCmdCommitSeq func() int64,
 ) {
 	t.Helper()
 	cmdHoldArmed.Store(true)
@@ -563,23 +553,18 @@ func runCI06CmdProbeUnderChurn(
 	case <-time.After(30 * time.Second):
 		t.Fatalf("command completion under active churn (%s) did not complete within 30s", mode.name)
 	}
-	cmdResultAt := time.Now()
+	cmdResultSeq := orderSeq.Add(1)
 	testutil.FailErr(t, "real command dispatch under active churn", res.err)
 	if !strings.Contains(res.out, "command-probe-ok") {
 		t.Fatalf("missing tool result: command output = %q, want command-probe-ok", res.out)
 	}
-	execAt, execPubSnap := getCmdExec()
-	cCommit := getCmdCommitAt()
-	assertCI06CommitBeforeRecipient(t, "command actual execution", cCommit, execAt)
+	execSeq, execPubSnap := getCmdExec()
+	cCommitSeq := getCmdCommitSeq()
+	assertCI06StrictOrder(t, "command commit -> handler entry", cCommitSeq, execSeq)
+	assertCI06StrictOrder(t, "command handler entry -> result receipt", execSeq, cmdResultSeq)
 	if mode.causal {
 		assertCI06FrozenOverlap(t, "command handler entry", releaseSnap, execPubSnap, mode.structuralChurn)
 	}
-	execToResult := cmdResultAt.Sub(execAt)
-	if execToResult < 0 {
-		t.Fatalf("command result receipt preceded execution: exec=%v result=%v delta=%s", execAt, cmdResultAt, execToResult)
-	}
-	t.Logf("A4(%s) command timing: commit_to_exec=%s exec_to_result=%s commit_to_result=%s",
-		mode.name, execAt.Sub(cCommit), execToResult, cmdResultAt.Sub(cCommit))
 }
 
 func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
@@ -616,14 +601,15 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		repochange.CloseRoot(rootDir)
 	})
 
+	var orderSeq atomic.Int64
 	var writer *ci06WriterHandle
 	var cmdExecMu sync.Mutex
-	var cmdExecAt time.Time
+	var cmdExecSeq int64
 	var cmdExecPubSnap ci06PubSnapshot
 	testutil.FailErr(t, "register command on executor registry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		cmdExecMu.Lock()
-		if cmdExecAt.IsZero() {
-			cmdExecAt = time.Now()
+		if cmdExecSeq == 0 {
+			cmdExecSeq = orderSeq.Add(1)
 			if writer != nil {
 				cmdExecPubSnap = writer.snapshot()
 			}
@@ -648,12 +634,12 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 
 	var bodyMu sync.Mutex
 	var recordedBodies []string
-	var firstHTTPAt time.Time
+	var firstHTTPSeq int64
 	var firstHTTPPubSnap ci06PubSnapshot
 	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, func(body string) {
 		bodyMu.Lock()
 		if len(recordedBodies) == 0 {
-			firstHTTPAt = time.Now()
+			firstHTTPSeq = orderSeq.Add(1)
 			if writer != nil {
 				firstHTTPPubSnap = writer.snapshot()
 			}
@@ -685,22 +671,22 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 	var holdBaselineOnce, holdCmdOnce sync.Once
 	var scanCalls atomic.Int64
 	var stepMu sync.Mutex
-	var baselineCommitAt, cmdCommitAt time.Time
+	var baselineCommitSeq, cmdCommitSeq int64
 	var stepFailure string
 	files.index.onStep = func(rec credentialStepRecord) {
 		var causalBarrierNeeded bool
 		stepMu.Lock()
-		if rec.SelectedScope == scopeWholeWalk && baselineCommitAt.IsZero() {
+		if rec.SelectedScope == scopeWholeWalk && baselineCommitSeq == 0 {
 			if rec.Result == observability.PhaseResultOK {
-				baselineCommitAt = time.Now()
+				baselineCommitSeq = orderSeq.Add(1)
 				causalBarrierNeeded = mode.causal
 			} else if stepFailure == "" {
 				stepFailure = fmt.Sprintf("baseline step failed with result %q", rec.Result)
 			}
 		}
-		if cmdHoldEntered.Load() && cmdHoldReleased.Load() && rec.SelectedScope == scopeDelta && cmdCommitAt.IsZero() {
+		if cmdHoldEntered.Load() && cmdHoldReleased.Load() && rec.SelectedScope == scopeDelta && cmdCommitSeq == 0 {
 			if rec.Result == observability.PhaseResultOK {
-				cmdCommitAt = time.Now()
+				cmdCommitSeq = orderSeq.Add(1)
 				causalBarrierNeeded = mode.causal
 			} else if stepFailure == "" {
 				stepFailure = fmt.Sprintf("command held delta step failed with result %q", rec.Result)
@@ -741,21 +727,21 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 	deps := buildCI06PromptLoopDeps(coordProvider)
 
 	runCI06CoordTurnUnderChurn(t, sess, deps, writer, mode, atBaseline, releaseBaseline,
-		func() (string, time.Time, ci06PubSnapshot) {
+		func() (string, int64, ci06PubSnapshot) {
 			bodyMu.Lock()
 			defer bodyMu.Unlock()
 			if len(recordedBodies) != 1 {
 				t.Fatalf("recorded HTTP bodies = %d, want 1", len(recordedBodies))
 			}
-			return recordedBodies[0], firstHTTPAt, firstHTTPPubSnap
+			return recordedBodies[0], firstHTTPSeq, firstHTTPPubSnap
 		},
-		func() time.Time {
+		func() int64 {
 			stepMu.Lock()
 			defer stepMu.Unlock()
 			if stepFailure != "" {
 				t.Fatal(stepFailure)
 			}
-			return baselineCommitAt
+			return baselineCommitSeq
 		},
 		func() string {
 			cov := files.index.sampleCoverage(rootDir)
@@ -775,19 +761,19 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 			return s
 		},
 	)
-	runCI06CmdProbeUnderChurn(t, f, rootDir, writer, mode, &cmdHoldArmed, &cmdHoldReleased, atCmdHold, cmdEnteredAwait, releaseCmdHold,
-		func() (time.Time, ci06PubSnapshot) {
+	runCI06CmdProbeUnderChurn(t, f, rootDir, writer, mode, &orderSeq, &cmdHoldArmed, &cmdHoldReleased, atCmdHold, cmdEnteredAwait, releaseCmdHold,
+		func() (int64, ci06PubSnapshot) {
 			cmdExecMu.Lock()
 			defer cmdExecMu.Unlock()
-			return cmdExecAt, cmdExecPubSnap
+			return cmdExecSeq, cmdExecPubSnap
 		},
-		func() time.Time {
+		func() int64 {
 			stepMu.Lock()
 			defer stepMu.Unlock()
 			if stepFailure != "" {
 				t.Fatal(stepFailure)
 			}
-			return cmdCommitAt
+			return cmdCommitSeq
 		},
 	)
 
