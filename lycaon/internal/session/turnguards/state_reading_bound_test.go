@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -121,7 +122,7 @@ func TestGuardEntryTakesExactlyOneStateReading(t *testing.T) {
 		}
 
 		state.readings = 0
-		_ = svc.AssertCompletion(t.Context(), sess)
+		_ = svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierOrdinary)
 		if state.readings != 1 {
 			t.Fatalf("trial %d (pending=%d inFlight=%d): AssertCompletion took %d state readings, want 1",
 				trial, len(pendingOverlays), state.state.WorkersInFlight, state.readings)

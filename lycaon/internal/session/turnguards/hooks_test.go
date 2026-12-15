@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
@@ -316,7 +317,7 @@ func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {
 	if reject, blocked := svc.PlanCloseout(t.Context(), sess, true, true); blocked || reject != nil {
 		t.Fatalf("ok closeout blocked: %v", reject)
 	}
-	testutil.FailErr(t, "assert completion ok", svc.AssertCompletion(t.Context(), sess))
+	testutil.FailErr(t, "assert completion ok", svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierOrdinary))
 
 	svc.SetPlanCloseout(stubPlanCloseout{verdict: workerplan.CloseoutVerdict{
 		Code:     workerplan.CodeCriteriaUnmet,
@@ -331,7 +332,7 @@ func TestPlanCloseoutBlocksUnmetCriteriaAndAssertCompletion(t *testing.T) {
 	if !blocked || reject == nil || reject.Code() != workerplan.CodeCriteriaUnmet || !errors.Is(reject, guidance.ErrCloseoutStopped) {
 		t.Fatalf("unmet criteria was not blocked: blocked=%v reject=%v", blocked, reject)
 	}
-	if err := svc.AssertCompletion(t.Context(), sess); err == nil {
+	if err := svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierOrdinary); err == nil {
 		t.Fatal("AssertCompletion accepted unmet criteria")
 	}
 

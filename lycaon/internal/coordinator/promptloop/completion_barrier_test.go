@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,7 +24,7 @@ func TestNoToolTurnAndCompletionBarrierCarryFrozenCallReach(t *testing.T) {
 					return nil, false
 				},
 			},
-			AssertCompletion: func(ctx context.Context, _ *api.Session) error {
+			AssertCompletion: func(ctx context.Context, _ *api.Session, _ promptresult.CompletionBarrierMode) error {
 				seenCompletion = toolreach.FromContext(ctx)
 				return nil
 			},
@@ -71,7 +72,7 @@ func TestCompletionBarrierRejectsOrdinaryAndAssembledProse(t *testing.T) {
 			versions := 0
 			loop := NewPromptLoopForTest(PromptLoopDeps{
 				Closeout: CloseoutDeps{
-					AssertCompletion: func(context.Context, *api.Session) error { return refusal },
+					AssertCompletion: func(context.Context, *api.Session, promptresult.CompletionBarrierMode) error { return refusal },
 					AssembleLedgerCloseout: func(context.Context, string, string, []string, guidance.CloseoutDraft, int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
 						return guidance.CoordinatorCompletionReport{Synthesis: "The host will advance."}, &api.CitationGrounding{HostAssembled: true}
 					},

@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -27,7 +29,11 @@ func (m *Service) CheckReportEligibility(
 		return nil
 	}
 	decision, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, turnTools)
-	return decision.Disposition()
+	disp := decision.Disposition()
+	if disp.AllowsBlockedReport() {
+		disp.TurnTools = slices.Clone(turnTools)
+	}
+	return disp
 }
 
 func (m *Service) evaluateFinishEligibility(
@@ -105,24 +111,34 @@ func (m *Service) evaluateFinishEligibility(
 		inputs = sr.Parent.EligibilityInputs(progressVersion, runID, intentID)
 	}
 
+	var reportPhaseActive bool
+	if m.workflows != nil && m.workflows.Policy != nil {
+		phaseState := m.workflows.Policy.ActivePhaseGuardState(ctx, sess.ID)
+		reportPhaseActive = phaseState.ReportPhaseDeclared && !phaseState.ReportCloseoutPending
+	}
+	var blockedVerificationRowIDs map[string]struct{}
+	if m.Verification != nil {
+		blockedVerificationRowIDs = m.Verification.CurrentFailedVerificationRowIDs(ctx, sess, snap)
+	}
+
 	hostCycleTurn := surface.HostCycleTurn(history)
 	surfaceMayFinish := guard.SurfaceFinishesWithUserProse(surfaceID)
-	directSideReply := !hostCycleTurn &&
-		!isUserContinuationTurn(history) &&
+	directSideReply := !isUserContinuationTurn(history) &&
 		hasPriorUserIntent(history) &&
-		!turnAdoptedAssignment(history, turnTools) &&
-		surfaceMayFinish
+		classifyTurnAdoption(history, turnTools) == turnAdoptionNone
 
 	req := workeroutcomes.ReportEligibilityRequest{
-		Inputs:              inputs,
-		Progress:            snap,
-		ProgressReadFailed:  progressReadFailed,
-		SurfaceMayFinish:    surfaceMayFinish,
-		HostCycleTurn:       hostCycleTurn,
-		DirectUserSideReply: directSideReply,
-		WorkerChild:         sess.IsWorkerChild(),
-		AskMode:             sess.Mode == api.SessionModeAsk,
-		PendingUserInput:    implState.PendingUserInput,
+		Inputs:                    inputs,
+		Progress:                  snap,
+		ProgressReadFailed:        progressReadFailed,
+		SurfaceMayFinish:          surfaceMayFinish,
+		HostCycleTurn:             hostCycleTurn,
+		DirectUserSideReply:       directSideReply,
+		WorkerChild:               sess.IsWorkerChild(),
+		AskMode:                   sess.Mode == api.SessionModeAsk,
+		PendingUserInput:          implState.PendingUserInput,
+		ReportPhaseActive:         reportPhaseActive,
+		BlockedVerificationRowIDs: blockedVerificationRowIDs,
 	}
 	decision := workeroutcomes.EvaluateReportEligibility(req)
 	return decision, implState
@@ -175,51 +191,102 @@ func hasPriorUserIntent(history []api.Message) bool {
 	return false
 }
 
-// turnAdoptedAssignment reports whether the current turn (since the latest
-// visible user intent boundary) actually completed an assignment-mutating tool
-// action. A rejected tool call does not count as adoption.
-func turnAdoptedAssignment(history []api.Message, turnTools []string) bool {
+type turnAdoptionState uint8
+
+const (
+	turnAdoptionNone turnAdoptionState = iota
+	turnAdoptionAdopted
+	turnAdoptionUnknown
+)
+
+// Only a known absence of assignment effects permits a side reply.
+func classifyTurnAdoption(history []api.Message, turnTools []string) turnAdoptionState {
 	since := api.UserIntentBoundary(history)
-	sawToolResults := false
+	issuedCalls := map[string]struct{}{}
+	settledCalls := map[string]struct{}{}
+	toolResults := 0
+	unknown := false
 	for i := since; i < len(history); i++ {
 		msg := history[i]
-		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
-			continue
+		if msg.ProgressUpdate != nil || msg.Kind == api.MessageKindProgressUpdate {
+			return turnAdoptionAdopted
 		}
-		sawToolResults = true
-		if msg.ToolResult.Outcome != api.ToolResultOutcomeCompleted {
-			continue
-		}
-		if isAssignmentMutatingTool(msg.ToolResult.Tool) {
-			return true
-		}
-	}
-	// When no tool results appear in history (unit tests passing turnTools only),
-	// fall back to checking turnTools.
-	if !sawToolResults {
-		for _, name := range turnTools {
-			if isAssignmentMutatingTool(name) {
-				return true
+		if msg.Role == api.MessageRoleAssistant {
+			for _, tc := range msg.ToolCalls {
+				if id := strings.TrimSpace(tc.ID); id != "" {
+					issuedCalls[id] = struct{}{}
+				} else {
+					unknown = true
+				}
 			}
 		}
+		if msg.Role != api.MessageRoleTool {
+			continue
+		}
+		if msg.ToolResult == nil {
+			unknown = true
+			continue
+		}
+		toolResults++
+		if callID := strings.TrimSpace(msg.ToolResult.ToolCallID); callID != "" {
+			settledCalls[callID] = struct{}{}
+		}
+		switch classifyToolResultAdoption(msg.ToolResult) {
+		case turnAdoptionAdopted:
+			return turnAdoptionAdopted
+		case turnAdoptionNone:
+			continue
+		default:
+			unknown = true
+		}
 	}
-	return false
+	for callID := range issuedCalls {
+		if _, ok := settledCalls[callID]; !ok {
+			unknown = true
+			break
+		}
+	}
+	if len(turnTools) > 0 && toolResults == 0 {
+		unknown = true
+	}
+	if unknown {
+		return turnAdoptionUnknown
+	}
+	return turnAdoptionNone
 }
 
-func isAssignmentMutatingTool(name string) bool {
-	switch strings.TrimSpace(name) {
-	case "update_progress",
-		"task",
-		"instruct_worker",
-		"worker_cancel",
-		"answer_decision",
-		"promote_overlay",
-		"reject_overlay",
-		"shelve_overlay",
-		"edit",
-		"write",
-		"verify":
-		return true
+func classifyToolResultAdoption(res *api.ToolResult) turnAdoptionState {
+	// Failed calls can still leave durable effects.
+	if res.Dispatch != nil ||
+		res.OverlayPromotion != nil ||
+		res.Verdict != nil ||
+		res.FileEditsOmitted > 0 ||
+		len(res.FileEdits) > 0 ||
+		len(res.FileEditPreviews) > 0 ||
+		len(res.PromotionPreviews) > 0 {
+		return turnAdoptionAdopted
 	}
-	return false
+	if res.Outcome == api.ToolResultOutcomeRejected {
+		return turnAdoptionNone
+	}
+	name := strings.TrimSpace(res.Tool)
+	if name == "" {
+		return turnAdoptionUnknown
+	}
+	contract, ok := toolcontract.Lookup(name)
+	if !ok {
+		return turnAdoptionUnknown
+	}
+	// A current catalog entry cannot reinterpret a different executed contract.
+	if receipt := res.Invocation; receipt != nil &&
+		(receipt.Tool != name || receipt.ContractDigest != contract.Digest()) {
+		return turnAdoptionUnknown
+	}
+	if !contract.MutatesWorld() {
+		return turnAdoptionNone
+	}
+	if res.Outcome != api.ToolResultOutcomeCompleted {
+		return turnAdoptionUnknown
+	}
+	return turnAdoptionAdopted
 }

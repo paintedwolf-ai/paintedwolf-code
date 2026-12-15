@@ -3,16 +3,24 @@ package turnsettlement
 import (
 	"context"
 	"fmt"
-	"math"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/promptresult"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
-	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+const (
+	ReadFailureCode   = "COORDINATOR_STATE_READ_UNKNOWN"
+	ReadFailureNotice = "Coordinator state recovery failed after bounded retries; retry when storage is available."
+)
+
+func readFailureSettlement() deferredTurnSettlement {
+	return deferredTurnSettlement{
+		disposition:     api.SessionIdleDispositionTurnError,
+		closeoutBlocked: &promptresult.CloseoutBlocked{Code: ReadFailureCode, Notice: ReadFailureNotice},
+	}
+}
 
 type deferredTurnSettlement struct {
 	disposition        api.SessionIdleDisposition
@@ -273,12 +281,11 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		m.deferredTurnSettlement.remove(sessionID)
 		return nil
 	}
-	if m.workflows != nil {
-		if err := m.workflows.Policy.AssertSessionCompletion(hostCtx, sessionID); err != nil {
-			return m.Failure(sessionID, err)
-		}
+	if continuation == loopwake.UserTurnReadFailed {
+		m.deferredTurnSettlement.putEntry(sessionID, readFailureSettlement())
+		return nil
 	}
-	if continuation == loopwake.UserTurnSettleOnQuiescence {
+	if continuation == loopwake.UserTurnSettleOnQuiescence || continuation == loopwake.UserTurnStale || continuation == loopwake.UserTurnReportDelivered {
 		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
 			disposition:        api.SessionIdleDispositionCompleted,
 			eligibility:        eligibility,
@@ -288,6 +295,11 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 			closeoutID:         closeoutID,
 		})
 		return nil
+	}
+	if m.workflows != nil {
+		if err := m.workflows.Policy.AssertSessionCompletion(hostCtx, sessionID); err != nil {
+			return m.Failure(sessionID, err)
+		}
 	}
 	m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
 		disposition: api.SessionIdleDispositionCompleted,
@@ -350,15 +362,19 @@ func (m *Service) settleEntry(ctx context.Context, sessionID string, entry defer
 	if err := m.store.SetSessionStatus(ctx, sessionID, api.SessionStatusIdle); err != nil {
 		return fmt.Errorf("mark user turn idle: %w", err)
 	}
+	m.publishIdle(ctx, sessionID, disposition, entry.closeoutBlocked)
+	return nil
+}
+
+func (m *Service) publishIdle(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition, blocked *promptresult.CloseoutBlocked) {
 	m.deferredTurnSettlement.remove(sessionID)
 	m.Clocks.SessionIdle(ctx, sessionID)
 	messageOverride := ""
-	if entry.closeoutBlocked != nil {
-		messageOverride = entry.closeoutBlocked.Notice
+	if blocked != nil {
+		messageOverride = blocked.Notice
 	}
 	m.status.PublishIdleWithMessage(ctx, sessionID, disposition, messageOverride)
 	m.ReconcileSandbox(ctx, sessionID)
-	return nil
 }
 
 func (m *Service) SettlePending(ctx context.Context, sessionID string) error {
@@ -455,8 +471,19 @@ func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (er
 		}
 		continuation := loop.Waits.OnTurnComplete(ctx, sessionID, facts)
 		m.deferredTurnSettlement.clearEligibility(sessionID)
+		if continuation == loopwake.UserTurnReportDelivered {
+			continuation = m.settleReport(ctx, sess, entry, facts)
+		}
 		switch continuation {
+		case loopwake.UserTurnReportDelivered:
+			release()
+			return nil, false
 		case loopwake.UserTurnSettled:
+		case loopwake.UserTurnReadFailed:
+			entry = readFailureSettlement()
+		case loopwake.UserTurnStale:
+			// The locked recheck could not establish completion.
+			entry.disposition = m.Disposition(true)
 		case loopwake.UserTurnSettleOnQuiescence:
 			if hadDeferred {
 				m.deferredTurnSettlement.putEntry(sessionID, entry)
@@ -508,81 +535,6 @@ func (m *Service) BeginShutdown() {
 		return
 	}
 	m.engineStopping.Store(true)
-}
-
-func (m *Service) buildTurnSettlementFacts(
-	hostCtx, turnCtx context.Context,
-	sessionID string,
-	hostTurn bool,
-	closeoutID string,
-	eligibility *promptresult.EligibilityDisposition,
-) loopwake.TurnSettlementFacts {
-	origin := loopwake.TurnOriginUser
-	if hostTurn {
-		origin = loopwake.TurnOriginHost
-	}
-	facts := loopwake.TurnSettlementFacts{
-		Origin:     origin,
-		TurnID:     actionoutcome.CurrentTurn(turnCtx).ID(),
-		CloseoutID: closeoutID,
-	}
-	if eligibility != nil {
-		settled := eligibility.AllowsOrdinaryCompletion()
-		facts.OrdinarySettled = &settled
-		facts.SideReply = eligibility.IsSideReply()
-		facts.HasLiveDependency = eligibility.HasLiveDependency()
-		if eligibility.PendingProgressCount > 0 {
-			facts.OpenRequiredProgress = true
-		}
-		if eligibility.RunID != "" {
-			facts.RunID = eligibility.RunID
-		}
-		if eligibility.IntentID != "" {
-			facts.IntentID = eligibility.IntentID
-		}
-		if eligibility.Status == promptresult.EligibilityStatusUnknown &&
-			eligibility.BlockReason == string(workeroutcomes.EligibilityBlockUnknownProgressRead) {
-			facts.ProgressReadUnknown = true
-		}
-		if eligibility.Status != promptresult.EligibilityStatusUnspecified {
-			facts.ObservedWorkerGeneration = eligibility.WorkerGeneration
-			facts.HasObservedWorkerGeneration = true
-		}
-	}
-	if m == nil || m.progress == nil {
-		return facts
-	}
-	rootID := sessionID
-	if m.store != nil {
-		rootID = sessiontree.RootID(hostCtx, m.store, sessionID)
-	}
-	snap, err := m.progress.Snapshot(hostCtx, rootID)
-	if err != nil {
-		facts.ProgressReadUnknown = true
-		return facts
-	}
-	facts.ProgressSessionID = rootID
-	v := snap.DocumentVersion()
-	if v > math.MaxInt64 {
-		facts.ProgressReadUnknown = true
-		return facts
-	}
-	snapVer := int64(v)
-	facts.ProgressVersion = snapVer
-	facts.HasProgressVersion = true
-	if snap.HasOpenSteps() {
-		facts.OpenRequiredProgress = true
-	}
-	if snap.RunID != "" && facts.RunID == "" {
-		facts.RunID = snap.RunID
-	}
-	if eligibility != nil && eligibility.Status != promptresult.EligibilityStatusUnspecified &&
-		eligibility.AllowsOrdinaryCompletion() && eligibility.ProgressVersion != snapVer {
-		facts.ProgressVersion = eligibility.ProgressVersion
-		notSettled := false
-		facts.OrdinarySettled = &notSettled
-	}
-	return facts
 }
 
 func (m *Service) Disposition(promptFailed bool) api.SessionIdleDisposition {

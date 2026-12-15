@@ -138,8 +138,10 @@ func (m *Service) BeforeFinish(
 	trimmedSurface := strings.TrimSpace(surfaceID)
 	if invokeAllowed && decision.BlockReason == workeroutcomes.EligibilityBlockOpenProgress &&
 		trimmedSurface != spawn.SurfaceImplementSynthesis && guard.SurfaceFinishesWithUserProse(trimmedSurface) {
-		if reject, block := m.openProgressForDecision(ctx, sess, surfaceID, decision, invokeAllowed); block {
-			return reject, true
+		if !(decision.Status == promptresult.EligibilityStatusBlockedReport && draft.IsBlockedVerificationReport()) {
+			if reject, block := m.openProgressForDecision(ctx, sess, surfaceID, decision, invokeAllowed); block {
+				return reject, true
+			}
 		}
 	}
 	if invokeAllowed {

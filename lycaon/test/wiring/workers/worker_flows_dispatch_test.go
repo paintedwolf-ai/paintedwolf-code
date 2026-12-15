@@ -2,13 +2,16 @@ package workers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -342,4 +345,27 @@ func TestFlowDependentWorkerStartsWhenItsProducerLands(t *testing.T) {
 	f.wantState("caller", workerstate.Delivered, workerstate.ReasonUnaccounted)
 	f.run("promote_overlay", map[string]any{"overlay_id": f.result("caller", 1).ResultID})
 	f.wantPrimary("caller.go", caller)
+}
+
+func TestFlowInstructWorkerRosterControls(t *testing.T) {
+	f := newWorkerFlow(t, "flow-roster-controls")
+	f.seed("note.txt", "seed\n")
+	f.scripts.Push("repo-researcher", delivers("complete", "Round 1 complete."))
+	f.start("scout", "repo-researcher", "Read note.txt.")
+	f.drain()
+
+	assertStale := func(name string, roster tools.TurnWorkerRoster, wantReason workerops.StaleRoundReason) {
+		t.Helper()
+		_, err := f.invoke("instruct_worker", map[string]any{
+			"worker": "scout", "instructions": "Follow-up check.",
+		}, roster)
+		var stale *workerops.StaleRoundError
+		if !errors.As(err, &stale) || stale.Reason != wantReason {
+			t.Fatalf("%s: err = %v, want StaleRoundError(%s)", name, err, wantReason)
+		}
+	}
+
+	assertStale("stale round", tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"scout": 0}}, workerops.StaleRoundChanged)
+	assertStale("absent worker", tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{}}, workerops.StaleRoundUnobserved)
+	assertStale("unreadable zero roster", tools.TurnWorkerRoster{}, workerops.StaleRoundUnreadable)
 }

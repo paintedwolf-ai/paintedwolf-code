@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -65,13 +66,10 @@ func (l *turnProjection) commitGuardedAssistantTurn(
 	surfaceID string,
 	msg api.Message,
 ) (api.Message, error) {
-	return l.commitGuardedAssistantTurnWithCheck(ctx, sess, sessionID, history, surfaceID, msg, false, nil, nil)
+	return l.commitGuardedAssistantTurnWithCheck(ctx, sess, sessionID, history, surfaceID, msg, promptresult.CompletionBarrierOrdinary, nil, nil)
 }
 
-// commitGuardedAssistantTurnWithCheck publishes a guarded row, optionally
-// skipping completion-barrier assertion for non-settling side replies, running
-// beforePromote before durable promotion, and checking promoGuard atomically
-// inside the SQLite promotion writer transaction when provided.
+// beforePromote runs before the write. promoGuard checks versions inside the transaction.
 func (l *turnProjection) commitGuardedAssistantTurnWithCheck(
 	ctx context.Context,
 	sess *api.Session,
@@ -79,14 +77,12 @@ func (l *turnProjection) commitGuardedAssistantTurnWithCheck(
 	history []api.Message,
 	surfaceID string,
 	msg api.Message,
-	skipCompletionBarrier bool,
+	barrierMode promptresult.CompletionBarrierMode,
 	beforePromote func(context.Context) error,
 	promoGuard *store.PromotionVersionGuard,
 ) (api.Message, error) {
-	if !skipCompletionBarrier {
-		if err := l.assertCoordinatorCompletion(ctx, sess, sessionID, history, msg); err != nil {
-			return api.Message{}, err
-		}
+	if err := l.assertCoordinatorCompletion(ctx, sess, sessionID, history, msg, barrierMode); err != nil {
+		return api.Message{}, err
 	}
 	coordinatorSession := sess == nil || strings.TrimSpace(sess.ParentSessionID) == ""
 	// Only prose responses become user drafts; tool-step text stays in model history.
