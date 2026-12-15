@@ -59,7 +59,7 @@ func TestCI03AnchoredListingAcrossAncestorSwap(t *testing.T) {
 			}
 			scanner := files.index.scanner()
 			batch := scanner.newBatch(root, nil)
-			children, err := scanner.streamAnchoredDirEntries(t.Context(), root, parent, listing, "sub", sub, batch, nil, map[string]bool{})
+			children, err := scanner.streamAnchoredDirEntries(t.Context(), root, &walkDirectory{root: parent, listing: listing}, "sub", sub, batch, nil, map[string]bool{})
 			testutil.FailErr(t, "stream swapped subtree", err)
 			testutil.FailErr(t, "commit original observation", batch.commit())
 			if len(children) != 1 || children[0].name != "child" {
