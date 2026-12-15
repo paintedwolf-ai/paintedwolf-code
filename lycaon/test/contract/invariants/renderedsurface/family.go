@@ -289,8 +289,8 @@ func checkModelProjectedWritersAreScoped(r *invariants.Run) {
 	prog := r.Types()
 	prov := resolveAPIProvenance(r, prog)
 	allowedPkgs := map[string]bool{
-		r.Go().Module + "/internal/llm/transcript": true,
-		r.Go().Module + "/internal/llm/compaction": true,
+		r.Go().Module + "/internal/llm/transcript":  true,
+		r.Go().Module + "/internal/llm/compaction":  true,
 		r.Go().Module + "/internal/session/history": true,
 	}
 

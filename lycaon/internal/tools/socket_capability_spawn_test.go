@@ -336,8 +336,8 @@ func TestMemorySocketRuntimeInvalidOnceIdentityAndIndependentTaskGrants(t *testi
 		t.Fatalf("AuthorizedGrants without task or valid once permit = %#v, want empty", got)
 	}
 
-	// Independent task/chat grant still authorizes for a valid identity even when the one-shot key is invalid (empty digest),
-	// while an invalid identity returns nil matching production approvalstate.SocketCapabilityRuntime.AuthorizedGrants.
+	// Independent task grants still apply for a valid identity when the one-shot key is invalid;
+	// an invalid identity returns nil, matching production AuthorizedGrants.
 	rt.GrantChat("sess-1", g, "sess-1", "test", "allow", nil)
 	if got := rt.AuthorizedGrants("sess-1", validID, "", []confine.SocketGrant{g}); len(got) != 1 {
 		t.Fatalf("AuthorizedGrants(validID, task grant, empty digest) = %#v, want 1 grant", got)

@@ -38,6 +38,7 @@ func TestBuildControlPlaneCardTargetKindsAndUnknownAccessRefusal(t *testing.T) {
 		{name: "write", access: confine.AccessWrite, wantKind: api.ApprovalTargetKindControlPlaneWrite},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			binding := confine.ControlPlaneAccessBinding{
 				Subject:        confine.ControlPlaneStateTree,
 				Path:           path,
@@ -59,6 +60,7 @@ func TestBuildControlPlaneCardTargetKindsAndUnknownAccessRefusal(t *testing.T) {
 
 	for _, invalid := range []confine.FilesystemAccess{"", confine.FilesystemAccess("execute")} {
 		t.Run("invalid_"+string(invalid), func(t *testing.T) {
+			t.Parallel()
 			if kind, ok := hitl.ApprovalTargetKindControlPlane(invalid); ok || kind != "" {
 				t.Fatalf("ApprovalTargetKindControlPlane(%q) = (%q, %v), want (\"\", false)", invalid, kind, ok)
 			}
