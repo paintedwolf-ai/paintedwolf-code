@@ -449,7 +449,7 @@ func regsCoverAnchor(regs []BindingRegistration, anchor string) bool {
 	if coveredAllRoles {
 		return true
 	}
-	return coveredRoles[SessionRoleCoordinator] && coveredRoles[SessionRoleWorker]
+	return hostfact.RolesCoverAll(coveredRoles)
 }
 
 func (s *BindingSet) selectFactBinding(name string, evalCtx EvaluationContext) (BindingRegistration, error) {

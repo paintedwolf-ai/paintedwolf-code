@@ -60,9 +60,6 @@ var validCapturePoints = map[CapturePoint]bool{
 	CaptureFunction:      true,
 }
 
-// AbsenceSemantics specifies how an absent observation behaves internally and outwardly.
-type AbsenceSemantics = hostfact.AbsenceSemantics
-
 const (
 	AbsenceZeroDefault          = hostfact.AbsenceZeroDefault
 	AbsenceExplicitZeroDistinct = hostfact.AbsenceExplicitZeroDistinct
@@ -96,10 +93,10 @@ func (a FactAuthority) String() string {
 	}
 }
 
-// Session role vocabulary for conditional fact applicability.
+// Session role vocabulary shared with Reader bindings.
 const (
-	SessionRoleCoordinator = "coordinator"
-	SessionRoleWorker      = "worker"
+	SessionRoleCoordinator = hostfact.RoleCoordinator
+	SessionRoleWorker      = hostfact.RoleWorker
 )
 
 // FactApplicability declares the contexts in which a binding applies.
@@ -172,7 +169,7 @@ type BindingRegistration struct {
 	Source        FactSource
 	Applicability FactApplicability
 	Capture       CapturePoint
-	Absence       AbsenceSemantics
+	Absence       hostfact.AbsenceSemantics
 	Authority     FactAuthority
 	// Function is the executable handler when Kind == BindingKindFunction.
 	Function func(evalCtx EvaluationContext, arg any) (any, error)
@@ -184,7 +181,7 @@ func ScalarBinding[T any](
 	source FactSource,
 	applicability FactApplicability,
 	capture CapturePoint,
-	absence AbsenceSemantics,
+	absence hostfact.AbsenceSemantics,
 	authority FactAuthority,
 ) BindingRegistration {
 	return BindingRegistration{
@@ -204,7 +201,7 @@ func CallableBinding[Arg, Ret any](
 	key FunctionKey[Arg, Ret],
 	source FactSource,
 	applicability FactApplicability,
-	absence AbsenceSemantics,
+	absence hostfact.AbsenceSemantics,
 	authority FactAuthority,
 	fn func(EvaluationContext, Arg) (Ret, error),
 ) BindingRegistration {

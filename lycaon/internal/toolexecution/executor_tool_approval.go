@@ -197,29 +197,21 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 	if hitl.ApprovalPreparing(ctx) && checkpoint.ApprovalPlan == nil {
 		compiled, compileErr := hitl.CompileCheckpointApprovalPlan(checkpoint)
 		if compileErr != nil {
-			if e.approvalCoalesce != nil {
-				e.approvalCoalesce.AbortMint(chat, grantKey)
-			}
+			e.abortCoalescedMint(chat, grantKey)
 			return nil, compileErr
 		}
 		checkpoint.ApprovalPlan = compiled
 	}
 	if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {
-		if e.approvalCoalesce != nil {
-			e.approvalCoalesce.AbortMint(chat, grantKey)
-		}
+		e.abortCoalescedMint(chat, grantKey)
 		return nil, err
 	}
 	resp, err := e.checkpointMgr.RequestCheckpoint(ctx, checkpoint)
 	if err != nil {
-		if e.approvalCoalesce != nil {
-			e.approvalCoalesce.AbortMint(chat, grantKey)
-		}
+		e.abortCoalescedMint(chat, grantKey)
 		return nil, err
 	}
-	if e.approvalCoalesce != nil {
-		e.approvalCoalesce.RegisterPending(chat, grantKey, resp.CheckpointID, toolCallID)
-	}
+	e.registerCoalescedPending(chat, grantKey, resp.CheckpointID, toolCallID)
 	if in.AttachRationale && e.aiRationale != nil {
 		e.aiRationale.AttachAsync(ctx, toolapproval.AIRationaleAttachRequest{
 			CheckpointID: resp.CheckpointID,

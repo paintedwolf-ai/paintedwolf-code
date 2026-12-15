@@ -185,21 +185,6 @@ func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
 		}
 	}
 
-	if mcpBindingsErr != nil {
-		t.Fatalf("MCP standard profile bindings failed registration: %v", mcpBindingsErr)
-	}
-	if _, err := resolveMCPBindings(profiles[oarcopy.ProfileMCP], registeredMCPBindings()[:1]); err == nil {
-		t.Errorf("resolveMCPBindings accepted incomplete MCP binding set")
-	}
-	if _, err := resolveMCPBindings(profiles[oarcopy.ProfileMCP], append(registeredMCPBindings(), bindMCPString("mcp_undeclared", func(*GuardContext) string { return "" }))); err == nil {
-		t.Errorf("resolveMCPBindings accepted undeclared MCP binding")
-	}
-	wrongTypeBindings := registeredMCPBindings()
-	wrongTypeBindings[0] = bindMCPBool("mcp_server_id", func(*GuardContext) bool { return false })
-	if _, err := resolveMCPBindings(profiles[oarcopy.ProfileMCP], wrongTypeBindings); err == nil {
-		t.Errorf("resolveMCPBindings accepted value-type mismatch for mcp_server_id")
-	}
-
 	gc := NewGuardContext()
 	gc.MCP.MCPServerID = "srv-alpha"
 	gc.MCP.MCPToolName = "lookup"

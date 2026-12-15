@@ -90,10 +90,10 @@ type ReaderFactSource struct {
 	Description string
 }
 
-// Reader role vocabulary for conditional Reader applicability.
+// Reader role vocabulary shared with OAR bindings.
 const (
-	ReaderRoleCoordinator = "coordinator"
-	ReaderRoleWorker      = "worker"
+	ReaderRoleCoordinator = hostfact.RoleCoordinator
+	ReaderRoleWorker      = hostfact.RoleWorker
 )
 
 // ReaderApplicability specifies which Reader roles a binding applies to.
@@ -114,9 +114,6 @@ var validReaderCapturePoints = map[ReaderCapturePoint]bool{
 	ReaderCaptureRequestSnapshot:   true,
 	ReaderCaptureCatalogProjection: true,
 }
-
-// ReaderAbsenceSemantics specifies how an absent Reader observation behaves.
-type ReaderAbsenceSemantics = hostfact.AbsenceSemantics
 
 const (
 	ReaderAbsenceZeroDefault          = hostfact.AbsenceZeroDefault
@@ -168,7 +165,7 @@ type ReaderBindingRegistration struct {
 	Source        ReaderFactSource
 	Applicability ReaderApplicability
 	Capture       ReaderCapturePoint
-	Absence       ReaderAbsenceSemantics
+	Absence       hostfact.AbsenceSemantics
 	Authority     ReaderFactAuthority
 }
 
@@ -178,7 +175,7 @@ func NewReaderScalarBinding[T any](
 	source ReaderFactSource,
 	applicability ReaderApplicability,
 	capture ReaderCapturePoint,
-	absence ReaderAbsenceSemantics,
+	absence hostfact.AbsenceSemantics,
 	authority ReaderFactAuthority,
 ) ReaderBindingRegistration {
 	return ReaderBindingRegistration{
@@ -199,7 +196,7 @@ func NewReaderFamilyBinding[T any](
 	source ReaderFactSource,
 	applicability ReaderApplicability,
 	capture ReaderCapturePoint,
-	absence ReaderAbsenceSemantics,
+	absence hostfact.AbsenceSemantics,
 	authority ReaderFactAuthority,
 ) ReaderBindingRegistration {
 	return ReaderBindingRegistration{
@@ -746,24 +743,5 @@ func matchesReaderType(typ string, value any) bool {
 }
 
 func cloneReaderValue(value any) any {
-	switch v := value.(type) {
-	case []string:
-		if v == nil {
-			return []string(nil)
-		}
-		out := make([]string, len(v))
-		copy(out, v)
-		return out
-	case []map[string]any:
-		if v == nil {
-			return []map[string]any(nil)
-		}
-		out := make([]map[string]any, len(v))
-		for i, item := range v {
-			out[i] = maps.Clone(item)
-		}
-		return out
-	default:
-		return value
-	}
+	return hostfact.CloneValue(value)
 }

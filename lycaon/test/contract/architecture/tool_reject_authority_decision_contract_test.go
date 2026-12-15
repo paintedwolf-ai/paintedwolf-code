@@ -10,8 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -50,8 +50,8 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	readRej := tools.ValidateCapabilityPathAuthority(map[string]any{
 		"capability_request": map[string]any{"read_path": []any{controlPlaneFile}},
 	}, "/tmp/fixture-scratch", "/tmp/fixture-output")
-	if readRej == nil || readRej.Code.String() != isolation.CodeControlPlaneDenied {
-		t.Fatalf("ValidateCapabilityPathAuthority read_path = %+v, want %s", readRej, isolation.CodeControlPlaneDenied)
+	if readRej == nil || readRej.Code.String() != policycode.SandboxControlPlaneDenied.String() {
+		t.Fatalf("ValidateCapabilityPathAuthority read_path = %+v, want %s", readRej, policycode.SandboxControlPlaneDenied.String())
 	}
 	out = append(out, rejectinventory.Witness{
 		Tool: "command", Recipient: "coordinator", State: "control_plane_read_path",
@@ -63,8 +63,8 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	writeRej := tools.ValidateCapabilityPathAuthority(map[string]any{
 		"capability_request": map[string]any{"write_root": []any{controlPlaneFile}},
 	}, "/tmp/fixture-scratch", "/tmp/fixture-output")
-	if writeRej == nil || writeRej.Code.String() != isolation.CodeControlPlaneDenied {
-		t.Fatalf("ValidateCapabilityPathAuthority write_root = %+v, want %s", writeRej, isolation.CodeControlPlaneDenied)
+	if writeRej == nil || writeRej.Code.String() != policycode.SandboxControlPlaneDenied.String() {
+		t.Fatalf("ValidateCapabilityPathAuthority write_root = %+v, want %s", writeRej, policycode.SandboxControlPlaneDenied.String())
 	}
 	out = append(out, rejectinventory.Witness{
 		Tool: "command", Recipient: "coordinator", State: "control_plane_write_root",
@@ -206,7 +206,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 			t.Fatal("native reader did not handle its reviewed entry")
 		}
 		reject := toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code.String() != isolation.CodeControlPlaneDenied {
+		if reject == nil || reject.Code.String() != policycode.SandboxControlPlaneDenied.String() {
 			t.Fatalf("reviewed credential file: %v", err)
 		}
 		out = append(out, rejectinventory.Witness{Code: reject.Code.String(),
