@@ -90,7 +90,7 @@ func TestCompetingClaims(t *testing.T) {
 	}
 	var a, b bytes.Buffer
 	winner, loser := open("a", &a), open("b", &b)
-	if winner.generations["main"] != 1 || loser.generations["main"] != 1 {
+	if winner.store.generations["main"] != 1 || loser.store.generations["main"] != 1 {
 		t.Fatal("different bases")
 	}
 	claim := func(id string) string {
