@@ -209,12 +209,13 @@ func TestSecretCanaryNeverEchoedByAnyReferenceTool(t *testing.T) {
 	})
 	program.Runtime.Projector.SetManagedSecretGeneration(service.ScreeningGeneration)
 	program.Background.Output.SetCaptureProjector(program.Runtime.Projector)
-	recallSvc := recall.NewService(nil, t.TempDir())
-	recallSvc.SetRecordRegistry(recall.NewStockRecordRegistry(recall.RecordDomainAdapters{
+	recallSvc := recall.NewService(program.Database, program.Dir)
+	testutil.FailErr(t, "bind job.output", native.BindRecallDomainViews(recallSvc, native.DomainViewBindings{
 		JobOutput: (&command.CommandOutputTool{Registry: program.Background}).Run,
 	}))
-	recallSvc.SetRecordAuthorizer(func(_ context.Context, _ recall.CallerScope, view, operation string, _ map[string]any) error {
-		if view != "job.output" || operation != "command_output" {
+	recallSvc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
+	recallSvc.SetRecordOperationGate(func(_ context.Context, caller recall.Caller, view, op string, _ map[string]any) error {
+		if view != "job.output" || op != "command_output" || caller.SessionID != program.Session {
 			return toolrejection.New("RECALL_RECORD_FORBIDDEN", "record view denied")
 		}
 		return nil
@@ -364,8 +365,25 @@ func runCanaryHarnessCall(
 				"params": map[string]any{"handle": jobs[0].ProcessID, "cursor": float64(0)},
 			},
 		}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			tc.Turn.TurnOfferedToolNames = []string{"recall"}
+			tc.Turn.TurnRootCount = 1
+			tc.Turn.TurnRootCountKnown = true
+			tc.Turn.RecallViewGrants = map[string]bool{"job.output": true}
 			return executor.Invoke(ctx, "recall", args, tc)
 		})
+		testutil.FailErr(t, "recall job.output", err)
+		var env recall.Result
+		testutil.FailErr(t, "decode recall job.output", json.Unmarshal([]byte(out), &env))
+		if env.Record == nil || env.Record.View != "job.output" {
+			t.Fatalf("recall record = %+v, want view job.output", env.Record)
+		}
+		dataMap, ok := env.Record.Data.(map[string]any)
+		if !ok || dataMap["handle"] != jobs[0].ProcessID {
+			t.Fatalf("recall record data = %+v, want handle %q", env.Record.Data, jobs[0].ProcessID)
+		}
+		if outputText, _ := dataMap["output"].(string); strings.TrimSpace(outputText) == "" {
+			t.Fatalf("recall record data missing non-empty output: %+v", dataMap)
+		}
 	}
 	if err != nil && toolrejection.AsToolReject(err) == nil && !strings.HasPrefix(tool, "mcp_") {
 		t.Fatalf("%s (%s): %v", tool, call.scheme, err)
