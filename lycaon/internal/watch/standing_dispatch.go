@@ -94,7 +94,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 	if !allowed {
 		return disableWatchOnRevokedOwner(ctx, e, sw, run.RunID, now)
 	}
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		exists, busy, tErr := checkSessionTarget(ctx, e, projectID, sw.Target.SessionID)
 		if tErr != nil {
 			return tErr
@@ -143,7 +143,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 		publishWatchEventTx(ctx, e, tx, "watch_run.updated", projectID, "", sw.WatchID, runID, sw.Revision)
 		return commitStandingTx(e, tx)
 	}
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		okBudget, retryAt, bErr := reserveExistingChatHourlyBudgetTx(ctx, tx, sw.Target.SessionID, now)
 		if bErr != nil {
 			return bErr
@@ -155,7 +155,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 	}
 
 	targetSession := ""
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		targetSession = sw.Target.SessionID
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -412,7 +412,7 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 				run.GateSnapshot, run.WatchID); err != nil {
 				return err
 			}
-			if sw.Target.Kind == "new_chat" && strings.TrimSpace(sessionID) != "" {
+			if sw.Target.Kind == api.StandingWatchTargetKindNewChat && strings.TrimSpace(sessionID) != "" {
 				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET seen_at = NULL WHERE id = ?`, strings.TrimSpace(sessionID)); err != nil {
 					return err
 				}

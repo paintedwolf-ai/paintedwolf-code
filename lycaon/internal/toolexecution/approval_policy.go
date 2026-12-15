@@ -189,18 +189,19 @@ func nativePathTargetsFromArgs(tool string, args map[string]any) []hitl.NativePa
 	if tool == toolcontract.ToolCapturePage {
 		return capturePathTargets(args)
 	}
-	raw, present := args["path_targets"]
+	paths, present := toolcontract.CommandPathsFrom(args)
 	if !present {
 		return nil
 	}
 	targets := []hitl.NativePathTarget{}
-	groups, _ := raw.(map[string]any)
-	for _, direction := range []string{"read", "write"} {
-		paths, _ := groups[direction].([]any)
-		for _, item := range paths {
-			if path, _ := item.(string); path != "" {
-				targets = append(targets, hitl.NativePathTarget{Path: path, Write: direction == "write"})
-			}
+	for _, path := range paths.Reads {
+		if path != "" {
+			targets = append(targets, hitl.NativePathTarget{Path: path})
+		}
+	}
+	for _, path := range paths.Writes {
+		if path != "" {
+			targets = append(targets, hitl.NativePathTarget{Path: path, Write: true})
 		}
 	}
 	return targets

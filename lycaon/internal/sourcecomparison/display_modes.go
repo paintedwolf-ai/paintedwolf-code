@@ -30,5 +30,5 @@ func (spec displayModeSpec) hidden(row planRow) bool {
 	case api.SourceComparisonLineSideAfter:
 		return row.AfterLine == 0
 	}
-	return spec.Paired && row.Kind == "insert" && row.peer >= 0
+	return spec.Paired && row.Kind == api.SourceReaderRowKindInsert && row.peer >= 0
 }

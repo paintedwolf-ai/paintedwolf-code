@@ -95,7 +95,7 @@ func activityPresentationWith(declared activityDeclarations, input activityInput
 	receipt := input.receipt
 	readOnly := receipt.Lifecycle == nativemanifest.LifecycleReadOnly || hasActivityClass(receipt, toolcontract.CommandReadOnly)
 	mutation := hasActivityClass(receipt, toolcontract.CommandMutation)
-	reads := len(activityPaths(input.arguments, "read")) > 0
+	reads := len(activityPaths(input.arguments).Reads) > 0
 	entries := activityEntries(declared, input)
 	match := func(stage func(string) bool) (activityRule, bool) {
 		for _, entry := range entries {
@@ -115,7 +115,7 @@ func activityPresentationWith(declared activityDeclarations, input activityInput
 			return rule
 		}
 		rule := ruleOf(defaults[nativemanifest.ActivityDefaultMutation])
-		if len(activityPaths(input.arguments, "write")) == 0 {
+		if len(activityPaths(input.arguments).Writes) == 0 {
 			// A producer whose only mutation is its redirect supports the write that names the file.
 			rule.role = nativemanifest.ActivityRoleSupport
 		}
@@ -161,21 +161,14 @@ func stringArgument(arguments map[string]any, name string) string {
 	return value
 }
 
-func activityPaths(arguments map[string]any, role string) []string {
-	targets, _ := arguments["path_targets"].(map[string]any)
-	paths, _ := targets[role].([]any)
-	result := make([]string, 0, len(paths))
-	for _, path := range paths {
-		if value, ok := path.(string); ok {
-			result = append(result, value)
-		}
-	}
-	if len(result) == 0 && role == "read" {
+func activityPaths(arguments map[string]any) toolcontract.CommandPaths {
+	paths, _ := toolcontract.CommandPathsFrom(arguments)
+	if len(paths.Reads) == 0 {
 		if path := stringArgument(arguments, "path"); path != "" {
-			result = append(result, path)
+			paths.Reads = []string{path}
 		}
 	}
-	return result
+	return paths
 }
 
 func activitySubjectForRule(input activityInput, rule activityRule) string {
@@ -209,8 +202,9 @@ func activitySubjectForRule(input activityInput, rule activityRule) string {
 			return boundedActivityText(command)
 		}
 	}
-	for _, role := range []string{"write", "read"} {
-		if paths := activityPaths(input.arguments, role); len(paths) > 0 {
+	targets := activityPaths(input.arguments)
+	for _, paths := range [][]string{targets.Writes, targets.Reads} {
+		if len(paths) > 0 {
 			return boundedActivityText(pathSummary(paths))
 		}
 	}
@@ -234,7 +228,7 @@ func summarizeActivitySubject(input activityInput) (string, bool) {
 	if focus == "" {
 		focus = stringArgument(input.arguments, "task")
 	}
-	reads := activityPaths(input.arguments, "read")
+	reads := activityPaths(input.arguments).Reads
 	switch {
 	case len(reads) > 0 && focus != "":
 		return boundedActivityText(fmt.Sprintf("%s — %s", pathSummary(reads), focus)), true
@@ -249,7 +243,7 @@ func summarizeActivitySubject(input activityInput) (string, bool) {
 // Survey subjects lead with the mapped path and the requested bundle.
 func surveyActivitySubject(input activityInput) (string, bool) {
 	bundle := stringArgument(input.arguments, "bundle")
-	reads := activityPaths(input.arguments, "read")
+	reads := activityPaths(input.arguments).Reads
 	switch {
 	case len(reads) > 0 && bundle != "":
 		return boundedActivityText(fmt.Sprintf("%s · %s", pathSummary(reads), bundle)), true
