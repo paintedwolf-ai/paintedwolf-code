@@ -115,6 +115,12 @@ func (l *promptContext) coordinatorToolsForTurn(
 		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
 	}
 	all := l.Deps.Policy.ListForPrompt(listCtx, sess, profileID)
+	if st != nil {
+		st.recallViewGrants, st.recallViewDenies, st.recallRecordOnly, st.recallExplicitlyDenied =
+			toolpolicy.RecallViewPolicy(listCtx, l.Deps.Policy, sess, profileID)
+		st.turnRootCount = l.projectRootCount(ctx, sess)
+		st.turnRootCountKnown = true
+	}
 	if frame.Machine.Compiled() {
 		all = tools.HideSkillsReadWhenEmpty(all, frame.Machine.SkillCount)
 	}

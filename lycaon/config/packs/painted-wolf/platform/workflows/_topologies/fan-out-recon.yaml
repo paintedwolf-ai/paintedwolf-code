@@ -6,6 +6,6 @@ fan_out:
   subtasks:
     - "List top-level packages and build files"
     - "Find test entrypoints and CI config"
-    - "Use `summarize` on src/ and report layout and main modules"
+    - "Map src/ and report layout and main modules"
   max_workers: 5
   aggregation: merge

@@ -207,7 +207,15 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 		{"verify-only", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"verify", "recall"}, nil, nil, skillsByName("prepare-a-release"), 1, true, false, false, ""},
 		{"readonly-worker-branch", "implement", api.SessionPostureSpec, roProfiles, []string{"command", "recall", "complete_leg"}, nil, map[string]map[string]any{"command": narrowRoCmd}, nil, 1, true, true, false, ""},
 		{"web-search-without-fetch", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"web_search", "recall"}, nil, nil, nil, 1, true, false, true, ""},
-		{"scan-summary-without-query", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"scan_summary", "recall"}, nil, nil, nil, 1, true, false, false, ""},
+		{"scan-summary-without-findings", prompts.CoordinatorProfileID, api.SessionPostureBuild, withRecallViews(stock.Profiles, prompts.CoordinatorProfileID, []string{"scan.summary"}, []string{"scan.list", "scan.findings", "scan.compare"}), []string{"recall"}, nil, nil, nil, 1, true, false, false, ""},
+		{"scan-list-only", prompts.CoordinatorProfileID, api.SessionPostureBuild, withRecallViews(stock.Profiles, prompts.CoordinatorProfileID, []string{"scan.list"}, []string{"scan.summary", "scan.findings", "scan.compare"}), []string{"recall"}, nil, nil, nil, 1, true, false, false, ""},
+		{"scan-findings-only", "explore_readonly", api.SessionPostureBuild, withRecallViews(stock.Profiles, "explore_readonly", []string{"scan.findings"}, []string{"scan.list", "scan.summary", "scan.compare"}), []string{"recall"}, nil, nil, nil, 1, true, false, false, ""},
+		{"scan-without-compare", prompts.CoordinatorProfileID, api.SessionPostureBuild, withRecallViews(stock.Profiles, prompts.CoordinatorProfileID, []string{"scan.list", "scan.summary", "scan.findings"}, []string{"scan.compare"}), []string{"recall"}, nil, nil, nil, 1, true, false, false, ""},
+		{"scan-zero-roots", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"recall"}, nil, nil, nil, 0, false, false, false, ""},
+		{"scan-deferred-recall", "explore_readonly", api.SessionPostureBuild, stock.Profiles, []string{"request_tools"}, []string{"recall"}, nil, nil, 1, true, false, false, ""},
+		{"scan-request-tools-recall-denied", "explore_readonly", api.SessionPostureBuild, withRecallViews(stock.Profiles, "explore_readonly", nil, []string{"scan.list", "scan.summary", "scan.findings", "scan.compare"}), []string{"request_tools"}, []string{"command"}, nil, nil, 1, true, false, false, ""},
+		{"scan-request-tools-generic-only", "explore_readonly", api.SessionPostureBuild, withRecallViews(stock.Profiles, "explore_readonly", nil, []string{"scan.list", "scan.summary", "scan.findings", "scan.compare"}), []string{"request_tools"}, []string{"recall"}, nil, nil, 1, true, false, false, ""},
+		{"scan-request-tools-rootless-deferred", "explore_readonly", api.SessionPostureBuild, stock.Profiles, []string{"request_tools"}, []string{"recall"}, nil, nil, 0, false, false, false, ""},
 		{"terminal-open-without-command", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"terminal_open", "secret_generate", "secret_list", "ask_user"}, nil, nil, skillsByName("use-secrets-without-reading-them"), 1, true, false, false, ""},
 		{"browser-without-command-stop", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command", "page_open", "page_snapshot", "page_act", "page_close", "capture_page", "measure_page", "render_view", "view_image", "view_video", "wait"}, nil, nil, nil, 1, true, false, false, ""},
 		{"container-cmd-no-socks-or-writeroot", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command", "recall"}, nil, map[string]map[string]any{"command": narrowContainerCmd}, skillsByName("work-with-containers", "inspect-a-kafka-topic"), 1, true, false, false, ""},
@@ -274,4 +282,33 @@ func cloneSchemaValue(v any) any {
 	default:
 		return v
 	}
+}
+
+func withRecallViews(base []sandbox.ToolProfile, profileID string, grants, denies []string) []sandbox.ToolProfile {
+	out := make([]sandbox.ToolProfile, len(base))
+	for i, p := range base {
+		if p.ID != profileID {
+			out[i] = p
+			continue
+		}
+		cp := p
+		cp.RecallViewGrants = make(map[string]bool, len(p.RecallViewGrants)+len(grants))
+		for k, v := range p.RecallViewGrants {
+			cp.RecallViewGrants[k] = v
+		}
+		cp.RecallViewDenies = make(map[string]bool, len(p.RecallViewDenies)+len(denies))
+		for k, v := range p.RecallViewDenies {
+			cp.RecallViewDenies[k] = v
+		}
+		for _, v := range grants {
+			cp.RecallViewGrants[v] = true
+			delete(cp.RecallViewDenies, v)
+		}
+		for _, v := range denies {
+			cp.RecallViewDenies[v] = true
+			delete(cp.RecallViewGrants, v)
+		}
+		out[i] = cp
+	}
+	return out
 }

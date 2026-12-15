@@ -23,13 +23,6 @@
     "title": "Terminal session"
   },
   {
-    "tool": "held_result",
-    "args": {
-      "handle": "held-2"
-    },
-    "title": "Held tool call"
-  },
-  {
     "tool": "preview_overlay",
     "args": {
       "overlay_id": "job",
@@ -52,24 +45,6 @@
       "answer": "Use local data"
     },
     "title": "Use local data"
-  },
-  {
-    "tool": "scan_summary",
-    "args": {
-      "scan_ids": [
-        "one",
-        "two"
-      ]
-    },
-    "title": "Scan results"
-  },
-  {
-    "tool": "scan_compare",
-    "args": {
-      "old_scan_id": "old",
-      "new_scan_id": "new"
-    },
-    "title": "Baseline → current scan"
   },
   {
     "tool": "command",

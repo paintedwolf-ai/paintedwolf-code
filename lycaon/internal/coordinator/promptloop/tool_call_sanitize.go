@@ -3,6 +3,7 @@ package promptloop
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -111,7 +112,21 @@ func offeredToolNames(metas []tools.ToolMeta) []string {
 
 // requestReach is this turn's frozen request.
 func (st *promptLoopTurnState) requestReach() toolreach.Request {
-	return toolreach.Freeze(st.offeredToolNames, st.turnToolPlan).WithProgramTable(st.turnPrograms).WithSchemas(st.offeredToolSchemas)
+	allowed := map[string]bool{}
+	if !st.recallExplicitlyDenied {
+		for view, ok := range st.recallViewGrants {
+			if ok && !st.recallViewDenies[view] {
+				if view != "held.call" && (!st.turnRootCountKnown || st.turnRootCount <= 0) {
+					continue
+				}
+				allowed[view] = true
+			}
+		}
+	}
+	return toolreach.Freeze(st.offeredToolNames, st.turnToolPlan).
+		WithProgramTable(st.turnPrograms).
+		WithSchemas(st.offeredToolSchemas).
+		WithRecallViews(allowed)
 }
 
 // deferredToolNames are the tools the frozen plan can load onto a later request.
@@ -125,9 +140,13 @@ func (st *promptLoopTurnState) deferredToolNames() []string {
 func (st *promptLoopTurnState) stampOfferedToolNames(metas []tools.ToolMeta) {
 	if st != nil {
 		st.offeredToolNames = offeredToolNames(metas)
+		st.turnRecallViews = nil
 		st.offeredToolSchemas = make(map[string]map[string]any, len(metas))
 		for _, meta := range metas {
 			st.offeredToolSchemas[meta.Name] = jsonvalue.CloneMap(meta.ArgsSchema)
+			if meta.Name == "recall" && len(meta.RecallViews) > 0 {
+				st.turnRecallViews = slices.Clone(meta.RecallViews)
+			}
 		}
 	}
 }

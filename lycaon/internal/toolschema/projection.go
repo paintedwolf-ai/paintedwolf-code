@@ -173,6 +173,24 @@ func findFieldSchemas(node map[string]any, prefix, target string, depth int) []m
 	return out
 }
 
+// ProjectRecallRecordOnlySchema narrows a recall argument schema to record-only
+// mode by retaining only the record selector property and removing query/history/widen.
+func ProjectRecallRecordOnlySchema(schema map[string]any) map[string]any {
+	if schema == nil {
+		return nil
+	}
+	out := cloneSchemaMap(schema)
+	props, _ := out["properties"].(map[string]any)
+	recordProp, hasRecord := props["record"]
+	if !hasRecord {
+		return out
+	}
+	out["properties"] = map[string]any{"record": recordProp}
+	out["required"] = []any{"record"}
+	out["additionalProperties"] = false
+	return out
+}
+
 func cloneSchemaMap(in map[string]any) map[string]any {
 	if in == nil {
 		return nil

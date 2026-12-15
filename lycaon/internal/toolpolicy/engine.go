@@ -26,6 +26,37 @@ type Engine interface {
 	EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error
 }
 
+// OperationVisibility reports whether a tool passes host visibility checks
+// without emitting a synthetic tool.rejected occurrence.
+type OperationVisibility interface {
+	IsOperationVisible(ctx context.Context, sess *api.Session, toolName string) bool
+}
+
+// IsOperationVisible evaluates side-effect-free operation visibility on eng.
+// Fails closed if eng is nil or does not implement OperationVisibility.
+func IsOperationVisible(ctx context.Context, eng Engine, sess *api.Session, toolName string) bool {
+	vis, ok := eng.(OperationVisibility)
+	if !ok || vis == nil {
+		return false
+	}
+	return vis.IsOperationVisible(ctx, sess, toolName)
+}
+
+// RecallPolicyProvider exposes translated per-view recall grants/denies and
+// record-only projection for the active session profile.
+type RecallPolicyProvider interface {
+	RecallViewPolicy(ctx context.Context, sess *api.Session, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool)
+}
+
+// RecallViewPolicy resolves translated recall view policy from eng when supported.
+func RecallViewPolicy(ctx context.Context, eng Engine, sess *api.Session, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool) {
+	prov, ok := eng.(RecallPolicyProvider)
+	if !ok || prov == nil {
+		return nil, nil, false, false
+	}
+	return prov.RecallViewPolicy(ctx, sess, profileID)
+}
+
 // RuleEvaluator evaluates scaffold rules before tool execution.
 type RuleEvaluator interface {
 	Evaluate(ctx context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error)
@@ -109,9 +140,40 @@ func (e *engine) ListForPrompt(ctx context.Context, sess *api.Session, profileID
 		if err != nil || (outcome != nil && !outcome.Allowed) {
 			continue
 		}
+		if meta.Name == "recall" && len(meta.RecallViews) > 0 {
+			viewOps := sandbox.KnownRecallViewOperations()
+			filteredViews := make([]string, 0, len(meta.RecallViews))
+			for _, view := range meta.RecallViews {
+				if op := viewOps[view]; op != "" {
+					_, opOutcome, opErr := e.checkInvocation(ctx, sess, op, nil, facts)
+					if opErr != nil || (opOutcome != nil && !opOutcome.Allowed) {
+						continue
+					}
+				}
+				filteredViews = append(filteredViews, view)
+			}
+			meta.RecallViews = filteredViews
+			if len(filteredViews) == 0 && isRecordOnlyRecallSchema(meta.ArgsSchema) {
+				continue
+			}
+		}
 		out = append(out, meta)
 	}
 	return out
+}
+
+func isRecordOnlyRecallSchema(schema map[string]any) bool {
+	if schema == nil {
+		return false
+	}
+	props, ok := schema["properties"].(map[string]any)
+	if !ok {
+		return false
+	}
+	_, hasRecord := props["record"]
+	_, hasQuery := props["query"]
+	_, hasHistory := props["history"]
+	return hasRecord && !hasQuery && !hasHistory
 }
 
 func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
@@ -123,6 +185,34 @@ func (e *engine) EvaluateInvoke(ctx context.Context, sess *api.Session, toolName
 		return e.rejectRuleOutcome(ctx, sess, toolName, args, evalCtx, *outcome)
 	}
 	return nil
+}
+
+func (e *engine) IsOperationVisible(ctx context.Context, sess *api.Session, toolName string) bool {
+	if e == nil || sess == nil {
+		return false
+	}
+	_, outcome, err := e.checkInvocation(ctx, sess, toolName, nil, func() (policyFacts, error) {
+		return capturePolicyFacts(ctx, e.deps, sess)
+	})
+	return err == nil && (outcome == nil || outcome.Allowed)
+}
+
+// RecallViewPolicy resolves the profile's translated recall view grants/denies,
+// record-only flag, and whole-successor denial in the session's scoped context.
+func (e *engine) RecallViewPolicy(ctx context.Context, sess *api.Session, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool) {
+	if e == nil || e.deps.ToolLister == nil || strings.TrimSpace(profileID) == "" {
+		return nil, nil, false, false
+	}
+	if sess != nil && strings.TrimSpace(sess.ID) != "" {
+		ctx = sandbox.WithSessionID(ctx, sess.ID)
+	}
+	source, ok := e.deps.ToolLister.(interface {
+		RecallViewPolicy(context.Context, string) (map[string]bool, map[string]bool, bool, bool)
+	})
+	if !ok {
+		return nil, nil, false, false
+	}
+	return source.RecallViewPolicy(ctx, profileID)
 }
 
 // Listing asks the same host requirements without inventing a tool.rejected occurrence.
