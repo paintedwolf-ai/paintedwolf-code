@@ -995,8 +995,23 @@ func runCI03WideDirStreamingSubtest(t *testing.T) {
 }
 
 func runCI03FailedAliasLookupSubtest(t *testing.T) {
+	// Probe mode-0 directory enforcement outside the watched tree so the probe
+	// never mutates rootDir.
+	probeDir := filepath.Join(t.TempDir(), "permprobe")
+	testutil.FailErr(t, "mkdir permprobe", os.Mkdir(probeDir, 0o700))
+	testutil.FailErr(t, "chmod 0 permprobe", os.Chmod(probeDir, 0))
+	_, permErr := os.ReadDir(probeDir)
+	_ = os.Chmod(probeDir, 0o700)
+	if !errors.Is(permErr, os.ErrPermission) {
+		t.Skip("test identity bypasses mode-0 directory permissions")
+	}
+
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
+	// Controlled registration and explicit events isolate this deterministic
+	// alias-lookup failure control from competing native watcher events that
+	// could widen or supersede the targeted "aliasdir/.ENV" scope.
+	files.index.register = func(string) func() { return func() {} }
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 34}
 	}
@@ -1012,20 +1027,15 @@ func runCI03FailedAliasLookupSubtest(t *testing.T) {
 	testutil.FailErr(t, "rename to .ENV", os.Rename(filepath.Join(subDir, ".env"), filepath.Join(subDir, ".ENV")))
 	testutil.FailErr(t, "write .ENV", os.WriteFile(filepath.Join(subDir, ".ENV"), []byte("TOKEN=alias-upper-2222\n"), 0o600))
 
-	probeDir := filepath.Join(rootDir, "permprobe")
-	testutil.FailErr(t, "mkdir permprobe", os.Mkdir(probeDir, 0o700))
-	testutil.FailErr(t, "chmod 0 permprobe", os.Chmod(probeDir, 0))
-	_, permErr := os.ReadDir(probeDir)
-	_ = os.Chmod(probeDir, 0o700)
-	_ = os.Remove(probeDir)
-	if !errors.Is(permErr, os.ErrPermission) {
-		t.Skip("test identity bypasses mode-0 directory permissions")
-	}
-
 	var deniedOnce atomic.Bool
+	var chmodErrMu sync.Mutex
+	var chmodErr error
 	files.index.onAnchoredHook = func(stage, rel string) {
 		if stage == "before_alias_lookup" && rel == "aliasdir/.env" && deniedOnce.CompareAndSwap(false, true) {
-			_ = os.Chmod(subDir, 0)
+			err := os.Chmod(subDir, 0)
+			chmodErrMu.Lock()
+			chmodErr = err
+			chmodErrMu.Unlock()
 		}
 	}
 	t.Cleanup(func() { _ = os.Chmod(subDir, 0o700) })
@@ -1037,15 +1047,23 @@ func runCI03FailedAliasLookupSubtest(t *testing.T) {
 		Changes:    []repochange.WorktreeChange{{Path: "aliasdir/.ENV", Kind: repochange.WorktreeChangeStructural}},
 	})
 	err := awaitCredentials(t.Context(), files)
+	if !deniedOnce.Load() {
+		t.Fatalf("failed alias lookup hook was never invoked for aliasdir/.env (await err = %v)", err)
+	}
+	chmodErrMu.Lock()
+	gotChmodErr := chmodErr
+	chmodErrMu.Unlock()
+	testutil.FailErr(t, "chmod aliasdir 0 in before_alias_lookup hook", gotChmodErr)
 	var issue *projectroot.CoverageIssue
 	if !errors.As(err, &issue) || issue.Reason != projectroot.CoverageReasonPermissionDenied {
 		t.Fatalf("failed alias lookup error = %v, want CoverageIssue(permission_denied)", err)
 	}
 	files.index.mu.Lock()
 	stillKnown := files.index.roots[credentialRootKey("proj-1", "r1")].known["aliasdir/.env"]
+	hasUpperBeforeRecovery := files.index.roots[credentialRootKey("proj-1", "r1")].known["aliasdir/.ENV"]
 	files.index.mu.Unlock()
-	if !stillKnown {
-		t.Fatal("failed alias lookup prematurely retired committed known path")
+	if !stillKnown || hasUpperBeforeRecovery {
+		t.Fatalf("committed known membership changed on failed alias lookup: aliasdir/.env=%v aliasdir/.ENV=%v, want true/false", stillKnown, hasUpperBeforeRecovery)
 	}
 
 	testutil.FailErr(t, "restore aliasdir mode", os.Chmod(subDir, 0o700))
@@ -1057,6 +1075,18 @@ func runCI03FailedAliasLookupSubtest(t *testing.T) {
 	files.index.mu.Unlock()
 	if hasLower || !hasUpper {
 		t.Fatalf("known after recovery: aliasdir/.env=%v aliasdir/.ENV=%v, want false/true", hasLower, hasUpper)
+	}
+	var sawUpper, sawInitialActive bool
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == "alias-upper-2222" && !v.Retired {
+			sawUpper = true
+		}
+		if v.Secret() == "alias-initial-1111" && !v.Retired {
+			sawInitialActive = true
+		}
+	}
+	if !sawUpper || sawInitialActive {
+		t.Fatalf("harvest after alias recovery: sawUpper=%v sawInitialActive=%v, want true/false", sawUpper, sawInitialActive)
 	}
 }
 
