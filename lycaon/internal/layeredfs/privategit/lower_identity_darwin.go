@@ -1,4 +1,4 @@
-//go:build darwin || linux
+//go:build darwin
 
 package privategit
 
@@ -11,10 +11,10 @@ import (
 
 func fillLowerIdentity(le *layeredfs.LowerEntry, info fs.FileInfo) {
 	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
-		le.Dev = uint64(st.Dev) //nolint:unconvert // Dev is int32 on darwin
+		le.Dev = uint64(st.Dev)
 		le.Ino = st.Ino
 		le.UID = st.Uid
 		le.GID = st.Gid
-		le.Nlink = uint32(st.Nlink) //nolint:unconvert,gosec // Nlink is uint16 on darwin and fits 32 bits everywhere.
+		le.Nlink = uint32(st.Nlink)
 	}
 }

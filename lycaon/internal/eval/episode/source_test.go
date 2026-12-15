@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -65,34 +66,57 @@ func TestDeliveryRejectsSymlinksAndUsesApplicationScope(t *testing.T) {
 }
 
 func TestGitIndexIdentityMatchesRetainedBytes(t *testing.T) {
-	capture, root, delivery := t.TempDir(), t.TempDir(), t.TempDir()
-	database := testdbfixture.OpenPath(t, filepath.Join(capture, "store.db"))
-	snapshots := sourcesnapshot.New(database, sourceblob.New(filepath.Join(capture, "content")), filepath.Join(capture, "observations.db"),
-		backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{backgroundwork.ResourceIO: {Total: 1}}))
-	t.Cleanup(func() { testutil.FailErr(t, "close snapshots", snapshots.Close()) })
-	body := []byte("LIMIT = 3\n")
-	for _, dir := range []string{root, delivery} {
-		testutil.FailErr(t, "write git source", os.WriteFile(filepath.Join(dir, "app.py"), body, 0o600))
+	watchedIdentity := "hashed"
+	if repochange.PlatformBarrierOrdered {
+		watchedIdentity = "index"
 	}
-	gittest.InitCommit(t, root, "source")
-	snapshot, err := snapshots.Ensure(t.Context(), sourcesnapshot.Request{Roots: []sourcesnapshot.Root{{Path: root}}})
-	testutil.FailErr(t, "capture git index", err)
-	var indexed int
-	testutil.FailErr(t, "count index identities", database.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_snapshot_roots r JOIN source_manifest_layout l ON l.manifest_id=r.manifest_id JOIN source_manifest_entries e ON e.chunk_id=l.chunk_id WHERE r.snapshot_id=? AND e.identity='index'`, snapshot.ID).Scan(&indexed))
-	if indexed != 1 {
-		t.Fatalf("index identities: got %d", indexed)
-	}
-	_, err = database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
-	testutil.FailErr(t, "checkpoint git snapshot", err)
-	facts := Evidence{}
-	testutil.FailErr(t, "compare retained git files", facts.ReadSources(t.Context(), capture, delivery))
-	if !facts.Snapshots[snapshot.ID].MatchesDelivered {
-		t.Fatal("equal git blob rejected")
-	}
-	testutil.FailErr(t, "change delivered git file", os.WriteFile(filepath.Join(delivery, "app.py"), []byte("LIMIT = 8\n"), 0o600))
-	testutil.FailErr(t, "compare changed git files", facts.ReadSources(t.Context(), capture, delivery))
-	if facts.Snapshots[snapshot.ID].MatchesDelivered {
-		t.Fatal("different git blob accepted")
+	for _, tc := range []struct {
+		name         string
+		unwatched    bool
+		wantIdentity string
+	}{
+		{name: "unwatched_git_index", unwatched: true, wantIdentity: "index"},
+		{name: "watched_platform_default", unwatched: false, wantIdentity: watchedIdentity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capture, root, delivery := t.TempDir(), t.TempDir(), t.TempDir()
+			database := testdbfixture.OpenPath(t, filepath.Join(capture, "store.db"))
+			snapshots := sourcesnapshot.New(database, sourceblob.New(filepath.Join(capture, "content")), filepath.Join(capture, "observations.db"),
+				backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{backgroundwork.ResourceIO: {Total: 1}}))
+			t.Cleanup(func() { testutil.FailErr(t, "close snapshots", snapshots.Close()) })
+			body := []byte("LIMIT = 3\n")
+			for _, dir := range []string{root, delivery} {
+				testutil.FailErr(t, "write git source", os.WriteFile(filepath.Join(dir, "app.py"), body, 0o600))
+			}
+			gittest.InitCommit(t, root, "source")
+			snapshot, err := snapshots.Ensure(t.Context(), sourcesnapshot.Request{
+				Roots:     []sourcesnapshot.Root{{Path: root}},
+				Unwatched: tc.unwatched,
+			})
+			testutil.FailErr(t, "capture git snapshot", err)
+			if snapshot.Quality != sourcesnapshot.CaptureExact {
+				t.Fatalf("snapshot quality = %q, want %q", snapshot.Quality, sourcesnapshot.CaptureExact)
+			}
+			var count int
+			testutil.FailErr(t, "count retained entry identities", database.QueryRowContext(t.Context(),
+				`SELECT COUNT(*) FROM source_snapshot_roots r JOIN source_manifest_layout l ON l.manifest_id=r.manifest_id JOIN source_manifest_entries e ON e.chunk_id=l.chunk_id WHERE r.snapshot_id=? AND e.identity=?`,
+				snapshot.ID, tc.wantIdentity).Scan(&count))
+			if count != 1 {
+				t.Fatalf("retained %q identities: got %d, want 1", tc.wantIdentity, count)
+			}
+			_, err = database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
+			testutil.FailErr(t, "checkpoint git snapshot", err)
+			facts := Evidence{}
+			testutil.FailErr(t, "compare retained git files", facts.ReadSources(t.Context(), capture, delivery))
+			if !facts.Snapshots[snapshot.ID].MatchesDelivered {
+				t.Fatalf("equal git delivery rejected for %q identity", tc.wantIdentity)
+			}
+			testutil.FailErr(t, "change delivered git file", os.WriteFile(filepath.Join(delivery, "app.py"), []byte("LIMIT = 8\n"), 0o600))
+			testutil.FailErr(t, "compare changed git files", facts.ReadSources(t.Context(), capture, delivery))
+			if facts.Snapshots[snapshot.ID].MatchesDelivered {
+				t.Fatalf("different git delivery accepted for %q identity", tc.wantIdentity)
+			}
+		})
 	}
 }
 

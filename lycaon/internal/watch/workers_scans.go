@@ -14,12 +14,16 @@ import (
 
 // WorkerWatchStateSnapshot provides initial reconciliation facts for coordinator worker and scan watches.
 type WorkerWatchStateSnapshot struct {
-	OpenDecisions         []OpenWorkerDecisionFact
-	SettledWorkers        []SettledWorkerFact
-	AllWorkersIdle        bool
-	HasWorkerCycle        bool
-	OverlayPromotePending bool
-	CompletedScans        []ScanDoneFact
+	OpenDecisions            []OpenWorkerDecisionFact
+	SettledWorkers           []SettledWorkerFact
+	AllWorkersIdle           bool
+	HasWorkerCycle           bool
+	OverlayPromotePending    bool
+	WholeSetInterruptReason  string
+	WholeSetInterruptHandles []string
+	ParentGeneration         int64
+	HasParentGeneration      bool
+	CompletedScans           []ScanDoneFact
 }
 
 // OpenWorkerDecisionFact describes an already-open worker decision at registration time.
@@ -47,15 +51,20 @@ type ScanDoneFact struct {
 
 // WorkerWatchEvent describes a live worker lifecycle event delivered to a coordinator session.
 type WorkerWatchEvent struct {
-	Kind                  string
-	WorkerHandle          string
-	JobID                 string
-	Outcome               string
-	Status                string
-	Summary               string
-	OccurrenceID          string
-	AllWorkersIdle        bool
-	OverlayPromotePending bool
+	Kind                     string
+	WorkerHandle             string
+	JobID                    string
+	Outcome                  string
+	Status                   string
+	Summary                  string
+	OccurrenceID             string
+	AllWorkersIdle           bool
+	OverlayPromotePending    bool
+	WholeSetUnknown          bool
+	WholeSetInterruptReason  string
+	WholeSetInterruptHandles []string
+	ParentGeneration         int64
+	HasParentGeneration      bool
 }
 
 // CoordinatorStateLookup resolves initial snapshot facts for coordinator watches on registration.
@@ -82,29 +91,43 @@ func levelEpisodeCursorKey(kind string, altIdx int) string {
 }
 
 func needsCoordinatorFacts(conditions []awaitstore.Condition) bool {
-	needsSnapshot := false
 	for _, cond := range conditions {
 		switch cond.Kind {
-		case "worker_decision_needed", "worker_failed", "next_worker_done", "all_workers_idle", "overlay_promote_pending", "scan_done":
-			needsSnapshot = true
+		case "all_workers_idle", "worker_decision_needed", "worker_failed", "next_worker_done", "overlay_promote_pending", "scan_done":
+			return true
 		}
 	}
-	return needsSnapshot
+	return false
 }
 
-func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req RegisterRequest) ([]MatchInput, map[string]string, error) {
+func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req RegisterRequest) ([]MatchInput, map[string]string, *awaitstore.ParentGenerationGuard, error) {
 	if req.Owner.Kind != OwnerSession {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	if !needsCoordinatorFacts(req.Conditions) {
-		return nil, nil, nil
+		return nil, nil, nil, nil
+	}
+	watchesAllWorkersIdle := false
+	for _, cond := range req.Conditions {
+		if cond.Kind == "all_workers_idle" {
+			watchesAllWorkersIdle = true
+			break
+		}
 	}
 	snap, ok, err := lookupCoordinatorState(s, ctx, req.Owner.SessionID)
 	if err != nil || !ok {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	var guard *awaitstore.ParentGenerationGuard
+	if watchesAllWorkersIdle && snap.HasParentGeneration && strings.TrimSpace(req.Owner.SessionID) != "" {
+		guard = &awaitstore.ParentGenerationGuard{
+			ParentSessionID: strings.TrimSpace(req.Owner.SessionID),
+			Expected:        snap.ParentGeneration,
+		}
 	}
 
-	return coordinatorSnapshotMatches(req, snap, false)
+	matches, cursors, err := coordinatorSnapshotMatches(req, snap, false)
+	return matches, cursors, guard, err
 }
 
 func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapshot, replay bool) ([]MatchInput, map[string]string, error) {
@@ -206,15 +229,11 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 				}
 			}
 		case "all_workers_idle":
-			if snap.HasWorkerCycle && snap.AllWorkersIdle {
-				cursors[levelArmedCursorKey("all_workers_idle", altIdx)] = "false"
-				cursors[levelEpisodeCursorKey("all_workers_idle", altIdx)] = "1"
-				out = append(out, MatchInput{
-					SourceKind:   "all_workers_idle",
-					OccurrenceID: fmt.Sprintf("all_workers_idle:%d:ep1", altIdx),
-					Outcome:      "satisfied",
-					Evidence:     map[string]any{"kind": "all_workers_idle"},
-				})
+			if match, matchCursors, ok := initialAllWorkersIdleMatch(req.Owner.SessionID, snap, altIdx); ok {
+				for k, v := range matchCursors {
+					cursors[k] = v
+				}
+				out = append(out, match)
 				if !req.Repeat {
 					return out, cursors, nil
 				}
@@ -388,7 +407,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					}
 				}
 			case "all_workers_idle":
-				ok, err := evaluateLevelCondition(s, ctx, reg, altIdx, "all_workers_idle", ev.AllWorkersIdle)
+				ok, err := evaluateAllWorkersIdleEvent(s, ctx, owner, reg, altIdx, ev)
 				if err != nil {
 					return claimed, err
 				}

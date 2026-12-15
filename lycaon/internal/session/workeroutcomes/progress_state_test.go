@@ -135,6 +135,20 @@ func (l *liveCountsLedger) ListBySession(_ context.Context, projectID, sessionID
 	return selected, nil
 }
 
+func (l *liveCountsLedger) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+
+func (l *liveCountsLedger) Get(id string) (*api.WorkerTask, bool) {
+	for i := range l.tasks {
+		if l.tasks[i].ID == id {
+			t := l.tasks[i]
+			return &t, true
+		}
+	}
+	return nil, false
+}
+
 type liveCountsBatch map[string]any
 
 func (b liveCountsBatch) ScaffoldVarsForSession(context.Context, string) (map[string]any, error) {

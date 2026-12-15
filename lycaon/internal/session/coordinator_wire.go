@@ -26,6 +26,9 @@ func (m *Host) SetWebResearchConfig(cfg *webresearch.ConfigStore) {
 	}
 	m.Coordinator.Context.WebResearch = cfg
 	m.Coordinator.Assembly.WebResearch = cfg
+	m.Coordinator.Loading.SetWebSearchEnabled(func() bool {
+		return cfg == nil || cfg.SearchEnabled()
+	})
 
 }
 
@@ -106,6 +109,7 @@ func bindCoordinatorRuntime(m *Host, store *sessionstore.Repositories) {
 	m.Coordinator.Nudges.SetSurface(runtime)
 	m.ReaderFacts.Bind(m.Coordinator.Context.WebSearchEnabled, m.Coordinator.Context.AllowedAgents)
 	m.Coordinator.Guidance.SetRequestReader(m.Coordinator.Context.NextRequestReader)
+	m.Coordinator.Guidance.SetCanResumeWait(runtime.CoordinatorLoop().Waits.HasInterruptedWait)
 	m.Workers.SetRequestReader(m.Coordinator.Context.NextRequestReader)
 	m.Coordinator.Guards.SetSurface(runtime)
 	m.Coordinator.Batch.SetLoop(runtime.CoordinatorLoop().Waits)

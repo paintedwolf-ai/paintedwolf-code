@@ -10,11 +10,23 @@ import (
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// RecoveredWaitFailure describes a recoverable host failure surfaced when a
+// recovered whole-set wait exhausts bounded rechecks without a known reading.
+type RecoveredWaitFailure struct {
+	SessionID string
+	ProjectID string
+	LeaseID   string
+	Condition awaitstore.Condition
+	Err       error
+}
+
 type WaitDeliveriesDeps struct {
-	RunWaitResume func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error)
+	RunWaitResume          func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error)
+	OnRecoveredWaitFailure func(ctx context.Context, failure RecoveredWaitFailure) error
 }
 type WaitDeliveries struct {
 	depsMu      sync.RWMutex
@@ -42,15 +54,20 @@ func (l *WaitDeliveries) loopDeps() WaitDeliveriesDeps {
 	defer l.depsMu.RUnlock()
 	return l.deps
 }
-func (l *WaitDeliveries) rememberWaitWinner(ctx context.Context, sessionID, leaseID string, winner awaitstore.Condition) {
-	l.rememberWaitDelivery(context.WithoutCancel(ctx), sessionID, leaseID, winner, WaitLease{})
+func (l *WaitDeliveries) rememberWaitWinner(ctx context.Context, sessionID, projectID, leaseID string, winner awaitstore.Condition) {
+	l.rememberWaitDelivery(context.WithoutCancel(ctx), sessionID, projectID, leaseID, winner, WaitLease{})
 }
 
-func (l *WaitDeliveries) rememberWaitDelivery(ctx context.Context, sessionID, leaseID string, winner awaitstore.Condition, activity WaitLease) *waitWinner {
+func (l *WaitDeliveries) rememberWaitDelivery(ctx context.Context, sessionID, projectID, leaseID string, winner awaitstore.Condition, activity WaitLease) *waitWinner {
 	if l == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(winner.Kind) == "" {
 		return nil
 	}
-	entry := &waitWinner{LeaseID: strings.TrimSpace(leaseID), Condition: winner, activity: activity}
+	entry := &waitWinner{
+		LeaseID:   strings.TrimSpace(leaseID),
+		ProjectID: strings.TrimSpace(projectID),
+		Condition: winner,
+		activity:  activity,
+	}
 	if old, loaded := l.waitWinners.Swap(sessionID, entry); loaded {
 		prior := old.(*waitWinner)
 		prior.handoff.Resolve(actionoutcome.WakeResult(api.WakeReasonTurnSettled))
@@ -107,6 +124,10 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 		return
 	}
 	defer winner.deliveryActive.Store(false)
+	if winner.Condition.Outcome == string(workeroutcomes.WaitInterruptUnknown) {
+		l.deliverUnknownWaitFailure(ctx, sessionID, winner)
+		return
+	}
 	deps := l.loopDeps()
 	if deps.RunWaitResume == nil {
 		l.scheduleWaitResumeRetry(ctx, sessionID, winner, "wait resume runner unavailable")
@@ -133,6 +154,71 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 		l.scheduleWaitResumeRetry(ctx, sessionID, winner, cause)
 	}
 }
+func (l *WaitDeliveries) deliverUnknownWaitFailure(ctx context.Context, sessionID string, winner *waitWinner) {
+	if l == nil || winner == nil {
+		return
+	}
+	err := l.surfaceRecoveredWaitFailure(ctx, RecoveredWaitFailure{
+		SessionID: strings.TrimSpace(sessionID),
+		ProjectID: winner.ProjectID,
+		LeaseID:   winner.LeaseID,
+		Condition: winner.Condition,
+		Err: &workeroutcomes.ReadUnknownError{
+			Kind:      workeroutcomes.ReadUnknownReadFailed,
+			SessionID: strings.TrimSpace(sessionID),
+			Detail:    winner.Condition.Report,
+		},
+	})
+	if err != nil {
+		// Leave the durable resume undelivered for later recovery, but clear the
+		// in-memory winner so nudges do not spin in an unbounded retry loop.
+		slog.ErrorContext(ctx, "surface unknown wait failure failed; preserving durable resume",
+			"session_id", sessionID, "project_id", winner.ProjectID, "lease_id", winner.LeaseID, "error", err)
+		if l.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner) {
+			l.publishDeliveryActivity(ctx, winner.activity)
+		}
+		winner.handoff.Resolve(actionoutcome.WakeResult(api.WakeReasonLookupFailed))
+		return
+	}
+	if err := l.markWaitWinnerDelivered(ctx, sessionID, winner); err != nil {
+		slog.WarnContext(ctx, "mark unknown wait winner delivered failed",
+			"session_id", sessionID, "lease_id", winner.LeaseID, "error", err)
+		if l.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner) {
+			l.publishDeliveryActivity(ctx, winner.activity)
+		}
+	}
+	winner.handoff.Resolve(actionoutcome.WakeResult(api.WakeReasonLookupFailed))
+}
+
+func (l *WaitDeliveries) surfaceRecoveredWaitFailure(ctx context.Context, failure RecoveredWaitFailure) error {
+	if l == nil {
+		return nil
+	}
+	if hook := l.loopDeps().OnRecoveredWaitFailure; hook != nil {
+		if err := hook(ctx, failure); err != nil {
+			slog.ErrorContext(ctx, "recovered whole-set wait failure hook failed",
+				"component", "coordinator_loop",
+				"session_id", failure.SessionID,
+				"project_id", failure.ProjectID,
+				"lease_id", failure.LeaseID,
+				"code", failure.Condition.Code,
+				"error", err)
+			return err
+		}
+		l.rememberEndedWait(failure.SessionID, failure.Condition)
+		return nil
+	}
+	l.rememberEndedWait(failure.SessionID, failure.Condition)
+	slog.ErrorContext(ctx, "recovered whole-set wait surfaced host failure",
+		"component", "coordinator_loop",
+		"session_id", failure.SessionID,
+		"project_id", failure.ProjectID,
+		"lease_id", failure.LeaseID,
+		"code", failure.Condition.Code,
+		"error", failure.Err)
+	return nil
+}
+
 func (l *WaitDeliveries) sameWaitWinner(sessionID string, winner *waitWinner) bool {
 	current, ok := l.waitWinner(sessionID)
 	return ok && current == winner

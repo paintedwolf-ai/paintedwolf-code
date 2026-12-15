@@ -323,6 +323,7 @@ jobs:
           ./internal/layeredfs/adapter/nfsdarwin
           ./internal/layeredfs/claim
           ./internal/lineage
+          ./internal/pythonnative
           ./internal/repochange
           ./internal/session/approvalstate
           ./internal/socketref
@@ -332,6 +333,11 @@ jobs:
           ./internal/tools/native/command
           ./internal/workspace
           ./test/smoke
+
+      - name: macOS workspace path identity
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: ./task test:digest -- ./internal/session -run '^TestCapturePathIdentityPreservesDeviceID$' -count=1
 
       # Source-transport outages against the kernel's own NFS client, over a
       # loopback volume the tests mount and cut themselves.

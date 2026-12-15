@@ -9,18 +9,20 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 )
 
 // MatchInput describes one producer observation to record against a watch.
 type MatchInput struct {
-	Alternative  int
-	SourceKind   string
-	OccurrenceID string
-	Outcome      string
-	Evidence     map[string]any
-	RetainedRef  string
-	Restricted   bool
+	Alternative           int
+	SourceKind            string
+	OccurrenceID          string
+	Outcome               string
+	Evidence              map[string]any
+	RetainedRef           string
+	Restricted            bool
+	ParentGenerationGuard *awaitstore.ParentGenerationGuard
 }
 
 // RecordedMatch is a persisted match row.
@@ -74,6 +76,9 @@ func recordObservation(ctx context.Context, s *Store, watchID string, input Matc
 		return RecordedMatch{}, false, nil
 	}
 	if stopped, err := isStoppedTx(ctx, tx, preReg.Owner.SessionID); err != nil || stopped {
+		return RecordedMatch{}, false, err
+	}
+	if err := verifyWatchParentGenerationTx(ctx, tx, input.ParentGenerationGuard); err != nil {
 		return RecordedMatch{}, false, err
 	}
 
@@ -210,6 +215,39 @@ func (s *Store) RecordProcessCompletion(ctx context.Context, sessionID string, f
 	return res, nil
 }
 
+func recordAlreadyAdmittedMatch(s *Store, ctx context.Context, watchID string, input MatchInput, cursorUpdates map[string]string, existingReceipt string) (bool, error) {
+	now := s.clock.Now()
+	nowStr := now.UTC().Format(time.RFC3339Nano)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := verifyWatchParentGenerationTx(ctx, tx, input.ParentGenerationGuard); err != nil {
+		return false, err
+	}
+
+	recorded, inserted, err := insertMatchTx(ctx, tx, watchID, input, cursorUpdates, now)
+	if err != nil || !inserted {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE watch_matches SET reservation_state = 'delivered', delivery_id = NULLIF(?, '') WHERE match_id = ?`,
+		strings.TrimSpace(existingReceipt), recorded.MatchID); err != nil {
+		return false, err
+	}
+	reg, err := loadRegistrationByIDTx(ctx, tx, watchID)
+	if err == nil {
+		_ = releaseCompletedOneShotSlotTx(ctx, tx, &reg, nowStr)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	if reg.Lifecycle.State == StateTerminal {
+		retireWatchRuntime(s, reg.WatchID)
+	}
+	return true, nil
+}
 func matchingProcessWatches(s *Store, ctx context.Context, sessionID, handle string) ([]Registration, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+registrationColumns+` FROM watch_registrations WHERE session_id = ? AND state = 'live' ORDER BY seq ASC`, sessionID)

@@ -3,6 +3,7 @@ package turnguards
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -19,10 +20,12 @@ import (
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,11 +36,46 @@ func (stubProfiles) PromptToolProfile(context.Context, *api.Session) (string, er
 }
 
 type stubState struct {
-	state surface.ImplementSessionState
+	state    surface.ImplementSessionState
+	progress Progress
 }
 
 func (s stubState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	return s.state
+}
+
+func (s stubState) ForSessionWithReading(ctx context.Context, sess *api.Session) workeroutcomes.SessionReading {
+	sr := workeroutcomes.SessionReading{
+		State:  s.state,
+		Parent: readingFromImplementState(s.state),
+	}
+	if s.progress != nil && sess != nil {
+		sr.Progress, sr.ProgressErr = s.progress.Snapshot(ctx, sess.ID)
+	}
+	return sr
+}
+
+func readingFromImplementState(state surface.ImplementSessionState) workeroutcomes.ParentReading {
+	reading := workeroutcomes.ParentReading{
+		Generation:         state.WorkerGeneration,
+		Known:              !state.WorkerReadUnknown,
+		PendingOverlayJobs: append([]string(nil), state.PendingOverlayIDs...),
+	}
+	for i := 0; i < state.WorkersInFlight; i++ {
+		id := fmt.Sprintf("worker-%d", i+1)
+		reading.Workers = append(reading.Workers, workeroutcomes.WorkerReading{
+			Key:   workeroutcomes.WorkerRoundKey{WorkerID: id, Ordinal: 1, JobID: "job-" + id},
+			State: workerstate.Working,
+		})
+	}
+	for _, jobID := range state.DeliveredJobIDs {
+		reading.Workers = append(reading.Workers, workeroutcomes.WorkerReading{
+			Key:         workeroutcomes.WorkerRoundKey{WorkerID: "delivered-" + jobID, Ordinal: 1, JobID: jobID},
+			State:       workerstate.Delivered,
+			Unaccounted: true,
+		})
+	}
+	return reading
 }
 
 type stubProgress struct {
@@ -156,7 +194,7 @@ func TestBeforeFinishSkipsHostNoToolTurnWhenInvokeDisallowed(t *testing.T) {
 	}
 }
 
-func TestBeforeFinishPrioritizesOpenProgressAndWaivesAfterRetryCap(t *testing.T) {
+func TestBeforeFinishPrioritizesOpenProgressAndStopsOnExhaustion(t *testing.T) {
 	testutil.FailErr(t, "install anchors", anchorcatalog.InstallBundled())
 	loader, err := oar.NewLoader(filepath.Join("..", "..", "..", "..", "schemas"))
 	testutil.FailErr(t, "oar.NewLoader", err)
@@ -171,9 +209,6 @@ func TestBeforeFinishPrioritizesOpenProgressAndWaivesAfterRetryCap(t *testing.T)
 
 	sess := &api.Session{ID: "coord-1", Posture: api.SessionPostureBuild}
 	store := stubSessions{sess: sess}
-	state := stubState{state: surface.ImplementSessionState{
-		ProgressOpenCount: 1,
-	}}
 	closeoutSvc := closeouts.New(store)
 	progressStore := &stubProgress{snap: progress.Snapshot{
 		Rows: []progress.Row{
@@ -181,6 +216,12 @@ func TestBeforeFinishPrioritizesOpenProgressAndWaivesAfterRetryCap(t *testing.T)
 			{ID: "p2", State: progress.ProgressStatePending, Label: "Pending item"},
 		},
 	}.WithDocumentVersion(1)}
+	state := stubState{
+		state: surface.ImplementSessionState{
+			ProgressOpenCount: 1,
+		},
+		progress: progressStore,
+	}
 	svc := New(store, policy, nil, nil, state, nil, nil, nil, nil, closeoutSvc, nil, nil)
 	svc.SetProgress(progressStore)
 
@@ -195,33 +236,45 @@ func TestBeforeFinishPrioritizesOpenProgressAndWaivesAfterRetryCap(t *testing.T)
 		if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode {
 			t.Fatalf("attempt %d: got blocked=%v reject=%v, want %s", i+1, blocked, reject, progressOpenBeforeCloseoutCode)
 		}
+		if errors.Is(reject, guidance.ErrCloseoutStopped) {
+			t.Fatalf("attempt %d: expected normal corrective decision before exhaustion", i+1)
+		}
 	}
+	// Label rewrite alone cannot reset the unchanged blocked state allowance.
+	progressStore.snap = progress.Snapshot{
+		Rows: []progress.Row{
+			{ID: "p1", State: progress.ProgressStateDone, Label: "Done"},
+			{ID: "p2", State: progress.ProgressStatePending, Label: "Rewritten label only"},
+		},
+	}.WithDocumentVersion(2)
 	reject, blocked := svc.BeforeFinish(
 		t.Context(), sess, history, "Final summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 	)
-	if blocked || reject != nil {
-		t.Fatalf("after %d retries: got blocked=%v reject=%v, want waiver", synthesisDelayMaxPerPrompt, blocked, reject)
+	if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode || !errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("after %d retries on unchanged pending row: got blocked=%v reject=%v, want ErrCloseoutStopped (no waiver)", synthesisDelayMaxPerPrompt, blocked, reject)
 	}
 
-	closeoutSvc.BeginPrompt(t.Context(), sess, promptinput.Input{Text: "next user prompt"})
-	reject, blocked = svc.BeforeFinish(
-		t.Context(), sess, history, "Next turn summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
-	)
-	if blocked || reject != nil {
-		t.Fatalf("unchanged waived checklist on subsequent prompt: got blocked=%v reject=%v, want waiver preserved", blocked, reject)
-	}
-
+	// A substantive change (different pending row ID) starts a fresh allowance.
 	progressStore.snap = progress.Snapshot{
 		Rows: []progress.Row{
 			{ID: "p1", State: progress.ProgressStateDone, Label: "Done"},
 			{ID: "p3", State: progress.ProgressStatePending, Label: "Newly added item"},
 		},
-	}.WithDocumentVersion(2)
+	}.WithDocumentVersion(3)
 	reject, blocked = svc.BeforeFinish(
 		t.Context(), sess, history, "Updated checklist summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 	)
-	if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode {
-		t.Fatalf("updated checklist after waiver: got blocked=%v reject=%v, want %s", blocked, reject, progressOpenBeforeCloseoutCode)
+	if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode || errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("substantive checklist change: got blocked=%v reject=%v, want normal corrective %s", blocked, reject, progressOpenBeforeCloseoutCode)
+	}
+
+	// A new user intent resets the cycle allowance.
+	closeoutSvc.BeginPrompt(t.Context(), sess, promptinput.Input{Text: "next user prompt"})
+	reject, blocked = svc.BeforeFinish(
+		t.Context(), sess, history, "Next turn summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
+	)
+	if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode || errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("new user intent: got blocked=%v reject=%v, want normal corrective %s", blocked, reject, progressOpenBeforeCloseoutCode)
 	}
 }
 

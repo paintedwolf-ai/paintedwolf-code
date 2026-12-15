@@ -497,7 +497,7 @@ func (h *Harness) runCoordinatorCloseoutHook(ctx context.Context, cells []AuthCe
 				return nil
 			}},
 			{"progress_open", func(gc *oar.GuardContext) error {
-				gc.Workers.WorkersIdle, gc.Progress.ProgressOpenItems, gc.Workflow.BatchReadyIgnoringProgress = true, 2, true
+				gc.Workers.WorkersIdle, gc.Progress.ProgressOpenItems = true, 2
 				return nil
 			}},
 			{"review_verdict_missing", func(gc *oar.GuardContext) error {

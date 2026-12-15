@@ -17,8 +17,8 @@ from unittest.mock import patch
 import verification_lifecycle.custody as custody
 import verification_lifecycle.terminal as lifetime
 if os.name != "nt":
-    import fcntl
     from verification_lifecycle import run_lease
+    from verification_tests.scheduler.high_fd import dup_high_fd
 from verification_health import owner_identity
 from verification_resources import Reservation, entries as reservations
 import verification_execute
@@ -680,7 +680,7 @@ class TerminalProcessTests(TerminalFixture):
         (directory / "plan.json").write_text(json.dumps(plan))
         # The environment names a descriptor this process never received; another thread's file holds the number.
         with (self.root / "transient").open("w") as transient:
-            foreign = fcntl.fcntl(transient.fileno(), fcntl.F_DUPFD, 300)
+            foreign = dup_high_fd(transient.fileno(), preferred=300)
         open_foreign = [foreign]
         self.addCleanup(lambda: [os.close(fd) for fd in open_foreign])
         spawn = subprocess.Popen

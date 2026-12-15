@@ -87,11 +87,45 @@ func inspectSessionForwardProgress(ctx context.Context, h *Harness, sessionID st
 		if trigger, ok := h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.Pending(sessionID); ok {
 			st.pendingTrigger = string(trigger)
 		}
-		if sess, err := h.Store.Sessions.Get(ctx, sessionID); err == nil && sess != nil {
-			tasks, err := workeroutcomes.ParentSessionInFlightWorkers(ctx, h.Workers.Queue, sess.ProjectID, sessionID)
-			if err == nil {
-				st.inFlightWorkers = len(tasks)
+		sess, err := h.Store.Sessions.Get(ctx, sessionID)
+		if err != nil {
+			return st, err
+		}
+		if sess != nil {
+			var facts workeroutcomes.WorkerFactsPort
+			if h.Boards != nil {
+				reader := h.Boards.WorkerReader()
+				facts = workeroutcomes.WorkerFactsPort{
+					Records:      reader.Records,
+					Decisions:    reader.Decisions,
+					Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
+					ApprovalWait: reader.ApprovalWait,
+				}
 			}
+			var ledger workeroutcomes.CycleLedger
+			var bounded workeroutcomes.BoundedParentLedger
+			if h.Workers != nil && h.Workers.Queue != nil {
+				ledger = h.Workers.Queue
+				bounded = h.Workers.Queue.ParentReads
+			}
+			reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+				ProjectID:            sess.ProjectID,
+				CoordinatorSessionID: sessionID,
+				WorkerEnabled:        ledger != nil && !sess.IsWorkerChild(),
+				Ledger:               ledger,
+				BoundedLedger:        bounded,
+				Facts:                facts,
+			})
+			if err != nil {
+				return st, err
+			}
+			if !reading.Known {
+				return st, reading.Unknown
+			}
+			work := reading.Work()
+			// Count only active queued/running producers; bare parked jobs, Asking
+			// decisions, approval waits, and pending deliveries alone are not producers.
+			st.inFlightWorkers = work.RunningCount + work.QueuedCount
 		}
 	}
 	st.phase = strings.TrimSpace(st.phase)

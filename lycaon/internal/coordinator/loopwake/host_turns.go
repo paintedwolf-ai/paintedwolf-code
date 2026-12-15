@@ -3,6 +3,7 @@ package loopwake
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -17,9 +18,10 @@ import (
 )
 
 type HostTurnsDeps struct {
-	DetachDispatch  func(context.Context) context.Context
-	HostTurnBlocked func(context.Context, string) bool
-	RunPrompt       func(ctx context.Context, in HostWakeActionableInput) (*promptresult.Result, error)
+	DetachDispatch        func(context.Context) context.Context
+	HostTurnBlocked       func(context.Context, string) bool
+	HostTurnBlockedStatus func(context.Context, string) (bool, error)
+	RunPrompt             func(ctx context.Context, in HostWakeActionableInput) (*promptresult.Result, error)
 }
 type HostTurns struct {
 	depsMu              sync.RWMutex
@@ -62,12 +64,16 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	}
 	defer l.releasePromptActiveAndRedrain(ctx, sessionID)
 	wake := pending.wake
+	if l.Waits.isExplicitlyStopped(sessionID) {
+		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonUserStopped, "", "")
+		return true
+	}
 	if l.Observations.wakeConsumed(ctx, sessionID, pending) {
 		return true
 	}
 	if owed, err := l.Subscriptions.checkWorkerCompletion(ctx, sessionID, wake, pending.completingJobID); err != nil {
-		l.Nudges.deferForReadRetry(ctx, sessionID, pending)
-		return true
+		l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
+		return false
 	} else if !owed {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
 		return true
@@ -87,14 +93,28 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		return false
 	}
 	if state != "" && !busy {
+		if state == api.WakeStateHeld && isOwedParentWorkerWake(wake, pending.completingJobID) {
+			l.Nudges.holdWakeUntilRelease(ctx, sessionID, pending, reason)
+			l.Waits.parkForActiveHold(ctx, sessionID)
+			return true
+		}
 		pending.ticket.Record(state, reason, "", "")
 		return true
 	}
-	if pending.completingJobID == "" && !anchor.AboutRunningWorker(wake) && !pending.env.HasWorkerDecision() && !l.Cycles.workerCycleIdle(ctx, sessionID, "") {
-		l.Nudges.deferNudge(ctx, sessionID, pending)
-		return true
+	if pending.completingJobID == "" && !anchor.AboutRunningWorker(wake) && !pending.env.HasWorkerDecision() {
+		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
+			l.Nudges.deferForReadRetry(ctx, sessionID, pending, readErr)
+			return false
+		} else if !admissible {
+			l.Nudges.deferNudge(ctx, sessionID, pending)
+			return true
+		}
 	}
 	if reason, skip := l.Policy.hostWakeSkipReason(ctx, pending.actionableInput(sessionID)); skip {
+		if reason == api.WakeReasonLookupFailed && (wake == anchor.WorkerTaskFinished || wake == anchor.LegFinished || strings.TrimSpace(pending.completingJobID) != "") {
+			l.Nudges.deferForReadRetry(ctx, sessionID, pending, fmt.Errorf("host wake actionability lookup failed"))
+			return false
+		}
 		pending.recordPolicySkip(reason)
 		l.Waits.parkForActiveHold(ctx, sessionID)
 		return true
@@ -105,6 +125,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		pending.ticket.Record(api.WakeStateDropped, reason, "", "")
 		return false
 	}
+	l.Nudges.resetReadRetryAttempts(sessionID)
 	loopLogRunPrompt(sessionID, wake)
 	deps := l.loopDeps()
 	if deps.RunPrompt != nil {
@@ -277,6 +298,16 @@ func (l *HostTurns) Active(sessionID string) bool {
 func (l *HostTurns) hostTurnBlocked(ctx context.Context, sessionID string) bool {
 	blocked := l.loopDeps().HostTurnBlocked
 	return blocked != nil && blocked(ctx, sessionID)
+}
+func (l *HostTurns) hostTurnBlockedStatus(ctx context.Context, sessionID string) (bool, error) {
+	deps := l.loopDeps()
+	if deps.HostTurnBlockedStatus != nil {
+		return deps.HostTurnBlockedStatus(ctx, sessionID)
+	}
+	if deps.HostTurnBlocked != nil {
+		return deps.HostTurnBlocked(ctx, sessionID), nil
+	}
+	return false, nil
 }
 
 type asyncTurnWork struct {

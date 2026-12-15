@@ -71,6 +71,7 @@ type PromptRunResult struct {
 	Outcome              promptresult.Outcome
 	OutputTruncated      *promptresult.OutputTruncatedOutcome
 	CloseoutBlocked      *promptresult.CloseoutBlocked
+	Eligibility          *promptresult.EligibilityDisposition
 }
 
 type promptLoopSetup struct {
