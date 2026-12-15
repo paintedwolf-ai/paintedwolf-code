@@ -529,20 +529,28 @@ type ToolResponse struct {
 	DocumentEvidence         *pythondocuments.EvidenceLog             `json:"-"`
 }
 
-func (s *Service) workspaceHelp(ctx context.Context, req ToolRequest, execID string) (string, error) {
-	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "sqlite3") || req.Databases == nil || req.WorkspaceHelp == nil || !s.WorkspaceAvailable() {
-		return "", nil
+func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID string) (string, error) {
+	if len(req.Args) == 0 {
+		return s.PackageHelp(), ctx.Err()
 	}
+	ordinary := pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
+	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "sqlite3") || req.Databases == nil || req.WorkspaceHelp == nil || !s.WorkspaceAvailable() {
+		return ordinary, ctx.Err()
+	}
+	// A refused or revoked optional frame must not suppress ordinary
+	// sqlite3 help or expose host diagnostics. Preserve caller cancellation.
 	d, err := req.Databases(ctx, execID)
 	if err != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
-		return "", nil
+		return ordinary, ctx.Err()
 	}
 	text, err := req.WorkspaceHelp(ctx, d.Namespace, d.Order[0])
 	if err != nil {
 		return "", err
 	}
-	ordinary := pythoncatalog.RenderTargetedHelp(s.catalogManifest, req.Args[0], req.ManagedRequestHelp)
-	return ordinary + "\n" + text, d.Validate(ctx)
+	if d.Validate(ctx) != nil {
+		return ordinary, ctx.Err()
+	}
+	return ordinary + "\n" + text, ctx.Err()
 }
 
 // ExecuteTool validates direct tool arguments (when RawArgs is supplied),
@@ -579,14 +587,9 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		return s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
 	}
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "portablepython.help" {
-		help, err := s.workspaceHelp(ctx, req, execID)
+		help, err := s.packageHelp(ctx, req, execID)
 		if err != nil {
 			return nil, err
-		}
-		if help == "" && len(req.Args) == 0 {
-			help = s.PackageHelp()
-		} else if help == "" {
-			help = pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
 		}
 		return &ToolResponse{
 			ExecutionID:     execID,
