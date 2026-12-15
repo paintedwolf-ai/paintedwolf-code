@@ -113,7 +113,10 @@ func (x *callIndex) detach(ctx context.Context) (*callIndex, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		// Scope, completeness and reason are selected on each lookup. Never
+		// retain a reader's authority or conclusion in the detached index.
 		detached := *r
+		detached.Scope, detached.Complete, detached.Reason = Identity{}, false, ""
 		detached.TargetID = strings.Clone(r.TargetID)
 		detached.Resolved = detachSites(r.Resolved)
 		detached.Candidates = detachSites(r.Candidates)
