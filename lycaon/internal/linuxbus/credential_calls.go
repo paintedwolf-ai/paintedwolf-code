@@ -186,13 +186,13 @@ func (p *credentialProxy) recordResources(owner string, path dbus.ObjectPath, ro
 	return nil
 }
 
-func (p CredentialReadPolicy) service(name string) (CredentialService, bool) {
+func (p CredentialReadPolicy) admitsService(name string) bool {
 	for _, service := range p.Services {
 		if service.Name == name {
-			return service, true
+			return true
 		}
 	}
-	return CredentialService{}, false
+	return false
 }
 
 func (s CredentialService) includesPath(path dbus.ObjectPath) bool {

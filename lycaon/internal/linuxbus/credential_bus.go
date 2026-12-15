@@ -47,7 +47,7 @@ func (p *credentialProxy) busCall(request *dbus.Message, path dbus.ObjectPath, i
 		return nil, nil
 	case "NameHasOwner:s", "GetNameOwner:s", "StartServiceByName:su":
 		name := request.Body[0].(string)
-		if _, admitted := p.policy.service(name); !admitted {
+		if !p.policy.admitsService(name) {
 			return nil, errCredentialOperation
 		}
 		if member == "StartServiceByName" && request.Body[1].(uint32) != 0 {
@@ -146,7 +146,7 @@ func (p *credentialProxy) forwardSignal(signal *dbus.Signal) error {
 		if !ok {
 			return errCredentialOperation
 		}
-		if _, admitted := p.policy.service(name); !admitted {
+		if !p.policy.admitsService(name) {
 			return nil
 		}
 		return p.sendMatchedSignal(signal, "org.freedesktop.DBus", iface, member)
