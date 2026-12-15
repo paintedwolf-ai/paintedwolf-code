@@ -228,6 +228,7 @@ func (j *databaseJourney) routes(t *testing.T, ctx context.Context, configure fu
 			}
 		}
 	}
+	j.checkReadRevocation(t, ctx, &effective)
 }
 
 func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Session, engine *prompts.FileTemplateEngine, route string, arm prompts.DatabaseDiscovery, effective *sandbox.ToolProfile) ([]map[string]any, prompts.DatabaseClaim, string) {
