@@ -275,3 +275,50 @@ func requireListingBlockedAtApproval(t *testing.T, raw string, err error, code s
 		}
 	}
 }
+
+// A physical target must not include virtual names even for operations
+// whose owners defer opening paths until after policy and person review.
+func TestDatabasePathReview(t *testing.T) {
+	f := newComposedProgramFixture(t)
+	for _, name := range []string{"find", "grep", "read"} {
+		testutil.FailErr(t, "register "+name, f.Runtime.Registry.RegisterOperation(name))
+	}
+	ctx := t.Context()
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "rules", err)
+	defer store.Close()
+	gate := &databaseListingGate{ApprovalGate: settings.NewRuleApprovalGate(store, settingstest.EmptySources())}
+	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
+	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{
+		{ID: "r", Label: "root", Variable: "root", Authority: "source", Visible: true},
+	}}}
+	d := workspace.NewDirectory(filepath.Join(t.TempDir(), "private", "session"), nil)
+	defer d.Close()
+	frame, err := d.Capture(ctx, reg, reg.Scope)
+	testutil.FailErr(t, "frame", err)
+	var launches atomic.Int32
+	for _, ask := range []bool{true, false} {
+		f.Configure = func(tc *tools.ToolContext) {
+			tc.Host.Databases = frame
+			tc.Source.AskMode = ask
+			tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
+		}
+		for _, script := range []string{
+			`find "$db/root.db" -type f -name "*.py" -print0 | xargs -0 grep -l "symbol" | head -n 200`,
+			`find "$db" -type f`, `find @db/no.db`, `find "$db"/*.db`,
+			`grep -f "$db/root.db" source.go`, `grep pattern @db/root.db`,
+			`cat "$db/root.db"`, `cd @db && find .`, `find "$db_2/root.db"`,
+		} {
+			raw, err := f.Call(t, ctx, script)
+			for _, r := range gate.take() {
+				if len(r.targets) != 0 || r.decision != "" {
+					t.Errorf("ask=%v %s reached policy %+v", ask, script, r)
+				}
+			}
+			requireDatabasePathRefusal(t, script, raw, err, "COMMAND_OPERAND_INVALID")
+			if launches.Load() != 0 {
+				t.Fatal("launch on managed operand")
+			}
+		}
+	}
+}
