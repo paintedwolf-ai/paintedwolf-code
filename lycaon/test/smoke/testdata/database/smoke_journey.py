@@ -254,9 +254,20 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
             edit(initial, initial.replace("Before", "After"))
         if previous is not None:
             saved_images = images(home)
+            store = sha256((home / "store.db").read_bytes()).digest()
             with serve(root, previous, home, installed=True) as client:
-                require(client.request(url)["roots"][0]["id"] == root_id, "rollback lost project")
-                require(client.request(databases, missing=True) is None, "rollback exposed databases")
+                health = client.health()
+                require(health["status"] == "recovery" and health.get("recovery_reason") == "schema_mismatch"
+                        and health["store_schema_version"] > health["schema_version"], "unexpected recovery status")
+                # A prior release must refuse mutation against a newer store.
+                try:
+                    client.request("/v1/projects", {"draft": True})
+                except HTTPError as exc:
+                    require(exc.code == 503 and json.loads(exc.read())["code"] == "store_incompatible",
+                            "unexpected rollback refusal")
+                else:
+                    raise AssertionError("old sidecar modified a newer store")
+            require(store == sha256((home / "store.db").read_bytes()).digest(), "rollback rewrote the session store")
             require(saved_images and images(home) == saved_images, "rollback altered saved investigations")
             print("verified previous sidecar rollback", flush=True)
         with serve(root, exe, home, installed=installed) as client:

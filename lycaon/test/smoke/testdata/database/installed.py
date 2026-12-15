@@ -57,6 +57,11 @@ def upgrade(root, source, exe, tags, flags):
     subprocess.run(["go", "build", "-trimpath", "-tags=" + tags, flags, "-o", previous, "./cmd/lycaon"],
                    cwd=source / "lycaon", env={**os.environ, "CGO_ENABLED": "1"}, check=True)
     identify(previous, tags)
+    old = baseline(previous, root)
+    released = json.loads(Path("lycaon/internal/db/released-baselines.json").read_bytes())
+    require(any(old["revision"] == row["revision"] and old["shape"] == row["shape"] for row in released),
+            "upgrade checkout must match a released store baseline")
+    print("verified prior baseline", old["revision"], old["shape"], flush=True)
     home = root / "upgrade"
     with serve(root, previous, home, installed=True) as client:
         project = client.request("/v1/projects", {"draft": True})
