@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/executionmode"
 	"github.com/lycaon/lycaon/internal/llm/turnclass"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -20,12 +21,10 @@ const NoFolderAllowlistID = "no_folder_allowlist"
 // Execution modes a surface can declare: the steady execution-mode family a
 // turn on it runs in.
 const (
-	ExecutionModeInvestigate = "investigate"
-	ExecutionModeOrchestrate = "orchestrate"
-	ExecutionModeWrapup      = "wrapup"
+	ExecutionModeInvestigate = executionmode.Investigate
+	ExecutionModeOrchestrate = executionmode.Orchestrate
+	ExecutionModeWrapup      = executionmode.Wrapup
 )
-
-var executionModes = map[string]bool{ExecutionModeInvestigate: true, ExecutionModeOrchestrate: true, ExecutionModeWrapup: true}
 
 // Card is surface banner copy.
 type Card struct {
@@ -166,7 +165,7 @@ func validate(rows map[string]Surface) (Catalog, error) {
 			out.rows[id] = row
 			continue
 		}
-		if row.ExecutionMode != "" && !executionModes[row.ExecutionMode] {
+		if row.ExecutionMode != "" && !executionmode.Known(row.ExecutionMode) {
 			return Catalog{}, fmt.Errorf("coordinator surface %q: execution_mode %q is not investigate, orchestrate or wrapup", id, row.ExecutionMode)
 		}
 		if strings.TrimSpace(row.ModeRef) == "" {
