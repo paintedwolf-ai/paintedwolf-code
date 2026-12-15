@@ -85,7 +85,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	defer func() { _ = tx.Rollback() }()
 	scope := opaque(inv.Scope.Project, inv.Scope.Session)
 	var previous int64
-	if err := tx.QueryRowContext(ctx, "SELECT epoch FROM generations WHERE scope=?", scope).Scan(&previous); err != nil && err != sql.ErrNoRows {
+	if err := tx.QueryRowContext(ctx, "SELECT epoch FROM generations WHERE scope=?", scope).Scan(&previous); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
 	for _, change := range inv.Changes {
