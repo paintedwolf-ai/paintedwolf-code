@@ -1,3 +1,4 @@
+import { FOCUS_REGION_IDS } from "../../../shared/shell-vocabulary.generated.ts";
 import { readSourceText } from "../../test/stylesheet-source.ts";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -40,9 +41,8 @@ function assertFocusKey01(): void {
   const hotExit = readSourceText(join(denSrc, "files/documents/files-hot-exit.ts"));
   expect(hotExit).toMatch(/from "\.\.\/editor\/files-editor-host\.ts"/);
 
-  const focus = readSourceText(join(denSrc, "shortcuts/focus-region.ts"));
-  expect(focus).toMatch(/"find"/);
-  expect(focus).toMatch(/"settings"/);
+  expect(FOCUS_REGION_IDS).toContain("find");
+  expect(FOCUS_REGION_IDS).toContain("settings");
 
   const composer = readSourceText(join(denSrc, "components/chatview/Composer.tsx"));
   expect(composer).toMatch(/activeElementInFocusRegion/);

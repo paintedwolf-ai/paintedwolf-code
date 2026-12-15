@@ -2,6 +2,7 @@
 import contextlib
 import pathlib
 import sqlite3
+from vocab_catalog import load_wire_enum_group
 
 # Eligible structural orchestration wrappers emitted by the program runtime
 # (pipeline/list/loop containers with no direct native command or file effect).
@@ -90,6 +91,7 @@ def _canonical_op(ex):
 
 
 def receipt_rows(audit, progress_receipts, draft_bindings=None):
+    possible_effects = load_wire_enum_group("InvocationEffectCertainty", "possible")
     pubs_by_prog = {p['program_id']: p for p in audit['invocation_program_publications']}
     verify_rids = {r['id'] for r in audit.get('invocation_receipts') or () if r.get('tool_name') == 'verify'}
     verify_pids = {p['id'] for p in audit.get('invocation_programs') or () if p.get('parent_receipt_id') in verify_rids}
@@ -158,6 +160,6 @@ def receipt_rows(audit, progress_receipts, draft_bindings=None):
             row['accepted'] = effect['accepted'] = accepted
             row['published'] = effect['published'] = published
         receipts.append(row)
-        if ex.get('effect_certainty') in {'completed', 'attempted', 'unknown'} or op_id == 'write':
+        if ex.get('effect_certainty') in possible_effects or op_id == 'write':
             effects.append(effect)
     return receipts, effects, wrappers

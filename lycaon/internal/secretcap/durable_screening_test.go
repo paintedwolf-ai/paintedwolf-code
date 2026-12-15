@@ -20,7 +20,7 @@ func TestDurableEvidenceSurvivesLifecycleWithoutAChat(t *testing.T) {
 			if origin == OriginGenerated {
 				req.Format, req.EntropyBits = FormatHex, 128
 			}
-			if !sessionlessOrigin(origin) {
+			if !IsProjectEnteredManagedSecretOrigin(origin) {
 				req.SessionID, req.ChatSessionID = "root-1", "root-1"
 			}
 			put, err := service.Put(ctx, req)

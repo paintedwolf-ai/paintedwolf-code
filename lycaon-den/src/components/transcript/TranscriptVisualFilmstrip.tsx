@@ -8,6 +8,7 @@ import { artifactFetchPath } from "../../chat/visual/visual-artifact-model.ts";
 import {
   markVisualArtifactIntroDone,
   visualArtifactIntroDone,
+  visualRevealClasses,
 } from "../../chat/visual/visual-artifact-reveal.ts";
 import {
   type FilmstripFrame,
@@ -20,6 +21,7 @@ import { ChromeCloseButton } from "../shell/ChromeCloseButton.tsx";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { useArtifactDeletion } from "../../chat/visual/artifact-change-store.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 type Props = {
   artifact: VisualArtifact;
@@ -184,16 +186,12 @@ export function TranscriptVisualFilmstrip(props: Props) {
 
   const errorMessage = () => {
     const error = framesError();
-    return error instanceof LycaonApiError && error.code === "artifact_deleted"
+    return error instanceof LycaonApiError && error.code === API_ERROR_CODE.ARTIFACT_DELETED
       ? "This artifact was deleted." : "These capture steps could not be loaded.";
   };
   const card = (
     <figure
-      class={["den-transcript-visual den-transcript-visual--filmstrip", {
-        "den-transcript-visual--prominent": !!props.prominent,
-        "den-transcript-visual--ready": !!frames()?.length,
-        "den-transcript-visual--instant": skipIntro,
-      }]}
+      class={["den-transcript-visual den-transcript-visual--filmstrip", visualRevealClasses(!!props.prominent, !!frames()?.length, skipIntro)]}
       data-testid="transcript-visual-filmstrip"
       data-artifact-id={artifactId()}
       data-artifact-canonical={props.entryKey?.trim() || artifactId()}

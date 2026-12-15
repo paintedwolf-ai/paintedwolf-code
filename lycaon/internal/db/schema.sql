@@ -10,7 +10,11 @@ PRAGMA auto_vacuum = INCREMENTAL;
 -- durable authorship references these ids, never a window or tab.
 CREATE TABLE IF NOT EXISTS people (
     id TEXT PRIMARY KEY,
-    role TEXT NOT NULL CHECK (role IN ('owner')),
+    role TEXT NOT NULL CHECK (role IN (
+        -- codegen:PersonRole:start
+        'owner'
+        -- codegen:PersonRole:end
+    )),
     created_at TEXT NOT NULL
 ) STRICT, WITHOUT ROWID;
 
@@ -663,7 +667,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- The person who started the session; child sessions share their parent's.
     owner_person_id TEXT NOT NULL REFERENCES people(id),
     workspace_root_id TEXT REFERENCES project_roots(id) ON DELETE SET NULL,
-    posture TEXT NOT NULL CHECK (posture IN ('spec', 'build', 'orchestrate', 'vet')),
+    posture TEXT NOT NULL CHECK (posture IN (
+        -- values:pkg/api.SessionPosture
+        'spec', 'build', 'orchestrate', 'vet'
+    )),
     workflow_id TEXT,
     workflow_version TEXT,
     agent_type TEXT,
@@ -677,11 +684,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     transcript_seq INTEGER NOT NULL DEFAULT 0,
     transcript_ord INTEGER NOT NULL DEFAULT 0,
     title TEXT,
-    status TEXT NOT NULL DEFAULT 'idle' CHECK (
+    status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN (
         -- codegen:SessionStatus:start
-        status IN ('preparing', 'idle', 'busy', 'error')
+        'preparing', 'idle', 'busy', 'error'
         -- codegen:SessionStatus:end
-    ),
+    )),
     doom_loop_json TEXT CHECK (doom_loop_json = '' OR json_valid(doom_loop_json)),
     scaffold_phase TEXT,
     created_at TEXT NOT NULL,
@@ -1438,17 +1445,17 @@ CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY,
     entry_id TEXT NOT NULL UNIQUE REFERENCES session_entries(id) ON DELETE CASCADE,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK (
+    role TEXT NOT NULL CHECK (role IN (
         -- codegen:MessageRole:start
-        role IN ('user', 'assistant', 'tool', 'system')
+        'user', 'assistant', 'tool', 'system'
         -- codegen:MessageRole:end
-    ),
+    )),
     content TEXT NOT NULL,
-    origin TEXT NOT NULL CHECK (
+    origin TEXT NOT NULL CHECK (origin IN (
         -- codegen:MessageOrigin:start
-        origin IN ('host', 'user', 'model', 'tool', 'peer_agent', 'project', 'attachment', 'retrieval', 'unknown')
+        'host', 'user', 'model', 'tool', 'peer_agent', 'project', 'attachment', 'retrieval', 'unknown'
         -- codegen:MessageOrigin:end
-    ),
+    )),
     authority TEXT NOT NULL CHECK (authority IN ('system', 'developer', 'user', 'none', 'unknown')),
     trust_tier TEXT NOT NULL CHECK (trust_tier IN ('trusted', 'untrusted', 'unknown')),
     -- The person who wrote a prompt message. Other user-role rows, such as a
@@ -1914,7 +1921,10 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     workflow_phase TEXT NOT NULL DEFAULT '',
     workflow_work_id TEXT NOT NULL DEFAULT '',
     execution_target TEXT NOT NULL DEFAULT 'local' CHECK (
-        execution_target IN ('local', 'runner')
+        execution_target IN (
+            -- values:pkg/api.ExecutionTarget
+            'local', 'runner'
+        )
     ),
     runner_id TEXT,
     claimed_by TEXT,
@@ -1924,10 +1934,17 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     lease_expires_at TEXT,
     agent_type TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (
-        status IN ('pending', 'running', 'waiting', 'complete', 'failed', 'canceled', 'held')
+        status IN (
+            -- codegen:WorkerStatus:start
+            'pending', 'running', 'waiting', 'complete', 'failed', 'canceled', 'held'
+            -- codegen:WorkerStatus:end
+        )
     ),
     spawn_reason TEXT CHECK (
-        spawn_reason IS NULL OR spawn_reason IN ('initial', 'retry', 'human_request', 'closeout')
+        spawn_reason IS NULL OR spawn_reason IN (
+            -- values:pkg/api.SpawnReason
+            'initial', 'retry', 'human_request', 'closeout'
+        )
     ),
     prompt TEXT NOT NULL,
     brief TEXT NOT NULL,
@@ -2098,7 +2115,10 @@ CREATE TABLE IF NOT EXISTS code_scans (
     heartbeat_at TEXT,
     lease_expires_at TEXT,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (
-        status IN ('pending', 'running', 'complete', 'failed', 'timed_out', 'canceled', 'superseded')
+        status IN (
+            -- values:pkg/api.CodeScanStatus
+            'pending', 'running', 'complete', 'failed', 'timed_out', 'canceled', 'superseded'
+        )
     ),
     result_json TEXT CHECK (result_json = '' OR json_valid(result_json)),
     created_at TEXT NOT NULL,
@@ -4385,7 +4405,11 @@ CREATE TABLE IF NOT EXISTS scan_finding_ledger (
     canonical_path TEXT NOT NULL,
     scanner_id TEXT NOT NULL,
     fingerprint TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('open', 'reopened', 'fixed')),
+    state TEXT NOT NULL CHECK (state IN (
+        -- codegen:FindingLedgerState.recorded:start
+        'open', 'reopened', 'fixed'
+        -- codegen:FindingLedgerState.recorded:end
+    )),
     level TEXT NOT NULL DEFAULT 'unknown',
     -- Sort rank; lower is more severe.
     level_rank INTEGER NOT NULL,

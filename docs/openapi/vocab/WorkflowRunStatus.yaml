@@ -1,9 +1,14 @@
 name: WorkflowRunStatus
 go_const_prefix: WorkflowRunStatus
+groups:
+  active: The run holds its session's one active-run slot and keeps its project busy.
 values:
   - id: running
+    groups: [active]
   - id: paused
+    groups: [active]
   - id: paused_on_child
+    groups: [active]
   - id: complete
   - id: failed
   - id: canceled

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 )
 
@@ -46,7 +45,7 @@ func (c *SimpleCompactor) sessionRevision(ctx context.Context, info SessionInfo,
 		Info                                                           SessionInfo
 		Synthesis                                                      bool
 		Prompt, Record, SummaryModel, Input, Encoding, AuthorityNotice string
-	}{compactionRevision, messages, c.cfg, info, c.summary != nil, prompt, record, model, "covered_prefix", modelinfo.DefaultModelContextWindows().TextEncoding(info.Model), transcript.ContentAuthorityNotice(transcript.AudienceUtility)})
+	}{compactionRevision, messages, c.cfg, info, c.summary != nil, prompt, record, model, "covered_prefix", compactionTextEncoding(info), transcript.ContentAuthorityNotice(transcript.AudienceUtility)})
 }
 
 // AttemptRevision identifies the policy and summarizer that decide an automatic

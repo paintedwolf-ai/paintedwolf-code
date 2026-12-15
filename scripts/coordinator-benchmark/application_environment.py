@@ -15,6 +15,22 @@ def application_environment(overrides=None):
     return environment
 
 
+def sidecar_overrides(app, root, *, manual_mode, config_root=None, engine_root=None):
+    """Bind a sidecar to its own configuration, loopback endpoint and provider mode."""
+    return {
+        "LYCAON_CONFIG_DIR": str(app.config),
+        "LYCAON_CONFIG_ROOT": str(config_root or root / "lycaon"),
+        "LYCAON_ENGINE_ROOT": str(engine_root or root / "lycaon-den/src-tauri/engine-root"),
+        "LYCAON_ADDR": f"127.0.0.1:{app.port}",
+        "LYCAON_API_TOKEN": app.token,
+        "LYCAON_DEV": "1",
+        "LYCAON_HARNESS": "1",
+        "LYCAON_LOG_LEVEL": "debug",
+        "LYCAON_LLM_MOCK": manual_mode,
+        "LYCAON_LLM_MANUAL": manual_mode,
+    }
+
+
 def release_external_resource(capture, source):
     subprocess.run([str(source / '.bin/lycaon-debug'), 'eval', 'tool-usage',
                     '--release-resources', str(capture)], check=True,

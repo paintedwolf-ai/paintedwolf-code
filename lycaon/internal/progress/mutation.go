@@ -265,7 +265,7 @@ func ValidateMutation(m Mutation) error {
 		if state == "" {
 			state = ProgressStatePending
 		}
-		if state != ProgressStatePending && state != ProgressStateOptional {
+		if !IsInitialProgressItemState(state) {
 			return fmt.Errorf("invalid add[%d].state %q", i, state)
 		}
 		if a.AfterID != "" && a.AfterID != "start" {

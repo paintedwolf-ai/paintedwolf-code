@@ -1,5 +1,11 @@
+import { MANAGED_SECRET_SCOPE } from "../../api/vocab.generated.ts";
 import { SECRET_COPY_LIFETIME_MS } from "../../utils/secret-clipboard.ts";
-import type { ManagedSecret, ManagedSecretUse } from "../../api/types.ts";
+import type {
+  ManagedSecret,
+  ManagedSecretOrigin,
+  ManagedSecretScope,
+  ManagedSecretUse,
+} from "../../api/types.ts";
 import type {
   AgentUseDeadlineChoice,
   DraftProblem,
@@ -183,7 +189,7 @@ export const MANAGED_SECRETS_COPY = {
     "This secret is revoked. Revoking is permanent, so nothing here can be changed and the value can no longer be revealed.",
 } as const;
 
-const SCOPE_LABEL: Record<ManagedSecret["scope"], string> = {
+const SCOPE_LABEL: Record<ManagedSecretScope, string> = {
   project: "Project",
   chat: "Chat",
 };
@@ -195,7 +201,7 @@ const STATE_LABEL: Record<ManagedSecret["state"], string> = {
   unavailable: "Unavailable",
 };
 
-const ORIGIN_LABEL: Record<ManagedSecret["origin"], string> = {
+const ORIGIN_LABEL: Record<ManagedSecretOrigin, string> = {
   generated: "Generated",
   ask_user_response: "Ask user response",
   detected: "Detected and tracked",
@@ -218,6 +224,8 @@ const STATE_FILTER_LABEL: Record<SecretStateFilter, string> = {
   all: "All",
   revoked: "Revoked",
 };
+
+export const SECRET_STATE_FILTERS = Object.entries(STATE_FILTER_LABEL).map(([value, label]) => ({ value, label }));
 
 const USE_OUTCOME_LABEL: Record<ManagedSecretUse["outcome"], string> = {
   resolved: "Substituted",
@@ -242,7 +250,7 @@ export function secretScopeLabel(secret: ManagedSecret): string {
 }
 
 export function secretScopeHint(secret: ManagedSecret): string {
-  return secret.scope === "chat"
+  return secret.scope === MANAGED_SECRET_SCOPE.CHAT
     ? MANAGED_SECRETS_COPY.chatScopeHint
     : MANAGED_SECRETS_COPY.projectScopeHint;
 }
@@ -253,10 +261,6 @@ export function secretOriginLabel(secret: ManagedSecret): string {
 
 export function originFilterLabel(origin: SecretOriginFilter): string {
   return origin === "all" ? "All" : ORIGIN_LABEL[origin];
-}
-
-export function stateFilterLabel(state: SecretStateFilter): string {
-  return STATE_FILTER_LABEL[state];
 }
 
 export function secretStateLabel(secret: ManagedSecret): string {

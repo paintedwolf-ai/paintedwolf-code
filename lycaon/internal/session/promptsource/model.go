@@ -32,12 +32,17 @@ func (m *Model) Build() promptloop.ModelDeps {
 	}
 	deps.CompactionConfig = m.Limits.Compaction
 	if m.History != nil {
-		deps.FitRequest = func(ctx context.Context, sess *api.Session, rows []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-			var budgets history.RequestBudgets
+		budgetsFor := func() history.RequestBudgets {
 			if m.LLMService != nil && m.LLMService.Registry != nil {
-				budgets = m.LLMService
+				return m.LLMService
 			}
-			return m.History.FitRequest(ctx, sess, rows, req, budgets, m.PolicyIndex)
+			return nil
+		}
+		deps.FitRequest = func(ctx context.Context, sess *api.Session, rows []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
+			return m.History.FitRequest(ctx, sess, rows, req, budgetsFor(), m.PolicyIndex)
+		}
+		deps.PreviewFitRequest = func(ctx context.Context, sess *api.Session, rows []api.Message, req modelcall.CompletionRequest) error {
+			return m.History.PreviewFitRequest(ctx, sess, rows, req, budgetsFor())
 		}
 	}
 	deps.RecordCompactionTokenObservation = func(sessionID, providerID, model string, reportedPromptTokens, transcriptEstimate int) {

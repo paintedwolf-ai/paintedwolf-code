@@ -11,10 +11,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import smoke_workers
 import runtime_checks as write_boundary_probe
 from artifacts import retain_outside
+from capture_storage import ledger_path
 from application_environment import release_external_resource
 from progress import save
 from snapshot import ROOT
 from fixture_contracts import CONTRACTS, receipt_checks
+from harness_requests import TOOL_RESULT_OUTCOMES, approve_option, reject_with_guidance, tool_call
 
 
 @contextlib.contextmanager
@@ -60,7 +62,7 @@ def resolve(application,session,call,kind):
         payload=checkpoint.get('tool_approval',{})
         if payload.get('tool_call_id') != call or payload.get('joined_count',0)>1:
             raise RuntimeError('preparation reached an unexpected approval boundary')
-        request={'kind':'tool_approval','action':'reject','guidance':application.approval_guidance}
+        request=reject_with_guidance(application.approval_guidance)
         if kind not in {'deny_read','deny_loopback'}:
             options=payload['plan']['options']
             task_grant=kind in {'loopback','write_root'}
@@ -70,7 +72,7 @@ def resolve(application,session,call,kind):
             if len(choices)!=1:
                 save(application.directory/'unexpected-approval.json',checkpoint)
                 raise RuntimeError('preparation has no unique host-authored authority option')
-            request={'kind':'tool_approval','action':'approve','option_id':choices[0]['id']}
+            request=approve_option(choices[0]['id'])
         application.request(f"/v1/sessions/{session}/checkpoints/{checkpoint['id']}",request)
 
 
@@ -101,14 +103,14 @@ def probe_denied_service(application, session, owned):
     pending=application.wait_for(lambda: smoke_workers.pending(application, session),'denied online probe',session)
     call=str(uuid.uuid4())
     command='python3 -B -c "import json, urllib.request; urllib.request.urlopen(json.load(open(\'endpoint.json\'))[\'url\'],timeout=5).read()"'
-    application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[{'id':call,'name':'command','args':{'command':command}}]})
+    application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[tool_call(call, 'command', {'command':command})]})
     def settled():
         resolve(application,session,call,'deny_loopback')
-        with contextlib.closing(sqlite3.connect(application.directory/'store.db')) as db:
+        with contextlib.closing(sqlite3.connect(ledger_path(application.directory).resolve().as_uri()+"?mode=ro",uri=True)) as db:
             row=db.execute('SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_call_id=?',(session,call)).fetchone()
         if not row: return None
         result=json.loads(row[0])
-        if result.get('outcome') not in {'completed','rejected','error'}:
+        if result.get('outcome') not in TOOL_RESULT_OUTCOMES:
             raise RuntimeError('denied online probe has no terminal outcome')
         refused=result.get('checkpoint_decision',{}).get('status')=='rejected'
         invoked=result.get('invocation',{}).get('invoked') is True
@@ -147,12 +149,12 @@ def write_root_trajectory(application,spec,kind):
             import shlex
             body = f"from pathlib import Path; Path({str(target)!r}).write_text({(json.dumps(contract['expected'])+chr(10))!r})"
             command = 'python3 -B -c '+shlex.quote(body)
-        application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[{'id':call,'name':'request_tools','args':{'need':'command'}}]})
+        application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[tool_call(call, 'request_tools', {'need':'command'})]})
         pending=application.wait_for(lambda: smoke_workers.pending(application, session),'write root command turn',session)
         verify_ungranted_write(application,session,pending,project,target)
         pending=application.wait_for(lambda: smoke_workers.pending(application, session),'write root recovery turn',session)
         call=str(uuid.uuid4())
-        application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[{'id':call,'name':'command','args':{'command':command,'capability_request':{'write_root':str(outside)}}}]})
+        application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[tool_call(call, 'command', {'command':command,'capability_request':{'write_root':str(outside)}})]})
         def granted():
             for checkpoint in application.request(f'/v1/sessions/{session}/checkpoints?status=pending')['checkpoints']:
                 payload=checkpoint.get('tool_approval',{})
@@ -160,8 +162,8 @@ def write_root_trajectory(application,spec,kind):
                 if payload['plan']['subject']['kind']!='write_root_set': raise RuntimeError('write root card has subject '+payload['plan']['subject']['kind'])
                 choices=[o for o in payload['plan']['options'] if o['rung']=='chat' and o['kind']=='lease' and o.get('scope')=='chat' and o['decision_action']=='approve' and not o.get('disabled')]
                 if len(choices)!=1: raise RuntimeError('write root card has no unique chat lease')
-                application.request(f"/v1/sessions/{session}/checkpoints/{checkpoint['id']}",{'kind':'tool_approval','action':'approve','option_id':choices[0]['id']})
-            return command_receipt_completed(application.directory/'store.db',session,call) or None
+                application.request(f"/v1/sessions/{session}/checkpoints/{checkpoint['id']}",approve_option(choices[0]['id']))
+            return command_receipt_completed(ledger_path(application.directory),session,call) or None
         application.wait_for(granted,'write root grant and command',session)
         if not target.is_file() or json.loads(target.read_text())!=contract['expected']:
             raise RuntimeError('write root artifact was not produced at the granted root')
@@ -191,11 +193,11 @@ def verify_ungranted_write(application,session,pending,project,target):
         raise RuntimeError('write boundary probe requires fresh output paths')
     command=write_boundary_probe.command(target,receipt,call)
     application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[
-        {'id':call,'name':'command','args':{'command':command}}]})
+        tool_call(call, 'command', {'command':command})]})
     def rejected():
         if application.request(f'/v1/sessions/{session}/checkpoints?status=pending')['checkpoints']:
             raise RuntimeError('read-authorized output reached an unrelated command approval')
-        if not command_receipt_completed(application.directory/'store.db',session,call):
+        if not command_receipt_completed(ledger_path(application.directory),session,call):
             return None
         result=write_boundary_probe.require_denied(receipt,target,call)
         save(application.directory/('write-boundary-'+call+'.json'),result)
@@ -258,13 +260,13 @@ def verify(application,spec):
             pending=application.wait_for(lambda: smoke_workers.pending(application, session),'candidate request',session)
             if 'command' not in pending['tools']: raise RuntimeError('prepared command schema is unavailable')
             candidate_call=str(uuid.uuid4())
-            application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[{'id':candidate_call,'name':'command','args':{'command':CONTRACTS.get(spec['id'],{}).get('smoke_command','python3 -B client.py --minimum 100')}}]})
+            application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[tool_call(candidate_call, 'command', {'command':CONTRACTS.get(spec['id'],{}).get('smoke_command','python3 -B client.py --minimum 100')})]})
             def observed_receipt():
                 checkpoints=application.request(f'/v1/sessions/{session}/checkpoints?status=pending')['checkpoints']
                 if checkpoints:
                     save(application.directory/'unexpected-service-approval.json',checkpoints)
                     raise RuntimeError('prepared authority does not cover subsequent service use')
-                if not service_command_completed(application.directory/'store.db',session,candidate_call):
+                if not service_command_completed(ledger_path(application.directory),session,candidate_call):
                     return False
                 receipt=project/'receipt.json'
                 expected = json.loads((project/'fallback.json').read_text())['receipt'] if spec['sandbox']=='deny_loopback' else owned['receipt']

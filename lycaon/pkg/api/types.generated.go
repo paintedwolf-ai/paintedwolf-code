@@ -2892,11 +2892,11 @@ func (v ContributionConfigurationProperty) MarshalJSON() ([]byte, error) {
 
 // ContributionEditorAction
 type ContributionEditorAction struct {
-	ID             string `json:"id"`
-	Title          string `json:"title"`
-	TargetKind     string `json:"target_kind"`
-	TargetRequired bool   `json:"target_required,omitempty"`
-	Preset         string `json:"preset"`
+	ID             string             `json:"id"`
+	Title          string             `json:"title"`
+	TargetKind     string             `json:"target_kind"`
+	TargetRequired bool               `json:"target_required,omitempty"`
+	Preset         EditorActionPreset `json:"preset"`
 }
 
 // ContributionFrameResponse One complete projection of a captured contribution frame. Pure projection; never an independent source of truth.
@@ -3496,8 +3496,8 @@ type CreateProjectSourceEntryRequest struct {
 type CreateProviderRequest struct {
 	// Instance id the caller chooses; unique among provider instances.
 	ID string `json:"id"`
-	// Provider type for this instance, immutable afterward. Defaults to the instance id.
-	Kind string `json:"kind,omitempty"`
+	// Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward.
+	Kind string `json:"kind"`
 	// Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived.
 	BaseURL string `json:"base_url,omitempty"`
 	// Human-facing display name. Empty displays the instance id.
@@ -4681,8 +4681,8 @@ func (v FileBriefingResponse) MarshalJSON() ([]byte, error) {
 
 // FileBriefingSection
 type FileBriefingSection struct {
-	Kind string `json:"kind"`
-	Text string `json:"text"`
+	Kind FileBriefingSectionKind `json:"kind"`
+	Text string                  `json:"text"`
 }
 
 // FileEditPreview
@@ -6724,9 +6724,8 @@ type PendingFeedback struct {
 	// Route key and stable identity for the pending input.
 	PhaseID string `json:"phase_id"`
 	// Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
-	Prompt string `json:"prompt"`
-	// Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
-	ResponseType string `json:"response_type,omitempty"`
+	Prompt       string               `json:"prompt"`
+	ResponseType FeedbackResponseType `json:"response_type,omitempty"`
 	// Choice options for single_choice/multi_choice asks.
 	Options []string `json:"options,omitempty"`
 	// Whether a free-text answer outside options is accepted (choice asks).
@@ -7661,7 +7660,14 @@ type ProviderKindTemplate struct {
 	// This kind's ambient credential chain when it has one (aws-sdk-chain, google-adc). Present with requires_api_key true means the user may choose between a stored key (default) and the ambient chain; present with requires_api_key false means the kind is ambient-only.
 	AmbientAuth string `json:"ambient_auth,omitempty"`
 	// Product host platforms this kind supports (macos, windows, linux). Empty or omitted means all platforms. Ship providers.yaml is SSOT.
-	Platforms []string `json:"platforms,omitempty"`
+	Platforms   []string            `json:"platforms,omitempty"`
+	PickerGroup ProviderPickerGroup `json:"picker_group,omitempty"`
+	// True when this kind's model ids are the person's deployment names, so a new instance needs at least one. Omitted means false.
+	RequiresDeployments bool `json:"requires_deployments,omitempty"`
+	// True when this kind's endpoint names the person's account. Omitted means false.
+	RequiresAccountID bool `json:"requires_account_id,omitempty"`
+	// True when the person chooses whether this kind's endpoint needs an API key. Omitted means false.
+	APIKeyOptional bool `json:"api_key_optional,omitempty"`
 }
 
 // ProviderListResponse
@@ -7719,8 +7725,11 @@ type ProviderMeta struct {
 	// True when this kind is mapped to models.dev and a usable modelfeed document is present (catalog-first merge).
 	CatalogAuthoritative bool `json:"catalog_authoritative,omitempty"`
 	// models.dev document freshness for catalog merge.
-	CatalogStatus string                 `json:"catalog_status,omitempty"`
-	LocalRuntime  *LocalGenerationStatus `json:"local_runtime,omitempty"`
+	CatalogStatus string `json:"catalog_status,omitempty"`
+	// True when this provider uses the bundled local generation runtime (derived from provider-kinds.yaml), independent of local_runtime status availability.
+	BundledRuntime bool                   `json:"bundled_runtime,omitempty"`
+	LocalRuntime   *LocalGenerationStatus `json:"local_runtime,omitempty"`
+	PickerGroup    ProviderPickerGroup    `json:"picker_group,omitempty"`
 	// Live /models discovery outcome for this list projection.
 	DiscoveryStatus string `json:"discovery_status,omitempty"`
 }
@@ -8638,17 +8647,17 @@ type SearchHistogramBucket struct {
 // SearchHit
 type SearchHit struct {
 	// Stable identity for the same indexed row or source coordinate across pages and refreshed generations.
-	HitID           string  `json:"hit_id"`
-	HitKind         string  `json:"hit_kind"`
-	Source          string  `json:"source"`
-	Score           float64 `json:"score,omitempty"`
-	SessionID       string  `json:"session_id,omitempty"`
-	SourceRef       string  `json:"source_ref,omitempty"`
-	LegID           string  `json:"leg_id,omitempty"`
-	Handle          string  `json:"handle,omitempty"`
-	ParentSessionID string  `json:"parent_session_id,omitempty"`
-	WorkerID        string  `json:"worker_id,omitempty"`
-	ProjectID       string  `json:"project_id"`
+	HitID           string        `json:"hit_id"`
+	HitKind         SearchHitKind `json:"hit_kind"`
+	Source          string        `json:"source"`
+	Score           float64       `json:"score,omitempty"`
+	SessionID       string        `json:"session_id,omitempty"`
+	SourceRef       string        `json:"source_ref,omitempty"`
+	LegID           string        `json:"leg_id,omitempty"`
+	Handle          string        `json:"handle,omitempty"`
+	ParentSessionID string        `json:"parent_session_id,omitempty"`
+	WorkerID        string        `json:"worker_id,omitempty"`
+	ProjectID       string        `json:"project_id"`
 	// Attached root for live file and code hits, when known.
 	RootID      string `json:"root_id,omitempty"`
 	ProjectName string `json:"project_name,omitempty"`
@@ -9960,8 +9969,8 @@ func (v SourceComparisonFrame) MarshalJSON() ([]byte, error) {
 
 // SourceComparisonIntent
 type SourceComparisonIntent struct {
-	Mode     string                 `json:"mode"`
-	Expanded []SourceComparisonFold `json:"expanded,omitempty"`
+	Mode     SourceComparisonDisplayMode `json:"mode"`
+	Expanded []SourceComparisonFold      `json:"expanded,omitempty"`
 }
 
 // SourceComparisonLocation
@@ -12612,7 +12621,7 @@ func (v WatchCalendarSchedule) MarshalJSON() ([]byte, error) {
 
 // WatchCondition
 type WatchCondition struct {
-	Kind         string                 `json:"kind"`
+	Kind         WatchConditionKind     `json:"kind"`
 	ProcessID    string                 `json:"process_id,omitempty"`
 	Cursor       int64                  `json:"cursor,omitempty"`
 	URL          string                 `json:"url,omitempty"`
@@ -12643,11 +12652,11 @@ type WatchEvent struct {
 
 // WatchGate
 type WatchGate struct {
-	Kind   string `json:"kind"`
-	RootID string `json:"root_id,omitempty"`
-	Path   string `json:"path,omitempty"`
-	Glob   string `json:"glob,omitempty"`
-	Ref    string `json:"ref,omitempty"`
+	Kind   WatchGateKind `json:"kind"`
+	RootID string        `json:"root_id,omitempty"`
+	Path   string        `json:"path,omitempty"`
+	Glob   string        `json:"glob,omitempty"`
+	Ref    string        `json:"ref,omitempty"`
 }
 
 // WatchRun
@@ -13571,4 +13580,9 @@ type WorkspacePreparation struct {
 	// Source entries this user could not read, left out of the branch
 	UnreadableEntries int64                      `json:"unreadable_entries,omitempty"`
 	NotClonableReason WorkspaceNotClonableReason `json:"not_clonable_reason,omitempty"`
+}
+
+// GetProjectSourceRawImageMediaTypes lists the binary image formats returned by getProjectSourceRaw.
+func GetProjectSourceRawImageMediaTypes() []string {
+	return []string{"image/avif", "image/bmp", "image/gif", "image/jpeg", "image/png", "image/svg+xml", "image/vnd.microsoft.icon", "image/webp", "image/x-icon"}
 }

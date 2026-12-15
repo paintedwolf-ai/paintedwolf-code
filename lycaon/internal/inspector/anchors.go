@@ -7,12 +7,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// GateVerdicts that satisfy a gate when anchors are present.
-var passVerdicts = map[evidence.GateVerdict]bool{
-	evidence.GateVerdictPassed:   true,
-	evidence.GateVerdictApproved: true,
-}
-
 // AdvisoryTypes never satisfy dispatch or closeout gates alone.
 var advisoryTypes = map[evidence.GateType]bool{
 	evidence.GateTypePlanReview:    true,
@@ -24,7 +18,7 @@ func EvidenceAnchored(rec evidence.Record) (bool, string) {
 	if advisoryTypes[rec.TypedGateType()] {
 		return false, "advisory evidence type"
 	}
-	if !passVerdicts[rec.TypedGateVerdict()] {
+	if verdict := rec.TypedGateVerdict(); verdict != evidence.GateVerdictPassed && verdict != evidence.GateVerdictApproved {
 		return false, "verdict not passing"
 	}
 	switch rec.TypedGateType() {

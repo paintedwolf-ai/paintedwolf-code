@@ -42,3 +42,60 @@ var allFindingLedgerStateValues = []FindingLedgerState{
 func AllFindingLedgerStateValues() []FindingLedgerState {
 	return append([]FindingLedgerState(nil), allFindingLedgerStateValues...)
 }
+
+// FindingLedgerStateByStateSort returns current values in ascending rank order. Order of the ledger's state column, most actionable first.
+func FindingLedgerStateByStateSort() []FindingLedgerState {
+	return []FindingLedgerState{
+		FindingLedgerReopened,
+		FindingLedgerOpen,
+		FindingLedgerUnverified,
+		FindingLedgerNotObserved,
+		FindingLedgerIgnored,
+		FindingLedgerFixed,
+	}
+}
+
+// IsAbsent reports whether the value is in the absent group: The finding is no
+// longer reported by the latest observation.
+func (v FindingLedgerState) IsAbsent() bool {
+	switch v {
+	case FindingLedgerFixed, FindingLedgerNotObserved, FindingLedgerUnverified:
+		return true
+	}
+	return false
+}
+
+// FindingLedgerStateAbsentValues returns the absent group in vocab order.
+func FindingLedgerStateAbsentValues() []FindingLedgerState {
+	return []FindingLedgerState{FindingLedgerFixed, FindingLedgerNotObserved, FindingLedgerUnverified}
+}
+
+// IsOpen reports whether the value is in the open group: The finding is
+// currently active and needs attention.
+func (v FindingLedgerState) IsOpen() bool {
+	switch v {
+	case FindingLedgerOpen, FindingLedgerReopened:
+		return true
+	}
+	return false
+}
+
+// FindingLedgerStateOpenValues returns the open group in vocab order.
+func FindingLedgerStateOpenValues() []FindingLedgerState {
+	return []FindingLedgerState{FindingLedgerOpen, FindingLedgerReopened}
+}
+
+// IsRecorded reports whether the value is in the recorded group: The ledger
+// stores this state; the others are derived at read time.
+func (v FindingLedgerState) IsRecorded() bool {
+	switch v {
+	case FindingLedgerOpen, FindingLedgerReopened, FindingLedgerFixed:
+		return true
+	}
+	return false
+}
+
+// FindingLedgerStateRecordedValues returns the recorded group in vocab order.
+func FindingLedgerStateRecordedValues() []FindingLedgerState {
+	return []FindingLedgerState{FindingLedgerOpen, FindingLedgerReopened, FindingLedgerFixed}
+}

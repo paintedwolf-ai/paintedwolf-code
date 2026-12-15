@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type scoredVerifyHit struct {
@@ -185,7 +186,7 @@ func hitFromProbe(c indexCandidate, probe pageProbe, scorer *queryScorer) WebHit
 	if date.IsZero() {
 		date = c.Date
 	}
-	provider := directWireProviderID
+	provider := string(api.WebSearchProviderDirect)
 	if id := strings.TrimSpace(c.APIProviderID); id != "" {
 		provider = id
 	}

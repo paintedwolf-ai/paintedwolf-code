@@ -1,14 +1,16 @@
 import type { SourceViewsClient, SourceViewLocationTarget } from "./source-views-client.ts";
 import type {
-  SourceComparisonFrame, SourceComparisonIntent, SourceComparisonLocation,
+  SourceComparisonFrame, SourceComparisonIntent, SourceComparisonLineSide, SourceComparisonLocation,
   SourceComparisonSearchPage, SourceComparisonSelector, SourceComparisonView, SourceReaderRow,
   SourceComparisonSummary, SourceComparisonViewCreate,
 } from "./types.ts";
+import { isApiErrorCodeSourceViewReopen } from "./vocab-groups.generated.ts";
 import { clientIdentity } from "../platform/connection/client-identity.ts";
 import { SourceViewSession } from "../ui/paged-view/source-view-session.ts";
+import { SOURCE_COMPARISON_LINE_SIDE } from "./vocab.generated.ts";
 
 export type ComparisonMode = SourceComparisonIntent["mode"];
-export type ComparisonSide = "before" | "after";
+export type ComparisonSide = SourceComparisonLineSide;
 export type ComparisonBoundary = { row: number; offset: number; side: ComparisonSide };
 
 /** Presentations share immutable content and retain independent disclosure intent. */
@@ -30,7 +32,7 @@ export class SourceComparisonSession extends SourceViewSession<"comparison"> {
     catch (error) {
       signal?.throwIfAborted();
       const code = (error as { code?: string }).code ?? this.state()?.failure?.code;
-      if ((code !== "expired" && code !== "source_view_not_found" && code !== "source_workspace_mismatch") || this.source.kind === "retained" && !this.resolveSource) throw error;
+      if ((code !== "expired" && !isApiErrorCodeSourceViewReopen(code)) || this.source.kind === "retained" && !this.resolveSource) throw error;
       this.recovering ??= this.retry().finally(() => { this.recovering = undefined; });
       await this.interested(this.recovering, signal);
       return super.ready(signal);
@@ -142,7 +144,7 @@ export class SourceComparisonSession extends SourceViewSession<"comparison"> {
 }
 
 function sameComparisonEndpoints(left: SourceComparisonSummary, right: SourceComparisonSummary): boolean {
-  return (["before", "after"] as const).every(side => left[side].sha256 === right[side].sha256
+  return Object.values(SOURCE_COMPARISON_LINE_SIDE).every(side => left[side].sha256 === right[side].sha256
     && left[side].availability === right[side].availability && left[side].path === right[side].path);
 }
 

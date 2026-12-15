@@ -37,6 +37,7 @@ func TestDiagnosticsExportRouteReturnsRedactedArchive(t *testing.T) {
 
 		Store: sessionFixture, Projects: project.NewSQLRegistry(sessionFixture.DB())}, Storage: hostapi.StorageDependencies{
 		ModuleRoot: configlayout.FindModuleRoot(), DataDir: dataDir}}), nil, hostapi.TestAPIToken)
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/diagnostics/export", nil)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)

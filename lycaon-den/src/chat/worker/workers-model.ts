@@ -4,6 +4,10 @@ import type {
   WorkerTask,
   WorkerEvent,
 } from "../../api/types.ts";
+import {
+  isWorkerStatus,
+  isWorkerStatusTerminal,
+} from "../../api/vocab-groups.generated.ts";
 import type { Message } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import {
@@ -625,7 +629,7 @@ export function syncWorkerFromTaskToolMessage(
 }
 
 export function canCancelWorker(worker: WorkerTask): boolean {
-  return worker.status === "running" || worker.status === "pending" || worker.status === "waiting" || worker.status === "held";
+  return isWorkerStatus(worker.status) && !isWorkerStatusTerminal(worker.status);
 }
 
 /** Real worker jobs for the session family, including failed and canceled runs. */
