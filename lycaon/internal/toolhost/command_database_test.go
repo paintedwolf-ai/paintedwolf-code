@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/repomap"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourcenav"
@@ -410,4 +412,53 @@ func TestDatabaseAnalysisCohortSurvivor(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A profile pinned for a scan cannot authorize later page delivery. Drive
+// the host and guest boundary through the same broker as command, including
+// saved rows that need no further source reads.
+func (j *databaseJourney) checkReadRevocation(t *testing.T, ctx context.Context, effective *sandbox.ToolProfile) {
+	t.Helper()
+	tc := *j.latest
+	for _, probe := range []struct {
+		name, file, query string
+		first             any
+	}{
+		{"derived", "root.db", "SELECT name FROM definitions WHERE kind='function' ORDER BY name", "Callee"},
+		{"peer", "peer.db", "SELECT name FROM definitions WHERE kind='function'", "Other"},
+		{"saved", "root.db", "SELECT i FROM saved", int64(1)},
+	} {
+		t.Run("delivery-"+probe.name, func(t *testing.T) {
+			limits, err := toolcontract.CatalogProgramMemoryLimits()
+			testutil.FailErr(t, "limits", err)
+			memory, err := toolcontract.NewProgramMemory(limits)
+			testutil.FailErr(t, "memory", err)
+			budget := projectpaths.DatabaseBudget{Memory: memory}
+			broker, err := databaseBroker(ctx, tc, j.f.Boundary, nil, memory, tc.Host.Databases, sourceparse.New(), budget, probe.name, false)
+			testutil.FailErr(t, "broker", err)
+			in := shell.Invocation{Args: []string{filepath.Join(projectpaths.DatabaseDir(tc), probe.file)}, Broker: broker, Budget: budget, OperationID: probe.name}
+			reader, err := shell.OpenReader(ctx, in)
+			testutil.FailErr(t, "open", err)
+			prior := effective.ReadGlobs
+			defer func() { effective.ReadGlobs = prior }()
+			defer func() { _ = reader.Close() }()
+			cursor, err := reader.Execute(probe.query, shell.Parameters{})
+			testutil.FailErr(t, "execute", err)
+			row, err := cursor.Next()
+			testutil.FailErr(t, "first row", err)
+			if len(row) != 1 || row[0] != probe.first {
+				t.Fatalf("initial row %v, want %v", row, probe.first)
+			}
+			copies := 0
+			copyPage := func() error { copies++; return nil }
+			testutil.FailErr(t, "copy first page", cursor.Guard(copyPage))
+			effective.ReadGlobs = []string{"other/**"}
+			if err := cursor.Guard(copyPage); !errors.Is(err, workspace.ErrStale) || copies != 1 {
+				t.Fatalf("stale page copied %d times: %v", copies, err)
+			}
+			if next, err := cursor.Next(); next != nil || !errors.Is(err, workspace.ErrStale) {
+				t.Fatalf("revoked cursor delivered %v: %v", next, err)
+			}
+		})
+	}
 }

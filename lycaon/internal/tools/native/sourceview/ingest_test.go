@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	attachmentformat "github.com/lycaon/lycaon/internal/promptattach/format"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"os"
@@ -67,6 +68,32 @@ func TestReadContentCappedRefusesDirectory(t *testing.T) {
 	var reject *toolrejection.ToolReject
 	if body != nil || !errors.As(err, &reject) || reject.Code != "READ_IS_DIRECTORY" || reject.Data["path"] != "dir" {
 		t.Fatalf("reading a directory = (%q, %v), want READ_IS_DIRECTORY for dir", body, err)
+	}
+}
+
+// Every file consults the byte ceiling before retaining the raw and decoded
+// representations. A scalar lookup must not allocate a new command catalog.
+func TestAccessBudgetsAreAllocationFree(t *testing.T) {
+	catalog, err := toolcontract.LanguageV1()
+	testutil.FailErr(t, "command catalog", err)
+	var command int64
+	for _, limit := range catalog.Language.Limits {
+		if limit.ID == "whole_file_bytes" {
+			command = limit.Maximum
+		}
+	}
+	if command <= 0 {
+		t.Fatal("missing command budget")
+	}
+	for _, tc := range []struct {
+		access Access
+		want   int64
+	}{{AccessCommand, command}, {AccessRead, readcaps.MaxFileBytes}, {AccessMutate, readcaps.MaxMutationBytes}} {
+		var got int64
+		allocs := testing.AllocsPerRun(5, func() { got = tc.access.MaxBytes() })
+		if got != tc.want || allocs != 0 {
+			t.Fatalf("access %d returned %d with %.0f allocations, want %d without allocations", tc.access, got, allocs, tc.want)
+		}
 	}
 }
 

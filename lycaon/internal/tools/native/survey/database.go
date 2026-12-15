@@ -43,10 +43,17 @@ type DatabaseView struct {
 }
 
 func (v *DatabaseView) Identity() graph.Identity { return v.IdentityValue }
-func (v *DatabaseView) Validate(ctx context.Context) error {
+func (v *DatabaseView) validateScope(ctx context.Context) error {
 	scope, err := v.Boundary.CompileReadScope(ctx, v.Root.Path, v.Tools.ProfileID())
 	if err != nil || scope.Key != v.Scope.Key {
 		return graph.ErrRevoked
+	}
+	return ctx.Err()
+}
+
+func (v *DatabaseView) Validate(ctx context.Context) error {
+	if err := v.validateScope(ctx); err != nil {
+		return err
 	}
 	if err := v.Tools.Host.Databases.Guard(ctx, []string{v.IdentityValue.RootID}, func() error { return nil }); err != nil {
 		return err
@@ -91,6 +98,16 @@ func (v *DatabaseView) FilesAt(ctx context.Context, name string) ([]graph.File, 
 }
 
 func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File, error) {
+	// Resolve the profile once per admitted scan. Recheck its scope before
+	// the first open. The graph retains the original context for every
+	// delivery barrier, including when this scan supplied cached results.
+	ctx, err := v.Boundary.WithToolProfileSnapshot(ctx, v.Tools.ProfileID())
+	if err != nil {
+		return nil, graph.ErrRevoked
+	}
+	if err := v.validateScope(ctx); err != nil {
+		return nil, err
+	}
 	v.ensureScope()
 	if v.files == nil {
 		v.epoch = repochange.CurrentEpoch(v.Root.Path)
@@ -120,7 +137,7 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	pinModule := moduleDraft.Absent
 	var files []graph.File
 	partial := false
-	err := v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+	err = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		if selected != "" && e.Path != selected && (!e.IsDir || !strings.HasPrefix(selected, e.Path+"/")) {
 			return sourcecatalog.WalkSkip
 		}
