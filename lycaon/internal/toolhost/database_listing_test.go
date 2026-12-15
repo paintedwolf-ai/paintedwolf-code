@@ -346,6 +346,7 @@ func TestDatabasePathReview(t *testing.T) {
 			`git status "$db/root.db"`, `git ls-files "$db_2/root.db"`, `git blame @db/root.db`,
 			`git grep symbol -- @db/root.db`,
 			`source "$db_2/root.db"`, `source "$db/root.db"`,
+			`sed -f "${db_2}./@db/root.db" source.go`,
 		}
 		if !ask {
 			probes = append(probes, `printf data > "$db_2/root.db"`, `printf data > "$db/root.db"`,
