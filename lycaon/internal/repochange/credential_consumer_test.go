@@ -823,3 +823,52 @@ func TestCredentialConsumerCatalogFirstReuseAndReplacement(t *testing.T) {
 		t.Fatalf("failed credential replacement broke catalog coverage: %+v", reg.Coverage(root))
 	}
 }
+
+func TestCredentialBoundaryEventStaysBoundToOwningDebouncerAcrossLifetimeReplacement(t *testing.T) {
+	root := t.TempDir()
+	envPath := filepath.Join(root, ".env")
+	testutil.FailErr(t, "write .env", os.WriteFile(envPath, []byte("TOKEN=old-lifetime-1111\n"), 0o600))
+
+	// Acquire lifetime 1, bind an old watcher to its credDebounce, then release
+	// and acquire replacement lifetime 2 so processWatchers() points to a new registry.
+	releaseOld := AcquireWatcherLifetime()
+	oldReg := processWatchers()
+	oldDebounce := newStreamDebouncer(time.Hour, credentialDebounceStream)
+	oldWatcher := &worktreeWatcher{
+		root: root,
+		cred: credentialWatchState{registered: true, debounce: oldDebounce},
+	}
+	testutil.FailErr(t, "release old lifetime", releaseOld(t.Context()))
+
+	releaseNew := AcquireWatcherLifetime()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = releaseNew(ctx)
+	})
+	newReg := processWatchers()
+	if newReg == oldReg {
+		t.Fatal("expected replacement watcher registry after lifetime release+acquire")
+	}
+
+	// Emit a boundary event from the old watcher while lifetime 2 is active.
+	// Delivery must stay strictly bound to oldDebounce and never publish into newReg.credDebounce.
+	oldWatcher.handleCredentialBoundaryEvent(t.Context(), fsnotify.Event{Name: envPath, Op: fsnotify.Write}, ".env")
+
+	key := physicalDir(root)
+	newReg.credDebounce.mu.Lock()
+	_, leakedToNew := newReg.credDebounce.pending[key]
+	newActive := len(newReg.credDebounce.active)
+	newReg.credDebounce.mu.Unlock()
+	if leakedToNew || newActive != 0 {
+		t.Fatalf("old watcher leaked credential boundary event into replacement lifetime debouncer: pending=%v active=%d", leakedToNew, newActive)
+	}
+
+	oldDebounce.mu.Lock()
+	_, stayedInOld := oldDebounce.pending[key]
+	oldDebounce.mu.Unlock()
+	if !stayedInOld {
+		t.Fatal("old watcher did not deliver credential boundary event to its own bound debouncer")
+	}
+	_ = oldDebounce.retire(t.Context())
+}

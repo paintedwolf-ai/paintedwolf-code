@@ -61,12 +61,8 @@ func setupCI03StaleAdmissionIndex(t *testing.T, roots ...string) *credentialFile
 	return files
 }
 
-func publishCI03StreamChange(ctx context.Context, rootDir, rel string, kind repochange.WorktreeChangeKind, credStream bool) {
+func publishCI03StreamChange(ctx context.Context, rootDir, rel string, kind repochange.WorktreeChangeKind) {
 	ch := []repochange.WorktreeChange{{Path: rel, Kind: kind}}
-	if credStream {
-		repochange.NotifyCredentialChangesDebouncedWithCause(ctx, rootDir, ch, repochange.SourceWatcher, repochange.CauseWatcherEvent)
-		return
-	}
 	repochange.NotifyWorktreeChangesDebouncedWithCause(ctx, rootDir, ch, repochange.SourceWatcher, repochange.CauseWatcherEvent)
 }
 
@@ -224,6 +220,16 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 			testutil.FailErr(t, "write B/readme.md", os.WriteFile(filepath.Join(rootB, "readme.md"), []byte("ok\n"), 0o600))
 
 			files := setupCI03StaleAdmissionIndex(t, rootA, rootB)
+			if stream.credStream {
+				// Use the real credential-only watcher registration on rootA so
+				// rotating A/deep/.env flows through w.cred.debounce (debounced
+				// credential-only stream) without synthetic global helpers.
+				unregA := repochange.RegisterCredentialRoot(t.Context(), rootA)
+				t.Cleanup(unregA)
+				testutil.WaitFor(t, "real credential watcher complete on rootA", func() bool {
+					return repochange.CredentialCoverage(rootA).Complete
+				})
+			}
 			testutil.FailErr(t, "initial baseline A+B", awaitCredentials(t.Context(), files))
 
 			cmdEnteredAwait, cmdInvoked := configureCI03TrackedCommandFixture(t, f, files)
@@ -277,7 +283,7 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 			}
 
 			testutil.FailErr(t, "write B/trigger.txt", os.WriteFile(filepath.Join(rootB, "trigger.txt"), []byte("x\n"), 0o600))
-			publishCI03StreamChange(t.Context(), rootB, "trigger.txt", repochange.WorktreeChangeStructural, false)
+			publishCI03StreamChange(t.Context(), rootB, "trigger.txt", repochange.WorktreeChangeStructural)
 			testutil.AwaitClosed(t, "B delta held in onScan", atBScan)
 
 			provCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{CallID: "prov-caller", Role: observability.CallRoleCoordinator})
@@ -306,7 +312,9 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 
 			// Rotate A/deep/.env while both callers are waiting on B; hold A's refresh.
 			testutil.FailErr(t, "rotate A/deep/.env v2", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=rotated-new-v2-9922\n"), 0o600))
-			publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent, stream.credStream)
+			if !stream.credStream {
+				publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
+			}
 			testutil.AwaitClosed(t, "A rotated delta held in onScan", atADelta)
 
 			// Release B, wait for B's step to settle, and synchronize EACH caller on
@@ -417,7 +425,7 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 
 	// Rotate deep/.env AFTER it was already observed by baseline, while debouncer holds delivery.
 	testutil.FailErr(t, "rotate deep/.env v2", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=single-new-v2-8822\n"), 0o600))
-	publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent, false)
+	publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
 
 	// Release baseline, wait for baseline to settle, and synchronize EACH caller
 	// on either premature return (immediate fail) or renewed wait on r1.
@@ -462,7 +470,7 @@ func TestCI03StaleAdmissionCancelAndFailureControls(t *testing.T) {
 	testutil.FailErr(t, "baseline", awaitCredentials(t.Context(), files))
 
 	testutil.FailErr(t, "rotate deep/.env", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=ctrl-v2-7722\n"), 0o600))
-	publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent, false)
+	publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
 
 	cancelCtx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
 	defer cancel()
@@ -519,7 +527,7 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 
 		// Inject coverage loss during the unlocked structural probe window -> must reject and fail.
 		files.index.onAfterStructuralProbe = func(string) { faulted.Store(true) }
-		publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural, false)
+		publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
 		err := awaitCredentials(t.Context(), files)
 		if err == nil || !strings.Contains(err.Error(), "coverage") {
 			t.Fatalf("unlocked-window coverage loss = %v, want coverage error", err)
@@ -546,7 +554,7 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 				_ = os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=replaced-root-secret-6611\n"), 0o600)
 			})
 		}
-		publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural, false)
+		publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
 		blockCtx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
 		defer cancel()
 		if err := awaitCredentials(blockCtx, files); !errors.Is(err, context.DeadlineExceeded) {
@@ -578,15 +586,15 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 
 		testutil.FailErr(t, "update status.md", os.WriteFile(filepath.Join(rootA, "status.md"), []byte("v2\n"), 0o600))
 		testutil.FailErr(t, "write unrelated.txt", os.WriteFile(filepath.Join(rootA, "unrelated.txt"), []byte("x\n"), 0o600))
-		publishCI03StreamChange(t.Context(), rootA, "status.md", repochange.WorktreeChangeContent, false)
-		publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural, false)
+		publishCI03StreamChange(t.Context(), rootA, "status.md", repochange.WorktreeChangeContent)
+		publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
 
 		okCtx, cancelOK := context.WithTimeout(t.Context(), 500*time.Millisecond)
 		defer cancelOK()
 		testutil.FailErr(t, "proven unrelated churn must converge", awaitCredentials(okCtx, files))
 
 		testutil.FailErr(t, "mkdir newdir", os.MkdirAll(filepath.Join(rootA, "newdir"), 0o755))
-		publishCI03StreamChange(t.Context(), rootA, "newdir", repochange.WorktreeChangeStructural, false)
+		publishCI03StreamChange(t.Context(), rootA, "newdir", repochange.WorktreeChangeStructural)
 		blockCtx, cancelBlock := context.WithTimeout(t.Context(), 80*time.Millisecond)
 		defer cancelBlock()
 		if err := awaitCredentials(blockCtx, files); !errors.Is(err, context.DeadlineExceeded) {
