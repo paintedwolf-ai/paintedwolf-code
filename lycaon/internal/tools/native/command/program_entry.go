@@ -269,6 +269,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
 	ctx, err = jobs.BeginProgram(ctx, ProgramJobOrigin{
 		Tool: run.tool, ToolCallID: tc.Identity.ToolCallID, RootSessionID: tc.ChatSessionID(),
+		ProgramID: run.root.Identity.ProgramID, ParentReceiptID: run.parentReceipt,
 		ToolContext: tc, reviewPathRefusals: r.PathRefusals,
 	})
 	if err != nil {

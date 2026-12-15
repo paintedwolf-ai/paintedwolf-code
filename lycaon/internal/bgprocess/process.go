@@ -28,10 +28,12 @@ const (
 
 // Process is one running or completed background pipeline or pty handle.
 type Process struct {
-	Handle        string
-	SessionID     string
-	ProjectID     string
-	RootSessionID string
+	Handle          string
+	SessionID       string
+	ProjectID       string
+	RootSessionID   string
+	programID       string
+	parentReceiptID string
 	Stages        []hostcmd.StageResult
 	kind          string
 	mode          JobMode

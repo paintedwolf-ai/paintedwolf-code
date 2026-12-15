@@ -370,7 +370,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 			}
 		}
 		if cellCanCallTerminalOutput(cell) {
-			for _, refs := range [][]confine.SandboxRefusal{refusalSets[0], refusalSets[3], refusalSets[len(refusalSets)-1]} {
+			for _, refs := range [][]confine.SandboxRefusal{refusalSets[0], refusalSets[3]} {
 				_ = h.takeAdvisories()
 				_, _ = h.Policy.AfterTool(cctx, sess, "recall", recallTerminalOutputArgs("term-1"), "ok", 1, guidance.ToolResultFacts{
 					Confine: confine.Observation{
@@ -381,6 +381,15 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				h.EvalCount++
 				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/recall.terminal.output", cell, true)
 			}
+			_ = h.takeAdvisories()
+			_, _ = h.Policy.AfterTool(cctx, sess, "recall", recallTerminalOutputArgs("term-1"), "ok", 1, guidance.ToolResultFacts{
+				Confine: confine.Observation{
+					Applied: true, Running: false,
+					Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: refusalSets[len(refusalSets)-1]},
+				},
+			})
+			h.EvalCount++
+			h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/recall.terminal.output.boundary", cell, true)
 		}
 		if cellCanCallRecallQuery(cell) {
 			for _, refs := range [][]confine.SandboxRefusal{refusalSets[3], refusalSets[len(refusalSets)-1]} {

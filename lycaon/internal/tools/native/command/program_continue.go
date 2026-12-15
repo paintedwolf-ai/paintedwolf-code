@@ -85,7 +85,8 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 		return registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 			SessionID: session, RootSessionID: run.tc.ChatSessionID(),
 			ProjectID: run.tc.Identity.ProjectID, Cwd: cwdDisplay,
-			CommandLine: run.source, OriginTool: run.tool, ToolCallID: run.tc.Identity.ToolCallID, StartedAt: startedAt,
+			CommandLine: run.source, OriginTool: run.tool, ToolCallID: run.tc.Identity.ToolCallID,
+			ProgramID: programID, ParentReceiptID: run.parentReceipt, StartedAt: startedAt,
 			History: history, Continued: true,
 			OnStop: func(reason bgprocess.TerminationReason) {
 				supervisor.StopProgram(programID, reason)
