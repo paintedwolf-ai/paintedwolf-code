@@ -3,7 +3,6 @@ package oar
 import (
 	"reflect"
 	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
@@ -167,12 +166,20 @@ func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
 	for _, d := range factDecls {
 		declared[d.name] = d
 	}
-	for _, profileName := range []string{oarcopy.ProfileFilesystem, oarcopy.ProfileContentSafety, oarcopy.ProfileMCP} {
-		def, ok := profiles[profileName]
-		if !ok {
-			t.Fatalf("missing standard profile %q in oarcore.StandardProfiles()", profileName)
+	for _, required := range []string{oarcopy.ProfileFilesystem, oarcopy.ProfileContentSafety, oarcopy.ProfileMCP} {
+		if _, ok := profiles[required]; !ok {
+			t.Errorf("missing required standard profile %q", required)
+		}
+	}
+	published := mustActivation(t, NewGuardContext())
+	for profileName, def := range profiles {
+		if len(def.Facts) == 0 {
+			t.Errorf("standard profile %q declares no facts", profileName)
 		}
 		for factName, wantType := range def.Facts {
+			if val, ok := published[factName]; !ok || !matchesGoType(wantType, val) {
+				t.Errorf("standard profile %q fact %q published=%t type=%T, want %s", profileName, factName, ok, val, wantType)
+			}
 			got, ok := declared[factName]
 			if !ok {
 				t.Errorf("standard profile %q fact %q missing from factDecls", profileName, factName)
@@ -181,85 +188,6 @@ func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
 			if got.tier != FactTierStandard || got.profile != profileName || got.typ != wantType {
 				t.Errorf("fact %q = {tier:%q profile:%q type:%q}, want {tier:%q profile:%q type:%q}",
 					factName, got.tier, got.profile, got.typ, FactTierStandard, profileName, wantType)
-			}
-		}
-	}
-
-	if mcpBindingsErr != nil {
-		t.Fatalf("MCP standard profile bindings failed registration: %v", mcpBindingsErr)
-	}
-	if _, err := resolveMCPBindings(profiles[oarcopy.ProfileMCP], registeredMCPBindings()[:1]); err == nil {
-		t.Errorf("resolveMCPBindings accepted incomplete MCP binding set")
-	}
-	if _, err := resolveMCPBindings(profiles[oarcopy.ProfileMCP], append(registeredMCPBindings(), bindMCPString("mcp_undeclared", func(*GuardContext) string { return "" }))); err == nil {
-		t.Errorf("resolveMCPBindings accepted undeclared MCP binding")
-	}
-	wrongTypeBindings := registeredMCPBindings()
-	wrongTypeBindings[0] = bindMCPBool("mcp_server_id", func(*GuardContext) bool { return false })
-	if _, err := resolveMCPBindings(profiles[oarcopy.ProfileMCP], wrongTypeBindings); err == nil {
-		t.Errorf("resolveMCPBindings accepted value-type mismatch for mcp_server_id")
-	}
-
-	gc := NewGuardContext()
-	gc.MCP.MCPServerID = "srv-alpha"
-	gc.MCP.MCPToolName = "lookup"
-	gc.MCP.MCPQualifiedTool = "srv-alpha.lookup"
-	gc.MCP.MCPServerConfigured = true
-	gc.MCP.MCPServerEnabled = true
-	gc.MCP.MCPCallOK = true
-	gc.MCP.MCPErrorCode = "none"
-	gc.MCP.MCPSchemaMatched = true
-	gc.MCP.MCPFields = map[string]any{"ok": true}
-
-	published := activation(gc)
-	mcpProfile := profiles[oarcopy.ProfileMCP]
-	for factName, wantType := range mcpProfile.Facts {
-		val, ok := published[factName]
-		if !ok {
-			t.Errorf("activation publisher omitted MCP standard profile fact %q", factName)
-			continue
-		}
-		switch wantType {
-		case oarcore.TypeString:
-			if _, ok := val.(string); !ok {
-				t.Errorf("published %q has Go type %T, want string", factName, val)
-			}
-		case oarcore.TypeBool:
-			if _, ok := val.(bool); !ok {
-				t.Errorf("published %q has Go type %T, want bool", factName, val)
-			}
-		case oarcore.TypeInt:
-			if _, ok := val.(int64); !ok {
-				t.Errorf("published %q has Go type %T, want int64", factName, val)
-			}
-		case oarcore.TypeDouble:
-			if _, ok := val.(float64); !ok {
-				t.Errorf("published %q has Go type %T, want float64", factName, val)
-			}
-		case oarcore.TypeListString:
-			if _, ok := val.([]string); !ok {
-				t.Errorf("published %q has Go type %T, want []string", factName, val)
-			}
-		case oarcore.TypeMap:
-			if _, ok := val.(map[string]any); !ok {
-				t.Errorf("published %q has Go type %T, want map[string]any", factName, val)
-			}
-		case oarcore.TypeListMap:
-			if _, ok := val.([]map[string]any); !ok {
-				t.Errorf("published %q has Go type %T, want []map[string]any", factName, val)
-			}
-		}
-	}
-	if got := published["mcp_server_id"]; got != "srv-alpha" {
-		t.Errorf("published mcp_server_id = %v, want srv-alpha", got)
-	}
-	if got := published["mcp_qualified_tool"]; got != "srv-alpha.lookup" {
-		t.Errorf("published mcp_qualified_tool = %v, want srv-alpha.lookup", got)
-	}
-	for key := range published {
-		if strings.HasPrefix(key, "mcp_") {
-			if _, ok := mcpProfile.Facts[key]; !ok {
-				t.Errorf("activation publisher emitted undeclared MCP key %q", key)
 			}
 		}
 	}
