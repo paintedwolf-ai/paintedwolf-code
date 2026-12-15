@@ -347,6 +347,7 @@ func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.
 		}
 		t.Run(name, func(t *testing.T) {
 			m, sess, roots := policyFixture(t)
+			sess.AgentType = "coordinator"
 			t.Cleanup(m.Close)
 			root := roots.roots[0].Path
 			writePolicy(t, root, "AGENTS.md", "ROOT_POLICY_BASE")
@@ -374,7 +375,10 @@ func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.
 
 			eng := prefixAssemblyEngine(t, m)
 			const intentMarker = "unique-idle-parity-intent-7741"
-			intent := api.Message{ID: "u1", Role: api.MessageRoleUser, Content: intentMarker}
+			intent := api.Message{
+				ID: "u1", Ord: 1, Role: api.MessageRoleUser, Origin: api.MessageOriginUser,
+				Authority: api.ContentAuthorityUser, Content: intentMarker, ContextPinned: true,
+			}
 			frame, err := prefixCoordCtx{}.BuildCoordinatorTurnFrame(t.Context(), sess.ID, sess)
 			testutil.FailErr(t, "build frame", err)
 
