@@ -112,11 +112,20 @@ func workspacePackDelivery(fn *ast.FuncDecl) bool {
 		return ok && id.Name == pkg && s.Sel.Name == name
 	}
 	facts, ok := call.Args[3].(*ast.CallExpr)
-	if !ok || !names(call, "guidance", "RenderGuidanceWithReach") || !names(facts, "prompts", "WorkspacePythonFacts") || len(facts.Args) != 1 {
+	if !ok || !names(call, "guidance", "RenderGuidanceWithReach") || !names(facts, "prompts", "WorkspacePythonFacts") || len(facts.Args) != 2 {
 		return false
 	}
-	id, ok := facts.Args[0].(*ast.Ident)
-	return ok && len(fn.Type.Params.List) == 2 && len(fn.Type.Params.List[1].Names) == 1 && id.Name == fn.Type.Params.List[1].Names[0].Name
+	params := fn.Type.Params.List
+	if len(params) != 2 || len(params[1].Names) != len(facts.Args) {
+		return false
+	}
+	for i, arg := range facts.Args {
+		id, ok := arg.(*ast.Ident)
+		if !ok || id.Name != params[1].Names[i].Name {
+			return false
+		}
+	}
+	return true
 }
 
 func TestDatabaseGuidanceProducersEmitFactsOnly(t *testing.T) {
@@ -137,11 +146,11 @@ func TestDatabaseGuidanceProducersEmitFactsOnly(t *testing.T) {
 
 func TestDatabaseGuidanceOriginMutations(t *testing.T) {
 	t.Parallel()
-	for _, expr := range []string{"operand", "delegated()", "constant", `"fixture"`} {
-		src := `package fixture; func render(ctx Context,operand string)(string,error){return guidance.RenderGuidanceWithReach(ctx,reach,ref,prompts.WorkspacePythonFacts(` + expr + `))}`
+	for _, expr := range []string{"namespace,basename", "basename,namespace", "basename,basename", "delegated(),basename", "namespace,delegated()", "constant,basename", `namespace,"fixture"`, "basename"} {
+		src := `package fixture; func render(ctx Context,namespace,basename string)(string,error){return guidance.RenderGuidanceWithReach(ctx,reach,ref,prompts.WorkspacePythonFacts(` + expr + `))}`
 		file, err := parser.ParseFile(token.NewFileSet(), "fixture.go", src, parser.SkipObjectResolution)
 		contractcheck.FailErr(t, "parse fixture", err)
-		if workspacePackDelivery(file.Decls[0].(*ast.FuncDecl)) != (expr == "operand") {
+		if workspacePackDelivery(file.Decls[0].(*ast.FuncDecl)) != (expr == "namespace,basename") {
 			t.Errorf("wrong origin verdict for %s", expr)
 		}
 	}

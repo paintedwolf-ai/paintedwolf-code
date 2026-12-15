@@ -45,24 +45,30 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 	defer func() { testutil.FailErr(t, "close guest", py.Close(t.Context())) }()
 	// The delivery path must forward the renderer output unchanged. A
 	// generated witness also catches prose injected by a delegated helper.
-	for _, variable := range []string{"one", "sibling_2"} {
+	ordinaryHelp, err := py.ExecuteTool(t.Context(), portablepython.ToolRequest{Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{"sqlite3"}})
+	testutil.FailErr(t, "ordinary targeted help", err)
+	if ordinaryHelp.Stdout == "" {
+		t.Fatal("missing ordinary sqlite3 help")
+	}
+	for _, variable := range []string{"db", "db_2"} {
+		const name = "sibling %25 名.db"
 		witness := t.Name() + ":" + variable
 		var renders, checks int
 		out, err := py.ExecuteTool(t.Context(), portablepython.ToolRequest{
-			Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{"workspace"},
+			Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{"sqlite3"},
 			Databases: func(context.Context, string) (portablepython.Databases, error) {
-				return portablepython.Databases{Order: []string{variable}, Validate: func(context.Context) error { checks++; return nil }}, nil
+				return portablepython.Databases{Namespace: variable, Order: []string{name}, Validate: func(context.Context) error { checks++; return nil }}, nil
 			},
-			WorkspaceHelp: func(_ context.Context, root string) (string, error) {
+			WorkspaceHelp: func(_ context.Context, namespace, basename string) (string, error) {
 				renders++
-				if root != variable {
+				if namespace != variable || basename != name {
 					t.Fatal("help rebound to a different scope")
 				}
 				return witness, nil
 			},
 		})
 		testutil.FailErr(t, "probe help", err)
-		if out.Stdout != witness || renders != 1 || checks != 2 {
+		if out.Stdout != ordinaryHelp.Stdout+"\n"+witness || renders != 1 || checks != 2 {
 			t.Fatalf("help delivery changed: %d renders, %d validations", renders, checks)
 		}
 	}
@@ -83,7 +89,7 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 	testutil.FailErr(t, "reader", err)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
-	prompt := func() string {
+	renderPrompt := func() string {
 		rows, _, _, _ := svc.PromptRootRows(ctx, sess)
 		rows = svc.ProjectDatabases(ctx, sess.ID, "fixture", rows)
 		projected := prompts.DatabaseClaims(reader, rows)
@@ -92,13 +98,9 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 		}
 		text, err := engine.Render(ctx, "partials/workspace-roots.md", map[string]any{"root_count": len(rows), "workspace_roots": projected})
 		testutil.FailErr(t, "workspace prompt", err)
-		for i, segment := range strings.Split(text, "`") {
-			if i%2 == 1 && strings.Contains(segment, "workspace.connect(") {
-				return segment
-			}
-		}
-		return ""
+		return text
 	}
+	prompt := func() string { return databasePythonHeader(t, renderPrompt()) }
 	execute := func(t *testing.T, args map[string]any) portablepython.ToolResponse {
 		t.Helper()
 		raw, err := f.Invoke(t, ctx, "python", args, runner.Run)
@@ -111,25 +113,34 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 		return out
 	}
 	run := func(args map[string]any) portablepython.ToolResponse { return execute(t, args) }
-	t.Run("reference-guest", func(t *testing.T) {
-		verifyCallerGuest(t, reader, func(args map[string]any) portablepython.ToolResponse { return execute(t, args) })
-	})
 	pointer := prompt()
 	if pointer == "" {
 		t.Fatal("no verified Python pointer")
 	}
-	help := run(map[string]any{"module": "portablepython.help", "args": []string{"workspace"}})
-	if !strings.Contains(help.Stdout, pointer) {
+	lesson := databaseBlocks(t, renderPrompt())["python"]
+	if len(lesson) != 1 {
+		t.Fatal("expected one managed Python lesson")
+	}
+	demonstrated := run(map[string]any{"code": lesson[0]})
+	if demonstrated.Workspace.Rows != 1 || demonstrated.Workspace.Partial != 0 || demonstrated.Workspace.Refused != 0 || demonstrated.Stdout != "(1,)\n" {
+		t.Fatalf("standing example did not count exactly the fixture source: %+v", demonstrated)
+	}
+	t.Run("reference-guest", func(t *testing.T) {
+		verifyCallerGuest(t, reader, pointer, func(args map[string]any) portablepython.ToolResponse { return execute(t, args) })
+	})
+	help := run(map[string]any{"module": "portablepython.help", "args": []string{"sqlite3"}})
+	managed, ok := strings.CutPrefix(help.Stdout, ordinaryHelp.Stdout+"\n")
+	if !ok {
+		t.Fatal("workspace example replaced ordinary sqlite3 help")
+	}
+	blocks := databaseBlocks(t, managed)["python"]
+	if len(blocks) != 1 || databasePythonHeader(t, managed) != pointer {
 		t.Fatal("discovery named another target")
 	}
-	start := strings.Index(help.Stdout, "import workspace")
-	if start < 0 {
-		t.Fatal("no executable guest example")
-	}
-	run(map[string]any{"code": help.Stdout[start:]})
-	code := `import workspace
-assert len(workspace.roots())==2
-with workspace.connect(workspace.roots()[0]) as db:
+	run(map[string]any{"code": blocks[0]})
+	code := `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
     assert db.execute("SELECT path,callee FROM guest_saved").fetchall()==[("source.go","Callee")]
     # The SQL handle is live while local temporary storage is writable.
     with open("/tmp/root.db","wb") as scratch:
@@ -143,14 +154,15 @@ with workspace.connect(workspace.roots()[0]) as db:
                 pass
     with open("/tmp/root.db","rb") as scratch:
         assert scratch.read()==b"guest temporary bytes"
-    db.attach(workspace.roots()[1],"peer")
+    db.execute("ATTACH DATABASE ? AS peer",(os.path.join(os.environ["db"],"peer.db"),))
     assert db.execute("select count(*) from peer.files").fetchone()==(0,)
+    db.execute("DETACH DATABASE peer")
     for row in db.execute("select path from calls where callee=?",("Callee",)):
         print(row[0])
     try:
         db.execute("create table forbidden(x)")
         raise AssertionError("saved changes")
-    except workspace.Error:
+    except sqlite3.Error:
         pass
 `
 	result := run(map[string]any{"code": code})
@@ -160,19 +172,8 @@ with workspace.connect(workspace.roots()[0]) as db:
 	verifyPythonDrafts(t, f, run)
 	verifyPythonStandardLibrary(t, f, run)
 	verifyPythonGrammarMatrix(t, ctx, f, run)
-	candidate := filepath.Join(f.Dir, "workspace.py")
-	testutil.FailErr(t, "create shadow", os.WriteFile(candidate, []byte("OWNED=True\n"), 0600))
-	if prompt() != "" {
-		t.Fatal("discovery survived shadow")
-	}
-	shadow := run(map[string]any{"code": "import workspace; assert workspace.OWNED"})
-	if shadow.Workspace.Requests != 0 {
-		t.Fatal("project import opened a host device")
-	}
-	testutil.FailErr(t, "remove shadow", os.Remove(candidate))
-	if prompt() != pointer {
-		t.Fatal("unshadowed route not restored")
-	}
+	verifyPythonImports(t, f, run, prompt, pointer)
+	verifyPythonOperands(t, f, run)
 	profile.Tools["python"] = false
 	if prompt() != "" {
 		t.Fatal("revoked Python route remained visible")
@@ -196,14 +197,15 @@ func verifyPythonStandardLibrary(t *testing.T, f *programtest.Fixture, run func(
 	if native.Status != 0 || native.Stdout != want || native.CompletedEffects != 0 {
 		t.Fatalf("Go ABI command %+v", native)
 	}
-	guest := run(map[string]any{"code": `import workspace
-with workspace.connect(workspace.roots()[0]) as db:
+	guest := run(map[string]any{"code": `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
     for row in db.execute("SELECT caller FROM calls WHERE callee=? ORDER BY line",("CommonSize",)):
         print(row[0])
     try:
         db.execute("DELETE FROM guest_saved")
         raise AssertionError()
-    except workspace.Error:
+    except sqlite3.Error:
         pass
 `})
 	if guest.Stdout != want || guest.Workspace.Rows != 1 || guest.Workspace.Refused != 1 {
@@ -214,12 +216,13 @@ with workspace.connect(workspace.roots()[0]) as db:
 	if partial.Status != 3 || partial.Stdout != "Encode\nAppendRune\n" || partial.CompletedEffects != 0 {
 		t.Fatalf("Go utf16 command %+v", partial)
 	}
-	uncertain := run(map[string]any{"code": `import workspace
-with workspace.connect(workspace.roots()[0]) as db:
+	uncertain := run(map[string]any{"code": `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
     try:
         db.execute("SELECT caller FROM calls WHERE callee=? ORDER BY line",("EncodeRune",))
         raise AssertionError()
-    except workspace.PartialResultError:
+    except sqlite3.PartialResultError:
         pass
 `})
 	if uncertain.Workspace.Partial != 1 || uncertain.Workspace.Rows != 0 {
@@ -273,8 +276,9 @@ func verifyPythonDrafts(t *testing.T, f *programtest.Fixture, run func(map[strin
 		if cli.Status != 0 || cli.Stdout != want || cli.CompletedEffects != 0 {
 			t.Fatalf("editor command %+v", cli)
 		}
-		guest := run(map[string]any{"code": `import workspace
-with workspace.connect(workspace.roots()[0]) as db:
+		guest := run(map[string]any{"code": `import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
     for path,name in db.execute("SELECT path,name FROM definitions WHERE kind='function' ORDER BY path"):
         print(path,name,sep='|')
 `})
@@ -287,6 +291,60 @@ with workspace.connect(workspace.roots()[0]) as db:
 		}
 		if _, err := os.Lstat(filepath.Join(f.Dir, "new.go")); !os.IsNotExist(err) {
 			t.Fatal("published unsaved file", err)
+		}
+	}
+}
+
+func verifyPythonImports(t *testing.T, f *programtest.Fixture, run func(map[string]any) portablepython.ToolResponse, prompt func() string, pointer string) {
+	t.Helper()
+	ordinary := filepath.Join(f.Dir, "workspace.py")
+	testutil.FailErr(t, "create unrelated module", os.WriteFile(ordinary, []byte("OWNED=True\n"), 0600))
+	if prompt() != pointer {
+		t.Fatal("unrelated module disabled discovery")
+	}
+	run(map[string]any{"code": "import workspace; assert workspace.OWNED"})
+	testutil.FailErr(t, "remove unrelated module", os.Remove(ordinary))
+	for _, name := range pythonruntime.WorkspaceImportCandidates() {
+		candidate := filepath.Join(f.Dir, name)
+		if filepath.Ext(name) == "" {
+			testutil.FailErr(t, "create shadow directory", os.Mkdir(candidate, 0700))
+		} else {
+			testutil.FailErr(t, "create shadow module", os.WriteFile(candidate, []byte("OWNED=True\n"), 0600))
+		}
+		if prompt() != "" {
+			t.Fatalf("discovery survived %s", name)
+		}
+		if name == "sqlite3.py" {
+			shadow := run(map[string]any{"code": "import sqlite3; assert sqlite3.OWNED"})
+			if shadow.Workspace.Requests != 0 {
+				t.Fatal("project import opened a host device")
+			}
+		}
+		testutil.FailErr(t, "remove shadow", os.Remove(candidate))
+		if prompt() != pointer {
+			t.Fatalf("unshadowed route not restored after %s", name)
+		}
+	}
+}
+
+func verifyPythonOperands(t *testing.T, f *programtest.Fixture, run func(map[string]any) portablepython.ToolResponse) {
+	t.Helper()
+	const query = "SELECT path,callee FROM guest_saved"
+	cli := callComposedProgram(t, f, `sqlite3 "$db/root.db" "`+query+`"`)
+	if cli.Status != 0 || cli.Stdout != "source.go|Callee\n" || cli.CompletedEffects != 0 || cli.UncertainEffects != 0 {
+		t.Fatalf("command control %+v", cli)
+	}
+	const prelude = `import os, sqlite3
+from pathlib import Path
+assert os.environ["db"] == "@db"
+`
+	for _, expression := range []string{`Path(os.environ["db"]) / "root.db"`, `"$db/root.db"`, `"@db/root.db"`, `os.path.join(os.environ["db"], "root.db")`, `os.path.expandvars("$db/root.db")`, `os.path.expandvars("${db}/root.db")`} {
+		out := run(map[string]any{"code": prelude + `with sqlite3.connect(` + expression + `) as db:
+    for row in db.execute("` + query + `"):
+        print(*row,sep="|")
+`})
+		if out.Stdout != cli.Stdout || out.Workspace.Rows != 1 || out.Workspace.Partial != 0 || out.Workspace.Refused != 0 {
+			t.Fatalf("guest %s %+v", expression, out)
 		}
 	}
 }

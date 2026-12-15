@@ -13,18 +13,20 @@ import (
 )
 
 type databaseAxis struct {
-	label, operand string
-	save, hidden   bool
+	label, namespace, basename, operand string
+	save, hidden                        bool
 }
 
 var databaseTopologies = [][]databaseAxis{
 	nil,
-	{{"Draft", `"$db/Draft.db"`, true, false}},
-	{{"Agent Folder", `"$db/Agent Folder.db"`, true, false}},
-	{{"restricted", `"$db/restricted.db"`, false, true}, {"src", `"$db/src.db"`, false, false}, {"lib", `"$db/lib.db"`, true, false}},
-	{{"lib", `"$db/lib.db"`, true, false}, {"src", `"$db/src.db"`, false, false}},
-	{{"reassigned", `"$db/reassigned~291294a6.db"`, true, false}},
-	{{strings.Repeat("long", 22), `"$db/` + strings.Repeat("long", 22) + `.db"`, true, false}},
+	{{"Draft", "db", "Draft.db", `"$db/Draft.db"`, true, false}},
+	{{"Agent Folder", "db", "Agent Folder.db", `"$db/Agent Folder.db"`, true, false}},
+	{{"restricted", "db", "restricted.db", `"$db/restricted.db"`, false, true}, {"src", "db", "src.db", `"$db/src.db"`, false, false}, {"lib", "db", "lib.db", `"$db/lib.db"`, true, false}},
+	{{"lib", "db", "lib.db", `"$db/lib.db"`, true, false}, {"src", "db", "src.db", `"$db/src.db"`, true, false}},
+	{{"reassigned", "db", "reassigned~291294a6.db", `"$db/reassigned~291294a6.db"`, true, false}},
+	{{strings.Repeat("long", 22), "db", strings.Repeat("long", 22) + ".db", `"$db/` + strings.Repeat("long", 22) + `.db"`, true, false}},
+	{{"$x%", "db_2", "$x%25.db", `"$db_2/\$x%25.db"`, false, false}},
+	{{"名", "db_27", "%E5%90%8D.db", `"$db_27/%E5%90%8D.db"`, true, false}},
 }
 
 // Check each frozen request against its independent program-mode table,
@@ -113,7 +115,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					root := roots[i]
 					row["requires_exact_approval"] = root.hidden
 					row["database_root_generation"] = int64(axis)
-					row["database_candidate"] = prompts.DatabaseCandidate{Discovery: arm, Profile: auth.Reader.ProfileID(), RootID: refs[i].ID, Variable: refs[i].Variable, Python: py, Label: root.label, RootGeneration: int64(axis), Namespace: "db", Operand: root.operand, Writable: root.save}
+					row["database_candidate"] = prompts.DatabaseCandidate{Discovery: arm, Profile: auth.Reader.ProfileID(), RootID: refs[i].ID, Variable: refs[i].Variable, Python: py, Basename: root.basename, Label: root.label, RootGeneration: int64(axis), Namespace: root.namespace, Operand: root.operand, Writable: root.save}
 				}
 				if auth.Reader.ProfileID() == prompts.CoordinatorProfileID && arm == prompts.DatabaseNames && route == (pythonRoute{}) && len(rows) > 0 {
 					if err := databaseChangeNotice(ctx, engine, auth, refs, rows, roots, disclose); err != nil {
@@ -132,27 +134,35 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				}
 
 				first := true
+				inline, fallback := false, false
 				for i, row := range projected {
 					claim, shown := row["database"].(prompts.DatabaseClaim)
-					code := claim.PythonVariable
+					code := claim.PythonOperand
 					if strings.Contains(rendered, roots[i].operand) != shown {
 						return fmt.Errorf("database operand mismatch %s axis %d root %d arm %s", label, axis, i, arm)
 					}
 					want := shown && first && worked && py && pk.python
+					example := want && len(roots[i].operand) <= 24
+					inline = inline || example
+					fallback = fallback || want && !example
 					if want {
-						help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts(refs[i].Variable))
+						help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename))
 						if err != nil {
 							return err
 						}
-						connection, err := engine.Render(ctx, "partials/workspace-python.md", prompts.WorkspacePythonFacts(refs[i].Variable))
+						connection, err := engine.Render(ctx, "partials/workspace-python.md", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename))
 						if err != nil {
 							return err
 						}
-						if strings.TrimSpace(connection) == "" || !strings.Contains(help, connection) || !strings.Contains(rendered, connection) {
+						if strings.TrimSpace(connection) == "" || !strings.Contains(help, connection) || strings.Contains(rendered, connection) != example {
 							return fmt.Errorf("Python help disagrees with database projection %s axis %d root %d", label, axis, i)
 						}
 					}
-					if (code != "") != want || want && code != `"`+refs[i].Variable+`"` {
+					expected := prompts.PythonDatabase{}
+					if example {
+						expected = prompts.PythonDatabase{Namespace: `"` + roots[i].namespace + `"`, Basename: `"` + roots[i].basename + `"`}
+					}
+					if code != expected || claim.PythonHelp != (want && !example) {
 						return fmt.Errorf("database Python route %s axis %d root %d wrong for %s %+v", label, axis, i, arm, route)
 					}
 					if strings.Contains(rendered, "`sqlite3 "+roots[i].operand+" ") != claim.Example {
@@ -165,10 +175,10 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				}
 				taught := !first && worked
 				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample)
-				if strings.Contains(rendered, `ls "$db"/*.db`) != (taught && pk.list) {
+				if len(roots) > 0 && strings.Contains(rendered, `ls "$`+roots[0].namespace+`"/*.db`) != (taught && pk.list) {
 					return fmt.Errorf("database listing mismatch %s axis %d arm %s", label, axis, arm)
 				}
-				if strings.Contains(rendered, "workspace.connect(") != (taught && py && pk.python) || (strings.Contains(rendered, "`sqlite3 ") || strings.Contains(rendered, "`SELECT ")) != ranked {
+				if strings.Contains(rendered, "sqlite3.connect(") != inline || strings.Contains(rendered, `python(module="portablepython.help", args=["sqlite3"])`) != fallback || (strings.Contains(rendered, "`sqlite3 ") || strings.Contains(rendered, "`SELECT ")) != ranked {
 					return fmt.Errorf("database disclosure mismatch %s axis %d arm %s %+v", label, axis, arm, route)
 				}
 				sum.DatabaseCells++

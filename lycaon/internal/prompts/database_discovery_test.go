@@ -41,7 +41,7 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 		profile := sandbox.ToolProfile{ID: prompts.CoordinatorProfileID, Tools: map[string]bool{"command": true, "python": true}, CommandEffects: effects}
 		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 1, SessionMode: mode}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: plan.ImmediateNames()})
 		testutil.FailErr(t, "reader", err)
-		for _, label := range []string{"src", "long-folder-with-spaces-and-99", "oversized-" + strings.Repeat("x", 100)} {
+		for _, label := range []string{"src", "long-folder-with-spaces-and-99", strings.Repeat("%25", 4) + "!?", strings.Repeat("%25", 11), strings.Repeat("%25", 71) + "~0123456789abcdef01234567"} {
 			refs := []projectroot.RootRef{{ID: "src", Label: label, Variable: "src", Path: "/src", IsPrimary: true}}
 			render := func(arm prompts.DatabaseDiscovery) (string, string) {
 				t.Setenv(prompts.DatabaseTrialEnv, string(arm))
@@ -51,7 +51,7 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 				}
 				rows, _ := prompts.WorkspaceRootRows(refs, "src")
 				rows[0]["database_root_generation"] = int64(24)
-				rows[0]["database_candidate"] = prompts.DatabaseCandidate{RootID: "src", RootGeneration: 24, Label: label, Variable: "src", Python: true, Namespace: "db_2", Operand: "\"$db_2/" + label + ".db\"", Writable: true, Profile: profile.ID, Discovery: discovery}
+				rows[0]["database_candidate"] = prompts.DatabaseCandidate{RootID: "src", RootGeneration: 24, Label: label, Variable: "src", Python: true, Basename: label + ".db", Namespace: "db_2", Operand: "\"$db_2/" + label + ".db\"", Writable: true, Profile: profile.ID, Discovery: discovery}
 				vars, err := prompts.Vars(reader, map[string]any{"workspace_roots": rows})
 				testutil.FailErr(t, "vars", err)
 				row := vars["workspace_roots"].([]map[string]any)[0]
@@ -61,8 +61,8 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 				_, visible := row["database"]
 				claim, _ := row["database"].(prompts.DatabaseClaim)
 				teaching := claim.Namespace != ""
-				py := claim.PythonVariable != ""
-				if visible != (arm != prompts.DatabaseAbsent && arm != prompts.DatabaseUndisclosed) || teaching != (arm == prompts.DatabaseWorked) || py != teaching {
+				py := claim.PythonOperand.Basename != ""
+				if visible != (arm != prompts.DatabaseAbsent && arm != prompts.DatabaseUndisclosed) || teaching != (arm == prompts.DatabaseWorked) || py != (teaching && len(claim.Operand) <= 24) || claim.PythonHelp != (teaching && !py) {
 					t.Fatal("incorrect arm", arm, row)
 				}
 				text, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
@@ -189,18 +189,16 @@ func TestDatabaseClaimOrigins(t *testing.T) {
 		label := "root_" + strconv.Itoa(i+1)
 		ns := "db_" + strconv.Itoa(i+2)
 		operand := `"$` + ns + "/" + label + `.db"`
-		candidate := prompts.DatabaseCandidate{RootID: "id", RootGeneration: 1, Label: label, Variable: v, Python: true, Namespace: ns, Operand: operand, Writable: true, Profile: profile.ID, Discovery: prompts.DatabaseWorked}
+		candidate := prompts.DatabaseCandidate{RootID: "id", RootGeneration: 1, Label: label, Variable: v, Python: true, Namespace: ns, Operand: operand, Basename: v + ".db", Writable: true, Profile: profile.ID, Discovery: prompts.DatabaseWorked}
 		input := map[string]any{"id": "id", "label": label, "variable": v, "database_root_generation": int64(1), "database_candidate": candidate}
 		got := prompts.DatabaseClaims(reader, []map[string]any{input})[0]
 		claim := prompts.DatabaseClaim{Operand: operand, Namespace: ns, Writable: true, Save: true, List: reader.CanReachProgram("ls"), Example: true}
-		if len(v) <= 24 {
-			claim.PythonVariable = strconv.Quote(v)
-		}
+		claim.PythonOperand = prompts.PythonDatabase{Namespace: strconv.Quote(ns), Basename: strconv.Quote(v + ".db")}
 		want := map[string]any{"id": "id", "label": label, "variable": v, "database": claim}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("unexpected facts for %q: %#v", v, got)
 		}
-		if !reflect.DeepEqual(prompts.WorkspacePythonFacts(v), map[string]any{"workspace_variable": strconv.Quote(v)}) {
+		if !reflect.DeepEqual(prompts.WorkspacePythonFacts(ns, candidate.Basename), map[string]any{"workspace_operand": claim.PythonOperand}) {
 			t.Fatalf("wrong help operand for %q", v)
 		}
 	}

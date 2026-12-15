@@ -31,18 +31,18 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 	var keys, order []string
 	for _, entry := range f.Entries() {
 		for _, root := range roots {
-			if entry.RootID() != root.ID || entry.Variable() == "" {
+			if entry.RootID() != root.ID || entry.Name == "" {
 				continue
 			}
 			if _, err := f.Lookup(entry.Name); err != nil {
 				continue
 			}
-			if bindings[entry.Variable()] != "" {
+			if bindings[entry.Name] != "" {
 				return nil
 			}
-			bindings[entry.Variable()] = filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
+			bindings[entry.Name] = filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
 			keys = append(keys, entry.Key)
-			order = append(order, entry.Variable())
+			order = append(order, entry.Name)
 		}
 	}
 	if len(keys) == 0 {
@@ -73,6 +73,6 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		if err != nil {
 			return none, err
 		}
-		return portablepython.Databases{Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate}, nil
+		return portablepython.Databases{Namespace: f.Namespace(), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate}, nil
 	}
 }
