@@ -439,8 +439,11 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 	return out
 }
 
-func publicationFacts() guidance.ToolResultFacts {
-	return guidance.ToolResultFacts{}.WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: "run", Places: []pythonruntime.ReferencePlace{{Kind: "stdout", Count: 1}}})
+const defaultReferenceStream = "stdout"
+
+// PublicationFacts supplies a published stream to the production post-tool hook.
+func PublicationFacts(stream string) guidance.ToolResultFacts {
+	return guidance.ToolResultFacts{}.WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: "run", Places: []pythonruntime.ReferencePlace{{Kind: stream, Count: 1}}})
 }
 
 func (h *Harness) runPublicationHook(ctx context.Context, cells []AuthCell) []FiredOutcome {
@@ -455,7 +458,7 @@ func (h *Harness) runPublicationHook(ctx context.Context, cells []AuthCell) []Fi
 			}
 			_ = h.takeAdvisories()
 			h.resetExercisedEdges()
-			_, _ = h.Policy.AfterTool(cell.Context(ctx, sessID), cell.Session(sessID), tool, nil, "ok", 1, publicationFacts())
+			_, _ = h.Policy.AfterTool(cell.Context(ctx, sessID), cell.Session(sessID), tool, nil, "ok", 1, PublicationFacts(defaultReferenceStream))
 			h.EvalCount++
 			h.drainAdvisoriesTo(&out, oar.AnchorReferencePublication, oar.AnchorReferencePublication+"/"+tool, cell, offered)
 		}
