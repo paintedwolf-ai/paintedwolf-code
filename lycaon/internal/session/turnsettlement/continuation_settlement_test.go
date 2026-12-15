@@ -84,9 +84,8 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 				}
 			}
 			if tc.deny != nil {
-				tc.deny(&deps)
+				tc.deny(deps)
 			}
-			loop.SetDeps(deps)
 			release := loop.Admission.BeginPromptExecution(ctx, h.sess.ID)
 			h.svc.Begin(h.sess.ID)
 			testutil.FailErr(t, "finish predecessor", h.svc.Finish(ctx, h.sess.ID, false, false, ""))
@@ -162,7 +161,6 @@ func TestDeniedContinuationAfterIdleVersionRace(t *testing.T) {
 			})
 			loop := h.rt.CoordinatorLoop()
 			h.deps.IsCoordinatorSession = func(context.Context, *api.Session) bool { return false }
-			loop.SetDeps(h.deps)
 			loop.Subscriptions.SetWaitStore(&awaitstore.Store{DB: h.store.DB()})
 			var reads atomic.Int32
 			h.svc.SetProgress(hookProgressReader{onSnapshot: func(context.Context, string) (progress.Snapshot, error) {
