@@ -474,6 +474,48 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 	}
 }
 
+// peekBoardLocked reads the generation proof under the store lock.
+// PeekIndexStatus first selects a live index for this whole-workspace root.
+// Only its complete whole-tree walk can certify an unwatched generation.
+func (s *storeCore) peekBoardLocked(root Root) (TreeStatus, bool) {
+	status := s.status
+	status.Instance = s.instance
+	// The board supplies whole workspace roots. A subtree also needs an
+	// independent parent generation proof, which this peek cannot supply.
+	if root.watchRoot() != root.Path {
+		return TreeStatus{}, false
+	}
+	if status.Error != "" || s.refreshingLocked() {
+		status.Refreshing = s.refreshingLocked()
+		return status, true
+	}
+	current, sampled := repochange.TryEpochSnapshot(s.epochProbe)
+	coverage, known := repochange.TryCoverage(root.Path)
+	if !known || !sampled {
+		return TreeStatus{}, false
+	}
+	// Equality can rule out an old generation, but cannot certify a lost
+	// watch. Unwatched roots rely on the last complete walk, never a prior
+	// check of a now missing stream.
+	now := time.Now()
+	age := now.Sub(s.wholeWalk)
+	recentWalk := !s.wholeWalk.IsZero() && age >= 0 && age <= repochange.CoverageRevalidationInterval
+	if status.State != StateReady || status.Revision == 0 || !status.Complete || status.ValidatedAt.IsZero() {
+		status.Refreshing = true
+		return status, true
+	}
+	if !coverage.Watching {
+		status.Refreshing = current != s.epoch || s.lastWatch.Watching || !recentWalk
+		return status, true
+	}
+	checkedAge := now.Sub(s.coverageChecked)
+	recentCheck := !s.coverageChecked.IsZero() && checkedAge >= 0 && checkedAge <= repochange.CoverageRevalidationInterval
+	status.Refreshing = current != s.epoch || !coverage.Complete || !s.lastWatch.Complete || !s.lastWatch.SameContinuity(coverage) ||
+		coverage.Opened.BootID == "" || coverage.Opened.Value == 0 || coverage.Opened != s.lastWatch.Opened ||
+		(!recentWalk && !recentCheck)
+	return status, true
+}
+
 // captureEpochLocked runs on opens, publication and watch dispatch. Path
 // resolution belongs here, never in a foreground peek. Two physical roots
 // can have the same numeric epoch. A rebind requires a full reconciliation
