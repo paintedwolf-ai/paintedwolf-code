@@ -76,28 +76,19 @@ func (r *Reader) Close() error {
 	}
 	return nil
 }
-func (r *Reader) Detach(alias string) error {
-	return r.attachment("", alias, false)
-}
-func (r *Reader) Attach(operand, alias string) error {
-	return r.attachment(operand, alias, true)
-}
-func (r *Reader) attachment(operand, alias string, add bool) error {
+
+// Rollback implements DB-API rollback, which is a no-op in autocommit.
+// Requests are serialized with the same validation and SQL controls.
+func (r *Reader) Rollback() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.s == nil || r.active != nil || !aliasPattern.MatchString(alias) {
-		return fail(Admission, "invalid attachment")
+	if r.s == nil || r.active != nil {
+		return fail(Admission, "reader unavailable")
 	}
-	toks := []string{"DETACH", alias}
-	if add {
-		toks = []string{"ATTACH", ":peer", "AS", alias}
-		r.s.bindings = map[string]any{":peer": operand}
+	if r.s.store.autocommit() {
+		return r.s.store.leases["main"].Validate(r.ctx)
 	}
-	defer func() { r.s.bindings = nil }()
-	if err := r.s.statement(r.ctx, "", toks); err != nil {
-		if add && r.s.store.leases[alias] != nil && !r.s.store.policy.Schemas[alias] {
-			r.cancel()
-		}
+	if err := r.s.statement(r.ctx, "ROLLBACK", []string{"ROLLBACK"}); err != nil {
 		return diagnostic{err}
 	}
 	return nil
