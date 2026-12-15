@@ -1465,17 +1465,31 @@ func pc11RenderProgressTurnState(state string) (string, error) {
 	}
 	// pre_history_injects.go:188-190 emits turn-state with Authority=None, so
 	// assembly/engine.go:352 (transcript.ProjectFor) wraps it with "Data from host:\n".
+	// Because no AuthoritySystem row is present in this single-message projection,
+	// ProjectFor prepends a standalone authority notice (content_provenance.go:178-188);
+	// select the projected turn-state row by its unique ID so we exclude that notice
+	// (already counted in the standing prompt).
+	const synthTurnStateMsgID = "00000000-0000-4000-8000-000000000045"
 	proj := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{{
+		ID:        synthTurnStateMsgID,
 		Role:      api.MessageRoleSystem,
 		Content:   block,
 		Origin:    api.MessageOriginHost,
 		Authority: api.ContentAuthorityNone,
 		TrustTier: api.ContentTrustTierTrusted,
 	}})
-	if len(proj) != 1 || strings.TrimSpace(proj[0].Content) == "" {
-		return "", fmt.Errorf("project progress turn state (%s): unexpected result len=%d", state, len(proj))
+	var projectedContent string
+	matches := 0
+	for _, m := range proj {
+		if m.ID == synthTurnStateMsgID {
+			matches++
+			projectedContent = m.Content
+		}
 	}
-	return proj[0].Content, nil
+	if matches != 1 || strings.TrimSpace(projectedContent) == "" {
+		return "", fmt.Errorf("project progress turn state (%s): matches=%d len=%d", state, matches, len(projectedContent))
+	}
+	return projectedContent, nil
 }
 
 // pc11MeasureFanoutDispatch3 models the three separate task invocations from
@@ -8275,6 +8289,22 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	}
 	wfBlock, err := pc11RenderActiveWorkflowInject("implementation_long", "implement_investigate", buildList)
 	testutil.FailErr(t, "pc11RenderActiveWorkflowInject", err)
+	pendingTS, err := pc11RenderProgressTurnState(progress.ProgressStatePending)
+	testutil.FailErr(t, "pc11RenderProgressTurnState pending", err)
+	doneTS, err := pc11RenderProgressTurnState(progress.ProgressStateDone)
+	testutil.FailErr(t, "pc11RenderProgressTurnState done", err)
+	if pendingTS == doneTS {
+		t.Fatal("expected pending and done progress turn-state projections to differ")
+	}
+	authNotice := transcript.ContentAuthorityNotice(transcript.AudiencePublisher)
+	for label, ts := range map[string]string{"pending": pendingTS, "done": doneTS} {
+		if !strings.HasPrefix(ts, "Data from host:\n") {
+			t.Fatalf("progress turn state (%s) missing host-data projection prefix", label)
+		}
+		if strings.Contains(ts, authNotice) {
+			t.Fatalf("progress turn state (%s) must not duplicate standing authority notice", label)
+		}
+	}
 	if strings.TrimSpace(wfBlock) == "" {
 		t.Fatalf("expected non-empty active-workflow inject for build surface implement_investigate")
 	}
