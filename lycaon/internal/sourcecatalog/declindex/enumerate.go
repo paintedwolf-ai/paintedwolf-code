@@ -136,6 +136,10 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 		return res, nil
 	}
 
+	return m.enumerateStore(ctx, store, req, extractor, parserVersion)
+}
+
+func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, extractor DeclarationExtractor, parserVersion string) (DeclarationResult, error) {
 	subtree := normalizeDir(req.SubtreePrefix)
 	drafts := normalizeDraftOverlay(req.Drafts)
 	draftPaths := make(map[string]struct{}, len(drafts))

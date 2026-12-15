@@ -835,7 +835,7 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	//    while excluding stale.go with concurrent_modification.
 	f1, err := os.OpenFile(staleAbs, os.O_WRONLY|os.O_TRUNC, 0o600)
 	testutil.FailErr(t, "open same-inode size overwrite", err)
-	_, err = f1.Write([]byte("DECL function UpdatedLongerDecl\n"))
+	_, err = f1.WriteString("DECL function UpdatedLongerDecl\n")
 	testutil.FailErr(t, "write same-inode size overwrite", err)
 	testutil.FailErr(t, "close same-inode size overwrite", f1.Close())
 
@@ -859,7 +859,7 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	//    advanced mtime via os.Chtimes: verify real identity, unchanged size, differing stamp.
 	f2, err := os.OpenFile(staleAbs, os.O_WRONLY|os.O_TRUNC, 0o600)
 	testutil.FailErr(t, "open same-size overwrite", err)
-	_, err = f2.Write([]byte("DECL function FreshDecl\n"))
+	_, err = f2.WriteString("DECL function FreshDecl\n")
 	testutil.FailErr(t, "write same-size overwrite", err)
 	testutil.FailErr(t, "close same-size overwrite", f2.Close())
 	future := openedStale.ModTime().Add(2 * time.Second)
