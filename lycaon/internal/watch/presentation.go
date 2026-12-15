@@ -68,14 +68,29 @@ func ClaimPresentation(
 	}
 	return decision, tx.Commit()
 }
+func presentationScope(owner Owner) string {
+	owner = owner.Normalized()
+	if owner.WorkerJobID != "" {
+		return "job:" + owner.WorkerJobID
+	}
+	return owner.Destination()
+}
+
+// isWatchLocalOccurrence reports whether occurrenceID belongs to a single watch
+// registration's level state rather than a destination-wide producer occurrence.
+func isWatchLocalOccurrence(occurrenceID string) bool {
+	occ := strings.TrimSpace(occurrenceID)
+	return strings.HasPrefix(occ, "all_workers_idle:") ||
+		strings.HasPrefix(occ, "all_workers_idle_interrupt:") ||
+		strings.HasPrefix(occ, "overlay_promote_pending:")
+}
+
 func claimPresentationTx(ctx context.Context, tx *sql.Tx, now time.Time, owner Owner, occurrenceID string, kind PresentationKind, admitted bool, receiptID string) (PresentationDecision, error) {
-	if occurrenceID == "" {
+	if occurrenceID == "" || isWatchLocalOccurrence(occurrenceID) {
 		return PresentationDecision{Granted: true}, nil
 	}
-	scope := owner.Destination()
-	if owner.WorkerJobID != "" {
-		scope = "job:" + owner.WorkerJobID
-	}
+	owner = owner.Normalized()
+	scope := presentationScope(owner)
 	nowStr := now.UTC().Format(time.RFC3339Nano)
 	desiredState := "queued"
 	if admitted {
@@ -166,14 +181,11 @@ func MarkPresentationAdmittedByHandle(ctx context.Context, s *Store, sessionID, 
 
 func presentationClaimStateTx(ctx context.Context, tx *sql.Tx, owner Owner, occurrenceID string) (exists bool, admitted bool, receiptID string, err error) {
 	occ := strings.TrimSpace(occurrenceID)
-	if occ == "" {
+	if occ == "" || isWatchLocalOccurrence(occ) {
 		return false, false, "", nil
 	}
 	owner = owner.Normalized()
-	scope := owner.Destination()
-	if owner.WorkerJobID != "" {
-		scope = "job:" + owner.WorkerJobID
-	}
+	scope := presentationScope(owner)
 	var state string
 	err = tx.QueryRowContext(ctx, `SELECT state, COALESCE(receipt_id, '')
 		FROM watch_presentation_claims
@@ -198,14 +210,15 @@ func retireAdmittedPendingMatchTx(ctx context.Context, tx *sql.Tx, reg *Registra
 }
 
 func admitPresentation(ctx context.Context, tx *sql.Tx, owner Owner, occurrenceID, receiptID string) error {
-	owner = owner.Normalized()
-	scope := owner.Destination()
-	if owner.WorkerJobID != "" {
-		scope = "job:" + owner.WorkerJobID
+	occ := strings.TrimSpace(occurrenceID)
+	if occ == "" || isWatchLocalOccurrence(occ) {
+		return nil
 	}
+	owner = owner.Normalized()
+	scope := presentationScope(owner)
 	_, err := tx.ExecContext(ctx, `UPDATE watch_presentation_claims
 		SET state = 'admitted', receipt_id = CASE WHEN ? != '' THEN ? ELSE receipt_id END
 		WHERE session_id = ? AND destination_scope = ? AND producer_occurrence_id = ?`,
-		strings.TrimSpace(receiptID), strings.TrimSpace(receiptID), owner.SessionID, scope, strings.TrimSpace(occurrenceID))
+		strings.TrimSpace(receiptID), strings.TrimSpace(receiptID), owner.SessionID, scope, occ)
 	return err
 }
