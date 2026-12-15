@@ -283,7 +283,7 @@ func TestFinalizeToolRunMergesEffectsFactsOnce(t *testing.T) {
 		Facts: guidance.ToolResultFacts{}.
 			WithFeedback("NON_NAV_DIAGNOSTIC", map[string]any{"k": "v"}, nil).
 			WithRendered("NON_NAV_DIAGNOSTIC").
-			WithPythonReferencePlaces("pkg/a.py:1"),
+			WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: "exec-1"}),
 	}
 	out.Facts.SourceNav = guidance.SourceNavObservation{
 		CaptureWorkElapsed: 9 * time.Millisecond,
@@ -305,7 +305,7 @@ func TestFinalizeToolRunMergesEffectsFactsOnce(t *testing.T) {
 	}
 	if len(seenFacts.Codes) != 1 || seenFacts.Codes[0] != "NON_NAV_DIAGNOSTIC" ||
 		len(seenFacts.Feedback) != 1 || len(seenFacts.Rendered) != 1 ||
-		len(seenFacts.PythonUnresolvedPlaces) != 1 {
+		len(seenFacts.PythonUnresolvedPlaces) != 1 || seenFacts.PythonUnresolvedPlaces[0].ExecutionID != "exec-1" {
 		t.Fatalf("non-navigation facts not merged cleanly once: %+v", seenFacts)
 	}
 	if len(res.facts.SourceNav.Reads) != 1 || len(res.facts.SourceNav.AreaReads) != 1 || res.facts.SourceNav.CaptureWorkElapsed != 9*time.Millisecond {
