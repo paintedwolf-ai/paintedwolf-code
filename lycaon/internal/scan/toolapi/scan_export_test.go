@@ -43,6 +43,14 @@ func (s *stubScanExportCoord) Get(_ context.Context, scanID string) (*api.CodeSc
 	}, nil
 }
 
+func (s *stubScanExportCoord) Summary(_ context.Context, scanID string) (*api.CodeScan, error) {
+	return &api.CodeScan{
+		ID:            scanID,
+		Status:        api.CodeScanStatusComplete,
+		FindingsCount: len(s.findings),
+	}, nil
+}
+
 func (s *stubScanExportCoord) Query(_ context.Context, req scanbase.QueryRequest) (*api.ScanQueryResponse, error) {
 	s.queryCount.Add(1)
 	return scanbase.QuerySecurityFindings(req.ScanID, s.findings, nil, req)

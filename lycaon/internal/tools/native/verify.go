@@ -83,11 +83,13 @@ func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.Tool
 
 func publishVerifySaveAs(ctx context.Context, tc tools.ToolContext, saveAs, raw string) (string, error) {
 	// Never publish a parked, held, or background start receipt as a completed
-	// save_as export! Preserve the handle with explicit pending status so
-	// write-once settlement can publish when the operation actually settles.
+	// save_as export! Inspect authoritative lifecycle facts even when raw JSON
+	// does not decode as ProgramOutcome, and preserve the real job/result handle
+	// (which can differ from ProgramID).
 	var prog command.ProgramOutcome
-	if err := json.Unmarshal([]byte(raw), &prog); err == nil && isUnsettledVerifyOutcome(prog, tc) {
-		return attachPendingVerifySaveAs(raw, saveAs, prog.ProgramID), nil
+	decoded := json.Unmarshal([]byte(raw), &prog) == nil
+	if unsettled, handle := unsettledVerifyLifecycle(prog, decoded, tc); unsettled {
+		return attachPendingVerifySaveAs(raw, saveAs, handle), nil
 	}
 	origin := scratchexport.OriginInput{
 		Custody:           scratchexport.CustodyMixed,
@@ -103,30 +105,47 @@ func publishVerifySaveAs(ctx context.Context, tc tools.ToolContext, saveAs, raw 
 	return tools.PublishSingleJSONResponse(ctx, tc, saveAs, raw, origin, meta)
 }
 
-func isUnsettledVerifyOutcome(prog command.ProgramOutcome, tc tools.ToolContext) bool {
-	state := strings.ToLower(strings.TrimSpace(prog.State))
-	switch state {
-	case "parked", "held", "running", "background", "pending":
-		return true
-	}
-	if len(prog.BackgroundJobs) > 0 {
-		return true
-	}
+func unsettledVerifyLifecycle(prog command.ProgramOutcome, decoded bool, tc tools.ToolContext) (bool, string) {
+	unsettled := false
+	handle := ""
 	if tc.Effects.Out != nil {
+		if tc.Effects.Out.Process != nil && strings.TrimSpace(tc.Effects.Out.Process.Handle) != "" {
+			handle = strings.TrimSpace(tc.Effects.Out.Process.Handle)
+			unsettled = true
+		}
 		if tc.Effects.Out.Completion != nil {
 			cs := strings.ToLower(strings.TrimSpace(tc.Effects.Out.Completion.State))
-			if cs == "parked" || cs == "held" || cs == "running" {
-				return true
+			if cs == "parked" || cs == "held" || cs == "running" || cs == "pending" {
+				unsettled = true
 			}
 		}
 		if tc.Effects.Out.CommandProgram != nil {
 			ps := strings.ToLower(strings.TrimSpace(string(tc.Effects.Out.CommandProgram.State)))
-			if ps == "parked" || ps == "held" || ps == "running" {
-				return true
+			if ps == "parked" || ps == "held" || ps == "running" || ps == "pending" {
+				unsettled = true
+			}
+			if handle == "" {
+				handle = strings.TrimSpace(tc.Effects.Out.CommandProgram.ID)
 			}
 		}
 	}
-	return false
+	if decoded {
+		state := strings.ToLower(strings.TrimSpace(prog.State))
+		switch state {
+		case "parked", "held", "running", "background", "pending":
+			unsettled = true
+		}
+		if len(prog.BackgroundJobs) > 0 {
+			unsettled = true
+			if bgHandle := strings.TrimSpace(prog.BackgroundJobs[0].Handle); bgHandle != "" {
+				handle = bgHandle
+			}
+		}
+		if handle == "" {
+			handle = strings.TrimSpace(prog.ProgramID)
+		}
+	}
+	return unsettled, handle
 }
 
 func attachPendingVerifySaveAs(raw, relDest, handle string) string {

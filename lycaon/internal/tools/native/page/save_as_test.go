@@ -43,6 +43,7 @@ func (m *pageMemOutcomes) LookupExportOutcome(_ context.Context, sessionID, invo
 }
 
 func TestPageSnapshotSaveAsRealCaptureVisualCustodyReplayAndLateFailure(t *testing.T) {
+	t.Parallel()
 	pages := pagesession.NewRegistry(pagesession.Config{})
 	held := &browser.HeldPage{
 		Page:  &rod.Page{},
@@ -56,9 +57,7 @@ func TestPageSnapshotSaveAsRealCaptureVisualCustodyReplayAndLateFailure(t *testi
 	testutil.FailErr(t, "pages.Open", err)
 
 	var captureCalls atomic.Int32
-	origSnapshot := snapshotHeldPage
-	t.Cleanup(func() { snapshotHeldPage = origSnapshot })
-	snapshotHeldPage = func(_ context.Context, _ *pagesession.Entry, opts browser.SnapshotOpts) (browser.CaptureResult, error) {
+	handler := snapshotHandlerWith(pages, nil, func(_ context.Context, _ *pagesession.Entry, opts browser.SnapshotOpts) (browser.CaptureResult, error) {
 		captureCalls.Add(1)
 		return browser.CaptureResult{
 			FinalURL: "https://app.example.test/dashboard",
@@ -70,9 +69,7 @@ func TestPageSnapshotSaveAsRealCaptureVisualCustodyReplayAndLateFailure(t *testi
 			State:    json.RawMessage(`{"url":"https://app.example.test/dashboard","title":"Dashboard"}`),
 			Snapshot: json.RawMessage(`{"title":"Dashboard","text":"rendered-dashboard-body"}`),
 		}, nil
-	}
-
-	handler := SnapshotHandler(pages, nil)
+	})
 	scratchDir := t.TempDir()
 	hostMetaDir := t.TempDir()
 	outcomes := &pageMemOutcomes{records: make(map[string]scratchexport.ExportOutcome)}
