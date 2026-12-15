@@ -9,19 +9,18 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
-	catalogdb "github.com/lycaon/lycaon/internal/db"
 )
 
 // Declaration index lifecycle, incremental rescan, invalidation, and persistence tests.
@@ -1117,12 +1116,9 @@ func TestDeclarationsAttachedRootAutoWarmsAndReadtagsAdmitsEstablishesWarmSnapsh
 	}
 }
 
-// TestDeclarationsWarmSelective100kScaleAndLatency seeds a 100,000-file persisted
-// declaration inventory bound to a clean watched catalog and verifies O(log N + K)
-// SQL work (zero full decl_files load, zero tree walks, zero file opens), exact
-// work bounds for exact/prefix lookups, and diagnostic latency logging.
-// 250-hit complete delivery, and session draft overlay without mutating shared state.
-func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
+// Verify bounded exact and prefix queries on a clean, watched 100k inventory,
+// including complete 250-hit delivery and isolation of session drafts.
+func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 	cat, root, startWatch := newTestCatalogWithWatch(t, "r-100k")
 	writeDeclFile(t, root.Path, "seed.go", "DECL function Seed\n")
 	startWatch()
@@ -1210,23 +1206,14 @@ func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
 	testutil.FailErr(t, "commit bulk 100k", tx.Commit())
 	_ = db.Close()
 
-	// Run 5 warmups followed by 30 measured warm selective 10-hit prefix lookups,
-	// enforcing all correctness and zero-open/zero-walk assertions on every call.
-	const (
-		warmups = 5
-		samples = 30
-	)
-	warmupLatencies := make([]time.Duration, 0, warmups)
-	latencies := make([]time.Duration, 0, samples)
-	for i := range warmups + samples {
-		start := time.Now()
+	// Repeated reads must reuse the same complete generation without opening files.
+	for i := range 35 {
 		res, qErr := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 			ProjectID: "p-100k",
 			Root:      root,
 			Prefix:    "TargetTen_",
 			Extractor: ext,
 		})
-		elapsed := time.Since(start)
 		testutil.FailErr(t, "warm 100k 10-hit", qErr)
 		if res.Incomplete || res.TreeWalks != 0 || res.FilesScanned != 0 || ext.calls.Load() != 0 {
 			t.Fatalf("warm 100k opened files or walked (call %d): incomplete=%v walks=%d scanned=%d extCalls=%d",
@@ -1235,18 +1222,7 @@ func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
 		if len(res.Rows) != 10 || res.RowsExamined != 10 {
 			t.Fatalf("10-hit query (call %d) returned %d rows (examined=%d), want 10 and 10", i, len(res.Rows), res.RowsExamined)
 		}
-		if i < warmups {
-			warmupLatencies = append(warmupLatencies, elapsed)
-		} else {
-			latencies = append(latencies, elapsed)
-		}
 	}
-	sorted := append([]time.Duration(nil), latencies...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
-	p50 := sorted[len(sorted)/2]
-	p95 := sorted[(len(sorted)*95)/100]
-	t.Logf("100k warm 10-hit selective lookup (diagnostic): p50=%v p95=%v rows_examined=10 files_opened=0 tree_walks=0 warmups=%v samples_raw=%v",
-		p50, p95, warmupLatencies, latencies)
 
 	// Verify exact-name lookup on 100k warm store examines exactly 1 row with zero walks/opens.
 	resExact, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
