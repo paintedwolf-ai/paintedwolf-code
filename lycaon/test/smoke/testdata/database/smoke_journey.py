@@ -7,7 +7,9 @@ import sqlite3
 import json
 import os
 from pathlib import Path
+from threading import Lock
 import secrets
+import signal
 import subprocess
 import sys
 import time
@@ -44,6 +46,15 @@ class Script:
         self.content = None
         self.args = None
         self.tool = "command"
+        self.lock = Lock()
+        self.remaining = 0
+
+    def admit_exchange(self):
+        with self.lock:
+            if not self.remaining:
+                return False
+            self.remaining -= 1
+            return True
 
     def __call__(self, raw):
         request = json.loads(raw)
@@ -63,7 +74,7 @@ class Script:
                     self.content = str(msg.get("content"))
         return reply(request, delta, reason)
 
-    def command(self, client, session, command, evidence, *, tool="command"):
+    def command(self, client, session, command, evidence, *, tool="command", expected_status=0, exact_row=False):
         self.args = dict(command=command) if tool == "command" else dict(code=command)
         self.tool = tool
         self.operands = set()
@@ -71,18 +82,26 @@ class Script:
         self.content = None
         self.call = dict(id=self.id, index=0, type="function",
                          function=dict(name=tool, arguments=json.dumps(self.args)))
+        # One request delivers the scripted call and one reports its result.
+        # Bound retries per invocation, independent of journey length.
+        with self.lock:
+            require(self.remaining == 0, "previous exchange unfinished")
+            self.remaining = 2
         submission = client.send_prompt(session, f"Run the requested analysis using the {tool} tool, then report.")
-        deadline = time.monotonic() + 75
-        while time.monotonic() < deadline:
+        # Completion belongs to this submission, never to a polling deadline.
+        # The invoking harness owns cancellation and its deadlock guard.
+        while True:
             state = client.request("/v1/sessions/" + session)
-            if state["status"] == "idle":
-                with closing(sqlite3.connect(client.store.as_uri() + "?mode=ro", uri=True)) as db:
-                    terminal = db.execute("SELECT status,error_code FROM prompt_submissions WHERE session_id=? AND id=?",
-                                          (session, submission["operation_id"])).fetchone()
-                if terminal and terminal[0] not in ("queued", "running"):
-                    require(terminal[0] == "complete", f"failed submission {terminal}")
-                    break
+            require(state["status"] in ("idle", "preparing", "busy"), "session failed")
+            with closing(sqlite3.connect(client.store.as_uri() + "?mode=ro", uri=True)) as db:
+                terminal = db.execute("SELECT status,error_code FROM prompt_submissions WHERE session_id=? AND id=?",
+                                      (session, submission["operation_id"])).fetchone()
+            require(terminal and terminal[0] in ("complete", "queued", "running"), f"failed submission {terminal}")
+            if terminal[0] == "complete" and state["status"] == "idle":
+                break
             time.sleep(.15)
+        with self.lock:
+            require(self.remaining == 0, "missing provider exchange")
         require(self.content is not None and state["status"] == "idle", f"undelivered call offered={self.call is None} status={state['status']}")
         with closing(sqlite3.connect(client.store.as_uri() + "?mode=ro", uri=True)) as db:
             terminal = db.execute("SELECT status FROM prompt_submissions WHERE session_id=? AND id=?",
@@ -101,12 +120,42 @@ class Script:
         if tool == "command":
             require(receipt.get("settled_at"), "unsettled receipt")
         else:
-            require(result.get("python_receipt_id"), "missing guest receipt")
-            status = 0
+            execution = result.get("python_receipt_id")
+            require(execution, "missing guest receipt")
+            with closing(sqlite3.connect(client.store.as_uri() + "?mode=ro", uri=True)) as db:
+                record = db.execute("""SELECT payload_json FROM python_receipts
+                                       WHERE session_id=? AND execution_id=?""", (session, execution)).fetchone()
+            require(record, "missing persisted guest receipt")
+            guest = json.loads(record[0])
+            delivery = json.loads(result["content"])
+            require(guest["session_id"] == session and guest["execution_id"] == execution
+                    and guest["clean_completion"] is True and not guest.get("stop"),
+                    f"guest exit={guest['exit_code']} stop={bool(guest.get('stop'))} stderr={delivery.get('stderr', '')[-280:]!r}")
+            status = guest["exit_code"]
+            require(delivery["execution_id"] == execution and delivery["exit_code"] == status
+                    and delivery["clean_completion"] is True and not delivery.get("stop")
+                    and not delivery.get("stdout_truncated"), "missing clean guest result")
+            require(delivery.get("stdout") == evidence + "\n",
+                    f"unexpected guest stdout {delivery.get('stdout')!r}")
         if evidence is None:
             require(status != 0 and result.get("outcome") in {"error", "rejected"}, "missing refusal")
         else:
-            require(status == 0 and result.get("outcome") == "completed", "failed command")
+            # A partial SQL query completes the tool invocation. Its process
+            # status and diagnostics are what distinguish it from a true zero.
+            require(status == expected_status and result.get("outcome") == "completed",
+                    f"unexpected status={status} outcome={result.get('outcome')} settled={bool(receipt.get('settled_at'))}")
+            if exact_row:
+                # Host evidence tags precede the program, and policy feedback
+                # may follow it. Bind the JSON body to this exact receipt.
+                raw = result["content"]
+                delivery, _ = json.JSONDecoder().raw_decode(raw, raw.index("{"))
+                require(delivery["program_id"] == receipt["id"] and delivery["state"] == receipt["state"],
+                        "unbound command body")
+                require(delivery["status"] == status and delivery["stdout"] == evidence + "\n"
+                        and not delivery.get("truncated"), f"unexpected row {delivery['stdout']!r}")
+                if expected_status == 3:
+                    require("incomplete_evidence=true" in delivery["stderr"]
+                            and "truncated_output=false" in delivery["stderr"], "wrong reason for partial row")
             require(bool(re.search(r"(?:(?<![A-Za-z0-9_:])|\\n)" + re.escape(evidence) + r"(?![A-Za-z0-9_:])", self.content)),
                     "missing " + evidence)
         print("verified model delivery", evidence, status, flush=True)
@@ -114,7 +163,7 @@ class Script:
 
 
 @contextmanager
-def serve(root, executable, home):
+def serve(root, executable, home, *, installed=False):
     home.mkdir(exist_ok=True)
     token = secrets.token_urlsafe(32)
     addr = "127.0.0.1:" + str(probe_free_port())
@@ -122,17 +171,19 @@ def serve(root, executable, home):
         "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "PATHEXT"}}
     env.update(HOME=str(home), USERPROFILE=str(home), PATH=str(root), GOPROXY="off",
                LYCAON_COMMAND_PATH=str(root), LYCAON_API_TOKEN=token, LYCAON_ADDR=addr,
-               LYCAON_ENGINE_ROOT=str(root / "engine-root"))
-    env.update(LYCAON_DEV="1", LYCAON_HARNESS="1", LYCAON_CONFIG_DIR=str(home / "config"),
+               LYCAON_ENGINE_ROOT=str((executable.parent if installed else root) / "engine-root"))
+    if installed:
+        env["LYCAON_CONFIG_ROOT"] = str(executable.parent)
+    else:
+        env.update(LYCAON_DEV="1", LYCAON_HARNESS="1", LYCAON_CONFIG_DIR=str(home / "config"),
                    LYCAON_DOCUMENT_CORE_BINARY=os.environ["LYCAON_DOCUMENT_CORE_BINARY"],
                    LYCAON_CONFIG_ROOT=str(Path.cwd() / "lycaon"))
     client = SidecarSessionClient("http://" + addr, token)
     client.store = home / "store.db"
     with (home / "service.log").open("ab") as log:
         proc = subprocess.Popen([str(executable), "serve", "--db", str(home / "store.db")],
-                                cwd=home, env=env, stdout=log, stderr=log)
+                                cwd=executable.parent if installed else home, env=env, stdout=log, stderr=log)
         try:
-            deadline = time.monotonic() + 60
             while True:
                 if proc.poll() is not None:
                     tail = (home / "service.log").read_bytes()[-2048:].lower()
@@ -144,7 +195,6 @@ def serve(root, executable, home):
                     client.health()
                     break
                 except URLError:
-                    require(time.monotonic() < deadline, "startup timeout")
                     time.sleep(.1)
             print("serving", executable.name, flush=True)
             yield client
@@ -164,12 +214,12 @@ def images(home):
             for folder in home.rglob("session-databases") for p in folder.rglob("*") if p.is_file()}
 
 
-def exercise(root, exe):
+def exercise(root, exe, *, installed=False, previous=None):
     home = root / "isolated"
     script = Script()
     script.id = None
     with local_endpoint(script) as (base, events):
-        with serve(root, exe, home) as client:
+        with serve(root, exe, home, installed=installed) as client:
             configure(client, base)
             project = client.request("/v1/projects", {"draft": True})
             require(project["is_draft"], "missing draft")
@@ -182,6 +232,19 @@ def exercise(root, exe):
             script.command(client, session, """sqlite3 "$db/Draft.db" "SELECT 'zero='||count(*) FROM definitions;" """, "zero=0")
             require("$db/Draft.db" in script.operands, "missing draft context")
             script.command(client, session, """sqlite3 "$db/Draft.db" "CREATE TABLE denied(x);" """, None)
+            if installed:
+                script.command(client, session, """import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
+    print("empty=" + str(db.execute("SELECT count(*) FROM definitions").fetchone()[0]))
+    try:
+        db.execute("CREATE TABLE forbidden(x)")
+    except sqlite3.DatabaseError as exc:
+        if type(exc) is not sqlite3.DatabaseError or exc.args != ("read_only",):
+            raise
+    else:
+        raise AssertionError("writable guest")
+""", "empty=0", tool="python")
             require(not images(home), "fresh Ask initialized storage")
             session_url = "/v1/sessions/" + session
             client.request(session_url, {"mode": "agent"}, method="PATCH")
@@ -212,7 +275,35 @@ def exercise(root, exe):
             client.request(url + "/promotion", {"root_path": str(moved)})
             require(not client.request(url)["is_draft"], "incomplete promotion")
             edit(initial, initial.replace("Before", "After"))
-        with serve(root, exe, home) as client:
+        if previous is not None:
+            saved_images = images(home)
+            def storage():
+                # A read-only SQLite open may create an empty WAL file.
+                # Compare all bytes, treating absence as an empty log.
+                database = (home / "store.db").read_bytes()
+                wal = home / "store.db-wal"
+                frames = wal.read_bytes() if wal.exists() else b""
+                require(database, "missing session store")
+                facts = len(database), sha256(database).hexdigest(), len(frames), sha256(frames).hexdigest()
+                print("rollback store and WAL", facts, "wal_present", wal.exists(), flush=True)
+                return facts
+            store = storage()
+            with serve(root, previous, home, installed=True) as client:
+                health = client.health()
+                require(health["status"] == "recovery" and health.get("recovery_reason") == "schema_mismatch"
+                        and health["store_schema_version"] > health["schema_version"], "unexpected recovery status")
+                # A prior release must refuse mutation against a newer store.
+                try:
+                    client.request("/v1/projects", {"draft": True})
+                except HTTPError as exc:
+                    require(exc.code == 503 and json.loads(exc.read())["code"] == "store_incompatible",
+                            "unexpected rollback refusal")
+                else:
+                    raise AssertionError("old sidecar modified a newer store")
+            require(store == storage(), "rollback rewrote the session store")
+            require(saved_images and images(home) == saved_images, "rollback altered saved investigations")
+            print("verified previous sidecar rollback", flush=True)
+        with serve(root, exe, home, installed=installed) as client:
             row, = client.request(databases)["entries"]
             require(row["name"] == "Promoted.db" and row["root_id"] == root_id, "rebound draft")
             fresh = client.request("/v1/sessions", dict(project_id=project["id"], posture="build", mode="ask"))["id"]
@@ -231,6 +322,19 @@ def exercise(root, exe):
             require("$db/Promoted.db" in script.operands, "missing promoted context")
             script.command(client, session, """sqlite3 "$db/Draft.db" "SELECT note FROM notes;" """, None)
             script.command(client, session, """sqlite3 -readonly "$db/Promoted.db" "INSERT INTO notes VALUES ('blocked');" """, None)
+            if installed:
+                script.command(client, session, r"""import os, sqlite3
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
+    db.execute("CREATE TEMP TABLE selected AS SELECT name FROM live")
+    row = (None, -(2**63), 2**63-1, 1.25, "a\x00b", b"\xff")
+    observed = db.execute("SELECT ?,?,?,?,?,?", row).fetchone()
+    if observed != row or tuple(map(type, observed)) != tuple(map(type, row)):
+        raise AssertionError("incorrect guest value or storage class")
+    print("guest=" + ":".join(db.execute("SELECT note,name FROM notes,selected WHERE name=?", ("After",)).fetchone()))
+""", "guest=kept:After", tool="python")
+                from installed_guest import verify_live_guest
+                verify_live_guest(script, client, session, moved)
             require(images(home) == persisted, "saved images changed under read-only operations")
             require((moved / "origin.go").read_text() == initial.replace("Before", "After"), "promoted text changed")
             require(not list(moved.rglob("*.db")), "private store leaked into promoted folder")
@@ -351,7 +455,13 @@ def peers(script, client, session, databases, url, root):
             raise AssertionError("reattachment revived proposal")
 
 
+def terminate(_signum, _frame):
+    # Unwind the running sidecar context on CI shutdown.
+    raise SystemExit("database qualification terminated")
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
     exe = Path(sys.argv[1]).resolve(strict=True)
     root = Path(sys.argv[2]).resolve(strict=True)
     core = Path(os.environ["LYCAON_DOCUMENT_CORE_BINARY"]).resolve(strict=True)
