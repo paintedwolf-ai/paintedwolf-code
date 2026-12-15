@@ -855,7 +855,7 @@ func assertPendingVerifyAmbientSurfaceIsolation(t *testing.T, ctx context.Contex
 		t.Run(tcCase.name, func(t *testing.T) {
 			sDir := t.TempDir()
 			mDir := t.TempDir()
-			pSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), scratchexport.NewMemoryOutcomeStore())
+			pSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
 			coord := scratchexport.PendingVerifyCoordinator{
 				Service:      pSvc,
 				OriginLookup: fixedVerifyOriginLookup{digest: "digest-ambient-" + tcCase.sessionID},

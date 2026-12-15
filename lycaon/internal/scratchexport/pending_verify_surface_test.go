@@ -36,7 +36,7 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 		t.Helper()
 		scratchDir := t.TempDir()
 		metaDir := t.TempDir()
-		svc := NewService(NewSessionQuota(1<<20), NewMemoryOutcomeStore())
+		svc := NewService(NewSessionQuota(1<<20), newMemoryOutcomeStore())
 		coord := PendingVerifyCoordinator{
 			Service:      svc,
 			OriginLookup: stubVerifyOriginLookup{argsDigest: "digest-verify-1"},
