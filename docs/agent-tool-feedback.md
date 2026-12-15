@@ -51,6 +51,8 @@ When a call names a tool whose schema is absent, the compiled tool plan decides 
 
 When generic feedback leaves the agent guessing, extend the failing subsystem's typed observations first: the failed operation, the observed constraint or parser state, and the smallest available recovery step. Unknown locations, effects and causes stay unknown, and error prose never selects policy.
 
+For optional post-invocation warnings, the host marks each budgeted occurrence with `advisory_inline_only` on `ToolFeedback`. Only the bounded text reaches the model, including any pointer available to the current reader. An exhausted budget leaves the warning out of the model request. The stored result retains screened details and the subject for host use. Replay honors the same marker. An absent marker preserves normal structured delivery, including a mandatory diagnostic with the same code.
+
 Every producer bounds its own diagnostics (bytes, item counts, nesting, excerpts); the outer projection limit is not a target size. Omissions are counted and marked, never silent, and a durable result reference is preferred over copying arguments or logs into the prompt. Selected values stay complete: a replacement call is never trimmed into a different operation. Repeated delivery is bounded by the recovery allowance or OAR conditions.
 
 Argument failures explain what the caller wrote, such as a member nested at the wrong level or JSON passed as a string. When every finding is repairable and the repaired call validates, the feedback restates it as a replacement; the host never applies a repair itself.

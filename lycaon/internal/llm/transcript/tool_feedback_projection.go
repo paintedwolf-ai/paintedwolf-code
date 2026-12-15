@@ -25,6 +25,11 @@ func toolFeedbackParts(msg api.Message) []api.MessageContentPart {
 	budget := maxToolFeedbackBytes - toolFeedbackEnvelopeReserve - len(invocation)
 	omitted := 0
 	for _, feedback := range msg.ToolResult.Feedback {
+		// The policy host has already budgeted or withheld this occurrence.
+		// Replaying its retained metadata could expose an unavailable reader.
+		if feedback.AdvisoryInlineOnly {
+			continue
+		}
 		feedback.Details = projectedFeedbackDetails(msg.ToolResult, feedback)
 		if len(feedback.Details) == 0 && feedback.Subject == nil {
 			continue

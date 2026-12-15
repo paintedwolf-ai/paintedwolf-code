@@ -11830,9 +11830,11 @@ type ToolDescriptor struct {
 
 // ToolFeedback
 type ToolFeedback struct {
-	Code    string           `json:"code"`
-	Details map[string]any   `json:"details,omitempty"`
-	Subject *FeedbackSubject `json:"subject,omitempty"`
+	Code string `json:"code"`
+	// The host applied the optional post-invocation advisory budget to this occurrence. Keep its details and subject for host use. The model receives only the budgeted text, which may be empty.
+	AdvisoryInlineOnly bool             `json:"advisory_inline_only,omitempty"`
+	Details            map[string]any   `json:"details,omitempty"`
+	Subject            *FeedbackSubject `json:"subject,omitempty"`
 }
 
 // ToolProcessHandle A background handle the tool returned instead of an exit: a command job, or a read-only call that outlived its foreground wait and keeps running. The calling agent polls a command with command_output and a held call with held_result, and can sleep on either with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle.

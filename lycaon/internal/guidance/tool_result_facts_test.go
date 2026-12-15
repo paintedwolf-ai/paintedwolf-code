@@ -286,3 +286,32 @@ func TestSourceNavObservationSameInvocationAreaMerge(t *testing.T) {
 		t.Fatalf("expected richer eligible metadata preserved on duplicate span, got %+v", got)
 	}
 }
+
+// A second diagnostic may have identical fields but a different delivery
+// contract. Preserve both through repeated merging in either order.
+func TestInlineAdvisoryKeepsMatchingOrdinaryDiagnostic(t *testing.T) {
+	const code = "GREP_STOPPED_FILES"
+	details := map[string]any{"scope": "sample.go"}
+	subject := &api.FeedbackSubject{Kind: "file", ID: "sample.go"}
+	ordinary := ToolResultFacts{}.WithFeedback(code, details, subject)
+	advisory := ToolResultFacts{}.WithInlineAdvisory(code, details, subject)
+	for _, first := range []bool{true, false} {
+		facts := ordinary.Merge(advisory)
+		if first {
+			facts = advisory.Merge(ordinary)
+		}
+		result := ComposeToolResult("out", facts.Merge(facts), nil)
+		if len(result.Codes) != 1 || len(result.Feedback) != 2 || result.Feedback[0].AdvisoryInlineOnly != first || result.Feedback[1].AdvisoryInlineOnly == first {
+			t.Fatal("merge dropped or reclassified a same-code occurrence")
+		}
+		for _, item := range result.Feedback {
+			item.Subject.ID = "changed"
+			item.Details["scope"] = "changed"
+		}
+		for _, item := range facts.Feedback {
+			if item.Subject.ID != subject.ID || item.Details["scope"] != details["scope"] {
+				t.Fatal("composition mutated host facts")
+			}
+		}
+	}
+}
