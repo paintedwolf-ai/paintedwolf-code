@@ -3174,13 +3174,19 @@ func pc11RenderActiveWorkflowInject(workload, surfaceID string, offered []string
 	// ResolveAgentRoster places coordinator in Excluded (NOT_A_WORKER).
 	declaredAgents := append([]string{"coordinator"}, spawn.AmbientAllowedAgents()...)
 	roster := inject.ResolveAgentRoster(surfaceID, declaredAgents, 1, false, true)
+	// workflow.yaml sets surface_profile: implement; work is a known workflow phase
+	// (run_context.go:24-35), so WorkflowInvestigateEligible=true prevents emitting
+	// the phantom WORKFLOW_SESSION_COMPOSE_REQUIRED hint.
+	investigateEligible := true
 	runCtx := api.CoordinatorRunContext{
-		WorkflowID:      "implement",
-		WorkflowVersion: "1.0.0",
-		RunID:           synthRunID,
-		RunStatus:       "running",
-		CurrentPhase:    "work",
-		AllowedAgents:   declaredAgents,
+		WorkflowID:                  "implement",
+		WorkflowVersion:             "1.0.0",
+		RunID:                       synthRunID,
+		RunStatus:                   "running",
+		CurrentPhase:                "work",
+		SurfaceProfile:              "implement",
+		WorkflowInvestigateEligible: &investigateEligible,
+		AllowedAgents:               declaredAgents,
 		Request: &api.WorkflowRequestState{
 			Status:   "resolved",
 			Text:     host48FirstPrompt(workload),
@@ -4419,15 +4425,18 @@ func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pe
 	}
 	// Protected latest exchange bound (stable_cutoff.go:90,99): when a separate
 	// pending exchange is present (pendingRows > 0), that pending exchange is the
-	// protected tail, so every existing histTurns entry is before protected.
-	maxSearchIdx := len(histTurns) - 1
+	// protected tail, so every existing histTurns entry may be dropped (floor/pick
+	// can advance to len(histTurns), leaving only the pending exchange). Without a
+	// separate pending exchange, the last histTurns entry is protected (max index
+	// len(histTurns)-1).
+	protectedIdx := len(histTurns) - 1
 	if pendingRows > 0 {
-		maxSearchIdx = len(histTurns)
+		protectedIdx = len(histTurns)
 	}
 	// Floor: earliest suffix fitting within alloc (stable_cutoff.go:58-70).
 	floor := wsStart
 	floorRows, floorTokens := wsRows, wsTokens
-	for floor < maxSearchIdx-1 && (floorRows > allocRows || floorTokens > allocTokens || floorTokens*4 > allocBytes) {
+	for floor < protectedIdx && (floorRows > allocRows || floorTokens > allocTokens || floorTokens*4 > allocBytes) {
 		floorRows -= histTurns[floor].rows
 		floorTokens -= histTurns[floor].driverTokens()
 		floor++
@@ -4442,7 +4451,7 @@ func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pe
 
 	pick := floor
 	pickRows, pickTokens := floorRows, floorTokens
-	for pick < maxSearchIdx-1 && (pickRows > reserveRows || pickTokens > reserveTokens || pickTokens*4 > reserveBytes) {
+	for pick < protectedIdx && (pickRows > reserveRows || pickTokens > reserveTokens || pickTokens*4 > reserveBytes) {
 		pickRows -= histTurns[pick].rows
 		pickTokens -= histTurns[pick].driverTokens()
 		pick++
@@ -4471,7 +4480,7 @@ func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pe
 			break
 		}
 	}
-	if anchor <= floor || anchor >= maxSearchIdx {
+	if anchor <= floor || anchor >= protectedIdx {
 		return pick
 	}
 	anchorRows, anchorTokens := pendingRows, pendingTokens
@@ -8537,9 +8546,9 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 		t.Fatalf("sparse history must reject backward grid snap and keep pick=18, got %d", got)
 	}
 	// Negative control 2 (token-limited short window): 26 turns (i=1..25, 411 tok each)
-	// with allocTokens=6000 -> floor=12 (floorRows=30 < 32+2=34, gridWindowCapable=false)
-	// and pick=17 (ord=34). An eligible anchor at ord=32 (idx=16) exists except for
-	// window size, so the unsnapped pick=17 must be returned.
+	// with allocTokens=6000 -> floor=13 (floorRows=28 including pending < 32+2=34,
+	// gridWindowCapable=false) and pick=17 (ord=34). An eligible anchor at ord=32 (idx=16)
+	// exists except for window size, so the unsnapped pick=17 must be returned.
 	wsShortTurns := make([]pc11HistTurn, 26)
 	wsShortTurns[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 20}
 	for i := 1; i < len(wsShortTurns); i++ {
@@ -8549,19 +8558,43 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 		t.Fatalf("token-limited short window (floorRows < 34) must keep unsnapped pick=17, got idx=%d (ord=%d)", got, wsShortTurns[got].startOrd)
 	}
 	// Negative control 3 (half-reserve boundary with floor < anchor < pick and dense history):
-	// 39 turns (400 tok each) + pending 400 = 16000 tok; reserve=2048, halfReserve=1024.
-	// - allocTokens=10400: floor=14, anchor=16 (ord=32, 9600 > 10400-1024=9376), pick=20 -> rejects snap (returns 20).
-	// - allocTokens=10800: floor=13, anchor=16 (ord=32, 9600 <= 10800-1024=9776), pick=19 -> accepts snap (returns 16).
+	// 39 turns (i=1..39, 400 tok each) + pending 400 = 16000 tok; suffix at index i costs
+	// (40-i+1)*400, so anchor=16 (ord=32) costs 25*400=10000; reserve=2048, halfReserve=1024.
+	// - allocTokens=11023: headroom=1023 < 1024 -> rejects backward snap, keeps pick=19.
+	// - allocTokens=11024: headroom=1024 >= 1024 -> accepts backward snap to idx=16 (ord=32).
 	wsTightRes := make([]pc11HistTurn, 40)
 	wsTightRes[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 20}
 	for i := 1; i < len(wsTightRes); i++ {
 		wsTightRes[i] = pc11HistTurn{startOrd: i * 2, rows: 2, bindingTokens: 400}
 	}
-	if got := pc11AdvanceWorkingSetStartWithPending(wsTightRes, 1, 2, 400, 128, 10400); got != 20 {
-		t.Fatalf("insufficient half-reserve must reject backward snap and keep pick=20, got idx=%d", got)
+	if got := pc11AdvanceWorkingSetStartWithPending(wsTightRes, 1, 2, 400, 128, 11023); got != 19 {
+		t.Fatalf("insufficient half-reserve (1023 < 1024) must reject backward snap and keep pick=19, got idx=%d", got)
 	}
-	if got := pc11AdvanceWorkingSetStartWithPending(wsTightRes, 1, 2, 400, 128, 10800); got != 16 || wsTightRes[got].startOrd != 32 {
-		t.Fatalf("sufficient half-reserve must accept backward snap to idx=16 (ord=32), got idx=%d (ord=%d)", got, wsTightRes[got].startOrd)
+	if got := pc11AdvanceWorkingSetStartWithPending(wsTightRes, 1, 2, 400, 128, 11024); got != 16 || wsTightRes[got].startOrd != 32 {
+		t.Fatalf("sufficient half-reserve (1024 >= 1024) must accept backward snap to idx=16 (ord=32), got idx=%d (ord=%d)", got, wsTightRes[got].startOrd)
+	}
+	// Negative control 4 (protected-only overflow): when only the protected latest exchange
+	// fits within alloc, advance to len(histTurns) with pending or len(histTurns)-1 without.
+	wsProtOnly := []pc11HistTurn{
+		{startOrd: 1, rows: 1, bindingTokens: 20},
+		{startOrd: 2, rows: 2, bindingTokens: 400},
+		{startOrd: 4, rows: 2, bindingTokens: 400},
+	}
+	if got := pc11AdvanceWorkingSetStartWithPending(wsProtOnly, 1, 2, 400, 128, 500); got != len(wsProtOnly) {
+		t.Fatalf("pending protected-only overflow must advance to len(histTurns)=%d, got %d", len(wsProtOnly), got)
+	}
+	if got := pc11AdvanceWorkingSetStartWithPending(wsProtOnly, 1, 0, 0, 128, 500); got != len(wsProtOnly)-1 {
+		t.Fatalf("non-pending protected-only overflow must advance to len(histTurns)-1=%d, got %d", len(wsProtOnly)-1, got)
+	}
+	// Known-phase workflow hint control (run_context.go:24-35): implement/work with
+	// WorkflowInvestigateEligible=true must not emit WORKFLOW_SESSION_COMPOSE_REQUIRED.
+	knownPhase := true
+	if codes := surface.StaticWorkflowHintCodes(api.CoordinatorRunContext{
+		WorkflowID:                  "implement",
+		CurrentPhase:                "work",
+		WorkflowInvestigateEligible: &knownPhase,
+	}, false); slices.Contains(codes, "WORKFLOW_SESSION_COMPOSE_REQUIRED") {
+		t.Fatalf("known implement/work phase must not emit WORKFLOW_SESSION_COMPOSE_REQUIRED, got %v", codes)
 	}
 	// Tight-boundary omission-refit control (deterministic_fit.go:30 + request_fit.go:491-507):
 	// distinguish deducting trimNoticeTokens alongside pinned omission notices from
