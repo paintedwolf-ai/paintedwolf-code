@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -64,11 +65,11 @@ type ReachRequest struct {
 	ExcludedDeclarations map[string]int
 	MaxFileBytes         int64
 	MaxParseFiles        int
-	// DeferColdBatch preserves the publication budget when cold misses
-	// outnumber the parse cap and an authorized progressive reader exists.
-	DeferColdBatch bool
-	AllowPrefilter bool
-	Analyzer       CaptureAnalyzer
+	// ColdParseReserve allows progressive readers to defer cold work when
+	// the batch exceeds the parse cap or a parse could starve publication.
+	ColdParseReserve time.Duration
+	AllowPrefilter   bool
+	Analyzer         CaptureAnalyzer
 }
 
 // ReachRow is one confirmed syntactic match in a pinned snapshot.
@@ -358,10 +359,7 @@ func (idx *CaptureIndex) foldQueuedReachMisses(
 	acc *reachAccumulator,
 	partialReason string,
 ) (string, bool) {
-	if req.DeferColdBatch && req.MaxParseFiles > 0 && res.Coverage.PendingFiles > 0 {
-		res.Coverage.PendingFiles += len(queued)
-		return firstNonEmpty(partialReason, "indexing"), false
-	}
+	deadline, limited := ctx.Deadline()
 	for j, miss := range queued {
 		if ctx.Err() != nil {
 			if req.Manifest.Enumerated {
@@ -373,6 +371,12 @@ func (idx *CaptureIndex) foldQueuedReachMisses(
 			return partialReason, true
 		}
 
+		if req.ColdParseReserve > 0 && (res.Coverage.PendingFiles > 0 || (limited && time.Until(deadline) <= req.ColdParseReserve)) {
+			if req.Manifest.Enumerated {
+				res.Coverage.PendingFiles += len(queued) - j
+			}
+			return firstNonEmpty(partialReason, "indexing"), false
+		}
 		captured, skipReason, err := idx.fetchReachFileCapture(ctx, startGen, req, miss.file, miss.rel, miss.contentID, maxFileBytes)
 		if err != nil {
 			if errors.Is(err, ErrScopeInvalidated) {

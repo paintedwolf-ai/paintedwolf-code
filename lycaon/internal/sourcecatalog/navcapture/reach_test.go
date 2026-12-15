@@ -1185,3 +1185,25 @@ func TestLookupReachWarmFirstPhase2InvalidationDiscardsResult(t *testing.T) {
 		t.Fatalf("expected invalidated result after Phase 2 scope invalidation, got rows=%d cov=%+v", len(res.Rows), res.Coverage)
 	}
 }
+
+func TestLookupReachProgressiveReservePreservesWarmRows(t *testing.T) {
+	scope := "scope-progressive-reserve"
+	idx, root, _, warm := seedMixedWarmColdFixture(t, scope)
+	req := navcapture.ReachRequest{
+		Manifest: buildMixedManifest(t, root, scope, true, "", append([]string{"a01.go", "a02.go"}, warm...)),
+		Language: "go", TargetNames: []string{"TargetFn"}, MaxParseFiles: 4,
+		ColdParseReserve: time.Hour, Analyzer: outlineCaptureAnalyzer,
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	before := idx.Stats().Parses
+	partial := idx.LookupReach(ctx, req)
+	if partial.DistinctFiles != 5 || partial.Coverage.AnalyzedFiles != 5 || partial.Coverage.PendingFiles != 2 || partial.Coverage.SkippedFiles != 0 || partial.Coverage.PartialReason != "indexing" || idx.Stats().Parses != before {
+		t.Fatalf("expected only warm rows and both cold files pending: %+v", partial)
+	}
+	req.ColdParseReserve = 0
+	full := idx.LookupReach(ctx, req)
+	if !full.Coverage.Complete || full.DistinctFiles != 7 || idx.Stats().Parses-before != 2 {
+		t.Fatalf("without progressive deferral both cold files should complete: %+v", full)
+	}
+}

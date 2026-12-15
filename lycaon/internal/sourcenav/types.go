@@ -91,7 +91,7 @@ type ManifestProvider interface {
 // EvaluateInput binds one post-invoke tool result to its caller, session, turn,
 // typed source observations, and policy enablement state.
 type EvaluateInput struct {
-	deferColdBatch   bool
+	coldParseReserve time.Duration
 	SessionID        string
 	ProjectID        string
 	SessionOutputDir string

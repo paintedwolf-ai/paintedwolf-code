@@ -162,7 +162,12 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		return s.deliveredOnlyPending(in, deliveredReads)
 	}
 	if progress, ok := s.publisher.(progressivePublisher); ok && available == MaxNoteBytes-1 {
-		in.deferColdBatch = progress.CanProgressReach(evalCtx, in)
+		if progress.CanProgressReach(evalCtx, in) {
+			// Reserve 15 of 25 ms before each cold parse. On the slowest
+			// fixtures allow ~8 ms for parsing, plus the ~7 ms envelope
+			// measured for a warm note including output publication.
+			in.coldParseReserve = DefaultForegroundBudget * 3 / 5
+		}
 	}
 
 	// Snapshot read/area dedup state and generations briefly; release mutex before I/O or parsing.
