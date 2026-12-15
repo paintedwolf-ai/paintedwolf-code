@@ -6,8 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/mcp/bindings"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 )
 
 var expensiveFacts = map[string]struct{}{
@@ -162,14 +165,22 @@ func TestFactCatalogueHoldsNoVerdictFacts(t *testing.T) {
 
 func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
 	profiles := oarcore.StandardProfiles()
+	if len(profiles) == 0 {
+		t.Fatal("standard profile catalogue is empty")
+	}
 	declared := make(map[string]factDecl, len(factDecls))
 	for _, d := range factDecls {
 		declared[d.name] = d
 	}
 	for _, profileName := range []string{oarcopy.ProfileFilesystem, oarcopy.ProfileContentSafety, oarcopy.ProfileMCP} {
-		def, ok := profiles[profileName]
+		_, ok := profiles[profileName]
 		if !ok {
 			t.Fatalf("missing standard profile %q in oarcore.StandardProfiles()", profileName)
+		}
+	}
+	for profileName, def := range profiles {
+		if len(def.Facts) == 0 {
+			t.Fatalf("standard profile %q declares no facts", profileName)
 		}
 		for factName, wantType := range def.Facts {
 			got, ok := declared[factName]
@@ -187,78 +198,103 @@ func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
 	if mcpBindingsErr != nil {
 		t.Fatalf("MCP standard profile bindings failed registration: %v", mcpBindingsErr)
 	}
-	if _, err := resolveMCPBindings(profiles[oarcopy.ProfileMCP], registeredMCPBindings()[:1]); err == nil {
+	registered := registeredMCPBindings()
+	if len(registered) == 0 {
+		t.Fatal("MCP bindings are empty")
+	}
+	if _, err := resolveMCPBindings(profiles[oarcopy.ProfileMCP], registered[:len(registered)-1]); err == nil {
 		t.Errorf("resolveMCPBindings accepted incomplete MCP binding set")
 	}
 	if _, err := resolveMCPBindings(profiles[oarcopy.ProfileMCP], append(registeredMCPBindings(), bindMCPString("mcp_undeclared", func(*GuardContext) string { return "" }))); err == nil {
 		t.Errorf("resolveMCPBindings accepted undeclared MCP binding")
 	}
 	wrongTypeBindings := registeredMCPBindings()
-	wrongTypeBindings[0] = bindMCPBool("mcp_server_id", func(*GuardContext) bool { return false })
+	for i, b := range wrongTypeBindings {
+		if b.name == "mcp_server_id" {
+			wrongTypeBindings[i] = bindMCPBool(b.name, func(*GuardContext) bool { return false })
+		}
+	}
 	if _, err := resolveMCPBindings(profiles[oarcopy.ProfileMCP], wrongTypeBindings); err == nil {
 		t.Errorf("resolveMCPBindings accepted value-type mismatch for mcp_server_id")
 	}
 
+	cat := &fakeMCPCatalog{
+		configured: map[string]bool{"fixture": true, "other": true},
+		enabled:    map[string]bool{"fixture": true},
+		tools: map[string]struct{ providerID, toolName string }{
+			"mcp_fixture_echo": {providerID: "fixture", toolName: "echo"},
+		},
+	}
 	gc := NewGuardContext()
-	gc.MCP.MCPServerID = "srv-alpha"
-	gc.MCP.MCPToolName = "lookup"
-	gc.MCP.MCPQualifiedTool = "srv-alpha.lookup"
-	gc.MCP.MCPServerConfigured = true
-	gc.MCP.MCPServerEnabled = true
-	gc.MCP.MCPCallOK = true
-	gc.MCP.MCPErrorCode = "none"
-	gc.MCP.MCPSchemaMatched = true
-	gc.MCP.MCPFields = map[string]any{"ok": true}
+	const tool = "mcp_fixture_echo"
+	ObserveMCPStructuralPost(gc, tool, cat, true, "", `{"id":"ISSUE-1","count":3,"state":{"type":"started","name":"In Progress"}}`)
+	raw := activation(gc)
+	if raw["mcp_call_ok"] != true || raw["mcp_schema_matched"] != false {
+		t.Fatal("provider success must not imply a matched schema")
+	}
+	matched, fields, err := bindings.Apply(extpackstest.MCPBindings(t), gc.MCP.MCPServerID, gc.MCP.MCPToolName, gc.MCP.MCPResultText)
+	testutil.FailErr(t, "apply MCP binding", err)
+	if !matched || fields["issue_id"] != "ISSUE-1" {
+		t.Fatalf("echo schema did not bind: %v", fields)
+	}
+	gc.MCP.MCPSchemaMatched, gc.MCP.MCPFields = matched, fields
+	populated := activation(gc)
+	want := map[string]any{
+		"mcp_server_id": "fixture", "mcp_tool_name": "echo", "mcp_qualified_tool": tool,
+		"mcp_configured_servers": []string{"fixture", "other"}, "mcp_enabled_servers": []string{"fixture"},
+		"mcp_server_configured": true, "mcp_server_enabled": true, "mcp_call_ok": true,
+		"mcp_error_code": "", "mcp_schema_matched": true, "mcp_result": map[string]any(fields),
+	}
+	mcp := profiles[oarcopy.ProfileMCP]
+	for name := range mcp.Facts {
+		expected, known := want[name]
+		if got, present := populated[name]; !present || !known || !reflect.DeepEqual(got, expected) {
+			t.Errorf("MCP publication %q = %#v, want %#v (profile expectation defined: %v)", name, got, expected, known)
+		}
+	}
 
-	published := activation(gc)
-	mcpProfile := profiles[oarcopy.ProfileMCP]
-	for factName, wantType := range mcpProfile.Facts {
-		val, ok := published[factName]
-		if !ok {
-			t.Errorf("activation publisher omitted MCP standard profile fact %q", factName)
-			continue
-		}
-		switch wantType {
-		case oarcore.TypeString:
-			if _, ok := val.(string); !ok {
-				t.Errorf("published %q has Go type %T, want string", factName, val)
-			}
-		case oarcore.TypeBool:
-			if _, ok := val.(bool); !ok {
-				t.Errorf("published %q has Go type %T, want bool", factName, val)
-			}
-		case oarcore.TypeInt:
-			if _, ok := val.(int64); !ok {
-				t.Errorf("published %q has Go type %T, want int64", factName, val)
-			}
-		case oarcore.TypeDouble:
-			if _, ok := val.(float64); !ok {
-				t.Errorf("published %q has Go type %T, want float64", factName, val)
-			}
-		case oarcore.TypeListString:
-			if _, ok := val.([]string); !ok {
-				t.Errorf("published %q has Go type %T, want []string", factName, val)
-			}
-		case oarcore.TypeMap:
-			if _, ok := val.(map[string]any); !ok {
-				t.Errorf("published %q has Go type %T, want map[string]any", factName, val)
-			}
-		case oarcore.TypeListMap:
-			if _, ok := val.([]map[string]any); !ok {
-				t.Errorf("published %q has Go type %T, want []map[string]any", factName, val)
-			}
+	// Protocol failure and server availability vary independently.
+	ObserveMCPStructuralPost(gc, tool, cat, false, "MCP_TOOL_FAILED", "")
+	enabledFailure := activation(gc)
+	if enabledFailure["mcp_server_enabled"] != true || enabledFailure["mcp_call_ok"] != false ||
+		enabledFailure["mcp_schema_matched"] != false || enabledFailure["mcp_error_code"] != "MCP_TOOL_FAILED" ||
+		!reflect.DeepEqual(enabledFailure["mcp_result"], map[string]any{}) {
+		t.Fatal("enabled server failure changed availability or retained success")
+	}
+
+	cat.enabled = map[string]bool{"other": true}
+	ObserveMCPStructuralPost(gc, tool, cat, false, "MCP_TOOL_FAILED", "")
+	failed := activation(gc)
+	want["mcp_server_enabled"], want["mcp_enabled_servers"] = false, []string{"other"}
+	want["mcp_call_ok"], want["mcp_error_code"] = false, "MCP_TOOL_FAILED"
+	want["mcp_schema_matched"], want["mcp_result"] = false, map[string]any{}
+	for name, expected := range want {
+		if !reflect.DeepEqual(failed[name], expected) {
+			t.Errorf("failed call %q = %#v, want %#v", name, failed[name], expected)
 		}
 	}
-	if got := published["mcp_server_id"]; got != "srv-alpha" {
-		t.Errorf("published mcp_server_id = %v, want srv-alpha", got)
+	ObserveMCPStructuralPre(gc, tool, cat)
+	pre := activation(gc)
+	if pre["mcp_error_code"] != "" || pre["mcp_call_ok"] != false || pre["mcp_server_configured"] != true {
+		t.Error("fresh observation retained a prior result or lost server configuration")
 	}
-	if got := published["mcp_qualified_tool"]; got != "srv-alpha.lookup" {
-		t.Errorf("published mcp_qualified_tool = %v, want srv-alpha.lookup", got)
+
+	delete(cat.tools, tool)
+	delete(cat.configured, "fixture")
+	ObserveMCPStructuralPre(gc, tool, cat)
+	removed := activation(gc)
+	if removed["mcp_server_configured"] != false || removed["mcp_server_enabled"] != false ||
+		removed["mcp_server_id"] != "" || removed["mcp_tool_name"] != "" || removed["mcp_qualified_tool"] != tool ||
+		!reflect.DeepEqual(removed["mcp_configured_servers"], []string{"other"}) {
+		t.Fatal("removed server retained a resolved identity or changed the requested tool")
 	}
-	for key := range published {
-		if strings.HasPrefix(key, "mcp_") {
-			if _, ok := mcpProfile.Facts[key]; !ok {
-				t.Errorf("activation publisher emitted undeclared MCP key %q", key)
+
+	// Reject undeclared bare mcp_* publications while respecting host-scoped facts
+	// (such as paintedwolf.mcp_probe_in_flight).
+	for name := range populated {
+		if strings.HasPrefix(name, "mcp_") {
+			if _, declared := mcp.Facts[name]; !declared {
+				t.Errorf("activation published undeclared MCP fact %q", name)
 			}
 		}
 	}
