@@ -2,7 +2,6 @@ package repochange
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"sync"
 )
@@ -59,7 +58,7 @@ func NotifyCredential(ctx context.Context, ev Event) {
 	if ev.Kind == WorktreeChanged && ev.Source == SourceWatcher && len(ev.Changes) > 0 {
 		changes := ev.Changes[:0]
 		for _, change := range ev.Changes {
-			if !IsPrivatePath(filepath.Join(dir, change.Path)) {
+			if !privateCredentialNotice(dir, change.Path) {
 				changes = append(changes, change)
 			}
 		}
