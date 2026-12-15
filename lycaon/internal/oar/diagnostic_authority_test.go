@@ -3,7 +3,10 @@ package oar
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -539,5 +542,177 @@ what: %s fired
 		if resReject.Decision != nil {
 			t.Fatalf("real role %q fired non-matching rule: %+v", tc.role, resReject.Decision)
 		}
+	}
+}
+
+func TestCoerceDiagnosticBoundaryValueIntegerWidthsAndRejection(t *testing.T) {
+	t.Parallel()
+
+	widthCases := []struct {
+		name    string
+		in      any
+		wantStr string
+		wantInt int64
+	}{
+		{name: "int", in: int(-42), wantStr: "-42", wantInt: -42},
+		{name: "int8", in: int8(-8), wantStr: "-8", wantInt: -8},
+		{name: "int16", in: int16(-16), wantStr: "-16", wantInt: -16},
+		{name: "int32", in: int32(-32), wantStr: "-32", wantInt: -32},
+		{name: "int64", in: int64(-64), wantStr: "-64", wantInt: -64},
+		{name: "uint", in: uint(42), wantStr: "42", wantInt: 42},
+		{name: "uint8", in: uint8(8), wantStr: "8", wantInt: 8},
+		{name: "uint16", in: uint16(16), wantStr: "16", wantInt: 16},
+		{name: "uint32", in: uint32(32), wantStr: "32", wantInt: 32},
+		{name: "uint64", in: uint64(math.MaxInt64), wantStr: "9223372036854775807", wantInt: math.MaxInt64},
+	}
+	for _, tc := range widthCases {
+		gotStr, ok := coerceDiagnosticBoundaryValue(oarcore.TypeString, tc.in)
+		if !ok || gotStr != tc.wantStr {
+			t.Errorf("TypeString(%s=%v) = (%#v, %v), want (%q, true)", tc.name, tc.in, gotStr, ok, tc.wantStr)
+		}
+		gotInt, ok := coerceDiagnosticBoundaryValue(oarcore.TypeInt, tc.in)
+		if !ok || gotInt != tc.wantInt {
+			t.Errorf("TypeInt(%s=%v) = (%#v, %v), want (%d, true)", tc.name, tc.in, gotInt, ok, tc.wantInt)
+		}
+	}
+
+	// uint64 overflow above math.MaxInt64 is formatted losslessly for TypeString
+	// and refused for TypeInt.
+	overflowU64 := uint64(math.MaxInt64) + 1
+	if gotStr, ok := coerceDiagnosticBoundaryValue(oarcore.TypeString, overflowU64); !ok || gotStr != "9223372036854775808" {
+		t.Errorf("TypeString(MaxInt64+1) = (%#v, %v), want (9223372036854775808, true)", gotStr, ok)
+	}
+	if gotInt, ok := coerceDiagnosticBoundaryValue(oarcore.TypeInt, overflowU64); ok {
+		t.Errorf("TypeInt(uint64 MaxInt64+1) unexpectedly accepted %#v", gotInt)
+	}
+	if gotInt, ok := coerceDiagnosticBoundaryValue(oarcore.TypeInt, uint64(math.MaxUint64)); ok {
+		t.Errorf("TypeInt(MaxUint64) unexpectedly accepted %#v", gotInt)
+	}
+	if strconv.IntSize == 64 {
+		if gotInt, ok := coerceDiagnosticBoundaryValue(oarcore.TypeInt, uint(overflowU64)); ok {
+			t.Errorf("TypeInt(uint MaxInt64+1) unexpectedly accepted %#v", gotInt)
+		}
+	}
+
+	// Strict rejection of non-string nonscalar inputs and floats for TypeString.
+	for _, bad := range []any{
+		float64(1.5),
+		float64(2),
+		float32(2),
+		true,
+		[]string{"a"},
+		[]any{"a", 1},
+		map[string]any{"k": "v"},
+		struct{ X int }{X: 1},
+	} {
+		if got, ok := coerceDiagnosticBoundaryValue(oarcore.TypeString, bad); ok {
+			t.Errorf("TypeString(%T=%#v) unexpectedly accepted %#v", bad, bad, got)
+		}
+	}
+}
+
+func TestCompatibilityOnlyFactsCannotSupplyControlDecisions(t *testing.T) {
+	decl := InstalledEngineDeclaration()
+	env, err := decl.Environment()
+	testutil.FailErr(t, "Environment", err)
+
+	compatFacts := []struct {
+		full string
+		bare string
+	}{
+		{full: "paintedwolf.hunk_count", bare: "hunk_count"},
+		{full: "paintedwolf.pending_count", bare: "pending_count"},
+		{full: "paintedwolf.tool_loops_used", bare: "tool_loops_used"},
+	}
+
+	// Verify installed declarations preserve string type, diagnostic-only
+	// classification, compatibility_only marker, and diagnostic binding authority.
+	declByName := map[string]HostFactDecl{}
+	for _, f := range decl.HostFacts {
+		declByName[f.Name] = f
+	}
+	bindings, err := decl.HostBindingSet()
+	testutil.FailErr(t, "HostBindingSet", err)
+	loader, err := NewLoader("")
+	testutil.FailErr(t, "NewLoader", err)
+	loader.SetDeclaration(decl)
+
+	_, sortedAnchors := declaredEnvironmentAnchors(env)
+	localAnchor := sortedAnchors[0]
+	onAnchor := decl.CoreAnchorFor(localAnchor)
+	if onAnchor == "" {
+		onAnchor = localAnchor
+	}
+
+	pub, err := bindings.NewPublisher(EvaluationContext{Anchor: localAnchor})
+	testutil.FailErr(t, "NewPublisher", err)
+
+	for _, tc := range compatFacts {
+		d, ok := declByName[tc.full]
+		if !ok {
+			t.Fatalf("missing host fact %s in installed declaration", tc.full)
+		}
+		if d.Type != "string" || !d.Diagnostic || !d.CompatibilityOnly {
+			t.Fatalf("%s = {type:%q diag:%v compat:%v}, want string/true/true", tc.full, d.Type, d.Diagnostic, d.CompatibilityOnly)
+		}
+		regs := bindings.FactBindings(tc.full)
+		if len(regs) == 0 {
+			t.Fatalf("binding(%s) missing", tc.full)
+		}
+		for _, reg := range regs {
+			if reg.Authority != AuthorityDiagnostic || reg.Source.Kind != SourceDiagnostic || reg.Absence != AbsenceZeroDefault {
+				t.Fatalf("binding(%s) = %+v, want diagnostic/zero-default", tc.full, reg)
+			}
+		}
+
+		// Authoritative control sources cannot publish compatibility-only facts.
+		key := NewFactKey[string](tc.full, oarcore.TypeString)
+		for _, sym := range []string{SessionSourceSymbol, InvocationSourceSymbol, CredentialSourceSymbol} {
+			sp, srcErr := pub.ForSource(sym)
+			testutil.FailErr(t, "ForSource "+sym, srcErr)
+			if err := PublishFact(sp, key, "7"); err == nil {
+				t.Fatalf("authoritative source %s unexpectedly published compatibility-only fact %s", sym, tc.full)
+			}
+		}
+
+		// Default/absence semantics: an ordinary occurrence leaves compatibility-only
+		// facts absent so a blocking control rule cannot fire on them.
+		ruleID := "COMPAT_BLOCK_" + strings.ToUpper(tc.bare)
+		ruleYAML := fmt.Sprintf(`spec_version: "1.0"
+id: %s
+on: %s
+kind: policy
+selector: {}
+effect: block
+requires_facts:
+  - %s
+when: '%s == "7"'
+what: compatibility-only fact must not gate control
+`, ruleID, onAnchor, tc.full, tc.full)
+		rule := compileTestRuleYAML(t, loader, ruleID, ruleYAML)
+		pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
+		pipe.EnableAnchor(localAnchor)
+
+		gc := NewGuardContext()
+		gc.Anchor = localAnchor
+		res, evalErr := pipe.EvaluateBlock(context.Background(), localAnchor, gc)
+		testutil.FailErr(t, "EvaluateBlock "+tc.full, evalErr)
+		if res.Decision != nil {
+			t.Fatalf("%s unexpectedly supplied a blocking control decision: %+v", tc.full, res.Decision)
+		}
+	}
+
+	// EngineDeclaration rejects compatibility_only without diagnostic: true.
+	invalidDecl := &EngineDeclaration{
+		ProfileMap: decl.ProfileMap,
+		Host:       decl.Host,
+		Profiles:   decl.Profiles,
+		Detectors:  decl.Detectors,
+		HostFacts: []HostFactDecl{
+			{Name: "paintedwolf.bad_compat", Type: "string", CompatibilityOnly: true},
+		},
+	}
+	if _, err := invalidDecl.Environment(); err == nil {
+		t.Fatal("Environment accepted compatibility_only without diagnostic: true")
 	}
 }

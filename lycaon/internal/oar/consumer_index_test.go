@@ -24,6 +24,11 @@ func TestIndexRuleSetConsumersParsesConditionsCopyNextStepsAndHints(t *testing.T
 			"paintedwolf.beta":      {Type: oarcore.TypeString},
 			"paintedwolf.gamma":     {Type: oarcore.TypeString},
 			"paintedwolf.delta":     {Type: oarcore.TypeString},
+			"paintedwolf.req_only":  {Type: oarcore.TypeString},
+			"paintedwolf.prog_fact": {Type: oarcore.TypeString},
+			"paintedwolf.probe_ref": {Type: oarcore.TypeString},
+			"paintedwolf.arg_fact":  {Type: oarcore.TypeString},
+			"paintedwolf.pick_fact": {Type: oarcore.TypeString},
 			"paintedwolf.ext_only":  {Type: oarcore.TypeBool},
 			"paintedwolf.hint_slot": {Type: oarcore.TypeString},
 		},
@@ -33,19 +38,24 @@ func TestIndexRuleSetConsumersParsesConditionsCopyNextStepsAndHints(t *testing.T
 	}
 
 	r := &Rule{
-		ID:       "TEST_RULE",
-		Selector: Selector{"tools": []string{"read_file"}},
-		When:     `paintedwolf.alpha && fire_count_of("OTHER") > 0`,
-		Flow:     []string{`paintedwolf.beta == "x"`},
-		OnFire:   []OnFireAction{OnFireIncrementBreaker},
+		ID:            "TEST_RULE",
+		Selector:      Selector{"tools": []string{"read_file"}},
+		RequiresFacts: []string{"paintedwolf.req_only"},
+		When:          `paintedwolf.alpha && fire_count_of("OTHER") > 0`,
+		Flow:          []string{`paintedwolf.beta == "x"`},
+		OnFire:        []OnFireAction{OnFireIncrementBreaker},
 		Copy: Copy{
 			What: `observed {{ paintedwolf.gamma }}`,
 		},
 		NextSteps: &NextSteps{
 			Steps: []NextStep{
 				{
-					When: `paintedwolf.alpha`,
-					Say:  `use {{ paintedwolf.delta }}`,
+					When:    `paintedwolf.alpha && fire_count_of("STEP") > 0`,
+					Say:     `use {{ paintedwolf.delta }}`,
+					Program: []string{"git", "{{ paintedwolf.prog_fact }}"},
+					Probe:   []string{"{{ paintedwolf.probe_ref }}"},
+					Args:    map[string]any{"path": "{{ paintedwolf.arg_fact }}"},
+					Pick:    map[string]string{"handle": "paintedwolf.pick_fact"},
 					Or: []NextStep{
 						{Otherwise: `fallback {{ paintedwolf.beta }}`},
 					},
@@ -61,7 +71,8 @@ func TestIndexRuleSetConsumersParsesConditionsCopyNextStepsAndHints(t *testing.T
 		},
 	})
 
-	idx := IndexRuleSetConsumers(rs, env)
+	idx, err := IndexRuleSetConsumers(rs, env)
+	testutil.FailErr(t, "IndexRuleSetConsumers", err)
 
 	wantFact := func(name string, want FactConsumer) {
 		t.Helper()
@@ -73,21 +84,30 @@ func TestIndexRuleSetConsumersParsesConditionsCopyNextStepsAndHints(t *testing.T
 	wantFact("tool", FactConsumer{Kind: ConsumerRuleCondition, ID: "TEST_RULE"})
 	wantFact("fire_count", FactConsumer{Kind: ConsumerRuleCondition, ID: "TEST_RULE"})
 	wantFact("breaker_count", FactConsumer{Kind: ConsumerRuleCondition, ID: "TEST_RULE"})
+	wantFact("paintedwolf.req_only", FactConsumer{Kind: ConsumerRuleCondition, ID: "TEST_RULE"})
 	wantFact("paintedwolf.alpha", FactConsumer{Kind: ConsumerRuleCondition, ID: "TEST_RULE"})
 	wantFact("paintedwolf.alpha", FactConsumer{Kind: ConsumerRuleNextSteps, ID: "TEST_RULE"})
 	wantFact("paintedwolf.beta", FactConsumer{Kind: ConsumerRuleCondition, ID: "TEST_RULE"})
 	wantFact("paintedwolf.beta", FactConsumer{Kind: ConsumerRuleNextSteps, ID: "TEST_RULE"})
 	wantFact("paintedwolf.gamma", FactConsumer{Kind: ConsumerRuleCopy, ID: "TEST_RULE"})
 	wantFact("paintedwolf.delta", FactConsumer{Kind: ConsumerRuleNextSteps, ID: "TEST_RULE"})
+	wantFact("paintedwolf.prog_fact", FactConsumer{Kind: ConsumerRuleNextSteps, ID: "TEST_RULE"})
+	wantFact("paintedwolf.probe_ref", FactConsumer{Kind: ConsumerRuleNextSteps, ID: "TEST_RULE"})
+	wantFact("paintedwolf.arg_fact", FactConsumer{Kind: ConsumerRuleNextSteps, ID: "TEST_RULE"})
+	wantFact("paintedwolf.pick_fact", FactConsumer{Kind: ConsumerRuleNextSteps, ID: "TEST_RULE"})
 	wantFact("paintedwolf.hint_slot", FactConsumer{Kind: ConsumerHintCopy, ID: "TEST_HINT"})
 
 	if got := idx.ConsumersForFact("paintedwolf.ext_only"); len(got) != 0 {
 		t.Fatalf("extension-only fact should have 0 shipped consumers, got %v", got)
 	}
 	gotFn := idx.ConsumersForFunction("fire_count_of")
-	wantFn := FactConsumer{Kind: ConsumerRuleCondition, ID: "TEST_RULE"}
-	if !slices.Contains(gotFn, wantFn) {
-		t.Fatalf("ConsumersForFunction(fire_count_of) = %v, want %v", gotFn, wantFn)
+	for _, wantFn := range []FactConsumer{
+		{Kind: ConsumerRuleCondition, ID: "TEST_RULE"},
+		{Kind: ConsumerRuleNextSteps, ID: "TEST_RULE"},
+	} {
+		if !slices.Contains(gotFn, wantFn) {
+			t.Fatalf("ConsumersForFunction(fire_count_of) = %v, want %v", gotFn, wantFn)
+		}
 	}
 	if s := (FactConsumer{Kind: ConsumerRuleCopy, ID: "R"}).String(); s != "R (copy)" {
 		t.Fatalf("FactConsumer.String() = %q", s)
@@ -100,6 +120,18 @@ func TestIndexRuleSetConsumersParsesConditionsCopyNextStepsAndHints(t *testing.T
 	}
 	if s := (FactConsumer{Kind: ConsumerRuleCondition, ID: "R"}).String(); s != "R" {
 		t.Fatalf("FactConsumer.String() = %q", s)
+	}
+
+	if _, err := IndexRuleSetConsumers(nil, env); err == nil {
+		t.Fatal("expected error for nil rule set")
+	}
+	if _, err := IndexRuleSetConsumers(rs, nil); err == nil {
+		t.Fatal("expected error for nil environment")
+	}
+	badHintRS := NewRuleSet(nil)
+	badHintRS.setHints([]*oarcore.Hint{{ID: "BAD", Copy: map[string]string{"what": "{{ unclosed"}}})
+	if _, err := IndexRuleSetConsumers(badHintRS, env); err == nil {
+		t.Fatal("expected error for malformed hint copy")
 	}
 }
 
@@ -115,6 +147,13 @@ func TestIndexEffectiveConsumersIndexesStockCatalogDeterministically(t *testing.
 	}
 	eff, err := extpacks.ResolveStockCatalog(context.Background(), nil)
 	testutil.FailErr(t, "ResolveStockCatalog", err)
+
+	if _, err := IndexEffectiveConsumers(nil, schemaDir, decl); err == nil {
+		t.Fatal("expected error for nil effective catalog")
+	}
+	if _, err := IndexEffectiveConsumers(eff, schemaDir, nil); err == nil {
+		t.Fatal("expected error for nil declaration")
+	}
 
 	idx1, err := IndexEffectiveConsumers(eff, schemaDir, decl)
 	testutil.FailErr(t, "IndexEffectiveConsumers #1", err)
