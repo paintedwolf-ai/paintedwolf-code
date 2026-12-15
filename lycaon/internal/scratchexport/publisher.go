@@ -897,6 +897,10 @@ func mapPublishError(scratchRoot string, dest Destination, err error) error {
 // before or after identity binding).
 func removeStagedFile(scratchRoot, stagedRel, expectedIdentity, expectedSHA string, expectedStat *scratch.StatFingerprint) error {
 	if expectedIdentity == "" || expectedStat == nil {
+		// If staging failed before any temp entry was created, nothing exists to clean up.
+		if _, err := os.Lstat(filepath.Join(scratchRoot, filepath.FromSlash(stagedRel))); errors.Is(err, fs.ErrNotExist) {
+			return fs.ErrNotExist
+		}
 		return fmt.Errorf("%w: missing bound staged identity or stat fingerprint", ErrProvenanceMismatch)
 	}
 	return fseffect.Remove(fseffect.RemoveRequest{

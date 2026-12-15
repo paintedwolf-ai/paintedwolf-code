@@ -102,6 +102,75 @@ func TestPublisherCancelDuringProductionCleansUpReleasesQuotaAndReplaysFailure(t
 	}
 }
 
+func TestPublisherCancelInsideFrameCleansUpReleasesQuotaAndReplaysWithoutRerun(t *testing.T) {
+	scratchRoot := t.TempDir()
+	hostMetaRoot := t.TempDir()
+	const fullQuota int64 = 128
+	quota := NewSessionQuota(fullQuota)
+	outcomes := newMemoryOutcomeStore()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var frameCalls atomic.Int32
+	pub := &Publisher{
+		Quota:      quota,
+		Provenance: ProvenanceStore{},
+		Outcomes:   outcomes,
+	}
+
+	req := PublishRequest{
+		SessionID:    "sess-cancel-frame",
+		InvocationID: "inv-cancel-frame",
+		ScratchRoot:  scratchRoot,
+		HostMetaRoot: hostMetaRoot,
+		Destination:  "cancelled-in-frame.txt",
+		Origin:       OriginInput{Custody: CustodyLocal, SourceTool: "recall"},
+		Frame: func(int64) (FramedPayload, error) {
+			frameCalls.Add(1)
+			cancel()
+			return FramedPayload{}, context.Canceled
+		},
+	}
+
+	_, err := pub.Publish(ctx, req)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled when Frame cancels ctx, got %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(scratchRoot, "cancelled-in-frame.txt")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("cancelled Frame publish must not create destination file, stat err = %v", statErr)
+	}
+	assertStageDirEmpty(t, scratchRoot)
+
+	avail, err := quota.Available(t.Context(), "sess-cancel-frame")
+	testutil.FailErr(t, "quota.Available after Frame cancel", err)
+	if avail != fullQuota {
+		t.Fatalf("quota available = %d, want full %d after Frame cancel", avail, fullQuota)
+	}
+
+	// Same-occurrence replay with a FRESH context must NOT rerun Frame or publish.
+	_, replayErr := pub.Publish(t.Context(), req)
+	if !errors.Is(replayErr, ErrRecordedExportFailed) {
+		t.Fatalf("expected ErrRecordedExportFailed on fresh-ctx replay, got %v", replayErr)
+	}
+	if frameCalls.Load() != 1 {
+		t.Fatalf("replay re-invoked Frame: calls=%d, want 1", frameCalls.Load())
+	}
+
+	// Full quota remains usable for a subsequent unrelated export.
+	okReq := req
+	okReq.InvocationID = "inv-after-frame-cancel-ok"
+	okReq.Destination = "after-frame-cancel.txt"
+	okReq.Frame = func(int64) (FramedPayload, error) {
+		return FramedPayload{Format: FormatText, Bytes: []byte(strings.Repeat("v", int(fullQuota))), Complete: true}, nil
+	}
+	rec, err := pub.Publish(t.Context(), okReq)
+	testutil.FailErr(t, "subsequent full-quota publish after Frame cancel", err)
+	if rec.Bytes != fullQuota {
+		t.Fatalf("subsequent publish bytes = %d, want %d", rec.Bytes, fullQuota)
+	}
+}
+
 func TestPublisherStagingENOSPCWriteFailureCleansUpReleasesQuotaOmitsHostPathAndReplays(t *testing.T) {
 	scratchRoot := t.TempDir()
 	hostMetaRoot := t.TempDir()
