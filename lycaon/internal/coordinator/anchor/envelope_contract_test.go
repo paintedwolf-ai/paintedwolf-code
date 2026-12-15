@@ -112,7 +112,7 @@ func TestEmittedKickRendersConsistentlyAcrossSessions(t *testing.T) {
 			id:   anchor.GateBlocked,
 			live: kick.CoordinatorKickRenderContext{
 				FailedLeaves: []string{"gate.evidence"},
-				GateObligations: []kick.GateObligation{{
+				GateObligations: []prompts.GateObligation{{
 					ID: "gate.evidence", Purpose: "prove", Satisfy: []string{"x"}, Missing: []string{"x"},
 				}},
 			},

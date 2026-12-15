@@ -291,7 +291,6 @@ type RejectionFacts struct {
 
 // Reject observations the host compares outside the rejection catalog.
 const (
-	RejectObservationCitationsRequired     = "citations_required"
 	RejectObservationCloseoutNoNewEvidence = "closeout_no_new_evidence"
 )
 
