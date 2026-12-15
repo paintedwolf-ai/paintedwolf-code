@@ -33,20 +33,22 @@ func TestRegistryColdReadPreservesCatalogBytes(t *testing.T) {
 	add(extpacks.NextStepsUnitID(code), filepath.Join(dir, "host", "next-steps", code+".yaml"), bytes.Clone(steps))
 	cat := &extpacks.EffectiveCatalog{Loaded: units, Units: units}
 	before := hintregistry.EffectivePolicyKey(cat)
-	entries, err := hintregistry.ListEffectiveWithCatalog(cat)
-	testutil.FailErr(t, "load fresh policy", err)
-	if len(entries) != 1 || entries[0].Code != code || !bytes.Equal(entries[0].Body, policy) || !bytes.Equal(entries[0].NextSteps, steps) {
-		t.Fatal("missing policy or recovery payload")
-	}
-	entries[0].Body[0] ^= 1
-	entries[0].NextSteps[0] ^= 1
-	for id, expected := range map[string][]byte{extpacks.PolicyUnitID(code): policy, extpacks.NextStepsUnitID(code): steps} {
-		got, _, ok := cat.UnitContent(id)
-		if !ok || !bytes.Equal(got, expected) {
-			t.Errorf("caller mutation changed %s", id)
+	for i := range 3 {
+		entries, err := hintregistry.ListEffectiveWithCatalog(cat)
+		testutil.FailErr(t, "load fresh policy", err)
+		if len(entries) != 1 || entries[0].Code != code || !bytes.Equal(entries[0].Body, policy) || !bytes.Equal(entries[0].NextSteps, steps) {
+			t.Fatalf("wrong policy or recovery payload on read %d", i)
 		}
-	}
-	if before != hintregistry.EffectivePolicyKey(cat) {
-		t.Error("read altered catalog identity")
+		entries[0].Body[0] ^= 1
+		entries[0].NextSteps[0] ^= 1
+		for id, expected := range map[string][]byte{extpacks.PolicyUnitID(code): policy, extpacks.NextStepsUnitID(code): steps} {
+			got, _, ok := cat.UnitContent(id)
+			if !ok || !bytes.Equal(got, expected) {
+				t.Errorf("caller mutation changed %s", id)
+			}
+		}
+		if before != hintregistry.EffectivePolicyKey(cat) {
+			t.Fatalf("read %d altered catalog identity", i)
+		}
 	}
 }
