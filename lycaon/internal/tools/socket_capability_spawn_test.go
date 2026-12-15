@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -153,35 +154,33 @@ func TestSocketDayRungStaysTaskWithoutProjectIdentity(t *testing.T) {
 
 type memorySocketRuntime struct {
 	task    []confine.SocketGrant
-	permits map[string]confine.SocketGrant
-	used    map[string]bool
+	permits map[identitykey.Key]confine.SocketGrant
+	used    map[identitykey.Key]bool
 }
 
 func (r *memorySocketRuntime) AppliedGrants(string) []confine.SocketGrant {
 	return append([]confine.SocketGrant(nil), r.task...)
 }
 
-func socketPermitTestKey(identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) (string, error) {
-	idKey, err := identity.Key()
-	if err != nil {
-		return "", err
-	}
-	return idKey.String() + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key(), nil
-}
-
 func (r *memorySocketRuntime) AuthorizedGrants(_ string, identity hitl.EffectPermitIdentity, actionDigest string, requested []confine.SocketGrant) []confine.SocketGrant {
+	if !identity.Valid() || len(requested) == 0 {
+		return nil
+	}
 	out := make([]confine.SocketGrant, 0, len(requested))
 	for _, g := range requested {
-		if key, err := socketPermitTestKey(identity, actionDigest, g); err == nil {
-			if r.used[key] {
-				continue
-			}
-			if _, ok := r.permits[key]; ok {
-				out = append(out, g)
-			}
-		}
+		matchedTask := false
 		for _, tg := range r.task {
 			if tg.ApprovedPath == g.ApprovedPath && tg.ResolvedPath == g.ResolvedPath && tg.Binding.Key() == g.Binding.Key() {
+				out = append(out, tg)
+				matchedTask = true
+				break
+			}
+		}
+		if matchedTask {
+			continue
+		}
+		if key, err := hitl.SocketOncePermitKey(identity, strings.TrimSpace(actionDigest), g); err == nil && !r.used[key] {
+			if _, ok := r.permits[key]; ok {
 				out = append(out, g)
 			}
 		}
@@ -195,23 +194,23 @@ func (r *memorySocketRuntime) GrantChat(_ string, g confine.SocketGrant, _, _, _
 }
 
 func (r *memorySocketRuntime) IssuePermit(_ string, identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) {
-	key, err := socketPermitTestKey(identity, actionDigest, g)
+	key, err := hitl.SocketOncePermitKey(identity, strings.TrimSpace(actionDigest), g)
 	if err != nil {
 		return
 	}
 	if r.permits == nil {
-		r.permits = map[string]confine.SocketGrant{}
+		r.permits = map[identitykey.Key]confine.SocketGrant{}
 	}
 	r.permits[key] = g
 }
 
 func (r *memorySocketRuntime) ConsumePermit(identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) (bool, error) {
-	key, err := socketPermitTestKey(identity, actionDigest, g)
+	key, err := hitl.SocketOncePermitKey(identity, strings.TrimSpace(actionDigest), g)
 	if err != nil {
 		return false, err
 	}
 	if r.used == nil {
-		r.used = map[string]bool{}
+		r.used = map[identitykey.Key]bool{}
 	}
 	if r.used[key] {
 		return false, nil
@@ -310,6 +309,41 @@ func TestConfineRequestForSpawnConsumesPermit(t *testing.T) {
 	}
 	if reject.Code != policycode.SandboxSocketPermitRequired {
 		t.Fatalf("reject code = %q, want SANDBOX_SOCKET_PERMIT_REQUIRED", reject.Code)
+	}
+}
+
+func TestMemorySocketRuntimeInvalidOnceIdentityAndIndependentTaskGrants(t *testing.T) {
+	dir := shortTempDir(t)
+	sockPath := filepath.Join(dir, "svc.sock")
+	_ = listenUnixSocket(t, sockPath)
+	g, err := confine.ResolveSocketRequest(sockPath)
+	testutil.FailErr(t, "ResolveSocketRequest", err)
+
+	rt := &memorySocketRuntime{}
+	validID := hitl.EffectPermitIdentity{SessionID: "sess-1", ToolCallID: "call-1"}
+	invalidID := hitl.EffectPermitIdentity{}
+
+	// Invalid one-shot identity or empty action digest fails closed for one-shot permits.
+	rt.IssuePermit("sess-1", invalidID, "digest", g)
+	if ok, err := rt.ConsumePermit(invalidID, "digest", g); ok || err == nil {
+		t.Fatalf("ConsumePermit(invalidID) = (%v, %v), want (false, error)", ok, err)
+	}
+	rt.IssuePermit("sess-1", validID, "", g)
+	if ok, err := rt.ConsumePermit(validID, "", g); ok || err == nil {
+		t.Fatalf("ConsumePermit(empty digest) = (%v, %v), want (false, error)", ok, err)
+	}
+	if got := rt.AuthorizedGrants("sess-1", validID, "", []confine.SocketGrant{g}); len(got) != 0 {
+		t.Fatalf("AuthorizedGrants without task or valid once permit = %#v, want empty", got)
+	}
+
+	// Independent task/chat grant still authorizes for a valid identity even when the one-shot key is invalid (empty digest),
+	// while an invalid identity returns nil matching production approvalstate.SocketCapabilityRuntime.AuthorizedGrants.
+	rt.GrantChat("sess-1", g, "sess-1", "test", "allow", nil)
+	if got := rt.AuthorizedGrants("sess-1", validID, "", []confine.SocketGrant{g}); len(got) != 1 {
+		t.Fatalf("AuthorizedGrants(validID, task grant, empty digest) = %#v, want 1 grant", got)
+	}
+	if got := rt.AuthorizedGrants("sess-1", invalidID, "digest", []confine.SocketGrant{g}); len(got) != 0 {
+		t.Fatalf("AuthorizedGrants(invalidID, task grant) = %#v, want empty", got)
 	}
 }
 
