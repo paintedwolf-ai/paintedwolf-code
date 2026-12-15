@@ -1,6 +1,15 @@
 package kick
 
-import "github.com/lycaon/lycaon/internal/prompts"
+import (
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// WorkerObservation binds a staged result to its live job claim.
+type WorkerObservation struct {
+	Attempt  int
+	Decision api.WorkerDecisionRequest
+}
 
 // CoordinatorKickRenderContext carries prompt-time host state.
 type CoordinatorKickRenderContext struct {
@@ -16,6 +25,7 @@ type CoordinatorKickRenderContext struct {
 	PendingOverlays int
 	// CompletedResult holds the live result notice for the staged worker-finished kick's subject job.
 	CompletedResult map[string]any
+	ObservedWorker  *WorkerObservation
 	// DecisionPending reports whether the staged worker-finished kick's subject job
 	// has an open worker decision request at delivery time.
 	DecisionPending bool

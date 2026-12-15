@@ -144,12 +144,9 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 	if !b.State.ShouldNudge(ctx, parentID, task.ProjectID, jobID) {
 		return
 	}
-	b.Workers.AfterTerminal(
-		ctx,
-		parentID,
-		jobID,
-		b.Results.EnvelopeForTerminal(ctx, parentID, jobID),
-	)
+	env := b.Results.EnvelopeForTerminal(ctx, parentID, jobID)
+	env.WorkerAttempt = task.Attempt
+	b.Workers.AfterTerminal(ctx, parentID, jobID, env)
 }
 
 type WorkerTerminalEvents interface {

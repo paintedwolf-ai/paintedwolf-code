@@ -96,10 +96,14 @@ func resolveGenerationReader(req ReadParentRequest) ParentGenerationReader {
 			return gr
 		}
 	}
-	if gr, ok := req.Ledger.(ParentGenerationReader); ok {
+	return taskGenerationReader(req.Ledger)
+}
+
+func taskGenerationReader(tasks TaskReader) ParentGenerationReader {
+	if gr, ok := tasks.(ParentGenerationReader); ok {
 		return gr
 	}
-	if p, ok := req.Ledger.(boundedParentReadsProvider); ok {
+	if p, ok := tasks.(boundedParentReadsProvider); ok {
 		if gr, ok := p.BoundedParentReads().(ParentGenerationReader); ok && gr != nil {
 			return gr
 		}

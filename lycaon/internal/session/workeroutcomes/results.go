@@ -50,8 +50,8 @@ type Results struct {
 }
 
 // ResultNotices describes a settled worker round for its coordinator's
-// notice; ok is false for a job that runs no worker round.
-type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, ok bool, err error)
+// notice. The attempt identifies the job claim that produced it.
+type ResultNotices func(ctx context.Context, jobID string) (notice map[string]any, attempt int, err error)
 
 type ResultPorts struct {
 	Tasks          TaskReader
@@ -191,6 +191,7 @@ func (m *Results) TaskByID(jobID string) (SummaryInput, bool) {
 	}
 	out := SummaryInput{
 		JobID:           task.ID,
+		Attempt:         task.Attempt,
 		AgentType:       task.AgentType,
 		DelegationID:    task.DelegationID,
 		LegID:           task.LegID,

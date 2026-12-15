@@ -82,12 +82,6 @@ func (l *Admission) ForgetSession(sessionID string) {
 func (l *Nudges) ForgetSession(sessionID string) {
 	l.ClearPending(sessionID, api.WakeReasonSessionClosed)
 	l.pendingDrain.Delete(sessionID)
-	l.kickDedup.Range(func(key, _ any) bool {
-		if k, ok := key.(loopKickKey); ok && k.sessionID == sessionID {
-			l.kickDedup.Delete(key)
-		}
-		return true
-	})
 }
 func (l *Waits) ForgetSession(ctx context.Context, sessionID string) {
 	if cr := l.cacheRefreshManager(); cr != nil {

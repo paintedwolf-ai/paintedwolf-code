@@ -17,6 +17,7 @@ type wakeDedupKey struct {
 	owner   string
 	runID   string
 	jobID   string
+	attempt int
 	outcome string
 	leaseID string
 }

@@ -36,8 +36,6 @@ type Nudges struct {
 	pendingQueues           sync.Map
 	settlementContinuations sync.Map // sessionID -> *settlementContinuationState
 
-	kickDedupMu          sync.Mutex
-	kickDedup            sync.Map
 	retryBaseDelay       time.Duration
 	maxReadRetryAttempts int
 	nudgeSeq             atomic.Uint64
@@ -154,6 +152,7 @@ func buildWakeDedupKey(sessionID, runID string, wake anchor.ID, legID, completin
 		owner:   strings.TrimSpace(sessionID),
 		runID:   strings.TrimSpace(runID),
 		jobID:   jobID,
+		attempt: env.WorkerAttempt,
 		outcome: outcome,
 		leaseID: strings.TrimSpace(leaseID),
 	}
@@ -223,7 +222,6 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			return
 		}
 	}
-	runID := l.Facts.activeRunID(ctx, sessionID)
 	state, reason, _ := l.Admission.decision(ctx, sessionID)
 	busy := state == api.WakeStateDeferred
 	if !perJobWake {
@@ -259,7 +257,6 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			return
 		}
 	}
-	dedupLegID := kickDedupLegID(inform, legID, completingJobID)
 	shouldKick := !pending.informHandled && inform != ""
 	if shouldKick && inform == anchor.LegFinished && anchor.OmitInformWhenBoardReinjected(inform) &&
 		deps.BoardWillForceInject != nil && deps.CoordinatorFrame != nil {
@@ -270,10 +267,10 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 			}
 		}
 	}
-	if shouldKick && deps.QueueInform != nil && l.claimKick(sessionID, runID, dedupLegID, wake) {
+	if shouldKick && deps.QueueInform != nil {
 		emitEnv := env
 		// A per-subject fact queues beside the same kick for other subjects.
-		emitEnv.Subject = dedupLegID
+		emitEnv.Subject = kickSubject(inform, legID, completingJobID)
 		if liveBatch.Seq > 0 {
 			emitEnv.BatchSeq = liveBatch.Seq
 			emitEnv.BatchSeqSet = true
@@ -419,22 +416,6 @@ func (l *Nudges) notifyLoopQuiescent(ctx context.Context, sessionID string) {
 	if notify := l.loopDeps().OnLoopQuiescent; notify != nil {
 		notify(ctx, sessionID)
 	}
-}
-func (l *Nudges) claimKick(sessionID, runID, legID string, wake anchor.ID) bool {
-	if strings.TrimSpace(runID) == "" {
-		return true
-	}
-	now := time.Now().UTC()
-	key := loopKickKey{sessionID: sessionID, runID: runID, legID: legID, wake: wake}
-	l.kickDedupMu.Lock()
-	defer l.kickDedupMu.Unlock()
-	if v, ok := l.kickDedup.Load(key); ok {
-		if stamp, ok := v.(loopKickStamp); ok && now.Sub(stamp.at) < 30*time.Second {
-			return false
-		}
-	}
-	l.kickDedup.Store(key, loopKickStamp{at: now})
-	return true
 }
 func (l *Nudges) Pending(sessionID string) (anchor.ID, bool) {
 	if l == nil {
@@ -709,17 +690,7 @@ func (l *Nudges) scheduleSettlementContinuation(
 
 func (l *Nudges) nextSequence() uint64 { return l.nudgeSeq.Add(1) }
 
-type loopKickKey struct {
-	sessionID string
-	runID     string
-	legID     string
-	wake      anchor.ID
-}
-type loopKickStamp struct {
-	at time.Time
-}
-
-func kickDedupLegID(inform anchor.ID, legID, completingJobID string) string {
+func kickSubject(inform anchor.ID, legID, completingJobID string) string {
 	if inform == anchor.WorkerTaskFinished {
 		if jobID := strings.TrimSpace(completingJobID); jobID != "" {
 			return jobID
