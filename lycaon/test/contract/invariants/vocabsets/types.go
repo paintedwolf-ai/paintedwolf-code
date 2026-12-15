@@ -10,11 +10,26 @@ import (
 // LiteralSet is one literal collection of two or more distinct string members
 // extracted from production source or configuration.
 type LiteralSet struct {
-	File    string
-	Line    int
-	Lang    string
-	Shape   string
-	Members []string
+	File     string
+	Location string // exact schema path for configuration choices
+	Line     int
+	Lang     string
+	Shape    string
+	Members  []string
+	// Domain identifies the vocabulary at the collection's use site. Empty
+	// means unresolved. Such collections still participate in both checks.
+	Domain     string
+	TableValue string
+	// Request is a direct request body destination, never inferred from field names.
+	Request string
+	// Exhaustive is a compiler-checked projection, verified against Domain.
+	Exhaustive bool
+	// NonSet records why the parsed use requires positional or record data.
+	// Ambiguous collections stay in the selection.
+	NonSet string
+	// ValidatedPolicyCodes records that a Python literal collection is passed
+	// directly to an unshadowed stock vocab_catalog.require_live_policy_codes call.
+	ValidatedPolicyCodes bool
 }
 
 // isGeneratedPath reports whether a repo-relative path is a generated file
@@ -49,6 +64,33 @@ func isTestScriptPath(rel string) bool {
 	}
 	base := path.Base(rel)
 	return strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py") || base == "conftest.py"
+}
+
+// lexicalSyntaxTokens is the closed set of comparison/logical/bitwise
+// operators, bracket delimiters, and comment markers that appear in parser
+// token tables rather than domain vocabularies.
+var lexicalSyntaxTokens = map[string]bool{
+	"==": true, "!=": true, "===": true, "!==": true,
+	"<": true, "<=": true, ">": true, ">=": true,
+	"&&": true, "||": true, "!": true,
+	"&": true, "|": true, "^": true, "~": true, "<<": true, ">>": true,
+	"(": true, ")": true, "[": true, "]": true, "{": true, "}": true,
+	"//": true, "///": true, "//!": true, "/*": true, "/**": true, "*/": true,
+	"#": true, "--": true, "*": true, `"""`: true, `'''`: true,
+}
+
+// isOperatorTokenSet reports whether every member belongs to the closed set of
+// lexical operators, bracket delimiters, and comment markers.
+func isOperatorTokenSet(members []string) bool {
+	if len(members) == 0 {
+		return false
+	}
+	for _, m := range members {
+		if !lexicalSyntaxTokens[m] {
+			return false
+		}
+	}
+	return true
 }
 
 // isTestDenPath reports whether a repo-relative Den path is a test or fixture file.
