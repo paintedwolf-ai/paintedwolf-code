@@ -229,6 +229,9 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		}
 		return "", false, false
 	}
+	if err := r.persistPendingVerifySaveAs(run); err != nil {
+		slog.WarnContext(callCtx, "persist pending verify save_as failed", "program_id", programID, "error", err)
+	}
 	e.call.detach()
 	settleCtx := context.WithoutCancel(callCtx)
 	go func() {
@@ -367,7 +370,14 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 		outcome.StopCode = toolrejection.ToolOwnerInterruptedCode
 	}
 	content, err := literaljson.Marshal(outcome)
-	return string(content), err
+	if err != nil {
+		return "", err
+	}
+	result := string(content)
+	if projection.ParentTool == "verify" && projection.Program.State == "completed" {
+		result = r.settlePendingVerifySaveAsByProgramID(ctx, sessionID, programID, result)
+	}
+	return result, nil
 }
 
 // finish evaluates, settles and projects the program's terminal facts.

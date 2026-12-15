@@ -410,7 +410,12 @@ type InvocationDirect struct {
 // InvocationExecution carries process authority.
 type InvocationExecution struct {
 	// VerificationCheck is host-resolved check intent for command execution.
-	VerificationCheck   bool
+	VerificationCheck bool
+	// PendingSaveAs carries the preflighted, normalized relative scratch
+	// destination for an in-flight verify program so parked/backgrounded
+	// completion and restart recovery settle write-once against the original
+	// authorized occurrence.
+	PendingSaveAs       string
 	ProcessReview       ProcessReviewer
 	ProcessControl      bool
 	CredentialStore     bool

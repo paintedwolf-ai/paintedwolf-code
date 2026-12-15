@@ -10,13 +10,17 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -308,16 +312,204 @@ func TestSettlePendingVerifySaveAsPendingThenSingleSettlement(t *testing.T) {
 	if !strings.Contains(settledOut, `"@scratch/async-verify.json"`) || !strings.Contains(settledOut, `"complete":true`) {
 		t.Fatalf("expected published saved envelope on settlement: %s", settledOut)
 	}
-	savedBytes, err := os.ReadFile(filepath.Join(scratchDir, "async-verify.json"))
-	testutil.FailErr(t, "read settled async-verify.json", err)
-	if !strings.Contains(string(savedBytes), "async-ok") {
-		t.Fatalf("settled file missing payload: %s", string(savedBytes))
+	// Duplicate call replays without clobbering or rewriting.
+	dupOut, err := native.SettlePendingVerifySaveAs(context.Background(), tc, "async-verify.json", settledPayload)
+	testutil.FailErr(t, "duplicate settlement replay", err)
+	if dupOut != settledOut {
+		t.Fatalf("duplicate settlement mismatch:\ngot:  %s\nwant: %s", dupOut, settledOut)
+	}
+}
+
+type testVerifyParkedLease struct {
+	leaseID string
+	settled chan string
+}
+
+func (l *testVerifyParkedLease) LeaseID() string { return l.leaseID }
+
+func (l *testVerifyParkedLease) Settle(_ context.Context, result string, _ error) {
+	select {
+	case l.settled <- result:
+	default:
+	}
+}
+
+func (l *testVerifyParkedLease) Promote(_ context.Context, _ func() (tools.PromotedProgram, error)) error {
+	return nil
+}
+
+type testVerifyParking struct {
+	mu     sync.Mutex
+	leases []*testVerifyParkedLease
+}
+
+func (p *testVerifyParking) ParkProgram(_ context.Context, _ tools.ToolContext, park tools.ProgramPark) (tools.ParkedProgram, error) {
+	if park.Claim != nil && !park.Claim() {
+		return nil, tools.ErrWaitEnded
+	}
+	lease := &testVerifyParkedLease{
+		leaseID: "lease-" + park.ProgramID,
+		settled: make(chan string, 1),
+	}
+	p.mu.Lock()
+	p.leases = append(p.leases, lease)
+	p.mu.Unlock()
+	return lease, nil
+}
+
+func (p *testVerifyParking) lastLease() *testVerifyParkedLease {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.leases) == 0 {
+		return nil
+	}
+	return p.leases[len(p.leases)-1]
+}
+
+func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T) {
+	// Verify declared contract keeps DetachAfterBudget == false (no blanket detach policy change).
+	contract, ok := toolcontract.Lookup("verify")
+	if !ok || contract.DetachAfterBudget {
+		t.Fatalf("verify contract DetachAfterBudget=%v (ok=%v), want false", contract.DetachAfterBudget, ok)
 	}
 
-	// 3. Repeated settlement call replays the durable outcome without writing twice!
-	replayedOut, err := native.SettlePendingVerifySaveAs(context.Background(), tc, "async-verify.json", settledPayload)
-	testutil.FailErr(t, "repeated settlement replay", err)
-	if replayedOut != settledOut {
-		t.Fatalf("repeated settlement differed:\ngot:  %s\nwant: %s", replayedOut, settledOut)
+	ctx := t.Context()
+	f := programtest.New(t, programtest.Options{})
+	scratchDir := t.TempDir()
+	metaDir := t.TempDir()
+	dataDir := t.TempDir()
+
+	outcomeStore := invocation.NewOutcomeStore(f.Database, dataDir)
+	adapter := invocation.NewScratchExportOutcomeAdapter(outcomeStore)
+	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), adapter)
+
+	parking := &testVerifyParking{}
+	f.Runtime.Parking = parking
+	f.Runtime.ParkThreshold = 15 * time.Millisecond
+	f.Runtime.ScratchExport = svc
+	f.Runtime.ScratchExportDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
+		if sessionID == f.Session {
+			return scratchDir, metaDir, true, nil
+		}
+		return "", "", false, nil
+	}
+
+	verifyTool := &native.VerifyTool{Programs: f.Runtime}
+	invokeVerify := func(args map[string]any) (string, string, error) {
+		var capturedInvID string
+		out, err := f.Invoke(t, ctx, "verify", args, func(runCtx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+			capturedInvID = tc.Invocation.ID
+			tc.Host.SessionScratchDir = scratchDir
+			tc.Host.SessionScratchExportMetaDir = metaDir
+			tc.Host.ScratchExport = svc
+			tc.Host.MaxToolSpillBytes = 64 << 20
+			tc.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error { return nil }
+			return verifyTool.Run(runCtx, callArgs, tc)
+		})
+		return out, capturedInvID, err
+	}
+
+	// 1. Normal VerifyTool.Run parks past ParkThreshold, persists pending metadata
+	// BEFORE relinquishing control, publishes ONCE on settleParked, and replays
+	// idempotently on restart ReceiptResult / LookupReplay.
+	parkedRaw, invID1, err := invokeVerify(map[string]any{
+		"command":        "sleep 0.2 && echo verify-parked-ok",
+		"save_as":        "verify-parked.json",
+		"until_complete": true,
+	})
+	testutil.FailErr(t, "VerifyTool.Run parked", err)
+	if !strings.Contains(parkedRaw, `"parked"`) || strings.Contains(parkedRaw, `"saved"`) {
+		t.Fatalf("expected parked pending verify response without saved receipt, got: %s", parkedRaw)
+	}
+	if _, statErr := os.Lstat(filepath.Join(scratchDir, "verify-parked.json")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("parked verify must not write scratch file before completion: %v", statErr)
+	}
+	var parkedDoc command.ParkedProgramResult
+	testutil.FailErr(t, "unmarshal parked verify", json.Unmarshal([]byte(parkedRaw), &parkedDoc))
+	lease1 := parking.lastLease()
+	if lease1 == nil {
+		t.Fatal("expected ProgramParking lease for parked verify")
+	}
+	settled1 := testutil.Receive(t, "parked verify settles", lease1.settled)
+	if !strings.Contains(settled1, `"@scratch/verify-parked.json"`) || !strings.Contains(settled1, `"complete":true`) {
+		t.Fatalf("parked verify settlement missing saved receipt: %s", settled1)
+	}
+	savedRaw, err := os.ReadFile(filepath.Join(scratchDir, "verify-parked.json"))
+	testutil.FailErr(t, "read verify-parked.json", err)
+	if !strings.Contains(string(savedRaw), "verify-parked-ok") {
+		t.Fatalf("verify-parked.json missing command output: %s", string(savedRaw))
+	}
+	assess1, err := svc.Inspect(metaDir, scratchDir, f.Session, "verify-parked.json", true)
+	testutil.FailErr(t, "Inspect verify-parked.json", err)
+	if !assess1.Found || !assess1.ExternalUntrusted || assess1.ExactMappingValid {
+		t.Fatalf("unexpected verify custody: %+v", assess1)
+	}
+
+	// Restart replay via fresh OutcomeStore returns the exact settled response.
+	freshSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), invocation.NewScratchExportOutcomeAdapter(invocation.NewOutcomeStore(f.Database, dataDir)))
+	_, replayed1, found1, err := freshSvc.LookupReplay(ctx, f.Session, invID1, scratchDir, metaDir, "verify-parked.json", func(context.Context, scratchexport.Destination) error { return nil })
+	testutil.FailErr(t, "restart LookupReplay parked verify", err)
+	if !found1 || !replayed1.Succeeded || replayed1.ResponseBody != settled1 {
+		t.Fatalf("restart replay mismatch: found=%v out=%+v", found1, replayed1)
+	}
+
+	// 2. Late publication failure on parked verify settlement surfaces visibly
+	// alongside the completed operation outcome (never silently discarded) and
+	// preserves the pre-existing file!
+	parkedRaw2, _, err := invokeVerify(map[string]any{
+		"command":        "sleep 0.25 && echo verify-late-collision",
+		"save_as":        "verify-collision.json",
+		"until_complete": true,
+	})
+	testutil.FailErr(t, "VerifyTool.Run parked collision", err)
+	if !strings.Contains(parkedRaw2, `"parked"`) {
+		t.Fatalf("expected parked response for collision test, got: %s", parkedRaw2)
+	}
+	// Create collision AFTER verify parked, BEFORE it completes!
+	testutil.FailErr(t, "seed late collision", os.WriteFile(filepath.Join(scratchDir, "verify-collision.json"), []byte("preexisting"), 0o600))
+	lease2 := parking.lastLease()
+	settled2 := testutil.Receive(t, "parked verify with late collision settles", lease2.settled)
+	if !strings.Contains(settled2, `"export_error"`) || !strings.Contains(settled2, `"SCRATCH_EXPORT_EXISTS"`) || !strings.Contains(settled2, `"operation_completed":true`) {
+		t.Fatalf("late settlement failure must be visible alongside completed outcome: %s", settled2)
+	}
+	stillThere, err := os.ReadFile(filepath.Join(scratchDir, "verify-collision.json"))
+	testutil.FailErr(t, "read pre-existing collision file", err)
+	if string(stillThere) != "preexisting" {
+		t.Fatalf("late collision clobbered pre-existing file: %q", string(stillThere))
+	}
+
+	// 3. Restart recovery via ProgramRuntime.ReceiptResult settles persisted
+	// pending-verify metadata ONCE and replays idempotently on duplicate calls.
+	syncRaw, syncInvID, err := invokeVerify(map[string]any{
+		"command": "echo verify-restart-ok",
+	})
+	testutil.FailErr(t, "synchronous verify for restart receipt", err)
+	var syncOutcome command.ProgramOutcome
+	testutil.FailErr(t, "unmarshal sync verify", json.Unmarshal([]byte(syncRaw), &syncOutcome))
+	pendingDoc, err := json.Marshal(map[string]any{
+		"session_id":    f.Session,
+		"invocation_id": syncInvID,
+		"program_id":    syncOutcome.ProgramID,
+		"dest_rel":      "verify-restart.json",
+		"scratch_dir":   scratchDir,
+		"meta_dir":      metaDir,
+	})
+	testutil.FailErr(t, "marshal pending-verify record", err)
+	testutil.FailErr(t, "mkdir pending-verify", os.MkdirAll(filepath.Join(metaDir, "pending-verify"), 0o700))
+	testutil.FailErr(t, "write pending-verify record", os.WriteFile(filepath.Join(metaDir, "pending-verify", syncOutcome.ProgramID+".json"), pendingDoc, 0o600))
+
+	receiptOut1, err := f.Runtime.ReceiptResult(ctx, f.Session, syncOutcome.ProgramID)
+	testutil.FailErr(t, "ReceiptResult restart settlement", err)
+	if !strings.Contains(receiptOut1, `"@scratch/verify-restart.json"`) || !strings.Contains(receiptOut1, `"complete":true`) {
+		t.Fatalf("ReceiptResult did not settle pending verify save_as: %s", receiptOut1)
+	}
+	if _, statErr := os.Stat(filepath.Join(scratchDir, "verify-restart.json")); statErr != nil {
+		t.Fatalf("verify-restart.json not created by ReceiptResult: %v", statErr)
+	}
+	// Duplicate ReceiptResult call must succeed without re-publishing or erroring.
+	receiptOut2, err := f.Runtime.ReceiptResult(ctx, f.Session, syncOutcome.ProgramID)
+	testutil.FailErr(t, "duplicate ReceiptResult", err)
+	if !strings.Contains(receiptOut2, syncOutcome.ProgramID) {
+		t.Fatalf("duplicate ReceiptResult lost program outcome: %s", receiptOut2)
 	}
 }

@@ -262,26 +262,33 @@ func TestScratchExportAdapterComposesWithOrdinarySettlementAndPreservesFirstTerm
 	firstExport.ResponseBody = firstBody
 	testutil.FailErr(t, "RecordExportOutcome before SettleWithOutcome", adapter.RecordExportOutcome(ctx, "s1", r1, firstExport))
 
-	_, err := store.SettleWithOutcome(ctx, invocation.SettleParams{
-		ReceiptID: r1,
-		Status:    api.InvocationStatusCompleted,
+	_, err := store.SettleWithOutcome(ctx, recorder, invocation.Settlement{
+		Status:       api.InvocationStatusCompleted,
+		Invoked:      true,
+		EvidenceKind: string(contract.Evidence()),
+		EvidenceRef:  "msg-c1",
 	}, invocation.OutcomeRecord{
-		Tuple:             tuple1,
-		ToolResultOutcome: api.ToolResultOutcomeCompleted,
-		FactsJSON:         `{"source":"scan.findings"}`,
+		Tuple:     tuple1,
+		Outcome:   api.ToolResultOutcomeCompleted,
+		FactsJSON: `{"source":"scan.findings"}`,
 	}, []byte(firstBody))
 	testutil.FailErr(t, "SettleWithOutcome after export", err)
 
-	// Duplicate SettleWithOutcome must NOT clobber export fields or view_name.
-	_, err = store.SettleWithOutcome(ctx, invocation.SettleParams{
-		ReceiptID: r1,
-		Status:    api.InvocationStatusCompleted,
+	// Duplicate receipt settlement must return SettlementRefusedError and leave
+	// original view_name, facts, and export fields completely unchanged!
+	var refused *invocation.SettlementRefusedError
+	if _, dupErr := store.SettleWithOutcome(ctx, recorder, invocation.Settlement{
+		Status:       api.InvocationStatusCompleted,
+		Invoked:      true,
+		EvidenceKind: string(contract.Evidence()),
+		EvidenceRef:  "msg-c1-dup",
 	}, invocation.OutcomeRecord{
-		Tuple:             tuple1,
-		ToolResultOutcome: api.ToolResultOutcomeCompleted,
-		FactsJSON:         `{"source":"scan.findings"}`,
-	}, []byte(firstBody))
-	testutil.FailErr(t, "duplicate SettleWithOutcome", err)
+		Tuple:     tuple1,
+		Outcome:   api.ToolResultOutcomeCompleted,
+		FactsJSON: `{"source":"clobbered"}`,
+	}, []byte(`{"clobbered":true}`)); !errors.As(dupErr, &refused) {
+		t.Fatalf("duplicate SettleWithOutcome err = %v, want *invocation.SettlementRefusedError", dupErr)
+	}
 
 	// Attempting to overwrite first terminal success with a failure must be ignored.
 	testutil.FailErr(t, "second RecordExportOutcome (failure after success)", adapter.RecordExportOutcome(ctx, "s1", r1, scratchexport.ExportOutcome{
@@ -314,13 +321,15 @@ func TestScratchExportAdapterComposesWithOrdinarySettlementAndPreservesFirstTerm
 	// first terminal failure must stay immutable!
 	r2, tuple2 := beginRecall("asst-c2", "call-c2")
 	lateFailBody := `{"view":"scan.findings","export_error":{"code":"SCRATCH_EXPORT_QUOTA_EXCEEDED","operation_completed":true,"rerun_operation":false}}`
-	_, err = store.SettleWithOutcome(ctx, invocation.SettleParams{
-		ReceiptID: r2,
-		Status:    api.InvocationStatusCompleted,
+	_, err = store.SettleWithOutcome(ctx, recorder, invocation.Settlement{
+		Status:       api.InvocationStatusCompleted,
+		Invoked:      true,
+		EvidenceKind: string(contract.Evidence()),
+		EvidenceRef:  "msg-c2",
 	}, invocation.OutcomeRecord{
-		Tuple:             tuple2,
-		ToolResultOutcome: api.ToolResultOutcomeCompleted,
-		FactsJSON:         `{"source":"scan.findings","late_fail":true}`,
+		Tuple:     tuple2,
+		Outcome:   api.ToolResultOutcomeCompleted,
+		FactsJSON: `{"source":"scan.findings","late_fail":true}`,
 	}, []byte(lateFailBody))
 	testutil.FailErr(t, "SettleWithOutcome before late failure export", err)
 

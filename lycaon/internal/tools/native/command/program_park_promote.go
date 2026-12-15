@@ -15,6 +15,7 @@ func (r *ProgramRuntime) settleParked(ctx context.Context, run *programRun, endi
 	r.recordDetachedSettlement(ctx, run, ending)
 	content, err := ending.content()
 	if err == nil {
+		content = r.settlePendingVerifySaveAs(ctx, run, content)
 		content = r.renderParkedResult(ctx, run, content, guidance.ToolResultFacts{})
 	}
 	parked.Settle(ctx, content, err)

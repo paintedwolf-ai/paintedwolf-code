@@ -74,6 +74,9 @@ func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.Tool
 		program["command"] = declared
 	}
 	tc.Execution.VerificationCheck = true
+	if hasSaveAs {
+		tc.Execution.PendingSaveAs = saveAs
+	}
 	raw, err := t.Programs.Run(ctx, "verify", program, tc)
 	if err != nil || !hasSaveAs {
 		return raw, err

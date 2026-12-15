@@ -40,6 +40,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 		}
 		return "", err
 	}
+	_ = r.persistPendingVerifySaveAs(run)
 	e.call.detach()
 	if out := e.callTC.Effects.Out; out != nil {
 		out.MergeChild(run.tc.Effects.Out.TakeCommitted(), tools.MergeProgram)
@@ -99,6 +100,9 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 				}
 				<-ending.done
 				r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
+				if content, contentErr := ending.content(); contentErr == nil {
+					_ = r.settlePendingVerifySaveAs(context.WithoutCancel(ctx), run, content)
+				}
 				settled := ending.jobResult(run)
 				if delivery != nil {
 					settled.ExitAlreadyObserved = !<-delivery

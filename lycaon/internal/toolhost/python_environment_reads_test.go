@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -215,5 +216,139 @@ func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 	}
 	if mixOut.RetrievedFrom != "scratch-export:recall:mixed" {
 		t.Fatalf("Python mixed readback RetrievedFrom = %q, want scratch-export:recall:mixed", mixOut.RetrievedFrom)
+	}
+}
+
+func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.T) {
+	ctx := t.Context()
+	f := programtest.New(t, programtest.Options{})
+	scratchDir := t.TempDir()
+	metaDir := t.TempDir()
+	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
+
+	// Ordinary unaffected project file control.
+	testutil.FailErr(t, "write control notes.txt", os.WriteFile(filepath.Join(f.Dir, "notes.txt"), []byte("local project note\n"), 0o600))
+
+	// Publish external scratch export using offered @scratch/ namespace.
+	_, err := svc.Publish(ctx, scratchexport.ServiceRequest{
+		SessionID:              f.Session,
+		InvocationID:           "inv-cmd-ext-1",
+		ScratchRoot:            scratchDir,
+		HostMetaRoot:           metaDir,
+		Destination:            "ext.txt",
+		ConfiguredSpillCeiling: 1024,
+		Origin: scratchexport.OriginInput{
+			Custody:           scratchexport.CustodyExternal,
+			ExternalUntrusted: true,
+			SourceTool:        "fetch_url",
+			SourceURLs:        []string{"https://untrusted.example.test/spec"},
+			ExactMappingValid: true,
+		},
+		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		Frame: func(int64) (scratchexport.FramedPayload, error) {
+			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte("untrusted web body\n"), Complete: true}, nil
+		},
+	})
+	testutil.FailErr(t, "publish @scratch/ext.txt", err)
+
+	cmdTool := &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Programs: f.Runtime}
+	testutil.FailErr(t, "register command", f.Runtime.Registry.Register("command", cmdTool.Run))
+	evidenceStore := sessionstore.NewSQL(f.Database).Evidence
+
+	runCmd := func(cmd string) (command.ProgramOutcome, *tools.ToolInvocationOut) {
+		t.Helper()
+		var capturedOut *tools.ToolInvocationOut
+		raw, invokeErr := f.Invoke(t, ctx, "command", map[string]any{"command": cmd}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			tc.Host.SessionScratchDir = scratchDir
+			tc.Host.SessionScratchExportMetaDir = metaDir
+			tc.Host.ScratchExport = svc
+			capturedOut = tc.Effects.Out
+			return f.Runtime.Executor.Invoke(runCtx, "command", args, tc)
+		})
+		testutil.FailErr(t, "run command: "+cmd, invokeErr)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "decode command outcome: "+cmd, json.Unmarshal([]byte(raw), &out))
+		if out.State != "completed" || out.Status != 0 {
+			t.Fatalf("command %q failed: state=%s status=%d stderr=%s", cmd, out.State, out.Status, out.Stderr)
+		}
+		return out, capturedOut
+	}
+
+	// 1. Control: ordinary unaffected project file read stays trusted (UntrustedContent == false).
+	ctrlOut, _ := runCmd("cat notes.txt")
+	if !strings.Contains(ctrlOut.Stdout, "local project note") {
+		t.Fatalf("control cat notes.txt stdout = %q", ctrlOut.Stdout)
+	}
+	if evidenceStore.SessionUntrustedContent(f.Session) {
+		t.Fatal("ordinary unaffected project read unexpectedly marked session untrusted")
+	}
+
+	// 2. Real command exact copy using offered @scratch/ spelling: cp @scratch/ext.txt @scratch/ext-copy.txt
+	runCmd("cp @scratch/ext.txt @scratch/ext-copy.txt")
+	copiedAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, "ext-copy.txt", true)
+	testutil.FailErr(t, "Inspect @scratch/ext-copy.txt", err)
+	if !copiedAssess.Found || copiedAssess.Mutated || !copiedAssess.ExactMappingValid || !copiedAssess.ExternalUntrusted {
+		t.Fatalf("real cp @scratch/ext.txt @scratch/ext-copy.txt did not preserve origin: %+v", copiedAssess)
+	}
+
+	// 3. Separate invocation reads the copy (`cat @scratch/ext-copy.txt`) ->
+	// marks session untrusted in evidence ledger!
+	copyReadOut, _ := runCmd("cat @scratch/ext-copy.txt")
+	if !strings.Contains(copyReadOut.Stdout, "untrusted web body") {
+		t.Fatalf("cat @scratch/ext-copy.txt stdout = %q", copyReadOut.Stdout)
+	}
+	if !evidenceStore.SessionUntrustedContent(f.Session) {
+		t.Fatal("reading copied external scratch file in separate invocation must mark session untrusted")
+	}
+
+	// 4. Real command transformed derivative (`sed 's/web/edited/' @scratch/ext.txt > @scratch/transformed.txt`)
+	// + separate invocation `cat @scratch/transformed.txt`: cannot acquire verified
+	// source evidence attribution (no SourceDeliveries for transformed.txt)!
+	runCmd("sed 's/web/edited/' @scratch/ext.txt > @scratch/transformed.txt")
+	transAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, "transformed.txt", true)
+	testutil.FailErr(t, "Inspect @scratch/transformed.txt", err)
+	if transAssess.ExactMappingValid {
+		t.Fatalf("transformed derivative must not have ExactMappingValid: %+v", transAssess)
+	}
+	transOut, transEffects := runCmd("cat @scratch/transformed.txt")
+	if !strings.Contains(transOut.Stdout, "untrusted edited body") {
+		t.Fatalf("cat @scratch/transformed.txt stdout = %q", transOut.Stdout)
+	}
+	if transEffects != nil {
+		for _, del := range transEffects.SourceDeliveries {
+			if strings.Contains(del.Coverage, "transformed.txt") {
+				t.Fatalf("transformed scratch derivative acquired false source evidence: %+v", del)
+			}
+		}
+	}
+
+	// 5. Real portable Python reader (when staged image is present) reading @scratch/ext.txt
+	// sets RetrievedFrom to the external source URL!
+	if image, imgErr := portablepython.DiscoverImageDir(); imgErr == nil {
+		pySvc, pyErr := portablepython.NewService(ctx, portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+		testutil.FailErr(t, "create portable Python service", pyErr)
+		t.Cleanup(func() { testutil.FailErr(t, "close Python service", pySvc.Close(context.WithoutCancel(ctx))) })
+		runner := &portablePythonRunner{boundary: f.Boundary}
+		services := CommandServices{pythonRunner: runner, commandTool: cmdTool}
+		services.SetPortablePython(pySvc)
+		var pyEffects *tools.ToolInvocationOut
+		rawPy, pyRunErr := f.Invoke(t, ctx, "python", map[string]any{
+			"code": "print(open('/workspace/@scratch/ext.txt').read().strip())",
+		}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			tc.Host.SessionScratchDir = scratchDir
+			tc.Host.SessionScratchExportMetaDir = metaDir
+			tc.Host.ScratchExport = svc
+			pyEffects = tc.Effects.Out
+			return runner.Run(runCtx, args, tc)
+		})
+		testutil.FailErr(t, "run real Python reader on @scratch/ext.txt", pyRunErr)
+		var pyResp portablepython.ToolResponse
+		testutil.FailErr(t, "decode Python response", json.Unmarshal([]byte(rawPy), &pyResp))
+		if pyResp.ExitCode != 0 || !strings.Contains(pyResp.Stdout, "untrusted web body") {
+			t.Fatalf("real Python read of @scratch/ext.txt failed: exit=%d stdout=%q stderr=%q", pyResp.ExitCode, pyResp.Stdout, pyResp.Stderr)
+		}
+		if pyEffects == nil || pyEffects.RetrievedFrom != "https://untrusted.example.test/spec" {
+			t.Fatalf("real Python readback lost external custody RetrievedFrom: %+v", pyEffects)
+		}
 	}
 }

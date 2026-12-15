@@ -542,7 +542,7 @@ func (p *Publisher) failBeforeStaging(ctx context.Context, req PublishRequest, d
 		// record so replay/recovery reconciles the failure without re-executing
 		// the producer or falling back to bare success.
 		if failOutcome.ResponseBody != "" && strings.TrimSpace(req.HostMetaRoot) != "" && strings.TrimSpace(req.SessionID) != "" && strings.TrimSpace(req.InvocationID) != "" {
-			intentID := makeIntentID(req.SessionID, req.InvocationID)
+			intentID := uuid.NewString()
 			stagedRel, _ := expectedStagedRel(intentID)
 			failedIntent := PublicationIntent{
 				IntentID:          intentID,
@@ -556,7 +556,7 @@ func (p *Publisher) failBeforeStaging(ctx context.Context, req PublishRequest, d
 				FailureDetail:     cause.Error(),
 				ResponseBody:      failOutcome.ResponseBody,
 			}
-			_ = writeIntent(req.HostMetaRoot, intentRelPath(intentID), failedIntent)
+			_ = writeIntent(req.HostMetaRoot, intentsSubdir+"/"+intentID+".json", failedIntent)
 		}
 		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
 	}

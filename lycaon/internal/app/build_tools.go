@@ -416,6 +416,8 @@ func (b *serveBuilder) wireMCP() error {
 				Provenance: b.storage.Sessions.Evidence, SourceObserver: b.storage.Sessions.Evidence,
 				SourceRuns: b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
 				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
+				ScratchExport:     b.sessions.Manager.ToolContext.ScratchExport(),
+				ScratchExportDirs: b.existingScratchExportDirectories,
 			}); err != nil {
 				return err
 			}
