@@ -97,6 +97,7 @@ func SendHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			}
 			attachSnapshotToSend(&outPayload, snap)
 		}
+		stateProcess(tctx.Effects.Out, outPayload.Running)
 		out, _ := literaljson.Marshal(outPayload)
 		return string(out), nil
 	}

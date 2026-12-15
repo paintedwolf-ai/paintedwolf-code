@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { parse as parseYaml } from "yaml";
 import { describe, expect, it } from "vitest";
 import { toolSchemaNames } from "./tool-catalog-tools.ts";
 import { toolPartFromCall, toolSummaryFields } from "./tool-part-model.ts";
@@ -7,8 +8,6 @@ import {
   TOOL_CHICKLET_RUNNING_LABELS,
   TOOL_CHICKLET_TITLE_KEYS,
   TOOL_TITLE_FALLBACKS,
-  WAIT_CHICKLET_PRIORITY,
-  WAIT_CONDITION_LABELS,
 } from "./tool-presentation.generated.ts";
 
 const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
@@ -354,9 +353,19 @@ describe("tool-chicklet-titles", () => {
     });
 
     it("uses the wait display priority regardless of subscription order", () => {
-      for (const [index, kind] of WAIT_CHICKLET_PRIORITY.entries()) {
-        const conditions = WAIT_CHICKLET_PRIORITY.slice(index).reverse().map((item) => ({ kind: item }));
-        expect(resolveChickletTitle("wait", { conditions })).toBe(WAIT_CONDITION_LABELS[kind]);
+      const path = new URL("../../../../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml", import.meta.url);
+      const { wait_conditions: declared } = parseYaml(readFileSync(path, "utf8")) as {
+        wait_conditions: { kind: string; label: string; activity_only?: boolean }[];
+      };
+      const supported = declared.filter((row) => !row.activity_only);
+      const ignored = [{ kind: "future" }, ...declared.filter((row) => row.activity_only).map(({ kind }) => ({ kind }))];
+      expect(new Set(supported.map(({ label }) => label)).size).toBeGreaterThan(1);
+      expect(resolveChickletTitle("wait", { reason: "fallback", conditions: ignored })).toBe("fallback");
+      for (const [index, { label }] of supported.entries()) {
+        const choices = supported.slice(index).map(({ kind }) => ({ kind }));
+        for (const order of [choices, [...choices].reverse()]) {
+          expect(resolveChickletTitle("wait", { reason: "fallback", conditions: [...ignored, ...order] })).toBe(label);
+        }
       }
     });
 

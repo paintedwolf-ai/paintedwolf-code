@@ -2,6 +2,7 @@ import { flush } from "solid-js";
 import { disclosureToggle, expectSameCollapsedFace, rowSpokenLabel, rowVisibleText } from "../../test/transcript-disclosure-fixture.ts";
 import { fireEvent, render } from "@solidjs/testing-library";
 import { describe, expect, it } from "vitest";
+import { INDEX_WARMING_SKIP_KIND, INDEX_WARMING_TIER } from "../../api/vocab.generated.ts";
 import type { IndexWarmingMeta } from "../../api/types.ts";
 import {
   indexWarmingChickletTitle,
@@ -139,16 +140,36 @@ describe("indexWarmingChickletTitle", () => {
     ).toBe("after fetch_url · 0 hosts, 1 page");
   });
 
-  it("covers declared warming tiers and skip kinds", () => {
+  it("distinguishes seeded tiers and keeps only the skip detail supplied by the host contract", () => {
+    const crawl = indexWarmingTierDetail(INDEX_WARMING_TIER.CRAWL);
+    const seed = indexWarmingTierDetail(INDEX_WARMING_TIER.SEED);
+    const unknown = indexWarmingTierDetail("future_tier" as IndexWarmingMeta["tier"]);
     expect(indexWarmingTierDetail(undefined)).toBeNull();
-    expect(indexWarmingTierDetail("crawl")).toContain("no Summarizer seed");
-    expect(indexWarmingTierDetail("seed")).toContain("Summarizer");
-    expect(indexWarmingTierDetail("crawl+seed")).toContain("Summarizer");
-    expect(indexWarmingSkipNote("timeout", "seed_failure")).toBe("Skipped — timeout.");
-    expect(indexWarmingSkipNote("other", undefined)).toBe("Skipped — other.");
-    expect(indexWarmingSkipNote("busy", "discovery_busy")).toContain("discovery slot");
-    expect(indexWarmingSkipNote("no model", "summarizer_unavailable")).toContain("no model");
-    expect(indexWarmingSkipNote("active", "interactive_search_active")).toContain("live search");
+    if (!crawl || !seed || !unknown) throw new Error("Warming evidence needs distinct visible detail");
+    expect(new Set([crawl, seed, unknown]).size).toBe(3);
+    expect(indexWarmingTierDetail(INDEX_WARMING_TIER.CRAWL_SEED)).toBe(seed);
+    const kinds = Object.values(INDEX_WARMING_SKIP_KIND);
+    const notes = new Set<string>();
+    for (const kind of kinds) {
+      const note = indexWarmingSkipNote("detail-one", kind);
+      notes.add(note);
+      if (kind === INDEX_WARMING_SKIP_KIND.SEED_FAILURE) {
+        expect(note).toContain("detail-one");
+        expect(note).toBe(indexWarmingSkipNote("detail-one", undefined));
+      } else {
+        expect(note).toBe(indexWarmingSkipNote("detail-two", kind));
+        expect(note).not.toContain("detail-one");
+      }
+    }
+    expect(notes.size).toBe(kinds.length);
+    const { container } = render(() => (
+      <IndexWarmingChicklet meta={{ trigger: "search", tier: "crawl+seed", skip_kind: "seed_failure", skip_reason: "detail-one" }} />
+    ));
+    const card = container.querySelector('[data-testid="index-warming-chicklet"]');
+    flush(() => fireEvent.click(disclosureToggle(card)));
+    expect(container.textContent).toContain(seed);
+    expect(container.textContent).toContain("detail-one");
+    expect(container.textContent).not.toContain(crawl);
   });
 
   it("keeps unrecognized runtime trigger, tier, and skip_kind visibly unknown", () => {
