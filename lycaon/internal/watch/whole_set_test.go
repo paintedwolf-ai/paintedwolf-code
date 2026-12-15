@@ -185,8 +185,8 @@ func TestAllWorkersIdleWatchGenerationGuardInitialAndRescanRaces(t *testing.T) {
 		ExpiresAt:  expires,
 	})
 	testutil.FailErr(t, "Register initial race", err)
-	if calls != 2 {
-		t.Fatalf("lookup calls = %d, want 2 (retry after generation mismatch)", calls)
+	if calls != 3 {
+		t.Fatalf("lookup calls = %d, want 3 (initial mismatch, retry, and post-subscription replay)", calls)
 	}
 	if regInit.PendingMatches != 0 {
 		t.Fatalf("PendingMatches = %d, want 0 (no stale initial all_workers_idle)", regInit.PendingMatches)

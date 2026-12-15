@@ -453,16 +453,26 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 		t.Fatal("expected first explicit decision to claim presentation")
 	}
 
-	selDec1, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
-	testutil.FailErr(t, "SelectOrPark explicit decision watches ep1", err)
-	if len(selDec1.Matches) != 1 || selDec1.Matches[0].Outcome != "needs_decision" {
-		t.Fatalf("explicit decision matches ep1 = %+v, want single deduplicated match", selDec1.Matches)
+	// Collect and commit the actual delivery batch; this exhausts queued matches and admits the shared presentation claim.
+	batch1, ok, err := ReserveCollectBatch(ctx, store, owner, "req-dec-1")
+	testutil.FailErr(t, "ReserveCollectBatch ep1", err)
+	if !ok || len(batch1.Matches) == 0 {
+		t.Fatalf("ReserveCollectBatch ep1 = (ok=%v, matches=%+v), want delivered decision", ok, batch1.Matches)
 	}
-	// Selecting again confirms the explicit decision is exhausted with no pending duplicate on the second watch.
+	testutil.FailErr(t, "CommitCollectBatch ep1", CommitCollectBatch(ctx, store, owner.SessionID, batch1.DeliveryID))
+
+	// Both explicit watches are exhausted after commit, and re-delivering the same decision hits AlreadyAdmitted with zero pending duplicates.
 	selDec1Again, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark explicit decision watches ep1 exhaustion", err)
 	if len(selDec1Again.Matches) != 0 {
-		t.Fatalf("explicit decision watches after selection = %+v, want 0 pending duplicates", selDec1Again.Matches)
+		t.Fatalf("explicit decision watches after commit = %+v, want 0 pending duplicates", selDec1Again.Matches)
+	}
+	_, err = store.RecordWorkerDecisionOpened(ctx, owner.SessionID, "worker-a", "job-dec-1", req1)
+	testutil.FailErr(t, "RecordWorkerDecisionOpened ep1 duplicate after admit", err)
+	selDec1Dup, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
+	testutil.FailErr(t, "SelectOrPark explicit decision watches after admitted duplicate", err)
+	if len(selDec1Dup.Matches) != 0 {
+		t.Fatalf("admitted decision re-appeared as pending = %+v, want 0", selDec1Dup.Matches)
 	}
 
 	// Level interrupts wake both idle watches independently without emitting a second explicit decision notification.
@@ -509,6 +519,18 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 	if !claimedDec2 {
 		t.Fatal("later distinct decision must not be suppressed on explicit decision watches")
 	}
+	batch2, ok, err := ReserveCollectBatch(ctx, store, owner, "req-dec-2")
+	testutil.FailErr(t, "ReserveCollectBatch ep2", err)
+	if !ok || len(batch2.Matches) == 0 || batch2.Matches[0].OccurrenceID == batch1.Matches[0].OccurrenceID {
+		t.Fatalf("ReserveCollectBatch ep2 = (ok=%v, matches=%+v), want distinct delivered decision", ok, batch2.Matches)
+	}
+	testutil.FailErr(t, "CommitCollectBatch ep2", CommitCollectBatch(ctx, store, owner.SessionID, batch2.DeliveryID))
+	selDec2Again, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
+	testutil.FailErr(t, "SelectOrPark explicit decision watches ep2 exhaustion", err)
+	if len(selDec2Again.Matches) != 0 {
+		t.Fatalf("explicit decision watches after ep2 commit = %+v, want 0 pending duplicates", selDec2Again.Matches)
+	}
+
 	claimedInt2, err := store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
 		Kind:                     "state",
 		JobID:                    "job-dec-2",
@@ -521,17 +543,6 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 	testutil.FailErr(t, "RecordWorkerEvent interrupt ep2", err)
 	if !claimedInt2 {
 		t.Fatal("later distinct decision must not be suppressed on idle watches")
-	}
-
-	selDec2, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
-	testutil.FailErr(t, "SelectOrPark explicit decision watches ep2", err)
-	if len(selDec2.Matches) != 1 || selDec2.Matches[0].OccurrenceID == selDec1.Matches[0].OccurrenceID {
-		t.Fatalf("explicit decision matches ep2 = %+v, want single distinct match", selDec2.Matches)
-	}
-	selDec2Again, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wDec1.Handle, wDec2.Handle}, AllowPark: false})
-	testutil.FailErr(t, "SelectOrPark explicit decision watches ep2 exhaustion", err)
-	if len(selDec2Again.Matches) != 0 {
-		t.Fatalf("explicit decision watches after ep2 selection = %+v, want 0 pending duplicates", selDec2Again.Matches)
 	}
 	selIdle2A, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{wIdle1.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark wIdle1 ep2", err)
