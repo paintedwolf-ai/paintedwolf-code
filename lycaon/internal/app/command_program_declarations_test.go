@@ -13,10 +13,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
@@ -40,9 +43,10 @@ func TestProgramDeclarationsReadThePersonsDraft(t *testing.T) {
 				Sessions: original.Sessions, Provenance: original.Provenance, SourceObserver: original.SourceObserver,
 			}))
 			host.Commands.SetBackgroundRegistry(f.Background)
+			t.Cleanup(func() { repochange.CloseRoot(f.Dir) })
 			registry := &declarationRoots{work: workspace.Inventory{
 				Scope: workspace.Scope{Project: p.ID, Session: f.Session, Actor: "fixture"},
-				Roots: []workspace.Root{{ID: "r1", Label: "root", Variable: "root", Authority: "1", Visible: true, ReadOnly: true}, {ID: "r2", Label: "hidden", Authority: "1", Visible: false}},
+				Roots: []workspace.Root{{ID: "r1", Label: "root", Variable: "root", Authority: "1", Visible: true, ReadOnly: true}},
 			}}
 			session := workspace.NewDirectory(filepath.Join(t.TempDir(), "private"), func() error { t.Error("declaration reads created private state"); return workspace.ErrUnavailable })
 			t.Cleanup(func() { testutil.FailErr(t, "close directory", session.Close()) })
@@ -60,11 +64,9 @@ func TestProgramDeclarationsReadThePersonsDraft(t *testing.T) {
 					return host.Registry.Run(ctx, "command", args, tc)
 				})
 				if err != nil {
-					if allow {
-						t.Fatalf("%s: %v", source, err)
-					}
-					if strings.Contains(raw, "Witness") {
-						t.Fatal("denial exposed declarations")
+					reject := toolrejection.AsToolReject(err)
+					if allow || reject == nil || reject.Code != "COMMAND_DATABASE_STOPPED" || reject.Data["database_kind"] != string(shell.Stale) || reject.Data["database_commits"] != int64(0) || strings.Contains(raw, "Witness") {
+						t.Fatalf("unexpected refusal on %s: %v %q", source, err, raw)
 					}
 					return ""
 				}
@@ -77,7 +79,10 @@ func TestProgramDeclarationsReadThePersonsDraft(t *testing.T) {
 				}
 				var result command.ProgramOutcome
 				testutil.FailErr(t, "command outcome", json.Unmarshal([]byte(raw), &result))
-				if result.NativeGaps != 0 || (result.Status == 0) != allow || allow && result.Stderr != "" || !allow && strings.Contains(raw, "Witness") {
+				if !allow && (result.Refusal == nil || result.Refusal.Code != "COMMAND_DATABASE_STOPPED" || result.Refusal.Details["database_kind"] != string(shell.Stale) || result.Stdout != "") {
+					t.Fatalf("not a stale database refusal: %+v", result)
+				}
+				if result.CompletedEffects != 0 || result.UncertainEffects != 0 || result.NativeGaps != 0 || (result.Status == 0) != allow || allow && result.Stderr != "" || !allow && strings.Contains(raw, "Witness") {
 					t.Fatalf("unexpected %s result: %+v", source, result)
 				}
 				return result.Stdout
@@ -121,9 +126,16 @@ func TestProgramDeclarationsReadThePersonsDraft(t *testing.T) {
 					}
 				}
 			}
-			run(strings.Replace(query, "root.db", "hidden.db", 1), false)
+			registry.work.Roots[0].Visible = false
+			run(query, false)
+			registry.work.Roots[0].Visible = true
 			registry.work.Roots[0].Authority = "2"
 			run(query, false)
+			live, err := service.CurrentSnapshot(ctx, p.ID, doc.ID)
+			testutil.FailErr(t, "draft after refused reads", err)
+			if !live.Dirty || live.Draft != src(symbols[2]) || live.Revision != doc.Revision {
+				t.Fatal("refused read changed the live draft")
+			}
 			saved, err := os.ReadFile(path)
 			testutil.FailErr(t, "check saved content", err)
 			if string(saved) != published || launches.Load() != 0 {

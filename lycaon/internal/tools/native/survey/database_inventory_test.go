@@ -51,6 +51,15 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			if state == "indexed" {
 				repochange.EnsureRoot(ctx, root)
 				t.Cleanup(func() { repochange.CloseRoot(root) })
+				var dirs []repochange.WatchDirectory
+				for _, dir := range []string{"", "pkg", "pkg/private", "ignored"} {
+					full := filepath.Join(root, dir)
+					entries, err := os.ReadDir(full)
+					testutil.FailErr(t, "seed registration", err)
+					dirs = append(dirs, repochange.WatchDirectory{Path: full, EntryCount: len(entries)})
+				}
+				repochange.SeedExistingWatch(ctx, root, dirs)
+				testutil.WaitFor(t, "complete inventory watch", func() bool { return repochange.Coverage(root).Complete })
 				_, err := catalog.Snapshot(ctx, "p", roots)
 				testutil.FailErr(t, "indexed snapshot", err)
 			}
@@ -65,6 +74,20 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 			v.Capture = func(ctx context.Context, path string) (string, func(), error) {
 				disk = append(disk, filepath.Base(path))
 				return capture(ctx, path)
+			}
+			v.ensureScope()
+			v.watched = repochange.Coverage(root).Complete
+			indexed, found := false, false
+			err := v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+				if e.Path == "pkg/current.py" {
+					found = true
+					indexed = e.RootID == v.Root.ID
+				}
+				return sourcecatalog.WalkContinue
+			})
+			testutil.FailErr(t, "inventory origin", err)
+			if !found || indexed != (state == "indexed") || indexed != v.watched {
+				t.Fatalf("expected %s, found=%v indexed=%v watched=%v", state, found, indexed, v.watched)
 			}
 			for range 2 {
 				files, err := v.Files(ctx)
