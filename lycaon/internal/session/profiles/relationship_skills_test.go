@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testsetup/relationships"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	skilltools "github.com/lycaon/lycaon/internal/tools/native/skills"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -80,7 +79,7 @@ func relationshipRead(t *testing.T, role string, roster []skills.Skill, reader p
 
 // Exercise the investigation surface and a worker turn narrowed to the
 // study tools. Model the latter after loading the permitted optional tools.
-func relationshipReader(t *testing.T, eff *extpacks.EffectiveCatalog, profile string) prompts.Reader {
+func relationshipReader(t *testing.T, eff *extpacks.EffectiveCatalog, profile string, ask bool) prompts.Reader {
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
 	testutil.FailErr(t, "load study profiles", err)
@@ -89,8 +88,12 @@ func relationshipReader(t *testing.T, eff *extpacks.EffectiveCatalog, profile st
 	host := prompts.HostFacts{Profiles: profiles, Schemas: schemas, RootCount: 1}
 	turn := prompts.TurnProjection{ProfileID: profile}
 	if profile == prompts.CoordinatorProfileID {
-		host.SessionMode = "ask"
-		turn.SurfaceID = "observe_investigate"
+		host.SessionMode = "agent"
+		turn.SurfaceID = "implement_investigate"
+		if ask {
+			host.SessionMode = "ask"
+			turn.SurfaceID = "observe_investigate"
+		}
 		turn.Plan, err = prompts.CompileSurfacePlan(turn.SurfaceID, host.RootCount)
 		testutil.FailErr(t, "compile investigation plan", err)
 	} else {
@@ -122,7 +125,7 @@ func TestRelationshipSkillRoutes(t *testing.T) {
 			testutil.FailErr(t, "load installed selectors", err)
 			exercised := map[string]bool{}
 			for _, agent := range agents {
-				reader := relationshipReader(t, eff, agent.ToolProfile)
+				reader := relationshipReader(t, eff, agent.ToolProfile, true)
 				role := agent.ID
 				t.Logf("recipient=%s offered=%v", role, reader.Offered())
 				if !reader.Held()["skills_read"] {
@@ -202,14 +205,10 @@ func checkDatabaseSkillBoundary(t *testing.T, eff *extpacks.EffectiveCatalog, ow
 			for _, ask := range []bool{true, false} {
 				role := fmt.Sprintf("ask=%v/%s/%s", ask, device, access)
 				reach := hostresources.Reach{Surfaces: []hostresources.ExecutionSurface{hostresources.SurfaceProcessExec}}
-				effects := toolcontract.AllCommandEffects()
 				if ask {
 					reach = hostresources.Reach{}
-					var err error
-					effects, err = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-					testutil.FailErr(t, "read-only effects", err)
 				}
-				reader := makeProfileReader(t, eff, "study", []string{"command", "python", "skills_read"}, effects)
+				reader := relationshipReader(t, eff, prompts.CoordinatorProfileID, ask)
 				machine := hostresources.Snapshot{Resources: []hostresources.State{hostResourceState(device, access)}}
 				roster := relationshipRoster(t, eff, reader, skills.Selector{All: true}, machine, reach)
 				ordinary := turnload.ExactSkill("inspect-a-database", roster) != ""
