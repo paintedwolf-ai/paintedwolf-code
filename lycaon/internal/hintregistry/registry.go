@@ -173,7 +173,9 @@ func parseEffectiveEntries(catalog *extpacks.EffectiveCatalog) ([]Entry, error) 
 			continue
 		}
 		at, _ := catalog.UnitPath(id)
-		code, flat, err := parsePolicyFile(at, content)
+		// A cold result goes directly to the caller. YAML normalization can
+		// return its input, so the parser must own its bytes.
+		code, flat, err := parsePolicyFile(at, slices.Clone(content))
 		if err != nil {
 			return nil, err
 		}
@@ -184,7 +186,7 @@ func parseEffectiveEntries(catalog *extpacks.EffectiveCatalog) ([]Entry, error) 
 		seen[code] = true
 		entry := Entry{Code: code, Path: at, Body: flat}
 		if steps, _, ok := catalog.UnitContent(extpacks.NextStepsUnitID(code)); ok {
-			entry.NextSteps = steps
+			entry.NextSteps = slices.Clone(steps)
 		}
 		out = append(out, entry)
 	}
