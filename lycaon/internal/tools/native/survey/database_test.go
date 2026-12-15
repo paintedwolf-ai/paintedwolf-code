@@ -211,3 +211,50 @@ func TestDatabaseInventoryWorkAndAuthority(t *testing.T) {
 		})
 	}
 }
+
+// A disk read can race a new draft, a revision update, a close or an
+// authority change. Trigger each transition during capture, before any
+// result can be accepted from the newly built or cached graph.
+func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
+	for _, phase := range []string{"arrival", "revision", "retired", "authority"} {
+		t.Run(phase, func(t *testing.T) {
+			root := t.TempDir()
+			testutil.FailErr(t, "disk", os.WriteFile(filepath.Join(root, "disk.py"), []byte("def published(): pass\n"), 0600))
+			tc := testfixture.Context(root)
+			tc.Identity.ProjectID = "p"
+			docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{}}
+			draft := tools.EditorDocumentText{RootID: "r1", ID: "editor", Path: "open.py", Dirty: true, Absent: true, Text: "def live(): pass\n", Revision: 1}
+			if phase == "revision" || phase == "retired" {
+				docs.drafts[draft.Path] = draft
+			}
+			tc.Source.EditorDocuments = docs
+			view, source, authority := scopedSource(t, root, tc)
+			capture := view.Capture
+			changed := false
+			view.Capture = func(ctx context.Context, path string) (string, func(), error) {
+				text, free, err := capture(ctx, path)
+				if err == nil {
+					changed = true
+					switch phase {
+					case "arrival":
+						draft.Path = "disk.py"
+						draft.Absent = false
+						docs.drafts[draft.Path] = draft
+					case "revision":
+						draft.Revision++
+						docs.drafts[draft.Path] = draft
+					case "retired":
+						delete(docs.drafts, draft.Path)
+					case "authority":
+						authority.Visible = false
+					}
+				}
+				return text, free, err
+			}
+			result, err := source.Load(t.Context(), []string{"definitions"})
+			if !changed || err == nil || len(result.Tables["definitions"]) != 0 {
+				t.Fatalf("transition %s exposed stale definitions: %+v %v", phase, result, err)
+			}
+		})
+	}
+}

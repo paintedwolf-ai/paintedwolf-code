@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -141,10 +141,14 @@ func TestManagedRelationLedger(t *testing.T) {
 }
 
 func TestInstructionLimitRecovery(t *testing.T) {
+	// Keep the production wall deadline off the critical path. Only the
+	// driver's instruction callbacks can interrupt these runnable queries.
+	synctest.Test(t, checkInstructionLimitRecovery)
+}
+
+func checkInstructionLimitRecovery(t *testing.T) {
 	s, h, out := measuredSession(t)
-	start := time.Now()
 	err := s.script(t.Context(), strings.NewReader("WITH RECURSIVE chain(n) AS (SELECT line FROM calls UNION ALL SELECT n+1 FROM chain) SELECT max(n) FROM chain"))
-	t.Logf("tick_limit=%d SQL_bytes=%d value_bytes=%d statements=%d wall_ceiling=%v interruption=%v loads=%v work=%+v err=%v", sqlconn.MaxTicks, sqlconn.MaxSQL, sqlconn.MaxValue, MaxStatements, sqlconn.StatementDeadline, time.Since(start), h.loads, s.module.Work(), err)
 	if !errors.Is(err, sqlconn.ErrBudget) || out.Len() != 0 || !slices.Equal(h.loads, []string{"rootA.calls"}) {
 		t.Fatalf("interrupted output=%q err=%v", out.String(), err)
 	}

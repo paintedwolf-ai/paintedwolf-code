@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	"modernc.org/sqlite"
 
@@ -25,6 +26,12 @@ func connection(t *testing.T, d *sqlite.Driver) *sql.Conn {
 }
 
 func TestProgressUntilClose(t *testing.T) {
+	// Keep the production wall deadline off the critical path. Only the
+	// driver's instruction callbacks can interrupt these runnable queries.
+	synctest.Test(t, checkProgressUntilClose)
+}
+
+func checkProgressUntilClose(t *testing.T) {
 	c := connection(t, sqlite.NewPrivateDriver())
 	if err := Limits(c); err != nil {
 		t.Fatalf("apply limits: %v", err)

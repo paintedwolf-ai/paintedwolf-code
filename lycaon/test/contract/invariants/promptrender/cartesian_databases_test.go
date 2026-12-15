@@ -29,3 +29,26 @@ func TestDatabaseCellRejectsContradictoryProjection(t *testing.T) {
 		}
 	}
 }
+
+func TestDatabaseProgramsResolveOnlyAdmittedOperands(t *testing.T) {
+	roots := []databaseAxis{{namespace: "db", basename: "hidden.db", hidden: true}, {namespace: "db_2", basename: "a b.db"}, {namespace: "db_2", basename: "other.db"}}
+	for _, tc := range []struct {
+		list, query string
+		ok          bool
+	}{
+		{`ls "${db_2}"/*.db`, `sqlite3 "${db_2}/a b.db" "SELECT 1"`, true},
+		{`ls "$db_2/*.db"`, `sqlite3 "$db_2/a b.db" "SELECT 1"`, false},
+		{`ls "$db_2"/*`, `sqlite3 "$db_2/a b.db" "SELECT 1"`, false},
+		{`ls "$db"/*.db`, `sqlite3 "$db_2/a b.db" "SELECT 1"`, false},
+		{`ls "$db_2"/*.db`, `sqlite3 "$db_2/other.db" "SELECT 1"`, false},
+		{`ls "$db_2"/*.db`, `sqlite3 "$db/hidden.db" "SELECT 1"`, false},
+	} {
+		rendered := "`" + tc.list + "`\n`" + tc.query + "`"
+		if err := checkDatabasePrograms(rendered, roots, true, true, true); (err == nil) != tc.ok {
+			t.Errorf("operand check %s: %v", rendered, err)
+		}
+		if err := checkDatabasePrograms(rendered, roots, true, false, true); err == nil {
+			t.Fatal("listing accepted without authority")
+		}
+	}
+}

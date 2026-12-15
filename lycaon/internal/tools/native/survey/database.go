@@ -33,6 +33,7 @@ type DatabaseView struct {
 	loaded        bool
 	narrow        map[string]error
 	draftsAtPin   map[string]tools.EditorDocumentState
+	blockedAtPin  bool
 	epoch         repochange.Epoch
 	watched       bool
 	history       *historyView
@@ -47,7 +48,18 @@ func (v *DatabaseView) Validate(ctx context.Context) error {
 	if err != nil || scope.Key != v.Scope.Key {
 		return graph.ErrRevoked
 	}
-	return v.Tools.Host.Databases.Guard(ctx, []string{v.IdentityValue.RootID}, func() error { return nil })
+	if err := v.Tools.Host.Databases.Guard(ctx, []string{v.IdentityValue.RootID}, func() error { return nil }); err != nil {
+		return err
+	}
+	// Revalidate at the graph's delivery barriers, never once per file.
+	// A new draft must invalidate a previously disk-only pin as well.
+	if v.draftsAtPin != nil {
+		current, blocked, err := v.drafts(ctx)
+		if err != nil || blocked != v.blockedAtPin || !maps.Equal(current, v.draftsAtPin) {
+			return graph.ErrRevoked
+		}
+	}
+	return ctx.Err()
 }
 
 func (v *DatabaseView) Files(ctx context.Context) ([]graph.File, error) {
@@ -83,13 +95,15 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	if v.files == nil {
 		v.epoch = repochange.CurrentEpoch(v.Root.Path)
 		v.watched = repochange.Coverage(v.Root.Path).Complete
-		drafts, err := v.drafts(ctx)
+		drafts, blocked, err := v.drafts(ctx)
 		if err != nil {
 			return nil, graph.ErrRevoked
 		}
 		v.files = map[string]databaseCapture{}
 		v.narrow = map[string]error{}
 		v.draftsAtPin = drafts
+		v.blockedAtPin = blocked
+		v.module.blocked = blocked
 	} else if !v.watched || !repochange.Coverage(v.Root.Path).Complete || !repochange.EpochCurrent(v.Root.Path, v.epoch) {
 		// A second materialization needs affirmative continuity. Reusing an
 		// already pinned path is safe even when full watch coverage is absent.

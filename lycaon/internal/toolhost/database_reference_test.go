@@ -3,10 +3,13 @@ package toolhost
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -113,4 +116,56 @@ func verifyCallerGuest(t *testing.T, reader prompts.Reader, header string, run f
 		t.Fatalf("guest workspace evidence: %+v", out.Workspace)
 	}
 	callerRows(t, out.Stdout)
+}
+
+// Use the same collision and encoding decisions in the rendered help,
+// Bash expansion and guest. The root variable belongs to a real folder.
+func verifyPythonCollision(t *testing.T, f *programtest.Fixture, run func(map[string]any) portablepython.ToolResponse, ordinary string) {
+	t.Helper()
+	const label = "$x %名"
+	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "fixture"}, Roots: []workspace.Root{
+		{ID: "root", Label: label, Variable: "db", Authority: "visible", ReadOnly: true, Visible: true},
+	}}}
+	dir := workspace.NewDirectory(filepath.Join(t.TempDir(), "databases", "session"), nil)
+	defer dir.Close()
+	frame, err := dir.Capture(t.Context(), reg, reg.Scope)
+	testutil.FailErr(t, "collision frame", err)
+	shell, basename, ro := frame.Operand("root", label)
+	if !ro || frame.Namespace() != "db_2" || basename != "$x %25%E5%90%8D.db" {
+		t.Fatalf("collision not exercised: %s %s", frame.Namespace(), basename)
+	}
+	previous := f.Configure
+	defer func() { f.Configure = previous }()
+	f.Configure = func(tc *tools.ToolContext) {
+		previous(tc)
+		tc.Host.Databases = frame
+		tc.Source.Roots = slices.Clone(tc.Source.Roots)
+		for i, r := range tc.Source.Roots {
+			if r.ID == "root" {
+				tc.Source.Roots[i].Label = label
+				tc.Source.Roots[i].Variable = "db"
+			}
+		}
+	}
+	const query = "SELECT path,callee FROM calls"
+	cli := callComposedProgram(t, f, "sqlite3 "+shell+" '"+query+"'")
+	if cli.Status != 0 || cli.CompletedEffects != 0 || cli.Stdout != "source.go|Callee\n" {
+		t.Fatalf("colliding CLI %+v", cli)
+	}
+	help := func() string {
+		return run(map[string]any{"module": "portablepython.help", "args": []string{"sqlite3"}}).Stdout
+	}
+	managed, ok := strings.CutPrefix(help(), ordinary+"\n")
+	if !ok {
+		t.Fatal("collision lost targeted help")
+	}
+	header := databasePythonHeader(t, managed)
+	result := run(map[string]any{"code": header + "\n    for row in db.execute('" + query + "'):\n        print(*row, sep='|')\n"})
+	if result.Stdout != cli.Stdout || result.Workspace.Rows != 1 || result.Workspace.Refused != 0 {
+		t.Fatalf("colliding guest %+v", result)
+	}
+	reg.Roots[0].Visible = false
+	if help() != ordinary {
+		t.Fatal("withdrawn entry still offered in targeted help")
+	}
 }
