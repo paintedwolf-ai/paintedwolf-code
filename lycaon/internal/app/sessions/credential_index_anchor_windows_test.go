@@ -5,6 +5,7 @@ package sessions
 import (
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
@@ -22,6 +23,9 @@ func TestCI03WindowsPinnedRootAnchorAllowsRenameAndDetectsReplacement(t *testing
 	if anchor == nil {
 		t.Fatal("openPinnedRootAnchor returned nil for live Windows directory")
 	}
+	releaseOwner := sync.OnceFunc(anchor.releaseOwner)
+	t.Cleanup(releaseOwner)
+
 	raw := anchor.rawHandle()
 	if raw == nil {
 		t.Fatal("expected live pinned handle")
@@ -29,6 +33,8 @@ func TestCI03WindowsPinnedRootAnchorAllowsRenameAndDetectsReplacement(t *testing
 	if !anchor.acquire() {
 		t.Fatal("expected reader acquire to succeed on live anchor")
 	}
+	releaseReader := sync.OnceFunc(anchor.release)
+	t.Cleanup(releaseReader)
 
 	// Delete-sharing allows renaming the attached root while both owner and reader hold the pin.
 	testutil.FailErr(t, "rename pinned Windows root", os.Rename(rootDir, movedDir))
@@ -46,14 +52,14 @@ func TestCI03WindowsPinnedRootAnchorAllowsRenameAndDetectsReplacement(t *testing
 	}
 
 	// Owner release keeps handle pinned until the reader finishes, then final release closes handle and lease.
-	anchor.releaseOwner()
+	releaseOwner()
 	if anchor.isClosed() || anchor.refCount() != 1 {
 		t.Fatalf("after releaseOwner with active reader: closed=%v refs=%d", anchor.isClosed(), anchor.refCount())
 	}
 	if _, statErr := raw.Stat(); statErr != nil {
 		t.Fatalf("pinned handle closed while reader still active: %v", statErr)
 	}
-	anchor.release()
+	releaseReader()
 	if !anchor.isClosed() || anchor.refCount() != 0 {
 		t.Fatalf("after final release: closed=%v refs=%d", anchor.isClosed(), anchor.refCount())
 	}
