@@ -638,13 +638,6 @@ class InstalledImageClipboardTests(unittest.TestCase):
 
         binding = dict(_TEST_BINDING)
         ticks = iter([0.0, 0.0, 0.1, 25.0, 30.0, 30.0, 30.1, 60.0])
-        fake_provider_cm = mock.MagicMock()
-        fake_provider_cm.__enter__.return_value = object()
-        fake_provider_cm.__exit__.return_value = False
-        fake_turn = types.SimpleNamespace(observations={"project_opened": True})
-        fake_turn_cm = mock.MagicMock()
-        fake_turn_cm.__enter__.return_value = fake_turn
-        fake_turn_cm.__exit__.return_value = False
         dc = desktop_clipboard
         with (
             tempfile.TemporaryDirectory() as tmp,
@@ -654,8 +647,8 @@ class InstalledImageClipboardTests(unittest.TestCase):
             mock.patch.object(dc, "session_environment", return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"}),
             mock.patch.object(dc, "DesktopUI", side_effect=_OwnedFilterUI),
             mock.patch.object(dc, "_dismiss_onboarding_if_present", return_value=[]),
-            mock.patch.object(dc.ProviderFixture, "gui", return_value=fake_provider_cm),
-            mock.patch.object(dc, "GuiToolTurn", return_value=fake_turn_cm),
+            mock.patch.object(dc.ProviderFixture, "gui") as provider_setup,
+            mock.patch.object(dc, "GuiToolTurn") as open_turn,
             mock.patch.object(dc, "_invoke_named_control", return_value=None),
             mock.patch.object(dc, "_send_paste_keystroke") as mock_paste,
             mock.patch.object(dc, "verify_image_clipboard_paste") as mock_img_paste,
@@ -668,8 +661,10 @@ class InstalledImageClipboardTests(unittest.TestCase):
 
         obs = doc["observations"]
         self.assertEqual(result["status"], "unverified")
-        self.assertEqual(obs["reason"], "installed-app-composer-control-not-found")
+        self.assertEqual(obs["reason"], "installed-app-composer-inventory-unavailable")
         self.assertEqual(obs["sub_assertions"], {"text_clipboard_paste": "not_run", "image_clipboard_paste": "unverified"})
+        provider_setup.assert_not_called()
+        open_turn.assert_not_called()
         mock_paste.assert_not_called()
         mock_img_paste.assert_not_called()
 
@@ -698,12 +693,6 @@ class InstalledImageClipboardTests(unittest.TestCase):
         dc, binding = desktop_clipboard, dict(_TEST_BINDING)
 
         # Negative controls: unlabelled (""), generic ("Untitled input"), and GitStrip ("Commit message…") fail closed.
-        fake_provider_cm = mock.MagicMock()
-        fake_provider_cm.__enter__.return_value = object()
-        fake_provider_cm.__exit__.return_value = False
-        fake_turn_cm = mock.MagicMock()
-        fake_turn_cm.__enter__.return_value = types.SimpleNamespace(observations={"project_opened": True})
-        fake_turn_cm.__exit__.return_value = False
         for bad_name in ("", "Untitled input", "Commit message\u2026 (⏎ commit · ⇧⏎ newline)"):
             ticks = iter([0.0, 0.0, 0.1, 25.0, 30.0, 30.0, 30.1, 60.0])
             with (
@@ -714,8 +703,8 @@ class InstalledImageClipboardTests(unittest.TestCase):
                 mock.patch.object(dc, "session_environment", return_value={"DISPLAY": ":99", "XDG_RUNTIME_DIR": "/run/user/1000"}),
                 mock.patch.object(dc, "DesktopUI", side_effect=lambda app, n=bad_name: _OwnedUI(app, [_EditableNode(n)])),
                 mock.patch.object(dc, "_dismiss_onboarding_if_present", return_value=[]),
-                mock.patch.object(dc.ProviderFixture, "gui", return_value=fake_provider_cm),
-                mock.patch.object(dc, "GuiToolTurn", return_value=fake_turn_cm),
+                mock.patch.object(dc.ProviderFixture, "gui") as provider_setup,
+                mock.patch.object(dc, "GuiToolTurn") as open_turn,
                 mock.patch.object(dc, "_invoke_named_control", return_value=None),
                 mock.patch.object(dc, "_send_paste_keystroke") as mock_paste,
                 mock.patch.object(dc, "verify_image_clipboard_paste") as mock_img_paste,
@@ -728,8 +717,10 @@ class InstalledImageClipboardTests(unittest.TestCase):
 
             obs = doc["observations"]
             self.assertEqual(result["status"], "unverified", f"expected unverified for {bad_name!r}")
-            self.assertEqual(obs["reason"], "installed-app-composer-control-not-found")
+            self.assertEqual(obs["reason"], "installed-app-composer-inventory-unavailable")
             self.assertEqual(obs["sub_assertions"], {"text_clipboard_paste": "not_run", "image_clipboard_paste": "unverified"})
+            provider_setup.assert_not_called()
+            open_turn.assert_not_called()
             mock_paste.assert_not_called()
             mock_img_paste.assert_not_called()
 
