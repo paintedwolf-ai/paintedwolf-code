@@ -97,30 +97,38 @@ def _terminal(call, evidence, *, cancel):
     try:
         record(opened)
         part = record(call("terminal_send", {"id": tid, "input": "crsbr", "observe": "delta"}))
+        clear = "\x1b[2J\x1b[H"
+
+        def target():
+            frame = plain("".join(chunks).rsplit(clear, 1)[-1]).replace("\r\n", "\n")
+            return re.fullmatch(r"> crsbr\n  1/[1-9][0-9]*\n>  pkg/crossbar_target\.go", frame) is not None
+
         for _ in range(3):
-            if "crossbar_target.go" in plain("".join(chunks)):
+            if target():
                 break
             part = read()
-        observed = plain("".join(chunks))
-        if part.get("running") is not True or "crossbar_target.go" not in observed:
-            raise CaseFailed("native finder did not show the requested candidate")
-        observations["screen_target"] = "crossbar_target.go"
+        if part.get("running") is not True or not target():
+            raise CaseFailed("native finder did not show the filtered target")
+        observations.update(screen_target="pkg/crossbar_target.go", screen_query="crsbr")
         if not cancel:
             if call("command", {"command": "printf 'alpha\\nbeta\\n' | fzf -f alpha"}) != "alpha\n":
                 raise CaseFailed("pure filter failed during interactive selection")
             observations["concurrent_filter"] = True
+        boundary = len(chunks)
         part = record(call("terminal_send", {"id": tid, "input": "\x1b" if cancel else "\r", "observe": "delta"}))
         for _ in range(4):
             if part.get("running") is False:
                 break
             part = read()
-        raw = "".join(chunks)
-        if part.get("running") is not False or part.get("exit_code") != expected or "\x1b[?1049l" not in raw:
-            raise CaseFailed("native terminal did not settle or restore the screen")
-        selected = plain(raw.rsplit("\x1b[?1049l", 1)[1]).replace("\r\n", "\n").strip("\r\n")
-        observations.update(selection_matches=selected == ("" if cancel else "pkg/crossbar_target.go"), exit_code=expected)
-        if selected != ("" if cancel else "pkg/crossbar_target.go"):
-            raise CaseFailed("native terminal emitted unexpected selection bytes")
+        if part.get("running") is not False or part.get("exit_code") != expected:
+            raise CaseFailed("native terminal did not settle at the expected status")
+        # HostSession.settleLocked emits clear/home plus accepted bytes. Abort
+        # closes the stream without emitting any selection or ANSI trailer.
+        final = "".join(chunks[boundary:])
+        matches = final == ("" if cancel else clear + "pkg/crossbar_target.go\n")
+        observations.update(selection_matches=matches, exit_code=expected, final_bytes=len(final.encode()))
+        if not matches:
+            raise CaseFailed("native terminal emitted unexpected final bytes")
     finally:
         closed = call("terminal_close", {"id": tid})
         observations["closed"] = closed.get("closed") is True and closed.get("id") == tid
@@ -134,7 +142,14 @@ def plain(text):
 
 def observe(binding, case):
     """Retain subcase evidence on failures without projecting unsupported coverage."""
-    evidence = {"case": case, "receipts": []}
+    gaps = {
+        CASE_WORKER: ["catalog_temperature", "worker_editor_draft"],
+        CASE_FRESH: ["catalog_temperature", "delegated_checkout"],
+        CASE_DRAFT: ["catalog_temperature", "different_branch_isolation"],
+        CASE_PTY: ["alternate_screen_restore", "callback_permissions", "listener", "resize", "preview", "multi_select"],
+        CASE_DOCS: ["logical_limits", "stage_failures", "ordinary_optimized_comparison", "indexed_work_counters"],
+    }
+    evidence = {"case": case, "receipts": [], "partial": True, "not_covered": gaps.get(case, [])}
     with tempfile.TemporaryDirectory() as path:
         fixture = prepare_linked_checkout_fixture(Path(path))
         if case == CASE_DOCS:

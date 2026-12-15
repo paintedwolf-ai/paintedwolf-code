@@ -163,7 +163,7 @@ class InteractiveControls(unittest.TestCase):
     def fake(self, wrong_output=False, truncated=False, exit_mismatch=False):
         def call(name, args, status=0):
             if name == "terminal_open":
-                return {"id": "pty", "running": True, "delta": {"text": "\x1b[?1049h"}}
+                return {"id": "pty", "running": True, "delta": {"text": "\x1b[2J\x1b[H> "}}
             if name == "command":
                 return "alpha\n"
             self.assertEqual(args["id"], "pty")
@@ -171,11 +171,11 @@ class InteractiveControls(unittest.TestCase):
                 if args["input"] == "crsbr":
                     return {"id": "pty", "running": True, "delta": {"running": True, "text": ""}}
                 self.cancel = args["input"] == "\x1b"
-                selected = "" if self.cancel else "pkg/crossbar_target.go\r\n"
+                selected = "" if self.cancel else "\x1b[2J\x1b[Hpkg/crossbar_target.go\n"
                 return {"id": "pty", "delta": {"running": False, "exit_code": 130 if self.cancel else 0,
-                                                "text": "\x1b[?1049l" + ("other" if wrong_output else selected)}}
+                                                "text": "other" if wrong_output else selected}}
             if name == "terminal_read":
-                return {"id": "pty", "running": True, "text": "pkg/crossbar_target.go", "truncated": truncated}
+                return {"id": "pty", "running": True, "text": "\x1b[2J\x1b[H> crsbr\r\n  1/4\r\n>  pkg/crossbar_target.go\x1b[1;8H", "truncated": truncated}
             self.assertEqual(name, "terminal_close")
             self.closed = True
             return {"id": "pty", "closed": True, "exit_code": 1 if exit_mismatch else 130 if self.cancel else 0}
