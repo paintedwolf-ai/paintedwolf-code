@@ -431,6 +431,24 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 // with non-following Lstat, OpenRoot, and SameFile continuity verification.
 // Symlinks, non-directories, and .git directories are rejected.
 func openVerifiedChildDir(parent *os.Root, seg string) (*os.Root, fs.FileInfo, error) {
+	childRoot, lstatInfo, err := openChildDirForWalk(parent, seg)
+	if err != nil {
+		return nil, nil, err
+	}
+	childInfo, err := childRoot.Stat(".")
+	if err != nil || !childInfo.IsDir() || !os.SameFile(lstatInfo, childInfo) {
+		_ = childRoot.Close()
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, nil, errCredentialIdentityMismatch
+	}
+	return childRoot, childInfo, nil
+}
+
+// Callers must compare the opened directory to the returned Lstat identity
+// before use. A walk can share that check with opening its listing handle.
+func openChildDirForWalk(parent *os.Root, seg string) (*os.Root, fs.FileInfo, error) {
 	if seg == ".git" {
 		return nil, nil, errCredentialIdentityMismatch
 	}
@@ -445,15 +463,7 @@ func openVerifiedChildDir(parent *os.Root, seg string) (*os.Root, fs.FileInfo, e
 	if err != nil {
 		return nil, nil, err
 	}
-	childInfo, err := childRoot.Stat(".")
-	if err != nil || !childInfo.IsDir() || !os.SameFile(lstatInfo, childInfo) {
-		_ = childRoot.Close()
-		if err != nil {
-			return nil, nil, err
-		}
-		return nil, nil, errCredentialIdentityMismatch
-	}
-	return childRoot, childInfo, nil
+	return childRoot, lstatInfo, nil
 }
 
 type childDirEntry struct {
@@ -584,31 +594,20 @@ func (s credentialScanner) processAnchoredEntry(
 	if rel != "." {
 		entryRel = rel + "/" + name
 	}
-	entryAbs := filepath.Join(abs, name)
+	// ReadDir resolves unknown types against the open directory. A zero
+	// Type is a regular file. Candidate reads recheck identity before use.
 	mode := entry.Type()
 	if mode&os.ModeSymlink != 0 {
 		return childDirEntry{}, nil
 	}
-	if mode == 0 {
-		info, lstatErr := dirRoot.Lstat(name)
-		if lstatErr != nil {
-			if errors.Is(lstatErr, fs.ErrNotExist) {
-				return childDirEntry{}, nil
-			}
-			return childDirEntry{}, qualifyAnchoredPathError(entryRel, lstatErr)
-		}
-		mode = info.Mode().Type()
-		if mode&os.ModeSymlink != 0 {
-			return childDirEntry{}, nil
-		}
-	}
 	if mode.IsDir() {
+		entryAbs := filepath.Join(abs, name)
 		if name == ".git" || repochange.IsPrivatePath(entryAbs) {
 			return childDirEntry{}, nil
 		}
 		return childDirEntry{name: name, rel: entryRel, abs: entryAbs}, nil
 	}
-	if !mode.IsRegular() || !isCredentialCandidatePath(entryRel) || repochange.IsPrivatePath(entryAbs) {
+	if !mode.IsRegular() || !isCredentialCandidatePath(entryRel) || repochange.IsPrivatePath(filepath.Join(abs, name)) {
 		return childDirEntry{}, nil
 	}
 	observed, fileErr := s.readAnchoredFile(ctx, root, dirRoot, name, entryRel, nil, batch)
@@ -658,7 +657,7 @@ func (s credentialScanner) descendAnchoredSubdirs(
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		childRoot, childInfo, err := openVerifiedChildDir(dirRoot, child.name)
+		childRoot, childInfo, err := openChildDirForWalk(dirRoot, child.name)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
