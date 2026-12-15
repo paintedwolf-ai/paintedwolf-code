@@ -264,17 +264,20 @@ func TestPythonAwaitApprovalRejectsInvalidCWDAndScript(t *testing.T) {
 
 	t.Run("enforces shared variable grammar and literal ./ before approval", func(t *testing.T) {
 		t.Parallel()
-		testutil.FailErr(t, "mkdir literal $app", os.MkdirAll(filepath.Join(rootDir, "$app"), 0o755))
-		litScript := filepath.Join(rootDir, "$app", "run.py")
+		subRoot, err := filepath.EvalSymlinks(t.TempDir())
+		testutil.FailErr(t, "eval temp subRoot", err)
+		testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(subRoot, "pkg"), 0o755))
+		testutil.FailErr(t, "mkdir literal $app", os.MkdirAll(filepath.Join(subRoot, "$app"), 0o755))
+		litScript := filepath.Join(subRoot, "$app", "run.py")
 		testutil.FailErr(t, "write literal script", os.WriteFile(litScript, []byte("pass\n"), 0o644))
-		pkgScript := filepath.Join(rootDir, "pkg", "run.py")
+		pkgScript := filepath.Join(subRoot, "pkg", "run.py")
 		testutil.FailErr(t, "write pkg script", os.WriteFile(pkgScript, []byte("pass\n"), 0o644))
 
 		richTC := func() tools.ToolContext {
 			return tools.ToolContext{
 				Source: tools.InvocationSource{
 					Roots: []projectroot.RootRef{
-						{ID: "root-1", Label: "App", Variable: "app", Path: rootDir, IsPrimary: true},
+						{ID: "root-1", Label: "App", Variable: "app", Path: subRoot, IsPrimary: true},
 						{ID: "reserved", Label: "Dev", Variable: "dev", Path: "/dev/sub"},
 					},
 					ActiveRootID: "root-1",
@@ -307,13 +310,28 @@ func TestPythonAwaitApprovalRejectsInvalidCWDAndScript(t *testing.T) {
 			}
 		}
 
-		// Braced variable and literal ./$app bind and reach approval with exact GuestPath.
+		// Braced variable, literal cwd + ./run.py, and root cwd + literal ./$app/run.py
+		// bind and reach approval with exact GuestPath values.
 		for _, tcOK := range []struct {
-			args      map[string]any
-			wantGuest string
+			args        map[string]any
+			wantCWD     string
+			wantScript  string
 		}{
-			{map[string]any{"cwd": "${app}/pkg", "script": "${app}/pkg/run.py"}, filepath.ToSlash(pkgScript)},
-			{map[string]any{"cwd": "./$app", "script": "./$app/run.py"}, filepath.ToSlash(litScript)},
+			{
+				args:       map[string]any{"cwd": "${app}/pkg", "script": "${app}/pkg/run.py"},
+				wantCWD:    filepath.ToSlash(filepath.Join(subRoot, "pkg")),
+				wantScript: filepath.ToSlash(pkgScript),
+			},
+			{
+				args:       map[string]any{"cwd": "./$app", "script": "./run.py"},
+				wantCWD:    filepath.ToSlash(filepath.Join(subRoot, "$app")),
+				wantScript: filepath.ToSlash(litScript),
+			},
+			{
+				args:       map[string]any{"cwd": ".", "script": "./$app/run.py"},
+				wantCWD:    filepath.ToSlash(subRoot),
+				wantScript: filepath.ToSlash(litScript),
+			},
 		} {
 			exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 			capture := &captureApprovalExplainer{}
@@ -321,11 +339,11 @@ func TestPythonAwaitApprovalRejectsInvalidCWDAndScript(t *testing.T) {
 			tc := richTC()
 			_, _ = exec.Approvals.awaitApproval(t.Context(), "python", tcOK.args, &tc, nil, confine.Request{})
 			bound, ok := tc.Host.BoundPython.(*projectpaths.PythonBoundInvocation)
-			if !ok || bound == nil || !bound.HasCWD || !bound.HasScript || bound.Script.GuestPath != tcOK.wantGuest {
-				t.Errorf("args=%v BoundPython=%#v, want Script.GuestPath=%q", tcOK.args, tc.Host.BoundPython, tcOK.wantGuest)
+			if !ok || bound == nil || !bound.HasCWD || !bound.HasScript || bound.CWD.GuestPath != tcOK.wantCWD || bound.Script.GuestPath != tcOK.wantScript {
+				t.Errorf("args=%v BoundPython=%#v, want CWD=%q Script=%q", tcOK.args, tc.Host.BoundPython, tcOK.wantCWD, tcOK.wantScript)
 			}
-			if len(capture.seen) != 1 || capture.seen[0].Presentation.Command != tcOK.wantGuest {
-				t.Errorf("args=%v explainer=%+v, want Command=%q", tcOK.args, capture.seen, tcOK.wantGuest)
+			if len(capture.seen) != 1 || capture.seen[0].Presentation.Command != tcOK.wantScript {
+				t.Errorf("args=%v explainer=%+v, want Command=%q", tcOK.args, capture.seen, tcOK.wantScript)
 			}
 		}
 	})
