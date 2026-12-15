@@ -99,6 +99,7 @@ import type {
   ExternalAccessVisibility,
   ExternalAccessVisibilitySummary,
   FeedbackResponseType,
+  FileBriefingSectionKind,
   FileEditSource,
   FindingDisposition,
   FindingExportFormat,
@@ -167,6 +168,7 @@ import type {
   PromptCacheTier,
   PromptReferenceKind,
   ProviderEndpointStyle,
+  ProviderPickerGroup,
   RedactionKind,
   RedactionSource,
   RewindMode,
@@ -1433,6 +1435,12 @@ export const FEEDBACK_RESPONSE_TYPE = {
   SECRET: "secret",
 } as const satisfies Record<string, FeedbackResponseType>;
 
+export const FILE_BRIEFING_SECTION_KIND = {
+  PURPOSE: "purpose",
+  STRUCTURE: "structure",
+  KEY_BEHAVIOR: "key_behavior",
+} as const satisfies Record<string, FileBriefingSectionKind>;
+
 export const FILE_EDIT_SOURCE = {
   FILE_EDIT: "file_edit",
   OVERLAY_PROMOTION: "overlay_promotion",
@@ -1971,6 +1979,12 @@ export const PROVIDER_ENDPOINT_STYLE = {
   REGION: "region",
   DERIVED: "derived",
 } as const satisfies Record<string, ProviderEndpointStyle>;
+
+export const PROVIDER_PICKER_GROUP = {
+  LOCAL: "local",
+  CLOUD: "cloud",
+  CUSTOM: "custom",
+} as const satisfies Record<string, ProviderPickerGroup>;
 
 export const REDACTION_KIND = {
   SECRET: "secret",

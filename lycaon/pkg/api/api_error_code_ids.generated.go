@@ -1424,6 +1424,161 @@ func AllApiErrorCodeValues() []ApiErrorCode {
 	return append([]ApiErrorCode(nil), allApiErrorCodeValues...)
 }
 
+// IsAttachmentRefusal reports whether the value is in the attachment_refusal
+// group: The host refused a composer attachment before submission.
+func (v ApiErrorCode) IsAttachmentRefusal() bool {
+	switch v {
+	case ApiErrorCodeUnsupportedAttachment, ApiErrorCodeAttachmentTooLarge, ApiErrorCodeAttachmentUndecodable, ApiErrorCodeAttachmentNotFound, ApiErrorCodeAttachmentUnavailable:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeAttachmentRefusalValues returns the attachment_refusal group in vocab order.
+func ApiErrorCodeAttachmentRefusalValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeUnsupportedAttachment, ApiErrorCodeAttachmentTooLarge, ApiErrorCodeAttachmentUndecodable, ApiErrorCodeAttachmentNotFound, ApiErrorCodeAttachmentUnavailable}
+}
+
+// IsDocumentCommandUnsettled reports whether the value is in the
+// document_command_unsettled group: The document command stays queued until
+// replay confirms its outcome.
+func (v ApiErrorCode) IsDocumentCommandUnsettled() bool {
+	switch v {
+	case ApiErrorCodeInternalError, ApiErrorCodeRateLimited, ApiErrorCodeHostFault, ApiErrorCodeUnauthorized:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeDocumentCommandUnsettledValues returns the document_command_unsettled group in vocab order.
+func ApiErrorCodeDocumentCommandUnsettledValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeInternalError, ApiErrorCodeRateLimited, ApiErrorCodeHostFault, ApiErrorCodeUnauthorized}
+}
+
+// IsDocumentTooLarge reports whether the value is in the document_too_large
+// group: The document or request payload exceeded the editor size limit.
+func (v ApiErrorCode) IsDocumentTooLarge() bool {
+	switch v {
+	case ApiErrorCodeBodyTooLarge, ApiErrorCodeSourceTextTooLarge, ApiErrorCodeSourceContentTooLarge:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeDocumentTooLargeValues returns the document_too_large group in vocab order.
+func ApiErrorCodeDocumentTooLargeValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeBodyTooLarge, ApiErrorCodeSourceTextTooLarge, ApiErrorCodeSourceContentTooLarge}
+}
+
+// IsDocumentUpdateRefusal reports whether the value is in the
+// document_update_refusal group: A document update refusal that no retry of
+// the same update can overcome.
+func (v ApiErrorCode) IsDocumentUpdateRefusal() bool {
+	switch v {
+	case ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeSourceTextTooLarge, ApiErrorCodeSourceContentTooLarge, ApiErrorCodeEditorDocumentNotFound:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeDocumentUpdateRefusalValues returns the document_update_refusal group in vocab order.
+func ApiErrorCodeDocumentUpdateRefusalValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeSourceTextTooLarge, ApiErrorCodeSourceContentTooLarge, ApiErrorCodeEditorDocumentNotFound}
+}
+
+// IsFeedbackClosed reports whether the value is in the feedback_closed group:
+// A feedback submission can no longer be accepted for this choice.
+func (v ApiErrorCode) IsFeedbackClosed() bool {
+	switch v {
+	case ApiErrorCodeFeedbackNotPending, ApiErrorCodeNotChoicePhase, ApiErrorCodeDecisionNotPending:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeFeedbackClosedValues returns the feedback_closed group in vocab order.
+func ApiErrorCodeFeedbackClosedValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeFeedbackNotPending, ApiErrorCodeNotChoicePhase, ApiErrorCodeDecisionNotPending}
+}
+
+// IsFileChanged reports whether the value is in the file_changed group: The
+// file changed or disappeared since the caller read it.
+func (v ApiErrorCode) IsFileChanged() bool {
+	switch v {
+	case ApiErrorCodeSourceMutationDiverged, ApiErrorCodeSourceHistoryChanged, ApiErrorCodePathNotFound, ApiErrorCodeSourcePathBusy, ApiErrorCodeSourceNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeSourceWriteConflict, ApiErrorCodeEditorRevisionConflict, ApiErrorCodeSourceAlreadyExists, ApiErrorCodeSourceNotEmpty, ApiErrorCodeSourceVersionChanged, ApiErrorCodeSourceHistoryNotFound, ApiErrorCodeSourceVersionNotFound, ApiErrorCodeSourceFileNotFound:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeFileChangedValues returns the file_changed group in vocab order.
+func ApiErrorCodeFileChangedValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourceMutationDiverged, ApiErrorCodeSourceHistoryChanged, ApiErrorCodePathNotFound, ApiErrorCodeSourcePathBusy, ApiErrorCodeSourceNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeSourceWriteConflict, ApiErrorCodeEditorRevisionConflict, ApiErrorCodeSourceAlreadyExists, ApiErrorCodeSourceNotEmpty, ApiErrorCodeSourceVersionChanged, ApiErrorCodeSourceHistoryNotFound, ApiErrorCodeSourceVersionNotFound, ApiErrorCodeSourceFileNotFound}
+}
+
+// IsHomePromptRefresh reports whether the value is in the home_prompt_refresh
+// group: Read the current launch state before retrying a first prompt.
+func (v ApiErrorCode) IsHomePromptRefresh() bool {
+	switch v {
+	case ApiErrorCodeHomeStartConflict, ApiErrorCodeHomeStartClosed:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeHomePromptRefreshValues returns the home_prompt_refresh group in vocab order.
+func ApiErrorCodeHomePromptRefreshValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeHomeStartConflict, ApiErrorCodeHomeStartClosed}
+}
+
+// IsHomeReplacementRefresh reports whether the value is in the
+// home_replacement_refresh group: Read the current launch state after a first
+// prompt replacement races admission.
+func (v ApiErrorCode) IsHomeReplacementRefresh() bool {
+	switch v {
+	case ApiErrorCodeHomeStartConflict, ApiErrorCodeHomeStartAdmitted:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeHomeReplacementRefreshValues returns the home_replacement_refresh group in vocab order.
+func ApiErrorCodeHomeReplacementRefreshValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeHomeStartConflict, ApiErrorCodeHomeStartAdmitted}
+}
+
+// IsModeUpgradeRefusal reports whether the value is in the
+// mode_upgrade_refusal group: The host refused a session mode upgrade
+// definitively.
+func (v ApiErrorCode) IsModeUpgradeRefusal() bool {
+	switch v {
+	case ApiErrorCodeUnsupportedMediaType, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeRateLimited, ApiErrorCodeSessionModeLocked, ApiErrorCodeSessionNotFound, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeModeUpgradeRefusalValues returns the mode_upgrade_refusal group in vocab order.
+func ApiErrorCodeModeUpgradeRefusalValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeUnsupportedMediaType, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeRateLimited, ApiErrorCodeSessionModeLocked, ApiErrorCodeSessionNotFound, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden}
+}
+
+// IsProjectRemovalUnconfirmed reports whether the value is in the
+// project_removal_unconfirmed group: The host may have removed the project
+// despite the failed response.
+func (v ApiErrorCode) IsProjectRemovalUnconfirmed() bool {
+	switch v {
+	case ApiErrorCodeInternalError, ApiErrorCodeHostFault:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeProjectRemovalUnconfirmedValues returns the project_removal_unconfirmed group in vocab order.
+func ApiErrorCodeProjectRemovalUnconfirmedValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeInternalError, ApiErrorCodeHostFault}
+}
+
 // IsSocketResolution reports whether the value is in the socket_resolution
 // group: Socket resolution failures translated to typed sandbox policy
 // refusals.
@@ -1438,6 +1593,113 @@ func (v ApiErrorCode) IsSocketResolution() bool {
 // ApiErrorCodeSocketResolutionValues returns the socket_resolution group in vocab order.
 func ApiErrorCodeSocketResolutionValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeSandboxSocketPathInvalid, ApiErrorCodeSandboxSocketPathNotFound, ApiErrorCodeSandboxSocketPathNotSocket, ApiErrorCodeSandboxSocketPathRefused, ApiErrorCodeSandboxSocketPathLimit, ApiErrorCodeSandboxSocketPathChanged}
+}
+
+// IsSourceInterestBackoff reports whether the value is in the
+// source_interest_backoff group: Back off and retry viewport interest when the
+// source view is at capacity.
+func (v ApiErrorCode) IsSourceInterestBackoff() bool {
+	switch v {
+	case ApiErrorCodeSourceViewCapacity, ApiErrorCodeRateLimited:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSourceInterestBackoffValues returns the source_interest_backoff group in vocab order.
+func ApiErrorCodeSourceInterestBackoffValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourceViewCapacity, ApiErrorCodeRateLimited}
+}
+
+// IsSourceObservationMissing reports whether the value is in the
+// source_observation_missing group: The command observation, its session, or
+// its source history no longer exists.
+func (v ApiErrorCode) IsSourceObservationMissing() bool {
+	switch v {
+	case ApiErrorCodeNotFound, ApiErrorCodeSessionNotFound, ApiErrorCodeSourceHistoryNotFound:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSourceObservationMissingValues returns the source_observation_missing group in vocab order.
+func ApiErrorCodeSourceObservationMissingValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeNotFound, ApiErrorCodeSessionNotFound, ApiErrorCodeSourceHistoryNotFound}
+}
+
+// IsSourceViewMoved reports whether the value is in the source_view_moved
+// group: The paged source view moved, is preparing, or was evicted.
+func (v ApiErrorCode) IsSourceViewMoved() bool {
+	switch v {
+	case ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceViewRevisionChanged, ApiErrorCodeSourceViewPreparing:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSourceViewMovedValues returns the source_view_moved group in vocab order.
+func ApiErrorCodeSourceViewMovedValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceViewRevisionChanged, ApiErrorCodeSourceViewPreparing}
+}
+
+// IsSourceViewReopen reports whether the value is in the source_view_reopen
+// group: The paged source view handle is no longer valid and must be reopened.
+func (v ApiErrorCode) IsSourceViewReopen() bool {
+	switch v {
+	case ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceWorkspaceMismatch:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSourceViewReopenValues returns the source_view_reopen group in vocab order.
+func ApiErrorCodeSourceViewReopenValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceWorkspaceMismatch}
+}
+
+// IsStaleReview reports whether the value is in the stale_review group: The
+// reviewed workflow run, blueprint, or choice moved under the reviewer.
+func (v ApiErrorCode) IsStaleReview() bool {
+	switch v {
+	case ApiErrorCodeChoiceTransitionNotArmed, ApiErrorCodeChoiceTransitionPendingInput, ApiErrorCodeBlueprintContentConflict, ApiErrorCodeWorkflowRunNotActive, ApiErrorCodeInvalidWorkflowTransition, ApiErrorCodeHumanApprovalNotReady, ApiErrorCodeWorkflowRevisionConflict:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeStaleReviewValues returns the stale_review group in vocab order.
+func ApiErrorCodeStaleReviewValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeChoiceTransitionNotArmed, ApiErrorCodeChoiceTransitionPendingInput, ApiErrorCodeBlueprintContentConflict, ApiErrorCodeWorkflowRunNotActive, ApiErrorCodeInvalidWorkflowTransition, ApiErrorCodeHumanApprovalNotReady, ApiErrorCodeWorkflowRevisionConflict}
+}
+
+// IsWorkflowChanged reports whether the value is in the workflow_changed
+// group: The workflow run moved under the caller's view of it.
+func (v ApiErrorCode) IsWorkflowChanged() bool {
+	switch v {
+	case ApiErrorCodeWorkflowRunNotActive, ApiErrorCodeWorkflowActive, ApiErrorCodeWorkflowRevisionConflict, ApiErrorCodeWorkflowReplacementTargetRequired:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeWorkflowChangedValues returns the workflow_changed group in vocab order.
+func ApiErrorCodeWorkflowChangedValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeWorkflowRunNotActive, ApiErrorCodeWorkflowActive, ApiErrorCodeWorkflowRevisionConflict, ApiErrorCodeWorkflowReplacementTargetRequired}
+}
+
+// IsWorkflowExitStale reports whether the value is in the workflow_exit_stale
+// group: The workflow run already settled or moved before an exit request.
+func (v ApiErrorCode) IsWorkflowExitStale() bool {
+	switch v {
+	case ApiErrorCodeWorkflowRunNotActive, ApiErrorCodeWorkflowRevisionConflict:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeWorkflowExitStaleValues returns the workflow_exit_stale group in vocab order.
+func ApiErrorCodeWorkflowExitStaleValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeWorkflowRunNotActive, ApiErrorCodeWorkflowRevisionConflict}
 }
 
 // HTTPStatus returns the HTTP status declared for c. A value outside the

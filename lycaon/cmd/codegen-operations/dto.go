@@ -84,7 +84,7 @@ func loadGoDTOSchemas(raw []byte) (goDTOSchemas, error) {
 	return out, nil
 }
 
-func renderGoDTOs(raw []byte) ([]byte, error) {
+func renderGoDTOs(raw []byte, operations []operation) ([]byte, error) {
 	dtos, err := loadGoDTOSchemas(raw)
 	if err != nil {
 		return nil, err
@@ -93,6 +93,12 @@ func renderGoDTOs(raw []byte) ([]byte, error) {
 	for _, name := range dtos.names {
 		if err := dtos.typeNames.renderGoDTO(&body, name, dtos.selected[name]); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	for _, op := range operations {
+		if len(op.ImageMediaTypes) != 0 {
+			fmt.Fprintf(&body, "\n// %sImageMediaTypes lists the binary image formats returned by %s.\n", exported(op.ID), op.ID)
+			fmt.Fprintf(&body, "func %sImageMediaTypes() []string { return %#v }\n", exported(op.ID), op.ImageMediaTypes)
 		}
 	}
 	dependencies, err := dtoImports(body.Bytes())
@@ -340,7 +346,7 @@ func (n dtoTypeNames) goSchemaValueType(schema *yaml.Node, kind string) (string,
 		}
 		return n.goTypeName(strings.TrimPrefix(ref, prefix)), nil
 	}
-	for _, union := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, union := range wireschema.Combinators() {
 		if mappingValue(schema, union) != nil {
 			return "", fmt.Errorf("%s needs an explicit Go representation", union)
 		}
