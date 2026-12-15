@@ -99,3 +99,40 @@ func TestSizeOfKinds(t *testing.T) {
 		}
 	}
 }
+
+// Compare inferred prerequisites against actual evaluation. Both satisfying
+// and contradicting inputs matter for disjunctive policies.
+func TestRequiredFactMatchesRuntime(t *testing.T) {
+	env := sharedTestEnv(t, nil)
+	for _, src := range []string{
+		"", `tool == "load"`, `"load" == tool`, `tool != "load"`,
+		`tool in ["load"]`, `tool in ["load","save"]`,
+		`tool == "load" && testhost.num == 3`,
+		`tool == "load" || testhost.num == 3`,
+		`(testhost.num == 3 && tool == "load") || ("load" == tool && testhost.num == 4)`,
+	} {
+		required, err := RequiresFactString(src, "tool", "load")
+		if err != nil {
+			t.Fatalf("analyze %q: %v", src, err)
+		}
+		var matched, other bool
+		for _, tool := range []string{"load", "save"} {
+			for _, n := range []int64{3, 4} {
+				ok, err := EvaluateCondition(src, env, map[string]any{"tool": tool, "testhost.num": n}, nil)
+				if err != nil {
+					t.Fatalf("evaluate %q: %v", src, err)
+				}
+				if ok {
+					matched = true
+					other = other || tool != "load"
+				}
+			}
+		}
+		if !matched || required == other {
+			t.Fatalf("%q required=%v matched=%v other tool eligible=%v", src, required, matched, other)
+		}
+	}
+	if _, err := RequiresFactString("tool ==", "tool", "load"); err == nil {
+		t.Fatal("incomplete comparison accepted")
+	}
+}
