@@ -555,6 +555,44 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
             self.assertEqual([o['label'] for o in observed], ['Survey'])
             self.assertEqual([f['path'] for f in observed[0]['findings']], ['app.py'])
 
+    def test_settled_accepts_only_declared_target_worker_statuses(self):
+        import vocab_catalog
+
+        allowed = vocab_catalog.require_declared_members('WorkerStatus', ('complete', 'failed'))
+        for status, mode in [
+            ('complete', 'accept'),
+            ('failed', 'accept'),
+            ('canceled', 'reject'),
+            ('held', 'reject'),
+            ('pending', 'wait'),
+            ('running', 'wait'),
+            ('waiting', 'wait'),
+        ]:
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                ledger_path(root).parent.mkdir(parents=True, exist_ok=True)
+                with sqlite3.connect(ledger_path(root)) as db:
+                    db.execute('CREATE TABLE worker_jobs(id, parent_session_id, child_session_id, status, merge_status, error, result_json)')
+                    db.execute("INSERT INTO worker_jobs VALUES('job-1','sess-1','child-1',?,'','','{}')", (status,))
+                app = Mock(directory=root)
+                probes = []
+
+                def single_probe(fn, *_args, **_kwargs):
+                    res = fn()
+                    probes.append(res)
+                    return res
+
+                app.wait_for.side_effect = single_probe
+                if mode == 'accept':
+                    row = smoke_workers.settled(app, 'sess-1', 'job-1', allowed)
+                    self.assertEqual(row['status'], status)
+                elif mode == 'reject':
+                    with self.assertRaisesRegex(RuntimeError, 'scripted worker settled unexpectedly'):
+                        smoke_workers.settled(app, 'sess-1', 'job-1', allowed)
+                else:
+                    self.assertIsNone(smoke_workers.settled(app, 'sess-1', 'job-1', allowed))
+                    self.assertEqual(probes, [None])
+
 
 if __name__ == '__main__':
     unittest.main()

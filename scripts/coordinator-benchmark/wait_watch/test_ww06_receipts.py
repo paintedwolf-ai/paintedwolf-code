@@ -205,3 +205,29 @@ class WW06ReceiptTests(unittest.TestCase):
             self.assertEqual(digest, suite_ww06.canonical_sha256(report))
             self.assertTrue(report["slots"][slot]["observation_only"])
             self.assertEqual(report["slots"][slot]["errors"], ["lost stop reply"])
+
+    def test_wait_session_idle_blocks_only_on_declared_pending_submission_statuses(self):
+        for status, should_settle in [
+            ("complete", True),
+            ("failed", True),
+            ("interrupted", True),
+            ("canceled", True),
+            ("queued", False),
+            ("running", False),
+        ]:
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                app = Mock(directory=root)
+                snapshot = {"tables": {"prompt_submissions": [{"id": "sub-1", "status": status, "completed_at": ""}]}}
+                observer = Mock()
+                observer.snapshot.return_value = snapshot
+                with patch.object(suite_ww06, "StorageObserver", return_value=observer):
+                    if should_settle:
+                        suite_ww06._wait_session_idle(
+                            app, "sess-1", phase="test", timeout_s=0.1, dump_state=lambda: {}
+                        )
+                    else:
+                        with self.assertRaises(suite_ww06.SlotFailure):
+                            suite_ww06._wait_session_idle(
+                                app, "sess-1", phase="test", timeout_s=0.05, dump_state=lambda: {}
+                            )

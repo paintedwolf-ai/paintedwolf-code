@@ -198,3 +198,44 @@ class TestWw07RestartReceipts(unittest.TestCase):
                 self.assertEqual(app.request.call_args_list[4].args[1], {"revision": 2})
                 app.restart.assert_called_once_with(timeout_s=4.0)
                 app.close.assert_called_once()
+
+    def test_c25_dispatch_accepts_only_declared_dispatched_watch_run_statuses(self) -> None:
+        for run_status, expected in [
+            ("queued", True),
+            ("running", True),
+            ("completed", True),
+            ("waiting_for_owner", False),
+            ("pending", False),
+            ("failed", False),
+            ("canceled", False),
+            ("fenced", False),
+        ]:
+            with self.subTest(run_status=run_status), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "app").mkdir()
+                with closing(sqlite3.connect(root / "app" / "store.db")) as db, db:
+                    db.executescript("""
+                        CREATE TABLE watch_registrations (watch_id TEXT, created_at TEXT, owner_kind TEXT, owner_person_id TEXT);
+                        CREATE TABLE standing_watch_settings (watch_id TEXT);
+                        CREATE TABLE watch_runs (watch_id TEXT, created_at TEXT);
+                    """)
+                    db.execute("INSERT INTO watch_registrations VALUES ('watch-1', 'now', 'person', 'owner')")
+                    db.execute("INSERT INTO watch_runs VALUES ('watch-1', 'now')")
+                app = Mock(restart_count=1, url="http://127.0.0.1:1", token="fixture")
+                app.request.side_effect = [
+                    {"standing_watch": {"watch_id": "watch-1", "state": "enabled"}},
+                    {"run_id": "run-1", "session_id": "run-sess-1", "status": run_status},
+                    {"runs": [{"run_id": "run-1", "session_id": "run-sess-1", "status": run_status}]},
+                ]
+                driver = Mock()
+                driver.call_watch.return_value = (None, None, {"handle": "draft-1", "standing_draft": True})
+                observer = Mock()
+                with patch.object(ww, "RestartableSidecar", return_value=app), \
+                        patch.object(ww, "WaitWatchDriver", return_value=driver), \
+                        patch.object(ww, "SSECollector", return_value=observer), \
+                        patch.object(ww, "create_isolated_session", return_value=("session", "project", None, None)):
+                    bundle = ww.run_c25_sidecar_dispatch_restart(root, Path("engine"), timeout_s=4)
+                self.assertIs(bundle["checks"]["run_dispatched"], expected)
+                self.assertEqual(bundle["status"], "passed" if expected else "failed")
+                app.restart.assert_called_once()
+                app.close.assert_called_once()
