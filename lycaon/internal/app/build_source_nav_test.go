@@ -163,7 +163,7 @@ func setup63FileSourceNavFixture(t *testing.T) (string, *api.Session, []projectr
 	testutil.FailErr(t, "mkdir callers", os.MkdirAll(filepath.Join(rootDir, "callers"), 0o755))
 	testutil.FailErr(t, "write compute.go", os.WriteFile(filepath.Join(rootDir, "pkg", "compute.go"), []byte(after), 0o644))
 	for i := 1; i <= 63; i++ {
-		src := fmt.Sprintf("package c%d\n\nfunc Use%d() int {\n\treturn Compute(%d)\n}\n", i, i, i)
+		src := fmt.Sprintf("package c%d\n\nfunc Use%d() int {\n\treturn Compute(%d)\n}\n// Compute(99)\nvar marker = \"Compute(99)\"\nvar callback = Compute\n", i, i, i)
 		p := filepath.Join(rootDir, "callers", fmt.Sprintf("f%02d.go", i))
 		testutil.FailErr(t, "write caller", os.WriteFile(p, []byte(src), 0o644))
 	}
@@ -218,7 +218,7 @@ func (g *gatedManifest) SnapshotManifest(ctx context.Context, root, view string)
 
 // readGeneration goes through the same authorized native reader as a tool.
 // Each reopen must observe one whole generation including all matching rows.
-func readGeneration(t *testing.T, tc tools.ToolContext, pointer string, matches int, complete bool) string {
+func readGeneration(t *testing.T, tc tools.ToolContext, pointer string, matches int, complete bool, required ...string) string {
 	t.Helper()
 	var data string
 	for until := time.Now().Add(8 * time.Second); time.Now().Before(until); {
@@ -227,11 +227,30 @@ func readGeneration(t *testing.T, tc tools.ToolContext, pointer string, matches 
 		body, err := resolved.ReadBounded(1 << 20)
 		testutil.FailErr(t, "read generation", err)
 		data = string(body)
-		count := strings.Count(data, "callers/f")
+		seen := map[string]bool{}
+		for n := 1; n <= 63; n++ {
+			seen[fmt.Sprintf("callers/f%02d.go:4 Compute", n)] = false
+		}
+		count := 0
+		for line := range strings.Lines(data) {
+			if !strings.HasPrefix(line, "callers/f") {
+				continue
+			}
+			row := strings.TrimSpace(line)
+			if duplicate, exists := seen[row]; !exists || duplicate {
+				t.Fatalf("unexpected or duplicate row %q in %s", row, pointer)
+			}
+			seen[row] = true
+			count++
+		}
+		found := true
+		for _, fact := range required {
+			found = found && strings.Contains(data, fact)
+		}
 		if !strings.HasPrefix(data, "state: ") || !strings.HasSuffix(data, "\n") || !strings.Contains(data, fmt.Sprintf("matches: files=%d sites=%d\n", count, count)) {
 			t.Fatalf("torn generation at %s: %q", pointer, data)
 		}
-		if count == matches && strings.HasPrefix(data, "state: complete\n") == complete {
+		if found && count == matches && strings.HasPrefix(data, "state: complete\n") == complete {
 			return data
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -246,6 +265,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	cat := sourcecatalog.New()
 	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
 	f, _, proj := documentProgram(t)
+	testutil.FailErr(t, "add second-root nonmatch", os.WriteFile(filepath.Join(f.Dir, "peer.go"), []byte("package peer\nfunc Outside(){ Compute(99) }\n"), 0o600))
 	sess.ID, sess.ProjectID = f.Session, proj.ID
 	writeIn.SessionID, writeIn.ProjectID, writeIn.CallerID, writeIn.SessionOutputDir = sess.ID, proj.ID, sess.ID, f.OutputDir
 	dataDir := t.TempDir()
@@ -299,7 +319,9 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	if !ok || coldManifest.Enumerated {
 		t.Fatalf("cold catalog must be partial, got ok=%v enumerated=%v", ok, coldManifest.Enumerated)
 	}
+	coldStart := time.Now()
 	coldPending, coldOK := svc.Prepare(ctx, writeIn)
+	coldElapsed := time.Since(coldStart)
 	if !coldOK || !coldPending.HasNote() || coldPending.Note.CoverageComplete {
 		t.Fatalf("cold write must emit partial indexing note, got ok=%v note=%+v", coldOK, coldPending.Note)
 	}
@@ -309,6 +331,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	readGeneration(t, tc, coldPending.Note.Pointer, 0, false)
 	svc.Settle(coldPending, true, true)
 	readGeneration(t, tc, coldPending.Note.Pointer, 63, true)
+	recordReachTime(t, "cold", coldStart, coldElapsed, cat.Captures)
 	svc.ClearSession(sess.ID)
 
 	// 2. Warm the real sourcecatalog background snapshot -> entries carry real FileObservation pins.
@@ -358,7 +381,9 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	readGeneration(t, tc, ptr, readyColdPending.Note.DistinctSites, false)
 	area := writeIn
 	area.Observation = guidance.SourceNavObservation{InvocationID: "area", AreaReads: []guidance.SourceNavAreaRead{{RootID: rootID, ViewID: "primary", Path: "pkg/compute.go", Dir: "pkg", Language: "go", FirstLine: 2, LastLine: 4, Revision: "rev-2", DeclaredCallables: []string{"Compute"}}}}
+	areaStart := time.Now()
 	other, ok := readySvc.Prepare(ctx, area)
+	areaElapsed := time.Since(areaStart)
 	if !ok || other.Note.Pointer == "" || other.Note.Pointer == ptr || other.Note.Policy != sourcenav.PolicyAreaContext {
 		t.Fatalf("independent area selection: %+v", other.Note)
 	}
@@ -377,10 +402,12 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	}
 	release()
 	final := readGeneration(t, tc, ptr, 63, true)
+	recordReachTime(t, "capture_cold_blocked", readyColdStart, readyColdElapsed, captures)
 	if areaFinal := readGeneration(t, tc, other.Note.Pointer, 63, true); !strings.Contains(areaFinal, "area: pkg") || areaFinal == final {
 		t.Fatalf("lost distinct area projection: %q", areaFinal)
 	}
 
+	recordReachTime(t, "area_shared_blocked", areaStart, areaElapsed, captures)
 	// Wait deterministically for the production-started background build to finish
 	// (BackgroundBuilds >= 1 and ActiveBuildBytes == 0 confirms build completion).
 	deadline := time.Now().Add(5 * time.Second)
@@ -412,6 +439,8 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 			warmPending.Note.CoverageComplete, warmPending.Note.DistinctFiles, warmPending.Note.DistinctSites, warmElapsed)
 	}
 	readySvc.Settle(warmPending, true, true)
+	readGeneration(t, tc, warmPending.Note.Pointer, 63, true)
+	recordReachTime(t, "warm", warmStart, warmElapsed, captures)
 
 	// 5. Mixed warm + cold: invalidate 10 caller files so 53 remain warm and 10 are cold.
 	// Foreground Prepare must fold all 53 warm hits plus <=8 cold misses (partial, >=53 files).
@@ -434,6 +463,8 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 			mixedPending.Note.DistinctFiles)
 	}
 	readySvc.Settle(mixedPending, true, true)
+	readGeneration(t, tc, mixedPending.Note.Pointer, 63, true)
+	recordReachTime(t, "mixed", mixedStart, mixedElapsed, captures)
 
 	fgDeadline := sourcenav.DefaultForegroundBudget
 	t.Logf("63-file production timing (deadline=%v): ready_cold_fg=%v (overshoot=%v, files=%d partial), warm_fg=%v (overshoot=%v, files=%d complete), mixed_fg=%v (overshoot=%v, files=%d partial), bg_builds=%d",
@@ -443,6 +474,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		mixedElapsed, max(mixedElapsed-fgDeadline, 0), mixedPending.Note.DistinctFiles,
 		captures.Stats().BackgroundBuilds)
 
+	checkInterruptedReach(t, ctx, tc, provider, publisher, writeIn, rootDir)
 	// 6. Scope invalidation reconciles with ScopeID == ProjectID (while RootID isolates roots).
 	if warmManifest.ScopeID != sess.ProjectID || warmManifest.RootID != rootID {
 		t.Fatalf("unexpected manifest keys: scope=%q root=%q", warmManifest.ScopeID, warmManifest.RootID)
@@ -753,6 +785,59 @@ func TestWorkspaceManifestDeclinesUnpinnedColdGenerations(t *testing.T) {
 			}
 			if later, ok := m.AwaitFirst(ctx); ok || len(later.Files) > 0 {
 				t.Fatalf("later generation entered old claim: %+v", later)
+			}
+		})
+	}
+}
+
+func recordReachTime(t *testing.T, state string, start time.Time, first time.Duration, captures *navcapture.CaptureIndex) {
+	t.Helper()
+	elapsed := time.Since(start)
+	st := captures.Stats()
+	t.Logf("A5 language=go size=64 catalog=%s eligible=1 emitted=1 reason=none first_us=%d final_us=%d peak_bytes=%d parses=%d builds=%d",
+		state, first.Microseconds(), elapsed.Microseconds(), st.PeakBytes, st.Parses, st.BackgroundBuilds)
+}
+
+func checkInterruptedReach(t *testing.T, ctx context.Context, tc tools.ToolContext, provider workspaceManifestProvider, publisher outputReachPublisher, input sourcenav.EvaluateInput, root string) {
+	t.Helper()
+	for _, reason := range []string{"quota_cap", "stale_pin"} {
+		t.Run(reason, func(t *testing.T) {
+			var maxBytes int64
+			if reason == "quota_cap" {
+				maxBytes = 1024
+			}
+			captures := navcapture.NewCaptureIndex(nil, nil, 0, maxBytes)
+			gated := &gatedManifest{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
+			service := sourcenav.NewService(captures, gated, publisher)
+			defer service.ClearSession(input.SessionID)
+			start := time.Now()
+			pending, ok := service.Prepare(ctx, input)
+			first := time.Since(start)
+			if !ok || pending.Note.Pointer == "" || pending.Note.CoverageComplete {
+				t.Fatalf("missing cold partial on %s: %+v", reason, pending.Note)
+			}
+			service.Settle(pending, true, true)
+			hits := pending.Note.DistinctSites
+			facts := []string{"gap: " + reason}
+			if reason == "stale_pin" {
+				select {
+				case <-gated.entered:
+				case <-time.After(5 * time.Second):
+					t.Fatal("edit did not intercept blocked tail")
+				}
+				path := filepath.Join(root, "callers", "f63.go")
+				testutil.FailErr(t, "edit blocked source", os.WriteFile(path, []byte("package late\nfunc Replaced(){Compute(0);Compute(1)}\n"), 0o600))
+				close(gated.release)
+				hits = 62
+				facts = append(facts, "pending=0 skipped=1")
+			}
+			body := readGeneration(t, tc, pending.Note.Pointer, hits, false, facts...)
+			if strings.Contains(body, "f63.go:") || strings.Contains(body, "peer.go:") {
+				t.Fatal("a later edit or another root contributed evidence")
+			}
+			recordReachTime(t, reason, start, first, captures)
+			if reason == "quota_cap" && captures.Stats().PeakBytes > maxBytes {
+				t.Fatalf("quota exceeded: %+v", captures.Stats())
 			}
 		})
 	}
