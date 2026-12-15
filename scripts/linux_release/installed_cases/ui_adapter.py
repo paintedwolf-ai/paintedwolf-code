@@ -69,7 +69,8 @@ def _visible_controls(ui: DesktopUI, deadline: float, *, provider_route=False) -
             raise
         if provider_route:
             return {}, {}
-    if 'Rename display name' in owners and owners.get('AI providers') is not owners['Rename display name']:
+    if 'Rename display name' in owners and ('Add AI provider' in owners
+            or owners.get('AI providers') is not owners['Rename display name']):
         return {}, {}
     return buttons, radios
 
@@ -292,13 +293,16 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
                 forward = forward[:forward.index(label)]
                 break
         time.sleep(0.15)
-    return nav
+    error = CaseUnavailable('provider-list-not-observed')
+    error.navigation = nav
+    raise error
 
 
 def _open_provider_form(ui) -> list[str]:
     onboarding = dismiss_first_run_gate(ui)
-    navigation = open_ai_providers_settings(ui)
+    navigation = []
     try:
+        navigation = open_ai_providers_settings(ui)
         ui.click('Add AI provider')
     except CaseUnavailable as error:
         if isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
@@ -307,7 +311,7 @@ def _open_provider_form(ui) -> list[str]:
             observations['desktop_control'] = {
                 **observations.get('desktop_control', {}),
                 'onboarding_actions': onboarding[-8:],
-                'settings_navigation': navigation,
+                'settings_navigation': getattr(error, 'navigation', navigation),
                 'visible_route_controls': sorted(buttons.keys() & (SETTLED_SHELL_BUTTONS | {'Add a provider'})),
                 'route_states': ui.app.observations.get('provider_route_states', []),
             }
