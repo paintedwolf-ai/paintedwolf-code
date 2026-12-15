@@ -364,6 +364,10 @@ func closeoutCauseEnvelopes(kick string) []map[string]any {
 func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 	out := append(kickEnvelopeVariants(reg, kick), map[string]any{})
 	out = append(out, closeoutCauseEnvelopes(kick)...)
+	if kick == "coordinator-citation-grounding" {
+		// An invalid report field can be the only rejected occurrence.
+		out = append(out, map[string]any{"document_citation_targets": []string{"Risks: a.go:9"}})
+	}
 	if kick == "session-agent-enabled" {
 		out = append(out,
 			map[string]any{"has_running_jobs": true, "has_active_workers": true},
