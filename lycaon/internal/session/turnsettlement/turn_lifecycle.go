@@ -273,11 +273,6 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		m.deferredTurnSettlement.remove(sessionID)
 		return nil
 	}
-	if m.workflows != nil {
-		if err := m.workflows.Policy.AssertSessionCompletion(hostCtx, sessionID); err != nil {
-			return m.Failure(sessionID, err)
-		}
-	}
 	if continuation == loopwake.UserTurnSettleOnQuiescence {
 		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
 			disposition:        api.SessionIdleDispositionCompleted,
@@ -288,6 +283,11 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 			closeoutID:         closeoutID,
 		})
 		return nil
+	}
+	if m.workflows != nil {
+		if err := m.workflows.Policy.AssertSessionCompletion(hostCtx, sessionID); err != nil {
+			return m.Failure(sessionID, err)
+		}
 	}
 	m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
 		disposition: api.SessionIdleDispositionCompleted,

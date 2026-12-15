@@ -51,6 +51,7 @@ type quiescenceHarness struct {
 	rt          *coordinator.Runtime
 	svc         *Service
 	onQuiesce   *func(context.Context, string)
+	deps loopwake.LoopDeps
 }
 
 func newQuiescenceHarness(
@@ -78,10 +79,11 @@ func newQuiescenceHarness(
 	var (
 		svc       *Service
 		onQuiesce func(context.Context, string)
+		deps loopwake.LoopDeps
 	)
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
-			return loopwake.LoopDeps{
+			deps = loopwake.LoopDeps{
 				GetSession: func(gCtx context.Context, sessionID string) (*api.Session, error) {
 					return st.Sessions.Get(gCtx, sessionID)
 				},
@@ -105,6 +107,7 @@ func newQuiescenceHarness(
 					},
 				},
 			}
+			return deps
 		},
 	})
 	svc = New(st.Sessions, stubGate{}, promptMutex, status, nil, &batchcontrol.Service{})
@@ -121,6 +124,7 @@ func newQuiescenceHarness(
 		rt:          rt,
 		svc:         svc,
 		onQuiesce:   &onQuiesce,
+		deps: deps,
 	}
 }
 
@@ -430,13 +434,15 @@ func TestQuiescenceSettlement_ChangedEligibilityBeforeDrainPreventsPrematureIdle
 	ctx := t.Context()
 	doneSnap := progress.NewSnapshot("run-1", progress.Row{ID: "p1", Label: "done", State: progress.ProgressStateDone})
 	prog := &mutableProgressReader{snap: doneSnap}
-	h := newQuiescenceHarness(
+	var h *quiescenceHarness
+	h = newQuiescenceHarness(
 		t,
 		doneSnap,
 		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
 			return api.WakeReasonNonActionable
 		},
 		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			h.svc.Begin(h.sess.ID)
 			return &promptresult.Result{}, nil
 		},
 	)
@@ -446,7 +452,6 @@ func TestQuiescenceSettlement_ChangedEligibilityBeforeDrainPreventsPrematureIdle
 	h.svc.Begin(h.sess.ID)
 	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
 	testutil.FailErr(t, "finish turn eligible except pending wake", h.svc.Finish(ctx, h.sess.ID, false, true, ""))
-	finishExec()
 	if !h.svc.Pending(h.sess.ID) {
 		t.Fatal("expected deferred quiescence entry after classification")
 	}
@@ -457,6 +462,7 @@ func TestQuiescenceSettlement_ChangedEligibilityBeforeDrainPreventsPrematureIdle
 		progress.Row{ID: "p2", Label: "newly opened work", State: progress.ProgressStatePending},
 	))
 
+	finishExec()
 	testutil.FailErr(t, "drain after eligibility changed", h.svc.Drain(ctx, h.sess.ID))
 	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
@@ -466,7 +472,7 @@ func TestQuiescenceSettlement_ChangedEligibilityBeforeDrainPreventsPrematureIdle
 		t.Fatalf("session status = %s, want busy after eligibility changed", stillBusy.Status)
 	}
 	if h.svc.Pending(h.sess.ID) {
-		t.Fatal("expected deferred quiescence entry to be cleared when re-verification returns UserTurnContinues")
+		t.Fatal("successor did not take ownership")
 	}
 	if got := collectIdleDispositions(t, h.eventCh); len(got) != 0 {
 		t.Fatalf("unexpected premature idle events after eligibility changed: %v", got)

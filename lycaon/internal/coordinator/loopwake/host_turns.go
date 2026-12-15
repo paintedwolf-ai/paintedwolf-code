@@ -62,15 +62,15 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		l.Nudges.deferPromptWake(ctx, sessionID, pending)
 		return false
 	}
-	var settlementBlockedReason api.WakeReason
+	// Exhaustion may settle the session, so release the active turn before retry accounting.
+	var retryErr error
 	defer func() {
-		if settlementBlockedReason != "" {
-			if onBlocked := l.Nudges.loopDeps().OnSettlementBlocked; onBlocked != nil {
-				onBlocked(ctx, sessionID, string(settlementBlockedReason))
-			}
+		l.promptActive.Delete(sessionID)
+		if retryErr != nil {
+			l.Nudges.deferForReadRetry(ctx, sessionID, pending, retryErr)
 		}
+		l.Nudges.schedulePendingDrain(ctx, sessionID, true)
 	}()
-	defer l.releasePromptActiveAndRedrain(ctx, sessionID)
 	wake := pending.wake
 	if l.Waits.isExplicitlyStopped(sessionID) {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonUserStopped, "", "")
@@ -80,7 +80,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 		return true
 	}
 	if owed, err := l.Subscriptions.checkWorkerCompletion(ctx, sessionID, wake, pending.completingJobID); err != nil {
-		l.Nudges.deferForReadRetry(ctx, sessionID, pending, err)
+		retryErr = err
 		return false
 	} else if !owed {
 		pending.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", "")
@@ -94,7 +94,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	if l.Subscriptions.routeWaitWake(ctx, sessionID, pending) {
 		return true
 	}
-	state, reason, admErr := l.Admission.decision(ctx, sessionID)
+	state, reason, admErr := l.Admission.decision(ctx, sessionID, dispatchWake)
 	busy := state == api.WakeStateDeferred
 	if busy {
 		l.Nudges.deferPromptWake(ctx, sessionID, pending)
@@ -110,18 +110,15 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 			if admErr == nil {
 				admErr = fmt.Errorf("continuation admission lookup failed")
 			}
-			l.Nudges.deferForReadRetry(ctx, sessionID, pending, admErr)
+			retryErr = admErr
 			return false
-		}
-		if pending.settlementContinuation {
-			settlementBlockedReason = reason
 		}
 		pending.ticket.Record(state, reason, "", "")
 		return true
 	}
 	if pending.completingJobID == "" && !anchor.AboutRunningWorker(wake) && !pending.env.HasWorkerDecision() {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
-			l.Nudges.deferForReadRetry(ctx, sessionID, pending, readErr)
+			retryErr = readErr
 			return false
 		} else if !admissible {
 			l.Nudges.deferNudge(ctx, sessionID, pending)
@@ -130,7 +127,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	}
 	if reason, skip := l.Policy.hostWakeSkipReason(ctx, pending.actionableInput(sessionID)); skip {
 		if reason == api.WakeReasonLookupFailed && (wake == anchor.WorkerTaskFinished || wake == anchor.LegFinished || strings.TrimSpace(pending.completingJobID) != "") {
-			l.Nudges.deferForReadRetry(ctx, sessionID, pending, fmt.Errorf("host wake actionability lookup failed"))
+			retryErr = fmt.Errorf("host wake actionability lookup failed")
 			return false
 		}
 		pending.recordPolicySkip(reason)
@@ -140,12 +137,9 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 
 	runID := l.Facts.activeRunID(ctx, sessionID)
 	if reason := l.Admission.ConsumeBudget(ctx, sessionID, runID); reason != "" {
-		if pending.settlementContinuation {
-			if reason == api.WakeReasonLookupFailed {
-				l.Nudges.deferForReadRetry(ctx, sessionID, pending, fmt.Errorf("continuation budget lookup failed"))
-				return false
-			}
-			settlementBlockedReason = reason
+		if pending.settlementContinuation && reason == api.WakeReasonLookupFailed {
+			retryErr = fmt.Errorf("continuation budget lookup failed")
+			return false
 		}
 		pending.ticket.Record(api.WakeStateDropped, reason, "", "")
 		return false

@@ -159,6 +159,12 @@ func buildWakeDedupKey(sessionID, runID string, wake anchor.ID, legID, completin
 }
 
 func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pendingLoopWake) {
+	// Retried and released continuations follow the same dispatch path as their first attempt.
+	if pending.settlementContinuation {
+		l.enqueuePending(sessionID, pending)
+		l.schedulePendingDrain(ctx, sessionID, true)
+		return
+	}
 	ticket, finishClaim := pending.ticket.Attempt()
 	pending.ticket = ticket
 	defer finishClaim()
@@ -220,7 +226,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		}
 	}
 	runID := l.Facts.activeRunID(ctx, sessionID)
-	state, reason, _ := l.Admission.decision(ctx, sessionID)
+	state, reason, _ := l.Admission.decision(ctx, sessionID, dispatchWake)
 	busy := state == api.WakeStateDeferred
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
@@ -613,38 +619,6 @@ type settlementContinuationState struct {
 	count int
 }
 
-type hostContinuationEligibility uint8
-
-const (
-	hostContinuationUnconfigured hostContinuationEligibility = iota
-	hostContinuationAdmissible
-	hostContinuationDenied
-	hostContinuationLookupError
-)
-
-func (l *Nudges) hostContinuationStatus(ctx context.Context, sessionID string) (hostContinuationEligibility, error) {
-	if l == nil || strings.TrimSpace(sessionID) == "" || l.Turns == nil || l.Turns.loopDeps().RunPrompt == nil {
-		return hostContinuationUnconfigured, nil
-	}
-	if l.Waits.isExplicitlyStopped(sessionID) {
-		return hostContinuationDenied, nil
-	}
-	if l.Admission == nil {
-		return hostContinuationAdmissible, nil
-	}
-	state, reason, _, err := l.Admission.evaluateSessionEligibility(ctx, sessionID, false)
-	if state == "" {
-		return hostContinuationAdmissible, nil
-	}
-	if reason == api.WakeReasonLookupFailed {
-		if err == nil {
-			err = fmt.Errorf("continuation admission lookup failed")
-		}
-		return hostContinuationLookupError, err
-	}
-	return hostContinuationDenied, nil
-}
-
 func (l *Nudges) resetSettlementContinuations(sessionID string) {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
@@ -652,19 +626,23 @@ func (l *Nudges) resetSettlementContinuations(sessionID string) {
 	l.settlementContinuations.Delete(strings.TrimSpace(sessionID))
 }
 
-// scheduleSettlementContinuation schedules a bounded tool-capable continuation
-// turn when a turn is ineligible to settle and no live worker/lease/hold owns
-// the next wake. After two consecutive continuations on the exact same
-// unchanged state, it surfaces bounded honest blockage instead of looping.
+// No successor owns settlement until its prompt begins.
 func (l *Nudges) scheduleSettlementContinuation(
 	ctx context.Context,
 	sessionID string,
 	facts TurnSettlementFacts,
 	elig workeroutcomes.EligibilityInputs,
-) bool {
-	sessionID = strings.TrimSpace(sessionID)
-	if l == nil || sessionID == "" {
-		return false
+) UserTurnContinuation {
+	if l.Turns.loopDeps().RunPrompt == nil || l.Waits.isExplicitlyStopped(sessionID) {
+		return UserTurnSettled
+	}
+	state, reason, err := l.Admission.decision(ctx, sessionID, planContinuation)
+	if reason == api.WakeReasonLookupFailed {
+		l.deferForReadRetry(ctx, sessionID, newSettlementWake(facts.RunID), err)
+		return UserTurnSettleOnQuiescence
+	}
+	if state != "" {
+		return UserTurnSettled
 	}
 	key := settlementContinuationKey{
 		runID:                strings.TrimSpace(facts.RunID),
@@ -696,31 +674,30 @@ func (l *Nudges) scheduleSettlementContinuation(
 		if onBlocked := l.loopDeps().OnSettlementBlocked; onBlocked != nil {
 			onBlocked(ctx, sessionID, "bounded_continuation_exhausted")
 		}
-		return false
+		return UserTurnSettled
 	}
 	st.count++
 	st.mu.Unlock()
 
-	q := l.sessionPendingQueue(sessionID)
-	seq := l.nextSequence()
-	var ticket *actionoutcome.Ticket
+	pending := newSettlementWake(key.runID)
+	pending.seq = l.nextSequence()
+	pending.raisedAt = l.Waits.nowUTC()
 	if l.outcomes != nil {
-		ticket = l.outcomes.For(sessionID).Receive(ctx, sessionID, seq, string(anchor.LoopWake))
-	}
-	pending := pendingLoopWake{
-		queue:                  q,
-		ticket:                 ticket,
-		wake:                   anchor.LoopWake,
-		inform:                 anchor.LoopWake,
-		runID:                  key.runID,
-		seq:                    seq,
-		raisedAt:               l.Waits.nowUTC(),
-		postTurnDrain:          true,
-		settlementContinuation: true,
+		pending.ticket = l.outcomes.For(sessionID).Receive(ctx, sessionID, pending.seq, string(pending.wake))
 	}
 	l.enqueuePending(sessionID, pending)
 	l.schedulePendingDrain(context.WithoutCancel(ctx), sessionID, true)
-	return true
+	return UserTurnSettleOnQuiescence
+}
+
+func newSettlementWake(runID string) pendingLoopWake {
+	return pendingLoopWake{
+		wake:                   anchor.LoopWake,
+		inform:                 anchor.LoopWake,
+		runID:                  runID,
+		postTurnDrain:          true,
+		settlementContinuation: true,
+	}
 }
 
 func (l *Nudges) nextSequence() uint64 { return l.nudgeSeq.Add(1) }
