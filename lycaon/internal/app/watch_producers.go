@@ -98,18 +98,11 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 		if mgr.Coordinator.Scans != nil {
 			mgr.Coordinator.Scans.WatchSessions = watchStore.LiveScanWatchSessions
 			mgr.Coordinator.Scans.OnWatchScanFinished = func(ctx context.Context, sessionID string, scan api.CodeScan) bool {
-				var cats []string
-				for _, c := range scan.Categories {
-					if s := strings.TrimSpace(string(c)); s != "" {
-						cats = append(cats, s)
-					}
+				fact, ok := scanCompletionFact(scan)
+				if !ok {
+					return false
 				}
-				claimed, _ := watchStore.RecordScanDone(ctx, sessionID, watch.ScanDoneFact{
-					ScanID:        scan.ID,
-					Status:        string(scan.Status),
-					Categories:    strings.Join(cats, ", "),
-					FindingsCount: scan.FindingsCount,
-				})
+				claimed, _ := watchStore.RecordScanDone(ctx, sessionID, fact)
 				return claimed
 			}
 		}
@@ -227,24 +220,32 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 	if b.scanning != nil && b.scanning.Store != nil && b.scanning.Store.Reads != nil {
 		if scans, sErr := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID); sErr == nil {
 			for _, sc := range scans {
-				if sc.Status != "" && !sc.Status.IsActive() {
-					var cats []string
-					for _, c := range sc.Categories {
-						if s := strings.TrimSpace(string(c)); s != "" {
-							cats = append(cats, s)
-						}
-					}
-					snap.CompletedScans = append(snap.CompletedScans, watch.ScanDoneFact{
-						ScanID:        sc.ID,
-						Status:        string(sc.Status),
-						Categories:    strings.Join(cats, ", "),
-						FindingsCount: sc.FindingsCount,
-					})
+				if fact, ok := scanCompletionFact(sc); ok {
+					snap.CompletedScans = append(snap.CompletedScans, fact)
 				}
 			}
 		}
 	}
 	return snap, nil
+}
+
+// Live delivery and registration-time reconciliation publish the same evidence.
+func scanCompletionFact(scan api.CodeScan) (watch.ScanDoneFact, bool) {
+	if !scan.Status.IsTerminal() {
+		return watch.ScanDoneFact{}, false
+	}
+	var categories []string
+	for _, category := range scan.Categories {
+		if name := strings.TrimSpace(string(category)); name != "" {
+			categories = append(categories, name)
+		}
+	}
+	return watch.ScanDoneFact{
+		ScanID:        scan.ID,
+		Status:        string(scan.Status),
+		Categories:    strings.Join(categories, ", "),
+		FindingsCount: scan.FindingsCount,
+	}, true
 }
 
 type coordinatorWorkerJobRow struct {

@@ -35,7 +35,7 @@ type ScanWaitState struct {
 }
 
 func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
-	if m == nil || m.Wait.Requested == nil {
+	if m == nil || m.Wait.Requested == nil || !scan.Status.IsTerminal() {
 		return
 	}
 	loop := m.Runtime.CoordinatorLoop()
