@@ -20,44 +20,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// ExecuteBatchForContract executes one tool-call batch through the production
-// tool-batch pipeline for contract tests verifying live refusal emission.
-func (l *PromptLoop) ExecuteBatchForContract(
-	ctx context.Context,
-	sess *api.Session,
-	runCtx api.CoordinatorRunContext,
-	history []api.Message,
-	turnSurfaceID string,
-	plan toolsurface.Plan,
-	calls []api.ToolCall,
-) ([]api.Message, error) {
-	if l == nil || sess == nil {
-		return nil, fmt.Errorf("prompt loop and session required")
-	}
-	st := &promptLoopTurnState{
-		coordinatorFrame: inject.CoordinatorTurnFrame{RunContext: runCtx},
-		turnToolPlan:     plan,
-	}
-	if l.Context != nil && l.Context.Deps.ImplementSessionState != nil {
-		st.turnImplState = l.Context.Deps.ImplementSessionState(ctx, sess)
-		st.turnImplStateLoaded = true
-	}
-	baseTC := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: sess.AgentType},
-		Turn: tools.InvocationTurn{
-			TurnSurfaceID: turnSurfaceID,
-			TurnToolPlan:  plan,
-		},
-	}
-	out, err := l.Batch.executeToolCallsInTurn(ctx, sess, sess.ID, calls, baseTC, history, "", "", turnSurfaceID, st)
-	return out.history, err
-}
-
-// toolBatch runs one assistant message's tool calls: ordering, concurrency, holds, and settlement.
 
 func registryContract(reg tools.ToolRegistry, name string) (toolcontract.Contract, bool) {
 	if reg == nil {
