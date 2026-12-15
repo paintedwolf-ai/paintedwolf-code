@@ -86,7 +86,7 @@ type databaseProjection struct {
 	command, query, save, list, python, folder bool
 }
 
-var databaseArms = append(prompts.DatabaseTrials(), prompts.DatabaseIndex)
+var databaseArms = prompts.DatabaseTrials()
 
 type pythonRoute struct{ runtime, collision bool }
 
@@ -124,7 +124,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					row["database_candidate"] = prompts.DatabaseCandidate{Discovery: arm, Profile: auth.Reader.ProfileID(), RootID: refs[i].ID, Variable: refs[i].Variable, Python: py, Basename: root.basename, Label: root.label, RootGeneration: int64(axis), Namespace: root.namespace, Operand: root.operand, Writable: root.save}
 				}
 				if auth.Reader.ProfileID() == prompts.CoordinatorProfileID && (arm == prompts.DatabaseNames || arm == prompts.DatabaseIndex) && len(rows) > 0 {
-					if err := databaseChangeNotice(ctx, engine, auth, refs, rows, roots, disclose); err != nil {
+					if err := databaseChangeNotice(ctx, engine, auth, refs, rows, roots, disclose, arm == prompts.DatabaseIndex); err != nil {
 						return fmt.Errorf("database kick %s topology %d: %w", label, axis, err)
 					}
 				}
@@ -214,7 +214,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 
 // Exercise the same typed root event and recipient projection as a delivered
 // attachment. Both the change item and the current inventory use its binding.
-func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngine, auth hoststate.TurnAuthority, refs []projectroot.RootRef, rows []map[string]any, roots []databaseAxis, disclose bool) error {
+func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngine, auth hoststate.TurnAuthority, refs []projectroot.RootRef, rows []map[string]any, roots []databaseAxis, disclose, index bool) error {
 	kick := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, refs[0].ID)
 	after := kick["after"].([]map[string]any)
 	folderKey := ""
@@ -234,10 +234,16 @@ func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngin
 	if err := checkPythonFolder(rendered, folderKey); err != nil {
 		return err
 	}
+	hasOperand := false
 	for i, root := range roots {
-		if strings.Contains(rendered, root.operand) != (disclose && !root.hidden) {
+		want := 0
+		if disclose && !root.hidden {
+			want = 1
+			hasOperand = true
+		}
+		if strings.Count(rendered, root.operand) != want {
 			return fmt.Errorf("root %d visibility disagrees with attachment", i)
 		}
 	}
-	return nil
+	return checkDatabasePrograms(rendered, roots, disclose, false, false, index && hasOperand)
 }

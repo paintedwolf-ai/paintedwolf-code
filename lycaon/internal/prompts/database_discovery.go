@@ -31,7 +31,7 @@ const (
 // DatabaseTrials lists the variants accepted by the development harness.
 // It is independent of route qualification, which remains opt-in.
 func DatabaseTrials() []DatabaseDiscovery {
-	return []DatabaseDiscovery{DatabaseAbsent, DatabaseUndisclosed, DatabaseNames, DatabasePurpose, DatabaseCompact, DatabaseNoPurpose, DatabaseNoDiscovery, DatabaseNoCoverage, DatabaseWithExample, DatabaseWithScope, DatabaseDirect, DatabaseWorked}
+	return []DatabaseDiscovery{DatabaseAbsent, DatabaseUndisclosed, DatabaseIndex, DatabaseNames, DatabasePurpose, DatabaseCompact, DatabaseNoPurpose, DatabaseNoDiscovery, DatabaseNoCoverage, DatabaseWithExample, DatabaseWithScope, DatabaseDirect, DatabaseWorked}
 }
 
 type databaseRoute struct{ provider, model string }

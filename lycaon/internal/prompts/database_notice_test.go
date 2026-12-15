@@ -12,8 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
-// A live notice can publish each current root's binding but never its
-// optional lesson. Exercise the change list and inventory independently.
+// A live notice can publish each current root's binding and one default
+// discovery call. Exercise the change list and inventory independently.
 // Equal labels do not establish identity across replacement or detach.
 func TestRootNoticesUseCurrentDatabaseBindings(t *testing.T) {
 	plan := toolsurface.Compile([]string{"command", "python"}, nil)
@@ -56,7 +56,7 @@ func TestRootNoticesUseCurrentDatabaseBindings(t *testing.T) {
 								}
 							}
 						} else if arm != prompts.DatabaseAbsent && arm != prompts.DatabaseUndisclosed {
-							expected[ref.Label] = prompts.DatabaseClaim{Operand: c.Operand, Writable: c.Writable}
+							expected[ref.Label] = prompts.DatabaseClaim{Operand: c.Operand, Writable: c.Writable, Index: arm == prompts.DatabaseIndex && len(expected) == 0}
 						}
 						row["database_root_generation"] = int64(42)
 						row["database_candidate"] = c

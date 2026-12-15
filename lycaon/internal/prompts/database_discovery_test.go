@@ -23,7 +23,7 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 	for _, candidate := range prompts.DatabaseTrials() {
 		t.Setenv(prompts.DatabaseTrialEnv, string(candidate))
 		if arm := prompts.DatabaseDiscoveryFor("unqualified", "any"); arm != prompts.DatabaseIndex {
-			t.Fatal("unqualified route taught", arm)
+			t.Fatal("unqualified route ignored the default", arm)
 		}
 	}
 	if !configdir.IsDevelopmentBuild() {
@@ -108,8 +108,8 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 					}
 					continue
 				}
-				if notice != namesNotice {
-					t.Fatalf("%s repeated guidance on change", arm)
+				if (notice != namesNotice) != (arm == prompts.DatabaseIndex) {
+					t.Fatalf("%s wrong discovery on change", arm)
 				}
 				if prev, ok := seen[text]; ok {
 					t.Fatalf("%s collapsed into %s", arm, prev)
