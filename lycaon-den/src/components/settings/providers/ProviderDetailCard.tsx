@@ -36,7 +36,7 @@ import {
   toolCallStateCopy,
   type ProviderCardDraft,
 } from "./provider-form-model.ts";
-import { PROVIDER_ENDPOINT_STYLE, THINKING_CAPABILITY_STATE } from "../../../api/vocab.generated.ts";
+import { PROVIDER_ENDPOINT_STYLE } from "../../../api/vocab.generated.ts";
 
 export type ProviderDetailCardProps = {
   provider: Accessor<ProviderMeta>;
@@ -163,11 +163,11 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         {(failure) => <>{props.renderDiscoveryFailure(provider().id, failure)}</>}
       </Show>
 
-      <Show when={providerToolCallSupport(provider()) !== THINKING_CAPABILITY_STATE.SUPPORTED}>
+      <Show when={providerToolCallSupport(provider()) !== "supported"}>
         <p
           class={["den-settings-hint", {
             "den-settings-warn":
-              providerToolCallSupport(provider()) === THINKING_CAPABILITY_STATE.UNSUPPORTED,
+              providerToolCallSupport(provider()) === "unsupported",
           }]}
           data-testid={`provider-tool-calls-${provider().id}`}
           data-tool-calls={providerToolCallSupport(provider())}
