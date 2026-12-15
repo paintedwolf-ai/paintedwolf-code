@@ -76,11 +76,7 @@ func validateBundledRules(registry *conditions.ConditionRegistry, rulesByPath ma
 }
 
 func denyCode(rule RuleEntry) string {
-	if deny, ok := rule.Then["deny"].(map[string]any); ok {
-		code, _ := deny["code"].(string)
-		return strings.TrimSpace(code)
-	}
-	return ""
+	return strings.TrimSpace(rule.Then.Deny.Code)
 }
 
 // Evaluate runs ordered rules from posture-bound packs, manifest rule paths, then project overlay.
