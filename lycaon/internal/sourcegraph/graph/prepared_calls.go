@@ -113,7 +113,11 @@ func (x *callIndex) detach(ctx context.Context) (*callIndex, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		y.byID[strings.Clone(id)] = &CallResult{TargetID: strings.Clone(r.TargetID), Resolved: detachSites(r.Resolved), Candidates: detachSites(r.Candidates), Ambiguous: r.Ambiguous, Truncated: r.Truncated}
+		detached := *r
+		detached.TargetID = strings.Clone(r.TargetID)
+		detached.Resolved = detachSites(r.Resolved)
+		detached.Candidates = detachSites(r.Candidates)
+		y.byID[strings.Clone(id)] = &detached
 	}
 	return y, ctx.Err()
 }
