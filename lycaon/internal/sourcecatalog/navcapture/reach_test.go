@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -1205,5 +1206,71 @@ func TestLookupReachProgressiveReservePreservesWarmRows(t *testing.T) {
 	full := idx.LookupReach(ctx, req)
 	if !full.Coverage.Complete || full.DistinctFiles != 7 || idx.Stats().Parses-before != 2 {
 		t.Fatalf("without progressive deferral both cold files should complete: %+v", full)
+	}
+}
+
+func TestLateSubscriberReplaysBeforeTailReleasesOnlyIOSlot(t *testing.T) {
+	for _, first := range []string{"A", "B"} {
+		t.Run(first, func(t *testing.T) {
+			root := t.TempDir()
+			for _, name := range []string{"a.go", "b.go"} {
+				writeTestFile(t, root, name, "package p\nfunc F(){ A(); B() }\n")
+			}
+			enter, release := make(chan struct{}), make(chan struct{})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			broker := backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
+				backgroundwork.ResourceCPU: {Total: 2}, backgroundwork.ResourceIO: {Total: 1},
+			})
+			idx := navcapture.NewCaptureIndex(nil, broker, 16, 1<<20)
+			req := navcapture.ReachRequest{
+				Manifest: navcapture.CaptureManifest{ScopeID: "late", ViewID: "v", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
+					pinDiskFile(t, "r", root, "a.go"), pinDiskFile(t, "r", root, "b.go"),
+				}}, Language: "go", TargetNames: []string{first},
+				Analyzer: func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
+					if path == "b.go" {
+						close(enter)
+						select {
+						case <-ctx.Done():
+							return navcapture.FileCapture{}, ctx.Err()
+						case <-release:
+						}
+					}
+					return outlineCaptureAnalyzer(ctx, path, src)
+				},
+			}
+			active := idx.StartPreparation(ctx, req)
+			defer active.Unsubscribe()
+			select {
+			case <-enter:
+			case <-time.After(5 * time.Second):
+				t.Fatal("tail never started")
+			}
+			second := "B"
+			if first == "B" {
+				second = "A"
+			}
+			req.TargetNames = []string{second}
+			late := idx.StartPreparation(ctx, req)
+			defer late.Unsubscribe()
+			deadline, stop := context.WithTimeout(ctx, 5*time.Second)
+			defer stop()
+			for snap := late.Snapshot(); ; {
+				if snap.DistinctSites == 1 && snap.Rows[0].Name == second && !snap.Coverage.Complete {
+					break
+				}
+				next, ok := late.WaitGeneration(deadline, snap.Generation)
+				if !ok {
+					t.Fatalf("late selector failed behind pending I/O: %+v", snap)
+				}
+				snap = next
+			}
+			close(release)
+			<-late.Done()
+			<-active.Done()
+			if !active.Snapshot().Coverage.Complete || !late.Snapshot().Coverage.Complete || idx.Stats().Parses != 2 || idx.Stats().BackgroundBuilds != 1 {
+				t.Fatalf("lost rows or repeated work: %+v", idx.Stats())
+			}
+		})
 	}
 }
