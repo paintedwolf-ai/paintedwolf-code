@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -48,22 +49,6 @@ func (i *credentialIndex) sampleCoverage(rootPath string) repochange.CredentialW
 	return i.coverage(rootPath)
 }
 
-type credentialAwaitTarget struct {
-	epoch     repochange.Epoch
-	credEpoch repochange.Epoch
-}
-
-func snapshotAwaitTarget(rootPath string) credentialAwaitTarget {
-	return credentialAwaitTarget{
-		epoch:     repochange.CurrentEpoch(rootPath),
-		credEpoch: repochange.CurrentCredentialEpoch(rootPath),
-	}
-}
-
-func epochAtLeast(applied, target repochange.Epoch) bool {
-	return target.BootID != "" && applied.BootID == target.BootID && applied.Value >= target.Value
-}
-
 // currentLocked reports whether root is settled and current against both the
 // shared worktree stream and the credential-only boundary stream. Requires i.mu.
 func (i *credentialIndex) currentLocked(root *credentialRoot, cov repochange.CredentialWatchCoverage) bool {
@@ -73,13 +58,86 @@ func (i *credentialIndex) currentLocked(root *credentialRoot, cov repochange.Cre
 		repochange.CredentialEpochCurrent(root.path, root.credEpoch)
 }
 
-// reachedTargetLocked reports whether root has reconciled at least the
-// admission watermark target with valid coverage and no pending full repair.
-// Requires i.mu.
-func (i *credentialIndex) reachedTargetLocked(root *credentialRoot, cov repochange.CredentialWatchCoverage, target credentialAwaitTarget) bool {
-	return root.ready && !root.full && root.err == nil && !root.coverageInvalid(cov, i.now()) &&
-		epochAtLeast(root.epoch, target.epoch) &&
-		epochAtLeast(root.credEpoch, target.credEpoch)
+type pendingIrrelevantProof struct {
+	root            *credentialRoot
+	rootEpoch       repochange.Epoch
+	rootCredEpoch   repochange.Epoch
+	liveShared      repochange.Epoch
+	liveCred        repochange.Epoch
+	structuralPaths []string
+}
+
+// pendingProvenIrrelevantLocked checks whether root is settled locally and every
+// undelivered generation in (root.epoch, liveShared] and (root.credEpoch, liveCred]
+// is contiguously accounted for in the debouncers by changes proven unable to
+// affect credential screening. Content-only changes to non-credential, non-known
+// paths are proven in memory; structural changes to non-credential, non-known
+// paths return structuralPaths to verify via os.Lstat outside i.mu. Requires i.mu.
+func (i *credentialIndex) pendingProvenIrrelevantLocked(root *credentialRoot, cov repochange.CredentialWatchCoverage) (pendingIrrelevantProof, bool) {
+	if !root.ready || root.full || root.err != nil || !root.pending.empty() || !root.credPending.empty() || root.applying || root.coverageInvalid(cov, i.now()) {
+		return pendingIrrelevantProof{}, false
+	}
+	liveShared, sharedChanges, sharedOK := repochange.PendingDebounceChanges(root.path, root.epoch)
+	if !sharedOK {
+		return pendingIrrelevantProof{}, false
+	}
+	liveCred, credChanges, credOK := repochange.PendingCredentialDebounceChanges(root.path, root.credEpoch)
+	if !credOK {
+		return pendingIrrelevantProof{}, false
+	}
+	var structural []string
+	for _, list := range [][]repochange.WorktreeChange{sharedChanges, credChanges} {
+		for _, ch := range list {
+			norm := normalizeBatchRelPath(ch.Path)
+			if norm == "" || norm == "." || isCredentialCandidatePath(norm) || root.hasKnownMatchLocked(norm) {
+				return pendingIrrelevantProof{}, false
+			}
+			switch ch.Kind {
+			case repochange.WorktreeChangeContent:
+			case repochange.WorktreeChangeStructural:
+				structural = append(structural, norm)
+			default:
+				return pendingIrrelevantProof{}, false
+			}
+		}
+	}
+	return pendingIrrelevantProof{
+		root:            root,
+		rootEpoch:       root.epoch,
+		rootCredEpoch:   root.credEpoch,
+		liveShared:      liveShared,
+		liveCred:        liveCred,
+		structuralPaths: structural,
+	}, true
+}
+
+// verifyStructuralIrrelevant checks outside i.mu that each structural path is
+// either absent on disk or a regular file (never a directory or symlink).
+func verifyStructuralIrrelevant(rootPath string, relPaths []string) bool {
+	for _, rel := range relPaths {
+		info, err := os.Lstat(filepath.Join(rootPath, rel))
+		if err != nil {
+			if !os.IsNotExist(err) {
+				return false
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
+}
+
+// proofStillValidLocked confirms no state, coverage, or epoch changed while
+// structural paths were stat'd outside i.mu. Requires i.mu.
+func (i *credentialIndex) proofStillValidLocked(p pendingIrrelevantProof, cov repochange.CredentialWatchCoverage) bool {
+	r := p.root
+	return !r.withdrawn && r.ready && !r.full && r.err == nil && r.pending.empty() && r.credPending.empty() && !r.applying &&
+		!r.coverageInvalid(cov, i.now()) &&
+		r.epoch == p.rootEpoch && r.credEpoch == p.rootCredEpoch &&
+		repochange.CurrentEpoch(r.path) == p.liveShared &&
+		repochange.CurrentCredentialEpoch(r.path) == p.liveCred
 }
 
 // coverageInvalid reports whether root's watcher coverage requires a full

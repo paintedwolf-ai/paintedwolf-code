@@ -103,10 +103,6 @@ func sameCredentialRootDir(left, right string) bool {
 }
 
 func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) (bool, error) {
-	return i.projectCurrentAt(ctx, projectID, nil)
-}
-
-func (i *credentialIndex) projectCurrentAt(ctx context.Context, projectID string, targets map[*credentialRoot]credentialAwaitTarget) (bool, error) {
 	rows, err := i.files.queries.ListProjectRoots(ctx, projectID)
 	if err != nil {
 		return false, err
@@ -165,12 +161,71 @@ func (i *credentialIndex) projectCurrentAt(ctx context.Context, projectID string
 	}
 
 	i.mu.Lock()
+	if _, forgotten := i.forgotten[projectID]; forgotten {
+		i.mu.Unlock()
+		return true, nil
+	}
+	if !i.sameProjectRootsLocked(projectID, checkRoots, sampled, infos) {
+		i.mu.Unlock()
+		return false, nil
+	}
+	var structuralProofs []pendingIrrelevantProof
+	for _, root := range checkRoots {
+		if i.currentLocked(root, covs[root]) {
+			continue
+		}
+		proof, ok := i.pendingProvenIrrelevantLocked(root, covs[root])
+		if !ok {
+			i.mu.Unlock()
+			return false, nil
+		}
+		if len(proof.structuralPaths) > 0 {
+			structuralProofs = append(structuralProofs, proof)
+		}
+	}
+	i.mu.Unlock()
+	if len(structuralProofs) == 0 {
+		return true, nil
+	}
+	for _, proof := range structuralProofs {
+		if !verifyStructuralIrrelevant(proof.root.path, proof.structuralPaths) {
+			return false, nil
+		}
+	}
+	i.mu.Lock()
 	defer i.mu.Unlock()
 	if _, forgotten := i.forgotten[projectID]; forgotten {
 		return true, nil
 	}
-	// Revalidate the full current membership and lifetime set for projectID,
-	// including any roots added or replaced while i.mu was released.
+	if !i.sameProjectRootsLocked(projectID, checkRoots, sampled, infos) {
+		return false, nil
+	}
+	for _, proof := range structuralProofs {
+		if !i.proofStillValidLocked(proof, covs[proof.root]) {
+			return false, nil
+		}
+	}
+	for _, root := range checkRoots {
+		if i.currentLocked(root, covs[root]) {
+			continue
+		}
+		proof, ok := i.pendingProvenIrrelevantLocked(root, covs[root])
+		if !ok {
+			return false, nil
+		}
+		if len(proof.structuralPaths) > 0 && !containsValidProof(structuralProofs, proof) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (i *credentialIndex) sameProjectRootsLocked(
+	projectID string,
+	checkRoots []*credentialRoot,
+	sampled map[string]*credentialRoot,
+	infos map[*credentialRoot]fs.FileInfo,
+) bool {
 	liveCount := 0
 	for key, root := range i.roots {
 		if root.projectID != projectID || root.withdrawn {
@@ -178,26 +233,28 @@ func (i *credentialIndex) projectCurrentAt(ctx context.Context, projectID string
 		}
 		liveCount++
 		if sampled[key] != root {
-			return false, nil
+			return false
 		}
 	}
 	if liveCount != len(checkRoots) {
-		return false, nil
+		return false
 	}
 	for _, root := range checkRoots {
 		if i.roots[root.key()] != root || root.withdrawn || !sameRootFSIdentity(root.fsIdentity, infos[root]) {
-			return false, nil
-		}
-		if targets != nil {
-			target, ok := targets[root]
-			if !ok || !i.reachedTargetLocked(root, covs[root], target) {
-				return false, nil
-			}
-		} else if !i.currentLocked(root, covs[root]) {
-			return false, nil
+			return false
 		}
 	}
-	return true, nil
+	return true
+}
+
+func containsValidProof(verified []pendingIrrelevantProof, candidate pendingIrrelevantProof) bool {
+	for _, p := range verified {
+		if p.root == candidate.root && p.rootEpoch == candidate.rootEpoch && p.rootCredEpoch == candidate.rootCredEpoch &&
+			p.liveShared == candidate.liveShared && p.liveCred == candidate.liveCred {
+			return true
+		}
+	}
+	return false
 }
 
 // admit reconciles the project's attached roots and schedules each stale one.
