@@ -327,7 +327,7 @@ const (
 // recordSourceNavReadDelivery captures typed CT04 read and area observations
 // from one confirmed mapped command source delivery on an attached root.
 func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolcontract.SourcePin, captured []byte, obs evidence.DeliveredSourceObservation) {
-	if run == nil || run.tc.Effects.Out == nil || len(captured) == 0 || len(captured) > sourcenav.MaxRevisionBytes {
+	if run == nil || run.tc.Host.SourceNavDisabled || run.tc.Effects.Out == nil || len(captured) == 0 || len(captured) > sourcenav.MaxRevisionBytes {
 		return
 	}
 	if !strings.HasPrefix(pin.SourceID, "disk:") || strings.TrimSpace(pin.SHA256) == "" {
@@ -356,6 +356,18 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 	buf := make([]byte, len(captured))
 	copy(buf, captured)
 
+	readIdx := len(run.tc.Effects.Out.Facts.SourceNav.Reads)
+	var reusedParsed *guidance.SourceNavParsedUnits
+	for _, prev := range run.tc.Effects.Out.Facts.SourceNav.Reads {
+		if prev.ParsedUnits != nil &&
+			prev.ParsedUnits.RootID == root.ID &&
+			prev.ParsedUnits.ViewID == viewID &&
+			prev.ParsedUnits.Path == rel &&
+			prev.ParsedUnits.Revision == pin.SHA256 {
+			reusedParsed = prev.ParsedUnits
+			break
+		}
+	}
 	run.tc.Effects.Out.Facts.SourceNav.Reads = append(run.tc.Effects.Out.Facts.SourceNav.Reads, guidance.SourceNavReadWindow{
 		RootID:      root.ID,
 		ViewID:      viewID,
@@ -364,18 +376,25 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 		FirstLine:   fact.StartLine,
 		LastLine:    fact.EndLine,
 		SourceBytes: buf,
+		ParsedUnits: reusedParsed,
 	})
 
-	// Bound aggregate producer work across all deliveries in one command
-	// invocation to a single foreground budget rather than 25 ms per window.
-	if run.tc.Effects.Out.Facts.SourceNav.CaptureDeadline.IsZero() {
-		run.tc.Effects.Out.Facts.SourceNav.CaptureDeadline = time.Now().Add(sourcenav.DefaultForegroundBudget)
-	}
-	if time.Now().After(run.tc.Effects.Out.Facts.SourceNav.CaptureDeadline) {
+	// Bound aggregate optional producer work across all deliveries in one
+	// invocation to a single foreground budget, tracking optional work
+	// separately from intervening ordinary command or settlement time.
+	nav := &run.tc.Effects.Out.Facts.SourceNav
+	areaCtx, cancel, ok := optionalNavWorkContext(ctx, nav)
+	if !ok {
 		return
 	}
-	areaCtx, cancel := context.WithDeadline(ctx, run.tc.Effects.Out.Facts.SourceNav.CaptureDeadline)
-	defer cancel()
+	workStart := time.Now()
+	defer func() {
+		nav.CaptureWorkElapsed += time.Since(workStart)
+		if errors.Is(areaCtx.Err(), context.DeadlineExceeded) && nav.CaptureWorkElapsed < sourcenav.DefaultForegroundBudget {
+			nav.CaptureWorkElapsed = sourcenav.DefaultForegroundBudget
+		}
+		cancel()
+	}()
 
 	dirRel := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
 	if dirRel == "" {
@@ -388,7 +407,7 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 	allowRead := func(targetAbs string) bool {
 		return run.tc.CheckPathPolicy(areaCtx, targetAbs, false) == nil
 	}
-	area := collectBoundedAreaRead(areaCtx, areaReadInput{
+	area, parsed := collectBoundedAreaRead(areaCtx, areaReadInput{
 		rootID:            root.ID,
 		viewRoot:          viewRoot,
 		viewID:            viewID,
@@ -398,12 +417,39 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 		firstLine:         fact.StartLine,
 		lastLine:          fact.EndLine,
 		captured:          buf,
+		reusedParsed:      reusedParsed,
 		allowDiskMetadata: allowDiskMetadata,
 		allowRead:         allowRead,
 	})
-	if area.ObservedLines > 0 {
-		run.tc.Effects.Out.Facts.SourceNav.AreaReads = append(run.tc.Effects.Out.Facts.SourceNav.AreaReads, area)
+	if parsed != nil && nav.Reads[readIdx].ParsedUnits == nil {
+		nav.Reads[readIdx].ParsedUnits = parsed
 	}
+	if area.ObservedLines > 0 {
+		nav.AreaReads = append(nav.AreaReads, area)
+	}
+}
+
+func optionalNavWorkContext(ctx context.Context, nav *guidance.SourceNavObservation) (context.Context, context.CancelFunc, bool) {
+	if nav == nil || ctx.Err() != nil {
+		return nil, nil, false
+	}
+	remaining := sourcenav.DefaultForegroundBudget - nav.CaptureWorkElapsed
+	if remaining <= 0 {
+		return nil, nil, false
+	}
+	now := time.Now()
+	if nav.CaptureDeadline.IsZero() {
+		nav.CaptureDeadline = now.Add(remaining)
+	}
+	deadline := now.Add(remaining)
+	if nav.CaptureWorkElapsed == 0 && nav.CaptureDeadline.Before(deadline) {
+		deadline = nav.CaptureDeadline
+	}
+	if !now.Before(deadline) {
+		return nil, nil, false
+	}
+	areaCtx, cancel := context.WithDeadline(ctx, deadline)
+	return areaCtx, cancel, true
 }
 
 type areaReadInput struct {
@@ -416,13 +462,14 @@ type areaReadInput struct {
 	firstLine         int
 	lastLine          int
 	captured          []byte
+	reusedParsed      *guidance.SourceNavParsedUnits
 	allowDiskMetadata bool
 	allowRead         func(absPath string) bool
 }
 
-func collectBoundedAreaRead(ctx context.Context, in areaReadInput) guidance.SourceNavAreaRead {
+func collectBoundedAreaRead(ctx context.Context, in areaReadInput) (guidance.SourceNavAreaRead, *guidance.SourceNavParsedUnits) {
 	if ctx.Err() != nil || in.firstLine < 1 || in.lastLine < in.firstLine {
-		return guidance.SourceNavAreaRead{}
+		return guidance.SourceNavAreaRead{}, nil
 	}
 	observedLines := in.lastLine - in.firstLine + 1
 
@@ -436,7 +483,7 @@ func collectBoundedAreaRead(ctx context.Context, in areaReadInput) guidance.Sour
 			defer func() { _ = rootFS.Close() }()
 			directFiles, directDirs, countsKnown, truncated, samples = collectAuthorizedDirEntries(ctx, rootFS, in.viewRoot, in.dirRel, in.allowRead)
 			if ctx.Err() != nil {
-				return guidance.SourceNavAreaRead{}
+				return guidance.SourceNavAreaRead{}, nil
 			}
 			guides = findNearestGuides(ctx, rootFS, in.viewRoot, in.dirRel, in.allowRead)
 		}
@@ -444,10 +491,16 @@ func collectBoundedAreaRead(ctx context.Context, in areaReadInput) guidance.Sour
 
 	lang := ""
 	var declaredCallables []string
+	var parsed *guidance.SourceNavParsedUnits
 	if g := filekind.GrammarForPath(in.fileRel); g != nil {
 		lang = strings.ToLower(strings.TrimSpace(g.Name))
 		if filekind.IsCallableLanguage(lang) && len(in.captured) > 0 && ctx.Err() == nil {
-			declaredCallables = extractDeclaredCallablesInRange(ctx, in.fileRel, lang, in.captured, in.firstLine, in.lastLine)
+			if in.reusedParsed != nil {
+				declaredCallables = callablesFromParsedUnits(in.reusedParsed.Units, in.firstLine, in.lastLine, lang)
+				parsed = in.reusedParsed
+			} else {
+				declaredCallables, parsed = extractDeclaredCallablesAndUnits(ctx, in, lang)
+			}
 		}
 	}
 
@@ -468,7 +521,7 @@ func collectBoundedAreaRead(ctx context.Context, in areaReadInput) guidance.Sour
 		NearestGuides:     guides,
 		Language:          lang,
 		DeclaredCallables: declaredCallables,
-	}
+	}, parsed
 }
 
 // noSymlinkAncestors verifies that every component of rel under rootFS is a
@@ -563,15 +616,40 @@ func collectAuthorizedDirEntries(
 	return directFiles, directDirs, true, truncated, samples
 }
 
-// extractDeclaredCallablesInRange extracts deduplicated callable declaration
-// names whose source span overlaps the delivered line range [firstLine, lastLine].
-func extractDeclaredCallablesInRange(ctx context.Context, relPath, lang string, src []byte, firstLine, lastLine int) []string {
-	if firstLine < 1 || lastLine < firstLine {
-		return nil
+// extractDeclaredCallablesAndUnits extracts deduplicated callable declaration
+// names overlapping [in.firstLine, in.lastLine] and retains the successful
+// structural parse bound to exact (rootID, viewID, fileRel, revision) identity
+// for reuse by post-invoke SOURCE_READ_CONTEXT evaluation in the same invocation.
+func extractDeclaredCallablesAndUnits(ctx context.Context, in areaReadInput, lang string) ([]string, *guidance.SourceNavParsedUnits) {
+	if in.firstLine < 1 || in.lastLine < in.firstLine {
+		return nil, nil
 	}
-	out := repomap.TagsFromBytes(ctx, relPath, src)
-	if out.Failure != nil || len(out.Callables) == 0 {
-		return nil
+	out := repomap.TagsFromBytes(ctx, in.fileRel, in.captured)
+	if out.Failure != nil || ctx.Err() != nil {
+		return nil, nil
+	}
+	units := make([]guidance.SourceNavStructuralUnit, len(out.Units))
+	for i, u := range out.Units {
+		units[i] = guidance.SourceNavStructuralUnit{
+			Kind:      u.Kind,
+			Name:      u.Name,
+			NameLine:  u.NameLine,
+			FirstLine: u.FirstLine,
+			LastLine:  u.LastLine,
+			StartByte: u.StartByte,
+			EndByte:   u.EndByte,
+			Named:     u.Named,
+		}
+	}
+	parsed := &guidance.SourceNavParsedUnits{
+		RootID:   in.rootID,
+		ViewID:   in.viewID,
+		Path:     in.fileRel,
+		Revision: in.revision,
+		Units:    units,
+	}
+	if len(out.Callables) == 0 {
+		return nil, parsed
 	}
 	seen := make(map[string]struct{}, len(out.Callables))
 	names := make([]string, 0, len(out.Callables))
@@ -579,7 +657,7 @@ func extractDeclaredCallablesInRange(ctx context.Context, relPath, lang string, 
 		if c.FirstLine < 1 || c.LastLine < c.FirstLine {
 			continue
 		}
-		if c.LastLine < firstLine || c.FirstLine > lastLine {
+		if c.LastLine < in.firstLine || c.FirstLine > in.lastLine {
 			continue
 		}
 		norm := filekind.NormalizeIdentifier(lang, c.Name)
@@ -591,6 +669,32 @@ func extractDeclaredCallablesInRange(ctx context.Context, relPath, lang string, 
 		}
 		seen[norm] = struct{}{}
 		names = append(names, c.Name)
+	}
+	return names, parsed
+}
+
+func callablesFromParsedUnits(units []guidance.SourceNavStructuralUnit, firstLine, lastLine int, lang string) []string {
+	if len(units) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(units))
+	var names []string
+	for _, u := range units {
+		if !u.Named || (u.Kind != "function" && u.Kind != "method") {
+			continue
+		}
+		if u.FirstLine < 1 || u.LastLine < u.FirstLine || u.LastLine < firstLine || u.FirstLine > lastLine {
+			continue
+		}
+		norm := filekind.NormalizeIdentifier(lang, u.Name)
+		if norm == "" {
+			continue
+		}
+		if _, dup := seen[norm]; dup {
+			continue
+		}
+		seen[norm] = struct{}{}
+		names = append(names, u.Name)
 	}
 	return names
 }

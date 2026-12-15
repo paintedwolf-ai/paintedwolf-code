@@ -32,29 +32,30 @@ type Projects interface {
 
 // Service binds invocation context to structured session and source facts.
 type Service struct {
-	sessionStore    Sessions
-	transcriptStore Transcript
-	workspace       *sessionscope.Service
-	limits          *limits.Service
-	profiles        *profiles.Service
-	captures        *checkpointcontrol.Capture
-	execution       *execution.Lifetime
-	projects        Projects
-	loopbackProv    tools.LoopbackEndpointObserver
-	SourceLedger    sourceledger.Recorder
-	outsideReads    sourceledger.ChatFileRecorder
-	history         tools.SourceHistory
-	commands        sourceledger.CommandWindowOpener
-	gitMutations    tools.SourceGitMutations
-	observations    *sourceledger.Inventory
-	sourceMutations sourceeffect.Journal
-	checkoutUsage   tools.CheckoutUsageRecorder
-	editorDocuments tools.EditorDocuments
-	CredentialFiles tools.CredentialFiles
-	outputViews     tools.SessionOutputViewRepairer
-	scratchExport   *scratchexport.Service
-	repoProvider    repoinfo.Provider
-	dataDir         string
+	sessionStore      Sessions
+	transcriptStore   Transcript
+	workspace         *sessionscope.Service
+	limits            *limits.Service
+	profiles          *profiles.Service
+	captures          *checkpointcontrol.Capture
+	execution         *execution.Lifetime
+	projects          Projects
+	loopbackProv      tools.LoopbackEndpointObserver
+	SourceLedger      sourceledger.Recorder
+	outsideReads      sourceledger.ChatFileRecorder
+	history           tools.SourceHistory
+	commands          sourceledger.CommandWindowOpener
+	gitMutations      tools.SourceGitMutations
+	observations      *sourceledger.Inventory
+	sourceMutations   sourceeffect.Journal
+	checkoutUsage     tools.CheckoutUsageRecorder
+	editorDocuments   tools.EditorDocuments
+	CredentialFiles   tools.CredentialFiles
+	outputViews       tools.SessionOutputViewRepairer
+	scratchExport     *scratchexport.Service
+	repoProvider      repoinfo.Provider
+	sourceNavDisabled func(ctx context.Context, sessionID string) bool
+	dataDir           string
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionscope.Service, limits *limits.Service, profiles *profiles.Service, captures *checkpointcontrol.Capture, execution *execution.Lifetime) *Service {
@@ -116,3 +117,8 @@ func (m *Service) ScratchExport() *scratchexport.Service {
 	return m.scratchExport
 }
 func (m *Service) SetRepoProvider(provider repoinfo.Provider) { m.repoProvider = provider }
+func (m *Service) SetSourceNavDisabled(fn func(ctx context.Context, sessionID string) bool) {
+	if m != nil {
+		m.sourceNavDisabled = fn
+	}
+}

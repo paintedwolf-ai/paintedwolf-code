@@ -113,6 +113,9 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
 		tctx.Host.SessionScratchExportMetaDir = directories.ExportMeta
 		tctx.Host.SessionOutputViews = m.outputViews
+		if m.sourceNavDisabled != nil {
+			tctx.Host.SourceNavDisabled = m.sourceNavDisabled(ctx, tctx.Identity.SessionID)
+		}
 		if directories.Scratch != "" && directories.ExportMeta != "" {
 			tctx.Host.ScratchExport = m.scratchExport
 			// Always install an explicit write-door authorizer (never nil):

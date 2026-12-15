@@ -97,6 +97,13 @@ type readCandidate struct {
 	unitKey   turnUnitKey
 }
 
+type readParseKey struct {
+	rootID   string
+	viewID   string
+	path     string
+	revision string
+}
+
 func evaluateReadContext(
 	ctx context.Context,
 	in EvaluateInput,
@@ -108,12 +115,13 @@ func evaluateReadContext(
 	}
 	var best readCandidate
 	hasBest := false
+	invParsed := make(map[readParseKey][]repomap.StructuralUnit)
 
 	for _, w := range in.Observation.Reads {
 		if ctx.Err() != nil {
 			return readCandidate{}, false
 		}
-		cand, ok := evaluateReadWindow(ctx, in, w, priorDelivered, claimedReads)
+		cand, ok := evaluateReadWindow(ctx, in, w, priorDelivered, claimedReads, invParsed)
 		if !ok {
 			continue
 		}
@@ -131,6 +139,7 @@ func evaluateReadWindow(
 	w guidance.SourceNavReadWindow,
 	priorDelivered map[turnReadKey]lineSet,
 	claimedReads map[turnUnitKey]struct{},
+	invParsed map[readParseKey][]repomap.StructuralUnit,
 ) (readCandidate, bool) {
 	if w.Clipped || w.FirstLine < 1 || w.LastLine < w.FirstLine {
 		return readCandidate{}, false
@@ -148,12 +157,12 @@ func evaluateReadWindow(
 	}
 	rel := filepath.ToSlash(w.Path)
 
-	out := repomap.TagsFromBytes(ctx, rel, w.SourceBytes)
-	if out.Failure != nil || len(out.Units) == 0 {
+	units, ok := resolveReadWindowUnits(ctx, w, rel, invParsed)
+	if !ok || len(units) == 0 {
 		return readCandidate{}, false
 	}
 
-	unit, ok := selectInnermostUnit(out.Units, w.FirstLine, w.LastLine)
+	unit, ok := selectInnermostUnit(units, w.FirstLine, w.LastLine)
 	if !ok {
 		return readCandidate{}, false
 	}
@@ -223,6 +232,49 @@ func evaluateReadWindow(
 		summary:   summary,
 		unitKey:   unitKey,
 	}, true
+}
+
+func resolveReadWindowUnits(
+	ctx context.Context,
+	w guidance.SourceNavReadWindow,
+	rel string,
+	invParsed map[readParseKey][]repomap.StructuralUnit,
+) ([]repomap.StructuralUnit, bool) {
+	key := readParseKey{rootID: w.RootID, viewID: w.ViewID, path: rel, revision: w.Revision}
+	if units, ok := invParsed[key]; ok {
+		return units, true
+	}
+	if p := w.ParsedUnits; p != nil &&
+		p.RootID == w.RootID &&
+		p.ViewID == w.ViewID &&
+		filepath.ToSlash(p.Path) == rel &&
+		p.Revision == w.Revision &&
+		len(p.Units) > 0 {
+		units := make([]repomap.StructuralUnit, len(p.Units))
+		for i, u := range p.Units {
+			units[i] = repomap.StructuralUnit{
+				Kind:      u.Kind,
+				Name:      u.Name,
+				NameLine:  u.NameLine,
+				FirstLine: u.FirstLine,
+				LastLine:  u.LastLine,
+				StartByte: u.StartByte,
+				EndByte:   u.EndByte,
+				Named:     u.Named,
+			}
+		}
+		invParsed[key] = units
+		return units, true
+	}
+	if ctx.Err() != nil {
+		return nil, false
+	}
+	out := repomap.TagsFromBytes(ctx, rel, w.SourceBytes)
+	if out.Failure != nil || ctx.Err() != nil || len(out.Units) == 0 {
+		return nil, false
+	}
+	invParsed[key] = out.Units
+	return out.Units, true
 }
 
 func selectInnermostUnit(units []repomap.StructuralUnit, firstLine, lastLine int) (repomap.StructuralUnit, bool) {

@@ -37,7 +37,7 @@ func (m *Service) observeSourceNavigation(
 	if svc == nil {
 		return sourcenav.PendingNote{}, false
 	}
-	disabled := m.disabledSourceNavPolicies()
+	disabled := m.disabledSourceNavPolicies(ctx, sess.ID)
 	if disabled[sourcenav.PolicyReadContext] &&
 		disabled[sourcenav.PolicyWriteCalls] &&
 		disabled[sourcenav.PolicyAreaContext] {
@@ -94,16 +94,29 @@ func (m *Service) settleSourceNavigation(pending sourcenav.PendingNote, delivere
 	m.sourceNav.Settle(pending, linesDelivered, noteDelivered)
 }
 
-func (m *Service) disabledSourceNavPolicies() map[string]bool {
+// AllSourceNavDisabled reports whether every optional SOURCE_* policy is
+// disabled for the session's effective rule set.
+func (m *Service) AllSourceNavDisabled(ctx context.Context, sessionID string) bool {
+	disabled := m.disabledSourceNavPolicies(ctx, sessionID)
+	return disabled[sourcenav.PolicyReadContext] &&
+		disabled[sourcenav.PolicyWriteCalls] &&
+		disabled[sourcenav.PolicyAreaContext]
+}
+
+func (m *Service) disabledSourceNavPolicies(ctx context.Context, sessionID string) map[string]bool {
 	out := map[string]bool{
 		sourcenav.PolicyReadContext: true,
 		sourcenav.PolicyWriteCalls:  true,
 		sourcenav.PolicyAreaContext: true,
 	}
-	if m == nil || m.Pipeline == nil || m.Pipeline.Rules() == nil {
+	if m == nil || m.Pipeline == nil {
 		return out
 	}
-	for _, rule := range m.Pipeline.Rules().All() {
+	rules := m.Pipeline.EffectiveRules(ctx, sessionID)
+	if rules == nil {
+		return out
+	}
+	for _, rule := range rules.All() {
 		if _, tracked := out[rule.ID]; tracked && !rule.Disabled {
 			out[rule.ID] = false
 		}

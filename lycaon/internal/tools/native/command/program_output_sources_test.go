@@ -234,7 +234,7 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 	}
 
 	// Only lines 1..5 were delivered (contains Alpha, NOT Beta on lines 9..11).
-	area := collectBoundedAreaRead(ctx, areaReadInput{
+	area, _ := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID:            "r1",
 		viewRoot:          root,
 		viewID:            "primary",
@@ -270,7 +270,7 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 
 	// Overlay isolation: allowDiskMetadata=false must never mix live disk metadata into an overlay
 	// and must mark CountsKnown=false so rendering omits unknown counts instead of printing 0 files.
-	overlayArea := collectBoundedAreaRead(ctx, areaReadInput{
+	overlayArea, _ := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID:            "r1",
 		viewRoot:          root,
 		viewID:            "overlay-branch",
@@ -294,7 +294,7 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 	testutil.FailErr(t, "write outside guide", os.WriteFile(filepath.Join(outside, "nested", "README.md"), []byte("# outside\n"), 0o644))
 	testutil.FailErr(t, "write outside file", os.WriteFile(filepath.Join(outsideNested, "leaked.go"), []byte("package sub\n"), 0o644))
 	testutil.FailErr(t, "symlink ancestor", os.Symlink(filepath.Join(outside, "nested"), filepath.Join(root, "esc")))
-	escArea := collectBoundedAreaRead(ctx, areaReadInput{
+	escArea, _ := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "esc/sub", fileRel: "esc/sub/leaked.go",
 		revision: "rev-esc", firstLine: 1, lastLine: 1, captured: []byte("package sub\n"), allowDiskMetadata: true, allowRead: allowRead,
 	})
@@ -305,7 +305,7 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 	// Expired aggregate deadline must return immediately without work.
 	expiredCtx, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
 	defer cancel()
-	expired := collectBoundedAreaRead(expiredCtx, areaReadInput{
+	expired, _ := collectBoundedAreaRead(expiredCtx, areaReadInput{
 		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/target.go",
 		revision: "rev1", firstLine: 1, lastLine: 5, captured: goSrc, allowDiskMetadata: true, allowRead: allowRead,
 	})
@@ -327,7 +327,7 @@ func TestCollectBoundedAreaReadTruncationAbove256Siblings(t *testing.T) {
 	}
 
 	start := time.Now()
-	area := collectBoundedAreaRead(ctx, areaReadInput{
+	area, _ := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID:            "r1",
 		viewRoot:          root,
 		viewID:            "primary",
@@ -408,19 +408,19 @@ func seedProducerReachFixture(t *testing.T, ctx context.Context) producerReachFi
 	testutil.FailErr(t, "write use.go", os.WriteFile(filepath.Join(callerDir, "use.go"), callerSrc, 0o644))
 	testutil.FailErr(t, "write guide.md", os.WriteFile(filepath.Join(docsDir, "guide.md"), docSrc, 0o644))
 
-	ar1 := collectBoundedAreaRead(ctx, areaReadInput{
+	ar1, _ := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/a.go",
 		revision: "rev-a", firstLine: 1, lastLine: 5, captured: aSrc, allowDiskMetadata: true,
 	})
-	ar2 := collectBoundedAreaRead(ctx, areaReadInput{
+	ar2, _ := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/a.go",
 		revision: "rev-a", firstLine: 3, lastLine: 8, captured: aSrc, allowDiskMetadata: true,
 	})
-	ar3 := collectBoundedAreaRead(ctx, areaReadInput{
+	ar3, _ := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/b.go",
 		revision: "rev-b", firstLine: 1, lastLine: 4, captured: bSrc, allowDiskMetadata: true,
 	})
-	docAR := collectBoundedAreaRead(ctx, areaReadInput{
+	docAR, _ := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "docs", fileRel: "docs/guide.md",
 		revision: "rev-doc", firstLine: 1, lastLine: 4, captured: docSrc, allowDiskMetadata: true,
 	})
@@ -452,7 +452,7 @@ func seedProducerReachFixture(t *testing.T, ctx context.Context) producerReachFi
 
 func assertOverlayUnknownCountsPreserveReach(t *testing.T, ctx context.Context, fx producerReachFixture) {
 	t.Helper()
-	overlayAR := collectBoundedAreaRead(ctx, areaReadInput{
+	overlayAR, _ := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID: "r1", viewRoot: fx.root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/a.go",
 		revision: "rev-a", firstLine: 1, lastLine: 5, captured: fx.aSrc, allowDiskMetadata: false,
 	})
@@ -689,5 +689,104 @@ func TestRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
 	recordSourceNavReadDelivery(policyCtx, otherRun, pin, src, obs)
 	if otherOut.Facts.SourceNav.CaptureDeadline.IsZero() || !otherOut.Facts.SourceNav.CaptureDeadline.After(pinnedDeadline) {
 		t.Fatalf("separate invocation did not receive its own deadline: pinned=%v other=%v", pinnedDeadline, otherOut.Facts.SourceNav.CaptureDeadline)
+	}
+}
+
+func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	root := t.TempDir()
+	var b strings.Builder
+	b.WriteString("package demo\n\nfunc Alpha() {\n")
+	for i := 1; i <= 20; i++ {
+		b.WriteString("\tprintln(1)\n")
+	}
+	b.WriteString("}\n")
+	src := []byte(b.String())
+	srcPath := filepath.Join(root, "alpha.go")
+	testutil.FailErr(t, "write alpha.go", os.WriteFile(srcPath, src, 0o600))
+
+	sum := sha256.Sum256(src)
+	pin := toolcontract.SourcePin{
+		SourceID:       "disk:r1/alpha.go",
+		Revision:       "rev-alpha",
+		Representation: toolcontract.UTF8SourceBytes,
+		SHA256:         hex.EncodeToString(sum[:]),
+		EndByte:        int64(len(src)),
+	}
+	offset := bytes.Index(src, []byte("func Alpha()"))
+	delivered := []byte("func Alpha() {\n\tprintln(1)\n\tprintln(1)\n")
+	mapping := toolcontract.StreamSourceMapping{
+		Source:          pin,
+		SourceStartByte: int64(offset),
+		SourceEndByte:   int64(offset + len(delivered)),
+		OutputStartByte: 0,
+		OutputEndByte:   int64(len(delivered)),
+	}
+	obs, err := evidence.ConfirmDeliveredSource("alpha.go", pin, src, delivered, mapping, "resp-1", "del-1")
+	testutil.FailErr(t, "confirm delivered source", err)
+
+	out := &tools.ToolInvocationOut{}
+	run := &programRun{
+		tc: tools.ToolContext{
+			Source: tools.InvocationSource{
+				Roots:        []projectroot.RootRef{{ID: "r1", Path: root}},
+				ActiveRootID: "r1",
+			},
+			Effects: tools.InvocationEffects{Out: out},
+		},
+	}
+
+	// Warm the Go grammar once outside the 25ms capture budget so isolated -race
+	// runs test the warm parse-reuse path deterministically.
+	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc W() {}\n"))
+
+	recordSourceNavReadDelivery(ctx, run, pin, src, obs)
+	if len(out.Facts.SourceNav.Reads) != 1 || out.Facts.SourceNav.Reads[0].ParsedUnits == nil {
+		t.Fatalf("expected captured read with ParsedUnits, got %+v", out.Facts.SourceNav.Reads)
+	}
+	if out.Facts.SourceNav.CaptureWorkElapsed <= 0 {
+		t.Fatalf("expected positive CaptureWorkElapsed, got %v", out.Facts.SourceNav.CaptureWorkElapsed)
+	}
+	firstParsed := out.Facts.SourceNav.Reads[0].ParsedUnits
+
+	// Second delivery of the same file revision in the same invocation reuses ParsedUnits.
+	recordSourceNavReadDelivery(ctx, run, pin, src, obs)
+	if len(out.Facts.SourceNav.Reads) != 2 || out.Facts.SourceNav.Reads[1].ParsedUnits != firstParsed {
+		t.Fatalf("expected second delivery to reuse ParsedUnits pointer")
+	}
+
+	// Simulate intervening ordinary settlement time past CaptureDeadline:
+	// sourcenav.Service.Prepare still delivers SOURCE_READ_CONTEXT from the reused parse.
+	out.Facts.SourceNav.CaptureDeadline = time.Now().Add(-50 * time.Millisecond)
+	svc := sourcenav.NewService(nil, nil, nil)
+	cand, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
+		SessionID:   "s-e2e",
+		TurnID:      "t1",
+		CallerID:    "coordinator",
+		Observation: out.Facts.SourceNav,
+	})
+	if !ok || !cand.HasNote() || cand.Note.Policy != sourcenav.PolicyReadContext {
+		t.Fatalf("expected SOURCE_READ_CONTEXT from captured parse, got ok=%v cand=%+v", ok, cand)
+	}
+
+	// When all optional SOURCE_* policies are disabled, optional directory and
+	// parsing work must be skipped completely.
+	policyChecked := false
+	policyCtx := tools.WithAgentPolicy(ctx, func(_ context.Context, _ []agentpolicy.Target) error {
+		policyChecked = true
+		return nil
+	})
+	disabledOut := &tools.ToolInvocationOut{}
+	disabledRun := &programRun{tc: run.tc}
+	disabledRun.tc.Host.SourceNavDisabled = true
+	disabledRun.tc.Effects.Out = disabledOut
+	recordSourceNavReadDelivery(policyCtx, disabledRun, pin, src, obs)
+	if policyChecked {
+		t.Fatalf("expected SourceNavDisabled to skip optional directory policy checks")
+	}
+	if !disabledOut.Facts.SourceNav.Empty() || disabledOut.Facts.SourceNav.CaptureWorkElapsed != 0 {
+		t.Fatalf("expected no optional navigation work when disabled, got %+v", disabledOut.Facts.SourceNav)
 	}
 }

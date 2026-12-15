@@ -364,6 +364,9 @@ type InvocationHost struct {
 	RealizationWriteRoots []string
 	// RealizationSockets are AF_UNIX targets from host resources.
 	RealizationSockets []string
+	// SourceNavDisabled is true when every optional SOURCE_* policy is disabled
+	// for the session, allowing producers to skip optional navigation capture work.
+	SourceNavDisabled bool
 }
 
 // InvocationSocket carries socket permits.

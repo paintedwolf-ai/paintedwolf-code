@@ -2,6 +2,30 @@ package guidance
 
 import "time"
 
+// SourceNavStructuralUnit mirrors one parsed structural unit carried within a
+// single invocation so capture and post-invoke evaluation do not re-parse the
+// same authorized file revision twice.
+type SourceNavStructuralUnit struct {
+	Kind      string
+	Name      string
+	NameLine  int
+	FirstLine int
+	LastLine  int
+	StartByte int
+	EndByte   int
+	Named     bool
+}
+
+// SourceNavParsedUnits binds a successful per-invocation parse to the exact
+// authorized (RootID, ViewID, Path, Revision) identity it came from.
+type SourceNavParsedUnits struct {
+	RootID   string
+	ViewID   string
+	Path     string
+	Revision string
+	Units    []SourceNavStructuralUnit
+}
+
 // SourceNavReadWindow describes one exact contiguous source slice delivered to
 // the model from one authorized file revision.
 type SourceNavReadWindow struct {
@@ -13,6 +37,7 @@ type SourceNavReadWindow struct {
 	LastLine    int
 	Clipped     bool
 	SourceBytes []byte
+	ParsedUnits *SourceNavParsedUnits `json:"-"`
 }
 
 // SourceNavCommittedWrite describes one attributable committed source mutation
@@ -58,13 +83,14 @@ type SourceNavAreaRead struct {
 // attribution to one tool call; TurnID and CallerID scope per-turn read unions
 // and deduplication independently of InvocationID.
 type SourceNavObservation struct {
-	InvocationID    string
-	TurnID          string
-	CallerID        string
-	Reads           []SourceNavReadWindow
-	Writes          []SourceNavCommittedWrite
-	AreaReads       []SourceNavAreaRead
-	CaptureDeadline time.Time
+	InvocationID       string
+	TurnID             string
+	CallerID           string
+	Reads              []SourceNavReadWindow
+	Writes             []SourceNavCommittedWrite
+	AreaReads          []SourceNavAreaRead
+	CaptureDeadline    time.Time
+	CaptureWorkElapsed time.Duration
 }
 
 // Empty reports whether no source navigation observations were recorded.
@@ -82,34 +108,45 @@ func earlierDeadline(a, b time.Time) time.Time {
 	return b
 }
 
+func maxDuration(a, b time.Duration) time.Duration {
+	if b > a {
+		return b
+	}
+	return a
+}
+
 // Merge combines observations from staged tool execution and settlement while
 // preserving invocation-scoped facts without duplicating identical invocation IDs
-// and without dropping or extending an earlier capture deadline.
+// and without dropping or extending an earlier capture deadline or elapsed work.
 func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObservation {
 	deadline := earlierDeadline(o.CaptureDeadline, other.CaptureDeadline)
 	if other.Empty() {
 		out := o
 		out.CaptureDeadline = deadline
+		out.CaptureWorkElapsed = maxDuration(o.CaptureWorkElapsed, other.CaptureWorkElapsed)
 		return out
 	}
 	if o.Empty() {
 		out := other
 		out.CaptureDeadline = deadline
+		out.CaptureWorkElapsed = maxDuration(o.CaptureWorkElapsed, other.CaptureWorkElapsed)
 		return out
 	}
 	if o.InvocationID != "" && other.InvocationID != "" && o.InvocationID == other.InvocationID {
 		out := o
 		out.CaptureDeadline = deadline
+		out.CaptureWorkElapsed = maxDuration(o.CaptureWorkElapsed, other.CaptureWorkElapsed)
 		return out
 	}
 	out := SourceNavObservation{
-		InvocationID:    o.InvocationID,
-		TurnID:          o.TurnID,
-		CallerID:        o.CallerID,
-		Reads:           append(append([]SourceNavReadWindow(nil), o.Reads...), other.Reads...),
-		Writes:          append(append([]SourceNavCommittedWrite(nil), o.Writes...), other.Writes...),
-		AreaReads:       append(append([]SourceNavAreaRead(nil), o.AreaReads...), other.AreaReads...),
-		CaptureDeadline: deadline,
+		InvocationID:       o.InvocationID,
+		TurnID:             o.TurnID,
+		CallerID:           o.CallerID,
+		Reads:              append(append([]SourceNavReadWindow(nil), o.Reads...), other.Reads...),
+		Writes:             append(append([]SourceNavCommittedWrite(nil), o.Writes...), other.Writes...),
+		AreaReads:          append(append([]SourceNavAreaRead(nil), o.AreaReads...), other.AreaReads...),
+		CaptureDeadline:    deadline,
+		CaptureWorkElapsed: o.CaptureWorkElapsed + other.CaptureWorkElapsed,
 	}
 	if out.InvocationID == "" {
 		out.InvocationID = other.InvocationID

@@ -192,3 +192,34 @@ func TestSourceNavObservationMergePreservesEarlierDeadline(t *testing.T) {
 		t.Fatalf("equal-invocation merge = %v, want %v", dup.CaptureDeadline, t1)
 	}
 }
+
+func TestSourceNavObservationMergePreservesCaptureWorkElapsed(t *testing.T) {
+	empty := SourceNavObservation{CaptureWorkElapsed: 7 * time.Millisecond}
+	one := SourceNavObservation{
+		InvocationID:       "inv-1",
+		CaptureWorkElapsed: 11 * time.Millisecond,
+		Reads:              []SourceNavReadWindow{{Path: "a.go", FirstLine: 1, LastLine: 5}},
+	}
+	two := SourceNavObservation{
+		InvocationID:       "inv-2",
+		CaptureWorkElapsed: 9 * time.Millisecond,
+		Reads:              []SourceNavReadWindow{{Path: "b.go", FirstLine: 1, LastLine: 5}},
+	}
+	if got := empty.Merge(one).CaptureWorkElapsed; got != 11*time.Millisecond {
+		t.Fatalf("empty.Merge(one) elapsed = %v, want 11ms", got)
+	}
+	if got := one.Merge(empty).CaptureWorkElapsed; got != 11*time.Millisecond {
+		t.Fatalf("one.Merge(empty) elapsed = %v, want 11ms", got)
+	}
+	dup := one.Merge(SourceNavObservation{
+		InvocationID:       "inv-1",
+		CaptureWorkElapsed: 15 * time.Millisecond,
+		Reads:              one.Reads,
+	})
+	if dup.CaptureWorkElapsed != 15*time.Millisecond {
+		t.Fatalf("duplicate-invocation merge elapsed = %v, want 15ms", dup.CaptureWorkElapsed)
+	}
+	if got := one.Merge(two).CaptureWorkElapsed; got != 20*time.Millisecond {
+		t.Fatalf("distinct-invocation merge elapsed = %v, want 20ms", got)
+	}
+}

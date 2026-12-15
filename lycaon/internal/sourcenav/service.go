@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
@@ -118,6 +119,20 @@ func NewService(captures *navcapture.CaptureIndex, manifests ManifestProvider, p
 	}
 }
 
+func (s *Service) deliveredOnlyPending(in EvaluateInput, deliveredReads []deliveredReadRecord) (PendingNote, bool) {
+	if len(deliveredReads) == 0 {
+		return PendingNote{}, false
+	}
+	sessGen, tGen, _, _, _ := s.snapshotState(in)
+	return PendingNote{
+		sessionID:      in.SessionID,
+		turnID:         in.TurnID,
+		sessionGen:     sessGen,
+		turnGen:        tGen,
+		deliveredReads: deliveredReads,
+	}, true
+}
+
 // Prepare evaluates the winning navigation candidate without holding the shared
 // service mutex across parsing, manifest reads, reach queries, or publication.
 // Returns (pending, true) whenever either a winning note or delivered read
@@ -131,20 +146,22 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	if budget <= 0 || budget > DefaultForegroundBudget {
 		budget = DefaultForegroundBudget
 	}
-	evalCtx, cancel := context.WithTimeout(ctx, budget)
+	remaining := budget - in.Observation.CaptureWorkElapsed
+	if remaining <= 0 {
+		return s.deliveredOnlyPending(in, deliveredReads)
+	}
+	now := time.Now()
+	deadline := now.Add(remaining)
+	if in.Observation.CaptureWorkElapsed == 0 && !in.Observation.CaptureDeadline.IsZero() && in.Observation.CaptureDeadline.Before(deadline) {
+		deadline = in.Observation.CaptureDeadline
+	}
+	if !now.Before(deadline) {
+		return s.deliveredOnlyPending(in, deliveredReads)
+	}
+	evalCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	if evalCtx.Err() != nil {
-		if len(deliveredReads) > 0 {
-			sessGen, tGen, _, _, _ := s.snapshotState(in)
-			return PendingNote{
-				sessionID:      in.SessionID,
-				turnID:         in.TurnID,
-				sessionGen:     sessGen,
-				turnGen:        tGen,
-				deliveredReads: deliveredReads,
-			}, true
-		}
-		return PendingNote{}, false
+		return s.deliveredOnlyPending(in, deliveredReads)
 	}
 
 	// Snapshot read/area dedup state and generations briefly; release mutex before I/O or parsing.
