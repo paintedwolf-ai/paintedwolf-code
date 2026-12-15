@@ -523,13 +523,52 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 121}
 		}
 		testutil.FailErr(t, "baseline", awaitCredentials(t.Context(), files))
+		testutil.WaitFor(t, "baseline runner settled idle", func() bool {
+			files.index.mu.Lock()
+			defer files.index.mu.Unlock()
+			r := files.index.roots[credentialRootKey("proj-1", "r1")]
+			return r != nil && !r.running
+		})
+		files.index.mu.Lock()
+		baselineJobSeq := files.index.roots[credentialRootKey("proj-1", "r1")].trace.jobSeq
+		files.index.mu.Unlock()
 
-		// Inject coverage loss during the unlocked structural probe window -> must reject and fail.
-		files.index.onAfterStructuralProbe = func(string) { faulted.Store(true) }
+		// Inject coverage loss during the unlocked structural probe window -> must
+		// start no speculative publication waiter before the probe and fail closed.
+		var probeRan atomic.Bool
+		var probeSawRunning atomic.Bool
+		var probeJobSeq atomic.Uint64
+		files.index.onAfterStructuralProbe = func(string) {
+			files.index.mu.Lock()
+			if r := files.index.roots[credentialRootKey("proj-1", "r1")]; r != nil {
+				probeSawRunning.Store(r.running)
+				probeJobSeq.Store(r.trace.jobSeq)
+			}
+			files.index.mu.Unlock()
+			probeRan.Store(true)
+			faulted.Store(true)
+		}
 		publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
-		err := awaitCredentials(t.Context(), files)
+		guardCtx, guardCancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer guardCancel()
+		err := awaitCredentials(guardCtx, files)
+		if !probeRan.Load() {
+			t.Fatal("structural probe did not execute before admission decision")
+		}
+		if probeSawRunning.Load() || probeJobSeq.Load() != baselineJobSeq {
+			t.Fatalf("speculative runner started before structural probe: running=%v jobSeq=%d baselineJobSeq=%d",
+				probeSawRunning.Load(), probeJobSeq.Load(), baselineJobSeq)
+		}
 		if err == nil || !strings.Contains(err.Error(), "coverage") {
 			t.Fatalf("unlocked-window coverage loss = %v, want coverage error", err)
+		}
+		files.index.mu.Lock()
+		settledJobSeq := files.index.roots[credentialRootKey("proj-1", "r1")].trace.jobSeq
+		settledErr := files.index.roots[credentialRootKey("proj-1", "r1")].err
+		files.index.mu.Unlock()
+		if settledJobSeq <= baselineJobSeq || settledErr == nil {
+			t.Fatalf("failed proof did not schedule repair and settle coverage failure: settledJobSeq=%d baselineJobSeq=%d err=%v",
+				settledJobSeq, baselineJobSeq, settledErr)
 		}
 		files.index.onAfterStructuralProbe = nil
 		restoreDebounce()
