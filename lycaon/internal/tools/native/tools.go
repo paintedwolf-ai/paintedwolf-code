@@ -96,6 +96,8 @@ func captureFileEdit(tctx tools.ToolContext, resolved projectpaths.Resolved, edi
 		recorded.RootID, recorded.Path = resolved.Root.ID, resolved.ScopeRel
 	} else if root, rel, ok := tctx.SourceLocation(resolved.Abs); ok && rel != "" {
 		recorded.RootID, recorded.Path = root.ID, rel
+	} else if checkout, ok := tctx.CheckoutFileLocation(resolved.Abs); ok {
+		recorded.Checkout = &checkout
 	}
 	recordFileEdit(tctx, recorded, edit.before, edit.after)
 }
