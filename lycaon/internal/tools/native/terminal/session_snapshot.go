@@ -105,6 +105,7 @@ func SnapshotHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
+		stateProcess(tctx.Effects.Out, payload.State.Running)
 		out, _ := literaljson.Marshal(payload)
 		return string(out), nil
 	}
