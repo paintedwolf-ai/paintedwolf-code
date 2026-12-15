@@ -284,9 +284,20 @@ func verifyInstructCell(t *testing.T, cell stateCell, view workerstate.View) {
 	f, _ := cell.setup(t)
 	w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "worker", err)
-	receipt, err := f.instruct(t, "instruct-matrix", workerops.Instruction{
+	in := workerops.Instruction{
 		Worker: w.Name, Instructions: "inspect caller",
-	}, f.enqueue("job-next"))
+	}
+	if view.State == workerstate.Closed {
+		// Simulate a turn compiled before the worker closed so the matrix cell
+		// exercises OpInstruct refusal on Closed rather than RoundCheckAbsent.
+		rounds, rErr := f.records.Rounds(t.Context(), f.coord, f.workerID)
+		testutil.FailErr(t, "closed cell rounds", rErr)
+		in.RoundCheck = workerops.RoundCheckExact
+		if len(rounds) > 0 {
+			in.ExpectedRound = rounds[len(rounds)-1].Ordinal
+		}
+	}
+	receipt, err := f.instruct(t, "instruct-matrix", in, f.enqueue("job-next"))
 	if view.Admits(workerstate.OpInstruct) {
 		testutil.FailErr(t, "instruct admitted", err)
 		wantOutcome := workerops.OutcomeStarted

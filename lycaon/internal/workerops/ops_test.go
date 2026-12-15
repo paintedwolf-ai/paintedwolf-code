@@ -155,13 +155,13 @@ func (f *fixture) state(t *testing.T) workerstate.View {
 func (f *fixture) instruct(t *testing.T, opID string, in workerops.Instruction, enqueue workerops.Enqueuer) (workerops.Receipt, error) {
 	t.Helper()
 	if in.RoundCheck == workerops.RoundCheckUnreadable {
-		w, err := f.records.Resolve(t.Context(), f.coord, in.Worker)
-		testutil.FailErr(t, "resolve for observation", err)
-		snap, err := f.svc.Reader.Read(t.Context(), f.coord, w)
-		testutil.FailErr(t, "read for observation", err)
-		in.RoundCheck = workerops.RoundCheckExact
-		if latest, ok := snap.Latest(); ok {
-			in.ExpectedRound = latest.Ordinal
+		aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
+		testutil.FailErr(t, "observe worker roster", err)
+		if expected, ok := aff.ObservedRounds[in.Worker]; ok {
+			in.RoundCheck = workerops.RoundCheckExact
+			in.ExpectedRound = expected
+		} else {
+			in.RoundCheck = workerops.RoundCheckAbsent
 		}
 	}
 	return f.svc.Instruct(t.Context(), f.coord, op(opID), in, enqueue)
