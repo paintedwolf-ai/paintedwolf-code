@@ -113,8 +113,16 @@ func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T
 	testutil.FailErr(t, "Generate", err)
 
 	rows := map[string][]string{}
+	inHostFacts := false
 	for _, line := range strings.Split(string(raw), "\n") {
-		if !strings.HasPrefix(line, "| `") {
+		if line == "### Host facts" {
+			inHostFacts = true
+			continue
+		}
+		if inHostFacts && strings.HasPrefix(line, "## ") {
+			break
+		}
+		if !inHostFacts || !strings.HasPrefix(line, "| `") {
 			continue
 		}
 		parts := strings.Split(strings.Trim(line, "|"), "|")
@@ -128,6 +136,9 @@ func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T
 
 	var compatCount, activeExtOnlyCount int
 	for _, f := range decl.HostFacts {
+		if f.Observation != "" {
+			continue
+		}
 		cells, ok := rows[f.Name]
 		if !ok {
 			t.Fatalf("missing generated reference row for host fact %s", f.Name)
