@@ -262,6 +262,12 @@ func (d *ProgramDispatcher) pathOperation(spec toolcontract.CommandSpecification
 				}
 				path = previous
 			}
+			if spec.Name == "cd" {
+				if abs, managed := projectpaths.DatabasePath(frame, path); managed && abs != "" && abs == projectpaths.DatabaseDir(frame.ToolContext()) {
+					review.PathTargets = []commandprogram.PathTarget{}
+					continue
+				}
+			}
 			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: path})
 		}
 		return NativePrepared{Review: review, Tool: spec.Name, Invoke: func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
@@ -463,6 +469,9 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
+	if err := checkPhysicalTargets(d.paths, request, prepared.Review.PathTargets); err != nil {
+		return d.refuseArgv(ctx, spec, request, err, streams)
+	}
 	prepared.Review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, prepared.Review.PathTargets)
 	if err := d.checkPreparedPolicy(ctx, d.run.tc, spec, mode, request, d.paths.Cwd(), prepared.Review); err != nil {
 		return d.refuseArgv(ctx, spec, request, err, streams)
@@ -496,7 +505,6 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
-	review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, review.PathTargets)
 	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	runStreams := streams
 	runStreams.Error = tracker
@@ -535,6 +543,12 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 			} else {
 				actual, err = operation.Prepare(ctx, frame, d, prepareReq)
 				if err != nil {
+					return toolexecution.PreparedNativeEffect{}, err
+				}
+				if err := checkPhysicalTargets(frame, request, actual.Review.PathTargets); err != nil {
+					if actual.Release != nil {
+						actual.Release()
+					}
 					return toolexecution.PreparedNativeEffect{}, err
 				}
 				actual.Review.OperationID = operationDef.Facts().Identity

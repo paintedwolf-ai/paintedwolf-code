@@ -296,6 +296,8 @@ func TestDatabasePathReview(t *testing.T) {
 	defer d.Close()
 	frame, err := d.Capture(ctx, reg, reg.Scope)
 	testutil.FailErr(t, "frame", err)
+	testutil.FailErr(t, "host namesake", os.Mkdir(filepath.Join(f.Dir, "@db"), 0700))
+	testutil.FailErr(t, "device source", os.WriteFile(filepath.Join(f.Dir, "@db", "root.db"), []byte("@db/root.db\n"), 0600))
 	var launches atomic.Int32
 	for _, ask := range []bool{true, false} {
 		f.Configure = func(tc *tools.ToolContext) {
@@ -303,6 +305,13 @@ func TestDatabasePathReview(t *testing.T) {
 			tc.Source.AskMode = ask
 			tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
 		}
+		// An explicit relative path addresses the ordinary project, even
+		// when a pattern is identical to a registered virtual operand.
+		out := callComposedProgram(t, f, `grep -F '@db/root.db' ./@db/root.db`)
+		if out.Status != 0 || out.Stdout != "@db/root.db\n" {
+			t.Fatalf("ordinary namesake lost: %+v", out)
+		}
+		gate.take()
 		for _, script := range []string{
 			`find "$db/root.db" -type f -name "*.py" -print0 | xargs -0 grep -l "symbol" | head -n 200`,
 			`find "$db" -type f`, `find @db/no.db`, `find "$db"/*.db`,
