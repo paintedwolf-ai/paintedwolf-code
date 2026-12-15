@@ -22,6 +22,7 @@ import (
 
 type guestAuthority struct {
 	revokeAfterLoad, failClose bool
+	namespace, basename        string
 	loaded                     atomic.Bool
 	held                       int64
 	leases                     int
@@ -87,7 +88,14 @@ func runAuthorizedGuest(t *testing.T, dir, code string, h *guestAuthority) *port
 		ReadOnly: true, CallID: "workspace", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: dir}},
 		Databases: func(ctx context.Context, id string) (portablepython.Databases, error) {
-			return portablepython.Databases{Namespace: "db", Order: []string{"src.db", "other.db"}, Roots: map[string]string{"src.db": "private-a", "other.db": "private-b"}, Broker: h, Budget: h, Validate: func(ctx context.Context) error {
+			namespace, basename := h.namespace, h.basename
+			if namespace == "" {
+				namespace = "db"
+			}
+			if basename == "" {
+				basename = "src.db"
+			}
+			return portablepython.Databases{Namespace: namespace, Order: []string{basename, "other.db"}, Roots: map[string]string{basename: "private-a", "other.db": "private-b"}, Broker: h, Budget: h, Validate: func(ctx context.Context) error {
 				if h.revokeAfterLoad && h.loaded.Load() {
 					return errors.New("private-a")
 				}

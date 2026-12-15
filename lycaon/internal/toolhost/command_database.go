@@ -206,13 +206,11 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 			if err != nil {
 				return nil, nil, workspace.ErrUnavailable
 			}
-			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: func(ctx context.Context, path string) (string, func(), error) {
-				revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
-				disk, err := revisions.CaptureSource(ctx, tc, path)
-				return disk.Content, disk.Close, err
-			}}
+			revisions := native.ExecutionRevisions{Boundary: boundary, Memory: memory}
+			capture, closeReads := revisions.InventorySources(tc, rootID)
+			view := &survey.DatabaseView{IdentityValue: graph.Identity{RootID: key, Label: r.Label, SnapshotID: execution, Visibility: scope.Key}, Root: r, Tools: tc, Scope: scope, Catalog: catalog, Boundary: boundary, Memory: memory, Capture: capture}
 			source := graph.NewScopedSource(cache, view, parser, budget, attach)
-			return source, databaseRelease(func() error { err := source.Close(); view.Close(); return err }), nil
+			return source, databaseRelease(func() error { err := source.Close(); view.Close(); closeReads(); return err }), nil
 		}
 		return nil, nil, workspace.ErrUnavailable
 	})

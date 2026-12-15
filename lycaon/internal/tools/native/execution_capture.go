@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -39,6 +40,12 @@ func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.Tool
 	if err != nil {
 		return nil, nil, err
 	}
+	return e.readOpenedBytes(ctx, tc, resolved, file, maximum)
+}
+
+// readOpenedBytes takes ownership of the checked descriptor, including
+// close failures, budget reservation and the content observation.
+func (e ExecutionRevisions) readOpenedBytes(ctx context.Context, tc tools.ToolContext, resolved projectpaths.Resolved, file *os.File, maximum int64) (data []byte, release func(), finalErr error) {
 	if err := e.admitOpenedRead(ctx, tc, resolved, file); err != nil {
 		return nil, nil, err
 	}
@@ -222,4 +229,37 @@ func (b *captureBuffer) Close() {
 		b.release = nil
 	}
 	b.bytes = nil
+}
+
+// InventorySources binds a held read session to exactly one root. The survey
+// owner has pinned its draft inventory separately. Rechecking editor state
+// here would mix a later generation into the published disk snapshot.
+func (e ExecutionRevisions) InventorySources(tc tools.ToolContext, rootID string) (func(context.Context, string) (string, func(), error), func()) {
+	reads := projectpaths.NewReadSession(e.Boundary, tc)
+	return func(ctx context.Context, path string) (string, func(), error) {
+		if err := ctx.Err(); err != nil {
+			return "", nil, err
+		}
+		resolved, err := reads.ResolveChecked(ctx, path)
+		if err != nil {
+			return "", nil, err
+		}
+		if resolved.External || rootID == "" || resolved.Root.ID != rootID || resolved.Abs != path {
+			return "", nil, fs.ErrPermission
+		}
+		file, err := reads.Open(ctx, resolved)
+		if err != nil {
+			return "", nil, err
+		}
+		raw, release, err := e.readOpenedBytes(ctx, tc, resolved, file, sourceview.AccessCommand.MaxBytes())
+		if err != nil {
+			return "", nil, err
+		}
+		revision := publishedSourceRevision(resolved, raw)
+		source, err := e.decodeSource(ctx, tc, resolved, raw, revision, release)
+		if err != nil {
+			return "", nil, err
+		}
+		return source.Content, source.Close, nil
+	}, reads.Close
 }

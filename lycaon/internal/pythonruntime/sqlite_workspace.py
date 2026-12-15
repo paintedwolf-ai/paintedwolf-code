@@ -1,6 +1,7 @@
+# Painted Wolf Code extension to CPython's original sqlite3.dbapi2 above.
 """Managed paths in the bundled CPython sqlite3 package.
 
-The package imports connect here at build time. Ordinary opens always go
+The verified package includes this dispatch at assembly. Ordinary opens always go
 through CPython. Reserved spellings go exclusively through the guest device.
 """
 import base64 as _base64
@@ -26,6 +27,8 @@ def connect(database, *args, **kwargs):
     if name.startswith("file:"):
         from urllib.parse import unquote
         path = unquote(name[5:].split("?", 1)[0].split("#", 1)[0])
+        if path.lower().startswith("//localhost/"):
+            path = path[len("//localhost"):]
         if _reserved.match(path.lstrip("/")):
             raise ProgrammingError("managed databases do not accept URIs")
     if not _reserved.match(name):

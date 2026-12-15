@@ -70,7 +70,11 @@ func (v *DatabaseView) admitsPath(name string) bool {
 	return true
 }
 func (v *DatabaseView) acceptsSource(name string) bool {
-	return v.admitsPath(name) && filekind.LanguageForPath(name) != "" && filekind.GrammarForPath(name) != nil
+	return v.admitsPath(name) && databaseLanguage(name)
+}
+
+func databaseLanguage(name string) bool {
+	return filekind.LanguageForPath(name) != "" && filekind.GrammarForPath(name) != nil
 }
 
 func (v *DatabaseView) capture(ctx context.Context, name string, draft tools.EditorDocumentState) (databaseCapture, error) {
