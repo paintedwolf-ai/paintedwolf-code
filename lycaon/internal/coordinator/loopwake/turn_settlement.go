@@ -453,7 +453,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 	if otherwiseEligible && hasPendingLoopWakes {
 		return UserTurnSettleOnQuiescence
 	}
-	if facts.ReportedBlocker && workerEligible && facts.HasObservedWorkerGeneration && hasGen &&
+	if facts.ReportedBlocker && facts.HasProgressVersion && workerEligible && facts.HasObservedWorkerGeneration && hasGen &&
 		!facts.HasLiveDependency && !facts.ProgressReadUnknown && !hasPendingLoopWakes {
 		return UserTurnReportDelivered
 	}
@@ -464,8 +464,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 		return l.resolveIneligibleTurnComplete(ctx, sessionID, facts, elig, readErr)
 	}
 	if l.Nudges != nil {
-		l.Nudges.resetSettlementContinuations(sessionID)
-		l.Nudges.resetReadRetryAttempts(sessionID)
+		l.Nudges.ResetSettlement(sessionID)
 	}
 	return UserTurnSettled
 }
@@ -504,8 +503,10 @@ func (l *Waits) resolveIneligibleTurnComplete(
 	// Transient or persistent read failure: schedule bounded infrastructure
 	// recovery instead of fabricating idle or silently stalling.
 	if readErr != nil || !elig.Known || facts.ProgressReadUnknown {
-		if l.Nudges != nil && !l.Nudges.HasPendingLoopWakes(sessionID) &&
-			(l.Nudges.Turns.loopDeps().RunPrompt != nil || l.Nudges.loopDeps().OnReadRecoveryExhausted != nil) {
+		if l.Nudges != nil && l.Nudges.HasPendingLoopWakes(sessionID) {
+			return UserTurnSettleOnQuiescence
+		}
+		if l.Nudges != nil && (l.Nudges.Turns.loopDeps().RunPrompt != nil || l.Nudges.loopDeps().OnReadRecoveryExhausted != nil) {
 			cause := readErr
 			if cause == nil && elig.Unknown != nil {
 				cause = elig.Unknown
@@ -513,7 +514,11 @@ func (l *Waits) resolveIneligibleTurnComplete(
 			if cause == nil {
 				cause = fmt.Errorf("settlement state read unknown")
 			}
-			return l.Nudges.retrySettlementRead(ctx, sessionID, newSettlementWake(facts.RunID), cause)
+			if facts.ReportedBlocker {
+				return l.Nudges.RetrySettlementCheck(ctx, sessionID, cause)
+			}
+			pending := newSettlementWake(facts.RunID)
+			return l.Nudges.retrySettlementRead(ctx, sessionID, &pending, cause)
 		}
 		return UserTurnContinues
 	}
@@ -567,8 +572,7 @@ func (l *Waits) installIdleAfterHostSleep(
 		return l.drainAfterIdleRace(ctx, sessionID, facts, elig, "post_register_version_changed")
 	}
 	if l.Nudges != nil {
-		l.Nudges.resetSettlementContinuations(sessionID)
-		l.Nudges.resetReadRetryAttempts(sessionID)
+		l.Nudges.ResetSettlement(sessionID)
 	}
 	return UserTurnSettled
 }

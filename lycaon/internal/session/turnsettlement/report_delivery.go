@@ -56,18 +56,20 @@ func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks Re
 }
 
 func (m *Service) settleReport(ctx context.Context, sess *api.Session, entry deferredTurnSettlement, facts loopwake.TurnSettlementFacts) loopwake.UserTurnContinuation {
-	var deliveryErr error
+	loop := m.runtime.CoordinatorLoop()
 	if m.deliverReport != nil {
 		delivered, err := m.deliverReport(ctx, sess, entry, facts.ProgressSessionID)
 		if delivered {
+			loop.Nudges.ResetSettlement(sess.ID)
 			m.publishIdle(ctx, sess.ID, api.SessionIdleDispositionCompleted, nil)
 			return loopwake.UserTurnReportDelivered
 		}
-		deliveryErr = err
+		if err != nil {
+			return loop.Nudges.RetrySettlementCheck(ctx, sess.ID, err)
+		}
 	}
 	// A stale report cannot settle a later obligation.
 	fresh := m.buildTurnSettlementFacts(ctx, ctx, sess.ID, entry.hostTurn, "", nil)
 	fresh.TurnID = entry.turnID
-	fresh.ProgressReadUnknown = fresh.ProgressReadUnknown || deliveryErr != nil
-	return m.runtime.CoordinatorLoop().Waits.OnTurnComplete(ctx, sess.ID, fresh)
+	return loop.Waits.OnTurnComplete(ctx, sess.ID, fresh)
 }

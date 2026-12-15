@@ -150,7 +150,10 @@ func TestBlockedDeliveryOwnership(t *testing.T) {
 		{name: "direct delivery", rechecks: 1},
 		{name: "consumed phase wake", queued: true, rechecks: 1},
 		{name: "obsolete report", successor: true, before: func(f *deliveryFixture) { f.closeout = "different" }},
-		{name: "earlier run", successor: true, before: func(f *deliveryFixture) { f.report.WorkflowRunID = "prior" }},
+		{name: "earlier run", successor: true, before: func(f *deliveryFixture) {
+			testdbseed.InsertSessionWorkflowRun(f.t, f.store.DB(), "prior", f.sess.ID, string(api.WorkflowRunStatusComplete))
+			f.report.WorkflowRunID = "prior"
+		}},
 		{name: "earlier phase", successor: true, before: (*deliveryFixture).advancePhase},
 		{name: "worker generation advanced", successor: true, before: func(f *deliveryFixture) { f.generation++ }},
 		{name: "open workflow gate", successor: true, rechecks: 1, before: func(f *deliveryFixture) {
@@ -200,25 +203,38 @@ func TestBlockedDeliveryOwnership(t *testing.T) {
 
 func TestBlockedDeliveryReadRecovery(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		fail func(*deliveryFixture)
+		name    string
+		fail    func(*deliveryFixture)
+		recover bool
 	}{
-		{"unknown eligibility", func(f *deliveryFixture) { f.candidate.Status = promptresult.EligibilityStatusUnknown }},
-		{"unreadable workflow gate", func(f *deliveryFixture) { f.gateFailure(errors.New("gate unavailable")) }},
+		{"unknown eligibility", func(f *deliveryFixture) { f.candidate.Status = promptresult.EligibilityStatusUnknown }, false},
+		{"unreadable workflow gate", func(f *deliveryFixture) { f.gateFailure(errors.New("gate unavailable")) }, false},
+		{"eligibility recovered", func(f *deliveryFixture) {
+			f.atCheck = func(f *deliveryFixture) {
+				f.candidate.Status = f.admitted.Status
+				if f.rechecks.Load() == 1 {
+					f.candidate.Status = promptresult.EligibilityStatusUnknown
+				}
+			}
+		}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDeliveryFixture(t)
 			tc.fail(f)
-			f.deps.IsCoordinatorSession = func(context.Context, *api.Session) bool { return false }
 			f.finish(false)
 			loop := f.rt.CoordinatorLoop()
 			testutil.WaitFor(t, "protected report read failure", func() bool {
 				sess, err := f.store.Sessions.Get(t.Context(), f.sess.ID)
-				return err == nil && sess.Status == api.SessionStatusIdle && !loop.Turns.Active(f.sess.ID)
+				return f.successors.Load() > 0 || (err == nil && sess.Status == api.SessionStatusIdle && !loop.Turns.Active(f.sess.ID))
 			})
 			loop.Turns.WaitForAsyncTurns(t.Context())
 			idle := collectIdleEvents(t, f.eventCh)
-			if f.rechecks.Load() <= 1 || f.successors.Load() != 0 || len(idle) != 1 || idle[0].IdleDisposition != api.SessionIdleDispositionTurnError || idle[0].LastMessage == "" {
+			want := api.SessionIdleDispositionTurnError
+			if tc.recover {
+				want = api.SessionIdleDispositionCompleted
+			}
+			if f.rechecks.Load() <= 1 || f.successors.Load() != 0 || len(idle) != 1 || idle[0].IdleDisposition != want ||
+				(!tc.recover && idle[0].LastMessage == "") || f.svc.Pending(f.sess.ID) || loop.Nudges.HasPendingLoopWakes(f.sess.ID) {
 				t.Fatalf("checks=%d prompts=%d idle=%+v", f.rechecks.Load(), f.successors.Load(), idle)
 			}
 		})

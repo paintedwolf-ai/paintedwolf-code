@@ -561,6 +561,7 @@ func (m *Service) buildTurnSettlementFacts(
 		settled := eligibility.AllowsOrdinaryCompletion()
 		facts.OrdinarySettled = &settled
 		facts.SideReply = eligibility.IsSideReply()
+		facts.ReportedBlocker = closeoutID != "" && eligibility.AllowsBlockedReport()
 		facts.HasLiveDependency = eligibility.HasLiveDependency()
 		if eligibility.PendingProgressCount > 0 {
 			facts.OpenRequiredProgress = true
@@ -601,8 +602,7 @@ func (m *Service) buildTurnSettlementFacts(
 	snapVer := int64(v)
 	facts.ProgressVersion = snapVer
 	facts.HasProgressVersion = true
-	facts.ReportedBlocker = closeoutID != "" && eligibility.AllowsBlockedReport() &&
-		eligibility.ProgressVersion == snapVer && snap.HasOpenSteps()
+	facts.ReportedBlocker = facts.ReportedBlocker && eligibility.ProgressVersion == snapVer && snap.HasOpenSteps()
 	if snap.HasOpenSteps() {
 		facts.OpenRequiredProgress = true
 	}

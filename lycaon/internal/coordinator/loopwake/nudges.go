@@ -415,8 +415,14 @@ func (l *Nudges) holdWakeUntilRelease(ctx context.Context, sessionID string, d p
 	q.holdForRelease(d, holdReason)
 }
 func (l *Nudges) notifyLoopQuiescent(ctx context.Context, sessionID string) {
-	if l == nil || (!l.Turns.hostTurnBlocked(ctx, sessionID) && (l.HasPendingLoopWakes(sessionID) || !l.Cycles.workerCycleIdle(ctx, sessionID, ""))) {
+	if l == nil {
 		return
+	}
+	if !l.Turns.hostTurnBlocked(ctx, sessionID) {
+		// An unreadable worker cycle can itself be the reason for the recheck.
+		if l.HasPendingLoopWakes(sessionID) || (!l.takeSettlementCheck(sessionID) && !l.Cycles.workerCycleIdle(ctx, sessionID, "")) {
+			return
+		}
 	}
 	if notify := l.loopDeps().OnLoopQuiescent; notify != nil {
 		notify(ctx, sessionID)
@@ -634,7 +640,7 @@ type settlementContinuationState struct {
 	reported bool
 }
 
-func (l *Nudges) resetSettlementContinuations(sessionID string) {
+func (l *Nudges) ResetSettlement(sessionID string) {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
@@ -643,6 +649,7 @@ func (l *Nudges) resetSettlementContinuations(sessionID string) {
 		q.mu.Lock()
 		q.continuation = settlementContinuationState{}
 		q.mu.Unlock()
+		l.resetReadRetryAttempts(sessionID)
 	}
 }
 
@@ -664,7 +671,7 @@ func (l *Nudges) scheduleSettlementContinuation(
 	pending.queue = q
 	state, reason, err := l.Admission.decision(ctx, sessionID, planContinuation)
 	if reason == api.WakeReasonLookupFailed {
-		return l.retrySettlementRead(ctx, sessionID, pending, err)
+		return l.retrySettlementRead(ctx, sessionID, &pending, err)
 	}
 	pending.raisedAt = l.Waits.nowUTC()
 	q.mu.Lock()
@@ -721,7 +728,7 @@ func (l *Nudges) scheduleSettlementContinuation(
 	return UserTurnSettleOnQuiescence
 }
 
-func (l *Nudges) retrySettlementRead(ctx context.Context, sessionID string, pending pendingLoopWake, err error) UserTurnContinuation {
+func (l *Nudges) retrySettlementRead(ctx context.Context, sessionID string, pending *pendingLoopWake, err error) UserTurnContinuation {
 	switch l.scheduleReadRetry(ctx, sessionID, pending, err, nil) {
 	case readRetryScheduled:
 		return UserTurnSettleOnQuiescence

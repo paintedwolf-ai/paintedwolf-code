@@ -108,6 +108,7 @@ func (q *sessionNudgeQueue) close(reason api.WakeReason) {
 	q.retry.stopped = true
 	q.retry.cancelReason = reason
 	q.retry.armed = false
+	q.retry.recheck = false
 	if q.retry.timer != nil {
 		q.retry.timer.Stop()
 		q.retry.timer = nil
