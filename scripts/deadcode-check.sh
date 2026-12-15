@@ -20,9 +20,11 @@ EXCLUDE_FILE="${GO_DIR}/.deadcode-exclude"
 DEADCODE_VERSION="v0.53.0"
 # Include command and test roots so their helpers remain reachable.
 DEADCODE_PACKAGES=(./cmd/... ./internal/... ./pkg/... ./test/contract/... ./test/security/... ./test/wiring/... ./test/openapi/... ./test/integration/...)
-export GOTOOLCHAIN="$(python3 "${ROOT}/scripts/analysis_tools.py" toolchain)"
+GOTOOLCHAIN="$(python3 "${ROOT}/scripts/analysis_tools.py" toolchain)"
+export GOTOOLCHAIN
 GO_BIN="$(python3 "${ROOT}/scripts/analysis_tools.py" goroot-bin)"
-export PATH="${GO_BIN}:${PATH}"
+PATH="${GO_BIN}:${PATH}"
+export PATH
 export GOMEMLIMIT="${GOMEMLIMIT:-10GiB}"
 mkdir -p "${BIN_DIR}"
 
