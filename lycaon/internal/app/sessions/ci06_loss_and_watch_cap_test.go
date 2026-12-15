@@ -248,10 +248,16 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	files.startCredentialIndex()
 	// Register closeCredentialIndex BEFORE releaseCred so LIFO t.Cleanup always
 	// releases the delivery barrier before shutting down the index on any failure.
-	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+	})
 	t.Cleanup(releaseCred)
 
-	testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
+	initCtx, initCancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer initCancel()
+	testutil.FailErr(t, "initial cold await", awaitCredentials(initCtx, files))
 	testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
 
 	// 1. Write pre-cut value and prove it was ACTUALLY observed into harvest
@@ -263,7 +269,9 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
 		Changes: []repochange.WorktreeChange{{Path: "worktrees/a/deep/.env", Kind: repochange.WorktreeChangeContent}},
 	})
-	testutil.FailErr(t, "await pre-cut observation", awaitCredentials(t.Context(), files))
+	preCutCtx, preCutCancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer preCutCancel()
+	testutil.FailErr(t, "await pre-cut observation", awaitCredentials(preCutCtx, files))
 	observedPreCut := false
 	for _, v := range files.harvest.FileValues("proj-1") {
 		if v.Secret() == preCutSecret {

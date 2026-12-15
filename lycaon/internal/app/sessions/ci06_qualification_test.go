@@ -603,6 +603,7 @@ func setupCI06A4Fixture(t *testing.T, mode ci06ChurnMode) (*programtest.Fixture,
 			}
 			return cov
 		}
+		files.index.register = func(context.Context, string) func() { return func() {} }
 	}
 	files.startCredentialIndex()
 	t.Cleanup(func() {
