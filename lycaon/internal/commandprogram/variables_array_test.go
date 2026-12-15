@@ -98,7 +98,7 @@ func TestVariableProjectionsAdmitOverlapBeforeAllocation(t *testing.T) {
 	defer vars.Close()
 	held := memory.InUse()
 	var refused *toolcontract.ProgramMemoryLimitError
-	if values, _, release, err := vars.environment(t.Context(), nil); !errors.As(err, &refused) || values != nil || release != nil {
+	if values, _, release, err := vars.Environment(t.Context(), nil); !errors.As(err, &refused) || values != nil || release != nil {
 		t.Fatalf("environment projection admission: %q %v", values, err)
 	}
 	release, err := memory.ReserveProgramState(t.Context(), (1<<20)-held.State)
