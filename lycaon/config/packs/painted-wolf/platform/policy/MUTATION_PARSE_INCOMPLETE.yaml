@@ -3,7 +3,7 @@ id: MUTATION_PARSE_INCOMPLETE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.parse_canceled, paintedwolf.parse_config, paintedwolf.parse_elapsed_ms, paintedwolf.parse_errors, paintedwolf.parse_failure, paintedwolf.parse_language, paintedwolf.parse_phase, paintedwolf.parse_reached_bytes, paintedwolf.parse_reason, paintedwolf.parse_source_bytes, paintedwolf.parse_timed_out, paintedwolf.parse_timeout_ms, paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.parse_canceled, paintedwolf.parse_config, paintedwolf.parse_errors, paintedwolf.parse_failure, paintedwolf.parse_language, paintedwolf.parse_phase, paintedwolf.parse_timed_out, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "MUTATION_PARSE_INCOMPLETE"
 effect: block
 x-paintedwolf-category: recoverable
