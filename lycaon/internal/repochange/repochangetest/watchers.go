@@ -4,6 +4,7 @@ package repochangetest
 import (
 	"context"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -124,6 +125,7 @@ func HoldDelivery(t testing.TB, root string) (release func()) {
 func RebindableWatch(t testing.TB) (root string, replace func()) {
 	t.Helper()
 	dir := t.TempDir()
+	Watch(t, dir)
 	binding := filepath.Join(dir, "current")
 	root = filepath.Join(binding, "project")
 	bind := func(name string) {
@@ -131,7 +133,11 @@ func RebindableWatch(t testing.TB) (root string, replace func()) {
 		target := filepath.Join(dir, name)
 		testutil.FailErr(t, "create project", os.MkdirAll(filepath.Join(target, "project"), 0700))
 		testutil.FailErr(t, "bind workspace", os.Symlink(target, binding))
+		// Drain directory creation on the parent stream before observing the
+		// new workspace. Delayed setup events can otherwise look like edits.
+		SettleWatch(t, dir)
 		Watch(t, root)
+		SettleWatch(t, root)
 	}
 	bind("first")
 	epoch := repochange.CurrentEpoch(root)
@@ -145,5 +151,14 @@ func RebindableWatch(t testing.TB) (root string, replace func()) {
 		if !after.Complete || after.Registration() == 0 || watch.SameStream(after) || !repochange.EpochCurrent(root, epoch) {
 			t.Fatalf("replacement did not preserve epoch %v with a different stream: before=%+v after=%+v", epoch, watch, after)
 		}
+	}
+}
+
+// SettleWatch requires the platform barrier and observer delivery. The
+// harness controls cancellation, including tests without a wall deadline.
+func SettleWatch(t testing.TB, root string) {
+	t.Helper()
+	if status := repochange.SettleRootStatus(t.Context(), root, time.Duration(math.MaxInt64)); status != repochange.SettleQuiet {
+		t.Fatalf("settle %q: %v", root, status)
 	}
 }
