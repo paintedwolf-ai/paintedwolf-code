@@ -1579,6 +1579,22 @@ func ApiErrorCodeProjectRemovalUnconfirmedValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeInternalError, ApiErrorCodeHostFault}
 }
 
+// IsProviderTransient reports whether the value is in the provider_transient
+// group: Transient provider availability errors eligible for benchmark retry
+// or classification.
+func (v ApiErrorCode) IsProviderTransient() bool {
+	switch v {
+	case ApiErrorCodeProviderRateLimited, ApiErrorCodeProviderOverloaded, ApiErrorCodeProviderServerError, ApiErrorCodeProviderUnreachable, ApiErrorCodeProviderSilent:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeProviderTransientValues returns the provider_transient group in vocab order.
+func ApiErrorCodeProviderTransientValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeProviderRateLimited, ApiErrorCodeProviderOverloaded, ApiErrorCodeProviderServerError, ApiErrorCodeProviderUnreachable, ApiErrorCodeProviderSilent}
+}
+
 // IsSocketResolution reports whether the value is in the socket_resolution
 // group: Socket resolution failures translated to typed sandbox policy
 // refusals.

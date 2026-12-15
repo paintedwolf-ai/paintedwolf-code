@@ -4681,8 +4681,8 @@ func (v FileBriefingResponse) MarshalJSON() ([]byte, error) {
 
 // FileBriefingSection
 type FileBriefingSection struct {
-	Kind string `json:"kind"`
-	Text string `json:"text"`
+	Kind FileBriefingSectionKind `json:"kind"`
+	Text string                  `json:"text"`
 }
 
 // FileEditPreview
@@ -13580,4 +13580,9 @@ type WorkspacePreparation struct {
 	// Source entries this user could not read, left out of the branch
 	UnreadableEntries int64                      `json:"unreadable_entries,omitempty"`
 	NotClonableReason WorkspaceNotClonableReason `json:"not_clonable_reason,omitempty"`
+}
+
+// GetProjectSourceRawImageMediaTypes lists the binary image formats returned by getProjectSourceRaw.
+func GetProjectSourceRawImageMediaTypes() []string {
+	return []string{"image/avif", "image/bmp", "image/gif", "image/jpeg", "image/png", "image/svg+xml", "image/vnd.microsoft.icon", "image/webp", "image/x-icon"}
 }

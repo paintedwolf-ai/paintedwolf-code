@@ -7328,8 +7328,7 @@ export interface components {
             kind?: string;
         };
         FileBriefingSection: {
-            /** @enum {string} */
-            kind: "purpose" | "structure" | "key_behavior";
+            kind: components["schemas"]["FileBriefingSectionKind"];
             text: string;
         };
         FileBriefingResponse: {
@@ -16541,6 +16540,11 @@ export interface components {
             sha256?: string;
             changed: boolean;
         };
+        /**
+         * @description File briefing sections in presentation order.
+         * @enum {string}
+         */
+        FileBriefingSectionKind: "purpose" | "structure" | "key_behavior";
         /** @description A file whose latest look is still current, with the effects that look covered. */
         SourceSeenFile: {
             /** Format: uuid */
@@ -25040,6 +25044,7 @@ export interface operations {
                     "image/svg+xml": string;
                     "image/bmp": string;
                     "image/x-icon": string;
+                    "image/vnd.microsoft.icon": string;
                     "image/avif": string;
                 };
             };
@@ -35093,6 +35098,7 @@ export type SourceVersionRestoreRequest = components["schemas"]["SourceVersionRe
 export type SourceVersionRestoreResponse = components["schemas"]["SourceVersionRestoreResponse"];
 export type SourceCommitRestoreRequest = components["schemas"]["SourceCommitRestoreRequest"];
 export type SourceCommitRestoreResponse = components["schemas"]["SourceCommitRestoreResponse"];
+export type FileBriefingSectionKind = components["schemas"]["FileBriefingSectionKind"];
 export type SourceSeenFile = components["schemas"]["SourceSeenFile"];
 export type SourceSeenList = components["schemas"]["SourceSeenList"];
 export type SourcePresentationCompletion = components["schemas"]["SourcePresentationCompletion"];

@@ -509,6 +509,13 @@
           "internal_error",
           "host_fault"
         ],
+        "provider_transient": [
+          "provider_rate_limited",
+          "provider_overloaded",
+          "provider_server_error",
+          "provider_unreachable",
+          "provider_silent"
+        ],
         "socket_resolution": [
           "sandbox_socket_path_invalid",
           "sandbox_socket_path_not_found",
@@ -1852,7 +1859,14 @@
         "subtree_cap",
         "walk_budget",
         "unreadable"
-      ]
+      ],
+      "groups": {
+        "budgeted": [
+          "directory_cap",
+          "subtree_cap",
+          "walk_budget"
+        ]
+      }
     },
     "SourceWindowCoverage": {
       "values": [
@@ -2033,6 +2047,10 @@
         "held"
       ],
       "groups": {
+        "contends": [
+          "pending",
+          "running"
+        ],
         "executing": [
           "pending",
           "running"
@@ -2042,8 +2060,27 @@
           "waiting",
           "held"
         ],
+        "started_unsettled": [
+          "running",
+          "waiting"
+        ],
         "terminal": [
           "complete",
+          "failed",
+          "canceled"
+        ],
+        "unleased": [
+          "pending",
+          "waiting",
+          "held"
+        ],
+        "unsettled": [
+          "pending",
+          "running",
+          "waiting",
+          "held"
+        ],
+        "unsuccessful": [
           "failed",
           "canceled"
         ]
