@@ -20,7 +20,8 @@ func TagsFromBytes(ctx context.Context, relHint string, src []byte) FileTagOutco
 	if entry == nil {
 		return FileTagOutcome{Skip: SkipStats{NoGrammar: 1}}
 	}
-	return tagSourceWithGrammar(ctx, relHint, src, *entry, defaultTaggerCache)
+	out, _ := tagSourceWithGrammarTree(ctx, relHint, src, *entry, NavigationFacts, false)
+	return out
 }
 
 // TagsFromBytesWithGrammar returns bounded definition tags for source bytes
@@ -33,5 +34,5 @@ func TagsFromBytesWithGrammar(ctx context.Context, relHint string, src []byte, e
 	if entry == nil {
 		return FileTagOutcome{Skip: SkipStats{NoGrammar: 1}}, nil
 	}
-	return tagSourceWithGrammarTree(ctx, relHint, src, *entry, defaultTaggerCache, true)
+	return tagSourceWithGrammarTree(ctx, relHint, src, *entry, NavigationFacts, true)
 }

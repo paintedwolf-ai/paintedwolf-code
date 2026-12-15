@@ -171,13 +171,8 @@ func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.
 	return tag
 }
 
-func tagSourceWithGrammar(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, cache *taggerCache) FileTagOutcome {
-	outcome, _ := tagSourceWithGrammarTree(ctx, rel, src, entry, cache, false)
-	return outcome
-}
-
-func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, cache *taggerCache, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {
-	parsed := cache.tagWithOptions(ctx, entry, src, NavigationFacts, retainTree)
+func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, scope FactScope, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {
+	parsed := defaultTaggerCache.tagWithOptions(ctx, entry, src, scope, retainTree)
 	if parsed.noTagger {
 		return FileTagOutcome{
 			Language: entry.Name,

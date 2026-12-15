@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/tsparse"
@@ -150,8 +151,12 @@ type taggerSlot struct {
 }
 
 type taggerCache struct {
-	mu sync.RWMutex
-	by map[string]*taggerSlot
+	// Aggregate work by cache, never by input path or file identity.
+	compiled    atomic.Uint64
+	released    atomic.Uint64
+	transferred atomic.Uint64
+	mu          sync.RWMutex
+	by          map[string]*taggerSlot
 }
 
 var defaultTaggerCache = &taggerCache{}
@@ -199,6 +204,9 @@ func (c *taggerCache) tagWithOptions(ctx context.Context, entry grammars.LangEnt
 	defer func() {
 		if result.tree == nil {
 			tree.Release()
+			c.released.Add(1)
+		} else {
+			c.transferred.Add(1)
 		}
 	}()
 	facts, failure := slot.extract(ctx, entry.Name, tree, scope)
@@ -237,6 +245,7 @@ func (c *taggerCache) slot(entry grammars.LangEntry) *taggerSlot {
 		return s
 	}
 	compiled, err := gotreesitter.NewQuery(q, entry.Language())
+	c.compiled.Add(1)
 	if err != nil {
 		s := &taggerSlot{err: err}
 		c.by[entry.Name] = s
