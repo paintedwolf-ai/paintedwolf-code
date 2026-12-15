@@ -174,11 +174,9 @@ var commandStreamTools = map[string]bool{"command": true, "verify": true, "termi
 
 // Path rules include scalar, list, and batch endpoints, and every file a
 // command plan streams to or from.
-func filesForAction(tool string, args map[string]any, targets []hitl.NativePathTarget) []string {
-	if dest, ok := saveAsApprovalTarget(tool, args); ok && len(targets) == 1 && targets[0].Path == dest {
-		return filesFromArgs(tool, args)
-	}
-	if targets != nil {
+func filesForAction(tool string, args map[string]any, targets []hitl.NativePathTarget, operation *toolcontract.BoundOperation, stages []toolcontract.ExecutionStage) []string {
+	// An export on its own cannot replace the tool's ordinary operands.
+	if targets != nil && (tool == "capture_page" || ownsPathTargets(operation, stages)) {
 		return targetFiles(targets)
 	}
 	return filesFromArgs(tool, args)
@@ -260,6 +258,10 @@ func saveAsApprovalTarget(tool string, args map[string]any) (string, bool) {
 	return "", false
 }
 
+func ownsPathTargets(operation *toolcontract.BoundOperation, stages []toolcontract.ExecutionStage) bool {
+	return operation != nil && len(stages) > 0
+}
+
 // Native owners bind path_targets after parsing argv. A caller-supplied
 // argument by the same name cannot replace ordinary file declarations.
 func nativePathTargets(tool string, args map[string]any, tc tools.ToolContext) []hitl.NativePathTarget {
@@ -267,9 +269,12 @@ func nativePathTargets(tool string, args map[string]any, tc tools.ToolContext) [
 		return capturePathTargets(args)
 	}
 	var targets []hitl.NativePathTarget
-	if tc.Invocation.NativeOperation != nil && len(tc.Invocation.NativeStages) != 0 {
+	if ownsPathTargets(tc.Invocation.NativeOperation, tc.Invocation.NativeStages) {
 		if groups, ok := args["path_targets"].(map[string]any); ok {
 			targets = boundPathTargets(groups)
+		}
+		if targets == nil {
+			return nil
 		}
 	}
 	if dest, ok := saveAsApprovalTarget(tool, args); ok {
@@ -357,7 +362,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			EntryTool:           eval.EntryTool,
 			BoundStages:         toolcontract.CloneExecutionStages(eval.BoundStages),
 			Args:                eval.ToolArgs,
-			Files:               append(filesForAction(eval.ToolName, eval.ToolArgs, eval.NativePathTargets), policyWritePaths(confReq)...),
+			Files:               append(filesForAction(eval.ToolName, eval.ToolArgs, eval.NativePathTargets, eval.NativeOperation, eval.BoundStages), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
 			NativePathTargets:   slices.Clone(eval.NativePathTargets),
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),

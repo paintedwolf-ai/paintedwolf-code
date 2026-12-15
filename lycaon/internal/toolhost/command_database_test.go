@@ -11,16 +11,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -207,7 +210,7 @@ func (v databaseCohortView) Validate(ctx context.Context) error               { 
 // A cold command, tag lookup and CT navigation capture must all consume one
 // live tree. Vary the first acquirer; sharing definitions alone isn't enough.
 func TestDatabaseAnalysisCohort(t *testing.T) {
-	for _, leader := range []string{"sql", "structure", "tags"} {
+	for _, leader := range []string{"sql", "navigation", "outline", "tags"} {
 		t.Run(leader, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx := t.Context()
@@ -220,14 +223,22 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				entry := frame.Entries()[0]
 				parser := sourceparse.New()
 				cache := graph.NewCacheWithBudget(nil)
-				t.Cleanup(func() { testutil.FailErr(t, "cache", cache.Close()) })
+				t.Cleanup(func() {
+					testutil.FailErr(t, "cache", cache.Close())
+					if cache.Stats().Bytes != 0 {
+						t.Fatal("live reservations after cohort cleanup")
+					}
+				})
 				limits, err := toolcontract.CatalogProgramMemoryLimits()
 				testutil.FailErr(t, "limits", err)
 				memory, err := toolcontract.NewProgramMemory(limits)
 				testutil.FailErr(t, "memory", err)
 				budget := projectpaths.DatabaseBudget{Memory: memory}
 				id := graph.Identity{RootID: entry.Key, Label: "sample", SnapshotID: "rev", Visibility: "view"}
-				src := []byte("package p\nfunc Run() { next() }\n")
+				src := []byte("// " + leader + " " + filepath.Base(filepath.Dir(dir)) + "\npackage p\nfunc Run() { next() }\n")
+				cold, err := sourcenav.AnalyzeSource(ctx, "sample.go", src)
+				testutil.FailErr(t, "independent navigation", err)
+				solo := fileoutline.AnalyzeDeclarations(ctx, "cold.go", src)
 				release := make(chan struct{})
 				var parses atomic.Int32
 				parent := tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) { parses.Add(1); <-release })
@@ -252,6 +263,7 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				}
 				structureContext := acquire(entry)
 				tagContext := acquire(entry)
+				outlineContext := acquire(entry)
 				peerContext := acquire(frame.Entries()[1])
 				for _, changed := range []string{"root", "revision", "visibility"} {
 					other := id
@@ -271,13 +283,16 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				var result shell.Result
 				var sqlErr, tagErr error
 				var structure repomap.FileTagOutcome
+				var outline fileoutline.Result
+				var navErr error
 				var defs []repomap.DefinitionSpan
 				jobs := map[string]func(){
 					"sql": func() {
 						result, sqlErr = shell.Run(ctx, shell.Invocation{Args: []string{filepath.Join(dir, entry.Name), "SELECT name FROM definitions WHERE name='Run'"}, Stdout: &output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: "one"})
 					},
-					"structure": func() { structure = repomap.TagsFromBytes(structureContext, "sample.go", src) },
-					"tags":      func() { defs, _, _, tagErr = repomap.DefinitionSpans(tagContext, "go", "sample.go", src) },
+					"navigation": func() { structure, navErr = sourcenav.AnalyzeSource(structureContext, "sample.go", src) },
+					"outline":    func() { outline = fileoutline.AnalyzeDeclarations(outlineContext, "sample.go", src) },
+					"tags":       func() { defs, _, _, tagErr = repomap.DefinitionSpans(tagContext, "go", "sample.go", src) },
 				}
 				go jobs[leader]()
 				synctest.Wait()
@@ -288,6 +303,12 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				}
 				synctest.Wait()
 				joined := parses.Load()
+				abandoned, cancel := context.WithCancel(structureContext)
+				var stopped error
+				go func() { _, stopped = sourcenav.AnalyzeSource(abandoned, "sample.go", src) }()
+				synctest.Wait()
+				cancel()
+				synctest.Wait()
 				var peer repomap.FileTagOutcome
 				go func() { peer = repomap.TagsFromBytes(peerContext, "sample.go", src) }()
 				synctest.Wait()
@@ -295,6 +316,10 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				synctest.Wait()
 				testutil.FailErr(t, "sql", sqlErr)
 				testutil.FailErr(t, "tags", tagErr)
+				testutil.FailErr(t, "navigation", navErr)
+				if stopped == nil || !reflect.DeepEqual(cold, structure) || !reflect.DeepEqual(outline.Definitions, solo.Definitions) || !reflect.DeepEqual(defs, solo.Definitions) || outline.Parses == nil || !*outline.Parses || len(outline.Calls) != 0 {
+					t.Fatalf("shared evidence diverged from isolated projections or canceled sibling completed: %v", stopped)
+				}
 				if result.Status != 0 || output.String() != "Run\n" || first != 1 || joined != 1 || parses.Load() != 2 || len(peer.Calls) != 1 || len(defs) != 1 || defs[0].Name != "Run" ||
 					len(structure.Calls) != 1 || structure.Calls[0].Name != "next" || len(structure.Units) == 0 || len(structure.Callables) == 0 {
 					t.Fatalf("parses=%d then %d then %d, SQL %d %q defs=%v facts=%+v", first, joined, parses.Load(), result.Status, &output, defs, structure)

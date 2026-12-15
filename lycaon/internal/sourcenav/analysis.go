@@ -34,7 +34,7 @@ func AnalyzeSource(ctx context.Context, path string, src []byte) (repomap.FileTa
 	}
 	var out repomap.FileTagOutcome
 	err := repomap.BorrowFacts(ctx, *entry, src, repomap.NavigationFacts, func(tree *ts.Tree, facts repomap.TreeFacts) error {
-		if !facts.HasTagger || tree.RootNode() == nil {
+		if !facts.HasTagger || tree.RootNode() == nil || tree.RootNode().HasErrorOrMissing() {
 			return errors.New("unavailable navigation captures")
 		}
 		out = facts.FileTags(path, entry.Name, src)
