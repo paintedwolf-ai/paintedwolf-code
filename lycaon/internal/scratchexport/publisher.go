@@ -197,9 +197,10 @@ func lockOccurrence(hostMetaRoot, sessionID, invocationID string) func() {
 // before readable publication, installs the file via atomic no-replace rename,
 // settles quota once, and preserves the durable intent until outcome recording
 // succeeds.
+//nolint:contextcheck // defensive nil-context fallback at public API boundary
 func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, error) {
 	if ctx == nil {
-		ctx = context.Background() //nolint:contextcheck // defensive nil-context fallback at public API boundary
+		ctx = context.Background()
 	}
 	req.SessionID = strings.TrimSpace(req.SessionID)
 	req.InvocationID = strings.TrimSpace(req.InvocationID)
