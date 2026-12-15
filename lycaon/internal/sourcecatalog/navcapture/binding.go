@@ -28,7 +28,6 @@ type bindingView struct {
 	cache      *graph.Cache
 	parser     *sourceparse.Parser
 	inputBytes int64
-	partial    bool
 }
 
 type bindingContextKey struct{}
@@ -67,9 +66,6 @@ func (v *bindingView) Identity() graph.Identity { return v.id }
 func (v *bindingView) Files(ctx context.Context) ([]graph.File, error) {
 	if err := v.Validate(ctx); err != nil {
 		return nil, err
-	}
-	if v.partial {
-		return v.files, graph.ErrInventoryPartial
 	}
 	return v.files, nil
 }
@@ -157,11 +153,12 @@ func (v *bindingView) close() {
 
 // Detach only the bounded call index. The source, cache, replay inputs and
 // authorization functions never escape the admitted background operation.
-func (v *bindingView) prepare(ctx context.Context, b *snapshotBuild, eligible, excluded int) {
+func (v *bindingView) prepare(ctx context.Context, b *snapshotBuild, eligible int) {
+	// Only the requested language family participates in resolution. Require
+	// every eligible input from the enumerated manifest before publishing.
 	if len(v.inputs) != eligible || eligible == 0 || v.Validate(ctx) != nil || !b.manifest.Authorize(ctx) {
 		return
 	}
-	v.partial = excluded != 0
 	v.source = graph.NewSourceWithBudget(v.cache, v, v, v)
 	if v.source.PrepareCalls(ctx) != nil || v.source.ValidateCalls(ctx, v.id) != nil || !b.manifest.Authorize(ctx) {
 		return

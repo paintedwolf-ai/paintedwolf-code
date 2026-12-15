@@ -16,7 +16,7 @@ import (
 func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 	const decl = "def helper(): return 1\n"
 	const use = "from a import helper as h\ndef run(): return h()\n"
-	for _, mode := range []string{"clear", "root", "scope", "budget"} {
+	for _, mode := range []string{"clear", "root", "scope", "budget", "missing", "incomplete"} {
 		t.Run(mode, func(t *testing.T) {
 			idx := NewCaptureIndex(nil, nil, 0, 0)
 			root := t.TempDir()
@@ -25,6 +25,13 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 				Authorize: func(context.Context) bool { return !revoked.Load() }, BindingCurrent: func() bool { return !stale.Load() },
 				Files: []PinnedFile{{RootID: "r", RootPath: root, Path: "a.py", OverlayBytes: []byte(decl)}, {RootID: "r", RootPath: root, Path: "use.py", OverlayBytes: []byte(use)}}}
 			target := graph.CallTarget{Path: "a.py", Language: "python", Name: "helper", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(decl)))}
+			m.Files = append(m.Files, PinnedFile{RootID: "r", RootPath: root, Path: "unrelated.go", OverlayBytes: []byte("package other")})
+			if mode == "missing" {
+				m.Files = append(m.Files, PinnedFile{RootID: "r", RootPath: root, Path: "missing.py", ReadBytes: func(context.Context) ([]byte, error) { return nil, fmt.Errorf("unavailable pin") }})
+			}
+			if mode == "incomplete" {
+				m.Enumerated = false
+			}
 			req := ReachRequest{Manifest: m, BindCalls: true, Language: "python", TargetNames: []string{"helper"}, Analyzer: func(ctx context.Context, path string, src []byte) (FileCapture, error) {
 				out, used, err := CaptureNavigation(ctx, path, "python", src)
 				if !used || err != nil {
@@ -56,6 +63,12 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 			completed := sub.Snapshot()
 			sub.Unsubscribe()
 			before := idx.Stats()
+			if mode == "missing" || mode == "incomplete" {
+				if completed.Coverage.Complete || idx.PreparedCalls(ctx, req) != nil || idx.preparedBytes != 0 {
+					t.Fatalf("partial inventory published bindings: %+v", completed.Coverage)
+				}
+				return
+			}
 			if before.ActiveBuildBytes != 0 || before.Parses != 2 || !completed.Coverage.Complete {
 				t.Fatalf("incomplete build %+v %+v", before, completed)
 			}

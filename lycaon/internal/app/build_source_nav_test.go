@@ -710,14 +710,12 @@ func assertEndToEndReachReadAndControls(
 			SessionOutputViews: outputViews,
 		},
 	}
-	resolvedReach, err := projectpaths.ResolveRead(t.Context(), nil, ownTC, pointer)
-	testutil.FailErr(t, "authorized ResolveRead of "+pointer, err)
-	reachBytes, err := resolvedReach.ReadBounded(1 << 20)
-	testutil.FailErr(t, "ReadBounded of "+pointer, err)
-	if !strings.Contains(string(reachBytes), "caller/use.go") || !strings.Contains(string(reachBytes), "Alpha") {
-		t.Fatalf("structured read of %s missing expected caller evidence:\n%s", pointer, string(reachBytes))
+	// Binding preparation is asynchronous. Read the published path through
+	// its original session grant until its complete generation arrives.
+	reachBody := waitBoundSelector(t, ownTC, pointer)
+	if !strings.Contains(reachBody, "caller/use.go") || !strings.Contains(reachBody, "Alpha") {
+		t.Fatalf("structured read of %s missing expected caller evidence:\n%s", pointer, reachBody)
 	}
-
 	shellReachPath := "$output/" + strings.TrimPrefix(pointer, "@output/")
 	out2 := callDocumentProgram(t, f, "cd pkg && cat target.go && cat "+shellReachPath)
 	if out2.Status != 0 {
