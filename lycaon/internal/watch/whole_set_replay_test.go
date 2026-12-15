@@ -817,4 +817,86 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 		}
 		testutil.FailErr(t, "CommitCollectBatch opaque shared", CommitCollectBatch(oCtx, oStore, oOwner.SessionID, batchShared.DeliveryID))
 	})
+
+	t.Run("explicit_selection_across_two_watches_admits_shared_decision_and_keeps_local_independent", func(t *testing.T) {
+		sDB, sStore, sOwner, sExp := newWholeSetReplayFixture(t, "select_across_two")
+		sCtx := t.Context()
+		gen0 := bumpWatchParentGen(t, sDB, sOwner.SessionID)
+		sStore.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
+			return WorkerWatchStateSnapshot{HasWorkerCycle: true, AllWorkersIdle: false, ParentGeneration: gen0, HasParentGeneration: true}, nil
+		})
+
+		sDec1, err := sStore.Register(sCtx, RegisterRequest{
+			Owner:      sOwner,
+			Conditions: []awaitstore.Condition{{Kind: "worker_decision_needed"}},
+			Repeat:     true,
+			ExpiresAt:  sExp,
+		})
+		testutil.FailErr(t, "Register select decision watch 1", err)
+		sDec2, err := sStore.Register(sCtx, RegisterRequest{
+			Owner:      sOwner,
+			Conditions: []awaitstore.Condition{{Kind: "worker_decision_needed"}},
+			Repeat:     true,
+			ExpiresAt:  sExp,
+		})
+		testutil.FailErr(t, "Register select decision watch 2", err)
+		sIdle1, err := sStore.Register(sCtx, RegisterRequest{
+			Owner:      sOwner,
+			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+			Repeat:     true,
+			ExpiresAt:  sExp,
+		})
+		testutil.FailErr(t, "Register select idle watch 1", err)
+		sIdle2, err := sStore.Register(sCtx, RegisterRequest{
+			Owner:      sOwner,
+			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+			Repeat:     true,
+			ExpiresAt:  sExp,
+		})
+		testutil.FailErr(t, "Register select idle watch 2", err)
+
+		// Selecting sDec1 admits the shared decision so a subsequent selection on sDec2 retires the duplicate with zero matches.
+		req1 := api.WorkerDecisionRequest{Question: "Approve select deploy?", Options: []string{"yes", "no"}}
+		occ1 := DecisionOccurrenceID("job-sel-1", req1)
+		_, err = sStore.RecordWorkerDecisionOpened(sCtx, sOwner.SessionID, "worker-s", "job-sel-1", req1)
+		testutil.FailErr(t, "RecordWorkerDecisionOpened select ep1", err)
+		sel1, err := sStore.SelectOrPark(sCtx, SelectRequest{Owner: sOwner, Handles: []string{sDec1.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark sDec1 ep1", err)
+		if len(sel1.Matches) != 1 || sel1.Matches[0].OccurrenceID != occ1 || !sel1.Matches[0].SharedPresentation {
+			t.Fatalf("SelectOrPark sDec1 ep1 = %+v, want single shared match %q", sel1.Matches, occ1)
+		}
+		sel2, err := sStore.SelectOrPark(sCtx, SelectRequest{Owner: sOwner, Handles: []string{sDec2.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark sDec2 ep1", err)
+		if len(sel2.Matches) != 0 {
+			t.Fatalf("SelectOrPark sDec2 ep1 after sDec1 admitted = %+v, want 0 duplicate matches", sel2.Matches)
+		}
+
+		// Selecting sIdle1 does not suppress sIdle2 for watch-local all_workers_idle.
+		genIdle := bumpWatchParentGen(t, sDB, sOwner.SessionID)
+		_, err = sStore.RecordWorkerEvent(sCtx, sOwner.SessionID, WorkerWatchEvent{
+			Kind:                "state",
+			AllWorkersIdle:      true,
+			ParentGeneration:    genIdle,
+			HasParentGeneration: true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent select idle", err)
+		selIdleA, err := sStore.SelectOrPark(sCtx, SelectRequest{Owner: sOwner, Handles: []string{sIdle1.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark sIdle1", err)
+		selIdleB, err := sStore.SelectOrPark(sCtx, SelectRequest{Owner: sOwner, Handles: []string{sIdle2.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark sIdle2", err)
+		if len(selIdleA.Matches) != 1 || len(selIdleB.Matches) != 1 {
+			t.Fatalf("SelectOrPark independent idle watches = (%d, %d), want (1, 1)", len(selIdleA.Matches), len(selIdleB.Matches))
+		}
+
+		// A later distinct decision delivers cleanly on sDec2.
+		req2 := api.WorkerDecisionRequest{Question: "Approve select rollback?", Options: []string{"yes", "no"}}
+		occ2 := DecisionOccurrenceID("job-sel-2", req2)
+		_, err = sStore.RecordWorkerDecisionOpened(sCtx, sOwner.SessionID, "worker-s", "job-sel-2", req2)
+		testutil.FailErr(t, "RecordWorkerDecisionOpened select ep2", err)
+		selNext, err := sStore.SelectOrPark(sCtx, SelectRequest{Owner: sOwner, Handles: []string{sDec2.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark sDec2 ep2", err)
+		if len(selNext.Matches) != 1 || selNext.Matches[0].OccurrenceID != occ2 {
+			t.Fatalf("SelectOrPark sDec2 ep2 = %+v, want single match %q", selNext.Matches, occ2)
+		}
+	})
 }
