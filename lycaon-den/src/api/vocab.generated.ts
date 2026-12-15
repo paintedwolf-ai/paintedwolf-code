@@ -135,9 +135,11 @@ import type {
   LogFormat,
   LoopbackHolderKind,
   ManagedFilesState,
+  ManagedSecretDelivery,
   ManagedSecretFormat,
   ManagedSecretOrigin,
   ManagedSecretScope,
+  ManagedSecretUseOutcome,
   McpCheckRowStatus,
   McpCredentialWire,
   McpProviderClass,
@@ -1735,6 +1737,14 @@ export const MANAGED_FILES_STATE = {
   RETAINED: "retained",
 } as const satisfies Record<string, ManagedFilesState>;
 
+export const MANAGED_SECRET_DELIVERY = {
+  PENDING: "pending",
+  NOT_DISPATCHED: "not_dispatched",
+  WITHHELD: "withheld",
+  HANDED_OFF: "handed_off",
+  REDACTED: "redacted",
+} as const satisfies Record<string, ManagedSecretDelivery>;
+
 export const MANAGED_SECRET_FORMAT = {
   BASE64URL: "base64url",
   HEX: "hex",
@@ -1756,6 +1766,14 @@ export const MANAGED_SECRET_SCOPE = {
   CHAT: "chat",
   PROJECT: "project",
 } as const satisfies Record<string, ManagedSecretScope>;
+
+export const MANAGED_SECRET_USE_OUTCOME = {
+  RESOLVED: "resolved",
+  REVOKED: "revoked",
+  AGENT_USE_EXPIRED: "agent_use_expired",
+  UNAVAILABLE: "unavailable",
+  OUT_OF_SCOPE: "out_of_scope",
+} as const satisfies Record<string, ManagedSecretUseOutcome>;
 
 export const MCP_CHECK_ROW_STATUS = {
   HEALTHY: "healthy",
