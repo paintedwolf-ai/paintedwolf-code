@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
@@ -180,7 +181,7 @@ func verifyAnchoredIrrelevantPath(rootHandle *os.Root, rel string) bool {
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return false
 		}
-		next, err := cur.OpenRoot(seg)
+		next, err := cur.OpenRoot(fspath.DirectoryRootPath(seg))
 		if err != nil {
 			return false
 		}

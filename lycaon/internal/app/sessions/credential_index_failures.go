@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
@@ -49,7 +50,7 @@ func (e *credentialOversizeBlocked) ProbeChanged() bool {
 	if e == nil || e.rootPath == "" || e.rel == "" {
 		return false
 	}
-	rootHandle, err := os.OpenRoot(e.rootPath)
+	rootHandle, err := os.OpenRoot(fspath.DirectoryRootPath(e.rootPath))
 	if err != nil {
 		return false
 	}

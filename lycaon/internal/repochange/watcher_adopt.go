@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // maxAdoptedChanges bounds total inspected entries when a new directory tree
@@ -23,7 +25,7 @@ func (w *worktreeWatcher) adoptCreatedTreeWithBoundaries(absDir, relDir string) 
 }
 
 func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]WorktreeChange, int, []adoptedBoundaryDir) {
-	rootHandle, err := os.OpenRoot(w.root)
+	rootHandle, err := os.OpenRoot(fspath.DirectoryRootPath(w.root))
 	if err != nil {
 		return []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, 0, nil
 	}
@@ -48,7 +50,7 @@ func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]Wor
 		// Open through rootHandle strictly after inotify_add_watch so path
 		// traversal stays root-confined and concurrent writes either appear
 		// here or trigger a subsequent kernel event.
-		dirFile, openErr := rootHandle.Open(filepath.FromSlash(cur.rel))
+		dirFile, openErr := rootHandle.OpenFile(filepath.FromSlash(cur.rel), fspath.DirectoryOpenFlags, 0)
 		if openErr != nil {
 			if errors.Is(openErr, os.ErrNotExist) {
 				continue
