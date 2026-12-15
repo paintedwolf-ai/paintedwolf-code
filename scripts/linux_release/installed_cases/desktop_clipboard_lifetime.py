@@ -437,8 +437,8 @@ def _run_clipboard_case(binding: dict, case: str, root: Path, *, verify_replacem
             {"reason": "clipboard-manager-present-in-session", "clipboard_managers": managers},
         )
 
-    canary = f"PW-CLIPBOARD-{uuid.uuid4().hex[:12].upper()}"
-    replacement = f"PW-REPLACEMENT-{uuid.uuid4().hex[:12].upper()}"
+    canary = f"PW-CLIPBOARD-{uuid.uuid4().hex.upper()}"
+    replacement = f"PW-REPLACEMENT-{uuid.uuid4().hex.upper()}"
     observations: dict = {
         "clipboard_managers_detected": managers,
         "canary_length": len(canary),
@@ -492,6 +492,8 @@ def _run_clipboard_case(binding: dict, case: str, root: Path, *, verify_replacem
         # App has now exited cleanly via context manager exit; verify post-exit CLIPBOARD lifetime.
         app.stop()
         assert env is not None
+        if type(app.observations.get("exit_code")) is not int:
+            raise CaseFailed("clipboard owner desktop did not exit")
         post_exit = _read_clipboard(env, xclip_bin, timeout=5.0)
         observations["post_exit_read"] = {
             "returncode": post_exit["returncode"],

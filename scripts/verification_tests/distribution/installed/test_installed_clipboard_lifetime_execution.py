@@ -45,6 +45,7 @@ class _FakeApp:
 
     def stop(self) -> None:
         self.stopped = True
+        self.observations["exit_code"] = 0
 
     def streams(self) -> dict[str, bytes]:
         return {"stdout": b"", "stderr": b""}
@@ -234,6 +235,11 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
         res3, obs3 = self._run_case("no-clipboard-manager", app=_FakeApp(), managers=["copyq"])
         self.assertEqual(res3["status"], "unverified")
         self.assertEqual(obs3["reason"], "clipboard-manager-present-in-session")
+
+        lingering = _FakeApp()
+        lingering.stop = lambda: None
+        refusal, _ = self._run_case("no-clipboard-manager", app=lingering, persist_canary_after_exit=True)
+        self.assertEqual(refusal["status"], "failed")
 
         res4, obs4 = self._run_case("no-clipboard-manager", app=_FakeApp(), persist_canary_after_exit=True)
         self.assertEqual(res4["status"], "unverified")
