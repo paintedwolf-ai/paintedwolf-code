@@ -1,8 +1,6 @@
 import type { SearchHit, SearchHitKind } from "../api/types.ts";
 import { isSearchHitKind } from "../api/vocab-groups.generated.ts";
 
-export type { SearchHitKind } from "../api/types.ts";
-
 /**
  * One family of search results. Each is a Crossbar tab, a section of
  * Everything, and a selector in the Search view, so the three always agree
@@ -18,10 +16,10 @@ export type SearchResultType = {
   emptyLabel: string;
 };
 
-export type SearchHitKindMeta = {
+type SearchHitKindMeta = {
   readonly family: SearchResultTypeId | null;
   readonly label: string;
-  readonly openTarget: "open" | "chat";
+  readonly openTarget: "open" | "chat" | "chat_if_session";
   readonly preview: "none" | "code" | "tool" | "prose";
 };
 
@@ -37,8 +35,8 @@ export const SEARCH_HIT_KIND_META = {
   tool: { family: "evidence", label: "Tool", openTarget: "chat", preview: "tool" },
   web: { family: "evidence", label: "Web", openTarget: "open", preview: "prose" },
   artifact: { family: "evidence", label: "Artifact", openTarget: "open", preview: "prose" },
-  outcome: { family: "evidence", label: "Outcome", openTarget: "open", preview: "prose" },
-  network: { family: "evidence", label: "Network", openTarget: "open", preview: "prose" },
+  outcome: { family: "evidence", label: "Outcome", openTarget: "chat_if_session", preview: "prose" },
+  network: { family: "evidence", label: "Network", openTarget: "chat_if_session", preview: "prose" },
 } as const satisfies Record<SearchHitKind, SearchHitKindMeta>;
 
 export function normalizeSearchHitKind(raw: string): SearchHitKind | undefined {
