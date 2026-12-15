@@ -8,6 +8,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -43,7 +44,7 @@ func stockOutcomes() (*approvaloutcome.Config, error) {
 	if err := config.DecodeYAML(data, &cfg); err != nil {
 		return nil, err
 	}
-	if err := approvaloutcome.ValidateRows(&cfg); err != nil {
+	if err := approvaloutcome.ValidateRows(context.Background(), &cfg); err != nil {
 		return nil, err
 	}
 	return &cfg, nil
