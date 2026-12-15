@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	ts "github.com/odvcencio/gotreesitter"
 )
@@ -36,15 +37,11 @@ func TestNavigationSharesHostAndEmbeddedSyntax(t *testing.T) {
 			src := []byte(tc.source)
 			f := navigationFile(tc.lang, tc.path, src)
 			ctx, done, err := c.BeginProjection(t.Context(), "root", f.Size, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "c.BeginProjection failed", err)
 			defer done()
 			p := New()
 			syn, facts, err := p.ParseNavigation(ctx, f, src)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "p.ParseNavigation failed", err)
 			if p.ParseCount() != tc.parses || len(facts.Calls) == 0 || len(syn.Nodes) == 0 || syn.RetainedBytes() <= (graph.Syntax{}).RetainedBytes() {
 				t.Fatalf("parses=%d calls=%v nodes=%d", p.ParseCount(), facts.Calls, len(syn.Nodes))
 			}
@@ -78,9 +75,7 @@ func TestNavigationRejectsUnadmittedAndIncompleteInput(t *testing.T) {
 			t.Fatal("unreserved parser work")
 		}
 		ctx, done, err := c.BeginProjection(t.Context(), "root", f.Size, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "c.BeginProjection failed", err)
 		syn, facts, err := p.ParseNavigation(ctx, f, src)
 		done()
 		if err == nil || len(syn.Nodes) > 0 || facts.HasTagger || len(facts.Calls) > 0 {
@@ -116,9 +111,7 @@ func TestOverlappingNavigationChecksChildHealth(t *testing.T) {
 					cache := graph.NewCacheWithBudget(nil)
 					defer cache.Close()
 					ctx, release, err := cache.BeginProjection(owner, "root", file.Size, nil)
-					if err != nil {
-						t.Fatal(err)
-					}
+					testutil.FailErr(t, "cache.BeginProjection failed", err)
 					defer release()
 					entry := filekind.GrammarForPath(file.Path)
 					var navErr, projectionErr error
