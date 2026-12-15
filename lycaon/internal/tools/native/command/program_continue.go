@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -29,6 +31,14 @@ type RunningProgramResult struct {
 
 func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time) (string, error) {
 	run := e.run
+	pendingDest := strings.TrimSpace(run.tc.Execution.PendingSaveAs)
+	var pendingPersistErr error
+	if pendingDest != "" {
+		if persistErr := r.persistPendingVerifySaveAs(run); persistErr != nil {
+			pendingPersistErr = persistErr
+			run.tc.Execution.PendingSaveAs = ""
+		}
+	}
 	handle, stamped, err := r.startProgramJob(ctx, e, ending, startedAt, nil)
 	if err != nil {
 		if !errors.Is(err, errProgramOutputDetached) {
@@ -40,7 +50,6 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 		}
 		return "", err
 	}
-	_ = r.persistPendingVerifySaveAs(run)
 	e.call.detach()
 	if out := e.callTC.Effects.Out; out != nil {
 		out.MergeChild(run.tc.Effects.Out.TakeCommitted(), tools.MergeProgram)
@@ -55,7 +64,14 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 		}
 		out.Facts = tools.ApplyRefusalFacts(out.Facts, stamped)
 	}
-	return r.runningProgramResult(ctx, e, handle)
+	running, err := r.runningProgramResult(ctx, e, handle)
+	if err != nil {
+		return "", err
+	}
+	if pendingPersistErr != nil {
+		running = scratchexport.AttachExportFailure(running, pendingDest, pendingPersistErr)
+	}
+	return running, nil
 }
 
 // errProgramOutputDetached reports a job that started but could not take over
@@ -100,10 +116,14 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 				}
 				<-ending.done
 				r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
-				if content, contentErr := ending.content(); contentErr == nil {
-					_ = r.settlePendingVerifySaveAs(context.WithoutCancel(ctx), run, content)
+				var settledSaveAs string
+				if content, contentErr := ending.content(); contentErr == nil && strings.TrimSpace(run.tc.Execution.PendingSaveAs) != "" {
+					settledSaveAs = r.settlePendingVerifySaveAs(context.WithoutCancel(ctx), run, content)
 				}
 				settled := ending.jobResult(run)
+				if settledSaveAs != "" && settled.ProgramReceipt != nil {
+					settled.ProgramReceipt.SaveAsResponse = settledSaveAs
+				}
 				if delivery != nil {
 					settled.ExitAlreadyObserved = !<-delivery
 				}

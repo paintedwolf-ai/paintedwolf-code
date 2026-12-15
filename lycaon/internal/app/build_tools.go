@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
@@ -418,6 +419,13 @@ func (b *serveBuilder) wireMCP() error {
 				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
 				ScratchExport:     b.sessions.Manager.ToolContext.ScratchExport(),
 				ScratchExportDirs: b.existingScratchExportDirectories,
+				AuthorizeScratchWrite: func(authCtx context.Context, sessionID string, _ scratchexport.Destination) error {
+					sess, sessErr := b.storage.Sessions.Sessions.Get(authCtx, sessionID)
+					if sessErr != nil || sess == nil || sess.Mode == wire.SessionModeAsk {
+						return scratchexport.ErrWriteNotAuthorized
+					}
+					return nil
+				},
 			}); err != nil {
 				return err
 			}

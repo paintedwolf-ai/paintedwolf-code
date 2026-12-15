@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -206,6 +208,14 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	}
 	run := e.run
 	programID := run.root.Identity.ProgramID
+	pendingDest := strings.TrimSpace(run.tc.Execution.PendingSaveAs)
+	var pendingPersistErr error
+	if pendingDest != "" {
+		if err := r.persistPendingVerifySaveAs(run); err != nil {
+			pendingPersistErr = err
+			run.tc.Execution.PendingSaveAs = ""
+		}
+	}
 	reason := run.source
 	var wakeUntil time.Time
 	claim := e.park.claimProgram
@@ -228,9 +238,6 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 			slog.WarnContext(callCtx, "command program stays in the foreground", "program_id", programID, "error", err)
 		}
 		return "", false, false
-	}
-	if err := r.persistPendingVerifySaveAs(run); err != nil {
-		slog.WarnContext(callCtx, "persist pending verify save_as failed", "program_id", programID, "error", err)
 	}
 	e.call.detach()
 	settleCtx := context.WithoutCancel(callCtx)
@@ -259,7 +266,11 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	if err != nil {
 		return "", false, false
 	}
-	return string(content), true, false
+	out := string(content)
+	if pendingPersistErr != nil {
+		out = scratchexport.AttachExportFailure(out, pendingDest, pendingPersistErr)
+	}
+	return out, true, false
 }
 
 // interruptProgram stops a parked program at its waiting statement and
@@ -375,7 +386,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	}
 	result := string(content)
 	if projection.ParentTool == "verify" && projection.Program.State == "completed" {
-		result = r.settlePendingVerifySaveAsByProgramID(ctx, sessionID, programID, result)
+		result = r.settlePendingVerifySaveAsByProgramID(ctx, sessionID, programID, projection.Program.ParentReceiptID, result)
 	}
 	return result, nil
 }

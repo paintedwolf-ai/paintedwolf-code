@@ -77,10 +77,11 @@ type ProgramRuntime struct {
 	// Clock times program waits; nil is the system clock.
 	Clock commandprogram.Clock
 	// Effects records the file edits a program makes after its call returns.
-	Effects           tools.ProgramEffectSink
-	PostTool          func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
-	ScratchExport     *scratchexport.Service
-	ScratchExportDirs func(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error)
+	Effects               tools.ProgramEffectSink
+	PostTool              func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
+	ScratchExport         *scratchexport.Service
+	ScratchExportDirs     func(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error)
+	AuthorizeScratchWrite func(ctx context.Context, sessionID string, dest scratchexport.Destination) error
 	PathRefusals   PathRefusalReviewer
 	SourceRuns     SourceRunRecorder
 	FailureTracker *CommandFailureTracker

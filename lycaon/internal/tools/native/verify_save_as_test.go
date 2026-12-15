@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -383,6 +384,9 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	adapter := invocation.NewScratchExportOutcomeAdapter(outcomeStore)
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), adapter)
 
+	var authAllowed atomic.Bool
+	authAllowed.Store(true)
+
 	parking := &testVerifyParking{}
 	f.Runtime.Parking = parking
 	f.Runtime.ParkThreshold = 15 * time.Millisecond
@@ -393,25 +397,40 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		}
 		return "", "", false, nil
 	}
+	f.Runtime.AuthorizeScratchWrite = func(_ context.Context, sessionID string, _ scratchexport.Destination) error {
+		if sessionID != f.Session || !authAllowed.Load() {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		return nil
+	}
 
 	verifyTool := &native.VerifyTool{Programs: f.Runtime}
-	invokeVerify := func(args map[string]any) (string, string, error) {
+	invokeVerifyWithMeta := func(args map[string]any, useMetaDir string) (string, string, error) {
 		var capturedInvID string
 		out, err := f.Invoke(t, ctx, "verify", args, func(runCtx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
 			capturedInvID = tc.Invocation.ID
 			tc.Host.SessionScratchDir = scratchDir
-			tc.Host.SessionScratchExportMetaDir = metaDir
+			tc.Host.SessionScratchExportMetaDir = useMetaDir
 			tc.Host.ScratchExport = svc
 			tc.Host.MaxToolSpillBytes = 64 << 20
-			tc.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error { return nil }
+			tc.Host.AuthorizeScratchWrite = func(_ context.Context, _ scratchexport.Destination) error {
+				if !authAllowed.Load() {
+					return scratchexport.ErrWriteNotAuthorized
+				}
+				return nil
+			}
 			return verifyTool.Run(runCtx, callArgs, tc)
 		})
 		return out, capturedInvID, err
 	}
+	invokeVerify := func(args map[string]any) (string, string, error) {
+		return invokeVerifyWithMeta(args, metaDir)
+	}
 
-	// 1. Normal VerifyTool.Run parks past ParkThreshold, persists pending metadata
-	// BEFORE relinquishing control, publishes ONCE on settleParked, and replays
-	// idempotently on restart ReceiptResult / LookupReplay.
+	// 1. Normal VerifyTool.Run parks past ParkThreshold, persists genuinely
+	// authorized pending metadata BEFORE relinquishing control, publishes ONCE
+	// on settleParked, and preserves the exact first bounded response across
+	// duplicate ReceiptResult and restart!
 	parkedRaw, invID1, err := invokeVerify(map[string]any{
 		"command":        "sleep 0.2 && echo verify-parked-ok",
 		"save_as":        "verify-parked.json",
@@ -445,6 +464,25 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		t.Fatalf("unexpected verify custody: %+v", assess1)
 	}
 
+	// Duplicate ReceiptResult calls against the genuinely persisted pending record
+	// MUST return the exact first bounded response (NOT a bare program result!).
+	receiptOut1, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDoc.ProgramID)
+	testutil.FailErr(t, "ReceiptResult 1 on parked verify", err)
+	receiptOut2, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDoc.ProgramID)
+	testutil.FailErr(t, "ReceiptResult 2 on parked verify", err)
+	if receiptOut1 != settled1 || receiptOut2 != settled1 {
+		t.Fatalf("duplicate ReceiptResult lost first bounded response:\nsettled: %s\nrec1:    %s\nrec2:    %s", settled1, receiptOut1, receiptOut2)
+	}
+
+	// Revoked/read-only authority at restart fails closed without exposing raw host paths!
+	authAllowed.Store(false)
+	revokedOut, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDoc.ProgramID)
+	testutil.FailErr(t, "ReceiptResult with revoked authority", err)
+	if !strings.Contains(revokedOut, `"SCRATCH_EXPORT_WRITE_DENIED"`) || strings.Contains(revokedOut, scratchDir) || strings.Contains(revokedOut, metaDir) {
+		t.Fatalf("revoked authority must fail closed without leaking host paths: %s", revokedOut)
+	}
+	authAllowed.Store(true)
+
 	// Restart replay via fresh OutcomeStore returns the exact settled response.
 	freshSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), invocation.NewScratchExportOutcomeAdapter(invocation.NewOutcomeStore(f.Database, dataDir)))
 	_, replayed1, found1, err := freshSvc.LookupReplay(ctx, f.Session, invID1, scratchDir, metaDir, "verify-parked.json", func(context.Context, scratchexport.Destination) error { return nil })
@@ -454,8 +492,8 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	}
 
 	// 2. Late publication failure on parked verify settlement surfaces visibly
-	// alongside the completed operation outcome (never silently discarded) and
-	// preserves the pre-existing file!
+	// alongside the completed operation outcome AND stays preserved across
+	// duplicate ReceiptResult calls!
 	parkedRaw2, _, err := invokeVerify(map[string]any{
 		"command":        "sleep 0.25 && echo verify-late-collision",
 		"save_as":        "verify-collision.json",
@@ -465,6 +503,8 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	if !strings.Contains(parkedRaw2, `"parked"`) {
 		t.Fatalf("expected parked response for collision test, got: %s", parkedRaw2)
 	}
+	var parkedDoc2 command.ParkedProgramResult
+	testutil.FailErr(t, "unmarshal parked collision", json.Unmarshal([]byte(parkedRaw2), &parkedDoc2))
 	// Create collision AFTER verify parked, BEFORE it completes!
 	testutil.FailErr(t, "seed late collision", os.WriteFile(filepath.Join(scratchDir, "verify-collision.json"), []byte("preexisting"), 0o600))
 	lease2 := parking.lastLease()
@@ -472,44 +512,49 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	if !strings.Contains(settled2, `"export_error"`) || !strings.Contains(settled2, `"SCRATCH_EXPORT_EXISTS"`) || !strings.Contains(settled2, `"operation_completed":true`) {
 		t.Fatalf("late settlement failure must be visible alongside completed outcome: %s", settled2)
 	}
+	if strings.Contains(settled2, scratchDir) || strings.Contains(settled2, metaDir) {
+		t.Fatalf("late settlement diagnostic leaked raw host path: %s", settled2)
+	}
 	stillThere, err := os.ReadFile(filepath.Join(scratchDir, "verify-collision.json"))
 	testutil.FailErr(t, "read pre-existing collision file", err)
 	if string(stillThere) != "preexisting" {
 		t.Fatalf("late collision clobbered pre-existing file: %q", string(stillThere))
 	}
+	// Duplicate ReceiptResult preserves the exact late export_error response!
+	dupCollisionOut, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDoc2.ProgramID)
+	testutil.FailErr(t, "duplicate ReceiptResult after late collision", err)
+	if dupCollisionOut != settled2 {
+		t.Fatalf("duplicate ReceiptResult lost late export_error:\ngot:  %s\nwant: %s", dupCollisionOut, settled2)
+	}
 
-	// 3. Restart recovery via ProgramRuntime.ReceiptResult settles persisted
-	// pending-verify metadata ONCE and replays idempotently on duplicate calls.
-	syncRaw, syncInvID, err := invokeVerify(map[string]any{
-		"command": "echo verify-restart-ok",
-	})
-	testutil.FailErr(t, "synchronous verify for restart receipt", err)
-	var syncOutcome command.ProgramOutcome
-	testutil.FailErr(t, "unmarshal sync verify", json.Unmarshal([]byte(syncRaw), &syncOutcome))
-	pendingDoc, err := json.Marshal(map[string]any{
+	// 3. Mismatched occurrence identity in persisted pending record fails closed!
+	tamperedPath := filepath.Join(metaDir, "pending-verify", parkedDoc.ProgramID+".json")
+	tamperedRaw, err := json.Marshal(map[string]any{
 		"session_id":    f.Session,
-		"invocation_id": syncInvID,
-		"program_id":    syncOutcome.ProgramID,
-		"dest_rel":      "verify-restart.json",
-		"scratch_dir":   scratchDir,
-		"meta_dir":      metaDir,
+		"invocation_id": "wrong-occurrence-id",
+		"program_id":    parkedDoc.ProgramID,
+		"dest_rel":      "verify-parked.json",
 	})
-	testutil.FailErr(t, "marshal pending-verify record", err)
-	testutil.FailErr(t, "mkdir pending-verify", os.MkdirAll(filepath.Join(metaDir, "pending-verify"), 0o700))
-	testutil.FailErr(t, "write pending-verify record", os.WriteFile(filepath.Join(metaDir, "pending-verify", syncOutcome.ProgramID+".json"), pendingDoc, 0o600))
+	testutil.FailErr(t, "marshal tampered pending record", err)
+	testutil.FailErr(t, "write tampered pending record", os.WriteFile(tamperedPath, tamperedRaw, 0o600))
+	mismatchOut, err := f.Runtime.ReceiptResult(ctx, f.Session, parkedDoc.ProgramID)
+	testutil.FailErr(t, "ReceiptResult with mismatched occurrence", err)
+	if !strings.Contains(mismatchOut, `"SCRATCH_EXPORT_WRITE_DENIED"`) {
+		t.Fatalf("mismatched occurrence must fail closed: %s", mismatchOut)
+	}
 
-	receiptOut1, err := f.Runtime.ReceiptResult(ctx, f.Session, syncOutcome.ProgramID)
-	testutil.FailErr(t, "ReceiptResult restart settlement", err)
-	if !strings.Contains(receiptOut1, `"@scratch/verify-restart.json"`) || !strings.Contains(receiptOut1, `"complete":true`) {
-		t.Fatalf("ReceiptResult did not settle pending verify save_as: %s", receiptOut1)
-	}
-	if _, statErr := os.Stat(filepath.Join(scratchDir, "verify-restart.json")); statErr != nil {
-		t.Fatalf("verify-restart.json not created by ReceiptResult: %v", statErr)
-	}
-	// Duplicate ReceiptResult call must succeed without re-publishing or erroring.
-	receiptOut2, err := f.Runtime.ReceiptResult(ctx, f.Session, syncOutcome.ProgramID)
-	testutil.FailErr(t, "duplicate ReceiptResult", err)
-	if !strings.Contains(receiptOut2, syncOutcome.ProgramID) {
-		t.Fatalf("duplicate ReceiptResult lost program outcome: %s", receiptOut2)
+	// 4. Interrupted persistence of pending record BEFORE relinquishing control:
+	// surfaces export_error visibly on the parked response without promising
+	// pending export or leaking raw host paths!
+	blockedMeta := filepath.Join(t.TempDir(), "not-a-dir")
+	testutil.FailErr(t, "create blocking file for metaDir", os.WriteFile(blockedMeta, []byte("block"), 0o600))
+	parkedFailRaw, _, err := invokeVerifyWithMeta(map[string]any{
+		"command":        "sleep 0.15 && echo verify-persist-fail",
+		"save_as":        "verify-persist-fail.json",
+		"until_complete": true,
+	}, blockedMeta)
+	testutil.FailErr(t, "VerifyTool.Run with unwritable metaDir", err)
+	if !strings.Contains(parkedFailRaw, `"export_error"`) || strings.Contains(parkedFailRaw, blockedMeta) || strings.Contains(parkedFailRaw, scratchDir) {
+		t.Fatalf("interrupted pending persistence must attach safe export_error without leaking host paths: %s", parkedFailRaw)
 	}
 }
