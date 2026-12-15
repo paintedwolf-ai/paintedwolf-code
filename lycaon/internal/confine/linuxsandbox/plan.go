@@ -52,11 +52,6 @@ const (
 	NamespaceIPC   = "ipc"
 )
 
-// NamespaceKinds lists every namespace the helper creates.
-func NamespaceKinds() []string {
-	return []string{NamespaceUser, NamespaceMount, NamespacePID, NamespaceNet, NamespaceIPC}
-}
-
 // Steps Attest.Omit may name.
 const (
 	OmitLandlock = "landlock"

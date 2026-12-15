@@ -1,11 +1,16 @@
+//go:build linux
+
 package linuxbus
 
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"reflect"
 	"sync/atomic"
 	"time"
 
@@ -97,4 +102,25 @@ func connectCredentialUpstream(ctx context.Context, socket net.Conn, signals dbu
 		return fail(err)
 	}
 	return bus, guid, nil
+}
+
+func writeCredentialMessage(writer io.Writer, message *dbus.Message, serial uint32) error {
+	if credentialValueHasFD(reflect.ValueOf(message.Body)) {
+		return fmt.Errorf("credential IPC cannot encode file descriptors")
+	}
+	var encoded bytes.Buffer
+	if err := message.EncodeTo(&encoded, binary.LittleEndian); err != nil {
+		return err
+	}
+	if encoded.Len() > credentialMessageBytes || serial == 0 {
+		return errCredentialWireLimit
+	}
+	// Message's serial is private to godbus; this is the serial field of its
+	// validated wire header, independent of the caller's reply serial.
+	binary.LittleEndian.PutUint32(encoded.Bytes()[8:12], serial)
+	n, err := writer.Write(encoded.Bytes())
+	if err == nil && n != encoded.Len() {
+		return io.ErrShortWrite
+	}
+	return err
 }

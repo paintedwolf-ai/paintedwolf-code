@@ -1,8 +1,11 @@
+//go:build linux
+
 package linuxbus
 
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/godbus/dbus/v5"
@@ -181,4 +184,37 @@ func (p *credentialProxy) recordResources(owner string, path dbus.ObjectPath, ro
 		p.objects[credentialObject{owner, object}] = kind
 	}
 	return nil
+}
+
+func (p CredentialReadPolicy) admitsService(name string) bool {
+	for _, service := range p.Services {
+		if service.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (s CredentialService) includesPath(path dbus.ObjectPath) bool {
+	if !path.IsValid() {
+		return false
+	}
+	for _, root := range s.Paths {
+		if string(path) == root || strings.HasPrefix(string(path), root+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func (s CredentialService) method(path dbus.ObjectPath, iface, name, signature string) (CredentialMethod, bool) {
+	if !s.includesPath(path) {
+		return CredentialMethod{}, false
+	}
+	for _, method := range s.Interfaces[iface].Methods {
+		if method.Name == name && slices.Contains(method.Signatures, signature) {
+			return method, true
+		}
+	}
+	return CredentialMethod{}, false
 }
