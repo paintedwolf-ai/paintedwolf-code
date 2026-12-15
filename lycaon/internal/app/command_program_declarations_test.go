@@ -58,7 +58,9 @@ func TestProgramDeclarationsReadThePersonsDraft(t *testing.T) {
 				tc.Identity.Agent = prompts.CoordinatorProfileID
 				tc.Source.Roots[0].Variable = registry.work.Roots[0].Variable
 				tc.Host.Databases = frame
-				tc.Source.ReadOnly = true
+				tc.Source.AskMode, tc.Source.ReadOnly = true, true
+				tc.Turn.TurnSurfaceID = "observe_investigate"
+				tc.Turn.TurnOfferedToolNames = []string{"command"}
 				tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return workspace.ErrUnavailable }
 			}
 			run := func(source string, allow bool) string {
