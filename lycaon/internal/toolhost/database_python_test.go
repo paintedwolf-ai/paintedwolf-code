@@ -109,6 +109,7 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 		}
 		return out
 	}
+	t.Run("reference-guest", func(t *testing.T) { verifyCallerGuest(t, reader, run) })
 	pointer := prompt()
 	if pointer == "" {
 		t.Fatal("no verified Python pointer")

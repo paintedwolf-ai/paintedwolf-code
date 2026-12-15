@@ -3,6 +3,7 @@ package sourceparse
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -36,7 +37,7 @@ func TestDetachedCallsPreserveExactSitesAcrossLifetimes(t *testing.T) {
 		{"p.js", "function helper(){return 0}\nfunction f(){helper(); return helper()}\n"},
 	} {
 		for _, partial := range []bool{false, true} {
-			t.Run(tc.path, func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s/partial=%t", tc.path, partial), func(t *testing.T) {
 				v := &pinnedCapture{workspace: workspace{tc.path: tc.source}, partial: partial}
 				id := v.Identity()
 				target := targetFromCapture(t, v.workspace, tc.path, "helper")
@@ -52,14 +53,20 @@ func TestDetachedCallsPreserveExactSitesAcrossLifetimes(t *testing.T) {
 				testutil.FailErr(t, "prepare", s.PrepareCalls(ctx))
 				cold, err := s.LookupCalls(ctx, id, target, 2)
 				testutil.FailErr(t, "cold", err)
-				if len(cold.Resolved) != 2 || cold.Complete && partial {
+				// A missing Go file can introduce a conflicting package-level
+				// helper. Python and JavaScript have file-local declarations.
+				wantCount := 2
+				if partial && target.Language == "go" {
+					wantCount = 0
+				}
+				if len(cold.Resolved) != wantCount || cold.TargetID == "" || partial && (cold.Complete || cold.Reason != "partial_analysis") {
 					t.Fatalf("missing or overclaimed sites: %+v", cold)
 				}
-				for i, want := range []int{strings.Index(tc.source, "helper();"), strings.LastIndex(tc.source, "helper()")} {
+				for i, site := range cold.Resolved {
+					want := []int{strings.Index(tc.source, "helper();"), strings.LastIndex(tc.source, "helper()")}[i]
 					if want < 0 {
 						want = strings.Index(tc.source, "helper()\n")
 					}
-					site := cold.Resolved[i]
 					if site.Path != tc.path || site.StartByte != want || site.EndByte != want+len("helper()") {
 						t.Fatalf("wrong byte range %+v want %d", site, want)
 					}
@@ -89,6 +96,12 @@ func TestDetachedCallsPreserveExactSitesAcrossLifetimes(t *testing.T) {
 					testutil.FailErr(t, "warm", err)
 					if !reflect.DeepEqual(got, cold) {
 						t.Fatalf("changed answer %+v want %+v", got, cold)
+					}
+					if wantCount == 0 {
+						if got.Complete || got.Truncated || got.Reason != "partial_analysis" {
+							t.Fatalf("authoritative absence for incomplete package: %+v", got)
+						}
+						continue
 					}
 					got.Resolved[0].Path = "mutated"
 					one, err := warm.LookupCalls(ctx, id, target, 1, live)

@@ -109,7 +109,7 @@ export function SessionDatabasesPanel(props: Props) {
       </DenButton>
       <Show when={open()}>
         <DenButton compact variant="ghost" disabled={busy()} onClick={() => void refresh()}>Refresh</DenButton>
-        <Show when={status()}><p role="status">{status()}</p></Show>
+        <p role="status">{status()}</p>
         <Show when={error()}><p role="alert">Database unavailable or changed. Refresh before continuing.</p></Show>
         <Show when={!busy() && !error() && !entries().length}><p>No available databases</p></Show>
         <For each={entries()}>{(row) => (

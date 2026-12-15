@@ -1,7 +1,8 @@
 import { createSignal, flush } from "solid-js";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import type { DatabasePlan, DatabaseReviewResult, SessionDatabase } from "../../api/types.ts";
+import { installLiveRegionBridge } from "../../platform/desktop/live-region-bridge.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { SessionDatabasesPanel } from "./SessionDatabasesPanel.tsx";
 
@@ -31,6 +32,8 @@ function mount(read: () => Promise<DatabaseReviewResult>) {
 const click = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
 
 it.each(["failed", "partial"])("keeps a %s disposition visible after refresh", async (state) => {
+  const announce = vi.fn();
+  onTestFinished(installLiveRegionBridge(document.body, announce));
   const { review, list } = mount(async () => preview);
   await click("Review source changes");
   await screen.findByRole("button", { name: /View diff/ });
@@ -39,7 +42,9 @@ it.each(["failed", "partial"])("keeps a %s disposition visible after refresh", a
   await click("Apply source changes");
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   expect(review).toHaveBeenLastCalledWith(sessionId, { root_id: row.root_id, proposal_id: plan.proposal_id, digest: plan.digest, action: "apply" });
-  expect(screen.getByRole("status").textContent).toMatch(state === "partial" ? /may have applied/ : /failed/);
+  const status = screen.getByRole("status");
+  await waitFor(() => expect(announce).toHaveBeenCalledWith(status.textContent, "polite"));
+  expect(status.textContent).toMatch(state === "partial" ? /may have applied/ : /failed/);
 });
 
 it("drops an obsolete inspect response across a root or policy transition", async () => {
@@ -73,4 +78,33 @@ it.each([["Authorize one retry", "authorize"], ["Decline", "decline"]])("binds %
   await click(button);
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
   expect(review).toHaveBeenCalledWith(sessionId, { root_id: row.root_id, proposal_id: sql.proposal_id, digest: sql.digest, action });
+});
+
+it("announces changes from the active database owner and prioritizes lost access", async () => {
+  const announce = vi.fn();
+  onTestFinished(installLiveRegionBridge(document.body, announce));
+  const list = vi.fn(async () => ({ entries: [row] }));
+  const client = stubClient({
+    listSessionDatabases: list,
+    listSessionInvestigations: async () => ({ offers: [] }),
+    reviewSessionDatabaseArchive: async () => { throw new Error("changed"); },
+  });
+  render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="active" review={false} />);
+  await click("Databases");
+  await screen.findByRole("button", { name: "Review recovery" });
+  for (const name of ["Review recovery", "Review worker tables"]) {
+    announce.mockClear();
+    await click(name);
+    await waitFor(() => expect(announce).toHaveBeenCalledTimes(1));
+    const [text, politeness] = announce.mock.calls[0]!;
+    expect(politeness).toBe("polite");
+    expect(text).toBeTruthy();
+    expect(screen.getAllByRole("status").filter((node) => node.textContent === text)).toHaveLength(1);
+  }
+  announce.mockClear();
+  list.mockRejectedValueOnce(new Error("revoked"));
+  await click("Refresh");
+  const alert = await screen.findByRole("alert");
+  await waitFor(() => expect(announce).toHaveBeenCalledWith(alert.textContent, "assertive"));
+  expect(screen.queryByText(row.name)).toBeNull();
 });
