@@ -302,8 +302,8 @@ func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 	defer fgSpan.End(nil)
 
 	// Cold Index from monitored coordinator WITHOUT pre-starting Warm.
-	if _, err := m.Index(fgCtx, sess); err != nil {
-		t.Fatalf("cold Index returned error: %v", err)
+	if _, ok := m.Index(fgCtx, sess); ok {
+		t.Fatal("expected cold Index miss before background build completes")
 	}
 	testutil.AwaitClosed(t, "background policy_index_build entered", entered)
 
