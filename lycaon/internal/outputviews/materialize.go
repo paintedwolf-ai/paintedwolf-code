@@ -255,7 +255,7 @@ func (m *Manager) removeDerivedFiles(view View, outputDir string) error {
 		return scratch.RemoveReachOutput(outputDir, view.HostID)
 	}
 	if parsedLive, isLive := scratch.ParseLiveOutputRel(view.RelPath); isLive {
-		return scratch.RemoveLiveOutput(outputDir, parsedLive.Subdir, parsedLive.HostID)
+		return scratch.RemoveLiveOutputFile(outputDir, parsedLive)
 	}
 	return scratch.RemoveResultOutput(outputDir, view.HostID)
 }

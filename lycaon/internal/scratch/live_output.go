@@ -101,6 +101,33 @@ func PublishLiveOutputFile(outputDir string, file LiveOutputFile, content io.Rea
 	return err
 }
 
+// RemoveLiveOutputFile deletes one materialized live output leaf file beneath
+// outputDir without disturbing sibling leaves or the parent directory.
+// It uses file-only guarded removal and refuses to delete a substituted directory.
+func RemoveLiveOutputFile(outputDir string, file LiveOutputFile) error {
+	path, err := file.Path()
+	if err != nil {
+		return err
+	}
+	err = fseffect.Remove(fseffect.RemoveRequest{
+		Location: fseffect.Location{Root: outputDir, Rel: filepath.FromSlash(path)},
+		BeforeCommit: func(target fseffect.Target) error {
+			info, statErr := target.Lstat()
+			if statErr != nil {
+				return statErr
+			}
+			if !info.Mode().IsRegular() {
+				return fseffect.ErrInvalidPath
+			}
+			return nil
+		},
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 // RemoveLiveOutput deletes one job or terminal output directory beneath
 // outputDir. A missing directory is not an error.
 func RemoveLiveOutput(outputDir, subdir, hostID string) error {
