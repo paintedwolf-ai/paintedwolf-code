@@ -951,10 +951,16 @@ func TestPassiveNestedDeclarationProofTracksBothEpochs(t *testing.T) {
 }
 
 func checkNestedDeclarationProof(t *testing.T, existing bool) {
-	t.Helper()
 	cat, root, start := newTestCatalogWithWatch(t, "parent")
-	writeDeclFile(t, root.Path, "nested/a.go", "DECL function Symbol\n")
+	writeDeclFile(t, root.Path, "nested/a.go", "DECL function Initial\n")
 	start()
+	// Exercise the real parent watcher before testing ordered epochs. Its
+	// callbacks must drain before a lookup can assert a stable warm proof.
+	before := repochange.CurrentEpoch(root.Path)
+	writeDeclFile(t, root.Path, "nested/a.go", "DECL function Symbol\n")
+	if status := repochange.SettleRootStatus(t.Context(), root.Path, 5*time.Second); status != repochange.SettleQuiet || repochange.EpochCurrent(root.Path, before) {
+		t.Fatalf("nested edit did not settle with an advanced parent epoch: status=%v before=%+v after=%+v", status, before, repochange.CurrentEpoch(root.Path))
+	}
 	inner := Root{ID: "nested", Path: filepath.Join(root.Path, "nested"), Within: root.Path}
 	q := DeclarationQuery{Root: inner, ProjectID: "nested-project", Name: "Symbol", Extractor: &stubDeclExtractor{version: "nested-v1"}}
 	if existing {
@@ -985,7 +991,19 @@ func checkNestedDeclarationProof(t *testing.T, existing bool) {
 		}
 	}
 	lookup(1)
-	for _, path := range []string{root.Path, inner.Path} {
+	// A parent change can advance the epoch first, then deliver its
+	// observer invalidation after a new proof has already been published.
+	// Each phase must revoke both the pinned summary and in-flight rows.
+	for _, phase := range []struct {
+		name       string
+		invalidate func()
+	}{
+		{"parent advance", func() { repochange.Advance(root.Path) }},
+		{"late parent delivery", func() { cat.InvalidateRoot(root.Path, "nested/a.go") }},
+		{"nested advance", func() { repochange.Advance(inner.Path) }},
+		{"late nested delivery", func() { cat.InvalidateRoot(inner.Path, "a.go") }},
+	} {
+		t.Log(phase.name)
 		lookup(0)
 		summaryQ := q
 		summaryQ.Name, summaryQ.Prefix = "", "Sym"
@@ -1001,18 +1019,17 @@ func checkNestedDeclarationProof(t *testing.T, existing bool) {
 		charges := 0
 		q.RowBudget = func(int64) error {
 			charges++
-			// Advance is visible before any observer delivers invalidation.
-			repochange.Advance(path)
+			phase.invalidate()
 			return nil
 		}
 		r, err := cat.Trees.EnumerateDeclarations(t.Context(), q)
 		current := snap.Revalidate(t.Context())
 		snap.Close()
 		if current {
-			t.Fatal("nested summary survived an epoch change")
+			t.Fatal("nested summary survived invalidation")
 		}
 		if !errors.Is(err, pagedview.ErrExpired) || len(r.Rows) != 0 || charges != 1 {
-			t.Fatalf("advanced %s: rows=%v err=%v charges=%d", path, r.Rows, err, charges)
+			t.Fatalf("%s: rows=%v err=%v charges=%d", phase.name, r.Rows, err, charges)
 		}
 		q.RowBudget = nil
 		lookup(1)
@@ -1026,6 +1043,9 @@ func checkNestedDeclarationProof(t *testing.T, existing bool) {
 	writeDeclFile(t, inner.Path, "a.go", "\nDECL function Symbol\n")
 	wantLine = 2
 	repochangetest.Watch(t, root.Path)
+	if status := repochange.SettleRootStatus(t.Context(), root.Path, 5*time.Second); status != repochange.SettleQuiet {
+		t.Fatalf("settle replacement watcher: %v", status)
+	}
 	lookup(1)
 	lookup(0)
 	// A nested root cannot borrow coverage from another attached watcher.
