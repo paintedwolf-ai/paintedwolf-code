@@ -283,6 +283,7 @@ const (
 	ClassPythonExecution
 	ClassResumesWorker
 	ClassScanDrilldown
+	ClassAskReadOnlySurface
 	ClassStartsWorkerRound
 	ClassTaskDispatch
 	ClassWorkerLifecycle

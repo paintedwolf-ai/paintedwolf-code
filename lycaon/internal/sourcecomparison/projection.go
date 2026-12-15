@@ -213,7 +213,7 @@ func (p *Projection) Frame(ctx context.Context, offset int64, limit int) ([]Proj
 		span := item.Value
 		if span.collapsed {
 			row := p.document.row(span.start)
-			row.Kind, row.End, row.Text = "gap", span.end, ""
+			row.Kind, row.End, row.Text = api.SourceReaderRowKindGap, span.end, ""
 			rows = append(rows, ProjectedRow{Rank: rank, Source: row})
 			rank++
 			continue

@@ -1,8 +1,10 @@
 package toolrejection
 
-import (
-	"github.com/lycaon/lycaon/internal/policycode"
-)
+import "github.com/lycaon/lycaon/internal/policycode"
+
+// RejectObservationCitationsRequired is the rejection observation token shared
+// by Invest and Synth citation-required rejections and closeout grounding checks.
+const RejectObservationCitationsRequired = "citations_required"
 
 // rejectCodeObservation maps rejection codes to validation tokens.
 var rejectCodeObservation = map[string]string{
@@ -158,7 +160,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.ImageFormatUnsupported.String():               "format_unsupported",
 	policycode.ImageIsDirectory.String():                     "is_directory",
 	policycode.ImageNotFound.String():                        "not_found",
-	policycode.InvestCitationsRequired.String():              "citations_required",
+	policycode.InvestCitationsRequired.String():              RejectObservationCitationsRequired,
 	policycode.JqDocumentDepth.String():                      "document_depth",
 	policycode.JqEditEmpty.String():                          "edit_empty",
 	policycode.JqEditEncode.String():                         "edit_encode",
@@ -312,7 +314,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.PresentMarkdownEmbed.String():                 "present_markdown_embed",
 	policycode.CitationRepairInvalid.String():                "citation_repair_invalid",
 	policycode.CitationSyntaxInvalid.String():                "citation_syntax_invalid",
-	policycode.SynthCitationsRequired.String():               "citations_required",
+	policycode.SynthCitationsRequired.String():               RejectObservationCitationsRequired,
 	policycode.TaskScopeReadMutationDenied.String():          "policy_denied",
 	policycode.TerminalCapReached.String():                   "resource_limit",
 	policycode.TerminalControlUnknown.String():               "unknown_target",

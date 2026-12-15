@@ -5,7 +5,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -18,7 +17,7 @@ func PublishCloseoutGrounding(gc *oar.GuardContext, surfaceID string, draft guid
 	if verdict.CitationsRequired {
 		gc.Rejection.RejectObservation = toolrejection.RejectObservationCitationsRequired
 		putCloseoutRejectData(gc, verdict.HintData,
-			policycode.SynthCitationsRequired.String(), policycode.InvestCitationsRequired.String())
+			guidance.SynthCitationsRequiredCode, guidance.InvestCitationsRequiredCode)
 		return
 	}
 	publishCloseoutCitationFacts(gc, verdict)
@@ -34,18 +33,18 @@ func publishCloseoutCitationFacts(gc *oar.GuardContext, verdict CloseoutGroundin
 	case len(verdict.UnobservedHandles) > 0:
 		gc.Grounding.UnobservedCitedHandles = append([]string(nil), verdict.UnobservedHandles...)
 		putCloseoutRejectData(gc, verdict.HintData,
-			policycode.SynthHandleNotInLegs.String(), policycode.InvestHandleNotObserved.String())
+			guidance.SynthHandleNotInLegsCode, guidance.InvestHandleNotObservedCode)
 	case len(verdict.UnobservedURLs) > 0:
 		gc.Grounding.UnobservedCitedURLs = append([]string(nil), verdict.UnobservedURLs...)
 		putCloseoutRejectData(gc, verdict.HintData,
-			policycode.SynthUrlNotObserved.String(), policycode.InvestUrlNotObserved.String())
+			guidance.SynthURLNotObservedCode, guidance.InvestURLNotObservedCode)
 	case verdict.CitationUnverifiable:
 		if len(offenders) == 0 {
 			return
 		}
 		gc.Grounding.CitationUnverifiable = true
 		putCloseoutRejectData(gc, verdict.HintData,
-			policycode.SynthCitationUnverifiable.String(), policycode.InvestCitationUnverifiable.String())
+			guidance.SynthCitationUnverifiableCode, guidance.InvestCitationUnverifiableCode)
 	}
 }
 
