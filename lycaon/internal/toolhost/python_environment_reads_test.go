@@ -2,8 +2,12 @@ package toolhost
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,16 +16,19 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -520,31 +527,201 @@ func TestInstalledProgramScratchReadAndOpaqueSubprocessCustody(t *testing.T) {
 
 	// 2. Separate invocation reads the opaque derivative -> independently transitions
 	// session untrusted from false -> true (not relying on a sticky flag!) and
-	// produces ZERO verified SourceDeliveries.
+	// produces ZERO verified SourceDeliveries (to ANY path!).
 	opaqueOut, opaqueEffects := runCmd(`cat "$SCRATCH_DIR"/opaque-subproc.txt`)
 	if !strings.Contains(opaqueOut.Stdout, "UNTRUSTED INSTALLED BODY") {
 		t.Fatalf("cat opaque-subproc.txt stdout = %q", opaqueOut.Stdout)
 	}
 	assertUntrusted("separate invocation reading opaque subprocess derivative", true)
-	if opaqueEffects != nil {
-		for _, del := range opaqueEffects.SourceDeliveries {
-			if strings.Contains(del.Coverage, opaqueRel) {
-				t.Fatalf("opaque subprocess output acquired false verified source delivery: %+v", del)
-			}
-		}
+	if opaqueEffects != nil && len(opaqueEffects.SourceDeliveries) != 0 {
+		t.Fatalf("single-input opaque subprocess output acquired false verified source deliveries: %+v", opaqueEffects.SourceDeliveries)
 	}
 
-	// 3. Direct installed external program read of the @scratch export via $SCRATCH_DIR
-	// returns the literal bytes and never mints false verified source deliveries.
-	readOut, readEffects := runCmd(`external -- /bin/sh -c 'cat "$SCRATCH_DIR/installed-src.txt"'`)
-	if !strings.Contains(readOut.Stdout, "untrusted installed body") {
-		t.Fatalf("installed program read stdout = %q", readOut.Stdout)
+	// 3. Direct installed external program read in a SEPARATE CLEAN SESSION
+	// (independent of the prior untrusted session state!): reads literal bytes
+	// via $SCRATCH_DIR, preserves external custody on input redirection, and
+	// produces ZERO verified SourceDeliveries.
+	fClean := newComposedProgramFixture(t)
+	cleanScratch := t.TempDir()
+	cleanMeta := t.TempDir()
+	cleanSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
+	_, err = cleanSvc.Publish(ctx, scratchexport.ServiceRequest{
+		SessionID:              fClean.Session,
+		InvocationID:           "inv-installed-clean",
+		ScratchRoot:            cleanScratch,
+		HostMetaRoot:           cleanMeta,
+		Destination:            srcRel,
+		ConfiguredSpillCeiling: 1024,
+		Origin: scratchexport.OriginInput{
+			Custody:           scratchexport.CustodyExternal,
+			ExternalUntrusted: true,
+			SourceTool:        "fetch_url",
+			SourceURLs:        []string{wantURL},
+			ExactMappingValid: true,
+		},
+		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		Frame: func(int64) (scratchexport.FramedPayload, error) {
+			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte("untrusted installed body\n"), Complete: true}, nil
+		},
+	})
+	testutil.FailErr(t, "publish clean installed-src.txt", err)
+	cleanCmdTool := &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: fClean.Boundary, Programs: fClean.Runtime}
+	testutil.FailErr(t, "register clean command", fClean.Runtime.Registry.Register("command", cleanCmdTool.Run))
+	cleanLive, ok := fClean.Runtime.Provenance.(untrustedReader)
+	if !ok {
+		t.Fatalf("clean Provenance (%T) missing SessionUntrustedContentResult", fClean.Runtime.Provenance)
 	}
-	if readEffects != nil {
-		for _, del := range readEffects.SourceDeliveries {
-			if strings.Contains(del.Coverage, srcRel) {
-				t.Fatalf("installed program read acquired false verified source delivery: %+v", del)
-			}
+	beforeClean, err := cleanLive.SessionUntrustedContentResult(ctx, fClean.Session)
+	testutil.FailErr(t, "clean session untrusted before direct installed read", err)
+	if beforeClean {
+		t.Fatal("clean session unexpectedly untrusted before direct installed read")
+	}
+	var readEffects *tools.ToolInvocationOut
+	rawRead, err := fClean.Invoke(t, ctx, "command", map[string]any{
+		"command": `external -- /bin/sh -c 'cat' < "$SCRATCH_DIR/installed-src.txt"`,
+	}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		tc.Host.SessionScratchDir = cleanScratch
+		tc.Host.SessionScratchExportMetaDir = cleanMeta
+		tc.Host.ScratchExport = cleanSvc
+		if tc.Effects.Out == nil {
+			tc.Effects.Out = &tools.ToolInvocationOut{}
 		}
+		readEffects = tc.Effects.Out
+		return fClean.Runtime.Executor.Invoke(runCtx, "command", args, tc)
+	})
+	testutil.FailErr(t, "direct installed program read in clean session", err)
+	var readOut command.ProgramOutcome
+	testutil.FailErr(t, "decode direct installed read outcome", json.Unmarshal([]byte(rawRead), &readOut))
+	if readOut.State != "completed" || readOut.Status != 0 || !strings.Contains(readOut.Stdout, "untrusted installed body") {
+		t.Fatalf("direct installed program read failed: %+v", readOut)
+	}
+	afterClean, err := cleanLive.SessionUntrustedContentResult(ctx, fClean.Session)
+	testutil.FailErr(t, "clean session untrusted after direct installed read", err)
+	if !afterClean {
+		t.Fatal("direct installed program read of external @scratch file in clean session did not mark session untrusted")
+	}
+	if readEffects != nil && len(readEffects.SourceDeliveries) != 0 {
+		t.Fatalf("direct installed program read acquired false verified source deliveries: %+v", readEffects.SourceDeliveries)
+	}
+}
+
+func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T) {
+	ctx := t.Context()
+	f := newComposedProgramFixture(t)
+	scratchDir := t.TempDir()
+	outputDir := t.TempDir()
+	metaDir := t.TempDir()
+	stateRoot := t.TempDir()
+
+	// Materialize a real retained CT05 @output artifact via outputviews.Manager
+	// and commit external custody for that @output path in the real SQLite ledger.
+	views := outputviews.New(f.Database, stateRoot, 1<<20)
+	const retainedBody = "retained external job output payload\n"
+	jobDir := filepath.Join(outputDir, scratch.JobOutputsSubdir, "job-ct05-1")
+	testutil.FailErr(t, "RetainEndedFiles", views.RetainEndedFiles(ctx, bgprocess.LiveEndedRetention{
+		SessionID: f.Session,
+		ProjectID: testdbseed.DefaultProjectID,
+		Subdir:    scratch.JobOutputsSubdir,
+		HostID:    "job-ct05-1",
+		ToolName:  "command",
+		ToolCall:  "call-ct05-1",
+		OutputDir: jobDir,
+		Files: []bgprocess.LiveEndedFile{{
+			Leaf:           "output.txt",
+			Representation: "text",
+			Content:        []byte(retainedBody),
+			Complete:       true,
+		}},
+	}))
+	retainedRel := filepath.ToSlash(filepath.Join(scratch.JobOutputsSubdir, "job-ct05-1", "output.txt"))
+	const wantURL = "https://untrusted.example.test/ct05-retained"
+	_, err := sessionstore.NewSQL(f.Database).Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{
+		SessionID:  f.Session,
+		ProjectDir: f.Dir,
+	}, evidence.ProgramHTTPProvenance{
+		ProgramID:    "prog-ct05-retain",
+		ObservedURLs: []string{wantURL},
+		CustodyPaths: []string{"@output/" + retainedRel},
+	})
+	testutil.FailErr(t, "commit external custody on @output retained artifact", err)
+
+	cmdTool := &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Programs: f.Runtime}
+	testutil.FailErr(t, "register command", f.Runtime.Registry.Register("command", cmdTool.Run))
+
+	runCopy := func(askMode bool) (string, error) {
+		return f.Invoke(t, ctx, "command", map[string]any{
+			"command": `cp "$OUTPUT_DIR/` + retainedRel + `" "$SCRATCH_DIR/retained-copy.txt"`,
+		}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			tc.Host.SessionScratchDir = scratchDir
+			tc.Host.SessionOutputDir = outputDir
+			tc.Host.SessionOutputViews = views
+			tc.Host.SessionScratchExportMetaDir = metaDir
+			tc.Runtime.AskMode = askMode
+			return f.Runtime.Executor.Invoke(runCtx, "command", args, tc)
+		})
+	}
+
+	// 1. Denied cp under Ask mode: refused and destination file MUST NOT be created.
+	deniedRaw, deniedErr := runCopy(true)
+	if deniedErr == nil {
+		var deniedOut command.ProgramOutcome
+		if json.Unmarshal([]byte(deniedRaw), &deniedOut) == nil && deniedOut.State == "completed" && deniedOut.Status == 0 {
+			t.Fatalf("Ask mode unexpectedly allowed cp to @scratch: %s", deniedRaw)
+		}
+	}
+	if _, statErr := os.Lstat(filepath.Join(scratchDir, "retained-copy.txt")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("denied cp created @scratch/retained-copy.txt: %v", statErr)
+	}
+
+	// 2. Allowed cp in writable Agent posture: copies real CT05 @output artifact
+	// to @scratch with exact bytes/SHA-256 digest and propagates external custody
+	// automatically (ZERO test-side custody bookkeeping!).
+	allowedRaw, err := runCopy(false)
+	testutil.FailErr(t, "allowed cp from @output to @scratch", err)
+	var allowedOut command.ProgramOutcome
+	testutil.FailErr(t, "decode allowed cp outcome", json.Unmarshal([]byte(allowedRaw), &allowedOut))
+	if allowedOut.State != "completed" || allowedOut.Status != 0 {
+		t.Fatalf("allowed cp failed: %+v", allowedOut)
+	}
+	copiedBytes, err := os.ReadFile(filepath.Join(scratchDir, "retained-copy.txt"))
+	testutil.FailErr(t, "read @scratch/retained-copy.txt", err)
+	wantSum := sha256.Sum256([]byte(retainedBody))
+	gotSum := sha256.Sum256(copiedBytes)
+	if hex.EncodeToString(gotSum[:]) != hex.EncodeToString(wantSum[:]) {
+		t.Fatalf("copied digest mismatch: got=%x want=%x", gotSum, wantSum)
+	}
+	evidenceStore := sessionstore.NewSQL(f.Database).Evidence
+	custodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{"@scratch/retained-copy.txt"})
+	testutil.FailErr(t, "ExternalCustodyURLsForPaths on @scratch/retained-copy.txt", err)
+	if !slices.Contains(custodyURLs, wantURL) {
+		t.Fatalf("real cp from CT05 @output lost external custody URL %q on @scratch/retained-copy.txt: got %v", wantURL, custodyURLs)
+	}
+	// Verify session untrusted flag stays false after cp, then transitions true on separate cat!
+	type untrustedReader interface {
+		SessionUntrustedContentResult(context.Context, string) (bool, error)
+	}
+	liveEvidence, ok := f.Runtime.Provenance.(untrustedReader)
+	if !ok {
+		t.Fatalf("Provenance (%T) missing SessionUntrustedContentResult", f.Runtime.Provenance)
+	}
+	afterCopy, err := liveEvidence.SessionUntrustedContentResult(ctx, f.Session)
+	testutil.FailErr(t, "untrusted after cp", err)
+	if afterCopy {
+		t.Fatal("cp from @output to @scratch unexpectedly marked session untrusted before read")
+	}
+	_, err = f.Invoke(t, ctx, "command", map[string]any{
+		"command": `cat "$SCRATCH_DIR/retained-copy.txt"`,
+	}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		tc.Host.SessionScratchDir = scratchDir
+		tc.Host.SessionOutputDir = outputDir
+		tc.Host.SessionOutputViews = views
+		tc.Host.SessionScratchExportMetaDir = metaDir
+		return f.Runtime.Executor.Invoke(runCtx, "command", args, tc)
+	})
+	testutil.FailErr(t, "separate cat of @scratch/retained-copy.txt", err)
+	afterCat, err := liveEvidence.SessionUntrustedContentResult(ctx, f.Session)
+	testutil.FailErr(t, "untrusted after separate cat", err)
+	if !afterCat {
+		t.Fatal("separate cat of copied retained CT05 @output artifact did not mark session untrusted")
 	}
 }

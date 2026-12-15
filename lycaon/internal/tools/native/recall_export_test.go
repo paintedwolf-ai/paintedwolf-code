@@ -6,21 +6,26 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -215,43 +220,177 @@ func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t 
 	}
 }
 
-func TestA8LiveGenerationOverwriteRetainedCopyInlineCaptureAndNoSaveParity(t *testing.T) {
+func TestA8LiveGenerationOverwriteConsumingRecallJobOutput(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	scratchRoot := t.TempDir()
+	outputRoot := t.TempDir()
 	metaRoot := t.TempDir()
-	sqlDB := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "a8.db"))
-	testdbseed.InsertSession(t, sqlDB, "sess-a8", testdbseed.DefaultProjectID)
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "a8-live.db"))
+	testdbseed.InsertSession(t, sqlDB, "sess-a8-live", testdbseed.DefaultProjectID)
 
-	quota := scratchexport.NewSessionQuota(1 << 20)
-	exportSvc := scratchexport.NewService(quota, nil)
-	liveGenPath := filepath.Join(dir, "live-generation.txt")
-	testutil.FailErr(t, "write live gen 1", os.WriteFile(liveGenPath, []byte("gen1-live-chunk\n"), 0o600))
+	bg := bgprocess.NewRegistry()
+	bg.SetLiveOutputSink(parityLiveSink{dirs: map[string]string{"sess-a8-live": outputRoot}})
+	t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
 
-	var liveCalls atomic.Int32
-	var inlineCalls atomic.Int32
+	p1 := make(chan struct{})
+	rel := make(chan struct{})
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-rel:
+		default:
+			close(rel)
+		}
+		<-done
+	})
+	handle, err := bg.StartProgram(ctx, bgprocess.ProgramJobSpec{
+		SessionID:   "sess-a8-live",
+		ProjectID:   testdbseed.DefaultProjectID,
+		CommandLine: "a8-live-job",
+		OriginTool:  "command",
+		ToolCallID:  "call-a8-live",
+		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			defer close(done)
+			_, _ = io.WriteString(stdout, "gen1-live-chunk\n")
+			close(p1)
+			<-rel
+			_, _ = io.WriteString(stdout, "gen2-after-cursor\n")
+			return bgprocess.ProgramJobResult{ExitCode: 0}, nil
+		},
+	})
+	testutil.FailErr(t, "StartProgram", err)
+	<-p1
+	waitForLiveOutputContains(t, outputRoot, scratch.JobOutputsSubdir, handle, "output.txt", "gen1-live-chunk\n")
+
+	var jobCalls atomic.Int32
+	cmdOutTool := &command.CommandOutputTool{Registry: bg}
+	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
 
 	reg := tools.NewDefaultRegistry()
 	recallSvc := recall.NewService(sqlDB, "")
 	recallSvc.SetRecordAuthorizer(TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
 	recallSvc.SetRecordOperationGate(allowAllRecallGate)
 	testutil.FailErr(t, "BindRecallDomainViews", BindRecallDomainViews(recallSvc, DomainViewBindings{
-		JobOutput: func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
-			liveCalls.Add(1)
-			raw, err := os.ReadFile(liveGenPath)
-			if err != nil {
-				return "", err
-			}
-			doc := map[string]any{
-				"handle":      args["handle"],
-				"running":     true,
-				"cursor":      "0",
-				"next_cursor": "16",
-				"chunks":      []string{string(raw)},
-			}
-			b, err := json.Marshal(doc)
-			return string(b), err
+		JobOutput: func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+			jobCalls.Add(1)
+			return cmdOutTool.Run(c, a, tc)
 		},
+	}))
+	testutil.FailErr(t, "RegisterRecallTool", RegisterRecallTool(reg, recallSvc))
+
+	offered := []string{"recall", "command"}
+	plan := toolsurface.Compile(offered, nil)
+	makeCtx := func(invID string) (context.Context, tools.ToolContext) {
+		tc := tools.ToolContext{
+			Invocation: tools.Invocation{ID: invID},
+			Identity:   tools.InvocationIdentity{SessionID: "sess-a8-live", ProjectID: testdbseed.DefaultProjectID, ToolCallID: invID},
+			Effects:    tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+			Source:     tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+			Host: tools.InvocationHost{
+				SessionScratchDir:           scratchRoot,
+				SessionOutputDir:            outputRoot,
+				SessionScratchExportMetaDir: metaRoot,
+				ScratchExport:               exportSvc,
+				AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+			},
+			Turn: tools.InvocationTurn{
+				TurnOfferedToolNames: offered,
+				TurnToolPlan:         plan,
+				RecallViewGrants:     map[string]bool{"job.output": true},
+				TurnRootCount:        1,
+				TurnRootCountKnown:   true,
+			},
+		}
+		return toolreach.WithRequest(ctx, tools.TurnReach(tc)), tc
+	}
+
+	// 1. Capture live generation 1 through registered recall job.output with save_as.
+	liveCtx, liveTC := makeCtx("inv-a8-live-1")
+	liveEnvRaw, err := reg.Run(liveCtx, recall.ToolName, map[string]any{
+		"record":  map[string]any{"view": "job.output", "params": map[string]any{"handle": handle, "cursor": "0"}},
+		"save_as": "live-capture.json",
+	}, liveTC)
+	testutil.FailErr(t, "recall job.output save_as", err)
+	if jobCalls.Load() != 1 {
+		t.Fatalf("consuming job.output called %d times, want 1", jobCalls.Load())
+	}
+	if !strings.Contains(liveEnvRaw, `"@scratch/live-capture.json"`) {
+		t.Fatalf("live save_as response missing saved path: %s", liveEnvRaw)
+	}
+
+	// Decode the saved envelope and verify gen-1 bytes, running=true, and real cursor advance.
+	liveSavedBytes, err := os.ReadFile(filepath.Join(scratchRoot, "live-capture.json"))
+	testutil.FailErr(t, "read live-capture.json", err)
+	savedRec := decodeRecallRecordEnvelope(t, string(liveSavedBytes), "job.output")
+	savedData, ok := savedRec.Data.(map[string]any)
+	if !ok {
+		t.Fatalf("saved job.output data type = %T, want map[string]any", savedRec.Data)
+	}
+	nextCursor, _ := savedData["next_cursor"].(string)
+	if running, _ := savedData["running"].(bool); !running || nextCursor == "" || nextCursor == "0" {
+		t.Fatalf("expected running=true and advanced next_cursor in saved envelope, got %+v", savedData)
+	}
+	if !strings.Contains(string(liveSavedBytes), "gen1-live-chunk") {
+		t.Fatalf("saved envelope missing gen1-live-chunk: %s", string(liveSavedBytes))
+	}
+
+	// 2. Overwrite the live generation file on disk AFTER the consuming read:
+	// @scratch/live-capture.json MUST keep exact gen-1 bytes & digest!
+	liveFilePath := filepath.Join(outputRoot, scratch.JobOutputsSubdir, handle, "output.txt")
+	testutil.FailErr(t, "overwrite live generation file", os.WriteFile(liveFilePath, []byte("gen2-overwritten-on-disk\n"), 0o600))
+	afterOverwriteBytes, err := os.ReadFile(filepath.Join(scratchRoot, "live-capture.json"))
+	testutil.FailErr(t, "re-read live-capture.json after overwrite", err)
+	if string(afterOverwriteBytes) != string(liveSavedBytes) || strings.Contains(string(afterOverwriteBytes), "gen2-overwritten-on-disk") {
+		t.Fatalf("overwriting live generation altered saved scratch artifact: %s", string(afterOverwriteBytes))
+	}
+	liveSum := sha256.Sum256(liveSavedBytes)
+	liveAssess, err := exportSvc.Inspect(metaRoot, scratchRoot, "sess-a8-live", "live-capture.json", true)
+	testutil.FailErr(t, "Inspect live-capture.json", err)
+	if !liveAssess.Found || liveAssess.Mutated || liveAssess.Record.SHA256 != hex.EncodeToString(liveSum[:]) || liveAssess.Record.Format != scratchexport.FormatJSON {
+		t.Fatalf("unexpected live-capture.json metadata: %+v", liveAssess)
+	}
+
+	// 3. Release job so gen-2 streams, then read at nextCursor: proves real
+	// cursor consumption advances to post-cursor bytes without repeating gen-1!
+	close(rel)
+	<-done
+	var postRaw string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		cCtx, cTC := makeCtx("inv-a8-live-2")
+		raw, rErr := reg.Run(cCtx, recall.ToolName, map[string]any{
+			"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": handle, "cursor": nextCursor}},
+		}, cTC)
+		testutil.FailErr(t, "recall job.output at nextCursor", rErr)
+		if strings.Contains(raw, "gen2-after-cursor") {
+			postRaw = raw
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if postRaw == "" || strings.Contains(postRaw, "gen1-live-chunk") {
+		t.Fatalf("post-cursor job.output read did not advance cleanly past gen1: %s", postRaw)
+	}
+}
+
+func TestA8InlineCaptureAndNoSaveParityWithAbsenceOfAutomaticCT05Output(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	scratchRoot := t.TempDir()
+	outputRoot := t.TempDir()
+	metaRoot := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "a8-inline.db"))
+	testdbseed.InsertSession(t, sqlDB, "sess-a8-inline", testdbseed.DefaultProjectID)
+
+	var inlineCalls atomic.Int32
+	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
+
+	reg := tools.NewDefaultRegistry()
+	recallSvc := recall.NewService(sqlDB, "")
+	recallSvc.SetRecordAuthorizer(TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
+	recallSvc.SetRecordOperationGate(allowAllRecallGate)
+	testutil.FailErr(t, "BindRecallDomainViews", BindRecallDomainViews(recallSvc, DomainViewBindings{
 		SourceHistory: func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 			inlineCalls.Add(1)
 			return `{"mode":"effects","path":"main.go","effects":[{"ordinal":7,"op":"write"}],"next_before_ordinal":7}`, nil
@@ -264,11 +403,12 @@ func TestA8LiveGenerationOverwriteRetainedCopyInlineCaptureAndNoSaveParity(t *te
 	makeCtx := func(invID string) (context.Context, tools.ToolContext) {
 		tc := tools.ToolContext{
 			Invocation: tools.Invocation{ID: invID},
-			Identity:   tools.InvocationIdentity{SessionID: "sess-a8", ProjectID: testdbseed.DefaultProjectID, ToolCallID: invID},
+			Identity:   tools.InvocationIdentity{SessionID: "sess-a8-inline", ProjectID: testdbseed.DefaultProjectID, ToolCallID: invID},
 			Effects:    tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 			Source:     tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
 			Host: tools.InvocationHost{
 				SessionScratchDir:           scratchRoot,
+				SessionOutputDir:            outputRoot,
 				SessionScratchExportMetaDir: metaRoot,
 				ScratchExport:               exportSvc,
 				AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
@@ -276,7 +416,7 @@ func TestA8LiveGenerationOverwriteRetainedCopyInlineCaptureAndNoSaveParity(t *te
 			Turn: tools.InvocationTurn{
 				TurnOfferedToolNames: offered,
 				TurnToolPlan:         plan,
-				RecallViewGrants:     map[string]bool{"job.output": true, "source.history": true},
+				RecallViewGrants:     map[string]bool{"source.history": true},
 				TurnRootCount:        1,
 				TurnRootCountKnown:   true,
 			},
@@ -284,98 +424,29 @@ func TestA8LiveGenerationOverwriteRetainedCopyInlineCaptureAndNoSaveParity(t *te
 		return toolreach.WithRequest(ctx, tools.TurnReach(tc)), tc
 	}
 
-	// 1. Live generation overwrite after consuming save_as read:
-	// direct save_as captures gen1 + cursor/status at invocation time (1 call);
-	// overwriting liveGenPath to gen2 afterward does NOT alter the saved file!
-	liveCtx, liveTC := makeCtx("inv-a8-live")
-	liveEnvRaw, err := reg.Run(liveCtx, recall.ToolName, map[string]any{
-		"record":  map[string]any{"view": "job.output", "params": map[string]any{"handle": "job-live-1", "cursor": "0"}},
-		"save_as": "live-capture.json",
-	}, liveTC)
-	testutil.FailErr(t, "recall job.output save_as", err)
-	if liveCalls.Load() != 1 {
-		t.Fatalf("live consuming producer called %d times, want 1", liveCalls.Load())
-	}
-	if !strings.Contains(liveEnvRaw, `"@scratch/live-capture.json"`) {
-		t.Fatalf("live save_as response missing saved path: %s", liveEnvRaw)
-	}
-	testutil.FailErr(t, "overwrite live generation to gen2", os.WriteFile(liveGenPath, []byte("gen2-overwritten-later\n"), 0o600))
-
-	liveSavedBytes, err := os.ReadFile(filepath.Join(scratchRoot, "live-capture.json"))
-	testutil.FailErr(t, "read live-capture.json", err)
-	if !json.Valid(liveSavedBytes) || !strings.Contains(string(liveSavedBytes), "gen1-live-chunk") ||
-		!strings.Contains(string(liveSavedBytes), `"next_cursor":"16"`) ||
-		strings.Contains(string(liveSavedBytes), "gen2-overwritten-later") {
-		t.Fatalf("live-capture.json failed to preserve gen1 snapshot after live overwrite: %s", string(liveSavedBytes))
-	}
-	liveSum := sha256.Sum256(liveSavedBytes)
-	liveAssess, err := exportSvc.Inspect(metaRoot, scratchRoot, "sess-a8", "live-capture.json", true)
-	testutil.FailErr(t, "Inspect live-capture.json", err)
-	if !liveAssess.Found || liveAssess.Mutated || liveAssess.Record.SHA256 != hex.EncodeToString(liveSum[:]) || liveAssess.Record.Format != scratchexport.FormatJSON {
-		t.Fatalf("unexpected live-capture.json metadata: %+v", liveAssess)
-	}
-
-	// 2. Retained file copy after the fact under normal write authorization and quota:
-	// denied write authority rejects the copy; authorized copy charges normal
-	// scratch quota, preserves exact digest & custody, and NEVER reruns the producer!
-	copyDest, err := scratchexport.NormalizeDestination("retained-copy.json")
-	testutil.FailErr(t, "normalize retained-copy.json", err)
-	if _, denyErr := exportSvc.Preflight(ctx, "sess-a8", scratchRoot, "retained-copy.json", func(context.Context, scratchexport.Destination) error {
-		return scratchexport.ErrWriteNotAuthorized
-	}); denyErr == nil {
-		t.Fatal("expected denied write authorization to reject retained copy")
-	}
-	availBeforeCopy, err := quota.Available(ctx, "sess-a8")
-	testutil.FailErr(t, "quota before retained copy", err)
-	if _, authErr := exportSvc.Preflight(ctx, "sess-a8", scratchRoot, copyDest.RelPath, func(context.Context, scratchexport.Destination) error {
-		return nil
-	}); authErr != nil {
-		t.Fatalf("authorized preflight for retained copy failed: %v", authErr)
-	}
-	copyRes, err := quota.Reserve(ctx, "sess-a8", int64(len(liveSavedBytes)))
-	testutil.FailErr(t, "reserve quota for retained copy", err)
-	retainedCopyPath := filepath.Join(scratchRoot, copyDest.RelPath)
-	testutil.FailErr(t, "copy retained artifact bytes", os.WriteFile(retainedCopyPath, liveSavedBytes, 0o600))
-	testutil.FailErr(t, "commit quota for retained copy", quota.Commit(ctx, copyRes, int64(len(liveSavedBytes))))
-	_, err = exportSvc.RecordDerivedCopy(metaRoot, scratchRoot, liveAssess.Record, copyDest.RelPath, true)
-	testutil.FailErr(t, "RecordDerivedCopy retained-copy.json", err)
-	if liveCalls.Load() != 1 {
-		t.Fatalf("retained file copy re-invoked producer: calls=%d, want 1", liveCalls.Load())
-	}
-	availAfterCopy, err := quota.Available(ctx, "sess-a8")
-	testutil.FailErr(t, "quota after retained copy", err)
-	if availAfterCopy != availBeforeCopy-int64(len(liveSavedBytes)) {
-		t.Fatalf("retained copy quota delta = %d, want %d", availBeforeCopy-availAfterCopy, len(liveSavedBytes))
-	}
-	copyAssess, err := exportSvc.Inspect(metaRoot, scratchRoot, "sess-a8", copyDest.RelPath, true)
-	testutil.FailErr(t, "Inspect retained-copy.json", err)
-	if !copyAssess.Found || copyAssess.Mutated || copyAssess.Record.SHA256 != liveAssess.Record.SHA256 || copyAssess.Custody != liveAssess.Custody {
-		t.Fatalf("retained copy did not preserve digest/custody: %+v vs %+v", copyAssess, liveAssess)
-	}
-
-	// 3. Entirely inline response export vs 4. Explicit no-save parity:
-	// First call WITHOUT save_as establishes baseline; second call WITH save_as
-	// exports the compact inline response directly (invocation count == 1 each)
-	// and baseline call creates ZERO scratch files.
-	entriesBefore, err := os.ReadDir(scratchRoot)
-	testutil.FailErr(t, "readdir before no-save", err)
+	// 1. Omitted save_as: compact inline response returned directly, ZERO scratch
+	// files created, ZERO automatic CT05 output files created, 1 producer call.
 	noSaveCtx, noSaveTC := makeCtx("inv-a8-nosave")
 	baselineRaw, err := reg.Run(noSaveCtx, recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "source.history", "params": map[string]any{"path": "main.go"}},
 	}, noSaveTC)
 	testutil.FailErr(t, "recall source.history without save_as", err)
-	entriesAfterNoSave, err := os.ReadDir(scratchRoot)
-	testutil.FailErr(t, "readdir after no-save", err)
-	if len(entriesAfterNoSave) != len(entriesBefore) {
-		t.Fatalf("omitted save_as created unexpected scratch files: before=%d after=%d", len(entriesBefore), len(entriesAfterNoSave))
-	}
 	if !strings.Contains(baselineRaw, `"main.go"`) || strings.Contains(baselineRaw, `"saved"`) {
 		t.Fatalf("no-save baseline response unexpected: %s", baselineRaw)
 	}
 	if inlineCalls.Load() != 1 {
 		t.Fatalf("no-save inline producer calls = %d, want 1", inlineCalls.Load())
 	}
+	if scratchEntries, rErr := os.ReadDir(scratchRoot); rErr != nil || len(scratchEntries) != 0 {
+		t.Fatalf("omitted save_as created unexpected scratch files: err=%v entries=%v", rErr, scratchEntries)
+	}
+	if outEntries, rErr := os.ReadDir(outputRoot); rErr != nil || len(outEntries) != 0 {
+		t.Fatalf("compact inline result unexpectedly created automatic CT05 output files: err=%v entries=%v", rErr, outEntries)
+	}
 
+	// 2. Same producer & input WITH save_as: exports exact baseline bytes to
+	// @scratch/inline-capture.json with verified digest & custody, still ZERO
+	// automatic CT05 output files, and 1 additional producer call.
 	inlineCtx, inlineTC := makeCtx("inv-a8-inline")
 	inlineEnvRaw, err := reg.Run(inlineCtx, recall.ToolName, map[string]any{
 		"record":  map[string]any{"view": "source.history", "params": map[string]any{"path": "main.go"}},
@@ -393,8 +464,11 @@ func TestA8LiveGenerationOverwriteRetainedCopyInlineCaptureAndNoSaveParity(t *te
 	if string(inlineSavedBytes) != baselineRaw {
 		t.Fatalf("inline save_as bytes diverged from no-save baseline:\nsaved:    %s\nbaseline: %s", string(inlineSavedBytes), baselineRaw)
 	}
+	if outEntries, rErr := os.ReadDir(outputRoot); rErr != nil || len(outEntries) != 0 {
+		t.Fatalf("inline save_as unexpectedly created automatic CT05 output files: err=%v entries=%v", rErr, outEntries)
+	}
 	inlineSum := sha256.Sum256(inlineSavedBytes)
-	inlineAssess, err := exportSvc.Inspect(metaRoot, scratchRoot, "sess-a8", "inline-capture.json", true)
+	inlineAssess, err := exportSvc.Inspect(metaRoot, scratchRoot, "sess-a8-inline", "inline-capture.json", true)
 	testutil.FailErr(t, "Inspect inline-capture.json", err)
 	if !inlineAssess.Found || inlineAssess.Mutated || inlineAssess.Record.SHA256 != hex.EncodeToString(inlineSum[:]) || inlineAssess.Record.Format != scratchexport.FormatJSON {
 		t.Fatalf("unexpected inline-capture.json metadata: %+v", inlineAssess)

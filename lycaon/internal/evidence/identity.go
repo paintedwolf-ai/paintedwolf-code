@@ -24,7 +24,7 @@ func ResolvePathIdentity(roots CitationRoots, token string) PathIdentity {
 	if token == "" || sandbox.HasParentTraversal(token) {
 		return PathIdentity{}
 	}
-	if area, rel, ok := projectroot.SessionAddress(token); ok && area == projectroot.VirtualScratchLabel && rel != "" {
+	if area, rel, ok := projectroot.SessionAddress(token); ok && (area == projectroot.VirtualScratchLabel || area == projectroot.VirtualOutputLabel) && rel != "" {
 		return PathIdentity{ScopeRel: "@" + area + "/" + rel}
 	}
 	if len(roots.Roots) > 0 {

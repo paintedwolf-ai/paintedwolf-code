@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -121,16 +122,21 @@ func (r *programRun) normalizeProvenancePath(root, path string) string {
 		return ""
 	}
 	display := path
-	if root == projectroot.VirtualScratchLabel {
+	if root == projectroot.VirtualScratchLabel || root == projectroot.VirtualOutputLabel {
 		cleanRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(path)), "./")
 		if cleanRel != "" && cleanRel != "." {
-			return "@" + projectroot.VirtualScratchLabel + "/" + cleanRel
+			return "@" + root + "/" + cleanRel
 		}
-		return "@" + projectroot.VirtualScratchLabel
+		return "@" + root
 	}
 	if root == "" {
 		if rel, ok := r.scratchRelPath(path); ok {
 			return "@" + projectroot.VirtualScratchLabel + "/" + rel
+		}
+		if outDir := strings.TrimSpace(r.tc.Host.SessionOutputDir); outDir != "" {
+			if rel, relErr := filepath.Rel(filepath.Clean(fspath.CanonicalPath(outDir)), filepath.Clean(fspath.CanonicalPath(path))); relErr == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return "@" + projectroot.VirtualOutputLabel + "/" + filepath.ToSlash(rel)
+			}
 		}
 	}
 	if root != "" {
