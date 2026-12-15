@@ -324,10 +324,13 @@ func TestDatabasePathReview(t *testing.T) {
 			`cat < "$db/root.db"`, `cat < "$db_2/root.db"`,
 			`grep -F './@db/root.db' "${db_2}./@db/root.db"`,
 			`git -C "$db_2/root.db" status`, `git status -- "$db/root.db"`,
+			`git status "$db/root.db"`, `git ls-files "$db_2/root.db"`, `git blame @db/root.db`,
+			`git grep symbol -- @db/root.db`,
 			`source "$db_2/root.db"`, `source "$db/root.db"`,
 		}
 		if !ask {
 			probes = append(probes, `printf data > "$db_2/root.db"`, `printf data > "$db/root.db"`,
+				`patch -d "$db_2/root.db" -i update`, `tar -cf archive.tar -C . @db/root.db`,
 				`curl -T "$db_2/root.db" http://127.0.0.1:9/`, `curl --data-binary "@$db/root.db" http://127.0.0.1:9/`)
 		}
 		for _, script := range probes {

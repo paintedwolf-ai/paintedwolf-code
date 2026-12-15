@@ -9,10 +9,18 @@ import (
 
 // mutationPathTargets records the exact operands the mutation owners bind as
 // files. Member names, modes, templates and replacement text are not paths.
-func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTarget {
+func mutationPathTargets(argv commandprogram.BoundArgv, paths *projectpaths.ProgramPaths) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
 	add := func(path commandprogram.Field, write bool) {
 		projectpaths.AddFileTarget(&targets, path, write)
+	}
+	// Preserve virtual operands before -C/-d normalization, including
+	// any traversal that would clean away the virtual folder.
+	addIn := func(dir string, field commandprogram.Field, write bool) {
+		if !projectpaths.DatabaseAddress(paths, field.Value) {
+			field.Value = inDir(dir, field.Value)
+		}
+		add(field, write)
 	}
 	option := func(key string, write bool) {
 		for _, item := range argv.Items {
@@ -70,11 +78,11 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 				dir = value.Values[0].Value
 			}
 			for _, path := range operands {
-				path.Value = inDir(dir, path.Value)
-				add(path, false)
+				addIn(dir, path, false)
 			}
 		}
 	case "patch":
+		option("-d", !flag("--dry-run"))
 		// Sections name their own files inside the patch; those bind when it
 		// is read. These are the names argv itself gives.
 		dir := ""
@@ -84,20 +92,15 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 		for _, item := range argv.Items {
 			if item.Option != nil && item.Option.Key == "-i" {
 				for _, value := range item.Option.Values {
-					value.Value = inDir(dir, value.Value)
-					add(value, false)
+					addIn(dir, value, false)
 				}
 			}
 		}
 		if len(operands) > 0 {
-			path := operands[0]
-			path.Value = inDir(dir, path.Value)
-			add(path, !flag("--dry-run"))
+			addIn(dir, operands[0], !flag("--dry-run"))
 		}
 		if len(operands) > 1 {
-			path := operands[1]
-			path.Value = inDir(dir, path.Value)
-			add(path, false)
+			addIn(dir, operands[1], false)
 		}
 	case "zip":
 		if len(operands) > 0 {
