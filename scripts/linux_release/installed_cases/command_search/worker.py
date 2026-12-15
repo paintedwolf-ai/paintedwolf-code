@@ -10,7 +10,7 @@ from ..provider import MODEL
 from ..records import CaseFailed, CaseUnavailable
 from .fixture import (
     LINKED_TARGET_MARKER, LINKED_TARGET_REL, LINKED_TARGET_SYMBOL, PRIMARY_DECOY_SYMBOL, path_evidence,
-    SequentialProviderFixture, extract_observed_path, inspect_receipt, verify_path_absent,
+    SequentialProviderFixture, UNSAVED_DRAFT_SYMBOL, extract_observed_path, inspect_receipt, verify_path_absent,
 )
 from .observation import _receipt, command_stdout, worker_binding
 
@@ -74,7 +74,7 @@ class Delegation(SequentialProviderFixture):
                 "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}
 
 
-def drive_worker(turn, provider, evidence):
+def drive_worker(turn, provider, evidence, *, edit=False):
     provider.select({"name": "task", "arguments": PARENT[1][1]})
     provider.delegating = True
     turn.submit()
@@ -108,10 +108,20 @@ def drive_worker(turn, provider, evidence):
     evidence.update(worker_receipts=receipts)
     check = verify_path_absent(extract_observed_path(outputs[0]), cwd=turn.workspace)
     evidence["worker_path"] = path_evidence(check)
-    if not (check["absent"] and outputs[1].splitlines() == [LINKED_TARGET_REL]
-            and LINKED_TARGET_MARKER in outputs[2] and LINKED_TARGET_SYMBOL in outputs[2]
-            and outputs[3].startswith(f'{LINKED_TARGET_SYMBOL}\t{LINKED_TARGET_REL}\t4;"')
-            and outputs[4].strip() == f"func {LINKED_TARGET_SYMBOL}() int {{ return 202 }}"
-            and all(PRIMARY_DECOY_SYMBOL not in value for value in outputs[1:])):
-        raise CaseFailed("delegated search did not verify the linked checkout")
-    evidence.update(verified_path=LINKED_TARGET_REL, verified_symbol=LINKED_TARGET_SYMBOL, verified_line=4)
+    if not check["absent"]:
+        raise CaseFailed("worker command-search dependency found or PATH unknown")
+    symbol = verify_search(outputs[1:], edit=edit)
+    evidence.update(verified_path=LINKED_TARGET_REL, verified_symbol=symbol, verified_line=4)
+
+
+def verify_search(outputs, *, edit):
+    path, source, declarations, line = outputs
+    symbol = UNSAVED_DRAFT_SYMBOL if edit else LINKED_TARGET_SYMBOL
+    other = LINKED_TARGET_SYMBOL if edit else UNSAVED_DRAFT_SYMBOL
+    if not (path.splitlines() == [LINKED_TARGET_REL]
+            and LINKED_TARGET_MARKER in source and symbol in source
+            and declarations.startswith(f'{symbol}\t{LINKED_TARGET_REL}\t4;"')
+            and line.strip() == f"func {symbol}() int {{ return 202 }}"
+            and all(PRIMARY_DECOY_SYMBOL not in value and other not in value for value in outputs)):
+        raise CaseFailed("search did not verify the expected linked checkout version")
+    return symbol

@@ -7,6 +7,7 @@ import tempfile
 
 from ..app import InstalledApp
 from ..desktop_ui import interactive_window
+from .editor import CASE_DRAFT, CASE_FRESH
 from .additional import CASE_DOCS, CASE_PTY, CASE_WORKER, observe
 from .fixture import (
     LINKED_TARGET_MARKER,
@@ -29,7 +30,7 @@ from .fixture import (
 CASE_A10 = "a10-linked-checkout-search"
 CASE_A13_PARTIAL = "a13-native-fzf-filter-and-refusal"
 CASE_A14 = "a14-composition-pipelines"
-CASE_IDS = (CASE_A10, CASE_A13_PARTIAL, CASE_A14, CASE_WORKER, CASE_PTY, CASE_DOCS)
+CASE_IDS = (CASE_A10, CASE_A13_PARTIAL, CASE_A14, CASE_WORKER, CASE_PTY, CASE_DOCS, CASE_DRAFT, CASE_FRESH)
 
 A13_NOMATCH_FILE = "fzf-nomatch.txt"
 A13_FORBIDDEN_HISTORY_FILE = "should-not-exist.hist"
@@ -548,5 +549,5 @@ CASES = {
     CASE_A10: a10_linked_checkout_search,
     CASE_A13_PARTIAL: a13_native_fzf_filter_and_refusal,
     CASE_A14: a14_composition_pipelines,
-    **{case: partial(observe, case=case) for case in (CASE_WORKER, CASE_PTY, CASE_DOCS)},
+    **{case: partial(observe, case=case) for case in (CASE_WORKER, CASE_PTY, CASE_DOCS, CASE_DRAFT, CASE_FRESH)},
 }

@@ -13,6 +13,7 @@ from .fixture import (
     path_evidence, prepare_linked_checkout_fixture, run_turn_step, verify_path_absent,
 )
 from .observation import command_stdout, payload
+from .editor import CASE_DRAFT, CASE_FRESH, DraftDelegation, inspect_checkout, _closed
 from .worker import Delegation, drive_worker
 
 CASE_WORKER = "a10-delegated-checkout"
@@ -138,7 +139,7 @@ def observe(binding, case):
         fixture = prepare_linked_checkout_fixture(Path(path))
         if case == CASE_DOCS:
             _prepare_examples(fixture)
-        provider = Delegation() if case == CASE_WORKER else SequentialProviderFixture()
+        provider = {CASE_DRAFT: DraftDelegation, CASE_WORKER: Delegation}.get(case, SequentialProviderFixture)()
         app = InstalledApp(binding)
         status = "failed"
         try:
@@ -154,8 +155,15 @@ def observe(binding, case):
                     evidence["path_check"] = path_evidence(check)
                     if not check["absent"]:
                         raise CaseFailed("external command search dependency present or PATH unknown")
+                    if case in (CASE_DRAFT, CASE_FRESH, CASE_WORKER) and not gui:
+                        raise CaseUnavailable("this observer requires an owned GUI")
                     if case == CASE_WORKER:
+                        evidence["catalog_temperature"] = "unverified"
+                        evidence["crossbar_closed_before"] = _closed(turn.app)
                         drive_worker(turn, provider, evidence)
+                        evidence["crossbar_closed_after"] = _closed(turn.app)
+                    elif case in (CASE_DRAFT, CASE_FRESH):
+                        inspect_checkout(turn, provider, call, evidence, edit=case == CASE_DRAFT)
                     elif case == CASE_DOCS:
                         _documented(call, evidence)
                     elif case == CASE_PTY:

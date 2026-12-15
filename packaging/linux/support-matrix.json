@@ -129,7 +129,9 @@
         "a14-composition-pipelines",
         "a10-delegated-checkout",
         "a13-native-fzf-select-cancel",
-        "a14-documented-compositions"
+        "a14-documented-compositions",
+        "a10-visible-draft-checkout",
+        "a10-first-use-checkout"
       ]
     },
     {
