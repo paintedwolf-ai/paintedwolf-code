@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -15,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
-	"slices"
 )
 
 func TestApprovalResolutionPreservesUnresolvedTargets(t *testing.T) {
