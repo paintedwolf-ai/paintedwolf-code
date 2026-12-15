@@ -99,9 +99,9 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"process_control": "yes"}})
 	add("capreq_process_control_bad_type", "command",
-		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.ProcessControl",
+		"param github.com/lycaon/lycaon/internal/capabilityrequest.parseTrueOrEmpty.target",
 		isolation.CodeCapabilityRequestInvalid, rej,
-		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(capabilityrequest.ParseCapabilityRequest), Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "if !"})
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/capabilityrequest.parseTrueOrEmpty", Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments)})
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{
 		"socks_proxy":        true,
