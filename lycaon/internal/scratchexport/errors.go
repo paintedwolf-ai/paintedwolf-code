@@ -47,6 +47,10 @@ func ErrorCode(err error) string {
 	switch {
 	case err == nil:
 		return ""
+	case errors.Is(err, ErrWriteNotAuthorized):
+		return "SCRATCH_EXPORT_WRITE_DENIED"
+	case errors.Is(err, ErrScratchUnavailable):
+		return "SCRATCH_EXPORT_UNAVAILABLE"
 	case errors.Is(err, ErrHostMetaUnavailable):
 		return "SCRATCH_EXPORT_HOST_META_UNAVAILABLE"
 	case errors.Is(err, ErrReservedPath):

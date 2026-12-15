@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -93,6 +94,15 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 	if err := reg.Register("web_search", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		query, _ := args["query"].(string)
 		limit := intArg(args, "limit")
+		saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
+		if saveErr != nil {
+			return "", saveErr
+		}
+		if hasSaveAs {
+			if _, err := tools.PreflightSaveAs(ctx, tctx, saveAs); err != nil {
+				return "", err
+			}
+		}
 		rawPeriod, _ := args["period"].(string)
 		period, err := ParsePeriod(rawPeriod)
 		if err != nil {
@@ -192,6 +202,18 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 			if result.RepeatSearch {
 				tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(webSearchDuplicateQueryCode, map[string]any{"tool": SearchToolName}, nil)
 			}
+		}
+		if hasSaveAs {
+			return tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(out), scratchexport.OriginInput{
+				Custody:           scratchexport.CustodyExternal,
+				ExternalUntrusted: true,
+				SourceTool:        SearchToolName,
+				SourceURLs:        hitURLs,
+				ExactMappingValid: true,
+			}, map[string]any{
+				"query":        strings.TrimSpace(query),
+				"result_count": len(result.Results),
+			})
 		}
 		return appendPeriodHint(appendSecretReceipt(ctx, string(out)), query, period), nil
 	}); err != nil {

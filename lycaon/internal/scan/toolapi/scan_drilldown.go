@@ -188,6 +188,9 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 	} else if view != "" && view != "findings" {
 		return "", fmt.Errorf("view must be findings, groups, or coverage")
 	}
+	if saveDest, ok := tools.SaveAsFromContext(ctx); ok {
+		return v.exportScanFindingsJSONL(ctx, tctx, saveDest, scanIDs, req, coord, rejectFmt)
+	}
 	var resp *api.ScanQueryResponse
 	var err error
 	if len(scanIDs) > 1 {

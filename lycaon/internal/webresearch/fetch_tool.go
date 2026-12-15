@@ -26,6 +26,15 @@ func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {
 		rawURL, _ := args["url"].(string)
 		offset := intArg(args, "offset")
 		limit := intArg(args, "limit")
+		saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
+		if saveErr != nil {
+			return "", saveErr
+		}
+		if hasSaveAs {
+			if _, err := tools.PreflightSaveAs(ctx, tctx, saveAs); err != nil {
+				return "", err
+			}
+		}
 		// Each remote host requires its own egress decision.
 		contest, _ := args["unredact"].(string)
 		dial := toolEgress{image: "fetch_url", origin: deps.addressOrigin(ctx, tctx, rawURL)}
@@ -36,6 +45,7 @@ func registerFetchTool(reg *tools.DefaultRegistry, deps ToolDeps) error {
 			URL:          rawURL,
 			Offset:       offset,
 			Limit:        limit,
+			SaveAs:       saveAs,
 			Index:        deps.Index,
 			Budget:       deps.FetchBudget,
 			VisualScreen: deps.VisualScreen,
@@ -80,6 +90,7 @@ type fetchURLToolArgs struct {
 	URL          string
 	Offset       int
 	Limit        int
+	SaveAs       string
 	Index        *webindex.Store
 	Budget       *FetchBudget
 	VisualScreen *visualscreen.Gate
@@ -159,15 +170,28 @@ func fetchURLTextTool(ctx context.Context, a fetchURLToolArgs, rawURL string) (s
 		ingestFetchedPage(ctx, a.Index, res)
 	}
 	stateFetchStatus(a.Tctx, res.Status)
+	noteRetrievedFrom(a.Tctx, res.URL)
+	if a.SaveAs != "" {
+		var fallback string
+		if a.Offset > 0 && a.Limit > 0 {
+			fallback = FormatFetchRange(res.URL, res.Text, a.Offset, a.Limit)
+		} else {
+			var outline fileoutline.Result
+			if len(res.Text) > inlineFullMaxBytes {
+				outline = fileoutline.AnalyzeText(ctx, "page."+ext, []byte(res.Text))
+			}
+			fallback = FormatFetchResult(res, outline, hit)
+		}
+		exported, expErr := exportFetchURLResult(ctx, a.Tctx, a.SaveAs, res, a.Offset, a.Limit, hit, fallback)
+		return exported, fetched, expErr
+	}
 	if a.Offset > 0 && a.Limit > 0 {
-		noteRetrievedFrom(a.Tctx, res.URL)
 		return FormatFetchRange(res.URL, res.Text, a.Offset, a.Limit), fetched, nil
 	}
 	var outline fileoutline.Result
 	if len(res.Text) > inlineFullMaxBytes {
 		outline = fileoutline.AnalyzeText(ctx, "page."+ext, []byte(res.Text))
 	}
-	noteRetrievedFrom(a.Tctx, res.URL)
 	return FormatFetchResult(res, outline, hit), fetched, nil
 }
 

@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -330,7 +331,14 @@ type InvocationHost struct {
 	HostDataDir string
 	// SessionScratchDir contains writable session-scoped scratch data.
 	SessionScratchDir string
-	ActionWorkspace   confine.ActionWorkspace `json:"-"`
+	// SessionScratchExportMetaDir holds host-owned save_as intents and provenance
+	// outside agent-writable SessionScratchDir.
+	SessionScratchExportMetaDir string
+	// ScratchExport validates, authorizes, and publishes save_as exports to session scratch.
+	ScratchExport *scratchexport.Service `json:"-"`
+	// AuthorizeScratchWrite rechecks scratch-write authority at execution time.
+	AuthorizeScratchWrite scratchexport.WriteAuthorizer `json:"-"`
+	ActionWorkspace       confine.ActionWorkspace       `json:"-"`
 	// SessionOutputDir contains host-published session output, never a command write root.
 	SessionOutputDir string
 	// SessionOutputViews verifies and repairs read-only views under SessionOutputDir.

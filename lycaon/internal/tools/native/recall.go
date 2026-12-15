@@ -78,6 +78,15 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 		}
 	}
 
+	saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
+	if saveErr != nil {
+		return "", saveErr
+	}
+	if hasSaveAs {
+		if _, err := tools.PreflightSaveAs(ctx, tctx, saveAs); err != nil {
+			return "", err
+		}
+	}
 	var history *recall.HistoryRequest
 	if fields, ok := args["history"].(map[string]any); ok {
 		history = &recall.HistoryRequest{Format: stringArgOrEmpty(fields, "format"), BodyRunes: intArgOrZero(fields, "body_runes"), Search: stringArgOrEmpty(fields, "search"), AfterOrd: int64(intArgOrZero(fields, "after_ord")),
@@ -85,6 +94,10 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 			MessageID: stringArgOrEmpty(fields, "message_id"), Offset: intArgOrZero(fields, "offset")}
 	}
 	callCtx := WithRecallToolContext(ctx, tctx)
+	saveHandled := func() bool { return false }
+	if hasSaveAs {
+		callCtx, saveHandled = tools.WithSaveAsDispatch(callCtx, saveAs)
+	}
 	result, err := svc.Answer(callCtx, recall.Request{
 		History: history,
 		Record:  recordReq,
@@ -111,6 +124,16 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 	}
 	for _, hit := range result.Hits {
 		tctx.RecordSourceContext(hit.SourceContext)
+	}
+	if hasSaveAs {
+		if saveHandled() && result.Record != nil && len(result.Record.Payload) > 0 {
+			return string(result.Record.Payload), nil
+		}
+		raw, err := literaljson.Marshal(result)
+		if err != nil {
+			return "", fmt.Errorf("encode recall result: %w", err)
+		}
+		return exportRecallResult(ctx, tctx, saveAs, result, string(raw), intArgOrZero(args, "limit"))
 	}
 	raw, err := literaljson.Marshal(result)
 	if err != nil {

@@ -1,0 +1,218 @@
+package scratchexport
+
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
+)
+
+// SaveAsArgName is the single optional tool property name for saving results to scratch.
+const SaveAsArgName = "save_as"
+
+// ProducerSpec declares the format, selector path, and default custody for one
+// save_as-capable tool or recall record view.
+type ProducerSpec struct {
+	Name              string
+	DefaultFormat     Format
+	DedicatedSelector bool
+	DefaultCustody    CustodyClass
+}
+
+// EligibleTools is the complete table of top-level tools that may project save_as.
+var EligibleTools = map[string]ProducerSpec{
+	"recall":            {Name: "recall", DefaultFormat: FormatJSON, DedicatedSelector: true, DefaultCustody: CustodyMixed},
+	"fetch_url":         {Name: "fetch_url", DefaultFormat: FormatText, DedicatedSelector: true, DefaultCustody: CustodyExternal},
+	"web_search":        {Name: "web_search", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyExternal},
+	"terminal_snapshot": {Name: "terminal_snapshot", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+	"page_snapshot":     {Name: "page_snapshot", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyExternal},
+	"verify":            {Name: "verify", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+}
+
+// RecordViewSpecs declares producer semantics for recall.record views.
+var RecordViewSpecs = map[string]ProducerSpec{
+	"scan.findings":   {Name: "scan.findings", DefaultFormat: FormatJSONL, DedicatedSelector: true, DefaultCustody: CustodyLocal},
+	"scan.list":       {Name: "scan.list", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+	"scan.summary":    {Name: "scan.summary", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+	"scan.compare":    {Name: "scan.compare", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+	"source.history":  {Name: "source.history", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+	"worker.history":  {Name: "worker.history", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+	"shared.findings": {Name: "shared.findings", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+	"workflow.review": {Name: "workflow.review", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+	"held.call":       {Name: "held.call", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+	"job.output":      {Name: "job.output", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+	"terminal.output": {Name: "terminal.output", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+}
+
+// ToolSupportsSaveAs reports whether toolName belongs to the save_as family.
+func ToolSupportsSaveAs(toolName string) (ProducerSpec, bool) {
+	spec, ok := EligibleTools[strings.TrimSpace(toolName)]
+	return spec, ok
+}
+
+// RecordViewSpec returns the producer specification for a recall.record view.
+func RecordViewSpec(view string) (ProducerSpec, bool) {
+	spec, ok := RecordViewSpecs[strings.TrimSpace(view)]
+	return spec, ok
+}
+
+// ProjectionEligibility captures the turn-level capabilities required before
+// save_as may be projected onto an eligible tool's schema.
+type ProjectionEligibility struct {
+	// SessionScratchAccessible is true when the caller's session has an
+	// accessible writable scratch folder.
+	SessionScratchAccessible bool
+	// HasReader is true when an effective command or Python reader is callable
+	// or addressable on the turn so the agent can read the saved file.
+	HasReader bool
+	// CanWriteScratch is true when the current posture permits creating a new
+	// file in session scratch (false in Ask or read-only postures).
+	CanWriteScratch bool
+}
+
+// Allowed reports whether save_as may be offered on toolName under e.
+func (e ProjectionEligibility) Allowed(toolName string) bool {
+	if !e.SessionScratchAccessible || !e.HasReader || !e.CanWriteScratch {
+		return false
+	}
+	_, ok := ToolSupportsSaveAs(toolName)
+	return ok
+}
+
+// SaveAsPropertySchema returns a fresh copy of the canonical JSON Schema
+// property definition for save_as.
+func SaveAsPropertySchema() map[string]any {
+	return map[string]any{
+		"type":        "string",
+		"minLength":   1,
+		"description": "Optional relative path inside @scratch to save the full result without clobbering existing files.",
+	}
+}
+
+// ProjectSchema returns a cloned tool ArgsSchema with save_as added iff
+// elig.Allowed(toolName) is true, or stripped when ineligible. Non-eligible
+// tools are returned untouched.
+func ProjectSchema(toolName string, schema map[string]any, elig ProjectionEligibility) map[string]any {
+	if schema == nil {
+		return nil
+	}
+	if _, eligible := ToolSupportsSaveAs(toolName); !eligible {
+		return schema
+	}
+	props, ok := schema["properties"].(map[string]any)
+	if !ok {
+		return schema
+	}
+	want := elig.Allowed(toolName)
+	_, has := props[SaveAsArgName]
+	if want == has {
+		return schema
+	}
+	cloned := maps.Clone(schema)
+	clonedProps := maps.Clone(props)
+	if want {
+		clonedProps[SaveAsArgName] = SaveAsPropertySchema()
+	} else {
+		delete(clonedProps, SaveAsArgName)
+	}
+	cloned["properties"] = clonedProps
+	return cloned
+}
+
+// ProjectDeferredSchemas applies ProjectSchema uniformly to deferred tool
+// schemas so deferred tools get the exact same save_as projection on load.
+func ProjectDeferredSchemas(schemas map[string]map[string]any, elig ProjectionEligibility) map[string]map[string]any {
+	if len(schemas) == 0 {
+		return schemas
+	}
+	out := make(map[string]map[string]any, len(schemas))
+	for name, schema := range schemas {
+		out[name] = ProjectSchema(name, schema, elig)
+	}
+	return out
+}
+
+// HasEffectiveReader reports whether any tool name in names provides an
+// effective command or Python reader for scratch files.
+func HasEffectiveReader(names []string) bool {
+	return slices.Contains(names, "command") || slices.Contains(names, "python") || slices.Contains(names, "read")
+}
+
+// SavedSummary is the compact model-facing saved metadata returned inline on
+// successful save_as exports (with no data body inline).
+type SavedSummary struct {
+	Path              string `json:"path"`
+	Format            Format `json:"format"`
+	Bytes             int64  `json:"bytes"`
+	Complete          bool   `json:"complete"`
+	Lines             *int64 `json:"lines,omitempty"`
+	Rows              *int64 `json:"rows,omitempty"`
+	OriginalTotal     *int64 `json:"original_total,omitempty"`
+	ProducerTruncated bool   `json:"producer_truncated,omitempty"`
+	ExportTruncated   bool   `json:"export_truncated,omitempty"`
+	Continuation      any    `json:"continuation,omitempty"`
+}
+
+// SummaryFromReceipt projects Receipt into the compact model-facing SavedSummary.
+func SummaryFromReceipt(r Receipt) SavedSummary {
+	return SavedSummary{
+		Path:              r.SavedPath,
+		Format:            r.Format,
+		Bytes:             r.Bytes,
+		Complete:          r.Complete,
+		Lines:             cloneInt64Ptr(r.Lines),
+		Rows:              cloneInt64Ptr(r.Rows),
+		OriginalTotal:     cloneInt64Ptr(r.OriginalTotal),
+		ProducerTruncated: r.ProducerTruncated,
+		ExportTruncated:   r.ExportTruncated,
+		Continuation:      r.Continuation,
+	}
+}
+
+// FormatSavedEnvelope encodes a compact JSON receipt containing `saved` plus
+// producer metadata fields (counts, status, warnings, continuation) and NO data
+// body inline.
+func FormatSavedEnvelope(receipt Receipt, metadata map[string]any) (string, error) {
+	env := make(map[string]any, len(metadata)+1)
+	for k, v := range metadata {
+		if k == "saved" {
+			continue
+		}
+		env[k] = v
+	}
+	env["saved"] = SummaryFromReceipt(receipt)
+	raw, err := json.Marshal(env)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+// AttachExportFailure preserves the original completed operation result
+// alongside a structured export_error when final publication fails after the
+// operation already succeeded.
+func AttachExportFailure(originalResult, dest string, exportErr error) string {
+	failure := map[string]any{
+		"destination": dest,
+		"code":        ErrorCode(exportErr),
+		"detail":      exportErr.Error(),
+	}
+	trimmed := strings.TrimSpace(originalResult)
+	if strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(trimmed), &obj); err == nil && obj != nil {
+			obj["export_error"] = failure
+			if raw, err := json.Marshal(obj); err == nil {
+				return string(raw)
+			}
+		}
+	}
+	encoded, err := json.Marshal(map[string]any{
+		"result":       originalResult,
+		"export_error": failure,
+	})
+	if err != nil {
+		return originalResult
+	}
+	return string(encoded)
+}

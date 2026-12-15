@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -109,7 +110,16 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 			return tools.ToolContext{}, err
 		}
 		tctx.Host.SessionScratchDir, tctx.Host.SessionOutputDir = directories.Scratch, directories.Output
+		tctx.Host.SessionScratchExportMetaDir = directories.ExportMeta
 		tctx.Host.SessionOutputViews = m.outputViews
+		if directories.Scratch != "" && directories.ExportMeta != "" {
+			tctx.Host.ScratchExport = m.scratchExport
+			if sess != nil && sess.Mode == api.SessionModeAsk {
+				tctx.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error {
+					return scratchexport.ErrWriteNotAuthorized
+				}
+			}
+		}
 	}
 	m.attachRepoSizeFact(ctx, &tctx)
 	m.AttachSkillReadRoots(ctx, sess, profileID, machine, &tctx)

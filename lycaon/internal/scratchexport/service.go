@@ -1,0 +1,117 @@
+package scratchexport
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// ErrWriteNotAuthorized marks a save_as request denied by the current scratch-write posture
+// (such as Ask mode, read-only posture, or missing scratch-write authority).
+var ErrWriteNotAuthorized = errors.New("scratch export write is not authorized under current posture")
+
+// ErrScratchUnavailable marks a save_as request in an invocation without an accessible session scratch folder.
+var ErrScratchUnavailable = errors.New("session scratch is unavailable for export")
+
+// WriteAuthorizer rechecks whether the current invocation may create a new
+// regular file at dest inside session scratch under the active posture.
+type WriteAuthorizer func(ctx context.Context, dest Destination) error
+
+// ServiceRequest describes one tool-level save_as export routed through the
+// authoritative scratch export service.
+type ServiceRequest struct {
+	SessionID              string
+	InvocationID           string
+	ScratchRoot            string
+	HostMetaRoot           string
+	Destination            string
+	ConfiguredSpillCeiling int64
+	ProducerLimit          int64
+	Origin                 OriginInput
+	AuthorizeWrite         WriteAuthorizer
+	Frame                  func(effectiveCeiling int64) (FramedPayload, error)
+}
+
+// Service provides authoritative preflight, write-door authorization,
+// publication, custody inspection, and recovery for session scratch exports.
+type Service struct {
+	Publisher *Publisher
+}
+
+// NewService creates a scratch export service backed by quota and optional outcome recorder.
+func NewService(quota Quota, outcomes OutcomeRecorder) *Service {
+	return &Service{
+		Publisher: &Publisher{
+			Quota:    quota,
+			Outcomes: outcomes,
+		},
+	}
+}
+
+// Preflight validates scratch availability, write-door authorization, and the
+// live rooted destination BEFORE invoking any consuming/effectful producer.
+func (s *Service) Preflight(ctx context.Context, scratchRoot, hostMetaRoot, rawDest string, authorize WriteAuthorizer) (Destination, error) {
+	if s == nil || s.Publisher == nil {
+		return Destination{}, ErrScratchUnavailable
+	}
+	scratchRoot = strings.TrimSpace(scratchRoot)
+	hostMetaRoot = strings.TrimSpace(hostMetaRoot)
+	if scratchRoot == "" {
+		return Destination{}, ErrScratchUnavailable
+	}
+	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
+		return Destination{}, err
+	}
+	dest, err := NormalizeDestination(rawDest)
+	if err != nil {
+		return Destination{}, err
+	}
+	if authorize != nil {
+		if err := authorize(ctx, dest); err != nil {
+			if errors.Is(err, ErrWriteNotAuthorized) {
+				return Destination{}, err
+			}
+			return Destination{}, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
+		}
+	}
+	return PreflightDestination(scratchRoot, rawDest)
+}
+
+// Publish rechecks write-door authorization and publishes the framed payload
+// atomically with no-clobber semantics, custody binding, and quota accounting.
+func (s *Service) Publish(ctx context.Context, req ServiceRequest) (Receipt, error) {
+	if s == nil || s.Publisher == nil {
+		return Receipt{}, ErrScratchUnavailable
+	}
+	if _, err := s.Preflight(ctx, req.ScratchRoot, req.HostMetaRoot, req.Destination, req.AuthorizeWrite); err != nil {
+		return Receipt{}, err
+	}
+	return s.Publisher.Publish(ctx, PublishRequest{
+		SessionID:              req.SessionID,
+		InvocationID:           req.InvocationID,
+		ScratchRoot:            req.ScratchRoot,
+		HostMetaRoot:           req.HostMetaRoot,
+		Destination:            req.Destination,
+		ConfiguredSpillCeiling: req.ConfiguredSpillCeiling,
+		ProducerLimit:          req.ProducerLimit,
+		Origin:                 req.Origin,
+		Frame:                  req.Frame,
+	})
+}
+
+// Inspect delegates to the host-authoritative provenance store.
+func (s *Service) Inspect(hostMetaRoot, scratchRoot, sessionID, relPath string, verifyDigest bool) (CustodyAssessment, error) {
+	if s == nil || s.Publisher == nil {
+		return CustodyAssessment{}, ErrScratchUnavailable
+	}
+	return s.Publisher.Provenance.Inspect(hostMetaRoot, scratchRoot, sessionID, relPath, verifyDigest)
+}
+
+// Recover delegates to the publisher's serialized intent recovery.
+func (s *Service) Recover(ctx context.Context, hostMetaRoot, scratchRoot, sessionID string) (RecoveryReport, error) {
+	if s == nil || s.Publisher == nil {
+		return RecoveryReport{}, ErrScratchUnavailable
+	}
+	return s.Publisher.Recover(ctx, hostMetaRoot, scratchRoot, sessionID)
+}
