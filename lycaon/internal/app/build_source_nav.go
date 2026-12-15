@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
@@ -140,8 +141,10 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 			return true
 		},
 		Withdraw: func() {
-			if err := p.outputViews.EvictView(context.Background(), session, host, dir); err != nil {
-				slog.Warn("withdraw reach view", "session_id", session, "host_id", host, "error", err)
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := p.outputViews.EvictView(cleanup, session, host, dir); err != nil {
+				slog.WarnContext(cleanup, "withdraw reach view", "session_id", session, "host_id", host, "error", err)
 			}
 		},
 	}
@@ -282,7 +285,7 @@ func reachManifest(ctx context.Context, projectID string, targetRoot projectroot
 					return nil, openErr
 				}
 				defer func() { _ = f.Close() }()
-				return io.ReadAll(io.LimitReader(f, sourcenav.MaxRevisionBytes+1))
+				return io.ReadAll(io.LimitReader(f, min(entry.Size, repomap.DefaultWalkMaxFileBytes)+1))
 			},
 		})
 	}

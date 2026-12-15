@@ -263,6 +263,7 @@ func buildWriteCallsNote(
 		ExcludePath:          cand.path,
 		ExcludedDeclarations: cand.remainingDeclarations,
 		MaxParseFiles:        defaultForegroundMaxParseFiles,
+		MaxForegroundBytes:   MaxRevisionBytes,
 		ColdParseReserve:     in.coldParseReserve,
 		AllowPrefilter:       true,
 		Analyzer:             repomapCaptureAnalyzer,

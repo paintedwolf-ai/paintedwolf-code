@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/outputviews"
@@ -164,6 +165,11 @@ func setup63FileSourceNavFixture(t *testing.T) (string, *api.Session, []projectr
 	testutil.FailErr(t, "write compute.go", os.WriteFile(filepath.Join(rootDir, "pkg", "compute.go"), []byte(after), 0o644))
 	for i := 1; i <= 63; i++ {
 		src := fmt.Sprintf("package c%d\n\nfunc Use%d() int {\n\treturn Compute(%d)\n}\n// Compute(99)\nvar marker = \"Compute(99)\"\nvar callback = Compute\n", i, i, i)
+		// A disk caller can exceed the foreground revision cap. The call must
+		// survive background capture and still be counted on warm lookup.
+		if i == 1 {
+			src += "// " + strings.Repeat("x", sourcenav.MaxRevisionBytes) + "\n"
+		}
 		p := filepath.Join(rootDir, "callers", fmt.Sprintf("f%02d.go", i))
 		testutil.FailErr(t, "write caller", os.WriteFile(p, []byte(src), 0o644))
 	}
@@ -323,7 +329,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	coldPending, coldOK := svc.Prepare(ctx, writeIn)
 	coldElapsed := time.Since(coldStart)
 	if !coldOK || !coldPending.HasNote() || coldPending.Note.CoverageComplete {
-		t.Fatalf("cold write must emit partial indexing note, got ok=%v note=%+v", coldOK, coldPending.Note)
+		t.Fatalf("cold write must emit partial indexing note, got ok=%v note=%+v elapsed=%v", coldOK, coldPending.Note, coldElapsed)
 	}
 	if coldPending.Note.Pointer == "" {
 		t.Fatal("cold catalog had no pointer")
@@ -362,6 +368,96 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	readySvc := sourcenav.NewService(captures, gated, publisher)
 	t.Cleanup(func() { readySvc.ClearSession(sess.ID) })
 
+	ptr, final, readyColdElapsed := checkSharedColdReach(t, ctx, tc, writeIn, rootID, captures, readySvc, gated, release)
+
+	// 4. Warm captures: foreground Prepare returns COMPLETE 63/63 within 25 ms
+	// because warm cache hits do not consume the 8-file MaxParseFiles miss cap.
+	writeIn.TurnID = "turn-3"
+	writeIn.Observation.InvocationID = "inv-write-3"
+	warmStart := time.Now()
+	warmPending, warmOK := readySvc.Prepare(ctx, writeIn)
+	warmElapsed := time.Since(warmStart)
+	if !warmOK || !warmPending.HasNote() {
+		t.Fatalf("warm 63-file write must emit complete note within 25 ms, got ok=%v note=%+v elapsed=%v",
+			warmOK, warmPending.Note, warmElapsed)
+	}
+	if !warmPending.Note.CoverageComplete || warmPending.Note.DistinctFiles != 63 || warmPending.Note.DistinctSites != 63 {
+		t.Fatalf("got complete=%v files=%d sites=%d, want true/63/63 (elapsed=%v)",
+			warmPending.Note.CoverageComplete, warmPending.Note.DistinctFiles, warmPending.Note.DistinctSites, warmElapsed)
+	}
+	readySvc.Settle(warmPending, true, true)
+	readGeneration(t, tc, warmPending.Note.Pointer, 63, true)
+	recordReachTime(t, "warm", warmStart, warmElapsed, captures)
+
+	// 5. Mixed warm + cold: invalidate 10 caller files so 53 remain warm and 10 are cold.
+	// Foreground Prepare must fold all 53 warm hits plus <=8 cold misses (partial, >=53 files).
+	invalPaths := make([]string, 0, 10)
+	for i := 1; i <= 10; i++ {
+		invalPaths = append(invalPaths, fmt.Sprintf("callers/f%02d.go", i))
+	}
+	captures.InvalidateRoot(rootDir, invalPaths...)
+	writeIn.TurnID = "turn-4"
+	writeIn.Observation.InvocationID = "inv-write-4"
+	mixedStart := time.Now()
+	mixedPending, mixedOK := readySvc.Prepare(ctx, writeIn)
+	mixedElapsed := time.Since(mixedStart)
+	if !mixedOK || !mixedPending.HasNote() || mixedPending.Note.CoverageComplete {
+		t.Fatalf("mixed warm+cold must return partial note, got ok=%v note=%+v elapsed=%v",
+			mixedOK, mixedPending.Note, mixedElapsed)
+	}
+	if mixedPending.Note.DistinctFiles != 53 {
+		t.Fatalf("mixed warm+cold expected all 53 warm files and deferred misses, got %d",
+			mixedPending.Note.DistinctFiles)
+	}
+	readySvc.Settle(mixedPending, true, true)
+	readGeneration(t, tc, mixedPending.Note.Pointer, 63, true)
+	recordReachTime(t, "mixed", mixedStart, mixedElapsed, captures)
+
+	fgDeadline := sourcenav.DefaultForegroundBudget
+	t.Logf("63-file production timing (deadline=%v): ready_cold_fg=%v (overshoot=%v, files=0 partial), warm_fg=%v (overshoot=%v, files=%d complete), mixed_fg=%v (overshoot=%v, files=%d partial), bg_builds=%d",
+		fgDeadline,
+		readyColdElapsed, max(readyColdElapsed-fgDeadline, 0),
+		warmElapsed, max(warmElapsed-fgDeadline, 0), warmPending.Note.DistinctFiles,
+		mixedElapsed, max(mixedElapsed-fgDeadline, 0), mixedPending.Note.DistinctFiles,
+		captures.Stats().BackgroundBuilds)
+
+	checkUnservedReach(t, ctx, provider, publisher, writeIn)
+	checkInterruptedReach(t, ctx, tc, provider, publisher, writeIn, rootDir)
+	// 6. Scope invalidation reconciles with ScopeID == ProjectID (while RootID isolates roots).
+	if warmManifest.ScopeID != sess.ProjectID || warmManifest.RootID != rootID {
+		t.Fatalf("unexpected manifest keys: scope=%q root=%q", warmManifest.ScopeID, warmManifest.RootID)
+	}
+	captures.InvalidateScope(sess.ProjectID)
+	if captures.Stats().Entries != 0 {
+		t.Fatalf("InvalidateScope(%q) must drop cached entries, got %d", sess.ProjectID, captures.Stats().Entries)
+	}
+	readySvc.ClearSession(sess.ID)
+	// A fresh manager must recover the last generation only while the
+	// original root grant survives. Reattaching the path issues a new UUID.
+	recovered := outputviews.New(f.Database, dataDir, 0)
+	recovered.SetReachAuthorizer(provider.authorizeReach)
+	tc.Host.SessionOutputViews = recovered
+	if got := readGeneration(t, tc, ptr, 63, true); got != final {
+		t.Fatal("restart changed the pinned generation")
+	}
+	_, err = registry.DetachRoot(t.Context(), proj.ID, rootID)
+	testutil.FailErr(t, "detach original source", err)
+	reattached, err := registry.AttachRoot(t.Context(), proj.ID, project.AttachRootParams{Path: rootDir, Label: "callsite"})
+	testutil.FailErr(t, "reattach same path", err)
+	if reattached.Added.ID == rootID {
+		t.Fatal("registry reused an obsolete root grant")
+	}
+	testutil.FailErr(t, "prelaunch revalidation", recovered.EnsureSessionViews(t.Context(), sess.ID, f.OutputDir))
+	if _, err := projectpaths.ResolveRead(t.Context(), nil, tc, ptr); err == nil {
+		t.Fatal("reattached root inherited old grant")
+	}
+	if _, err := os.Lstat(filepath.Join(f.OutputDir, strings.TrimPrefix(ptr, "@output/"))); !os.IsNotExist(err) {
+		t.Fatalf("revoked file survived handoff check: %v", err)
+	}
+}
+
+func checkSharedColdReach(t *testing.T, ctx context.Context, tc tools.ToolContext, writeIn sourcenav.EvaluateInput, rootID string, captures *navcapture.CaptureIndex, readySvc *sourcenav.Service, gated *gatedManifest, release func()) (string, string, time.Duration) {
+	t.Helper()
 	writeIn.TurnID = "turn-2"
 	writeIn.Observation.InvocationID = "inv-write-2"
 	readyColdStart := time.Now()
@@ -423,90 +519,7 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		t.Fatalf("production background StartPreparation did not complete: stats=%+v", stDone)
 	}
 
-	// 4. Warm captures: foreground Prepare returns COMPLETE 63/63 within 25 ms
-	// because warm cache hits do not consume the 8-file MaxParseFiles miss cap.
-	writeIn.TurnID = "turn-3"
-	writeIn.Observation.InvocationID = "inv-write-3"
-	warmStart := time.Now()
-	warmPending, warmOK := readySvc.Prepare(ctx, writeIn)
-	warmElapsed := time.Since(warmStart)
-	if !warmOK || !warmPending.HasNote() {
-		t.Fatalf("warm 63-file write must emit complete note within 25 ms, got ok=%v note=%+v elapsed=%v",
-			warmOK, warmPending.Note, warmElapsed)
-	}
-	if !warmPending.Note.CoverageComplete || warmPending.Note.DistinctFiles != 63 || warmPending.Note.DistinctSites != 63 {
-		t.Fatalf("got complete=%v files=%d sites=%d, want true/63/63 (elapsed=%v)",
-			warmPending.Note.CoverageComplete, warmPending.Note.DistinctFiles, warmPending.Note.DistinctSites, warmElapsed)
-	}
-	readySvc.Settle(warmPending, true, true)
-	readGeneration(t, tc, warmPending.Note.Pointer, 63, true)
-	recordReachTime(t, "warm", warmStart, warmElapsed, captures)
-
-	// 5. Mixed warm + cold: invalidate 10 caller files so 53 remain warm and 10 are cold.
-	// Foreground Prepare must fold all 53 warm hits plus <=8 cold misses (partial, >=53 files).
-	invalPaths := make([]string, 0, 10)
-	for i := 1; i <= 10; i++ {
-		invalPaths = append(invalPaths, fmt.Sprintf("callers/f%02d.go", i))
-	}
-	captures.InvalidateRoot(rootDir, invalPaths...)
-	writeIn.TurnID = "turn-4"
-	writeIn.Observation.InvocationID = "inv-write-4"
-	mixedStart := time.Now()
-	mixedPending, mixedOK := readySvc.Prepare(ctx, writeIn)
-	mixedElapsed := time.Since(mixedStart)
-	if !mixedOK || !mixedPending.HasNote() || mixedPending.Note.CoverageComplete {
-		t.Fatalf("mixed warm+cold must return partial note, got ok=%v note=%+v elapsed=%v",
-			mixedOK, mixedPending.Note, mixedElapsed)
-	}
-	if mixedPending.Note.DistinctFiles != 53 {
-		t.Fatalf("mixed warm+cold expected all 53 warm files and deferred misses, got %d",
-			mixedPending.Note.DistinctFiles)
-	}
-	readySvc.Settle(mixedPending, true, true)
-	readGeneration(t, tc, mixedPending.Note.Pointer, 63, true)
-	recordReachTime(t, "mixed", mixedStart, mixedElapsed, captures)
-
-	fgDeadline := sourcenav.DefaultForegroundBudget
-	t.Logf("63-file production timing (deadline=%v): ready_cold_fg=%v (overshoot=%v, files=%d partial), warm_fg=%v (overshoot=%v, files=%d complete), mixed_fg=%v (overshoot=%v, files=%d partial), bg_builds=%d",
-		fgDeadline,
-		readyColdElapsed, max(readyColdElapsed-fgDeadline, 0), readyColdPending.Note.DistinctFiles,
-		warmElapsed, max(warmElapsed-fgDeadline, 0), warmPending.Note.DistinctFiles,
-		mixedElapsed, max(mixedElapsed-fgDeadline, 0), mixedPending.Note.DistinctFiles,
-		captures.Stats().BackgroundBuilds)
-
-	checkUnservedReach(t, ctx, provider, publisher, writeIn)
-	checkInterruptedReach(t, ctx, tc, provider, publisher, writeIn, rootDir)
-	// 6. Scope invalidation reconciles with ScopeID == ProjectID (while RootID isolates roots).
-	if warmManifest.ScopeID != sess.ProjectID || warmManifest.RootID != rootID {
-		t.Fatalf("unexpected manifest keys: scope=%q root=%q", warmManifest.ScopeID, warmManifest.RootID)
-	}
-	captures.InvalidateScope(sess.ProjectID)
-	if captures.Stats().Entries != 0 {
-		t.Fatalf("InvalidateScope(%q) must drop cached entries, got %d", sess.ProjectID, captures.Stats().Entries)
-	}
-	readySvc.ClearSession(sess.ID)
-	// A fresh manager must recover the last generation only while the
-	// original root grant survives. Reattaching the path issues a new UUID.
-	recovered := outputviews.New(f.Database, dataDir, 0)
-	recovered.SetReachAuthorizer(provider.authorizeReach)
-	tc.Host.SessionOutputViews = recovered
-	if got := readGeneration(t, tc, ptr, 63, true); got != final {
-		t.Fatal("restart changed the pinned generation")
-	}
-	_, err = registry.DetachRoot(t.Context(), proj.ID, rootID)
-	testutil.FailErr(t, "detach original source", err)
-	reattached, err := registry.AttachRoot(t.Context(), proj.ID, project.AttachRootParams{Path: rootDir, Label: "callsite"})
-	testutil.FailErr(t, "reattach same path", err)
-	if reattached.Added.ID == rootID {
-		t.Fatal("registry reused an obsolete root grant")
-	}
-	testutil.FailErr(t, "prelaunch revalidation", recovered.EnsureSessionViews(t.Context(), sess.ID, f.OutputDir))
-	if _, err := projectpaths.ResolveRead(t.Context(), nil, tc, ptr); err == nil {
-		t.Fatal("reattached root inherited old grant")
-	}
-	if _, err := os.Lstat(filepath.Join(f.OutputDir, strings.TrimPrefix(ptr, "@output/"))); !os.IsNotExist(err) {
-		t.Fatalf("revoked file survived handoff check: %v", err)
-	}
+	return ptr, final, readyColdElapsed
 }
 
 var reachPointerPattern = regexp.MustCompile(`@output/reach/[A-Za-z0-9._-]+\.txt`)
@@ -763,8 +776,18 @@ func TestWorkspaceManifestDeclinesUnpinnedColdGenerations(t *testing.T) {
 				},
 				currentSnapshot: func(ctx context.Context, projectID string, roots []sourcecatalog.Root) sourcecatalog.Snapshot {
 					if mode == "late_external_write" {
-						time.Sleep(5 * time.Millisecond)
-						testutil.FailErr(t, "simulate unwatched write", os.WriteFile(filepath.Join(root, "later.go"), []byte("package later\nfunc Changed(){NewCaller()}\n"), 0o600))
+						afterClaim := time.Now().UnixNano()
+						path := filepath.Join(root, "later.go")
+						testutil.WaitFor(t, "observe unwatched write newer than the cold claim", func() bool {
+							testutil.FailErr(t, "simulate unwatched write", os.WriteFile(path, []byte("package later\nfunc Changed(){NewCaller()}\n"), 0o600))
+							info, err := os.Stat(path)
+							testutil.FailErr(t, "stat unwatched file", err)
+							version := fspath.ObserveFile(info)
+							if !version.Known {
+								t.Fatal("missing change time for unwatched file")
+							}
+							return version.Changed > afterClaim
+						})
 					}
 					return cat.Current(ctx, projectID, roots)
 				},
@@ -889,5 +912,42 @@ func checkUnservedReach(t *testing.T, ctx context.Context, provider workspaceMan
 				t.Fatalf("ineligible or suppressed navigation started work: %+v", st)
 			}
 		})
+	}
+}
+
+func TestLargeDiskCallerDefersAndOversizeIsSkipped(t *testing.T) {
+	root := t.TempDir()
+	snap := sourcecatalog.Snapshot{State: sourcecatalog.StateReady, Revision: 7}
+	for i, n := range []int{sourcenav.MaxRevisionBytes + 1, repomap.DefaultWalkMaxFileBytes + 1} {
+		path := fmt.Sprintf("caller%d.go", i)
+		source := "package demo\nfunc Use(){ Compute() }\n//"
+		source += strings.Repeat("x", n-len(source))
+		file := filepath.Join(root, path)
+		testutil.FailErr(t, "write", os.WriteFile(file, []byte(source), 0600))
+		stat, err := os.Stat(file)
+		testutil.FailErr(t, "stat", err)
+		snap.Entries = append(snap.Entries, sourcecatalog.Entry{RootID: "r", Path: path, Size: stat.Size(), Version: fspath.ObserveFile(stat)})
+	}
+	manifest := reachManifest(t.Context(), "scope", projectroot.RootRef{ID: "r", Path: root}, snap)
+	idx := navcapture.NewCaptureIndex(nil, nil, 16, 4<<20)
+	req := navcapture.ReachRequest{Manifest: manifest, Language: "go", TargetNames: []string{"Compute"}, MaxParseFiles: 8, MaxForegroundBytes: sourcenav.MaxRevisionBytes,
+		Analyzer: func(ctx context.Context, path string, source []byte) (navcapture.FileCapture, error) {
+			out := repomap.TagsFromBytes(ctx, path, source)
+			if out.Failure != nil || len(out.Calls) != 1 || len(source) != sourcenav.MaxRevisionBytes+1 {
+				return navcapture.FileCapture{}, fmt.Errorf("invalid caller %s", path)
+			}
+			c := out.Calls[0]
+			return navcapture.FileCapture{Language: "go", Calls: []navcapture.CaptureCall{{Name: c.Name, Line: c.Line, StartByte: c.StartByte, EndByte: c.EndByte}}}, nil
+		}}
+	cold := idx.LookupReach(t.Context(), req)
+	if cold.Coverage.PendingFiles != 1 || cold.Coverage.SkippedFiles != 1 || idx.Stats().Parses != 0 {
+		t.Fatalf("foreground read a large caller or lost the size gap: %+v", cold)
+	}
+	prep := idx.StartPreparation(t.Context(), req)
+	defer prep.Unsubscribe()
+	<-prep.Done()
+	warm := idx.LookupReach(t.Context(), req)
+	if warm.Coverage.Complete || warm.Coverage.SkippedFiles != 1 || warm.Coverage.PendingFiles != 0 || warm.Coverage.PartialReason != "size_cap" || warm.DistinctSites != 1 || warm.Rows[0].Path != "caller0.go" || idx.Stats().Parses != 1 {
+		t.Fatalf("wrong retained caller or oversize accounting: %+v", warm)
 	}
 }
