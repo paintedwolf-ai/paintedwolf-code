@@ -43,20 +43,20 @@ export function isActionResultOutcomeUnsuccessful(value: string | undefined): bo
   return isActionResultOutcome(value) && (ACTION_RESULT_OUTCOME_GROUPS[value] as readonly ActionResultOutcomeGroup[]).includes("unsuccessful");
 }
 
-export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "project_removal_unconfirmed" | "provider_transient" | "socket_resolution" | "source_interest_backoff" | "source_observation_missing" | "source_view_moved" | "source_view_reopen" | "stale_review" | "workflow_changed" | "workflow_exit_stale";
+export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "provider_transient" | "search_query_lint" | "socket_resolution" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
 
 /** The groups each ApiErrorCode value belongs to. */
 export const API_ERROR_CODE_GROUPS = {
   approval_capacity_exceeded: [],
-  source_view_not_found: ["source_view_moved", "source_view_reopen"],
-  source_view_revision_changed: ["source_view_moved"],
+  source_view_not_found: ["notice_rail_suppressed", "source_view_moved", "source_view_reopen"],
+  source_view_revision_changed: ["source_view_moved", "source_view_retryable"],
   source_view_capacity: ["source_interest_backoff"],
   source_view_frame_too_large: [],
-  source_view_preparing: ["source_view_moved"],
+  source_view_preparing: ["source_view_moved", "source_view_retryable"],
   trust_review_changed: [],
   project_inventory_unavailable: [],
-  source_analysis_incomplete: [],
-  source_analysis_unavailable: [],
+  source_analysis_incomplete: ["source_analysis_degraded"],
+  source_analysis_unavailable: ["source_analysis_degraded"],
   invalid_page_cursor: [],
   unsupported_media_type: ["mode_upgrade_refusal"],
   method_not_allowed: [],
@@ -123,8 +123,8 @@ export const API_ERROR_CODE_GROUPS = {
   worktree_dirty: [],
   worktree_stale: [],
   worktree_land_blocked: [],
-  worktree_not_found: [],
-  worktree_unavailable: [],
+  worktree_not_found: ["worktree_missing"],
+  worktree_unavailable: ["worktree_missing"],
   git_state_changed: [],
   internal_error: ["document_command_unsettled", "project_removal_unconfirmed"],
   invalid_json: ["document_update_refusal", "mode_upgrade_refusal"],
@@ -132,7 +132,7 @@ export const API_ERROR_CODE_GROUPS = {
   blueprint_content_conflict: ["stale_review"],
   idempotency_conflict: [],
   home_start_not_found: [],
-  home_start_conflict: ["home_replacement_refresh", "home_prompt_refresh"],
+  home_start_conflict: ["home_prompt_refresh", "home_replacement_refresh"],
   home_start_closed: ["home_prompt_refresh"],
   home_start_admitted: ["home_replacement_refresh"],
   invalid_arguments: [],
@@ -146,8 +146,8 @@ export const API_ERROR_CODE_GROUPS = {
   contribution_search_failed: [],
   contribution_search_invalid: [],
   operation_output_invalid: [],
-  source_mutation_diverged: ["file_changed"],
-  source_history_changed: ["file_changed"],
+  source_mutation_diverged: ["file_changed", "source_history_conflict"],
+  source_history_changed: ["file_changed", "source_history_conflict"],
   workflow_run_not_active: ["stale_review", "workflow_changed", "workflow_exit_stale"],
   cursor_generation_expired: [],
   event_replay_unavailable: [],
@@ -222,19 +222,19 @@ export const API_ERROR_CODE_GROUPS = {
   source_recovery_failed: [],
   source_not_found: ["file_changed"],
   source_binary_denied: [],
-  source_read_only: [],
-  source_binary: [],
+  source_read_only: ["source_only_document"],
+  source_binary: ["source_only_document"],
   unsupported_encoding: [],
   source_raw_not_image: [],
   source_raw_too_large: [],
-  source_workspace_mismatch: ["file_changed", "source_view_reopen"],
-  source_write_conflict: ["file_changed"],
+  source_workspace_mismatch: ["file_changed", "notice_rail_suppressed", "source_view_reopen"],
+  source_write_conflict: ["file_changed", "source_write_conflict"],
   source_permission_change_failed: [],
-  editor_revision_conflict: ["file_changed"],
+  editor_revision_conflict: ["file_changed", "source_write_conflict"],
   editor_replica_epoch: [],
   editor_replica_identity: [],
   editor_root_detached: [],
-  source_presentation_effect_changed: [],
+  source_presentation_effect_changed: ["source_presentation_history_stale", "source_presentation_stale"],
   source_already_exists: ["file_changed"],
   source_cross_root: [],
   source_not_empty: ["file_changed"],
@@ -288,7 +288,7 @@ export const API_ERROR_CODE_GROUPS = {
   project_enable_forbidden: [],
   overlay_unknown_field: [],
   unreadable_layer: [],
-  rate_limited: ["source_interest_backoff", "document_command_unsettled", "mode_upgrade_refusal"],
+  rate_limited: ["document_command_unsettled", "mode_upgrade_refusal", "notice_rail_suppressed", "source_interest_backoff"],
   queue_revision_conflict: [],
   queue_empty: [],
   queue_send_pending: [],
@@ -305,8 +305,8 @@ export const API_ERROR_CODE_GROUPS = {
   argv_project_path_forbidden: [],
   argv_shell_forbidden: [],
   duplicate_id: [],
-  search_query_invalid: [],
-  search_pattern_invalid: [],
+  search_query_invalid: ["search_query_lint"],
+  search_pattern_invalid: ["search_query_lint"],
   search_export_invalid_format: [],
   search_export_sarif_scope: [],
   security_disabled: [],
@@ -327,7 +327,7 @@ export const API_ERROR_CODE_GROUPS = {
   session_mode_locked: ["mode_upgrade_refusal"],
   session_mode_unavailable: [],
   session_ask_mode_workflow_requires_agent: [],
-  session_not_found: ["source_observation_missing", "mode_upgrade_refusal"],
+  session_not_found: ["mode_upgrade_refusal", "source_observation_missing"],
   session_not_pinned: [],
   session_preparation_failed: [],
   session_preparing: [],
@@ -360,7 +360,7 @@ export const API_ERROR_CODE_GROUPS = {
   auth_unavailable: [],
   recovery_snapshot_invalid: [],
   source_text_too_large: ["document_too_large", "document_update_refusal"],
-  source_content_too_large: ["document_too_large", "document_update_refusal"],
+  source_content_too_large: ["document_too_large", "document_update_refusal", "source_only_document"],
   source_version_changed: ["file_changed"],
   source_path_ambiguous: [],
   file_operation_unavailable: [],
@@ -384,15 +384,15 @@ export const API_ERROR_CODE_GROUPS = {
   ask_user_rejected: [],
   workflow_validation_failed: [],
   managed_secret_not_found: [],
-  source_history_not_found: ["source_observation_missing", "file_changed"],
-  source_presentation_not_found: [],
+  source_history_not_found: ["file_changed", "source_observation_missing", "source_presentation_history_stale"],
+  source_presentation_not_found: ["source_presentation_stale"],
   source_pin_not_found: [],
   source_effect_not_found: [],
   source_version_not_found: ["file_changed"],
   source_commit_not_found: [],
   source_file_not_found: ["file_changed"],
   git_movement_not_found: [],
-  editor_document_not_found: ["document_update_refusal"],
+  editor_document_not_found: ["document_update_refusal", "source_only_document"],
   file_operation_not_found: [],
   research_provider_not_found: [],
   research_credential_not_found: [],
@@ -500,6 +500,14 @@ export function isApiErrorCodeModeUpgradeRefusal(value: string | undefined): boo
 }
 
 /**
+ * notice_rail_suppressed: API error codes handled inline rather than published
+ * to the notice rail.
+ */
+export function isApiErrorCodeNoticeRailSuppressed(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("notice_rail_suppressed");
+}
+
+/**
  * project_removal_unconfirmed: The host may have removed the project despite
  * the failed response.
  */
@@ -516,11 +524,35 @@ export function isApiErrorCodeProviderTransient(value: string | undefined): bool
 }
 
 /**
+ * search_query_lint: The search query or pattern syntax was rejected by the
+ * host.
+ */
+export function isApiErrorCodeSearchQueryLint(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("search_query_lint");
+}
+
+/**
  * socket_resolution: Socket resolution failures translated to typed sandbox
  * policy refusals.
  */
 export function isApiErrorCodeSocketResolution(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("socket_resolution");
+}
+
+/**
+ * source_analysis_degraded: Source symbol analysis is incomplete or
+ * unavailable.
+ */
+export function isApiErrorCodeSourceAnalysisDegraded(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_analysis_degraded");
+}
+
+/**
+ * source_history_conflict: The source history or mutation diverged under the
+ * caller.
+ */
+export function isApiErrorCodeSourceHistoryConflict(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_history_conflict");
 }
 
 /**
@@ -540,6 +572,30 @@ export function isApiErrorCodeSourceObservationMissing(value: string | undefined
 }
 
 /**
+ * source_only_document: The file is readable as source but cannot be opened as
+ * an editable document.
+ */
+export function isApiErrorCodeSourceOnlyDocument(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_only_document");
+}
+
+/**
+ * source_presentation_history_stale: The source presentation effect changed or
+ * its history was not found.
+ */
+export function isApiErrorCodeSourcePresentationHistoryStale(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_presentation_history_stale");
+}
+
+/**
+ * source_presentation_stale: The source presentation effect changed or is no
+ * longer found.
+ */
+export function isApiErrorCodeSourcePresentationStale(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_presentation_stale");
+}
+
+/**
  * source_view_moved: The paged source view moved, is preparing, or was
  * evicted.
  */
@@ -553,6 +609,22 @@ export function isApiErrorCodeSourceViewMoved(value: string | undefined): boolea
  */
 export function isApiErrorCodeSourceViewReopen(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_view_reopen");
+}
+
+/**
+ * source_view_retryable: The paged source view is preparing or its revision
+ * advanced; retry reading.
+ */
+export function isApiErrorCodeSourceViewRetryable(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_view_retryable");
+}
+
+/**
+ * source_write_conflict: The source file or editor revision moved before a
+ * write completed.
+ */
+export function isApiErrorCodeSourceWriteConflict(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_write_conflict");
 }
 
 /**
@@ -576,6 +648,13 @@ export function isApiErrorCodeWorkflowChanged(value: string | undefined): boolea
  */
 export function isApiErrorCodeWorkflowExitStale(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("workflow_exit_stale");
+}
+
+/**
+ * worktree_missing: The target worktree is unavailable or no longer exists.
+ */
+export function isApiErrorCodeWorktreeMissing(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("worktree_missing");
 }
 
 export type CheckpointStatusGroup = "open" | "terminal";
@@ -1114,13 +1193,13 @@ export function isInvocationStatusUnsuccessful(value: string | undefined): boole
   return isInvocationStatus(value) && (INVOCATION_STATUS_GROUPS[value] as readonly InvocationStatusGroup[]).includes("unsuccessful");
 }
 
-export type LocalRuntimeStateGroup = "busy";
+export type LocalRuntimeStateGroup = "busy" | "usable";
 
 /** The groups each LocalRuntimeState value belongs to. */
 export const LOCAL_RUNTIME_STATE_GROUPS = {
-  idle: [],
+  idle: ["usable"],
   loading: ["busy"],
-  ready: [],
+  ready: ["usable"],
   repairing: ["busy"],
   unavailable: [],
   repair_required: [],
@@ -1140,6 +1219,14 @@ export function isLocalRuntimeState(value: string | undefined): value is LocalRu
  */
 export function isLocalRuntimeStateBusy(value: string | undefined): boolean {
   return isLocalRuntimeState(value) && (LOCAL_RUNTIME_STATE_GROUPS[value] as readonly LocalRuntimeStateGroup[]).includes("busy");
+}
+
+/**
+ * usable: The selector can continue with an installed model that may still
+ * load on demand.
+ */
+export function isLocalRuntimeStateUsable(value: string | undefined): boolean {
+  return isLocalRuntimeState(value) && (LOCAL_RUNTIME_STATE_GROUPS[value] as readonly LocalRuntimeStateGroup[]).includes("usable");
 }
 
 export type ManagedSecretOriginGroup = "jar" | "person_supplied" | "project_entered";
@@ -1476,22 +1563,29 @@ export function isSourceComparisonDisplayModeInterleaved(value: string | undefin
   return isSourceComparisonDisplayMode(value) && (SOURCE_COMPARISON_DISPLAY_MODE_GROUPS[value] as readonly SourceComparisonDisplayModeGroup[]).includes("interleaved");
 }
 
-export type SourceContentAvailabilityGroup = "restorable";
+export type SourceContentAvailabilityGroup = "readable" | "restorable";
 
 /** The groups each SourceContentAvailability value belongs to. */
 export const SOURCE_CONTENT_AVAILABILITY_GROUPS = {
-  available: ["restorable"],
+  available: ["readable", "restorable"],
   absent: ["restorable"],
   directory: [],
   unavailable: [],
   not_captured: [],
-  binary: [],
+  binary: ["readable"],
   unresolved: [],
 } as const satisfies Record<SourceContentAvailability, readonly SourceContentAvailabilityGroup[]>;
 
 /** Whether value is a SourceContentAvailability this build knows. */
 export function isSourceContentAvailability(value: string | undefined): value is SourceContentAvailability {
   return value !== undefined && Object.hasOwn(SOURCE_CONTENT_AVAILABILITY_GROUPS, value);
+}
+
+/**
+ * readable: The endpoint content can be read directly from the host.
+ */
+export function isSourceContentAvailabilityReadable(value: string | undefined): boolean {
+  return isSourceContentAvailability(value) && (SOURCE_CONTENT_AVAILABILITY_GROUPS[value] as readonly SourceContentAvailabilityGroup[]).includes("readable");
 }
 
 /**

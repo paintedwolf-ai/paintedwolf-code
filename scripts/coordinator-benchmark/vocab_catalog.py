@@ -38,6 +38,19 @@ def security_host_catalog_directory() -> Path:
     return repo_root() / "lycaon/config/packs/painted-wolf/security/host"
 
 
+def native_tool_class(name: str) -> frozenset[str]:
+    """Read a nonempty class of native tools from the same platform pack as the host."""
+    import yaml
+
+    path = platform_catalog_directory() / "tools/native-tools.yaml"
+    members = yaml.safe_load(path.read_text(encoding="utf-8"))["tool_classes"][name]
+    if (not isinstance(members, list) or not members
+            or any(not isinstance(tool, str) or not tool or tool != tool.strip() for tool in members)
+            or len(set(members)) != len(members)):
+        raise ValueError(f"invalid native tool class {name!r}")
+    return frozenset(members)
+
+
 def _strip_yaml_scalar(raw: str) -> str:
     value = raw.strip()
     if not value:
