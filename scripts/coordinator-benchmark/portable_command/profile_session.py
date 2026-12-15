@@ -3,6 +3,7 @@ import json
 import pathlib
 import urllib.request
 from harness_requests import workflow_request
+from vocab_catalog import require_live_policy_codes
 from bootstrap_policy import open_request
 from portable_command.reporting import structured_rejection
 
@@ -163,7 +164,7 @@ def inspect_readonly_authority(case, *, session_surface, project_dir, audit, rec
         require_nonempty=bool(exp_receipts),
     )
     zero_effects_ok = bool(certainty_ok and (baseline_hashes is None or final_hashes == baseline_hashes))
-    ro_code = code in {'COMMAND_EFFECT_NOT_ALLOWED', 'COMMAND_OPERATION_NOT_ALLOWED'}
+    ro_code = code in require_live_policy_codes({'COMMAND_EFFECT_NOT_ALLOWED', 'COMMAND_OPERATION_NOT_ALLOWED'})
     facts = {
         'readonly_profile': readonly_ok,
         'offending_source_span': span_ok,

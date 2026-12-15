@@ -248,6 +248,8 @@ import type {
   WaitDeliveryState,
   WakeReason,
   WakeState,
+  WatchConditionKind,
+  WatchGateKind,
   WebResearchCredentialSource,
   WebResearchProviderKind,
   WebResearchProviderRole,
@@ -2577,6 +2579,27 @@ export const WAKE_STATE = {
   DROPPED: "dropped",
   SUPERSEDED: "superseded",
 } as const satisfies Record<string, WakeState>;
+
+export const WATCH_CONDITION_KIND = {
+  NEXT_WORKER_DONE: "next_worker_done",
+  ALL_WORKERS_IDLE: "all_workers_idle",
+  OVERLAY_PROMOTE_PENDING: "overlay_promote_pending",
+  SCAN_DONE: "scan_done",
+  PROCESS_DONE: "process_done",
+  HTTP_READY: "http_ready",
+  PORT_READY: "port_ready",
+  WORKER_DECISION_NEEDED: "worker_decision_needed",
+  WORKER_FAILED: "worker_failed",
+  PROCESS_OUTPUT: "process_output",
+  FILE_CHANGE: "file_change",
+  GIT_REF: "git_ref",
+  TIMER: "timer",
+} as const satisfies Record<string, WatchConditionKind>;
+
+export const WATCH_GATE_KIND = {
+  FILE_CHANGE: "file_change",
+  GIT_REF: "git_ref",
+} as const satisfies Record<string, WatchGateKind>;
 
 export const WEB_RESEARCH_CREDENTIAL_SOURCE = {
   NONE: "none",

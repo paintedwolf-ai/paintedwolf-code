@@ -268,9 +268,9 @@ func TestLiveCodeIsRejected(t *testing.T) {
 		query    string
 		wantKind api.SearchHitKind
 	}{
-		{query: "-kind:code needle", wantKind: api.SearchHitKindCode},
-		{query: "-kind:file needle", wantKind: api.SearchHitKindFile},
-		{query: "-kind:symbol needle", wantKind: api.SearchHitKindSymbol},
+		{query: "needle NOT kind:code", wantKind: api.SearchHitKindCode},
+		{query: "needle NOT kind:file", wantKind: api.SearchHitKindFile},
+		{query: "needle NOT kind:symbol", wantKind: api.SearchHitKindSymbol},
 		{query: "KIND:SYMBOL needle", wantKind: api.SearchHitKindSymbol},
 		{query: "(kind:evidence OR kind:symbol) needle", wantKind: api.SearchHitKindSymbol},
 		{query: "kind:message AND (needle OR kind:file)", wantKind: api.SearchHitKindFile},
@@ -291,7 +291,7 @@ func TestLiveCodeIsRejected(t *testing.T) {
 	}
 
 	// Store-only negated filter over non-code-leg kinds stays permitted and returns store hits.
-	res := f.answer(t, coordinator(), "-kind:message needle", recall.WidenDefault)
+	res := f.answer(t, coordinator(), "needle NOT kind:message", recall.WidenDefault)
 	if res.Resolution != recall.ResolutionMatched || len(res.Hits) != 1 {
 		t.Fatalf("store-only negated filter = (%q, %d hits), want matched with 1 hit", res.Resolution, len(res.Hits))
 	}
