@@ -1296,3 +1296,39 @@ func TestRecordSourceNavReadDeliverySetsInvocationIDAndPreventsDoubleMerge(t *te
 			len(mergedDistinct.Reads), len(mergedDistinct.AreaReads), mergedDistinct.CaptureWorkElapsed)
 	}
 }
+
+// Model a parent whose deadline has arrived before its timer callback runs.
+type expiredAreaParent struct {
+	context.Context
+	at time.Time
+}
+
+func (p expiredAreaParent) Deadline() (time.Time, bool) { return p.at, true }
+
+func TestAreaMetadataRespectsParentDeadlineBeforeCancellation(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "seed area", os.WriteFile(filepath.Join(root, "main.go"), []byte("package demo\n"), 0600))
+	run := &programRun{tc: tools.ToolContext{Source: tools.InvocationSource{
+		Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}},
+	}}}
+	in := areaReadInput{rootID: "r1", viewRoot: root, viewID: "primary", dirRel: ".", fileRel: "main.go",
+		firstLine: 1, lastLine: 1, allowDiskMetadata: true}
+	synctest.Test(t, func(t *testing.T) {
+		checks := 0
+		ctx := tools.WithAgentPolicy(t.Context(), func(context.Context, []agentpolicy.Target) error {
+			checks++
+			return nil
+		})
+		var active, expired guidance.SourceNavObservation
+		collectOptionalAreaRead(ctx, run, &active, in, "go", nil)
+		if checks == 0 || len(active.AreaReads) != 1 || active.AreaReads[0].DirectFiles != 1 {
+			t.Fatalf("active parent lost authorized metadata: checks=%d reads=%+v", checks, active.AreaReads)
+		}
+		checks = 0
+		parent := expiredAreaParent{Context: ctx, at: time.Now()}
+		collectOptionalAreaRead(parent, run, &expired, in, "go", nil)
+		if parent.Err() != nil || checks != 0 || len(expired.AreaReads) != 0 || !expired.CaptureDeadline.IsZero() {
+			t.Fatalf("expired parent admitted area work: err=%v checks=%d reads=%+v deadline=%v", parent.Err(), checks, expired.AreaReads, expired.CaptureDeadline)
+		}
+	})
+}
