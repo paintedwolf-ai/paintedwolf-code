@@ -1,3 +1,4 @@
+import { binarySize } from "../format/format-bytes.ts";
 import type { SourceOperationStatus } from "../api/types.ts";
 import { SOURCE_OPERATION_STATE } from "../api/vocab.generated.ts";
 import { FILE_OPERATION_PHASE_LABELS } from "./file-operation-phase.generated.ts";
@@ -32,9 +33,8 @@ export function fileOperationDetail(state: SourceOperationStatus): string {
       const progress: string[] = [];
       if (state.entries_processed > 0) progress.push(`${state.entries_processed.toLocaleString()} entries`);
       if (state.bytes_processed > 0) {
-        const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-        const index = Math.min(units.length - 1, Math.floor(Math.log(state.bytes_processed) / Math.log(1024)));
-        progress.push(`${(state.bytes_processed / 1024 ** index).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[index]}`);
+        const { value, unit } = binarySize(state.bytes_processed);
+        progress.push(`${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit}`);
       }
       return progress.length ? `${phase} ${progress.join(" · ")} processed` : phase;
     }
