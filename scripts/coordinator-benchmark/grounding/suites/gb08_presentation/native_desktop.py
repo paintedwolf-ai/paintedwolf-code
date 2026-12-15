@@ -21,6 +21,7 @@ from .full_runner import _init_git_workspace
 from .native_cases import NATIVE_CASES, opened_documents, read_opened_observation, run_native_case
 
 
+ACTIONABLE_ROLES = ("push button", "link", "radio button")
 PROBE_DIGEST = "7afa3bdd21643a0d2622e9e54c5e95da8b80198d11f7b06fed899c12839b33de"
 PROBE = Path("/Applications/Grounding Keyboard Probe.app")
 
@@ -153,7 +154,7 @@ def _desktop(app: Path, binary: Path, root: Path, sidecar: IsolatedSidecarProces
 def _native_linux_presentation(state: str, nodes: list[dict], refusal: str | None) -> dict:
     """Check rendered labels and controls after the API has classified the message."""
     controls = {
-        row["name"] for row in nodes if row["role"] in ("push button", "link", "radio button")
+        row["name"] for row in nodes if row["role"] in ACTIONABLE_ROLES
     }
     rendered = "\n".join(f"{row['name']} {row['text']}" for row in nodes)
     checks = {

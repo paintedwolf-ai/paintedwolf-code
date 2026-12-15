@@ -4,6 +4,7 @@ import type {
   WorkerState,
   WorkerTask,
 } from "../../api/types.ts";
+import { isWorkerStatusInProgress } from "../../api/vocab-groups.generated.ts";
 import type { PendingWorkerApproval } from "./worker-approval-model.ts";
 import { workerFailureDisplay } from "./worker-failure-model.ts";
 import { workerDependencyLabel } from "./workers-model.ts";
@@ -37,7 +38,7 @@ function derivedWorkerState(
   if (!worker) return undefined;
   if (worker.status === "failed") return "failed";
   if (worker.status === "canceled") return "closed";
-  if (worker.status === "running" || worker.status === "waiting" || worker.status === "held") {
+  if (isWorkerStatusInProgress(worker.status)) {
     return "working";
   }
   if (worker.status === "pending") {

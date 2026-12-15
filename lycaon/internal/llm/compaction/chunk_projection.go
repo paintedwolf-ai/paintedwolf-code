@@ -5,7 +5,6 @@ import (
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -29,7 +28,7 @@ func (c *SimpleCompactor) chunkRevision(ctx context.Context, info SessionInfo, m
 		Prompt, SummaryModel, Model, ProviderID, Encoding, AuthorityNotice string
 		Minimum                                                            int
 		MaxToolSpillBytes                                                  int
-	}{compactionRevision, msg, c.cfg, ch.Class, prompt, model, info.Model, info.ProviderID, modelinfo.DefaultModelContextWindows().TextEncoding(info.Model), transcript.ContentAuthorityNotice(transcript.AudienceUtility), minSavings, info.MaxToolSpillBytes})
+	}{compactionRevision, msg, c.cfg, ch.Class, prompt, model, info.Model, info.ProviderID, compactionTextEncoding(info), transcript.ContentAuthorityNotice(transcript.AudienceUtility), minSavings, info.MaxToolSpillBytes})
 	return revision
 }
 

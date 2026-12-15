@@ -263,7 +263,7 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 		Stage: gate.StagePreSpawn,
 		Ran:   gate.ProducerApprovalRequest,
 		CapabilityWidening: &gate.CapabilityWidening{
-			Axes:        []string{gate.AxisLocalListen, gate.AxisLoopbackConnect},
+			Axes:        combinedPortAxes(),
 			Ports:       append(append([]uint16(nil), listenPorts...), connectPorts...),
 			SelfSpawned: selfSpawned,
 		},
@@ -311,6 +311,10 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 	}, nil
 }
 
+func combinedPortAxes() []string {
+	return []string{gate.AxisLocalListen, gate.AxisLoopbackConnect}
+}
+
 type localPortCardInput struct {
 	SecretPermission *hitl.SecretPermission
 	ProjectID        string
@@ -338,7 +342,7 @@ func (b *LocalNetworkCheckpointBroker) buildPortCard(
 	case in.ListenRequested && in.ConnectRequested:
 		args["listen_ports"] = listenPortInts(in.ListenPorts)
 		args["connect_ports"] = listenPortInts(in.ConnectPorts)
-		axes = []string{gate.AxisLocalListen, gate.AxisLoopbackConnect}
+		axes = combinedPortAxes()
 	case in.ListenRequested:
 		toolKey = "local_listen"
 		args["listen_ports"] = listenPortInts(in.ListenPorts)

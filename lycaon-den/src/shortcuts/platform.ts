@@ -1,13 +1,11 @@
-import {
-  detectedPlatform,
-  type TauriPlatform,
-} from "../platform/runtime.ts";
+import { CHORD_MODIFIER, CHORD_MODIFIERS, TAURI_PLATFORM, TAURI_PLATFORMS, type ChordModifier, type TauriPlatform } from "../../shared/shell-vocabulary.generated.ts";
+import { detectedPlatform } from "../platform/runtime.ts";
 import {
   ASSISTIVE_RESERVED_KEYS,
   OS_INTERCEPTED_CHORDS,
 } from "./reserved-chords.generated.ts";
 
-export const TAURI_PLATFORMS = ["macos", "windows", "linux"] as const satisfies readonly TauriPlatform[];
+export { TAURI_PLATFORMS };
 
 /** Test platform override. */
 let injectedPlatform: TauriPlatform | null = null;
@@ -21,7 +19,9 @@ export function setShortcutPlatformForTests(
 /** Returns the active shortcut platform. */
 export function shortcutPlatform(): TauriPlatform {
   if (injectedPlatform) return injectedPlatform;
-  return detectedPlatform() ?? "macos";
+  const platform = detectedPlatform();
+  // A browser without platform metadata uses the Mac shortcut layout.
+  return platform === null ? TAURI_PLATFORM.MACOS : platform;
 }
 
 /** Primary app modifier: ⌘ on macOS, Ctrl elsewhere. */
@@ -29,7 +29,7 @@ export function modPressed(
   event: { metaKey: boolean; ctrlKey: boolean },
   platform: TauriPlatform = shortcutPlatform(),
 ): boolean {
-  return platform === "macos" ? event.metaKey : event.ctrlKey;
+  return platform === TAURI_PLATFORM.MACOS ? event.metaKey : event.ctrlKey;
 }
 
 /** Standard app chords and modifier families users may not rebind. */
@@ -117,13 +117,9 @@ const ACCELERATOR_KEYS: Record<string, string> = {
   ArrowRight: "Right",
 };
 
-const ACCELERATOR_MODIFIERS: Record<string, string> = {
-  Mod: "CmdOrCtrl",
-  Ctrl: "Ctrl",
-  Alt: "Alt",
-  Shift: "Shift",
-  Super: "Super",
-};
+export function isChordModifier(token: string): token is ChordModifier {
+  return CHORD_MODIFIERS.some((modifier) => modifier === token);
+}
 
 /** Returns an accelerator for a non-typing chord. */
 export function acceleratorChord(chord: string): string | null {
@@ -133,7 +129,7 @@ export function acceleratorChord(chord: string): string | null {
   if (tokens.length === 0) return null;
   // Typing and Alt-only chords stay in the in-window dispatcher.
   const held = new Set(tokens.slice(0, -1));
-  if (!held.has("Mod") && !held.has("Ctrl") && !held.has("Super")) return null;
+  if (!held.has(CHORD_MODIFIER.MOD) && !held.has(CHORD_MODIFIER.CTRL) && !held.has(CHORD_MODIFIER.SUPER)) return null;
   const key = tokens[tokens.length - 1]!;
 
   let acceleratorKey: string | null = null;
@@ -144,14 +140,13 @@ export function acceleratorChord(chord: string): string | null {
 
   const modifiers: string[] = [];
   for (const token of tokens.slice(0, -1)) {
-    const mapped = ACCELERATOR_MODIFIERS[token];
-    if (!mapped) return null;
-    modifiers.push(mapped);
+    if (!isChordModifier(token)) return null;
+    modifiers.push(token === CHORD_MODIFIER.MOD ? "CmdOrCtrl" : token);
   }
   return [...modifiers, acceleratorKey].join("+");
 }
 
-const MAC_GLYPHS: Record<string, string> = {
+const MAC_GLYPHS: Record<ChordModifier, string> = {
   Mod: "⌘",
   Ctrl: "⌃",
   Alt: "⌥",
@@ -178,14 +173,14 @@ export function displayChordParts(
 ): string[] {
   const parts = chordTokens(chord);
   if (parts.length === 0) return [chord];
-  if (platform === "macos") {
+  if (platform === TAURI_PLATFORM.MACOS) {
     return [
-      ...parts.slice(0, -1).map((p) => MAC_GLYPHS[p] ?? p),
+      ...parts.slice(0, -1).map((p) => isChordModifier(p) ? MAC_GLYPHS[p] : p),
       displayKeyToken(parts[parts.length - 1]!),
     ];
   }
   return parts.map((p, i) =>
-    i === parts.length - 1 ? displayKeyToken(p) : p === "Mod" ? "Ctrl" : p,
+    i === parts.length - 1 ? displayKeyToken(p) : p === CHORD_MODIFIER.MOD ? CHORD_MODIFIER.CTRL : p,
   );
 }
 
@@ -193,7 +188,7 @@ export function displayChordParts(
 export function ariaModifierName(
   platform: TauriPlatform = shortcutPlatform(),
 ): string {
-  return platform === "macos" ? "Meta" : "Control";
+  return platform === TAURI_PLATFORM.MACOS ? "Meta" : "Control";
 }
 
 /** Returns the display-only chord spelling. */
@@ -203,6 +198,6 @@ export function displayChord(
 ): string {
   const parts = displayChordParts(chord, platform);
   if (parts.length === 0) return chord;
-  if (platform === "macos") return parts.join("");
+  if (platform === TAURI_PLATFORM.MACOS) return parts.join("");
   return parts.join("+");
 }

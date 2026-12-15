@@ -1,17 +1,26 @@
 import type { Message } from "../../api/types.ts";
-import { COORDINATOR_INTERNAL_TOOLS, LONG_RUNNING_COORDINATOR_TOOLS } from "./tool-presentation.generated.ts";
+import { presentedToolName } from "./presented-tool-name.ts";
+import {
+  COORDINATOR_INTERNAL_TOOLS,
+  LONG_RUNNING_COORDINATOR_TOOLS,
+  TOOL_PROGRAM_ACTIVITY,
+  TOOL_PROGRAM_ACTIVITY_KIND,
+} from "./tool-presentation.generated.ts";
+import { TOOL_RESULT_UI_VISIBILITY } from "../../api/vocab.generated.ts";
 
-export const FORM_PROGRAM_TOOLS: ReadonlySet<string> = new Set([
-  "command",
-  "summarize",
-  "survey_repo",
-  "code_rewrite",
-]);
+export const FORM_PROGRAM_TOOLS: ReadonlySet<string> = new Set(
+  Object.entries(TOOL_PROGRAM_ACTIVITY)
+    .filter(([, activity]) => activity === TOOL_PROGRAM_ACTIVITY_KIND.FORM)
+    .map(([name]) => name),
+);
 
-export const PROGRAM_ACTIVITY_TOOLS: ReadonlySet<string> = new Set([
-  ...FORM_PROGRAM_TOOLS,
-  "verify",
-]);
+export const PROGRAM_ACTIVITY_TOOLS: ReadonlySet<string> = new Set(
+  Object.keys(TOOL_PROGRAM_ACTIVITY),
+);
+
+export function isFormProgramTool(toolName: string): boolean {
+  return FORM_PROGRAM_TOOLS.has(presentedToolName(toolName));
+}
 
 const MAX_SESSIONS = 8;
 const MAX_CALLS_PER_SESSION = 2048;
@@ -40,13 +49,13 @@ const COORDINATOR_INTERNAL_TOOL_SET = new Set<string>(
 
 /** Settled benign results remain visible for lifecycle tools. */
 function isLifecycleVisibleTool(tool: string): boolean {
-  const name = tool.toLowerCase();
+  const name = presentedToolName(tool);
   return LONG_RUNNING_TOOL_SET.has(name) && !PROGRAM_ACTIVITY_TOOLS.has(name);
 }
 
 /** Tools that orient the coordinator privately. */
 export function isCoordinatorInternalTool(toolName: string): boolean {
-  return COORDINATOR_INTERNAL_TOOL_SET.has(toolName.toLowerCase());
+  return COORDINATOR_INTERNAL_TOOL_SET.has(presentedToolName(toolName));
 }
 
 type ToolPartTranscriptOmitOptions = {
@@ -71,7 +80,7 @@ function toolTranscriptVisibility(
   const result = resultMsg.tool_result;
   if (result?.process?.running && result.process.handle?.trim()) return "visible";
   if (result?.file_edit_previews?.some((edit) => edit.path.trim() !== "") || (result?.file_edits_omitted ?? 0) > 0) return "visible";
-  return result?.ui_visibility === "benign" ? "verbose_only" : "visible";
+  return result?.ui_visibility === TOOL_RESULT_UI_VISIBILITY.BENIGN ? "verbose_only" : "visible";
 }
 
 /** Quiet chat defers ordinary tools until they settle. */

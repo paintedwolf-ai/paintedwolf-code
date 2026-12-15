@@ -4,6 +4,7 @@ import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import {
   windowChromeControls,
+  WINDOW_CHROME_SIDES,
   windowEdgeChrome,
 } from "../../platform/windows/window-chrome-layout.ts";
 import { currentWindow } from "../../platform/windows/current-window.ts";
@@ -80,7 +81,7 @@ export function WindowControls(props: WindowEdgeClaim) {
 /** Both edges for a surface that fills the window on its own. */
 export function soleWindowControls(): JSX.Element {
   return (
-    <For each={["left", "right"] as const}>
+    <For each={WINDOW_CHROME_SIDES}>
       {(side) => (
         <ShowLatest when={windowEdgeChrome(side)}>
           {(chrome) => <WindowControls side={side} chrome={chrome()} owner narrow />}

@@ -13,6 +13,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [sandbox_post_invoke]
 message: SSH host key could not be verified from readable trust stores
 what: SSH host key verification failed{% if paintedwolf.ssh_stage %} in `{{ paintedwolf.ssh_stage }}`{% endif %}{% if paintedwolf.ssh_destination %} for `{{ paintedwolf.ssh_destination }}`{% endif %}.
 cause: No trusted host-key entry matched{% if paintedwolf.ssh_destination %} `{{ paintedwolf.ssh_destination }}`{% endif %} in the readable `known_hosts` configuration{% if paintedwolf.ssh_trust_path %} (`{{ paintedwolf.ssh_trust_path }}`){% endif %}.

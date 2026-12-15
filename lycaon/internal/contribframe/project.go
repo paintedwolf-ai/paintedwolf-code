@@ -83,7 +83,7 @@ func Project(f *Frame) api.ContributionFrameResponse {
 			Title:          action.Title,
 			TargetKind:     string(action.Target.Kind),
 			TargetRequired: action.Target.Required,
-			Preset:         string(action.Execution.Preset),
+			Preset:         action.Execution.Preset,
 		})
 	}
 

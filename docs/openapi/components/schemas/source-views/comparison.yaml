@@ -22,13 +22,7 @@ components:
         - "mode"
       properties:
         mode:
-          type: "string"
-          enum:
-            - "changes"
-            - "split"
-            - "full"
-            - "before"
-            - "after"
+          $ref: "../source-comparison-display-mode.generated.yaml#/components/schemas/SourceComparisonDisplayMode"
         expanded:
           type: "array"
           items:

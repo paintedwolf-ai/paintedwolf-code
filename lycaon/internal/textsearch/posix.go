@@ -61,11 +61,11 @@ type posixTranslator struct {
 }
 
 func (t *posixTranslator) invalid(detail string) error {
-	return &PatternError{Code: CodeRegexInvalid, Pattern: t.src, Offset: t.pos, Detail: detail}
+	return &PatternError{Code: "GREP_REGEX_INVALID", Pattern: t.src, Offset: t.pos, Detail: detail}
 }
 
 func (t *posixTranslator) unsupported(detail string) error {
-	return &PatternError{Code: CodeRegexUnsupported, Pattern: t.src, Offset: t.pos, Detail: detail}
+	return &PatternError{Code: "GREP_REGEX_UNSUPPORTED", Pattern: t.src, Offset: t.pos, Detail: detail}
 }
 
 // expressionStart reports a position where GNU treats * (and ERE + ? {) as
@@ -445,7 +445,7 @@ func (t *posixTranslator) bracket() error {
 				return t.invalid("unmatched [, [^, [:, [., or [=")
 			}
 			name := t.src[t.pos+2 : t.pos+2+end]
-			if kind == ':' && !posixClasses[name] {
+			if kind == ':' && posixClasses[name] == nil {
 				return t.invalid("invalid character class")
 			}
 			out.WriteString("[" + string(kind) + name + string(kind) + "]")
@@ -477,7 +477,27 @@ func (t *posixTranslator) bracket() error {
 	return nil
 }
 
-var posixClasses = map[string]bool{
-	"alnum": true, "alpha": true, "blank": true, "cntrl": true, "digit": true, "graph": true,
-	"lower": true, "print": true, "punct": true, "space": true, "upper": true, "xdigit": true,
+// posixClasses are the ASCII character classes; membership never depends on a locale.
+var posixClasses = map[string]func(byte) bool{
+	"alnum":  func(c byte) bool { return isAlpha(c) || isDigit(c) },
+	"alpha":  isAlpha,
+	"blank":  func(c byte) bool { return c == ' ' || c == '\t' },
+	"cntrl":  func(c byte) bool { return c < 0x20 || c == 0x7f },
+	"digit":  isDigit,
+	"graph":  func(c byte) bool { return c > 0x20 && c < 0x7f },
+	"lower":  func(c byte) bool { return c >= 'a' && c <= 'z' },
+	"print":  func(c byte) bool { return c >= 0x20 && c < 0x7f },
+	"punct":  func(c byte) bool { return c > 0x20 && c < 0x7f && !isAlpha(c) && !isDigit(c) },
+	"space":  func(c byte) bool { return c == ' ' || (c >= '\t' && c <= '\r') },
+	"upper":  func(c byte) bool { return c >= 'A' && c <= 'Z' },
+	"xdigit": func(c byte) bool { return isDigit(c) || ((c|0x20) >= 'a' && (c|0x20) <= 'f') },
+}
+
+func isAlpha(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// POSIXClass resolves the locale-independent byte predicate for a named class.
+func POSIXClass(name string) (func(byte) bool, bool) {
+	member, ok := posixClasses[name]
+	return member, ok
 }

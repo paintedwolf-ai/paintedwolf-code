@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 )
 
@@ -88,16 +89,34 @@ func publishedEntry(p modelcall.Provider, model string) (modelinfo.Entry, bool) 
 	return entry, ok && entry.ContextLength > 0
 }
 
-func isLocalRegistryProvider(r *Registry, provider string) bool {
+// ProviderNamespace returns the declared model_id_namespace for a configured
+// provider instance (including ModelIDNamespaceNone when the provider is known
+// to have no namespace).
+func (r *Registry) ProviderNamespace(provider string) (providerkind.ModelIDNamespace, bool) {
 	if r == nil {
-		return false
+		return providerkind.ModelIDNamespaceNone, false
 	}
-	if snapshot := r.snapshot.Load(); snapshot != nil {
-		if p := snapshot.providers[strings.TrimSpace(provider)]; p != nil {
-			return p.Profile().Local
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return providerkind.ModelIDNamespaceNone, false
+	}
+	snapshot := r.snapshot.Load()
+	if snapshot == nil {
+		return providerkind.ModelIDNamespaceNone, false
+	}
+	if entry, ok := snapshot.entries[provider]; ok {
+		if entry.ModelIDNamespaceOverride {
+			return entry.PromptCache.ModelIDNamespace, true
 		}
+		if kind, ok := providerkind.Lookup(entry.Kind); ok {
+			return kind.ModelIDNamespace, true
+		}
+		return entry.PromptCache.ModelIDNamespace, true
 	}
-	return false
+	if p := snapshot.providers[provider]; p != nil {
+		return p.Profile().ModelIDNamespace, true
+	}
+	return providerkind.ModelIDNamespaceNone, false
 }
 
 // providerAdapter reads the actual adapter behind observation middleware.

@@ -69,6 +69,7 @@
       "codegen:den-fonts:check",
       "codegen:client-notices:check",
       "codegen:host-markers:check",
+      "codegen:credential-names:check",
       "codegen:detection-packs:check",
       "openapi:bundle:check",
       "codegen:tool-command-equivalence:check",
@@ -458,6 +459,9 @@
     ],
     "codegen:host-markers:check": [
       "codegen:host-markers:check"
+    ],
+    "codegen:credential-names:check": [
+      "codegen:credential-names:check"
     ],
     "codegen:native-tool-contracts:check": [
       "codegen:native-tool-contracts:check"
@@ -900,6 +904,10 @@
       "workers": "shared"
     },
     "codegen:host-markers:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:credential-names:check": {
       "locks": [],
       "workers": "shared"
     },
@@ -1862,6 +1870,7 @@
       "generator": "./cmd/codegen-contribution-facts",
       "inputs": [
         "lycaon/internal/contribution/vocabulary.go",
+        "lycaon-den/shared/shell-vocabulary.generated.ts",
         "lycaon-den/src/contributions/contribution-facts.generated.ts",
         "lycaon-den/src/shortcuts/reserved-chords.generated.ts"
       ]
@@ -1927,7 +1936,23 @@
       "inputs": [
         "lycaon/internal/hostmarker/*",
         "lycaon/internal/session/workercompletion/leg_status.go",
+        "lycaon/internal/settingsoverlay/basenames.go",
+        "lycaon/config/runtime/scanners/overlay-dir.generated.yaml",
+        "lycaon/pkg/api/completion_leg_status_ids.generated.go",
+        "docs/openapi/vocab/CompletionLegStatus.yaml",
         "lycaon-den/src/chat/host-markers.generated.ts"
+      ]
+    },
+    "codegen:credential-names:check": {
+      "run": [
+        "codegen:credential-names:check"
+      ],
+      "generator": "./cmd/codegen-credential-names",
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/security/host/credential-names.yaml",
+        "lycaon/internal/credentialname/*",
+        "lycaon/internal/secretmatch/variable.go",
+        "lycaon-den/src/api/secret-variable-names.generated.ts"
       ]
     },
     "codegen:detection-packs:check": {
@@ -2017,7 +2042,11 @@
         "docs/openapi.yaml",
         "lycaon-den/package.json",
         "lycaon-den/src/api/types.ts",
+        "scripts/codegen-den-types.sh",
+        "scripts/codegen-den-wire.sh",
+        "lycaon/pkg/api/types_index.generated_test.go",
         "lycaon-den/src/api/operations.generated.ts",
+        "lycaon-den/src/api/vocab.generated.ts",
         "lycaon/internal/api/operations.generated.go",
         "lycaon/pkg/api/types.generated.go"
       ]
