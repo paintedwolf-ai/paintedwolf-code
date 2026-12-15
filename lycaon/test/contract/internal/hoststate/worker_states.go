@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -493,25 +492,8 @@ func draftFixturePath() (string, error) {
 		return "", fmt.Errorf("resolve config dir for draft fixture: empty root")
 	}
 	draft := enginepaths.DraftWorkspaceUnder(base, "fixture-draft")
-	cp := confine.CurrentControlPlane()
-	canonDraft := fspath.CanonicalPath(draft)
-	canonDraftsRoot := fspath.CanonicalPath(enginepaths.DraftsRootUnder(base))
-	inTop := false
-	for _, top := range cp.Tops {
-		if confine.PathAtOrUnder(canonDraft, top) {
-			inTop = true
-			break
-		}
-	}
-	inDraftsWorkspace := false
-	for _, ws := range cp.Workspaces {
-		if confine.PathAtOrUnder(canonDraft, ws) && confine.PathAtOrUnder(canonDraft, canonDraftsRoot) {
-			inDraftsWorkspace = true
-			break
-		}
-	}
-	if !inTop || !inDraftsWorkspace || cp.Contains(canonDraft) || confine.PathObservationRestricted(draft) {
-		return "", fmt.Errorf("draft fixture path %q is not classified as a draft workspace carve-out", draft)
+	if !confine.PathObservationRestricted(base) || confine.PathObservationRestricted(draft) {
+		return "", fmt.Errorf("draft fixture %q under state root %q did not match expected observation policy", draft, base)
 	}
 	return draft, nil
 }

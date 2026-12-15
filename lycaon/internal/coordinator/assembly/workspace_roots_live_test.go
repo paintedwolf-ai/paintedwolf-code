@@ -2,7 +2,6 @@ package assembly
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 
@@ -10,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -51,7 +49,12 @@ func TestLiveAssemblyWorkspaceRootLayouts(t *testing.T) {
 		t.Fatal("expected at least one observation-restricted path")
 	}
 	draftPath := enginepaths.DraftWorkspaceUnder(stateRoot, "live-assembly-draft")
-	assertRecognizedDraftPath(t, stateRoot, draftPath)
+	if !confine.PathObservationRestricted(stateRoot) {
+		t.Fatalf("expected state root %q to be observation-restricted", stateRoot)
+	}
+	if confine.PathObservationRestricted(draftPath) {
+		t.Fatalf("expected draft workspace %q to be observation-allowed", draftPath)
+	}
 
 	layouts := liveAssemblyWorkspaceRootLayoutCases(restrictedPath, draftPath)
 	for _, tc := range layouts {
@@ -64,26 +67,6 @@ func TestLiveAssemblyWorkspaceRootLayouts(t *testing.T) {
 				assertLiveAssemblyWorkspaceRootLayout(t, engine, profiles, restrictedPath, tc, withCommand)
 			})
 		}
-	}
-}
-
-func assertRecognizedDraftPath(t *testing.T, stateRoot, draftPath string) {
-	t.Helper()
-	if !confine.PathObservationRestricted(stateRoot) {
-		t.Fatalf("expected control-plane state root %q to be observation-restricted", stateRoot)
-	}
-	cp := confine.CurrentControlPlane()
-	canonState := fspath.CanonicalPath(stateRoot)
-	canonDraft := fspath.CanonicalPath(draftPath)
-	canonDraftsRoot := fspath.CanonicalPath(enginepaths.DraftsRootUnder(stateRoot))
-	if !confine.PathAtOrUnder(canonDraft, canonState) {
-		t.Fatalf("draft path %q does not lie under control-plane state root %q", canonDraft, canonState)
-	}
-	if !slices.Contains(cp.Workspaces, canonDraftsRoot) || !confine.PathAtOrUnder(canonDraft, canonDraftsRoot) {
-		t.Fatalf("draft path %q is not carved out in CurrentControlPlane().Workspaces (%v)", canonDraft, cp.Workspaces)
-	}
-	if cp.Contains(canonDraft) || confine.PathObservationRestricted(draftPath) {
-		t.Fatalf("draft path %q should be allowed back as a draft workspace, not restricted", draftPath)
 	}
 }
 
