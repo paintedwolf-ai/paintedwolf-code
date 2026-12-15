@@ -95,6 +95,7 @@ type ToolsDeps struct {
 	// ProgramReach freezes which native programs and modes a model turn admits.
 	ProgramReach                func(ctx context.Context, profileID, surfaceID string) *toolreach.ProgramTable
 	Invocations                 invocation.Recorder
+	InvocationOutcomes          *invocation.OutcomeStore
 	VisualStore                 visual.Store
 	AgentPresence               *agentpresence.Tracker
 	DesignateProjectCover       func(ctx context.Context, projectID, rootSessionID, artifactID string) error

@@ -70,6 +70,7 @@ type jobWaiter struct{ unblock func() }
 // ProgramJobOrigin binds a job to the call that started its program.
 type ProgramJobOrigin struct {
 	Tool, ToolCallID, RootSessionID string
+	ProgramID, ParentReceiptID      string
 	ToolContext                     tools.ToolContext
 	reviewPathRefusals              PathRefusalReviewer
 }
@@ -212,6 +213,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 	handle, err = j.Registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 		SessionID: j.SessionID, RootSessionID: binding.origin.RootSessionID, ProjectID: j.ProjectID,
 		CommandLine: commandLine, OriginTool: binding.origin.Tool, ToolCallID: binding.origin.ToolCallID,
+		ProgramID: binding.origin.ProgramID, ParentReceiptID: binding.origin.ParentReceiptID,
 		OnSettlement: func(ctx context.Context, handle string, observation confine.Observation) {
 			review := binding.origin.reviewPathRefusals
 			reviewSettledPathRefusals(ctx, review, binding.origin.ToolContext, binding.origin.Tool, commandLine, handle, observation)

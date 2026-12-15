@@ -2,6 +2,7 @@ package toolprofiles
 
 import (
 	"context"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/platform"
@@ -63,19 +64,29 @@ func (p *ProfilePolicyEngine) RecallViewPolicy(ctx context.Context, profileID st
 		grants, denies, recordOnly, recallDenied = source.RecallViewPolicy(ctx, profileID)
 	}
 	if denied, _ := p.runtimeDenied("recall"); denied {
-		return nil, denies, false, true
+		return nil, maps.Clone(denies), recordOnly, true
 	}
+	var clonedGrants, clonedDenies map[string]bool
+	mutated := false
 	for view, op := range sandbox.KnownRecallViewOperations() {
 		if op == "" {
 			continue
 		}
 		if denied, _ := p.runtimeDenied(op); denied {
-			if denies == nil {
-				denies = make(map[string]bool)
+			if !mutated {
+				clonedGrants = maps.Clone(grants)
+				clonedDenies = maps.Clone(denies)
+				if clonedDenies == nil {
+					clonedDenies = map[string]bool{}
+				}
+				mutated = true
 			}
-			denies[view] = true
-			delete(grants, view)
+			delete(clonedGrants, view)
+			clonedDenies[view] = true
 		}
+	}
+	if mutated {
+		grants, denies = clonedGrants, clonedDenies
 	}
 	if recordOnly && len(grants) == 0 {
 		return nil, denies, true, true

@@ -59,7 +59,7 @@ func TestCompiledSurfaceLiveResourceAddsWaitOnInvestigate(t *testing.T) {
 	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: toolcontract.SurfaceImplementInvestigate}, 1)
 	testutil.FailErr(t, "compile tool plan", err)
 	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), plan, toolcontract.SurfaceImplementInvestigate, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
-	for _, name := range []string{"command_output", "command_stop", "wait"} {
+	for _, name := range []string{"recall", "command_stop", "wait"} {
 		if !plan.Immediate(name) {
 			t.Fatalf("investigate + live jobs missing immediate %s: %v", name, plan.ImmediateNames())
 		}
@@ -125,16 +125,12 @@ func TestAllCommandSurfacesPromoteJobControlsWithLiveResources(t *testing.T) {
 		basePlan, compileErr := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: id}, 1)
 		testutil.FailErr(t, "compile surface "+id, compileErr)
 		emptyPlan := emptyLoop.Context.compileRuntimeToolPlanForSurface(t.Context(), basePlan, id, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
-		for _, name := range []string{"command_output", "command_stop"} {
-			if emptyPlan.Addressable(name) {
-				t.Errorf("surface %s offered %s without live/retained job: %v", id, name, emptyPlan.AddressableNames())
-			}
+		if emptyPlan.Addressable("command_stop") {
+			t.Errorf("surface %s offered command_stop without live/retained job: %v", id, emptyPlan.AddressableNames())
 		}
 		livePlan := liveLoop.Context.compileRuntimeToolPlanForSurface(t.Context(), basePlan, id, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
-		for _, name := range []string{"command_output", "command_stop"} {
-			if !livePlan.Immediate(name) {
-				t.Errorf("surface %s failed to promote %s with live/retained job: %v", id, name, livePlan.ImmediateNames())
-			}
+		if !livePlan.Immediate("command_stop") {
+			t.Errorf("surface %s failed to promote command_stop with live/retained job: %v", id, livePlan.ImmediateNames())
 		}
 	}
 }
@@ -185,7 +181,6 @@ func TestCoordinatorToolsForTurnPutsLiveJobControlsOnTheWire(t *testing.T) {
 		{Name: "read"},
 		{Name: "request_tools"},
 		{Name: "command", Deferred: true},
-		{Name: "command_output", Deferred: true},
 		{Name: "command_stop", Deferred: true},
 		{Name: "wait", Deferred: true},
 	}
@@ -197,7 +192,7 @@ func TestCoordinatorToolsForTurnPutsLiveJobControlsOnTheWire(t *testing.T) {
 		},
 	})
 	got, _ := mustCoordinatorToolsForTurn(t, idle, sess, inject.CoordinatorTurnFrame{})
-	if containsMeta(got, "command_output") {
+	if containsMeta(got, "command_stop") {
 		t.Fatalf("no live job should mean no control schema: %v", namesOf(got))
 	}
 
@@ -210,7 +205,7 @@ func TestCoordinatorToolsForTurnPutsLiveJobControlsOnTheWire(t *testing.T) {
 		},
 	})
 	got, _ = mustCoordinatorToolsForTurn(t, live, sess, inject.CoordinatorTurnFrame{})
-	for _, name := range []string{"command_output", "command_stop", "wait"} {
+	for _, name := range []string{"command_stop", "wait"} {
 		if !containsMeta(got, name) {
 			t.Fatalf("a live job must put %s on the wire: %v", name, namesOf(got))
 		}

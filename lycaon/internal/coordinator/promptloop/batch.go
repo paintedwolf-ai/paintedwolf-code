@@ -625,10 +625,21 @@ func (l *toolBatch) executeOneToolCall(
 	}
 
 	run := l.Tools.executeToolCall(ctx, sess, sessionID, userPrompt, history, tc, toolCtx, taskAllowlist, doomPreCount, assistantMessageID, runCtx)
+	defer func() {
+		if run.releaseInflight != nil {
+			run.releaseInflight(nil, run.receipt, nil)
+		}
+	}()
 	if !run.invoked && run.reject != nil {
 		settled, err := l.settlePreInvokeReject(ctx, run)
 		if err != nil {
+			if run.releaseInflight != nil {
+				run.releaseInflight(nil, run.receipt, err)
+			}
 			return l.settlementHostFault(tc, assistantMessageID, run, err)
+		}
+		if run.releaseInflight != nil {
+			run.releaseInflight(nil, settled.receipt, settled.reject)
 		}
 		out := l.refusePreInvokeReject(ctx, sess, sessionID, tc, assistantMessageID, settled.reject)
 		return attachRejectReceipt(out, settled.receipt)
@@ -636,6 +647,8 @@ func (l *toolBatch) executeOneToolCall(
 	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
 	}
+	// Capture the authorized screened result BEFORE inline trimming/spilling.
+	run.preTrimContent = run.content
 	projected := l.fitToolOutputWithMeta(ctx, sess, tc.Name, tc.Args, run.content, run.succeeded(), toolOutputFitMeta{
 		toolCallID:       tc.ID,
 		occurrenceKey:    toolCtx.Invocation.ID,
@@ -664,7 +677,13 @@ func (l *toolBatch) executeOneToolCall(
 		run.failure = rejectionFailure(reject.Code(), "content_policy_rejection", invocationFailureOwner(run.contract, run.captures), reject.Facts.FeedbackFor(reject.Code()).Details)
 		settled, settleErr := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "content_policy", reject.Code(), run.captures.ownerRef)
 		if settleErr != nil {
+			if run.releaseInflight != nil {
+				run.releaseInflight(nil, run.receipt, settleErr)
+			}
 			return l.settlementHostFault(tc, assistantMessageID, run, settleErr)
+		}
+		if run.releaseInflight != nil {
+			run.releaseInflight(nil, settled.receipt, reject)
 		}
 		return attachRejectReceipt(l.refuseToolCall(tc, assistantMessageID, reject), settled.receipt)
 	}

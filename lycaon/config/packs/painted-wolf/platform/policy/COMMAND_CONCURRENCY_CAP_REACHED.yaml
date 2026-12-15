@@ -6,7 +6,7 @@ selector:
   tools:
     - command
     - verify
-requires_facts: [paintedwolf.awaited_capacity_known, paintedwolf.count, paintedwolf.live_command_handles, paintedwolf.max_awaited, paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.awaited_capacity_known, paintedwolf.can_recall, paintedwolf.count, paintedwolf.live_command_handles, paintedwolf.max_awaited, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_CONCURRENCY_CAP_REACHED"
 effect: block
 x-paintedwolf-category: recoverable

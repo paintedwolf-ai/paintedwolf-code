@@ -114,7 +114,10 @@ func sourceResponseIDsForMessages(messages []api.Message) map[string]struct{} {
 	responses := make(map[string]struct{})
 	for _, message := range messages {
 		result := message.ToolResult
-		if message.Role != api.MessageRoleTool || result == nil || (result.Tool != "command" && result.Tool != "command_output") {
+		if message.Role != api.MessageRoleTool || result == nil {
+			continue
+		}
+		if result.Tool != "command" && result.Tool != "command_output" && !(result.Tool == "recall" && hasValidProgramReceipt(result.CommandProgram)) {
 			continue
 		}
 		receipt := result.Invocation
@@ -123,6 +126,10 @@ func sourceResponseIDsForMessages(messages []api.Message) map[string]struct{} {
 		}
 	}
 	return responses
+}
+
+func hasValidProgramReceipt(receipt *api.CommandProgramReceipt) bool {
+	return receipt != nil && strings.TrimSpace(receipt.ID) != "" && strings.TrimSpace(receipt.ParentReceiptID) != ""
 }
 
 func filterEvidenceLedger(ledger evidence.Ledger, handles, responses map[string]struct{}) evidence.Ledger {

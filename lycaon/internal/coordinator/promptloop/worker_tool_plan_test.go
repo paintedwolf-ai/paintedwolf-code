@@ -27,9 +27,9 @@ func TestWorkerPlanPromotesOnlyPermittedResourcesAndActivations(t *testing.T) {
 			},
 		},
 	})
-	metas := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}, {Name: "page_open", Deferred: true}, {Name: "page_act", Deferred: true}, {Name: "page_close", Deferred: true}, {Name: "command_output", Deferred: true}, {Name: "terminal_read", Deferred: true}, {Name: "scan_query", Deferred: true}}
+	metas := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}, {Name: "page_open", Deferred: true}, {Name: "page_act", Deferred: true}, {Name: "page_close", Deferred: true}, {Name: "command_stop", Deferred: true}, {Name: "terminal_send", Deferred: true}, {Name: "scan_query", Deferred: true}}
 	plan := loop.Context.compileWorkerToolPlan(t.Context(), &api.Session{ID: "worker"}, metas, map[string]bool{"scan_query": true, "git_commit": true})
-	for _, name := range []string{"read", "request_tools", "page_act", "page_close", "command_output", "terminal_read", "scan_query"} {
+	for _, name := range []string{"read", "request_tools", "page_act", "page_close", "command_stop", "terminal_send", "scan_query"} {
 		if !plan.Immediate(name) {
 			t.Fatalf("missing eligible tool %s", name)
 		}
@@ -37,7 +37,7 @@ func TestWorkerPlanPromotesOnlyPermittedResourcesAndActivations(t *testing.T) {
 	if !plan.Deferred("page_open") {
 		t.Fatal("resource promoted its opener")
 	}
-	for _, name := range []string{"git_commit", "workflow_advance", "page_snapshot", "command_stop"} {
+	for _, name := range []string{"git_commit", "workflow_advance", "page_snapshot", "terminal_close"} {
 		if plan.Addressable(name) {
 			t.Fatalf("promoted unavailable tool %s", name)
 		}

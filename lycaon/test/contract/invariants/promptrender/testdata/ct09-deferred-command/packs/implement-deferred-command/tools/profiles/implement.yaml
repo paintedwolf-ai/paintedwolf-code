@@ -15,10 +15,11 @@ tools:
   restore_version: sticky
   source_history: sticky
   command: true
-  command_output: true
   command_stop: true
   complete_leg: sticky
   skills_read: sticky
   wait: sticky
 deny_tools:
 wait_conditions: [process_done, http_ready, port_ready]
+recall_views:
+  - job.output

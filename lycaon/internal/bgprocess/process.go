@@ -28,10 +28,12 @@ const (
 
 // Process is one running or completed background pipeline or pty handle.
 type Process struct {
-	Handle        string
-	SessionID     string
-	ProjectID     string
-	RootSessionID string
+	Handle          string
+	SessionID       string
+	ProjectID       string
+	RootSessionID   string
+	programID       string
+	parentReceiptID string
 	Stages        []hostcmd.StageResult
 	kind          string
 	mode          JobMode
@@ -120,6 +122,7 @@ type processIOState struct {
 	toolCallID string
 	// failure is the run error the exit status does not carry.
 	failure *hostcmd.ExecFailure
+	liveOut liveOutputState
 }
 
 type processConfinementState struct {

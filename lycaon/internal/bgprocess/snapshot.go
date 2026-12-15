@@ -125,6 +125,25 @@ func (r *Registry) State(sessionID, handle string) (known, running bool) {
 	return true, proc.running
 }
 
+// OutputActivity reports session-scoped job or PTY liveness and latest
+// monotonic producer activity for wait(output_idle).
+func (r *Registry) OutputActivity(sessionID, handle string) (known, running, hasOutput bool, lastActivity time.Time) {
+	if r == nil {
+		return false, false, false, time.Time{}
+	}
+	r.jobs.mu.Lock()
+	proc := r.jobs.sessions[strings.TrimSpace(sessionID)][strings.TrimSpace(handle)]
+	if proc == nil {
+		r.jobs.mu.Unlock()
+		return false, false, false, time.Time{}
+	}
+	running = proc.running
+	buf := proc.buffer
+	r.jobs.mu.Unlock()
+	hasOutput, lastActivity = buf.Activity()
+	return true, running, hasOutput, lastActivity
+}
+
 // HasRunning includes awaited jobs as well as visible background jobs.
 func (r *Registry) HasRunning(sessionID string) bool {
 	return r.HasRunningHandles(sessionID, nil)
@@ -202,6 +221,8 @@ type RawOutput struct {
 type OutputSnapshot struct {
 	ExitObservation   *ExitObservation
 	ProgramStopCode   string
+	ProgramID         string
+	ParentReceiptID   string
 	Activity          *api.BackgroundProcessActivity
 	TerminationReason TerminationReason
 	Output            RawOutput
@@ -227,6 +248,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	confinement := proc.confinementLocked()
 	awaiting := running && proc.personWaits > 0
 	observation, stopCode := proc.exitObservationLocked(), proc.programStopCode
+	programID, parentReceiptID := proc.programID, proc.parentReceiptID
 	activity := proc.settledActivityLocked()
 	var terminationReason TerminationReason
 	if hasExit {
@@ -245,7 +267,7 @@ func (r *Output) ReadRawOutput(sessionID, handle string, cursor int64) (OutputSn
 	if hasExit {
 		out.ExitCode = &exitCode
 	}
-	return OutputSnapshot{Output: out, Confinement: confinement, SettledProcesses: settledProcesses, Failure: failure, TerminationReason: terminationReason, ExitObservation: observation, ProgramStopCode: stopCode, Activity: activity}, nil
+	return OutputSnapshot{Output: out, Confinement: confinement, SettledProcesses: settledProcesses, Failure: failure, TerminationReason: terminationReason, ExitObservation: observation, ProgramStopCode: stopCode, ProgramID: programID, ParentReceiptID: parentReceiptID, Activity: activity}, nil
 }
 
 // ReadOutput returns the safe Den-facing projection of the whole retained window.
