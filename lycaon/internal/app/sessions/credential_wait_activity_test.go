@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -50,19 +52,26 @@ func (r *recordedActivity) none(t *testing.T) {
 func blockedCredentialWait(t *testing.T) (*credentialFiles, *recordedActivity, chan time.Time, func()) {
 	t.Helper()
 	files := credentialFilesFixture(t)
-	attachCredentialRoot(t, files)
+	root := attachCredentialRoot(t, files)
+	// Keep watcher startup and its timeout separate from the lease timer.
+	files.index.register = func(context.Context, string) func() { return func() {} }
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Root: root, Watching: true, Registered: true, Complete: true, Incarnation: 1}
+	}
 	recorder := &recordedActivity{events: make(chan api.ActivityEvent, 8)}
 	ticks := make(chan time.Time)
 	files.index.events = recorder
 	files.index.after = func(time.Duration) <-chan time.Time { return ticks }
 	release, err := files.index.access.Acquire(t.Context(), credentialRootKey("proj-1", "r1"))
 	testutil.FailErr(t, "hold root access", err)
+	release = sync.OnceFunc(release)
 	// The test context is already cancelled when cleanups run.
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		testutil.FailErr(t, "stop index", files.closeCredentialIndex(ctx))
 	})
+	t.Cleanup(release)
 	return files, recorder, ticks, release
 }
 
@@ -79,6 +88,14 @@ func TestCredentialWaitShowsOneLeasePerRoot(t *testing.T) {
 		result <- files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: "session-1"})
 	}()
 	<-armed
+	// The timer is armed before the build starts. Both observations need
+	// the same step, which cannot advance past the held access lock.
+	testutil.WaitFor(t, "credential step waiting for root access", func() bool {
+		files.index.mu.Lock()
+		defer files.index.mu.Unlock()
+		root := files.index.roots[credentialRootKey("proj-1", "r1")]
+		return root != nil && root.applying
+	})
 	ticks <- time.Now()
 	active := recorder.next(t)
 	<-armed
@@ -122,15 +139,22 @@ func TestCredentialWaitClosesItsLeaseWhenCancelled(t *testing.T) {
 
 func TestCredentialWaitWithoutSessionPublishesNothing(t *testing.T) {
 	files, recorder, ticks, release := blockedCredentialWait(t)
+	entered := make(chan struct{})
+	var once sync.Once
+	files.index.onAwaitWait = func(string, string) { once.Do(func() { close(entered) }) }
+	var arms atomic.Int64
+	files.index.after = func(time.Duration) <-chan time.Time {
+		arms.Add(1)
+		return ticks
+	}
 	result := make(chan error, 1)
 	go func() { result <- awaitCredentials(t.Context(), files) }()
-	select {
-	case ticks <- time.Now():
-		t.Fatal("a wait without a session armed the activity clock")
-	case <-time.After(50 * time.Millisecond):
-	}
+	testutil.AwaitClosed(t, "sessionless waiter joins held build", entered)
 	release()
 	testutil.FailErr(t, "await credentials", <-result)
+	if arms.Load() != 0 {
+		t.Fatal("a wait without a session armed the activity clock")
+	}
 	recorder.none(t)
 }
 
