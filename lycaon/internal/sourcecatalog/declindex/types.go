@@ -126,10 +126,11 @@ type FileStamp struct {
 type BoundaryFunc func(rel string, isDir bool) string
 
 // WatchProof is a process-local freshness token for a root whose filesystem
-// watcher has complete, non-faulted coverage. Two valid proofs with equal
-// BootID, Epoch, Opened, and PolicyIdentity prove no filesystem mutation,
-// watcher gap, or discovery-policy change occurred on the root between them.
+// watcher has complete, non-faulted coverage. Keep both generations:
+// an attached root can advance before its nested store is invalidated.
 type WatchProof struct {
+	WatchRoot      string
+	WatchEpoch     uint64
 	BootID         string
 	Epoch          uint64
 	Opened         uint64
