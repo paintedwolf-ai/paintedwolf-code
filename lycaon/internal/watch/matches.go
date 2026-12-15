@@ -22,6 +22,7 @@ type MatchInput struct {
 	Evidence              map[string]any
 	RetainedRef           string
 	Restricted            bool
+	ClaimPresentation     bool
 	ParentGenerationGuard *awaitstore.ParentGenerationGuard
 }
 

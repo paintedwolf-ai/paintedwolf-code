@@ -415,8 +415,31 @@ func registerWatchTx(ctx context.Context, tx *sql.Tx, req RegisterRequest, now t
 	}
 
 	for _, match := range initial {
-		if _, _, err := insertMatchTx(ctx, tx, watchID, match, nil, now); err != nil {
+		alreadyAdmitted := false
+		existingReceipt := ""
+		if match.ClaimPresentation {
+			decision, err := claimPresentationTx(ctx, tx, now, req.Owner, match.OccurrenceID, ClaimWatchEvidence, false, "")
+			if err != nil {
+				return RegisterReceipt{}, Registration{}, false, err
+			}
+			if decision.AlreadyAdmitted {
+				alreadyAdmitted = true
+				existingReceipt = decision.ExistingReceiptID
+				match.RetainedRef = existingReceipt
+			} else if !decision.Granted {
+				continue
+			}
+		}
+		recorded, inserted, err := insertMatchTx(ctx, tx, watchID, match, nil, now)
+		if err != nil {
 			return RegisterReceipt{}, Registration{}, false, err
+		}
+		if inserted && alreadyAdmitted {
+			if _, err := tx.ExecContext(ctx,
+				`UPDATE watch_matches SET reservation_state = 'delivered', delivery_id = NULLIF(?, '') WHERE match_id = ?`,
+				existingReceipt, recorded.MatchID); err != nil {
+				return RegisterReceipt{}, Registration{}, false, err
+			}
 		}
 	}
 	reg, err := loadRegistrationByIDTx(ctx, tx, watchID)

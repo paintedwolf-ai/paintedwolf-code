@@ -737,4 +737,84 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 		}
 		testutil.FailErr(t, "CommitCollectBatch watch B", CommitCollectBatch(iCtx, iStore, iOwner.SessionID, batchB.DeliveryID))
 	})
+
+	t.Run("opaque_arbitrary_occurrence_ids_follow_producer_intent", func(t *testing.T) {
+		oDB, oStore, oOwner, oExp := newWholeSetReplayFixture(t, "opaque_producer_intent")
+		oCtx := t.Context()
+		_ = bumpWatchParentGen(t, oDB, oOwner.SessionID)
+
+		wA, err := oStore.Register(oCtx, RegisterRequest{
+			Owner:      oOwner,
+			Conditions: []awaitstore.Condition{{Kind: "scan_done"}},
+			Repeat:     true,
+			ExpiresAt:  oExp,
+		})
+		testutil.FailErr(t, "Register opaque watch A", err)
+		wB, err := oStore.Register(oCtx, RegisterRequest{
+			Owner:      oOwner,
+			Conditions: []awaitstore.Condition{{Kind: "scan_done"}},
+			Repeat:     true,
+			ExpiresAt:  oExp,
+		})
+		testutil.FailErr(t, "Register opaque watch B", err)
+
+		// Unclaimed arbitrary ID stays independent across separate committed batches.
+		_, ok, err := oStore.RecordMatch(oCtx, wA.WatchID, MatchInput{
+			SourceKind:   "scan_done",
+			OccurrenceID: "opaque-local-alpha",
+			Outcome:      "satisfied",
+			Evidence:     map[string]any{"kind": "scan_done"},
+		}, nil)
+		testutil.FailErr(t, "RecordMatch opaque local A", err)
+		if !ok {
+			t.Fatal("expected unclaimed match on watch A")
+		}
+		batchLocalA, ok, err := ReserveCollectBatch(oCtx, oStore, oOwner, "req-opaque-local-a")
+		testutil.FailErr(t, "ReserveCollectBatch opaque local A", err)
+		if !ok || len(batchLocalA.Matches) != 1 || batchLocalA.Matches[0].SharedPresentation {
+			t.Fatalf("opaque local A = (ok=%v, matches=%+v), want 1 non-shared match", ok, batchLocalA.Matches)
+		}
+		testutil.FailErr(t, "CommitCollectBatch opaque local A", CommitCollectBatch(oCtx, oStore, oOwner.SessionID, batchLocalA.DeliveryID))
+
+		_, ok, err = oStore.RecordMatch(oCtx, wB.WatchID, MatchInput{
+			SourceKind:   "scan_done",
+			OccurrenceID: "opaque-local-alpha",
+			Outcome:      "satisfied",
+			Evidence:     map[string]any{"kind": "scan_done"},
+		}, nil)
+		testutil.FailErr(t, "RecordMatch opaque local B", err)
+		if !ok {
+			t.Fatal("expected unclaimed match on watch B")
+		}
+		batchLocalB, ok, err := ReserveCollectBatch(oCtx, oStore, oOwner, "req-opaque-local-b")
+		testutil.FailErr(t, "ReserveCollectBatch opaque local B", err)
+		if !ok || len(batchLocalB.Matches) != 1 || batchLocalB.Matches[0].SharedPresentation {
+			t.Fatalf("opaque local B = (ok=%v, matches=%+v), want 1 independent non-shared match", ok, batchLocalB.Matches)
+		}
+		testutil.FailErr(t, "CommitCollectBatch opaque local B", CommitCollectBatch(oCtx, oStore, oOwner.SessionID, batchLocalB.DeliveryID))
+
+		// Producer-claimed arbitrary ID deduplicates presentation without depending on spelling.
+		sharedInput := MatchInput{
+			SourceKind:   "scan_done",
+			OccurrenceID: "opaque-shared-beta",
+			Outcome:      "satisfied",
+			Evidence:     map[string]any{"kind": "scan_done"},
+		}
+		_, ok, err = recordObservation(oCtx, oStore, wA.WatchID, sharedInput, nil, &PresentationDecision{})
+		testutil.FailErr(t, "recordObservation opaque shared A", err)
+		if !ok {
+			t.Fatal("expected producer-claimed match on watch A")
+		}
+		_, ok, err = recordObservation(oCtx, oStore, wB.WatchID, sharedInput, nil, &PresentationDecision{})
+		testutil.FailErr(t, "recordObservation opaque shared B", err)
+		if !ok {
+			t.Fatal("expected producer-claimed match on watch B")
+		}
+		batchShared, ok, err := ReserveCollectBatch(oCtx, oStore, oOwner, "req-opaque-shared")
+		testutil.FailErr(t, "ReserveCollectBatch opaque shared", err)
+		if !ok || len(batchShared.Matches) != 2 || len(PresentedMatches(batchShared)) != 1 || !PresentedMatches(batchShared)[0].SharedPresentation {
+			t.Fatalf("opaque shared = (ok=%v, reserved=%d, presented=%+v), want (true, 2, 1 shared)", ok, len(batchShared.Matches), PresentedMatches(batchShared))
+		}
+		testutil.FailErr(t, "CommitCollectBatch opaque shared", CommitCollectBatch(oCtx, oStore, oOwner.SessionID, batchShared.DeliveryID))
+	})
 }
