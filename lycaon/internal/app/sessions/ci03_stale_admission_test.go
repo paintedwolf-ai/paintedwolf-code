@@ -848,12 +848,13 @@ func TestCI03PinnedRootReplacementRealWatcherContinuity(t *testing.T) {
 		t.Fatalf("replacement watcher reused old incarnation %d", baselineCov.Incarnation)
 	}
 
-	// Observe actual native credential-stream delivery for a subsequent v3
-	// rotation on a fresh filename (.env.rotated) to distinguish it cleanly
-	// from any delayed recreation events on .env (no manual NotifyCredential).
+	// Observe actual native watcher delivery (shared worktree stream for
+	// root-level files or credential stream for boundary dirs) on a fresh
+	// filename (.env.rotated) to distinguish it cleanly from any delayed
+	// recreation events on .env (no manual Notify/NotifyCredential injection).
 	var armRotation atomic.Bool
 	rotObserved := make(chan struct{}, 1)
-	unregObs := repochange.RegisterCredentialObserver(func(_ context.Context, ev repochange.Event) {
+	onNativeEvent := func(_ context.Context, ev repochange.Event) {
 		if !armRotation.Load() || ev.Source != repochange.SourceWatcher {
 			return
 		}
@@ -869,8 +870,9 @@ func TestCI03PinnedRootReplacementRealWatcherContinuity(t *testing.T) {
 				return
 			}
 		}
-	})
-	t.Cleanup(unregObs)
+	}
+	t.Cleanup(repochange.RegisterObserver(onNativeEvent))
+	t.Cleanup(repochange.RegisterCredentialObserver(onNativeEvent))
 
 	armRotation.Store(true)
 	testutil.FailErr(t, "write replacement root .env.rotated", os.WriteFile(filepath.Join(root, ".env.rotated"), []byte("API_SECRET=real-watch-v3-3303\n"), 0o600))
