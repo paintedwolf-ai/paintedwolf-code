@@ -98,13 +98,6 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 		return err
 	}
 	for _, fact := range facts {
-		if fact.SourceKind == "all_workers_idle" ||
-			fact.SourceKind == "overlay_promote_pending" ||
-			fact.SourceKind == wholeSetInterruptPrerequisiteAction ||
-			fact.Outcome == wholeSetInterruptDecision ||
-			fact.Outcome == wholeSetInterruptPrerequisiteAction {
-			continue
-		}
 		var cursors map[string]string
 		if fact.Outcome == "needs_decision" {
 			handle, _ := fact.Evidence["worker"].(string)
