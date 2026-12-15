@@ -4,15 +4,16 @@
 package textsearch
 
 import (
+	"maps"
+	"iter"
 	"context"
 	"errors"
 	"fmt"
-	"iter"
-	"maps"
 	"regexp"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/litprefilter"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -26,19 +27,6 @@ const (
 	Perl     Dialect = "perl"
 	RE2      Dialect = "re2"
 )
-
-// Public diagnostic codes. Pattern errors are usage errors; a budget stop is
-// a host-terminal refusal that discards the record's output.
-const (
-	CodeRegexInvalid     = "GREP_REGEX_INVALID"
-	CodeRegexUnsupported = "GREP_REGEX_UNSUPPORTED"
-	CodeMatchBudget      = "GREP_MATCH_BUDGET"
-)
-
-var grepMatchers = map[string]Dialect{"-E": Extended, "-F": Fixed, "-P": Perl, "-G": Basic}
-
-// GrepMatchers yields the explicit pattern grammar options shared by grep and git grep.
-func GrepMatchers() iter.Seq2[string, Dialect] { return maps.All(grepMatchers) }
 
 // Spec is one search pattern set. Each pattern may hold LF-separated
 // alternatives, as grep -e does.
@@ -84,7 +72,7 @@ func CatalogLimits() (Limits, error) {
 
 // PatternError refuses a pattern before any record is searched.
 type PatternError struct {
-	Code    string
+	Code    policycode.Code
 	Pattern string
 	Offset  int
 	Detail  string
@@ -105,7 +93,7 @@ type BudgetError struct {
 }
 
 func (e *BudgetError) Error() string {
-	return fmt.Sprintf("%s: %s maximum %d observed %d", CodeMatchBudget, e.Resource, e.Maximum, e.Observed)
+	return fmt.Sprintf("%s: %s maximum %d observed %d", policycode.GrepMatchBudget, e.Resource, e.Maximum, e.Observed)
 }
 
 // Span is a half-open byte range of a record.
@@ -282,3 +270,8 @@ func (s RegexpSelector) Select(ctx context.Context, record []byte) (Span, bool, 
 	}
 	return Span{loc[0], loc[1]}, true, nil
 }
+
+var grepMatchers = map[string]Dialect{"-E": Extended, "-F": Fixed, "-P": Perl, "-G": Basic}
+
+// GrepMatchers yields the explicit pattern grammar options shared by grep and git grep.
+func GrepMatchers() iter.Seq2[string, Dialect] { return maps.All(grepMatchers) }

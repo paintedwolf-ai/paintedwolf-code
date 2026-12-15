@@ -180,7 +180,7 @@ func normalizedScreen(screen *api.SecretScreen, text string) *api.SecretScreen {
 // DisplayRow resolves a right-hand source coordinate to its paired display row.
 func (d *Document) DisplayRow(index int) int {
 	d.prepare()
-	if index >= 0 && index < len(d.rows) && d.rows[index].Kind == api.SourceReaderRowKindInsert {
+	if index >= 0 && index < len(d.rows) && d.rows[index].Kind == "insert" {
 		if peer := d.rows[index].peer; peer >= 0 {
 			return peer
 		}

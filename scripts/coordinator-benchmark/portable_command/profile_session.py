@@ -3,18 +3,14 @@ import functools
 import json
 import pathlib
 import urllib.request
-import uuid
 import yaml
 from harness_requests import workflow_request
-from vocab_catalog import require_live_policy_codes
+from vocab_catalog import host_catalog_directory, require_live_policy_codes
 from bootstrap_policy import open_request
 from portable_command.reporting import structured_rejection
 
 DECLARED_READONLY_PROFILES = ('worker_readonly', 'explore_readonly', 'plan_review_readonly')
-SESSION_POSTURES_CATALOG = (
-    pathlib.Path(__file__).resolve().parents[3]
-    / 'lycaon/config/packs/painted-wolf/platform/host/session-postures.yaml'
-)
+SESSION_POSTURES_CATALOG = host_catalog_directory() / 'session-postures.yaml'
 
 
 @functools.lru_cache(maxsize=1)

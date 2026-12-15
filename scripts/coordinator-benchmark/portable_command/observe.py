@@ -1,7 +1,7 @@
 """Independent observation and audit builder for native Portable Command runs."""
 import json
 import pathlib
-from vocab_catalog import require_declared_members
+from vocab_catalog import load_wire_enum_group, require_declared_members
 from portable_command.artifacts import project_hashes
 from portable_command.contracts import ProgramResult, bytes_value
 from portable_command.case_oracles import extra_case_facts
@@ -167,7 +167,8 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
     final_hashes = project_hashes(project_dir)
     last_pid = (last_prog or {}).get('id')
     scoped_producers = [e for e in execs if e.get('operation_id') != 'write' and not (e.get('operation_id') or '').startswith('program ') and (not last_pid or e.get('program_id') == last_pid)]
-    digested_outputs = [o for o in outputs if o.get('stream') in {'stdout', 'stderr'} and o.get('complete') == 1 and (len(o.get('blob_id') or '') == 64 or len(o.get('inline_digest') or '') == 64)]
+    streams = load_wire_enum_group('InvocationOutputStream', 'process')
+    digested_outputs = [o for o in outputs if o.get('stream') in streams and o.get('complete') == 1 and (len(o.get('blob_id') or '') == 64 or len(o.get('inline_digest') or '') == 64)]
     write_rev_ok = all(bool(e.get('published_revision') or e.get('accepted_revision')) for e in write_execs)
     committed_session_progress = [r for r in (audit.get('session_progress') or ()) if (r.get('content') or '').strip()]
     eff_posture = (session_surface or {}).get('effective_posture', '')

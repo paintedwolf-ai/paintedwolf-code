@@ -168,8 +168,6 @@ func (s *Service) RevokeProject(ctx context.Context, projectID, reference, perso
 }
 
 const (
-	revokedByPerson = "person"
-	revokedByAgent  = "agent"
 )
 
 // revoker is who ended a capability: a person, or the agent that authored it.

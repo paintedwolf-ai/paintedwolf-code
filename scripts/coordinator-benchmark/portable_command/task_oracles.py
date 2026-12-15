@@ -5,6 +5,7 @@ import json
 import pathlib
 import sqlite3
 from portable_command.artifacts import delivered_suite, grade_artifacts, project_hashes
+from vocab_catalog import load_wire_enum_group
 from episode_evidence import snapshot_evidence
 from verification_evidence import matches as verification_matches
 
@@ -166,8 +167,9 @@ def extract_verification_facts(db_path, session_id, project_dir):
                 matched = False
                 if snap['capture_quality'] == 'exact' and len(roots) == 1 and has_entries:
                     bounds = db.execute('SELECT reason FROM source_snapshot_boundaries WHERE snapshot_id=?', (sid,)).fetchall() if has_bounds else []
-                    budgeted = any(b['reason'] in {'directory_cap', 'subtree_cap', 'walk_budget', 'unreadable'} for b in bounds)
-                    if not budgeted:
+                    limited = load_wire_enum_group('SourceWindowBoundaryReason', 'budgeted')
+                    incomplete = any(b['reason'] in limited or b['reason'] == 'unreadable' for b in bounds)
+                    if not incomplete:
                         entries = db.execute(
                             'SELECT e.path, e.sha256, e.git_oid, e.identity FROM source_snapshot_roots r '
                             'CROSS JOIN source_manifest_layout l ON l.manifest_id=r.manifest_id '

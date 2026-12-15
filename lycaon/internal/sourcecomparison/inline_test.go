@@ -73,27 +73,27 @@ func asciiWord(c byte) bool {
 func TestWordChangesNeedUnchangedText(t *testing.T) {
 	for name, tc := range map[string]struct {
 		before, after string
-		marked        map[api.SourceReaderRowKind]bool
+		marked        map[string]bool
 	}{
 		"renamed word": {
 			before: "const originalName = value;\n", after: "const replacementName = value;\n",
-			marked: map[api.SourceReaderRowKind]bool{"delete": true, "insert": true},
+			marked: map[string]bool{"delete": true, "insert": true},
 		},
 		"rewritten line": {
 			before: "return bests[pick(0)];\n", after: "if (open.length === 1) throw error;\n",
-			marked: map[api.SourceReaderRowKind]bool{},
+			marked: map[string]bool{},
 		},
 		"rewritten line sharing punctuation": {
 			before: "return (bests);\n", after: "throw (error);\n",
-			marked: map[api.SourceReaderRowKind]bool{},
+			marked: map[string]bool{},
 		},
 		"added line": {
 			before: "first\n", after: "first\nsecond\n",
-			marked: map[api.SourceReaderRowKind]bool{},
+			marked: map[string]bool{},
 		},
 		"removed line": {
 			before: "first\nsecond\n", after: "first\n",
-			marked: map[api.SourceReaderRowKind]bool{},
+			marked: map[string]bool{},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

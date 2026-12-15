@@ -12,12 +12,14 @@ import (
 // Vocabulary is one closed set of string identifiers declared by an OpenAPI
 // vocabulary file or a bundled host catalog.
 type Vocabulary struct {
-	Name      string
-	Kind      string // "wire-vocab" or "catalog"
-	Source    string // repo-relative path of the source file or directory
-	Values    map[string]bool
-	Retired   map[string]bool
-	GoPackage string
+	Name        string
+	Kind        string // "wire-vocab" or "catalog"
+	Source      string // repo-relative path of the source file or directory
+	Values      map[string]bool
+	Retired     map[string]bool
+	GoPackage   string
+	ToolSchemas []string
+	Groups      map[string]map[string]bool
 	// LoaderPrefixes lists repo-relative path prefixes that define, generate,
 	// or load this vocabulary and are therefore authoritative rather than copies.
 	LoaderPrefixes []string
@@ -116,10 +118,13 @@ func loadVocabIndex(c *Corpus) (*VocabIndex, error) {
 }
 
 type wireVocabFile struct {
-	Name   string `yaml:"name"`
-	Values []struct {
-		ID      string `yaml:"id"`
-		Retired bool   `yaml:"retired"`
+	Name        string   `yaml:"name"`
+	GoPackage   string   `yaml:"go_package"`
+	ToolSchemas []string `yaml:"tool_schemas"`
+	Values      []struct {
+		ID      string   `yaml:"id"`
+		Retired bool     `yaml:"retired"`
+		Groups  []string `yaml:"groups"`
 	} `yaml:"values"`
 }
 
@@ -137,6 +142,7 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 		}
 		vals := make(map[string]bool, len(doc.Values))
 		retired := map[string]bool{}
+		groups := map[string]map[string]bool{}
 		for _, entry := range doc.Values {
 			if entry.ID == "" {
 				continue
@@ -145,24 +151,38 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 				retired[entry.ID] = true
 			} else {
 				vals[entry.ID] = true
+				for _, name := range entry.Groups {
+					if groups[name] == nil {
+						groups[name] = map[string]bool{}
+					}
+					groups[name][entry.ID] = true
+				}
 			}
 		}
 		if len(vals)+len(retired) < 2 {
 			continue
 		}
+		goPkg := "pkg/api"
+		loaders := []string{
+			"docs/openapi",
+			"lycaon/cmd/codegen-wire-enums",
+			"lycaon/pkg/api",
+			"lycaon-den/src/api/types.ts",
+		}
+		if pkgDir := strings.Trim(doc.GoPackage, "/"); pkgDir != "" {
+			goPkg = strings.TrimPrefix(pkgDir, "lycaon/")
+			loaders = append(loaders, pkgDir)
+		}
 		out = append(out, &Vocabulary{
-			Name:      doc.Name,
-			Kind:      "wire-vocab",
-			Source:    rel,
-			Values:    vals,
-			Retired:   retired,
-			GoPackage: "pkg/api",
-			LoaderPrefixes: []string{
-				"docs/openapi",
-				"lycaon/cmd/codegen-wire-enums",
-				"lycaon/pkg/api",
-				"lycaon-den/src/api/types.ts",
-			},
+			Name:           doc.Name,
+			Kind:           "wire-vocab",
+			Source:         rel,
+			Values:         vals,
+			Retired:        retired,
+			GoPackage:      goPkg,
+			ToolSchemas:    doc.ToolSchemas,
+			Groups:         groups,
+			LoaderPrefixes: loaders,
 		})
 	}
 	return out, nil

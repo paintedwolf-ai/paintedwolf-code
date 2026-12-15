@@ -4,9 +4,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 )
 
-// RejectObservationCitationsRequired is the observation token for citation-required rejections.
-const RejectObservationCitationsRequired = "citations_required"
-
 // rejectCodeObservation maps rejection codes to validation tokens.
 var rejectCodeObservation = map[string]string{
 	policycode.PolicyWriteRequiresCommand.String():           "policy_write_requires_command",
@@ -43,10 +40,10 @@ var rejectCodeObservation = map[string]string{
 	policycode.BrowserUnavailable.String():                   "unavailable",
 	policycode.CaptureActionsBounds.String():                 "resource_limit",
 	policycode.CaptureActionFailed.String():                  "action_failed",
-	policycode.CaptureDownloadDirDenied.String():             "download_dir_denied",
 	policycode.CaptureModeInvalid.String():                   "mode_invalid",
 	policycode.CaptureNavigationDenied.String():              "policy_denied",
 	policycode.CaptureOutputOversized.String():               "resource_limit",
+	policycode.CaptureDownloadDirDenied.String():             "download_dir_denied",
 	policycode.CaptureProcessNotRunning.String():             "not_running",
 	policycode.CaptureProjectDirInvalid.String():             "project_dir_invalid",
 	policycode.CaptureProjectDirMissing.String():             "missing",
@@ -161,7 +158,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.ImageFormatUnsupported.String():               "format_unsupported",
 	policycode.ImageIsDirectory.String():                     "is_directory",
 	policycode.ImageNotFound.String():                        "not_found",
-	policycode.InvestCitationsRequired.String():              RejectObservationCitationsRequired,
+	policycode.InvestCitationsRequired.String():              "citations_required",
 	policycode.JqDocumentDepth.String():                      "document_depth",
 	policycode.JqEditEmpty.String():                          "edit_empty",
 	policycode.JqEditEncode.String():                         "edit_encode",
@@ -315,7 +312,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.PresentMarkdownEmbed.String():                 "present_markdown_embed",
 	policycode.CitationRepairInvalid.String():                "citation_repair_invalid",
 	policycode.CitationSyntaxInvalid.String():                "citation_syntax_invalid",
-	policycode.SynthCitationsRequired.String():               RejectObservationCitationsRequired,
+	policycode.SynthCitationsRequired.String():               "citations_required",
 	policycode.TaskScopeReadMutationDenied.String():          "policy_denied",
 	policycode.TerminalCapReached.String():                   "resource_limit",
 	policycode.TerminalControlUnknown.String():               "unknown_target",
