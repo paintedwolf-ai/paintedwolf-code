@@ -290,8 +290,8 @@ func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 	baseCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
 		CallID: "coord-call-1", Role: observability.CallRoleCoordinator, SessionID: sess.ID,
 	})
-	baseCtx = observability.WithPrepStallObserver(baseCtx, func(phase string, _ time.Duration) {
-		stalledCh <- phase
+	baseCtx = observability.WithPrepStallObserver(baseCtx, func(snap observability.PrepStallSnapshot) {
+		stalledCh <- snap.Phase
 	})
 	prepCtx, mon := observability.BeginPrepProgressMonitorWithClock(baseCtx, "turn_preparation", clk.phaseClock())
 	defer mon.Stop()
