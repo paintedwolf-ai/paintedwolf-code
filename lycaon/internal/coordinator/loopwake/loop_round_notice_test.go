@@ -120,7 +120,7 @@ func TestRoundNoticeDeferralIsJobScoped(t *testing.T) {
 
 	engine.Nudges.dropDeferredRunningWorkerWakes("s1", "job-1")
 
-	remaining := q.drainDeferred()
+	remaining, _ := q.release(&q.deferred, nil)
 	if len(remaining) != 2 {
 		t.Fatalf("remaining = %d want 2 (job-2 notice + leg-finished kept)", len(remaining))
 	}
