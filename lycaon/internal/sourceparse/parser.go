@@ -37,6 +37,7 @@ func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syn
 	if entry == nil || entry.Name != f.Lang || filekind.LanguageForPath(f.Path) != f.Lang {
 		return graph.Syntax{}, errors.New("unavailable grammar")
 	}
+	ctx = p.Scope(ctx)
 	r, err := p.project(ctx, *entry, src)
 	if err == nil && f.Lang == "vue" {
 		return p.regions(ctx, src, r)
@@ -46,11 +47,19 @@ func (p *Parser) Parse(ctx context.Context, f graph.File, src []byte) (graph.Syn
 
 // Scope coalesces overlapping parses for readers sharing an authorized scope.
 func (p *Parser) Scope(ctx context.Context) context.Context {
+	if repomap.WithinAnalysisScope(ctx) {
+		return ctx
+	}
+	return p.FreshScope(ctx)
+}
+
+// FreshScope starts an independent acquisition for a new authorized generation.
+func (p *Parser) FreshScope(ctx context.Context) context.Context {
+	ctx = tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) { p.parses.Add(1) })
 	return repomap.WithAnalysisScope(ctx, p.Version())
 }
 
 func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []byte) (graph.Syntax, error) {
-	ctx = tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) { p.parses.Add(1) })
 	var out graph.Syntax
 	err := repomap.BorrowFacts(ctx, entry, src, repomap.DefinitionFacts, func(tree *ts.Tree, facts repomap.TreeFacts) error {
 		lang := entry.Language()

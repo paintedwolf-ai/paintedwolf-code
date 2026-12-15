@@ -30,22 +30,48 @@ type CallResult struct {
 	Reason                         string
 }
 
-// Keep compact references to the same bindings that emit the graph relations.
-// No lookup by spelling and no independent resolver or second syntax walk.
-type observedCall struct {
-	doc       *document
-	node      int
-	target    string
-	candidate bool
-}
-
+// Only explicit preparation attaches a navigation projection. Reserve space
+// before growing any site slice, including ambiguous candidate fan-out.
 func (d *document) observe(i int, b binding, candidate bool) {
-	if a := d.analysis; a.request["calls"] {
-		a.observed = append(a.observed, observedCall{d, i, b.id(), candidate})
+	x := d.analysis.navigation
+	if x == nil || x.err != nil {
+		return
+	}
+	r := x.byID[b.id()]
+	if r == nil {
+		return
+	}
+	r.Ambiguous = r.Ambiguous || candidate
+	if len(r.Resolved)+len(r.Candidates) >= MaxCallSites {
+		r.Truncated = true
+		return
+	}
+	f, n := d.unit.file, d.unit.nodes[i]
+	if n.End <= n.Start {
+		x.partial = true
+		return
+	}
+	if x.capacity == 0 {
+		if x.err = x.admit(); x.err != nil {
+			return
+		}
+		x.capacity = callPage
+	}
+	x.capacity--
+	site := CallSite{d.ids[i], d.ids[d.owner[i]], b.id(), f.Path, f.Digest, f.Lang, n.Start, n.End, n.Line, n.Column}
+	if candidate {
+		r.Candidates = append(r.Candidates, site)
+	} else {
+		r.Resolved = append(r.Resolved, site)
 	}
 }
 
+const callPage = 32
+
 type callIndex struct {
+	capacity      int
+	admit         func() error
+	err           error
 	byDeclaration map[CallTarget]string
 	byID          map[string]*CallResult
 	partial       bool
@@ -66,40 +92,34 @@ func (s *Source) PrepareCalls(ctx context.Context) error {
 	if err := s.list(ctx); err != nil {
 		return err
 	}
-	if err := s.analyze(ctx, closure([]string{"calls"})); err != nil {
+	x := &callIndex{}
+	if err := s.analyze(ctx, closure([]string{"calls"}), x); err != nil {
 		return err
 	}
-	a := s.live
-	size := int64(512) + int64(len(a.observed))*512
-	for _, d := range a.docs {
-		size += int64(len(d.definitions)) * 640
-	}
-	mark := len(s.releases)
-	if err := s.charge(ctx, size); err != nil {
-		return err
-	}
-	index, err := a.callIndex(ctx)
-	if err == nil {
-		err = s.valid(ctx)
-	}
-	if err != nil {
-		s.rollback(mark)
-		return err
-	}
-	s.calls = index
-	return nil
-}
-
-func (a *analysis) callIndex(ctx context.Context) (*callIndex, error) {
-	x := &callIndex{byDeclaration: map[CallTarget]string{}, byID: map[string]*CallResult{}, partial: a.incomplete || len(a.omissions) != 0}
-	for k, count := range a.counts {
+	for k, count := range s.live.counts {
 		if count.partial && (k.relation == "calls" || k.relation == "definitions" || k.relation == "call_candidates") {
 			x.partial = true
 		}
 	}
+	s.calls = x
+	return nil
+}
+
+func (x *callIndex) declarations(ctx context.Context, s *Source, a *analysis) error {
+	size := int64(512)
+	for _, d := range a.docs {
+		size += int64(len(d.definitions)) * 640
+	}
+	if err := s.charge(ctx, size); err != nil {
+		return err
+	}
+	x.byDeclaration = map[CallTarget]string{}
+	x.byID = map[string]*CallResult{}
+	x.partial = a.incomplete || len(a.omissions) != 0
+	x.admit = func() error { return s.charge(ctx, callPage*512) }
 	for _, d := range a.docs {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
 		f := d.unit.file
 		if d.unit.malformed || d.unit.recoveredPublic {
@@ -124,28 +144,7 @@ func (a *analysis) callIndex(ctx context.Context) (*callIndex, error) {
 			x.byID[b.id()] = &CallResult{TargetID: b.id()}
 		}
 	}
-	for _, c := range a.observed {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		r := x.byID[c.target]
-		if r == nil {
-			continue
-		}
-		d := c.doc
-		f, n := d.unit.file, d.unit.nodes[c.node]
-		if n.End <= n.Start {
-			x.partial = true
-			continue
-		}
-		site := CallSite{d.ids[c.node], d.ids[d.owner[c.node]], c.target, f.Path, f.Digest, f.Lang, n.Start, n.End, n.Line, n.Column}
-		if c.candidate {
-			r.Candidates = append(r.Candidates, site)
-		} else {
-			r.Resolved = append(r.Resolved, site)
-		}
-	}
-	return x, nil
+	return nil
 }
 
 // ValidateCalls must also be checked at delivery. Changes of root incarnation,
@@ -212,8 +211,7 @@ func (x *callIndex) lookup(scope Identity, target CallTarget, limit int) CallRes
 	}
 	r := *x.byID[id]
 	r.Scope = scope
-	r.Ambiguous = len(r.Candidates) != 0
-	r.Truncated = len(r.Resolved)+len(r.Candidates) > limit
+	r.Truncated = r.Truncated || len(r.Resolved)+len(r.Candidates) > limit
 	r.Resolved = slices.Clone(r.Resolved[:min(limit, len(r.Resolved))])
 	r.Candidates = slices.Clone(r.Candidates[:min(limit-len(r.Resolved), len(r.Candidates))])
 	_, status, _ := capability(target.Language, "calls")

@@ -40,7 +40,14 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 		}
 	}()
 	base := NewSourceWithBudget(s.cache, view, s.parser, s.transient)
-	snapshot, err := base.Load(ctx, []string{"calls", "returns"})
+	baseCtx := ctx
+	// History is independently authorized even when content digests match.
+	if scoped, ok := s.parser.(interface {
+		FreshScope(context.Context) context.Context
+	}); ok {
+		baseCtx = scoped.FreshScope(ctx)
+	}
+	snapshot, err := base.Load(baseCtx, []string{"calls", "returns"})
 	if err != nil {
 		_ = base.Close()
 		return err

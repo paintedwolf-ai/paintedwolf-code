@@ -8,10 +8,10 @@ import (
 
 // A lease pins each unit once. Later statements derive only newly requested
 // rows from those units. Older exported slices are never reused as builders.
-func (s *Source) analyze(ctx context.Context, want demand) error {
+func (s *Source) analyze(ctx context.Context, want demand, navigation *callIndex) error {
 	missing := demand{}
 	for _, rel := range semantic {
-		if want[rel] && (s.live == nil || !s.live.request[rel]) {
+		if want[rel] && (navigation != nil || s.live == nil || !s.live.request[rel]) {
 			missing[rel] = true
 		}
 	}
@@ -45,8 +45,24 @@ func (s *Source) analyze(ctx context.Context, want demand) error {
 			return err
 		}
 	}
+	if navigation != nil {
+		if err := navigation.declarations(ctx, s, a); err != nil {
+			return err
+		}
+		a.navigation = navigation
+	}
 	if err := a.resolve(ctx); err != nil {
 		return err
+	}
+	if navigation != nil {
+		a.navigation = nil
+		navigation.admit = nil
+		if navigation.err != nil {
+			return navigation.err
+		}
+		if err := s.valid(ctx); err != nil {
+			return err
+		}
 	}
 	if prior != nil {
 		a.include(prior)
@@ -155,9 +171,6 @@ func (s *Source) extend(ctx context.Context, a, prior *analysis) error {
 }
 
 func (a *analysis) include(prior *analysis) {
-	if prior.request["calls"] {
-		a.observed = prior.observed
-	}
 	if !a.request.bindings() && prior.request.bindings() {
 		for i, d := range prior.docs {
 			a.docs[i].returns = d.returns
