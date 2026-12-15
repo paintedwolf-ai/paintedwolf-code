@@ -1,17 +1,25 @@
 package promptloop
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
-
+	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	storepkg "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/zstdcodec"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -55,6 +63,197 @@ func TestOps8ToolResultPolicyControlsEveryDeliveredCapture(t *testing.T) {
 			testutil.FailErr(t, "encode delivered result", err)
 			if seen != 1 || strings.Contains(string(encoded), "unreviewed-secret") == block {
 				t.Fatalf("[OAR-OPS-6] result delivery ignored the policy decision: seen=%d result=%s", seen, encoded)
+			}
+		})
+	}
+}
+
+// shortestRecognizableFragment is this test's leak-detection floor.
+const shortestRecognizableFragment = 12
+
+// secretFragments returns prefixes and suffixes above the test floor.
+func secretFragments(secret string) []string {
+	var out []string
+	for n := shortestRecognizableFragment; n < len(secret); n++ {
+		out = append(out, secret[:n], secret[len(secret)-n:])
+	}
+	return out
+}
+
+// cappedToolResultWithSecretAtTheCut places the value across the inline cap.
+func cappedToolResultWithSecretAtTheCut(maxBytes int) string {
+	head := strings.Repeat("a", maxBytes-len(storageBoundarySecret))
+	return head + storageBoundarySecret + "\n" + strings.Repeat("payload\n", 512)
+}
+
+func TestCappedToolResultLeavesNoSecretFragmentAnywhere(t *testing.T) {
+	const maxBytes = 4096
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "store.db")
+	sqlDB := testdbfixture.OpenPath(t, dbPath)
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
+	sqlStore := storepkg.NewSQL(sqlDB)
+	sess, err := sqlStore.Sessions.Create(context.Background(), api.CreateSessionRequest{
+		Posture:   api.SessionPostureBuild,
+		ProjectID: testdbseed.DefaultProjectID,
+	}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	sess.WorkspacePath = dir
+
+	var appended []api.Message
+	loop := NewPromptLoop(PromptLoopDeps{
+		Tools: ToolsDeps{
+			DataDir: dir,
+		},
+		Closeout: CloseoutDeps{
+			HintConfig: loadCoordinatorTestHintConfig(t),
+		},
+		Projection: ProjectionDeps{
+			RedactMessageForStorage: testStorageRedactor,
+			AppendMessages: func(ctx context.Context, sessionID string, msgs ...api.Message) error {
+				appended = append(appended, msgs...)
+				return sqlStore.Transcript.AppendMessages(ctx, sessionID, msgs...)
+			},
+			UpdateMessage: func(ctx context.Context, sessionID, messageID string, msg api.Message) error {
+				_, updateErr := sqlStore.Transcript.UpdateMessage(ctx, sessionID, messageID, msg)
+				return updateErr
+			},
+		},
+	})
+
+	rawContent := cappedToolResultWithSecretAtTheCut(maxBytes)
+	// Verify the fixture crosses the cap.
+	if !carriesSecretFragment(rawContent[:maxBytes]) {
+		t.Fatal("fixture no longer cuts through the credential")
+	}
+	rawArgs := map[string]any{"path": ".env"}
+	projection := loop.Projection.projectToolResultForStorage(context.Background(), rawContent, rawArgs)
+	projected := loop.Tools.truncateToolResultForSession(
+		context.Background(), "read", projection, rawContent, maxBytes, 0, sess,
+	)
+	if !strings.Contains(projected.content, "Code: TOOL_OUTPUT_TRUNCATED") {
+		t.Fatalf("test does not exercise the inline cap: %q", projected.content[:min(len(projected.content), 200)])
+	}
+	assertNoSecretFragment(t, "model-visible tool result", projected.content)
+
+	toolMsg := api.Message{
+		ID:      "tool-cap-1",
+		Role:    api.MessageRoleTool,
+		Content: projected.content,
+		ToolResult: &api.ToolResult{
+			Tool:     "read",
+			Content:  projected.content,
+			ToolArgs: projection.args,
+			Outcome:  api.ToolResultOutcomeCompleted,
+		},
+	}
+	last := time.Time{}
+	_, err = loop.Batch.persistClassifiedToolOutcome(
+		context.Background(), sess.ID, sess, nil, toolCallOutcome{
+			toolName: "read", toolArgs: rawArgs, toolMsg: toolMsg,
+		}, &last, &promptLoopTurnState{},
+	)
+	testutil.FailErr(t, "commit capped tool result", err)
+	for _, msg := range appended {
+		assertNoSecretFragment(t, "appended transcript row", msg.Content)
+		if msg.ToolResult != nil {
+			assertNoSecretFragment(t, "appended tool result", msg.ToolResult.Content)
+		}
+	}
+
+	for _, fragment := range secretFragments(storageBoundarySecret) {
+		var rows int
+		testutil.FailErr(t, "query transcript and FTS", sqlDB.QueryRowContext(context.Background(), `
+			SELECT
+				(SELECT count(*) FROM messages WHERE instr(content, ?) > 0 OR instr(tool_result_json, ?) > 0) +
+				(SELECT count(*) FROM messages_fts WHERE instr(content, ?) > 0)
+		`, fragment, fragment, fragment).Scan(&rows))
+		if rows != 0 {
+			t.Fatalf("credential fragment %q reached %d transcript or FTS rows", fragment, rows)
+		}
+	}
+
+	spillPaths, err := filepath.Glob(filepath.Join(dir, "projects", testdbseed.DefaultProjectID, "tool-output", "*.txt"))
+	testutil.FailErr(t, "find tool-result spill", err)
+	if len(spillPaths) != 1 {
+		t.Fatalf("spill files = %d want 1", len(spillPaths))
+	}
+	stored, err := os.ReadFile(spillPaths[0])
+	testutil.FailErr(t, "read tool-result spill", err)
+	spill, err := zstdcodec.Decompress(stored)
+	if err != nil {
+		spill = stored
+	}
+	for _, fragment := range secretFragments(storageBoundarySecret) {
+		if bytes.Contains(spill, []byte(fragment)) {
+			t.Fatalf("credential fragment %q reached the spill file %s", fragment, spillPaths[0])
+		}
+	}
+}
+
+func carriesSecretFragment(content string) bool {
+	for _, fragment := range secretFragments(storageBoundarySecret) {
+		if strings.Contains(content, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
+func assertNoSecretFragment(t *testing.T, where, content string) {
+	t.Helper()
+	for _, fragment := range secretFragments(storageBoundarySecret) {
+		if strings.Contains(content, fragment) {
+			t.Fatalf("%s carries credential fragment %q", where, fragment)
+		}
+	}
+}
+
+func TestProgramRefusalVisibilitySharesDirectClassificationBeforeAdmission(t *testing.T) {
+	hints := loadCoordinatorTestHintConfig(t)
+	loop := NewPromptLoop(PromptLoopDeps{Closeout: CloseoutDeps{HintConfig: hints}})
+	cases := []struct {
+		code string
+		want api.ToolResultUiVisibility
+	}{
+		{"COMMAND_SYNTAX_INVALID", api.ToolResultUiVisibilityBenign},
+		{"COMMAND_OPERAND_INVALID", api.ToolResultUiVisibilityBenign},
+		{"COMMAND_NATIVE_FORM_UNSUPPORTED", api.ToolResultUiVisibilityBenign},
+		{"PROGRESS_MISSING", api.ToolResultUiVisibilityBenign},
+		{"SANDBOX_CAPABILITY_REQUEST_INVALID", api.ToolResultUiVisibilityBenign},
+		{"SURVEY_PATH_ESCAPE", api.ToolResultUiVisibilityBenign},
+		{"TOOL_ARGS_INVALID", api.ToolResultUiVisibilityBenign},
+		{approvaloutcome.CodeApprovalDenied, api.ToolResultUiVisibilityNormal},
+		{approvaloutcome.CodeApprovalExpired, api.ToolResultUiVisibilityNormal},
+		{approvaloutcome.CodeApprovalCanceled, api.ToolResultUiVisibilityNormal},
+		{"APPROVAL_RULE_DENIED", api.ToolResultUiVisibilityNormal},
+	}
+	for _, name := range []string{"command", "verify", "summarize", "survey_repo", "code_rewrite"} {
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range cases {
+				t.Run(tc.code, func(t *testing.T) {
+					const content = `{"state":"rejected","completed_effects":0,"uncertain_effects":0}`
+					call := api.ToolCall{ID: "call", Name: name}
+					direct := guidance.ComposeToolResult(content, guidance.ToolResultFacts{}.WithCode(tc.code), hints)
+					if direct.UiVisibility != tc.want {
+						t.Fatalf("direct visibility = %s, want %s", direct.UiVisibility, tc.want)
+					}
+					out := &tools.ToolInvocationOut{ProgramRefusal: &tools.ProgramRefusalVisibility{Code: tc.code, BeforeAdmission: true}}
+					assertVisibility := func(want api.ToolResultUiVisibility) {
+						t.Helper()
+						run := toolInvocation{content: content, captures: toolCapturesFrom(out)}
+						msg := loop.Tools.composeToolResultMessage(t.Context(), nil, "session", call, "assistant", api.MessageOriginTool, &run)
+						if msg.ToolResult.UiVisibility != want || msg.Content != content || len(msg.ToolResult.Codes) != 0 {
+							t.Fatalf("tool result = %+v, want visibility %s", msg.ToolResult, want)
+						}
+					}
+					assertVisibility(tc.want)
+					out.ProgramRefusal.BeforeAdmission = false
+					assertVisibility(api.ToolResultUiVisibilityNormal)
+					out.ProgramRefusal.BeforeAdmission = true
+					out.MarkProgramProgressPublished()
+					assertVisibility(api.ToolResultUiVisibilityNormal)
+				})
 			}
 		})
 	}
