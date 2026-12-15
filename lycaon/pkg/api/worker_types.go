@@ -438,19 +438,13 @@ func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
 }
 
 // WorkerTaskOverlayOpen reports write workers whose branch changes are not yet on primary.
-// Unknown non-empty merge statuses fail closed (open) rather than silently closing the overlay.
 func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 	if task == nil || task.Status != WorkerStatusComplete {
 		return false
 	}
-	switch task.MergeStatus {
-	case WorkerMergeStatusPending, WorkerMergeStatusApplying, WorkerMergeStatusRebasing:
-		return true
-	case "", WorkerMergeStatusMerged, WorkerMergeStatusRejected, WorkerMergeStatusOrphaned, WorkerMergeStatusAborted:
-		return false
-	default:
-		return true
-	}
+	// Omitted means no overlay. An unfamiliar nonempty phase is not proof
+	// of settlement, so a full host grade alone cannot approve this review.
+	return task.MergeStatus != "" && (!slices.Contains(allWorkerMergeStatusValues, task.MergeStatus) || task.MergeStatus.IsInFlight())
 }
 
 // WorkerCancelResult is the worker_cancel tool and HTTP cancel response body.

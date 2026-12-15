@@ -208,6 +208,7 @@ var (
 
 type binding struct { name string; read func() int }
 func bindScalar[T ~int](k FactKey[T], read func() T) binding {
+	if read == nil { return binding{} }
 	return binding{k.Name, func() int { return int(read()) }}
 }
 func bindOptionalScalar[T ~int](k FactKey[T], read func() (T, bool)) binding {
@@ -231,7 +232,9 @@ type observer struct{}
 func (observer) PublishFact(k FactKey[int], n int) { println(k.Name, n) }
 func Run(out map[string]int) {
 	observer{}.PublishFact(Method, 0)
-	for _, b := range hostTypedDomainBindings { out[b.name] = b.read() }
+	for _, b := range hostTypedDomainBindings {
+		if b.read != nil { out[b.name] = b.read() }
+	}
 }
 func build(n int) []binding {
 	bindScalar(Discarded, func() int { return n })
@@ -264,7 +267,8 @@ func main() {
 	facts.RegisterRecoveryProvider(out, facts.NilCompute, nil)
 	PublishFact(out, facts.Imitation, 4)
 	facts.Run(out)
-	fmt.Println(facts.LoggedOnly(), facts.Logged, out)
+	fmt.Println(facts.LoggedOnly(), facts.Logged, out, "unused", "paintedwolf.unused")
+	fmt.Println(map[string]any{"discarded": 2})
 	m := map[string]string{
 		"paintedwolf.real_published":        "ok",
 		"paintedwolf.compat_stale_produced": "stale",
