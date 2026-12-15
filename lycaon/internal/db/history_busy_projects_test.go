@@ -63,9 +63,14 @@ func TestHistoryBusyProjectsFollowDeclaredGroups(t *testing.T) {
 			assertBusy(t, projectID, merge.IsInFlight())
 		})
 	}
+	operations := AllWorkflowVerdictOperationStatusValues()
+	if len(operations) == 0 {
+		t.Fatal("no workflow verdict states to check for retention")
+	}
 	for _, status := range api.AllWorkflowRunStatusValues() {
 		t.Run("workflow run "+string(status), func(t *testing.T) {
 			projectID, sessionID := project(t)
+			runID := uuid.NewString()
 			var completedAt, failure *string
 			if status.IsTerminal() {
 				completedAt = &now
@@ -77,9 +82,29 @@ func TestHistoryBusyProjectsFollowDeclaredGroups(t *testing.T) {
 			_, err := database.ExecContext(t.Context(), `
 				INSERT INTO workflow_runs (id, session_id, project_id, workflow_id, workflow_version, status, revision, current_phase, created_at, updated_at, completed_at, failure_json)
 				VALUES (?, ?, ?, 'test-workflow', '1.0.0', ?, 1, 'test-phase', ?, ?, ?, ?)`,
-				uuid.NewString(), sessionID, projectID, string(status), now, now, completedAt, failure)
+				runID, sessionID, projectID, string(status), now, now, completedAt, failure)
 			testutil.FailErr(t, "insert workflow run", err)
 			assertBusy(t, projectID, status.IsActive())
+
+			// Failed runs are terminal, but their receipts are still evidence.
+			old := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano)
+			for _, operation := range operations {
+				id := runID + "/" + string(operation)
+				_, err := database.ExecContext(t.Context(), `INSERT INTO workflow_verdict_operations
+					(tool_call_id, run_id, source_revision, phase, input_digest, evidence_record_id, evidence_json, status, created_at, updated_at)
+					VALUES (?, ?, 1, 'test-phase', 'digest', ?, '{}', ?, ?, ?)`, id, runID, id, operation, old, old)
+				testutil.FailErr(t, "insert workflow verdict", err)
+			}
+			_, err = database.ExecContext(t.Context(), retainWorkflowVerdictOperationsSQL, now, len(operations))
+			testutil.FailErr(t, "purge workflow verdicts", err)
+			for _, operation := range operations {
+				id := runID + "/" + string(operation)
+				retained := rowExists(t, database, "SELECT 1 FROM workflow_verdict_operations WHERE tool_call_id = ?", id)
+				want := operation.IsInFlight() || !status.IsTerminal() || status == api.WorkflowRunStatusFailed
+				if retained != want {
+					t.Errorf("run %q verdict %q retained = %v, want %v", status, operation, retained, want)
+				}
+			}
 		})
 	}
 }
