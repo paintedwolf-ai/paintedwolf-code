@@ -120,6 +120,10 @@ import type {
   HostResourceLocalServiceTransport,
   HostResourcePromptMode,
   HostResourceStatus,
+  InvocationEvidencePolicy,
+  InvocationLifecycle,
+  InvocationRecoveryPolicy,
+  InvocationReversibility,
   InvocationStatus,
   LLMCallStatus,
   LLMRetryReason,
@@ -1598,6 +1602,38 @@ export const HOST_RESOURCE_STATUS = {
   UNKNOWN: "unknown",
 } as const satisfies Record<string, HostResourceStatus>;
 
+export const INVOCATION_EVIDENCE_POLICY = {
+  RESULT: "result",
+  COMMIT: "commit",
+  JOURNAL: "journal",
+  JOB: "job",
+  ATTEMPT: "attempt",
+  CONTROL: "control",
+} as const satisfies Record<string, InvocationEvidencePolicy>;
+
+export const INVOCATION_LIFECYCLE = {
+  READ_ONLY: "read_only",
+  DB_TRANSACTION: "db_transaction",
+  JOURNALED_MUTATION: "journaled_mutation",
+  DURABLE_JOB: "durable_job",
+  EFFECT_ATTEMPT: "effect_attempt",
+  EPHEMERAL_CONTROL: "ephemeral_control",
+} as const satisfies Record<string, InvocationLifecycle>;
+
+export const INVOCATION_RECOVERY_POLICY = {
+  NONE: "none",
+  OWNER: "owner",
+  JOURNAL: "journal",
+  RESUME: "resume",
+  ABANDON: "abandon",
+} as const satisfies Record<string, InvocationRecoveryPolicy>;
+
+export const INVOCATION_REVERSIBILITY = {
+  REVERSIBLE: "reversible",
+  RECOVERABLE: "recoverable",
+  IRREVERSIBLE: "irreversible",
+} as const satisfies Record<string, InvocationReversibility>;
+
 export const INVOCATION_STATUS = {
   RUNNING: "running",
   COMPLETED: "completed",
@@ -1919,6 +1955,7 @@ export const PRESENCE_AUTHENTICATOR = {
   MACOS_USER_PRESENCE: "macos_user_presence",
   WINDOWS_USER_PRESENCE: "windows_user_presence",
   LINUX_USER_PRESENCE: "linux_user_presence",
+  LINUX_APP_PASSWORD: "linux_app_password",
 } as const satisfies Record<string, PresenceAuthenticator>;
 
 export const PREVIEW_EVENT_OP = {
