@@ -45,3 +45,57 @@ func (s *session) flush(ctx context.Context) error {
 	}
 	return nil
 }
+
+// A renderer owns one batch per statement and dependency proof. Emit the
+// first row immediately (including for infinite queries piped to head), then
+// amortize authorization and stream writes. The buffer confers no read
+// authority: emit rechecks every chunk, including deferred commit output.
+const (
+	deliveryRows  = 256
+	deliveryBytes = 32 << 10
+)
+
+type rowDelivery struct {
+	emit    func([]byte) error
+	started bool
+	rows    int
+	pending []byte
+}
+
+func (d *rowDelivery) row(data []byte) error {
+	if d.rows > 0 && len(d.pending)+len(data) > deliveryBytes {
+		if err := d.flush(); err != nil {
+			return err
+		}
+	}
+	if !d.started || len(data) >= deliveryBytes {
+		d.started = true
+		for len(data) > 0 {
+			n := min(len(data), deliveryBytes)
+			if err := d.emit(data[:n]); err != nil {
+				return err
+			}
+			data = data[n:]
+		}
+		return nil
+	}
+	if d.pending == nil {
+		d.pending = make([]byte, 0, deliveryBytes)
+	}
+	d.pending = append(d.pending, data...)
+	d.rows++
+	if d.rows == deliveryRows || len(d.pending) == deliveryBytes {
+		return d.flush()
+	}
+	return nil
+}
+
+func (d *rowDelivery) flush() error {
+	if d.rows == 0 {
+		return nil
+	}
+	data := d.pending
+	d.pending = d.pending[:0]
+	d.rows = 0
+	return d.emit(data)
+}
