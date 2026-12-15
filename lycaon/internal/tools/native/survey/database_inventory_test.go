@@ -107,7 +107,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				}
 				slices.Sort(paths)
 				slices.Sort(docs.opened)
-				if !slices.Equal(paths, []string{"pkg/current.py", "pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(docs.opened, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(disk, []string{"current.py"}) {
+				if !slices.Equal(paths, []string{"pkg/current.py", "pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(docs.opened, paths) || !slices.Equal(disk, []string{"current.py"}) {
 					t.Fatalf("paths=%v editor=%v disk=%v", paths, docs.opened, disk)
 				}
 			}
