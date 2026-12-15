@@ -267,9 +267,15 @@ func collectPayloadAliases(pkg *invariants.TypedPackage, body *ast.BlockStmt, pa
 	return aliases
 }
 
+func isPayloadComparisonOp(op token.Token) bool {
+	return op == token.EQL || op == token.NEQ || op == token.GTR || op == token.LSS || op == token.GEQ || op == token.LEQ
+}
+
 func payloadNilOrLenTest(pkg *invariants.TypedPackage, bin *ast.BinaryExpr, payloadFields map[string]bool, aliases map[types.Object]string) string {
-	switch bin.Op {
-	case token.EQL, token.NEQ:
+	if !isPayloadComparisonOp(bin.Op) {
+		return ""
+	}
+	if bin.Op == token.EQL || bin.Op == token.NEQ {
 		if isNilIdent(pkg, bin.Y) {
 			if f := messagePayloadExpr(pkg, bin.X, payloadFields, aliases); f != "" {
 				return f
@@ -280,26 +286,15 @@ func payloadNilOrLenTest(pkg *invariants.TypedPackage, bin *ast.BinaryExpr, payl
 				return f
 			}
 		}
-		if isZeroIntLit(bin.Y) {
-			if f := lenOfPayloadExpr(pkg, bin.X, payloadFields, aliases); f != "" {
-				return f
-			}
+	}
+	if isZeroIntLit(bin.Y) {
+		if f := lenOfPayloadExpr(pkg, bin.X, payloadFields, aliases); f != "" {
+			return f
 		}
-		if isZeroIntLit(bin.X) {
-			if f := lenOfPayloadExpr(pkg, bin.Y, payloadFields, aliases); f != "" {
-				return f
-			}
-		}
-	case token.GTR, token.LSS, token.GEQ, token.LEQ:
-		if isZeroIntLit(bin.Y) {
-			if f := lenOfPayloadExpr(pkg, bin.X, payloadFields, aliases); f != "" {
-				return f
-			}
-		}
-		if isZeroIntLit(bin.X) {
-			if f := lenOfPayloadExpr(pkg, bin.Y, payloadFields, aliases); f != "" {
-				return f
-			}
+	}
+	if isZeroIntLit(bin.X) {
+		if f := lenOfPayloadExpr(pkg, bin.Y, payloadFields, aliases); f != "" {
+			return f
 		}
 	}
 	return ""
