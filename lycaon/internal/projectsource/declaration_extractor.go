@@ -19,7 +19,7 @@ type fileOutlineDeclarationExtractor struct {
 }
 
 // DefaultDeclarationExtractor returns the production DeclarationExtractor backed
-// by fileoutline.AnalyzeText and projectsource's symbol kind projection.
+// by fileoutline.AnalyzeDeclarations and projectsource's symbol kind projection.
 func DefaultDeclarationExtractor() sourcecatalog.DeclarationExtractor {
 	return NewDeclarationExtractor(DeclarationParserVersion)
 }
@@ -46,7 +46,7 @@ func (e fileOutlineDeclarationExtractor) ExtractDeclarations(ctx context.Context
 	if err := ctx.Err(); err != nil {
 		return sourcecatalog.DeclarationExtraction{Err: err}
 	}
-	analysis := fileoutline.AnalyzeText(ctx, relPath, content)
+	analysis := fileoutline.AnalyzeDeclarations(ctx, relPath, content)
 	if err := ctx.Err(); err != nil {
 		return sourcecatalog.DeclarationExtraction{Err: err}
 	}
