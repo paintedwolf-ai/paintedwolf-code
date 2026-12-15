@@ -15,7 +15,7 @@ schema:
         alternatives.
     response_type:
       type: string
-      enum: [text, single_choice, multi_choice, secret]
+      enum: [text, single_choice, multi_choice, secret]  # codegen:FeedbackResponseType
       description: >-
         Defaults to text. Use secret for credentials; returns its variable and reference. For visuals, text
         is open critique and single_choice supplies review or variant choices.
@@ -52,7 +52,7 @@ schema:
           description: "Why it is needed (required for project scope)."
         scope:
           type: string
-          enum: [chat, project]
+          enum: [chat, project]  # codegen:ManagedSecretScope
           default: chat
           description: "Chat and its workers, or reuse across project chats."
         agent_use_ttl_seconds:
@@ -72,7 +72,8 @@ schema:
   allOf:
     - if:
         properties:
-          response_type: {enum: [single_choice, multi_choice]}
+          response_type:
+            enum: [single_choice, multi_choice]  # codegen:FeedbackResponseType.choice
         required: [response_type]
         not:
           properties:
@@ -100,6 +101,7 @@ schema:
         required: [artifacts]
       then:
         properties:
-          response_type: {enum: [text, single_choice]}
+          response_type:
+            enum: [text, single_choice]  # codegen:FeedbackResponseType.artifact_compatible
   required: [prompt]
   additionalProperties: false

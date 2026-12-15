@@ -40,7 +40,7 @@ func encodeWire(t *testing.T, p *Provider, req modelcall.CompletionRequest) map[
 // Model thinking rules resolve to the transport’s supported wire format.
 func TestOpenRouterFoldsFamilyStyleOntoReasoningObject(t *testing.T) {
 	withThinkingRules(t, []modelinfo.ThinkingRule{
-		{Match: []string{"kimi-k2p7-code", "kimi-k2.7-code"}, Style: string(modelinfo.ThinkStyleThinkingType)},
+		{Prefixes: []string{"kimi-k2p7-code", "kimi-k2.7-code"}, Style: string(modelinfo.ThinkStyleThinkingType)},
 	})
 	p := openrouterProvider(t)
 
@@ -76,7 +76,7 @@ func TestOpenRouterNeverSendsBothReasoningControls(t *testing.T) {
 		string(modelinfo.ThinkStyleReasoningObject),
 	} {
 		t.Run(rule, func(t *testing.T) {
-			withThinkingRules(t, []modelinfo.ThinkingRule{{Match: []string{"kimi"}, Style: rule}})
+			withThinkingRules(t, []modelinfo.ThinkingRule{{Prefixes: []string{"kimi"}, Style: rule}})
 			p := openrouterProvider(t)
 			for _, level := range []modelcall.ThinkLevel{modelcall.ThinkUnset, modelcall.ThinkOff, modelcall.ThinkLow, modelcall.ThinkMedium, modelcall.ThinkHigh} {
 				wire := encodeWire(t, p, modelcall.CompletionRequest{

@@ -42,7 +42,7 @@ func (s *Service) refreshUsage(ctx context.Context) error {
 		return err
 	}
 	lanes := []api.HistoryStorageLane{}
-	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+	for _, suffix := range append([]string{""}, enginepaths.SQLiteSidecarSuffixes()...) {
 		info, err := os.Stat(s.StorePath + suffix)
 		if errors.Is(err, os.ErrNotExist) {
 			continue

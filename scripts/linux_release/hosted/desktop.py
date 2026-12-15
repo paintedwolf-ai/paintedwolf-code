@@ -12,6 +12,7 @@ import stat
 import subprocess
 import time
 
+from ..installed_evidence import GuestMarker
 from ..campaign.environment import release
 
 USER = 'paintedwolf-test'
@@ -300,7 +301,7 @@ def prepare(checkout: Path, output: Path, controller_commit: str | None = None) 
         ).decode(errors='replace').strip()
     except (OSError, subprocess.SubprocessError):
         pass
-    fresh(marker, json.dumps({'format_version': 1, 'desktop': 'gnome', 'package': '/opt/painted-wolf-code'}) + '\n')
+    fresh(marker, json.dumps(GuestMarker(format_version=1, desktop='gnome', package='/opt/painted-wolf-code')) + '\n')
     result = desktop_record(os.environ, selected, controller, session, account)
     result['session_lock_state'] = session_lock_state
     result['install_parent_preparation'] = install_parent

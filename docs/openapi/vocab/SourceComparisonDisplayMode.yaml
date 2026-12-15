@@ -1,0 +1,18 @@
+# SourceComparisonDisplayMode — how a comparison view lays out its rows.
+name: SourceComparisonDisplayMode
+go_const_prefix: SourceComparisonDisplayMode
+groups:
+  interleaved: The reader draws both sides with inline change marks in a single editor.
+values:
+  - id: changes
+    groups: [interleaved]
+    comment: Both sides interleaved, unchanged runs folded.
+  - id: split
+    comment: Deletions paired with their insertions, unchanged runs folded.
+  - id: full
+    groups: [interleaved]
+    comment: Both sides interleaved, nothing folded.
+  - id: before
+    comment: Only rows present before the change.
+  - id: after
+    comment: Only rows present after the change.

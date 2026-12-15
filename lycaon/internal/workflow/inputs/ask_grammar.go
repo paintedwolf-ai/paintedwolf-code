@@ -276,7 +276,7 @@ func invalidSecretMetadataField(secret workflowdef.SecretInputSpec) string {
 		return "secret.name"
 	case utf8.RuneCountInString(secret.Purpose) > 240:
 		return "secret.purpose"
-	case secret.Scope != "chat" && secret.Scope != "project":
+	case !workflowdef.SecretScope(secret.Scope).Known():
 		return "secret.scope"
 	case secret.AgentUseTTLSeconds < 0 || secret.AgentUseTTLSeconds > maxAskSecretAgentUseLifetimeSeconds:
 		return "secret.agent_use_ttl_seconds"

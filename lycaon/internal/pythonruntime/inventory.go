@@ -43,82 +43,6 @@ type ImportAuditReport struct {
 	Passed     bool             `json:"passed"`
 }
 
-// DefaultWASIImportPolicy returns the baseline disposition table for
-// wasi_snapshot_preview1 imports used by CPython/WASI.
-func DefaultWASIImportPolicy() []WasmImportSpec {
-	const mod = "wasi_snapshot_preview1"
-	allowed := []string{
-		"args_get",
-		"args_sizes_get",
-		"clock_res_get",
-		"clock_time_get",
-		"environ_get",
-		"environ_sizes_get",
-		"fd_advise",
-		"fd_close",
-		"fd_fdstat_get",
-		"fd_fdstat_set_flags",
-		"fd_filestat_get",
-		"fd_prestat_dir_name",
-		"fd_prestat_get",
-		"fd_read",
-		"fd_readdir",
-		"fd_seek",
-		"fd_tell",
-		"fd_write",
-		"poll_oneoff",
-		"proc_exit",
-		"random_get",
-		"sched_yield",
-	}
-	mediated := []string{
-		"fd_allocate",
-		"fd_datasync",
-		"fd_filestat_set_size",
-		"fd_filestat_set_times",
-		"fd_pread",
-		"fd_pwrite",
-		"fd_renumber",
-		"fd_sync",
-		"path_create_directory",
-		"path_filestat_get",
-		"path_filestat_set_times",
-		"path_link",
-		"path_open",
-		"path_readlink",
-		"path_remove_directory",
-		"path_rename",
-		"path_symlink",
-		"path_unlink_file",
-	}
-	// Socket WASI imports are statically linked by wasi-libc in CPython 3.12;
-	// zero socket preopens are granted, so wazero returns ENOSYS/ENOTSUP.
-	noAuthoritySockets := []string{
-		"sock_accept",
-		"sock_recv",
-		"sock_send",
-		"sock_shutdown",
-	}
-	denied := []string{
-		"proc_raise",
-	}
-
-	specs := make([]WasmImportSpec, 0, len(allowed)+len(mediated)+len(noAuthoritySockets)+len(denied))
-	for _, name := range allowed {
-		specs = append(specs, WasmImportSpec{Module: mod, Name: name, Kind: "func", Disposition: ImportAllowed, Authority: "runtime"})
-	}
-	for _, name := range mediated {
-		specs = append(specs, WasmImportSpec{Module: mod, Name: name, Kind: "func", Disposition: ImportMediated, Authority: "workspace_adapter"})
-	}
-	for _, name := range noAuthoritySockets {
-		specs = append(specs, WasmImportSpec{Module: mod, Name: name, Kind: "func", Disposition: ImportMediated, Authority: "none", FailureMode: "ENOSYS/ENOTSUP (no preopened sockets)"})
-	}
-	for _, name := range denied {
-		specs = append(specs, WasmImportSpec{Module: mod, Name: name, Kind: "func", Disposition: ImportDenied, Authority: "none", FailureMode: "rejected at module load"})
-	}
-	return specs
-}
-
 // AuditObservedImports classifies an observed list of Wasm imports against a
 // declared disposition policy. Any observed import that is absent from policy
 // is recorded in Undeclared and fails the audit; any observed import whose
@@ -128,15 +52,16 @@ func AuditObservedImports(observed []WasmImportSpec, policy []WasmImportSpec) *I
 	type key struct {
 		module string
 		name   string
+		kind   string
 	}
 	index := make(map[key]WasmImportSpec, len(policy))
 	for _, spec := range policy {
-		index[key{module: spec.Module, name: spec.Name}] = spec
+		index[key{module: spec.Module, name: spec.Name, kind: spec.Kind}] = spec
 	}
 
 	report := &ImportAuditReport{Passed: true}
 	for _, obs := range observed {
-		spec, declared := index[key{module: obs.Module, name: obs.Name}]
+		spec, declared := index[key{module: obs.Module, name: obs.Name, kind: obs.Kind}]
 		if !declared {
 			undeclared := WasmImportSpec{
 				Module: obs.Module, Name: obs.Name, Kind: obs.Kind, Disposition: ImportDenied,

@@ -29,18 +29,6 @@ func ScanCategoryList() string {
 	return strings.Join(parts, ", ")
 }
 
-type CodeScanStatus string
-
-const (
-	CodeScanStatusPending    CodeScanStatus = "pending"
-	CodeScanStatusRunning    CodeScanStatus = "running"
-	CodeScanStatusComplete   CodeScanStatus = "complete"
-	CodeScanStatusFailed     CodeScanStatus = "failed"
-	CodeScanStatusTimedOut   CodeScanStatus = "timed_out"
-	CodeScanStatusCanceled   CodeScanStatus = "canceled"
-	CodeScanStatusSuperseded CodeScanStatus = "superseded"
-)
-
 // Active reports a scan that is queued or running. An undeclared status is
 // not active.
 func (s CodeScanStatus) Active() bool {

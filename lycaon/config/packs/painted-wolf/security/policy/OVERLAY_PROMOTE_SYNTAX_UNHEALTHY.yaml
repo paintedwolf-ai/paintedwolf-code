@@ -3,7 +3,7 @@ id: OVERLAY_PROMOTE_SYNTAX_UNHEALTHY
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.parse_canceled, paintedwolf.parse_config, paintedwolf.parse_error, paintedwolf.parse_errors, paintedwolf.parse_failure, paintedwolf.parse_phase, paintedwolf.parse_reason, paintedwolf.parse_syntax_error, paintedwolf.parse_timed_out, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.unhealthy_count, paintedwolf.unhealthy_in_scope_count]
+requires_facts: [paintedwolf.parse_canceled, paintedwolf.parse_config, paintedwolf.parse_error, paintedwolf.parse_errors, paintedwolf.parse_failure, paintedwolf.parse_phase, paintedwolf.parse_syntax_error, paintedwolf.parse_timed_out, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.unhealthy_count, paintedwolf.unhealthy_in_scope_count]
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_SYNTAX_UNHEALTHY"
 effect: block
 x-paintedwolf-category: recoverable

@@ -38,7 +38,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from wea.observers import read_host_process_table
+from wea.observers import blocked_native_den, read_host_process_table
 from wea.provenance import REPO_ROOT, collect_provenance
 
 _LISTENING_ADDR_RE = re.compile(r"server listening[^\n]*\baddr=(127\.0\.0\.1:\d+)")
@@ -913,14 +913,10 @@ def run_linux_native_den(
             "passed": passed,
         }
     except Exception as exc:  # noqa: BLE001
-        receipt = {
-            "schema": "wea-native-den-linux-webkitgtk-v1",
-            "tier": "native-den-webkitgtk",
-            "status": "blocked",
-            "blocked_reason": str(exc),
-            "provenance": prov,
-            "passed": False,
-        }
+        receipt = blocked_native_den(
+            "wea-native-den-linux-webkitgtk-v1", "native-den-webkitgtk",
+            str(exc), prov,
+        )
     finally:
         if page.poll() is None:
             try:
@@ -975,15 +971,11 @@ def run_linux_tauri_native(
         lane="sidecar-native-den",
     )
     if not app_path.is_file():
-        receipt: dict[str, Any] = {
-            "schema": "wea-native-den-linux-tauri-v1",
-            "tier": "native-den-tauri-app",
-            "status": "blocked",
-            "blocked_reason": f"app_bin_not_found:{app_path}",
-            "app_bin": str(app_path),
-            "provenance": prov,
-            "passed": False,
-        }
+        receipt: dict[str, Any] = blocked_native_den(
+            "wea-native-den-linux-tauri-v1", "native-den-tauri-app",
+            f"app_bin_not_found:{app_path}", prov,
+            app_bin=str(app_path),
+        )
         (out / "native-den-linux-tauri-receipt.json").write_text(
             json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
@@ -1342,18 +1334,14 @@ def run_linux_tauri_native(
             "passed": passed,
         }
     except Exception as exc:  # noqa: BLE001
-        receipt = {
-            "schema": "wea-native-den-linux-tauri-v1",
-            "tier": "native-den-tauri-app",
-            "status": "blocked",
-            "blocked_reason": str(exc),
-            "app_bin": str(app_path),
-            "app_bin_sha256": app_sha,
-            "app_pid": proc.pid if proc is not None else None,
-            "isolated_profile_dir": str(profile),
-            "provenance": prov,
-            "passed": False,
-        }
+        receipt = blocked_native_den(
+            "wea-native-den-linux-tauri-v1", "native-den-tauri-app",
+            str(exc), prov,
+            app_bin=str(app_path),
+            app_bin_sha256=app_sha,
+            app_pid=proc.pid if proc is not None else None,
+            isolated_profile_dir=str(profile),
+        )
     finally:
         owned.close()
 

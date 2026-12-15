@@ -31,7 +31,7 @@ func ComparisonRowsForTest(t *testing.T, server *hostapi.Server, projectID strin
 	return frame
 }
 
-func ComparisonViewForTest(t *testing.T, server *hostapi.Server, projectID string, source wire.SourceComparisonSelector, mode string) wire.SourceComparisonView {
+func ComparisonViewForTest(t *testing.T, server *hostapi.Server, projectID string, source wire.SourceComparisonSelector, mode wire.SourceComparisonDisplayMode) wire.SourceComparisonView {
 	t.Helper()
 	encoded, err := json.Marshal(wire.SourceComparisonViewCreate{Kind: "comparison", OperationID: uuid.NewString(), ClientID: "test-window", Source: source, Intent: wire.SourceComparisonIntent{Mode: mode}})
 	testutil.FailErr(t, "encode comparison view", err)
@@ -47,7 +47,7 @@ func ComparisonViewForTest(t *testing.T, server *hostapi.Server, projectID strin
 		response := httptest.NewRecorder()
 		server.ServeHTTP(response, NewAuthedRequest(http.MethodGet, sourceapi.SourceViewURL(projectID, id), nil))
 		state = ReadSourceViewResponse(t, response, http.StatusOK)
-		return state.Comparison.State != "preparing"
+		return state.Comparison.State != wire.SourceViewStatePreparing
 	})
 	return *state.Comparison
 }
@@ -57,8 +57,8 @@ func DeletedSourceRowsForTest(t *testing.T, server *hostapi.Server, projectID st
 	if deleted == nil || deleted.Source == nil {
 		return nil
 	}
-	view := ComparisonViewForTest(t, server, projectID, wire.SourceComparisonSelector{Version: deleted.Source}, "before")
-	if view.State != "ready" {
+	view := ComparisonViewForTest(t, server, projectID, wire.SourceComparisonSelector{Version: deleted.Source}, wire.SourceComparisonDisplayModeBefore)
+	if view.State != wire.SourceViewStateReady {
 		t.Fatalf("deleted comparison failed: %+v", view.Failure)
 	}
 	var rows []wire.SourceReaderRow

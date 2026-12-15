@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/tokenest"
@@ -142,20 +143,30 @@ func (r *RegistrySummarizer) degradeSummarize(ctx context.Context, systemPrompt,
 // answerTokens keeps maxTokens for the answer on a model that cannot turn
 // reasoning off: its cap also covers reasoning, which runs at least at low
 // effort, so that allowance is added.
-func (r *RegistrySummarizer) answerTokens(ctx context.Context, p modelcall.Provider, model string, maxTokens int) int {
+func (r *RegistrySummarizer) answerTokensWith(ctx context.Context, rules *providerprofile.CatalogRules, p modelcall.Provider, model string, maxTokens int) int {
 	if maxTokens <= 0 || r.Registry == nil {
 		return maxTokens
 	}
 	entry, _ := r.Registry.thinkingModelEntry(ctx, p.ID(), model)
-	if !modelcall.ResolveModelThinking(p.Profile(), entry, model).AlwaysOn {
+	if !modelcall.ResolveModelThinkingWith(rules, p.Profile(), entry, model).AlwaysOn {
 		return maxTokens
 	}
 	allowance, _ := modelcall.ThinkLow.AnthropicBudget()
 	return maxTokens + allowance
 }
 
+func (r *RegistrySummarizer) catalogRules() *providerprofile.CatalogRules {
+	if r != nil && r.Registry != nil {
+		if snap := r.Registry.snapshot.Load(); snap != nil && snap.rules != nil {
+			return snap.rules
+		}
+	}
+	return providerprofile.ActiveCatalogRules()
+}
+
 func (r *RegistrySummarizer) summarizeWith(ctx context.Context, p modelcall.Provider, model, systemPrompt, userPrompt string, maxTokens int) (string, error) {
-	today, err := guidance.RenderTodayLine(ctx, time.Now(), ResolveModelCutoff(model))
+	rules := r.catalogRules()
+	today, err := guidance.RenderTodayLine(ctx, time.Now(), rules.ResolveModelCutoffFor(p.Profile().ModelIDNamespace, model))
 	if err != nil {
 		return "", err
 	}
@@ -164,12 +175,13 @@ func (r *RegistrySummarizer) summarizeWith(ctx context.Context, p modelcall.Prov
 		{Role: api.MessageRoleUser, Content: userPrompt, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted},
 	}
 	req := modelcall.CompletionRequest{
-		Model:    model,
-		Messages: transcript.Project(rawMessages),
-		Debug:    modelcall.RequestDebug{Purpose: r.Purpose},
+		Model:        model,
+		Messages:     transcript.Project(rawMessages),
+		Debug:        modelcall.RequestDebug{Purpose: r.Purpose},
+		CatalogRules: rules,
 		// Short utility outputs use the configured no-reasoning mode.
 		Think:     modelcall.ThinkOff,
-		MaxTokens: r.answerTokens(ctx, p, model, maxTokens),
+		MaxTokens: r.answerTokensWith(ctx, rules, p, model, maxTokens),
 	}
 	maxTokens = req.MaxTokens
 	if compaction.SummaryFormatRequested(ctx) {

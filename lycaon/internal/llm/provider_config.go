@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"gopkg.in/yaml.v3"
@@ -21,7 +22,7 @@ type ProviderConfig struct {
 	// ModelThinking is the ordered model-family thinking policy.
 	ModelThinking []modelinfo.ThinkingRule `yaml:"model_thinking,omitempty"`
 	// ModelCutoff is the ordered model-family cutoff policy.
-	ModelCutoff []CutoffRule `yaml:"model_cutoff,omitempty"`
+	ModelCutoff []modelinfo.CutoffRule `yaml:"model_cutoff,omitempty"`
 	// PromptCacheProfiles are named ship-catalog prompt-cache policies. Live
 	// instances inherit the policy of their provider kind.
 	PromptCacheProfiles map[string]providerprofile.PromptCachePolicy `yaml:"prompt_cache_profiles,omitempty"`
@@ -83,6 +84,12 @@ type ProviderEntry struct {
 	ToolCallRejectionProfile string `yaml:"tool_call_rejection_profile,omitempty"`
 	// ToolCallRejections is the resolved policy. It is never serialized.
 	ToolCallRejections providerprofile.ToolCallRejectionPolicy `yaml:"-"`
+	// ModelIDNamespace declares the provider's model ID prefix form, stripped
+	// before model rule lookup. Shipped kinds declare this in provider-kinds.yaml.
+	ModelIDNamespace providerkind.ModelIDNamespace `yaml:"model_id_namespace,omitempty"`
+	// ModelIDNamespaceSet reports whether YAML explicitly specified model_id_namespace
+	// (including explicit "none"). It is never serialized.
+	ModelIDNamespaceSet bool `yaml:"-"`
 }
 
 // RequiresKey resolves the instance authentication mode.
@@ -148,7 +155,10 @@ func resolveProviderPromptCacheProfiles(cfg *ProviderConfig) error {
 		entry := &cfg.Providers[i]
 		name := strings.TrimSpace(entry.PromptCacheProfile)
 		if name == "" {
-			entry.PromptCache = providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheNone}
+			entry.PromptCache = providerprofile.PromptCachePolicy{
+				Mode:             providerprofile.PromptCacheNone,
+				ModelIDNamespace: entry.ModelIDNamespace,
+			}
 			continue
 		}
 		policy, ok := cfg.PromptCacheProfiles[name]
@@ -156,6 +166,7 @@ func resolveProviderPromptCacheProfiles(cfg *ProviderConfig) error {
 			return fmt.Errorf("provider %q references unknown prompt_cache_profile %q", entry.ID, name)
 		}
 		policy.Profile = name
+		policy.ModelIDNamespace = entry.ModelIDNamespace
 		entry.PromptCacheProfile = name
 		entry.PromptCache = policy
 	}
@@ -170,7 +181,7 @@ func (p ProviderEntry) validateThinkingControls() error {
 	case "":
 		return nil
 	case "low", "medium", "high":
-		if providerEntryKind(p) == "anthropic" {
+		if kind, ok := providerkind.Lookup(providerEntryKind(p)); ok && kind.AdaptiveOrchestrationEffort {
 			return nil
 		}
 	}
@@ -184,7 +195,19 @@ func decodeProviderConfig(data []byte) (ProviderConfig, error) {
 	if err := decoder.Decode(&cfg); err != nil {
 		return ProviderConfig{}, err
 	}
-	for _, provider := range cfg.Providers {
+	for i := range cfg.Providers {
+		provider := &cfg.Providers[i]
+		rawNS := strings.TrimSpace(string(provider.ModelIDNamespace))
+		ns, ok := providerkind.ParseModelIDNamespace(rawNS)
+		if !ok {
+			return ProviderConfig{}, fmt.Errorf("provider %q: unknown model_id_namespace %q", provider.ID, provider.ModelIDNamespace)
+		}
+		if rawNS != "" {
+			provider.ModelIDNamespace = ns
+			provider.ModelIDNamespaceSet = true
+		} else if kind, ok := providerkind.Lookup(providerEntryKind(*provider)); ok {
+			provider.ModelIDNamespace = kind.ModelIDNamespace
+		}
 		if err := provider.validateThinkingControls(); err != nil {
 			return ProviderConfig{}, fmt.Errorf("provider %q: %w", provider.ID, err)
 		}

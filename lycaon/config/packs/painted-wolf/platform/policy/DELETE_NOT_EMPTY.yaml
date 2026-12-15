@@ -3,7 +3,7 @@ id: DELETE_NOT_EMPTY
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.entries, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.selector_empty]
+requires_facts: [paintedwolf.entries, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.operation == "delete" && paintedwolf.rejection_code == "DELETE_NOT_EMPTY"
 effect: block
 x-paintedwolf-category: recoverable

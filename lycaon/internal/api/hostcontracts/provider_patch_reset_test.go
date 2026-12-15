@@ -17,7 +17,7 @@ func TestProviderPatchNullRestoresDefaultsAndOmissionPreservesValues(t *testing.
 	discovery := contractfixture.NewProvADiscoveryServer(t)
 	ship := strings.Replace(contractfixture.FakeProvidersYAML(discovery.URL), `api_key_env: ""`, `api_key_env: TEMPLATE_KEY`, 1)
 	server, base := contractfixture.NewProviderTestServerWithCatalogs(t, ship, ship)
-	contractfixture.CreateProviderJSON(t, base, `{"id":"custom-instance","kind":"prov-a","label":"Custom","base_url":"https://proxy.example/v1","api_key_env":"CUSTOM_KEY","requires_api_key":false,"secret_screen_trusted":true,"models":[{"id":"custom-model"}]}`)
+	contractfixture.CreateProviderJSON(t, base, `{"id":"custom-instance","kind":"openai-compatible","label":"Custom","base_url":"https://proxy.example/v1","api_key_env":"CUSTOM_KEY","requires_api_key":false,"secret_screen_trusted":true,"models":[{"id":"custom-model"}]}`)
 	cases := []struct {
 		field string
 		check func(t *testing.T)
@@ -86,7 +86,7 @@ func TestProviderConcurrencyRoundTrip(t *testing.T) {
 	discovery := contractfixture.NewProvADiscoveryServer(t)
 	ship := contractfixture.FakeProvidersYAML(discovery.URL)
 	server, base := contractfixture.NewProviderTestServerWithCatalogs(t, ship, ship)
-	got := contractfixture.CreateProviderJSON(t, base, `{"id":"concurrent-route","kind":"prov-a","max_concurrent_requests":3}`)
+	got := contractfixture.CreateProviderJSON(t, base, `{"id":"concurrent-route","kind":"openai-compatible","max_concurrent_requests":3}`)
 	if got.MaxConcurrentRequests == nil || *got.MaxConcurrentRequests != 3 {
 		t.Fatalf("create: %+v", got.MaxConcurrentRequests)
 	}

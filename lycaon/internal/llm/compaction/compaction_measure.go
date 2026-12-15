@@ -64,8 +64,15 @@ func compactionMeasure(messages []ContextMessage, counter tokenest.Counter) (int
 	return total, nil
 }
 
+func compactionTextEncoding(info SessionInfo) string {
+	if info.ProviderNamespaceKnown {
+		return modelinfo.DefaultModelContextWindows().TextEncodingFor(info.ModelIDNamespace, info.Model)
+	}
+	return modelinfo.DefaultModelContextWindows().TextEncoding(info.Model)
+}
+
 func compactionCounter(info SessionInfo) (tokenest.Counter, error) {
-	return tokenest.NewCounter(modelinfo.DefaultModelContextWindows().TextEncoding(info.Model))
+	return tokenest.NewCounter(compactionTextEncoding(info))
 }
 
 type compactionMeasurement struct {

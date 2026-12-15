@@ -7,6 +7,8 @@ import {
   TOOL_CHICKLET_RUNNING_LABELS,
   TOOL_CHICKLET_TITLE_KEYS,
   TOOL_TITLE_FALLBACKS,
+  WAIT_CHICKLET_PRIORITY,
+  WAIT_CONDITION_LABELS,
 } from "./tool-presentation.generated.ts";
 
 const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
@@ -351,12 +353,22 @@ describe("tool-chicklet-titles", () => {
       ).toBe("watcher rebuilding");
     });
 
-    it("titles wait calls from explicit reasons or subscribed conditions", () => {
+    it("uses the wait display priority regardless of subscription order", () => {
+      for (const [index, kind] of WAIT_CHICKLET_PRIORITY.entries()) {
+        const conditions = WAIT_CHICKLET_PRIORITY.slice(index).reverse().map((item) => ({ kind: item }));
+        expect(resolveChickletTitle("wait", { conditions })).toBe(WAIT_CONDITION_LABELS[kind]);
+      }
+    });
+
+    it("titles wait calls from subscribed conditions, else the authored reason", () => {
       expect(
         resolveChickletTitle("wait", {
           reason: "Let server warm up",
           conditions: [{ kind: "process_done", handles: ["h-1"] }],
         }),
+      ).toBe("Waiting for a command to finish");
+      expect(
+        resolveChickletTitle("wait", { reason: "Let server warm up", conditions: [] }),
       ).toBe("Let server warm up");
       expect(
         resolveChickletTitle("wait", {

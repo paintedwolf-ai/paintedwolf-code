@@ -12,7 +12,7 @@ import (
 )
 
 func TestSessionCompactorDoesNotResolveAWindow(t *testing.T) {
-	configtest.Overlay(t, map[config.Rel]string{config.ModelContextWindow: "fallback_true_window: 8192\nwindows:\n  - match: [fixture-window]\n    context_window: 16384\n"})
+	configtest.Overlay(t, map[config.Rel]string{config.ModelContextWindow: "fallback_true_window: 8192\nwindows:\n  - models: [fixture-window]\n    context_window: 16384\n"})
 	// The matrix only selects summarizer construction; no provider transport exists.
 	for _, mock := range []string{"1", "0"} {
 		t.Run(mock, func(t *testing.T) {
