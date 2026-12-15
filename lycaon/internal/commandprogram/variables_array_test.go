@@ -117,3 +117,16 @@ func TestVariableProjectionsAdmitOverlapBeforeAllocation(t *testing.T) {
 		t.Fatalf("projection refusal retained memory: %+v", memory.InUse())
 	}
 }
+
+// Keep retained charges large enough for future field additions. The key,
+// scalar and both sorted projections coexist during copy-on-write.
+func TestVariableStorageEnvelope(t *testing.T) {
+	text := reflect.TypeFor[string]().Size()
+	key := reflect.TypeFor[int64]().Size()
+	if n := text + reflect.TypeFor[variable]().Size(); n > variableBytes {
+		t.Fatalf("variable map needs at least %d bytes per entry, charged %d", n, variableBytes)
+	}
+	if n := 2*key + reflect.TypeFor[scalarAssignment]().Size() + 2*text; n > arrayElementBytes {
+		t.Fatalf("indexed value and projections need at least %d bytes per element, charged %d", n, arrayElementBytes)
+	}
+}

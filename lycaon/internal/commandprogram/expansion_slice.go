@@ -210,6 +210,7 @@ func (r *expansionRun) sliceElements(elems []string, slice *commandsurface.Param
 		if offset < 0 {
 			offset = int64(len(elems)) + offset
 			if offset < 0 {
+				*folders = nil
 				return nil, nil
 			}
 			elems = elems[offset:]
@@ -223,6 +224,7 @@ func (r *expansionRun) sliceElements(elems []string, slice *commandsurface.Param
 		if offset < 0 {
 			offset = n + offset
 			if offset < 0 {
+				*folders = nil
 				return nil, nil
 			}
 		}

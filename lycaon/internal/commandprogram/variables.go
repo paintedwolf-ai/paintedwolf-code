@@ -31,8 +31,9 @@ func (l *lazySecretBindings) lookup(name string) (string, bool) {
 	return val, ok
 }
 
-// variableBytes is the retained-state envelope of one entry beyond its text.
-const variableBytes = 96
+// variableBytes covers the map key, retained variable (including both
+// projection headers and the borrowed folder name), and map overhead.
+const variableBytes = 144
 
 // Variables is one invocation frame's variables, export marks, positional
 // parameters and last statuses. It implements ExpansionScope; the evaluator

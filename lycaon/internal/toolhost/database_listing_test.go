@@ -321,6 +321,8 @@ func TestDatabasePathReview(t *testing.T) {
 			`p=("${db_2}./@db/root.db" ./@db/root.db); cat "${p[1]}"`,
 			`p=("${db_2}./@db/root.db" ./@db/root.db); p[0]=./@db/root.db; cat "${p[0]}"`,
 			`p=("${db_2}./@db/root.db" ./@db/root.db); cat "${p[@]:1:1}"`,
+			`p=("${db_2}ignored"); cat "${p[*]: -2}./@db/root.db"`,
+			`p=("${db_2}ignored"); cat "${p[*]:0:0}./@db/root.db"`,
 		} {
 			read := callComposedProgram(t, f, script)
 			if read.Status != 0 || read.Stdout != out.Stdout {
