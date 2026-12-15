@@ -369,6 +369,10 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+terminalTool, cell, true)
 			}
 		}
+		boundaryObs := confine.StampRefusal("recall", sessID,
+			confine.Boundary{Applied: true, Network: confine.NetworkProxyOnly},
+			confine.RefusalContext{MediatedNetwork: []confine.EgressHost{{Host: "blocked.test", Allowed: false}}},
+		).Observation
 		if cellCanCallTerminalOutput(cell) {
 			for _, refs := range [][]confine.SandboxRefusal{refusalSets[0], refusalSets[3]} {
 				_ = h.takeAdvisories()
@@ -383,10 +387,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 			}
 			_ = h.takeAdvisories()
 			_, _ = h.Policy.AfterTool(cctx, sess, "recall", recallTerminalOutputArgs("term-1"), "ok", 1, guidance.ToolResultFacts{
-				Confine: confine.Observation{
-					Applied: true, Running: false,
-					Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: refusalSets[len(refusalSets)-1]},
-				},
+				Confine: boundaryObs,
 			})
 			h.EvalCount++
 			h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/recall.terminal.output.boundary", cell, true)
@@ -403,6 +404,12 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				h.EvalCount++
 				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/recall.query", cell, true)
 			}
+			_ = h.takeAdvisories()
+			_, _ = h.Policy.AfterTool(cctx, sess, "recall", map[string]any{"query": "x"}, "ok", 1, guidance.ToolResultFacts{
+				Confine: boundaryObs,
+			})
+			h.EvalCount++
+			h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/recall.query.boundary", cell, true)
 		}
 		if hasCapRunner || cell.IsBoundary {
 			for rIdx, refs := range refusalSets {
