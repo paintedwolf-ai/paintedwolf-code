@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/governance"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -34,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -41,6 +43,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/policyindex"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -436,7 +439,14 @@ func startCI04OptionalHolds(
 	startCI04OptionalUtilityHolds(t, activeHolds, sess, titleProvider, summProvider)
 
 	for _, name := range held {
-		testutil.AwaitClosed(t, "optional hold entered: "+name, activeHolds[name].entered)
+		h := activeHolds[name]
+		select {
+		case <-h.entered:
+		case err := <-h.done:
+			t.Fatalf("optional hold %s exited before entering hold (err=%v)", name, err)
+		case <-time.After(15 * time.Second):
+			t.Fatalf("optional hold %s did not enter hold within 15s", name)
+		}
 	}
 	return activeHolds
 }
@@ -521,9 +531,12 @@ func setupCI04OptionalSharedServices(
 		api.Message{ID: "seed-a1", Role: api.MessageRoleAssistant, Content: "done"},
 	))
 
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	compStore := &ci04HoldingCompactionStore{Compaction: sessionStore.Compaction}
-	lim := sessionlimits.New(settings.DefaultSessionLimits(), nil)
-	histSvc := history.New(sessionStore.Sessions, sessionStore.Transcript, compStore, &lifecycle.State{}, nil, lim, nil, nil)
+	workspace := sessionscope.New(sessionStore.Sessions)
+	lim := sessionlimits.New(settings.DefaultSessionLimits(), workspace)
+	histSvc := history.New(sessionStore.Sessions, sessionStore.Transcript, compStore, lifecycle.New(sessionStore.Sessions), workspace, lim, nil, func(context.Context, *api.Session) bool { return false })
+	histSvc.SetDataDir(t.TempDir())
 	histSvc.SetCompactor(compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), nil))
 	t.Cleanup(histSvc.Wait)
 
