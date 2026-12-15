@@ -11,8 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Review is the immutable proposal and its disposition. JournalIDs are

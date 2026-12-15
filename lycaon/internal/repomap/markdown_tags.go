@@ -14,8 +14,17 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
+type mdHeading struct {
+	parent     ast.Node
+	level      int
+	name       string
+	firstLine  int
+	headingEnd int
+	startByte  int
+}
+
 // Markdown headings use the same block grammar as rendered documents.
-func markdownTags(src []byte) tagParseResult {
+func markdownTags(src []byte, scope FactScope) tagParseResult {
 	lines := []int{0}
 	for i, b := range src {
 		if b == '\n' {
@@ -23,6 +32,7 @@ func markdownTags(src []byte) tagParseResult {
 		}
 	}
 	doc := goldmark.New(goldmark.WithExtensions(extension.Table)).Parser().Parse(text.NewReader(src))
+	var headings []mdHeading
 	var out tagParseResult
 	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		heading, ok := node.(*ast.Heading)
@@ -60,13 +70,121 @@ func markdownTags(src []byte) tagParseResult {
 			out.failure = &tsparse.Failure{Reason: "source_range", Language: "markdown", SourceBytes: len(src), Detail: "heading range lies outside the source"}
 			return ast.WalkStop, nil
 		}
-		out.tags = append(out.tags, gotreesitter.Tag{
+		out.facts.Tags = append(out.facts.Tags, gotreesitter.Tag{
 			Kind: "definition.section", Name: name,
 			Range: span, NameRange: nameRange,
 		})
+		if scope == DefinitionFacts {
+			return ast.WalkSkipChildren, nil
+		}
+		firstLine, headingEnd := InclusiveLineSpan(start, end, int(span.StartPoint.Row), int(span.EndPoint.Row), int(span.EndPoint.Column))
+		headings = append(headings, mdHeading{
+			parent:     heading.Parent(),
+			level:      heading.Level,
+			name:       name,
+			firstLine:  firstLine,
+			headingEnd: headingEnd,
+			startByte:  start,
+		})
 		return ast.WalkSkipChildren, nil
 	})
+	if out.failure != nil {
+		return tagParseResult{failure: out.failure}
+	}
+	out.facts.Definitions = definitionSpans(out.facts.Tags)
+	out.facts.HasTagger = true
+	if len(headings) == 0 {
+		return out
+	}
+
+	totalOccupied := markdownOccupiedLines(src, lines)
+	containerEndCache := map[ast.Node]int{doc: totalOccupied}
+	byParent := make(map[ast.Node][]mdHeading)
+	var parentOrder []ast.Node
+	for _, h := range headings {
+		if _, seen := byParent[h.parent]; !seen {
+			parentOrder = append(parentOrder, h.parent)
+		}
+		byParent[h.parent] = append(byParent[h.parent], h)
+	}
+	for _, parent := range parentOrder {
+		endLine, ok := containerEndCache[parent]
+		if !ok {
+			endLine = markdownContainerLastLine(parent, src, lines, byParent[parent])
+			containerEndCache[parent] = endLine
+		}
+		group := byParent[parent]
+		for i, h := range group {
+			secEnd := endLine
+			for j := i + 1; j < len(group); j++ {
+				if group[j].level <= h.level {
+					secEnd = group[j].firstLine - 1
+					break
+				}
+			}
+			if secEnd < h.headingEnd {
+				secEnd = h.headingEnd
+			}
+			endByte := len(src)
+			if secEnd < len(lines) {
+				endByte = lines[secEnd]
+			}
+			out.facts.Units = append(out.facts.Units, StructuralUnit{
+				Kind:      "section",
+				Name:      h.name,
+				NameLine:  h.firstLine,
+				FirstLine: h.firstLine,
+				LastLine:  secEnd,
+				StartByte: h.startByte,
+				EndByte:   endByte,
+				Named:     true,
+			})
+		}
+	}
+	out.facts.Units = normalizeStructuralUnits(out.facts.Units)
 	return out
+}
+
+func markdownOccupiedLines(src []byte, lines []int) int {
+	if len(src) == 0 || len(lines) == 0 {
+		return 0
+	}
+	if src[len(src)-1] == '\n' && len(lines) > 1 {
+		return len(lines) - 1
+	}
+	return len(lines)
+}
+
+func markdownContainerLastLine(container ast.Node, src []byte, lines []int, headings []mdHeading) int {
+	maxLine := 0
+	for _, h := range headings {
+		if h.headingEnd > maxLine {
+			maxLine = h.headingEnd
+		}
+	}
+	_ = ast.Walk(container, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering || n == container || n.Type() != ast.TypeBlock {
+			return ast.WalkContinue, nil
+		}
+		segs := n.Lines()
+		if segs == nil || segs.Len() == 0 {
+			return ast.WalkContinue, nil
+		}
+		last := segs.At(segs.Len() - 1)
+		lastContent := last.Stop
+		for lastContent > last.Start && (src[lastContent-1] == '\n' || src[lastContent-1] == '\r') {
+			lastContent--
+		}
+		row := sort.Search(len(lines), func(i int) bool { return lines[i] > lastContent }) - 1
+		if row+1 > maxLine {
+			maxLine = row + 1
+		}
+		return ast.WalkContinue, nil
+	})
+	if maxLine <= 0 {
+		return markdownOccupiedLines(src, lines)
+	}
+	return maxLine
 }
 
 func markdownSourceRange(lines []int, sourceSize, start, end int) (gotreesitter.Range, bool) {

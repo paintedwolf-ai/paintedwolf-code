@@ -1,0 +1,255 @@
+package projectsource
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func writeDeclFixture(t *testing.T, root, rel, content string) {
+	t.Helper()
+	abs := filepath.Join(root, filepath.FromSlash(rel))
+	testutil.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(abs), 0o755))
+	testutil.FailErr(t, "write "+rel, os.WriteFile(abs, []byte(content), 0o644))
+}
+
+// TestA07MultiLanguageCompleteDeclarationInventory exercises A07 end to end:
+// Go, TypeScript, Python, Rust, C declarations; >250 matches across >60 files
+// (exceeding OutlineFileCap=48, MaxLimit=200, and DefinitionSearchHitCap=200);
+// duplicate names, 1-letter names, synthetic headings excluded, atomic edit/rename/delete,
+// session-scoped draft overlays, partial parse errors, parser-version upgrade,
+// and warm exact/prefix lookup opening zero unchanged files.
+func TestA07MultiLanguageCompleteDeclarationInventory(t *testing.T) {
+	cat := sourcecatalog.New()
+	// Use a temporary directory via OpenIndex/WarmDeclarations? No, TreeStores
+	// uses configdir unless we set HOME / XDG_CONFIG_HOME to t.TempDir()!
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
+	t.Cleanup(func() {
+		_ = cat.Drain(context.Background())
+	})
+
+	rootDir := t.TempDir()
+	root := sourcecatalog.Root{ID: "r1", Path: rootDir}
+
+	// 1) Multi-language fixtures: Go, TypeScript, Python, Rust, C + Markdown heading decoy.
+	seedA07MultiLanguageFixtures(t, rootDir)
+	writeDeclFixture(t, rootDir, "README.md", "# SharedDecl\n\n## ScaleSym_000\n\nSharedDecl is mentioned in prose.\n")
+
+	// 2) >250 matching declarations across >60 files (64 files * 4 = 256 ScaleSym_* declarations).
+	const scaleFiles = 64
+	const declsPerFile = 4
+	for i := range scaleFiles {
+		var b strings.Builder
+		fmt.Fprintf(&b, "package p%02d\n\n", i)
+		for j := range declsPerFile {
+			fmt.Fprintf(&b, "func ScaleSym_%03d_%d() {}\n", i, j)
+		}
+		writeDeclFixture(t, rootDir, fmt.Sprintf("scale/dir_%02d/file_%02d.go", i/8, i), b.String())
+	}
+
+	ctx := context.Background()
+	ext := DefaultDeclarationExtractor()
+
+	// Cold complete enumeration of ScaleSym_ prefix: must return all 256 rows (> 48 and > 200!).
+	cold, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
+		ProjectID: "proj-a07",
+		Root:      root,
+		Prefix:    "ScaleSym_",
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "cold scale prefix", err)
+	if cold.Incomplete || cold.Limited {
+		t.Fatalf("cold scale incomplete=%v limited=%v errors=%+v", cold.Incomplete, cold.Limited, cold.Errors)
+	}
+	wantScale := scaleFiles * declsPerFile
+	if len(cold.Rows) != wantScale {
+		t.Fatalf("scale matches = %d, want %d (> OutlineFileCap=48 and > MaxLimit=200)", len(cold.Rows), wantScale)
+	}
+	// Verify canonical sort order across all 256 rows.
+	for i := 1; i < len(cold.Rows); i++ {
+		if sourcecatalog.CompareDeclarationOrder(cold.Rows[i-1], cold.Rows[i]) > 0 {
+			t.Fatalf("out of canonical order at %d: %+v > %+v", i, cold.Rows[i-1], cold.Rows[i])
+		}
+	}
+
+	// Warm exact lookup for SharedDecl across all 5 languages (Go, TS, Python, Rust, C) — ZERO file opens!
+	warmShared, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
+		ProjectID: "proj-a07",
+		Root:      root,
+		Name:      "SharedDecl",
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "warm SharedDecl", err)
+	if warmShared.FilesScanned != 0 {
+		t.Fatalf("warm exact lookup scanned %d files, want 0", warmShared.FilesScanned)
+	}
+	if warmShared.FilesReused < scaleFiles+5 {
+		t.Fatalf("warm exact lookup reused %d files, want >= %d", warmShared.FilesReused, scaleFiles+5)
+	}
+	seenPaths := map[string]bool{}
+	for _, r := range warmShared.Rows {
+		if r.Kind == string(SourceSymbolKindHeading) || r.Path == "README.md" {
+			t.Fatalf("synthetic heading leaked into declarations: %+v", r)
+		}
+		seenPaths[r.Path] = true
+	}
+	for _, wantPath := range []string{"lang/sample.go", "lang/sample.ts", "lang/sample.py", "lang/sample.rs", "lang/sample.c"} {
+		if !seenPaths[wantPath] {
+			t.Fatalf("missing SharedDecl from %s; got paths %v", wantPath, seenPaths)
+		}
+	}
+
+	// Verify 1-letter declarations ("x" and "T") are preserved.
+	oneLetterX, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
+		ProjectID: "proj-a07",
+		Root:      root,
+		Name:      "x",
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "1-letter x", err)
+	if len(oneLetterX.Rows) != 1 || oneLetterX.Rows[0].Path != "lang/sample.go" {
+		t.Fatalf("1-letter x = %+v, want 1 row in lang/sample.go", oneLetterX.Rows)
+	}
+
+	// Verify session-scoped draft overlay (rename & line insertion) does not leak to another session.
+	draftRes, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
+		ProjectID: "proj-a07",
+		Root:      root,
+		Prefix:    "DraftInserted",
+		Extractor: ext,
+		Drafts: sourcecatalog.DeclarationDraftOverlay{
+			"lang/sample.go": []byte("package lang\n\n\n\nfunc DraftInsertedFn() {}\n"),
+		},
+	})
+	testutil.FailErr(t, "draft overlay", err)
+	if len(draftRes.Rows) != 1 || draftRes.Rows[0].Name != "DraftInsertedFn" || draftRes.Rows[0].Line != 5 || !draftRes.Rows[0].FromDraft {
+		t.Fatalf("draft overlay = %+v", draftRes.Rows)
+	}
+	otherSession, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
+		ProjectID: "proj-a07",
+		Root:      root,
+		Prefix:    "DraftInserted",
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "other session", err)
+	if len(otherSession.Rows) != 0 {
+		t.Fatalf("draft leaked to other session: %+v", otherSession.Rows)
+	}
+
+	// Verify partial parse error does NOT certify completeness.
+	writeDeclFixture(t, rootDir, "lang/broken.go", "package lang\n\nfunc BeforeError() {}\nfunc (\n")
+	brokenRes, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
+		ProjectID: "proj-a07",
+		Root:      root,
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "broken syntax", err)
+	if !brokenRes.Incomplete || brokenRes.FilesErrored != 1 {
+		t.Fatalf("broken syntax should be incomplete with 1 errored file, got incomplete=%v errored=%d", brokenRes.Incomplete, brokenRes.FilesErrored)
+	}
+	for _, r := range brokenRes.Rows {
+		if r.Path == "lang/broken.go" {
+			t.Fatalf("partial declarations from broken file must not be persisted: %+v", r)
+		}
+	}
+
+	// Clean up broken file and verify parser-version upgrade discards stale rows cleanly.
+	testutil.FailErr(t, "remove broken.go", os.Remove(filepath.Join(rootDir, "lang/broken.go")))
+	upgraded, err := cat.Trees.EnumerateDeclarations(ctx, sourcecatalog.DeclarationQuery{
+		ProjectID: "proj-a07",
+		Root:      root,
+		Name:      "SharedDecl",
+		Extractor: NewDeclarationExtractor("fileoutline-v2"),
+	})
+	testutil.FailErr(t, "parser version upgrade", err)
+	if upgraded.Incomplete || upgraded.ParserVersion != "fileoutline-v2" || upgraded.FilesReused != 0 || upgraded.FilesScanned < scaleFiles+5 {
+		t.Fatalf("upgrade stats = %+v, want full rebuild on parser-version change", upgraded)
+	}
+	if len(upgraded.Rows) != 5 {
+		t.Fatalf("upgraded SharedDecl rows = %d, want 5", len(upgraded.Rows))
+	}
+}
+
+func seedA07MultiLanguageFixtures(t *testing.T, rootDir string) {
+	t.Helper()
+	writeDeclFixture(t, rootDir, "lang/sample.go", `package lang
+
+type T struct{}
+
+func x() {}
+
+func SharedDecl() {}
+func SharedDeclDup() {}
+`)
+	writeDeclFixture(t, rootDir, "lang/sample.ts", `export class TsWidget {
+  renderWidget(): void {}
+}
+export function SharedDecl(): void {}
+`)
+	writeDeclFixture(t, rootDir, "lang/sample.py", `class PyService:
+    def run_task(self):
+        return 1
+
+def SharedDecl():
+    return 2
+`)
+	writeDeclFixture(t, rootDir, "lang/sample.rs", `pub struct RustEngine {}
+
+pub fn SharedDecl() {}
+`)
+	writeDeclFixture(t, rootDir, "lang/sample.c", `struct CNode {
+    int value;
+};
+
+int SharedDecl(int n) {
+    return n + 1;
+}
+`)
+}
+
+func TestDefaultDeclarationExtractorConcurrentSafe(t *testing.T) {
+	ext := DefaultDeclarationExtractor()
+	ce, ok := ext.(sourcecatalog.ConcurrentDeclarationExtractor)
+	if !ok || !ce.ConcurrentSafe() {
+		t.Fatalf("DefaultDeclarationExtractor must opt into ConcurrentDeclarationExtractor")
+	}
+
+	samples := []struct {
+		path string
+		body string
+		want string
+	}{
+		{"a.go", "package p\nfunc SharedDecl() {}\n", "SharedDecl"},
+		{"b.ts", "export function SharedDecl(): void {}\n", "SharedDecl"},
+		{"c.py", "def SharedDecl():\n    return 1\n", "SharedDecl"},
+		{"d.rs", "pub fn SharedDecl() {}\n", "SharedDecl"},
+		{"e.c", "int SharedDecl(int n) { return n; }\n", "SharedDecl"},
+	}
+
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for worker := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 20 {
+				s := samples[(id+i)%len(samples)]
+				got := ext.ExtractDeclarations(ctx, s.path, []byte(s.body))
+				if got.Err != nil || got.Partial || !got.Supported || len(got.Declarations) == 0 || got.Declarations[0].Name != s.want {
+					t.Errorf("worker %d sample %s: got %+v", id, s.path, got)
+					return
+				}
+			}
+		}(worker)
+	}
+	wg.Wait()
+}

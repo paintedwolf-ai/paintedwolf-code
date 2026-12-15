@@ -3,7 +3,6 @@ package schema
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -66,7 +65,7 @@ func (o *Object) constraints(ctx context.Context, c *sql.Conn) error {
 
 // Validate checks rows at the graph boundary. SQLite does not enforce
 // declared constraints on virtual table cursor results.
-func (obj Object) Validate(ctx context.Context, rows [][]driver.Value) error {
+func (obj Object) Validate(ctx context.Context, rows [][]any) error {
 	keys := make([]map[string]struct{}, len(obj.unique))
 	for i := range keys {
 		keys[i] = make(map[string]struct{})
@@ -106,7 +105,7 @@ func (obj Object) Validate(ctx context.Context, rows [][]driver.Value) error {
 	return nil
 }
 
-func keyFor(row []driver.Value, indices []int) (string, bool) {
+func keyFor(row []any, indices []int) (string, bool) {
 	var key strings.Builder
 	for _, i := range indices {
 		if row[i] == nil {

@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Detached seals stay in the session ledger. Only the ordinary single-table

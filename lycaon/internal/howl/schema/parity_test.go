@@ -2,7 +2,6 @@ package schema
 
 import (
 	"context"
-	"database/sql/driver"
 	"reflect"
 	"strings"
 	"testing"
@@ -36,22 +35,22 @@ func TestProviderConstraintParity(t *testing.T) {
 	if !reflect.DeepEqual(names["calls"].Columns, names["base_calls"].Columns) {
 		t.Fatal("base columns diverged")
 	}
-	call := []driver.Value{"a", "b", "p", int64(1), nil, "site", "a", "b", int64(1), "unknown", "go"}
-	missing := append([]driver.Value(nil), call...)
+	call := []any{"a", "b", "p", int64(1), nil, "site", "a", "b", int64(1), "unknown", "go"}
+	missing := append([]any(nil), call...)
 	missing[5] = nil
 	for _, test := range []struct {
 		table string
-		rows  [][]driver.Value
+		rows  [][]any
 		valid bool
 	}{
-		{"base_calls", [][]driver.Value{call}, true},
-		{"base_calls", [][]driver.Value{call, call}, false},
-		{"base_calls", [][]driver.Value{missing}, false},
-		{"capabilities", [][]driver.Value{{"go", "calls", "method", "unsupported", nil}}, false},
-		{"capabilities", [][]driver.Value{{"go", "calls", "method", "partial", nil}}, true},
-		{"definition_pairs", [][]driver.Value{{"x", nil, "removed"}, {"y", nil, "removed"}}, true},
-		{"definition_pairs", [][]driver.Value{{"x", "a", "same"}, {"y", "a", "same"}}, false},
-		{"coverage", [][]driver.Value{{"x", "calls", int64(2), int64(1), nil}}, false},
+		{"base_calls", [][]any{call}, true},
+		{"base_calls", [][]any{call, call}, false},
+		{"base_calls", [][]any{missing}, false},
+		{"capabilities", [][]any{{"go", "calls", "method", "unsupported", nil}}, false},
+		{"capabilities", [][]any{{"go", "calls", "method", "partial", nil}}, true},
+		{"definition_pairs", [][]any{{"x", nil, "removed"}, {"y", nil, "removed"}}, true},
+		{"definition_pairs", [][]any{{"x", "a", "same"}, {"y", "a", "same"}}, false},
+		{"coverage", [][]any{{"x", "calls", int64(2), int64(1), nil}}, false},
 	} {
 		if _, err := c.ExecContext(ctx, "DELETE FROM "+test.table); err != nil {
 			t.Fatalf("reset %s: %v", test.table, err)
@@ -92,8 +91,8 @@ func TestAllProviderConstraints(t *testing.T) {
 		if o.Kind != Graph {
 			continue
 		}
-		base := make([]driver.Value, len(o.Columns))
-		alt := make([]driver.Value, len(o.Columns))
+		base := make([]any, len(o.Columns))
+		alt := make([]any, len(o.Columns))
 		for i, col := range o.Columns {
 			switch col.Type {
 			case "TEXT":
@@ -107,7 +106,7 @@ func TestAllProviderConstraints(t *testing.T) {
 				t.Fatalf("no specimen for %s", col.Type)
 			}
 		}
-		check := func(probe string, rows ...[]driver.Value) {
+		check := func(probe string, rows ...[]any) {
 			t.Helper()
 			if _, err := c.ExecContext(ctx, "DELETE FROM "+o.Name); err != nil {
 				testutil.FailErr(t, "exec context", err)
@@ -133,19 +132,19 @@ func TestAllProviderConstraints(t *testing.T) {
 		check("duplicates", base, base)
 		for i, col := range o.Columns {
 			columns++
-			for _, value := range []driver.Value{nil, base[i]} {
-				row := append([]driver.Value(nil), alt...)
+			for _, value := range []any{nil, base[i]} {
+				row := append([]any(nil), alt...)
 				row[i] = value
 				check(col.Name, base, row)
 			}
-			invalid := append([]driver.Value(nil), base...)
+			invalid := append([]any(nil), base...)
 			if col.Type == "TEXT" {
 				invalid[i] = "outside"
 			} else {
 				invalid[i] = int64(-21)
 			}
 			check(col.Name, invalid)
-			row := append([]driver.Value(nil), base...)
+			row := append([]any(nil), base...)
 			row[i] = alt[i]
 			check(col.Name, base, row)
 		}

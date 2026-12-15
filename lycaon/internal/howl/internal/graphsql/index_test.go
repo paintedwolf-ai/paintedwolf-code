@@ -2,7 +2,6 @@ package graphsql
 
 import (
 	"database/sql"
-	"database/sql/driver"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,8 +9,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
-	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"modernc.org/sqlite"
 )
@@ -34,7 +33,7 @@ func TestIndexMatrix(t *testing.T) {
 			continue
 		}
 		values := []string{"needle", "NEEDLE", "needle ", "x", "1"}
-		rows := make([][]driver.Value, len(values))
+		rows := make([][]any, len(values))
 		for i, value := range values {
 			var args []any
 			for _, c := range obj.Columns {
@@ -49,7 +48,7 @@ func TestIndexMatrix(t *testing.T) {
 				t.Fatal(name, err)
 			}
 		}
-		f.Tables = map[string][][]driver.Value{name: rows}
+		f.Tables = map[string][][]any{name: rows}
 		for _, k := range indexedColumns {
 			if obj.Position(k) < 0 {
 				continue

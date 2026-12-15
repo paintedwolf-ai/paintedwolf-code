@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
-	"github.com/lycaon/lycaon/internal/howl/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/textfile"
 )
 

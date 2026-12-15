@@ -1,9 +1,11 @@
 package repomap
 
 import (
+	"reflect"
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -18,7 +20,7 @@ func TestTaggerCacheConcurrentTag(t *testing.T) {
 	for _, fixture := range fixtures {
 		entry := grammars.DetectLanguageByName(fixture.language)
 		parsed := cache.tag(t.Context(), *entry, []byte(fixture.source))
-		if parsed.failure != nil || parsed.noTagger || len(parsed.tags) == 0 {
+		if parsed.failure != nil || parsed.noTagger || len(parsed.facts.Tags) == 0 {
 			t.Fatalf("initialize %s tagger: %+v", fixture.language, parsed)
 		}
 	}
@@ -30,7 +32,7 @@ func TestTaggerCacheConcurrentTag(t *testing.T) {
 				defer wg.Done()
 				entry := grammars.DetectLanguageByName(fixture.language)
 				parsed := cache.tag(t.Context(), *entry, []byte(fixture.source))
-				if parsed.failure != nil || parsed.noTagger || len(parsed.tags) == 0 {
+				if parsed.failure != nil || parsed.noTagger || len(parsed.facts.Tags) == 0 {
 					t.Errorf("concurrent %s tag: %+v", fixture.language, parsed)
 				}
 			}()
@@ -56,4 +58,88 @@ func TestTaggerInitializationFailuresRemainVisible(t *testing.T) {
 	if parsed.failure == nil || parsed.failure.Reason != "panic" || parsed.failure.SourceBytes != 10 || parsed.failure.Detail == "" {
 		t.Fatalf("grammar panic lost its source diagnostics: %+v", parsed)
 	}
+
+	emptyQueryEntry := grammars.LangEntry{
+		Name:     "empty-tags-query-diagnostic",
+		Language: func() *gotreesitter.Language { return &gotreesitter.Language{} },
+	}
+	emptyParsed := cache.tag(t.Context(), emptyQueryEntry, []byte("package p\n"))
+	if !emptyParsed.noTagger || emptyParsed.failure != nil {
+		t.Fatalf("empty tags query should report noTagger without failure: %+v", emptyParsed)
+	}
+}
+
+func TestCachedQueryMatchesGotreesitterTaggerParity(t *testing.T) {
+	fixtures := []struct{ language, source string }{
+		{"go", "package p\ntype Box struct{}\nfunc (b *Box) Run() {}\n"},
+		{"python", "class Box:\n    def run(self):\n        return 1\n"},
+		{"typescript", "export interface Box { run(): void }\nexport function make() {}\n"},
+		{"rust", "pub struct Box {}\npub fn run() {}\n"},
+		{"css", "#main { color: red; }\n.item { display: block; }\n"},
+		{"html", "<!DOCTYPE html><html><body><h1>Title</h1></body></html>\n"},
+	}
+	cache := &taggerCache{}
+	for _, fixture := range fixtures {
+		t.Run(fixture.language, func(t *testing.T) {
+			entry := *grammars.DetectLanguageByName(fixture.language)
+			src := []byte(fixture.source)
+			parsed := cache.tagWithOptions(t.Context(), entry, src, DefinitionFacts, true)
+			if parsed.failure != nil || parsed.noTagger || parsed.tree == nil {
+				t.Fatalf("cached tag %s: %+v", fixture.language, parsed)
+			}
+			defer parsed.tree.Release()
+
+			q := grammars.ResolveTagsQuery(entry)
+			tg, err := gotreesitter.NewTagger(entry.Language(), q)
+			if err != nil {
+				t.Fatalf("NewTagger %s: %v", fixture.language, err)
+			}
+			want := tg.TagTree(parsed.tree)
+			if !reflect.DeepEqual(parsed.facts.Tags, want) {
+				t.Fatalf("tag parity mismatch for %s:\ngot:  %+v\nwant: %+v", fixture.language, parsed.facts.Tags, want)
+			}
+		})
+	}
+}
+
+func TestTagsFromBytesWithGrammarConcurrentAndRetainsTree(t *testing.T) {
+	fixtures := []struct{ file, language, source, wantName string }{
+		{"a.go", "go", "package p\nfunc AlphaRun() {}\n", "AlphaRun"},
+		{"b.py", "python", "def beta_run():\n    return 1\n", "beta_run"},
+		{"c.ts", "typescript", "export function gammaRun() { return 1; }\n", "gammaRun"},
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		for _, fixture := range fixtures {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				var parses int
+				ctx := tsparse.WithParseObserver(t.Context(), func(_ *gotreesitter.Language, _ []byte) {
+					parses++
+				})
+				entry := grammars.DetectLanguageByName(fixture.language)
+				outcome, tree := TagsFromBytesWithGrammar(ctx, fixture.file, []byte(fixture.source), entry)
+				if tree == nil {
+					t.Errorf("expected retained tree for %s", fixture.language)
+					return
+				}
+				defer tree.Release()
+				if parses != 1 {
+					t.Errorf("%s parses = %d, want 1", fixture.language, parses)
+				}
+				if outcome.Failure != nil || outcome.Language != fixture.language || len(outcome.Tags) == 0 {
+					t.Errorf("concurrent %s TagsFromBytesWithGrammar: %+v", fixture.language, outcome)
+				}
+				if outcome.Tags[0].Name != fixture.wantName {
+					t.Errorf("concurrent %s tag name = %q, want %q", fixture.language, outcome.Tags[0].Name, fixture.wantName)
+				}
+				// Verify retained tree remains intact after subsequent calls on the same language.
+				if string(tree.Source()) != fixture.source || tree.RootNode() == nil {
+					t.Errorf("retained tree corrupted for %s", fixture.language)
+				}
+			}()
+		}
+	}
+	wg.Wait()
 }

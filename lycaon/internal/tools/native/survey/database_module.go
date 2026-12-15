@@ -3,7 +3,7 @@ package survey
 import (
 	"context"
 
-	"github.com/lycaon/lycaon/internal/howl/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/tools"
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"

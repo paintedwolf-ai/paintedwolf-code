@@ -3,8 +3,8 @@ package portablepython
 import (
 	"context"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Databases is an invocation-frozen view. Order contains authorized variable

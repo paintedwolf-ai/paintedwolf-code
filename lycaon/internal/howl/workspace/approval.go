@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"maps"
 	"slices"
 	"strings"

@@ -3,10 +3,9 @@ package shell
 
 import (
 	"context"
-	"database/sql/driver"
 	"io"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Invocation carries the fully expanded argv excluding the command name.
@@ -97,5 +96,5 @@ type Write struct {
 // authorized edit_plans and edit_hunks rows in public schema order.
 type Previews interface {
 	Enqueue(context.Context, relation.Intent) error
-	Catalog(ctx context.Context, rootID string) (map[string][][]driver.Value, error)
+	Catalog(ctx context.Context, rootID string) (map[string][][]any, error)
 }

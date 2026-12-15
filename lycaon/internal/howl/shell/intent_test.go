@@ -3,12 +3,11 @@ package shell
 import (
 	"bytes"
 	"context"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -26,8 +25,8 @@ func (q *queue) Enqueue(ctx context.Context, intent relation.Intent) error {
 	}
 	return nil
 }
-func (q *queue) Catalog(ctx context.Context, rootID string) (map[string][][]driver.Value, error) {
-	catalog := map[string][][]driver.Value{"edit_plans": nil, "edit_hunks": nil}
+func (q *queue) Catalog(ctx context.Context, rootID string) (map[string][][]any, error) {
+	catalog := map[string][][]any{"edit_plans": nil, "edit_hunks": nil}
 	for id, p := range q.plans {
 		if p.RootID != rootID {
 			continue
@@ -36,7 +35,7 @@ func (q *queue) Catalog(ctx context.Context, rootID string) (map[string][][]driv
 		if p.Rename != nil {
 			op = "rename"
 		}
-		catalog["edit_plans"] = append(catalog["edit_plans"], []driver.Value{id, p.SnapshotID, op, "pending", int64(0), nil, nil})
+		catalog["edit_plans"] = append(catalog["edit_plans"], []any{id, p.SnapshotID, op, "pending", int64(0), nil, nil})
 	}
 	return catalog, nil
 }

@@ -3,14 +3,13 @@ package graphsql
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"reflect"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
-	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"modernc.org/sqlite"
 )
 
@@ -83,7 +82,7 @@ func setup(t *testing.T, f *fixture) (*Module, *sql.Conn) {
 }
 
 func TestConstraintParity(t *testing.T) {
-	f := &fixture{Snapshot: relation.Snapshot{ID: "a", Tables: map[string][][]driver.Value{"files": {
+	f := &fixture{Snapshot: relation.Snapshot{ID: "a", Tables: map[string][][]any{"files": {
 		{"B", "go", "1"}, {"b", "go", "2"}, {"é", "go", "3"}, {"1", "go", "4"}, {"a ", "go", "5"},
 	}}}}
 	m, c := setup(t, f)
@@ -137,7 +136,7 @@ func matchingIDs(t *testing.T, c *sql.Conn, query string, value any) []int {
 	return ids
 }
 func TestScopeAndGeneration(t *testing.T) {
-	f := &fixture{Snapshot: relation.Snapshot{ID: "1", Tables: map[string][][]driver.Value{"files": {}, "nodes": {}}}}
+	f := &fixture{Snapshot: relation.Snapshot{ID: "1", Tables: map[string][][]any{"files": {}, "nodes": {}}}}
 	m, c := setup(t, f)
 	m.Begin(t.Context())
 	if _, err := m.Load("main", []string{"files"}, evidence.Scope{}); err != nil {
@@ -164,7 +163,7 @@ func (f *fixture) Reserve(_ context.Context, _ string, n int64) (func(), error) 
 }
 
 func TestWarmLookup(t *testing.T) {
-	f := &fixture{Snapshot: relation.Snapshot{ID: "a", Tables: map[string][][]driver.Value{"files": {{"a", "go", "1"}, {"b", "go", "2"}}}}}
+	f := &fixture{Snapshot: relation.Snapshot{ID: "a", Tables: map[string][][]any{"files": {{"a", "go", "1"}, {"b", "go", "2"}}}}}
 	m, c := setup(t, f)
 	for turn := 0; turn < 2; turn++ {
 		m.Begin(t.Context())

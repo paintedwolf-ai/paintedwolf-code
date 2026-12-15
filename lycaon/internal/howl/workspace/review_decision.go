@@ -3,13 +3,12 @@ package workspace
 import (
 	"context"
 	"database/sql"
-	"database/sql/driver"
 
 	"errors"
 	"fmt"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // List is a read-only operation. Proposals from a different recipient or
@@ -50,7 +49,7 @@ func (r *Reviews) List(ctx context.Context) ([]Review, error) {
 	return items, nil
 }
 
-func (r *Reviews) Catalog(ctx context.Context, key string) (map[string][][]driver.Value, error) {
+func (r *Reviews) Catalog(ctx context.Context, key string) (map[string][][]any, error) {
 	if key != r.entry.Key {
 		return nil, ErrUnavailable
 	}
@@ -58,15 +57,15 @@ func (r *Reviews) Catalog(ctx context.Context, key string) (map[string][][]drive
 	if err != nil {
 		return nil, err
 	}
-	result := map[string][][]driver.Value{"edit_plans": nil, "edit_hunks": nil}
+	result := map[string][][]any{"edit_plans": nil, "edit_hunks": nil}
 	for _, p := range items {
 		op := "rename"
 		if p.Intent.Rename == nil {
 			op = "retarget"
 		}
-		result["edit_plans"] = append(result["edit_plans"], []driver.Value{p.Intent.PlanID, p.Intent.SnapshotID, op, p.State, int64(len(p.Bases)), p.Digest, p.Reason})
+		result["edit_plans"] = append(result["edit_plans"], []any{p.Intent.PlanID, p.Intent.SnapshotID, op, p.State, int64(len(p.Bases)), p.Digest, p.Reason})
 		for i, h := range p.Preview.Hunks {
-			result["edit_hunks"] = append(result["edit_hunks"], []driver.Value{p.Intent.PlanID, int64(i + 1), h.Path, int64(h.Start), int64(h.End), h.EvidenceID, fmt.Sprintf("%q -> %q", h.Original, h.Replacement)})
+			result["edit_hunks"] = append(result["edit_hunks"], []any{p.Intent.PlanID, int64(i + 1), h.Path, int64(h.Start), int64(h.End), h.EvidenceID, fmt.Sprintf("%q -> %q", h.Original, h.Replacement)})
 		}
 	}
 	return result, nil

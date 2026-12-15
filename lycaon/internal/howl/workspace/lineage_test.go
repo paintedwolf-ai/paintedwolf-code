@@ -3,32 +3,31 @@ package workspace_test
 import (
 	"bytes"
 	"context"
-	"database/sql/driver"
 	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type peerFacts struct{ repaired bool }
 
 func (p *peerFacts) Load(ctx context.Context, _ []string) (relation.Snapshot, error) {
-	t := map[string][][]driver.Value{"coverage": {{"", "files", int64(1), int64(1), int64(0)}}}
+	t := map[string][][]any{"coverage": {{"", "files", int64(1), int64(1), int64(0)}}}
 	id := "original"
 	if p.repaired {
 		id = "repaired"
-		t["definitions"] = [][]driver.Value{{"now", "updated", "m.updated", "function", "m.py", int64(1), int64(1), "python"}}
-		t["coverage"] = append(t["coverage"], []driver.Value{"m.py", "definitions", int64(1), int64(1), int64(0)})
+		t["definitions"] = [][]any{{"now", "updated", "m.updated", "function", "m.py", int64(1), int64(1), "python"}}
+		t["coverage"] = append(t["coverage"], []any{"m.py", "definitions", int64(1), int64(1), int64(0)})
 	} else {
 		t["definitions"] = nil
-		t["coverage"] = append(t["coverage"], []driver.Value{"m.py", "definitions", int64(0), int64(0), nil})
-		t["diagnostics"] = [][]driver.Value{{"parse_error", "parse", "definitions", "python", "m.py", nil, nil, nil, nil}}
+		t["coverage"] = append(t["coverage"], []any{"m.py", "definitions", int64(0), int64(0), nil})
+		t["diagnostics"] = [][]any{{"parse_error", "parse", "definitions", "python", "m.py", nil, nil, nil, nil}}
 	}
 	return relation.Snapshot{ID: id, Tables: t}, ctx.Err()
 }

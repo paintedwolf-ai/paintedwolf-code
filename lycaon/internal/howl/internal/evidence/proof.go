@@ -3,11 +3,10 @@
 package evidence
 
 import (
-	"database/sql/driver"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
-	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 type Scope struct{ Path, CallerID, CalleeID, Callee string }
@@ -173,14 +172,14 @@ func Recognize(p *admit.Plan, bindings map[string]any) Scope {
 }
 
 type gaps struct {
-	sites       map[string][]driver.Value
+	sites       map[string][]any
 	candidates  map[string][]string
 	targets     map[string]bool
-	diagnostics map[string][][]driver.Value
+	diagnostics map[string][][]any
 }
 
 func index(s relation.Snapshot, scope Scope) gaps {
-	g := gaps{map[string][]driver.Value{}, map[string][]string{}, map[string]bool{}, map[string][][]driver.Value{}}
+	g := gaps{map[string][]any{}, map[string][]string{}, map[string]bool{}, map[string][][]any{}}
 	for _, r := range s.Tables["unresolved_calls"] {
 		g.sites[r[0].(string)] = r
 	}

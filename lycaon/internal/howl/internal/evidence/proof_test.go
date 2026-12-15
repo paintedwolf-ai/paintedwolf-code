@@ -1,13 +1,12 @@
 package evidence
 
 import (
-	"database/sql/driver"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
-	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"modernc.org/sqlite"
 )
 
@@ -59,7 +58,7 @@ func TestNarrowingRequiresBoundCallColumn(t *testing.T) {
 	}
 }
 func TestEvidence(t *testing.T) {
-	s := relation.Snapshot{ID: "x", Tables: map[string][][]driver.Value{
+	s := relation.Snapshot{ID: "x", Tables: map[string][][]any{
 		"coverage":         {{"file", "calls", int64(0), int64(1), nil}},
 		"unresolved_calls": {{"site", "caller", "f", "file", int64(1), int64(1), "ambiguous", int64(1)}},
 		"diagnostics":      {{"ambiguous", "resolution", "calls", "go", "file", nil, nil, "site", nil}},

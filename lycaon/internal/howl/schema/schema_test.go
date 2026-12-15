@@ -2,7 +2,6 @@ package schema
 
 import (
 	"context"
-	"database/sql/driver"
 	"strings"
 	"testing"
 )
@@ -50,7 +49,7 @@ func TestValidateGraphRows(t *testing.T) {
 		if o.Kind != Graph {
 			continue
 		}
-		row := make([]driver.Value, len(o.Columns))
+		row := make([]any, len(o.Columns))
 		keyed := false
 		for i, c := range o.Columns {
 			keyed = keyed || c.Key != 0
@@ -63,23 +62,23 @@ func TestValidateGraphRows(t *testing.T) {
 			}
 		}
 		ctx := context.Background()
-		if err := o.Validate(ctx, [][]driver.Value{row}); err != nil {
+		if err := o.Validate(ctx, [][]any{row}); err != nil {
 			t.Errorf("%s rejected valid input: %v", o.Name, err)
 		}
-		if err := o.Validate(ctx, [][]driver.Value{row, row}); keyed && err == nil {
+		if err := o.Validate(ctx, [][]any{row, row}); keyed && err == nil {
 			t.Errorf("%s accepted duplicate keys", o.Name)
 		}
-		if o.Validate(ctx, [][]driver.Value{row[1:]}) == nil {
+		if o.Validate(ctx, [][]any{row[1:]}) == nil {
 			t.Errorf("%s accepted wrong width", o.Name)
 		}
 		for i, c := range o.Columns {
 			v := row[i]
 			row[i] = nil
-			if (o.Validate(ctx, [][]driver.Value{row}) != nil) != c.Required {
+			if (o.Validate(ctx, [][]any{row}) != nil) != c.Required {
 				t.Errorf("%s.%s nullability", o.Name, c.Name)
 			}
 			row[i] = []byte("bad")
-			if o.Validate(ctx, [][]driver.Value{row}) == nil {
+			if o.Validate(ctx, [][]any{row}) == nil {
 				t.Errorf("%s.%s wrong type", o.Name, c.Name)
 			}
 			row[i] = v

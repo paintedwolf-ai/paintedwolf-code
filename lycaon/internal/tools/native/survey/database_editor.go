@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
-	"github.com/lycaon/lycaon/internal/howl/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"

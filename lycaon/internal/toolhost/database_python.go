@@ -5,11 +5,11 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
-	"github.com/lycaon/lycaon/internal/howlparse"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -67,7 +67,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		if err != nil {
 			return none, err
 		}
-		parser := howlparse.New()
+		parser := sourceparse.New()
 		budget := projectpaths.DatabaseBudget{Memory: mem}
 		broker, err := databaseBroker(tc, b, sourcecatalog.Process(), mem, f, parser, budget, execution, false)
 		if err != nil {

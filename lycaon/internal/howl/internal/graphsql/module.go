@@ -4,15 +4,14 @@ package graphsql
 
 import (
 	"context"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
-	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
 	"modernc.org/sqlite/vtab"
@@ -37,7 +36,7 @@ type scope struct {
 type tableKey struct{ alias, name string }
 type scan struct {
 	projection, digest string
-	rows               [][]driver.Value
+	rows               [][]any
 	indexes            map[int]map[string][]int
 }
 

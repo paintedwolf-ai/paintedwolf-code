@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"database/sql/driver"
 	"errors"
 	"io"
 	"os"
@@ -13,7 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
-	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -40,14 +39,14 @@ func (h *queryLedger) Open(ctx context.Context, path string, ro bool) (*Lease, e
 func (q querySource) Load(ctx context.Context, names []string) (relation.Snapshot, error) {
 	h := q.owner
 	h.loads = append(h.loads, q.root+"."+strings.Join(names, "+"))
-	tables := map[string][][]driver.Value{}
+	tables := map[string][][]any{}
 	for _, name := range names {
 		rows, ok := h.facts[name]
 		if !ok {
 			return relation.Snapshot{}, errors.New("unexpected demand: " + name)
 		}
 		tables[name] = rows
-		tables["coverage"] = append(tables["coverage"], []driver.Value{"a.py", name, int64(1), int64(len(rows)), int64(0)})
+		tables["coverage"] = append(tables["coverage"], []any{"a.py", name, int64(1), int64(len(rows)), int64(0)})
 		h.rows += int64(len(rows) + 1)
 	}
 	return relation.Snapshot{ID: q.root + "-snapshot", Tables: tables}, ctx.Err()
@@ -55,8 +54,8 @@ func (q querySource) Load(ctx context.Context, names []string) (relation.Snapsho
 func measuredSession(t *testing.T) (*session, *queryLedger, *strings.Builder) {
 	t.Helper()
 	h := &queryLedger{testHost: graphHost(t)}
-	h.facts["calls"] = append(h.facts["calls"], []driver.Value{"work", "done", "a.py", int64(7), int64(1), "t", "w", "d", int64(1), "returned", "python"})
-	h.facts["definitions"] = [][]driver.Value{
+	h.facts["calls"] = append(h.facts["calls"], []any{"work", "done", "a.py", int64(7), int64(1), "t", "w", "d", int64(1), "returned", "python"})
+	h.facts["definitions"] = [][]any{
 		{"x", "x", "a.x", "function", "a.py", int64(2), int64(0), "python"},
 		{"w", "work", "a.work", "function", "a.py", int64(6), int64(0), "python"},
 		{"d", "done", "a.done", "function", "a.py", int64(9), int64(0), "python"},

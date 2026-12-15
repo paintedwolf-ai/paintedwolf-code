@@ -10,12 +10,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
-	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 

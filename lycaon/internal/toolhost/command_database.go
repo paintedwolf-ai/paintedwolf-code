@@ -8,13 +8,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/howl/graph"
-	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
-	"github.com/lycaon/lycaon/internal/howlparse"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -95,7 +95,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					return fail, DatabaseStop(shell.Stale, err, shell.Result{})
 				}
 				budget := projectpaths.DatabaseBudget{Memory: memory}
-				parser := howlparse.New()
+				parser := sourceparse.New()
 				ctx = parser.Scope(ctx)
 				execution := request.Invocation.Identity.ExecutionID
 				// A session mutation uses the profile effect ceiling and live
@@ -177,7 +177,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 
 // databaseBroker is shared by managed command and Portable Python. It never
 // derives an identity, view or storage decision from the guest environment.
-func databaseBroker(tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, parser *howlparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {
+func databaseBroker(tc tools.ToolContext, boundary *sandbox.Boundary, catalog *sourcecatalog.Catalog, memory *toolcontract.ProgramMemory, frame *workspace.Frame, parser *sourceparse.Parser, budget relation.Budget, execution string, allow bool) (shell.Broker, error) {
 	if frame == nil || execution == "" || memory == nil || tc.Host.Databases != frame {
 		return nil, workspace.ErrUnavailable
 	}

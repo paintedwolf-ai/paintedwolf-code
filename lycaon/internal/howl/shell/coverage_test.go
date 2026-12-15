@@ -17,7 +17,7 @@ func callLedger(t *testing.T, kind string) *testHost {
 	t.Helper()
 	h := graphHost(t)
 	h.facts["calls"] = nil
-	h.facts["definitions"] = [][]driver.Value{
+	h.facts["definitions"] = [][]any{
 		{"a", "f", "one.f", "function", "a.py", int64(1), int64(1), "python"},
 		{"b", "f", "two.f", "function", "a.py", int64(2), int64(1), "python"},
 		{"c", "f", "two.f", "function", "a.py", int64(3), int64(1), "python"},
@@ -29,20 +29,20 @@ func callLedger(t *testing.T, kind string) *testHost {
 		complete = 1
 		omitted = int64(0)
 	case "unknown_result_use":
-		h.facts["calls"] = [][]driver.Value{{"run", "one.f", "a.py", int64(4), nil, "site", "owner", "a", int64(1), "unknown", "python"}}
+		h.facts["calls"] = [][]any{{"run", "one.f", "a.py", int64(4), nil, "site", "owner", "a", int64(1), "unknown", "python"}}
 	case "unresolved_target", "ambiguous_target":
 		if kind == "unresolved_target" {
 			bounded = 0
 		}
-		h.facts["unresolved_calls"] = [][]driver.Value{{"site", "owner", "f", "a.py", int64(4), int64(1), kind, bounded}}
-		h.facts["call_candidates"] = [][]driver.Value{{"site", "b", "lexical"}, {"site", "c", "lexical"}}
+		h.facts["unresolved_calls"] = [][]any{{"site", "owner", "f", "a.py", int64(4), int64(1), kind, bounded}}
+		h.facts["call_candidates"] = [][]any{{"site", "b", "lexical"}, {"site", "c", "lexical"}}
 	default:
 		t.Fatalf("unknown fixture %s", kind)
 	}
 	if complete == 0 {
-		h.facts["diagnostics"] = [][]driver.Value{{kind, "resolution", "calls", "python", "a.py", int64(4), int64(1), "site", nil}}
+		h.facts["diagnostics"] = [][]any{{kind, "resolution", "calls", "python", "a.py", int64(4), int64(1), "site", nil}}
 	}
-	h.facts["coverage"] = [][]driver.Value{
+	h.facts["coverage"] = [][]any{
 		{"", "files", int64(1), int64(1), int64(0)},
 		{"a.py", "calls", complete, int64(len(h.facts["calls"])), omitted},
 		{"a.py", "definitions", int64(1), int64(3), int64(0)},
@@ -139,8 +139,8 @@ func TestPersistEmptyCoverage(t *testing.T) {
 		invoke(t, h, "inspect-"+name, 0, tc.label+"|"+tc.reason+"|"+proof.Digest+"\n", "-readonly", mainPath, "SELECT coverage,reason,proof_digest FROM howl.investigation_sources WHERE relation='calls' AND object_name='"+name+"'")
 	}
 	h.facts["coverage"][0][2] = int64(0)
-	h.facts["coverage"] = append(h.facts["coverage"], []driver.Value{"", "calls", int64(0), int64(0), nil})
-	h.facts["diagnostics"] = append(h.facts["diagnostics"], []driver.Value{"inventory_partial", "inventory", "calls", nil, nil, nil, nil, nil, nil})
+	h.facts["coverage"] = append(h.facts["coverage"], []any{"", "calls", int64(0), int64(0), nil})
+	h.facts["diagnostics"] = append(h.facts["diagnostics"], []any{"inventory_partial", "inventory", "calls", nil, nil, nil, nil, nil, nil})
 	verifyCallProof(t, invoke(t, h, "missing", 3, "0\n", mainPath, "SELECT count(*) FROM calls WHERE callee_id='a'"), "inventory_partial")
 	invoke(t, h, "incomplete-inventory", 3, "2\n", mainPath, "SELECT count(*) FROM diagnostics")
 }

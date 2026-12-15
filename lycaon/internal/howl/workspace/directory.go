@@ -9,9 +9,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/howl/graph"
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
-	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	_ "modernc.org/sqlite"
 )
 

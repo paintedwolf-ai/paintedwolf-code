@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Requests are a statement-local collection point. Only the typed outbox is
@@ -190,7 +189,7 @@ func (s *workspaceStore) refreshEdits(ctx context.Context, capabilities, plans b
 	}
 	return nil
 }
-func (s *workspaceStore) fillCatalog(ctx context.Context, name string, rows [][]driver.Value) error {
+func (s *workspaceStore) fillCatalog(ctx context.Context, name string, rows [][]any) error {
 	o := s.policy.Objects["howl."+name]
 	if err := o.Validate(ctx, rows); err != nil {
 		return err

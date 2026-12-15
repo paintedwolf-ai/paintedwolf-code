@@ -2,12 +2,11 @@ package shell
 
 import (
 	"context"
-	"database/sql/driver"
 	"errors"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Use denied approvals to replay the same generation without publishing.
@@ -133,7 +132,7 @@ func TestApprovalExecutionScope(t *testing.T) {
 			t.Fatal("changed evidence reused approval")
 		}
 	}
-	h.facts["calls"] = [][]driver.Value{}
+	h.facts["calls"] = [][]any{}
 	before := bind(names)
 	g.manifest = "empty revision"
 	if bind(names) == before {
@@ -143,11 +142,11 @@ func TestApprovalExecutionScope(t *testing.T) {
 
 func TestApprovedScalarUpdate(t *testing.T) {
 	h := graphHost(t)
-	h.facts["definitions"] = [][]driver.Value{
+	h.facts["definitions"] = [][]any{
 		{"caller", "Caller", "src.Caller", "function", "source.go", int64(2), int64(6), "go"},
 		{"next", "Updated", "src.Updated", "function", "source.go", int64(3), int64(6), "go"},
 	}
-	h.facts["coverage"] = [][]driver.Value{{"source.go", "definitions", int64(1), int64(2), int64(0)}}
+	h.facts["coverage"] = [][]any{{"source.go", "definitions", int64(1), int64(2), int64(0)}}
 	invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE names(value TEXT);INSERT INTO names VALUES ('original')")
 	const q = "SELECT name FROM definitions WHERE name!='Caller' ORDER BY name LIMIT 1"
 	invoke(t, h, "read", 0, "Updated\n", mainPath, q)
@@ -195,17 +194,17 @@ func TestReviewEffects(t *testing.T) {
 // provenance order. Both the current write and a TEMP prefix use this mix.
 func TestApprovalSavedAndCurrent(t *testing.T) {
 	h := graphHost(t)
-	h.facts["definitions"] = [][]driver.Value{
+	h.facts["definitions"] = [][]any{
 		{"old", "Previous", "src.Previous", "function", "source.go", int64(2), int64(6), "go"},
 	}
-	h.facts["coverage"] = [][]driver.Value{{"source.go", "definitions", int64(1), int64(1), int64(0)}}
+	h.facts["coverage"] = [][]any{{"source.go", "definitions", int64(1), int64(1), int64(0)}}
 	invoke(t, h, "initial", 0, "", mainPath, "CREATE TABLE names AS SELECT name AS value FROM definitions")
 	g := &approvalGraph{h, "", "inventory"}
 	read := func(token, name, prefix string) Write {
 		t.Helper()
 		g.token = token
 		h.facts["snapshot"][0][1] = token
-		h.facts["definitions"][0] = []driver.Value{token, name, "src." + name, "function", "source.go", int64(2), int64(6), "go"}
+		h.facts["definitions"][0] = []any{token, name, "src." + name, "function", "source.go", int64(2), int64(6), "go"}
 		var got Write
 		stop := errors.New("review required")
 		const update = "UPDATE names SET value=(SELECT name FROM definitions WHERE name!='Caller' ORDER BY name LIMIT 1)"

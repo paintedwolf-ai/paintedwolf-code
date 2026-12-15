@@ -8,9 +8,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/graph"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
-	"github.com/lycaon/lycaon/internal/howlparse"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -100,7 +100,7 @@ func scopedSource(t *testing.T, root string, tc tools.ToolContext) (*DatabaseVie
 		return disk.Content, disk.Close, err
 	}}
 	cache := graph.NewCacheWithBudget(projectpaths.DatabaseBudget{Memory: m})
-	src := graph.NewSourceWithBudget(cache, v, howlparse.New(), projectpaths.DatabaseBudget{Memory: m})
+	src := graph.NewSourceWithBudget(cache, v, sourceparse.New(), projectpaths.DatabaseBudget{Memory: m})
 	t.Cleanup(func() {
 		src.Close()
 		v.Close()

@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"database/sql/driver"
 	"fmt"
 	"io"
 	"strings"
@@ -121,7 +120,7 @@ func TestColumnAuthority(t *testing.T) {
 	objects, err := schema.Objects()
 	testutil.FailErr(t, "objects", err)
 	h.facts["coverage"][0][2] = int64(0)
-	h.facts["diagnostics"] = [][]driver.Value{{"unknown_result_use", "analysis", "calls", "python", "a.py", int64(3), int64(1), "s", nil}}
+	h.facts["diagnostics"] = [][]any{{"unknown_result_use", "analysis", "calls", "python", "a.py", int64(3), int64(1), "s", nil}}
 	h.facts["calls"][0][4] = nil
 	h.facts["calls"][0][9] = "unknown"
 	s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h, OperationID: "columns", Stdout: io.Discard, Stderr: io.Discard}, mainPath, false)

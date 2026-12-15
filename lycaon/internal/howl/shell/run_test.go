@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"database/sql/driver"
 	"errors"
 	"fmt"
 	"io"
@@ -24,7 +23,7 @@ func invoke(t *testing.T, h *testHost, id string, status int, want string, args 
 }
 func graphHost(t *testing.T) *testHost {
 	h := fixtureHost(t)
-	h.facts = map[string][][]driver.Value{
+	h.facts = map[string][][]any{
 		"snapshot": {{int64(1), "pinned", "root"}},
 		"calls":    {{"x", "work", "a.py", int64(3), int64(0), "s", "x", "w", int64(1), "discarded", "python"}},
 		"coverage": {{"a.py", "calls", int64(1), int64(1), int64(0)}},

@@ -3,14 +3,13 @@ package shell
 import (
 	"bytes"
 	"context"
-	"database/sql/driver"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -22,12 +21,12 @@ type testHost struct {
 	holds   int
 	bytes   int64
 	loads   int
-	facts   map[string][][]driver.Value
+	facts   map[string][][]any
 }
 
 func fixtureHost(t *testing.T) *testHost {
 	t.Helper()
-	h := &testHost{ready: map[string]bool{}, dir: t.TempDir(), roots: map[string]string{"/db/one.db": "rootA", "/db/peer.db": "rootB"}, blocked: map[string]bool{}, facts: map[string][][]driver.Value{}}
+	h := &testHost{ready: map[string]bool{}, dir: t.TempDir(), roots: map[string]string{"/db/one.db": "rootA", "/db/peer.db": "rootB"}, blocked: map[string]bool{}, facts: map[string][][]any{}}
 	t.Cleanup(func() {
 		if h.holds != 0 || h.bytes != 0 {
 			t.Errorf("leaked leases %d bytes %d", h.holds, h.bytes)

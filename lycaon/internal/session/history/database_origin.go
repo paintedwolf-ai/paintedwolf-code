@@ -3,7 +3,7 @@ package history
 import (
 	"context"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 

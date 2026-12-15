@@ -2,7 +2,6 @@ package portablepython_test
 
 import (
 	"context"
-	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,12 +11,12 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -65,7 +64,7 @@ func (a *guestAuthority) Open(ctx context.Context, operand string, ro bool) (*sh
 }
 func (a *guestAuthority) Load(ctx context.Context, names []string) (relation.Snapshot, error) {
 	a.loaded.Store(true)
-	return relation.Snapshot{ID: "epoch", Tables: map[string][][]driver.Value{
+	return relation.Snapshot{ID: "epoch", Tables: map[string][][]any{
 		"snapshot": {{int64(1), "epoch", "visible"}},
 		"calls":    {{"main", "parse", "src.py", int64(7), int64(1), "site", "caller", "target", int64(4), "returned", "python"}},
 		"coverage": {{"src.py", "calls", int64(1), int64(1), int64(0)}},

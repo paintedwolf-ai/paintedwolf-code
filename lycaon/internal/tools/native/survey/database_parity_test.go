@@ -9,9 +9,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/graph"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
-	"github.com/lycaon/lycaon/internal/howlparse"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
@@ -52,7 +52,7 @@ func TestDatabaseScopedRelationParity(t *testing.T) {
 	view, disk, authority := scopedSource(t, root, tc)
 	cache := graph.NewCacheWithBudget(nil)
 	defer cache.Close()
-	memory := graph.NewSourceWithBudget(cache, memorySource{view.Identity(), content}, howlparse.New(), nil)
+	memory := graph.NewSourceWithBudget(cache, memorySource{view.Identity(), content}, sourceparse.New(), nil)
 	defer memory.Close()
 	for i, tables := range [][]string{{"files", "definitions"}, {"nodes", "calls", "refs", "imports", "edges", "arguments", "parameters", "returns"}, {"calls", "nodes"}} {
 		expected, err := memory.Load(t.Context(), tables)
@@ -95,7 +95,7 @@ func TestDraftDependencyRebindsAfterMissAndEviction(t *testing.T) {
 			docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{}}
 			tc.Source.EditorDocuments = docs
 			blank, _, _ := scopedSource(t, root, tc)
-			p := howlparse.New()
+			p := sourceparse.New()
 			cache := graph.NewCacheWithBudget(nil)
 			defer func() { cache.Close() }()
 			const valid = "def price(n): return n+1\n"
@@ -138,7 +138,7 @@ func TestDraftDependencyRebindsAfterMissAndEviction(t *testing.T) {
 				view.Close()
 				testutil.FailErr(t, "load draft", err)
 				fresh := graph.NewCacheWithBudget(nil)
-				reference := graph.NewSourceWithBudget(fresh, memorySource{view.Identity(), content}, howlparse.New(), nil)
+				reference := graph.NewSourceWithBudget(fresh, memorySource{view.Identity(), content}, sourceparse.New(), nil)
 				expected, err := reference.Load(t.Context(), []string{"calls"})
 				reference.Close()
 				fresh.Close()

@@ -3,12 +3,12 @@ package toolhost
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/howlparse"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -63,7 +63,7 @@ func PersonDatabaseReviews(ctx context.Context, tc tools.ToolContext, entry work
 	if revisions.Memory == nil || revisions.Boundary == nil || snapshot == "" || tc.Source.AskMode || tc.Source.ReadOnly {
 		return nil, workspace.ErrUnavailable
 	}
-	broker, err := databaseBroker(tc, revisions.Boundary, nil, revisions.Memory, tc.Host.Databases, howlparse.New(), projectpaths.DatabaseBudget{Memory: revisions.Memory}, snapshot, false)
+	broker, err := databaseBroker(tc, revisions.Boundary, nil, revisions.Memory, tc.Host.Databases, sourceparse.New(), projectpaths.DatabaseBudget{Memory: revisions.Memory}, snapshot, false)
 	if err != nil {
 		return nil, err
 	}

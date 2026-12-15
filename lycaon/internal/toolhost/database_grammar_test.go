@@ -9,9 +9,9 @@ import (
 
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howlparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )

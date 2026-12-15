@@ -2,13 +2,12 @@ package shell
 
 import (
 	"context"
-	"database/sql/driver"
 	"errors"
 	"reflect"
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -218,7 +217,7 @@ func (p *pathHost) Open(ctx context.Context, operand string, ro bool) (*Lease, e
 }
 func (p *pathHost) LoadPath(ctx context.Context, tables []string, path string) (relation.Snapshot, error) {
 	p.paths = append(p.paths, path)
-	selected := map[string][][]driver.Value{"snapshot": p.facts["snapshot"], "coverage": p.facts["coverage"], "files": {}}
+	selected := map[string][][]any{"snapshot": p.facts["snapshot"], "coverage": p.facts["coverage"], "files": {}}
 	for _, r := range p.facts["files"] {
 		if r[0] == path {
 			selected["files"] = append(selected["files"], r)
@@ -228,8 +227,8 @@ func (p *pathHost) LoadPath(ctx context.Context, tables []string, path string) (
 }
 func TestProvenPathDemandIsolation(t *testing.T) {
 	h := &pathHost{testHost: graphHost(t)}
-	h.facts["files"] = [][]driver.Value{{"a", "go", "1"}, {"A", "go", "2"}}
-	h.facts["coverage"] = [][]driver.Value{{"a", "files", int64(1), int64(1), int64(0)}, {"A", "files", int64(1), int64(1), int64(0)}}
+	h.facts["files"] = [][]any{{"a", "go", "1"}, {"A", "go", "2"}}
+	h.facts["coverage"] = [][]any{{"a", "files", int64(1), int64(1), int64(0)}, {"A", "files", int64(1), int64(1), int64(0)}}
 	r, err := OpenReader(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
 	testutil.FailErr(t, "open reader", err)
 	defer r.Close()
@@ -270,7 +269,7 @@ func TestProvenPathDemandIsolation(t *testing.T) {
 
 func (p *pathHost) LoadCallee(ctx context.Context, tables []string, callee string) (relation.Snapshot, error) {
 	p.paths = append(p.paths, callee)
-	selected := map[string][][]driver.Value{"snapshot": p.facts["snapshot"], "coverage": p.facts["coverage"], "calls": {}}
+	selected := map[string][][]any{"snapshot": p.facts["snapshot"], "coverage": p.facts["coverage"], "calls": {}}
 	for _, r := range p.facts["calls"] {
 		if r[1] == callee {
 			selected["calls"] = append(selected["calls"], r)

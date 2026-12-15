@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Work separates graph preparation from rows processed by SQLite.
