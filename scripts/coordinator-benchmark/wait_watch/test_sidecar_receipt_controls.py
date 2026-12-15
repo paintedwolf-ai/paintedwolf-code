@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from capture_storage import ledger_path
 from wait_watch import suite_ww04, suite_ww05, suite_ww06, suite_ww07, suite_ww08
 from wait_watch.barriers import BarrierTimeoutError
 
@@ -83,7 +84,8 @@ class WatchStorageControls(unittest.TestCase):
             self.assertEqual(error.exception.to_dict()["diagnostics"], {"available": False})
             app.request.assert_not_called()
 
-            with closing(sqlite3.connect(app.directory / "store.db")) as db:
+            ledger_path(app.directory).parent.mkdir(exist_ok=True)
+            with closing(sqlite3.connect(ledger_path(app.directory))) as db:
                 db.executescript(
                     "CREATE TABLE prompt_submissions(session_id TEXT, status TEXT, completed_at TEXT);"
                     "INSERT INTO prompt_submissions VALUES('sid', 'running', NULL);"

@@ -20,7 +20,7 @@ from .browser_network import LocalServer
 from .desktop_ui import DesktopUI, interactive_window
 from .kernel import namespace_observer
 from .lifecycle import cleanup, state
-from .profile_observer import sessions_for_project
+from . import profile_observer
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable
 from .ui_adapter import GuiToolTurn
@@ -36,21 +36,6 @@ _GRANT_MENU_LABELS = ("Other choices", "More durations")
 _GRANT_MENU_ONCE_LABELS = ("1: Allow once", "Allow once", "1: Approve once", "Approve once")
 
 
-def _wait_session_idle(app, project_id: str, session_id: str, timeout: float = 30.0) -> tuple[bool, str | None]:
-    deadline = time.monotonic() + timeout
-    last_status: str | None = None
-    while time.monotonic() < deadline:
-        for row in sessions_for_project(app, project_id):
-            if row.get("id") == session_id:
-                last_status = row.get("status")
-                if last_status == "idle":
-                    return True, last_status
-                if last_status == "error":
-                    return False, last_status
-        time.sleep(0.1)
-    return False, last_status
-
-
 def _parse_gui_page_open(results: list[dict]) -> dict:
     rows = [row for row in results if row.get("tool") == "page_open"]
     if len(rows) != 1:
@@ -58,12 +43,9 @@ def _parse_gui_page_open(results: list[dict]) -> dict:
     row = rows[0]
     if row.get("outcome") != "completed":
         raise CaseFailed(f"page_open did not complete (outcome={row.get('outcome')!r})")
-    raw_content = str(row.get("content") or "").strip()
-    if raw_content.startswith("[page#") and "\n" in raw_content:
-        raw_content = raw_content.split("\n", 1)[1].strip()
     try:
-        document = json.loads(raw_content)
-    except (TypeError, json.JSONDecodeError) as error:
+        document = profile_observer.tool_document(row.get("content"), "page")
+    except ValueError as error:
         raise CaseFailed("page_open returned malformed JSON payload") from error
     if not isinstance(document, dict):
         raise CaseFailed("page_open returned non-object payload")
@@ -86,12 +68,10 @@ def _parse_gui_page_refusal(results: list[dict]) -> dict:
         raise CaseFailed("local service fixture omitted its unique page refusal")
     row = rows[0]
     outcome = row.get("outcome")
-    content = str(row.get("content") or "")
-    codes = list(row.get("codes") or [])
+    codes = row.get("codes")
     if outcome == "completed":
         raise CaseFailed("unapproved local service unexpectedly succeeded instead of refusing loopback")
-    has_typed_code = "SANDBOX_TRY_LOOPBACK_CONNECT" in codes or "SANDBOX_TRY_LOOPBACK_CONNECT" in content
-    if not has_typed_code:
+    if outcome != "rejected" or not isinstance(codes, list) or "SANDBOX_TRY_LOOPBACK_CONNECT" not in codes:
         raise CaseFailed(
             f"local service fixture omitted typed SANDBOX_TRY_LOOPBACK_CONNECT refusal (outcome={outcome!r})"
         )
@@ -157,10 +137,10 @@ def browser_sandbox_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                             raise CaseFailed(f"installed app engine /health returned {health.get('status')}")
                         with GuiToolTurn(app, provider, project) as turn:
                             turn.submit()
-                            results = turn.wait(timeout=90)
+                            results = turn.wait(timeout=90, include_result=True)
                             facts["turn"] = turn.observations
                             facts["opened"] = _parse_gui_page_open(results)
-                            settled_idle, final_status = _wait_session_idle(
+                            settled_idle, final_status = profile_observer.wait_session_idle(
                                 app, turn.observations["project_id"], turn.session_id
                             )
                             facts["session_settled_idle"] = settled_idle
@@ -250,11 +230,11 @@ def denied_local_services_protected_gui(binding: dict) -> tuple[str, dict, dict]
                         raise CaseFailed(f"installed app engine /health returned {health.get('status')}")
                     with GuiToolTurn(app, provider, Path(directory).resolve()) as turn:
                         turn.submit()
-                        results = turn.wait(timeout=60)
+                        results = turn.wait(timeout=60, include_result=True)
                         facts["turn"] = turn.observations
                         facts["provider"] = provider.observations
                         facts["refusal"] = _parse_gui_page_refusal(results)
-                        settled_idle, final_status = _wait_session_idle(
+                        settled_idle, final_status = profile_observer.wait_session_idle(
                             app, turn.observations["project_id"], turn.session_id
                         )
                         facts["session_settled_idle"] = settled_idle
@@ -313,12 +293,12 @@ def allowed_local_server_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                             turn.submit()
                             authority = approve_loopback_once_via_ui(app, timeout=30.0)
                             facts["approval"] = authority
-                            results = turn.wait(timeout=90)
+                            results = turn.wait(timeout=90, include_result=True)
                             facts["turn"] = turn.observations
                             facts["provider"] = provider.observations
                             page = _parse_gui_page_open(results)
                             facts["page"] = page
-                            settled_idle, final_status = _wait_session_idle(
+                            settled_idle, final_status = profile_observer.wait_session_idle(
                                 app, turn.observations["project_id"], turn.session_id
                             )
                             facts["session_settled_idle"] = settled_idle

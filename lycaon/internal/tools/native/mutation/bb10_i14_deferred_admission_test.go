@@ -220,26 +220,17 @@ func TestBB10I14DeferredAdmissionNamesSameResource(t *testing.T) {
 			f := i14DeferredFixture(t, barrier, &launches)
 			testutil.FailErr(t, "seed plain.txt", os.WriteFile(filepath.Join(f.Dir, "plain.txt"), []byte("hello\n"), 0o600))
 
-			type callResult struct {
-				raw string
-				err error
-			}
-			done := make(chan callResult, 1)
-			go func() {
-				raw, err := f.Call(t, t.Context(), tc.script)
-				done <- callResult{raw: raw, err: err}
-			}()
-
+			done := f.StartCall(t, tc.script)
 			release := sync.OnceFunc(func() { close(barrier.release) })
 			defer release()
-			<-barrier.entered
+			programtest.BeforeReturn(t, done, "the observation window opens", barrier.entered)
 			tempPath := findSingleTempFile(t, enginepaths.ProgramTempUnder(f.ScratchDir))
 			tc.mutateAtWait(t, tempPath)
 			release()
 
-			res := <-done
-			testutil.FailErr(t, "run "+tc.name, res.err)
-			outcome := decodeMutationOutcome(t, res.raw)
+			raw, err := done.Result(t)
+			testutil.FailErr(t, "run "+tc.name, err)
+			outcome := decodeMutationOutcome(t, raw)
 			if tc.wantRefusal != "" {
 				if outcome.Refusal == nil || outcome.Refusal.Code != tc.wantRefusal || outcome.Stdout != "" {
 					t.Fatalf("%s: outcome=%+v refusal=%+v, want %s", tc.name, outcome, outcome.Refusal, tc.wantRefusal)

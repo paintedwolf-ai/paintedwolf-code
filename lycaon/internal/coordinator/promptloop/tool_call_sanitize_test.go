@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -22,13 +23,12 @@ func TestSanitizeToolCallsForExecutionDropsEmptyArgPhantom(t *testing.T) {
 		Name: "task",
 		Args: taskCallArgs("implementer", "work"),
 	}
+	metadata := map[string]any{"provider": map[string]any{"opaque": "from-phantom"}}
 	phantom := api.ToolCall{
-		ID:   "call_phantom",
-		Name: "task",
-		Args: nil,
-		ExtraContent: map[string]any{
-			"google": map[string]any{"thought_signature": "sig-from-phantom"},
-		},
+		ID:           "call_phantom",
+		Name:         "task",
+		Args:         nil,
+		ExtraContent: metadata,
 	}
 
 	got := sanitizeToolCallsForExecution([]api.ToolCall{valid, phantom})
@@ -38,8 +38,40 @@ func TestSanitizeToolCallsForExecutionDropsEmptyArgPhantom(t *testing.T) {
 	if got[0].ID != valid.ID {
 		t.Fatalf("kept call id = %q want %q", got[0].ID, valid.ID)
 	}
-	if toolCallThoughtSignature(got[0]) != "sig-from-phantom" {
-		t.Fatalf("thought_signature = %q want sig migrated from phantom", toolCallThoughtSignature(got[0]))
+	if !reflect.DeepEqual(got[0].ExtraContent, metadata) {
+		t.Fatalf("kept call metadata = %v, want the dropped call's %v", got[0].ExtraContent, metadata)
+	}
+}
+
+// A kept call takes each metadata key it lacks from dropped calls, at every
+// depth, and keeps every value it already holds.
+func TestSanitizeToolCallsCarryDroppedMetadataKeys(t *testing.T) {
+	dropped := map[string]any{"vendor": map[string]any{"signature": "dropped", "extra": "dropped"}, "other": "dropped"}
+	for _, tc := range []struct {
+		kept, want map[string]any
+	}{
+		{kept: nil, want: dropped},
+		{
+			kept: map[string]any{"vendor": map[string]any{"extra": "kept"}},
+			want: map[string]any{"vendor": map[string]any{"signature": "dropped", "extra": "kept"}, "other": "dropped"},
+		},
+		{
+			kept: map[string]any{"vendor": map[string]any{"signature": "kept"}, "other": "kept"},
+			want: map[string]any{"vendor": map[string]any{"signature": "kept", "extra": "dropped"}, "other": "kept"},
+		},
+	} {
+		valid := api.ToolCall{ID: "valid", Name: "task", Args: taskCallArgs("implementer", "work"), ExtraContent: tc.kept}
+		phantom := api.ToolCall{ID: "phantom", Name: "task", ExtraContent: dropped}
+		got := sanitizeToolCallsForExecution([]api.ToolCall{valid, phantom})
+		if len(got) != 1 {
+			t.Fatalf("calls = %d want 1", len(got))
+		}
+		if !reflect.DeepEqual(got[0].ExtraContent, tc.want) {
+			t.Fatalf("kept %v: metadata = %v, want %v", tc.kept, got[0].ExtraContent, tc.want)
+		}
+		if vendor, ok := tc.kept["vendor"].(map[string]any); ok && len(vendor) != 1 {
+			t.Fatal("carrying metadata mutated the caller's call")
+		}
 	}
 }
 

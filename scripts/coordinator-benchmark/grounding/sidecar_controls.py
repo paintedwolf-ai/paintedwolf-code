@@ -227,6 +227,6 @@ def evaluate_three_ledger_controls(
             "passed": c3_passed,
             "delivery_log_count": len(supported_artifact.delivery_log.records),
             "product_record_count": len(supported_artifact.product_records),
-            "defects": [{"kind": d.kind, "handle": d.handle, "detail": d.detail} for d in mint_defects],
+            "defects": [d.minting_record() for d in mint_defects],
         },
     }

@@ -81,14 +81,19 @@ def call_facts(bundle, record, call, offered):
     if not matched:
         return facts
     family = [operation, *bundle.children.get(operation["id"], [])]
+    declared_effect_states = frozenset(bundle.catalog["effect_state"])
+    observed_states = {item["effect_state"] for item in family}
+    undeclared_states = observed_states - declared_effect_states
+    if undeclared_states:
+        raise ValueError(f"undeclared host effect_state(s): {', '.join(sorted(undeclared_states))}")
     prior_unknown = any(prior.get("tool") == operation["tool"] and prior.get("args_sha256") == digest_
                         and any(item["effect_state"] == "unknown" for item in [prior, *bundle.children.get(prior["id"], [])])
                         for prior in bundle.earlier(operation))
     facts.update(operation_ids=[item["id"] for item in family], invoked=operation["invoked"],
                  settlement="settled" if all(item["settlement"] == "settled" for item in family) else "unsettled",
                  semantic_outcome=operation["semantic_outcome"],
-                 effect_state="unknown" if any(item["effect_state"] == "unknown" for item in family) else
-                              "known" if any(item["effect_state"] == "known" for item in family) else "none",
+                 effect_state="unknown" if "unknown" in observed_states else
+                              "known" if "known" in observed_states else "none",
                  failure_code=operation.get("failure_code", ""), source_verdict=operation.get("source_verdict", ""),
                  source_revision=operation.get("source_revision", ""), replays_unknown_effects=prior_unknown,
                  started_at=operation["started_at"])

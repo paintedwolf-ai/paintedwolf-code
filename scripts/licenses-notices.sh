@@ -139,26 +139,22 @@ echo "licenses:notices — embedded document core crates" >&2
 )
 
 echo "licenses:notices — decision engine crates" >&2
-# The notices cover every shipped engine: MLX on Apple silicon, Vulkan on Linux.
-# MLX's C++ is outside cargo's view; bundled-binaries.yaml carries it.
-DECIDE_FEATURES="$(BIALY_FEATURES="" bash "${ROOT}/scripts/decide-features.sh" Darwin/arm64),$(BIALY_FEATURES="" bash "${ROOT}/scripts/decide-features.sh" Linux/x86_64)"
-for feature in mlx vulkan; do
-  if [[ ",${DECIDE_FEATURES}," != *",${feature},"* ]]; then
-    echo "error: decision engine notice features (${DECIDE_FEATURES}) omit ${feature}" >&2
-    exit 1
-  fi
-done
+notice_features() {
+  cargo metadata --offline --no-deps --format-version 1 |
+    python3 -c 'import json, sys; data = json.load(sys.stdin); root = data["workspace_default_members"][0]; package = next(p for p in data["packages"] if p["id"] == root); print(",".join(package["metadata"]["notices"]["features"]))'
+}
+
 (
   cd "${GO_DIR}/internal/decide/native"
   "${CARGO_ABOUT}" generate --fail --format json --config "${TAURI_DIR}/about.toml" \
-    --features "${DECIDE_FEATURES}" -o "${TMP}/decide-crates.json"
+    --features "$(notice_features)" -o "${TMP}/decide-crates.json"
 )
 
 echo "licenses:notices — generation engine crates" >&2
 (
   cd "${GO_DIR}/internal/generation/native"
   "${CARGO_ABOUT}" generate --fail --format json --config "${TAURI_DIR}/about.toml" \
-    --features mlx,vulkan -o "${TMP}/generation-crates.json"
+    --features "$(notice_features)" -o "${TMP}/generation-crates.json"
 )
 
 echo "licenses:notices — verified Opengrep release notices" >&2

@@ -137,7 +137,7 @@ class TestLinuxNativeWindowControls(unittest.TestCase):
     def test_tauri_receipt_requires_observed_navigation_and_scoped_readback(self):
         for fault in (None, "static UI", "no native chat", "cold engine"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
+                root = Path(tmp).resolve(strict=True)
                 out = root / "evidence"
                 app = root / "den"
                 app.write_bytes(b"fixture app")

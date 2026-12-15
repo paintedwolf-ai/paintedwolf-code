@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
@@ -40,21 +41,23 @@ type SessionInfo struct {
 	ID                string
 	PriorContinuation *messageview.Continuation
 	// AgentType and ParentSessionID attribute worker summaries to their chat.
-	AgentType            string
-	ParentSessionID      string
-	ProjectID            string
-	ProjectDir           string
-	SettingsRoots        []string
-	HostDataDir          string
-	MaxToolSpillBytes    int
-	Posture              api.SessionPosture
-	CompactionGeneration int
-	WorkingSetStartOrd   int64 // first ordinal excluded from summary pages
-	Model                string
-	ProviderID           string
-	LatestUserRequestID  string
-	CurrentRequest       *api.Message
-	Attempts             messageview.CompactionAttemptStore
+	AgentType              string
+	ParentSessionID        string
+	ProjectID              string
+	ProjectDir             string
+	SettingsRoots          []string
+	HostDataDir            string
+	MaxToolSpillBytes      int
+	Posture                api.SessionPosture
+	CompactionGeneration   int
+	WorkingSetStartOrd     int64 // first ordinal excluded from summary pages
+	Model                  string
+	ProviderID             string
+	ModelIDNamespace       providerkind.ModelIDNamespace
+	ProviderNamespaceKnown bool
+	LatestUserRequestID    string
+	CurrentRequest         *api.Message
+	Attempts               messageview.CompactionAttemptStore
 	// RecallAvailable permits recall instructions in the continuation record.
 	RecallAvailable  bool
 	ChunkProjections messageview.ChunkProjectionStore

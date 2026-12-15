@@ -56,6 +56,21 @@ class DocumentFixture(unittest.TestCase):
 
 class DistributionDocumentTests(DocumentFixture):
 
+    def test_distribution_records_reject_missing_and_undeclared_fields(self):
+        document = self.construct()
+        for record in (document, document["source"], document["nix"]["source"], *document["platforms"].values()):
+            for field in tuple(record):
+                with self.subTest(missing=field):
+                    value = record.pop(field)
+                    with self.assertRaises(ValueError):
+                        validate(document)
+                    record[field] = value
+            record["future_extension"] = True
+            with self.assertRaises(ValueError):
+                validate(document)
+            del record["future_extension"]
+        validate(document)
+
     def test_constructor_retains_actual_final_bytes_and_separate_updater_identity(self):
         observed = []
         result = self.construct(lambda binding: observed.append(binding) or True)

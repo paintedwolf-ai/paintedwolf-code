@@ -6,8 +6,11 @@ package actioncard
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/ingestion"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -35,6 +38,8 @@ type Parts struct {
 	Opener    *api.ActionOpener
 	FoldKey   string
 	OmitTook  bool
+	// A successful observation of a session does not complete that session.
+	RequireStatedResult bool
 }
 
 // presenter adds one family's facts, preview, opener and fold to the facts
@@ -49,16 +54,13 @@ func register(p presenter, tools ...string) {
 	}
 }
 
-// mcpToolPrefix starts every MCP provider tool's qualified name.
-const mcpToolPrefix = "mcp_"
-
 // labelFor is the card's name. Worker tools have none until the presentation
 // catalog assigns one.
 func labelFor(tool string) string {
 	if label := toolpresentation.Label(tool); label != "" {
 		return label
 	}
-	if strings.HasPrefix(tool, mcpToolPrefix) {
+	if ingestion.IsMCPToolName(tool) {
 		return "Use MCP tool"
 	}
 	return ""
@@ -72,7 +74,7 @@ func ForCall(call api.ToolCall, argMarks ...api.RedactedSpan) *api.ActionDescrip
 	if label == "" || isCommandTool(call.Name) {
 		return nil
 	}
-	if call.Name == "python" {
+	if toolcontract.IsClass(call.Name, toolcontract.ClassPythonExecution) {
 		label = PythonTitle(call.Args, len(argMarks) > 0)
 	}
 	rowTarget, ran, noun := "", "", nounFor(call.Name)
@@ -98,13 +100,13 @@ func ForResult(in ResultInput) *api.ActionDescriptor {
 	result := in.Result
 	commandMarks := in.Marks
 	label := cmp.Or(in.Label, labelFor(result.Tool))
-	if label == "" && in.CallOrigin == api.MessageOriginHost && result.Tool == "task" {
+	if label == "" && in.CallOrigin == api.MessageOriginHost && toolcontract.IsClass(result.Tool, toolcontract.ClassTaskDispatch) {
 		label = "Worker finished"
 	}
 	if label == "" || (result.CommandProgram != nil && len(result.CommandProgram.Activities) > 0) {
 		return nil
 	}
-	if result.Tool == "python" {
+	if toolcontract.IsClass(result.Tool, toolcontract.ClassPythonExecution) {
 		label = PythonTitle(result.ToolArgs, len(commandMarks) > 0)
 	}
 	var parts Parts
@@ -115,7 +117,17 @@ func ForResult(in ResultInput) *api.ActionDescriptor {
 		label = parts.Label
 	}
 	facts := append(append(parts.Facts, result.CardFacts...), typedFacts(result)...)
-	facts = append(facts, statusFacts(result, facts)...)
+	if parts.RequireStatedResult {
+		status := resultStatus(result)
+		settled := status == statusDone && (result.Outcome == "" || result.Outcome == api.ToolResultOutcomeCompleted) &&
+			(result.Invocation == nil || result.Invocation.Status == api.InvocationStatusCompleted)
+		if !settled {
+			facts = slices.DeleteFunc(facts, func(f api.ActionFact) bool {
+				return f.Kind == api.ActionFactResult && (status == statusError || f.Outcome == api.ActionResultOutcomeCompleted)
+			})
+		}
+	}
+	facts = append(facts, statusFacts(result, facts, parts.RequireStatedResult)...)
 	if !parts.OmitTook {
 		if took, ok := invocationTook(result.Invocation); ok {
 			facts = append(facts, took)
@@ -156,9 +168,21 @@ const (
 // descriptorStatus follows a program's own state when the result carries one.
 func descriptorStatus(result api.ToolResult) string {
 	if program := result.CommandProgram; program != nil {
-		return activityStatus(program.State)
+		return programStatus(program.State)
 	}
 	return resultStatus(result)
+}
+
+// programStatus reads the program state's declared groups. A state outside
+// the vocabulary is shown as an error, never as done.
+func programStatus(state api.CommandProgramState) string {
+	switch {
+	case state.IsActive():
+		return statusRunning
+	case state.IsUnsuccessful(), !slices.Contains(api.AllCommandProgramStateValues(), state):
+		return statusError
+	}
+	return statusDone
 }
 
 func resultStatus(result api.ToolResult) string {
