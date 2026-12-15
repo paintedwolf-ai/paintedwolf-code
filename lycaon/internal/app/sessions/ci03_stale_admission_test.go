@@ -492,17 +492,47 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 		outside := gitrepo.CanonicalDir(t.TempDir())
 		testutil.FailErr(t, "write outside file", os.WriteFile(filepath.Join(outside, "target.txt"), []byte("x\n"), 0o600))
 		testutil.FailErr(t, "symlink escape dir", os.Symlink(outside, filepath.Join(rootA, "esc")))
-		rootInfo, err := os.Lstat(rootA)
-		testutil.FailErr(t, "lstat rootA", err)
+		anchor := openPinnedRootAnchor(rootA)
+		if anchor == nil {
+			t.Fatal("openPinnedRootAnchor returned nil for live root")
+		}
+		t.Cleanup(anchor.releaseOwner)
 
-		if verifyStructuralIrrelevant(rootA, rootInfo, []string{"esc/target.txt"}) {
+		if verifyStructuralIrrelevant(rootA, nil, []string{"missing.txt"}) {
+			t.Fatal("anchored structural probe accepted nil anchor")
+		}
+		if verifyStructuralIrrelevant(rootA, anchor, []string{"esc/target.txt"}) {
 			t.Fatal("anchored structural probe accepted path through intermediate symlink")
 		}
-		// Replace rootA with a fresh directory (new inode) -> must reject even for ENOENT leaf.
-		testutil.FailErr(t, "remove rootA", os.RemoveAll(rootA))
-		testutil.FailErr(t, "recreate rootA", os.MkdirAll(rootA, 0o755))
-		if verifyStructuralIrrelevant(rootA, rootInfo, []string{"missing.txt"}) {
-			t.Fatal("anchored structural probe accepted ENOENT on replaced root identity")
+		// Control 1 (guaranteed different identity): move old root aside and recreate at rootA.
+		movedAside := filepath.Join(t.TempDir(), "moved-root")
+		testutil.FailErr(t, "rename rootA aside", os.Rename(rootA, movedAside))
+		testutil.FailErr(t, "recreate rootA after rename", os.MkdirAll(rootA, 0o755))
+		if verifyStructuralIrrelevant(rootA, anchor, []string{"missing.txt"}) {
+			t.Fatal("anchored structural probe accepted ENOENT on renamed-and-replaced root")
+		}
+		// Control 2 (delete and immediate recreate while anchor stays live):
+		// pinned anchor keeps the old directory identity alive across deletion.
+		testutil.FailErr(t, "remove movedAside", os.RemoveAll(movedAside))
+		testutil.FailErr(t, "remove replaced rootA", os.RemoveAll(rootA))
+		testutil.FailErr(t, "recreate rootA after delete", os.MkdirAll(rootA, 0o755))
+		if anchor.isClosed() || anchor.refCount() != 1 {
+			t.Fatalf("pinned anchor state = closed:%v refs:%d, want live with 1 ref", anchor.isClosed(), anchor.refCount())
+		}
+		if verifyStructuralIrrelevant(rootA, anchor, []string{"missing.txt"}) {
+			t.Fatal("anchored structural probe accepted ENOENT on deleted-and-recreated root")
+		}
+		// Prove owner retirement waits for an in-flight reader before closing.
+		if !anchor.acquire() {
+			t.Fatal("acquire on live anchor failed")
+		}
+		anchor.releaseOwner()
+		if anchor.isClosed() || anchor.refCount() != 1 {
+			t.Fatalf("anchor closed prematurely while reader held ref: closed=%v refs=%d", anchor.isClosed(), anchor.refCount())
+		}
+		anchor.release()
+		if !anchor.isClosed() || anchor.refCount() != 0 {
+			t.Fatalf("anchor did not close after last reader release: closed=%v refs=%d", anchor.isClosed(), anchor.refCount())
 		}
 	})
 
@@ -575,36 +605,23 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 	})
 
 	t.Run("unlocked-window root replacement rejected", func(t *testing.T) {
-		repochangetest.Acquire(t)
-		restoreDebounce := sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Hour))
-		t.Cleanup(restoreDebounce)
-
-		rootA := gitrepo.CanonicalDir(t.TempDir())
-		testutil.FailErr(t, "write unrelated.txt", os.WriteFile(filepath.Join(rootA, "unrelated.txt"), []byte("x\n"), 0o600))
-		files := setupCI03StaleAdmissionIndex(t, rootA)
-		testutil.FailErr(t, "baseline", awaitCredentials(t.Context(), files))
-
-		var replacedOnce sync.Once
-		files.index.onAfterStructuralProbe = func(string) {
-			replacedOnce.Do(func() {
-				_ = os.RemoveAll(rootA)
-				_ = os.MkdirAll(filepath.Join(rootA, "deep"), 0o755)
-				_ = os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=replaced-root-secret-6611\n"), 0o600)
+		for _, tc := range []ci03RootReplacementCase{
+			{
+				name:        "guaranteed-different-identity-via-rename",
+				deleteFirst: false,
+				secret:      "replaced-root-secret-6611",
+				rotated:     "replaced-root-rotated-6622",
+			},
+			{
+				name:        "delete-and-immediate-recreate-with-live-pin",
+				deleteFirst: true,
+				secret:      "recycled-analog-secret-8833",
+				rotated:     "recycled-analog-rotated-8844",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				runCI03UnlockedRootReplacementControl(t, tc)
 			})
-		}
-		publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
-		assertCI03AwaitBlocksUntilCanceled(t, files, "unlocked-window root replacement")
-		files.index.onAfterStructuralProbe = nil
-		restoreDebounce()
-		testutil.FailErr(t, "re-admit replaced root", awaitCredentials(t.Context(), files))
-		var found bool
-		for _, v := range files.harvest.FileValues("proj-1") {
-			if v.Secret() == "replaced-root-secret-6611" {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatal("secret in replaced root was not harvested after recovery")
 		}
 	})
 
@@ -677,5 +694,174 @@ func assertCI03AwaitBlocksUntilCanceled(t *testing.T, files *credentialFiles, la
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatalf("%s did not observe cancellation within hang guard", label)
+	}
+}
+
+type ci03RootReplacementCase struct {
+	name        string
+	deleteFirst bool
+	secret      string
+	rotated     string
+}
+
+func runCI03UnlockedRootReplacementControl(t *testing.T, tc ci03RootReplacementCase) {
+	t.Helper()
+	repochangetest.Acquire(t)
+	restoreDebounce := sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Hour))
+	t.Cleanup(restoreDebounce)
+
+	rootA := gitrepo.CanonicalDir(t.TempDir())
+	testutil.FailErr(t, "write unrelated.txt", os.WriteFile(filepath.Join(rootA, "unrelated.txt"), []byte("x\n"), 0o600))
+	files := setupCI03StaleAdmissionIndex(t, rootA)
+	testutil.FailErr(t, "baseline", awaitCredentials(t.Context(), files))
+
+	files.index.mu.Lock()
+	origAnchor := files.index.roots[credentialRootKey("proj-1", "r1")].anchor
+	files.index.mu.Unlock()
+	if origAnchor == nil || origAnchor.isClosed() {
+		t.Fatal("baseline root missing live pinned anchor")
+	}
+
+	var replacedOnce sync.Once
+	var replaceErr error
+	var anchorLiveDuringHook atomic.Bool
+	movedAside := filepath.Join(t.TempDir(), "old-root")
+	files.index.onAfterStructuralProbe = func(string) {
+		replacedOnce.Do(func() {
+			if tc.deleteFirst {
+				if err := os.RemoveAll(rootA); err != nil {
+					replaceErr = err
+					return
+				}
+			} else {
+				if err := os.Rename(rootA, movedAside); err != nil {
+					replaceErr = err
+					return
+				}
+			}
+			if err := os.MkdirAll(filepath.Join(rootA, "deep"), 0o755); err != nil {
+				replaceErr = err
+				return
+			}
+			if err := os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET="+tc.secret+"\n"), 0o600); err != nil {
+				replaceErr = err
+				return
+			}
+			anchorLiveDuringHook.Store(!origAnchor.isClosed() && origAnchor.refCount() >= 2)
+		})
+	}
+	publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
+	assertCI03AwaitBlocksUntilCanceled(t, files, "unlocked-window root replacement "+tc.name)
+	testutil.FailErr(t, "replace root setup", replaceErr)
+	if !anchorLiveDuringHook.Load() {
+		t.Fatal("original pinned anchor was not live with an active reader ref during unlocked replacement")
+	}
+
+	files.index.onAfterStructuralProbe = nil
+	restoreDebounce()
+	testutil.FailErr(t, "re-admit replaced root", awaitCredentials(t.Context(), files))
+	if !origAnchor.isClosed() || origAnchor.refCount() != 0 {
+		t.Fatalf("retired original anchor not closed after replacement: closed=%v refs=%d", origAnchor.isClosed(), origAnchor.refCount())
+	}
+	files.index.mu.Lock()
+	newAnchor := files.index.roots[credentialRootKey("proj-1", "r1")].anchor
+	files.index.mu.Unlock()
+	if newAnchor == nil || newAnchor == origAnchor || newAnchor.isClosed() {
+		t.Fatal("replacement root did not acquire a distinct live pinned anchor")
+	}
+	if !harvestContainsSecret(files, "proj-1", tc.secret) {
+		t.Fatalf("secret %q in replaced root was not harvested after recovery", tc.secret)
+	}
+
+	// Prove a subsequent rotation on the replacement root is observed and harvested.
+	testutil.FailErr(t, "rotate replacement root secret", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET="+tc.rotated+"\n"), 0o600))
+	publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent)
+	testutil.FailErr(t, "await replacement root rotation", awaitCredentials(t.Context(), files))
+	if !harvestContainsSecret(files, "proj-1", tc.rotated) {
+		t.Fatalf("rotated secret %q on replacement root was not harvested", tc.rotated)
+	}
+
+	// Prove ForgetProject and index close release anchors deterministically.
+	testutil.FailErr(t, "forget project", files.ForgetProject(t.Context(), "proj-1"))
+	if !newAnchor.isClosed() || newAnchor.refCount() != 0 {
+		t.Fatalf("replacement anchor not closed after ForgetProject: closed=%v refs=%d", newAnchor.isClosed(), newAnchor.refCount())
+	}
+}
+
+func harvestContainsSecret(files *credentialFiles, projectID, secret string) bool {
+	for _, v := range files.harvest.FileValues(projectID) {
+		if v.Secret() == secret {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCI03PinnedRootReplacementRealWatcherContinuity(t *testing.T) {
+	repochangetest.Acquire(t)
+	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
+
+	files := credentialFilesFixture(t)
+	attachedRoot := attachCredentialRoot(t, files)
+	root := gitrepo.CanonicalDir(attachedRoot)
+	testutil.FailErr(t, "write initial .env", os.WriteFile(filepath.Join(root, ".env"), []byte("API_SECRET=real-watch-v1-1101\n"), 0o600))
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(ctx))
+	})
+
+	initCtx, initCancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer initCancel()
+	testutil.FailErr(t, "initial baseline await", awaitCredentials(initCtx, files))
+	if !harvestContainsSecret(files, "proj-1", "real-watch-v1-1101") {
+		t.Fatal("initial secret not harvested")
+	}
+
+	files.index.mu.Lock()
+	origAnchor := files.index.roots[credentialRootKey("proj-1", "r1")].anchor
+	files.index.mu.Unlock()
+	if origAnchor == nil || origAnchor.isClosed() {
+		t.Fatal("missing live pinned anchor after baseline")
+	}
+
+	// Delete and immediately recreate the attached root while origAnchor is live.
+	testutil.FailErr(t, "remove attached root", os.RemoveAll(root))
+	testutil.FailErr(t, "recreate attached root", os.MkdirAll(root, 0o755))
+	testutil.FailErr(t, "write replacement secret", os.WriteFile(filepath.Join(root, ".env"), []byte("API_SECRET=real-watch-v2-2202\n"), 0o600))
+
+	// Old watcher bound to the deleted directory cannot report complete coverage
+	// because origAnchor kept the old directory identity pinned.
+	if repochange.CredentialCoverage(attachedRoot).Complete {
+		t.Fatal("watcher bound to deleted root still reported Complete coverage after replacement")
+	}
+	if cur, err := files.Current(t.Context(), "proj-1"); err != nil || cur {
+		t.Fatalf("Current() = (%v, %v), want (false, nil) after root replacement", cur, err)
+	}
+
+	// Re-admission replaces the root generation, rebinds watcher continuity,
+	// closes the retired anchor, and harvests the replacement secret.
+	recCtx, recCancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer recCancel()
+	testutil.FailErr(t, "recover replaced root", awaitCredentials(recCtx, files))
+	if !origAnchor.isClosed() || origAnchor.refCount() != 0 {
+		t.Fatalf("origAnchor not closed after real-watcher recovery: closed=%v refs=%d", origAnchor.isClosed(), origAnchor.refCount())
+	}
+	if !harvestContainsSecret(files, "proj-1", "real-watch-v2-2202") {
+		t.Fatal("replacement root secret not harvested after real-watcher recovery")
+	}
+
+	// Subsequent rotation on the new root is observed and harvested.
+	testutil.FailErr(t, "rotate replacement root .env", os.WriteFile(filepath.Join(root, ".env"), []byte("API_SECRET=real-watch-v3-3303\n"), 0o600))
+	repochange.NotifyCredential(t.Context(), repochange.Event{
+		ProjectDir: attachedRoot, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
+		Changes: []repochange.WorktreeChange{{Path: ".env", Kind: repochange.WorktreeChangeContent}},
+	})
+	rotCtx, rotCancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer rotCancel()
+	testutil.FailErr(t, "await subsequent rotation on replacement root", awaitCredentials(rotCtx, files))
+	if !harvestContainsSecret(files, "proj-1", "real-watch-v3-3303") {
+		t.Fatal("subsequent rotation secret on replacement root not harvested")
 	}
 }

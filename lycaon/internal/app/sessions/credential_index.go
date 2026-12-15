@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -68,7 +67,7 @@ type credentialRootWorkCounts struct {
 type credentialRoot struct {
 	projectID, id, path, label string
 	physicalKey                string
-	fsIdentity                 fs.FileInfo
+	anchor                     *pinnedRootAnchor
 	known                      map[string]bool
 	committedKnown             map[string]struct{}
 
@@ -203,13 +202,18 @@ func (c *credentialFiles) closeCredentialIndex(ctx context.Context) error {
 	err := c.index.work.Wait(ctx)
 	c.index.mu.Lock()
 	var unregs []func()
+	var anchors []*pinnedRootAnchor
 	for _, root := range c.index.roots {
 		if root.unregisterWatch != nil {
 			unregs = append(unregs, root.unregisterWatch)
 			root.unregisterWatch = nil
 		}
+		if root.anchor != nil {
+			anchors = append(anchors, root.anchor)
+		}
 	}
 	c.index.mu.Unlock()
+	releaseOwnerAnchors(anchors)
 	for _, unreg := range unregs {
 		unreg()
 	}
@@ -427,7 +431,7 @@ func (i *credentialIndex) settledFailureLocked(root *credentialRoot, cov repocha
 // Blocked (denied/oversized), unrecovered coverage, and exhausted transient
 // episodes are never reset by normal callers. Requires i.mu.
 func (i *credentialIndex) kickLocked(ctx context.Context, root *credentialRoot, cov repochange.CredentialWatchCoverage) {
-	if root.running || root.withdrawn || !hasValidRootFSIdentity(root.fsIdentity) || i.currentLocked(root, cov) {
+	if root.running || root.withdrawn || !hasValidRootFSIdentity(root.fsIdentity()) || i.currentLocked(root, cov) {
 		return
 	}
 	switch root.failure.kind {
