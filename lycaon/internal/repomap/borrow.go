@@ -19,6 +19,7 @@ const (
 )
 
 type analysisKey struct{}
+type activeHostKey struct{}
 type analysisScope struct {
 	parent                  context.Context
 	mu                      sync.Mutex
@@ -118,11 +119,15 @@ func borrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, scop
 		}
 		return group.borrow(ctx, entry, src, slot, scope, region, visit)
 	}
+	return borrowDirect(ctx, entry, src, scope, region, visit, nil)
+}
+
+func borrowDirect(ctx context.Context, entry grammars.LangEntry, src []byte, scope FactScope, region RegionVisitor, visit func(*gotreesitter.Tree, TreeFacts) error, owner *analysisScope) error {
 	tree, err := tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
 	if err != nil {
 		return err
 	}
-	defer tree.Release()
+	defer owner.release(tree)
 	requested := scope
 	if region != nil {
 		requested = DefinitionFacts
@@ -180,7 +185,7 @@ func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, sr
 	if err := s.parent.Err(); err != nil {
 		return err
 	}
-	if err := w.consume(ctx, entry.Name, slot, scope, region, visit); err != nil {
+	if err := w.consume(context.WithValue(ctx, activeHostKey{}, s), entry.Name, slot, scope, region, visit); err != nil {
 		return err
 	}
 	return s.parent.Err()
@@ -240,15 +245,21 @@ func (s *analysisScope) drop(key borrowKey, w *borrowWork, size int) {
 	w.cancel()
 	<-w.done
 	if w.tree != nil {
-		w.tree.Release()
+		s.release(w.tree)
 	}
 	s.mu.Lock()
-	if w.tree != nil {
-		s.releases++
-	}
 	s.active--
 	s.bytes -= size
 	s.mu.Unlock()
+}
+
+func (s *analysisScope) release(tree *gotreesitter.Tree) {
+	tree.Release()
+	if s != nil {
+		s.mu.Lock()
+		s.releases++
+		s.mu.Unlock()
+	}
 }
 
 func (w *borrowWork) consume(ctx context.Context, name string, slot *taggerSlot, scope FactScope, region RegionVisitor, visit func(*gotreesitter.Tree, TreeFacts) error) error {

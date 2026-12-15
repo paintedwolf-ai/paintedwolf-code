@@ -2,10 +2,11 @@ package repomap
 
 import (
 	"context"
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
-	"strings"
 )
 
 func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language, elem *gotreesitter.Node, src []byte, elemKind string, remaining *int, region RegionVisitor) embeddedAnalysis {
@@ -59,7 +60,7 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 	baseCol := int(rawNode.StartPoint().Column)
 
 	var child TreeFacts
-	err := BorrowFacts(ctx, *entry, embSrc, NavigationFacts, func(tree *gotreesitter.Tree, f TreeFacts) error {
+	err := borrowRegion(ctx, *entry, embSrc, func(tree *gotreesitter.Tree, f TreeFacts) error {
 		child = f
 		if region != nil && f.HasTagger {
 			return region(baseStartByte, baseEndByte, entry.Name, tree, f.clone())
@@ -116,4 +117,23 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 
 func unavailableRegion(lang string, size int) embeddedAnalysis {
 	return embeddedAnalysis{failure: &tsparse.Failure{Reason: "tagger_configuration", Language: lang, SourceBytes: size, Detail: "embedded language analysis unavailable"}}
+}
+
+// A sealed cohort holds its host slot and a stable source copy. Embedded
+// parses are synchronous and non-recursive (CSS/JS/TS/TSX). Borrow its
+// source slice directly: at most one live child per active host and no
+// independent reservation that could starve every host at saturation.
+func borrowRegion(ctx context.Context, entry grammars.LangEntry, src []byte, visit func(*gotreesitter.Tree, TreeFacts) error) error {
+	owner, _ := ctx.Value(activeHostKey{}).(*analysisScope)
+	if owner == nil {
+		return BorrowFacts(ctx, entry, src, NavigationFacts, visit)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	child, cancel := context.WithCancel(owner.parent)
+	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	return borrowDirect(child, entry, src, NavigationFacts, nil, visit, owner)
 }
