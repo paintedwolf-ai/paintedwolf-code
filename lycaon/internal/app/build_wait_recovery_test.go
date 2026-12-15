@@ -702,7 +702,7 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 
 func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t *testing.T) {
 	ctx := t.Context()
-	database := testdbfixture.OpenDB(t)
+	database := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "profile-authz.db"))
 	testdbseed.InsertProject(t, database, "proj-prof")
 	testdbseed.InsertSession(t, database, "sess-coord", "proj-prof")
 
@@ -768,20 +768,24 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 	}
 	_, _, okPreErr := tools.PreflightSaveAs(investigateCtx, coordTC, "recall", "coord_ok.json")
 	testutil.FailErr(t, "coordinator implement_investigate PreflightSaveAs", okPreErr)
-	pubRes, pubErr := coordSvc.Publish(investigateCtx, scratchexport.PublishRequest{
-		SessionID:             "sess-coord",
-		InvocationID:          "inv-coord-ok",
-		ScratchDir:            coordScratch,
-		HostMetaRoot:          coordMeta,
-		RawDest:               "coord_ok.json",
-		AuthorizeScratchWrite: coordTC.Host.AuthorizeScratchWrite,
-		Frame: func(limit int64) ([]byte, scratchexport.FrameMeta, error) {
-			return []byte(`{"ok":true}`), scratchexport.FrameMeta{Format: "json", Complete: true}, nil
+	pubRes, pubErr := coordSvc.Publish(investigateCtx, scratchexport.ServiceRequest{
+		SessionID:      "sess-coord",
+		InvocationID:   "inv-coord-ok",
+		ScratchRoot:    coordScratch,
+		HostMetaRoot:   coordMeta,
+		Destination:    "coord_ok.json",
+		AuthorizeWrite: coordTC.Host.AuthorizeScratchWrite,
+		Frame: func(int64) (scratchexport.FramedPayload, error) {
+			return scratchexport.FramedPayload{
+				Data:     []byte(`{"ok":true}`),
+				Format:   scratchexport.FormatJSON,
+				Complete: true,
+			}, nil
 		},
 	})
 	testutil.FailErr(t, "coordinator implement_investigate Publish", pubErr)
-	if pubRes.Saved.Path != "@scratch/coord_ok.json" {
-		t.Fatalf("unexpected published path: %+v", pubRes.Saved)
+	if pubRes.Path != "@scratch/coord_ok.json" {
+		t.Fatalf("unexpected published path: %+v", pubRes)
 	}
 
 	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-explorer", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
