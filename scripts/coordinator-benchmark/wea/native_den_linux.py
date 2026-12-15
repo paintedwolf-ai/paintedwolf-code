@@ -38,7 +38,13 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from wea.observers import blocked_native_den, read_host_process_table
+from wea.observers import (
+    blocked_native_den,
+    project_atspi_nodes,
+    project_atspi_probe,
+    project_webkit_focus,
+    read_host_process_table,
+)
 from wea.provenance import REPO_ROOT, collect_provenance
 
 _LISTENING_ADDR_RE = re.compile(r"server listening[^\n]*\baddr=(127\.0\.0\.1:\d+)")
@@ -247,33 +253,6 @@ def _serve_seeded_profile(engine: pathlib.Path, config: pathlib.Path, engine_roo
             _stop_owned_process(proc)
 
 
-def _project_webkit_focus(state: Any) -> dict[str, str]:
-    """Keep the element category, never its label, identifier or comparison key."""
-    return {"tagName": state["tagName"]} if isinstance(state, dict) and isinstance(state.get("tagName"), str) else {}
-
-
-def _project_atspi_probe(probe: dict[str, Any]) -> dict[str, Any]:
-    """Return the allowlisted structural AT-SPI probe projection (role and geometry only)."""
-    projected: dict[str, Any] = {
-        "available": bool(probe.get("available")),
-        "observed": bool(probe.get("observed")),
-    }
-    if probe.get("reason") in ("pid_not_in_atspi_desktop", "atspi_unavailable"):
-        projected["reason"] = probe["reason"]
-    if "child_count" in probe:
-        projected["child_count"] = int(probe["child_count"])
-    if "focused_role" in probe:
-        projected["focused_role"] = str(probe["focused_role"])
-    if "focused_center" in probe:
-        raw_center = probe.get("focused_center")
-        projected["focused_center"] = (
-            [int(raw_center[0]), int(raw_center[1])]
-            if isinstance(raw_center, list) and len(raw_center) == 2
-            else None
-        )
-    return projected
-
-
 def _probe_atspi_focus(target_pid: int) -> tuple[dict[str, Any], str]:
     """Observe the owned PID's AT-SPI state, returning (structural_projection, transient_focus_id)."""
     try:
@@ -338,7 +317,7 @@ def _probe_atspi_focus(target_pid: int) -> tuple[dict[str, Any], str]:
 def _probe_atspi(target_pid: int) -> dict[str, Any]:
     """Observe the owned PID's AT-SPI accessibility application and focused object if bus is available."""
     probe, _ = _probe_atspi_focus(target_pid)
-    return _project_atspi_probe(probe)
+    return project_atspi_probe(probe)
 
 
 def _get_x11_window_size(wid: int) -> tuple[int, int]:
@@ -422,25 +401,6 @@ def _advance_layout_choice(target_pid: int, xid: int) -> list[dict[str, Any]]:
     if not next_button.get("invoked") and isinstance(next_button.get("center"), list):
         events.append({"step": "continue_layout_click", **_click_x11_window_point(xid, *next_button["center"])})
     return events
-
-
-def _project_atspi_nodes(nodes: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:
-    """Return a bounded, allowlisted structural projection (role and center geometry only)."""
-    projected: list[dict[str, Any]] = []
-    for node in nodes[:limit]:
-        if not isinstance(node, dict):
-            continue
-        raw_center = node.get("center")
-        center = (
-            [int(raw_center[0]), int(raw_center[1])]
-            if isinstance(raw_center, list) and len(raw_center) == 2
-            else None
-        )
-        projected.append({
-            "role": str(node.get("role") or ""),
-            "center": center,
-        })
-    return projected
 
 
 def _collect_atspi_nodes(target_pid: int, *, max_nodes: int = 300) -> list[dict[str, Any]]:
@@ -955,8 +915,8 @@ def run_linux_native_den(
             "window_title": win_meta.get("title", WINDOW_TITLE),
             "webkit_version": win_meta.get("webkit_version", ""),
             "session_id": session_id,
-            "focus_before": _project_webkit_focus(focus_before),
-            "focus_after": _project_webkit_focus(focus_after),
+            "focus_before": project_webkit_focus(focus_before),
+            "focus_after": project_webkit_focus(focus_after),
             "focus_changed": focus_changed,
             "keyboard_event": key_ev,
             "atspi_observed": atspi,
@@ -1359,15 +1319,15 @@ def run_linux_tauri_native(
             "onboarding_dismiss_events": onboarding_dismiss_events,
             "navigation_events": navigation_events,
             "chat_opened": chat_opened,
-            "atspi_home_nodes": _project_atspi_nodes(atspi_landing_nodes, limit=80),
-            "atspi_chat_nodes": _project_atspi_nodes(atspi_chat_nodes, limit=120),
+            "atspi_home_nodes": project_atspi_nodes(atspi_landing_nodes, limit=80),
+            "atspi_chat_nodes": project_atspi_nodes(atspi_chat_nodes, limit=120),
             "app_alive_after": app_alive_after,
             "keyboard_event": key_ev,
             "keyboard_events": keyboard_events,
-            "atspi_before": _project_atspi_probe(atspi_before),
-            "atspi_after_step1": _project_atspi_probe(atspi_after_step1),
-            "atspi_after": _project_atspi_probe(atspi_after),
-            "atspi_observed": _project_atspi_probe(atspi_after),
+            "atspi_before": project_atspi_probe(atspi_before),
+            "atspi_after_step1": project_atspi_probe(atspi_after_step1),
+            "atspi_after": project_atspi_probe(atspi_after),
+            "atspi_observed": project_atspi_probe(atspi_after),
             "atspi_focus_changed": atspi_focus_changed,
             "screenshot_before_path": str(screenshot_before_path),
             "screenshot_before_sha256": shot_before.get("sha256", ""),
