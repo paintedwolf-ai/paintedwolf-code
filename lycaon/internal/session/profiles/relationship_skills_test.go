@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	skilltools "github.com/lycaon/lycaon/internal/tools/native/skills"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 )
 
@@ -77,15 +78,36 @@ func relationshipRead(t *testing.T, role string, roster []skills.Skill, reader p
 	return output.Skill.Instructions
 }
 
+// Exercise the investigation surface and a worker turn narrowed to the
+// study tools. Model the latter after loading the permitted optional tools.
 func relationshipReader(t *testing.T, eff *extpacks.EffectiveCatalog, profile string) prompts.Reader {
 	t.Helper()
 	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
 	testutil.FailErr(t, "load study profiles", err)
 	schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
 	testutil.FailErr(t, "load study schemas", err)
-	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles: profiles, Schemas: schemas, RootCount: 1, HasGit: true, WebSearch: true,
-	}, prompts.TurnProjection{ProfileID: profile, Declared: true})
+	host := prompts.HostFacts{Profiles: profiles, Schemas: schemas, RootCount: 1}
+	turn := prompts.TurnProjection{ProfileID: profile}
+	if profile == prompts.CoordinatorProfileID {
+		host.SessionMode = "ask"
+		turn.SurfaceID = "observe_investigate"
+		turn.Plan, err = prompts.CompileSurfacePlan(turn.SurfaceID, host.RootCount)
+		testutil.FailErr(t, "compile investigation plan", err)
+	} else {
+		var permitted []string
+		for _, p := range profiles {
+			if p.ID == profile {
+				for _, name := range []string{"skills_read", "command", "python"} {
+					if p.ToolAllowed(name) {
+						permitted = append(permitted, name)
+					}
+				}
+			}
+		}
+		turn.Plan = toolsurface.Compile(permitted, nil)
+	}
+	turn.Offered = turn.Plan.ImmediateNames()
+	reader, err := prompts.NewReader(host, turn)
 	testutil.FailErr(t, "project study profile", err)
 	return reader
 }
@@ -102,6 +124,19 @@ func TestRelationshipSkillRoutes(t *testing.T) {
 			for _, agent := range agents {
 				reader := relationshipReader(t, eff, agent.ToolProfile)
 				role := agent.ID
+				t.Logf("recipient=%s offered=%v", role, reader.Offered())
+				if !reader.Held()["skills_read"] {
+					continue
+				}
+				if owner == relationships.Dedicated && agent.Skills.Includes(owner) {
+					for _, names := range [][]string{{"skills_read"}, {"skills_read", "command"}, {"skills_read", "python"}} {
+						narrow, err := reader.Restricted(names)
+						testutil.FailErr(t, "narrow investigation tools", err)
+						subset := relationshipRoster(t, eff, narrow, agent.Skills, hostresources.Snapshot{}, hostresources.Reach{})
+						want := narrow.Held()["command"] || narrow.Held()["python"]
+						relationshipRead(t, role, subset, narrow, owner, relationships.Reference, want)
+					}
+				}
 				roster := relationshipRoster(t, eff, reader, agent.Skills, hostresources.Snapshot{}, hostresources.Reach{})
 				sig := map[string]string{}
 				var candidates []string
