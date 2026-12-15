@@ -628,11 +628,13 @@ func TestReadtagsSortDetectionAndBinarySearch(t *testing.T) {
 }
 
 type recordingSpillStorage struct {
-	mu        sync.Mutex
-	inner     textutil.SpillStorage
-	created   int
-	removed   int
-	failAfter int // >0 fails Create on the Nth call
+	mu             sync.Mutex
+	inner          textutil.SpillStorage
+	created        int
+	removed        int
+	framedBytes    int64
+	literalRecords int
+	failAfter      int // >0 fails Create on the Nth call
 }
 
 func (s *recordingSpillStorage) Create(ctx context.Context) (textutil.SpillRun, error) {
@@ -660,6 +662,19 @@ type recordingSpillRun struct {
 	removed bool
 }
 
+func (r *recordingSpillRun) WriteRecord(payload []byte) error {
+	if err := r.SpillRun.WriteRecord(payload); err != nil {
+		return err
+	}
+	r.parent.mu.Lock()
+	defer r.parent.mu.Unlock()
+	r.parent.framedBytes += int64(len(payload)) + 8
+	if bytes.Contains(payload, []byte("<&>")) {
+		r.parent.literalRecords++
+	}
+	return nil
+}
+
 func (r *recordingSpillRun) Remove() error {
 	r.parent.mu.Lock()
 	if !r.removed {
@@ -675,7 +690,7 @@ func TestReadtagsProgramMemoryAndSpillSort(t *testing.T) {
 	var buf strings.Builder
 	buf.WriteString("!_TAG_FILE_FORMAT\t2\t/extended/\n!_TAG_FILE_SORTED\t0\t/unsorted/\n")
 	for i := 59; i >= 0; i-- {
-		key := fmt.Sprintf("key%02d", i%10)
+		key := fmt.Sprintf("key<&>%02d", i%10)
 		fmt.Fprintf(&buf, "%s\tf%02d.go\t%d;\"\tkind:function\tline:%d\n", key, i, i+1, i+1)
 	}
 	h := newHarness(t, map[string]string{
@@ -720,6 +735,24 @@ func TestReadtagsProgramMemoryAndSpillSort(t *testing.T) {
 	}
 	if mem.InUse().Working != 0 {
 		t.Fatalf("leaked ProgramMemory after spill sort: %d", mem.InUse().Working)
+	}
+
+	if rec.literalRecords != 60 || !strings.Contains(spillRun.stdout, "key<&>") {
+		t.Fatalf("expected all 60 literal tag records, got %d", rec.literalRecords)
+	}
+	// The spill budget counts the bytes actually written, including record framing.
+	required := rec.framedBytes
+	h.owners.overrides["spill_bytes"] = required
+	exact := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
+	if exact.err != nil || exact.result.Status != 0 || exact.stdout != inMemRun.stdout {
+		t.Fatalf("spill at %d bytes failed: status=%d err=%v stderr=%q", required, exact.result.Status, exact.err, exact.stderr)
+	}
+	h.owners.overrides["spill_bytes"] = required - 1
+	below := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
+	below.refused(t, "one byte below framed spill size", "COMMAND_LIMIT_EXCEEDED")
+	delete(h.owners.overrides, "spill_bytes")
+	if rec.created != rec.removed || mem.InUse().Working != 0 {
+		t.Fatal("spill budget check leaked runs or working memory")
 	}
 
 	// 3. Spill-failure cleanup: inject failure on 2nd spill run and verify 1st run & memory are cleaned up.
