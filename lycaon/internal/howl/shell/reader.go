@@ -176,6 +176,10 @@ func (r *Reader) Execute(text string, params Parameters) (*Cursor, error) {
 	if len(text) > sqlconn.MaxSQL {
 		return nil, fail(BudgetExceeded, "oversized SQL")
 	}
+	// SQLite stops at the first terminator. Permit trailing SQLite space
+	// from multiline inputs without relaxing the single-statement check.
+	// Charge the original size above and keep all other tail bytes intact.
+	text = strings.TrimRight(text, " \t\n\f\r")
 	toks, _, err := sqlconn.Lex(r.s.store.c, text)
 	if err != nil || len(toks) == 0 {
 		return nil, fail(Syntax, "invalid SQL")
