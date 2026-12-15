@@ -228,6 +228,11 @@ func renderMessageKindsTS(e EnumDef) []byte {
 		}
 		fmt.Fprintf(&b, "  | %q%s\n", presentation, end)
 	}
+	b.WriteString("\nexport const MESSAGE_KIND_PRESENTATION = {\n")
+	for _, presentation := range presentations {
+		fmt.Fprintf(&b, "  %s: %q,\n", strings.ToUpper(presentation), presentation)
+	}
+	b.WriteString("} as const satisfies Record<string, MessageKindPresentation>;\n")
 	b.WriteString("\n/** Each kind's declared Den presentation. */\n")
 	b.WriteString("export const MESSAGE_KIND_DEN_PRESENTATION: Readonly<Record<MessageKind, MessageKindPresentation>> = {\n")
 	for _, value := range e.Values {
