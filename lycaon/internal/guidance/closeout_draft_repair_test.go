@@ -12,10 +12,21 @@ func repairOptions() citationmd.Options {
 	return citationmd.Options{KnownPath: func(name string) bool { return name == "LICENSE" }}
 }
 
+// The parser fixtures below model a refusal of every citation.
+func allRepairTargets(d CloseoutDraft) CloseoutDraft {
+	var targets []map[string]any
+	for _, o := range d.Occurrences {
+		if o.RepairID != "" {
+			targets = append(targets, map[string]any{"id": o.RepairID, "token": o.Token})
+		}
+	}
+	return d.WithRepairTargets(map[string]any{"repair_targets": targets})
+}
+
 // retainedFor is a cycle refused once on draft.
 func retainedFor(content string, reportPhase bool, forcedBy ...string) RetainedCloseout {
 	retained := RetainedCloseout{Active: true, ForcedBy: forcedBy}
-	retained.Retain(ReadCloseoutReport(content, RetainedCloseout{}, reportPhase, repairOptions()).Draft)
+	retained.Retain(allRepairTargets(ReadCloseoutReport(content, RetainedCloseout{}, reportPhase, repairOptions()).Draft))
 	return retained
 }
 
@@ -189,7 +200,7 @@ func TestRetainedRevisionTracksSourceChanges(t *testing.T) {
 		t.Fatalf("changing text must refuse: %+v", next)
 	}
 	corrected := repair(retained, "One [read#5:1], two.", false).Draft
-	retained.Retain(corrected)
+	retained.Retain(allRepairTargets(corrected))
 	if retained.Revision != 2 || retained.RepairIDs["c2"] != 1 || retained.RepairIDs["c1"] != 2 {
 		t.Fatalf("retained = %+v", retained.RepairIDs)
 	}
@@ -366,5 +377,34 @@ func TestCitationRepairDirectiveShapeInvariants(t *testing.T) {
 				t.Fatalf("repair refusal key %q collided with prior refusal key %q", repairKey, priorKey)
 			}
 		})
+	}
+}
+
+func TestRepairTargetsExpireOnNewFailureSet(t *testing.T) {
+	d := ParseCloseoutDraft("One [read#9], two [read#8].", repairOptions())
+	offer := func(id, token string) CloseoutDraft {
+		return d.WithRepairTargets(map[string]any{"repair_targets": []map[string]any{{"id": id, "token": token}}})
+	}
+	retained := RetainedCloseout{Active: true}
+	retained.Retain(d)
+	for _, tc := range []struct {
+		draft CloseoutDraft
+		want  RepairDefectReason
+	}{
+		{d, RepairUnknownTarget},
+		{offer("c1", "read#8"), RepairUnknownTarget},
+		{offer("c1", "read#9"), ""},
+		{offer("c2", "read#8"), RepairStaleTarget},
+		{d.WithRepairTargets(nil), RepairStaleTarget},
+	} {
+		retained.Retain(tc.draft)
+		result := repair(retained, "[cite: c1 => read#1]", false)
+		if tc.want == "" {
+			if len(result.RepairDefects) != 0 || result.Draft.Synthesis != "One [read#1], two [read#8]." {
+				t.Fatalf("legitimate target refused: %+v", result)
+			}
+		} else if len(result.RepairDefects) != 1 || result.RepairDefects[0].Reason != tc.want || result.Draft.Synthesis != d.Synthesis {
+			t.Fatalf("want atomic refusal %s: %+v", tc.want, result)
+		}
 	}
 }

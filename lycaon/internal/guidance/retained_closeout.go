@@ -25,7 +25,7 @@ type RetainedCloseout struct {
 	// accepted repairs.
 	Draft CloseoutDraft
 	// Revision counts retained source changes. RepairIDs records the revision
-	// each repair ID last named an occurrence in, so an older ID is stale.
+	// each repair ID was last offered in, so an older ID is stale.
 	Revision  int
 	RepairIDs map[string]int
 	// ForcedBy are the cycle's refusal codes, in first-seen order.
@@ -47,7 +47,7 @@ func (r *RetainedCloseout) Retain(draft CloseoutDraft) {
 		r.RepairIDs = make(map[string]int, len(draft.Occurrences))
 	}
 	for _, occurrence := range draft.Occurrences {
-		if occurrence.RepairID != "" {
+		if occurrence.repairIssued {
 			r.RepairIDs[occurrence.RepairID] = r.Revision
 		}
 	}

@@ -194,7 +194,7 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	budget := l.closeoutRetryBudget(ctx, sessionID, st, code, draft)
 	// Retries retain their count and report across runs.
 	if l.Deps.NoteCloseoutGroundingReject != nil {
-		l.Deps.NoteCloseoutGroundingReject(ctx, sessionID, code, key, draft, unread)
+		l.Deps.NoteCloseoutGroundingReject(ctx, sessionID, code, key, draft.WithRepairTargets(hintData), unread)
 	}
 	exhausted := !retryEligible || stuck || budget.exhausted() || st.closeoutRetry.noFurtherTurn
 	renderDecision := *decision
