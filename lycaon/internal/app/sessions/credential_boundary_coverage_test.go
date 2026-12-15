@@ -173,7 +173,7 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 	covBefore := repochange.CredentialCoverage(root)
 	t.Logf("baseline_ready diag_settle=%v recursive=%v complete=%v truncated=%d watched=%d active_count=%d shared_epoch=%d cred_epoch=%d",
 		initSettle, covBefore.Recursive, covBefore.Complete, covBefore.Truncated, covBefore.Watched,
-		len(initialActive), repochange.CurrentEpoch(root).Value, repochange.CurrentCredentialEpoch(root).Value)
+		len(initialActive), repochange.CurrentEpoch(root).Value, repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root)).Value)
 	for _, tc := range targets {
 		if !initialActive[tc.initial] {
 			t.Fatalf("baseline missing initial value for %s", tc.name)
@@ -189,7 +189,7 @@ func assertBoundaryRotationCase(t *testing.T, fx *boundaryRotationFixture, tc bo
 	fx.scanMu.Unlock()
 
 	beforeShared := repochange.CurrentEpoch(fx.root)
-	beforeCred := repochange.CurrentCredentialEpoch(fx.root)
+	beforeCred := repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(fx.root))
 	beforeCov := repochange.CredentialCoverage(fx.root)
 	beforeCurrent, err := fx.files.Current(t.Context(), "proj-1")
 	testutil.FailErr(t, "current before", err)
@@ -202,7 +202,7 @@ func assertBoundaryRotationCase(t *testing.T, fx *boundaryRotationFixture, tc bo
 	var acceptedAt time.Time
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if repochange.CurrentCredentialEpoch(fx.root) != beforeCred ||
+		if repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(fx.root)) != beforeCred ||
 			repochange.CurrentEpoch(fx.root) != beforeShared ||
 			activeCredentialSecrets(fx.files, "proj-1")[tc.rotated] {
 			acceptedAt = time.Now()
@@ -215,7 +215,7 @@ func assertBoundaryRotationCase(t *testing.T, fx *boundaryRotationFixture, tc bo
 	testutil.FailErr(t, "await after rotate", awaitCredentials(t.Context(), fx.files))
 
 	afterShared := repochange.CurrentEpoch(fx.root)
-	afterCred := repochange.CurrentCredentialEpoch(fx.root)
+	afterCred := repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(fx.root))
 	afterCov := repochange.CredentialCoverage(fx.root)
 	afterCurrent, err := fx.files.Current(t.Context(), "proj-1")
 	testutil.FailErr(t, "current after await", err)
@@ -479,10 +479,10 @@ func TestCredentialBoundaryPrePublicationHoldBlocksCurrentAndAwait(t *testing.T)
 	t.Cleanup(restore)
 
 	sharedBefore := repochange.CurrentEpoch(root)
-	credBefore := repochange.CurrentCredentialEpoch(root)
+	credBefore := repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root))
 	testutil.FailErr(t, "rotate build env", os.WriteFile(envPath, []byte("TOKEN=hold-rot-2222\n"), 0o600))
 	testutil.WaitFor(t, "credential epoch advanced on real OS acceptance before debounce", func() bool {
-		return !repochange.CredentialEpochCurrent(root, credBefore)
+		return !repochange.CredentialEpochCurrentByKey(repochange.PhysicalKey(root), credBefore)
 	})
 	if !repochange.EpochCurrent(root, sharedBefore) {
 		t.Fatal("credential-only acceptance invalidated shared catalog epoch")
@@ -856,7 +856,7 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 		gotAll := append([]string(nil), allScans...)
 		scanMu.Unlock()
 		t.Fatalf("pure opening triggered %d full passes (all scans=%v shared=%d cred=%d cov=%+v), want 1",
-			gotPasses, gotAll, repochange.CurrentEpoch(root).Value, repochange.CurrentCredentialEpoch(root).Value, repochange.CredentialCoverage(root))
+			gotPasses, gotAll, repochange.CurrentEpoch(root).Value, repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root)).Value, repochange.CredentialCoverage(root))
 	}
 }
 

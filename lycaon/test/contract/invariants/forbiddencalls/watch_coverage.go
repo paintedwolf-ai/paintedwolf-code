@@ -213,7 +213,6 @@ var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/app/sessions/credential_index_coverage.go:canSuppressOpeningLocked", Reason: "helper called solely from nextLocked on a sampled CredentialWatchCoverage snapshot to verify opening provenance"},
 	{Key: "internal/app/sessions/credential_index_coverage.go:proofStillValidLocked", Reason: "helper called solely from confirmAwaitStructuralProof and projectCurrent on a post-probe resampled CredentialWatchCoverage snapshot after verifying coverageInvalid"},
 	{Key: "internal/app/sessions/credential_index_roots.go:containsValidProof", Reason: "matches an already-verified pendingIrrelevantProof entry within projectCurrent after post-probe coverage resampling"},
-	{Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrent", Reason: "the credential-stream primitive itself; coverage is a separate question its callers ask"},
 	{Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrentByKey", Reason: "the pre-resolved-key credential-stream primitive itself; coverage is a separate question its callers ask"},
 	{Key: "internal/repochange/credential_epoch.go:CredentialPublicationAfterByKey", Reason: "looks up an in-flight credential-only notification in the current process; cache consumers separately verify credential observation coverage"},
 	{Key: "internal/repochange/debounce.go:NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},

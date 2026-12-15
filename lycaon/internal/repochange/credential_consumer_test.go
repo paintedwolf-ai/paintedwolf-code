@@ -232,14 +232,14 @@ func TestCredentialConsumerSharedWatchSurvivesMarkerChangeAndReleasesOnUnregiste
 
 	reg.debounce.FlushForTest(t.Context())
 	sharedBefore := CurrentEpoch(root)
-	credBefore := CurrentCredentialEpoch(root)
+	credBefore := CurrentCredentialEpochByKey(PhysicalKey(root))
 
 	envFile := filepath.Join(nestedSub, ".env")
 	testutil.FailErr(t, "write nested env", os.WriteFile(envFile, []byte("TOKEN=synthetic-1111\n"), 0o600))
 	w.handleWatcherEvent(t.Context(), fsnotify.Event{Name: envFile, Op: fsnotify.Write})
 
 	// Credential epoch advances immediately at acceptance before debounce flush.
-	if CredentialEpochCurrent(root, credBefore) {
+	if CredentialEpochCurrentByKey(PhysicalKey(root), credBefore) {
 		t.Fatal("credential epoch did not advance on event acceptance before debounce")
 	}
 	if !EpochCurrent(root, sharedBefore) {
@@ -435,10 +435,10 @@ func TestCredentialConsumerExcludesGitAndPrivatePaths(t *testing.T) {
 	releasePrivate := HoldPrivateTree(privateDir)
 	defer releasePrivate()
 
-	credBefore := CurrentCredentialEpoch(root)
+	credBefore := CurrentCredentialEpochByKey(PhysicalKey(root))
 	w.handleWatcherEvent(t.Context(), fsnotify.Event{Name: filepath.Join(root, "nested", ".git", "HEAD"), Op: fsnotify.Write})
 	w.handleWatcherEvent(t.Context(), fsnotify.Event{Name: filepath.Join(privateDir, ".env"), Op: fsnotify.Write})
-	if !CredentialEpochCurrent(root, credBefore) {
+	if !CredentialEpochCurrentByKey(PhysicalKey(root), credBefore) {
 		t.Fatal("excluded .git or private path advanced credential epoch")
 	}
 }
@@ -500,11 +500,11 @@ func TestCredentialConsumerRegistrationUnregisterInterleaving(t *testing.T) {
 	}
 
 	// Verify subsequent rotation reaches credential epoch.
-	credBefore := CurrentCredentialEpoch(root)
+	credBefore := CurrentCredentialEpochByKey(PhysicalKey(root))
 	envFile := filepath.Join(buildDir, ".env")
 	testutil.FailErr(t, "write env", os.WriteFile(envFile, []byte("TOKEN=interleave-1111\n"), 0o600))
 	w.handleWatcherEvent(t.Context(), fsnotify.Event{Name: envFile, Op: fsnotify.Write})
-	if CredentialEpochCurrent(root, credBefore) {
+	if CredentialEpochCurrentByKey(PhysicalKey(root), credBefore) {
 		t.Fatal("rotation after register/unregister interleaving did not advance credential epoch")
 	}
 
@@ -690,11 +690,11 @@ func TestCredentialConsumerAncestorReplacementDuringAddLeavesZeroOutsideWatch(t 
 	if covReconciled := reg3.CredentialCoverage(root3); !covReconciled.Complete || covReconciled.RegistrationFailed {
 		t.Fatalf("reconciled coverage after replacement not complete: %+v", covReconciled)
 	}
-	credBefore3 := CurrentCredentialEpoch(root3)
+	credBefore3 := CurrentCredentialEpochByKey(PhysicalKey(root3))
 	envFile3 := filepath.Join(persistSub, ".env")
 	testutil.FailErr(t, "rotate env in replacement", os.WriteFile(envFile3, []byte("TOKEN=persist-rotated-2222\n"), 0o600))
 	w3.handleWatcherEvent(t.Context(), fsnotify.Event{Name: envFile3, Op: fsnotify.Write})
-	if CredentialEpochCurrent(root3, credBefore3) {
+	if CredentialEpochCurrentByKey(PhysicalKey(root3), credBefore3) {
 		t.Fatal("rotation inside reconciled replacement did not advance credential epoch")
 	}
 }
