@@ -394,7 +394,7 @@ func validateKeybinding(k *Keybinding, stock bool) error {
 	if strings.TrimSpace(k.Command) == "" {
 		return fmt.Errorf("command is required")
 	}
-	if !keybindingScopes[k.Scope] {
+	if !commandScopes[k.Scope] {
 		return fmt.Errorf("unknown scope %q", k.Scope)
 	}
 	if len(k.Bindings) == 0 {
@@ -445,7 +445,7 @@ func validateEditorAction(a *EditorAction) error {
 	if strings.TrimSpace(a.Title) == "" {
 		return fmt.Errorf("title is required")
 	}
-	if !targetKinds[a.Target.Kind] {
+	if targetKinds[a.Target.Kind] == nil {
 		return fmt.Errorf("unknown target kind %q", a.Target.Kind)
 	}
 	if !slices.Contains(api.AllEditorActionPresetValues(), a.Execution.Preset) {

@@ -15,6 +15,10 @@ def token(value):
     return isinstance(value, str) and re.fullmatch('[A-Za-z0-9_.:-]+', value) is not None
 
 
+def approved_checkpoint(checkpoint, option):
+    return {'checkpoint_id': checkpoint, 'option_id': option, 'status': 'approved'}
+
+
 def selection(checkpoint: dict, session: str, calls: list[dict], arguments: dict) -> tuple[str, str]:
     checkpoint_id = checkpoint.get('id')
     if (not isinstance(checkpoint_id, str) or str(uuid.UUID(checkpoint_id)) != checkpoint_id
@@ -75,8 +79,7 @@ def approve_host_execution(turn, arguments: dict):
             if (result.get('id') != checkpoint or result.get('session_id') != session
                     or result.get('kind') != 'tool_approval' or result.get('status') != 'approved'):
                 raise ValueError('installed approval did not resolve the selected one-shot checkpoint')
-            turn.observations['host_execution_approval'] = {
-                'checkpoint_id': checkpoint, 'option_id': option, 'status': 'approved'}
+            turn.observations['host_execution_approval'] = approved_checkpoint(checkpoint, option)
             return
         time.sleep(0.1)
     raise CaseUnavailable('installed host execution did not produce an approval checkpoint')

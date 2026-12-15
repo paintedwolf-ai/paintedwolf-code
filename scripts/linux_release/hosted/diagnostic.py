@@ -10,6 +10,7 @@ import stat
 from . import installed as runtime
 from .desktop import fresh
 from ..campaign.artifact_bundle import Limits, retain_tree
+from ..installed_evidence import GuestMarker
 from ..campaign.execution import read
 from ..campaign.runtime import file_identity
 from ..installed_evidence import CASE_EXIT_CODES
@@ -30,8 +31,8 @@ def prepare(selected: dict, checkout: Path, candidate: Path, facts: dict) -> dic
     marker = Path('/etc/paintedwolf-qualification.json')
     info = marker.lstat()
     declared = read(marker)
-    if (type(declared.get('format_version')) is not int or not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022
-            or declared != {'format_version': 1, 'desktop': 'gnome', 'package': str(runtime.INSTALL)}):
+    if (not isinstance(declared, dict) or type(declared.get('format_version')) is not int or not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022
+            or declared != GuestMarker(format_version=1, desktop='gnome', package=str(runtime.INSTALL))):
         raise ValueError('partial diagnostic requires the measured desktop ownership marker')
     output = Path(account.pw_dir) / 'installed-observations'
     if output.exists() or output.is_symlink():

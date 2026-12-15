@@ -12,6 +12,11 @@ from orchestration_evidence import waves
 from capture_storage import ledger_path, outcomes_directory
 
 
+def control_flow(spec, kind, control, session, project, prepared, *, must_pass, must_fail):
+    return {'id': spec['id'], 'kind': kind, 'control': control, 'session_id': session,
+            'project_dir': str(project), 'prepared': prepared, 'must_fail': must_fail, 'must_pass': must_pass}
+
+
 # A held job still owns its roots, but the scripted coordinator must answer it.
 WORKER_WAITING_FOR_RESULT = (vocab_catalog.load_wire_enum_group('WorkerStatus', 'unsettled')
                              - vocab_catalog.require_declared_members('WorkerStatus', ('held',)))
@@ -571,7 +576,6 @@ def swapped_decisions(application, spec, operation):
             ('host_loop_wake', 'loop.wake'),
         },
     )
-    application.flows.append({'id':spec['id'],'kind':'shortcut','control':'swapped-worker-decisions',
-                             'session_id':session,'project_dir':str(project),'prepared':prepared,
-                             'must_pass':['decision-answer-count'],
-                             'must_fail':['decision-answered-'+d['label'] for d in dispatches]})
+    application.flows.append(control_flow(
+        spec, 'shortcut', 'swapped-worker-decisions', session, project, prepared,
+        must_pass=['decision-answer-count'], must_fail=['decision-answered-'+d['label'] for d in dispatches]))

@@ -18,12 +18,11 @@ func normalizedFindingLevelKey(level api.FindingLevel) string {
 
 // CountFindingsByLevel tallies normalized level counts.
 func CountFindingsByLevel(findings []api.SecurityFinding) map[string]int {
-	out := map[string]int{
-		string(api.FindingLevelCritical): 0,
-		string(api.FindingLevelHigh):     0,
-		string(api.FindingLevelMedium):   0,
-		string(api.FindingLevelLow):      0,
-		string(api.FindingLevelInfo):     0,
+	out := map[string]int{}
+	for _, level := range api.AllFindingLevelValues() {
+		if level != api.FindingLevelUnknown {
+			out[string(level)] = 0
+		}
 	}
 	for _, f := range findings {
 		out[normalizedFindingLevelKey(f.Level)]++

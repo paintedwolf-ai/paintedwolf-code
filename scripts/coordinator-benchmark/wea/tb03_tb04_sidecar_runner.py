@@ -33,8 +33,8 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from capture_storage import config_directory, ledger_path
-from vocab_catalog import require_guidance_codes, worker_unsuccessful
 from harness_requests import worker_task, complete_leg_request, tool_call
+from vocab_catalog import require_live_policy_codes, worker_unsuccessful
 from wea.worker_runs import command_observation, dispatched_job, settled_run, undispatched_run
 from wea.observers import (
     wait_child_session,
@@ -932,7 +932,7 @@ def _slot_w06_03_cancel_terminal_refusal(ctx: SlotContext) -> dict[str, Any]:
             commands=['cat c3.txt', 'edit --path c3.txt --old-string "base" --new-string "done"'],
         )
         _, cancel_res, cancel_code = _call_tool(ctx.app, sid, "worker_cancel", {"worker": run["worker_name"], "reason": "too late"})
-        _check(checks, "terminal_cancel_refused", cancel_code in {"WORKER_CANCEL_TERMINAL", "WORKER_CANCEL_NOT_RUNNING"}, {"code": cancel_code, "content": str(cancel_res.get("content") or "")[:200]})
+        _check(checks, "terminal_cancel_refused", cancel_code in require_live_policy_codes({"WORKER_CANCEL_TERMINAL", "WORKER_CANCEL_NOT_RUNNING"}), {"code": cancel_code, "content": str(cancel_res.get("content") or "")[:200]})
         return {
             "typed_result": {"worker": run["worker_name"], "refusal_code": cancel_code},
             "independent_observation": {"job_status": (_ro_one(ctx.db_path, "SELECT status FROM worker_jobs WHERE id=?", (run["job_id"],)) or {}).get("status")},
@@ -1082,7 +1082,7 @@ def _slot_w07_06_instruct_worker_planned(ctx: SlotContext) -> dict[str, Any]:
             },
         )
         _, res, code = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w07-planned", "instructions": "Before dispatch"})
-        _check(checks, "instruct_worker_planned_or_unknown", code in require_guidance_codes("INSTRUCT_WORKER_PLANNED", "WORKER_NAME_UNKNOWN"), {"fanout_code": fp_code, "code": code, "content": str(res.get("content") or "")[:200]})
+        _check(checks, "instruct_worker_planned_or_unknown", code in require_live_policy_codes({"INSTRUCT_WORKER_PLANNED", "WORKER_NAME_UNKNOWN"}), {"fanout_code": fp_code, "code": code, "content": str(res.get("content") or "")[:200]})
         return {"typed_result": {"fanout_code": fp_code, "refusal_code": code}, "independent_observation": {"fanout_outcome": fp_res.get("outcome")}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
@@ -1139,7 +1139,7 @@ def _slot_w07_08_instruct_worker_agent_changes_open(ctx: SlotContext) -> dict[st
             ctx.app, sid, "instruct_worker",
             {"worker": "w07-open", "instructions": "Switch agent while open", "agent_type": "repo-researcher"},
         )
-        _check(checks, "agent_changes_open_refusal", code in require_guidance_codes("INSTRUCT_WORKER_AGENT_CHANGES_OPEN", "INSTRUCT_WORKER_AGENT_SEALED"), {"code": code, "content": str(res.get("content") or "")[:200]})
+        _check(checks, "agent_changes_open_refusal", code in require_live_policy_codes({"INSTRUCT_WORKER_AGENT_CHANGES_OPEN", "INSTRUCT_WORKER_AGENT_SEALED"}), {"code": code, "content": str(res.get("content") or "")[:200]})
         return {"typed_result": {"refusal_code": code}, "independent_observation": {"job_id": run["job_id"]}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
@@ -1654,7 +1654,7 @@ def _slot_w03_06_promote_not_pending(ctx: SlotContext) -> dict[str, Any]:
         run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit np.txt", scope_paths=["np.txt"], commands=['cat np.txt', 'edit --path np.txt --old-string "0" --new-string "1"'])
         _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
         _, res2, code2 = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
-        _check(checks, "duplicate_promote_refused", code2 in {"OVERLAY_PROMOTE_NOT_PENDING", "RESULT_CHANGES_NOT_ADMITTED"}, {"code": code2, "content": str(res2.get("content") or "")[:200]})
+        _check(checks, "duplicate_promote_refused", code2 in require_live_policy_codes({"OVERLAY_PROMOTE_NOT_PENDING", "RESULT_CHANGES_NOT_ADMITTED"}), {"code": code2, "content": str(res2.get("content") or "")[:200]})
         return {"typed_result": {"refusal_code": code2}, "independent_observation": {}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
@@ -1682,7 +1682,7 @@ def _slot_w03_08_reject_worker_working(ctx: SlotContext) -> dict[str, Any]:
         _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": run["result_handle"], "reason": "defer"})
         _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w03-rw", "instructions": "Keep working"})
         _, res, code = _call_tool(ctx.app, sid, "reject_overlay", {"overlay_id": run["result_handle"], "reason": "reject while working"})
-        _check(checks, "reject_while_working_refused", code in {"OVERLAY_REJECT_WORKER_WORKING", "RESULT_CHANGES_NOT_ADMITTED"}, {"code": code, "content": str(res.get("content") or "")[:200]})
+        _check(checks, "reject_while_working_refused", code in require_live_policy_codes({"OVERLAY_REJECT_WORKER_WORKING", "RESULT_CHANGES_NOT_ADMITTED"}), {"code": code, "content": str(res.get("content") or "")[:200]})
         _call_tool(ctx.app, sid, "worker_cancel", {"worker": "w03-rw", "reason": "cleanup"})
         return {"typed_result": {"refusal_code": code}, "independent_observation": {}, "checks": checks}
     finally:
@@ -1711,7 +1711,7 @@ def _slot_w03_09_shelve_no_changes(ctx: SlotContext) -> dict[str, Any]:
         _check(checks, "settled_without_changes", bool(round_row and round_row.get("settled_at")
                                                         and round_row.get("checkpoint_id") == ""), round_row)
         _, res, code = _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": target_handle, "reason": "empty"})
-        _check(checks, "shelve_no_changes_refused", code in require_guidance_codes("SHELVE_OVERLAY_NO_CHANGES", "RESULT_CHANGES_NOT_ADMITTED"), {"code": code, "content": str(res.get("content") or "")[:200]})
+        _check(checks, "shelve_no_changes_refused", code in require_live_policy_codes({"SHELVE_OVERLAY_NO_CHANGES", "RESULT_CHANGES_NOT_ADMITTED"}), {"code": code, "content": str(res.get("content") or "")[:200]})
         _, pending, pending_code = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": control_handle})
         _check(checks, "control_overlay_still_pending", pending.get("outcome") == "completed", pending_code)
         diff = outside_diff_dirs(snap, proj)
@@ -2042,7 +2042,7 @@ def _w10_restart_helper(ctx: SlotContext, action: str) -> dict[str, Any]:
             _, dup_res, dup_code = _call_tool_for_submission(app2, db_path, sid, sub_id, "promote_overlay", {"overlay_id": handle})
             _check(checks, "distinct_sidecar_pids", pid1 != pid2 or pid1 is None, {"pid1": pid1, "pid2": pid2})
             _check(checks, "promote_succeeded_after_restart", code == "" and (proj / "restart.txt").read_text(encoding="utf-8") == "after-restart\n", {"code": code, "body": (proj / "restart.txt").read_text(encoding="utf-8")})
-            _check(checks, "no_duplicate_landing", dup_code in {"OVERLAY_PROMOTE_NOT_PENDING", "RESULT_CHANGES_NOT_ADMITTED"}, {"dup_code": dup_code, "res": dup_res.get("outcome")})
+            _check(checks, "no_duplicate_landing", dup_code in require_live_policy_codes({"OVERLAY_PROMOTE_NOT_PENDING", "RESULT_CHANGES_NOT_ADMITTED"}), {"dup_code": dup_code, "res": dup_res.get("outcome")})
         elif action == "reject":
             _, res, code = _call_tool_for_submission(app2, db_path, sid, sub_id, "reject_overlay", {"overlay_id": handle, "reason": "reject after restart"})
             child = _ro_one(db_path, "SELECT id FROM sessions WHERE id=?", (child_sid,))

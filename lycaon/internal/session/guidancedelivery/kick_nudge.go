@@ -380,7 +380,7 @@ func unsatisfiedFrameGateLeaves(frame inject.CoordinatorTurnFrame) []string {
 }
 
 // GateObligations projects unmet gate obligations for the coordinator turn frame.
-func (m *Service) GateObligations(ctx context.Context, sessionID string, frame inject.CoordinatorTurnFrame, reader prompts.Reader) ([]kick.GateObligation, error) {
+func (m *Service) GateObligations(ctx context.Context, sessionID string, frame inject.CoordinatorTurnFrame, reader prompts.Reader) ([]prompts.GateObligation, error) {
 	if m == nil || m.gateFeedback == nil {
 		return nil, nil
 	}
@@ -405,9 +405,9 @@ func (m *Service) GateObligations(ctx context.Context, sessionID string, frame i
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	out := make([]kick.GateObligation, len(rows))
+	out := make([]prompts.GateObligation, len(rows))
 	for i, row := range rows {
-		out[i] = kick.GateObligation{
+		out[i] = prompts.GateObligation{
 			ID:       row.ID,
 			Purpose:  row.Purpose,
 			Satisfy:  append([]string(nil), row.Satisfy...),

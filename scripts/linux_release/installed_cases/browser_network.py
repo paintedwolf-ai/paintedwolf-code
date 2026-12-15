@@ -12,7 +12,7 @@ import urllib.parse
 import uuid
 
 from .app import InstalledApp
-from .approval import token
+from .approval import approved_checkpoint, token
 from .browser import HTML, opened
 from .provider import ProviderFixture
 from .records import CaseUnavailable
@@ -131,7 +131,7 @@ def approve(turn, arguments: dict) -> dict:
             if (result.get('id') != checkpoint or result.get('session_id') != turn.session_id
                     or result.get('kind') != 'tool_approval' or result.get('status') != 'approved'):
                 raise ValueError('local server approval did not resolve its exact one-shot checkpoint')
-            return {'checkpoint_id': checkpoint, 'option_id': option, 'status': 'approved'}
+            return approved_checkpoint(checkpoint, option)
         time.sleep(0.1)
     raise CaseUnavailable('installed local server operation produced no reviewable approval')
 

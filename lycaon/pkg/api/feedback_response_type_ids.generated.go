@@ -29,3 +29,33 @@ var allFeedbackResponseTypeValues = []FeedbackResponseType{
 func AllFeedbackResponseTypeValues() []FeedbackResponseType {
 	return append([]FeedbackResponseType(nil), allFeedbackResponseTypeValues...)
 }
+
+// IsArtifactCompatible reports whether the value is in the artifact_compatible
+// group: A review can present artifacts for this response type.
+func (v FeedbackResponseType) IsArtifactCompatible() bool {
+	switch v {
+	case FeedbackResponseText, FeedbackResponseSingleChoice:
+		return true
+	}
+	return false
+}
+
+// FeedbackResponseTypeArtifactCompatibleValues returns the artifact_compatible group in vocab order.
+func FeedbackResponseTypeArtifactCompatibleValues() []FeedbackResponseType {
+	return []FeedbackResponseType{FeedbackResponseText, FeedbackResponseSingleChoice}
+}
+
+// IsChoice reports whether the value is in the choice group: The response
+// selects from structured options.
+func (v FeedbackResponseType) IsChoice() bool {
+	switch v {
+	case FeedbackResponseSingleChoice, FeedbackResponseMultiChoice:
+		return true
+	}
+	return false
+}
+
+// FeedbackResponseTypeChoiceValues returns the choice group in vocab order.
+func FeedbackResponseTypeChoiceValues() []FeedbackResponseType {
+	return []FeedbackResponseType{FeedbackResponseSingleChoice, FeedbackResponseMultiChoice}
+}

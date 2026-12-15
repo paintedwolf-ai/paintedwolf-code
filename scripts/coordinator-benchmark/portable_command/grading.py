@@ -2,10 +2,10 @@
 import re
 from focused_outcomes import required_fields, same
 from portable_command.artifacts import grade_artifacts, delivered_suite
-from portable_command.contracts import RESOURCE_METRICS
+from portable_command.contracts import ProgramResult, RESOURCE_METRICS
 from verification_evidence import matches as verification_matches
 
-PROGRAM_FIELDS = ('stdout', 'stderr', 'status', 'host_stop', 'complete')
+PROGRAM_FIELDS = tuple(ProgramResult.__annotations__)
 
 
 def exact_records(actual, expected):

@@ -1,6 +1,7 @@
 package hintregistry
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -92,6 +93,11 @@ func (p Properties) Has(family Family) bool {
 	return slices.Contains(p.Families, family)
 }
 
+func (p Properties) clone() Properties {
+	p.Families = slices.Clone(p.Families)
+	return p
+}
+
 type propertyKeys struct {
 	SpecVersion          string   `yaml:"spec_version"`
 	PrerequisiteTool     string   `yaml:"x-paintedwolf-prerequisite-tool"`
@@ -105,8 +111,19 @@ type propertyKeys struct {
 	FlatEmit             string   `yaml:"emit"`
 }
 
+// Sentinel errors returned when validating policy properties or rows.
+var (
+	ErrNonStockHostFamily      = errors.New("non-stock policy cannot declare host code families")
+	ErrUnknownCodeFamily       = errors.New("unknown code family")
+	ErrRetiredPrerequisiteTool = errors.New("prerequisite tool is retired")
+	ErrUnknownPrerequisiteTool = errors.New("prerequisite tool has no tool contract")
+	ErrMissingPolicyRows       = errors.New("codes with no policy registry row")
+)
+
 // decodeProperties reads and validates one flat policy body's properties.
-func decodeProperties(body []byte) (Properties, error) {
+// Host code families are accepted only when allowFamilies is true (bundled
+// stock packs with explicit StockAuthority).
+func decodeProperties(body []byte, allowFamilies bool) (Properties, error) {
 	var keys propertyKeys
 	if err := yaml.Unmarshal(body, &keys); err != nil {
 		return Properties{}, err
@@ -127,15 +144,18 @@ func decodeProperties(body []byte) (Properties, error) {
 	props.PrerequisiteTool = strings.TrimSpace(props.PrerequisiteTool)
 	if tool := props.PrerequisiteTool; tool != "" {
 		if _, retired := toolcontract.Retired(tool); retired {
-			return Properties{}, fmt.Errorf("prerequisite tool %q is retired", tool)
+			return Properties{}, fmt.Errorf("%w: %q", ErrRetiredPrerequisiteTool, tool)
 		}
 		if _, ok := toolcontract.Lookup(tool); !ok {
-			return Properties{}, fmt.Errorf("prerequisite tool %q has no tool contract", tool)
+			return Properties{}, fmt.Errorf("%w: %q", ErrUnknownPrerequisiteTool, tool)
 		}
+	}
+	if len(props.Families) > 0 && !allowFamilies {
+		return Properties{}, ErrNonStockHostFamily
 	}
 	for _, family := range props.Families {
 		if !slices.Contains(families, family) {
-			return Properties{}, fmt.Errorf("unknown code family %q", family)
+			return Properties{}, fmt.Errorf("%w: %q", ErrUnknownCodeFamily, family)
 		}
 	}
 	return props, nil
@@ -175,14 +195,15 @@ func effectiveProperties() (map[string]Properties, error) {
 	return out, nil
 }
 
-// PropertiesOf returns code's declared properties. A code the registry does
-// not hold, or a registry that fails to load, declares none.
+// PropertiesOf returns code's declared properties from the validated effective
+// catalog. A code the registry does not hold, or a registry that fails
+// validation, declares none.
 func PropertiesOf(code string) Properties {
 	all, err := effectiveProperties()
 	if err != nil {
 		return Properties{}
 	}
-	return all[strings.TrimSpace(code)]
+	return all[strings.TrimSpace(code)].clone()
 }
 
 // RequireRows refuses codes the registry holds no row for, so every code a rule
@@ -199,12 +220,13 @@ func RequireRows(codes []string) error {
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("codes with no policy registry row: %s", strings.Join(missing, ", "))
+		return fmt.Errorf("%w: %s", ErrMissingPolicyRows, strings.Join(missing, ", "))
 	}
 	return nil
 }
 
-// CodesIn returns every code that declares family, sorted.
+// CodesIn returns every code in the validated effective catalog that declares
+// family, sorted. Only bundled stock packs may declare families.
 func CodesIn(family Family) []string {
 	all, err := effectiveProperties()
 	if err != nil {
@@ -220,7 +242,8 @@ func CodesIn(family Family) []string {
 	return out
 }
 
-// InFamily reports whether code declares family.
+// InFamily reports whether code declares family in the validated effective
+// catalog.
 func InFamily(code string, family Family) bool {
 	return PropertiesOf(code).Has(family)
 }

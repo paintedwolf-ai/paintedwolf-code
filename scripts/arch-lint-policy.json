@@ -68,6 +68,7 @@
     "anchors": "lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml",
     "plumbing": [
       "internal/oar/catalogue.go",
+      "internal/oar/fact_keys.generated.go",
       "internal/oar/fact_projection.go",
       "internal/oar/facts.go",
       "internal/oar/fixture_facts.go",

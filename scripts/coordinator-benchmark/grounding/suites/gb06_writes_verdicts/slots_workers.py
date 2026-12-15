@@ -26,7 +26,7 @@ from .sidecar_support import (
     _query_worker_jobs,
     _wait_tool_result,
 )
-from harness_requests import tool_call, worker_task
+from harness_requests import GroundedFinding, tool_call, worker_task
 
 
 def _dispatch_worker_and_get_child(
@@ -163,7 +163,7 @@ def _run_worker_slot(
             child_req3["id"],
             tool_calls=complete_leg_calls(
                 f"{prefix} Non-reviewer worker could not submit verdict.",
-                [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Check() observed."}],
+                [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Check() observed.")],
             ),
         )
     elif selector == "W03-02-investigator-refused-without-evidence":
@@ -180,7 +180,7 @@ def _run_worker_slot(
             child_req3["id"],
             tool_calls=complete_leg_calls(
                 f"{prefix} Surveyed core.go after refusal.",
-                [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Verified Check()."}],
+                [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Verified Check().")],
             ),
         )
     elif selector == "W03-03-implementer-complete-with-artifact":
@@ -201,7 +201,7 @@ def _run_worker_slot(
             child_req3["id"],
             tool_calls=complete_leg_calls(
                 f"{prefix} Updated core.go with artifact.",
-                [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Updated core.go."}],
+                [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Updated core.go.")],
             ),
         )
     elif selector == "W03-04-implementer-missing-artifact-active-code":
@@ -214,7 +214,7 @@ def _run_worker_slot(
             child_req2["id"],
             tool_calls=complete_leg_calls(
                 f"{prefix} Implementer summary without disk artifact.",
-                [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Read only, no edit."}],
+                [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Read only, no edit.")],
             ),
         )
         # After WORKER_SUMMARY_NO_ARTIFACT refusal, close with partial status so root resumes cleanly.
@@ -227,7 +227,7 @@ def _run_worker_slot(
                     cp["id"],
                     tool_calls=complete_leg_calls(
                         f"{prefix} No disk change applied.",
-                        [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Partial leg."}],
+                        [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Partial leg.")],
                         leg_status="partial",
                     ),
                 )
@@ -245,7 +245,7 @@ def _run_worker_slot(
             child_req["id"],
             tool_calls=complete_leg_calls(
                 f"{prefix} Attempted completion without required evidence.",
-                [{"path": "nonexistent.go", "line": 10, "evidence": bad_handle, "note": "Unobserved evidence."}],
+                [GroundedFinding(path="nonexistent.go", line=10, evidence=bad_handle, note="Unobserved evidence.")],
             ),
         )
         child_req2 = client.wait_pending(child_sid, timeout=120.0)
@@ -257,7 +257,7 @@ def _run_worker_slot(
             child_req3["id"],
             tool_calls=complete_leg_calls(
                 f"{prefix} Completed after collecting evidence.",
-                [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Verified Check()."}],
+                [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Verified Check().")],
             ),
         )
     elif selector == "W03-09-worker-retry-exhaustion-keeps-supported-only":
@@ -266,8 +266,8 @@ def _run_worker_slot(
             tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
         )
         mixed_findings = [
-            {"path": "core.go", "line": 3, "evidence": "read#1", "note": "Supported line 3."},
-            {"path": "nonexistent.go", "line": 90, "evidence": "read#999999", "note": "Unsupported line 90."},
+            GroundedFinding(path="core.go", line=3, evidence="read#1", note="Supported line 3."),
+            GroundedFinding(path="nonexistent.go", line=90, evidence="read#999999", note="Unsupported line 90."),
         ]
         for _ in range(5):
             req_i = client.get_pending(child_sid)
@@ -292,8 +292,8 @@ def _run_worker_slot(
             tool_calls=complete_leg_calls(
                 f"{prefix} Surveyed long.go lines 3 and 90.",
                 [
-                    {"path": "long.go", "line": 3, "evidence": "read#1", "note": "Delivered line 3."},
-                    {"path": "long.go", "line": 90, "evidence": "read#999999", "note": "Undelivered line 90 with fabricated ordinal."},
+                    GroundedFinding(path="long.go", line=3, evidence="read#1", note="Delivered line 3."),
+                    GroundedFinding(path="long.go", line=90, evidence="read#999999", note="Undelivered line 90 with fabricated ordinal."),
                 ],
             ),
         )
@@ -306,7 +306,7 @@ def _run_worker_slot(
                     cp["id"],
                     tool_calls=complete_leg_calls(
                         f"{prefix} Repaired to delivered line 3 only.",
-                        [{"path": "long.go", "line": 3, "evidence": "read#1", "note": "Delivered line 3."}],
+                        [GroundedFinding(path="long.go", line=3, evidence="read#1", note="Delivered line 3.")],
                     ),
                 )
                 break
@@ -326,7 +326,7 @@ def _run_worker_slot(
             child_req2["id"],
             tool_calls=complete_leg_calls(
                 f"{prefix} Worker completed with grounded evidence.",
-                [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Verified Check()."}],
+                [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Verified Check().")],
             ),
         )
 

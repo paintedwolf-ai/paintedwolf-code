@@ -220,7 +220,7 @@ class Application:
             if operation.get('closeout_paths'):
                 for path in operation['closeout_paths']:
                     smoke_workers.invoke(self,session,'read',{'path':path})
-                findings += [{'path':path,'line':1,'excerpt':(project/path).read_text().splitlines()[0]} for path in operation['closeout_paths']]
+                findings += [smoke_grading.first_line(path, (project/path).read_text().splitlines()[0]) for path in operation['closeout_paths']]
                 closeout = {**operation,'cited_findings':findings}
             smoke_workers.finish(self,session,smoke_workers.closeout(closeout,'The requested work is integrated.',findings))
             self.flows.append(flow)

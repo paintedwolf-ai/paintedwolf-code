@@ -168,7 +168,7 @@ func entryNames(match func(ConfigRootEntry) bool) []string {
 // isStoreFile reports the database, journals, and quarantine that db.RemoveStore owns.
 func isStoreFile(name string) bool {
 	rest, ok := strings.CutPrefix(name, storeFileName)
-	return ok && (rest == "" || rest == db.IntegrityFailureSuffix || slices.Contains(db.StoreSidecarSuffixes(), rest))
+	return ok && (rest == "" || rest == db.IntegrityFailureSuffix || slices.Contains(enginepaths.SQLiteSidecarSuffixes(), rest))
 }
 
 // IsDiagnosticsAllowed reports whether a config-root file may enter a diagnostics bundle.

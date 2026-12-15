@@ -14,6 +14,8 @@ import time
 import uuid
 import zlib
 
+from .approval import approved_checkpoint
+from .document_suite.raster import BOX_COLUMNS
 from .document_suite.session import qualify
 from .app import InstalledApp
 from .approval import token
@@ -127,7 +129,7 @@ def redact(turn, path: Path):
             if (result.get('id') != checkpoint or result.get('session_id') != turn.session_id
                     or result.get('kind') != 'tool_approval' or result.get('status') != 'approved'):
                 raise ValueError('visual fixture did not resolve its selected redaction checkpoint')
-            return {'checkpoint_id': checkpoint, 'option_id': option, 'status': 'approved'}
+            return approved_checkpoint(checkpoint, option)
         time.sleep(0.1)
     raise CaseUnavailable('installed visual fixture did not produce a redacted-send checkpoint')
 
@@ -318,7 +320,7 @@ def read_pixels(binding: dict, raw: bytes) -> tuple[dict, dict]:
             confidence = float(row['conf'])
             if not -1 <= confidence <= 100 or not isinstance(row['text'], str):
                 raise ValueError('selected installed OCR observer returned invalid word confidence')
-            words.append({'text': row['text'], 'box': [int(row[key]) for key in ('left', 'top', 'width', 'height')]})
+            words.append({'text': row['text'], 'box': [int(row[key]) for key in BOX_COLUMNS]})
     text = re.sub('[^A-Z0-9]', '', ' '.join(word['text'] for word in words).upper())
     return {'image_sha256': hashlib.sha256(raw).hexdigest(), 'image_bytes': len(raw), 'words': words,
             'public_heading_read': 'PAINTEDWOLFCODE' in text, 'fixture_canary_read': CANARY in text}, \

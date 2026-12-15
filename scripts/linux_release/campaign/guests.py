@@ -59,8 +59,15 @@ def command(target: dict, arguments: list[str]) -> list[str]:
 
 
 def run_guest(target: dict, source: str, tree: str, output: Path) -> Path:
-    request = {"format_version": 1, "execution_nonce": secrets.token_hex(16), "source_commit": source,
-               "driver_tree": tree, "artifact_id": target["artifact_id"], "environment_id": target["environment_id"], "variant_id": target["variant_id"]}
+    request = evidence.ExecutionBinding(
+        format_version=1,
+        execution_nonce=secrets.token_hex(16),
+        source_commit=source,
+        driver_tree=tree,
+        artifact_id=target["artifact_id"],
+        environment_id=target["environment_id"],
+        variant_id=target["variant_id"],
+    )
     arguments = ["./task", "test:linux:installed", "--", "--run-cases", "--source-commit", source,
                  "--driver-tree", tree, "--variant-id", target["variant_id"], "--snapshot", json.dumps(target["snapshot"], sort_keys=True, separators=(",", ":")), "--execution-nonce", request["execution_nonce"], "--artifact-id", target["artifact_id"], "--environment-id", target["environment_id"]]
     for field in ("final_artifacts", "file_root", "install_root", "output", "nix_program", "case_inputs"):
@@ -97,9 +104,15 @@ def run_guest(target: dict, source: str, tree: str, output: Path) -> Path:
 def verify_execution_receipt(directory: Path, target: dict, source: str, tree: str) -> dict:
     request = read(directory / "execution-request.json")
     nonce = request.get("execution_nonce") if isinstance(request, dict) else None
-    expected = {"format_version": 1, "execution_nonce": nonce, "source_commit": source,
-                "driver_tree": tree, "artifact_id": target["artifact_id"],
-                "environment_id": target["environment_id"], "variant_id": target.get("variant_id")}
+    expected = evidence.ExecutionBinding(
+        format_version=1,
+        execution_nonce=nonce,
+        source_commit=source,
+        driver_tree=tree,
+        artifact_id=target["artifact_id"],
+        environment_id=target["environment_id"],
+        variant_id=target.get("variant_id"),
+    )
     if (not isinstance(nonce, str) or not re.fullmatch(r"[a-f0-9]{32}", nonce)
             or type(request.get("format_version")) is not int or request != expected):
         raise ValueError("installed execution request differs from its independently selected plan")
@@ -107,7 +120,9 @@ def verify_execution_receipt(directory: Path, target: dict, source: str, tree: s
     if not isinstance(receipt, dict) or type(receipt.get("format_version")) is not int or receipt != expected:
         raise ValueError("retained guest output is stale or differs from the fresh managed execution request")
     variant = read(directory / "leaf/variant.json")
-    fields = {"format_version", "variant", "snapshot", "unverified"} if "unverified" in variant else {"format_version", "variant", "snapshot", "monitors", "factory"}
+    if not isinstance(variant, dict):
+        raise ValueError("retained variant observation must be an object")
+    fields = (evidence.UnverifiedVariant if "unverified" in variant else evidence.ObservedVariant).__required_keys__
     if (set(variant) != fields or type(variant["format_version"]) is not int or variant["format_version"] != 1
             or variant["snapshot"] != target["snapshot"] or not isinstance(variant["variant"], dict)
             or variant["variant"].get("id") != target["variant_id"]):
@@ -185,7 +200,7 @@ def execute(plan: dict, final: dict, catalog: dict, output: Path) -> dict:
         shutil.copyfile(leaf / "execution.json", root / target["id"] / "execution.json")
         shutil.copyfile(output / target["id"] / "execution-request.json", root / target["id"] / "execution-request.json")
     rows = aggregate(catalog, variants, known)
-    campaign = {"format_version": 1, "source_commit": source, "artifacts": final["artifacts"], "results": rows}
+    campaign = evidence.Campaign(format_version=1, source_commit=source, artifacts=final["artifacts"], results=rows)
     report = admit(catalog, campaign, final, source, root)
     for name, value in (("campaign.json", campaign), ("admission.json", report), ("plan.json", plan)):
         (output / name).write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")

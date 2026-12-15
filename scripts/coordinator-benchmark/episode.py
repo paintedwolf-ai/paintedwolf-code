@@ -22,6 +22,8 @@ def disposition(exit_record, report, setup_failure=None):
     cases = report.get('cases', []) if report else []
     case = cases[0] if len(cases) == 1 else None
     failure = case.get('failure') if case else (setup_failure or {}).get('failure')
+    if failure is not None and (not isinstance(failure, dict) or type(failure.get('retryable')) is not bool):
+        return 'blocked', 'execution_contract_invalid'
     if case and case['status'] in {'review_required', 'failed', 'interaction_exhausted'}:
         if case['status'] == 'review_required' and failure is None:
             return 'measured', None

@@ -11,11 +11,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// RequiredCodes returns the stock outcomes an overlay must retain.
-// Extra overlay entries are not host decisions.
-func RequiredCodes() []string {
-	return policycode.Strings(policycode.ApprovalOutcomes())
-}
+// Stable outcome codes identify catalog entries.
+const (
+	CodeApprovalDenied   = "approval_denied"
+	CodeApprovalExpired  = "approval_expired"
+	CodeApprovalCanceled = "approval_canceled"
+)
 
 // Config is the on-disk approval-outcome-codes.yaml shape.
 type Config struct {
@@ -57,7 +58,7 @@ func Validate(cfg *Config) error {
 	if err := ValidateRows(cfg); err != nil {
 		return err
 	}
-	for _, code := range RequiredCodes() {
+	for _, code := range policycode.Strings(policycode.ApprovalOutcomes()) {
 		if _, ok := cfg.Outcomes[code]; !ok {
 			return fmt.Errorf("approval_outcomes: required code %q missing", code)
 		}
@@ -103,4 +104,9 @@ func ValidateRows(cfg *Config) error {
 		}
 	}
 	return nil
+}
+
+// RequiredCodes returns the approval outcomes that the host can raise.
+func RequiredCodes() []string {
+	return policycode.Strings(policycode.ApprovalOutcomes())
 }

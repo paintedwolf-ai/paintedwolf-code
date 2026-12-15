@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/visual"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -29,10 +30,10 @@ const maxAskSecretAgentUseLifetimeSeconds = int64((365 * 24 * time.Hour) / time.
 const (
 	askUserPhasePrefix = "ask-"
 	askUserCompareMin  = 2
-	askUserCompareMax  = 4
 )
 
-var askUserCompareLabels = []string{"A", "B", "C", "D"}
+var askUserCompareLabels = hostmarker.CompareLabels()
+var askUserCompareMax = len(askUserCompareLabels)
 var askUserReviewOptions = []string{"Approve", "Request changes", "Reject"}
 
 // UserInputRequest is the host input for RequestUserInput.

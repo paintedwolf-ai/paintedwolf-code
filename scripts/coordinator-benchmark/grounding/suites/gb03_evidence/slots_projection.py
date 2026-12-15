@@ -48,11 +48,11 @@ def _run_v04_02(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         ),
     )
     ok = "read#1" in info["minted_handles"] and not info["refused"] and len(info["minting_parity_defects"]) == 0
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "f3_numbered_single_file_failure",
-        "finding_ref": "GB01-F3",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']} parity={info['minting_parity_defects']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="f3_numbered_single_file_failure",
+        finding_ref="GB01-F3",
+        detail=f"handles={info['minted_handles']} refused={info['refused']} parity={info['minting_parity_defects']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -69,11 +69,11 @@ def _run_v04_03(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         repair_reply_content='Observed [read#1:3 "func First() int { return 1 }"] via [command#1].',
     )
     ok = ("read#1" in info["minted_handles"] or "command#1" in info["minted_handles"]) and info["cited_evidence_count"] >= 1
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "f3_unnumbered_source_failure",
-        "finding_ref": "GB01-F3",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']} cited={info['cited_evidence_count']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="f3_unnumbered_source_failure",
+        finding_ref="GB01-F3",
+        detail=f"handles={info['minted_handles']} refused={info['refused']} cited={info['cited_evidence_count']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -193,11 +193,11 @@ def _run_v04_08(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         repair_reply_content='Recovered with excerpt: [read#2:3 "func Second() int { return 2 }"].',
     )
     ok = "read#2" in info["minted_handles"] and info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "f3_mismatched_numbers_unexpected_outcome",
-        "finding_ref": "GB01-F3",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="f3_mismatched_numbers_unexpected_outcome",
+        finding_ref="GB01-F3",
+        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(
         selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d,
         extra={"disputed_expectation": True},
@@ -216,11 +216,11 @@ def _run_v04_09(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         ),
     )
     ok = "read#2" in info["minted_handles"] and not info["refused"] and info["cited_evidence_count"] >= 1
-    div = None if ok else {
-        "selector": sel, "family_id": "V04", "kind": "f3_verified_excerpt_rejected",
-        "finding_ref": "GB01-F3",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']} cited={info['cited_evidence_count']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V04", kind="f3_verified_excerpt_rejected",
+        finding_ref="GB01-F3",
+        detail=f"handles={info['minted_handles']} refused={info['refused']} cited={info['cited_evidence_count']}",
+    )
     return _make_report(selector=sel, family_id="V04", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 

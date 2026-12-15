@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
 )
 
 // preparePrivateStoreFiles ensures the database file exists as an owned regular
@@ -44,7 +46,7 @@ func tightenStoreFileModes(dbPath string, strict bool) error {
 }
 
 func tightenStoreSidecarModes(dbPath string, strict bool) error {
-	for _, suffix := range StoreSidecarSuffixes() {
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 		if err := tightenExistingOwnedRegularFile(dbPath+suffix, true); err != nil && strict {
 			return err
 		}
@@ -102,7 +104,7 @@ func verifyPrivateStoreFiles(dbPath string) error {
 	if err := verifyPrivateStorePath(dbPath, false); err != nil {
 		return err
 	}
-	for _, suffix := range StoreSidecarSuffixes() {
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 		if err := verifyPrivateStorePath(dbPath+suffix, true); err != nil {
 			return err
 		}

@@ -180,6 +180,7 @@ class Actor:
             raise ValueError('leased QMP capabilities were not acknowledged')
 
     def send(self, operation, ordinal, *, transaction_id):
+        from .protocol import Delivery
         with self.lock:
             if self.failed or self.closed:
                 raise ValueError('input actor is no longer available')
@@ -208,10 +209,11 @@ class Actor:
                 time.sleep(0.1)
                 self.validate()
                 self.ordinal += 1
-                return {'format_version': 1, 'execution_nonce': self.nonce, 'vm_id': self.value['vm_id'],
-                        'transaction_id': transaction_id, 'operation': operation, 'ordinal': ordinal,
-                        'event_sha256': event_sha256(operation, ordinal), 'lease': self.identity,
-                        'qmp_ack': reply}
+                return Delivery(
+                    format_version=1, execution_nonce=self.nonce, vm_id=self.value['vm_id'],
+                    transaction_id=transaction_id, operation=operation, ordinal=ordinal,
+                    event_sha256=event_sha256(operation, ordinal), lease=self.identity, qmp_ack=reply,
+                )
             except BaseException:
                 self.failed = True
                 raise

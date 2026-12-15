@@ -35,7 +35,7 @@ func (s *Service) ReplaceValue(ctx context.Context, req ReplaceValueRequest) (Me
 	}
 	// A jar's values reach services through the jar, never through a reviewed
 	// release, so its document stays host-maintained; a person ends one.
-	if originProperties[row.Origin].hostMaintained {
+	if IsJarManagedSecretOrigin(row.Origin) {
 		return Metadata{}, fmt.Errorf("%w: a jar is kept from service responses; revoke it instead", ErrInvalidPut)
 	}
 	if err := validateValue(req.Value); err != nil {

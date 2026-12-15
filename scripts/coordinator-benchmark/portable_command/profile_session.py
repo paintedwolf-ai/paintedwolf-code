@@ -4,16 +4,13 @@ import json
 import pathlib
 import urllib.request
 import yaml
-from vocab_catalog import guidance_codes_by_emit
 from harness_requests import workflow_request
+from vocab_catalog import host_catalog_directory, require_live_policy_codes
 from bootstrap_policy import open_request
 from portable_command.reporting import structured_rejection
 
 DECLARED_READONLY_PROFILES = ('worker_readonly', 'explore_readonly', 'plan_review_readonly')
-SESSION_POSTURES_CATALOG = (
-    pathlib.Path(__file__).resolve().parents[3]
-    / 'lycaon/config/packs/painted-wolf/platform/host/session-postures.yaml'
-)
+SESSION_POSTURES_CATALOG = host_catalog_directory() / 'session-postures.yaml'
 
 
 @functools.lru_cache(maxsize=1)
@@ -181,8 +178,7 @@ def inspect_readonly_authority(case, *, session_surface, project_dir, audit, rec
         require_nonempty=bool(exp_receipts),
     )
     zero_effects_ok = bool(certainty_ok and (baseline_hashes is None or final_hashes == baseline_hashes))
-    ro_code = code in (guidance_codes_by_emit('guard:command_effect_admission')
-                       | guidance_codes_by_emit('guard:command_operation_admission'))
+    ro_code = code in require_live_policy_codes({'COMMAND_EFFECT_NOT_ALLOWED', 'COMMAND_OPERATION_NOT_ALLOWED'})
     facts = {
         'readonly_profile': readonly_ok,
         'offending_source_span': span_ok,

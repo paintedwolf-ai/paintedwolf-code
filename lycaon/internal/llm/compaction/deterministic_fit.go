@@ -3,7 +3,6 @@ package compaction
 import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // fitDropBlockMessages groups front drops to stabilize the retained prefix.
@@ -217,23 +216,22 @@ func latestUserIntentIndex(body []ContextMessage) int {
 // contextTrimNotice omits counts because later fitting passes may remove more rows.
 func contextTrimNotice() ContextMessage {
 	return ContextMessage{
-		ID: contextTrimNoticeID,
-		ContextMessageProvenance: ContextMessageProvenance{
-			RequestFrame: requestframe.ContextTrim,
-			Origin:       api.MessageOriginHost,
-			Authority:    api.ContentAuthoritySystem,
-			TrustTier:    api.ContentTrustTierTrusted,
-		},
+		ID:            contextTrimNoticeID,
 		Role:          string(api.MessageRoleSystem),
 		Content:       guidance.ContextTrimNotice,
 		ContextPinned: true,
+		ContextMessageProvenance: ContextMessageProvenance{
+			Origin:    api.MessageOriginHost,
+			Authority: api.ContentAuthoritySystem,
+			TrustTier: api.ContentTrustTierTrusted,
+		},
 	}
 }
 
 // hasContextTrimNotice reports whether an earlier pass already stated the cut.
 func hasContextTrimNotice(messages []ContextMessage) bool {
 	for i := range messages {
-		if messages[i].RequestFrame == requestframe.ContextTrim {
+		if messages[i].ID == contextTrimNoticeID {
 			return true
 		}
 	}
@@ -244,7 +242,7 @@ func hasContextTrimNotice(messages []ContextMessage) bool {
 func withoutContextTrimNotice(messages []ContextMessage) []ContextMessage {
 	kept := messages[:0:0]
 	for i := range messages {
-		if messages[i].RequestFrame == requestframe.ContextTrim {
+		if messages[i].ID == contextTrimNoticeID {
 			continue
 		}
 		kept = append(kept, messages[i])

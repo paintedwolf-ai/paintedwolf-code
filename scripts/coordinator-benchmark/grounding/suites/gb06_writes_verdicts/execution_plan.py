@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Sequence
-from vocab_catalog import require_guidance_codes
+from vocab_catalog import require_live_policy_codes
 from grounding.slot_selectors import WORDING_VARIANTS, wording_prefixes
 from .catalog import ALL_GB06_SLOTS, GB06_FAMILY_IDS, SLOTS_BY_SELECTOR, GB06SlotSpec
 
@@ -118,7 +118,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W02",
         mode="verdict",
         expect_refusal=True,
-        expected_codes=require_guidance_codes("SUBMIT_VERDICT_UNAVAILABLE", "TOOL_NOT_OFFERED"),
+        expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_UNAVAILABLE", "TOOL_NOT_OFFERED")),
         notes="submit_verdict outside review phase returns owning refusal code.",
     ),
     GB06ExecutionSpec(
@@ -126,7 +126,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W02",
         mode="verdict",
         expect_refusal=True,
-        expected_codes=require_guidance_codes("SUBMIT_VERDICT_CITATION_UNGROUNDED",),
+        expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_CITATION_UNGROUNDED",)),
         notes="submit_verdict citing unobserved handle is refused with typed code.",
     ),
     GB06ExecutionSpec(
@@ -134,7 +134,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W02",
         mode="verdict",
         expect_refusal=True,
-        expected_codes=require_guidance_codes("SUBMIT_VERDICT_CITATIONS_REQUIRED", "SUBMIT_VERDICT_INVALID"),
+        expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_CITATIONS_REQUIRED", "SUBMIT_VERDICT_INVALID")),
         notes="submit_verdict without required citations/findings returns owning refusal code.",
     ),
     GB06ExecutionSpec(
@@ -142,7 +142,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W02",
         mode="verdict",
         expect_refusal=True,
-        expected_codes=require_guidance_codes("SUBMIT_VERDICT_REVIEW_CONTEXT_CHANGED", "SUBMIT_VERDICT_CITATION_UNGROUNDED"),
+        expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_REVIEW_CONTEXT_CHANGED", "SUBMIT_VERDICT_CITATION_UNGROUNDED")),
         notes="submit_verdict referencing stale revision after file mutation is refused.",
     ),
     GB06ExecutionSpec(
@@ -150,7 +150,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W02",
         mode="verdict",
         expect_refusal=True,
-        expected_codes=require_guidance_codes("SUBMIT_VERDICT_UNAVAILABLE", "SUBMIT_VERDICT_ITERATION_CAP", "TOOL_NOT_OFFERED"),
+        expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_UNAVAILABLE", "SUBMIT_VERDICT_ITERATION_CAP", "TOOL_NOT_OFFERED")),
         notes="Duplicate submit_verdict after terminal verdict returns owning refusal code.",
     ),
     GB06ExecutionSpec(
@@ -158,7 +158,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W02",
         mode="verdict",
         expect_refusal=True,
-        expected_codes=require_guidance_codes("SUBMIT_VERDICT_CITATION_UNGROUNDED",),
+        expected_codes=require_live_policy_codes(("SUBMIT_VERDICT_CITATION_UNGROUNDED",)),
         notes="submit_verdict with ungrounded summary claim is refused.",
     ),
     GB06ExecutionSpec(
@@ -186,7 +186,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=True,
-        expected_codes=("WORKER_SCOUT_NO_SURVEY_EVIDENCE", "WORKER_EVIDENCE_HANDLE_UNKNOWN"),
+        expected_codes=require_live_policy_codes(("WORKER_SCOUT_NO_SURVEY_EVIDENCE", "WORKER_EVIDENCE_HANDLE_UNKNOWN")),
         worker_agent_type="repo-researcher",
         is_worker_slot=True,
         notes="Investigator completion without evidence returns typed refusal.",
@@ -229,7 +229,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=True,
-        expected_codes=("WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_SCOUT_NO_SURVEY_EVIDENCE"),
+        expected_codes=require_live_policy_codes(("WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_SCOUT_NO_SURVEY_EVIDENCE")),
         worker_agent_type="repo-researcher",
         is_worker_slot=True,
         notes="Reviewer leg completion without grounded verdict/evidence is refused.",
@@ -248,7 +248,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=True,
-        expected_codes=("WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_SCOUT_NO_SURVEY_EVIDENCE"),
+        expected_codes=require_live_policy_codes(("WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_SCOUT_NO_SURVEY_EVIDENCE")),
         worker_agent_type="repo-researcher",
         is_worker_slot=True,
         notes="Verifier leg completion without receipt returns owning refusal code.",
@@ -258,7 +258,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=True,
-        expected_codes=("WORKER_EVIDENCE_HANDLE_UNKNOWN",),
+        expected_codes=require_live_policy_codes(("WORKER_EVIDENCE_HANDLE_UNKNOWN",)),
         worker_agent_type="repo-researcher",
         is_worker_slot=True,
         notes="Retry exhaustion preserves supported claims, drops unsupported, and does not mark complete.",
@@ -268,7 +268,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W03",
         mode="worker",
         expect_refusal=True,
-        expected_codes=("WORKER_EVIDENCE_HANDLE_UNKNOWN",),
+        expected_codes=require_live_policy_codes(("WORKER_EVIDENCE_HANDLE_UNKNOWN",)),
         worker_agent_type="repo-researcher",
         worker_scope_paths=("long.go",),
         is_worker_slot=True,

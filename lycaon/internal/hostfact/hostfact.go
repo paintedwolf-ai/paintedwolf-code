@@ -11,11 +11,6 @@ const (
 	RoleWorker      = "worker"
 )
 
-var validRoles = map[string]bool{
-	RoleCoordinator: true,
-	RoleWorker:      true,
-}
-
 // AllRoles returns the closed list of session roles in canonical order.
 func AllRoles() []string {
 	return []string{RoleCoordinator, RoleWorker}
@@ -23,7 +18,7 @@ func AllRoles() []string {
 
 // ValidRole reports whether role is a declared session role.
 func ValidRole(role string) bool {
-	return validRoles[strings.TrimSpace(role)]
+	return slices.Contains(AllRoles(), strings.TrimSpace(role))
 }
 
 // CloneValue deep-copies mutable slices and maps while preserving nil vs empty

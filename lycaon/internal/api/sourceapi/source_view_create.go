@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -12,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/sourcecomparison"
 	"github.com/lycaon/lycaon/internal/sourcetree"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -269,7 +269,7 @@ func validateSourcePath(path string) error {
 }
 
 func validateSourceComparisonIntent(intent wire.SourceComparisonIntent) error {
-	if !sourcecomparison.ValidDisplayMode(intent.Mode) {
+	if !slices.Contains(wire.AllSourceComparisonDisplayModeValues(), intent.Mode) {
 		return rejectedSourceIntent("Unknown comparison display mode.")
 	}
 	if len(intent.Expanded) > 2048 {

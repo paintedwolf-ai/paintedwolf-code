@@ -120,12 +120,16 @@ func dispatchAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.R
 	case "route":
 		return routeAction(drive, act)
 	case "wait_for":
-		return driverCall(page, "waitFor", withTimeout(map[string]any{"selector": act.Selector, "text": act.Text, "gone": act.Gone}, act.TimeoutMS))
+		return driverCall(page, "waitFor", withTimeout(act.waitForArgs(), act.TimeoutMS))
 	case "wait":
 		return waitAction(page, act)
 	default:
 		return nil, fmt.Errorf("unknown action type %q", act.Type)
 	}
+}
+
+func (act CaptureAction) waitForArgs() map[string]any {
+	return map[string]any{"selector": act.Selector, "text": act.Text, "gone": act.Gone}
 }
 
 func withTimeout(opts map[string]any, timeoutMS int) map[string]any {

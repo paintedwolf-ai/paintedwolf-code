@@ -5,6 +5,8 @@ from pathlib import Path
 import json
 import re
 
+from ..native_package_records import CandidateSelection
+from ..support_matrix import package_extensions
 from .. import installed_evidence as evidence
 
 from . import desktop_a11y
@@ -28,14 +30,12 @@ from .desktop_ime_dead_keys import IME_DEAD_KEY_CASES, execute_ime_dead_keys_cas
 from .desktop_ui import interactive_window
 from .x11.geometry_recovery import execute_geometry_recovery
 from .desktop_wayland import PURE_WAYLAND_CASES, execute_pure_wayland_case
-from .records import CaseUnavailable, retain
+from .records import CaseUnavailable, FirstLaunch, Installation, Journal, retain
 
 
 def observed_journal(binding: dict, root: Path, transaction: dict, phase: str, *, first_launch=False) -> dict:
-    fields = {"format_version", "status", "source_commit", "artifact_id", "evidence", "observations"}
-    if first_launch:
-        fields.add("execution_nonce")
-    row = evidence.object_fields(transaction, fields)
+    schema = FirstLaunch if first_launch else Installation
+    row = evidence.object_fields(transaction, schema.__required_keys__)
     if first_launch and (not isinstance(binding.get("execution_nonce"), str)
             or re.fullmatch(r"[a-f0-9]{32}", binding["execution_nonce"]) is None):
         raise ValueError("first launch journal requires the actual fresh execution nonce")
@@ -57,10 +57,9 @@ def observed_journal(binding: dict, root: Path, transaction: dict, phase: str, *
             if path.stat().st_size > 1 << 20:
                 raise ValueError("installation journal exceeds its bound")
             journal = json.loads(path.read_text())
-    expected = {"format_version": 1, "source_commit": binding["source_commit"], "artifact": binding["artifact"],
-                "capability": "installation", "case": phase, "status": row["status"],
-                "observations": row["observations"]}
-    if journal != expected or not isinstance(row["observations"], dict):
+    expected = Journal(format_version=1, source_commit=binding["source_commit"], artifact=binding["artifact"],
+                       capability="installation", case=phase, status=row["status"], observations=row["observations"])
+    if journal != expected or type(journal["format_version"]) is not int or not isinstance(row["observations"], dict):
         raise ValueError("installation journal differs from its actual retained operation")
     return row
 
@@ -112,9 +111,10 @@ def observe_startup(binding: dict, root: Path, phase: str, observations: dict) -
     if status == "passed" and (not app.observations.get("capture_complete") or app.observations.get("output_limit")):
         status = "failed"
     result = retain(binding, "installation", phase, root, status, observations, app.streams())
-    return {"format_version": 1, "status": status, "source_commit": binding["source_commit"],
-            "artifact_id": binding["artifact"]["id"], "execution_nonce": nonce,
-            "observations": observations, "evidence": result["evidence"]}
+    return FirstLaunch(format_version=1, status=status, source_commit=binding["source_commit"],
+                       artifact_id=binding["artifact"]["id"], execution_nonce=nonce,
+                       observations=observations, evidence=result["evidence"])
+
 
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     inputs = binding.get("case_inputs", {}).get("desktop", {})
@@ -251,7 +251,7 @@ def diagnostic_main(arguments: list[str]) -> int:
                     or not (stat.S_ISDIR(info.st_mode) if path in {inputs, inputs / 'packages'} else stat.S_ISREG(info.st_mode))):
                 raise ValueError('diagnostic inputs must be physically staged read-only by the guest owner')
         selected = evidence.object_fields(read(inputs / 'candidate-selection.json'),
-            {'format_version', 'partial', 'qualification_authority', 'publication_authority', 'source', 'provenance'})
+            CandidateSelection.__required_keys__)
         if not isinstance(selected['source'], dict) or not isinstance(selected['provenance'], dict):
             raise ValueError('diagnostic selection requires typed source and producer identities')
         final = read(inputs / 'final-artifacts.json')
@@ -266,16 +266,14 @@ def diagnostic_main(arguments: list[str]) -> int:
                 or provenance.get('controller_commit') != controller):
             raise ValueError('diagnostic inputs differ from the selected partial producer and application source')
         artifacts = evidence.artifacts(final, source)
-        if args.artifact_id not in artifacts or artifacts[args.artifact_id]['installation'] not in {'deb', 'rpm', 'pacman'}:
+        if args.artifact_id not in artifacts or artifacts[args.artifact_id]['installation'] not in package_extensions():
             raise ValueError('diagnostic startup requires one selected native package')
         if not args.output.is_absolute() or args.output.resolve().is_relative_to(checkout):
             raise ValueError('diagnostic output must be independent from the controller checkout')
         args.output.mkdir(parents=True, mode=0o700, exist_ok=False)
         retained = args.output / 'evidence'
         retained.mkdir()
-        case_inputs = {'native_packages': {'format_version': 1,
-            'current_package': str(inputs / 'packages' / args.artifact_id),
-            'installation': {'operation': 'fresh-install', 'expected_absent': True}}}
+        case_inputs = {'native_packages': evidence.fresh_package(inputs / 'packages' / args.artifact_id)}
         transaction = None if args.continue_installed else prepare_install(
             final, source, args.artifact_id, inputs / 'packages', Path('/opt/painted-wolf-code'), case_inputs, retained)
         first = None
@@ -285,12 +283,18 @@ def diagnostic_main(arguments: list[str]) -> int:
                            execution_nonce=args.execution_nonce)
             if args.input_vm_id is not None:
                 from ..installed_input.mailbox import Mailbox
-                execution = {'format_version': 1, 'execution_nonce': args.execution_nonce,
-                    'source_commit': source, 'driver_tree': driver_tree, 'artifact_id': args.artifact_id,
-                    'environment_id': 'diagnostic-desktop', 'variant_id': 'diagnostic-native-input'}
+                execution = evidence.ExecutionBinding(
+                    format_version=1,
+                    execution_nonce=args.execution_nonce,
+                    source_commit=source,
+                    driver_tree=driver_tree,
+                    artifact_id=args.artifact_id,
+                    environment_id='diagnostic-desktop',
+                    variant_id='diagnostic-native-input',
+                )
                 mailbox = Mailbox(execution, args.input_vm_id)
                 mailbox.create()
-                binding['native_input'] = {'format_version': 1, 'vm_id': args.input_vm_id, 'binding': execution}
+                binding['native_input'] = mailbox.native_input()
             first = (observe_startup(binding, retained, "continued-startup",
                 {"execution_nonce": args.execution_nonce, "existing_profile_preserved": True})
                 if args.continue_installed else prepare_first_launch(binding, retained))

@@ -11,7 +11,7 @@ from .protocol import SSH_FIELDS, canonical
 def main(arguments):
     from ..campaign.guests import command, absolute
     from ..campaign.execution import read, current_tree
-    from ..installed_evidence import source
+    from ..installed_evidence import ExecutionBinding, source
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--target', type=Path, required=True)
     parser.add_argument('--candidate-inputs', required=True)
@@ -33,9 +33,15 @@ def main(arguments):
     runtime, tree = source(args.source_commit), source(args.driver_tree)
     if current_tree(Path(__file__).resolve().parents[3]) != tree:
         raise ValueError('physical input diagnostic controller differs from the selected tree')
-    request = {'format_version': 1, 'execution_nonce': secrets.token_hex(16), 'source_commit': runtime,
-        'driver_tree': tree, 'artifact_id': target['artifact_id'], 'environment_id': target['environment_id'],
-        'variant_id': target['variant_id']}
+    request = ExecutionBinding(
+        format_version=1,
+        execution_nonce=secrets.token_hex(16),
+        source_commit=runtime,
+        driver_tree=tree,
+        artifact_id=target['artifact_id'],
+        environment_id=target['environment_id'],
+        variant_id=target['variant_id'],
+    )
     arguments = ['./task', 'test:linux:installed', '--', '--diagnose-first-launch', '--continue-installed',
         '--candidate-inputs', absolute(args.candidate_inputs), '--artifact-id', target['artifact_id'],
         '--candidate-run-id', str(args.candidate_run_id), '--candidate-artifact-id', str(args.candidate_artifact_id),

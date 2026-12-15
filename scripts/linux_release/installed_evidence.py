@@ -26,6 +26,115 @@ STATUSES = {*CASE_EXIT_CODES, "skipped"}
 PROCESS_FIELDS = ProcessIdentity.__required_keys__
 
 
+def command_output(proc, *, trim: bool):
+    stdout = proc.stdout.decode("utf-8", "replace")
+    stderr = proc.stderr.decode("utf-8", "replace")
+    return {"exit_code": proc.returncode,
+            "stdout": stdout.strip() if trim else stdout,
+            "stderr": stderr.strip() if trim else stderr}
+
+
+class ExecutionBinding(TypedDict):
+    format_version: int
+    execution_nonce: str
+    source_commit: str
+    driver_tree: str
+    artifact_id: str
+    environment_id: str
+    variant_id: str
+
+
+class GuestMarker(TypedDict):
+    format_version: int
+    desktop: str
+    package: str
+
+
+class NativePackagePath(TypedDict):
+    format_version: int
+    current_package: str
+
+
+class NativePackageInput(NativePackagePath, total=False):
+    installation: dict
+
+
+def fresh_package(path: Path) -> NativePackageInput:
+    return NativePackageInput(format_version=1, current_package=str(path),
+                              installation={'operation': 'fresh-install', 'expected_absent': True})
+
+
+class CaseResult(TypedDict):
+    id: str
+    status: str
+    evidence: list[dict]
+
+
+class InstalledArtifact(TypedDict):
+    id: str
+    installation: str
+    architecture: str
+    source_commit: str
+    identity: dict
+
+
+class FinalArtifacts(TypedDict):
+    format_version: int
+    source_commit: str
+    artifacts: list[InstalledArtifact]
+
+
+class ReleaseSnapshot(TypedDict):
+    kind: str
+    value: str
+    channel: str | None
+
+
+class VariantObservation(TypedDict):
+    format_version: int
+    variant: dict
+    snapshot: ReleaseSnapshot
+
+
+class ObservedVariant(VariantObservation):
+    monitors: dict
+    factory: dict | None
+
+
+class UnverifiedVariant(VariantObservation):
+    unverified: str
+
+
+class ObservedEnvironment(TypedDict):
+    os_id: str
+    version_id: str | None
+    snapshot: ReleaseSnapshot
+    display_protocol: str
+    scales_percent: list[int]
+
+
+class VariantResult(TypedDict):
+    id: str
+    status: str
+    observed: ObservedEnvironment
+
+
+class RowResult(TypedDict):
+    row_id: str
+    source_commit: str
+    artifact_id: str
+    tier: str
+    execution: str
+    status: str
+    cases: list[CaseResult]
+    environment_facts: dict
+    variants: list[VariantResult]
+
+
+class Campaign(FinalArtifacts):
+    results: list[RowResult]
+
+
 def object_fields(value: object, required: set[str], optional: set[str] = frozenset()) -> dict:
     if not isinstance(value, dict) or not required <= value.keys() or value.keys() - required - optional:
         raise ValueError(f"expected fields {sorted(required)}; optional {sorted(optional)}")
@@ -57,7 +166,7 @@ def identity(value: object) -> dict:
 
 
 def artifacts(document: object, expected_source: str) -> dict[str, dict]:
-    data = object_fields(document, {"format_version", "source_commit", "artifacts"})
+    data = object_fields(document, FinalArtifacts.__required_keys__)
     if type(data["format_version"]) is not int or data["format_version"] != 1:
         raise ValueError("unsupported artifact manifest format")
     if source(data["source_commit"]) != expected_source:
@@ -66,7 +175,7 @@ def artifacts(document: object, expected_source: str) -> dict[str, dict]:
         raise ValueError("artifact manifest must contain the final release artifact set")
     result = {}
     for raw in data["artifacts"]:
-        item = object_fields(raw, {"id", "installation", "architecture", "source_commit", "identity"})
+        item = object_fields(raw, InstalledArtifact.__required_keys__)
         key = item["id"]
         if not isinstance(key, str) or not IDENTIFIER.fullmatch(key) or key in result:
             raise ValueError("invalid or duplicate artifact id")
@@ -101,8 +210,8 @@ def retained_file(record: object, root: Path) -> None:
 
 
 def mismatches(observed: object, variant: dict) -> list[str]:
-    actual = object_fields(observed, {"os_id", "version_id", "snapshot", "display_protocol", "scales_percent"})
-    snapshot = object_fields(actual["snapshot"], {"kind", "value", "channel"})
+    actual = object_fields(observed, ObservedEnvironment.__required_keys__)
+    snapshot = object_fields(actual["snapshot"], ReleaseSnapshot.__required_keys__)
     release, errors = variant["release"], []
     if actual["os_id"] not in release["os_ids"]:
         errors.append("observed distribution is not the declared release")
@@ -128,7 +237,7 @@ def coverage(raw: object, environment: dict, capability: str, capabilities: set[
     required = {item["id"]: item for item in variants(environment, capability, capabilities)}
     seen, snapshots, errors, failed = set(), {}, [], False
     for value in raw:
-        item = object_fields(value, {"id", "status", "observed"})
+        item = object_fields(value, VariantResult.__required_keys__)
         key = item["id"]
         if not isinstance(key, str) or key not in required or key in seen:
             raise ValueError("unknown or duplicate qualification variant")

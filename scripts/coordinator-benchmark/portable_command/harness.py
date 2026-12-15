@@ -20,7 +20,7 @@ from portable_command.grading import grade_case
 from portable_command.handle_await import await_running_handle
 from portable_command.cancel_witness import run_cancellation_turn
 from portable_command.lifecycle_oracles import prepare_cross_session_job_handle, probe_background_job_handles
-from portable_command.live_witness_driver import WITNESS_CASE_IDS, LiveWitnessContext
+from portable_command.live_witness_driver import WITNESS_CASE_IDS, LiveWitnessContext, prelude_call
 from portable_command.observe import build_observation, file_sha256, source_identity
 from portable_command.profile_session import DECLARED_READONLY_PROFILES, create_declared_profile_session
 from portable_command.provenance import materialize_denied_progress_scope, materialize_helpers
@@ -238,7 +238,7 @@ def run_case(case, out_dir, *, export_dir=None, engine_bin=None, engine_manifest
             application.request(f'/v1/sessions/{session_id}/prompts', {'operation_id': str(uuid.uuid4()), 'text': f"Execute portable-command fixture {case['id']}."})
             if case['setup'].get('progress') == 'valid':
                 p_calls = send_tool_calls(application, session_id, [{'name': 'update_progress', 'args': {'replace': [{'label': f"Run fixture {case['id']}"}]}}], surface=session_surface)
-                prelude_records.append({'kind': 'valid_progress', 'call_id': p_calls[0][0], 'outcome': p_calls[0][1].get('outcome')})
+                prelude_records.append(prelude_call('valid_progress', p_calls[0]))
         if case['id'] in WITNESS_CASE_IDS and app_factory is smoke.Application:
             witness = LiveWitnessContext(case, application, session_id, project_id, root_id, project_dir, out_dir, session_surface, send_tool_calls, prelude_records)
             witness.prepare()

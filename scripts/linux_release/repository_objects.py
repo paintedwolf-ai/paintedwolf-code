@@ -1,15 +1,40 @@
 """Canonical inventory identities, immutable storage, and pending activation markers."""
 
+import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import tempfile
+from typing import TypedDict
 
+OPERATIONS = {"publish", "recover", "rotate", "withdraw"}
 FIELDS = {"format_version", "generation", "activation_sha256", "expected", "operation",
           "storage_prefix", "base_url", "phase"}
 ACTIVATION_STATES = {"pending", "completed"}
+
+
+class PublicationRequest(TypedDict):
+    manifest: dict
+    directory: Path
+    catalog: Path
+    storage_prefix: str
+    base_url: str
+    expected: str | None
+    operation: str
+    phase: str
+
+
+def publication_parser(description):
+    parser = argparse.ArgumentParser(description=description)
+    for name in ["directory", "store", "catalog"]:
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--base-url", required=True)
+    parser.add_argument("--expected-generation")
+    parser.add_argument("--rehearsal", action="store_true")
+    parser.add_argument("--operation", choices=sorted(OPERATIONS), default="publish")
+    return parser
 
 
 def encoded(value):
@@ -57,7 +82,7 @@ def activation_plan(record, expected, storage_prefix, base_url, phase, active, p
         raise ValueError("repository pending activation has an unsupported shape")
     previous = pending["plan"]
     if (type(previous["format_version"]) is not int or previous["format_version"] != 1
-            or previous["phase"] != "activate" or previous["operation"] not in {"publish", "recover", "rotate", "withdraw"}
+            or previous["phase"] != "activate" or previous["operation"] not in OPERATIONS
             or any(not isinstance(previous[field], str) or not re.fullmatch("[0-9a-f]{64}", previous[field])
                    for field in ["generation", "activation_sha256"])
             or (previous["expected"] is not None and (not isinstance(previous["expected"], str)

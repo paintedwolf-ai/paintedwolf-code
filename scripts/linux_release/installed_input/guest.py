@@ -18,9 +18,10 @@ def perform(execution: dict, vm_id: str, actor, mailbox=None, *, operation='edit
     try:
         for ordinal, _ in enumerate(sequence):
             before = actor.observe()
-            pending = protocol.request({'format_version': 1, 'binding': execution,
-                'transaction_id': transaction, 'operation': operation,
-                'ordinal': ordinal, 'focus': before}, execution)
+            pending = protocol.request(protocol.Request(
+                format_version=1, binding=execution, transaction_id=transaction,
+                operation=operation, ordinal=ordinal, focus=before,
+            ), execution)
             mailbox.write('request.json', pending)
             deadline = time.monotonic() + 10
             while True:
@@ -35,7 +36,7 @@ def perform(execution: dict, vm_id: str, actor, mailbox=None, *, operation='edit
             after = actor.observe()
             if after != before:
                 raise ValueError('native input focus identity changed across a physical input step')
-            events.append({'request': pending, 'delivery': delivery, 'focus_after': after})
+            events.append(protocol.GuestEvent(request=pending, delivery=delivery, focus_after=after))
             mailbox.clear_completed(pending)
     except BaseException as error:
         error.observations = {**getattr(error, 'observations', {}), 'native_input': {

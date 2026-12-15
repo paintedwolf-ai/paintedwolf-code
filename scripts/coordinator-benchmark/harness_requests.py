@@ -1,6 +1,6 @@
 """Wire bodies shared by benchmark transports and installed application controls."""
 import sys
-from typing import Any, Sequence
+from typing import Any, Sequence, TypedDict
 from uuid import uuid4
 
 from snapshot import ROOT
@@ -11,6 +11,7 @@ if str(ROOT) not in sys.path:
 from scripts.harness.checkpoint_requests import approve_option, reject_with_guidance
 from scripts.harness.model_policy import routing_policy, select_model
 from scripts.harness.tool_outcomes import TOOL_RESULT_OUTCOMES, failed_tool_outcome
+from scripts.harness.workflow_requests import done_phase, workflow_request
 
 __all__ = (
     "TOOL_RESULT_OUTCOMES", "failed_tool_outcome", "routing_policy", "select_model",
@@ -18,7 +19,7 @@ __all__ = (
     "editor_replace_request", "editor_content_request", "source_write_request", "source_restore_request",
     "source_transfer_request", "project_removal_request", "recording_provider",
     "complete_leg_request",
-    "secret_create_request", "tool_call", "worker_task", "workflow_request",
+    "secret_create_request", "tool_call", "worker_task", "workflow_request", "done_phase",
 )
 
 
@@ -89,6 +90,19 @@ def tool_call(call_id: str, name: str, args: dict[str, Any]) -> dict[str, Any]:
     return {"id": call_id, "name": name, "args": args}
 
 
+class GroundedFinding(TypedDict):
+    path: str
+    line: int
+    evidence: str
+    note: str
+
+
+class FindingReport(TypedDict):
+    leg_status: str
+    brief: str
+    findings: list[dict[str, Any]]
+
+
 def complete_leg_request(brief: str, objectives_met: list[str], *, leg_status: str = "complete") -> dict[str, Any]:
     return {"leg_status": leg_status, "brief": brief, "objectives_met": objectives_met}
 
@@ -105,13 +119,3 @@ def worker_task(
     if name is not None:
         task["name"] = name
     return task
-
-
-def workflow_request(workflow_id: str, version: str, request: str) -> dict[str, str]:
-    """Start a workflow with an initial request, without replacing an active run."""
-    return {
-        "operation_id": str(uuid4()),
-        "workflow_id": workflow_id,
-        "workflow_version": version,
-        "request": request,
-    }

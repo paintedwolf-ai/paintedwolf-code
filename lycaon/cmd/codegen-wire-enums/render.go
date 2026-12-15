@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"go/format"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -105,6 +108,7 @@ func renderGo(e EnumDef) ([]byte, error) {
 	fmt.Fprintf(&b, "func %s() []%s {\n", allFn, tn)
 	fmt.Fprintf(&b, "\treturn append([]%s(nil), %s...)\n", tn, allVar)
 	b.WriteString("}\n")
+	renderGoRanks(&b, e, names)
 	deprecated := make([]EnumValue, 0)
 	for _, value := range e.Values {
 		if value.Deprecated {
@@ -838,4 +842,26 @@ func renderVocabCatalogJSON(enums []EnumDef) ([]byte, error) {
 		return nil, err
 	}
 	return append(body, '\n'), nil
+}
+
+// Ranks are total orders validated independently from vocabulary order.
+func renderGoRanks(b *bytes.Buffer, e EnumDef, names []string) {
+	for _, rank := range slices.Sorted(maps.Keys(e.Ranks)) {
+		indices := make([]int, 0, len(e.Values))
+		for i, value := range e.Values {
+			if !value.Retired {
+				indices = append(indices, i)
+			}
+		}
+		slices.SortFunc(indices, func(i, j int) int {
+			return cmp.Compare(e.Values[i].Rank[rank], e.Values[j].Rank[rank])
+		})
+		fn := e.goTypeName() + "By" + snakeToExported(rank)
+		fmt.Fprintf(b, "\n// %s returns current values in ascending rank order. %s\n", fn, e.Ranks[rank])
+		fmt.Fprintf(b, "func %s() []%s {\n\treturn []%s{\n", fn, e.goTypeName(), e.goTypeName())
+		for _, i := range indices {
+			fmt.Fprintf(b, "\t\t%s,\n", names[i])
+		}
+		b.WriteString("\t}\n}\n")
+	}
 }

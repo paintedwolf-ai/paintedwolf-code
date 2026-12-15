@@ -22,20 +22,20 @@ func TestEveryDisplayModeFollowsItsDeclaredLayout(t *testing.T) {
 		var gaps, peers, inserts, deletes int
 		for _, row := range frameForTest(t, d, 0, 200, mode).Rows {
 			switch row.Kind {
-			case api.SourceReaderRowKindGap:
+			case "gap":
 				gaps++
-			case api.SourceReaderRowKindInsert:
+			case "insert":
 				inserts++
-			case api.SourceReaderRowKindDelete:
+			case "delete":
 				deletes++
-			case api.SourceReaderRowKindEqual:
+			case "equal":
 				// Equal rows contribute to none of the difference counts.
 			}
 			if row.Peer != nil {
 				peers++
 			}
-			if spec.Side == api.SourceComparisonLineSideBefore && row.Kind != api.SourceReaderRowKindGap && row.BeforeLine == 0 ||
-				spec.Side == api.SourceComparisonLineSideAfter && row.Kind != api.SourceReaderRowKindGap && row.AfterLine == 0 {
+			if spec.Side == api.SourceComparisonLineSideBefore && row.Kind != "gap" && row.BeforeLine == 0 ||
+				spec.Side == api.SourceComparisonLineSideAfter && row.Kind != "gap" && row.AfterLine == 0 {
 				t.Errorf("%s shows a row without a %s line: %+v", mode, spec.Side, row)
 			}
 		}

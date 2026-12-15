@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/briefing"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -25,12 +26,9 @@ const (
 	summaryMaxTokens = 400
 )
 
-// summaryLabels are the summary's blocks, in display order.
-var summaryLabels = []string{"Contribution", "Verification", "Remaining"}
-
 var (
-	summaryTemplate = briefing.Template{ID: "worker_result", Version: "3", AdmitsReasoning: true}
-	summaryContract = briefing.Contract{MaxRunes: 1800, Labels: summaryLabels}
+	summaryTemplate = briefing.Template{ID: briefing.WorkerResultQuestion, Version: "3"}
+	summaryContract = briefing.Contract{MaxRunes: 1800, Labels: hostmarker.WorkerSummaryLabels()}
 )
 
 // Workers resolves a result handle to the settled round job that produced it.
@@ -116,9 +114,9 @@ func summarySection(ctx context.Context, task *wire.WorkerTask, resultHandle str
 		vars["worker"] = strings.TrimSpace(task.WorkerName)
 	}
 	var items []briefing.Item
-	add := func(key string, role briefing.Role, kind, text string, form wire.BriefingTextForm) {
+	add := func(key string, role briefing.Role, kind, text string) {
 		text = observability.RedactCaptureText(strings.TrimSpace(text))
-		item := briefing.Item{Key: key, Role: role, SourceKind: kind, Ref: "worker_result:" + resultHandle, TextForm: form, Audience: task.ParentSessionID}
+		item := briefing.Item{Key: key, Role: role, SourceKind: kind, Ref: "worker_result:" + resultHandle, Audience: task.ParentSessionID}
 		switch runes := []rune(text); {
 		case text == "":
 			item.Inclusion, item.Reason = briefing.Unavailable, "absent"
@@ -132,10 +130,10 @@ func summarySection(ctx context.Context, task *wire.WorkerTask, resultHandle str
 		}
 		items = append(items, item)
 	}
-	add("assignment", briefing.RoleGoal, "assignment", task.Brief, wire.BriefingTextFormProse)
-	add("outcome", briefing.RoleObservation, "worker_status", outcome(task), wire.BriefingTextFormProse)
-	add("report", briefing.RoleContext, "worker_report", report(task), wire.BriefingTextFormProse)
-	add("receipts", briefing.RoleVerification, "worker_receipts", receipts(task), wire.BriefingTextFormReceipts)
+	add("assignment", briefing.RoleGoal, "assignment", task.Brief)
+	add("outcome", briefing.RoleObservation, "worker_status", outcome(task))
+	add("report", briefing.RoleContext, "worker_report", report(task))
+	add("receipts", briefing.RoleVerification, "worker_receipts", receipts(task))
 	var quality []string
 	if reasoning != nil {
 		evidence := briefing.ReasoningItem(*reasoning, task.ParentSessionID)

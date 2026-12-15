@@ -36,7 +36,7 @@ schema:
                 description: Identifier of the claim or obligation being assessed.
               disposition:
                 type: string
-                enum: [satisfied, covered, immaterial, material_open, essential_open]
+                enum: [satisfied, covered, immaterial, material_open, essential_open] # codegen:CoverageDisposition
                 description: Evaluation outcome for this assessment item.
               reason:
                 type: string

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrLiveCodeRequested is returned when a query asks for the working tree.
@@ -42,7 +43,7 @@ func walkForLiveCode(n search.Node) error {
 			return nil
 		}
 		kind := strings.ToLower(strings.TrimSpace(v.Value))
-		if search.IsLiveTreeHitKind(kind) {
+		if api.SearchHitKind(kind).IsCodeLeg() {
 			return &ErrLiveCodeRequested{Kind: kind}
 		}
 	}

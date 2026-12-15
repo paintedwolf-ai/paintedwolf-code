@@ -4,8 +4,9 @@ import hashlib
 import json
 import pathlib
 import sqlite3
-from vocab_catalog import load_wire_enum_group
 from portable_command.artifacts import delivered_suite, grade_artifacts, project_hashes
+from vocab_catalog import load_wire_enum_group
+from episode_evidence import snapshot_evidence
 from verification_evidence import matches as verification_matches
 
 TASK_HELPER_SCRIPT = r"""#!/bin/sh
@@ -159,7 +160,6 @@ def extract_verification_facts(db_path, session_id, project_dir):
         snapshots = {}
         if _table_exists(db, 'source_snapshots') and _table_exists(db, 'source_snapshot_roots'):
             has_bounds = _table_exists(db, 'source_snapshot_boundaries')
-            limited = load_wire_enum_group('SourceWindowBoundaryReason', 'budgeted')
             has_entries = _table_exists(db, 'source_manifest_layout') and _table_exists(db, 'source_manifest_entries')
             for snap in db.execute('SELECT id, roots_key, capture_quality FROM source_snapshots ORDER BY id').fetchall():
                 sid = snap['id']
@@ -167,6 +167,7 @@ def extract_verification_facts(db_path, session_id, project_dir):
                 matched = False
                 if snap['capture_quality'] == 'exact' and len(roots) == 1 and has_entries:
                     bounds = db.execute('SELECT reason FROM source_snapshot_boundaries WHERE snapshot_id=?', (sid,)).fetchall() if has_bounds else []
+                    limited = load_wire_enum_group('SourceWindowBoundaryReason', 'budgeted')
                     incomplete = any(b['reason'] in limited or b['reason'] == 'unreadable' for b in bounds)
                     if not incomplete:
                         entries = db.execute(
@@ -181,7 +182,7 @@ def extract_verification_facts(db_path, session_id, project_dir):
                                 or (e['identity'] == 'index' and e['git_oid'] and e['git_oid'] == delivered_git.get(e['path']))
                                 for e in entries
                             )
-                snapshots[sid] = {'id': sid, 'roots_key': snap['roots_key'], 'quality': snap['capture_quality'], 'roots': roots, 'matches_delivered': matched}
+                snapshots[sid] = snapshot_evidence(snap, roots, matched)
     verification = _load_jsonl_verifications(db_p.parent / 'projects' / project_id / 'evidence', session_id)
     return {
         'session_id': session_id, 'sessions': [{'id': session_id}],

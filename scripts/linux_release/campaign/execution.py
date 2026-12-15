@@ -17,7 +17,7 @@ from ..installed_cases.products import require_owned_guest
 from ..installed_cases.records import CaseFailed, CaseUnavailable, retain
 from .environment import collect
 from .runtime import bind
-from ..support_matrix import CATALOG, expand
+from ..support_matrix import CATALOG, expand, package_extensions
 from .variants import requirements, observe, observed
 from .monitors import prepare as prepare_monitors
 
@@ -45,8 +45,9 @@ def _retain_driver_failure(binding: dict, capability: str, case: str, retained: 
         raw = (json.dumps(reason, sort_keys=True) + "\n").encode()
         with path.open("xb") as stream:
             stream.write(raw)
-        return {"id": case, "status": "failed",
-                "evidence": [{"path": path.relative_to(retained).as_posix(), "sha256": hashlib.sha256(raw).hexdigest()}]}
+        return evidence.CaseResult(id=case, status="failed", evidence=[{
+            "path": path.relative_to(retained).as_posix(), "sha256": hashlib.sha256(raw).hexdigest(),
+        }])
     return retain(binding, capability, case, retained, "failed", reason)
 
 
@@ -83,7 +84,7 @@ def current_tree(root: Path) -> str:
     result = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD^{tree}"],
                             capture_output=True, text=True, timeout=15, check=True)
     status = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=normal", "--",
-                             "scripts/linux_release", "packaging/linux/support-matrix.json", "Taskfile.yml",
+                             "scripts/linux_release", "packaging/linux/support-matrix.json", "packaging/release-platforms.json", "Taskfile.yml",
                              "scripts/verification-plan.json"], capture_output=True, text=True, timeout=15, check=True)
     if status.stdout.strip():
         raise ValueError("installed driver source contains uncommitted changes")
@@ -91,7 +92,7 @@ def current_tree(root: Path) -> str:
 
 
 def driver_family(capability: str, installation: str) -> str | None:
-    return "nix_workflows" if capability in NIX and installation not in {"deb", "rpm", "pacman"} else FAMILIES.get(capability)
+    return "nix_workflows" if capability in NIX and installation not in package_extensions() else FAMILIES.get(capability)
 
 
 def case_family(capability: str, case: str, installation: str) -> str | None:
@@ -166,14 +167,21 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         raise ValueError("fresh native installation failed; retained transaction requires recovery review")
     binding = bind(final, source, artifact_id, file_root, install_root, nix_program)
     binding['execution_nonce'] = execution_nonce
+    execution = evidence.ExecutionBinding(
+        format_version=1,
+        execution_nonce=execution_nonce,
+        source_commit=source,
+        driver_tree=driver_tree,
+        artifact_id=artifact_id,
+        environment_id=environment_id,
+        variant_id=variant_id,
+    )
     if input_vm_id is not None:
         from ..installed_input.mailbox import Mailbox
-        execution_binding = {'format_version': 1, 'execution_nonce': execution_nonce, 'source_commit': source,
-            'driver_tree': driver_tree, 'artifact_id': artifact_id, 'environment_id': environment_id,
-            'variant_id': variant_id}
+        execution_binding = execution.copy()
         mailbox = Mailbox(execution_binding, input_vm_id)
         mailbox.create()
-        binding['native_input'] = {'format_version': 1, 'vm_id': input_vm_id, 'binding': execution_binding}
+        binding['native_input'] = mailbox.native_input()
     if case_inputs is not None:
         binding["case_inputs"] = case_inputs
     if transaction is not None:
@@ -190,10 +198,21 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         variant_observation = observe(variant, snapshot, observations, binding)
     except CaseUnavailable as error:
         variant_error = str(error)
-        variant_observation = {"format_version": 1, "variant": variant, "snapshot": snapshot, "unverified": variant_error}
+        variant_observation = evidence.UnverifiedVariant(
+            format_version=1, variant=variant, snapshot=snapshot, unverified=variant_error,
+        )
     for name, document in (("binding.json", binding), ("environment.json", observations), ("environment-facts.json", facts),
                            ("driver-registry.json", registry(catalog, artifact["installation"])), ("variant.json", variant_observation)):
         (output / name).write_text(json.dumps(document, sort_keys=True, indent=2) + "\n")
+
+    def row_result(selected, cases, status):
+        observation = observed(observations, snapshot, variant_observation, variant["release"])
+        return evidence.RowResult(
+            row_id=selected["id"], source_commit=source, artifact_id=artifact_id, tier=selected["tier"],
+            execution="native", status=status, cases=cases, environment_facts=facts,
+            variants=[evidence.VariantResult(id=variant_id, status=status, observed=observation)],
+        )
+
     results = []
     interrupted_base: BaseException | None = None
     previous_sigterm = signal.getsignal(signal.SIGTERM)
@@ -229,40 +248,25 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
                     for later_case in row["cases"][case_index + 1:]:
                         cases.append(retain(binding, row["capability"], later_case, retained, "unverified",
                                             {"reason": "campaign-interrupted-before-case", "interrupted_by": interrupted_by}))
-                    row_status = "failed"
-                    results.append({"row_id": row["id"], "source_commit": source, "artifact_id": artifact_id,
-                                    "tier": row["tier"], "execution": "native", "status": row_status,
-                                    "cases": cases, "environment_facts": facts,
-                                    "variants": [{"id": variant_id, "status": row_status,
-                                                  "observed": observed(observations, snapshot, variant_observation)}]})
+                    results.append(row_result(row, cases, "failed"))
                     for later_row in rows[row_index + 1:]:
                         later_cases = [retain(binding, later_row["capability"], later_case, retained, "unverified",
                                               {"reason": "campaign-interrupted-before-case", "interrupted_by": interrupted_by})
                                        for later_case in later_row["cases"]]
-                        results.append({"row_id": later_row["id"], "source_commit": source, "artifact_id": artifact_id,
-                                        "tier": later_row["tier"], "execution": "native", "status": "unverified",
-                                        "cases": later_cases, "environment_facts": facts,
-                                        "variants": [{"id": variant_id, "status": "unverified",
-                                                      "observed": observed(observations, snapshot, variant_observation)}]})
+                        results.append(row_result(later_row, later_cases, "unverified"))
                     if not isinstance(error, Exception):
                         interrupted_base = error
                     break
                 cases.append(result)
             else:
                 status = "failed" if any(case["status"] == "failed" for case in cases) else "unverified" if any(case["status"] != "passed" for case in cases) else "passed"
-                results.append({"row_id": row["id"], "source_commit": source, "artifact_id": artifact_id,
-                                "tier": row["tier"], "execution": "native", "status": status,
-                                "cases": cases, "environment_facts": facts,
-                                "variants": [{"id": variant_id, "status": status,
-                                              "observed": observed(observations, snapshot, variant_observation)}]})
+                results.append(row_result(row, cases, status))
                 continue
             break
     finally:
         signal.signal(signal.SIGTERM, previous_sigterm)
-    campaign = {"format_version": 1, "source_commit": source, "artifacts": final["artifacts"], "results": results}
+    campaign = evidence.Campaign(format_version=1, source_commit=source, artifacts=final["artifacts"], results=results)
     (output / "campaign.json").write_text(json.dumps(campaign, indent=2, sort_keys=True) + "\n")
-    execution = {"format_version": 1, "execution_nonce": execution_nonce, "source_commit": source,
-                 "driver_tree": driver_tree, "artifact_id": artifact_id, "environment_id": environment_id, "variant_id": variant_id}
     with (output / "execution.json").open("x") as stream:
         json.dump(execution, stream, sort_keys=True)
         stream.write("\n")

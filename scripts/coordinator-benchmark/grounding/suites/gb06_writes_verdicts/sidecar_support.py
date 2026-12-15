@@ -7,16 +7,16 @@ import json
 import pathlib
 import re
 import sqlite3
-import subprocess
 import time
 from typing import Any
 import uuid
 
-from harness_requests import tool_call
+from harness_requests import done_phase, tool_call
 from grounding.sidecar_records import (
     query_stored_findings as _query_stored_findings,
     query_tool_results as _query_tool_results,
 )
+from grounding.sidecar_runtime import commit_workspace
 
 
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -44,6 +44,7 @@ _PNG_1X1_BYTES = bytes(
 
 def _build_gb06_review_workflow_manifest() -> dict[str, Any]:
     """Minimal project-local review_loop workflow exposing `submit_verdict` on `decision_adjudicate`."""
+    done = done_phase("Done")
     return {
         "id": _GB06_REVIEW_WORKFLOW_ID,
         "version": _GB06_REVIEW_WORKFLOW_VERSION,
@@ -73,14 +74,9 @@ def _build_gb06_review_workflow_manifest() -> dict[str, Any]:
                 "on_enter": {"prompt_coordinator": True},
                 "complete_when": "gates_satisfied",
                 "gates": ["evidence_passed:gb06_review"],
-                "next": "done",
+                "next": done["id"],
             },
-            {
-                "id": "done",
-                "activity_label": "Done",
-                "terminal": True,
-                "complete_when": "orchestration_complete",
-            },
+            done,
         ],
         "controls": {"phase_advance": "host"},
     }
@@ -114,21 +110,7 @@ def _init_git_workspace(workspace: pathlib.Path, *, init_git: bool = True) -> No
     if not init_git:
         return
 
-    for cmd in (
-        ["git", "init", "-q"],
-        ["git", "add", "."],
-        [
-            "git",
-            "-c",
-            "user.name=Grounding Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "commit",
-            "-qm",
-            "gb06 fixture",
-        ],
-    ):
-        subprocess.run(cmd, cwd=workspace, check=True)
+    commit_workspace(workspace, "gb06 fixture")
 
 
 def _query_visual_artifact_ids(db_path: pathlib.Path, session_id: str) -> list[str]:

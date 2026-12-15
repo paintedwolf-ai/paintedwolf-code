@@ -14,7 +14,7 @@ import sqlite3
 import sys
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, TypeVar
 
 _BIALY_DIR = str(Path(__file__).resolve().parents[1] / "bialy")
 if _BIALY_DIR not in sys.path:
@@ -34,17 +34,8 @@ def host_catalog_directory() -> Path:
     return platform_catalog_directory() / "host"
 
 
-def native_tool_class(name: str) -> frozenset[str]:
-    """Read a nonempty class of native tools from the same platform pack as the host."""
-    import yaml
-
-    path = platform_catalog_directory() / "tools/native-tools.yaml"
-    members = yaml.safe_load(path.read_text(encoding="utf-8"))["tool_classes"][name]
-    if (not isinstance(members, list) or not members
-            or any(not isinstance(tool, str) or not tool or tool != tool.strip() for tool in members)
-            or len(set(members)) != len(members)):
-        raise ValueError(f"invalid native tool class {name!r}")
-    return frozenset(members)
+def security_host_catalog_directory() -> Path:
+    return repo_root() / "lycaon/config/packs/painted-wolf/security/host"
 
 
 def _strip_yaml_scalar(raw: str) -> str:
@@ -142,19 +133,216 @@ def require_declared_members(
     return result
 
 
-@lru_cache(maxsize=1)
-def load_guidance_registry() -> dict:
-    path = repo_root() / "schemas" / "guidance_registry.json"
-    return json.loads(path.read_text(encoding="utf-8"))
+def guidance_registry_path() -> Path:
+    return repo_root() / "schemas" / "guidance_registry.json"
 
 
-@lru_cache(maxsize=1)
-def load_guidance_hint_codes() -> frozenset[str]:
-    registry = load_guidance_registry()
-    hint_codes = registry.get("hint_codes")
-    if not isinstance(hint_codes, dict) or not hint_codes:
-        raise ValueError("schemas/guidance_registry.json missing hint_codes mapping")
-    return frozenset(str(k) for k in hint_codes.keys())
+def approval_outcome_codes_path() -> Path:
+    return security_host_catalog_directory() / "approval-outcome-codes.yaml"
+
+
+def retired_policy_codes_path() -> Path:
+    return host_catalog_directory() / "retired-policy-codes.yaml"
+
+
+@lru_cache(maxsize=8)
+def _load_guidance_registry_cached(path_str: str) -> dict:
+    path = Path(path_str)
+    if not path.is_file():
+        raise FileNotFoundError(f"guidance registry not found: {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must contain a JSON object")
+    return data
+
+
+def load_guidance_registry(*, registry_path: Path | None = None) -> dict:
+    path = registry_path if registry_path is not None else guidance_registry_path()
+    return _load_guidance_registry_cached(str(path.resolve()))
+
+
+def load_guidance_hint_codes(*, registry_path: Path | None = None) -> frozenset[str]:
+    path = registry_path if registry_path is not None else guidance_registry_path()
+    registry = _load_guidance_registry_cached(str(path.resolve()))
+    hint_codes_raw = registry.get("hint_codes")
+    if not isinstance(hint_codes_raw, dict) or not hint_codes_raw:
+        raise ValueError(f"{path} missing hint_codes mapping")
+    hint_codes: set[str] = set()
+    for key in hint_codes_raw.keys():
+        if not isinstance(key, str) or not key or key != key.strip():
+            raise ValueError(f"{path} contains invalid hint_code key: {key!r}")
+        hint_codes.add(key)
+    return frozenset(hint_codes)
+
+
+def _parse_yaml_mapping_keys(path: Path, top_key: str, *, allow_empty: bool = False) -> frozenset[str]:
+    if not path.is_file():
+        raise FileNotFoundError(f"policy catalog not found: {path}")
+    raw = path.read_text(encoding="utf-8")
+    try:
+        import yaml
+    except ModuleNotFoundError:
+        yaml = None
+
+    if yaml is not None:
+        doc = yaml.safe_load(raw)
+        if not isinstance(doc, dict):
+            raise ValueError(f"{path} must contain a top-level mapping")
+        mapping = doc.get(top_key)
+        if not isinstance(mapping, dict) or (not allow_empty and not mapping):
+            raise ValueError(f"{path} missing {top_key!r} mapping")
+        keys: set[str] = set()
+        for key in mapping.keys():
+            if not isinstance(key, str) or not key or key != key.strip():
+                raise ValueError(f"{path} contains invalid {top_key!r} key: {key!r}")
+            keys.add(key)
+        return frozenset(keys)
+
+    # Pure-Python fallback for environments without PyYAML: read 2-space indented mapping keys
+    # directly under ``<top_key>:``.
+    keys = set()
+    found_section = False
+    in_section = False
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            if stripped == f"{top_key}:":
+                found_section = True
+                in_section = True
+                continue
+            if stripped.startswith(f"{top_key}:") and stripped[len(top_key) + 1 :].strip() == "{}":
+                found_section = True
+                in_section = False
+                continue
+            if in_section:
+                break
+            continue
+        if in_section and indent == 2 and ":" in stripped and not stripped.startswith("- "):
+            key = _strip_yaml_scalar(stripped.split(":", 1)[0])
+            if not key or key != key.strip():
+                raise ValueError(f"{path} contains invalid {top_key!r} key: {key!r}")
+            keys.add(key)
+    if not found_section or (not allow_empty and not keys):
+        raise ValueError(f"{path} missing {top_key!r} mapping")
+    return frozenset(keys)
+
+
+@lru_cache(maxsize=8)
+def _load_policy_codes_catalog_cached(
+    registry_path_str: str,
+    outcomes_path_str: str,
+    retired_path_str: str,
+) -> tuple[frozenset[str], frozenset[str]]:
+    hint_codes = load_guidance_hint_codes(registry_path=Path(registry_path_str))
+    outcomes = _parse_yaml_mapping_keys(Path(outcomes_path_str), "approval_outcomes")
+    retired = _parse_yaml_mapping_keys(Path(retired_path_str), "retired_codes", allow_empty=True)
+    live = hint_codes | outcomes
+    overlap = sorted(live & retired)
+    if overlap:
+        raise ValueError(f"retired policy code(s) also declared active: {', '.join(overlap)}")
+    return live, retired
+
+
+def _policy_catalog_paths(
+    *,
+    registry_path: Path | None = None,
+    outcomes_path: Path | None = None,
+    retired_path: Path | None = None,
+) -> tuple[str, str, str]:
+    reg = registry_path if registry_path is not None else guidance_registry_path()
+    out = outcomes_path if outcomes_path is not None else approval_outcome_codes_path()
+    ret = retired_path if retired_path is not None else retired_policy_codes_path()
+    return str(reg.resolve()), str(out.resolve()), str(ret.resolve())
+
+
+def load_approval_outcome_codes(*, outcomes_path: Path | None = None) -> frozenset[str]:
+    """Return declared live approval outcome policy IDs from ``approval-outcome-codes.yaml``."""
+    path = outcomes_path if outcomes_path is not None else approval_outcome_codes_path()
+    return _parse_yaml_mapping_keys(path.resolve(), "approval_outcomes")
+
+
+def load_retired_policy_codes(*, retired_path: Path | None = None) -> frozenset[str]:
+    """Return retired policy IDs from ``retired-policy-codes.yaml``."""
+    path = retired_path if retired_path is not None else retired_policy_codes_path()
+    return _parse_yaml_mapping_keys(path.resolve(), "retired_codes", allow_empty=True)
+
+
+def load_live_policy_codes(
+    *,
+    registry_path: Path | None = None,
+    outcomes_path: Path | None = None,
+    retired_path: Path | None = None,
+) -> frozenset[str]:
+    """Return all declared live policy IDs (guidance registry + approval outcomes)."""
+    live, _ = _load_policy_codes_catalog_cached(
+        *_policy_catalog_paths(
+            registry_path=registry_path,
+            outcomes_path=outcomes_path,
+            retired_path=retired_path,
+        )
+    )
+    return live
+
+
+_PolicyCodeContainerT = TypeVar(
+    "_PolicyCodeContainerT",
+    tuple[str, ...],
+    list[str],
+    set[str],
+    frozenset[str],
+)
+
+
+def _validate_live_policy_codes(
+    codes: _PolicyCodeContainerT,
+    *,
+    registry_path: Path | None = None,
+    outcomes_path: Path | None = None,
+    retired_path: Path | None = None,
+) -> _PolicyCodeContainerT:
+    container_type = type(codes)
+    if container_type not in (tuple, list, set, frozenset):
+        raise TypeError(
+            "require_live_policy_codes expects tuple, list, set, or frozenset; "
+            f"got {container_type.__name__}"
+        )
+    if not codes:
+        raise ValueError("require_live_policy_codes requires at least one policy code")
+    for item in codes:
+        if not isinstance(item, str) or not item or item != item.strip():
+            raise ValueError(f"invalid policy code entry: {item!r}")
+
+    live, retired = _load_policy_codes_catalog_cached(
+        *_policy_catalog_paths(
+            registry_path=registry_path,
+            outcomes_path=outcomes_path,
+            retired_path=retired_path,
+        )
+    )
+    retired_hits = sorted({c for c in codes if c in retired})
+    undeclared_hits = sorted({c for c in codes if c not in live and c not in retired})
+    if retired_hits or undeclared_hits:
+        parts: list[str] = []
+        if retired_hits:
+            parts.append(f"retired policy code(s): {', '.join(retired_hits)}")
+        if undeclared_hits:
+            parts.append(f"undeclared policy code(s): {', '.join(undeclared_hits)}")
+        raise ValueError("; ".join(parts))
+    return container_type(codes)
+
+
+def require_live_policy_codes(codes: _PolicyCodeContainerT) -> _PolicyCodeContainerT:
+    """Validate every member against stock live policy IDs while preserving container shape, order, and multiplicity.
+
+    Accepts ``tuple``, ``list``, ``set``, or ``frozenset`` of live policy IDs declared in
+    ``schemas/guidance_registry.json`` or ``approval-outcome-codes.yaml``. Fails closed on
+    empty containers, non-string or untrimmed entries, retired policy codes, or unknown symbols.
+    Always validates against the repository's stock catalogs (no path-override parameters).
+    """
+    return _validate_live_policy_codes(codes)
 
 
 def require_guidance_codes(*codes: str) -> tuple[str, ...]:

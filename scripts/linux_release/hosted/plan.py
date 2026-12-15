@@ -40,7 +40,8 @@ def observed_controller(checkout: Path) -> tuple[str, str]:
                                 capture_output=True, text=True, check=True, timeout=15)
         return result.stdout.strip()
     if git('status', '--porcelain', '--untracked-files=all', '--', 'scripts/linux_release', 'packaging/linux',
-           'Taskfile.yml', 'scripts/verification-plan.json', '.github/workflows'):
+           'docs/schemas/events/session-status.generated.json', 'docs/openapi/components/schemas/session/tool-results.yaml',
+           'packaging/release-platforms.json', 'Taskfile.yml', 'scripts/verification-plan.json', '.github/workflows'):
         raise ValueError('hosted controller contains changes outside its immutable Git tree')
     return git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
 
