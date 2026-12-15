@@ -111,7 +111,20 @@ func TestDatabaseListingAuthority(t *testing.T) {
 	reg.Roots[1].Visible = false
 	for _, script := range []string{direct, glob} {
 		raw, err := f.Call(t, ctx, script)
-		requireDatabasePathRefusal(t, script, raw, err, "COMMAND_OPERAND_INVALID")
+		if script == direct {
+			// Direct operands reach the literal owner. Visibility is checked
+			// on read, after policy approval. Globs expand before dispatch.
+			testutil.FailErr(t, "settle stale listing", err)
+			var out command.ProgramOutcome
+			testutil.FailErr(t, "decode stale listing", json.Unmarshal([]byte(raw), &out))
+			if out.Status != 1 || out.Stdout != "" || out.Stderr != "" || len(out.NonzeroExecutions) != 1 ||
+				!out.NonzeroExecutions[0].OwnerInvoked || out.NonzeroExecutions[0].OutputPublishable ||
+				out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
+				t.Fatalf("stale listing reached a different boundary: %+v", out)
+			}
+		} else {
+			requireDatabasePathRefusal(t, script, raw, err, "COMMAND_OPERAND_INVALID")
+		}
 		if launches.Load() != 0 {
 			t.Fatal("listing launched a process")
 		}

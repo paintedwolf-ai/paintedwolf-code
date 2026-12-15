@@ -24,7 +24,7 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 	if f == nil || !reach.ProgramMode("sqlite3", "query") || reach.Status("command") != toolreach.Callable {
 		return nil
 	}
-	if initiatingTool != "python" || reach.Status("python") != toolreach.Callable || !tools.WorkspaceImportAvailable(ctx, tc, b) {
+	if initiatingTool != "python" || reach.Status("python") != toolreach.Callable || !projectpaths.WorkspaceImportAvailable(ctx, tc, b) {
 		return nil
 	}
 	bindings := map[string]string{}

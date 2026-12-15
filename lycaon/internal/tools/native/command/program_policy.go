@@ -23,18 +23,24 @@ func (d *ProgramDispatcher) checkPreparedPolicy(ctx context.Context, tc tools.To
 		if err != nil {
 			return err
 		}
-		mutation := slices.Contains(effects.Classes(), toolcontract.CommandMutation) || slices.Contains(effects.Classes(), toolcontract.CommandExternalExec)
-		rootID := reachedRootID(d.run.tc, cwd)
-		if cwd.External {
-			rootID = ""
-		}
-		targets := []agentpolicy.Target{{RootID: rootID, Path: cwd.Abs, Mutation: mutation}}
-		for _, target := range review.PathTargets {
-			targets = append(targets, agentpolicy.Target{Path: target.Path, Mutation: target.Write})
-		}
-		return tc.CheckPolicyTargets(ctx, targets)
+		return tc.CheckPolicyTargets(ctx, preparedPolicyTargets(d.run.tc, cwd, effects, review.PathTargets))
 	}
 	return fmt.Errorf("native policy scope has no catalog effect mode")
+}
+
+// preparedPolicyTargets combines the invocation directory with the physical
+// operands classified by the native owner. Virtual operands never add paths.
+func preparedPolicyTargets(tc tools.ToolContext, cwd projectpaths.Resolved, effects toolcontract.CommandEffects, paths []commandprogram.PathTarget) []agentpolicy.Target {
+	mutation := slices.Contains(effects.Classes(), toolcontract.CommandMutation) || slices.Contains(effects.Classes(), toolcontract.CommandExternalExec)
+	rootID := reachedRootID(tc, cwd)
+	if cwd.External {
+		rootID = ""
+	}
+	targets := []agentpolicy.Target{{RootID: rootID, Path: cwd.Abs, Mutation: mutation}}
+	for _, target := range paths {
+		targets = append(targets, agentpolicy.Target{Path: target.Path, Mutation: target.Write})
+	}
+	return targets
 }
 
 func (d *ProgramDispatcher) bindReachedDirectory(request commandprogram.OperationRequest) (commandprogram.OperationRequest, error) {
