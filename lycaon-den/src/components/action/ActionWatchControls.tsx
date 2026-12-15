@@ -2,6 +2,8 @@ import { For, Show, createEffect, createMemo, createSignal, untrack } from "soli
 import type { LycaonClient } from "../../api/client.ts";
 import type { AgentWatch, AgentWatchReceipt } from "../../api/types.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
+import { catalogOwn, presentedToolName } from "../../chat/tool/presented-tool-name.ts";
+import { TOOL_WATCH_ROLES, TOOL_WATCH_ROLE } from "../../chat/tool/tool-presentation.generated.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { openRunningStage } from "../../platform/navigation/open-running.ts";
 import { formatHostWatchError } from "../../watches/watch-format.ts";
@@ -24,17 +26,21 @@ type Props = {
   client?: LycaonClient | null;
 };
 
+function watchRoleForTool(tool: string) {
+  return catalogOwn(TOOL_WATCH_ROLES, presentedToolName(tool));
+}
+
 function parseWatchHandlesFromPart(part: ToolPartView): string[] {
   const handles: string[] = [];
-  const tool = part.tool.trim().toLowerCase();
-  if (tool === "watch_control" && typeof part.args?.handle === "string") {
+  const watchRole = watchRoleForTool(part.tool);
+  if (watchRole === TOOL_WATCH_ROLE.CONTROL && typeof part.args?.handle === "string") {
     const h = part.args.handle.trim();
     if (h) handles.push(h);
   }
   if (typeof part.output === "string" && part.output.trim().startsWith("{")) {
     try {
       const parsed = JSON.parse(part.output) as Record<string, unknown>;
-      if (tool === "watch" && typeof parsed.handle === "string") {
+      if (watchRole === TOOL_WATCH_ROLE.CREATE && typeof parsed.handle === "string") {
         handles.push(parsed.handle.trim());
       }
       if (Array.isArray(parsed.derived_watches)) {
@@ -79,15 +85,9 @@ export function ActionWatchControls(props: Props) {
   >(new Map());
 
   const explicitHandles = createMemo(() => parseWatchHandlesFromPart(props.part));
-  const isRelevantTool = createMemo(() => {
-    const tool = props.part.tool.trim().toLowerCase();
-    return (
-      tool === "watch" ||
-      tool === "watch_control" ||
-      tool === "command" ||
-      Boolean(props.processId)
-    );
-  });
+  const isRelevantTool = createMemo(() =>
+    Boolean(watchRoleForTool(props.part.tool) || props.processId),
+  );
 
   createEffect(
     () => {

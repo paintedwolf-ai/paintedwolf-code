@@ -90,7 +90,7 @@ func handleFetchVisual(ctx context.Context, a fetchURLToolArgs, live fetchRespon
 func fetchImageReject(err error, data map[string]any) error {
 	var dims *visualscreen.DimensionsError
 	if errors.As(err, &dims) {
-		out := map[string]any{"width": dims.Width, "height": dims.Height, "max_dimension": dims.Max}
+		out := dims.Facts()
 		for k, v := range data {
 			out[k] = v
 		}

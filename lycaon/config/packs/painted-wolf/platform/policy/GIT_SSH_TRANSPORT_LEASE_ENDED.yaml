@@ -13,6 +13,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_git_remote
+x-paintedwolf-families: [sandbox_post_invoke]
 message: managed SSH connection failed after the launching action lease ended
 what: The mediated SSH connection{% if paintedwolf.git_transport_command %} for `{{ paintedwolf.git_transport_command }}`{% endif %}{% if paintedwolf.git_transport_destination %} to `{{ paintedwolf.git_transport_destination }}`{% endif %} stopped because its action lease ended (exit {{ paintedwolf.git_transport_exit_code }}).
 cause: The launching action's network authority closed before the SSH connect request completed.

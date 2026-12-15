@@ -19,10 +19,12 @@ import json
 import pathlib
 import sys
 from typing import Any, Mapping, Sequence
+from grounding.sidecar_results import failed_run, slot_divergence, wording_divergence, wording_invariance
 from grounding.inprocess_driver import (
     D1_EXPECTED_COMMIT,
     D1_EXPECTED_TREE,
     InProcessPlan,
+    executed_test,
     run_inprocess_plan,
     validate_test_only_overlay,
     write_test_overlay,
@@ -63,50 +65,7 @@ from .slots_freshness import (
 
 
 def evaluate_wording_invariance(slot_results: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Verify D5 wording invariance across all 3 wordings for every slot that ran all 3."""
-    by_selector: dict[str, list[Mapping[str, Any]]] = {}
-    for row in slot_results:
-        by_selector.setdefault(str(row["selector"]), []).append(row)
-
-    invariance_rows: list[dict[str, Any]] = []
-    for selector, rows in sorted(by_selector.items()):
-        wordings_present = {str(r["wording"]) for r in rows}
-        if not set(WORDING_VARIANTS).issubset(wordings_present):
-            invariance_rows.append(
-                {
-                    "selector": selector,
-                    "checked": False,
-                    "invariant": True,
-                    "wordings_present": sorted(wordings_present),
-                    "reason": "subset_of_wordings_run",
-                }
-            )
-            continue
-
-        signatures: dict[str, tuple[Any, ...]] = {}
-        for r in rows:
-            wrr = r.get("worker_report_refusals")
-            wrr_sig = (
-                (bool(wrr.get("finally_accepted")), int(wrr.get("worker_report_refusals", 0)) > 0)
-                if isinstance(wrr, Mapping)
-                else None
-            )
-            signatures[str(r["wording"])] = (
-                bool(r["passed"]),
-                tuple(sorted(r.get("observed_codes") or ())),
-                wrr_sig,
-            )
-        unique_sigs = set(signatures.values())
-        invariance_rows.append(
-            {
-                "selector": selector,
-                "checked": True,
-                "invariant": len(unique_sigs) == 1,
-                "wordings_present": sorted(wordings_present),
-                "signatures": {k: list(v) for k, v in sorted(signatures.items())},
-            }
-        )
-    return invariance_rows
+    return wording_invariance(slot_results, compare_findings=False)
 
 
 def build_inprocess_overlay_map(product_root: str | pathlib.Path) -> dict[str, str]:
@@ -161,7 +120,7 @@ def run_gb07_inprocess(
             ev = json.loads(line)
         except (TypeError, ValueError):
             continue
-        if isinstance(ev, Mapping) and ev.get("Action") in ("pass", "fail") and ev.get("Test"):
+        if isinstance(ev, Mapping) and executed_test(ev):
             subtests[str(ev["Test"])] = str(ev["Action"])
 
     expected = {f"{slot}/{wording}" for slot in INPROCESS_SLOTS for wording in WORDING_VARIANTS}
@@ -332,17 +291,7 @@ def run_gb07_full_sidecar(
                         trace_log=trace_log,
                     )
             except Exception as exc:  # noqa: BLE001 - record runtime/D1 errors cleanly without aborting shard
-                outcome = {
-                    "session_id": "",
-                    "child_session_id": None,
-                    "passed": False,
-                    "divergences": [f"runner_exception:{type(exc).__name__}:{exc}"],
-                    "d10_before": None,
-                    "d10_after": None,
-                    "d10_delta": None,
-                    "worker_report_refusals": None,
-                    "observed_codes": [],
-                }
+                outcome = failed_run(exc)
 
         artifact_path = artifacts_dir / f"{run_tag}.json"
         artifact_path.write_text(json.dumps(outcome, indent=2, sort_keys=True), encoding="utf-8")
@@ -366,29 +315,11 @@ def run_gb07_full_sidecar(
         }
         slot_results.append(row)
         if not row["passed"]:
-            divergences_records.append(
-                {
-                    "kind": "slot_divergence",
-                    "selector": row["selector"],
-                    "family_id": row["family_id"],
-                    "wording": row["wording"],
-                    "divergences": row["divergences"],
-                    "d10_delta": row["d10_delta"],
-                    "worker_report_refusals": row["worker_report_refusals"],
-                    "observed_codes": row["observed_codes"],
-                }
-            )
+            divergences_records.append(slot_divergence(row))
 
     invariance = evaluate_wording_invariance(slot_results)
     invariance_failures = [inv for inv in invariance if inv["checked"] and not inv["invariant"]]
-    for inv in invariance_failures:
-        divergences_records.append(
-            {
-                "kind": "d5_wording_invariance_divergence",
-                "selector": inv["selector"],
-                "signatures": inv["signatures"],
-            }
-        )
+    divergences_records.extend(wording_divergence(inv) for inv in invariance_failures)
 
     div_path = out_dir / "gb07-sidecar-divergences.jsonl"
     with div_path.open("w", encoding="utf-8") as fh:

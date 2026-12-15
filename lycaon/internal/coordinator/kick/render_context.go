@@ -33,10 +33,4 @@ type CoordinatorKickRenderContext struct {
 }
 
 // GateObligation is a compact gate-feedback projection for kick templates.
-type GateObligation struct {
-	ID       string
-	Purpose  string
-	Satisfy  []string
-	Missing  []string
-	Required []string
-}
+type GateObligation = prompts.GateObligation

@@ -40,24 +40,36 @@ func requestReachFromCompletionRequest(req modelcall.CompletionRequest) toolreac
 // FitRequest reserves the live frame before allocating history and output, and
 // reports where fitted history starts so prefix reuse can be attributed.
 func (m *Service) FitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies) (modelcall.CompletionRequest, error) {
+	return m.fitRequestRun(ctx, sess, history, req, budgets, policies, false)
+}
+
+// PreviewFitRequest checks whether a candidate request fits the budget using the
+// same fitting rules as FitRequest without mutating cutoffs, session state, or
+// deferring policy frames.
+func (m *Service) PreviewFitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets) error {
+	_, err := m.fitRequestRun(ctx, sess, history, req, budgets, nil, true)
+	return err
+}
+
+func (m *Service) fitRequestRun(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, error) {
 	ctx = toolreach.WithRequest(ctx, requestReachFromCompletionRequest(req))
 	history, req, err := prepareRequestHistory(ctx, m, sess, history, req)
 	if err != nil {
 		return req, err
 	}
-	fitted, err := m.fitRequest(ctx, sess, history, req, budgets, policies)
+	fitted, err := m.fitRequest(ctx, sess, history, req, budgets, policies, preview)
 	if err == nil {
 		err = validateRequestIntent(history, fitted.Messages)
 	}
-	if err == nil && m != nil && sess != nil {
+	if !preview && err == nil && m != nil && sess != nil {
 		fitted.Debug.HistoryCut = m.cutoffs.takeFacts(sess.ID)
 	}
 	return fitted, err
 }
 
-func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies) (modelcall.CompletionRequest, error) {
+func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, error) {
 	var policyGroups [][]api.Message
-	if policies != nil {
+	if !preview && policies != nil {
 		policyGroups = policies.PolicyMessageGroups(req.Messages)
 	}
 	cfg := m.compactionConfig(ctx, sess)
@@ -68,16 +80,16 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		model = req.Model
 	}
 	projection := projectRequest(req.Messages, history)
-	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(m.ApplyView(ctx, sess, projection.history), projection.history))
+	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(m.applyView(ctx, sess, projection.history, preview), projection.history))
 	view := m.requestView(ctx, sess)
 	key := m.cutoffKey(ctx, sess, cfg, view)
 	note := func(rows []api.Message) {
-		if m != nil && sess != nil {
+		if !preview && m != nil && sess != nil {
 			m.cutoffs.noteFit(key, sess.ID, projection.history, rows)
 		}
 	}
 	recall := toolreach.FromContext(ctx).Status("recall") == toolreach.Callable
-	projected, omission, err := m.applyFitCut(ctx, sess, recall, key, view, projected, cfg)
+	projected, omission, err := m.applyFitCut(ctx, sess, recall, key, view, projected, cfg, preview)
 	if err != nil {
 		return req, err
 	}
@@ -182,7 +194,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		}
 		capacity = max(1, min(capacity-1, capacity*3/4))
 	}
-	if policies != nil {
+	if !preview && policies != nil {
 		if fitted, deferred, err := m.fitPolicyFrame(ctx, sess, recall, req, projection.history, omission, record, cfg, budgets, policies, policyGroups, measure, reserve); deferred || err != nil {
 			return fitted, err
 		}
@@ -227,12 +239,17 @@ type requestOmission struct {
 
 // applyFitCut replays a held fit cutoff, so requests after the one that chose it
 // render the same rows and notice without refitting.
-func (m *Service) applyFitCut(ctx context.Context, sess *api.Session, recall bool, key cutoffKey, view *store.CompactionView, rows []api.Message, cfg compaction.CompactionConfig) ([]api.Message, requestOmission, error) {
+func (m *Service) applyFitCut(ctx context.Context, sess *api.Session, recall bool, key cutoffKey, view *store.CompactionView, rows []api.Message, cfg compaction.CompactionConfig, preview bool) ([]api.Message, requestOmission, error) {
 	omission := requestOmission{view: view}
 	if m == nil || sess == nil || len(rows) == 0 {
 		return rows, omission, nil
 	}
-	held, bodies := m.cutoffs.heldFit(key, sess.ID, rows)
+	var held, bodies int64
+	if preview {
+		held, bodies = m.cutoffs.peekHeldFit(key, sess.ID, rows)
+	} else {
+		held, bodies = m.cutoffs.heldFit(key, sess.ID, rows)
+	}
 	if bodies > 0 {
 		rows = projectToolBodiesThrough(ctx, recall, rows, bodies)
 	}

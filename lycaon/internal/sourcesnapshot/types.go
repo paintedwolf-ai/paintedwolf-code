@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcescope"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Root is one filesystem tree in a snapshot, identified by canonical path.
@@ -174,7 +175,7 @@ type Boundary struct {
 
 // Budgeted reports whether a cost bound, rather than policy, drew the boundary.
 func (b Boundary) Budgeted() bool {
-	return b.Reason.Budgeted()
+	return api.SourceWindowBoundaryReason(b.Reason).IsBudgeted()
 }
 
 // Snapshot is an atomically published source generation whose entries stream
