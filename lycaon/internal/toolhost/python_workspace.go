@@ -243,7 +243,7 @@ func bindPythonRootPolicy(authorityCtx context.Context, boundary *sandbox.Bounda
 	// Runtime settlement may outlive the guest context. Keep the call's frozen
 	// profile, document policy and turn scope when publishing its staged changes.
 	authorityCtx = context.WithoutCancel(authorityCtx)
-	if len(boundary.ReadGlobsForProfile(authorityCtx, profile)) != 0 {
+	if boundary.ReadScopeRestricted(authorityCtx, profile) {
 		config.AdmitListLink = func(rel string) error {
 			return boundary.AssertReadGlobs(authorityCtx, filepath.ToSlash(filepath.Join(scopePrefix, rel)), profile)
 		}

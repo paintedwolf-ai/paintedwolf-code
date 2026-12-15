@@ -201,11 +201,7 @@ func (b *Boundary) AssertReadGlobs(ctx context.Context, relPath, profileID strin
 	if !ok {
 		return fmt.Errorf("unknown tool profile %q", profileID)
 	}
-	if len(prof.ReadGlobs) == 0 {
-		return nil
-	}
-	globs := SubstituteScopeGlobs(prof.ReadGlobs, ScopeTokensFromContext(ctx))
-	if !matchAnyGlob(globs, relPath) {
+	if !resolveScope(ctx, prof.ReadGlobs).allows(relPath) {
 		return newOutsideReadScope(relPath, profileID)
 	}
 	return nil
@@ -232,16 +228,13 @@ func (b *Boundary) AssertWriteScope(ctx context.Context, projectDir, relPath, pr
 	if !ok {
 		return fmt.Errorf("unknown tool profile %q", profileID)
 	}
-	if len(prof.WriteGlobs) > 0 {
-		globs := SubstituteScopeGlobs(prof.WriteGlobs, ScopeTokensFromContext(ctx))
-		if !matchAnyGlob(globs, relPath) {
-			if b.mergeReconcile != nil && profileID == "coordinator" {
-				if sid := SessionIDFromContext(ctx); sid != "" && b.mergeReconcile.Allowed(sid, relPath) {
-					return nil
-				}
+	if !resolveScope(ctx, prof.WriteGlobs).allows(relPath) {
+		if b.mergeReconcile != nil && profileID == "coordinator" {
+			if sid := SessionIDFromContext(ctx); sid != "" && b.mergeReconcile.Allowed(sid, relPath) {
+				return nil
 			}
-			return newOutsideWriteScope(relPath, profileID)
 		}
+		return newOutsideWriteScope(relPath, profileID)
 	}
 	if pin, ok := TurnWritePinFromContext(ctx); ok && !pin.Allows(projectDir, relPath) {
 		return newOutsideWriteScope(relPath, profileID)

@@ -123,6 +123,9 @@ func TestEffectiveScopeTokensAcrossBoundaries(t *testing.T) {
 					frozen, err := b.WithToolProfileSnapshot(ctx, profile.ID)
 					testutil.FailErr(t, "freeze", err)
 					for _, call := range []context.Context{ctx, frozen} {
+						if b.ReadScopeRestricted(call, profile.ID) != (len(tc.rules) > 0) {
+							t.Error("consumer misclassified the active restrictions")
+						}
 						scope, err := b.CompileReadScope(call, root, profile.ID)
 						testutil.FailErr(t, "compile", err)
 						if (scope.Key == base.Key) != (len(tc.rules) == 0) {

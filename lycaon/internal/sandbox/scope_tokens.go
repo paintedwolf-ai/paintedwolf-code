@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"context"
 	"strings"
 )
 
@@ -66,4 +67,22 @@ func substituteScopeGlob(pattern string, tokens ScopeTokens) (string, bool) {
 	out := strings.ReplaceAll(pattern, scopeTokenSelf, tokens.Self)
 	out = strings.ReplaceAll(out, scopeTokenJob, tokens.Job)
 	return out, true
+}
+
+// resolvedScope distinguishes an unrestricted declaration from a configured
+// rule set with no usable patterns after invocation token substitution.
+type resolvedScope struct {
+	configured bool
+	patterns   []string
+}
+
+func resolveScope(ctx context.Context, declared []string) resolvedScope {
+	return resolvedScope{
+		configured: len(declared) != 0,
+		patterns:   SubstituteScopeGlobs(declared, ScopeTokensFromContext(ctx)),
+	}
+}
+
+func (s resolvedScope) allows(rel string) bool {
+	return !s.configured || matchesScopeGlob(s.patterns, rel)
 }
