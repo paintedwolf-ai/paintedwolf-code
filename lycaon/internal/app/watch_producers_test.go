@@ -97,7 +97,7 @@ func assertWorkerWatchSettlement(t *testing.T, b *serveBuilder, ws *watch.Store,
 	t.Helper()
 	bridge := &worker.SessionOutcomeBridge{}
 	bindWorkerOutcomeWatches(b, bridge)
-	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: sessionID}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: sessionID}
 	for _, status := range api.AllWorkerStatusValues() {
 		job := "watch-" + string(status)
 		_, err := b.storage.Database.ExecContext(t.Context(), `INSERT INTO worker_jobs
