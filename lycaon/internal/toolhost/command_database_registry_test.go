@@ -195,7 +195,7 @@ func (j *databaseJourney) routes(t *testing.T, ctx context.Context, configure fu
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
 	// A coordinator may maintain session state while project writes are
 	// limited to its orchestration documents. Preserve that restriction.
-	effective := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), ReadGlobs: []string{".", "{self}/**", "{job}/**", "source.go"}, WriteGlobs: []string{"blueprints/**"}}
+	effective := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), ReadGlobs: []string{".", "nested", "{self}/**", "{job}/**", "source.go"}, WriteGlobs: []string{"blueprints/**"}}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{effective} })
 	if err := f.Boundary.AssertWriteScope(ctx, f.Dir, "source.go", "fixture"); err == nil {
 		t.Fatal("unrestricted project write in coordinator control")
