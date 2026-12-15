@@ -3,7 +3,7 @@ id: JQ_PATH_REQUIRED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.operation, paintedwolf.path_required, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.operation, paintedwolf.rejection_code]
 when: paintedwolf.operation == "jq" && paintedwolf.rejection_code == "JQ_PATH_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable

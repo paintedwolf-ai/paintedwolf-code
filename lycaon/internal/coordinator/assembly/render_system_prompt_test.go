@@ -2,13 +2,18 @@ package assembly
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -85,5 +90,66 @@ func TestCoordinatorUnitsKeepLoadedToolsAndWebGate(t *testing.T) {
 		if strings.Contains(out, "Use `fetch_url` for readable web research") != webEnabled {
 			t.Fatalf("fetch guidance does not match web enabled=%v", webEnabled)
 		}
+	}
+}
+
+// modelWindows answers each model's context window.
+type modelWindows map[string]int
+
+func (w modelWindows) ContextLength(_, model string) int { return w[model] }
+
+func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) {
+	catalog := modelinfo.DefaultModelContextWindows()
+	windows := modelWindows{}
+	parents := map[string]*api.Session{}
+	sizes := []int{catalog.FallbackTrueWindow}
+	for _, rule := range catalog.Windows {
+		sizes = append(sizes, rule.ContextWindow)
+	}
+	for i, w := range sizes {
+		model := fmt.Sprintf("served-%d", i)
+		windows[model] = w
+		parents["parent-"+model] = &api.Session{ID: "parent-" + model, ProviderID: "hosted", Model: model}
+	}
+	limits := sessionlimits.New(settings.DefaultSessionLimits(), nil)
+	limits.SetModelSources(nil, windows)
+	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: filepath.Join("..", "..", "..")})
+	engine := &AssemblyEngine{}
+	engine.SetDeps(withTestTurnReader(AssemblyDeps{
+		Prompts: pe,
+		WorkerSummaryMaxChars: func(ctx context.Context, child *api.Session) (int, error) {
+			return limits.WorkerSummaryMaxChars(ctx, parents[child.ParentSessionID]), nil
+		},
+	}))
+	surface := testPromptSurface(engine)
+	contract, err := prompts.LoadPersonaContract()
+	testutil.FailErr(t, "persona contract", err)
+	distinct := map[int]bool{}
+	reporting := 0
+	for _, agent := range contract.WorkerAgentIDs() {
+		for id, parent := range parents {
+			enforced := limits.WorkerSummaryMaxChars(t.Context(), parent)
+			distinct[enforced] = true
+			sess := &api.Session{ID: agent + "-" + id, ParentSessionID: id, AgentType: agent, Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir()}
+			reader, err := surface.workerTurnReader(t.Context(), sess, inject.CoordinatorTurnFrame{}, nil)
+			testutil.FailErr(t, "worker reader", err)
+			if !reader.Held()["complete_leg"] {
+				continue
+			}
+			reporting++
+			pe, _, err := surface.projectPromptsSnapshot(t.Context(), sess)
+			testutil.FailErr(t, "prompt snapshot", err)
+			out, err := surface.renderSystemPromptWithEngine(t.Context(), pe, sess, inject.CoordinatorTurnFrame{}, nil, "", map[string]any{"project_dir": sess.WorkspacePath})
+			testutil.FailErr(t, "render worker prompt", err)
+			if !strings.Contains(out, "**"+strconv.Itoa(enforced)+"**") {
+				t.Errorf("%s, window %d: worker prompt does not render the enforced brief limit %d", agent, windows[parent.Model], enforced)
+			}
+		}
+	}
+	if reporting == 0 {
+		t.Fatal("no worker agent holds complete_leg")
+	}
+	if len(distinct) < 2 {
+		t.Fatalf("brief limits %v do not follow the receiving coordinator's window", distinct)
 	}
 }

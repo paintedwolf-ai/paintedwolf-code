@@ -3,9 +3,14 @@ package oar
 import (
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/mcp/bindings"
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 )
 
 var expensiveFacts = map[string]struct{}{
@@ -154,6 +159,143 @@ func TestFactCatalogueHoldsNoVerdictFacts(t *testing.T) {
 	for _, f := range facts {
 		if verdictFactName.MatchString(f.Name) {
 			t.Errorf("catalogue declares verdict-shaped fact %q", f.Name)
+		}
+	}
+}
+
+func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
+	profiles := oarcore.StandardProfiles()
+	if len(profiles) == 0 {
+		t.Fatal("standard profile catalogue is empty")
+	}
+	declared := make(map[string]factDecl, len(factDecls))
+	for _, d := range factDecls {
+		declared[d.name] = d
+	}
+	for _, profileName := range []string{oarcopy.ProfileFilesystem, oarcopy.ProfileContentSafety, oarcopy.ProfileMCP} {
+		_, ok := profiles[profileName]
+		if !ok {
+			t.Fatalf("missing standard profile %q in oarcore.StandardProfiles()", profileName)
+		}
+	}
+	for profileName, def := range profiles {
+		if len(def.Facts) == 0 {
+			t.Fatalf("standard profile %q declares no facts", profileName)
+		}
+		for factName, wantType := range def.Facts {
+			got, ok := declared[factName]
+			if !ok {
+				t.Errorf("standard profile %q fact %q missing from factDecls", profileName, factName)
+				continue
+			}
+			if got.tier != FactTierStandard || got.profile != profileName || got.typ != wantType {
+				t.Errorf("fact %q = {tier:%q profile:%q type:%q}, want {tier:%q profile:%q type:%q}",
+					factName, got.tier, got.profile, got.typ, FactTierStandard, profileName, wantType)
+			}
+		}
+	}
+
+	if mcpBindingsErr != nil {
+		t.Fatalf("MCP standard profile bindings failed registration: %v", mcpBindingsErr)
+	}
+	registered := registeredMCPBindings()
+	if len(registered) == 0 {
+		t.Fatal("MCP bindings are empty")
+	}
+	if _, err := resolveMCPBindings(profiles[oarcopy.ProfileMCP], registered[:len(registered)-1]); err == nil {
+		t.Errorf("resolveMCPBindings accepted incomplete MCP binding set")
+	}
+	if _, err := resolveMCPBindings(profiles[oarcopy.ProfileMCP], append(registeredMCPBindings(), bindMCPString("mcp_undeclared", func(*GuardContext) string { return "" }))); err == nil {
+		t.Errorf("resolveMCPBindings accepted undeclared MCP binding")
+	}
+	wrongTypeBindings := registeredMCPBindings()
+	for i, b := range wrongTypeBindings {
+		if b.name == "mcp_server_id" {
+			wrongTypeBindings[i] = bindMCPBool(b.name, func(*GuardContext) bool { return false })
+		}
+	}
+	if _, err := resolveMCPBindings(profiles[oarcopy.ProfileMCP], wrongTypeBindings); err == nil {
+		t.Errorf("resolveMCPBindings accepted value-type mismatch for mcp_server_id")
+	}
+
+	cat := &fakeMCPCatalog{
+		configured: map[string]bool{"fixture": true, "other": true},
+		enabled:    map[string]bool{"fixture": true},
+		tools: map[string]struct{ providerID, toolName string }{
+			"mcp_fixture_echo": {providerID: "fixture", toolName: "echo"},
+		},
+	}
+	gc := NewGuardContext()
+	const tool = "mcp_fixture_echo"
+	ObserveMCPStructuralPost(gc, tool, cat, true, "", `{"id":"ISSUE-1","count":3,"state":{"type":"started","name":"In Progress"}}`)
+	raw := activation(gc)
+	if raw["mcp_call_ok"] != true || raw["mcp_schema_matched"] != false {
+		t.Fatal("provider success must not imply a matched schema")
+	}
+	matched, fields, err := bindings.Apply(extpackstest.MCPBindings(t), gc.MCP.MCPServerID, gc.MCP.MCPToolName, gc.MCP.MCPResultText)
+	testutil.FailErr(t, "apply MCP binding", err)
+	if !matched || fields["issue_id"] != "ISSUE-1" {
+		t.Fatalf("echo schema did not bind: %v", fields)
+	}
+	gc.MCP.MCPSchemaMatched, gc.MCP.MCPFields = matched, fields
+	populated := activation(gc)
+	want := map[string]any{
+		"mcp_server_id": "fixture", "mcp_tool_name": "echo", "mcp_qualified_tool": tool,
+		"mcp_configured_servers": []string{"fixture", "other"}, "mcp_enabled_servers": []string{"fixture"},
+		"mcp_server_configured": true, "mcp_server_enabled": true, "mcp_call_ok": true,
+		"mcp_error_code": "", "mcp_schema_matched": true, "mcp_result": map[string]any(fields),
+	}
+	mcp := profiles[oarcopy.ProfileMCP]
+	for name := range mcp.Facts {
+		expected, known := want[name]
+		if got, present := populated[name]; !present || !known || !reflect.DeepEqual(got, expected) {
+			t.Errorf("MCP publication %q = %#v, want %#v (profile expectation defined: %v)", name, got, expected, known)
+		}
+	}
+
+	// Protocol failure and server availability vary independently.
+	ObserveMCPStructuralPost(gc, tool, cat, false, "MCP_TOOL_FAILED", "")
+	enabledFailure := activation(gc)
+	if enabledFailure["mcp_server_enabled"] != true || enabledFailure["mcp_call_ok"] != false ||
+		enabledFailure["mcp_schema_matched"] != false || enabledFailure["mcp_error_code"] != "MCP_TOOL_FAILED" ||
+		!reflect.DeepEqual(enabledFailure["mcp_result"], map[string]any{}) {
+		t.Fatal("enabled server failure changed availability or retained success")
+	}
+
+	cat.enabled = map[string]bool{"other": true}
+	ObserveMCPStructuralPost(gc, tool, cat, false, "MCP_TOOL_FAILED", "")
+	failed := activation(gc)
+	want["mcp_server_enabled"], want["mcp_enabled_servers"] = false, []string{"other"}
+	want["mcp_call_ok"], want["mcp_error_code"] = false, "MCP_TOOL_FAILED"
+	want["mcp_schema_matched"], want["mcp_result"] = false, map[string]any{}
+	for name, expected := range want {
+		if !reflect.DeepEqual(failed[name], expected) {
+			t.Errorf("failed call %q = %#v, want %#v", name, failed[name], expected)
+		}
+	}
+	ObserveMCPStructuralPre(gc, tool, cat)
+	pre := activation(gc)
+	if pre["mcp_error_code"] != "" || pre["mcp_call_ok"] != false || pre["mcp_server_configured"] != true {
+		t.Error("fresh observation retained a prior result or lost server configuration")
+	}
+
+	delete(cat.tools, tool)
+	delete(cat.configured, "fixture")
+	ObserveMCPStructuralPre(gc, tool, cat)
+	removed := activation(gc)
+	if removed["mcp_server_configured"] != false || removed["mcp_server_enabled"] != false ||
+		removed["mcp_server_id"] != "" || removed["mcp_tool_name"] != "" || removed["mcp_qualified_tool"] != tool ||
+		!reflect.DeepEqual(removed["mcp_configured_servers"], []string{"other"}) {
+		t.Fatal("removed server retained a resolved identity or changed the requested tool")
+	}
+
+	// Reject undeclared bare mcp_* publications while respecting host-scoped facts
+	// (such as paintedwolf.mcp_probe_in_flight).
+	for name := range populated {
+		if strings.HasPrefix(name, "mcp_") {
+			if _, declared := mcp.Facts[name]; !declared {
+				t.Errorf("activation published undeclared MCP fact %q", name)
+			}
 		}
 	}
 }

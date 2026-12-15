@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -96,9 +98,13 @@ const (
 	ReasoningReplayCurrentToolLoop
 )
 
-// ProjectReasoning selects replay state without changing durable messages.
-func ProjectReasoning(messages []api.Message, providerID, model string, scope ReasoningReplayScope) []api.Message {
-	policy := modelinfo.ResolveContinuationPolicy(model)
+// ProjectReasoningWith selects replay state against one pinned catalog-rules
+// generation without changing durable messages.
+func ProjectReasoningWith(rules *providerprofile.CatalogRules, messages []api.Message, providerID, model string, ns providerkind.ModelIDNamespace, scope ReasoningReplayScope) []api.Message {
+	if rules == nil {
+		rules = providerprofile.ActiveCatalogRules()
+	}
+	policy := rules.ResolveContinuationPolicyFor(ns, model)
 	switch policy {
 	case modelinfo.ContinuationPolicyStripReasoning:
 		scope = ReasoningReplayNone

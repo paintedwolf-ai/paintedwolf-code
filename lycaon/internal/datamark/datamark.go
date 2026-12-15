@@ -2,7 +2,7 @@
 // author.
 //
 // Every retrieval path uses one delimiter token. The caller decides which
-// content gets a marker from api.ExternallyAuthored.
+// content gets a marker from api.MessageOrigin.IsExternallyAuthored.
 package datamark
 
 import (

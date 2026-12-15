@@ -8,12 +8,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/reporting"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
+	"gopkg.in/yaml.v3"
 )
 
 var bannedPackProgressTokens = []string{
@@ -46,6 +49,38 @@ func scanPackProgressContent(rel, body string) []string {
 	return violations
 }
 
+func scanRetiredPolicyCodesCatalog(rel string, data []byte, liveCodes map[string]bool) []string {
+	var doc struct {
+		RetiredCodes map[string]struct {
+			UIVisibility string `yaml:"ui_visibility"`
+		} `yaml:"retired_codes"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return []string{rel + ": unmarshal retired policy codes: " + err.Error()}
+	}
+	if len(doc.RetiredCodes) == 0 {
+		return []string{rel + ": declares no retired_codes entries"}
+	}
+	var violations []string
+	for code := range doc.RetiredCodes {
+		if liveCodes[code] {
+			violations = append(violations, rel+": retired code "+code+" still exists in live policy registry")
+		}
+	}
+	var nonEntryLines []string
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if key, _, ok := strings.Cut(trimmed, ":"); ok {
+			if _, isRetired := doc.RetiredCodes[strings.TrimSpace(key)]; isRetired && strings.HasPrefix(line, "  ") {
+				continue
+			}
+		}
+		nonEntryLines = append(nonEntryLines, line)
+	}
+	violations = append(violations, scanPackProgressContent(rel, strings.Join(nonEntryLines, "\n"))...)
+	return violations
+}
+
 func TestPackProgressCatalogUsesRowDMLOnly(t *testing.T) {
 	seeded := scanPackProgressContent(
 		"platform/shared/units/seeded-progress.md",
@@ -55,15 +90,35 @@ func TestPackProgressCatalogUsesRowDMLOnly(t *testing.T) {
 		t.Fatalf("seeded scanner missed retired progress tokens: %v", seeded)
 	}
 
+	seededRetired := scanRetiredPolicyCodesCatalog(
+		"platform/host/retired-policy-codes.yaml",
+		[]byte("retired_codes:\n  LIVE_CODE: {ui_visibility: benign}\n# reconciliation_token\n"),
+		map[string]bool{"LIVE_CODE": true},
+	)
+	if len(seededRetired) < 2 {
+		t.Fatalf("retired catalog scanner missed live-code or banned-token violation: %v", seededRetired)
+	}
+
+	liveEntries, err := hintregistry.ListEffective()
+	contractcheck.FailErr(t, "load live policy entries", err)
+	liveCodes := make(map[string]bool, len(liveEntries))
+	for _, entry := range liveEntries {
+		liveCodes[entry.Code] = true
+	}
+
 	packRoot := filepath.Join(contractcheck.RepoRoot(t), "lycaon", "config", "packs", "painted-wolf")
 	exts := map[string]struct{}{".md": {}, ".yaml": {}}
 	var violations []string
-	err := contractcheck.WalkFiles(packRoot, exts, false, func(path string, data []byte) error {
+	err = contractcheck.WalkFiles(packRoot, exts, false, func(path string, data []byte) error {
 		rel, relErr := filepath.Rel(packRoot, path)
 		if relErr != nil {
 			rel = path
 		}
 		rel = filepath.ToSlash(rel)
+		if "packs/painted-wolf/"+rel == string(config.RetiredPolicyCodes) {
+			violations = append(violations, scanRetiredPolicyCodesCatalog(rel, data, liveCodes)...)
+			return nil
+		}
 		if rel == "platform/host/anchors/oar-profile.yaml" {
 			// oar-profile.yaml declares expected_revision for COMMAND_REVISION_CONFLICT.
 			for _, token := range bannedPackProgressTokens {

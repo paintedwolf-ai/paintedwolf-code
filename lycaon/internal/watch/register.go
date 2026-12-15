@@ -279,22 +279,10 @@ func collectInitialProcessMatches(ctx context.Context, s *Store, req RegisterReq
 			if occ == "" {
 				occ = "process_done:" + handle
 			}
-			outcome := fact.Outcome
-			if outcome == "" {
-				outcome = "satisfied"
+			if fact.Outcome == "" {
+				return nil, fmt.Errorf("process completion for %s has no outcome", handle)
 			}
-			out = append(out, MatchInput{
-				SourceKind:   ConditionProcessDone,
-				OccurrenceID: occ,
-				Outcome:      outcome,
-				Evidence: map[string]any{
-					"kind":    ConditionProcessDone,
-					"handle":  handle,
-					"outcome": outcome,
-					"code":    fact.Code,
-					"report":  fact.Report,
-				},
-			})
+			out = append(out, fact.matchInput(handle, occ))
 			if !req.Repeat {
 				return out, nil
 			}

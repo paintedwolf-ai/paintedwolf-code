@@ -37,6 +37,7 @@ func TestRegistryKeyResolutionStoredOnly(t *testing.T) {
 	tmp := t.TempDir()
 	shipYAML := `providers:
   - id: test-provider
+    kind: openai-compatible
     base_url: https://example.com/v1
     api_key_env: TEST_LYCAON_API_KEY
     models:
@@ -199,6 +200,7 @@ func TestRegistryAnyConfigured(t *testing.T) {
 	tmp := t.TempDir()
 	shipYAML := `providers:
   - id: test-provider
+    kind: openai-compatible
     base_url: https://example.com/v1
     api_key_env: TEST_LYCAON_ANY_KEY
     models:
@@ -276,6 +278,7 @@ func TestRegistryListNeverIncludesSecrets(t *testing.T) {
 	tmp := t.TempDir()
 	shipYAML := `providers:
   - id: test-provider
+    kind: openai-compatible
     base_url: https://example.com/v1
     api_key_env: TEST_LYCAON_LIST_KEY
     models:
@@ -312,6 +315,7 @@ func TestRegistryListCacheIgnoresStaleRefreshAfterInvalidate(t *testing.T) {
 	tmp := t.TempDir()
 	shipYAML := `providers:
   - id: test-provider
+    kind: openai-compatible
     base_url: https://example.com/v1
     api_key_env: TEST_LYCAON_CACHE_KEY
     models:
@@ -389,6 +393,7 @@ func TestRegistryListCacheReadDuringCredentialRebuildDoesNotPinStaleList(t *test
 
 	shipYAML := `providers:
   - id: test-provider
+    kind: openai-compatible
     base_url: ` + backend.URL + `
     api_key_env: TEST_LYCAON_REBUILD_KEY
     models:
@@ -529,14 +534,14 @@ func TestProviderCatalogFirstRunLocalEmpty(t *testing.T) {
 func TestProviderCatalogPutUsesReplacementHTTPRetry(t *testing.T) {
 	shipYAML := `providers:
   - id: hosted
-    kind: hosted
+    kind: openai
     base_url: https://ship.example/v1
     api_key_env: HOSTED_KEY
     models: []
 ` + MinimalShipHTTPRetryYAML
 	localYAML := `providers:
   - id: hosted-1
-    kind: hosted
+    kind: openai
     label: Before
     base_url: https://local.example/v1
     api_key_env: HOSTED_KEY
@@ -555,7 +560,7 @@ func TestProviderCatalogPutUsesReplacementHTTPRetry(t *testing.T) {
 	testutil.FailErr(t, "NewProviderCatalogAt", err)
 
 	err = catalog.Put(ProviderEntry{
-		ID: "hosted-1", Kind: "hosted", Label: "After",
+		ID: "hosted-1", Kind: "openai", Label: "After",
 		BaseURL: "https://local.example/v1", APIKeyEnv: "HOSTED_KEY", Models: []modelinfo.Entry{},
 	})
 	testutil.FailErr(t, "ProviderCatalog.Put", err)
@@ -577,14 +582,14 @@ func TestProviderCatalogPutUsesReplacementHTTPRetry(t *testing.T) {
 func TestProviderCatalogPutRejectsKindChange(t *testing.T) {
 	shipYAML := `providers:
   - id: hosted
-    kind: hosted
+    kind: openai
     base_url: https://ship.example/v1
     api_key_env: HOSTED_KEY
     models: []
 ` + MinimalShipHTTPRetryYAML
 	localYAML := `providers:
   - id: hosted-1
-    kind: hosted
+    kind: openai
     base_url: https://local.example/v1
     api_key_env: HOSTED_KEY
     models: []
@@ -596,7 +601,7 @@ func TestProviderCatalogPutRejectsKindChange(t *testing.T) {
 	testutil.FailErr(t, "NewProviderCatalogAt", err)
 
 	err = catalog.Put(ProviderEntry{
-		ID: "hosted-1", Kind: "other", BaseURL: "https://other.example/v1",
+		ID: "hosted-1", Kind: "openai-compatible", BaseURL: "https://other.example/v1",
 		APIKeyEnv: "OTHER_KEY", Models: []modelinfo.Entry{},
 	})
 	if err == nil || !strings.Contains(err.Error(), "kind is immutable") {
@@ -604,7 +609,7 @@ func TestProviderCatalogPutRejectsKindChange(t *testing.T) {
 	}
 	testutil.FailErr(t, "ProviderCatalog.Reload", catalog.Reload())
 	entry, ok := catalog.Get("hosted-1")
-	if !ok || entry.Kind != "hosted" || entry.BaseURL != "https://local.example/v1" {
+	if !ok || entry.Kind != "openai" || entry.BaseURL != "https://local.example/v1" {
 		t.Fatalf("provider after rejected kind change = %+v, found %v", entry, ok)
 	}
 }

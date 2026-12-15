@@ -18,6 +18,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backup"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/localdata"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -554,7 +555,7 @@ func TestApplyClearsSidecarsLeftByTheOutgoingStore(t *testing.T) {
 
 	testutil.FailErr(t, "apply", backup.ApplyPending(t.Context(), configDir))
 
-	for _, suffix := range db.StoreSidecarSuffixes() {
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
 		if _, err := os.Stat(dbPath + suffix); !os.IsNotExist(err) {
 			t.Fatalf("apply left %s beside the restored store", dbPath+suffix)
 		}

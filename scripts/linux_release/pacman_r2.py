@@ -11,7 +11,8 @@ import tempfile
 from .pacman_publication import publish
 from .r2_objects import current, prefix, public_bytes, put
 from .repository_objects import activation_plan, encoded, marker as activation_marker_record
-from .repository_operations import OPERATIONS, transition, withdrawal, version_marker
+from .repository_objects import OPERATIONS, PublicationRequest
+from .repository_operations import transition, withdrawal, version_marker
 
 
 def publish_r2(receipt: dict, directory: Path, catalog: Path, storage_prefix: str,
@@ -28,9 +29,9 @@ def publish_r2(receipt: dict, directory: Path, catalog: Path, storage_prefix: st
         raise ValueError("production repository publication requires release-controller admission")
     receipt = json.loads(encoded(receipt))
     def permission():
-        request = {"manifest": json.loads(encoded(receipt)), "directory": directory, "catalog": catalog,
-                   "storage_prefix": storage_prefix, "base_url": base_url, "expected": expected,
-                   "operation": operation, "phase": phase}
+        request = PublicationRequest(manifest=json.loads(encoded(receipt)), directory=directory, catalog=catalog,
+                   storage_prefix=storage_prefix, base_url=base_url, expected=expected,
+                   operation=operation, phase=phase)
         if authorize is not None and authorize(request) is not True:
             raise ValueError("production repository publication authorization was refused")
 

@@ -23,16 +23,13 @@ const (
 	CloseToolName    = "terminal_close"
 )
 
-type terminalObserveMode string
+type terminalObserveMode = TerminalObserveMode
 
 const (
-	terminalObserveAck       terminalObserveMode = "ack"
-	terminalObserveDelta     terminalObserveMode = "delta"
-	terminalObserveScreen    terminalObserveMode = "screen"
-	defaultTerminalReadBytes                     = 32 << 10
-	maxTerminalReadBytes                         = 64 << 10
-	maxTerminalColumns                           = 240
-	maxTerminalRows                              = 120
+	defaultTerminalReadBytes = 32 << 10
+	maxTerminalReadBytes     = 64 << 10
+	maxTerminalColumns       = 240
+	maxTerminalRows          = 120
 )
 
 func terminalReceipt(tool string, tctx tools.ToolContext, id string, cursor int64, bytesReturned int) surveyreceipt.Receipt {

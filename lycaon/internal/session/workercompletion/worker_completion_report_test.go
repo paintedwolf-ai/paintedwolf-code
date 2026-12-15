@@ -164,7 +164,15 @@ func TestLastCompleteLegReportIgnoresResultBody(t *testing.T) {
 	}
 }
 
-func TestReportFromCompleteLegArgsRejectsInvalidStatus(t *testing.T) {
+func TestReportFromCompleteLegArgsAcceptsOnlyDeclaredStatuses(t *testing.T) {
+	for _, status := range api.AllCompletionLegStatusValues() {
+		value := string(status)
+		args := map[string]any{"leg_status": value, "brief": "report"}
+		report, ok := workercompletion.ReportFromCompleteLegArgs(args)
+		if !ok || report.LegStatus != value {
+			t.Fatalf("decode %q: report=%+v ok=%v", value, report, ok)
+		}
+	}
 	for _, args := range []map[string]any{
 		nil,
 		{},

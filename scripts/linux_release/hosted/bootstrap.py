@@ -14,7 +14,7 @@ from .desktop import fresh
 from .plan import controller
 from ..campaign.execution import read
 from ..installed_input.protocol import binding
-from ..campaign.runtime import file_identity, stable
+from ..campaign.runtime import PROCESS_STREAMS, file_identity, stable
 
 
 def physical(path):
@@ -36,16 +36,17 @@ def invocation(root, account):
 
 
 def captured_child(arguments, checkout, root):
-    logs = [root / ('bootstrap-supervision.' + name) for name in ('stdout', 'stderr')]
+    logs = [root / ('bootstrap-supervision.' + name) for name in PROCESS_STREAMS]
     handles = [os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb') for path in logs]
     child = None
     try:
         child = subprocess.Popen(arguments, cwd=checkout, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C.UTF-8'}, start_new_session=True)
         deadline = time.monotonic() + 1800
-        sizes = [0, 0]
+        sizes = [0] * len(PROCESS_STREAMS)
         with selectors.DefaultSelector() as selected:
-            for index, stream in enumerate((child.stdout, child.stderr)):
+            for index, name in enumerate(PROCESS_STREAMS):
+                stream = getattr(child, name)
                 os.set_blocking(stream.fileno(), False)
                 selected.register(stream, selectors.EVENT_READ, index)
             while selected.get_map():

@@ -5,6 +5,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -12,11 +13,12 @@ import (
 // process marks an external process launch so folding, subjects, and row
 // targets never compare display labels.
 type activityRule struct {
-	role, group, label, phase string
-	process                   bool
+	role, group, label string
+	phase              api.CommandActivityPhase
+	process            bool
 }
 
-func makeActivityRule(role, group, label, phase string) activityRule {
+func makeActivityRule(role, group, label string, phase api.CommandActivityPhase) activityRule {
 	return activityRule{role: role, group: group, label: label, phase: phase}
 }
 
@@ -224,10 +226,10 @@ func activitySubject(input activityInput) string {
 			return boundedActivityText(command)
 		}
 	}
-	for _, role := range []string{"write", "read"} {
-		if paths := activityPaths(input.arguments, role); len(paths) > 0 {
-			return boundedActivityText(pathSummary(paths))
-		}
+	if paths, _ := toolcontract.CommandPathsFrom(input.arguments); len(paths.Writes) > 0 {
+		return boundedActivityText(pathSummary(paths.Writes))
+	} else if len(paths.Reads) > 0 {
+		return boundedActivityText(pathSummary(paths.Reads))
 	}
 	return boundedActivityText(input.receipt.Command)
 }

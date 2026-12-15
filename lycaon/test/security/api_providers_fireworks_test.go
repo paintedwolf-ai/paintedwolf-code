@@ -95,7 +95,7 @@ func TestFireworksProviderTestWithMockBackend(t *testing.T) {
 	t.Cleanup(mockBackend.Close)
 
 	modelID := "accounts/fireworks/models/llama-v3p1-8b-instruct"
-	createBody := `{"id":"fireworks","base_url":` + jsonString(mockBackend.URL) + `,"models":[{"id":` + jsonString(modelID) + `}]}`
+	createBody := `{"id":"fireworks","kind":"fireworks","base_url":` + jsonString(mockBackend.URL) + `,"models":[{"id":` + jsonString(modelID) + `}]}`
 	createReq := AuthedRequest(t, http.MethodPost, "/v1/providers", strings.NewReader(createBody))
 	createReq.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

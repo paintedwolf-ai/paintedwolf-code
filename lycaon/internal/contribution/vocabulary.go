@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ActionKind is the closed command action union.
@@ -125,11 +126,6 @@ func InvocationScopeFor(kind ActionKind) InvocationScope {
 	}
 }
 
-// Command scopes match keybinding dispatch strata.
-var commandScopes = map[string]bool{
-	"global": true, "files": true, "composer": true, "overlay": true,
-}
-
 // MenuSlot is the closed menu and context-menu placement vocabulary.
 type MenuSlot string
 
@@ -152,11 +148,6 @@ var menuSlots = map[MenuSlot]bool{
 	"app_menu.help":      true,
 }
 
-// Keybinding scopes follow descending dispatch precedence.
-var keybindingScopes = map[string]bool{
-	"global": true, "files": true, "composer": true, "overlay": true,
-}
-
 // TargetKind is the closed editor-action target vocabulary.
 type TargetKind string
 
@@ -169,23 +160,20 @@ const (
 	TargetInstruction TargetKind = "instruction"
 )
 
-var targetKinds = map[TargetKind]bool{
-	TargetCaret: true, TargetFile: true, TargetSelection: true,
-	TargetSymbol: true, TargetFinding: true, TargetInstruction: true,
+var targetKinds = map[TargetKind]func(api.CommandInvokeContext) bool{
+	TargetInstruction: func(c api.CommandInvokeContext) bool { return strings.TrimSpace(c.Instruction) != "" },
+	TargetSymbol:      func(c api.CommandInvokeContext) bool { return strings.TrimSpace(c.Symbol) != "" },
+	TargetFinding:     func(c api.CommandInvokeContext) bool { return strings.TrimSpace(c.FindingID) != "" },
+	TargetFile:        func(c api.CommandInvokeContext) bool { return strings.TrimSpace(c.Path) != "" },
+	TargetCaret:       func(c api.CommandInvokeContext) bool { return c.StartLine > 0 },
+	TargetSelection:   func(c api.CommandInvokeContext) bool { return c.StartLine > 0 && c.EndLine >= c.StartLine },
 }
 
-// PresetID names a host-managed execution boundary.
-type PresetID string
-
-const (
-	PresetInspectFile PresetID = "inspect_file"
-	PresetEditFile    PresetID = "edit_file"
-	PresetEditSibling PresetID = "edit_sibling"
-	PresetFixFinding  PresetID = "fix_finding"
-)
-
-var presetIDs = map[PresetID]bool{
-	PresetInspectFile: true, PresetEditFile: true, PresetEditSibling: true, PresetFixFinding: true,
+// SatisfiedBy checks the shape declared by the action. Preset authority
+// and the recorded document revision are verified separately by the host.
+func (target EditorTarget) SatisfiedBy(ctx api.CommandInvokeContext) bool {
+	present := targetKinds[target.Kind]
+	return present != nil && (!target.Required || present(ctx))
 }
 
 // PropertyType is the closed configuration value universe.
@@ -332,41 +320,6 @@ func RequireHostFactCoverage(bound []string) error {
 		return fmt.Errorf("%s are not host facts", strings.Join(foreign, ", "))
 	}
 	return nil
-}
-
-// Shell vocabularies mirror typed shell state.
-var shellViews = map[string]bool{
-	"chat": true, "files": true, "context": true, "settings": true, "welcome": true,
-}
-
-var focusRegions = map[string]bool{
-	"sidebar": true, "chat": true, "context": true, "composer": true,
-	"files": true, "filesTree": true, "filesTabs": true, "find": true, "settings": true,
-}
-
-var workspaceKinds = map[string]bool{
-	"main": true, "session": true, "file": true, "context": true,
-}
-
-var lineLayouts = map[string]bool{"off": true, "wrap": true, "pretty": true}
-
-// contextFeatures validates context navigation operands.
-var contextFeatures = map[string]bool{
-	"files": true, "search": true, "security": true, "cost": true,
-	"artifacts": true, "blueprints": true, "extensions": true, "running": true,
-}
-
-// settingsSections validates settings navigation operands.
-var settingsSections = map[string]bool{
-	"general": true, "providers": true, "approvals": true, "edit-review": true,
-	"tests": true, "mcp": true, "scanners": true, "web-research": true,
-	"extensions": true, "cost": true, "debug": true,
-}
-
-// navigateFixedDestinations require no operand.
-var navigateFixedDestinations = map[string]bool{
-	"home": true, "chat": true, "files": true, "composer": true,
-	"sidebar": true, "all_chats": true,
 }
 
 var supportedLanguageSet = func() map[string]bool {

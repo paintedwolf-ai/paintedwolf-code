@@ -119,9 +119,11 @@ func (e *promptSurface) renderSystemPromptWithEngine(
 	if fe, ok := pe.(*prompts.FileTemplateEngine); ok && agentType != "" {
 		reader, err := e.workerTurnReader(ctx, sess, frame, turn)
 		if err == nil {
-			workerVars := vars
-			if vars != nil && vars["agent_skills"] != nil {
-				workerVars = maps.Clone(vars)
+			workerVars, err := e.workerHostValues(ctx, sess, vars)
+			if err != nil {
+				return "", err
+			}
+			if workerVars["agent_skills"] != nil {
 				filterOccurrenceSkillsForReader(fe, reader, workerVars)
 			}
 			out, renderErr := prompts.RenderPersona(ctx, fe, agentType, reader, workerVars)
@@ -141,6 +143,23 @@ func (e *promptSurface) renderSystemPromptWithEngine(
 		}
 	}
 	return pe.Render(ctx, templateRef, vars)
+}
+
+// workerHostValues adds the limits a worker's report is checked against to a
+// copy of vars. Every persona session other than the coordinator is a worker.
+func (e *promptSurface) workerHostValues(ctx context.Context, sess *api.Session, vars map[string]any) (map[string]any, error) {
+	out := maps.Clone(vars)
+	if out == nil {
+		out = map[string]any{}
+	}
+	if limit := e.deps.WorkerSummaryMaxChars; limit != nil && !surface.IsCoordinatorSession(sess) {
+		n, err := limit(ctx, sess)
+		if err != nil {
+			return nil, err
+		}
+		out["worker_summary_max_chars"] = n
+	}
+	return out, nil
 }
 
 // workerTurnReader is the Reader of the worker request this assembly precedes,

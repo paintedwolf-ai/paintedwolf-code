@@ -29,18 +29,18 @@ func TestDeliveredIdentityTracksExactSnapshotAfterOriginalRootIsGone(t *testing.
 	_, err = database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
 	testutil.FailErr(t, "checkpoint source", err)
 	facts := Evidence{}
-	testutil.FailErr(t, "compare copied delivery", facts.ReadSources(t.Context(), capture, delivery))
+	testutil.FailErr(t, "compare copied delivery", facts.ReadSources(t.Context(), filepath.Join(capture, "store.db"), delivery))
 	if !facts.Snapshots[snapshot.ID].MatchesDelivered {
 		t.Fatal("identical retained delivery rejected")
 	}
 	testutil.FailErr(t, "change delivery", os.WriteFile(filepath.Join(delivery, "report.py"), []byte("DEFAULT_LIMIT = 8\n"), 0o600))
-	testutil.FailErr(t, "compare changed delivery", facts.ReadSources(t.Context(), capture, delivery))
+	testutil.FailErr(t, "compare changed delivery", facts.ReadSources(t.Context(), filepath.Join(capture, "store.db"), delivery))
 	if facts.Snapshots[snapshot.ID].MatchesDelivered {
 		t.Fatal("stale snapshot accepted")
 	}
 	testutil.FailErr(t, "restore delivery", os.WriteFile(filepath.Join(delivery, "report.py"), body, 0o600))
 	testutil.FailErr(t, "add unchecked file", os.WriteFile(filepath.Join(delivery, "test_new.py"), []byte("pass\n"), 0o600))
-	testutil.FailErr(t, "compare expanded delivery", facts.ReadSources(t.Context(), capture, delivery))
+	testutil.FailErr(t, "compare expanded delivery", facts.ReadSources(t.Context(), filepath.Join(capture, "store.db"), delivery))
 	if facts.Snapshots[snapshot.ID].MatchesDelivered {
 		t.Fatal("snapshot omitted delivered file")
 	}
@@ -85,12 +85,12 @@ func TestGitIndexIdentityMatchesRetainedBytes(t *testing.T) {
 	_, err = database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
 	testutil.FailErr(t, "checkpoint git snapshot", err)
 	facts := Evidence{}
-	testutil.FailErr(t, "compare retained git files", facts.ReadSources(t.Context(), capture, delivery))
+	testutil.FailErr(t, "compare retained git files", facts.ReadSources(t.Context(), filepath.Join(capture, "store.db"), delivery))
 	if !facts.Snapshots[snapshot.ID].MatchesDelivered {
 		t.Fatal("equal git blob rejected")
 	}
 	testutil.FailErr(t, "change delivered git file", os.WriteFile(filepath.Join(delivery, "app.py"), []byte("LIMIT = 8\n"), 0o600))
-	testutil.FailErr(t, "compare changed git files", facts.ReadSources(t.Context(), capture, delivery))
+	testutil.FailErr(t, "compare changed git files", facts.ReadSources(t.Context(), filepath.Join(capture, "store.db"), delivery))
 	if facts.Snapshots[snapshot.ID].MatchesDelivered {
 		t.Fatal("different git blob accepted")
 	}

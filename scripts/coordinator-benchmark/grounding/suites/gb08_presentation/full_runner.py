@@ -25,9 +25,9 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
-import subprocess
 import sys
 from typing import Any, Sequence
+from grounding.sidecar_runtime import commit_workspace
 from grounding.sidecar_driver import IsolatedSidecarProcess
 from .catalog import GB08_FAMILY_IDS, GB08_HEADLESS_FAMILY_IDS, NATIVE_GB08_SLOTS
 from .execution_plan import (
@@ -112,21 +112,7 @@ def _init_git_workspace(workspace: pathlib.Path) -> None:
     )
     (workspace / "subdir").mkdir(exist_ok=True)
     (workspace / "subdir" / "note.txt").write_text("hello from subdir\n", encoding="utf-8")
-    for cmd in (
-        ["git", "init", "-q"],
-        ["git", "add", "."],
-        [
-            "git",
-            "-c",
-            "user.name=Grounding Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "commit",
-            "-qm",
-            "gb08 fixture",
-        ],
-    ):
-        subprocess.run(cmd, cwd=workspace, check=True)
+    commit_workspace(workspace, "gb08 fixture")
 
 
 def run_gb08_full_sidecar(

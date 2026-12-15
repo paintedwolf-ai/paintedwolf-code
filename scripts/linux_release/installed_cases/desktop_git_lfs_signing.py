@@ -24,6 +24,7 @@ from .desktop_git_recovery import _confirm_open_project_if_prompted, _poll_proje
 from .desktop_ui import DesktopUI, interactive_window
 from .process import run
 from .products import require_owned_guest
+from ..installed_evidence import command_output
 from .records import CaseFailed, CaseUnavailable, retain
 from .ui_adapter import dismiss_first_run_gate
 
@@ -126,11 +127,7 @@ def _run_cmd(argv: list[str], *, cwd: Path | None = None, env: dict[str, str], t
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise CaseUnavailable(f"command-exec-failed ({argv[0]}): {type(exc).__name__}: {exc}") from exc
-    return {
-        "exit_code": proc.returncode,
-        "stdout": proc.stdout.decode("utf-8", "replace").strip(),
-        "stderr": proc.stderr.decode("utf-8", "replace").strip(),
-    }
+    return command_output(proc, trim=True)
 
 
 def _require_ok(result: dict, label: str) -> str:

@@ -1,4 +1,5 @@
 import type { SourceOperationStatus } from "../api/types.ts";
+import { binarySize } from "../format/format-bytes.ts";
 
 const phases: Record<string, string> = {
   preparing: "Checking files…",
@@ -39,9 +40,8 @@ export function fileOperationDetail(state: SourceOperationStatus): string {
   const progress: string[] = [];
   if (state.entries_processed > 0) progress.push(`${state.entries_processed.toLocaleString()} entries`);
   if (state.bytes_processed > 0) {
-    const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-    const index = Math.min(units.length - 1, Math.floor(Math.log(state.bytes_processed) / Math.log(1024)));
-    progress.push(`${(state.bytes_processed / 1024 ** index).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[index]}`);
+    const { value, unit } = binarySize(state.bytes_processed);
+    progress.push(`${value.toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit}`);
   }
   return progress.length ? `${phase} ${progress.join(" · ")} processed` : phase;
 }

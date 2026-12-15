@@ -41,7 +41,7 @@ func (e extensionEmitter) ExtensionsChanged(ctx context.Context, scope extension
 func (s *Mutations) submitExtensionIntent(r *http.Request, scope wire.ExtensionsDesiredScope, projectDir, expectedRevision string, op extensionstate.Op) (extensionstate.Result, error) {
 	return s.Owner.Apply(r.Context(), extensionstate.Intent{
 		Scope: extensionstate.Scope{
-			Kind:       string(scope),
+			Kind:       scope,
 			ProjectID:  strings.TrimSpace(r.URL.Query().Get("project_id")),
 			ProjectDir: projectDir,
 		},
