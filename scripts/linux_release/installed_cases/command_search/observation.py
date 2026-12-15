@@ -39,7 +39,7 @@ def worker_binding(app, project_id: str, parent: str) -> dict | None:
     # The fixture owns a fresh project and delegates exactly once.
     with _database(app) as db:
         found = rows(db.execute("""
-            SELECT w.id,w.child_session_id,s.status
+            SELECT w.id,w.child_session_id,s.status,w.scope_mode,s.parent_session_id
             FROM workers w JOIN sessions s ON s.id=w.child_session_id AND s.project_id=w.project_id
             WHERE w.project_id=? AND w.session_id=? AND w.agent_type='repo-researcher'
             LIMIT 2""", (identifier(project_id), identifier(parent))))
@@ -47,8 +47,10 @@ def worker_binding(app, project_id: str, parent: str) -> dict | None:
         return None
     if len(found) != 1 or found[0][1] == parent:
         raise ValueError("ambiguous installed worker identity")
-    wid, child, status = found[0]
-    return {"worker": identifier(wid), "session": identifier(child), "status": status}
+    wid, child, status, scope, parent_session = found[0]
+    if scope != "read" or parent_session != parent:
+        raise ValueError("not a read-scoped child of the installed coordinator")
+    return {"worker": identifier(wid), "session": identifier(child), "status": status, "scope": scope}
 
 
 def settled(turn) -> bool:

@@ -1,9 +1,11 @@
 """Observe only the disposable linked checkout through the installed GUI."""
 from __future__ import annotations
 
+import shutil
+import subprocess
 import time
 
-from ..desktop_ui import DesktopUI
+from ..desktop_ui import DesktopUI, retry_inventory
 from ..profile_observer import _database, identifier, rows
 from ..records import CaseFailed, CaseUnavailable
 from .fixture import LINKED_TARGET_REL, LINKED_TARGET_SYMBOL, UNSAVED_DRAFT_SYMBOL
@@ -24,17 +26,68 @@ class DraftDelegation(Delegation):
         return response
 
 
+def _crossbar(ui):
+    try:
+        return _sample(ui)
+    except Exception as error:
+        if retry_inventory(ui.app, error):
+            raise CaseUnavailable("Crossbar observation lost the accessibility inventory") from None
+        raise
+
+
+def _sample(ui):
+    frame = None
+    opened = False
+    for identity, window in ui.windows():
+        if frame is not None and identity != frame:
+            raise CaseUnavailable("ambiguous owned GUI frame")
+        frame = identity
+        for node in [window, *ui.descendants(window)]:
+            if node.name == "Crossbar" and node.getRole() == ui.api.ROLE_DIALOG and ui.visible(node):
+                opened = True
+    if frame is None:
+        raise CaseUnavailable("no owned GUI window for Crossbar observation")
+    return frame, opened
+
+
 def _closed(app):
     with DesktopUI(app) as ui:
-        found = False
-        for _, window in ui.windows():
-            found = True
-            for node in [window, *ui.descendants(window)]:
-                if node.name == "Crossbar" and node.getRole() == ui.api.ROLE_DIALOG and ui.visible(node):
-                    raise CaseFailed("Crossbar unexpectedly opened")
-        if not found:
-            raise CaseUnavailable("no owned GUI window for Crossbar observation")
+        if _crossbar(ui)[1]:
+            raise CaseFailed("Crossbar unexpectedly opened")
     return True
+
+
+def crossbar_control(app, evidence):
+    # Only open the palette AFTER first-use searches. Observe both transitions
+    # with the same owned-frame detector used for the preceding closed samples.
+    with DesktopUI(app) as ui:
+        frame, opened = _crossbar(ui)
+        if opened:
+            raise CaseFailed("Crossbar was open at the end of the search")
+        env = ui._x11_session_env()
+        tool = shutil.which("xdotool")
+        if not env or not tool:
+            raise CaseUnavailable("Crossbar control requires the owned X11 input surface")
+        window = ui._active_x11_window(env, tool)
+        for key, expected in (("ctrl+o", True), ("Escape", False)):
+            if not ui._x11_window_is_owned_active(env, tool, window, frame):
+                raise CaseUnavailable("owned GUI focus lost before Crossbar control")
+            try:
+                subprocess.run([tool, "key", "--clearmodifiers", key], env=env, check=True, capture_output=True, timeout=10)
+            except (OSError, subprocess.SubprocessError):
+                raise CaseUnavailable("Crossbar keyboard control unavailable") from None
+            deadline = time.monotonic() + 10
+            while True:
+                observed_frame, observed = _crossbar(ui)
+                if observed_frame != frame:
+                    raise CaseUnavailable("Crossbar control changed GUI owner")
+                if observed == expected:
+                    break
+                if time.monotonic() >= deadline:
+                    raise CaseUnavailable("Crossbar control could not observe the requested transition")
+                time.sleep(0.1)
+            evidence["crossbar_observed_open" if expected else "crossbar_observed_dismissal"] = True
+        evidence["crossbar_closed_after"] = True
 
 
 def _confirm(turn, original, draft):
@@ -92,4 +145,4 @@ def inspect_checkout(turn, provider, call, evidence, *, edit):
         if _confirm(turn, original, draft) != evidence["dirty_draft_revision"]:
             raise CaseFailed("editor or on-disk version changed during the searches")
         evidence["dirty_revision_preserved"] = True
-    evidence["crossbar_closed_after"] = _closed(turn.app)
+    crossbar_control(turn.app, evidence)

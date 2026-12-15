@@ -36,8 +36,8 @@ class InstalledCommandEvidence(unittest.TestCase):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         self.db.executescript("""
-            CREATE TABLE workers(id,project_id,session_id,agent_type,child_session_id);
-            CREATE TABLE sessions(id,project_id,status,provider_id,model);
+            CREATE TABLE workers(id,project_id,session_id,agent_type,child_session_id,scope_mode);
+            CREATE TABLE sessions(id,project_id,status,provider_id,model,parent_session_id);
             CREATE TABLE messages(id,session_id,role,tool_result_json,tool_calls_json);
         """)
         for module in [profile, obs]:
@@ -46,7 +46,7 @@ class InstalledCommandEvidence(unittest.TestCase):
         self.turn = SimpleNamespace(session_id=self.parent, app=object(), workspace=Path.cwd(),
                                     observations={"project_id": self.project}, submit=lambda: None)
         for sid in [self.parent, self.child]:
-            self.db.execute("insert into sessions values (?,?, 'idle',NULL,NULL)", (sid, self.project))
+            self.db.execute("insert into sessions values (?,?, 'idle',NULL,NULL,?)", (sid, self.project, self.parent))
 
     def store(self, sid, data):
         msg = uid()
@@ -102,7 +102,7 @@ class InstalledCommandEvidence(unittest.TestCase):
 
     def test_worker_is_real_child_with_independent_tool_results(self):
         self.assertIsNone(obs.worker_binding(None, self.project, self.parent))
-        self.db.execute("insert into workers values (?,?,?,'repo-researcher',?)",
+        self.db.execute("insert into workers values (?,?,?,'repo-researcher',?,'read')",
                         (uid(), self.project, self.parent, self.child))
         with tempfile.TemporaryDirectory() as directory:
             values = ["OBSERVED_PATH=" + directory, worker.LINKED_TARGET_REL + "\n",
@@ -118,7 +118,10 @@ class InstalledCommandEvidence(unittest.TestCase):
             self.store(self.child, receipt("extra", ""))
             with self.assertRaises(CaseFailed):
                 worker.drive_worker(self.turn, worker.Delegation(), {})
-            self.db.execute("update workers set child_session_id=?", (self.parent,))
+            self.db.execute("update workers set scope_mode='write'")
+            with self.assertRaises(ValueError):
+                obs.worker_binding(None, self.project, self.parent)
+            self.db.execute("update workers set scope_mode='read',child_session_id=?", (self.parent,))
             with self.assertRaises(ValueError):
                 obs.worker_binding(None, self.project, self.parent)
 

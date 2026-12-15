@@ -65,7 +65,13 @@ class EditorEvidence(unittest.TestCase):
             evidence = {}
             with (patch.object(editor, "DesktopUI") as ui, patch.object(editor, "drive_worker") as drive):
                 owned = ui.return_value.__enter__.return_value
-                owned.windows.return_value = [(None, SimpleNamespace(name="Application"))]
+                owned.windows.return_value = [({"pid": 1}, SimpleNamespace(name="Application"))]
+                self.enterContext(patch.object(editor.shutil, "which", return_value="xdotool"))
+                run = self.enterContext(patch.object(editor.subprocess, "run"))
+                def toggle(cmd, **kwargs):
+                    owned.descendants.return_value = ([SimpleNamespace(name="Crossbar", getRole=lambda: owned.api.ROLE_DIALOG)]
+                                                      if cmd[-1] == "ctrl+o" else [])
+                run.side_effect = toggle
                 by_command = dict(zip(worker.COMMANDS[1:], values))
                 requested = []
                 def call(name, args):
@@ -78,6 +84,8 @@ class EditorEvidence(unittest.TestCase):
                 self.assertEqual(requested[-4:], worker.COMMANDS[1:])
                 self.assertEqual(drive.called, edit)
                 self.assertTrue(evidence["crossbar_closed_after"])
+                self.assertTrue(evidence["crossbar_observed_open"])
+                self.assertTrue(evidence["crossbar_observed_dismissal"])
                 if edit:
                     self.assertTrue(evidence["dirty_revision_preserved"])
                     self.assertEqual(owned.fill.call_args.args[2], self.draft)
@@ -89,9 +97,25 @@ class EditorEvidence(unittest.TestCase):
             owned.windows.return_value = []
             with self.assertRaises(CaseUnavailable):
                 editor._closed(self.turn.app)
-            owned.windows.return_value = [(None, SimpleNamespace(name="Crossbar", getRole=lambda: owned.api.ROLE_DIALOG))]
+            owned.windows.return_value = [({"pid": 1}, SimpleNamespace(name="Crossbar", getRole=lambda: owned.api.ROLE_DIALOG))]
             with self.assertRaises(CaseFailed):
                 editor._closed(self.turn.app)
+
+    def test_crossbar_control_rejects_lost_focus_and_misbound_window(self):
+        with (patch.object(editor, "DesktopUI") as ui, patch.object(editor.shutil, "which", return_value="xdotool"),
+              patch.object(editor.subprocess, "run") as run):
+            owned = ui.return_value.__enter__.return_value
+            owned.windows.return_value = [({"pid": 1}, SimpleNamespace(name="Application"))]
+            owned._x11_window_is_owned_active.return_value = False
+            with self.assertRaises(CaseUnavailable):
+                editor.crossbar_control(self.turn.app, {})
+            run.assert_not_called()
+            owned._x11_window_is_owned_active.return_value = True
+            owned.windows.side_effect = [owned.windows.return_value, [({"pid": 2}, SimpleNamespace(name="Application"))]]
+            evidence = {}
+            with self.assertRaises(CaseUnavailable):
+                editor.crossbar_control(self.turn.app, evidence)
+            self.assertNotIn("crossbar_closed_after", evidence)
 
     def test_completed_target_read_has_scoped_editor_link(self):
         response = {"choices": [{"message": {"content": "complete"}}]}

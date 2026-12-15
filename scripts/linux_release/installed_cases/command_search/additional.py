@@ -13,7 +13,7 @@ from .fixture import (
     path_evidence, prepare_linked_checkout_fixture, run_turn_step, verify_path_absent,
 )
 from .observation import command_stdout, payload
-from .editor import CASE_DRAFT, CASE_FRESH, DraftDelegation, inspect_checkout, _closed
+from .editor import CASE_DRAFT, CASE_FRESH, DraftDelegation, inspect_checkout, _closed, crossbar_control
 from .worker import Delegation, drive_worker
 
 CASE_WORKER = "a10-delegated-checkout"
@@ -161,7 +161,7 @@ def observe(binding, case):
                         evidence["catalog_temperature"] = "unverified"
                         evidence["crossbar_closed_before"] = _closed(turn.app)
                         drive_worker(turn, provider, evidence)
-                        evidence["crossbar_closed_after"] = _closed(turn.app)
+                        crossbar_control(turn.app, evidence)
                     elif case in (CASE_DRAFT, CASE_FRESH):
                         inspect_checkout(turn, provider, call, evidence, edit=case == CASE_DRAFT)
                     elif case == CASE_DOCS:
