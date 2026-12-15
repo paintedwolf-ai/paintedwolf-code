@@ -27,12 +27,13 @@ class DraftDelegation(Delegation):
 
 
 def _crossbar(ui):
-    try:
-        return _sample(ui)
-    except Exception as error:
-        if retry_inventory(ui.app, error):
-            raise CaseUnavailable("Crossbar observation lost the accessibility inventory") from None
-        raise
+    for _ in range(3):
+        try:
+            return _sample(ui)
+        except Exception as error:
+            if not retry_inventory(ui.app, error):
+                raise
+    raise CaseUnavailable("Crossbar observation lost the accessibility inventory")
 
 
 def _sample(ui):
@@ -107,19 +108,46 @@ def _confirm(turn, original, draft):
     return None
 
 
+def _editor_role(ui, name):
+    deadline = time.monotonic() + 15
+    roles = {getattr(ui.api, role, None) for role in ("ROLE_ENTRY", "ROLE_TEXT", "ROLE_DOCUMENT_TEXT")}
+    while True:
+        try:
+            matches = [node for _, window in ui.windows(deadline) for node in ui.descendants(window, deadline)
+                       if node.name == name and ui.visible(node)]
+            if len(matches) > 1:
+                raise CaseFailed("ambiguous installed editor")
+            if matches:
+                role = matches[0].getRole()
+                if role is not None and role in roles and matches[0].getState().contains(ui.api.STATE_EDITABLE):
+                    return role
+        except Exception as error:
+            if not retry_inventory(ui.app, error):
+                raise
+        if time.monotonic() >= deadline:
+            raise CaseUnavailable("owned editable fixture control unavailable")
+        ui.app.require_running()
+        time.sleep(0.1)
+
+
 def _edit(turn, original, draft, evidence):
     name = f"Contents of {LINKED_TARGET_REL}"
     with DesktopUI(turn.app) as ui:
+        evidence["stage"] = "source_link"
         ui.click(LINKED_TARGET_REL)
         evidence["source_link_opened"] = True
-        ui.fill(ui.api.ROLE_ENTRY, name, draft, allow_keyboard_fallback=True, prefer_keyboard=True, paste=True)
+        evidence["stage"] = "editor_discovery"
+        role = _editor_role(ui, name)
+        evidence.update(stage="editor_fill", editor_role=int(role))
+        ui.fill(role, name, draft, allow_keyboard_fallback=True, prefer_keyboard=True, paste=True)
+        evidence["stage"] = "draft_confirmation"
         deadline = time.monotonic() + 30
         while (revision := _confirm(turn, original, draft)) is None:
             if time.monotonic() >= deadline:
                 raise CaseUnavailable("unable to observe the exact dirty editor draft")
             turn.app.require_running()
             time.sleep(0.1)
-        ui.find(ui.api.ROLE_ENTRY, name)
+        ui.find(role, name)
         evidence.update(dirty_draft_revision=revision, editor_visible=True)
         visible = [node for _, window in ui.windows() for node in ui.descendants(window)
                    if node.getRole() == ui.api.ROLE_PUSH_BUTTON and node.name == "Back to chat" and ui.visible(node)]
@@ -131,6 +159,7 @@ def inspect_checkout(turn, provider, call, evidence, *, edit):
     def command(cmd):
         return call("command", {"command": cmd})
     evidence["catalog_temperature"] = "unverified"
+    evidence["stage"] = "crossbar_before"
     evidence["crossbar_closed_before"] = _closed(turn.app)
     if edit:
         original = (turn.workspace / LINKED_TARGET_REL).read_text()
@@ -138,6 +167,7 @@ def inspect_checkout(turn, provider, call, evidence, *, edit):
         if LINKED_TARGET_SYMBOL not in command(COMMANDS[2]) or original == draft:
             raise CaseFailed("did not read the linked fixture before editing")
         _edit(turn, original, draft, evidence)
+    evidence["stage"] = "coordinator_search"
     verify_search([command(cmd) for cmd in COMMANDS[1:]], edit=edit)
     evidence["coordinator_search"] = True
     if edit:
@@ -145,4 +175,6 @@ def inspect_checkout(turn, provider, call, evidence, *, edit):
         if _confirm(turn, original, draft) != evidence["dirty_draft_revision"]:
             raise CaseFailed("editor or on-disk version changed during the searches")
         evidence["dirty_revision_preserved"] = True
+    evidence["stage"] = "crossbar_control"
     crossbar_control(turn.app, evidence)
+    evidence["stage"] = "verified"

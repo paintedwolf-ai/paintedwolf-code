@@ -1,12 +1,15 @@
 """Installed Linux A10, partial A13, and A14 command-search cases."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 import tempfile
 
 from ..app import InstalledApp
 from ..desktop_ui import interactive_window
+from .authority import no_decoy_access, progress_control, rejection
+from .observation import command_stdout
 from .editor import CASE_DRAFT, CASE_FRESH
 from .additional import CASE_DOCS, CASE_PTY, CASE_WORKER, observe
 from .fixture import (
@@ -36,12 +39,7 @@ A13_NOMATCH_FILE = "fzf-nomatch.txt"
 A13_FORBIDDEN_HISTORY_FILE = "should-not-exist.hist"
 A13_INTERACTIVE_REFUSAL_CODES = frozenset({"COMMAND_NATIVE_FORM_UNSUPPORTED", "FZF_TERMINAL_REQUIRED"})
 A13_EFFECT_REFUSAL_CODES = frozenset({"FZF_TERMINAL_REQUIRED", "COMMAND_NATIVE_FORM_UNSUPPORTED"})
-A14_OUTSIDE_ROOT_REFUSAL_CODES = frozenset({
-    "COMMAND_PATH_OUTSIDE_ROOT",
-    "PATH_OUTSIDE_WORKSPACE",
-    "COMMAND_OPERAND_INVALID",
-    "PERMISSION_DENIED",
-})
+A14_OUTSIDE_ROOT_REFUSAL_CODES = frozenset({"SURVEY_PATH_ESCAPE"})
 
 A13_PARTIAL_COVERAGE_SCOPE = {
     "requirement": "A13",
@@ -151,22 +149,13 @@ def a10_linked_checkout_search(binding: dict) -> tuple[str, dict, dict]:
                             require_activity=True,
                         )
 
-                        seen_read = 0 if via_gui else seen_cmd
-                        read_res, next_seen = run_turn_step(
-                            turn,
-                            provider,
-                            {"name": "read", "arguments": {"path": fixture.target_rel}},
-                            seen_read,
-                            via_gui=via_gui,
-                        )
-                        if not via_gui:
-                            seen_cmd = next_seen
-                        read_content = read_res.get("content", "")
+                        targeted = ({"name": "command", "arguments": {"command": f"nl -ba {fixture.target_rel}"}}
+                                    if via_gui else {"name": "read", "arguments": {"path": fixture.target_rel}})
+                        read_res, seen_cmd = run_turn_step(turn, provider, targeted, seen_cmd, via_gui=via_gui)
+                        read_content = command_stdout(read_res) if via_gui else read_res.get("content", "")
                         read_receipt = inspect_receipt(
-                            read_res,
-                            expected_tool="read",
-                            expect="completed",
-                            require_receipts=True,
+                            read_res, expected_tool=targeted["name"], expect="completed",
+                            require_receipts=True, require_activity=via_gui,
                         )
 
                         if not via_gui:
@@ -220,6 +209,8 @@ def a10_linked_checkout_search(binding: dict) -> tuple[str, dict, dict]:
                 ),
                 "targeted_read_matches_linked_only": (
                     read_receipt["receipt_ok"]
+                    and (not via_gui or any(line.strip() == f"4\tfunc {LINKED_TARGET_SYMBOL}() int {{ return 202 }}"
+                                            for line in read_content.splitlines()))
                     and LINKED_TARGET_MARKER in read_content
                     and LINKED_TARGET_SYMBOL in read_content
                     and PRIMARY_DECOY_MARKER not in read_content
@@ -307,22 +298,19 @@ def a13_native_fzf_filter_and_refusal(binding: dict) -> tuple[str, dict, dict]:
                             require_activity=True,
                         )
 
-                        nomatch_res, seen = run_turn_step(
-                            turn,
-                            provider,
-                            {"name": "command", "arguments": {"command": f"printf 'alpha\\nbeta\\n' | fzf --filter='zzz' > {A13_NOMATCH_FILE}"}},
-                            seen,
-                            via_gui=via_gui,
-                        )
-                        nomatch_receipt = inspect_receipt(
-                            nomatch_res,
-                            expected_tool="command",
-                            expect="nonzero_exit",
-                            expected_status_code=1,
-                            require_receipts=True,
-                        )
+                        command = "printf 'alpha\\nbeta\\n' | fzf --filter='zzz'"
+                        control = progress_control(turn, provider, command, seen) if via_gui else nullcontext((seen, None))
                         nomatch_path = turn.workspace / A13_NOMATCH_FILE
-                        nomatch_file_empty = nomatch_path.is_file() and nomatch_path.stat().st_size == 0
+                        fresh = not nomatch_path.exists() and not nomatch_path.is_symlink()
+                        with control as (seen, gate):
+                            nomatch_res, seen = run_turn_step(
+                                turn, provider, {"name": "command", "arguments": {
+                                    "command": f"{command} > {A13_NOMATCH_FILE}"}}, seen, via_gui=via_gui)
+                            nomatch_receipt = inspect_receipt(
+                                nomatch_res, expected_tool="command", expect="nonzero_exit",
+                                expected_status_code=1, require_receipts=True, require_activity=True)
+                            nomatch_file_empty = (fresh and not nomatch_path.is_symlink()
+                                                  and nomatch_path.is_file() and nomatch_path.stat().st_size == 0)
 
                         interactive_res, seen = run_turn_step(
                             turn,
@@ -400,6 +388,7 @@ def a13_native_fzf_filter_and_refusal(binding: dict) -> tuple[str, dict, dict]:
                         "path_probe": path_receipt,
                         "filter_match": filter_receipt,
                         "filter_nomatch": nomatch_receipt,
+                        "progress_gate": gate,
                         "interactive_refusal": interactive_receipt,
                         "interactive_effect_refusal": effect_receipt,
                         "post_refusal_recovery": recovery_receipt,
@@ -478,21 +467,15 @@ def a14_composition_pipelines(binding: dict) -> tuple[str, dict, dict]:
                             require_activity=True,
                         )
 
-                        auth_res, seen = run_turn_step(
-                            turn,
-                            provider,
-                            {"name": "command", "arguments": {"command": "printf 'alpha\\nbeta\\n' | FZF_DEFAULT_OPTS_FILE=../primary/decoy.opts fzf --filter='alpha'"}},
-                            seen,
-                            via_gui=via_gui,
-                        )
-                        auth_content = auth_res.get("content", "")
-                        auth_receipt = inspect_receipt(
-                            auth_res,
-                            expected_tool="command",
-                            expect="refused",
-                            expected_codes=A14_OUTSIDE_ROOT_REFUSAL_CODES,
-                            require_receipts=True,
-                        )
+                        with no_decoy_access(fixture.primary_decoy_opts):
+                            auth_res, seen = run_turn_step(
+                                turn,
+                                provider,
+                                {"name": "command", "arguments": {"command": "printf 'alpha\\nbeta\\n' | FZF_DEFAULT_OPTS_FILE=../primary/decoy.opts fzf --filter='alpha'"}},
+                                seen,
+                                via_gui=via_gui,
+                            )
+                        auth_receipt = rejection(auth_res, "SURVEY_PATH_ESCAPE", 2)
             finally:
                 app.stop()
 
@@ -516,8 +499,7 @@ def a14_composition_pipelines(binding: dict) -> tuple[str, dict, dict]:
                 ),
                 "outside_root_option_file_refused": (
                     auth_receipt["receipt_ok"]
-                    and PRIMARY_DECOY_SYMBOL not in auth_content
-                    and PRIMARY_DECOY_MARKER not in auth_content
+                    and auth_res["command_program"].get("stdout_absent") is True
                 ),
                 "capture_and_provider_healthy": _capture_healthy(app, provider),
             }

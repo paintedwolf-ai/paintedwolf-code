@@ -72,6 +72,11 @@ class EditorEvidence(unittest.TestCase):
                     owned.descendants.return_value = ([SimpleNamespace(name="Crossbar", getRole=lambda: owned.api.ROLE_DIALOG)]
                                                       if cmd[-1] == "ctrl+o" else [])
                 run.side_effect = toggle
+                if edit:
+                    owned.api.ROLE_TEXT = 42
+                    field = SimpleNamespace(name=f"Contents of {fixture.LINKED_TARGET_REL}", getRole=lambda: 42,
+                                            getState=lambda: SimpleNamespace(contains=lambda state: True))
+                    owned.descendants.return_value = [field]
                 by_command = dict(zip(worker.COMMANDS[1:], values))
                 requested = []
                 def call(name, args):
@@ -90,6 +95,19 @@ class EditorEvidence(unittest.TestCase):
                     self.assertTrue(evidence["dirty_revision_preserved"])
                     self.assertEqual(owned.fill.call_args.args[2], self.draft)
                     self.assertTrue(owned.fill.call_args.kwargs["paste"])
+
+    def test_crossbar_retries_only_attributed_transient_errors(self):
+        with patch.object(editor, "_sample") as sample, patch.object(editor, "retry_inventory") as retry:
+            ui = SimpleNamespace(app=self.turn.app)
+            retry.return_value = True
+            sample.side_effect = [IndexError(), ("frame", False)]
+            self.assertEqual(editor._crossbar(ui), ("frame", False))
+            sample.side_effect = IndexError()
+            with self.assertRaises(CaseUnavailable):
+                editor._crossbar(ui)
+            retry.return_value = False
+            with self.assertRaises(IndexError):
+                editor._crossbar(ui)
 
     def test_missing_or_open_crossbar_window_fails_closed(self):
         with patch.object(editor, "DesktopUI") as ui:

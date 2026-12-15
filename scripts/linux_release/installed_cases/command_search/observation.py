@@ -68,7 +68,11 @@ def _receipt(app, session: str, row: dict, args: dict) -> dict:
                    '$.invocation.tool_call_id','$.invocation.status','$.invocation.invoked',
                    '$.command_program.id','$.command_program.parent_receipt_id',
                    '$.command_program.state','$.command_program.status_code','$.command_program.stop_code'),
-                   json_array_length(tool_result_json,'$.command_program.activities')
+                   json_array_length(tool_result_json,'$.command_program.activities'),
+                   NOT EXISTS (SELECT 1 FROM json_each(tool_result_json,'$.command_program.outputs')
+                     WHERE json_extract(value,'$.stream') = 'stdout'
+                       AND (json_extract(value,'$.total_bytes') IS NOT 0
+                         OR json_extract(value,'$.complete') IS NOT 1 OR json_extract(value,'$.truncated') IS NOT 0))
             FROM messages WHERE session_id=? AND id=? AND role='tool'
             AND length(CAST(tool_result_json AS BLOB))<=1048576
             AND json_extract(tool_result_json,'$.tool_call_id')=?
@@ -84,7 +88,8 @@ def _receipt(app, session: str, row: dict, args: dict) -> dict:
         if parent != iid:
             raise ValueError("foreign command program")
         result["command_program"] = dict(id=pid, parent_receipt_id=parent, state=phase,
-                                         status_code=code, stop_code=stop, activity_count=data[1] or 0)
+                                         status_code=code, stop_code=stop, activity_count=data[1] or 0,
+                                         stdout_absent=data[2] == 1)
     return result
 
 

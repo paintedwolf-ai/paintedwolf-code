@@ -1,7 +1,9 @@
 """Unit tests (positive + negative controls) for installed Linux command-search cases."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 import json
+import sys
 import os
 from pathlib import Path
 import stat
@@ -11,6 +13,7 @@ from unittest.mock import patch
 
 from scripts.linux_release.campaign.execution import case_family, driver_family, registry
 from scripts.linux_release.installed_cases import command_search
+from scripts.linux_release.installed_cases.command_search import authority
 from scripts.linux_release.installed_cases.command_search import cases as cs_cases
 from scripts.linux_release.installed_cases.command_search import fixture as cs_fixture
 from scripts.linux_release.support_matrix import CATALOG
@@ -381,11 +384,13 @@ class CommandSearchCasesExecutionTests(unittest.TestCase):
                     return _completed_result(
                         "command", f"c{idx}", f"{command_search.LINKED_TARGET_SYMBOL}\t{command_search.LINKED_TARGET_REL}\n"
                     )
-                return _completed_result(
-                    "read",
-                    f"c{idx}",
-                    f"// {command_search.LINKED_TARGET_MARKER}\nfunc {command_search.LINKED_TARGET_SYMBOL}() int {{ return 202 }}\n",
-                )
+                self.assertEqual(cmd, f"nl -ba {command_search.LINKED_TARGET_REL}")
+                stdout = f"3\t// {command_search.LINKED_TARGET_MARKER}\n4\tfunc {command_search.LINKED_TARGET_SYMBOL}() int {{ return 202 }}\n"
+                row = _completed_result("command", f"c{idx}", "")
+                row["content"] = json.dumps({"program_id": row["command_program"]["id"], "state": "completed",
+                    "status": 0, "stdout": stdout, "outputs": [{"stream": "stdout", "complete": True,
+                    "truncated": False, "total_bytes": len(stdout.encode())}]})
+                return row
 
             result, doc, _ = self._run_case(command_search.CASE_A10, script, private_api_available=False)
             self.assertEqual(result["status"], "unverified")
@@ -431,14 +436,75 @@ class CommandSearchCasesExecutionTests(unittest.TestCase):
             self.assertEqual(result["status"], "failed")
             self.assertFalse(doc["observations"]["sub_assertions"]["interactive_without_terminal_refused"])
 
+    def test_gui_redirect_requires_progress_before_admission(self):
+        with tempfile.TemporaryDirectory() as empty_bin:
+            calls = []
+            def script(call, workspace, idx):
+                cmd = call["arguments"]["command"]
+                calls.append(cmd)
+                if "OBSERVED_PATH=" in cmd:
+                    return _completed_result("command", f"c{idx}", f"OBSERVED_PATH={empty_bin}\n")
+                if cmd.endswith(" > fzf-denied.txt"):
+                    row = _refused_result(f"c{idx}", code="PROGRESS_MISSING", status_code=1, program_state="rejected")
+                    row["invocation"]["status"] = "rejected"
+                    return row
+                if cmd.endswith(" > fzf-nomatch.txt"):
+                    (workspace / command_search.A13_NOMATCH_FILE).write_bytes(b"")
+                    return _completed_result("command", f"c{idx}", "", status_code=1)
+                if "--history=" in cmd or cmd.endswith("| fzf"):
+                    return _refused_result(f"c{idx}", code="FZF_TERMINAL_REQUIRED")
+                return _completed_result("command", f"c{idx}", f"{command_search.LINKED_TARGET_REL}\n")
+
+            def progress(turn, provider, name, args, used, idle):
+                self.assertEqual(name, "update_progress")
+                calls.append(next(iter(args)))
+                return {"outcome": "completed", "idle": True}
+
+            items = [{"id": "run", "progress": {"state": state, "version": i, "id": "item", "run_id": "run"}}
+                     for i, state in enumerate(("pending", "done"))]
+            with patch.object(authority, "submit_step", side_effect=progress), patch.object(authority, "snapshot", side_effect=items):
+                result, doc, _ = self._run_case(command_search.CASE_A13_PARTIAL, script, private_api_available=False)
+            self.assertEqual(result["status"], "passed")
+            self.assertTrue(doc["observations"]["receipts"]["progress_gate"]["denied_path_absent"])
+            self.assertTrue(calls[2].endswith(" > fzf-denied.txt"))
+            self.assertEqual(calls[3], "replace")
+            self.assertTrue(calls[4].endswith(" > fzf-nomatch.txt"))
+            self.assertEqual(calls[5], "update")
+
+    def test_ambiguous_and_wrong_rejections_fail_closed(self):
+        for code, status in [("SURVEY_PATH_ESCAPE", 2), ("PROGRESS_MISSING", 1)]:
+            row = _refused_result("a", code=code, status_code=status, program_state="rejected")
+            row["invocation"]["status"] = "rejected"
+            self.assertTrue(authority.rejection(row, code, status)["receipt_ok"])
+            self.assertFalse(authority.rejection(row, code, status+1)["receipt_ok"])
+            for change in ({"codes": [code, "OTHER"]}, {"outcome": "error"}, {"tool_call_id": "b"}):
+                self.assertFalse(authority.rejection(dict(row, **change), code, status)["receipt_ok"])
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux inotify access witness")
+    def test_decoy_monitor_requires_real_access_events(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "decoy.opts"
+            path.write_bytes(b"--scheme=path\n")
+            with authority.no_decoy_access(path):
+                pass
+            with self.assertRaises(authority.CaseFailed), authority.no_decoy_access(path):
+                path.read_bytes()
+            with self.assertRaises(authority.CaseFailed), authority.no_decoy_access(path):
+                path.write_bytes(b"changed")
+
     def test_a14_passes_and_fails_on_missing_path_marker(self):
+        if sys.platform != "linux":
+            self.enterContext(patch.object(cs_cases, "no_decoy_access", return_value=nullcontext()))
         with tempfile.TemporaryDirectory() as empty_bin:
             def good_script(call, workspace, idx):
                 cmd = call["arguments"].get("command", "")
                 if "OBSERVED_PATH=" in cmd:
                     return _completed_result("command", f"c{idx}", f"OBSERVED_PATH={empty_bin}\n")
                 if "FZF_DEFAULT_OPTS_FILE=../primary/decoy.opts" in cmd:
-                    return _refused_result(f"c{idx}", code="COMMAND_PATH_OUTSIDE_ROOT")
+                    row = _refused_result(f"c{idx}", code="SURVEY_PATH_ESCAPE", program_state="rejected")
+                    row["invocation"]["status"] = "rejected"
+                    row["command_program"]["stdout_absent"] = True
+                    return row
                 if "readtags --project-tags" in cmd:
                     return _completed_result(
                         "command", f"c{idx}", f"{command_search.LINKED_TARGET_SYMBOL}\t{command_search.LINKED_TARGET_REL}\t3;\"\tf\n"

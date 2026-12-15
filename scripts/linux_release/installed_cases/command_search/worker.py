@@ -85,6 +85,7 @@ def drive_worker(turn, provider, evidence, *, edit=False):
             evidence["delegation"] = entry
             if entry["status"] == "error":
                 raise CaseFailed("delegated fixture session failed")
+            evidence["stage"] = "worker_inventory"
             results = invocations(turn.app, entry["session"], ["command"], include_result=True)
             if entry["status"] == "idle" and len(results) >= len(COMMANDS):
                 break
@@ -94,24 +95,29 @@ def drive_worker(turn, provider, evidence, *, edit=False):
     if len(results) != len(COMMANDS) or len({r["tool_call_id"] for r in results}) != len(COMMANDS):
         raise CaseFailed("duplicate or extra worker commands")
     receipts, outputs = [], []
-    for cmd in COMMANDS:
+    evidence["worker_receipts"] = receipts
+    for index, cmd in enumerate(COMMANDS):
+        evidence.update(stage="worker_arguments", worker_step=index)
         ids = fixture_call_ids(turn.app, entry["session"], "command", {"command": cmd})
         matching = [r for r in results if r["tool_call_id"] in ids]
         if len(matching) != 1:
             raise CaseFailed("missing or ambiguous command in child session")
+        evidence["stage"] = "worker_receipt"
         result = _receipt(turn.app, entry["session"], matching[0], {"command": cmd})
         receipt = inspect_receipt(result, expected_tool="command", expect="completed", require_activity=True)
         if not receipt["receipt_ok"]:
             raise CaseFailed("worker command receipt mismatch")
         receipts.append(receipt)
+        evidence["stage"] = "worker_output"
         outputs.append(command_stdout(result))
-    evidence.update(worker_receipts=receipts)
+    evidence["stage"] = "worker_path"
     check = verify_path_absent(extract_observed_path(outputs[0]), cwd=turn.workspace)
     evidence["worker_path"] = path_evidence(check)
     if not check["absent"]:
         raise CaseFailed("worker command-search dependency found or PATH unknown")
+    evidence["stage"] = "worker_search"
     symbol = verify_search(outputs[1:], edit=edit)
-    evidence.update(verified_path=LINKED_TARGET_REL, verified_symbol=symbol, verified_line=4)
+    evidence.update(stage="worker_verified", verified_path=LINKED_TARGET_REL, verified_symbol=symbol, verified_line=4)
 
 
 def verify_search(outputs, *, edit):
