@@ -557,11 +557,12 @@ func selectBoundedWorkerRejectionCells(cells []oarproducers.AuthCell) []oarprodu
 	var out []oarproducers.AuthCell
 	seen := map[string]bool{}
 	add := func(c oarproducers.AuthCell) {
-		key := fmt.Sprintf("%s|%t|%t|%t|%t",
+		key := fmt.Sprintf("%s|%t|%t|%t|%t|%t",
 			c.SurfaceID,
 			c.CoordinatingReadOnly,
 			c.DirectWorkReturns,
 			slices.Contains(c.Auth.Offered, "task"),
+			slices.Contains(c.Auth.Offered, "promote_overlay"),
 			slices.Contains(c.Auth.Offered, "preview_overlay"),
 		)
 		if seen[key] {
@@ -572,7 +573,7 @@ func selectBoundedWorkerRejectionCells(cells []oarproducers.AuthCell) []oarprodu
 	}
 	// Always keep every non-boundary CoordinatingReadOnly coordinator cell, plus
 	// representative coordinator cells covering DirectWorkReturns false/true and
-	// can_task / can_preview_overlay combinations.
+	// task and overlay promotion/preview reach.
 	for _, c := range cells {
 		if c.Role != "coordinator" || c.IsBoundary {
 			continue
@@ -599,7 +600,7 @@ func runBoundedWorkerRejectionMatrix(
 ) error {
 	repCells := selectBoundedWorkerRejectionCells(cells)
 	if len(repCells) == 0 {
-		return nil
+		return fmt.Errorf("worker rejection matrix has no coordinator cells")
 	}
 
 	checkRefusal := func(label string, cell oarproducers.AuthCell, obs oarproducers.DeliveredRefusalObservation, data map[string]any) {
@@ -665,14 +666,32 @@ func runBoundedWorkerRejectionMatrix(
 		}
 	}
 
-	// Pick coordinator cells for overlay promote rejections (promote/review surfaces + any CoordinatingReadOnly cells).
+	// Sample each reachable preview state only where promotion is offered.
+	reachablePreview := map[bool]bool{}
+	for _, c := range cells {
+		if c.Role != "coordinator" || c.IsBoundary || !slices.Contains(c.Auth.Offered, "promote_overlay") {
+			continue
+		}
+		reachablePreview[slices.Contains(c.Auth.Offered, "preview_overlay")] = true
+	}
 	var overlayCells []oarproducers.AuthCell
 	seenPreview := map[bool]bool{}
 	for _, c := range repCells {
+		if !slices.Contains(c.Auth.Offered, "promote_overlay") {
+			continue
+		}
 		hasPreview := slices.Contains(c.Auth.Offered, "preview_overlay")
 		if c.CoordinatingReadOnly || c.SurfaceID == "implement_overlay_promote" || !seenPreview[hasPreview] {
 			seenPreview[hasPreview] = true
 			overlayCells = append(overlayCells, c)
+		}
+	}
+	if len(overlayCells) == 0 {
+		return fmt.Errorf("bounded worker rejection matrix selected no promote_overlay coordinator cells")
+	}
+	for hasPreview := range reachablePreview {
+		if !seenPreview[hasPreview] {
+			return fmt.Errorf("bounded worker rejection matrix omitted reachable promote_overlay cell with preview_overlay=%t", hasPreview)
 		}
 	}
 

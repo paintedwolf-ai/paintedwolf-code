@@ -41,6 +41,6 @@ export function workflowTopologySuffix(
 ): string {
   const phaseLegs = (legs ?? []).filter((leg) => leg.phase_id === phaseId);
   if (phaseLegs.length === 0) return "";
-  const done = phaseLegs.filter((leg) => LEG_STATUS_META[leg.status].doneForPhase).length;
+  const done = phaseLegs.filter((leg) => LEG_STATUS_META[leg.status]?.doneForPhase === true).length;
   return ` · ${done} of ${phaseLegs.length} workers done`;
 }

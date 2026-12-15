@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -66,10 +67,9 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 	}
 
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
-	policyDirs, err := filepath.Glob(filepath.Join(root, "lycaon/config/packs/painted-wolf/*/policy"))
-	contractcheck.FailErr(t, "glob policy dirs", err)
-	results, err := oar.CheckRuleFiles(context.Background(), policyDirs, oar.RuleCheckOptions{
-		SchemaDir: filepath.Join(root, "schemas"),
+	results, err := oar.CheckRuleFiles(context.Background(), nil, oar.RuleCheckOptions{
+		SchemaDir:        filepath.Join(root, "schemas"),
+		EffectiveCatalog: extpackstest.StockCatalog(t),
 	})
 	contractcheck.FailErr(t, "check OAR rules", err)
 	for _, res := range results {
