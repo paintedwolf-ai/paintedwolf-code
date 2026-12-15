@@ -181,13 +181,10 @@ runs:
       run: |
         if [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" == 1 ]]; then
           profile="$RUNNER_TEMP/paintedwolf-verification"
-          {
-            cat "$GITHUB_ACTION_PATH/apparmor-verification-userns"
-            printf '\nprofile paintedwolf-verification-sidecar "%s/lycaon-dev" flags=(unconfined) {\n  userns,\n}\n' \
-              "$(python3 scripts/artifact_paths.py build "$GITHUB_WORKSPACE")"
-            printf '\nprofile paintedwolf-verification-wea-sidecar "%s/wea-coverage/runtime/sidecar" flags=(unconfined) {\n  userns,\n}\n' \
-              "$RUNNER_TEMP"
-          } > "$profile"
+          python3 scripts/ci_policy/render_apparmor_verification.py \
+            --sidecar "paintedwolf-verification-sidecar=$(python3 scripts/artifact_paths.py build "$GITHUB_WORKSPACE"):/lycaon-dev" \
+            --sidecar "paintedwolf-verification-wea-sidecar=$RUNNER_TEMP:/wea-coverage/runtime/sidecar" \
+            > "$profile"
           sudo install -m 0644 "$profile" /etc/apparmor.d/paintedwolf-verification
           sudo apparmor_parser -r /etc/apparmor.d/paintedwolf-verification
         fi

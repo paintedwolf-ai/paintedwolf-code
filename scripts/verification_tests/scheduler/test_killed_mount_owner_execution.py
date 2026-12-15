@@ -15,6 +15,7 @@ import time
 import unittest
 from unittest import mock
 
+from artifact_paths import run_root
 from verification_health import owner_identity
 from verification_lifecycle import custody, run_lease
 from verification_lifecycle import terminal as lifetime
@@ -58,20 +59,21 @@ class KilledMountOwnerTests(unittest.TestCase):
 
     def setUp(self):
         # Fixtures live in the real run root, so even a killed fixture is settled like any run.
-        run_lease.RUN_ROOT.mkdir(mode=0o700, exist_ok=True)
+        self.run_root = run_root(os.environ)
+        self.run_root.mkdir(mode=0o700, exist_ok=True)
         self.state = tempfile.TemporaryDirectory()
         self.addCleanup(self.state.cleanup)
         self.queue = execution.Queue(Path(self.state.name) / "queue", Path(self.state.name) / "history")
         self.sequence = 0
 
     def run_directory(self):
-        with (run_lease.RUN_ROOT / ".collection.lock").open("a") as collection:
+        with (self.run_root / ".collection.lock").open("a") as collection:
             fcntl.flock(collection, fcntl.LOCK_EX)
-            run = Path(os.path.realpath(tempfile.mkdtemp(prefix="go-test.lease.", dir=run_lease.RUN_ROOT)))
+            run = Path(os.path.realpath(tempfile.mkdtemp(prefix="go-test.lease.", dir=self.run_root)))
             lease = (run / ".lease").open("w")
         execution.lock_file(lease)
         (run / "tmp").mkdir()
-        self.addCleanup(run_lease.prune, run_lease.RUN_ROOT, run)
+        self.addCleanup(run_lease.prune, self.run_root, run)
         return run, lease
 
     def holder(self, run, inherited, wedge):
@@ -180,7 +182,7 @@ class KilledMountOwnerTests(unittest.TestCase):
             # Nothing proves another process's death here until it has exited.
             wait_until(lambda: not alive(report["pid"]))
 
-        subprocess.run([sys.executable, str(SCRIPTS / "test-run-lease.py"), "prune", str(run_lease.RUN_ROOT)], check=True)
+        subprocess.run([sys.executable, str(SCRIPTS / "test-run-lease.py"), "prune", str(self.run_root)], check=True)
 
         self.assert_nothing_left(run, report)
         self.assert_outside_untouched(outside_run, outside)
@@ -231,7 +233,7 @@ class StrandedConnectionFactTests(unittest.TestCase):
     def test_collection_failure_is_reported_not_raised(self):
         killed = frozenset({123})
         with mock.patch.object(run_lease, "prune", side_effect=OSError("unreadable")) as prune, \
-                mock.patch.object(run_lease, "RUN_ROOT", Path("/fixture-runs")), \
+                mock.patch.object(run_lease, "run_root", return_value=Path("/fixture-runs")), \
                 mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
             run_lease.collect_runs(killed)
         prune.assert_called_once_with(Path("/fixture-runs"), killed=killed)

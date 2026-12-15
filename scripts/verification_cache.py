@@ -11,9 +11,9 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 
+from artifact_paths import host_temp
 from verification_resources import EXCLUSIVE, Reservation
 
 GIB = 1024 ** 3
@@ -135,10 +135,6 @@ def measurement(root, size, budget):
             "removed_entries": 0, "reclaimed_bytes": 0, "over_budget": size > budget.maximum}
 
 
-def host_temp(environment):
-    return Path(environment.get("PW_HOST_TMPDIR") or environment.get("TMPDIR") or tempfile.gettempdir())
-
-
 def last_touched(path):
     """Newest of a directory and its children: Go adds a child per build action, so a live build stays fresh."""
     newest = path.lstat().st_mtime
@@ -208,7 +204,7 @@ class Maintenance:
     def sweep_temp(self):
         """Sweep abandoned Go work directories at most once per TEMP_SCAN_INTERVAL across all runners."""
         try:
-            temp = host_temp(self.environment).resolve()
+            temp = host_temp(self.environment)
             key = hashlib.sha256(str(temp).encode()).hexdigest()[:24]
             path = self.queue.root / f"go-temp-{key}.json"
             with self.queue.locked():
