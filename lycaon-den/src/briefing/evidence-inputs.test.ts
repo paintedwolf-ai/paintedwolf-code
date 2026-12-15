@@ -6,12 +6,14 @@ import { evidenceInputIsProse, evidenceInputParts } from "./evidence-inputs.ts";
 
 const copy = briefingCopy.evidence;
 
-const stored: Partial<Record<BriefingTextForm, string>> = {
+const stored: Record<BriefingTextForm, string> = {
   recent_results: JSON.stringify([
     { tool: "command", outcome: "rejected", content: "Rejected: not literal arguments" },
     { tool: "command", outcome: "completed", content: "ok\n" },
   ]),
   action: `tool=command\nargs=${JSON.stringify({ command: "go vet ./...", cwd: "@project" })}`,
+  call_result: `completed\n${JSON.stringify({ changes: ["file"] })}`,
+  diffs: "--- a.go\n+++ b.go\n@@ -1 +1 @@\n-old\n+new",
   receipts: [
     JSON.stringify({ command: "go vet ./...", state: "completed", status_code: 0 }),
     JSON.stringify({ command: "go test ./...", state: "failed", status_code: 1 }),
@@ -69,10 +71,13 @@ describe("evidenceInputParts", () => {
       for (let end = 1; end < whole.length; end++) {
         const cut = whole.slice(0, end);
         const parts = evidenceInputParts({ text_form: key, text: cut });
-        const asStored = parts.length === 1 && parts[0]?.head === undefined && parts[0]?.text === cut;
-        // A cut that happens to end on a complete value is laid out; its blocks still carry only stored text.
-        if (!asStored) expect(parts.every((part) => typeof part.text === "string"), `${key} cut at ${end}`).toBe(true);
-        expect(parts.length, `${key} cut at ${end}`).toBeGreaterThan(0);
+        const rendered = parts.map(({ head, text }) => [head, text]);
+        // A boundary after the first complete receipt may include its newline.
+        const firstRow = whole.indexOf("\n");
+        const completeRow = key === "receipts" && (end === firstRow || end === firstRow + 1);
+        expect(rendered, `${key} cut at ${end}`).toEqual(
+          completeRow ? [[["completed", copy.exitStatus(0)], "go vet ./..."]] : [[undefined, cut]],
+        );
       }
     }
   });
