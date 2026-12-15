@@ -144,6 +144,15 @@ func TestProgramWriteSavesThePersonsDraftWithIt(t *testing.T) {
 	f, service, p := documentProgram(t)
 	testutil.FailErr(t, "saved file", os.WriteFile(filepath.Join(f.Dir, "a.txt"), []byte("saved\n"), 0o644))
 	doc := typeHumanDraft(t, service, p, "a.txt", "human unsaved\n")
+	beforeSHA, err := doc.DraftSHA256()
+	testutil.FailErr(t, "draft hash before append", err)
+	var observed *tools.ToolInvocationOut
+	prev := f.Context
+	f.Context = func(dir string, tc *tools.ToolContext) {
+		prev(dir, tc)
+		observed = &tools.ToolInvocationOut{}
+		tc.Effects.Out = observed
+	}
 	appended := callDocumentProgram(t, f, "printf 'agent line\\n' >> a.txt")
 	if appended.Status != 0 || appended.StopCode != "" {
 		t.Fatalf("append=%+v", appended)
@@ -155,6 +164,13 @@ func TestProgramWriteSavesThePersonsDraftWithIt(t *testing.T) {
 	}
 	live, err := service.CurrentSnapshot(t.Context(), p.ID, doc.ID)
 	testutil.FailErr(t, "document after append", err)
+	if observed == nil || len(observed.Facts.SourceNav.Writes) != 1 {
+		t.Fatalf("missing or duplicate draft write: %+v", observed)
+	}
+	write := observed.Facts.SourceNav.Writes[0]
+	if write.Path != "a.txt" || write.RootID != "r1" || write.ViewID != "primary" || write.BeforeAbsent || write.BeforeRevision != beforeSHA || string(write.BeforeBytes) != "human unsaved\n" || string(write.AfterBytes) != live.Draft || write.AfterRevision != live.BaseSHA256 {
+		t.Fatalf("write was not based on accepted editor revisions: %+v", write)
+	}
 	if live.Dirty || live.Draft != "human unsaved\nagent line\n" {
 		t.Fatalf("document=%+v", live)
 	}
