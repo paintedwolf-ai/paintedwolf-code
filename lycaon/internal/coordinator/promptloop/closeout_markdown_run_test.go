@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -309,8 +310,6 @@ func TestMarkdownRunRepairsAnUnobservedImageByReplacingTheBody(t *testing.T) {
 	}
 }
 
-// A refused citation on the turn's last iteration was once a lost answer: the repair
-// kick went out, no turn was left to read it, and the run failed with no message.
 func TestFinalTurnRefusalStillDeliversTheAnswer(t *testing.T) {
 	const statement = "The limiter reads left outside its lock"
 	for _, tc := range []struct {
@@ -365,18 +364,16 @@ func (r *markdownRun) withAssembler() {
 	}
 }
 
-// A final turn the model spends on a tool call has no answer to assemble, which is how
-// 2 of 4 capped live runs ended. The user gets the retained draft or an honest closing.
 func TestFinalTurnWithNoAnswerStillEndsWithSomething(t *testing.T) {
 	toolOnly := &modelcall.Completion{ToolCalls: []api.ToolCall{{ID: "c1", Name: "read", Args: map[string]any{"path": "a.go"}}}}
 	for _, tc := range []struct {
-		name        string
-		completions []*modelcall.Completion
-		limit       int
-		want        string
+		name           string
+		completions    []*modelcall.Completion
+		limit          int
+		retainedAnswer string
 	}{
-		{"a tool call and nothing else", []*modelcall.Completion{toolOnly}, 1, "ended without a final answer"},
-		{"an empty reply", []*modelcall.Completion{{}}, 1, "ended without a final answer"},
+		{"a tool call and nothing else", []*modelcall.Completion{toolOnly}, 1, ""},
+		{"an empty reply", []*modelcall.Completion{{}}, 1, ""},
 		{"a refused answer, then a tool call", []*modelcall.Completion{{Content: "The limiter races [read#99:2]."}, toolOnly}, 2, "The limiter races"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -400,13 +397,16 @@ func TestFinalTurnWithNoAnswerStillEndsWithSomething(t *testing.T) {
 			if len(client.requests) != tc.limit || client.requests[tc.limit-1].Debug.Surface != surface.SurfaceImplementDispatch {
 				t.Fatalf("expected %d requests ending in %s, got %d requests", tc.limit, surface.SurfaceImplementDispatch, len(client.requests))
 			}
+			if tc.limit > 1 && (!surface.SurfaceDeliversReport(client.requests[0].Debug.Surface) || client.requests[0].Debug.Surface == closingSurface) {
+				t.Fatalf("expected report repair before surface change, got %q then %q", client.requests[0].Debug.Surface, closingSurface)
+			}
 			if closingSurface != surface.SurfaceImplementDispatch {
 				t.Fatalf("host closing received surface %q, want %s", closingSurface, surface.SurfaceImplementDispatch)
 			}
-			if !strings.Contains(result.LastAssistantContent, tc.want) {
-				t.Fatalf("delivered %q, want %q", result.LastAssistantContent, tc.want)
+			if strings.TrimSpace(result.LastAssistantContent) == "" || (tc.retainedAnswer != "" && !strings.Contains(result.LastAssistantContent, tc.retainedAnswer)) {
+				t.Fatalf("delivered %q, expected retained answer %q", result.LastAssistantContent, tc.retainedAnswer)
 			}
-			if message.Grounding == nil || !message.Grounding.HostAssembled || message.Grounding.Traced {
+			if message.Grounding == nil || !message.Grounding.HostAssembled || message.Grounding.Traced || message.Grounding.HintCode != guard.CoordinatorCloseoutNoAnswerCode {
 				t.Fatalf("not marked host assembled: %+v", message.Grounding)
 			}
 		})
