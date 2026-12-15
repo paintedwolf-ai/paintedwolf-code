@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -1480,11 +1482,16 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		// (SleepMoverHost / loopwake.UserTurnContinues in turn_lifecycle.go:142-145),
 		// the user turn stays open so SessionStatus remains SessionStatusBusy until
 		// the post-wake turn closes out.
+		loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
 		wfDiag := func(phase string) string {
 			mu.Lock()
 			cCalls := coordCalls
 			mu.Unlock()
-			sleeping := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID)
+			sleeping := loop.Waits.IsSleeping(sess.ID)
+			triggers := loop.Waits.Triggers(sess.ID)
+			pendingWakes := loop.Nudges.HasPendingLoopWakes(sess.ID)
+			promptActive := loop.Admission.PromptExecutionActive(sess.ID)
+			turnActive := loop.Turns.Active(sess.ID)
 			unacc := len(h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sess.ID))
 			sessStatus := "<err>"
 			if gs, gErr := h.Store.Sessions.Get(context.Background(), sess.ID); gErr == nil && gs != nil {
@@ -1498,13 +1505,20 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 					}
 				}
 			}
-			return fmt.Sprintf("phase=%s sleeping=%v status=%s coord_calls=%d wait_outcome=%s unaccounted=%d", phase, sleeping, sessStatus, cCalls, waitOutcome, unacc)
+			return fmt.Sprintf("phase=%s sleeping=%v triggers=%v pending_wakes=%v prompt_active=%v turn_active=%v status=%s coord_calls=%d wait_outcome=%s unaccounted=%d", phase, sleeping, triggers, pendingWakes, promptActive, turnActive, sessStatus, cCalls, waitOutcome, unacc)
 		}
 		testutil.WaitFor(t, cellID+" coordinator parked on wait", func() bool {
 			if err := ctx.Err(); err != nil {
 				t.Fatalf("%s coordinator parked on wait: context terminated (%v) [%s]", cellID, err, wfDiag("park"))
 			}
-			if !h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID) {
+			if !loop.Waits.IsSleeping(sess.ID) || !slices.Contains(loop.Waits.Triggers(sess.ID), loopwake.WaitTriggerAllWorkersIdle) {
+				return false
+			}
+			var armedLeases int
+			if qErr := h.DB.QueryRowContext(ctx, "SELECT count(*) FROM wait_leases WHERE session_id = ? AND status = 'armed'", sess.ID).Scan(&armedLeases); qErr != nil {
+				t.Fatalf("%s coordinator parked on wait: query armed wait_leases failed (%v) [%s]", cellID, qErr, wfDiag("park"))
+			}
+			if armedLeases != 1 {
 				return false
 			}
 			gotSess, sErr := h.Store.Sessions.Get(ctx, sess.ID)
@@ -1544,11 +1558,28 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			testutil.FailErr(t, fmt.Sprintf("DrainPendingWorkerJobs[%d]", i), dErr)
 		}
 		waitForAssistantText(t, ctx, h, sess.ID, "H48 worker fanout complete", 30*time.Second)
+		// After a host wake turn settles cleanly, OnTurnComplete parks in
+		// awaiting-user sleep (SleepMoverUser, wait_lifecycle.go:161-173) and sets
+		// SessionStatusIdle. Verify the full idle-gate quiescence contract
+		// (session_quiescence.go) plus zero worker-wait trigger and zero unaccounted results.
 		testutil.WaitFor(t, cellID+" coordinator quiescent after wake closeout", func() bool {
 			if err := ctx.Err(); err != nil {
 				t.Fatalf("%s coordinator quiescent after wake closeout: context terminated (%v) [%s]", cellID, err, wfDiag("quiesce"))
 			}
-			if h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.IsSleeping(sess.ID) {
+			if loop.Admission.PromptExecutionActive(sess.ID) || loop.Nudges.HasPendingLoopWakes(sess.ID) || loop.Turns.Active(sess.ID) {
+				return false
+			}
+			if len(loop.Waits.Triggers(sess.ID)) != 0 {
+				return false
+			}
+			var outstandingLeases int
+			if qErr := h.DB.QueryRowContext(ctx,
+				"SELECT count(*) FROM wait_leases WHERE session_id = ? AND (status = 'armed' OR (worker_job_id IS NULL AND status IN ('resolved', 'timed_out') AND resume_delivered_at IS NULL))",
+				sess.ID,
+			).Scan(&outstandingLeases); qErr != nil {
+				t.Fatalf("%s coordinator quiescent after wake closeout: query wait_leases failed (%v) [%s]", cellID, qErr, wfDiag("quiesce"))
+			}
+			if outstandingLeases != 0 {
 				return false
 			}
 			if len(h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sess.ID)) != 0 {
@@ -1558,7 +1589,15 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			if sErr != nil {
 				t.Fatalf("%s coordinator quiescent after wake closeout: read session failed (%v) [%s]", cellID, sErr, wfDiag("quiesce"))
 			}
-			return gotSess != nil && gotSess.Status == api.SessionStatusIdle
+			if gotSess == nil || gotSess.Status != api.SessionStatusIdle {
+				return false
+			}
+			unlock, free := h.Sessions.Manager.Runner.Execution.TryIdleMutation(sess.ID)
+			if !free {
+				return false
+			}
+			unlock()
+			return true
 		})
 		pairedRec.EndBoot1()
 
