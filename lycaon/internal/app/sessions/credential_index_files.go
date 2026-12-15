@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -281,7 +282,7 @@ func openVerifiedRoot(rootPath string, expected fs.FileInfo) (*os.Root, fs.FileI
 	if expected == nil || !expected.IsDir() || expected.Mode()&os.ModeSymlink != 0 {
 		return nil, nil, errCredentialRootIdentityChanged
 	}
-	rootHandle, err := os.OpenRoot(rootPath)
+	rootHandle, err := os.OpenRoot(fspath.DirectoryRootPath(rootPath))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -443,7 +444,7 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 // with non-following Lstat, OpenRoot, and SameFile continuity verification.
 // Symlinks, non-directories, and .git directories are rejected.
 func openVerifiedChildDir(parent *os.Root, seg string) (*os.Root, fs.FileInfo, error) {
-	childRoot, lstatInfo, err := openChildDirForWalk(parent, seg)
+	childRoot, lstatInfo, err := openChildDirForWalk(parent, seg, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -460,7 +461,7 @@ func openVerifiedChildDir(parent *os.Root, seg string) (*os.Root, fs.FileInfo, e
 
 // Callers must compare the opened directory to the returned Lstat identity
 // before use. A walk can share that check with opening its listing handle.
-func openChildDirForWalk(parent *os.Root, seg string) (*os.Root, fs.FileInfo, error) {
+func openChildDirForWalk(parent *os.Root, seg string, hook func(stage, segment string)) (*os.Root, fs.FileInfo, error) {
 	if seg == ".git" {
 		return nil, nil, errCredentialIdentityMismatch
 	}
@@ -471,7 +472,10 @@ func openChildDirForWalk(parent *os.Root, seg string) (*os.Root, fs.FileInfo, er
 	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.IsDir() {
 		return nil, nil, errCredentialIdentityMismatch
 	}
-	childRoot, err := parent.OpenRoot(seg)
+	if hook != nil {
+		hook("before_open_directory", seg)
+	}
+	childRoot, err := parent.OpenRoot(fspath.DirectoryRootPath(seg))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -669,7 +673,7 @@ func (s credentialScanner) descendAnchoredSubdirs(
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		childRoot, childInfo, err := openChildDirForWalk(dirRoot, child.name)
+		childRoot, childInfo, err := openChildDirForWalk(dirRoot, child.name, s.onAnchoredHook)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
