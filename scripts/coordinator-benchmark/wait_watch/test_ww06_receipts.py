@@ -207,6 +207,8 @@ class WW06ReceiptTests(unittest.TestCase):
             self.assertEqual(report["slots"][slot]["errors"], ["lost stop reply"])
 
     def test_wait_session_idle_blocks_only_on_declared_pending_submission_statuses(self):
+        from wait_watch.barriers import BarrierTimeoutError
+
         for status, should_settle in [
             ("complete", True),
             ("failed", True),
@@ -227,7 +229,7 @@ class WW06ReceiptTests(unittest.TestCase):
                             app, "sess-1", phase="test", timeout_s=0.1, dump_state=lambda: {}
                         )
                     else:
-                        with self.assertRaises(suite_ww06.SlotFailure):
+                        with self.assertRaises(BarrierTimeoutError):
                             suite_ww06._wait_session_idle(
                                 app, "sess-1", phase="test", timeout_s=0.05, dump_state=lambda: {}
                             )

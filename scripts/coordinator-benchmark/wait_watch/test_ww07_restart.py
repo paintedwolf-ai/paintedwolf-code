@@ -223,6 +223,7 @@ class TestWw07RestartReceipts(unittest.TestCase):
                     db.execute("INSERT INTO watch_runs VALUES ('watch-1', 'now')")
                 app = Mock(restart_count=1, url="http://127.0.0.1:1", token="fixture")
                 app.request.side_effect = [
+                    {"accepted": True},
                     {"standing_watch": {"watch_id": "watch-1", "state": "enabled"}},
                     {"run_id": "run-1", "session_id": "run-sess-1", "status": run_status},
                     {"runs": [{"run_id": "run-1", "session_id": "run-sess-1", "status": run_status}]},
