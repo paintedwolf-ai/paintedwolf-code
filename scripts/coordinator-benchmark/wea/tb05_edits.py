@@ -910,6 +910,14 @@ def verify_inproc(manifest: dict, events: Iterable[dict]) -> list[str]:
     return sorted(expected)
 
 
+def package_go_digest(root: pathlib.Path, packages: list[str]) -> str:
+    """Fingerprint direct, non-test Go sources by relative path, even in an archive."""
+    files = {f.relative_to(root).as_posix(): sha256_bytes(f.read_bytes())
+             for package in packages for f in (root / package).glob("*.go")
+             if not f.name.endswith("_test.go")}
+    return sha256_bytes(json.dumps(files, sort_keys=True).encode())
+
+
 def verify_inproc_source(root: pathlib.Path, manifest: dict) -> dict:
     """Check the pinned tree independently of the checkout executing the race run."""
     owner = manifest["pinned_product_owner_source"]
@@ -919,17 +927,22 @@ def verify_inproc_source(root: pathlib.Path, manifest: dict) -> dict:
     if sha256_bytes(data) != overlay["sha256"]:
         raise ValueError("TB05 overlay differs from its pinned digest")
     actual = inspect_harness_source(root)
-    result = {"execution_checkout": actual, "pinned_owner": owner["git_head"], "pin_verified": False}
+    digest = package_go_digest(root, owner["go_owner_packages"])
+    result = {"execution_checkout": actual, "pinned_owner": owner["git_head"],
+              "package_go_sha256": digest, "package_sources_match": digest == owner["package_go_sha256"],
+              "pin_verified": False}
     if not actual["git_head"]:
         return result
 
     def git(*args: str) -> bytes:
         return subprocess.check_output(["git", "-C", str(root), *args])
 
-    if git("rev-parse", "--is-shallow-repository").strip() == b"true":
-        return result
+    # Squash merges and shallow clones can preserve the bytes without
+    # preserving the original commit object.
     head = owner["git_head"]
-    git("merge-base", "--is-ancestor", head, actual["git_head"])
+    if subprocess.run(["git", "-C", str(root), "cat-file", "-e", head + "^{commit}"],
+                      stderr=subprocess.DEVNULL).returncode:
+        return result
     if git("rev-parse", head + "^{tree}").decode().strip() != owner["git_tree"]:
         raise ValueError("TB05 owner tree mismatch")
     if git("show", f"{head}:{path}") != data:

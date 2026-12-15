@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import pathlib
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
@@ -30,6 +32,7 @@ from wea.tb05_edits import (
     evaluate_e03_slot,
     evaluate_e08_slot,
     evaluate_e10_slot,
+    package_go_digest,
     query_file_durability_ro,
     read_open_document_sha256_ro,
     verify_inproc,
@@ -471,22 +474,41 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
         verify_inproc_source(repo_root, manifest)
 
     def test_inproc_pin_is_bound_to_the_committed_overlay(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
-            def git(*args):
-                return subprocess.check_output(["git", "-C", directory, *args]).decode().strip()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, env, clear=True):
+            def git(root, *args):
+                return subprocess.check_output(["git", "-C", str(root), *args]).decode().strip()
 
+            def checkout(name):
+                root = pathlib.Path(directory) / name
+                root.mkdir()
+                (root / "overlay").write_bytes(b"original")
+                (root / "product.go").write_bytes(b"package product")
+                return root
+
+            def commit(root):
+                git(root, "init", "-q")
+                git(root, "add", ".")
+                git(root, "-c", "user.name=Fixture", "-c", "user.email=wea@example.invalid",
+                    "commit", "-qm", root.name)
+
+            root = checkout("original")
             path = root / "overlay"
-            path.write_bytes(b"original")
             overlay = {"path": path.name, "sha256": sha256_bytes(path.read_bytes())}
-            owner = {"git_head": "", "git_tree": ""}
+            owner = {"git_head": "", "go_owner_packages": ["."], "package_go_sha256": package_go_digest(root, ["."])}
             manifest = {"pinned_product_owner_source": owner, "test_only_overlay_files": [overlay]}
             self.assertFalse(verify_inproc_source(root, manifest)["pin_verified"])
-            git("init", "-q")
-            git("add", path.name)
-            git("-c", "user.name=Fixture", "-c", "user.email=wea@example.invalid", "commit", "-qm", "overlay")
-            owner.update(git_head=git("rev-parse", "HEAD"), git_tree=git("rev-parse", "HEAD^{tree}"))
+            commit(root)
+            owner.update(git_head=git(root, "rev-parse", "HEAD"), git_tree=git(root, "rev-parse", "HEAD^{tree}"))
             self.assertTrue(verify_inproc_source(root, manifest)["pin_verified"])
+            squash = checkout("squashed")
+            commit(squash)
+            observed = verify_inproc_source(squash, manifest)
+            self.assertTrue(observed["package_sources_match"])
+            self.assertFalse(observed["pin_verified"])
+            (squash / "product.go").write_bytes(b"package changed")
+            self.assertFalse(verify_inproc_source(squash, manifest)["package_sources_match"])
             with self.assertRaises(ValueError):
                 verify_inproc_source(root, dict(manifest, pinned_product_owner_source=dict(owner, git_tree="wrong")))
             path.write_bytes(b"uncommitted")
@@ -495,7 +517,6 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
             overlay["sha256"] = sha256_bytes(path.read_bytes())
             with self.assertRaises(ValueError):
                 verify_inproc_source(root, manifest)
-
 
     def test_inproc_slot_accounting_requires_actual_run_and_terminal_pass(self) -> None:
         manifest = json.loads(pathlib.Path(__file__).with_name("tb05_inproc_manifest.json").read_text())

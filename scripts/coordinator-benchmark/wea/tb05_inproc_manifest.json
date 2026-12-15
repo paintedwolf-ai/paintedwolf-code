@@ -15,8 +15,10 @@
   "pinned_product_owner_source": {
     "git_head": "cb73ea9a2319284efdaf2e5a171107eb76b76edd",
     "git_tree": "4b9bdf18e624812e4e2af0ef1af2ad55da30bbcb",
+    "package_go_sha256": "0f44382e33348fe669d01997938849aa0b113569abd6cf1a91182886a921748b",
     "go_owner_packages": [
       "lycaon/internal/editordoc",
+      "lycaon/internal/editordoc/editordoctest",
       "lycaon/internal/sourceledger",
       "lycaon/internal/projectsource",
       "lycaon/internal/textfile",
