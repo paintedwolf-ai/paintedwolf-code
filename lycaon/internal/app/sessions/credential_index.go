@@ -3,7 +3,7 @@ package sessions
 import (
 	"context"
 	"errors"
-	"io/fs"
+	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -64,7 +64,7 @@ type credentialRootWorkCounts struct {
 type credentialRoot struct {
 	projectID, id, path, label string
 	physicalKey                string
-	fsIdentity                 fs.FileInfo
+	anchor                     *pinnedRootAnchor
 	known                      map[string]bool
 	committedKnown             map[string]struct{}
 
@@ -164,6 +164,9 @@ type credentialIndex struct {
 	mu        sync.Mutex
 	roots     map[string]*credentialRoot
 	forgotten map[string]struct{}
+	closed    bool
+
+	onBeforeReconcilePublish func(projectID string)
 }
 
 func newCredentialIndex(files *credentialFiles, events activityPublisher) *credentialIndex {
@@ -206,16 +209,25 @@ func (c *credentialFiles) closeCredentialIndex(ctx context.Context) error {
 	if c.index.stop != nil {
 		c.index.stop()
 	}
+	c.index.mu.Lock()
+	c.index.closed = true
+	c.index.mu.Unlock()
 	err := c.index.work.Wait(ctx)
 	c.index.mu.Lock()
 	var unregs []func()
-	for _, root := range c.index.roots {
+	var anchors []*pinnedRootAnchor
+	for key, root := range c.index.roots {
 		if root.unregisterWatch != nil {
 			unregs = append(unregs, root.unregisterWatch)
 			root.unregisterWatch = nil
 		}
+		if a := c.index.detach(root); a != nil {
+			anchors = append(anchors, a)
+		}
+		delete(c.index.roots, key)
 	}
 	c.index.mu.Unlock()
+	releaseOwnerAnchors(anchors)
 	for _, unreg := range unregs {
 		unreg()
 	}
@@ -458,7 +470,7 @@ func (i *credentialIndex) settledFailureLocked(root *credentialRoot, cov repocha
 // Blocked (denied/oversized), unrecovered coverage, and exhausted transient
 // episodes are never reset by normal callers. Requires i.mu.
 func (i *credentialIndex) kickLocked(ctx context.Context, root *credentialRoot, cov repochange.CredentialWatchCoverage) {
-	if root.running || root.withdrawn || !hasValidRootFSIdentity(root.fsIdentity) || i.currentLocked(root, cov) {
+	if root.running || root.withdrawn || !hasValidRootFSIdentity(root.fsIdentity()) || i.currentLocked(root, cov) {
 		return
 	}
 	switch root.failure.kind {

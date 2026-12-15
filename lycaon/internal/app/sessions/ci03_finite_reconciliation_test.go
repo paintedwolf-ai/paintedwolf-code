@@ -1141,10 +1141,10 @@ func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
 				_ = files.queries.CreateProjectRoot(context.Background(), db.CreateProjectRootParams{
 					ID: rowB.ID, ProjectID: rowB.ProjectID, Path: rowB.Path, Label: rowB.Label, IsPrimary: rowB.IsPrimary, AddedAt: rowB.AddedAt, Kind: rowB.Kind,
 				})
-				infoB, _ := os.Lstat(rootB)
+				anchorB := openPinnedRootAnchor(rootB)
 				physKeyB := repochange.PhysicalKey(rowB.Path)
 				files.index.mu.Lock()
-				files.index.roots[credentialRootKey(rowB.ProjectID, rowB.ID)] = newCredentialRoot(rowB, infoB, physKeyB)
+				files.index.roots[credentialRootKey(rowB.ProjectID, rowB.ID)] = newCredentialRoot(rowB, anchorB, physKeyB)
 				files.index.mu.Unlock()
 			}
 		}

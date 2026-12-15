@@ -178,7 +178,11 @@ func (s credentialScanner) scanWithCache(ctx context.Context, root *credentialRo
 	if s.onScan != nil {
 		s.onScan(root.path, path)
 	}
-	rootHandle, rootInfo, err := openVerifiedRoot(root.path, root.fsIdentity)
+	if root.anchor == nil || !root.anchor.acquire() {
+		return errCredentialRootIdentityChanged
+	}
+	defer root.anchor.release()
+	rootHandle, rootInfo, err := openVerifiedRoot(root.path, root.anchor.identity())
 	if err != nil {
 		return err
 	}

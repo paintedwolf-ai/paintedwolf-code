@@ -82,7 +82,7 @@ func (i *credentialIndex) pendingProvenIrrelevantLocked(root *credentialRoot, co
 	if !root.ready || root.full || root.err != nil || !root.pending.empty() || !root.credPending.empty() || root.applying || root.coverageInvalid(cov, i.now()) {
 		return pendingIrrelevantProof{}, false
 	}
-	if root.physicalKey == "" || !hasValidRootFSIdentity(root.fsIdentity) {
+	if root.physicalKey == "" || !hasValidRootFSIdentity(root.fsIdentity()) {
 		return pendingIrrelevantProof{}, false
 	}
 	liveShared, sharedChanges, sharedOK := repochange.PendingDebounceChangesByKey(root.physicalKey, root.epoch)
@@ -123,12 +123,18 @@ func (i *credentialIndex) pendingProvenIrrelevantLocked(root *credentialRoot, co
 }
 
 // verifyStructuralIrrelevant opens an anchored os.Root verified against
-// expected and walks each relative path component-by-component without
-// following symlinks. Any intermediate symlink, missing parent, replacement,
-// non-regular leaf, or traversal error returns false conservatively.
-func verifyStructuralIrrelevant(rootPath string, expected fs.FileInfo, relPaths []string) bool {
+// anchor's live pinned directory identity and walks each relative path
+// component-by-component without following symlinks. Any missing pin,
+// intermediate symlink, missing parent, replacement, non-regular leaf, or
+// traversal error returns false conservatively.
+func verifyStructuralIrrelevant(rootPath string, anchor *pinnedRootAnchor, relPaths []string) bool {
+	if anchor == nil || !hasValidRootFSIdentity(anchor.identity()) {
+		return false
+	}
+	expected := anchor.identity()
 	if len(relPaths) == 0 {
-		return true
+		cur, err := os.Lstat(rootPath)
+		return err == nil && hasValidRootFSIdentity(cur) && os.SameFile(expected, cur)
 	}
 	if len(relPaths) > maxStructuralProbePaths {
 		return false
@@ -144,7 +150,11 @@ func verifyStructuralIrrelevant(rootPath string, expected fs.FileInfo, relPaths 
 		}
 	}
 	endInfo, err := rootHandle.Stat(".")
-	return err == nil && endInfo.IsDir() && os.SameFile(expected, endInfo)
+	if err != nil || !endInfo.IsDir() || !os.SameFile(expected, endInfo) {
+		return false
+	}
+	postInfo, err := os.Lstat(rootPath)
+	return err == nil && hasValidRootFSIdentity(postInfo) && os.SameFile(expected, postInfo)
 }
 
 func verifyAnchoredIrrelevantPath(rootHandle *os.Root, rel string) bool {
@@ -197,14 +207,19 @@ func (i *credentialIndex) proofStillValidLocked(p pendingIrrelevantProof, cov re
 		repochange.CurrentCredentialEpochByKey(r.physicalKey) == p.liveCred
 }
 
-// confirmAwaitStructuralProof releases i.mu, runs the anchored structural
-// probe, resamples coverage and root FS identity, and re-acquires i.mu. On
-// return with withdrawn==false && current==false, i.mu remains held for the
-// caller to proceed into waiting.
+// confirmAwaitStructuralProof acquires the root's live pinned anchor under
+// i.mu, releases i.mu, runs the anchored structural probe, resamples coverage
+// and root FS identity, releases the anchor strictly outside i.mu, and
+// re-acquires i.mu. On return with withdrawn==false && current==false, i.mu
+// remains held for the caller to proceed into waiting.
 func (i *credentialIndex) confirmAwaitStructuralProof(root *credentialRoot, preCov repochange.CredentialWatchCoverage, proof pendingIrrelevantProof) (withdrawn, current bool, postCov repochange.CredentialWatchCoverage) {
-	rootPath, expectedID := root.path, root.fsIdentity
+	anchor := root.anchor
+	if anchor == nil || !anchor.acquire() {
+		return false, false, preCov
+	}
+	rootPath := root.path
 	i.mu.Unlock()
-	verified := verifyStructuralIrrelevant(rootPath, expectedID, proof.structuralPaths)
+	verified := verifyStructuralIrrelevant(rootPath, anchor, proof.structuralPaths)
 	if i.onAfterStructuralProbe != nil {
 		i.onAfterStructuralProbe(root.id)
 	}
@@ -214,17 +229,20 @@ func (i *credentialIndex) confirmAwaitStructuralProof(root *credentialRoot, preC
 	if verified {
 		postInfo, statErr = os.Lstat(rootPath)
 	}
+	// Release the reader pin strictly outside i.mu so any final close never
+	// runs while holding i.mu (including when this function returns locked).
+	anchor.release()
 	i.mu.Lock()
 	if root.withdrawn {
 		i.mu.Unlock()
 		return true, false, postCov
 	}
-	if verified && statErr == nil && sameRootFSIdentity(root.fsIdentity, postInfo) &&
+	if verified && statErr == nil && root.anchor == anchor && sameRootFSIdentity(root.fsIdentity(), postInfo) &&
 		sameSampledCoverage(preCov, postCov) && i.proofStillValidLocked(proof, postCov) {
 		i.mu.Unlock()
 		return false, true, postCov
 	}
-	if statErr == nil && sameRootFSIdentity(root.fsIdentity, postInfo) &&
+	if statErr == nil && root.anchor == anchor && sameRootFSIdentity(root.fsIdentity(), postInfo) &&
 		sameSampledCoverage(preCov, postCov) && i.currentLocked(root, postCov) {
 		i.mu.Unlock()
 		return false, true, postCov
