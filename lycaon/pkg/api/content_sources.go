@@ -1,10 +1,12 @@
 package api
 
-// HostContentSourceSpec declares one named host-origin MessageContentPart.Source
+import "iter"
+
+// hostContentSourceSpec declares one named host-origin MessageContentPart.Source
 // and whether model projection may expose its text to the model.
-type HostContentSourceSpec struct {
-	Source       string
-	ModelVisible bool
+type hostContentSourceSpec struct {
+	source       string
+	modelVisible bool
 }
 
 // Named MessageContentPart.Source values emitted for host-origin parts.
@@ -33,55 +35,51 @@ const (
 	ContentSourceAgentPolicyDiagnostic      = "agent_policy_diagnostic"
 )
 
-var hostContentSources = []HostContentSourceSpec{
-	{Source: ContentSourceAuthorityNotice, ModelVisible: true},
-	{Source: ContentSourcePolicyGuidance, ModelVisible: true},
-	{Source: ContentSourcePolicyFeedback, ModelVisible: false},
-	{Source: ContentSourceAttachmentSubjectBinding, ModelVisible: true},
-	{Source: ContentSourceManagedSecretSelection, ModelVisible: true},
-	{Source: ContentSourceExecutionState, ModelVisible: true},
-	{Source: ContentSourceIncompleteModelOutput, ModelVisible: true},
-	{Source: ContentSourceOutputTruncated, ModelVisible: true},
-	{Source: ContentSourceCompaction, ModelVisible: true},
-	{Source: ContentSourceCompactedChunk, ModelVisible: true},
-	{Source: ContentSourceCompactionSummary, ModelVisible: true},
-	{Source: ContentSourcePerception, ModelVisible: true},
-	{Source: ContentSourceCheckpointApproval, ModelVisible: true},
-	{Source: ContentSourceCheckpointDenial, ModelVisible: true},
-	{Source: ContentSourceCheckpointDecision, ModelVisible: true},
-	{Source: ContentSourceToolFeedback, ModelVisible: true},
-	{Source: ContentSourceAgentPolicyScopeLimit, ModelVisible: true},
-	{Source: ContentSourceAgentPolicyScopeLimitFacts, ModelVisible: true},
-	{Source: ContentSourceAgentPolicyStatus, ModelVisible: true},
-	{Source: ContentSourceAgentPolicyDiagnostic, ModelVisible: true},
+var hostContentSources = []hostContentSourceSpec{
+	{source: ContentSourceAuthorityNotice, modelVisible: true},
+	{source: ContentSourcePolicyGuidance, modelVisible: true},
+	{source: ContentSourcePolicyFeedback, modelVisible: false},
+	{source: ContentSourceAttachmentSubjectBinding, modelVisible: true},
+	{source: ContentSourceManagedSecretSelection, modelVisible: true},
+	{source: ContentSourceExecutionState, modelVisible: true},
+	{source: ContentSourceIncompleteModelOutput, modelVisible: true},
+	{source: ContentSourceOutputTruncated, modelVisible: true},
+	{source: ContentSourceCompaction, modelVisible: true},
+	{source: ContentSourceCompactedChunk, modelVisible: true},
+	{source: ContentSourceCompactionSummary, modelVisible: true},
+	{source: ContentSourcePerception, modelVisible: true},
+	{source: ContentSourceCheckpointApproval, modelVisible: true},
+	{source: ContentSourceCheckpointDenial, modelVisible: true},
+	{source: ContentSourceCheckpointDecision, modelVisible: true},
+	{source: ContentSourceToolFeedback, modelVisible: true},
+	{source: ContentSourceAgentPolicyScopeLimit, modelVisible: true},
+	{source: ContentSourceAgentPolicyScopeLimitFacts, modelVisible: true},
+	{source: ContentSourceAgentPolicyStatus, modelVisible: true},
+	{source: ContentSourceAgentPolicyDiagnostic, modelVisible: true},
 }
 
-var hostContentSourceIndex = func() map[string]HostContentSourceSpec {
-	idx := make(map[string]HostContentSourceSpec, len(hostContentSources))
-	for _, spec := range hostContentSources {
-		idx[spec.Source] = spec
+var hostContentSourceIndex = func() map[string]bool {
+	idx := make(map[string]bool, len(hostContentSources))
+	for source, visible := range HostContentSources() {
+		idx[source] = visible
 	}
 	return idx
 }()
 
-// AllHostContentSources returns a copy of every declared host content source
-// in declaration order.
-func AllHostContentSources() []HostContentSourceSpec {
-	out := make([]HostContentSourceSpec, len(hostContentSources))
-	copy(out, hostContentSources)
-	return out
-}
-
-// IsDeclaredHostContentSource reports whether source is declared in the host
-// content-source registry.
-func IsDeclaredHostContentSource(source string) bool {
-	_, ok := hostContentSourceIndex[source]
-	return ok
+// HostContentSources yields each declared host content source and its
+// model-visibility policy in declaration order.
+func HostContentSources() iter.Seq2[string, bool] {
+	return func(yield func(string, bool) bool) {
+		for _, spec := range hostContentSources {
+			if !yield(spec.source, spec.modelVisible) {
+				return
+			}
+		}
+	}
 }
 
 // HostContentSourceModelVisible reports whether a named host-origin content
 // source is explicitly declared model-visible. Undeclared sources fail closed.
 func HostContentSourceModelVisible(source string) bool {
-	spec, ok := hostContentSourceIndex[source]
-	return ok && spec.ModelVisible
+	return hostContentSourceIndex[source]
 }
