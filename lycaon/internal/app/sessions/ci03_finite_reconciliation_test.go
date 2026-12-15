@@ -142,8 +142,9 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		})
 		awaitReplay(t, "await subtree rotation", files, r)
 		got := rootCounters(files, "proj-1", "r1")
-		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 10 || got.TotalCandidateOpens != 4 {
-			t.Fatalf("one-subtree counters = %+v, want baseline=1 repair=0 scope=1 dirs=10 opens=4", got)
+		// 8 baseline + 2 ancestor spelling lookups (".", "worktrees") + 2 subtree dirs ("worktrees/a", "worktrees/a/deep").
+		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 12 || got.TotalCandidateOpens != 4 {
+			t.Fatalf("one-subtree counters = %+v, want baseline=1 repair=0 scope=1 dirs=12 opens=4", got)
 		}
 		var sawRetired, sawActive bool
 		for _, v := range files.harvest.FileValues("proj-1") {
@@ -231,8 +232,9 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 
 		awaitReplay(t, "await deduped burst", files, r)
 		got := rootCounters(files, "proj-1", "r1")
-		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 15 {
-			t.Fatalf("burst dedup counters = %+v, want baseline=1 repair=0 scope=1 dirs=15 (8+7)", got)
+		// 8 baseline + 1 ancestor spelling lookup (".") + 7 subtree dirs ("worktrees" + 3x2).
+		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 16 {
+			t.Fatalf("burst dedup counters = %+v, want baseline=1 repair=0 scope=1 dirs=16 (8+1+7)", got)
 		}
 		// A later edit after the cut still reconciles.
 		testutil.FailErr(t, "post-cut rotation", os.WriteFile(filepath.Join(rootDir, "worktrees", "b", "deep", ".env"), []byte("TOKEN=post-cut-3333\n"), 0o600))
@@ -2006,6 +2008,21 @@ func TestCI03TargetedSpellingAndWideParentCaching(t *testing.T) {
 			Changes:    []repochange.WorktreeChange{{Path: nfcName, Kind: repochange.WorktreeChangeStructural}},
 		})
 		testutil.FailErr(t, "await reseed via nfc dir", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
+		var sawDirReseedActive bool
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "unicode-dir-3333" && !v.Retired {
+				sawDirReseedActive = true
+			}
+		}
+		if !sawDirReseedActive {
+			t.Fatalf("expected unicode-dir-3333 active after NFC dir reseed before deletion, got %+v", files.harvest.FileValues("proj-1"))
+		}
+		files.index.mu.Lock()
+		hasNFDKey := r.known[nfdName+"/.env"]
+		files.index.mu.Unlock()
+		if !hasNFDKey {
+			t.Fatalf("expected NFD key %q present in known after NFC dir reseed before deletion", nfdName+"/.env")
+		}
 		testutil.FailErr(t, "remove reseeded nfd .env", os.Remove(envPath))
 		repochange.Notify(t.Context(), repochange.Event{
 			ProjectDir: rootDir,
