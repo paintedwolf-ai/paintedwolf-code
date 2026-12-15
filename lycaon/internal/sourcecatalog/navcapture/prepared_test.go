@@ -20,7 +20,7 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			idx := NewCaptureIndex(nil, nil, 0, 0)
 			root := t.TempDir()
-			var stale, revoked atomic.Bool
+			var stale, revoked, attempted, repaired atomic.Bool
 			m := CaptureManifest{RootPath: root, RootID: "r", ViewID: "v", ScopeID: "p", BindingSession: "s", Visibility: "p:s:v", Revision: 4, Enumerated: true,
 				Authorize: func(context.Context) bool { return !revoked.Load() }, BindingCurrent: func() bool { return !stale.Load() },
 				Files: []PinnedFile{{RootID: "r", RootPath: root, Path: "a.py", OverlayBytes: []byte(decl)}, {RootID: "r", RootPath: root, Path: "use.py", OverlayBytes: []byte(use)}}}
@@ -28,7 +28,13 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 				m.Files = append(m.Files, PinnedFile{RootID: "r", RootPath: root, Path: "other.go", OverlayBytes: []byte("package other")}, PinnedFile{RootID: "r", RootPath: root, Path: "README.md", OverlayBytes: []byte("# doc")})
 				m.Enumerated = mode != "incomplete"
 				if mode == "unreadable" {
-					m.Files = append(m.Files, PinnedFile{RootID: "r", RootPath: root, Path: "maybe.py", ReadBytes: func(context.Context) ([]byte, error) { return nil, graph.ErrRevoked }})
+					m.Files = append(m.Files, PinnedFile{RootID: "r", RootPath: root, Path: "maybe.py", ContentDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("pass\n"))), ReadBytes: func(context.Context) ([]byte, error) {
+						attempted.Store(true)
+						if !repaired.Load() {
+							return nil, graph.ErrRevoked
+						}
+						return []byte("pass\n"), nil
+					}})
 				}
 			}
 			target := graph.CallTarget{Path: "a.py", Language: "python", Name: "helper", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(decl)))}
@@ -64,11 +70,11 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 			sub.Unsubscribe()
 			if mode == "unreadable" {
 				missing := idx.PreparedCalls(ctx, req)
-				if r := missing.LookupCalls(ctx, target, 2); completed.Coverage.Complete || missing != nil || r.Complete || len(r.Resolved) != 0 {
+				if r := missing.LookupCalls(ctx, target, 2); !attempted.Load() || completed.Coverage.Complete || missing != nil || r.Complete || len(r.Resolved) != 0 {
 					t.Fatalf("unreadable same-family pin yielded aliases: %+v %+v", completed, r)
 				}
 				req.Manifest.Revision++
-				req.Manifest.Files[len(req.Manifest.Files)-1].OverlayBytes = []byte("pass\n")
+				repaired.Store(true)
 				retry := idx.StartPreparation(ctx, req)
 				select {
 				case <-ctx.Done():
