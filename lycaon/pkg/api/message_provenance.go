@@ -2,10 +2,6 @@ package api
 
 import "strings"
 
-// ContentSourceAuthorityNotice is the Source of the content part that carries
-// the host's instruction and data authority notice.
-const ContentSourceAuthorityNotice = "content_authority_notice"
-
 // NormalizeMessageProvenance fills absent provenance from structured message
 // state. It never inspects prose. Callers with mixed or elevated content stamp
 // explicit values or ContentParts before this function runs.
@@ -111,16 +107,6 @@ func MessageUserInstructionContent(msg Message) string {
 		}
 	}
 	return strings.Join(content, "\n\n")
-}
-
-// ExternallyAuthored selects provenance marking independently of instruction trust.
-func ExternallyAuthored(origin MessageOrigin) bool {
-	switch origin {
-	case MessageOriginRetrieval, MessageOriginPeerAgent, MessageOriginAttachment:
-		return true
-	default:
-		return false
-	}
 }
 
 // trustRank orders tiers so a floor can be composed. Unknown sits between: not

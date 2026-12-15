@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from ci_policy.github import api
+from ci_policy.github import api, repository_page
 
 LABEL = 'update-conflict'
 POLLS = 30
@@ -28,7 +28,7 @@ def open_pulls(repository):
     owner, name = repository.split('/')
     cursor = None
     while True:
-        result = api('graphql', 'POST', {'query': OPEN_PULLS, 'variables': {'owner': owner, 'name': name, 'cursor': cursor}})
+        result = api('graphql', 'POST', repository_page(OPEN_PULLS, owner, name, cursor))
         if result.get('errors'):
             raise ValueError(str(result['errors']))
         page = result['data']['repository']['pullRequests']

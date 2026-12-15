@@ -1,0 +1,20 @@
+# LocalRuntimeState — the host's local generation runtime state.
+name: LocalRuntimeState
+description: Current host runtime state, independent of cached model discovery.
+go_const_prefix: LocalRuntimeState
+groups:
+  busy: The local runtime is loading, repairing, or downloading.
+values:
+  - id: idle
+  - id: loading
+    groups: [busy]
+  - id: ready
+  - id: repairing
+    groups: [busy]
+  - id: unavailable
+  - id: repair_required
+  - id: insufficient_memory
+  - id: downloading
+    groups: [busy]
+  - id: opted_out
+  - id: stopped

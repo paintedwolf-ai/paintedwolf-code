@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // ContentAudience selects what a notice says about text accompanying tool calls,
@@ -126,10 +127,7 @@ var (
 )
 
 const (
-	checkpointDenialSource   = "checkpoint_denial"
 	checkpointGuidanceSource = "checkpoint_guidance"
-	checkpointDecisionSource = "checkpoint_decision"
-	checkpointApprovalSource = "checkpoint_approval"
 )
 
 // Project returns detached, model-ready messages with one utility authority
@@ -148,7 +146,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		if HasAuthorityNotice(msg) {
 			hasNotice = true
 		}
-		if msg.ModelProjected {
+		if msg.RequestAssembly.ModelProjected {
 			out = append(out, msg)
 			continue
 		}
@@ -158,7 +156,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		}
 		msg = stripAssistantTransportMarkers(msg)
 		parts := msg.ContentParts
-		if len(parts) == 0 && msg.Authority == api.ContentAuthorityNone {
+		if len(parts) == 0 && !msg.Authority.IsInstruction() {
 			parts = api.MessageTextParts(msg)
 		}
 		parts = projectSourceText(msg, parts)
@@ -172,7 +170,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		if len(parts) > 0 {
 			msg.Content = ProjectContentParts(msg.Role, parts)
 		}
-		msg.ModelProjected = true
+		msg.RequestAssembly.ModelProjected = true
 		out = append(out, msg)
 	}
 	if !hasNotice {
@@ -191,12 +189,13 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 func contentAuthorityNoticeMessage(audience ContentAudience) api.Message {
 	notice := contentAuthorityNoticePart(audience)
 	return api.Message{
-		Role:         api.MessageRoleSystem,
-		Content:      notice.Content,
-		ContentParts: []api.MessageContentPart{notice},
-		Origin:       api.MessageOriginHost,
-		Authority:    api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
-		ModelProjected: true,
+		Role:            api.MessageRoleSystem,
+		Content:         notice.Content,
+		ContentParts:    []api.MessageContentPart{notice},
+		Origin:          api.MessageOriginHost,
+		Authority:       api.ContentAuthoritySystem,
+		TrustTier:       api.ContentTrustTierTrusted,
+		RequestAssembly: requestframe.State{ModelProjected: true},
 	}
 }
 
@@ -223,7 +222,7 @@ func mergeContentAuthorityNotice(audience ContentAudience, msg api.Message) api.
 	parts = append(parts, api.MessageTextParts(msg)...)
 	msg.ContentParts = parts
 	msg.Content = ProjectContentParts(msg.Role, parts)
-	msg.ModelProjected = true
+	msg.RequestAssembly.ModelProjected = true
 	return msg
 }
 
@@ -239,7 +238,7 @@ func checkpointDecisionParts(msg api.Message) []api.MessageContentPart {
 			parts = append(parts, api.MessageContentPart{
 				Content: CheckpointApprovalNotice(), Origin: api.MessageOriginHost,
 				Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
-				Source: checkpointApprovalSource,
+				Source: api.ContentSourceCheckpointApproval,
 			})
 		}
 		return parts
@@ -251,7 +250,7 @@ func checkpointDecisionParts(msg api.Message) []api.MessageContentPart {
 	parts = append(parts, api.MessageContentPart{
 		Content: CheckpointRejectionNotice(), Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
-		Source: checkpointDenialSource,
+		Source: api.ContentSourceCheckpointDenial,
 	})
 	direction := strings.TrimSpace(decision.Guidance)
 	if direction == "" {
@@ -260,7 +259,7 @@ func checkpointDecisionParts(msg api.Message) []api.MessageContentPart {
 	return append(parts, api.MessageContentPart{
 		Content: CheckpointGuidanceNotice(), Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
-		Source: checkpointDenialSource,
+		Source: api.ContentSourceCheckpointDenial,
 	}, api.MessageContentPart{
 		Content: direction, Origin: api.MessageOriginUser,
 		Authority: api.ContentAuthorityUser, TrustTier: api.ContentTrustTierTrusted,
@@ -279,21 +278,21 @@ func checkpointReceiptParts(decision api.CheckpointDecisionMeta) []api.MessageCo
 	return []api.MessageContentPart{{
 		Content: string(body), Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
-		Source: checkpointDecisionSource,
+		Source: api.ContentSourceCheckpointDecision,
 	}}
 }
 
-// ProjectContentParts renders parts as model text. Policy feedback entries are
-// host data read for retention, so the model sees only their rendered guidance.
+// ProjectContentParts renders parts as model text. Named host-origin parts fail
+// closed unless their source is declared model-visible in pkg/api.
 func ProjectContentParts(role api.MessageRole, parts []api.MessageContentPart) string {
 	var out []string
 	for _, raw := range parts {
 		part := raw
 		content := strings.TrimSpace(part.Content)
-		if content == "" || part.Source == api.ContentSourcePolicyFeedback {
+		if content == "" || !contentPartModelVisible(part) {
 			continue
 		}
-		if contentPartIsInstruction(part.Authority) {
+		if part.Authority.IsInstruction() {
 			out = append(out, content)
 			continue
 		}
@@ -306,19 +305,29 @@ func ProjectContentParts(role api.MessageRole, parts []api.MessageContentPart) s
 	return strings.Join(out, "\n\n")
 }
 
+// contentPartModelVisible fails closed on named host, empty, or unknown-origin
+// parts: only host sources declared model-visible in pkg/api reach model text.
+// Empty-source parts (legitimate plain messages synthesized by MessageTextParts)
+// and open dynamic sources on known non-host origins stay visible.
+func contentPartModelVisible(part api.MessageContentPart) bool {
+	source := strings.TrimSpace(part.Source)
+	if source == "" {
+		return true
+	}
+	switch part.Origin {
+	case api.MessageOriginUser, api.MessageOriginModel, api.MessageOriginTool,
+		api.MessageOriginPeerAgent, api.MessageOriginProject,
+		api.MessageOriginAttachment, api.MessageOriginRetrieval:
+		return source != api.ContentSourcePolicyFeedback
+	default:
+		return api.HostContentSourceModelVisible(source)
+	}
+}
+
 // Assistant roles structurally identify model output without a transport label.
 func contentPartUsesNativeRole(role api.MessageRole, part api.MessageContentPart) bool {
 	return role == api.MessageRoleAssistant &&
 		part.Origin == api.MessageOriginModel && part.Authority == api.ContentAuthorityNone
-}
-
-func contentPartIsInstruction(authority api.ContentAuthority) bool {
-	switch authority {
-	case api.ContentAuthoritySystem, api.ContentAuthorityUser, api.ContentAuthorityDeveloper:
-		return true
-	default:
-		return false
-	}
 }
 
 // dataHeader is the one host-authored line above an authority-none part. It names

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -428,7 +429,7 @@ func collectRetiringPackBases(entries []os.DirEntry) map[string]struct{} {
 		}
 		trimmed := strings.TrimPrefix(pe.Name(), retiringPackPrefix)
 		ext := filepath.Ext(trimmed)
-		if ext == ".pack" || ext == ".idx" || ext == ".rev" {
+		if slices.Contains(packMemberExtensions(), ext) {
 			retiringBases[strings.TrimSuffix(trimmed, ext)] = struct{}{}
 		}
 	}
@@ -461,7 +462,7 @@ func finalizeInterruptedPackRetirements(ctx context.Context, packDir string) err
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		for _, ext := range []string{".pack", ".idx", ".rev"} {
+		for _, ext := range packMemberExtensions() {
 			p := filepath.Join(packDir, base+ext)
 			if err := removeStoreFile(ctx, p); err != nil && !os.IsNotExist(err) {
 				return fmt.Errorf("privategit: finalize interrupted pack retirement %s: %w", p, err)
@@ -475,7 +476,7 @@ func finalizeInterruptedPackRetirements(ctx context.Context, packDir string) err
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		for _, ext := range []string{".pack", ".idx", ".rev"} {
+		for _, ext := range packMemberExtensions() {
 			p := filepath.Join(packDir, retiringPackPrefix+base+ext)
 			if err := removeStoreFile(ctx, p); err != nil && !os.IsNotExist(err) {
 				return fmt.Errorf("privategit: finalize interrupted pack retirement %s: %w", p, err)
@@ -571,4 +572,10 @@ func parsePackIndexOIDs(ctx context.Context, workDir, idxPath string) (map[strin
 	}
 	oids, err := listPackIndexOIDs(ctx, workDir, idxPath)
 	return oids, nil, err
+}
+
+// Import, retirement and crash recovery must agree on the set of pack
+// companions, including the optional reverse index.
+func packMemberExtensions() []string {
+	return []string{".pack", ".idx", ".rev"}
 }

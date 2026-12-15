@@ -235,8 +235,8 @@ func TestResolveTrueWindowFallback(t *testing.T) {
 	windows := testWindows(t)
 	policy := ModelPolicy{Coordinator: ModelRef{ProviderID: "x", Model: "totally-unknown-model"}}
 	got, source := ResolveTrueWindow(policy, nil, windows, cfg)
-	if got != 262144 {
-		t.Fatalf("true_window = %d want fallback 262144", got)
+	if got != windows.FallbackTrueWindow {
+		t.Fatalf("true_window = %d want fallback %d", got, windows.FallbackTrueWindow)
 	}
 	if source != WindowResolveFallback {
 		t.Fatalf("source = %q want %q", source, WindowResolveFallback)
@@ -278,11 +278,8 @@ func TestApplyLiveBudgetExplicit(t *testing.T) {
 
 func TestLoadBundledModelContextWindows(t *testing.T) {
 	w := testWindows(t)
-	if w.FallbackTrueWindow != 262144 {
+	if w.FallbackTrueWindow != 32768 {
 		t.Fatalf("fallback = %d", w.FallbackTrueWindow)
-	}
-	if w.LocalFallbackTrueWindow != 32768 {
-		t.Fatalf("local fallback = %d", w.LocalFallbackTrueWindow)
 	}
 	n, ok := w.Lookup("accounts/fireworks/models/kimi-k2p7-code")
 	if !ok || n != 262144 {

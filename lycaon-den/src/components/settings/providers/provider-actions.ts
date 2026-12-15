@@ -1,6 +1,6 @@
 import { createEffect, createStore } from "solid-js";
 import type { ProviderMeta } from "../../../api/types.ts";
-import { nextNumberedProviderLabel, providerKindIsCustom, uniqueProviderId } from "../../../settings/providers/models-editor-model.ts";
+import { nextNumberedProviderLabel, uniqueProviderId } from "../../../settings/providers/models-editor-model.ts";
 import { kindOffersCredentialChoice } from "../../../settings/providers/provider-credential-modes.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
 import { providerEndpointError } from "../../../settings/providers/cloudflare-endpoint.ts";
@@ -79,8 +79,9 @@ export function createProviderActions(options: ProviderActionsOptions) {
     const baseUrl = form().baseUrl.trim();
     const tmpl = selectedTemplate();
     const style = endpointStyle(tmpl?.endpoint_style);
-    if (!form().kind || (style !== "derived" && !baseUrl)) return;
-    if (providerEndpointError(form().kind, baseUrl)) return;
+    if (!tmpl || (style !== "derived" && !baseUrl)) return;
+    if (tmpl.requires_deployments && parseConfiguredModels(form().models).length === 0) return;
+    if (providerEndpointError(tmpl?.requires_account_id, baseUrl)) return;
     const typedLabel = form().label.trim();
     const ids = existingIds();
     const apiKey = form().apiKey.trim();
@@ -95,7 +96,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
       id = uniqueProviderId(label, ids);
     }
     const requireApiKey =
-      providerKindIsCustom(form().kind) || kindOffersCredentialChoice(tmpl)
+      tmpl?.api_key_optional || kindOffersCredentialChoice(tmpl)
         ? form().requireApiKey
         : (tmpl?.requires_api_key ?? false);
     setForm({ busy: true, error: undefined });
@@ -106,7 +107,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
         kind: form().kind,
         label,
         requires_api_key: requireApiKey,
-        ...(form().kind === "azure"
+        ...(tmpl?.requires_deployments
           ? { models: parseConfiguredModels(form().models) }
           : {}),
       });
@@ -139,7 +140,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
   const saveEndpoint = async (provider: ProviderMeta) => {
     const baseUrl = card(provider.id).baseUrl.trim();
     if (!baseUrl) return;
-    if (providerEndpointError(provider.kind, baseUrl)) return;
+    if (providerEndpointError(kinds().find((kind) => kind.kind === provider.kind)?.requires_account_id, baseUrl)) return;
     patchCard(provider.id, { savingEndpoint: true });
     try {
       await client().updateProvider(provider.id, {

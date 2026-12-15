@@ -52,7 +52,7 @@ schema:
             description: Deliverable outcome (include a final snapshot row for CLI/UI work).
           state:
             type: string
-            enum: [pending, done, na, optional]
+            enum: [pending, done, na, optional]  # codegen:ProgressItemState
             default: pending
             description: Row state (na = descoped; optional = trailing note).
     add:
@@ -72,7 +72,7 @@ schema:
             description: Deliverable outcome.
           state:
             type: string
-            enum: [pending, optional]
+            enum: [pending, optional]  # codegen:ProgressItemState.initial
             default: pending
             description: Initial row state.
           after_id:
@@ -95,7 +95,7 @@ schema:
             description: Target row ID.
           state:
             type: string
-            enum: [pending, done, na, optional]
+            enum: [pending, done, na, optional]  # codegen:ProgressItemState
             description: Row state. Record verification separately.
           label:
             type: string

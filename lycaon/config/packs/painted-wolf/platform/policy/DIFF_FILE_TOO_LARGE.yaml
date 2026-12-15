@@ -3,7 +3,7 @@ id: DIFF_FILE_TOO_LARGE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.max_path_bytes, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.resource_limit, paintedwolf.size]
+requires_facts: [paintedwolf.max_path_bytes, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.size]
 when: paintedwolf.operation == "diff" && paintedwolf.rejection_code == "DIFF_FILE_TOO_LARGE"
 effect: block
 x-paintedwolf-category: recoverable

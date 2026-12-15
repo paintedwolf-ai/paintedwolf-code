@@ -1,10 +1,10 @@
 package invariants_test
 
 import (
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
 )
 
@@ -44,6 +44,85 @@ CREATE TABLE notes (id TEXT PRIMARY KEY, author_person_id TEXT NOT NULL REFERENC
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), tc.rule), tc.want, 1)
+		})
+	}
+}
+
+// A literal list of identifier values fails wherever a statement lives outside
+// a migration step; a codegen region passes.
+func TestVocabularyListsFailInEveryStatementSource(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, sqlschema.Family, "vocabulary-lists-have-declared-sources")
+	const region = "status IN (\n  -- codegen:Status:start\n  'open', 'closed'\n  -- codegen:Status:end\n)"
+	files := func(extra map[string]string) map[string]string {
+		base := map[string]string{
+			invariants.SchemaPath:                    "CREATE TABLE notes (status TEXT NOT NULL CHECK (" + region + ")) STRICT;\n",
+			"lycaon/internal/db/migrations/step.sql": "SELECT 1 FROM notes WHERE status IN ('open', 'closed');\n",
+			"lycaon/internal/notes/open.sql":         "SELECT 1 FROM notes WHERE " + region + ";\n",
+			"lycaon/internal/notes/notes.go":         "package notes\n\nconst bound = \"SELECT 1 FROM notes WHERE status IN (?, ?)\"\n",
+		}
+		for rel, body := range extra {
+			base[rel] = body
+		}
+		return base
+	}
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  invariantstest.Outcome
+	}{
+		"declared":       {files: files(nil), want: invariantstest.Passes},
+		"sql file":       {files: files(map[string]string{"lycaon/internal/notes/closed.sql": "SELECT 1 FROM notes WHERE status NOT IN ('open');\n"}), want: invariantstest.Violates},
+		"go string":      {files: files(map[string]string{"lycaon/internal/notes/list.go": "package notes\n\nconst list = `SELECT 1 FROM notes WHERE status IN ('open', 'closed')`\n"}), want: invariantstest.Violates},
+		"schema literal": {files: files(map[string]string{invariants.SchemaPath: "CREATE TABLE notes (status TEXT NOT NULL CHECK (status IN ('open', 'closed'))) STRICT;\n"}), want: invariantstest.Violates},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule), tc.want, 1)
+		})
+	}
+}
+
+func TestEnumColumnsMatchGoCatchesIncorrectSQLMember(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, sqlschema.Family, "enum-columns-match-go")
+	const goPkg = `package demo
+
+type Kind string
+
+const (
+	KindAlpha Kind = "alpha"
+	KindBeta  Kind = "beta"
+)
+`
+	for name, tc := range map[string]struct {
+		schema    string
+		want      invariantstest.Outcome
+		wantCount int
+	}{
+		"clean": {
+			schema:    "CREATE TABLE items (kind TEXT NOT NULL CHECK (kind IN (\n    -- values:internal/demo.Kind\n    'alpha', 'beta'\n))) STRICT;\n",
+			want:      invariantstest.Passes,
+			wantCount: 0,
+		},
+		"incorrect sql member": {
+			schema:    "CREATE TABLE items (kind TEXT NOT NULL CHECK (kind IN (\n    -- values:internal/demo.Kind\n    'alpha', 'bogus'\n))) STRICT;\n",
+			want:      invariantstest.Violates,
+			wantCount: 2,
+		},
+		"missing sql member": {
+			schema:    "CREATE TABLE items (kind TEXT NOT NULL CHECK (kind IN (\n    -- values:internal/demo.Kind\n    'alpha'\n))) STRICT;\n",
+			want:      invariantstest.Violates,
+			wantCount: 1,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{
+				"lycaon/go.mod":                 "module github.com/lycaon/lycaon\n\ngo 1.26\n",
+				"lycaon/internal/demo/types.go": goPkg,
+				invariants.SchemaPath:           tc.schema,
+			}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, tc.wantCount)
 		})
 	}
 }

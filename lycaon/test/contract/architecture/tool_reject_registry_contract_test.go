@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -62,11 +61,7 @@ func postureRuleDenyCodes() ([]string, error) {
 	var codes []string
 	for _, cfg := range configs {
 		for _, rule := range cfg.Rules {
-			if deny, ok := rule.Then["deny"].(map[string]any); ok {
-				if code, ok := deny["code"].(string); ok {
-					codes = append(codes, code)
-				}
-			}
+			codes = append(codes, rule.Then.Deny.Code)
 		}
 	}
 	return codes, nil
@@ -82,7 +77,7 @@ func TestToolRejectCodesRegisteredInHintRegistry(t *testing.T) {
 	for _, s := range scanToolRejectEmission(t).Sites {
 		for _, code := range s.Codes {
 			if _, ok := cfg.HintCodes[code]; !ok {
-				missing[code] = append(missing[code], s.Rel+":"+strconv.Itoa(s.Line))
+				missing[code] = append(missing[code], s.Location())
 			}
 		}
 	}

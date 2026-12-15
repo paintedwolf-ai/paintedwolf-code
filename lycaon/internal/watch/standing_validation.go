@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 type preparedStandingInput struct {
@@ -76,7 +77,7 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 		if cErr != nil {
 			return preparedStandingInput{}, cErr
 		}
-		if nc.Kind != "timer" {
+		if !watchkind.Is(nc.Kind, watchkind.IsScheduled) {
 			allTimers = false
 		}
 		normConds[i] = nc
@@ -276,22 +277,17 @@ func normalizeStandingCalendar(field string, spec awaitstore.CalendarSpec) (awai
 	if len(spec.Times) < 1 || len(spec.Times) > 8 {
 		return awaitstore.CalendarSpec{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: field + ".times", Message: "calendar.times must contain 1 to 8 HH:MM entries"}
 	}
-	validDays := map[string]bool{
-		"every_day": true, "weekdays": true,
-		"monday": true, "tuesday": true, "wednesday": true, "thursday": true,
-		"friday": true, "saturday": true, "sunday": true,
-	}
 	seenDays := map[string]bool{}
 	days := make([]string, 0, len(spec.Days))
 	for _, d := range spec.Days {
 		d = strings.ToLower(strings.TrimSpace(d))
-		if !validDays[d] || seenDays[d] {
+		if (!calendarDayGroup(d) && !calendarWeekday(d)) || seenDays[d] {
 			return awaitstore.CalendarSpec{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: field + ".days", Message: "invalid or duplicate calendar day"}
 		}
 		seenDays[d] = true
 		days = append(days, d)
 	}
-	if (seenDays["every_day"] || seenDays["weekdays"]) && len(days) > 1 {
+	if (seenDays[calendarEveryDay] || seenDays[calendarWeekdays]) && len(days) > 1 {
 		return awaitstore.CalendarSpec{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: field + ".days", Message: "every_day and weekdays cannot be combined with other days"}
 	}
 	seenTimes := map[string]bool{}

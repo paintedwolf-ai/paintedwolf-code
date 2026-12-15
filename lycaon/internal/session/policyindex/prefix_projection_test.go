@@ -92,7 +92,7 @@ func prefixAssemblyEngine(t *testing.T, m *Service) *assembly.AssemblyEngine {
 func projectAnthropicWire(t *testing.T, msgs []api.Message) (string, string) {
 	t.Helper()
 	proj := providerwire.ProjectPromptCache(modelcall.CompletionRequest{Messages: msgs}, providerprofile.Anthropic().PromptCache, modelinfo.ModelCapabilities{})
-	sys, wireMsgs := anthropic.ProjectMessages(msgs, proj.Breakpoints, false, "sess", "anthropic", "claude-sonnet-4-5")
+	sys, wireMsgs := anthropic.ProjectMessagesWith(nil, msgs, proj.Breakpoints, false, "sess", "anthropic", "claude-sonnet-4-5")
 	sysRaw, err := json.Marshal(sys)
 	testutil.FailErr(t, "marshal anthropic system", err)
 	msgRaw, err := json.Marshal(wireMsgs)

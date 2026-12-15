@@ -1,0 +1,9 @@
+# SourceStepBriefingScopeKind — what a step briefing's scope covers.
+name: SourceStepBriefingScopeKind
+description: What a step briefing's scope covers.
+go_const_prefix: SourceStepBriefingScopeKind
+values:
+  - id: file
+  - id: command
+  - id: git
+  - id: outside

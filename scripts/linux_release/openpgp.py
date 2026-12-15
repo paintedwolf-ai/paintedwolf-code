@@ -153,6 +153,13 @@ def verify_rpm(package: Path, public: Path, fingerprint: str) -> None:
         run(["rpmkeys", *options, "--checksig", "--verbose", str(package.resolve())], home)
 
 
+def public_catalog(generation: int, fingerprint: str, public_key: str, *, rehearsal: bool) -> dict:
+    """Project only the selected public trust facts."""
+    row = {"generation": generation, "fingerprint": fingerprint, "public_key": public_key}
+    return {"format_version": 1, "rehearsal": rehearsal, "signing_generation": generation,
+            "generations": [row]}
+
+
 def ephemeral(destination: Path) -> Path:
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
     with isolated_home() as home:
@@ -168,7 +175,6 @@ def ephemeral(destination: Path) -> Path:
             path.write_bytes(data)
             path.chmod(0o600 if secret else 0o644)
     catalog = destination / "keys.json"
-    catalog.write_text(json.dumps({"format_version": 1, "rehearsal": True, "signing_generation": 1,
-                                  "generations": [{"generation": 1, "fingerprint": fingerprint,
-                                                   "public_key": "rehearsal-public.asc"}]}, indent=2) + "\n")
+    document = public_catalog(1, fingerprint, "rehearsal-public.asc", rehearsal=True)
+    catalog.write_text(json.dumps(document, indent=2) + "\n")
     return catalog

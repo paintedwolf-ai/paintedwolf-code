@@ -3,7 +3,7 @@ id: READ_OFFSET_BEYOND_EOF
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.beyond_eof, paintedwolf.offset, paintedwolf.operation, paintedwolf.path, paintedwolf.read_empty_file, paintedwolf.rejection_code, paintedwolf.total_lines]
+requires_facts: [paintedwolf.offset, paintedwolf.operation, paintedwolf.path, paintedwolf.read_empty_file, paintedwolf.rejection_code, paintedwolf.total_lines]
 when: paintedwolf.operation == "read" && paintedwolf.rejection_code == "READ_OFFSET_BEYOND_EOF"
 effect: block
 x-paintedwolf-category: recoverable

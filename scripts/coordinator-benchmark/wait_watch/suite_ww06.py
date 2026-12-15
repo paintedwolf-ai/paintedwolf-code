@@ -25,8 +25,8 @@ if str(REPO_ROOT / "scripts") not in sys.path:
 
 import smoke  # noqa: E402
 import smoke_workers  # noqa: E402
-from application_environment import application_environment  # noqa: E402
-from capture_storage import checkpoint_closed_store  # noqa: E402
+from application_environment import application_environment, sidecar_overrides  # noqa: E402
+from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.harness import (  # noqa: E402
     SSECollector,
     create_isolated_session,
@@ -35,7 +35,7 @@ from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from progress import save  # noqa: E402
 
 from wait_watch.barriers import BarrierTimeoutError, ProcessBarrier, TimerGuard  # noqa: E402
-from wait_watch.driver import WaitWatchApplication, WaitWatchDriver, _confirm_parked_lease  # noqa: E402
+from wait_watch.driver import WaitWatchApplication, WaitWatchDriver, _confirm_parked_lease, _git_head, _host_identity  # noqa: E402
 from wait_watch.observers import (  # noqa: E402
     AdmissionObserver,
     DenObserver,
@@ -43,6 +43,7 @@ from wait_watch.observers import (  # noqa: E402
     SourceObserver,
     StorageObserver,
     canonical_sha256,
+    Correlation,
     correlate_observers,
     parse_rfc3339_ns,
 )
@@ -53,30 +54,6 @@ WW06_SIDECAR_SLOTS = (
     "C20-stop-command-observation",
     "C21-budget-sidecar-restart",
 )
-
-
-def _git_head() -> str:
-    try:
-        proc = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return proc.stdout.strip()
-    except Exception:
-        return "unknown"
-
-
-def _host_identity() -> dict[str, str]:
-    return {
-        "hostname": socket.gethostname(),
-        "os": platform.system(),
-        "release": platform.release(),
-        "arch": platform.machine(),
-        "python": platform.python_version(),
-    }
 
 
 def _write_json(path: pathlib.Path, payload: dict[str, Any]) -> None:
@@ -102,7 +79,7 @@ class RestartableSidecarApplication(WaitWatchApplication):
         old_pid = self.process.pid if self.process is not None else None
         self.close(cleanup=False)
         if self.process is not None:
-            checkpoint_closed_store(self.directory / "store.db", self.process)
+            checkpoint_closed_store(ledger_path(self.directory), self.process)
 
         self._restart_count += 1
         self.token = secrets.token_hex(24)
@@ -113,21 +90,10 @@ class RestartableSidecarApplication(WaitWatchApplication):
         log_path = self.directory / f"sidecar-restart-{self._restart_count}.log"
         self.log = log_path.open("w")
         env = application_environment(
-            {
-                "LYCAON_CONFIG_DIR": str(self.config),
-                "LYCAON_CONFIG_ROOT": str(REPO_ROOT / "lycaon"),
-                "LYCAON_ENGINE_ROOT": str(REPO_ROOT / "lycaon-den/src-tauri/engine-root"),
-                "LYCAON_ADDR": f"127.0.0.1:{self.port}",
-                "LYCAON_API_TOKEN": self.token,
-                "LYCAON_DEV": "1",
-                "LYCAON_HARNESS": "1",
-                "LYCAON_LOG_LEVEL": "debug",
-                "LYCAON_LLM_MOCK": "1",
-                "LYCAON_LLM_MANUAL": "1",
-            }
+            sidecar_overrides(self, REPO_ROOT, manual_mode='1')
         )
         self.process = subprocess.Popen(
-            [str(self._engine_bin), "serve", "--db", str(self.directory / "store.db")],
+            [str(self._engine_bin), "serve", "--db", str(ledger_path(self.directory))],
             cwd=REPO_ROOT,
             env=env,
             stdout=self.log,
@@ -172,15 +138,17 @@ def _wait_session_idle(
     dump_state: Any,
     drain_followups: bool = False,
 ) -> None:
-    """Wait until zero prompt_submissions rows for session_id are queued/running/pending."""
+    """Wait until zero prompt_submissions rows for session_id are pending (queued/running)."""
+    from vocab_catalog import load_wire_enum_group
+
     guard = TimerGuard(timeout_s, phase=phase, verdict="incomplete", dump_state=dump_state)
-    active_statuses = {"queued", "running", "pending"}
+    active_statuses = load_wire_enum_group("PromptSubmissionStatus", "pending")
     drained = 0
     seen_req_ids: set[str] = set()
 
     def _settled() -> bool:
         nonlocal drained
-        snap = StorageObserver(app.directory / "store.db", clock_domain="system").snapshot(session_id)
+        snap = StorageObserver(ledger_path(app.directory), clock_domain="system").snapshot(session_id)
         subs = snap.get("tables", {}).get("prompt_submissions") or []
         if not subs:
             return False
@@ -254,12 +222,10 @@ def _extract_watch_receipt_ids(messages: list[dict[str, Any]]) -> list[str]:
 
 
 def _watch_capacity_code(result: dict[str, Any] | None) -> str:
-    if not result or result.get("outcome") != "rejected":
+    if not result or result.get("outcome") != "rejected" or not isinstance(result.get("codes"), list):
         return ""
-    codes = result.get("codes")
-    if not isinstance(codes, list):
-        return ""
-    return next((code for code in codes if isinstance(code, str) and code.startswith("WATCH_")), "")
+    from vocab_catalog import watch_capacity_code
+    return watch_capacity_code(result["codes"])
 
 
 def _confirmed_cold_restart(restart_info: dict[str, Any]) -> bool:
@@ -371,7 +337,7 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
         barrier.wait_child_exited(timeout_s=min(10.0, timeout_s))
 
         pending_match = _poll_storage(
-            app_dir / "store.db",
+            ledger_path(app_dir),
             session_id,
             lambda snap: next(
                 (
@@ -444,7 +410,7 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
 
         # Wait for delivery to commit in SQLite and correlate receipt_id to persisted watch_deliveries row.
         delivered_match = _poll_storage(
-            app_dir / "store.db",
+            ledger_path(app_dir),
             session_id,
             lambda snap: next(
                 (
@@ -513,8 +479,8 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
         app.close(cleanup=False)
 
     if app.process is not None:
-        checkpoint_closed_store(app_dir / "store.db", app.process)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+        checkpoint_closed_store(ledger_path(app_dir), app.process)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     deliveries = [
         d
         for d in (storage_snap.get("tables", {}).get("watch_deliveries") or [])
@@ -531,7 +497,7 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
         admission=admission_obs.snapshot(),
         rendered_input=rendered_obs.snapshot(),
         den=den_obs.snapshot(),
-        correlation={"session_id": session_id, "handle": watch_handle, "workspace_id": project_id, "clock_domain": "system"},
+        correlation=Correlation(session_id=session_id, handle=watch_handle, workspace_id=project_id, clock_domain="system"),
     )
     verdict = "pass" if not errors else "fail"
     bundle = {
@@ -603,7 +569,7 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
         wait_cond = watch_parsed.get("wait_condition") or {"kind": "watch_match", "handles": [watch_handle]}
         driver.call_wait([wait_cond], until_complete=False, timeout_ms=60000, reason="WW06 C20 park before Stop")
 
-        parked_proof = _confirm_parked_lease(app_dir / "store.db", sse_path, session_id, timeout_s, driver._dump_state)
+        parked_proof = _confirm_parked_lease(ledger_path(app_dir), sse_path, session_id, timeout_s, driver._dump_state)
         checks["parked_before_stop"] = bool(parked_proof)
         source_obs.record_event("parked_confirmed", proof=parked_proof)
 
@@ -614,7 +580,7 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
 
         # 4. Verify watch canceled and armed lease canceled in SQLite.
         canceled_reg = _poll_storage(
-            app_dir / "store.db",
+            ledger_path(app_dir),
             session_id,
             lambda snap: next(
                 (
@@ -633,7 +599,7 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
         checks["evidence_retained_final_receipt"] = bool((canceled_reg or {}).get("final_receipt_id"))
 
         # Snapshot durable SQLite admissions & stop_fence_seq immediately after Stop.
-        snap_at_stop = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap_at_stop = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         sess_state_at_stop = (snap_at_stop.get("tables", {}).get("watch_session_state") or [{}])[0]
         stop_fence_seq_at_stop = int(sess_state_at_stop.get("stop_fence_seq") or 0)
         checks["stop_fence_seq_recorded"] = stop_fence_seq_at_stop >= 1 and bool(sess_state_at_stop.get("stopped_at"))
@@ -655,7 +621,7 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
         if pending_after_stop is not None:
             errors.append(f"unexpected watch-originated replacement turn after Stop: {pending_after_stop.get('id')}")
 
-        snap_while_stopped = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap_while_stopped = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         new_subs_while_stopped = [
             s
             for s in (snap_while_stopped.get("tables", {}).get("prompt_submissions") or [])
@@ -689,7 +655,7 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
             drain_followups=True,
         )
 
-        snap_after_user = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap_after_user = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         live_after_user = [
             r for r in (snap_after_user.get("tables", {}).get("watch_registrations") or []) if r.get("state") == "live"
         ]
@@ -723,8 +689,8 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
         app.close(cleanup=False)
 
     if app.process is not None:
-        checkpoint_closed_store(app_dir / "store.db", app.process)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+        checkpoint_closed_store(ledger_path(app_dir), app.process)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     source_obs.set_facts({**barrier.source_facts(), "watch_handle": watch_handle, "watch_id": watch_id})
     observers = correlate_observers(
         source=source_obs.snapshot(),
@@ -732,7 +698,7 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
         admission=admission_obs.snapshot(),
         rendered_input=rendered_obs.snapshot(),
         den=den_obs.snapshot(),
-        correlation={"session_id": session_id, "handle": watch_handle, "workspace_id": project_id, "clock_domain": "system"},
+        correlation=Correlation(session_id=session_id, handle=watch_handle, workspace_id=project_id, clock_domain="system"),
     )
     verdict = "pass" if not errors and all(bool(v) for v in checks.values()) else "fail"
     bundle = {
@@ -804,7 +770,7 @@ def _run_c20_stop_command_observation(engine_bin: pathlib.Path, slot_dir: pathli
         time.sleep(1.0)
         observation["pid_alive_after_stop"] = _pid_alive(barrier.child_pid)
 
-        snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         progs = snap.get("tables", {}).get("invocation_programs") or []
         observation["invocation_program_states_after_stop"] = [
             {"id": p.get("id"), "state": p.get("state"), "status_code": p.get("status_code")} for p in progs
@@ -831,8 +797,8 @@ def _run_c20_stop_command_observation(engine_bin: pathlib.Path, slot_dir: pathli
         app.close(cleanup=False)
 
     if app.process is not None:
-        checkpoint_closed_store(app_dir / "store.db", app.process)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+        checkpoint_closed_store(ledger_path(app_dir), app.process)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     source_obs.set_facts({**barrier.source_facts(), "observation": observation})
     observers = correlate_observers(
         source=source_obs.snapshot(),
@@ -840,7 +806,7 @@ def _run_c20_stop_command_observation(engine_bin: pathlib.Path, slot_dir: pathli
         admission=admission_obs.snapshot(),
         rendered_input=rendered_obs.snapshot(),
         den=den_obs.snapshot(),
-        correlation={"session_id": session_id, "handle": cmd_handle, "workspace_id": project_id, "clock_domain": "system"},
+        correlation=Correlation(session_id=session_id, handle=cmd_handle, workspace_id=project_id, clock_domain="system"),
     )
     # Per D5, command outcome under Stop carries no product fail verdict; only harness execution errors fail.
     verdict = "pass" if not errors else "fail"
@@ -957,7 +923,7 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
         )
 
         # Check durable wake_admissions_json before restart.
-        snap_before = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap_before = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         sess_rows_before = snap_before.get("tables", {}).get("watch_session_state") or []
         admissions_before = json.loads((sess_rows_before[0].get("wake_admissions_json") or "[]")) if sess_rows_before else []
         checks["wake_budget_recorded_before_restart"] = len(admissions_before) >= 1 and all(
@@ -980,7 +946,7 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
         sse.start()
 
         # Verify exact wake_admissions_json entries/timestamps survived cold restart.
-        snap_after = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id)
+        snap_after = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id)
         sess_rows_after = snap_after.get("tables", {}).get("watch_session_state") or []
         admissions_after = json.loads((sess_rows_after[0].get("wake_admissions_json") or "[]")) if sess_rows_after else []
         checks["durable_hourly_budget_survived_restart"] = admissions_after == admissions_before and len(admissions_after) >= 1
@@ -1055,8 +1021,8 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
         app.close(cleanup=False)
 
     if app.process is not None:
-        checkpoint_closed_store(app_dir / "store.db", app.process)
-    storage_snap = StorageObserver(app_dir / "store.db", clock_domain="system").snapshot(session_id or None)
+        checkpoint_closed_store(ledger_path(app_dir), app.process)
+    storage_snap = StorageObserver(ledger_path(app_dir), clock_domain="system").snapshot(session_id or None)
     source_obs.set_facts({"restart": restart_info, "checks": checks})
     observers = correlate_observers(
         source=source_obs.snapshot(),
@@ -1064,7 +1030,7 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
         admission=admission_obs.snapshot(),
         rendered_input=rendered_obs.snapshot(),
         den=den_obs.snapshot(),
-        correlation={"session_id": session_id, "workspace_id": project_id, "clock_domain": "system"},
+        correlation=Correlation(session_id=session_id, workspace_id=project_id, clock_domain="system"),
     )
     verdict = "pass" if not errors and all(bool(v) for k, v in checks.items() if isinstance(v, bool)) else "fail"
     bundle = {
@@ -1137,7 +1103,7 @@ def run_suite(
     summary = {
         "schema_version": 1,
         "card": "WW06",
-        "candidate_head": _git_head(),
+        "candidate_head": _git_head(REPO_ROOT),
         "host": _host_identity(),
         "engine_bin": str(engine_bin),
         "engine_meta": engine_meta,

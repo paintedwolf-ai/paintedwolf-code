@@ -13,7 +13,7 @@ import time
 from .app import InstalledApp, graphical_session, session_environment
 from .desktop_ui import DesktopUI, interactive_window
 from .products import require_owned_guest
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, failure_observations, retain
 
 CASES = (
     "atspi-text-attributes",
@@ -810,19 +810,11 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         observations, streams = _HANDLERS[case](binding)
         status = "passed"
     except CaseUnavailable as error:
-        observations = {
-            "error_type": type(error).__name__,
-            "reason": str(error),
-            "failure_observations": getattr(error, "observations", {}),
-        }
+        observations = failure_observations(error)
         streams = getattr(error, "streams", None)
         status = "unverified"
     except (CaseFailed, OSError, ValueError, TypeError) as error:
-        observations = {
-            "error_type": type(error).__name__,
-            "reason": str(error),
-            "failure_observations": getattr(error, "observations", {}),
-        }
+        observations = failure_observations(error)
         streams = getattr(error, "streams", None)
         status = "failed"
     return retain(binding, capability, case, root, status, observations, streams)

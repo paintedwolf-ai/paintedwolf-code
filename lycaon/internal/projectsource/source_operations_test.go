@@ -192,13 +192,13 @@ func TestSourceCrossVolumeMoveRecoversPublicationAndPartialCleanup(t *testing.T)
 				plan.MoveCleanupStarted = true
 				testutil.FailErr(t, "partial original cleanup", os.Remove(filepath.Join(plan.HoldAbs, "a")))
 			}
-			row.Status = sourceMutationPrepared
+			row.Status = SourceMutationPrepared
 			testutil.FailErr(t, "persist crash boundary", service.Journal.update(t.Context(), row))
 			restarted := NewSourceMutationService(service.Journal.db, service.settlement.recorder.(*sourceledger.Store))
 			testutil.FailErr(t, "recover move", restarted.Recover(t.Context()))
 			row, _, err = restarted.Journal.load(t.Context(), id)
 			testutil.FailErr(t, "load recovered move", err)
-			if row.Status != sourceMutationCommitted {
+			if row.Status != SourceMutationCommitted {
 				t.Fatalf("recovery status=%s error=%s", row.Status, row.Error)
 			}
 			for _, name := range []string{"a", "b"} {
@@ -307,7 +307,7 @@ func TestSourceCopyRecoversPublishedDirectoryMode(t *testing.T) {
 	assertSourceHistoryFile(t, root, "copied/file", "retained")
 	row, _, err = restarted.Journal.load(t.Context(), id)
 	testutil.FailErr(t, "load completed publication", err)
-	if row.Status != sourceMutationCommitted {
+	if row.Status != SourceMutationCommitted {
 		t.Fatalf("publication status = %s: %s", row.Status, row.Error)
 	}
 }

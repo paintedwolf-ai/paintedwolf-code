@@ -32,8 +32,8 @@ type sessionGrants struct {
 func newSessionGrants() *sessionGrants { return &sessionGrants{} }
 
 func (s *sessionGrants) put(grant hitl.ApprovalGrant) bool {
-	sessionID := grant.ChatSessionID
-	if sessionID == "" || grant.ID == "" {
+	sessionID := strings.TrimSpace(grant.ChatSessionID)
+	if sessionID == "" || strings.TrimSpace(grant.ID) == "" {
 		return false
 	}
 	s.mu.Lock()
