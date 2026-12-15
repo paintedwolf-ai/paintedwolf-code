@@ -127,48 +127,24 @@ func TestCompletedMapReplayPreservesEvidence(t *testing.T) {
 func TestHistoricalRefusalsRetainRecordedEvidence(t *testing.T) {
 	hints, err := LoadHintConfigStock()
 	testutil.FailErr(t, "load stock policies", err)
-	// The old tools and their independent refusal identities are part of persisted history.
-	for tool, codes := range map[string][]string{
-		"diff":           {"DIFF_FILE_TOO_LARGE"},
-		"fetch_url":      {"FETCH_URL_DEST_DENIED", "FETCH_URL_DEST_INVALID", "FETCH_URL_DEST_REQUIRED", "FETCH_URL_MODE_INVALID"},
-		"find":           {"FIND_INVALID_TYPE", "FIND_PATH_NOT_FOUND", "SURVEY_INVENTORY_WARMING"},
-		"git_restore":    {"GIT_RESTORE_BULK_DENIED"},
-		"grep":           {"GREP_DEADLINE_EXCEEDED", "GREP_PATH_NOT_FOUND", "GREP_REGEX_INVALID", "SOURCE_PARSE_FAILED", "SOURCE_PARSE_INCOMPLETE", "SURVEY_INVENTORY_WARMING"},
-		"jq":             {"JQ_PATH_NOT_FOUND", "JQ_PATH_REQUIRED"},
-		"list_dir":       {"LIST_DIR_CURSOR_STALE", "LIST_DIR_NOT_DIRECTORY", "LIST_DIR_PATH_NOT_FOUND"},
-		"move":           {"MOVE_CROSS_ROOT"},
-		"process_list":   {"PROCESS_UNAVAILABLE", "PROCESS_UNSUPPORTED"},
-		"process_signal": {"PROCESS_REFERENCE_STALE", "PROCESS_REQUEST_INVALID", "PROCESS_UNAVAILABLE", "PROCESS_UNSUPPORTED"},
-		"read":           {"READ_ARGS_CONFLICT", "READ_OFFSET_BEYOND_EOF", "SOURCE_PARSE_FAILED", "SOURCE_PARSE_INCOMPLETE"},
-		"wc":             {"SURVEY_INVENTORY_WARMING"},
+	// Preserve distinct observations for repeated historical refusals in order.
+	// Stable tags supply the full guard inventory in
+	// releasecontract.TestStableTagsPreservePublicHints.
+	for tool, code := range map[string]string{
+		"fetch_url": "FETCH_URL_DEST_DENIED",
+		"grep":      "GREP_REGEX_INVALID",
+		"read":      "SOURCE_PARSE_INCOMPLETE",
 	} {
-		for _, code := range codes {
-			t.Run(tool+"/"+code, func(t *testing.T) {
-				if _, active := hints.HintCodes[code]; active {
-					t.Fatalf("obsolete policy still active for %s", code)
-				}
-				content := "Code: " + code + "\nRecorded refusal for " + tool
-				details := map[string]any{"operation": tool, "reason": "recorded refusal"}
-				wire, err := json.Marshal(map[string]any{"tool": tool, "content": content, "outcome": "rejected", "codes": []string{code},
-					"feedback": []map[string]any{{"code": code, "details": details}}, "ui_visibility": "benign"})
-				testutil.FailErr(t, "encode historical result", err)
-				var saved api.ToolResult
-				testutil.FailErr(t, "decode historical result", json.Unmarshal(wire, &saved))
-				if saved.Tool != tool || saved.PrimaryCode() != code || saved.Outcome != api.ToolResultOutcomeRejected || saved.Content != content ||
-					len(saved.Feedback) != 1 || saved.Feedback[0].Code != code || !reflect.DeepEqual(saved.Feedback[0].Details, details) {
-					t.Fatalf("lost recorded refusal: %+v", saved)
-				}
-				result := ComposeToolResult(saved.Content, ToolResultFacts{Codes: saved.Codes, Feedback: saved.Feedback, Outcome: saved.Outcome}, hints)
-				if result == nil || result.Content != content || result.Outcome != saved.Outcome || result.UiVisibility != saved.UiVisibility ||
-					!reflect.DeepEqual(result.Codes, saved.Codes) || !reflect.DeepEqual(result.Feedback, saved.Feedback) {
-					t.Fatalf("replay changed refusal: %+v", result)
-				}
-				untrusted := ComposeToolResult(content, ToolResultFacts{}, hints)
-				if untrusted == nil || untrusted.Outcome != api.ToolResultOutcomeCompleted || len(untrusted.Codes) != 0 || len(untrusted.Feedback) != 0 {
-					t.Fatalf("body-only copy promoted to refusal: %+v", untrusted)
-				}
-			})
-		}
+		t.Run(tool, func(t *testing.T) {
+			facts := ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.
+				WithFeedback(code, map[string]any{"operation": tool, "path": "a"}, nil).
+				WithFeedback(code, map[string]any{"operation": tool, "path": "b"}, nil)
+			result := ComposeToolResult("Code: "+code, facts, hints)
+			if result == nil || result.Outcome != facts.Outcome || result.PrimaryCode() != code || len(result.Codes) != 1 || len(result.Feedback) != 2 ||
+				!reflect.DeepEqual(result.Codes, facts.Codes) || !reflect.DeepEqual(result.Feedback, facts.Feedback) {
+				t.Fatalf("replay changed refusal: %+v", result)
+			}
+		})
 	}
 }
 

@@ -8,12 +8,15 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const guidanceRegistry = "schemas/guidance_registry.json"
@@ -117,6 +120,9 @@ func TestStableTagsPreservePublicHints(t *testing.T) {
 	testutil.FailErr(t, "read retirement catalog", err)
 	catalog, err := parseRetirements(data)
 	testutil.FailErr(t, "decode retirement catalog", err)
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load active guidance", err)
+	retired := catalog.Vocabularies["rejection_codes"]
 	count := 0
 	for _, version := range versions {
 		if version.Prerelease() != "" {
@@ -128,8 +134,15 @@ func TestStableTagsPreservePublicHints(t *testing.T) {
 		if len(old) == 0 {
 			t.Fatalf("empty released vocabulary at %s", source.tag)
 		}
-		err = checkVocabulary("rejection code", old, current, catalog.Vocabularies["rejection_codes"], nil)
+		err = checkVocabulary("rejection code", old, current, retired, nil)
 		testutil.FailErr(t, "compare public hints for "+source.tag, err)
+		for code, signature := range old {
+			if _, retiredCode := retired[code]; retiredCode && strings.HasPrefix(signature.Emit, "guard:") {
+				t.Run(source.tag+"/"+code, func(t *testing.T) {
+					checkReplayedGuard(t, hints, code, signature.Emit)
+				})
+			}
+		}
 		count++
 	}
 	if count == 0 {
@@ -151,5 +164,37 @@ func TestBannerProducerReadFailureIsNotAnEmptyInventory(t *testing.T) {
 	err := checkBannerProducers(tree, map[string]codeSignature{"TRACKER_ENDED": {Emit: "banner"}})
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("producer read failure = %v", err)
+	}
+}
+
+// Reconstruct a stored guard refusal from the released registry. A completed
+// banner is a different outcome, even when it shares the same vocabulary.
+func checkReplayedGuard(t *testing.T, hints *guidance.HintConfig, code, emit string) {
+	t.Helper()
+	if _, active := hints.HintCodes[code]; active {
+		t.Fatalf("retired guard %s has a live policy", code)
+	}
+	content := "Code: " + code + "\nRecorded refusal"
+	details := map[string]any{"origin": emit, "reason": "recorded refusal"}
+	wire, err := json.Marshal(map[string]any{
+		"content": content, "outcome": "rejected", "codes": []string{code},
+		"feedback": []map[string]any{{"code": code, "details": details}}, "ui_visibility": "benign",
+	})
+	testutil.FailErr(t, "encode historical refusal", err)
+	var saved api.ToolResult
+	testutil.FailErr(t, "decode historical refusal", json.Unmarshal(wire, &saved))
+	if saved.Outcome != api.ToolResultOutcomeRejected || saved.Content != content || saved.UiVisibility != api.ToolResultUiVisibilityBenign ||
+		len(saved.Codes) != 1 || saved.PrimaryCode() != code || len(saved.Feedback) != 1 || saved.Feedback[0].Code != code || !reflect.DeepEqual(saved.Feedback[0].Details, details) {
+		t.Fatalf("lost saved refusal: %+v", saved)
+	}
+	facts := guidance.ToolResultFacts{Codes: saved.Codes, Feedback: saved.Feedback, Outcome: saved.Outcome}
+	replayed := guidance.ComposeToolResult(saved.Content, facts, hints)
+	if !reflect.DeepEqual(replayed, &saved) {
+		t.Fatalf("replay changed refusal: %+v, saved %+v", replayed, saved)
+	}
+	bodyOnly := guidance.ComposeToolResult(content, guidance.ToolResultFacts{}, hints)
+	if bodyOnly == nil || bodyOnly.Content != content || bodyOnly.Outcome != api.ToolResultOutcomeCompleted ||
+		bodyOnly.UiVisibility != api.ToolResultUiVisibilityNormal || len(bodyOnly.Codes) != 0 || len(bodyOnly.Feedback) != 0 {
+		t.Fatalf("body-only copy promoted to refusal: %+v", bodyOnly)
 	}
 }
