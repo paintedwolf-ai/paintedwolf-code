@@ -282,9 +282,8 @@ func buildWriteCallsNote(
 		return Note{}, false
 	}
 	list := ReachListInput{targets: cand.targets, Policy: PolicyWriteCalls, TargetPath: cand.path, TargetNames: cand.changedNames, Result: res}
-	if res.Coverage.Complete && req.BindCalls {
-		list.bindCalls(evalCtx, captures.PreparedCalls(evalCtx, req))
-	}
+	list.selectWarm(evalCtx, captures, req)
+	res = list.Result
 	if res.Coverage.Complete && res.DistinctSites == 0 && !list.hasSites() {
 		return Note{}, false
 	}
@@ -297,7 +296,7 @@ func buildWriteCallsNote(
 		return Note{}, false
 	}
 
-	if list.hasSites() && res.DistinctSites == 0 && view.Path == "" {
+	if (list.hasSites() || res.Coverage.PartialReason == "bindings_pending") && res.DistinctSites == 0 && view.Path == "" {
 		return Note{}, false
 	}
 	cand.boundSites = list.hasSites()

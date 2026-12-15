@@ -487,6 +487,9 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 
 	if view != nil {
 		view.prepare(ctx, build, len(items), excludedFam)
+		if ctx.Err() == nil {
+			idx.recordFailure(build)
+		}
 	}
 	build.mu.Lock()
 	build.finished = true
@@ -560,7 +563,8 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		relPath:   rel,
 		contentID: outcome.contentID,
 	}
-	captured, parseErr := idx.lookupOrParse(ctx, build.invalidationGen, key, reader, analyzer)
+	miss := false
+	captured, parseErr := idx.lookupOrParse(ctx, build.invalidationGen, key, func(readCtx context.Context) ([]byte, error) { miss = true; return reader(readCtx) }, analyzer)
 	if parseErr != nil {
 		if errors.Is(parseErr, ErrScopeInvalidated) || idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen {
 			return outcome, true, false
@@ -583,6 +587,9 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		outcome.skipped = true
 		outcome.skipWhy = "parse_failure"
 		return outcome, false, false
+	}
+	if view, _ := ctx.Value(bindingContextKey{}).(*bindingView); view != nil {
+		view.completeInput(ctx, build, key, lang, reader, miss)
 	}
 	outcome.capture = captured
 	return outcome, false, false
