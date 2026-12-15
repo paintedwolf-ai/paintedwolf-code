@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/editorturn"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Denial is a policy refusal whose reason is host copy for the person.
@@ -45,12 +46,12 @@ func (a PolicyAuthority) Authorize(ctx context.Context, in Input) error {
 		}
 		actionProvider = operationID.Provider
 	}
-	if contribution.ProviderPolicyFor(contribution.ActionKind(in.Resolved.Action.Kind)) == contribution.PolicyStockOnly &&
+	if contribution.ProviderPolicyFor(in.Resolved.Action.Kind) == contribution.PolicyStockOnly &&
 		!catalog.StockAuthority(actionProvider) {
 		return deny("Action %s requires the stock trust root; %s does not hold it",
 			in.Resolved.Action.Kind, actionProvider)
 	}
-	if contribution.ActionKind(in.Resolved.Action.Kind) == contribution.ActionEditorAction {
+	if in.Resolved.Action.Kind == api.ContributionActionEditorAction {
 		return a.authorizeEditorAction(ctx, in)
 	}
 	return nil

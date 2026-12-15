@@ -242,8 +242,8 @@ func projectCommand(
 		Scope:           command.Scope,
 		Keywords:        append([]string(nil), command.Keywords...),
 		Icon:            resolved.Icon,
-		Executor:        string(contribution.ExecutorFor(contribution.ActionKind(resolved.Action.Kind))),
-		Invocation:      string(contribution.InvocationScopeFor(contribution.ActionKind(resolved.Action.Kind))),
+		Executor:        string(contribution.ExecutorFor(resolved.Action.Kind)),
+		Invocation:      string(contribution.InvocationScopeFor(resolved.Action.Kind)),
 		ActionKind:      string(resolved.Action.Kind),
 		When:            projectCondition(command.When),
 		Enablement:      projectCondition(command.Enablement),
@@ -253,7 +253,7 @@ func projectCommand(
 		palette := *command.Palette
 		row.Palette = &palette
 	}
-	if contribution.ActionKind(resolved.Action.Kind) == contribution.ActionNativeUI {
+	if resolved.Action.Kind == api.ContributionActionNativeUI {
 		row.HandlerID = resolved.Action.Handler
 	}
 	if resolved.Action.Ref != "" {
