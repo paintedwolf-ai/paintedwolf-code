@@ -229,6 +229,9 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 				}
 			}
 		case "all_workers_idle":
+			if replay {
+				continue
+			}
 			if match, matchCursors, ok := initialAllWorkersIdleMatch(req.Owner.SessionID, snap, altIdx); ok {
 				for k, v := range matchCursors {
 					cursors[k] = v
@@ -239,6 +242,9 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 				}
 			}
 		case "overlay_promote_pending":
+			if replay {
+				continue
+			}
 			if snap.OverlayPromotePending {
 				cursors[levelArmedCursorKey("overlay_promote_pending", altIdx)] = "false"
 				cursors[levelEpisodeCursorKey("overlay_promote_pending", altIdx)] = "1"
