@@ -73,6 +73,10 @@ Direct `python` and managed `command` runs emit `PYTHON_PATH_OUTSIDE_FOLDERS` (`
 
 Facts are bounded before projection: `python_outside_attempts` (saturating 32-bit count across Python runs in the call), `python_outside_paths_display` (screened, quoted, control-escaped display of up to 8 first-seen distinct paths within 128 UTF-8 bytes; >4096-byte paths withheld; discovery can fill all 8 slots and hide later explicit paths behind the omission marker), `python_folders_display` (active-first folder variables within 80 UTF-8 bytes, or `"its mounted folders"`), and `python_outside_read_route` (`command`, `read`, or `attach`, deriving `python_outside_route_command` and `python_outside_route_read`).
 
+### Published credential references
+
+When Python leaves unresolved references in published files or delivered streams, `credential.reference_publication` reports one aggregate per tool call, including stopped calls. Pipes that consume the reference contribute no stream count. The same place facts remain available at `tool.post_invoke`, so an outside-folder warning and a reference warning can both reach the caller. A policy block replaces the result and its inline warnings.
+
 ## Assistant text beside tool calls
 
 A coordinator's text accompanying tool calls is user-facing on a surface that publishes mid-turn text: the host publishes it as an agent note when it passes the [mid-turn audit](grounding.md#mid-turn-notes), and otherwise withholds it and tells the model why. On every other surface and in every worker it is private working context, and the system notice says which applies. The host never classifies the wording, so a provider with no reasoning channel gets the same rule.
