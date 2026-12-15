@@ -86,7 +86,7 @@ func RedactMessages(msgs []api.Message) []api.Message {
 
 func maskArgs(tool string, args map[string]any) (map[string]any, string) {
 	if args == nil {
-		return args, ""
+		return nil, ""
 	}
 	contract, ok := toolcontract.Lookup(strings.TrimSpace(tool))
 	if !ok || contract.KeystrokeArg == "" {
