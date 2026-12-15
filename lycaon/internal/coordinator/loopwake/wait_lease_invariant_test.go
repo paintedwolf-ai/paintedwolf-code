@@ -387,7 +387,7 @@ func TestWaitLeaseDeliveryTracksExactHandleUntilAdmission(t *testing.T) {
 	if !ok {
 		t.Fatal("missing durable delivery owner")
 	}
-	testutil.FailErr(t, "admit wait delivery", loop.Deliveries.markWaitWinnerDelivered(ctx, "sess", winner))
+	testutil.FailErr(t, "admit wait delivery", loop.Deliveries.markWaitWinnerDelivered(ctx, "sess", winner, nil))
 	want := []api.WaitDeliveryState{api.WaitDeliveryStateWaiting, api.WaitDeliveryStateReportPending,
 		api.WaitDeliveryStateDelivering, api.WaitDeliveryStateDelivering}
 	rec.mu.Lock()

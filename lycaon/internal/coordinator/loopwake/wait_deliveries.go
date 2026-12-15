@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -16,10 +17,19 @@ import (
 type WaitDeliveriesDeps struct {
 	RunWaitResume func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error)
 }
+type activeBatchResume struct {
+	leaseID string
+	winner  *waitWinner
+	routed  []pendingLoopWake
+	omitted []pendingLoopWake
+}
+
 type WaitDeliveries struct {
-	depsMu      sync.RWMutex
-	deps        WaitDeliveriesDeps
-	waitWinners sync.Map
+	depsMu       sync.RWMutex
+	deps         WaitDeliveriesDeps
+	deliveryMu   sync.Mutex
+	waitWinners  sync.Map
+	batchResumes sync.Map
 	// endedWaits holds wait ends that no resume turn delivers; the session's
 	// next turn opens with them.
 	endedMu       sync.Mutex
@@ -51,7 +61,11 @@ func (l *WaitDeliveries) rememberWaitDelivery(ctx context.Context, sessionID, le
 		return nil
 	}
 	entry := &waitWinner{LeaseID: strings.TrimSpace(leaseID), Condition: winner, activity: activity}
-	if old, loaded := l.waitWinners.Swap(sessionID, entry); loaded {
+	l.deliveryMu.Lock()
+	l.retireBatchResumeForReplacementLocked(sessionID)
+	old, loaded := l.waitWinners.Swap(sessionID, entry)
+	l.deliveryMu.Unlock()
+	if loaded {
 		prior := old.(*waitWinner)
 		prior.handoff.Resolve(actionoutcome.WakeResult(api.WakeReasonTurnSettled))
 		l.publishDeliveryActivity(ctx, prior.activity)
@@ -73,7 +87,7 @@ func (l *WaitDeliveries) waitWinner(sessionID string) (*waitWinner, bool) {
 	result, valid := winner.(*waitWinner)
 	return result, ok && valid
 }
-func (l *WaitDeliveries) markWaitWinnerDelivered(ctx context.Context, sessionID string, winner *waitWinner) error {
+func (l *WaitDeliveries) markWaitWinnerDelivered(ctx context.Context, sessionID string, winner *waitWinner, batchEntry *activeBatchResume) error {
 	if winner == nil {
 		return nil
 	}
@@ -82,7 +96,18 @@ func (l *WaitDeliveries) markWaitWinnerDelivered(ctx context.Context, sessionID 
 			return err
 		}
 	}
-	if l.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner) {
+	trimmedSession := strings.TrimSpace(sessionID)
+	l.deliveryMu.Lock()
+	if !l.sameWaitWinner(trimmedSession, winner) {
+		l.deliveryMu.Unlock()
+		return nil
+	}
+	if batchEntry != nil && trimmedSession != "" {
+		l.batchResumes.Store(trimmedSession, batchEntry)
+	}
+	deleted := l.waitWinners.CompareAndDelete(trimmedSession, winner)
+	l.deliveryMu.Unlock()
+	if deleted {
 		l.publishDeliveryActivity(ctx, winner.activity)
 	}
 	return nil
@@ -110,12 +135,31 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 		return
 	}
 	redrain := false
+	var requeue []pendingLoopWake
 	defer func() {
+		var immediate []pendingLoopWake
+		if len(requeue) > 0 && l.Subscriptions != nil && l.Subscriptions.Nudges != nil {
+			_, hasSuccessor := l.waitWinner(sessionID)
+			for _, pending := range requeue {
+				// A wake proven unobserved by this turn must not be treated as consumed by its ObservePrompt sequence.
+				pending.seq = l.Subscriptions.Nudges.nextSequence()
+				if hasSuccessor {
+					// Publish before releasing promptActive so a fast successor cannot finish its last drain first.
+					l.Subscriptions.Nudges.deferNudge(ctx, sessionID, pending)
+					redrain = true
+					continue
+				}
+				immediate = append(immediate, pending)
+			}
+		}
 		if redrain {
 			l.Turns.releasePromptActiveAndRedrain(ctx, sessionID)
-			return
+		} else {
+			l.Turns.promptActive.Delete(sessionID)
 		}
-		l.Turns.promptActive.Delete(sessionID)
+		for _, pending := range immediate {
+			l.Subscriptions.Nudges.deliverNudge(ctx, sessionID, pending)
+		}
 	}()
 	// Recheck winner identity, retry backoff, and host-turn block after acquiring promptActive.
 	if winner.retryScheduled.Load() || l.Turns.hostTurnBlocked(ctx, sessionID) || !l.sameWaitWinner(sessionID, winner) {
@@ -131,11 +175,19 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 		l.scheduleWaitResumeRetry(ctx, sessionID, winner, "wait resume runner unavailable")
 		return
 	}
+	var batchEntry *activeBatchResume
+	if winner.Condition.Kind == string(WaitTriggerAllWorkersIdle) {
+		batchEntry = &activeBatchResume{
+			leaseID: winner.LeaseID,
+			winner:  winner,
+		}
+	}
 	_, err := deps.RunWaitResume(actionoutcome.WithLease(ctx, winner.LeaseID, &winner.handoff), sessionID, WaitDelivery{
 		LeaseID: winner.LeaseID, Condition: winner.Condition,
 		Pending:  func() bool { return l.sameWaitWinner(sessionID, winner) },
-		Admitted: func() error { return l.markWaitWinnerDelivered(ctx, sessionID, winner) },
+		Admitted: func() error { return l.markWaitWinnerDelivered(ctx, sessionID, winner, batchEntry) },
 	})
+	requeue = l.takeRecoveryBatchWakes(sessionID, batchEntry)
 	if !l.sameWaitWinner(sessionID, winner) {
 		result := actionoutcome.WakeResult(api.WakeReasonTurnSettled)
 		if err != nil {
@@ -156,6 +208,133 @@ func (l *WaitDeliveries) runWaitResume(ctx context.Context, sessionID string, wi
 func (l *WaitDeliveries) sameWaitWinner(sessionID string, winner *waitWinner) bool {
 	current, ok := l.waitWinner(sessionID)
 	return ok && current == winner
+}
+func routeBatchWakes(entry *activeBatchResume, wakes []pendingLoopWake) {
+	if entry == nil || entry.winner == nil {
+		return
+	}
+	for _, w := range wakes {
+		w.ticket.Routed(entry.leaseID, &entry.winner.handoff)
+	}
+}
+func (l *WaitDeliveries) retireBatchResumeLocked(sessionID string) (*activeBatchResume, []pendingLoopWake) {
+	if l == nil {
+		return nil, nil
+	}
+	trimmed := strings.TrimSpace(sessionID)
+	if trimmed == "" {
+		return nil, nil
+	}
+	value, ok := l.batchResumes.LoadAndDelete(trimmed)
+	if !ok {
+		return nil, nil
+	}
+	entry, valid := value.(*activeBatchResume)
+	if !valid || entry == nil {
+		return nil, nil
+	}
+	wakes := append([]pendingLoopWake(nil), entry.routed...)
+	entry.routed = nil
+	return entry, wakes
+}
+func (l *WaitDeliveries) retireBatchResumeForReplacementLocked(sessionID string) {
+	if l == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(sessionID)
+	if trimmed == "" {
+		return
+	}
+	value, ok := l.batchResumes.LoadAndDelete(trimmed)
+	if !ok {
+		return
+	}
+	if entry, valid := value.(*activeBatchResume); valid && entry != nil && len(entry.routed) > 0 {
+		entry.omitted = append(entry.omitted, entry.routed...)
+		entry.routed = nil
+	}
+}
+func (l *WaitDeliveries) takeRecoveryBatchWakes(sessionID string, entry *activeBatchResume) []pendingLoopWake {
+	if l == nil || entry == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(sessionID)
+	if trimmed == "" {
+		return nil
+	}
+	l.deliveryMu.Lock()
+	defer l.deliveryMu.Unlock()
+	var out []pendingLoopWake
+	if l.batchResumes.CompareAndDelete(trimmed, entry) {
+		out = append(out, entry.routed...)
+		entry.routed = nil
+	}
+	if len(entry.omitted) > 0 {
+		out = append(out, entry.omitted...)
+		entry.omitted = nil
+	}
+	return out
+}
+func (l *WaitDeliveries) observeBatchResumeForLease(sessionID, leaseID string, observedJobIDs []string) {
+	if l == nil {
+		return
+	}
+	trimmedSession := strings.TrimSpace(sessionID)
+	trimmedLease := strings.TrimSpace(leaseID)
+	if trimmedSession == "" || trimmedLease == "" {
+		return
+	}
+	observed := make(map[string]struct{}, len(observedJobIDs))
+	for _, id := range observedJobIDs {
+		if trimmed := strings.TrimSpace(id); trimmed != "" {
+			observed[trimmed] = struct{}{}
+		}
+	}
+	var retired *activeBatchResume
+	var covered []pendingLoopWake
+	l.deliveryMu.Lock()
+	value, ok := l.batchResumes.Load(trimmedSession)
+	if ok {
+		if entry, valid := value.(*activeBatchResume); valid && entry != nil && entry.leaseID == trimmedLease {
+			if l.batchResumes.CompareAndDelete(trimmedSession, entry) {
+				retired = entry
+				for _, w := range entry.routed {
+					if _, seen := observed[strings.TrimSpace(w.completingJobID)]; seen {
+						covered = append(covered, w)
+					} else {
+						entry.omitted = append(entry.omitted, w)
+					}
+				}
+				entry.routed = nil
+			}
+		}
+	}
+	l.deliveryMu.Unlock()
+	routeBatchWakes(retired, covered)
+}
+func (l *WaitDeliveries) coversBatchWorkerCompletion(sessionID, completingJobID string, env anchor.Envelope, pending pendingLoopWake) (*activeBatchResume, bool) {
+	if l == nil || env.HasWorkerDecision() {
+		return nil, false
+	}
+	if strings.TrimSpace(completingJobID) == "" {
+		return nil, false
+	}
+	trimmedSession := strings.TrimSpace(sessionID)
+	l.deliveryMu.Lock()
+	defer l.deliveryMu.Unlock()
+	value, ok := l.batchResumes.Load(trimmedSession)
+	if !ok {
+		return nil, false
+	}
+	entry, valid := value.(*activeBatchResume)
+	if !valid || entry == nil || entry.winner == nil {
+		return nil, false
+	}
+	if pending.wake != "" {
+		pending.ticket.Record(api.WakeStateQueued, "", "", "")
+		entry.routed = append(entry.routed, pending)
+	}
+	return entry, true
 }
 func (l *WaitDeliveries) scheduleWaitResumeRetry(ctx context.Context, sessionID string, winner *waitWinner, cause string) {
 	if winner == nil || !l.sameWaitWinner(sessionID, winner) || !winner.retryScheduled.CompareAndSwap(false, true) {

@@ -138,6 +138,55 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 	return env, true
 }
 
+// ParseMessageEnvelope parses the structured worker completion envelope carried
+// on a transcript message and stamps its job and child-session identities.
+func ParseMessageEnvelope(msg api.Message) (WorkerCompletionEnvelope, bool) {
+	if msg.WorkerSummary == nil {
+		return WorkerCompletionEnvelope{}, false
+	}
+	env, ok := ParseWorkerCompletionEnvelope(msg.WorkerSummary.Envelope)
+	if ok {
+		env.JobID, env.ChildSessionID = msg.WorkerSummary.WorkerID, msg.WorkerSummary.ChildSessionID
+	}
+	return env, ok
+}
+
+// EffectiveLegStatus returns the normalized leg status, falling back to envelope state.
+func EffectiveLegStatus(env WorkerCompletionEnvelope) string {
+	if leg := strings.ToLower(strings.TrimSpace(env.Report.LegStatus)); leg != "" {
+		return leg
+	}
+	return strings.ToLower(strings.TrimSpace(env.State))
+}
+
+// CompleteActionableJobIDs returns deduplicated worker job IDs whose completed,
+// decision-free structured envelopes appear after the latest user intent boundary.
+func CompleteActionableJobIDs(messages []api.Message) []string {
+	since := api.UserIntentBoundary(messages)
+	var ids []string
+	seen := map[string]struct{}{}
+	for i := since; i < len(messages); i++ {
+		msg := messages[i]
+		if msg.WorkerSummary == nil || msg.WorkerSummary.DecisionRequest != nil || msg.WorkerSummary.Status != api.WorkerSummaryStatusComplete {
+			continue
+		}
+		env, ok := ParseMessageEnvelope(msg)
+		if !ok || EffectiveLegStatus(env) != LegStatusComplete {
+			continue
+		}
+		id := strings.TrimSpace(env.JobID)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 func defaultWorkerCompletionSummary(state, agentType string) string {
 	agent := strings.TrimSpace(agentType)
 	if agent == "" {

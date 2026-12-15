@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
@@ -312,6 +313,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	onProgress func(*modelcall.Completion),
 	overflowRecovered bool,
 ) (_ *modelcall.Completion, _ []string, err error) {
+	if st != nil {
+		st.coordinatorFrame.ObservedWorkerJobIDs = nil
+	}
 	// Secret overlays live for one outbound decision.
 	if st.hasSecretStorageOverlays() {
 		defer st.clearSecretStorageOverlays()
@@ -422,6 +426,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	if input := completion.ContextInputTokens(); l.Deps.RecordCompactionTokenObservation != nil && input > 0 {
 		l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
+	}
+	if st != nil && st.observePrompt != nil && actionoutcome.CurrentLeaseID(ctx) != "" {
+		st.coordinatorFrame.ObservedWorkerJobIDs = workercompletion.CompleteActionableJobIDs(req.Messages)
 	}
 	if proseFinish {
 		completion, tokens, err = l.settleProseFinishCompletion(ctx, sess, client, req, onProgress, sourceRequest, st, llmCallID, providerID, model, completion, tokens)

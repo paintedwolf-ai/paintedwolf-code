@@ -10,6 +10,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -57,6 +58,9 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 		}
 		finish := f.loop.Admission.BeginPromptExecution(ctx, sessionID)
 		resumes.Add(1)
+		f.loop.Observations.ObservePrompt(ctx, sessionID)(inject.CoordinatorTurnFrame{
+			ObservedWorkerJobIDs: []string{"job-a", "job-b"},
+		})
 		settled.Store(true)
 		finish()
 		return &promptresult.Result{}, nil
