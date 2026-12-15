@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/internal/modelstore"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -48,9 +49,10 @@ func (r *registryCore) LocalGenerationStatus() api.LocalGenerationStatus {
 func (r *registryCatalog) projectLocalRuntime(in []api.ProviderMeta) []api.ProviderMeta {
 	out := cloneProviderMetaList(in)
 	for i := range out {
-		if out[i].Kind != "nativegen" {
+		if spec, _ := providerkind.Lookup(out[i].Kind); !spec.BundledRuntime() {
 			continue
 		}
+		out[i].BundledRuntime = true
 		status := r.LocalGenerationStatus()
 		out[i].LocalRuntime = &status
 		out[i].Configured = r.localRuntime != nil && status.SelectionState == api.LocalModelSelectionStateSelected && status.State != api.LocalRuntimeStateStopped && status.State != api.LocalRuntimeStateUnavailable
@@ -64,6 +66,10 @@ func (r *registryCatalog) projectLocalRuntime(in []api.ProviderMeta) []api.Provi
 	return out
 }
 
+// ErrNotBundledRuntime refuses a local runtime operation on a provider whose
+// kind does not run on the bundled runtime.
+var ErrNotBundledRuntime = errors.New("provider does not use bundled local generation")
+
 // LoadLocalGeneration requests activation without treating deferred admission as a remote catalog error.
 func (r *Registry) LoadLocalGeneration(ctx context.Context, id string) error {
 	if r.localRuntime == nil {
@@ -76,8 +82,8 @@ func (r *Registry) LoadLocalGeneration(ctx context.Context, id string) error {
 
 func (r *Registry) RepairLocalGeneration(ctx context.Context, id string) error {
 	entry, exists := r.catalog.Get(id)
-	if !exists || entry.Kind != "nativegen" {
-		return errors.New("provider does not use bundled local generation")
+	if !exists || !entry.kind().BundledRuntime() {
+		return ErrNotBundledRuntime
 	}
 	if r.localRuntime == nil {
 		return errors.New("bundled local generation runtime is unavailable")

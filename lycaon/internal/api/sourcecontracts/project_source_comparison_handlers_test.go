@@ -164,6 +164,9 @@ func TestReviewedComparisonUsesTheNamedLook(t *testing.T) {
 		sourceledger.Baseline{Kind: sourceledger.BaselinePresentation}, 10, 0, sourceledger.CommitLens{})
 	testutil.FailErr(t, "query review effects", err)
 	effects := walk.Files[0].Effects
+	if len(effects) != 3 || !(effects[0].Ordinal > effects[1].Ordinal && effects[1].Ordinal > effects[2].Ordinal) {
+		t.Fatalf("expected 3 descending seeded effects, got %+v", effects)
+	}
 	look := effects[1]
 	testutil.FailErr(t, "acknowledge displayed version", srv.Sources.Workspace.SourceLedger.Checkpoints.CompletePresentation(t.Context(), p.ID, fileID, look.ID, look.Ordinal))
 	q := url.Values{"file_id": {fileID}, "reviewed_through_ordinal": {strconv.FormatInt(look.Ordinal, 10)}}
