@@ -186,7 +186,7 @@ def images(home):
             for folder in home.rglob("session-databases") for p in folder.rglob("*") if p.is_file()}
 
 
-def exercise(root, exe, *, installed=False):
+def exercise(root, exe, *, installed=False, previous=None):
     home = root / "isolated"
     script = Script()
     script.id = None
@@ -247,6 +247,13 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
             client.request(url + "/promotion", {"root_path": str(moved)})
             require(not client.request(url)["is_draft"], "incomplete promotion")
             edit(initial, initial.replace("Before", "After"))
+        if previous is not None:
+            saved_images = images(home)
+            with serve(root, previous, home, installed=True) as client:
+                require(client.request(url)["roots"][0]["id"] == root_id, "rollback lost project")
+                require(client.request(databases, missing=True) is None, "rollback exposed databases")
+            require(saved_images and images(home) == saved_images, "rollback altered saved investigations")
+            print("verified previous sidecar rollback", flush=True)
         with serve(root, exe, home, installed=installed) as client:
             row, = client.request(databases)["entries"]
             require(row["name"] == "Promoted.db" and row["root_id"] == root_id, "rebound draft")

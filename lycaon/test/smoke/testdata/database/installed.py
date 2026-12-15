@@ -9,7 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from smoke_journey import exercise, require, terminate
+from smoke_journey import exercise, require, serve, terminate
 
 
 def digest(f):
@@ -45,7 +45,41 @@ def baseline(exe, root):
     return json.loads(output)
 
 
-def run(root, core, payload, shipping):
+def upgrade(root, source, exe, tags, flags):
+    # This local qualification swaps only the sidecar and configuration.
+    # Keep the staged document, git and guest payload fixed across versions.
+    git = ["git", "-C", str(source)]
+    require(not subprocess.check_output([*git, "status", "--porcelain"]), "dirty upgrade source")
+    print("prior revision", subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip(), flush=True)
+    previous = root / "previous" / "pw"
+    shutil.copytree(source / "lycaon/config", previous.parent / "config")
+    shutil.copy2(root / "pw-document-core", previous.parent)
+    subprocess.run(["go", "build", "-trimpath", "-tags=" + tags, flags, "-o", previous, "./cmd/lycaon"],
+                   cwd=source / "lycaon", env={**os.environ, "CGO_ENABLED": "1"}, check=True)
+    identify(previous, tags)
+    home = root / "upgrade"
+    with serve(root, previous, home, installed=True) as client:
+        project = client.request("/v1/projects", {"draft": True})
+        session = client.request("/v1/sessions", dict(project_id=project["id"], posture="build"))["id"]
+        client.wait_session_ready(session)
+        databases = "/v1/sessions/" + session + "/databases"
+        require(client.request(databases, missing=True) is None, "prior already supports databases")
+    with serve(root, exe, home, installed=True) as client:
+        before, = client.request(databases)["entries"]
+        require(before["name"] == "Draft.db" and before["root_id"] == project["roots"][0]["id"],
+                "upgrade lost the draft")
+        dest = root / "Draft"
+        dest.mkdir()
+        url = "/v1/projects/" + project["id"]
+        client.request(url + "/promotion", {"root_path": str(dest)})
+        after, = client.request(databases)["entries"]
+        require(not client.request(url)["is_draft"] and after["name"] == before["name"]
+                and after["root_id"] == before["root_id"], "same-name promotion rebound root")
+    print("verified previous draft upgrade and same-name promotion", flush=True)
+    return previous
+
+
+def run(root, core, payload, shipping, previous_source):
     engine = root / "engine-root"
     if payload is None:
         require(shipping is None, "candidate requires the staged payload")
@@ -83,7 +117,8 @@ def run(root, core, payload, shipping):
     require(current and current == baseline(exe, root), "isolated schema baseline differs")
     subprocess.run([str(exe), "diagnostics", "document-core"], cwd=root, check=True,
                    env={"HOME": str(root), "PATH": str(root)})
-    exercise(root, exe, installed=True)
+    previous = upgrade(root, previous_source, exe, tags, flags) if previous_source else None
+    exercise(root, exe, installed=True, previous=previous)
     require(inventory(guest) == expected, "installed guest changed")
 
 
@@ -93,8 +128,10 @@ if __name__ == "__main__":
     parser.add_argument("--core", required=True, type=Path)
     parser.add_argument("--payload")
     parser.add_argument("--shipping", type=Path)
+    parser.add_argument("--previous-source", type=Path, default=os.getenv("PW_QUAL_PREVIOUS_SOURCE"))
     args = parser.parse_args()
     with TemporaryDirectory(prefix="pw-installed-") as directory:
         run(Path(directory).resolve(), args.core.resolve(strict=True),
             Path(args.payload).resolve(strict=True) if args.payload else None,
-            args.shipping.resolve(strict=True) if args.shipping else None)
+            args.shipping.resolve(strict=True) if args.shipping else None,
+            args.previous_source.resolve(strict=True) if args.previous_source else None)
