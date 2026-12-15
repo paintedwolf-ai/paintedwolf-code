@@ -777,14 +777,14 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 		AuthorizeWrite: coordTC.Host.AuthorizeScratchWrite,
 		Frame: func(int64) (scratchexport.FramedPayload, error) {
 			return scratchexport.FramedPayload{
-				Data:     []byte(`{"ok":true}`),
+				Bytes:    []byte(`{"ok":true}`),
 				Format:   scratchexport.FormatJSON,
 				Complete: true,
 			}, nil
 		},
 	})
 	testutil.FailErr(t, "coordinator implement_investigate Publish", pubErr)
-	if pubRes.Path != "@scratch/coord_ok.json" {
+	if pubRes.SavedPath != "@scratch/coord_ok.json" {
 		t.Fatalf("unexpected published path: %+v", pubRes)
 	}
 
