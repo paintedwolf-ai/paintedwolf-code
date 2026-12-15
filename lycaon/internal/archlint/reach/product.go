@@ -113,6 +113,7 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 			flow.providers[name] = true
 		}
 	}
+	flow.registeredProviders(prog, res)
 	return flow
 }
 
@@ -445,9 +446,23 @@ func traceBindingArrays(pkg *ssa.Package, value ssa.Value, installed, seen map[s
 	}
 	seen[value] = true
 	switch v := value.(type) {
+	case *ssa.Phi:
+		for _, edge := range v.Edges {
+			traceBindingArrays(pkg, edge, installed, seen)
+		}
 	case *ssa.Slice:
 		if v.Low == nil && v.High == nil && v.Max == nil {
 			installed[v.X] = true
+			// A range over a literal list may append a filtered subset.
+			for _, store := range arrayStores(v.X) {
+				load, ok := store.Val.(*ssa.UnOp)
+				if !ok || load.Op != token.MUL {
+					continue
+				}
+				if from, ok := load.X.(*ssa.IndexAddr); ok {
+					traceBindingArrays(pkg, from.X, installed, seen)
+				}
+			}
 		}
 	case *ssa.Call:
 		if b, ok := v.Call.Value.(*ssa.Builtin); ok && b.Name() == "append" {
