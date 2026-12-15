@@ -5,6 +5,12 @@ import (
 	"strings"
 )
 
+// LiteralOperand identifies a virtual database in Python without shell quoting.
+// The caller supplies the current frame namespace and an authorized entry name.
+func LiteralOperand(namespace, basename string) string {
+	return "$" + namespace + "/" + basename
+}
+
 // Operand quotes the variable and the literal filename separately from any
 // presentation markup. Only the registered command variable can expand.
 func (f *Frame) Operand(rootID, label string) (operand string, readOnly bool) {
@@ -16,7 +22,7 @@ func (f *Frame) Operand(rootID, label string) (operand string, readOnly bool) {
 			continue
 		}
 		suffix := strings.NewReplacer("\\", "\\\\", "$", "\\$", "\x60", "\\\x60", "\"", "\\\"").Replace(e.Name)
-		return "\"$" + f.namespace + "/" + suffix + "\"", e.root.ReadOnly
+		return "\"" + LiteralOperand(f.namespace, suffix) + "\"", e.root.ReadOnly
 	}
 	return "", false
 }
