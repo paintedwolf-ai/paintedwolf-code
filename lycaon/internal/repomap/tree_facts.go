@@ -39,7 +39,7 @@ func AnalyzeTree(ctx context.Context, entry grammars.LangEntry, tree *gotreesitt
 			facts, err = TreeFacts{}, analysisPanic(entry.Name, size, recovered)
 		}
 	}()
-	if tree == nil || tree.RootNode() == nil || entry.Language == nil || tree.Language() != entry.Language() {
+	if tree == nil || tree.RootNode() == nil || entry.Language == nil {
 		return TreeFacts{}, errors.New("repomap: live tree matching the registered grammar required")
 	}
 	size = len(tree.Source())
@@ -50,6 +50,9 @@ func AnalyzeTree(ctx context.Context, entry grammars.LangEntry, tree *gotreesitt
 		return TreeFacts{}, errors.New("repomap: unknown fact scope")
 	}
 	slot := defaultTaggerCache.slot(entry)
+	if tree.Language() != slot.language {
+		return TreeFacts{}, errors.New("repomap: incompatible grammar")
+	}
 	if failure := slot.failure(entry.Name, size); failure != nil {
 		return TreeFacts{}, failure
 	}
