@@ -35,7 +35,7 @@ var LoadVocabulary = sync.OnceValues(func() (*Vocabulary, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseVocabulary(raw)
+	return ParseVocabulary(raw)
 })
 
 // LoadEmbeddedVocabulary reads the stock embedded policy vocabulary, ignoring
@@ -45,10 +45,11 @@ var LoadEmbeddedVocabulary = sync.OnceValues(func() (*Vocabulary, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseVocabulary(raw)
+	return ParseVocabulary(raw)
 })
 
-func parseVocabulary(raw []byte) (*Vocabulary, error) {
+// ParseVocabulary validates the policy metadata and visibility rules of a single release.
+func ParseVocabulary(raw []byte) (*Vocabulary, error) {
 	var v Vocabulary
 	if err := config.DecodeYAML(raw, &v); err != nil {
 		return nil, fmt.Errorf("policy vocabulary: %w", err)
@@ -109,4 +110,27 @@ func (v *Vocabulary) Visibility(m Metadata) (api.ToolResultUiVisibility, error) 
 		}
 	}
 	return api.ToolResultUiVisibilityNormal, nil
+}
+
+// ParseRetired reads the lookup-only codes retained for persisted results.
+func ParseRetired(raw []byte) (map[string]api.ToolResultUiVisibility, error) {
+	var doc struct {
+		RetiredCodes map[string]struct {
+			UIVisibility api.ToolResultUiVisibility `yaml:"ui_visibility"`
+		} `yaml:"retired_codes"`
+	}
+	if err := config.DecodeYAML(raw, &doc); err != nil {
+		return nil, fmt.Errorf("retired policy codes: %w", err)
+	}
+	out := make(map[string]api.ToolResultUiVisibility, len(doc.RetiredCodes))
+	for id, row := range doc.RetiredCodes {
+		if id == "" || id != strings.TrimSpace(id) {
+			return nil, fmt.Errorf("invalid retired policy code %q", id)
+		}
+		if row.UIVisibility != api.ToolResultUiVisibilityNormal && row.UIVisibility != api.ToolResultUiVisibilityBenign {
+			return nil, fmt.Errorf("retired policy code %s: ui_visibility %q is not a tool result visibility", id, row.UIVisibility)
+		}
+		out[id] = row.UIVisibility
+	}
+	return out, nil
 }
