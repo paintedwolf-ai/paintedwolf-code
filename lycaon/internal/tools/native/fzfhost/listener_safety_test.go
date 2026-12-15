@@ -361,7 +361,7 @@ func TestOpenPopupExecutesAdmittedHelperAndRecordsReceipt(t *testing.T) {
 	paths, err := projectpaths.NewProgramPaths(context.Background(), nil, tctx, dir)
 	testutil.FailErr(t, "program paths", err)
 
-	// 1. Admitted popup with TMUX + no LaunchPlan and no PopupRunner must fail closed (never simulate success).
+	// 1. Admitted popup with TMUX + no LaunchPlan and no popupRunner must fail closed (never simulate success).
 	noPlanAuth := NewHostAuthority(HostAuthorityConfig{
 		ToolContext: tctx,
 		Paths:       paths,
@@ -373,7 +373,7 @@ func TestOpenPopupExecutesAdmittedHelperAndRecordsReceipt(t *testing.T) {
 		Cwd:           dir,
 		Env:           map[string]string{"TMUX": "/tmp/tmux-1000/default,123,0"},
 		HostAuthority: noPlanAuth,
-		StaticHelperLookup: func(name string, _ map[string]string) (string, error) {
+		staticHelperLookup: func(name string, _ map[string]string) (string, error) {
 			return "/usr/bin/" + name, nil
 		},
 	})
@@ -382,7 +382,7 @@ func TestOpenPopupExecutesAdmittedHelperAndRecordsReceipt(t *testing.T) {
 		t.Fatalf("popup without launch plan = %v, want FZF_POPUP_REFUSED/no_launch_plan", err)
 	}
 
-	// 2. Admitted popup with real PopupRunner captures selection, cleans temp dir, and records ChildReceipt.
+	// 2. Admitted popup with real popupRunner captures selection, cleans temp dir, and records ChildReceipt.
 	admittedAuth := NewHostAuthority(HostAuthorityConfig{
 		ToolContext: tctx,
 		Paths:       paths,
@@ -395,10 +395,10 @@ func TestOpenPopupExecutesAdmittedHelperAndRecordsReceipt(t *testing.T) {
 		Cwd:           dir,
 		Env:           map[string]string{"TMUX": "/tmp/tmux-1000/default,123,0"},
 		HostAuthority: admittedAuth,
-		StaticHelperLookup: func(name string, _ map[string]string) (string, error) {
+		staticHelperLookup: func(name string, _ map[string]string) (string, error) {
 			return "/usr/bin/" + name, nil
 		},
-		PopupRunner: func(_ context.Context, _ string, args []string, _ map[string]string) ([]byte, int, error) {
+		popupRunner: func(_ context.Context, _ string, args []string, _ map[string]string) ([]byte, int, error) {
 			seenArgs = append([]string(nil), args...)
 			return []byte("selected-from-popup.go\n"), 0, nil
 		},
