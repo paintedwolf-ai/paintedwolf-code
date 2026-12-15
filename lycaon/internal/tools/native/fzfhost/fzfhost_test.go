@@ -1,6 +1,7 @@
 package fzfhost
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -14,7 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	fzf "github.com/junegunn/fzf/src"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
@@ -394,54 +394,46 @@ func TestFzfHostEffectsListenAuthAndRevocation(t *testing.T) {
 			t.Fatal("expected non-empty bound listener address")
 		}
 
-		client := &http.Client{Timeout: 2 * time.Second}
-		// Missing API key -> 401.
-		resp, err := client.Get("http://" + addr + "/")
-		testutil.FailErr(t, "unauthenticated GET", err)
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusUnauthorized {
-			t.Fatalf("unauthenticated GET status = %d, want 401", resp.StatusCode)
+		// Keep one connection across the authorized and rejected actions.
+		// The read after Close must observe the server ending that exact stream.
+		conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
+		testutil.FailErr(t, "connect to listener", err)
+		defer conn.Close()
+		in := bufio.NewReader(conn)
+		exchange := func(method, key, body string, want int) []byte {
+			t.Helper()
+			req, err := http.NewRequestWithContext(t.Context(), method, "http://"+addr+"/", strings.NewReader(body))
+			testutil.FailErr(t, "create listener request", err)
+			if key != "" {
+				req.Header.Set("x-api-key", key)
+			}
+			testutil.FailErr(t, "write listener request", req.Write(conn))
+			resp, err := http.ReadResponse(in, req)
+			testutil.FailErr(t, "read listener response", err)
+			data, err := io.ReadAll(resp.Body)
+			testutil.FailErr(t, "consume listener response", err)
+			testutil.FailErr(t, "finish listener response", resp.Body.Close())
+			if resp.StatusCode != want || resp.Close {
+				t.Fatalf("%s: status=%d close=%t, want %d and keep-alive", method, resp.StatusCode, resp.Close, want)
+			}
+			return data
 		}
-
-		// Valid API key -> 200 JSON state.
-		req, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/", nil)
-		req.Header.Set("x-api-key", "session-key-123")
-		resp, err = client.Do(req)
-		testutil.FailErr(t, "authenticated GET", err)
+		const key = "session-key-123"
+		exchange(http.MethodGet, "", "", http.StatusUnauthorized)
 		var state map[string]any
-		testutil.FailErr(t, "decode state", json.NewDecoder(resp.Body).Decode(&state))
-		_ = resp.Body.Close()
+		testutil.FailErr(t, "decode state", json.Unmarshal(exchange(http.MethodGet, key, "", http.StatusOK), &state))
 		if state["total"] != float64(2) {
 			t.Fatalf("listener state total = %v, want 2", state["total"])
 		}
-
-		// Admitted POST reload(...) succeeds.
-		postReq, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/", bytes.NewBufferString("reload(echo hi)"))
-		postReq.Header.Set("x-api-key", "session-key-123")
-		resp, err = client.Do(postReq)
-		testutil.FailErr(t, "admitted POST reload", err)
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("admitted POST reload status = %d, want 200", resp.StatusCode)
-		}
-
-		// Revoke exec mid-session -> subsequent POST reload(...) returns 403!
+		exchange(http.MethodPost, key, "reload(echo hi)", http.StatusOK)
 		auth.Update(func(cfg *PolicyConfig) { cfg.AllowExec = false })
-		postReq2, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/", bytes.NewBufferString("reload(echo blocked)"))
-		postReq2.Header.Set("x-api-key", "session-key-123")
-		resp, err = client.Do(postReq2)
-		testutil.FailErr(t, "revoked POST reload", err)
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("revoked POST reload status = %d, want 403", resp.StatusCode)
-		}
+		exchange(http.MethodPost, key, "reload(echo blocked)", http.StatusForbidden)
 
 		// Close session -> listener socket must close cleanly with zero leak.
 		testutil.FailErr(t, "close listener session", p.Close())
 		<-outCh
-		if conn, dialErr := net.DialTimeout("tcp", addr, 200*time.Millisecond); dialErr == nil {
-			_ = conn.Close()
-			t.Fatalf("listener %s still accepting connections after Close", addr)
+		if b, err := in.ReadByte(); err != io.EOF {
+			t.Fatalf("closed listener returned byte %x, error %v, want EOF", b, err)
 		}
 	})
 }

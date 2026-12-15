@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -30,24 +28,6 @@ func shortSocketDir(t *testing.T) string {
 	testutil.FailErr(t, "mkdirtemp for socket", err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
-}
-
-func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() bool) {
-	t.Helper()
-	deadline := time.NewTimer(timeout)
-	defer deadline.Stop()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if cond() {
-			return
-		}
-		select {
-		case <-deadline.C:
-			t.Fatalf("timed out waiting for %s", desc)
-		case <-ticker.C:
-		}
-	}
 }
 
 func TestUnixSocketListenerUnsupportedPlatformPreservesTCP(t *testing.T) {
@@ -211,7 +191,7 @@ func TestUnixSocketListenerSafety(t *testing.T) {
 		testutil.FailErr(t, "start cancellable unix listener", err)
 
 		cancel()
-		waitUntil(t, 2*time.Second, "cancelled unix socket removal", func() bool {
+		testutil.WaitFor(t, "cancelled unix socket removal", func() bool {
 			_, statErr := os.Lstat(sockPath)
 			return errors.Is(statErr, os.ErrNotExist)
 		})
@@ -280,28 +260,35 @@ func TestListenerDynamicPortRestrictionsAndLiveGetPostRevocation(t *testing.T) {
 	}
 
 	// 2. Live revocation shuts down idle listener AND cancels active child execution.
+	var denials atomic.Int32
 	var listenGranted atomic.Bool
 	listenGranted.Store(true)
 
-	childStarted := make(chan struct{})
-	childCancelled := make(chan struct{})
+	childStarted := make(chan context.Context, 1)
+	release := make(chan struct{})
 	liveAuth := NewHostAuthority(HostAuthorityConfig{
 		ToolContext: tctx,
 		Paths:       paths,
 		AllowedRoot: dir,
 		LiveListenGrant: func(context.Context) confine.LocalNetworkGrant {
-			return confine.LocalNetworkGrant{Listen: listenGranted.Load()}
+			granted := listenGranted.Load()
+			if !granted {
+				denials.Add(1)
+			}
+			return confine.LocalNetworkGrant{Listen: granted}
 		},
 		ExecRunner: func(ctx context.Context, _, _ string, _ map[string]string) ([]byte, int, error) {
-			close(childStarted)
-			<-ctx.Done()
-			close(childCancelled)
+			childStarted <- ctx
+			select {
+			case <-ctx.Done():
+			case <-release:
+			}
 			return nil, 130, ctx.Err()
 		},
 	})
 
 	p, err := StartSession(context.Background(), SessionConfig{
-		Argv:          []string{"fzf", "--listen", "127.0.0.1:0"},
+		Argv:          []string{"fzf", "--listen", "127.0.0.1:0", "--bind", "ctrl-y:execute-silent(echo {})"},
 		Cwd:           dir,
 		Input:         strings.NewReader("alpha\nbeta\n"),
 		HostAuthority: liveAuth,
@@ -319,8 +306,8 @@ func TestListenerDynamicPortRestrictionsAndLiveGetPostRevocation(t *testing.T) {
 	}
 
 	// GET succeeds while granted.
-	client := &http.Client{Timeout: 1 * time.Second}
-	getReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+addr+"/", nil)
+	client := &http.Client{}
+	getReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/", nil)
 	testutil.FailErr(t, "new GET request", err)
 	resp, err := client.Do(getReq)
 	testutil.FailErr(t, "initial GET", err)
@@ -329,31 +316,40 @@ func TestListenerDynamicPortRestrictionsAndLiveGetPostRevocation(t *testing.T) {
 		t.Fatalf("initial GET status = %d, want 200", resp.StatusCode)
 	}
 
-	// Start an active child command bound to the session context.
-	childCtx, childCancel := context.WithCancel(context.Background())
-	defer childCancel()
-	go func() {
-		_, _, _, _ = liveAuth.ExecCommand(childCtx, "preview", "sleep 60", nil)
-	}()
-	<-childStarted
+	// Capture the actual serving loop, not a later connection to a reused port.
+	liveAuth.mu.Lock()
+	listeners := append([]io.Closer(nil), liveAuth.listeners...)
+	liveAuth.mu.Unlock()
+	if len(listeners) != 1 {
+		t.Fatalf("tracked listeners = %d", len(listeners))
+	}
+	listener, ok := listeners[0].(*hostListener)
+	if !ok {
+		t.Fatalf("listener type %T", listeners[0])
+	}
 
-	// Revoke LiveListenGrant without sending any HTTP request: idle listener must shut down
-	// and session cancellation must propagate.
+	// Exercise the real session callback so only revocation can cancel the child.
+	written := make(chan struct{})
+	defer func() { close(release); <-written }()
+	go func() { defer close(written); _, _ = p.Write([]byte{0x19}) }()
+	child := testutil.Receive(t, "Ctrl-Y starts the command", childStarted)
+	if child.Err() != nil {
+		t.Fatal("command was already cancelled")
+	}
 	listenGranted.Store(false)
-	waitUntil(t, 2*time.Second, "idle listener shutdown after LiveListenGrant revocation", func() bool {
-		dialer := &net.Dialer{Timeout: 50 * time.Millisecond}
-		conn, dialErr := dialer.DialContext(context.Background(), "tcp", addr)
-		if dialErr != nil {
-			return true
-		}
-		_ = conn.Close()
-		return false
-	})
-
-	// Session context was cancelled by revocation, so Wait settles cleanly.
-	_ = p.Wait()
-	childCancel()
-	<-childCancelled
+	code, err := p.Session().Wait()
+	if code != fzf.ExitInterrupt || err != nil {
+		t.Fatalf("revoked session = %d, %v", code, err)
+	}
+	if !errors.Is(child.Err(), context.Canceled) {
+		t.Fatalf("live child after session revocation: %v", child.Err())
+	}
+	testutil.AwaitClosed(t, "listener stopped serving", listener.done)
+	testutil.AwaitClosed(t, "command returned after cancellation", written)
+	// No requests are in flight. The first denied idle check must revoke the session.
+	if got := denials.Load(); got != 1 {
+		t.Fatalf("idle listener observed %d denials, want revocation on the first", got)
+	}
 }
 
 func TestOpenPopupExecutesAdmittedHelperAndRecordsReceipt(t *testing.T) {

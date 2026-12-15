@@ -1,9 +1,11 @@
 package native_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -13,7 +15,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
@@ -459,6 +460,36 @@ type failingReadCloser struct{ err error }
 func (f failingReadCloser) Read([]byte) (int, error) { return 0, f.err }
 func (f failingReadCloser) Close() error             { return nil }
 
+// observeFzfListener keeps one accepted HTTP/1.1 connection open across
+// revocation. Two complete responses prove reuse. Only the server can end
+// the read side before cleanup. A different process can reuse the port.
+func observeFzfListener(t *testing.T, addr string) func() {
+	t.Helper()
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
+	testutil.FailErr(t, "connect to active fzf listener", err)
+	t.Cleanup(func() { _ = conn.Close() })
+	in := bufio.NewReader(conn)
+	for range 2 {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/", nil)
+		testutil.FailErr(t, "construct listener GET", err)
+		testutil.FailErr(t, "send listener GET", req.Write(conn))
+		resp, err := http.ReadResponse(in, req)
+		testutil.FailErr(t, "read listener response", err)
+		_, err = io.Copy(io.Discard, resp.Body)
+		testutil.FailErr(t, "consume listener response", err)
+		testutil.FailErr(t, "finish listener response", resp.Body.Close())
+		if resp.StatusCode != http.StatusOK || resp.Close {
+			t.Fatalf("live GET status=%d close=%t", resp.StatusCode, resp.Close)
+		}
+	}
+	return func() {
+		t.Helper()
+		if b, err := in.ReadByte(); err != io.EOF {
+			t.Fatalf("revoked listener returned byte %x, error %v, want EOF", b, err)
+		}
+	}
+}
+
 func TestHostAuthorityMidSessionRevocationAndChildReceipts(t *testing.T) {
 	dir := t.TempDir()
 	testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello\n"), 0o600))
@@ -540,6 +571,8 @@ func TestHostAuthorityMidSessionRevocationAndChildReceipts(t *testing.T) {
 		t.Fatal("expected active listen address before revocation")
 	}
 
+	requireClosed := observeFzfListener(t, addr)
+
 	// Revoke live authority mid-session: next callback must refuse, cancel session, and close listener.
 	revoked.Store(true)
 	_, _, _, revExecErr := hostAuth.ExecCommand(context.Background(), "execute", "echo should_not_run", map[string]string{"PATH": "/usr/bin:/bin"})
@@ -548,12 +581,11 @@ func TestHostAuthorityMidSessionRevocationAndChildReceipts(t *testing.T) {
 		t.Fatalf("post-revocation child exec = %v, want FZF_AUTHORITY_REVOKED", revExecErr)
 	}
 
-	// Confirm listener was closed on revocation.
-	client := &http.Client{Timeout: 500 * time.Millisecond}
-	if resp, httpErr := client.Get("http://" + addr + "/"); httpErr == nil {
-		_ = resp.Body.Close()
-		t.Fatalf("expected listener at %s to be closed after mid-session revocation", addr)
+	code, waitErr := pty.Session().Wait()
+	if code != 130 || waitErr != nil {
+		t.Fatalf("revoked session = %d, %v", code, waitErr)
 	}
+	requireClosed()
 
 	// Confirm ChildReceipts recorded both the allowed child and the post-revocation refusal.
 	receipts := hostAuth.ChildReceipts()
@@ -596,6 +628,7 @@ func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
 	freePort := probe.Addr().(*net.TCPAddr).Port
 	testutil.FailErr(t, "close probe", probe.Close())
 
+	var denials atomic.Int32
 	var liveGranted atomic.Bool
 	liveGranted.Store(true)
 	var restrictPort atomic.Bool
@@ -603,6 +636,7 @@ func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
 
 	liveListen := func(_ context.Context, _ tools.ToolContext) confine.LocalNetworkGrant {
 		if !liveGranted.Load() {
+			denials.Add(1)
 			return confine.LocalNetworkGrant{}
 		}
 		if restrictPort.Load() {
@@ -659,34 +693,21 @@ func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
 
 	// Verify live listener responds to GET while granted.
 	addr := "127.0.0.1:" + strconv.Itoa(freePort)
-	client := &http.Client{Timeout: 1 * time.Second}
-	getReq, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+addr+"/", nil)
-	testutil.FailErr(t, "new GET request", err)
-	resp, err := client.Do(getReq)
-	testutil.FailErr(t, "GET active listener", err)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("active listener GET status = %d, want 200", resp.StatusCode)
-	}
+	requireClosed := observeFzfListener(t, addr)
 
 	// 3. Revoke live listen grant mid-session: idle listener shuts down automatically.
 	liveGranted.Store(false)
-	deadline := time.NewTimer(2 * time.Second)
-	defer deadline.Stop()
-	ticker := time.NewTicker(15 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		dialer := &net.Dialer{Timeout: 50 * time.Millisecond}
-		conn, dialErr := dialer.DialContext(context.Background(), "tcp", addr)
-		if dialErr != nil {
-			break
-		}
-		_ = conn.Close()
-		select {
-		case <-deadline.C:
-			t.Fatalf("timed out waiting for idle listener at %s to shut down after live revocation", addr)
-		case <-ticker.C:
-		}
+	// Settlement follows listener shutdown and PTY cleanup. A transient dial
+	// failure or a different process reclaiming the port cannot prove revocation.
+	code, stopped, err := bg.Lifecycle.Wait(t.Context(), tctx.Identity.SessionID, opened.ID)
+	testutil.FailErr(t, "wait for revoked terminal", err)
+	if stopped || code != 130 {
+		t.Fatalf("revoked terminal exited %d, stopped=%v", code, stopped)
+	}
+	// No requests are in flight. The first denied idle check must revoke the session.
+	requireClosed()
+	if got := denials.Load(); got != 1 {
+		t.Fatalf("idle listener observed %d denials, want revocation on the first", got)
 	}
 }
 
