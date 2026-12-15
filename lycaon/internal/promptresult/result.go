@@ -43,12 +43,13 @@ type OutputTruncatedOutcome struct {
 type EligibilityStatus string
 
 const (
-	EligibilityStatusUnspecified EligibilityStatus = ""
-	EligibilityStatusEligible    EligibilityStatus = "eligible"
-	EligibilityStatusBlocked     EligibilityStatus = "blocked"
-	EligibilityStatusSideReply   EligibilityStatus = "side_reply"
-	EligibilityStatusExempt      EligibilityStatus = "exempt"
-	EligibilityStatusUnknown     EligibilityStatus = "unknown"
+	EligibilityStatusUnspecified   EligibilityStatus = ""
+	EligibilityStatusEligible      EligibilityStatus = "eligible"
+	EligibilityStatusBlockedReport EligibilityStatus = "blocked_report"
+	EligibilityStatusBlocked       EligibilityStatus = "blocked"
+	EligibilityStatusSideReply     EligibilityStatus = "side_reply"
+	EligibilityStatusExempt        EligibilityStatus = "exempt"
+	EligibilityStatusUnknown       EligibilityStatus = "unknown"
 )
 
 // EligibilityDisposition is the versioned shared disposition carried from
@@ -83,6 +84,23 @@ func (d *EligibilityDisposition) AllowsOrdinaryCompletion() bool {
 	}
 	return d.Status == EligibilityStatusEligible || d.Status == EligibilityStatusExempt || d.Status == EligibilityStatusUnspecified
 }
+
+// AllowsBlockedReport reports whether this disposition permits publishing an
+// explicit host-verified blocked verification report while keeping ordinary
+// assignment completion false.
+func (d *EligibilityDisposition) AllowsBlockedReport() bool {
+	return d != nil && d.Status == EligibilityStatusBlockedReport
+}
+
+// CompletionBarrierMode selects which completion-barrier policy applies to a
+// turn commit. Ordinary completion is the zero-value default.
+type CompletionBarrierMode int
+
+const (
+	CompletionBarrierOrdinary CompletionBarrierMode = iota
+	CompletionBarrierBlockedReport
+	CompletionBarrierSideReply
+)
 
 // IsSideReply reports whether the reply is a separate informational answer to a
 // direct user turn while a prior assignment continues independently.

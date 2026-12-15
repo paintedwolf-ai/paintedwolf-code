@@ -111,7 +111,7 @@ func TestGatedCloseoutGetsOneActingRepairRound(t *testing.T) {
 				}
 				rejections := 0
 				if barrier {
-					deps.Closeout.AssertCompletion = func(context.Context, *api.Session) error {
+					deps.Closeout.AssertCompletion = func(context.Context, *api.Session, promptresult.CompletionBarrierMode) error {
 						if gateOpen {
 							rejections++
 							return refusal(rejections == 1)
@@ -208,7 +208,7 @@ func TestGatedCloseoutPathsSettleAsCloseoutBlocked(t *testing.T) {
 			}
 			rejections := 0
 			if path == "completion_barrier" {
-				deps.Closeout.AssertCompletion = func(context.Context, *api.Session) error {
+				deps.Closeout.AssertCompletion = func(context.Context, *api.Session, promptresult.CompletionBarrierMode) error {
 					rejections++
 					if rejections == 3 {
 						return guidance.NewRefusal("", "unreadable gate state").WithCause(guidance.ErrCloseoutStopped)

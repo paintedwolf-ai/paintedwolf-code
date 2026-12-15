@@ -149,7 +149,7 @@ func (m *Service) PlanCloseout(ctx context.Context, sess *api.Session, workersId
 // AssertCompletion also covers host-assembled and forced closeouts.
 // It requires a positive known worker reading; unknown reads never bypass
 // idle-only completion gates.
-func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session) error {
+func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode promptresult.CompletionBarrierMode) error {
 	if m == nil || sess == nil || sess.IsWorkerChild() {
 		return nil
 	}
@@ -160,6 +160,15 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session) error
 			cause = errors.Join(cause, decision.Inputs.Unknown)
 		}
 		return guidance.NewRefusal("", cause.Error()).WithCause(cause)
+	}
+	if decision.Status == promptresult.EligibilityStatusBlockedReport {
+		if mode != promptresult.CompletionBarrierBlockedReport {
+			cause := guidance.ErrCloseoutStopped
+			return guidance.NewRefusal(progressOpenBeforeCloseoutCode, cause.Error()).WithCause(cause)
+		}
+	} else if decision.Status == promptresult.EligibilityStatusBlocked && mode == promptresult.CompletionBarrierBlockedReport {
+		cause := guidance.ErrCloseoutStopped
+		return guidance.NewRefusal(decision.RemedyCode, cause.Error()).WithCause(cause)
 	}
 	if reject, blocked := m.PendingOverlays(ctx, sess, implState, false); blocked {
 		return reject

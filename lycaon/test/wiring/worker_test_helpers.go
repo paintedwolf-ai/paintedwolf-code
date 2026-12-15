@@ -11,10 +11,23 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// ObserveTurnWorkerRoster snapshots the session's live non-closed worker rounds
+// through workerops.Reader.SessionAffordances, matching how promptloop freezes
+// TurnWorkerRoster at turn compilation.
+func ObserveTurnWorkerRoster(t *testing.T, ctx context.Context, h *Harness, sessionID string) tools.TurnWorkerRoster {
+	t.Helper()
+	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
+	aff, err := h.Boards.WorkerReader().SessionAffordances(ctx, actor, workerops.AffordanceScope{})
+	testutil.FailErr(t, "observe turn worker roster", err)
+	return tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
+}
 
 // TaskToolArgs builds a bounded task charter and its write scope.
 func TaskToolArgs(agentType, goal string, writePaths ...string) map[string]any {
