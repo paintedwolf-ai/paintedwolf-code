@@ -257,3 +257,58 @@ func TestNilOutIgnoresMergesTakesAndWrites(t *testing.T) {
 		t.Fatalf("a nil value yielded %+v", taken)
 	}
 }
+
+func TestCommittedStageWriteScopeAndDetachment(t *testing.T) {
+	parent := &tools.ToolInvocationOut{}
+	parent.Facts.SourceNav.InvocationID = "program"
+	child := &tools.ToolInvocationOut{}
+	child.Facts.SourceNav.Reads = []guidance.SourceNavReadWindow{{Path: "private.go"}}
+	child.Facts.SourceNav.AreaReads = []guidance.SourceNavAreaRead{{Dir: "private"}}
+	parent.MergeChild(child, tools.MergeStageFailed)
+	if !parent.Facts.SourceNav.Empty() {
+		t.Fatal("a rejected stage exported private observations")
+	}
+	data := []byte("after")
+	child.RecordSourceWrite("stage", guidance.SourceNavCommittedWrite{Path: "landed.go", BeforeBytes: []byte{}, AfterBytes: data})
+	data[0] = 'x'
+	parent.MergeChild(child, tools.MergeStageFailed)
+	nav := parent.Facts.SourceNav
+	if nav.InvocationID != "program" || len(nav.Writes) != 1 || nav.Writes[0].BeforeBytes == nil || string(nav.Writes[0].AfterBytes) != "after" || len(nav.Reads)+len(nav.AreaReads) != 0 {
+		t.Fatalf("stage failure lost a landed write or leaked a private observation: %+v", nav)
+	}
+	parent.RecordFileEdit(api.FileEditSnapshot{Path: "landed.go", After: "after"})
+	taken := parent.TakeCommitted()
+	if len(taken.FileEdits) != 1 || !taken.Facts.SourceNav.Empty() || !parent.Facts.SourceNav.Empty() {
+		t.Fatal("partial program exposed intermediate advice or dropped a durable edit")
+	}
+	parent.MergeChild(child, tools.MergeStageOK)
+	if !parent.Facts.SourceNav.Empty() || !parent.TakeCommitted().Facts.SourceNav.Empty() {
+		t.Fatal("continued program revived incomplete advice")
+	}
+}
+
+func TestSourceWriteBoundsDiscardTheWholeChain(t *testing.T) {
+	for _, size := range []int{1, 128 << 10} {
+		for _, merge := range []bool{false, true} {
+			out := &tools.ToolInvocationOut{}
+			capacity := min(api.MaxFileEdits, api.MaxFileEditBytes/size)
+			for i := 0; i < capacity+2; i++ {
+				target := out
+				if merge {
+					target = &tools.ToolInvocationOut{}
+				}
+				target.RecordSourceWrite("id", guidance.SourceNavCommittedWrite{Path: "x", AfterBytes: make([]byte, size)})
+				if merge {
+					out.MergeChild(target, tools.MergeStageOK)
+				}
+				want := i + 1
+				if want > capacity {
+					want = 0
+				}
+				if got := len(out.Facts.SourceNav.Writes); got != want {
+					t.Fatalf("size %d merge %v step %d: retained %d want %d", size, merge, i, got, want)
+				}
+			}
+		}
+	}
+}
