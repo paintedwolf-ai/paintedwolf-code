@@ -885,3 +885,77 @@ func TestRecordSourceNavReadDeliveryExhaustedBudgetAndNoUnits(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	root := t.TempDir()
+	var md strings.Builder
+	md.WriteString("# Architecture\n\n## Overview\n")
+	for i := 0; i < 30; i++ {
+		md.WriteString("Details line.\n")
+	}
+	mdSrc := []byte(md.String())
+	testutil.FailErr(t, "write guide.md", os.WriteFile(filepath.Join(root, "guide.md"), mdSrc, 0o600))
+	for i := 0; i < 20; i++ {
+		testutil.FailErr(t, "write sibling", os.WriteFile(filepath.Join(root, fmt.Sprintf("sib_%02d.md", i)), []byte("# sib\n"), 0o600))
+	}
+
+	sum := sha256.Sum256(mdSrc)
+	pin := toolcontract.SourcePin{
+		SourceID:       "disk:r1/guide.md",
+		Revision:       "rev-md",
+		Representation: toolcontract.UTF8SourceBytes,
+		SHA256:         hex.EncodeToString(sum[:]),
+		EndByte:        int64(len(mdSrc)),
+	}
+	offset := bytes.Index(mdSrc, []byte("## Overview"))
+	delivered := []byte("## Overview\nDetails line.\nDetails line.\n")
+	mapping := toolcontract.StreamSourceMapping{
+		Source: pin, SourceStartByte: int64(offset), SourceEndByte: int64(offset + len(delivered)),
+		OutputStartByte: 0, OutputEndByte: int64(len(delivered)),
+	}
+	obs, err := evidence.ConfirmDeliveredSource("guide.md", pin, mdSrc, delivered, mapping, "resp-1", "del-md")
+	testutil.FailErr(t, "confirm delivered guide.md", err)
+
+	// Simulate a slow directory policy check (2ms per sibling × 20 siblings = 40ms > 25ms).
+	slowPolicyCtx := tools.WithAgentPolicy(ctx, func(pCtx context.Context, _ []agentpolicy.Target) error {
+		select {
+		case <-pCtx.Done():
+			return pCtx.Err()
+		case <-time.After(2 * time.Millisecond):
+			return nil
+		}
+	})
+
+	out := &tools.ToolInvocationOut{}
+	run := &programRun{
+		tc: tools.ToolContext{
+			Source: tools.InvocationSource{
+				Roots:        []projectroot.RootRef{{ID: "r1", Path: root}},
+				ActiveRootID: "r1",
+			},
+			Effects: tools.InvocationEffects{Out: out},
+		},
+	}
+
+	recordSourceNavReadDelivery(slowPolicyCtx, run, pin, mdSrc, obs)
+	if len(out.Facts.SourceNav.Reads) != 1 || out.Facts.SourceNav.Reads[0].ParsedUnits == nil {
+		t.Fatalf("expected structural ParsedUnits captured before slow directory scan, got %+v", out.Facts.SourceNav.Reads)
+	}
+	if len(out.Facts.SourceNav.AreaReads) != 0 {
+		t.Fatalf("expected slow lower-priority directory scan to time out cleanly, got %+v", out.Facts.SourceNav.AreaReads)
+	}
+
+	svc := sourcenav.NewService(nil, nil, nil)
+	cand, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
+		SessionID:   "s-prio",
+		TurnID:      "t1",
+		CallerID:    "coordinator",
+		Observation: out.Facts.SourceNav,
+	})
+	if !ok || !cand.HasNote() || cand.Note.Policy != sourcenav.PolicyReadContext {
+		t.Fatalf("expected SOURCE_READ_CONTEXT to survive slow directory scan, got ok=%v cand=%+v", ok, cand)
+	}
+}
