@@ -223,15 +223,6 @@ func (d *Directory) validLocked() bool {
 	}
 	return true
 }
-func (a *Area) validDirectory() bool {
-	d := a.directory
-	if d == nil {
-		return true
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.validLocked()
-}
 func (d *Directory) persisted() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.stored != nil }
 
 func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
@@ -270,7 +261,14 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 		}
 	}
 	d.holds++
-	return func() { d.mu.Lock(); d.holds--; d.mu.Unlock() }, nil
+	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.holds--
+		if d.closed && d.holds == 0 {
+			_ = d.releaseLocked()
+		}
+	}, nil
 }
 
 // Close is a nonblocking lifecycle barrier. A denied clear can retry after
@@ -281,19 +279,33 @@ func (d *Directory) Close() error {
 	if d.holds != 0 {
 		return ErrBusy
 	}
-	if d.closed {
+	d.closed = true
+	return d.releaseLocked()
+}
+
+// Retire rejects further work immediately. Existing leases keep their resources
+// until the last release. Only a successful Close permits removing backing files.
+func (d *Directory) Retire() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.closed = true
+	if d.holds != 0 {
 		return nil
 	}
-	d.closed = true
+	return d.releaseLocked()
+}
+
+func (d *Directory) releaseLocked() error {
+	var err error
 	if d.syntax != nil {
-		if err := d.syntax.Close(); err != nil {
-			return err
-		}
+		err = d.syntax.Close()
+		d.syntax = nil
 	}
 	if d.ledger != nil {
-		return d.ledger.db.Close()
+		err = errors.Join(err, d.ledger.db.Close())
+		d.ledger = nil
 	}
-	return nil
+	return err
 }
 
 // A missing ledger is only a fresh session if the private area is empty.

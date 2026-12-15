@@ -80,8 +80,15 @@ func New(registry Registry, ledger *Ledger, scope Scope) (*Area, error) {
 func (a *Area) Capture(ctx context.Context) (*Frame, error) {
 	var frame *Frame
 	err := a.registry.WithInventory(ctx, func(inv Inventory) error {
-		if inv.Scope != a.scope || !a.validDirectory() {
+		if inv.Scope != a.scope {
 			return ErrUnavailable
+		}
+		if a.directory != nil {
+			release, err := a.directory.pin(ctx, false)
+			if err != nil {
+				return err
+			}
+			defer release()
 		}
 		list, err := a.ledger.resolve(ctx, inv)
 
@@ -147,7 +154,7 @@ func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !f.area.validDirectory() || inv.Scope != f.area.scope || inv.Generation < f.epoch || (inv.Namespace != "" && inv.Namespace != f.namespace) || inv.occupied(f.namespace) {
+	if inv.Scope != f.area.scope || inv.Generation < f.epoch || (inv.Namespace != "" && inv.Namespace != f.namespace) || inv.occupied(f.namespace) {
 		return ErrUnavailable
 	}
 	current := make(map[string]Root, len(inv.Roots))
@@ -178,6 +185,11 @@ func (f *Frame) guard(ctx context.Context, inv Inventory, keys []string, publish
 		}
 	}
 	if d := f.area.directory; d != nil {
+		release, err := d.pin(ctx, false)
+		if err != nil {
+			return err
+		}
+		defer release()
 		if err := d.validateImages(keys); err != nil {
 			return err
 		}
