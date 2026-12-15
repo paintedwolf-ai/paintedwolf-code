@@ -130,6 +130,9 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		ending.settlement, ending.err = r.finish(e)
 		ending.finishedAt = e.ports.Clock.Now()
 		ending.personWait = e.waits.personWait(ending.finishedAt)
+		if ending.err == nil {
+			handoffBackgroundJobs(callCtx, r.Supervisor, r.DerivedWatches, e, &ending.settlement.outcome)
+		}
 		close(ending.done)
 	}()
 	for waiting := true; waiting; {
@@ -174,9 +177,6 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 	stateObservation(e.callTC, e.run.window.fact())
 	stateGitNoRepository(e)
 	stateGrepStops(e)
-	if ending.err == nil {
-		handoffBackgroundJobs(callCtx, r.Supervisor, r.DerivedWatches, e, &ending.settlement.outcome)
-	}
 	return ending.content()
 }
 
