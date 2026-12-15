@@ -1344,6 +1344,23 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		t.Fatalf("dispatched %d provider writes while credential scan still held, want 0", got)
 	}
 
+	assertCI04DuplicateStallCancelAndRetry(t, rootEntry, waitEv, lastCumulative, fakeClock, stalledCh, turnDone, coordCount, releaseAllWork, deps, sess)
+}
+
+func assertCI04DuplicateStallCancelAndRetry(
+	t *testing.T,
+	rootEntry *credentialRoot,
+	waitEv ci04WaitEnteredEvent,
+	lastCumulative uint64,
+	fakeClock *ci04FakeClock,
+	stalledCh <-chan observability.PrepStallSnapshot,
+	turnDone <-chan error,
+	coordCount *atomic.Int64,
+	releaseAllWork func(),
+	deps promptloop.PromptLoopDeps,
+	sess *api.Session,
+) {
+	t.Helper()
 	// Real work is now paused on stepGate. Duplicate cumulative progress (same count)
 	// must NOT reset the deadline: advancing 10s more (30s since last real batch)
 	// must surface a fresh stall!
