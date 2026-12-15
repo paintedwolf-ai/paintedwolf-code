@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -340,28 +341,43 @@ func TestDeclarationsBackgroundWarmCoalescing(t *testing.T) {
 	root := Root{ID: "r1", Path: rootDir}
 	writeDeclFile(t, rootDir, "bg.go", "DECL function BackgroundSym\n")
 
-	ext := &stubDeclExtractor{version: "test-v1"}
-	ctx := context.Background()
+	ctx := t.Context()
+	started := make(chan (<-chan struct{}), 1)
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
 
-	// Multiple concurrent WarmDeclarations calls coalesce cleanly.
-	cat.Trees.WarmDeclarations(ctx, "p1", root, FileScope{}, ext)
-	cat.Trees.WarmDeclarations(ctx, "p1", root, FileScope{}, ext)
-
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID: "p1",
-			Root:      root,
-			Extractor: ext,
-			WarmOnly:  true,
-		})
-		testutil.FailErr(t, "warm poll", err)
-		if !res.Incomplete && len(res.Rows) == 1 && res.Rows[0].Name == "BackgroundSym" {
-			return
+	parse := &stubDeclExtractor{version: "test-v1"}
+	ext := &stubDeclExtractor{version: parse.version}
+	var first sync.Once
+	ext.extract = func(run context.Context, path string, data []byte) declindex.DeclarationExtraction {
+		// The catalog has no broker. The manager cancels the worker context
+		// under the store lock after clearing the warming state.
+		first.Do(func() { started <- run.Done() })
+		select {
+		case <-release:
+			return parse.ExtractDeclarations(run, path, data)
+		case <-run.Done():
+			return declindex.DeclarationExtraction{Err: run.Err()}
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("background warm did not complete before deadline")
+	cat.Trees.WarmDeclarations(ctx, "p1", root, FileScope{}, ext)
+	done := testutil.Receive(t, "initial background extraction", started)
+	cat.Trees.WarmDeclarations(ctx, "p1", root, FileScope{}, ext)
+	q := DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext, WarmOnly: true}
+	pending, err := cat.Trees.EnumerateDeclarations(ctx, q)
+	testutil.FailErr(t, "warm while extracting", err)
+	if !pending.Incomplete || !slices.Contains(pending.IncompleteReasons, "warm_only_warming") || len(pending.Rows) != 0 || pending.FilesScanned != 0 {
+		t.Fatalf("warm query exposed in-flight work: %+v", pending)
+	}
+
+	unblock()
+	testutil.AwaitClosed(t, "background publication", done)
+	res, err := cat.Trees.EnumerateDeclarations(ctx, q)
+	testutil.FailErr(t, "completed warm", err)
+	if res.Incomplete || len(res.Rows) != 1 || res.Rows[0].Name != "BackgroundSym" || res.FilesScanned != 0 || ext.calls.Load() != 1 {
+		t.Fatalf("warm result = %+v, extractions = %d", res, ext.calls.Load())
+	}
 }
 
 func TestDeclarationsSubseqAbbreviationsUnicodeAndDraftOverlay(t *testing.T) {
