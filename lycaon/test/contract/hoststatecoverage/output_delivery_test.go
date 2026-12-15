@@ -110,9 +110,13 @@ func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn 
 		t.Fatalf("seed %+v path=%q handle=%q result=%q", seed, path, handle, wire)
 	}
 	if hasWindow {
+		caller := recall.Caller{SessionID: turn.Session, ProjectID: testdbseed.DefaultProjectID}
+		if seed.Worker {
+			caller.ParentSessionID = "coord"
+		}
 		start := 1
 		response, err := f.recall.Answer(ctx, recall.Request{Query: "handle:" + handle,
-			Caller: recall.Caller{SessionID: turn.Session, ProjectID: testdbseed.DefaultProjectID}, Window: &recall.WindowRequest{StartLine: &start}})
+			Caller: caller, Window: &recall.WindowRequest{StartLine: &start}})
 		contractcheck.FailErr(t, "resolve advertised advisory", err)
 		if response.Window == nil || response.Window.Status != recall.WindowStatusOK || response.Window.CaptureComplete != (seed.Catalog == "complete") {
 			t.Fatalf("seed %+v incorrect recalled coverage %+v", seed, response.Window)

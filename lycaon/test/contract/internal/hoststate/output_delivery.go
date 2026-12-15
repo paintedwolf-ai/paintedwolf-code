@@ -3,6 +3,7 @@ package hoststate
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -79,21 +80,29 @@ func ResolveOutputSeed(ctx context.Context, s OutputSeed, scratch, output string
 	if s.Record || s.Window {
 		offered = append(offered, "recall")
 	}
+	schemas := make(map[string]map[string]any, len(offered))
 	for _, name := range offered {
-		if auth.Schemas[name] == nil && auth.PostLoadSchemas[name] == nil {
-			return OutputTurn{}, fmt.Errorf("%s has no %s schema", turn.Agent, name)
+		if !slices.Contains(auth.Reader.Offered(), name) || auth.Reach.Status(name) != toolreach.Callable {
+			return OutputTurn{}, fmt.Errorf("%s cannot offer %s in %v", turn.Agent, name, auth.Reader.Offered())
 		}
+		schemas[name] = auth.Schemas[name]
 	}
-	props := map[string]any{}
-	if s.Record {
-		props["record"] = map[string]any{"type": "object"}
-	}
-	if s.Window {
-		props["query"] = map[string]any{"type": "string"}
-		props["window"] = map[string]any{"type": "object"}
+	if s.Record || s.Window {
+		stock, _ := schemas["recall"]["properties"].(map[string]any)
+		props := map[string]any{}
+		for name, allowed := range map[string]bool{"record": s.Record, "query": s.Window, "window": s.Window} {
+			if !allowed {
+				continue
+			}
+			if stock[name] == nil || !auth.Reach.AcceptsField("recall", name) {
+				return OutputTurn{}, fmt.Errorf("%s cannot request recall.%s", turn.Agent, name)
+			}
+			props[name] = stock[name]
+		}
+		schemas["recall"] = map[string]any{"type": "object", "properties": props}
 	}
 	turn.Reach = toolreach.Offered(offered).WithPrograms(auth.ProgramReach).
-		WithRecallViews(map[string]bool{"job.output": s.Record}).
-		WithSchemas(map[string]map[string]any{"recall": {"type": "object", "properties": props}})
+		WithRecallViews(map[string]bool{"job.output": s.Record && auth.Reach.RecallViewAllowed("job.output")}).
+		WithSchemas(schemas)
 	return turn, nil
 }
