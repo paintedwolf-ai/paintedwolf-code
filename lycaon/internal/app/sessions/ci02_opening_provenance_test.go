@@ -122,7 +122,7 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 	// Native watcher control: preserve the strict passes == 1 baseline whenever
 	// no qualifying root-scope structural watcher event arrives after the
 	// baseline cut. On Darwin, FSEvents can deliver a delayed pre-bind root
-	// structural event ({Path:".", Kind:WorktreeChangeStructure}) past the
+	// structural event ({Path:".", Kind:WorktreeChangeStructural}) past the
 	// baseline cut; only a correlated root-scope structural event justifies an
 	// additional full enumeration.
 	repochangetest.Acquire(t)
@@ -133,7 +133,7 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 	var evMu sync.Mutex
 	var sharedEvs []repochange.Event
 	t.Cleanup(repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if filepath.Clean(ev.ProjectDir) != filepath.Clean(root) {
+		if !sameCredentialRootDir(ev.ProjectDir, root) {
 			return
 		}
 		evMu.Lock()
@@ -180,7 +180,7 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 					continue
 				}
 				for _, ch := range ev.Changes {
-					if ch.Path == "." && ch.Kind == repochange.WorktreeChangeStructure {
+					if ch.Path == "." && ch.Kind == repochange.WorktreeChangeStructural {
 						correlatedRootStruct = true
 						break
 					}
