@@ -322,6 +322,31 @@ func (l *modelTurn) completeStream(
 	)
 }
 
+func (l *modelTurn) withPrepStallObserver(ctx context.Context, prepLease *activityLease, sessionID, turnID, attemptID, llmCallID string) context.Context {
+	logBaseCtx := context.WithoutCancel(ctx)
+	prepBaseCtx := observability.WithPrepStateObserver(ctx, func(st observability.PrepProgressState) {
+		prepLease.reportLocalPhase(st.MonitorID, st.StateSeq, mapPrepPhaseToLocalPhase(st.Phase), st.Stalled)
+	})
+	prepBaseCtx = observability.WithPrepStallObserver(prepBaseCtx, func(snap observability.PrepStallSnapshot) {
+		prepLease.reportLocalPhase(snap.MonitorID, snap.StateSeq, mapPrepPhaseToLocalPhase(snap.Phase), true)
+		slog.WarnContext(logBaseCtx, "local preparation stalled",
+			"session_id", sessionID, "turn_id", turnID, "attempt_id", attemptID, "call_id", llmCallID,
+			"phase", snap.Phase, "owner_job_seq", snap.OwnerJobSeq, "owner_call_id", snap.OwnerCallID,
+			"owner_role", snap.OwnerRole, "no_progress_ms", snap.NoProgressFor.Milliseconds(), "cancelable", snap.Cancel != nil)
+	})
+	if l.Deps.OnPrepStall != nil {
+		prepBaseCtx = observability.WithPrepStallObserver(prepBaseCtx, l.Deps.OnPrepStall)
+	}
+	return prepBaseCtx
+}
+
+func contextCauseOrErr(ctx context.Context) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	return ctx.Err()
+}
+
 func (l *modelTurn) completeStreamWithOverflowRetry(
 	ctx context.Context,
 	sess *api.Session,
@@ -349,20 +374,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	finishPreparing := prepLease.finish
 	defer finishPreparing()
 	preparationStarted := time.Now()
-	logBaseCtx := context.WithoutCancel(ctx)
-	prepBaseCtx := observability.WithPrepStateObserver(ctx, func(st observability.PrepProgressState) {
-		prepLease.reportLocalPhase(st.MonitorID, st.StateSeq, mapPrepPhaseToLocalPhase(st.Phase), st.Stalled)
-	})
-	prepBaseCtx = observability.WithPrepStallObserver(prepBaseCtx, func(snap observability.PrepStallSnapshot) {
-		prepLease.reportLocalPhase(snap.MonitorID, snap.StateSeq, mapPrepPhaseToLocalPhase(snap.Phase), true)
-		slog.WarnContext(logBaseCtx, "local preparation stalled",
-			"session_id", sessionID, "turn_id", turnID, "attempt_id", attemptID, "call_id", llmCallID,
-			"phase", snap.Phase, "owner_job_seq", snap.OwnerJobSeq, "owner_call_id", snap.OwnerCallID,
-			"owner_role", snap.OwnerRole, "no_progress_ms", snap.NoProgressFor.Milliseconds(), "cancelable", snap.Cancel != nil)
-	})
-	if l.Deps.OnPrepStall != nil {
-		prepBaseCtx = observability.WithPrepStallObserver(prepBaseCtx, l.Deps.OnPrepStall)
-	}
+	prepBaseCtx := l.withPrepStallObserver(ctx, prepLease, sessionID, turnID, attemptID, llmCallID)
 	prepCtx, prepMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, "turn_preparation", l.Deps.PrepClock)
 	prepLease.advanceMonitor(prepMon.ID(), api.ActivityLocalPhaseTurnPreparation)
 	prepCtx, prepSpan := observability.BeginBlockingPhase(prepCtx, "turn_preparation", nil)
@@ -370,11 +382,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	turn, err := l.buildTurnRequest(prepCtx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
 	prepMon.Stop()
 	if prepCtx.Err() != nil {
-		if cause := context.Cause(prepCtx); cause != nil {
-			err = cause
-		} else {
-			err = prepCtx.Err()
-		}
+		err = contextCauseOrErr(prepCtx)
 	}
 	prepSpan.End(err)
 	_, prepStalled := observability.AsLocalPreparationStalled(err)
@@ -449,10 +457,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	gateMon.Stop()
 	if !dispatched.Load() && gateCtx.Err() != nil {
 		suppressCallFailed = true
-		if cause := context.Cause(gateCtx); cause != nil {
-			return nil, nil, cause
-		}
-		return nil, nil, gateCtx.Err()
+		return nil, nil, contextCauseOrErr(gateCtx)
 	}
 	callProvider, callModel = collected.providerID, collected.model
 	trainingcapture.Observe(ctx, collected.completion, collectErr != nil, callProvider, callModel)

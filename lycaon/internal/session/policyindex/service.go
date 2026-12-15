@@ -158,7 +158,7 @@ func (m *Service) lifecycleCtxLocked() context.Context {
 	return m.lifeCtx
 }
 
-func (m *Service) startOrJoinBuild(ctx context.Context, sessionID, workspacePath string) (*policyIndexBuild, bool) {
+func (m *Service) startOrJoinBuild(caller observability.CallIdentity, sessionID, workspacePath string) (*policyIndexBuild, bool) {
 	rootHash := observability.OpaqueRootHash(workspacePath)
 	m.buildMu.Lock()
 	if m.closed {
@@ -187,7 +187,6 @@ func (m *Service) startOrJoinBuild(ctx context.Context, sessionID, workspacePath
 		}
 		delete(m.inflight, sessionID)
 	}
-	caller := observability.CallIdentityFromContext(ctx)
 	buildBase := observability.WithCallIdentity(m.lifecycleCtxLocked(), caller)
 	buildCtx, cancel := context.WithCancel(buildBase)
 	b := &policyIndexBuild{
@@ -258,7 +257,7 @@ func (m *Service) scheduleWarm(ctx context.Context, sessionID, workspacePath str
 	if _, ok := m.publishedState(sessionID, workspacePath); ok {
 		return
 	}
-	_, _ = m.startOrJoinBuild(ctx, sessionID, workspacePath)
+	_, _ = m.startOrJoinBuild(observability.CallIdentityFromContext(ctx), sessionID, workspacePath)
 }
 
 func (m *Service) publishedState(sessionID, workspacePath string) (*governance.AgentsMDSessionState, bool) {
@@ -285,7 +284,7 @@ func (m *Service) ensureState(ctx context.Context, sessionID, workspacePath stri
 		return &governance.AgentsMDSessionState{}
 	}
 	rootHash := observability.OpaqueRootHash(workspacePath)
-	b, joining := m.startOrJoinBuild(ctx, sessionID, workspacePath)
+	b, joining := m.startOrJoinBuild(observability.CallIdentityFromContext(ctx), sessionID, workspacePath)
 	waitMode := "owner"
 	if joining {
 		waitMode = "waiter"
