@@ -358,6 +358,18 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	// waiter barrier so we synchronize on this exact caller ("call-rot") blocking
 	// inside credentialIndex.await on r1 before asserting zero stale HTTP dispatch
 	// and releasing delivery.
+	assertCI06DelayedSendRedactsRotatedSecret(t, files, rotatedSecret, sendEnteredInternalWait, credNotifyDone, releaseCred)
+}
+
+func assertCI06DelayedSendRedactsRotatedSecret(
+	t *testing.T,
+	files *credentialFiles,
+	rotatedSecret string,
+	sendEnteredInternalWait <-chan struct{},
+	credNotifyDone <-chan struct{},
+	releaseCred func(),
+) {
+	t.Helper()
 	var bodyMu sync.Mutex
 	var bodies []string
 	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, func(body string) {
