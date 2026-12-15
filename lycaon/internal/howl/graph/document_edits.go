@@ -58,7 +58,7 @@ func (q *selection) editLabel(b binding, old, name string) bool {
 	if raw == old {
 		return q.edit(d, i, old, name, b.id())
 	}
-	offset := 0
+	var offset int
 	switch {
 	case d.file.Lang == "xml" && raw == "xmlns:"+old:
 		offset = len("xmlns:")

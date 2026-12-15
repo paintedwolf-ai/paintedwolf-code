@@ -232,7 +232,7 @@ func (g gaps) relevant(path string, scope Scope, cols map[string]bool) string {
 		}
 		id, _ := d[7].(string)
 		site := g.sites[id]
-		if site == nil || site[3] != path {
+		if len(site) < 8 || site[3] != path {
 			return d[0].(string)
 		}
 		if scope.CallerID != "" && site[1] != nil && site[1] != scope.CallerID {

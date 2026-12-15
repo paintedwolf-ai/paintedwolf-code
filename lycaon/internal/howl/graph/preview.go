@@ -95,7 +95,7 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		return refusal("incomplete_inventory")
 	}
 	before := NewSourceWithBudget(s.cache, overlay{View: s.view, files: s.inventory}, s.parser, s.transient)
-	defer before.Close()
+	defer func() { _ = before.Close() }()
 	required := []string{"calls", "imports"}
 	for _, f := range s.inventory {
 		if providers[f.Lang].scope == structural {
@@ -143,7 +143,7 @@ func (s *Source) Preview(ctx context.Context, in relation.Intent) (relation.Prev
 		return refusal("overlapping_or_stale")
 	}
 	after := NewSourceWithBudget(s.cache, staged, s.parser, s.transient)
-	defer after.Close()
+	defer func() { _ = after.Close() }()
 	if _, err := after.Load(ctx, required); err != nil {
 		return relation.Preview{}, err
 	}

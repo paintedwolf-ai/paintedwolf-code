@@ -43,7 +43,7 @@ func (o *Object) constraints(ctx context.Context, c *sql.Conn) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var prior string
 	for rows.Next() {
 		var name string

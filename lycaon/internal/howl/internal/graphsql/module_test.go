@@ -109,26 +109,32 @@ func TestConstraintParity(t *testing.T) {
 			dest   *[]int
 		}{{"SELECT id FROM ordinary WHERE ", &want}, {"SELECT rowid FROM files WHERE ", &actual}} {
 			m.work.Visited = 0
-			rows, err := c.QueryContext(t.Context(), q.prefix+test.filter+" ORDER BY 1", test.v)
-			if err != nil {
-				t.Fatalf("filter %q: %v", test.filter, err)
-			}
-			for rows.Next() {
-				var id int
-				if err := rows.Scan(&id); err != nil {
-					t.Fatalf("read: %v", err)
-				}
-				*q.dest = append(*q.dest, id)
-			}
-			if err := rows.Err(); err != nil {
-				t.Fatalf("scan: %v", err)
-			}
-			rows.Close()
+			*q.dest = matchingIDs(t, c, q.prefix+test.filter+" ORDER BY 1", test.v)
 		}
 		if !reflect.DeepEqual(actual, want) || m.Work().Visited > test.max {
 			t.Errorf("%s (%v) got %v want %v visits %d", test.filter, test.v, actual, want, m.Work().Visited)
 		}
 	}
+}
+func matchingIDs(t *testing.T, c *sql.Conn, query string, value any) []int {
+	t.Helper()
+	var ids []int
+	rows, err := c.QueryContext(t.Context(), query, value)
+	if err != nil {
+		t.Fatalf("filter %q: %v", query, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	return ids
 }
 func TestScopeAndGeneration(t *testing.T) {
 	f := &fixture{Snapshot: relation.Snapshot{ID: "1", Tables: map[string][][]driver.Value{"files": {}, "nodes": {}}}}

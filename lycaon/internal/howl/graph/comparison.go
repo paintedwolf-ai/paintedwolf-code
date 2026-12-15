@@ -43,10 +43,10 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 	base := NewSourceWithBudget(s.cache, view, s.parser, s.transient)
 	snapshot, err := base.Load(ctx, []string{"calls", "returns"})
 	if err != nil {
-		base.Close()
+		_ = base.Close()
 		return err
 	}
-	s.releases = append(s.releases, func() { base.Close() })
+	s.releases = append(s.releases, func() { _ = base.Close() })
 	out["base_calls"] = snapshot.Tables["calls"]
 	for _, a := range []*analysis{base.live, s.live} {
 		for _, d := range a.docs {

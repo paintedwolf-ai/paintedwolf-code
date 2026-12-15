@@ -15,30 +15,30 @@ type Stream struct{ hash.Hash }
 func (d Stream) Word(v uint64) {
 	var b [8]byte
 	binary.LittleEndian.PutUint64(b[:], v)
-	d.Write(b[:])
+	_, _ = d.Write(b[:])
 }
 func (d Stream) Scan(src any) error {
 	switch v := src.(type) {
 	case nil:
-		d.Write([]byte{'n'})
+		_, _ = d.Write([]byte{'n'})
 	case int64:
-		d.Write([]byte{'i'})
-		d.Word(uint64(v))
+		_, _ = d.Write([]byte{'i'})
+		return binary.Write(d, binary.LittleEndian, v)
 	case float64:
-		d.Write([]byte{'f'})
+		_, _ = d.Write([]byte{'f'})
 		d.Word(math.Float64bits(v))
 	case string:
-		d.Write([]byte{'s'})
+		_, _ = d.Write([]byte{'s'})
 		d.Word(uint64(len(v)))
 		for len(v) > 0 {
 			n := min(32768, len(v))
-			d.Write([]byte(v[:n]))
+			_, _ = d.Write([]byte(v[:n]))
 			v = v[n:]
 		}
 	case []byte:
-		d.Write([]byte{'b'})
+		_, _ = d.Write([]byte{'b'})
 		d.Word(uint64(len(v)))
-		d.Write(v)
+		_, _ = d.Write(v)
 	default:
 		return errors.New("unexpected SQL type")
 	}

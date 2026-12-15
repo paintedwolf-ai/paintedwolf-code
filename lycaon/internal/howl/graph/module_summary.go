@@ -137,6 +137,10 @@ func (s *Source) readSummary(ctx context.Context, k key) (*entry, error) {
 	if err != nil {
 		return nil, err
 	}
+	nodes, size := m.nodes, m.file.Size
+	if nodes < 0 || size < 0 {
+		return nil, ErrLimit
+	}
 	release, err := c.reserve(ctx, k.root, m.bytes(), c.memory.external)
 	if err != nil {
 		return nil, err
@@ -147,8 +151,8 @@ func (s *Source) readSummary(ctx context.Context, k key) (*entry, error) {
 		release()
 		return nil, ErrRevoked
 	}
-	c.stats.SyntaxVisited += uint64(m.nodes)
-	c.stats.InputBytes += uint64(m.file.Size)
+	c.stats.SyntaxVisited += uint64(nodes)
+	c.stats.InputBytes += uint64(size)
 	c.stats.ModuleMisses++
 	if el := c.modules[k]; el != nil {
 		release()

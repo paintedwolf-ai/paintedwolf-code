@@ -118,28 +118,30 @@ func TestDriverCancellation(t *testing.T) {
 			t.Fatalf("open cancellation control: %v", err)
 		}
 		t.Cleanup(func() { c.Close(); db.Close(); d.ReleasePrivateModules() })
-		ctx, cancel := context.WithCancel(t.Context())
-		rows, err := c.QueryContext(ctx, series+"SELECT i FROM seq")
-		if err != nil {
-			cancel()
-			t.Fatalf("open stream: %v", err)
-		}
-		if !rows.Next() {
-			cancel()
-			rows.Close()
-			t.Fatal("no rows before cancel")
-		}
-		cancel()
-		select {
-		case <-closed:
-		case <-t.Context().Done():
-			t.Fatal("query was not released")
-		}
-		if rows.Next() || !errors.Is(rows.Err(), context.Canceled) {
-			t.Errorf("cancel: %v", rows.Err())
-		}
-		rows.Close()
+		cancelStream(t, c, closed)
 		checkUnmetered(t, c)
+	}
+}
+func cancelStream(t *testing.T, c *sql.Conn, closed <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rows, err := c.QueryContext(ctx, series+"SELECT i FROM seq")
+	if err != nil {
+		t.Fatalf("open stream: %v", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatal("no rows before cancel")
+	}
+	cancel()
+	select {
+	case <-closed:
+	case <-t.Context().Done():
+		t.Fatal("query was not released")
+	}
+	if rows.Next() || !errors.Is(rows.Err(), context.Canceled) {
+		t.Errorf("cancel: %v", rows.Err())
 	}
 }
 func TestStatementTail(t *testing.T) {

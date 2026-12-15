@@ -55,7 +55,7 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 		return relation.Snapshot{}, err
 	}
 	var files []File
-	partial := false
+	var partial bool
 	if narrow && !s.loaded {
 		var err error
 		files, err = view.FilesAt(ctx, path)
@@ -73,7 +73,7 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 		}
 	}
 	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial}, s.parser, s.transient)
-	s.releases = append(s.releases, func() { subset.Close() })
+	s.releases = append(s.releases, func() { _ = subset.Close() })
 	result, err := subset.Load(ctx, tables)
 	if err != nil {
 		return relation.Snapshot{}, err

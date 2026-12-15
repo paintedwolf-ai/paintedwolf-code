@@ -98,8 +98,8 @@ func inspect() ([]Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
-	defer c.Close()
+	defer func() { _ = db.Close() }()
+	defer func() { _ = c.Close() }()
 	if _, err = c.ExecContext(ctx, ddl); err != nil {
 		return nil, fmt.Errorf("compile reference schema: %w", err)
 	}
@@ -114,11 +114,22 @@ func inspect() ([]Object, error) {
 	return out, nil
 }
 func readObjects(ctx context.Context, c *sql.Conn, namespace string) ([]Object, error) {
-	rows, err := c.QueryContext(ctx, "SELECT type,name,tbl_name,sql FROM "+namespace+".sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid")
+	const fields = "SELECT type,name,tbl_name,sql FROM "
+	const visible = ".sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid"
+	var query string
+	switch namespace {
+	case "main":
+		query = fields + "main" + visible
+	case "howl":
+		query = fields + "howl" + visible
+	default:
+		return nil, fmt.Errorf("unexpected schema %q", namespace)
+	}
+	rows, err := c.QueryContext(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []Object
 	for rows.Next() {
 		var obj Object
@@ -167,7 +178,7 @@ func columns(ctx context.Context, c *sql.Conn, namespace, table string) ([]Colum
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var cols []Column
 	for rows.Next() {
 		var col Column

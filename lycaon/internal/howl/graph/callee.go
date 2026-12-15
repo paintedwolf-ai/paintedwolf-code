@@ -44,8 +44,12 @@ func (s *Source) moduleInventory(ctx context.Context) error {
 	for _, gap := range v.omissions {
 		v.modules[moduleName(gap.file)] = nil
 	}
+	visited := v.visited
+	if visited < 0 {
+		return ErrLimit
+	}
 	s.cache.mu.Lock()
-	s.cache.stats.GraphVisited += uint64(v.visited)
+	s.cache.stats.GraphVisited += uint64(visited)
 	s.cache.mu.Unlock()
 	s.compact = v
 	return nil

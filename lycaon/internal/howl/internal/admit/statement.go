@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
@@ -64,11 +65,11 @@ func (a Policy) readOnlyViolation(v Action) bool {
 	if db == "temp" || db == "" || db == "main" && !a.ReadOnly {
 		return false
 	}
-	switch v.Code {
-	case sqlite.AuthAlterTable, sqlite.AuthCreateIndex, sqlite.AuthDropIndex, sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete, sqlite.AuthCreateTable, sqlite.AuthDropTable, sqlite.AuthCreateView, sqlite.AuthDropView:
-		return true
-	}
-	return false
+	return slices.Contains([]sqlite.AuthorizerActionCode{
+		sqlite.AuthAlterTable, sqlite.AuthCreateIndex, sqlite.AuthDropIndex,
+		sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete,
+		sqlite.AuthCreateTable, sqlite.AuthDropTable, sqlite.AuthCreateView, sqlite.AuthDropView,
+	}, v.Code)
 }
 
 type Policy struct {
@@ -199,15 +200,13 @@ func (a Policy) record(p *Plan, v Action) bool {
 	db, x, y := Fold(v.Database), Fold(v.X), Fold(v.Y)
 	o := Object{db, x}
 	if a.metadata {
-		switch v.Code {
-		case sqlite.AuthSelect:
+		if v.Code == sqlite.AuthSelect {
 			return v.Origin == ""
-		case sqlite.AuthRead:
-			return v.Origin == "" && (db == "temp" || db == "") && x == "howl_metadata"
-		case sqlite.AuthFunction:
-			return allowedFunction(y, false)
 		}
-		return false
+		if v.Code == sqlite.AuthRead {
+			return v.Origin == "" && (db == "temp" || db == "") && x == "howl_metadata"
+		}
+		return v.Code == sqlite.AuthFunction && allowedFunction(y, false)
 	}
 	switch v.Code {
 	case sqlite.AuthSelect, sqlite.AuthRecursive:

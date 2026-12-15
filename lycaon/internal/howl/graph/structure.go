@@ -271,8 +271,7 @@ func (d *document) pointer(i int) string {
 	if parent == 0 {
 		prefix = ""
 	}
-	switch d.nodes[i].Kind {
-	case "pair":
+	if d.nodes[i].Kind == "pair" {
 		var key string
 		if err := json.Unmarshal([]byte(d.raw(d.field(i, "key"))), &key); err != nil {
 			d.gap(i, "nodes", "invalid_key")

@@ -24,7 +24,7 @@ func Open(ctx context.Context, d *sqlite.Driver, path string) (*sql.DB, *sql.Con
 	db.SetMaxIdleConns(0)
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, nil, err
 	}
 	return db, conn, nil
