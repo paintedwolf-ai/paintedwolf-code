@@ -484,9 +484,8 @@ func (l *Waits) resolveIneligibleTurnComplete(
 		// with no live worker, lease, or pending wake owning the next turn.
 		if l.Nudges != nil && !l.Nudges.HasPendingLoopWakes(sessionID) &&
 			!hasLiveWorkerDependency(elig) && !facts.HasLiveDependency &&
-			hasActionableRemainingWork(facts, elig) &&
-			l.Nudges.canAdmitHostContinuation(ctx, sessionID) {
-			l.Nudges.scheduleSettlementContinuation(ctx, sessionID, facts, elig)
+			hasActionableRemainingWork(facts, elig) {
+			l.scheduleContinuationOrRetry(ctx, sessionID, facts, elig)
 		}
 		return UserTurnSettled
 	}
@@ -501,38 +500,68 @@ func (l *Waits) resolveIneligibleTurnComplete(
 	// Transient or persistent read failure: schedule bounded infrastructure
 	// recovery instead of fabricating idle or silently stalling.
 	if readErr != nil || !elig.Known || facts.ProgressReadUnknown {
-		if l.Nudges != nil && !l.Nudges.HasPendingLoopWakes(sessionID) &&
-			(l.Nudges.canAdmitHostContinuation(ctx, sessionID) || l.Nudges.loopDeps().OnReadRecoveryExhausted != nil) {
-			cause := readErr
-			if cause == nil && elig.Unknown != nil {
-				cause = elig.Unknown
+		if l.Nudges != nil && !l.Nudges.HasPendingLoopWakes(sessionID) {
+			status, _ := l.Nudges.hostContinuationStatus(ctx, sessionID)
+			if status == hostContinuationAdmissible || status == hostContinuationLookupError || l.Nudges.loopDeps().OnReadRecoveryExhausted != nil {
+				cause := readErr
+				if cause == nil && elig.Unknown != nil {
+					cause = elig.Unknown
+				}
+				if cause == nil {
+					cause = fmt.Errorf("settlement state read unknown")
+				}
+				l.Nudges.deferForReadRetry(ctx, sessionID, pendingLoopWake{
+					wake:                   anchor.LoopWake,
+					inform:                 anchor.LoopWake,
+					runID:                  facts.RunID,
+					postTurnDrain:          true,
+					settlementContinuation: true,
+				}, cause)
+			} else if status == hostContinuationDenied {
+				return UserTurnSettled
 			}
-			if cause == nil {
-				cause = fmt.Errorf("settlement state read unknown")
-			}
-			l.Nudges.deferForReadRetry(ctx, sessionID, pendingLoopWake{
-				wake:          anchor.LoopWake,
-				inform:        anchor.LoopWake,
-				runID:         facts.RunID,
-				postTurnDrain: true,
-			}, cause)
 		}
 		return UserTurnContinues
 	}
 	// When no live worker/lease/hold owns the next wake but actionable work
-	// remains (e.g. open required progress, unaccounted outcome, unresolved
-	// overlay, or asking decision), schedule a bounded continuation turn so the
-	// coordinator never stalls silently.
+	// remains, schedule a bounded continuation turn; settle if admission denies
+	// host continuation for this session.
 	if l.Nudges != nil && !l.Nudges.HasPendingLoopWakes(sessionID) &&
 		!hasLiveWorkerDependency(elig) && !facts.HasLiveDependency &&
 		!facts.CloseoutBlocked && !facts.ForcedCloseout &&
-		hasActionableRemainingWork(facts, elig) &&
-		l.Nudges.canAdmitHostContinuation(ctx, sessionID) {
+		hasActionableRemainingWork(facts, elig) {
+		return l.scheduleContinuationOrRetry(ctx, sessionID, facts, elig)
+	}
+	return UserTurnContinues
+}
+
+func (l *Waits) scheduleContinuationOrRetry(
+	ctx context.Context,
+	sessionID string,
+	facts TurnSettlementFacts,
+	elig workeroutcomes.EligibilityInputs,
+) UserTurnContinuation {
+	status, err := l.Nudges.hostContinuationStatus(ctx, sessionID)
+	switch status {
+	case hostContinuationAdmissible:
 		if !l.Nudges.scheduleSettlementContinuation(ctx, sessionID, facts, elig) {
 			return UserTurnSettled
 		}
+		return UserTurnContinues
+	case hostContinuationLookupError:
+		l.Nudges.deferForReadRetry(ctx, sessionID, pendingLoopWake{
+			wake:                   anchor.LoopWake,
+			inform:                 anchor.LoopWake,
+			runID:                  facts.RunID,
+			postTurnDrain:          true,
+			settlementContinuation: true,
+		}, err)
+		return UserTurnContinues
+	case hostContinuationDenied:
+		return UserTurnSettled
+	default:
+		return UserTurnContinues
 	}
-	return UserTurnContinues
 }
 
 func (l *Waits) installIdleAfterHostSleep(
@@ -628,8 +657,8 @@ func (l *Waits) drainAfterIdleRace(ctx context.Context, sessionID string, facts 
 		l.Nudges.flushDeferredNudges(ctx, sessionID)
 		if l.Nudges.HasPendingLoopWakes(sessionID) {
 			l.Nudges.schedulePendingDrain(ctx, sessionID, true)
-		} else if l.Nudges.canAdmitHostContinuation(ctx, sessionID) {
-			l.Nudges.scheduleSettlementContinuation(ctx, sessionID, facts, elig)
+		} else {
+			l.scheduleContinuationOrRetry(ctx, sessionID, facts, elig)
 		}
 	}
 }
