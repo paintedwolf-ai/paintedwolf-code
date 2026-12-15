@@ -3,6 +3,8 @@ package sourcecatalog
 import (
 	"context"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -192,4 +194,54 @@ func TestPeekIndexStatusNeverJoinsBoardContention(t *testing.T) {
 	if count() != before {
 		t.Fatalf("board status joined %d lock waits", count()-before)
 	}
+}
+
+func TestPeekIndexStatusRevokesEqualEpochAfterPhysicalRebind(t *testing.T) {
+	dir := t.TempDir()
+	original, other := filepath.Join(dir, "root"), filepath.Join(dir, "other")
+	testutil.FailErr(t, "original", os.Mkdir(original, 0700))
+	testutil.FailErr(t, "other", os.Mkdir(other, 0700))
+	root := Root{ID: "r", Path: original}
+	store := &indexStore{storeCore: storeCore{root: root, instance: 10}}
+	c := &TreeStores{trees: map[string]projectionStore{"index\x00" + rootKey("project", root): store}}
+	originalEpoch := store.captureEpochLocked()
+	if otherEpoch := repochange.CurrentEpoch(other); otherEpoch != originalEpoch {
+		t.Fatalf("fixture requires matching initial epochs, got %v and %v", otherEpoch, originalEpoch)
+	}
+	check := func(refreshing bool) {
+		t.Helper()
+		status, ok := c.PeekIndexStatus(t.Context(), "project", root)
+		if !ok || status.Refreshing != refreshing {
+			t.Fatalf("want refreshing=%t, got %+v,%t", refreshing, status, ok)
+		}
+	}
+	publish := func(revision uint64) {
+		if revision > 1 {
+			if full, changed := store.takeWork(originalEpoch); !full || len(changed) != 0 {
+				t.Fatalf("rebind did not schedule a full walk: full=%t changed=%v", full, changed)
+			}
+		}
+		store.publishFinalLocked(TreeStatus{State: StateReady, Complete: true, Revision: revision, ValidatedAt: time.Now()}, originalEpoch)
+		check(false)
+	}
+	publish(1)
+	saved := filepath.Join(dir, "saved")
+	testutil.FailErr(t, "move original", os.Rename(original, saved))
+	testutil.FailErr(t, "replace with alias", os.Symlink(other, original))
+	c.observeTreeEpoch(original)
+	check(true)
+	// Late settlement of a pass that opened the original cannot acknowledge
+	// work requested for a replacement with the same epoch number.
+	store.publishFinalLocked(store.status, originalEpoch)
+	check(true)
+	publish(2)
+	testutil.FailErr(t, "remove alias", os.Remove(original))
+	testutil.FailErr(t, "restore original", os.Rename(saved, original))
+	store.settleEpoch(originalEpoch)
+	check(true)
+	publish(3)
+	repochange.Advance(other)
+	check(false)
+	repochange.Advance(original)
+	check(true)
 }

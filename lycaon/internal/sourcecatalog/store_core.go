@@ -331,14 +331,13 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 		}
 		core.mu.Lock()
 	}
-	epoch, probe := repochange.CaptureEpoch(core.root.Path)
-	core.epochProbe = probe
+	epoch := core.captureEpochLocked()
 	touch := func() {}
 	if core.status.State == StateReady {
 		touch = core.touchLocked(time.Now())
 	}
 	// A settled pass still running its tail picks up the request before it exits.
-	if !core.publishingLocked() && core.status.State == StateReady && !repochange.EpochCurrent(core.root.Path, core.epoch) && len(core.dirty) == 0 {
+	if !core.publishingLocked() && core.status.State == StateReady && epoch != core.epoch && len(core.dirty) == 0 {
 		core.full = true
 	}
 	// Incomplete watcher coverage requires periodic reconciliation.
@@ -462,14 +461,31 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 	}
 }
 
+// captureEpochLocked runs on opens, publication and watch dispatch. Path
+// resolution belongs here, never in a foreground peek. Two physical roots
+// can have the same numeric epoch. A rebind requires a full reconciliation
+// even if it switches back before the next walk.
+func (s *storeCore) captureEpochLocked() repochange.Epoch {
+	epoch, probe := repochange.CaptureEpoch(s.root.Path)
+	if s.epochProbe != (repochange.EpochProbe{}) && s.epochProbe != probe {
+		s.full = true
+		s.dirty = nil
+		s.observed, s.swept = repochange.Epoch{}, repochange.Epoch{}
+		s.coverageChecked = time.Time{}
+	}
+	s.epochProbe = probe
+	return epoch
+}
+
 // settleEpoch records the epoch a completed pass observed, and asks for another
 // pass when a write overtook it.
 func (s *storeCore) settleEpoch(epoch repochange.Epoch) {
 	s.epoch = epoch
-	if repochange.EpochCurrent(s.root.Path, epoch) || len(s.dirty) > 0 {
+	current := s.captureEpochLocked()
+	if current == epoch || len(s.dirty) > 0 {
 		return
 	}
-	if repochange.EpochCurrent(s.root.Path, s.observed) {
+	if current == s.observed {
 		s.epoch = s.observed
 		return
 	}
@@ -512,7 +528,7 @@ func (c *TreeStores) invalidateTrees(rootPath string, paths []string, through re
 			changed = filtered
 		}
 		core.mu.Lock()
-		core.observed = repochange.CurrentEpoch(core.root.Path)
+		core.observed = core.captureEpochLocked()
 		swept := len(changed) == 0 && core.sweptThrough(rootPath, through)
 		if index, ok := s.(*indexStore); ok && !swept {
 			index.invalidateObservationsLocked(changed)
@@ -546,7 +562,7 @@ func (c *TreeStores) observeTreeEpoch(rootPath string) {
 			continue
 		}
 		core.mu.Lock()
-		core.observed = repochange.CurrentEpoch(core.root.Path)
+		core.observed = core.captureEpochLocked()
 		if !core.publishingLocked() && !core.full && len(core.dirty) == 0 {
 			core.epoch = core.observed
 		}
