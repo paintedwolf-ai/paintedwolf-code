@@ -195,7 +195,7 @@ func TestDatabaseLifecycleSurvivesReadOnlyRestart(t *testing.T) {
 	}), scope); err == nil {
 		t.Fatal("corruption allowed retarget")
 	}
-	testutil.FailErr(t, "remove session lifecycle metadata", r.ReleaseDatabaseNamespace("abcdefghij"))
+	testutil.FailErr(t, "remove session lifecycle metadata", r.ReleaseDatabaseNamespace(t.Context(), "abcdefghij"))
 	if countRows() != 0 {
 		t.Fatal("retired metadata retained")
 	}

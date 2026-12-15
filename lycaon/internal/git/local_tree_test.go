@@ -24,41 +24,43 @@ func TestLocalTreeReadsOnlySelectedHistoricalFiles(t *testing.T) {
 	testutil.FailErr(t, "symlink fixture", os.Symlink("a.py", filepath.Join(root, "b.py")))
 	gittest.CommitAll(t, root, "base")
 	head := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD"))
-	for _, packed := range []bool{false, true} {
-		if packed {
-			gittest.Run(t, root, "gc", "--prune=now")
-		}
-		tree, err := git.OpenLocalTree(root, 1<<20)
-		testutil.FailErr(t, "read HEAD", err)
-		defer tree.Close()
-		write("a.py", "edited")
-		if !tree.Current() || tree.Revision() != head {
-			t.Fatal("worktree edit changed pinned revision")
-		}
-		keep := func(name string, dir bool) bool { return name != "hidden.py" }
-		count := 0
-		err = tree.Walk(t.Context(), 10, keep, func(name string, raw []byte) error {
-			if name != "a.py" || string(raw) != "old" {
-				t.Fatalf("unexpected entry %s=%q", name, raw)
+	for name, packed := range []bool{false, true} {
+		t.Run([]string{"loose", "packed"}[name], func(t *testing.T) {
+			if packed {
+				gittest.Run(t, root, "gc", "--prune=now")
 			}
-			count++
-			return nil
+			tree, err := git.OpenLocalTree(root, 1<<20)
+			testutil.FailErr(t, "read HEAD", err)
+			defer tree.Close()
+			write("a.py", "edited")
+			if !tree.Current() || tree.Revision() != head {
+				t.Fatal("worktree edit changed pinned revision")
+			}
+			keep := func(name string, dir bool) bool { return name != "hidden.py" }
+			count := 0
+			err = tree.Walk(t.Context(), 10, keep, func(name string, raw []byte) error {
+				if name != "a.py" || string(raw) != "old" {
+					t.Fatalf("unexpected entry %s=%q", name, raw)
+				}
+				count++
+				return nil
+			})
+			testutil.FailErr(t, "walk base", err)
+			if count != 1 {
+				t.Fatalf("incorrect selection of %d paths", count)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := tree.Walk(ctx, 10, keep, nil); !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancel: %v", err)
+			}
+			if packed {
+				gittest.CommitAll(t, root, "advance")
+				if tree.Current() {
+					t.Fatal("stale snapshot")
+				}
+			}
 		})
-		testutil.FailErr(t, "walk base", err)
-		if count != 1 {
-			t.Fatalf("incorrect selection of %d paths", count)
-		}
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		if err := tree.Walk(ctx, 10, keep, nil); !errors.Is(err, context.Canceled) {
-			t.Fatalf("cancel: %v", err)
-		}
-		if packed {
-			gittest.CommitAll(t, root, "advance")
-			if tree.Current() {
-				t.Fatal("stale snapshot")
-			}
-		}
 	}
 }
 

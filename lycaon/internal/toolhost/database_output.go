@@ -13,8 +13,12 @@ import (
 type databaseOutput struct {
 	sink    io.Writer
 	witness error
-	marker  error
+	marker  *databaseStopMarker
 }
+
+type databaseStopMarker struct{ owner *databaseOutput }
+
+func (*databaseStopMarker) Error() string { return "database output stopped" }
 
 func (o *databaseOutput) Write(p []byte) (int, error) {
 	if o.marker != nil {
@@ -23,7 +27,7 @@ func (o *databaseOutput) Write(p []byte) (int, error) {
 	n, err := o.sink.Write(p)
 	if errors.Is(err, commandprogram.ErrConsumerClosed) {
 		o.witness = err
-		o.marker = errors.New("database output stopped")
+		o.marker = &databaseStopMarker{owner: o}
 		return n, o.marker
 	}
 	return n, err
@@ -36,7 +40,7 @@ func (o *databaseOutput) closure(err error) error {
 		return nil
 	}
 	for err != nil {
-		if err == o.marker {
+		if marker, ok := err.(*databaseStopMarker); ok && marker == o.marker && marker.owner == o {
 			return o.witness
 		}
 		if joined, ok := err.(interface{ Unwrap() []error }); ok {

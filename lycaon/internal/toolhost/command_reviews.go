@@ -19,13 +19,17 @@ import (
 func databaseReviews(tc tools.ToolContext, entry workspace.Entry, broker shell.Broker, revisions native.ExecutionRevisions, allow bool) (*workspace.Reviews, error) {
 	var propose workspace.Propose
 	if allow && !tc.Source.ReadOnly && !tc.Source.AskMode {
-		propose = func(ctx context.Context, in relation.Intent) (relation.Preview, []string, error) {
+		propose = func(ctx context.Context, in relation.Intent) (_ relation.Preview, _ []string, proposalErr error) {
 			path := filepath.Join(projectpaths.DatabaseDir(tc), entry.Name)
 			lease, err := broker.Open(ctx, path, true)
 			if err != nil {
 				return relation.Preview{}, nil, err
 			}
-			defer lease.Close()
+			defer func() {
+				if closeErr := lease.Close(); closeErr != nil {
+					proposalErr = errors.Join(proposalErr, closeErr)
+				}
+			}()
 			planner, ok := lease.Source.(relation.Planner)
 			if !ok || lease.RootID != in.RootID {
 				return relation.Preview{}, nil, workspace.ErrUnavailable

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"go/build"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -140,7 +141,7 @@ with workspace.connect(workspace.roots()[0]) as db:
 func verifyPythonStandardLibrary(t *testing.T, f *programtest.Fixture, run func(map[string]any) portablepython.ToolResponse) {
 	t.Helper()
 	stage := func(rel string) {
-		path := filepath.Join(runtime.GOROOT(), "src", filepath.FromSlash(rel))
+		path := filepath.Join(build.Default.GOROOT, "src", filepath.FromSlash(rel))
 		src, err := os.ReadFile(path)
 		testutil.FailErr(t, "read Go source", err)
 		t.Logf("%s %s SHA256=%x", runtime.Version(), rel, sha256.Sum256(src))

@@ -33,8 +33,8 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 		return nil
 	}
 	parent := ctx
-	if d.Context != nil {
-		ctx = d.Context
+	if d.Scope != nil {
+		ctx = d.Scope(ctx)
 	}
 	seen := map[string]bool{}
 	for _, v := range d.Order {
@@ -169,7 +169,8 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 			return out, nil, err
 		}
 		if len(c.Columns) == 0 {
-			return out, c, c.Close()
+			closeErr := c.Close()
+			return out, c, closeErr
 		}
 		s.cursorID = workspaceID()
 		s.cursor = c
@@ -184,7 +185,8 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 	switch q.Action {
 	case "close_cursor":
 		s.cursor = nil
-		return out, c, c.Close()
+		closeErr := c.Close()
+		return out, c, closeErr
 	case "fetch":
 		if q.Count < 1 || q.Count > 32 {
 			return out, nil, errWorkspace

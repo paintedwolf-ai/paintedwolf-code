@@ -35,14 +35,15 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 		}
 		ns, err := workspace.RestoreDirectory(ctx, dir, sess.ProjectID, name)
 		if err != nil {
+			// Isolate damage to this session. Other chats must still open.
 			m.databaseViews.blocked.Store(name, true)
-			return nil
-		}
-		if ns != "" {
+		} else if ns != "" {
 			r.RestoreDatabaseNamespace(sess.ProjectID, name, ns)
 		}
 		return nil
-	}, func(name string) (func(bool) error, error) { return m.databaseViews.clear(name, r) })
+	}, func(name string) (func(bool) error, error) {
+		return m.databaseViews.clear(context.WithoutCancel(ctx), name, r)
+	})
 	if err == nil {
 		m.databases = folders
 		m.databaseViews.boundary = boundary
@@ -167,7 +168,7 @@ func (v *databaseViews) get(name, dir string, folders *scratch.Folders) *workspa
 	}
 	return v.views[name]
 }
-func (v *databaseViews) clear(name string, r *project.SQLRegistry) (func(bool) error, error) {
+func (v *databaseViews) clear(ctx context.Context, name string, r *project.SQLRegistry) (func(bool) error, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if d := v.views[name]; d != nil {
@@ -179,7 +180,7 @@ func (v *databaseViews) clear(name string, r *project.SQLRegistry) (func(bool) e
 	v.blocked.Store(name, true)
 	return func(success bool) error {
 		if success {
-			if err := r.ReleaseDatabaseNamespace(name); err != nil {
+			if err := r.ReleaseDatabaseNamespace(ctx, name); err != nil {
 				return err
 			}
 			v.blocked.Delete(name)

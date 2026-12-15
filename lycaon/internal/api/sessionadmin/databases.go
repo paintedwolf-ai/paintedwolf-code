@@ -238,13 +238,14 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		return out, err
 	}
 	defer reviews.Close()
-	if req.Action == "reconcile" {
+	switch req.Action {
+	case "reconcile":
 		item, err := reviews.Reconcile(ctx, req.ProposalID, req.Digest, native.ObserveReviewedPublication(tc, entry))
 		if err != nil {
 			return out, err
 		}
 		out.Plan = databasePlan(item)
-	} else if req.Action == "inspect" {
+	case "inspect":
 		item, err := reviews.Inspect(ctx, req.ProposalID, req.Digest)
 		if err != nil {
 			return out, err
@@ -261,7 +262,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		for _, c := range changes {
 			out.Changes = append(out.Changes, c.Preview)
 		}
-	} else {
+	default:
 		enter := func(dir string, paths []string) (func(), bool) {
 			runner := s.Sessions.Runner
 			if runner == nil {

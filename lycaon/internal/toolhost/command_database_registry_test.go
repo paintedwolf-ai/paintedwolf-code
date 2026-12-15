@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -119,6 +120,37 @@ func composedRegistry(t *testing.T, python bool) {
 		testutil.FailErr(t, "cleanup", folders.Remove("abcdefghij"))
 		return
 	}
+	exerciseFreshAsk(t, ctx, f, home)
+	ctx = sandbox.WithSessionID(ctx, f.Session)
+	j := databaseJourney{f: f, peer: peer, service: service, registry: registry, latest: &latest}
+	j.routes(t, ctx, func(route string, readOnly bool) *api.Session {
+		if route == "agent" && sess.Mode != api.SessionModeAgent {
+			sess, err = session.SetMode(ctx, f.Session, api.SessionModeAgent)
+			testutil.FailErr(t, "enable agent", err)
+		}
+		restricted = readOnly
+		return sess
+	})
+	j.restrictedPeer(t, ctx, sess)
+	j.publication(t, ctx, sess, func(mode api.SessionMode) {
+		sess, err = session.SetMode(ctx, f.Session, mode)
+		testutil.FailErr(t, "mode change", err)
+	})
+	testutil.FailErr(t, "dispose", folders.Remove("abcdefghij"))
+}
+
+type databaseJourney struct {
+	f           *programtest.Fixture
+	peer        string
+	service     *sessionscope.Service
+	registry    *project.SQLRegistry
+	latest      *tools.ToolContext
+	lastRows    []map[string]any
+	lastExample string
+}
+
+func exerciseFreshAsk(t *testing.T, ctx context.Context, f *programtest.Fixture, home string) {
+	t.Helper()
 	registryStockCLI(t, f)
 	for _, probe := range []struct{ script, want string }{
 		{`ls @db`, "peer.db\nroot.db\n"},
@@ -155,185 +187,206 @@ func composedRegistry(t *testing.T, python bool) {
 	if _, err := os.Stat(filepath.Join(home, enginepaths.SessionDatabaseDirName)); !os.IsNotExist(err) {
 		t.Fatal("read-only command created a private area", err)
 	}
+}
+
+func (j *databaseJourney) routes(t *testing.T, ctx context.Context, configure func(string, bool) *api.Session) {
+	t.Helper()
+	f := j.f
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
 	// A coordinator may maintain session state while project writes are
 	// limited to its orchestration documents. Preserve that restriction.
-	ctx = sandbox.WithSessionID(ctx, f.Session)
 	effective := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), WriteGlobs: []string{"blueprints/**"}}
 	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{effective} })
 	if err := f.Boundary.AssertWriteScope(ctx, f.Dir, "source.go", "fixture"); err == nil {
 		t.Fatal("unrestricted project write in coordinator control")
 	}
-	var lastRows []map[string]any
-	var lastExample string
 	for i, route := range []string{"ask", "agent", "readonly", "profile", "hidden", "absent", "undisclosed", "agent"} {
-		if i == 1 {
-			sess, err = session.SetMode(ctx, f.Session, api.SessionModeAgent)
-			testutil.FailErr(t, "enable agent", err)
-		}
 		arm := prompts.DatabaseWorked
 		if route == "absent" || route == "undisclosed" {
 			arm = prompts.DatabaseDiscovery(route)
 		}
 		t.Setenv(prompts.DatabaseTrialEnv, string(arm))
-		restricted = route == "readonly" || arm != prompts.DatabaseWorked
-		offered := []string{"command", "python"}
-		effects := toolcontract.AllCommandEffects()
-		if route != "agent" {
-			effects, _ = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-		}
-		effective.CommandEffects = toolcontract.AllCommandEffects()
-		if route == "profile" {
-			effective.CommandEffects = effects
-		}
-		if route == "hidden" {
-			offered = []string{"recall"}
-		}
-		plan := toolsurface.Compile(offered, nil)
-		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{offered[0]: true, "python": route != "hidden"}, CommandEffects: effects}}, RootCount: 2, SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
-		testutil.FailErr(t, "reader", err)
-		rows, _, _, omitted := service.PromptRootRows(ctx, sess)
-		rows = service.ProjectDatabases(ctx, sess.ID, "fixture", rows)
-		if len(rows) != 2 {
-			t.Fatalf("missing roots: %#v", rows)
-		}
-		vars, err := prompts.Vars(reader, map[string]any{"workspace_roots": rows, "workspace_roots_omitted_count": omitted})
-		testutil.FailErr(t, "projection", err)
-		projected := vars["workspace_roots"].([]map[string]any)
-		claim, shown := projected[0]["database"].(prompts.DatabaseClaim)
-		if shown != (route != "hidden" && arm == prompts.DatabaseWorked) || claim.Writable != (route == "agent") {
-			t.Fatalf("%s: wrong claims %#v", route, projected)
-		}
-		rendered, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
-		testutil.FailErr(t, "render", err)
-		cold, err := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}).Render(ctx, "partials/workspace-roots.md", vars)
-		testutil.FailErr(t, "fresh render", err)
-		if _, claimed := projected[0]["database_python"]; claimed || strings.Contains(rendered, "workspace.connect(") {
-			t.Fatal("workspace guest advertised without a verified runtime")
-		}
-		if rendered != cold {
-			t.Fatalf("%s: stale renderer", route)
-		}
-		if !shown {
-			if strings.Contains(rendered, "$db/") {
-				t.Fatal("operand reached hidden route")
-			}
-			if arm != prompts.DatabaseWorked {
-				raw, err := f.Call(t, ctx, `sqlite3 "$db/root.db" "select path from files"`)
-				var out command.ProgramOutcome
-				if err == nil {
-					testutil.FailErr(t, "control outcome", json.Unmarshal([]byte(raw), &out))
-				}
-				succeeded := err == nil && out.Status == 0
-				if succeeded != (arm == prompts.DatabaseUndisclosed) || succeeded && out.Stdout != "source.go\n" {
-					t.Fatalf("control %s wrong dispatch: %s (%v)", arm, raw, err)
-				}
-			}
+		current := configure(route, route == "readonly" || arm != prompts.DatabaseWorked)
+
+		rows, claim, example := j.render(t, ctx, current, engine, route, arm, &effective)
+		if example == "" {
 			continue
 		}
-		example, _ := projected[0]["database_example"].(string)
-		if example == "" || !strings.Contains(rendered, example) {
-			t.Fatalf("missing executable example for %s", route)
+		j.lastRows, j.lastExample = rows, example
+		j.executeRoute(t, ctx, current, rows, claim, example, route, i > 0)
+	}
+}
+
+func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Session, engine *prompts.FileTemplateEngine, route string, arm prompts.DatabaseDiscovery, effective *sandbox.ToolProfile) ([]map[string]any, prompts.DatabaseClaim, string) {
+	t.Helper()
+	service, f := j.service, j.f
+	offered := []string{"command", "python"}
+	effects := toolcontract.AllCommandEffects()
+	if route != "agent" {
+		effects, _ = toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	}
+	effective.CommandEffects = toolcontract.AllCommandEffects()
+	if route == "profile" {
+		effective.CommandEffects = effects
+	}
+	if route == "hidden" {
+		offered = []string{"recall"}
+	}
+	plan := toolsurface.Compile(offered, nil)
+	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{offered[0]: true, "python": route != "hidden"}, CommandEffects: effects}}, RootCount: 2, SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
+	testutil.FailErr(t, "reader", err)
+	rows, _, _, omitted := service.PromptRootRows(ctx, sess)
+	rows = service.ProjectDatabases(ctx, sess.ID, "fixture", rows)
+	if len(rows) != 2 {
+		t.Fatalf("missing roots: %#v", rows)
+	}
+	vars, err := prompts.Vars(reader, map[string]any{"workspace_roots": rows, "workspace_roots_omitted_count": omitted})
+	testutil.FailErr(t, "projection", err)
+	projected := vars["workspace_roots"].([]map[string]any)
+	claim, shown := projected[0]["database"].(prompts.DatabaseClaim)
+	if shown != (route != "hidden" && arm == prompts.DatabaseWorked) || claim.Writable != (route == "agent") {
+		t.Fatalf("%s: wrong claims %#v", route, projected)
+	}
+	rendered, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
+	testutil.FailErr(t, "render", err)
+	cold, err := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}).Render(ctx, "partials/workspace-roots.md", vars)
+	testutil.FailErr(t, "fresh render", err)
+	if _, claimed := projected[0]["database_python"]; claimed || strings.Contains(rendered, "workspace.connect(") {
+		t.Fatal("workspace guest advertised without a verified runtime")
+	}
+	if rendered != cold {
+		t.Fatalf("%s: stale renderer", route)
+	}
+	if !shown {
+		if strings.Contains(rendered, "$db/") {
+			t.Fatal("operand reached hidden route")
 		}
-		retained, err := databaseCacheBudget()
-		testutil.FailErr(t, "cache admission", err)
-		frame := service.DatabaseFrame(ctx, sess, "fixture")
-		candidate, ok := rows[0]["database_candidate"].(prompts.DatabaseCandidate)
-		if !ok || candidate.RootGeneration != frame.Epoch() || candidate.Namespace != frame.Namespace() || candidate.Operand != claim.Operand || candidate.RootID != "root" {
-			t.Fatal("cue does not identify current root", candidate)
-		}
-		listed, err := frame.Visible(ctx)
-		testutil.FailErr(t, "visible names", err)
-		if len(listed) != 2 || listed[0].RootID() != candidate.RootID || listed[0].Name != "root.db" {
-			t.Fatal("listing drift", listed)
-		}
-		rawList, err := f.Call(t, ctx, `ls "$db"`)
-		testutil.FailErr(t, "list root entries", err)
-		var names command.ProgramOutcome
-		testutil.FailErr(t, "list names", json.Unmarshal([]byte(rawList), &names))
-		if names.Status != 0 || len(strings.Fields(names.Stdout)) != 2 || !strings.Contains(names.Stdout, listed[0].Name) {
-			t.Fatalf("listing %s", rawList)
-		}
-		checkIdentity := func() {
-			t.Helper()
-			actual := latest.Host.Databases
-			current, err := actual.Lookup(listed[0].Name)
-			if err != nil || current != listed[0] || actual.Epoch() != candidate.RootGeneration || actual.Namespace() != candidate.Namespace {
-				t.Fatalf("binding drift on %s: %#v %v", route, current, err)
-			}
-		}
-		checkIdentity()
-		lastRows, lastExample = rows, example
-		cache, err := frame.SyntaxCache(retained)
-		testutil.FailErr(t, "cache", err)
-		before := cache.Stats()
-		raw, err := f.Call(t, ctx, example)
-		if err != nil {
-			t.Fatalf("example %s: %v (%s)", route, err, raw)
-		}
-		var outcome command.ProgramOutcome
-		testutil.FailErr(t, "decode example", json.Unmarshal([]byte(raw), &outcome))
-		if outcome.Stdout != "Callee|1\n" || outcome.Status != 0 {
-			t.Fatalf("ranking %s: %+v", route, outcome)
-		}
-		checkIdentity()
-		after := cache.Stats()
-		if i > 0 && (after.Hits <= before.Hits || after.Misses != before.Misses) {
-			t.Fatalf("unchanged authorized source reparsed across %s: before %+v after %+v", route, before, after)
-		}
-		raw, err = f.Call(t, ctx, "sqlite3 "+claim.Operand+" 'create table if not exists saved(i);insert into saved values(1)'")
-		if claim.Writable {
-			if err != nil {
-				t.Fatalf("writable %s: %v (%s)", route, err, raw)
-			}
-			var write command.ProgramOutcome
-			testutil.FailErr(t, "decode write", json.Unmarshal([]byte(raw), &write))
-			if write.Status != 0 || write.CompletedEffects == 0 {
-				t.Fatalf("missing durable effect %+v", write)
-			}
-			raw, err = f.Call(t, ctx, "printf overwritten > source.go")
+		if arm != prompts.DatabaseWorked {
+			raw, err := f.Call(t, ctx, `sqlite3 "$db/root.db" "select path from files"`)
+			var out command.ProgramOutcome
 			if err == nil {
-				var blocked command.ProgramOutcome
-				testutil.FailErr(t, "decode project denial", json.Unmarshal([]byte(raw), &blocked))
-				if blocked.Status == 0 || blocked.CompletedEffects != 0 {
-					t.Fatalf("session authority permitted product change: %+v", blocked)
-				}
+				testutil.FailErr(t, "control outcome", json.Unmarshal([]byte(raw), &out))
 			}
-			content, err := os.ReadFile(filepath.Join(f.Dir, "source.go"))
-			testutil.FailErr(t, "product file", err)
-			if string(content) != "package src\nfunc Caller(){ Callee() }\nfunc Callee(){}\n" {
-				t.Fatal("product write escaped its grant")
-			}
-		} else {
-			testutil.FailErr(t, "typed refusal", err)
-			var denied command.ProgramOutcome
-			testutil.FailErr(t, "decode denial", json.Unmarshal([]byte(raw), &denied))
-			if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.Refusal == nil || denied.Refusal.Code != "COMMAND_DATABASE_STOPPED" || denied.Refusal.Details["database_kind"] != string(shell.ReadOnly) {
-				t.Fatalf("read-only %s: %s", route, raw)
+			succeeded := err == nil && out.Status == 0
+			if succeeded != (arm == prompts.DatabaseUndisclosed) || succeeded && out.Stdout != "source.go\n" {
+				t.Fatalf("control %s wrong dispatch: %s (%v)", arm, raw, err)
 			}
 		}
-		checkIdentity()
-		t.Logf("hook trace route=%s epoch=%d root=%s name=%s read_program=%s writable=%v", route, frame.Epoch(), candidate.RootID, listed[0].Name, outcome.ProgramID, claim.Writable)
-		if route == "readonly" {
-			testutil.FailErr(t, "nested cwd", os.Mkdir(filepath.Join(f.Dir, "nested"), 0700))
-			testutil.FailErr(t, "peer fact", os.WriteFile(filepath.Join(peer, "source.go"), []byte("package peer\nfunc Other() {}\n"), 0600))
-			raw, err = f.Call(t, ctx, `cd nested && sqlite3 "$db/root.db" "ATTACH DATABASE '$db/peer.db' AS peer; SELECT a.path,a.name,b.name FROM main.definitions a JOIN peer.definitions b USING(path) WHERE a.kind='function' AND b.kind='function' ORDER BY a.name"`)
-			testutil.FailErr(t, "join in nested cwd", err)
-			var joined command.ProgramOutcome
-			testutil.FailErr(t, "decode join", json.Unmarshal([]byte(raw), &joined))
-			if joined.Status != 0 || joined.Stdout != "source.go|Callee|Other\nsource.go|Caller|Other\n" {
-				t.Fatalf("cross-root facts: %+v", joined)
-			}
-			t.Logf("hook trace nested cwd primary=%s peer=%s rows=%q", listed[0].RootID(), listed[1].RootID(), joined.Stdout)
-			raw, err = f.Call(t, ctx, "sqlite3 "+claim.Operand+" 'select sum(i) from saved'")
-			testutil.FailErr(t, "query saved data", err)
-			var read command.ProgramOutcome
-			testutil.FailErr(t, "decode saved", json.Unmarshal([]byte(raw), &read))
-			if read.Status != 0 || read.Stdout != "1\n" {
-				t.Fatal("unexpected durable result", read)
-			}
+		return nil, prompts.DatabaseClaim{}, ""
+	}
+	example, _ := projected[0]["database_example"].(string)
+	if example == "" || !strings.Contains(rendered, example) {
+		t.Fatalf("missing executable example for %s", route)
+	}
+
+	return rows, claim, example
+}
+
+func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *api.Session, rows []map[string]any, claim prompts.DatabaseClaim, example, route string, warm bool) {
+	t.Helper()
+	f, service, peer, latest := j.f, j.service, j.peer, j.latest
+	retained, err := databaseCacheBudget()
+	testutil.FailErr(t, "cache admission", err)
+	frame := service.DatabaseFrame(ctx, sess, "fixture")
+	candidate, ok := rows[0]["database_candidate"].(prompts.DatabaseCandidate)
+	if !ok || candidate.RootGeneration != frame.Epoch() || candidate.Namespace != frame.Namespace() || candidate.Operand != claim.Operand || candidate.RootID != "root" {
+		t.Fatal("cue does not identify current root", candidate)
+	}
+	listed, err := frame.Visible(ctx)
+	testutil.FailErr(t, "visible names", err)
+	if len(listed) != 2 || listed[0].RootID() != candidate.RootID || listed[0].Name != "root.db" {
+		t.Fatal("listing drift", listed)
+	}
+	rawList, err := f.Call(t, ctx, `ls "$db"`)
+	testutil.FailErr(t, "list root entries", err)
+	var names command.ProgramOutcome
+	testutil.FailErr(t, "list names", json.Unmarshal([]byte(rawList), &names))
+	if names.Status != 0 || len(strings.Fields(names.Stdout)) != 2 || !strings.Contains(names.Stdout, listed[0].Name) {
+		t.Fatalf("listing %s", rawList)
+	}
+	checkIdentity := func() {
+		t.Helper()
+		actual := latest.Host.Databases
+		current, err := actual.Lookup(listed[0].Name)
+		if err != nil || current != listed[0] || actual.Epoch() != candidate.RootGeneration || actual.Namespace() != candidate.Namespace {
+			t.Fatalf("binding drift on %s: %#v %v", route, current, err)
 		}
 	}
+	checkIdentity()
+	cache, err := frame.SyntaxCache(retained)
+	testutil.FailErr(t, "cache", err)
+	before := cache.Stats()
+	raw, err := f.Call(t, ctx, example)
+	if err != nil {
+		t.Fatalf("example %s: %v (%s)", route, err, raw)
+	}
+	var outcome command.ProgramOutcome
+	testutil.FailErr(t, "decode example", json.Unmarshal([]byte(raw), &outcome))
+	if outcome.Stdout != "Callee|1\n" || outcome.Status != 0 {
+		t.Fatalf("ranking %s: %+v", route, outcome)
+	}
+	checkIdentity()
+	after := cache.Stats()
+	if warm && (after.Hits <= before.Hits || after.Misses != before.Misses) {
+		t.Fatalf("unchanged authorized source reparsed across %s: before %+v after %+v", route, before, after)
+	}
+	raw, err = f.Call(t, ctx, "sqlite3 "+claim.Operand+" 'create table if not exists saved(i);insert into saved values(1)'")
+	if claim.Writable {
+		if err != nil {
+			t.Fatalf("writable %s: %v (%s)", route, err, raw)
+		}
+		var write command.ProgramOutcome
+		testutil.FailErr(t, "decode write", json.Unmarshal([]byte(raw), &write))
+		if write.Status != 0 || write.CompletedEffects == 0 {
+			t.Fatalf("missing durable effect %+v", write)
+		}
+		raw, err = f.Call(t, ctx, "printf overwritten > source.go")
+		if err == nil {
+			var blocked command.ProgramOutcome
+			testutil.FailErr(t, "decode project denial", json.Unmarshal([]byte(raw), &blocked))
+			if blocked.Status == 0 || blocked.CompletedEffects != 0 {
+				t.Fatalf("session authority permitted product change: %+v", blocked)
+			}
+		}
+		content, err := os.ReadFile(filepath.Join(f.Dir, "source.go"))
+		testutil.FailErr(t, "product file", err)
+		if string(content) != "package src\nfunc Caller(){ Callee() }\nfunc Callee(){}\n" {
+			t.Fatal("product write escaped its grant")
+		}
+	} else {
+		testutil.FailErr(t, "typed refusal", err)
+		var denied command.ProgramOutcome
+		testutil.FailErr(t, "decode denial", json.Unmarshal([]byte(raw), &denied))
+		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.Refusal == nil || denied.Refusal.Code != "COMMAND_DATABASE_STOPPED" || denied.Refusal.Details["database_kind"] != string(shell.ReadOnly) {
+			t.Fatalf("read-only %s: %s", route, raw)
+		}
+	}
+	checkIdentity()
+	t.Logf("hook trace route=%s epoch=%d root=%s name=%s read_program=%s writable=%v", route, frame.Epoch(), candidate.RootID, listed[0].Name, outcome.ProgramID, claim.Writable)
+	if route == "readonly" {
+		testutil.FailErr(t, "nested cwd", os.Mkdir(filepath.Join(f.Dir, "nested"), 0700))
+		testutil.FailErr(t, "peer fact", os.WriteFile(filepath.Join(peer, "source.go"), []byte("package peer\nfunc Other() {}\n"), 0600))
+		raw, err = f.Call(t, ctx, `cd nested && sqlite3 "$db/root.db" "ATTACH DATABASE '$db/peer.db' AS peer; SELECT a.path,a.name,b.name FROM main.definitions a JOIN peer.definitions b USING(path) WHERE a.kind='function' AND b.kind='function' ORDER BY a.name"`)
+		testutil.FailErr(t, "join in nested cwd", err)
+		var joined command.ProgramOutcome
+		testutil.FailErr(t, "decode join", json.Unmarshal([]byte(raw), &joined))
+		if joined.Status != 0 || joined.Stdout != "source.go|Callee|Other\nsource.go|Caller|Other\n" {
+			t.Fatalf("cross-root facts: %+v", joined)
+		}
+		t.Logf("hook trace nested cwd primary=%s peer=%s rows=%q", listed[0].RootID(), listed[1].RootID(), joined.Stdout)
+		raw, err = f.Call(t, ctx, "sqlite3 "+claim.Operand+" 'select sum(i) from saved'")
+		testutil.FailErr(t, "query saved data", err)
+		var read command.ProgramOutcome
+		testutil.FailErr(t, "decode saved", json.Unmarshal([]byte(raw), &read))
+		if read.Status != 0 || read.Stdout != "1\n" {
+			t.Fatal("unexpected durable result", read)
+		}
+	}
+}
+
+func (j *databaseJourney) restrictedPeer(t *testing.T, ctx context.Context, sess *api.Session) {
+	t.Helper()
+	f, service, peer := j.f, j.service, j.peer
 	// A committed request is not a write grant. The restricted profile can
 	// keep notes and ask for a plan, but cannot prepare a product change.
 	raw, err := f.Call(t, ctx, `sqlite3 "$db/peer.db" "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Changed' FROM definitions d CROSS JOIN snapshot s WHERE d.name='Other'"`)
@@ -379,6 +432,24 @@ func composedRegistry(t *testing.T, python bool) {
 		t.Fatal("old frame regained a lost checkout")
 	}
 	f.Boundary.SetProfileSource(nil)
+}
+
+type databaseReviewJourney struct {
+	*databaseJourney
+	sess      *api.Session
+	tc        tools.ToolContext
+	entry     workspace.Entry
+	revisions native.ExecutionRevisions
+	ledger    *sourceledger.Store
+	mutations *projectsource.SourceMutationService
+	run       func(string) command.ProgramOutcome
+	verify    func(string)
+	source    string
+}
+
+func (j *databaseJourney) publication(t *testing.T, ctx context.Context, sess *api.Session, switchMode func(api.SessionMode)) {
+	t.Helper()
+	f := j.f
 	registrySQLStreams(t, f)
 	run := func(sql string) command.ProgramOutcome {
 		raw, err := f.Call(t, ctx, `sqlite3 "$db/root.db" "`+sql+`"`)
@@ -407,7 +478,7 @@ func composedRegistry(t *testing.T, python bool) {
 		}
 	}
 	verify("Callee")
-	tc := latest
+	tc := *j.latest
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
 	mutations := projectsource.NewSourceMutationService(f.Database, ledger)
 	defer mutations.Close()
@@ -424,6 +495,23 @@ func composedRegistry(t *testing.T, python bool) {
 			entry = e
 		}
 	}
+
+	review := databaseReviewJourney{j, sess, tc, entry, revisions, ledger, mutations, run, verify, source}
+	in := review.stdinConsent(t, ctx)
+	review.applyAndUndo(t, ctx, in)
+	exerciseDatabaseJournal(t, review.tc, revisions, entry, f.Dir, func(revoke bool) {
+		mode := api.SessionModeAgent
+		if revoke {
+			mode = api.SessionModeAsk
+		}
+		switchMode(mode)
+	})
+	review.rename(t, ctx)
+}
+
+func (j *databaseReviewJourney) stdinConsent(t *testing.T, ctx context.Context) shell.Invocation {
+	t.Helper()
+	f, run, memory, entry, tc := j.f, j.run, j.revisions.Memory, j.entry, j.tc
 	frame := tc.Host.Databases
 
 	stdinDrop := func(value string, approved bool) {
@@ -468,6 +556,14 @@ func composedRegistry(t *testing.T, python bool) {
 	if _, err := frame.DecideWrite(ctx, entry, meta.Generation, c.ID, c.Digest, true, projectpaths.DatabaseBudget{Memory: memory}); err == nil {
 		t.Fatal("approval replay")
 	}
+	return in
+}
+
+func (j *databaseReviewJourney) applyAndUndo(t *testing.T, ctx context.Context, in shell.Invocation) {
+	t.Helper()
+	tc, entry, memory, revisions := j.tc, j.entry, j.revisions.Memory, j.revisions
+	source, verify, run := j.source, j.verify, j.run
+	f, ledger, sess, registry, mutations := j.f, j.ledger, j.sess, j.registry, j.mutations
 	reviews, err := tc.Host.Databases.Reviews(entry.Key, projectpaths.DatabaseBudget{Memory: memory}, nil)
 	testutil.FailErr(t, "lookup", err)
 	stored, err := reviews.List(ctx)
@@ -534,6 +630,15 @@ func composedRegistry(t *testing.T, python bool) {
 	if got := run("SELECT name FROM definitions WHERE name IN ('Updated','Next','Callee')").Stdout; got != "Callee\n" {
 		t.Fatal("graph retained reverted declaration", got)
 	}
+
+	j.tc = tc
+	j.graphAuthorization(t, ctx, in, current, request)
+}
+
+func (j *databaseReviewJourney) graphAuthorization(t *testing.T, ctx context.Context, in shell.Invocation, current *project.Project, request projectsource.SourceVersionRestoreRequest) {
+	t.Helper()
+	run, source, f, mutations := j.run, j.source, j.f, j.mutations
+	memory, entry, frame := j.revisions.Memory, j.entry, j.tc.Host.Databases
 	budget := projectpaths.DatabaseBudget{Memory: memory}
 	run("CREATE TABLE names(value TEXT);INSERT INTO names VALUES ('original')")
 	const change = "UPDATE names SET value=(SELECT name FROM definitions WHERE name IN ('Updated','Next','Callee') ORDER BY name LIMIT 1)"
@@ -615,16 +720,14 @@ func composedRegistry(t *testing.T, python bool) {
 			t.Fatalf("reviewed broad update got %q want %q", got, step.after)
 		}
 	}
-	exerciseDatabaseJournal(t, tc, revisions, entry, f.Dir, func(revoke bool) {
-		mode := api.SessionModeAgent
-		if revoke {
-			mode = api.SessionModeAsk
-		}
-		sess, err = session.SetMode(ctx, f.Session, mode)
-		testutil.FailErr(t, "mode change", err)
-	})
+}
+
+func (j *databaseReviewJourney) rename(t *testing.T, ctx context.Context) {
+	t.Helper()
+	f, registry, sess, service := j.f, j.registry, j.sess, j.service
+	entry, frame, lastExample, lastRows := j.entry, j.tc.Host.Databases, j.lastExample, j.lastRows
 	label := "moved"
-	_, err = registry.PatchRoot(ctx, sess.ProjectID, entry.RootID(), project.PatchRootParams{Label: &label})
+	_, err := registry.PatchRoot(ctx, sess.ProjectID, entry.RootID(), project.PatchRootParams{Label: &label})
 	testutil.FailErr(t, "rename attachment", err)
 	if err := frame.Guard(ctx, []string{entry.Key}, func() error { t.Fatal("revoked publication"); return nil }); err == nil {
 		t.Fatal("stale publication allowed")
@@ -657,5 +760,4 @@ func composedRegistry(t *testing.T, python bool) {
 	}
 	exerciseDatabaseProjection(t, ctx, f, service, registry, sess)
 	t.Logf("hook trace revoked_epoch=%d current_epoch=%d root=%s name=%s", frame.Epoch(), renewed.Epoch(), moved.RootID(), moved.Name)
-	testutil.FailErr(t, "dispose", folders.Remove("abcdefghij"))
 }

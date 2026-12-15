@@ -714,10 +714,14 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		}
 	}
 	startedAt := s.clock.Now().UTC()
-	res, err := func() (*pythonruntime.ExecutionResult, error) {
+	res, err := func() (_ *pythonruntime.ExecutionResult, runErr error) {
 		defer guestHTTPAdapter.CloseAll()
 		if workspace != nil {
-			defer workspace.close()
+			defer func() {
+				if closeErr := workspace.close(); closeErr != nil {
+					runErr = errors.Join(runErr, closeErr)
+				}
+			}()
 		}
 		return s.runtime.Execute(execCtx, inv)
 	}()

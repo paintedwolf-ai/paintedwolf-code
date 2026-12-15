@@ -73,6 +73,6 @@ func pythonDatabases(ctx context.Context, b *sandbox.Boundary, tc tools.ToolCont
 		if err != nil {
 			return none, err
 		}
-		return portablepython.Databases{Context: parser.Scope(ctx), Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate}, nil
+		return portablepython.Databases{Scope: parser.Scope, Roots: bindings, Order: order, Budget: budget, Broker: broker, Validate: validate}, nil
 	}
 }

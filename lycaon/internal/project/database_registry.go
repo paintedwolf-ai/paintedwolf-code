@@ -143,12 +143,12 @@ func (r *SQLRegistry) RestoreDatabaseNamespace(id, session, name string) {
 	r.reserveDatabaseLocked(id, session, name)
 }
 
-func (r *SQLRegistry) ReleaseDatabaseNamespace(session string) error {
+func (r *SQLRegistry) ReleaseDatabaseNamespace(ctx context.Context, session string) error {
 	r.rootVarMu.Lock()
 	defer r.rootVarMu.Unlock()
 	if _, ok := r.databaseHistory[session]; ok {
 		key := historyPrefix + session
-		if _, err := r.db.ExecContext(context.Background(), `DELETE FROM store_meta WHERE key=? OR (key>=? AND key<?)`, key, key+"/", key+"0"); err != nil {
+		if _, err := r.db.ExecContext(ctx, `DELETE FROM store_meta WHERE key=? OR (key>=? AND key<?)`, key, key+"/", key+"0"); err != nil {
 			return err
 		}
 		delete(r.databaseHistory, session)

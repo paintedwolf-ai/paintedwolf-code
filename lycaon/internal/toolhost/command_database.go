@@ -153,8 +153,8 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					}
 					cause := DatabaseStop(shell.Kind(err), err, result)
 					if scope.Standalone && !result.Partial && len(result.Commits) == 0 {
-						switch shell.Kind(err) {
-						case shell.Syntax, shell.UnknownObject, shell.Unsupported, shell.ReadOnly:
+						kind := shell.Kind(err)
+						if kind == shell.Syntax || kind == shell.UnknownObject || kind == shell.Unsupported || kind == shell.ReadOnly {
 							cause.DatabaseDiscovery = func(ctx context.Context, session, profile string) string {
 								if session == "" || session != tc.Identity.SessionID || profile != tc.ProfileID() || check(ctx) != nil {
 									return ""
