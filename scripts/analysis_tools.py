@@ -47,6 +47,30 @@ def toolchain(root=ROOT):
     return "go" + versions[0]
 
 
+def toolchain_env(root=ROOT, base_env=None):
+    """Process environment with GOTOOLCHAIN pinned to lycaon/go.mod and its GOROOT/bin first on PATH."""
+    compiler = toolchain(root)
+    env = dict(os.environ if base_env is None else base_env)
+    env["GOTOOLCHAIN"] = compiler
+    result = subprocess.run(
+        ["go", "env", "GOROOT"],
+        cwd=Path(root) / "lycaon",
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    goroot = result.stdout.strip()
+    if not goroot:
+        raise ValueError(f"go env GOROOT returned empty path for {compiler}")
+    go_bin = str(Path(goroot) / "bin")
+    current_path = env.get("PATH", "")
+    path_entries = [entry for entry in current_path.split(os.pathsep) if entry] if current_path else []
+    if not path_entries or path_entries[0] != go_bin:
+        env["PATH"] = os.pathsep.join([go_bin, *path_entries])
+    return env
+
+
 def matches(binary, module, version, compiler, requirements=None):
     if not binary.is_file() or not os.access(binary, os.X_OK):
         return False
@@ -93,9 +117,18 @@ def ensure(name, root=ROOT, directory=None, compiler=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["ensure", "key"])
-    parser.add_argument("tools", choices=[*TOOLS, *SETS])
+    parser.add_argument("command", choices=["ensure", "key", "toolchain", "goroot-bin"])
+    parser.add_argument("tools", nargs="?", choices=[*TOOLS, *SETS])
     args = parser.parse_args()
+    if args.command == "toolchain":
+        print(toolchain())
+        return
+    if args.command == "goroot-bin":
+        env = toolchain_env()
+        print(env["PATH"].split(os.pathsep)[0])
+        return
+    if not args.tools:
+        parser.error(f"{args.command} requires a tool or tool set")
     names = SETS.get(args.tools, [args.tools])
     if args.command == "key":
         parts = [toolchain()]
