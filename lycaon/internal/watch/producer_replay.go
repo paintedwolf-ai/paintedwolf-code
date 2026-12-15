@@ -110,7 +110,7 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 	for i, cond := range reg.Conditions {
 		switch cond.Kind {
 		case "all_workers_idle":
-			matched, err := evaluateAllWorkersIdleEvent(s, ctx, reg.Owner, reg, i, WorkerWatchEvent{
+			matched, err := evaluateAllWorkersIdleEvent(s, ctx, reg, i, WorkerWatchEvent{
 				Kind:                     "state",
 				AllWorkersIdle:           snap.HasWorkerCycle && snap.AllWorkersIdle,
 				WholeSetUnknown:          strings.TrimSpace(snap.WholeSetInterruptReason) == wholeSetInterruptUnknown,

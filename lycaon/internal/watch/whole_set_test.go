@@ -642,3 +642,195 @@ func TestWholeSetReplayMixedAlternatives(t *testing.T) {
 		}
 	})
 }
+
+func TestWholeSetInterruptIdentityAcrossLifecycle(t *testing.T) {
+	t.Run("unchanged_initial_replay_event_and_unrelated_generation_dedupe_then_fresh_same_handle_rearms", func(t *testing.T) {
+		database := testdbfixture.Open(t, "watch_interrupt_identity.db")
+		parentID := "parent-interrupt-identity"
+		testdbseed.InsertSession(t, database, parentID, testdbseed.DefaultProjectID)
+		store := NewStore(database, nil)
+		ctx := t.Context()
+		owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: parentID}
+		expires := time.Now().UTC().Add(5 * time.Minute)
+
+		genOpen1 := bumpWatchParentGen(t, database, owner.SessionID)
+		// Initial registration and post-subscription replay both observe the same open decision (replay supplies no JobID).
+		store.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
+			return WorkerWatchStateSnapshot{
+				HasWorkerCycle:           true,
+				AllWorkersIdle:           false,
+				WholeSetInterruptReason:  wholeSetInterruptDecision,
+				WholeSetInterruptHandles: []string{"worker-a"},
+				ParentGeneration:         genOpen1,
+				HasParentGeneration:      true,
+			}, nil
+		})
+		reg, err := store.Register(ctx, RegisterRequest{
+			Owner:      owner,
+			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
+			Repeat:     true,
+			ExpiresAt:  expires,
+		})
+		testutil.FailErr(t, "Register repeat watch with initial decision", err)
+
+		// Live event with JobID for the exact same open decision must not duplicate.
+		claimed, err := store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                     "state",
+			JobID:                    "job-a-1",
+			AllWorkersIdle:           false,
+			WholeSetInterruptReason:  wholeSetInterruptDecision,
+			WholeSetInterruptHandles: []string{"worker-a"},
+			ParentGeneration:         genOpen1,
+			HasParentGeneration:      true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent same decision with job metadata", err)
+		if claimed {
+			t.Fatal("unchanged pending decision with job metadata must not duplicate initial observation")
+		}
+
+		// Unrelated generation advance while the same decision remains open must also not duplicate.
+		genUnrelated := bumpWatchParentGen(t, database, owner.SessionID)
+		claimed, err = store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                     "state",
+			JobID:                    "job-b-unrelated",
+			AllWorkersIdle:           false,
+			WholeSetInterruptReason:  wholeSetInterruptDecision,
+			WholeSetInterruptHandles: []string{"worker-a"},
+			ParentGeneration:         genUnrelated,
+			HasParentGeneration:      true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent same decision after unrelated generation bump", err)
+		if claimed {
+			t.Fatal("unchanged pending decision across unrelated generation bump must not duplicate")
+		}
+
+		sel1, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark first decision episode", err)
+		if len(sel1.Matches) != 1 || sel1.Matches[0].SourceKind != "worker_decision_needed" || sel1.Matches[0].Outcome != wholeSetInterruptDecision {
+			t.Fatalf("first decision matches = %+v, want exactly 1 %q", sel1.Matches, wholeSetInterruptDecision)
+		}
+
+		// Decision resolves and workers settle to idle (ep1, disarmed); stale busy must not clear or rearm.
+		genIdle1 := bumpWatchParentGen(t, database, owner.SessionID)
+		claimed, err = store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                "state",
+			AllWorkersIdle:      true,
+			ParentGeneration:    genIdle1,
+			HasParentGeneration: true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent idle after resolution", err)
+		if !claimed {
+			t.Fatal("expected idle ep1 after decision resolution")
+		}
+		selIdle1, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark idle ep1", err)
+		if len(selIdle1.Matches) != 1 || selIdle1.Matches[0].SourceKind != "all_workers_idle" {
+			t.Fatalf("idle ep1 matches = %+v, want single all_workers_idle", selIdle1.Matches)
+		}
+
+		// Stale interrupt from genOpen1 cannot emit or rearm idle.
+		claimed, err = store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                     "state",
+			JobID:                    "job-a-1",
+			AllWorkersIdle:           false,
+			WholeSetInterruptReason:  wholeSetInterruptDecision,
+			WholeSetInterruptHandles: []string{"worker-a"},
+			ParentGeneration:         genOpen1,
+			HasParentGeneration:      true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent stale interrupt", err)
+		if claimed {
+			t.Fatal("stale interrupt from genOpen1 must not emit or rearm")
+		}
+
+		// Fresh distinct decision for the SAME worker handle at a new generation must emit ep2 and rearm idle.
+		genOpen2 := bumpWatchParentGen(t, database, owner.SessionID)
+		claimed, err = store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                     "state",
+			JobID:                    "job-a-2",
+			AllWorkersIdle:           false,
+			WholeSetInterruptReason:  wholeSetInterruptDecision,
+			WholeSetInterruptHandles: []string{"worker-a"},
+			ParentGeneration:         genOpen2,
+			HasParentGeneration:      true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent fresh same-handle decision", err)
+		if !claimed {
+			t.Fatal("fresh same-handle decision after resolution must emit new episode and rearm")
+		}
+		sel2, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark second decision episode", err)
+		if len(sel2.Matches) != 1 || sel2.Matches[0].OccurrenceID == sel1.Matches[0].OccurrenceID {
+			t.Fatalf("second decision matches = %+v, want distinct occurrence from %q", sel2.Matches, sel1.Matches[0].OccurrenceID)
+		}
+
+		// Because the fresh decision rearmed idle, settling to idle at genIdle2 fires ep2.
+		genIdle2 := bumpWatchParentGen(t, database, owner.SessionID)
+		claimed, err = store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                "state",
+			AllWorkersIdle:      true,
+			ParentGeneration:    genIdle2,
+			HasParentGeneration: true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent idle ep2", err)
+		if !claimed {
+			t.Fatal("expected idle ep2 after fresh decision rearmed all_workers_idle")
+		}
+		selIdle2, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark idle ep2", err)
+		if len(selIdle2.Matches) != 1 || selIdle2.Matches[0].SourceKind != "all_workers_idle" {
+			t.Fatalf("idle ep2 matches = %+v, want single all_workers_idle", selIdle2.Matches)
+		}
+	})
+
+	t.Run("independent_alternatives_track_interrupt_episodes_independently", func(t *testing.T) {
+		database := testdbfixture.Open(t, "watch_interrupt_alts.db")
+		parentID := "parent-interrupt-alts"
+		testdbseed.InsertSession(t, database, parentID, testdbseed.DefaultProjectID)
+		store := NewStore(database, nil)
+		ctx := t.Context()
+		owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: parentID}
+		expires := time.Now().UTC().Add(5 * time.Minute)
+
+		gen1 := bumpWatchParentGen(t, database, owner.SessionID)
+		store.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
+			return WorkerWatchStateSnapshot{
+				HasWorkerCycle:      true,
+				AllWorkersIdle:      false,
+				ParentGeneration:    gen1,
+				HasParentGeneration: true,
+			}, nil
+		})
+		reg, err := store.Register(ctx, RegisterRequest{
+			Owner: owner,
+			Conditions: []awaitstore.Condition{
+				{Kind: "all_workers_idle"},
+				{Kind: "scan_done"},
+				{Kind: "all_workers_idle"},
+			},
+			Repeat:    true,
+			ExpiresAt: expires,
+		})
+		testutil.FailErr(t, "Register multi-alt watch", err)
+
+		genPrereq := bumpWatchParentGen(t, database, owner.SessionID)
+		claimed, err := store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                     "state",
+			JobID:                    "job-prereq",
+			AllWorkersIdle:           false,
+			WholeSetInterruptReason:  wholeSetInterruptPrerequisiteAction,
+			WholeSetInterruptHandles: []string{"worker-p"},
+			ParentGeneration:         genPrereq,
+			HasParentGeneration:      true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent prerequisite on multi-alt watch", err)
+		if !claimed {
+			t.Fatal("expected prerequisite interrupt to match independent alternatives")
+		}
+		sel, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark multi-alt watch", err)
+		if len(sel.Matches) != 2 || sel.Matches[0].OccurrenceID == sel.Matches[1].OccurrenceID {
+			t.Fatalf("multi-alt matches = %+v, want 2 independent occurrence IDs", sel.Matches)
+		}
+	})
+}

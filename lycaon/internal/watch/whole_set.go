@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,14 +34,39 @@ func verifyWatchParentGenerationTx(ctx context.Context, tx *sql.Tx, guard *await
 	return nil
 }
 
-func updateWatchCursorIfGeneration(
+func levelInterruptSigCursorKey(altIdx int) string {
+	return fmt.Sprintf("level:all_workers_idle:int_sig:%d", altIdx)
+}
+
+func levelInterruptEpCursorKey(altIdx int) string {
+	return fmt.Sprintf("level:all_workers_idle:int_ep:%d", altIdx)
+}
+
+func wholeSetInterruptSignature(reason string, handles []string) string {
+	clean := make([]string, 0, len(handles))
+	for _, h := range handles {
+		if trimmed := strings.TrimSpace(h); trimmed != "" {
+			clean = append(clean, trimmed)
+		}
+	}
+	slices.Sort(clean)
+	clean = slices.Compact(clean)
+	return strings.TrimSpace(reason) + ":" + strings.Join(clean, ",")
+}
+
+func wholeSetInterruptOccurrenceID(altIdx, ep int, sig string) string {
+	return fmt.Sprintf("all_workers_idle_interrupt:%d:ep%d:%s", altIdx, ep, sig)
+}
+
+func updateWatchCursorsIfGeneration(
 	s *Store,
 	ctx context.Context,
-	watchID, key, val string,
+	watchID string,
+	updates map[string]string,
 	guard *awaitstore.ParentGenerationGuard,
 ) error {
-	if guard == nil || strings.TrimSpace(guard.ParentSessionID) == "" {
-		return updateWatchCursor(s, ctx, watchID, key, val)
+	if len(updates) == 0 {
+		return nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -51,10 +77,12 @@ func updateWatchCursorIfGeneration(
 		return err
 	}
 	nowStr := s.clock.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE watch_registrations SET cursors_json = json_set(cursors_json, ?, ?), updated_at = ? WHERE watch_id = ? AND state IN ('live', 'enabled')`,
-		"$."+key, val, nowStr, watchID); err != nil {
-		return err
+	for key, val := range updates {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE watch_registrations SET cursors_json = json_set(cursors_json, ?, ?), updated_at = ? WHERE watch_id = ? AND state IN ('live', 'enabled')`,
+			"$."+key, val, nowStr, watchID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -112,33 +140,29 @@ func initialAllWorkersIdleMatch(sessionID string, snap WorkerWatchStateSnapshot,
 			Expected:        snap.ParentGeneration,
 		}
 	}
-	switch strings.TrimSpace(snap.WholeSetInterruptReason) {
+	switch reason := strings.TrimSpace(snap.WholeSetInterruptReason); reason {
 	case wholeSetInterruptUnknown:
 		return MatchInput{}, nil, false
-	case wholeSetInterruptDecision:
+	case wholeSetInterruptDecision, wholeSetInterruptPrerequisiteAction:
+		sourceKind := wholeSetInterruptPrerequisiteAction
+		if reason == wholeSetInterruptDecision {
+			sourceKind = "worker_decision_needed"
+		}
+		sig := wholeSetInterruptSignature(reason, snap.WholeSetInterruptHandles)
 		return MatchInput{
-			SourceKind:            "worker_decision_needed",
-			OccurrenceID:          fmt.Sprintf("all_workers_idle_interrupt:%d:decision:%s", altIdx, strings.Join(snap.WholeSetInterruptHandles, ",")),
-			Outcome:               wholeSetInterruptDecision,
+			SourceKind:            sourceKind,
+			OccurrenceID:          wholeSetInterruptOccurrenceID(altIdx, 1, sig),
+			Outcome:               reason,
 			ParentGenerationGuard: guard,
 			Evidence: map[string]any{
-				"kind":    "worker_decision_needed",
-				"outcome": wholeSetInterruptDecision,
+				"kind":    sourceKind,
+				"outcome": reason,
 				"workers": snap.WholeSetInterruptHandles,
 			},
-		}, nil, true
-	case wholeSetInterruptPrerequisiteAction:
-		return MatchInput{
-			SourceKind:            wholeSetInterruptPrerequisiteAction,
-			OccurrenceID:          fmt.Sprintf("all_workers_idle_interrupt:%d:prerequisite:%s", altIdx, strings.Join(snap.WholeSetInterruptHandles, ",")),
-			Outcome:               wholeSetInterruptPrerequisiteAction,
-			ParentGenerationGuard: guard,
-			Evidence: map[string]any{
-				"kind":    wholeSetInterruptPrerequisiteAction,
-				"outcome": wholeSetInterruptPrerequisiteAction,
-				"workers": snap.WholeSetInterruptHandles,
-			},
-		}, nil, true
+		}, map[string]string{
+			levelInterruptSigCursorKey(altIdx): sig,
+			levelInterruptEpCursorKey(altIdx):  "1",
+		}, true
 	}
 	if !snap.HasWorkerCycle || !snap.AllWorkersIdle {
 		return MatchInput{}, nil, false
@@ -157,44 +181,44 @@ func initialAllWorkersIdleMatch(sessionID string, snap WorkerWatchStateSnapshot,
 	return match, cursors, true
 }
 
-func claimAndRecordGuardedWatch(
-	s *Store,
-	ctx context.Context,
-	watchID string,
-	input MatchInput,
-	cursorUpdates map[string]string,
-) (bool, error) {
-	_, ok, err := recordObservation(ctx, s, watchID, input, cursorUpdates, &PresentationDecision{})
-	return ok, err
-}
-
-func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, owner Owner, reg Registration, altIdx int, ev WorkerWatchEvent) (bool, error) {
+func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, reg Registration, altIdx int, ev WorkerWatchEvent) (bool, error) {
 	reason := strings.TrimSpace(ev.WholeSetInterruptReason)
 	if ev.WholeSetUnknown || reason == wholeSetInterruptUnknown {
 		return false, nil
 	}
 	var guard *awaitstore.ParentGenerationGuard
-	if ev.HasParentGeneration && strings.TrimSpace(owner.SessionID) != "" {
+	if ev.HasParentGeneration && strings.TrimSpace(reg.Owner.SessionID) != "" {
 		guard = &awaitstore.ParentGenerationGuard{
-			ParentSessionID: strings.TrimSpace(owner.SessionID),
+			ParentSessionID: strings.TrimSpace(reg.Owner.SessionID),
 			Expected:        ev.ParentGeneration,
 		}
 	}
 	armedKey := levelArmedCursorKey("all_workers_idle", altIdx)
+	intSigKey := levelInterruptSigCursorKey(altIdx)
+	intEpKey := levelInterruptEpCursorKey(altIdx)
 	if reason == wholeSetInterruptDecision || reason == wholeSetInterruptPrerequisiteAction {
+		sig := wholeSetInterruptSignature(reason, ev.WholeSetInterruptHandles)
+		if reg.Cursors[intSigKey] == sig {
+			return false, nil
+		}
+		intEp, _ := strconv.Atoi(reg.Cursors[intEpKey])
+		intEp++
 		// Rearm the idle level cursor atomically inside the generation-guarded
 		// interrupt match transaction so a delayed stale interrupt can neither
 		// rearm the cursor nor emit a stale match.
-		var cursorUpdates map[string]string
+		cursorUpdates := map[string]string{
+			intSigKey: sig,
+			intEpKey:  strconv.Itoa(intEp),
+		}
 		if reg.Cursors[armedKey] == "false" {
-			cursorUpdates = map[string]string{armedKey: "true"}
+			cursorUpdates[armedKey] = "true"
 		}
 		sourceKind := wholeSetInterruptPrerequisiteAction
 		if reason == wholeSetInterruptDecision {
 			sourceKind = "worker_decision_needed"
 		}
-		occID := fmt.Sprintf("all_workers_idle_interrupt:%s:%s:%s", reason, strings.TrimSpace(ev.JobID), strings.Join(ev.WholeSetInterruptHandles, ","))
-		ok, err := claimAndRecordGuardedWatch(s, ctx, reg.WatchID, MatchInput{
+		occID := wholeSetInterruptOccurrenceID(altIdx, intEp, sig)
+		_, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 			SourceKind:            sourceKind,
 			OccurrenceID:          occID,
 			Outcome:               reason,
@@ -211,8 +235,15 @@ func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, owner Owner, reg
 		return ok, err
 	}
 	if !ev.AllWorkersIdle {
+		cursorUpdates := map[string]string{}
 		if reg.Cursors[armedKey] == "false" {
-			if err := updateWatchCursorIfGeneration(s, ctx, reg.WatchID, armedKey, "true", guard); err != nil {
+			cursorUpdates[armedKey] = "true"
+		}
+		if reg.Cursors[intSigKey] != "" {
+			cursorUpdates[intSigKey] = ""
+		}
+		if len(cursorUpdates) > 0 {
+			if err := updateWatchCursorsIfGeneration(s, ctx, reg.WatchID, cursorUpdates, guard); err != nil {
 				if errors.Is(err, awaitstore.ErrGenerationMismatch) {
 					return false, nil
 				}
@@ -223,21 +254,33 @@ func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, owner Owner, reg
 	}
 	epKey := levelEpisodeCursorKey("all_workers_idle", altIdx)
 	if reg.Cursors[armedKey] == "false" {
+		if reg.Cursors[intSigKey] != "" {
+			if err := updateWatchCursorsIfGeneration(s, ctx, reg.WatchID, map[string]string{intSigKey: ""}, guard); err != nil {
+				if errors.Is(err, awaitstore.ErrGenerationMismatch) {
+					return false, nil
+				}
+				return false, err
+			}
+		}
 		return false, nil
 	}
 	ep, _ := strconv.Atoi(reg.Cursors[epKey])
 	ep++
 	occID := fmt.Sprintf("all_workers_idle:%d:ep%d", altIdx, ep)
+	cursorUpdates := map[string]string{
+		armedKey: "false",
+		epKey:    strconv.Itoa(ep),
+	}
+	if reg.Cursors[intSigKey] != "" {
+		cursorUpdates[intSigKey] = ""
+	}
 	_, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 		SourceKind:            "all_workers_idle",
 		OccurrenceID:          occID,
 		Outcome:               "satisfied",
 		ParentGenerationGuard: guard,
 		Evidence:              map[string]any{"kind": "all_workers_idle"},
-	}, map[string]string{
-		armedKey: "false",
-		epKey:    strconv.Itoa(ep),
-	})
+	}, cursorUpdates)
 	if errors.Is(err, awaitstore.ErrGenerationMismatch) {
 		return false, nil
 	}

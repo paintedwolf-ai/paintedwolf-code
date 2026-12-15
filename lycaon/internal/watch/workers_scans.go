@@ -413,7 +413,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					}
 				}
 			case "all_workers_idle":
-				ok, err := evaluateAllWorkersIdleEvent(s, ctx, reg.Owner, reg, altIdx, ev)
+				ok, err := evaluateAllWorkersIdleEvent(s, ctx, reg, altIdx, ev)
 				if err != nil {
 					return claimed, err
 				}
