@@ -25,12 +25,14 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import pathlib
 import secrets
 import socket
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import uuid
 from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
@@ -42,7 +44,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence
 from wea.observers import EditsObserver, hash_file, hash_tree, sha256_bytes
-from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
+from wea.provenance import REPO_ROOT, collect_provenance, inspect_harness_source, resolve_engine_binary
 from wea.runner import (
     _create_application,
     _extract_refusal_code,
@@ -872,6 +874,8 @@ def run_e10_sidecar_restart_slot(
 def verify_inproc(manifest: dict, events: Iterable[dict]) -> list[str]:
     """Account for the fixed slot ledger against actual test2json events."""
     slots = manifest["scheduled_slots"]
+    parents = {"E02": "TestWEATB05_E02_RebaseOverlapRetryAndEviction",
+               "E10": "TestWEATB05_E10_RestartDurabilityAcrossCommitPoints"}
     expected = {f"{family}-inproc-{n}" for family, size in (("E02", 6), ("E10", 4))
                 for n in range(1, size + 1)}
     if len(slots) != len(expected) or {s["slot_id"] for s in slots} != expected:
@@ -883,7 +887,7 @@ def verify_inproc(manifest: dict, events: Iterable[dict]) -> list[str]:
         parent, child = selector.split("/", 1)
         family = key.split("-")[0]
         if (slot["family"] != family or slot["go_package"] != "./test/wea"
-                or not parent.startswith(f"TestWEATB05_{family}_")
+                or parent != parents[family]
                 or child != key.replace("-", "_") + "_" + slot["variant"]):
             raise ValueError(f"incorrect TB05 selector for {key}")
         selectors[selector] = key
@@ -906,23 +910,48 @@ def verify_inproc(manifest: dict, events: Iterable[dict]) -> list[str]:
     return sorted(expected)
 
 
-def run_inproc() -> list[str]:
-    manifest = json.loads(pathlib.Path(__file__).with_name("tb05_inproc_manifest.json").read_text())
+def verify_inproc_source(root: pathlib.Path, manifest: dict) -> dict:
+    """Check the pinned tree independently of the checkout executing the race run."""
+    owner = manifest["pinned_product_owner_source"]
     overlay, = manifest["test_only_overlay_files"]
-    if sha256_bytes((REPO_ROOT / overlay["path"]).read_bytes()) != overlay["sha256"]:
+    path = overlay["path"]
+    data = (root / path).read_bytes()
+    if sha256_bytes(data) != overlay["sha256"]:
         raise ValueError("TB05 overlay differs from its pinned digest")
-    root = subprocess.check_output([sys.executable, "scripts/artifact_paths.py", "artifacts"],
-                                   cwd=REPO_ROOT, text=True).strip()
-    report = pathlib.Path(root) / "last-run" / "go-test.json"
-    previous = report.stat() if report.exists() else None
-    # Run the full family independently of the manifest rows. A missing slot
-    # must never exclude its test from the evidence used to check the ledger.
-    subprocess.run(["./task", "test:digest", "--", "-short=false", "-race", "-count=1",
-                    "-run", "^TestWEATB05_", "./test/wea/..."], cwd=REPO_ROOT, check=True)
-    with report.open(encoding="utf-8") as events:
-        if previous == report.stat():
-            raise ValueError("no fresh TB05 race report")
-        return verify_inproc(manifest, map(json.loads, events))
+    actual = inspect_harness_source(root)
+    result = {"execution_checkout": actual, "pinned_owner": owner["git_head"], "pin_verified": False}
+    if not actual["git_head"]:
+        return result
+
+    def git(*args: str) -> bytes:
+        return subprocess.check_output(["git", "-C", str(root), *args])
+
+    if git("rev-parse", "--is-shallow-repository").strip() == b"true":
+        return result
+    head = owner["git_head"]
+    git("merge-base", "--is-ancestor", head, actual["git_head"])
+    if git("rev-parse", head + "^{tree}").decode().strip() != owner["git_tree"]:
+        raise ValueError("TB05 owner tree mismatch")
+    if git("show", f"{head}:{path}") != data:
+        raise ValueError("TB05 overlay missing from owner tree")
+    result["pin_verified"] = True
+    return result
+
+
+def run_inproc() -> dict:
+    manifest = json.loads(pathlib.Path(__file__).with_name("tb05_inproc_manifest.json").read_text())
+    source = verify_inproc_source(REPO_ROOT, manifest)
+    # Keep the normal scheduler and locks. Give only this invocation its own
+    # digest directory so another checkout test cannot replace last-run.
+    with tempfile.TemporaryDirectory(prefix="tb05-") as artifacts:
+        env = dict(os.environ, PW_ARTIFACT_ROOT=artifacts, PW_TEST_ARTIFACT_ROOT=artifacts)
+        subprocess.run(["./task", "test:digest", "--", "-short=false", "-race", "-count=1",
+                        "-run", "^TestWEATB05_", "./test/wea/..."], cwd=REPO_ROOT, check=True, env=env)
+        with (pathlib.Path(artifacts) / "last-run/go-test.json").open(encoding="utf-8") as events:
+            passed = verify_inproc(manifest, map(json.loads, events))
+    if inspect_harness_source(REPO_ROOT) != source["execution_checkout"]:
+        raise ValueError("TB05 checkout changed during execution")
+    return {**source, "passed_slots": passed}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -938,7 +967,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.cmd == "run-inproc":
-        print(json.dumps({"passed_slots": run_inproc()}))
+        print(json.dumps(run_inproc()))
         return 0
     if args.cmd == "catalog":
         cat = build_tb05_slot_catalog()

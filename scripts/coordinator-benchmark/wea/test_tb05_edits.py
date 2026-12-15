@@ -6,6 +6,7 @@ import hashlib
 import json
 import pathlib
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -32,6 +33,7 @@ from wea.tb05_edits import (
     query_file_durability_ro,
     read_open_document_sha256_ro,
     verify_inproc,
+    verify_inproc_source,
 )
 from wea.tb05_sidecar_runner import (
     _build_receipt,
@@ -451,8 +453,6 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
         self.assertEqual(history["owner_head"], "bbeb46e72ce3d1cfc052259cadcce29185bb40bd")
         self.assertEqual(history["owner_tree"], "1830e4d60ed640d4ecf386653377498788fa9320")
         self.assertEqual(history["overlay_sha256"], "749d7c9013aae5f2386595bf070db3935df35ae5bf8696aba2d7e445dcc4482c")
-        self.assertEqual(owner["git_head"], "cb73ea9a2319284efdaf2e5a171107eb76b76edd")
-        self.assertEqual(owner["git_tree"], "4b9bdf18e624812e4e2af0ef1af2ad55da30bbcb")
         self.assertGreaterEqual(len(owner["go_owner_packages"]), 6)
 
         counts = manifest["scheduled_slot_counts"]
@@ -468,6 +468,34 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
         self.assertTrue(go_test_path.is_file())
         raw_go = go_test_path.read_bytes()
         self.assertEqual(hashlib.sha256(raw_go).hexdigest(), overlays[0]["sha256"])
+        verify_inproc_source(repo_root, manifest)
+
+    def test_inproc_pin_is_bound_to_the_committed_overlay(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            def git(*args):
+                return subprocess.check_output(["git", "-C", directory, *args]).decode().strip()
+
+            path = root / "overlay"
+            path.write_bytes(b"original")
+            overlay = {"path": path.name, "sha256": sha256_bytes(path.read_bytes())}
+            owner = {"git_head": "", "git_tree": ""}
+            manifest = {"pinned_product_owner_source": owner, "test_only_overlay_files": [overlay]}
+            self.assertFalse(verify_inproc_source(root, manifest)["pin_verified"])
+            git("init", "-q")
+            git("add", path.name)
+            git("-c", "user.name=Fixture", "-c", "user.email=wea@example.invalid", "commit", "-qm", "overlay")
+            owner.update(git_head=git("rev-parse", "HEAD"), git_tree=git("rev-parse", "HEAD^{tree}"))
+            self.assertTrue(verify_inproc_source(root, manifest)["pin_verified"])
+            with self.assertRaises(ValueError):
+                verify_inproc_source(root, dict(manifest, pinned_product_owner_source=dict(owner, git_tree="wrong")))
+            path.write_bytes(b"uncommitted")
+            with self.assertRaises(ValueError):
+                verify_inproc_source(root, manifest)
+            overlay["sha256"] = sha256_bytes(path.read_bytes())
+            with self.assertRaises(ValueError):
+                verify_inproc_source(root, manifest)
+
 
     def test_inproc_slot_accounting_requires_actual_run_and_terminal_pass(self) -> None:
         manifest = json.loads(pathlib.Path(__file__).with_name("tb05_inproc_manifest.json").read_text())
@@ -491,6 +519,11 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
             verify_inproc(dict(manifest, scheduled_slots=[slots[1], *slots[1:]]), events)
         with self.assertRaises(ValueError):
             verify_inproc(dict(manifest, scheduled_slots=[dict(slots[0], variant="wrong"), *slots[1:]]), events)
+
+        stale = "TestWEATB05_E02_Renamed/" + slots[0]["go_test_selector"].split("/")[1]
+        with self.assertRaises(ValueError):
+            verify_inproc(dict(manifest, scheduled_slots=[dict(slots[0], go_test_selector=stale), *slots[1:]]),
+                          [dict(events[0], Test=stale), dict(events[1], Test=stale), *events[2:]])
 
     def test_sidecar_runner_selects_all_83_slots_and_filters(self) -> None:
         all_slots = select_slots()
