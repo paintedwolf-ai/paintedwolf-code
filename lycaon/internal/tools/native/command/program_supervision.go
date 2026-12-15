@@ -185,7 +185,7 @@ func (s *ProgramSupervisor) RunProgram(ctx context.Context, root toolcontract.Op
 	result, err := run(hitl.WithStopContext(ctx, ctx))
 	switch cause := context.Cause(ctx); {
 	case errors.Is(cause, ErrProgramStopped), errors.Is(cause, errSupervisorLost), errors.Is(cause, ErrProgramInterrupted):
-		stopped := toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: interruptedEffectCertainty(result.EffectCertainty)}
+		stopped := toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: reportedEffectCertainty(result.EffectCertainty)}
 		if errors.Is(cause, ErrProgramInterrupted) {
 			// An interrupted wait is the program's typed stop; its result still reaches the turn.
 			data := map[string]any{"program_id": root.Identity.ProgramID}
@@ -490,10 +490,10 @@ func (s *ProgramSupervisor) DisposeSession(ctx context.Context, sessionID string
 	return nil
 }
 
-// An interruption cannot imply that an effect did or did not happen.
-func interruptedEffectCertainty(observed toolcontract.EffectCertainty) toolcontract.EffectCertainty {
+// Missing or malformed effect reports cannot prove whether an effect happened.
+func reportedEffectCertainty(observed toolcontract.EffectCertainty) toolcontract.EffectCertainty {
 	switch observed {
-	case toolcontract.NoEffect, toolcontract.EffectAttempted, toolcontract.EffectCompleted, toolcontract.EffectUnknown:
+	case toolcontract.EffectNone, toolcontract.EffectAttempted, toolcontract.EffectCompleted, toolcontract.EffectUnknown:
 		return observed
 	}
 	return toolcontract.EffectUnknown
