@@ -1,4 +1,5 @@
 """Verify the installed shell and guest report the same live call inventory."""
+import secrets
 import subprocess
 from contextlib import contextmanager
 from hashlib import sha256
@@ -25,23 +26,26 @@ def standard_library(root, name):
 def verify_live_guest(script, client, session, moved):
     # The missing callee stays absent throughout. Only the completeness of
     # the inspected source changes. An incomplete zero is never proof.
-    query = "SELECT 'missing='||COUNT(*) FROM calls WHERE callee='AbsentForThisFixture'"
+    missing = "COUNT(*) FROM calls WHERE callee='AbsentForThisFixture'"
+    query = "SELECT 'missing='||" + missing
 
     def compare(partial):
-        script.command(client, session, f'sqlite3 -readonly "$db/Promoted.db" "{query}"',
-                       "missing=0", expected_status=3 if partial else 0)
+        label = secrets.token_hex(6)
+        native = f"SELECT '{label}|missing='||" + missing
+        script.command(client, session, f'sqlite3 -readonly "$db/Promoted.db" "{native}"',
+                       label + "|missing=0", expected_status=3 if partial else 0)
         script.command(client, session, f'''import os, sqlite3
 from pathlib import Path
 with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
     try:
         rows = db.execute({query!r}).fetchall()
     except sqlite3.PartialResultError:
-        print("incomplete")
+        print("{label}" + "|partial")
     else:
         if rows != [("missing=0",)]:
             raise AssertionError("incorrect negative result")
-        print("complete")
-''', "incomplete" if partial else "complete", tool="python")
+        print("{label}" + "|complete|" + rows[0][0])
+''', label + ("|partial" if partial else "|complete|missing=0"), tool="python")
 
     with standard_library(moved, "internal/abi/compiletype.go"):
         script.command(client, session, """sqlite3 -readonly "$db/Promoted.db" "SELECT caller FROM calls WHERE callee='CommonSize' ORDER BY line" """,
@@ -54,8 +58,9 @@ with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
         raise AssertionError("incorrect call inventory")
     try:
         db.execute("SELECT FROM")
-    except sqlite3.Error:
-        pass
+    except sqlite3.DatabaseError as exc:
+        if exc.args != ("syntax",):
+            raise
     else:
         raise AssertionError("invalid SQL accepted")
     print(got[0][0])
@@ -64,3 +69,5 @@ with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
         with standard_library(moved, "unicode/utf16/utf16.go"):
             compare(True)
         compare(False)
+    script.command(client, session, """sqlite3 -readonly "$db/Promoted.db" "SELECT 'stale='||COUNT(*) FROM files WHERE path IN ('compiletype.go','utf16.go')" """,
+                   "stale=0")

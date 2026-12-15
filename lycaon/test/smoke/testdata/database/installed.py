@@ -25,12 +25,13 @@ def inventory(folder):
 
 
 def go(*args):
-    return subprocess.check_output(["go", *map(str, args)], cwd="lycaon", text=True).strip()
+    return subprocess.check_output(["go", *map(str, args)], cwd="lycaon", env={**os.environ, "CGO_ENABLED": "1"}, text=True).strip()
 
 
 def identify(binary, tags):
     info = json.loads(go("version", "-m", "-json", binary))
-    settings = {item["Key"]: item["Value"] for item in info["Settings"]}
+    settings = {item["Key"]: item.get("Value", "") for item in info["Settings"]}
+    require(settings["CGO_ENABLED"] == "1" and settings["-trimpath"] == "true", "unexpected build settings")
     require(settings["-tags"] == tags and info["Path"] == "github.com/lycaon/lycaon/cmd/lycaon",
             "unexpected engine variant")
     print("engine", settings["GOOS"], settings["GOARCH"], tags, digest(binary), flush=True)
@@ -73,10 +74,10 @@ def run(root, core, payload, shipping):
     if shipping is None:
         # A standalone scheduler run has no prepared release binary.
         shipping = root / "shipping"
-        go("build", "-tags=paintedwolf_release", flags, "-o", shipping, "./cmd/lycaon")
+        go("build", "-trimpath", "-tags=paintedwolf_release", flags, "-o", shipping, "./cmd/lycaon")
     released = identify(shipping, "paintedwolf_release")
     tags = "paintedwolf_release,paintedwolf_performance"
-    go("build", "-tags=" + tags, flags, "-o", exe, "./cmd/lycaon")
+    go("build", "-trimpath", "-tags=" + tags, flags, "-o", exe, "./cmd/lycaon")
     require(identify(exe, tags) == released, "isolated dependencies differ")
     current = baseline(shipping, root)
     require(current and current == baseline(exe, root), "isolated schema baseline differs")
