@@ -99,9 +99,12 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 			return "", saveErr
 		}
 		if hasSaveAs {
-			effect, err := tools.PreflightSaveAs(ctx, tctx, SearchToolName, saveAs)
+			effect, replayed, err := tools.PreflightSaveAs(ctx, tctx, SearchToolName, saveAs)
 			if err != nil {
 				return "", err
+			}
+			if replayed != nil {
+				return scratchexport.FormatSavedEnvelope(*replayed, map[string]any{"query": strings.TrimSpace(query)})
 			}
 			saveAs = effect.RelPath
 		}

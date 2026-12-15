@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -83,9 +84,12 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 		return "", saveErr
 	}
 	if hasSaveAs {
-		effect, err := tools.PreflightSaveAs(ctx, tctx, recall.ToolName, saveAs)
+		effect, replayed, err := tools.PreflightSaveAs(ctx, tctx, recall.ToolName, saveAs)
 		if err != nil {
 			return "", err
+		}
+		if replayed != nil {
+			return scratchexport.FormatSavedEnvelope(*replayed, nil)
 		}
 		saveAs = effect.RelPath
 	}

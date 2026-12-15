@@ -202,7 +202,7 @@ func TestWorkerTurnPlanSaveAsWithheldWhenWritesDenied(t *testing.T) {
 			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
 		},
 	}
-	if _, err := tools.PreflightSaveAs(context.Background(), staleTC, "fetch_url", "out.txt"); !toolrejection.IsCode(err, "SCRATCH_EXPORT_WRITE_DENIED") {
+	if _, _, err := tools.PreflightSaveAs(context.Background(), staleTC, "fetch_url", "out.txt"); !toolrejection.IsCode(err, "SCRATCH_EXPORT_WRITE_DENIED") {
 		t.Fatalf("stale/unoffered save_as err = %v, want SCRATCH_EXPORT_WRITE_DENIED", err)
 	}
 

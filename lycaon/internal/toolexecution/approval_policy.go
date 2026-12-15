@@ -241,8 +241,8 @@ func saveAsApprovalTarget(tool string, args map[string]any) (string, bool) {
 		return "", false
 	}
 	effect, err := scratchexport.BuildDestinationEffect(tool, raw)
-	if err == nil && effect.DisplayPath != "" {
-		return effect.DisplayPath, true
+	if err == nil && effect.NormalizedPath != "" {
+		return effect.NormalizedPath, true
 	}
 	return strings.TrimSpace(raw), true
 }

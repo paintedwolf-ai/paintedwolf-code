@@ -80,6 +80,58 @@ func (s *Service) Preflight(ctx context.Context, scratchRoot, hostMetaRoot, rawD
 	return PreflightDestination(scratchRoot, rawDest)
 }
 
+// LookupReplay checks whether (sessionID, invocationID) already has a recorded
+// or recoverable export outcome AFTER enforcing scratch availability, meta-root
+// validation, destination normalization, and write authorization. It never
+// runs PreflightDestination or recreates a missing working copy on replay.
+func (s *Service) LookupReplay(
+	ctx context.Context,
+	sessionID, invocationID, scratchRoot, hostMetaRoot, rawDest string,
+	authorize WriteAuthorizer,
+) (Destination, Receipt, bool, error) {
+	if s == nil || s.Publisher == nil {
+		return Destination{}, Receipt{}, false, ErrScratchUnavailable
+	}
+	scratchRoot = strings.TrimSpace(scratchRoot)
+	hostMetaRoot = strings.TrimSpace(hostMetaRoot)
+	if scratchRoot == "" {
+		return Destination{}, Receipt{}, false, ErrScratchUnavailable
+	}
+	if err := validateHostMetaRoot(hostMetaRoot, scratchRoot); err != nil {
+		return Destination{}, Receipt{}, false, err
+	}
+	dest, err := NormalizeDestination(rawDest)
+	if err != nil {
+		return Destination{}, Receipt{}, false, err
+	}
+	if authorize == nil {
+		return Destination{}, Receipt{}, false, fmt.Errorf("%w: scratch write authorizer is required", ErrWriteNotAuthorized)
+	}
+	if err := authorize(ctx, dest); err != nil {
+		if errors.Is(err, ErrWriteNotAuthorized) {
+			return Destination{}, Receipt{}, false, err
+		}
+		return Destination{}, Receipt{}, false, fmt.Errorf("%w: %w", ErrWriteNotAuthorized, err)
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	invocationID = strings.TrimSpace(invocationID)
+	if sessionID == "" || invocationID == "" {
+		return dest, Receipt{}, false, nil
+	}
+	releaseSession := lockSessionShared(hostMetaRoot, sessionID)
+	defer releaseSession()
+	releaseOcc := lockOccurrence(hostMetaRoot, sessionID, invocationID)
+	defer releaseOcc()
+	rec, replayed, replayErr := s.Publisher.replayRecordedOccurrenceLocked(ctx, PublishRequest{
+		SessionID:    sessionID,
+		InvocationID: invocationID,
+		ScratchRoot:  scratchRoot,
+		HostMetaRoot: hostMetaRoot,
+		Destination:  rawDest,
+	})
+	return dest, rec, replayed, replayErr
+}
+
 // Publish rechecks write-door authorization and publishes the framed payload
 // atomically with no-clobber semantics, custody binding, and quota accounting.
 // Same-occurrence replay is handled inside Publisher.Publish before live

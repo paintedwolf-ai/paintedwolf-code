@@ -3,11 +3,14 @@ package webresearch
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -16,6 +19,29 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
+
+type memOutcomeStore struct {
+	mu      sync.Mutex
+	records map[string]scratchexport.ExportOutcome
+}
+
+func newMemOutcomeStore() *memOutcomeStore {
+	return &memOutcomeStore{records: make(map[string]scratchexport.ExportOutcome)}
+}
+
+func (m *memOutcomeStore) RecordExportOutcome(_ context.Context, sessionID, invocationID string, outcome scratchexport.ExportOutcome) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.records[sessionID+"\x00"+invocationID] = outcome
+	return nil
+}
+
+func (m *memOutcomeStore) LookupExportOutcome(_ context.Context, sessionID, invocationID string) (scratchexport.ExportOutcome, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, ok := m.records[sessionID+"\x00"+invocationID]
+	return rec, ok, nil
+}
 
 func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	var hits atomic.Int32
@@ -29,7 +55,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 
 	scratchRoot := t.TempDir()
 	hostMetaRoot := t.TempDir()
-	outcomes := scratchexport.NewMemoryOutcomeRecorder()
+	outcomes := newMemOutcomeStore()
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
 
 	reg := tools.NewRegistry()
@@ -133,7 +159,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		"save_as": "@scratch/./full.txt",
 	}, baseCtx)
 	testutil.FailErr(t, "fetch_url full save_as", err)
-	if baseCtx.Effects.Out.SaveAsEffect == nil || baseCtx.Effects.Out.SaveAsEffect.DisplayPath != "@scratch/full.txt" {
+	if baseCtx.Effects.Out.SaveAsEffect == nil || baseCtx.Effects.Out.SaveAsEffect.NormalizedPath != "@scratch/full.txt" {
 		t.Fatalf("expected normalized SaveAsEffect recorded on Effects.Out, got %+v", baseCtx.Effects.Out.SaveAsEffect)
 	}
 	if strings.Contains(rawOut, "line-of-extracted-document-content") {
@@ -146,31 +172,44 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	if receiptEnv.Saved.Path != "@scratch/full.txt" || receiptEnv.Saved.Format != scratchexport.FormatText || !receiptEnv.Saved.Complete {
 		t.Fatalf("unexpected saved summary: %+v", receiptEnv.Saved)
 	}
-	// Replay with the exact same established host occurrence (tc.Invocation.ID)
-	// returns the durable persisted receipt without re-invoking the producer Frame!
-	var frameCalls atomic.Int32
-	replayed, err := tools.PublishSaveAs(context.Background(), baseCtx, "@scratch/./full.txt", 0, scratchexport.OriginInput{
-		Custody:           scratchexport.CustodyExternal,
-		ExternalUntrusted: true,
-		SourceTool:        FetchURLToolName,
-		SourceURLs:        []string{srv.URL + "/doc1.txt"},
-		ExactMappingValid: true,
-	}, func(int64) (scratchexport.FramedPayload, error) {
-		frameCalls.Add(1)
-		return scratchexport.FramedPayload{}, nil
-	})
-	testutil.FailErr(t, "PublishSaveAs replay on established tc.Invocation.ID", err)
-	if frameCalls.Load() != 0 {
-		t.Fatalf("replay re-invoked Frame %d times, want 0", frameCalls.Load())
+	if hits.Load() != 1 {
+		t.Fatalf("initial fetch hits = %d, want 1", hits.Load())
 	}
-	if replayed.Summary.Path != receiptEnv.Saved.Path || replayed.Summary.Bytes != receiptEnv.Saved.Bytes {
-		t.Fatalf("replayed receipt mismatch: got %+v want %+v", replayed.Summary, receiptEnv.Saved)
+
+	// 6a. Replay through the ACTUAL execution boundary (reg.Execute -> PreflightSaveAs)
+	// with the exact same tc.Invocation.ID while the file is present: returns the
+	// recorded durable outcome with ZERO additional HTTP producer invocations!
+	replay1Out, err := reg.Execute(context.Background(), "fetch_url", map[string]any{
+		"url":     srv.URL + "/doc1.txt",
+		"save_as": "@scratch/./full.txt",
+	}, baseCtx)
+	testutil.FailErr(t, "fetch_url same-occurrence replay (file present)", err)
+	if hits.Load() != 1 {
+		t.Fatalf("same-occurrence replay re-invoked producer: hits = %d, want 1", hits.Load())
 	}
-	rec, found, err := outcomes.LookupExportOutcome(context.Background(), "sess-fetch", "inv-fetch-1")
-	testutil.FailErr(t, "LookupExportOutcome by tc.Invocation.ID", err)
-	if !found || rec.Status != scratchexport.OutcomeStatusPublished || rec.Path != "@scratch/full.txt" {
-		t.Fatalf("expected persisted outcome keyed by tc.Invocation.ID inv-fetch-1, got found=%v rec=%+v", found, rec)
+	var replay1Env struct {
+		Saved scratchexport.SavedSummary `json:"saved"`
 	}
+	testutil.FailErr(t, "unmarshal replay1 envelope", json.Unmarshal([]byte(replay1Out), &replay1Env))
+	if replay1Env.Saved.Path != receiptEnv.Saved.Path || replay1Env.Saved.Bytes != receiptEnv.Saved.Bytes {
+		t.Fatalf("replay1 receipt mismatch: got %+v want %+v", replay1Env.Saved, receiptEnv.Saved)
+	}
+
+	// 6b. Different occurrence targeting the same existing file collides BEFORE producer!
+	otherOccCtx := baseCtx
+	otherOccCtx.Invocation.ID = "inv-fetch-different"
+	otherOccCtx.Identity.ToolCallID = "call-other"
+	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
+		"url":     srv.URL + "/doc1.txt",
+		"save_as": "@scratch/full.txt",
+	}, otherOccCtx)
+	if !toolrejection.IsCode(err, "SCRATCH_EXPORT_DESTINATION_EXISTS") {
+		t.Fatalf("different occurrence collision err = %v, want SCRATCH_EXPORT_DESTINATION_EXISTS", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("collision invoked producer: hits = %d, want 1", hits.Load())
+	}
+
 	savedBytes, err := os.ReadFile(filepath.Join(scratchRoot, "full.txt"))
 	testutil.FailErr(t, "read saved full.txt", err)
 	if string(savedBytes) != longBody {
@@ -180,6 +219,45 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	testutil.FailErr(t, "inspect full.txt custody", err)
 	if !assess.Found || !assess.ExternalUntrusted || assess.Custody != scratchexport.CustodyExternal || !assess.ExactMappingValid {
 		t.Fatalf("unexpected custody for fetch_url export: %+v", assess)
+	}
+
+	// 6c. Remove the original file, then replay through the ACTUAL execution
+	// boundary with the same tc.Invocation.ID: returns the recorded outcome,
+	// does NOT re-invoke the producer, and does NOT recreate the deleted file!
+	testutil.FailErr(t, "remove original full.txt", os.Remove(filepath.Join(scratchRoot, "full.txt")))
+	replay2Out, err := reg.Execute(context.Background(), "fetch_url", map[string]any{
+		"url":     srv.URL + "/doc1.txt",
+		"save_as": "@scratch/full.txt",
+	}, baseCtx)
+	testutil.FailErr(t, "fetch_url same-occurrence replay (file removed)", err)
+	if hits.Load() != 1 {
+		t.Fatalf("replay after removal re-invoked producer: hits = %d, want 1", hits.Load())
+	}
+	var replay2Env struct {
+		Saved scratchexport.SavedSummary `json:"saved"`
+	}
+	testutil.FailErr(t, "unmarshal replay2 envelope", json.Unmarshal([]byte(replay2Out), &replay2Env))
+	if replay2Env.Saved.Path != receiptEnv.Saved.Path || replay2Env.Saved.Bytes != receiptEnv.Saved.Bytes {
+		t.Fatalf("replay2 receipt mismatch: got %+v want %+v", replay2Env.Saved, receiptEnv.Saved)
+	}
+	if _, statErr := os.Lstat(filepath.Join(scratchRoot, "full.txt")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("replay must NOT recreate deleted file, lstat err = %v", statErr)
+	}
+
+	// 6d. Authorization remains enforced even on same-occurrence replay!
+	revokedReplayCtx := baseCtx
+	revokedReplayCtx.Host.AuthorizeScratchWrite = func(context.Context, scratchexport.Destination) error {
+		return scratchexport.ErrWriteNotAuthorized
+	}
+	_, err = reg.Execute(context.Background(), "fetch_url", map[string]any{
+		"url":     srv.URL + "/doc1.txt",
+		"save_as": "@scratch/full.txt",
+	}, revokedReplayCtx)
+	if !toolrejection.IsCode(err, "SCRATCH_EXPORT_WRITE_DENIED") {
+		t.Fatalf("revoked authorization on replay err = %v, want SCRATCH_EXPORT_WRITE_DENIED", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("revoked replay invoked producer: hits = %d, want 1", hits.Load())
 	}
 
 	// 7. Explicit offset/limit selects exact 1-based line slice from cached version (no extra HTTP fetch!).
