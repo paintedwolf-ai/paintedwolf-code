@@ -120,23 +120,23 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		if e.Path == "go.mod" && moduleDraft.Absent {
 			v.module.blocked = true
 		}
-		if e.IsSymlink || strings.HasPrefix(e.Name, ".") || v.Scope.Filter != nil && !v.Scope.Filter(e.Path, e.IsDir) {
+		// The catalog walk visits parents before children and prunes the
+		// whole subtree on WalkSkip. Check each component once. Drafts,
+		// which can bypass that traversal, still check their full chain.
+		if e.IsSymlink || !fs.ValidPath(e.Path) || strings.Contains(e.Path, "\\") || strings.HasPrefix(e.Name, ".") || v.Scope.Filter != nil && !v.Scope.Filter(e.Path, e.IsDir) || !admitsCatalogEntry(v.ignored, e.Path, e.IsDir) {
 			return sourcecatalog.WalkSkip
 		}
 		if e.IsDir {
-			if !admitsCatalogEntry(v.ignored, e.Path, true) {
-				return sourcecatalog.WalkSkip
-			}
 			return sourcecatalog.WalkContinue
 		}
 		if !fs.FileMode(e.Mode).IsRegular() {
 			return sourcecatalog.WalkSkip
 		}
 		if selected == "" && e.Path == "go.mod" {
-			pinModule = e.Size <= moduleLimit && v.admitsPath(e.Path)
+			pinModule = e.Size <= moduleLimit
 			return sourcecatalog.WalkContinue
 		}
-		if !v.acceptsSource(e.Path) {
+		if !databaseLanguage(e.Path) {
 			return sourcecatalog.WalkContinue
 		}
 		if len(files) >= graph.MaxFiles {

@@ -50,6 +50,13 @@ func (s *ReadSession) Resolve(ctx context.Context, modelPath string) (Resolved, 
 	if resolved, ok, err := s.resolveBeneathRoot(ctx, modelPath); ok {
 		return resolved, err
 	}
+	return s.ResolveChecked(ctx, modelPath)
+}
+
+// ResolveChecked retains the complete per-path checks of ResolveRead for
+// captures that need the current root history and control-plane decision.
+// Only attached-root admission is shared by the enclosing read session.
+func (s *ReadSession) ResolveChecked(ctx context.Context, modelPath string) (Resolved, error) {
 	if s.admitted {
 		return resolveUnderAdmittedRoots(ctx, s.boundary, s.tctx, modelPath, sandbox.PathOpRead)
 	}
