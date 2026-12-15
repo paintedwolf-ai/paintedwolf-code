@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -589,6 +590,10 @@ func TestCredentialBoundaryPrePublicationHoldBlocksCurrentAndAwait(t *testing.T)
 
 func TestCredentialCoverageIncompletePolicyAndHeadShortcut(t *testing.T) {
 	files := credentialFilesFixture(t)
+	files.index.register = func(context.Context, string) func() { return func() {} }
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background()))
+	})
 	root := attachCredentialRoot(t, files)
 
 	now := time.Unix(1700000000, 0)
@@ -842,6 +847,38 @@ func TestCredentialCoverageInitialRegistrationFailureLossDuringScanAndRecovery(t
 	}
 }
 
+func observeStartupOverlapTrace(root string, files *credentialFiles) (stop func(), snapshot func() ([]string, []credentialStepRecord)) {
+	var mu sync.Mutex
+	var events []string
+	var steps []credentialStepRecord
+	files.index.onStep = func(rec credentialStepRecord) {
+		mu.Lock()
+		steps = append(steps, rec)
+		mu.Unlock()
+	}
+	record := func(stream string, ev repochange.Event) {
+		if !sameCredentialRootDir(root, ev.ProjectDir) {
+			return
+		}
+		mu.Lock()
+		events = append(events, fmt.Sprintf("%s{kind=%v src=%v cause=%s boot=%s ep=%d..%d opening=%+v collapse=%v paths=%v changes=%+v}",
+			stream, ev.Kind, ev.Source, ev.ProducerCause, ev.EpochBootID, ev.FirstWorktreeEpoch, ev.WorktreeEpoch, ev.Opening, ev.DebounceCollapsed, ev.Paths, ev.Changes))
+		mu.Unlock()
+	}
+	stopShared := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) { record("shared", ev) })
+	stopCred := repochange.RegisterCredentialObserver(func(_ context.Context, ev repochange.Event) { record("cred", ev) })
+	stop = func() {
+		stopShared()
+		stopCred()
+	}
+	snapshot = func() ([]string, []credentialStepRecord) {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), events...), append([]credentialStepRecord(nil), steps...)
+	}
+	return stop, snapshot
+}
+
 func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
@@ -867,12 +904,7 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 		}
 		scanMu.Unlock()
 	}
-
-	files.startCredentialIndex()
-	t.Cleanup(func() {
-		testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background()))
-		repochange.CloseRoot(root)
-	})
+	stopTrace, traceSnapshot := observeStartupOverlapTrace(root, files)
 
 	startupWaitEntered := make(chan struct{})
 	var startupWaitOnce sync.Once
@@ -881,11 +913,30 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 			startupWaitOnce.Do(func() { close(startupWaitEntered) })
 		}
 	}
-	t.Cleanup(func() { files.index.onAwaitWait = nil })
 
+	awaitCtx, cancelAwait := context.WithCancel(t.Context())
 	awaitDone := make(chan error, 1)
+	awaitExited := make(chan struct{})
+
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		restore()
+		cancelAwait()
+		stopTrace()
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background()))
+		select {
+		case <-awaitExited:
+		case <-time.After(15 * time.Second):
+			t.Errorf("independent await goroutine did not exit during teardown")
+		}
+		files.index.onAwaitWait = nil
+		files.index.onStep = nil
+		repochange.CloseRoot(root)
+	})
+
 	go func() {
-		awaitDone <- awaitCredentials(t.Context(), files)
+		defer close(awaitExited)
+		awaitDone <- awaitCredentials(awaitCtx, files)
 	}()
 
 	// Wait until the initial full scan has harvested startup-init-1111 while startup is STILL held.
@@ -924,7 +975,12 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 	// Release startup debounce: watcher becomes operational, pure opening does
 	// NOT trigger a second full walk, and the rotation IS observed before Await returns!
 	restore()
-	testutil.FailErr(t, "await after startup operational", <-awaitDone)
+	select {
+	case err := <-awaitDone:
+		testutil.FailErr(t, "await after startup operational", err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("Await did not complete after startup operational release within hang guard")
+	}
 	if cur, err := files.Current(t.Context(), "proj-1"); err != nil || !cur {
 		t.Fatalf("Current after operational = (%v, %v), want (true, nil)", cur, err)
 	}
@@ -939,8 +995,9 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 		scanMu.Lock()
 		gotAll := append([]string(nil), allScans...)
 		scanMu.Unlock()
-		t.Fatalf("pure opening triggered %d full passes (all scans=%v shared=%d cred=%d cov=%+v), want 1",
-			gotPasses, gotAll, repochange.CurrentEpoch(root).Value, repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root)).Value, repochange.CredentialCoverage(root))
+		gotEvents, gotSteps := traceSnapshot()
+		t.Fatalf("pure opening triggered %d full passes (all scans=%v shared=%d cred=%d cov=%+v events=%v steps=%+v), want 1",
+			gotPasses, gotAll, repochange.CurrentEpoch(root).Value, repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root)).Value, repochange.CredentialCoverage(root), gotEvents, gotSteps)
 	}
 }
 
