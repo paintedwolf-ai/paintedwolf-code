@@ -233,6 +233,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		gc.PutRejectData(toolrejection.SecretReferenceNotResolvedCode, map[string]any{"secret_unresolved_places": places, "secret_unresolved_places_total": total, "secret_unresolved_places_omitted": total - len(places)})
 		gc.ObservationData["secret_unresolved_places_display"] = display
 	}
+	ObservePythonOutsidePaths(ctx, gc, raised.PythonOutsidePaths)
 	ObserveHTTPRequestWebPage(gc, raised)
 	ObserveHTTPRequestLoopbackOtherSession(gc, raised)
 	ObserveSourceParsingFeedback(gc, raised)

@@ -198,6 +198,11 @@ const HTTPRequestWebPageCode = "HTTP_REQUEST_WEB_PAGE"
 
 const SecretReferenceNotResolvedCode = "SECRET_REFERENCE_NOT_RESOLVED"
 
+// PythonPathOutsideFoldersCode is stated when Portable Python refused one or
+// more post-activation filesystem operations against paths outside its mounted
+// folders.
+const PythonPathOutsideFoldersCode = "PYTHON_PATH_OUTSIDE_FOLDERS"
+
 // HTTPRequestLoopbackOtherSessionCode is stated on an http_request whose
 // loopback first hop was answered by another chat's listener or a competing
 // listener alongside a container port publication. The exchange stands.

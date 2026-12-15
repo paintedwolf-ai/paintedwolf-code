@@ -7,12 +7,13 @@ selector:
     - command
     - verify
     - terminal_open
+    - python
 requires_facts: [paintedwolf.cwd, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "CWD_NOT_DIRECTORY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:tool
-message: '`command`/`terminal_open` cwd is not a directory'
+message: '`{{ tool }}` cwd is not a directory'
 what: The requested cwd {{ paintedwolf.cwd }} could not be resolved to an existing directory for {{ tool }}.
 cause: The working directory must resolve to an existing directory within the permitted scope.
 why: The process needs an existing working directory.
@@ -24,3 +25,18 @@ x-paintedwolf-scenarios:
       cwd: README.md
       profile: implement
       tool: command
+  - id: verify
+    vars:
+      cwd: README.md
+      profile: implement
+      tool: verify
+  - id: terminal_open
+    vars:
+      cwd: README.md
+      profile: implement
+      tool: terminal_open
+  - id: python
+    vars:
+      cwd: README.md
+      profile: implement
+      tool: python

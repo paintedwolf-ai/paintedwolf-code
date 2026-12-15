@@ -152,6 +152,7 @@ func (o *ToolInvocationOut) MergeChild(ctx context.Context, child *ToolInvocatio
 		fallthrough // Both outcomes retain the published reference places.
 	case MergeStageFailed:
 		o.Facts = o.Facts.WithPythonReferencePlaces(child.Facts.PythonUnresolvedPlaces...)
+		o.Facts = o.Facts.WithPythonOutsidePaths(child.Facts.PythonOutsidePaths)
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
 		o.CommandStarted = o.CommandStarted || child.CommandStarted

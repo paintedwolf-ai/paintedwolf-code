@@ -21,7 +21,7 @@ func UpdateMode(ModeUpdateRequest) (ModeUpdateResult, error) {
 }
 func platformChown(Location, int, int) error { return ErrUnsupported }
 
-func platformTimes(Location, *time.Time, *time.Time) error { return ErrUnsupported }
+func platformTimes(TimesRequest) error { return ErrUnsupported }
 
 func RenameGuarded(string, string, string, string) error { return ErrUnsupported }
 

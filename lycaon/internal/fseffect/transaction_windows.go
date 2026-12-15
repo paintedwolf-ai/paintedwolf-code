@@ -594,6 +594,6 @@ func UpdateMode(req ModeUpdateRequest) (ModeUpdateResult, error) {
 // platformChown is unsupported on this platform.
 func platformChown(Location, int, int) error { return ErrUnsupported }
 
-func platformTimes(Location, *time.Time, *time.Time) error { return ErrUnsupported }
+func platformTimes(TimesRequest) error { return ErrUnsupported }
 
 func platformAccessTime(os.FileInfo) (time.Time, bool) { return time.Time{}, false }

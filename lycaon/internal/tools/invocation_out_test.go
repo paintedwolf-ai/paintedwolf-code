@@ -155,7 +155,21 @@ func TestMergeChildAppliesEachFieldRule(t *testing.T) {
 func TestMergeStageFailedPreservesPublishedPythonPlaces(t *testing.T) {
 	child := filledOut(t)
 	place := guidance.PythonReferencePlaces{ExecutionID: "child-stage", Places: []pythonruntime.ReferencePlace{{Kind: "stdout", Count: 2}}}
-	child.Facts = child.Facts.WithPythonReferencePlaces(place)
+	outside := &guidance.PythonOutsidePaths{
+		Summary: &pythonruntime.OutsidePathSummary{
+			Attempts: 2,
+			Samples:  []pythonruntime.OutsidePathSample{{Path: "/etc/passwd"}},
+		},
+		FolderVars: []string{"repo"},
+	}
+	child.Facts = child.Facts.WithPythonReferencePlaces(place).WithPythonOutsidePaths(outside)
+	for _, scope := range []tools.MergeScope{tools.MergeStageOK, tools.MergeStageFailed, tools.MergeProgram} {
+		var parent tools.ToolInvocationOut
+		parent.MergeChild(child, scope)
+		if parent.Facts.PythonOutsidePaths.Empty() || parent.Facts.PythonOutsidePaths.Summary.Attempts != 2 {
+			t.Fatalf("scope %v lost PythonOutsidePaths: %+v", scope, parent.Facts.PythonOutsidePaths)
+		}
+	}
 	var parent tools.ToolInvocationOut
 	parent.MergeChild(t.Context(), child, tools.MergeStageFailed)
 	if !reflect.DeepEqual(parent.Facts.PythonUnresolvedPlaces, []guidance.PythonReferencePlaces{place}) {
