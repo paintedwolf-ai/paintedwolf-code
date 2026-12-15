@@ -360,10 +360,9 @@ function installedMLXAssignmentModel(provider: ProviderMeta): string | undefined
     case LOCAL_RUNTIME_STATE.OPTED_OUT:
     case LOCAL_RUNTIME_STATE.STOPPED:
       return undefined;
-    default: {
-      const _exhaustive: never = local.state;
-      throw new Error(`Unsupported local runtime state: ${String(_exhaustive)}`);
-    }
+    default:
+      local.state satisfies never;
+      return undefined;
   }
 }
 

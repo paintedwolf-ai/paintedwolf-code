@@ -1,5 +1,5 @@
 import type { Message } from "../../../api/types.ts";
-import type { MessageKindPresentation } from "../../../api/message-kinds.generated.ts";
+import { MESSAGE_KIND_PRESENTATION } from "../../../api/message-kinds.generated.ts";
 import { isDraftStatusDiscarded } from "../../../api/vocab-groups.generated.ts";
 import { enrichCheckpointDecision } from "../../checkpoint/approval-display.ts";
 import { blueprintCardViewFromMeta } from "../../../blueprint/blueprint-card-view.ts";
@@ -31,21 +31,6 @@ import {
   MESSAGE_VISIBILITY,
   TOOL_RESULT_OUTCOME,
 } from "../../../api/vocab.generated.ts";
-
-const MESSAGE_KIND_PRESENTATION = {
-  ASSISTANT: "assistant",
-  BLUEPRINT_CARD: "blueprint_card",
-  HIDDEN: "hidden",
-  HOST_NOTICE: "host_notice",
-  INDEX_WARMING: "index_warming",
-  PROGRESS_COMPLETE: "progress_complete",
-  PROGRESS_UPDATE: "progress_update",
-  TOOL: "tool",
-  USER: "user",
-  WORKFLOW_BOUNDARY: "workflow_boundary",
-  WORKFLOW_EXPLAIN: "workflow_explain",
-  WORKFLOW_FEEDBACK: "workflow_feedback",
-} as const satisfies Record<string, MessageKindPresentation>;
 
 function fallbackTranscriptItem(msg: Message): Extract<TranscriptItem, { kind: "fallback" }> {
   return {

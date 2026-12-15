@@ -59,7 +59,7 @@ function derivedWorkerState(
   if (worker.status === WORKER_STATUS.COMPLETE) {
     if (summaryRowStatus(worker.result?.status) === "needs_decision") return "asking";
     const disp = worker.result_disposition;
-    if (disp) return RESULT_DISPOSITION_STATE[disp];
+    if (disp && Object.hasOwn(RESULT_DISPOSITION_STATE, disp)) return RESULT_DISPOSITION_STATE[disp];
   }
   return undefined;
 }

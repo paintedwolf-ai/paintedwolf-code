@@ -73,6 +73,11 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
+	inspection, err := renderScanInspectionTools(cfg, schemas)
+	if err != nil {
+		return err
+	}
+	contractBody = append(contractBody, inspection...)
 	httpTool, httpArguments, err := httpArgumentTable(cfg.ToolContractRows(), schemas)
 	if err != nil {
 		return err
