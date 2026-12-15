@@ -159,19 +159,19 @@ func (p *gatedSearchProvider) Search(ctx context.Context, s Settings, query stri
 			if errors.Is(err, ErrProviderPaced) {
 				return providerOutcome{
 					providerID: p.inner.ID(),
-					reason:     "paced",
+					reason:     ReasonPaced,
 					detail:     "provider quota or pacing gate",
 				}
 			}
 			return providerOutcome{
 				providerID: p.inner.ID(),
-				reason:     "parse_error",
+				reason:     ReasonParseError,
 				detail:     err.Error(),
 			}
 		}
 	}
 	out := p.inner.Search(ctx, s, query, maxResults)
-	if out.reason == string(ErrorRateLimited) || out.gateCooldown {
+	if out.reason == OutcomeReason(ErrorRateLimited) || out.gateCooldown {
 		p.gate.coolDown()
 	}
 	return out

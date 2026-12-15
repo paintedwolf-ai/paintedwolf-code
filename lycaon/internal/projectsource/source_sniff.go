@@ -5,7 +5,10 @@ import (
 	"encoding/binary"
 	"encoding/xml"
 	"net/http"
+	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SourceRawMaxBytes caps GET …/source/raw image payloads.
@@ -20,18 +23,7 @@ const (
 	SourceMIMEOctet = "application/octet-stream"
 )
 
-// Image MIME types supported by the raw endpoint and viewer.
-var sourceImageMIME = map[string]struct{}{
-	"image/png":                {},
-	"image/jpeg":               {},
-	"image/gif":                {},
-	"image/webp":               {},
-	"image/svg+xml":            {},
-	"image/bmp":                {},
-	"image/x-icon":             {},
-	"image/vnd.microsoft.icon": {},
-	"image/avif":               {},
-}
+var sourceImageMIMEs = api.GetProjectSourceRawImageMediaTypes()
 
 // sniffSourceContent classifies a file from its first bytes (not extension).
 func sniffSourceContent(prefix []byte) (mime string, image bool) {
@@ -39,7 +31,7 @@ func sniffSourceContent(prefix []byte) (mime string, image bool) {
 		return SourceMIMEPlain, false
 	}
 	if looksLikeSVG(prefix) {
-		return "image/svg+xml", true
+		return "image/svg+xml", isSourceImageMIME("image/svg+xml")
 	}
 	detected := http.DetectContentType(prefix)
 	if i := strings.IndexByte(detected, ';'); i >= 0 {
@@ -49,10 +41,7 @@ func sniffSourceContent(prefix []byte) (mime string, image bool) {
 	if detected == "image/bmp" && !looksLikeBMP(prefix) {
 		return SourceMIMEPlain, false
 	}
-	if _, ok := sourceImageMIME[detected]; ok {
-		return detected, true
-	}
-	return detected, false
+	return detected, isSourceImageMIME(detected)
 }
 
 func sourceTextMIME(mime string) string {
@@ -63,9 +52,7 @@ func sourceTextMIME(mime string) string {
 }
 
 func isSourceImageMIME(mime string) bool {
-	mime = strings.ToLower(strings.TrimSpace(mime))
-	_, ok := sourceImageMIME[mime]
-	return ok
+	return slices.Contains(sourceImageMIMEs, strings.ToLower(strings.TrimSpace(mime)))
 }
 
 func looksLikeSVG(prefix []byte) bool {

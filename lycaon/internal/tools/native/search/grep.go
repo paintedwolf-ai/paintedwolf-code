@@ -139,7 +139,7 @@ func (r *grepRun) grepDialect() (textsearch.Dialect, error) {
 	case "fgrep":
 		chosen[textsearch.Fixed] = true
 	}
-	for key, dialect := range map[string]textsearch.Dialect{"-E": textsearch.Extended, "-F": textsearch.Fixed, "-P": textsearch.Perl, "-G": textsearch.Basic} {
+	for key, dialect := range textsearch.GrepMatchers() {
 		if r.inv.flag(key) {
 			chosen[dialect] = true
 		}

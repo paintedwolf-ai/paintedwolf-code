@@ -235,7 +235,7 @@ func (r *applyRun) merge(s *applySection) (bool, error) {
 		writeLine(r.stderr, "Falling back to direct application...")
 		return false, nil
 	}
-	merged, conflicts, err := git.MergeFile(r.ctx, s.before, base, theirs.Content, [3]string{"ours", "base", "theirs"})
+	merged, conflicts, err := git.MergeFile(r.ctx, s.before, base, theirs.Content)
 	if err != nil {
 		return false, err
 	}
@@ -309,7 +309,7 @@ func (r *applyRun) stage(sections []*applySection) error {
 	if err != nil {
 		return err
 	}
-	if result.Status == "failed" {
+	if result.Status == git.OperationFailed {
 		writeLine(r.stderr, strings.TrimSpace(result.Diagnostics))
 		r.status = 1
 		return nil

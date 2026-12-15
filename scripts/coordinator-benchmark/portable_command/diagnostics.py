@@ -2,7 +2,7 @@
 import json
 import pathlib
 
-TERMINAL_STATES = {'completed', 'failed', 'refused', 'rejected', 'interrupted', 'cancelled'}
+TERMINAL_STATES = frozenset({'completed', 'failed', 'refused', 'rejected', 'interrupted', 'canceled', 'cancelled'})
 ALLOWED_DISPOSITIONS = {'contradiction', 'incomplete', 'unsupported', 'overflow'}
 FORBIDDEN_RAW_KEYS = {'command', 'argv', 'args', 'env', 'environment', 'stdout', 'stderr', 'file_content', 'body'}
 

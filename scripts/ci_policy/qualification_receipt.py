@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+from typing import TypedDict
 import subprocess
 import zipfile
 
@@ -11,7 +12,20 @@ from ci_policy.github import pages
 
 CHECKS = {"source", "static", "credentials", "selection", "verification", "preparation", "custody"}
 MAX_BYTES = 64 * 1024
-IDENTITY = {"version", "repository", "event", "run_id", "run_attempt", "source_sha", "source_tree", "controller_sha"}
+
+
+class QualificationIdentity(TypedDict):
+    version: int
+    repository: str
+    event: str
+    run_id: int
+    run_attempt: int
+    source_sha: str
+    source_tree: str
+    controller_sha: str
+
+
+IDENTITY = QualificationIdentity.__required_keys__
 
 
 def valid_identity(record):

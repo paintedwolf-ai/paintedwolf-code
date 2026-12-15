@@ -87,7 +87,7 @@ class TestOwnedMacosDen(unittest.TestCase):
     def test_owned_app_runs_produce_evidence_and_close_only_their_launch(self) -> None:
         for launcher in ("decision-driver", "tauri"):
             with self.subTest(launcher=launcher), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
+                root = Path(tmp).resolve(strict=True)
                 profile = root / "profile"
                 process = Mock(pid=42)
                 process.poll.return_value = None
@@ -129,3 +129,46 @@ class TestOwnedMacosDen(unittest.TestCase):
                 self.assertTrue(launch.call_args.kwargs["stdout"].closed)
                 process.terminate.assert_called_once()
                 process.kill.assert_called_once()
+
+    def test_tauri_blocked_launch_retains_only_observed_evidence(self) -> None:
+        provenance = {"product_source": {"verified": True}}
+        steps = [{"code": 48}]
+        for block in ("exit", "window", "keyboard", "capture"):
+            with self.subTest(block=block), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                app = root / "app"
+                app.write_bytes(b"desktop")
+                process = Mock(pid=42, returncode=1 if block == "exit" else None)
+                process.poll.return_value = process.returncode
+                denied = RuntimeError("unavailable") if block == "keyboard" else None
+                with patch.object(mac.platform, "system", return_value="Darwin"), \
+                        patch.object(mac, "collect_provenance", return_value=provenance), \
+                        patch.object(mac.subprocess, "Popen", return_value=process), \
+                        patch.object(mac.time, "sleep"), \
+                        patch.object(mac, "read_host_process_table", return_value={}), \
+                        patch.object(mac, "_resolve_owned_window_id", return_value=51), \
+                        patch.object(mac, "_read_focused_element", side_effect=["sidebar", "chat"]), \
+                        patch.object(mac, "_send_owned_keystrokes", side_effect=denied, return_value=steps) as keys, \
+                        patch.object(mac, "capture_owned_window_screenshot", return_value={"captured": False}) as shot:
+                    result = mac.run_macos_tauri_native(app, root, startup_timeout_s=0 if block == "window" else 15)
+                saved = json.loads((root / "native-den-macos-tauri-receipt.json").read_text())
+                self.assertEqual(result, saved)
+                self.assertEqual(saved["status"], "blocked")
+                self.assertFalse(saved["passed"])
+                self.assertTrue(saved["blocked_reason"])
+                self.assertEqual(saved["provenance"], provenance)
+                self.assertEqual(saved["app_pid"], process.pid)
+                self.assertEqual(saved["app_bin"], str(app))
+                self.assertEqual(process.terminate.called, block != "exit")
+                self.assertEqual(process.wait.called, block != "exit")
+                has_window = block in ("keyboard", "capture")
+                self.assertEqual(saved.get("owned_window_id"), 51 if has_window else None)
+                self.assertEqual(keys.called, has_window)
+                self.assertEqual(shot.called, block == "capture")
+                if block == "capture":
+                    self.assertFalse(saved["screenshot"]["captured"])
+                    self.assertEqual(saved["keyboard_steps"], steps)
+                    self.assertEqual(saved["focus_transition"], {"before": "sidebar", "after": "chat"})
+                else:
+                    self.assertNotIn("screenshot", saved)
+                    self.assertNotIn("keyboard_steps", saved)

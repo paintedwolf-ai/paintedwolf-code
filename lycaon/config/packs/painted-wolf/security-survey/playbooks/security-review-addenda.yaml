@@ -2,7 +2,7 @@ id: security-review-addenda
 extends: worker-leg-default
 description: "Security advisory review checklist"
 triggers:
-  topology_patterns: ["pipeline", "default-pipeline", "*"]
+  topology_patterns: ["*"]
   phase_ids: ["review_test", "closeout"]
 checklist:
   - "Read-only review of plan or change set per offered tools"

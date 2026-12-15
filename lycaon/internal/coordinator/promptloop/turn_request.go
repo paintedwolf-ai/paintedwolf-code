@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -54,7 +56,7 @@ func (l *modelTurn) buildTurnRequest(
 		return coordinatorTurnRequest{}, fmt.Errorf("build messages not configured")
 	}
 	frame := st.requestFrame()
-	messages, err := l.Context.Deps.BuildMessages(ctx, sess, history, frame)
+	baseMessages, err := l.Context.Deps.BuildMessages(ctx, sess, history, frame)
 	if err != nil {
 		return coordinatorTurnRequest{}, err
 	}
@@ -67,11 +69,85 @@ func (l *modelTurn) buildTurnRequest(
 	if st != nil && st.proseTurn(sess, iterIndex, maxIter) {
 		st.proseFinish = true
 	}
-	projection, err := l.Context.coordinatorToolsForTurn(
-		ctx, sess, profileID, history, iterIndex, maxIter, frameValue, st,
-	)
+	activated := l.Context.activeDeferredTools(sess)
+	candidate, prefit, err := l.buildTurnCandidate(ctx, sess, sessionID, history, baseMessages, profileID, iterIndex, maxIter, hostTurn, frameValue, st, activated)
 	if err != nil {
 		return coordinatorTurnRequest{}, err
+	}
+	if l.Deps.PreviewFitRequest != nil && candidate.toolUse != modelcall.ToolUseForbidden &&
+		candidate.toolPlan.Immediate("request_tools") && l.Context.Deps.RequiredLoadedTools != nil {
+		required := l.Context.requiredDeferredTools(sess)
+		if hasOptionalToolsBeyond(activated, required) {
+			if fitErr := l.Deps.PreviewFitRequest(ctx, sess, history, prefit); fitErr != nil {
+				var tooSmall *failure.ProviderContextTooSmallError
+				if errors.As(fitErr, &tooSmall) {
+					slog.InfoContext(ctx, "optional preloaded tools exceeded context budget; rebuilding with required tool projection",
+						"session_id", sessionID, "prompt_tokens", tooSmall.PromptTokens, "max_context", tooSmall.MaxContext)
+					activated = required
+					candidate, prefit, err = l.buildTurnCandidate(ctx, sess, sessionID, history, baseMessages, profileID, iterIndex, maxIter, hostTurn, frameValue, st, activated)
+					if err != nil {
+						return coordinatorTurnRequest{}, err
+					}
+				} else {
+					return coordinatorTurnRequest{}, fitErr
+				}
+			}
+		}
+	}
+	return l.finalizeTurnCandidate(ctx, sess, sessionID, history, candidate, prefit, st)
+}
+
+type turnCandidate struct {
+	projection TurnTools
+	turnTools  []tools.ToolMeta
+	callable   []tools.ToolMeta
+	toolPlan   toolsurface.Plan
+	surfaceID  string
+	toolUse    modelcall.ToolUse
+	reader     prompts.Reader
+	messages   []api.Message
+}
+
+func sortedToolSetKeys(set map[string]bool) []string {
+	if len(set) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(set))
+	for name, ok := range set {
+		if ok {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func hasOptionalToolsBeyond(full, required map[string]bool) bool {
+	for name, ok := range full {
+		if ok && !required[name] {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *modelTurn) buildTurnCandidate(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	history, baseMessages []api.Message,
+	profileID string,
+	iterIndex, maxIter int,
+	hostTurn bool,
+	frameValue inject.CoordinatorTurnFrame,
+	st *promptLoopTurnState,
+	activated map[string]bool,
+) (turnCandidate, modelcall.CompletionRequest, error) {
+	projection, err := l.Context.coordinatorToolsForTurnWithLoaded(
+		ctx, sess, profileID, history, iterIndex, maxIter, frameValue, st, activated,
+	)
+	if err != nil {
+		return turnCandidate{}, modelcall.CompletionRequest{}, err
 	}
 	turnTools, toolPlan, surfaceID := projection.Metas, projection.Plan, projection.SurfaceID
 	if st != nil && l.Closeout.Deps.CloseoutStallState != nil {
@@ -82,51 +158,33 @@ func (l *modelTurn) buildTurnRequest(
 			turnTools = slices.DeleteFunc(slices.Clone(turnTools), func(t tools.ToolMeta) bool { return t.Name == "ask_user" })
 		}
 	}
-
 	if st != nil && st.spendSoftStopGranted {
 		turnTools = filterSpendSoftStopToolMetas(turnTools)
 	}
-	// A final turn with no completion tool forbids calling tools. The provider
-	// drops the definitions where its API allows that, and otherwise keeps them
-	// with its no-call control.
-	// Closeout repairs on earlier turns keep the surface callable: the repair
-	// kick offers resuming work, which retires the pinned report.
 	toolUse := modelcall.ToolUseAllowed
 	callable := turnTools
 	if st != nil && st.proseFinish && len(workerProseOfferedTools(sess)) == 0 {
 		toolUse = modelcall.ToolUseForbidden
 		callable = []tools.ToolMeta{}
 	}
+	messages := append([]api.Message(nil), baseMessages...)
 	reader, readerErr := l.Context.requestReader(ctx, sess, projection, callable)
 	if readerErr != nil {
 		slog.WarnContext(ctx, "request reader unavailable; reader-gated copy omitted", "session_id", sessionID, "error", readerErr)
 	} else {
 		messages, err = l.Tools.appendToolProcedures(ctx, sess, reader, messages)
 		if err != nil {
-			return coordinatorTurnRequest{}, err
+			return turnCandidate{}, modelcall.CompletionRequest{}, err
 		}
-	}
-	if st != nil {
-		st.reader = reader
 	}
 	messages = l.appendCompletionCue(ctx, sess, sessionID, profileID, history, messages, callable, toolUse, st)
-	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentInput, oar.ContentObservation{Segments: oarContentSegments(messages)}, "", nil); blocked {
-		return coordinatorTurnRequest{}, reject
+	if err := validateTurnToolFunctionRoots(turnTools); err != nil {
+		return turnCandidate{}, modelcall.CompletionRequest{}, err
 	}
-	if l.Inbox.Deps.TakePolicyFeedback != nil {
-		feedback, err := l.Inbox.Deps.TakePolicyFeedback(ctx, sessionID)
-		if err != nil {
-			return coordinatorTurnRequest{}, err
-		}
-		messages = append(messages, feedback...)
-		if st != nil {
-			st.history = append(st.history, feedback...)
-		}
-	}
-	// Detach the request from mutable history.
-	messages = append([]api.Message(nil), messages...)
 	req := modelcall.CompletionRequest{
 		Messages: messages,
+		Tools:    turnTools,
+		ToolUse:  toolUse,
 		Debug: modelcall.RequestDebug{
 			SessionID:         sessionID,
 			ProjectID:         sess.ProjectID,
@@ -142,13 +200,47 @@ func (l *modelTurn) buildTurnRequest(
 			WorkflowRevision:  frameValue.WorkflowRevision,
 			CommandGuidance:   l.buildCommandGuidanceDebug(ctx, sess, reader, frameValue),
 			ReaderFingerprint: reader.Fingerprint(),
+			LoadedTools:       sortedToolSetKeys(activated),
 		},
 	}
-	if err := validateTurnToolFunctionRoots(turnTools); err != nil {
-		return coordinatorTurnRequest{}, err
+	return turnCandidate{
+		projection: projection,
+		turnTools:  turnTools,
+		callable:   callable,
+		toolPlan:   toolPlan,
+		surfaceID:  surfaceID,
+		toolUse:    toolUse,
+		reader:     reader,
+		messages:   messages,
+	}, req, nil
+}
+
+func (l *modelTurn) finalizeTurnCandidate(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	history []api.Message,
+	candidate turnCandidate,
+	req modelcall.CompletionRequest,
+	st *promptLoopTurnState,
+) (coordinatorTurnRequest, error) {
+	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentInput, oar.ContentObservation{Segments: oarContentSegments(candidate.messages)}, "", nil); blocked {
+		return coordinatorTurnRequest{}, reject
 	}
-	req.Tools = turnTools
-	req.ToolUse = toolUse
+	var feedback []api.Message
+	if l.Inbox.Deps.TakePolicyFeedback != nil {
+		var err error
+		feedback, err = l.Inbox.Deps.TakePolicyFeedback(ctx, sessionID)
+		if err != nil {
+			return coordinatorTurnRequest{}, err
+		}
+		if st != nil && len(feedback) > 0 {
+			st.history = append(st.history, feedback...)
+		}
+	}
+	if len(feedback) > 0 {
+		req.Messages = append(append([]api.Message(nil), candidate.messages...), feedback...)
+	}
 	var policyBinding tools.AgentPolicyBinding
 	if l.Context.Deps.PrepareAgentPolicy != nil {
 		var bindErr error
@@ -158,12 +250,14 @@ func (l *modelTurn) buildTurnRequest(
 		}
 	}
 	if l.Deps.FitRequest != nil {
+		var err error
 		req, err = l.Deps.FitRequest(ctx, sess, history, req)
 		if err != nil {
 			return coordinatorTurnRequest{}, err
 		}
 	}
 	if st != nil {
+		st.reader = candidate.reader
 		st.output.policyCheck = nil
 		if policyBinding != nil {
 			st.output.policyCheck = policyBinding(req.Messages)
@@ -171,12 +265,12 @@ func (l *modelTurn) buildTurnRequest(
 	} else if policyBinding != nil {
 		return coordinatorTurnRequest{}, fmt.Errorf("model request policy requires turn state")
 	}
-	st.stampTurnToolSchemas(callable, projection.DeferredSchemas)
+	st.stampTurnToolSchemas(candidate.callable, candidate.projection.DeferredSchemas)
 	return coordinatorTurnRequest{
 		Req:                req,
-		SurfaceID:          surfaceID,
+		SurfaceID:          candidate.surfaceID,
 		TranscriptEstimate: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(req.Messages)),
-		ToolPlan:           toolPlan,
+		ToolPlan:           candidate.toolPlan,
 	}, nil
 }
 

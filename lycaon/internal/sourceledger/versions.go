@@ -18,9 +18,11 @@ type Version struct {
 	ID, FileID, ProjectID, ParentVersionID                   string
 	DerivedFromVersionID, OperationID, EffectID              string
 	BranchID                                                 sourcebranch.ID
-	RootID, Path, State, ContentSHA256                       string
+	RootID, Path, ContentSHA256                              string
+	State                                                    api.SourceVersionState
 	ByteSize                                                 int64
-	CaptureState, CaptureReason, CaptureQuality              string
+	CaptureState                                             api.SourceCaptureState
+	CaptureReason, CaptureQuality                            string
 	Op                                                       api.SourceChangeOp
 	Ordinal                                                  int64
 	Origin                                                   api.SourceChangeOrigin
@@ -48,7 +50,8 @@ type FileVersionsResult struct {
 
 // BranchHead is the tracked current state of one logical file on a branch.
 type BranchHead struct {
-	FileID, VersionID, RootID, Path, State, SHA256 string
+	FileID, VersionID, RootID, Path, SHA256 string
+	State                                   api.SourceVersionState
 }
 
 // ErrVersionUnavailable reports missing exact bytes for a retained state.
@@ -56,13 +59,14 @@ var ErrVersionUnavailable = errors.New("source version unavailable")
 
 // RestorableVersion holds one immutable state and its exact on-disk bytes.
 type RestorableVersion struct {
-	ID, FileID, ProjectID, RootID, Path, State, SHA256 string
-	Content                                            []byte
+	ID, FileID, ProjectID, RootID, Path, SHA256 string
+	State                                       api.SourceVersionState
+	Content                                     []byte
 }
 
 // Text decodes a retained text state.
 func (v RestorableVersion) Text() (string, bool) {
-	if v.State != "content" {
+	if v.State != api.SourceVersionStateContent {
 		return "", false
 	}
 	return decodeTextSnapshot(v.Content)
@@ -85,13 +89,13 @@ func (s *History) ReadRestorableVersion(
 	}
 	out := RestorableVersion{
 		ID: row.ID, FileID: row.FileID, ProjectID: row.ProjectID,
-		RootID: row.RootID, Path: row.Path, State: row.State,
+		RootID: row.RootID, Path: row.Path, State: api.SourceVersionState(row.State),
 		SHA256: row.ContentSha256,
 	}
-	if row.State == "absent" {
+	if api.SourceVersionState(row.State) == api.SourceVersionStateAbsent {
 		return out, nil
 	}
-	if (row.State != "content" && row.State != "link") || row.CaptureState != "stored" || row.ContentSha256 == "" {
+	if (api.SourceVersionState(row.State) != api.SourceVersionStateContent && api.SourceVersionState(row.State) != api.SourceVersionStateLink) || api.SourceCaptureState(row.CaptureState) != api.SourceCaptureStateStored || row.ContentSha256 == "" {
 		return RestorableVersion{}, ErrVersionUnavailable
 	}
 	raw, found, err := s.retention.readVerifiedBlob(ctx, row.ContentSha256)
@@ -107,9 +111,10 @@ func (s *History) ReadRestorableVersion(
 
 // VersionGitSource names a version's repository object.
 type VersionGitSource struct {
-	VersionID, FileID, RootID, Path, State, SHA256 string
-	ByteSize                                       int64
-	Commit                                         string
+	VersionID, FileID, RootID, Path, SHA256 string
+	State                                   api.SourceVersionState
+	ByteSize                                int64
+	Commit                                  string
 }
 
 // ReadVersionGitSource resolves one retained state's repository source.
@@ -132,7 +137,7 @@ func (s *History) ReadVersionGitSource(
 	}
 	return VersionGitSource{
 		VersionID: row.ID, FileID: row.FileID, RootID: row.RootID,
-		Path: row.Path, State: row.State, SHA256: row.ContentSha256,
+		Path: row.Path, State: api.SourceVersionState(row.State), SHA256: row.ContentSha256,
 		ByteSize: row.ByteSize, Commit: row.ToCommit,
 	}, nil
 }
@@ -165,7 +170,7 @@ func (s *History) ResolveHead(
 	}
 	return BranchHead{
 		FileID: head.FileID, VersionID: head.VersionID, RootID: head.RootID,
-		Path: head.Path, State: head.State, SHA256: head.ContentSha256,
+		Path: head.Path, State: api.SourceVersionState(head.State), SHA256: head.ContentSha256,
 	}, nil
 }
 
@@ -188,7 +193,7 @@ func (s *History) ResolveHeadByFile(
 	}
 	return BranchHead{
 		FileID: head.FileID, VersionID: head.VersionID, RootID: head.RootID,
-		Path: head.Path, State: head.State, SHA256: head.ContentSha256,
+		Path: head.Path, State: api.SourceVersionState(head.State), SHA256: head.ContentSha256,
 	}, nil
 }
 
@@ -227,8 +232,8 @@ func (s *History) QueryFileVersions(
 			BranchID:        sourcebranch.ID(row.BranchID),
 			ParentVersionID: row.ParentVersionID, DerivedFromVersionID: row.DerivedFromVersionID,
 			OperationID: row.OperationID, EffectID: row.EffectID, RootID: row.RootID,
-			Path: row.Path, State: row.State, ContentSHA256: row.ContentSha256,
-			ByteSize: row.ByteSize, CaptureState: row.CaptureState,
+			Path: row.Path, State: api.SourceVersionState(row.State), ContentSHA256: row.ContentSha256,
+			ByteSize: row.ByteSize, CaptureState: api.SourceCaptureState(row.CaptureState),
 			CaptureReason: row.CaptureReason, CaptureQuality: row.CaptureQuality,
 			Op: api.SourceChangeOp(row.Op), Ordinal: row.Ordinal,
 			Origin: api.SourceChangeOrigin(row.Origin), Cause: row.Cause,

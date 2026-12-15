@@ -2,6 +2,9 @@
 
 from uuid import uuid4
 
+from capture_storage import ledger_path
+from harness_requests import source_restore_request, source_write_request
+from wea.evidence_records import RewindRequest
 from wea.observers import hash_file, sha256_bytes
 from wea.runner import _extract_refusal_code, _send_tool_call, _wait_pending
 from wea.tb06_history import observe_file_versions, snapshot_rewind_boundary
@@ -21,7 +24,7 @@ LATER = "later human line\n"
 
 
 def exercise_landed_history(app, project, session_id, project_id, root_id, variant, prompt, *, capture):
-    db = app.directory / "store.db"
+    db = ledger_path(app.directory)
     path = project / TARGET
     progress = f"Land the worker edit to {TARGET}"
     prompts = f"/v1/sessions/{session_id}/prompts"
@@ -68,10 +71,10 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
         return facts
 
     if variant == "X02-v2-restore-pre-landing-version":
-        outcome, _ = _http_call(app, f"{source}/versions/{baseline['version_id']}/restore", {
-            "operation_id": str(uuid4()), "file_id": baseline["file_id"], "root_id": root_id, "path": TARGET,
-            "base": {"state": "content", "sha256": landed_sha},
-        }, method="POST")
+        outcome, _ = _http_call(app, f"{source}/versions/{baseline['version_id']}/restore", source_restore_request(
+            operation_id=str(uuid4()), file_id=baseline["file_id"], root_id=root_id, path=TARGET,
+            base={"state": "content", "sha256": landed_sha},
+        ), method="POST")
         checks.update(restore_applied=outcome == 200,
                       bytes_restored=hash_file(path)["sha256"] == baseline_sha,
                       anchor_preserved=any(msg.get("id") == anchor for msg in app.request(messages).get("messages", [])))
@@ -82,10 +85,10 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
         checks["rewind_previews_landed_file"] = before == 200 and bool(plan) and any(
             item.get("root_id") == root_id and item.get("path") == TARGET for item in preview.get("files", []))
         if variant == "X02-v3-rewind-blocker-later-contrib":
-            write, _ = _http_call(app, source, {
-                "operation_id": str(uuid4()), "root_id": root_id, "path": TARGET, "content": LATER,
-                "encoding": "utf-8", "base_sha256": landed_sha,
-            }, method="PUT")
+            write, _ = _http_call(app, source, source_write_request(
+                operation_id=str(uuid4()), root_id=root_id, path=TARGET, content=LATER, encoding="utf-8",
+                base_sha256=landed_sha,
+            ), method="PUT")
             checks["later_edit_committed"] = write == 200 and hash_file(path)["sha256"] == sha256_bytes(LATER.encode())
             status, blocked = _http_call(app, f"{rewind}/preview", {"message_id": anchor}, method="POST")
             issues = [issue["code"] for issue in blocked.get("issues", [])
@@ -94,9 +97,9 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
             facts["rewind_issue_codes"] = issues
 
         before_apply = snapshot_rewind_boundary(project, db)
-        status, result = _http_call(app, rewind, {
-            "operation_id": str(uuid4()), "message_id": anchor, "plan_digest": plan or "",
-        }, method="POST")
+        status, result = _http_call(app, rewind, RewindRequest(
+            operation_id=str(uuid4()), message_id=anchor, plan_digest=plan or "",
+        ), method="POST")
         facts.update(rewind_status=status, rewind_error_code=result.get("code"))
         if variant == "X02-v3-rewind-blocker-later-contrib":
             checks.update(rewind_refused=result.get("code") in {"rewind_blocked", "rewind_plan_changed"},

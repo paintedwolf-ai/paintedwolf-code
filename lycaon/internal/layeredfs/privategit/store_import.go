@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 // ImportRepositoryObjects imports loose and packed objects from srcObjectDirs into the
@@ -237,7 +239,7 @@ func importStorePacksFromDir(ctx context.Context, s *RetainedObjectStore, srcDir
 			continue
 		}
 		ext := filepath.Ext(e.Name())
-		if ext != ".pack" && ext != ".idx" && ext != ".rev" {
+		if !slices.Contains(packMemberExtensions(), ext) {
 			continue
 		}
 		base := strings.TrimSuffix(e.Name(), ext)
@@ -337,7 +339,7 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 	}
 	defer func() { _ = os.RemoveAll(tmpRepo) }()
 
-	for _, sub := range []string{"objects/info", "objects/pack", "refs"} {
+	for _, sub := range gitrepo.BorrowingMetadataDirs() {
 		if err := os.MkdirAll(filepath.Join(tmpRepo, sub), 0o755); err != nil {
 			return nil, err
 		}

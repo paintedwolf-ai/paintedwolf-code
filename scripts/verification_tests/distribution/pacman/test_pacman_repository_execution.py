@@ -126,6 +126,24 @@ class PacmanValidationTests(unittest.TestCase):
         self.refuses("selected release channel", {**self.receipt, "channel": "stable"})
         self.refuses("cross-trust", {**self.receipt, "architecture": "any"})
 
+    def test_rebinding_inventory_cannot_admit_unknown_or_missing_manifest_fields(self):
+        admit(self.receipt, self.directory, self.catalog, True)
+        for level, required in (("manifest", "reader_consistency"), ("objects", "size"), ("packages", "architecture")):
+            for change in ("missing", "extra"):
+                with self.subTest(level=level, change=change):
+                    receipt = json.loads(json.dumps(self.receipt))
+                    record = receipt if level == "manifest" else receipt[level][0]
+                    if change == "missing":
+                        del record[required]
+                    else:
+                        record["publication_authority"] = True
+                    # Rebind object metadata so a digest mismatch cannot hide a shape error.
+                    receipt["inventory_sha256"] = hashlib.sha256(
+                        json.dumps(receipt["objects"], sort_keys=True, separators=(",", ":")).encode()
+                    ).hexdigest()
+                    with self.assertRaises(ValueError):
+                        admit(receipt, self.directory, self.catalog, True)
+
     def test_signatures_by_another_key_refuse_when_receipt_and_catalog_name_that_key(self):
         other = trust(self.work / "other", "other-keys.json")
         fingerprint = json.loads(other.read_text())["generations"][0]["fingerprint"]
