@@ -93,12 +93,15 @@ func TestFSEventsMixedLossReachesWorktreeOnce(t *testing.T) {
 	root := canonicalDir(t.TempDir())
 	var seen atomic.Int64
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.ProjectDir == root && ev.Kind == WorktreeChanged && ev.Source == SourceWatcher && StructuralPaths(ev).Full {
+		if ev.ProjectDir == root && ev.Kind == WorktreeChanged && ev.Source == SourceWatcher && ev.ProducerCause == CauseWatcherResync && StructuralPaths(ev).Full {
 			seen.Add(1)
 		}
 	}))
 	downstream := &worktreeWatcher{root: root, watcher: w, refs: refObserver{root: root, physicalRoot: root}}
 	downstream.drainPending(t.Context())
+	if downstream.lossEpoch != 1 {
+		t.Fatalf("expected one credential loss, got %d", downstream.lossEpoch)
+	}
 	if seen.Load() != 1 {
 		t.Fatalf("expected one full watcher invalidation, got %d", seen.Load())
 	}
