@@ -15,12 +15,13 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
-func newCredentialRoot(row db.ProjectRoots, fsIdentity fs.FileInfo) *credentialRoot {
+func newCredentialRoot(row db.ProjectRoots, fsIdentity fs.FileInfo, physicalKey string) *credentialRoot {
 	r := &credentialRoot{
 		projectID:      row.ProjectID,
 		id:             row.ID,
 		path:           row.Path,
 		label:          row.Label,
+		physicalKey:    physicalKey,
 		fsIdentity:     fsIdentity,
 		known:          map[string]bool{},
 		committedKnown: map[string]struct{}{},
@@ -188,28 +189,47 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 		return true, nil
 	}
 	for _, proof := range structuralProofs {
-		if !verifyStructuralIrrelevant(proof.root.path, proof.structuralPaths) {
+		if !verifyStructuralIrrelevant(proof.root.path, infos[proof.root], proof.structuralPaths) {
 			return false, nil
 		}
+	}
+	if i.onAfterStructuralProbe != nil {
+		i.onAfterStructuralProbe(projectID)
+	}
+	// Resample coverage and root FS identity for every root after unlocked probing
+	// so intervening watcher loss or root replacement cannot be hidden.
+	postCovs := make(map[*credentialRoot]repochange.CredentialWatchCoverage, len(checkRoots))
+	postInfos := make(map[*credentialRoot]fs.FileInfo, len(checkRoots))
+	for _, root := range checkRoots {
+		postCov := i.sampleCoverage(root.path)
+		if !sameSampledCoverage(covs[root], postCov) {
+			return false, nil
+		}
+		postCovs[root] = postCov
+		postInfo, statErr := os.Lstat(root.path)
+		if statErr != nil || !hasValidRootFSIdentity(postInfo) || !sameRootFSIdentity(infos[root], postInfo) {
+			return false, nil
+		}
+		postInfos[root] = postInfo
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if _, forgotten := i.forgotten[projectID]; forgotten {
 		return true, nil
 	}
-	if !i.sameProjectRootsLocked(projectID, checkRoots, sampled, infos) {
+	if !i.sameProjectRootsLocked(projectID, checkRoots, sampled, postInfos) {
 		return false, nil
 	}
 	for _, proof := range structuralProofs {
-		if !i.proofStillValidLocked(proof, covs[proof.root]) {
+		if !i.proofStillValidLocked(proof, postCovs[proof.root]) {
 			return false, nil
 		}
 	}
 	for _, root := range checkRoots {
-		if i.currentLocked(root, covs[root]) {
+		if i.currentLocked(root, postCovs[root]) {
 			continue
 		}
-		proof, ok := i.pendingProvenIrrelevantLocked(root, covs[root])
+		proof, ok := i.pendingProvenIrrelevantLocked(root, postCovs[root])
 		if !ok {
 			return false, nil
 		}
@@ -284,9 +304,11 @@ func (i *credentialIndex) admit(ctx context.Context, projectID string) ([]*crede
 func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, projectID string, admitted []db.ProjectRoots, regs map[string]func()) []*credentialRoot {
 	covs := make(map[string]repochange.CredentialWatchCoverage, len(admitted))
 	infos := make(map[string]fs.FileInfo, len(admitted))
+	physKeys := make(map[string]string, len(admitted))
 	for _, row := range admitted {
 		key := credentialRootKey(row.ProjectID, row.ID)
 		covs[key] = i.sampleCoverage(row.Path)
+		physKeys[key] = repochange.PhysicalKey(row.Path)
 		if info, err := os.Lstat(row.Path); err == nil && hasValidRootFSIdentity(info) {
 			infos[key] = info
 		}
@@ -323,7 +345,7 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 			}
 		}
 		if needsReplace {
-			replacement := newCredentialRoot(row, infos[key])
+			replacement := newCredentialRoot(row, infos[key], physKeys[key])
 			if regs != nil {
 				replacement.unregisterWatch = regs[key]
 				delete(regs, key)

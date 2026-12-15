@@ -513,37 +513,55 @@ func (d *debouncer) expedite(dir string) []<-chan struct{} {
 	return pending
 }
 
+const (
+	// maxPendingInspectEntries and maxPendingInspectPaths bound lock-held
+	// inspection of active debounce bursts; larger bursts fall back conservatively.
+	maxPendingInspectEntries = 64
+	maxPendingInspectPaths   = 256
+)
+
 // PendingDebounceChanges reports whether every generation in (since, live] on
 // the shared worktree stream is contiguously accounted for by active debounced
 // bursts with explicit, non-collapsed, non-resync path changes. Any gap,
-// resync, collapse, or non-debounced generation returns ok=false.
+// resync, collapse, bound overflow, or non-debounced generation returns ok=false.
 func PendingDebounceChanges(dir string, since Epoch) (Epoch, []WorktreeChange, bool) {
-	return processWatchers().debounce.pendingChangesAfter(dir, since, CurrentEpoch)
+	return PendingDebounceChangesByKey(physicalDir(dir), since)
+}
+
+// PendingDebounceChangesByKey is the pre-resolved-key variant of
+// PendingDebounceChanges that performs no filesystem I/O under locks.
+func PendingDebounceChangesByKey(key string, since Epoch) (Epoch, []WorktreeChange, bool) {
+	return processWatchers().debounce.pendingChangesAfterByKey(key, since, CurrentEpochByKey)
 }
 
 // PendingCredentialDebounceChanges is the credential-only stream counterpart of
 // PendingDebounceChanges.
 func PendingCredentialDebounceChanges(dir string, since Epoch) (Epoch, []WorktreeChange, bool) {
-	return processWatchers().credDebounce.pendingChangesAfter(dir, since, CurrentCredentialEpoch)
+	return PendingCredentialDebounceChangesByKey(physicalDir(dir), since)
 }
 
-func (d *debouncer) pendingChangesAfter(dir string, since Epoch, currentEpoch func(string) Epoch) (Epoch, []WorktreeChange, bool) {
-	live := currentEpoch(dir)
+// PendingCredentialDebounceChangesByKey is the pre-resolved-key variant of
+// PendingCredentialDebounceChanges that performs no filesystem I/O under locks.
+func PendingCredentialDebounceChangesByKey(key string, since Epoch) (Epoch, []WorktreeChange, bool) {
+	return processWatchers().credDebounce.pendingChangesAfterByKey(key, since, CurrentCredentialEpochByKey)
+}
+
+func (d *debouncer) pendingChangesAfterByKey(key string, since Epoch, currentEpoch func(string) Epoch) (Epoch, []WorktreeChange, bool) {
+	if key == "" {
+		return Epoch{}, nil, false
+	}
+	live := currentEpoch(key)
 	if since == live {
 		return live, nil, true
 	}
 	if d == nil || since.BootID == "" || since.BootID != live.BootID || live.Value < since.Value {
 		return live, nil, false
 	}
-	key := physicalDir(dir)
-	if key == "" {
-		return live, nil, false
-	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	// Re-read live under d.mu so no new debounced burst can advance epoch
-	// without also being present in d.active.
-	live = currentEpoch(dir)
+	// Re-read live under d.mu (no filesystem calls) so no new debounced burst
+	// can advance epoch without also being present in d.active.
+	live = currentEpoch(key)
 	if since == live {
 		return live, nil, true
 	}
@@ -556,6 +574,7 @@ func (d *debouncer) pendingChangesAfter(dir string, since Epoch, currentEpoch fu
 		ent   *debounceEntry
 	}
 	var spans []span
+	totalPaths := 0
 	for ent := range d.active {
 		if ent.root != key {
 			continue
@@ -564,6 +583,10 @@ func (d *debouncer) pendingChangesAfter(dir string, since Epoch, currentEpoch fu
 			continue
 		}
 		if ent.collapsed || ent.resyncEpoch.Value != 0 || ent.epochGap || ent.afterGap || len(ent.changes) == 0 {
+			return live, nil, false
+		}
+		totalPaths += len(ent.changes)
+		if len(spans) >= maxPendingInspectEntries || totalPaths > maxPendingInspectPaths {
 			return live, nil, false
 		}
 		spans = append(spans, span{first: ent.firstEpoch.Value, last: ent.epoch.Value, ent: ent})
@@ -575,7 +598,7 @@ func (d *debouncer) pendingChangesAfter(dir string, since Epoch, currentEpoch fu
 		return cmp.Compare(a.first, b.first)
 	})
 	covered := since.Value
-	var out []WorktreeChange
+	out := make([]WorktreeChange, 0, totalPaths)
 	for _, sp := range spans {
 		if sp.first > covered+1 {
 			return live, nil, false
