@@ -151,7 +151,11 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						outcome.Status = 1
 						return outcome, witness
 					}
-					cause := DatabaseStop(shell.Kind(err), err, result)
+					reason := shell.Kind(err)
+					cause := DatabaseStop(reason, err, result)
+					if reason == shell.ReviewDenied && gate.Challenged() {
+						cause.Data["database_review"] = true
+					}
 					if relation, ok := shell.Discovery(err); ok && scope.Standalone && !result.Partial() && len(result.Commits) == 0 {
 						cause.DatabaseDiscovery = func(ctx context.Context, session, profile string) (string, string) {
 							if session == "" || session != tc.Identity.SessionID || profile != tc.ProfileID() || check(ctx) != nil {

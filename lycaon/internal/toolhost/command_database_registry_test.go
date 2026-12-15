@@ -646,12 +646,11 @@ func (j *databaseReviewJourney) graphAuthorization(t *testing.T, ctx context.Con
 	blocked := func(change, before string) {
 		t.Helper()
 		raw, err := f.Call(t, ctx, `sqlite3 "$db/root.db" "`+change+`"`)
-		if err == nil {
-			var denied command.ProgramOutcome
-			testutil.FailErr(t, "decode graph refusal", json.Unmarshal([]byte(raw), &denied))
-			if denied.Status == 0 || denied.CompletedEffects != 0 {
-				t.Fatal("unexpected graph effect", denied)
-			}
+		testutil.FailErr(t, "dispatch unapproved change", err)
+		var denied command.ProgramOutcome
+		testutil.FailErr(t, "decode graph refusal", json.Unmarshal([]byte(raw), &denied))
+		if denied.Status == 0 || denied.CompletedEffects != 0 || denied.UncertainEffects != 0 || denied.StopCode != "COMMAND_DATABASE_STOPPED" {
+			t.Fatal("unexpected graph disposition", denied)
 		}
 		if got := run("SELECT value FROM names").Stdout; got != before {
 			t.Fatal("changed without matching authorization", got)

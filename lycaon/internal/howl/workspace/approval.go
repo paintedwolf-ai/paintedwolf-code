@@ -250,6 +250,10 @@ func (q *writeQueue) add(c WriteChallenge) {
 	q.items = append(q.items, c)
 }
 
+// Challenged reports whether the gate observed or posted a challenge,
+// not whether it is still pending when the rejection is delivered.
+func (g *WriteGate) Challenged() bool { return g.stopped }
+
 func (g *WriteGate) Finish(ctx context.Context, result shell.Result, runErr error) {
 	if !g.stopped || len(g.claimed) == 0 || len(result.Commits) > 0 || shell.Kind(runErr) != shell.ReviewDenied {
 		return

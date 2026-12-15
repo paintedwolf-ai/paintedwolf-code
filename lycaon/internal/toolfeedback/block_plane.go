@@ -143,7 +143,7 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 		// from historical arguments or stored rejection details.
 		delete(gc.ObservationData, "database_discovery")
 		delete(gc.ObservationData, "database_relation")
-		if tr.DatabaseDiscovery != nil && gc.Reach.AcceptsField("command", "command") {
+		if tr.DatabaseDiscovery != nil && gc.Reach.AcceptsField("command", "command") && gc.Reach.ProgramMode("sqlite3", "query") {
 			if operand, relation := tr.DatabaseDiscovery(ctx, gc.Session.SessionID, profile); operand != "" {
 				gc.ObservationData["database_discovery"] = operand
 				gc.ObservationData["database_relation"] = relation
