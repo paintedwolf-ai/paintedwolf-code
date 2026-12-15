@@ -3,6 +3,7 @@ package invocation
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
@@ -79,7 +80,9 @@ func readProgramActivitiesWith(
 }
 
 // admittedProgramExecution excludes execution rows that only record preparation or refusal.
-const admittedProgramExecution = `(state NOT IN ('prepared','refused') OR owner_started=1 OR approval_ref<>'' OR effect_certainty IN ('completed','unknown','attempted'))`
+//
+//go:embed admitted_program_execution.sql
+var admittedProgramExecution string
 
 // ActivitySummary reads complete counts without paging execution bodies.
 func (r *SQLRecorder) ActivitySummary(ctx context.Context, session, program string) (api.CommandProgramReceipt, error) {
