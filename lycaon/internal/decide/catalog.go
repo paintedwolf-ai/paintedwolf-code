@@ -15,14 +15,12 @@ type Site string
 // The reranking sites decisions.yaml declares. Every site is declared there;
 // an absent declaration is a catalog fault, not a disabled site.
 const (
-	SiteRepomapTags   Site = "repomap_tags"
 	SiteProjectSearch Site = "project_search"
 	SiteWebPages      Site = "web_pages"
 )
 
 // sites lists every reranking site in catalog order.
 var sites = []Site{
-	SiteRepomapTags,
 	SiteProjectSearch,
 	SiteWebPages,
 }

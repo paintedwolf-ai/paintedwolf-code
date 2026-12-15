@@ -95,9 +95,16 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 		o.Facts.Confine = o.Facts.Confine.Merge(child.Facts.Confine)
 		fallthrough // Both outcomes retain the published reference places.
 	case MergeStageFailed:
+		o.mergeSourceWrites(child)
 		o.Facts = o.Facts.WithPythonReferencePlaces(child.Facts.PythonUnresolvedPlaces...)
 	case MergeProgram:
-		o.Facts = o.Facts.Merge(child.Facts)
+		facts := child.Facts
+		facts.SourceNav.Writes = nil
+		o.Facts = o.Facts.Merge(facts)
+		if o.Facts.SourceNav.InvocationID == "" && len(child.Facts.SourceNav.Writes) > 0 {
+			o.Facts.SourceNav.InvocationID = child.Facts.SourceNav.InvocationID
+		}
+		o.mergeSourceWrites(child)
 		o.CommandStarted = o.CommandStarted || child.CommandStarted
 		if child.CommandDeliveryReject != nil {
 			o.CommandDeliveryReject = child.CommandDeliveryReject
@@ -113,6 +120,9 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	// A parked or promoted program can still change the same paths.
+	// Publish durable effects, never optional advice about a partial chain.
+	o.DiscardSourceWrites()
 	taken.FileEdits, o.FileEdits = o.FileEdits, nil
 	taken.FileEditsOmitted, o.FileEditsOmitted = o.FileEditsOmitted, 0
 	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()

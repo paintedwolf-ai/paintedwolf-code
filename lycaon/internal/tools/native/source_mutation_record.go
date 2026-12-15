@@ -337,7 +337,7 @@ func recordAgentMutationPaths(tctx tools.ToolContext, m agentMutation) {
 }
 
 func recordSourceNavCommittedWrite(tctx tools.ToolContext, m agentMutation) {
-	if tctx.Effects.Out == nil || m.IsDir || m.IsLink {
+	if tctx.Effects.Out == nil || tctx.Host.SourceNavDisabled || m.IsDir || m.IsLink {
 		return
 	}
 	if m.Op != api.SourceChangeOpCreate && m.Op != api.SourceChangeOpWrite && m.Op != api.SourceChangeOpDelete {
@@ -348,6 +348,7 @@ func recordSourceNavCommittedWrite(tctx tools.ToolContext, m agentMutation) {
 		return
 	}
 	if len(m.Before) > sourcenav.MaxRevisionBytes || len(m.After) > sourcenav.MaxRevisionBytes {
+		tctx.Effects.Out.DiscardSourceWrites()
 		return
 	}
 	viewID := strings.TrimSpace(string(tctx.Source.ProjectRootBranches[root.ID]))
@@ -357,24 +358,11 @@ func recordSourceNavCommittedWrite(tctx tools.ToolContext, m agentMutation) {
 	if viewID == "" {
 		viewID = "primary"
 	}
-	var beforeCopy, afterCopy []byte
-	if m.Before != nil {
-		beforeCopy = make([]byte, len(m.Before))
-		copy(beforeCopy, m.Before)
+	invocationID := strings.TrimSpace(tctx.Invocation.ID)
+	if invocationID == "" {
+		invocationID = strings.TrimSpace(tctx.Identity.ToolCallID)
 	}
-	if m.After != nil {
-		afterCopy = make([]byte, len(m.After))
-		copy(afterCopy, m.After)
-	}
-	nav := &tctx.Effects.Out.Facts.SourceNav
-	if nav.InvocationID == "" {
-		if id := strings.TrimSpace(tctx.Invocation.ID); id != "" {
-			nav.InvocationID = id
-		} else {
-			nav.InvocationID = strings.TrimSpace(tctx.Identity.ToolCallID)
-		}
-	}
-	nav.Writes = append(nav.Writes, guidance.SourceNavCommittedWrite{
+	tctx.Effects.Out.RecordSourceWrite(invocationID, guidance.SourceNavCommittedWrite{
 		RootID:         root.ID,
 		ViewID:         viewID,
 		Path:           rel,
@@ -382,8 +370,8 @@ func recordSourceNavCommittedWrite(tctx tools.ToolContext, m agentMutation) {
 		AfterRevision:  m.AfterSHA256,
 		BeforeAbsent:   m.Op == api.SourceChangeOpCreate,
 		AfterAbsent:    m.Op == api.SourceChangeOpDelete,
-		BeforeBytes:    beforeCopy,
-		AfterBytes:     afterCopy,
+		BeforeBytes:    m.Before,
+		AfterBytes:     m.After,
 	})
 }
 
