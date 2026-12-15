@@ -78,6 +78,18 @@ type SourceNavAreaRead struct {
 	DeclaredCallables []string
 }
 
+type sourceNavReadCacheKey struct {
+	rootID   string
+	viewID   string
+	path     string
+	revision string
+}
+
+type sourceNavReadCacheEntry struct {
+	sourceBytes []byte
+	parsed      *SourceNavParsedUnits
+}
+
 // SourceNavObservation carries typed source navigation facts from tool
 // execution and settlement to post-invoke OAR evaluation. InvocationID binds
 // attribution to one tool call; TurnID and CallerID scope per-turn read unions
@@ -98,6 +110,32 @@ type SourceNavObservation struct {
 	// across distinct invocations; capture expiry clamps it to the budget so
 	// post-invoke evaluation does not retry after timeout or cancellation.
 	CaptureWorkElapsed time.Duration
+	readCache          map[sourceNavReadCacheKey]sourceNavReadCacheEntry
+}
+
+// LookupReadCache returns the invocation-scoped cached source bytes and parsed
+// units for one exact (rootID, viewID, path, revision) tuple in O(1) time.
+func (o *SourceNavObservation) LookupReadCache(rootID, viewID, path, revision string) ([]byte, *SourceNavParsedUnits, bool) {
+	if o == nil || o.readCache == nil {
+		return nil, nil, false
+	}
+	entry, ok := o.readCache[sourceNavReadCacheKey{rootID: rootID, viewID: viewID, path: path, revision: revision}]
+	return entry.sourceBytes, entry.parsed, ok
+}
+
+// StoreReadCache records invocation-scoped source bytes and optional parsed
+// units for one exact (rootID, viewID, path, revision) tuple.
+func (o *SourceNavObservation) StoreReadCache(rootID, viewID, path, revision string, sourceBytes []byte, parsed *SourceNavParsedUnits) {
+	if o == nil {
+		return
+	}
+	if o.readCache == nil {
+		o.readCache = make(map[sourceNavReadCacheKey]sourceNavReadCacheEntry)
+	}
+	o.readCache[sourceNavReadCacheKey{rootID: rootID, viewID: viewID, path: path, revision: revision}] = sourceNavReadCacheEntry{
+		sourceBytes: sourceBytes,
+		parsed:      parsed,
+	}
 }
 
 // Empty reports whether no source navigation observations were recorded.
