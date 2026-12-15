@@ -23,7 +23,7 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 	for _, candidate := range prompts.DatabaseTrials() {
 		t.Setenv(prompts.DatabaseTrialEnv, string(candidate))
 		if arm := prompts.DatabaseDiscoveryFor("unqualified", "any"); arm != prompts.DatabaseIndex {
-			t.Fatal("unqualified route taught", arm)
+			t.Fatal("unqualified route ignored the default", arm)
 		}
 	}
 	if !configdir.IsDevelopmentBuild() {
@@ -67,6 +67,15 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 				}
 				text, err := engine.Render(ctx, "partials/workspace-roots.md", vars)
 				testutil.FailErr(t, "workspace", err)
+				// An optional lesson must never consume the first word of the
+				// following block, even when the lesson has no trailing line break.
+				address, err := engine.Render(ctx, "partials/multi-root-addressing.md", vars)
+				testutil.FailErr(t, "addressing", err)
+				block := strings.TrimSpace(address)
+				prefix, _, found := strings.Cut(text, block)
+				if !found || block == "" || !strings.HasSuffix(prefix, "\n") {
+					t.Fatalf("%s: merged addressing block", arm)
+				}
 				kick := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, "src")
 				noticeVars, err := prompts.Vars(reader, kick)
 				testutil.FailErr(t, "notice vars", err)
@@ -99,8 +108,8 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 					}
 					continue
 				}
-				if notice != namesNotice {
-					t.Fatalf("%s repeated guidance on change", arm)
+				if (notice != namesNotice) != (arm == prompts.DatabaseIndex) {
+					t.Fatalf("%s wrong discovery on change", arm)
 				}
 				if prev, ok := seen[text]; ok {
 					t.Fatalf("%s collapsed into %s", arm, prev)

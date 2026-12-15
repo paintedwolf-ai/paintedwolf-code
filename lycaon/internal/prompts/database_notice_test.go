@@ -1,6 +1,7 @@
 package prompts_test
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -11,8 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
-// A live notice can publish each current root's binding but never its
-// optional lesson. Exercise the change list and inventory independently.
+// A live notice can publish each current root's binding and one default
+// discovery call. Exercise the change list and inventory independently.
 // Equal labels do not establish identity across replacement or detach.
 func TestRootNoticesUseCurrentDatabaseBindings(t *testing.T) {
 	plan := toolsurface.Compile([]string{"command", "python"}, nil)
@@ -55,7 +56,7 @@ func TestRootNoticesUseCurrentDatabaseBindings(t *testing.T) {
 								}
 							}
 						} else if arm != prompts.DatabaseAbsent && arm != prompts.DatabaseUndisclosed {
-							expected[ref.Label] = prompts.DatabaseClaim{Operand: c.Operand, Writable: c.Writable}
+							expected[ref.Label] = prompts.DatabaseClaim{Operand: c.Operand, Writable: c.Writable, Index: arm == prompts.DatabaseIndex && len(expected) == 0}
 						}
 						row["database_root_generation"] = int64(42)
 						row["database_candidate"] = c
@@ -93,6 +94,89 @@ func checkNoticeBindings(t *testing.T, input, out map[string]any, kinds []string
 			got, ok := row["database"].(prompts.DatabaseClaim)
 			if ok != visible || got != want || row["database_candidate"] != nil || row["database_root_generation"] != nil || row["id"] != nil {
 				t.Fatalf("arm=%s stale=%s %s row=%v wanted %+v visible=%t", arm, stale, key, row, want, visible)
+			}
+		}
+	}
+}
+
+// An old row can carry a valid-looking key after replacement. Match it against
+// the recipient and current root, then continue to the first eligible sibling.
+func TestDatabaseFolderProjectionScope(t *testing.T) {
+	refs := []projectroot.RootRef{
+		{ID: "a", Label: "My App", Variable: "my_app", Path: "/one", IsPrimary: true},
+		{ID: "b", Label: "My-App", Variable: "my_app_2", Path: "/two"},
+	}
+	tools := []string{"python", "command"}
+	plan := toolsurface.Compile(tools, nil)
+	profile := sandbox.ToolProfile{ID: prompts.CoordinatorProfileID, Tools: map[string]bool{"python": true, "command": true}, CommandEffects: toolcontract.AllCommandEffects()}
+	for _, audience := range []string{"both", "no-runtime", "no-python-field", "no-command-field", "no-python", "no-command"} {
+		offered := tools
+		if audience == "no-command" {
+			offered = tools[:1]
+		}
+		if audience == "no-python" {
+			offered = tools[1:]
+		}
+		schemas := map[string]map[string]any{}
+		for tool, field := range map[string]string{"python": "code", "command": "command"} {
+			if audience != "no-"+tool+"-field" {
+				schemas[tool] = map[string]any{"type": "object", "properties": map[string]any{field: map[string]any{"type": "string"}}}
+			}
+		}
+		reader, err := prompts.NewReader(prompts.HostFacts{RootCount: 2, Profiles: []sandbox.ToolProfile{profile}, PythonServices: toolcontract.PythonServices{Runtime: audience != "no-runtime"}}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: offered, ProjectedSchemas: schemas})
+		testutil.FailErr(t, "recipient", err)
+		for _, kick := range []bool{false, true} {
+			for _, mutation := range []string{"", "profile", "id", "label", "variable", "location", "restricted", "all"} {
+				rows, _ := prompts.WorkspaceRootRows(refs, "a")
+				data := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, "a")
+				key := "after"
+				if kick {
+					rows = data[key].([]map[string]any)
+				} else {
+					key = "workspace_roots"
+					data = map[string]any{key: rows}
+				}
+				for i, r := range refs {
+					owner := profile.ID
+					if mutation == "all" || mutation == "profile" && i == 0 {
+						owner = "former"
+					}
+					prompts.BindPythonFolder(rows[i], r, owner, kick)
+					rows[i]["python_folder"] = "stale"
+					rows[i]["database_candidate"] = prompts.DatabaseCandidate{RootID: r.ID, RootGeneration: 42, Profile: profile.ID, Discovery: prompts.DatabaseIndex, Variable: r.Variable, Label: r.Label, Operand: "\"$db/" + r.Label + ".db\"", Namespace: "db", Basename: r.Label + ".db"}
+					rows[i]["database_root_generation"] = int64(42)
+				}
+				switch mutation {
+				case "location":
+					if kick {
+						rows[0]["database_location"] = "prior"
+					} else {
+						rows[0]["path"] = "/reused"
+					}
+				case "restricted":
+					rows[0]["requires_exact_approval"] = true
+				case "id", "label", "variable":
+					rows[0][mutation] = "new"
+				case "", "profile", "all":
+				}
+				out, err := prompts.Vars(reader, data)
+				testutil.FailErr(t, "project workspace", err)
+				want := -1
+				if mutation != "all" && audience != "no-runtime" && audience != "no-python" && audience != "no-python-field" {
+					want = 0
+					if mutation != "" {
+						want = 1
+					}
+				}
+				for i, row := range out[key].([]map[string]any) {
+					folder, shown := row["python_folder"].(string)
+					if shown != (i == want) || shown && folder != strconv.Quote(refs[i].Variable) || row["python_folder_candidate"] != nil {
+						t.Fatalf("audience=%s changed=%s kick=%t root=%d key=%q want root %d", audience, mutation, kick, i, folder, want)
+					}
+					if i == 1 && (row["database"] != nil) != (audience != "no-command" && audience != "no-command-field") {
+						t.Fatalf("%s: independent command grant lost", audience)
+					}
+				}
 			}
 		}
 	}
