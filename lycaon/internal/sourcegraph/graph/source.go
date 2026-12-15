@@ -15,6 +15,7 @@ import (
 // Source pins an invocation's authority and immutable generations. The host
 // closes it before releasing the view. Callers own the shared Cache.
 type Source struct {
+	attach                      func(context.Context, Identity) (context.Context, error)
 	calls                       *callIndex
 	requirements                GoRequirements
 	moduleRead                  bool
@@ -46,10 +47,37 @@ func NewSourceWithBudget(cache *Cache, view View, parser Parser, transient relat
 	return &Source{cache: cache, transient: transient, view: view, id: view.Identity(), parser: parser, version: parser.Version()}
 }
 
+// NewScopedSource binds one authorized acquisition cohort to an immutable view.
+// attach must retain the caller's cancellation and resource accounting. Only
+// graph preparation uses it. A foreground lookup never asks for source intake.
+func NewScopedSource(cache *Cache, view View, parser Parser, transient relation.Budget, attach func(context.Context, Identity) (context.Context, error)) *Source {
+	s := NewSourceWithBudget(cache, view, parser, transient)
+	s.attach = attach
+	return s
+}
+
+func (s *Source) acquisition(ctx context.Context) (context.Context, error) {
+	if err := s.valid(ctx); err != nil {
+		return nil, err
+	}
+	if s.attach == nil {
+		return ctx, nil
+	}
+	bound, err := s.attach(ctx, s.id)
+	if err != nil {
+		return nil, err
+	}
+	if bound == nil || s.view.Identity() != s.id {
+		return nil, ErrRevoked
+	}
+	return bound, bound.Err()
+}
+
 func (s *Source) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.closed = true
+	s.attach = nil
 	s.paths = nil
 	s.live = nil
 	s.calls = nil
@@ -100,7 +128,8 @@ func (s *Source) valid(ctx context.Context) error {
 func (s *Source) Load(ctx context.Context, tables []string) (relation.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.valid(ctx); err != nil {
+	ctx, err := s.acquisition(ctx)
+	if err != nil {
 		return relation.Snapshot{}, err
 	}
 	inventory, body, history := false, false, false

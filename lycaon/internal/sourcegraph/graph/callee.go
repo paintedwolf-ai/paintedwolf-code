@@ -64,7 +64,9 @@ func (s *Source) LoadCallee(ctx context.Context, tables []string, name string) (
 		return relation.Snapshot{}, ErrSyntax
 	}
 	s.mu.Lock()
-	if err := s.valid(ctx); err != nil {
+	parent := ctx
+	ctx, err := s.acquisition(ctx)
+	if err != nil {
 		s.mu.Unlock()
 		return relation.Snapshot{}, err
 	}
@@ -74,7 +76,7 @@ func (s *Source) LoadCallee(ctx context.Context, tables []string, name string) (
 	}
 	if !s.canProject(tables) {
 		s.mu.Unlock()
-		return s.Load(ctx, tables)
+		return s.Load(parent, tables)
 	}
 	defer s.mu.Unlock()
 	return s.project(ctx, tables, name)
