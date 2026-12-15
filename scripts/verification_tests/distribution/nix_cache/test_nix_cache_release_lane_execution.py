@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[4]
 SOURCE = "a" * 40
 SECRET = base64.b64decode('MSsARpZiQF/tzyvH6dthUbU8qX6ojohVwQqBgV/+3rZ7tl6jymCcYf3lGTUuzhsy2lDVQ12pe+0cA4wH4klHIQ==')
 OTHER_SECRET = 'rtsn7TU+rDYlvuYFrvHWraYdNKkezF5gM3o5OrzRlyNKAhN4PGCt2Ank5vyM5zNhJ4jdcz1R+SFwY1Am3KfOTA=='
-PUBLIC = "paintedwolf-cache-1:" + base64.b64encode(SECRET[32:]).decode()
+PUBLIC_B64 = 'e7Zeo8pgnGH95Rk1Ls4bMtpQ1UNdqXvtHAOMB+JJRyE='
+PUBLIC = "paintedwolf-cache-1:" + PUBLIC_B64
 
 
 def policy(directory: Path, keys) -> Path:
@@ -100,7 +101,7 @@ class NixCacheReleaseLaneTests(unittest.TestCase):
         lock.write_text('{}')
         outputs = {system: ['/nix/store/' + 'a' * 32 + '-painted-wolf-code'] for system in nix_systems().values()}
         trust = {'schema_version': 1, 'mode': 'rehearsal', 'public_keys': [
-            'paintedwolf-rehearsal-fixture:' + base64.b64encode(SECRET[32:]).decode()]}
+            'paintedwolf-rehearsal-fixture:' + PUBLIC_B64]}
         observed, selected = [], []
         def construct(request, policy, key, cache):
             selected.append(request)
