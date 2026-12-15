@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -40,7 +41,9 @@ func investigationFixture(t *testing.T) (*workerHistoryTestEnv, string, func(str
 			profiles = append(profiles, sandbox.ToolProfile{ID: profile, Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects()})
 		}
 	}
-	testutil.FailErr(t, "bind databases", host.Workspace.BindDatabases(ctx, folders, sandbox.NewBoundary(sandbox.Config{}, profiles)))
+	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
+	policy := toolprofiles.NewProfilePolicyEngine(boundary)
+	testutil.FailErr(t, "bind databases", host.Workspace.BindDatabases(ctx, folders, boundary))
 	t.Cleanup(func() { testutil.FailErr(t, "close database views", host.Workspace.CloseDatabases()) })
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	testutil.FailErr(t, "limits", err)
@@ -53,11 +56,22 @@ func investigationFixture(t *testing.T) (*workerHistoryTestEnv, string, func(str
 		testutil.FailErr(t, "session", err)
 		profile, err := host.Profiles.PromptToolProfile(ctx, sess)
 		testutil.FailErr(t, "profile", err)
-		f := host.Workspace.DatabaseFrame(ctx, sess, profile)
+		frozen, _, err := policy.FreezeCommandProfile(sandbox.WithSessionID(ctx, sid), profile)
+		testutil.FailErr(t, "freeze actor profile", err)
+		f := host.Workspace.DatabaseFrame(frozen, sess, profile)
 		if f == nil || len(f.Entries()) != 1 {
 			t.Fatal("missing actor frame", profile)
 		}
 		entry := f.Entries()[0]
+		other := e.childID
+		if sid == other {
+			other = e.sessionID
+		}
+		foreign, _, err := policy.FreezeCommandProfile(sandbox.WithSessionID(ctx, other), profile)
+		testutil.FailErr(t, "freeze foreign session", err)
+		if err := f.Guard(foreign, []string{entry.Key}, func() error { t.Fatal("cross-session delivery"); return nil }); err == nil {
+			t.Fatal("lease accepted another actor with the same profile")
+		}
 		root = entry.RootID()
 		in, err := f.ReviewOperand(entry, projectpaths.DatabaseBudget{Memory: memory}, true)
 		testutil.FailErr(t, "operand", err)
@@ -66,7 +80,7 @@ func investigationFixture(t *testing.T) (*workerHistoryTestEnv, string, func(str
 		in.Args = append(in.Args, sql)
 		in.OperationID = uuid.NewString()
 		in.AdmitWrite = func(context.Context, shell.Write) error { return nil }
-		_, err = shell.Run(ctx, in)
+		_, err = shell.Run(frozen, in)
 		testutil.FailErr(t, "actor query", err)
 		return out.String()
 	}
