@@ -17,6 +17,7 @@ from .browser import HTML, opened
 from .provider import ProviderFixture
 from .records import CaseUnavailable
 from .workflow import ToolTurn, accepted, wait_settled
+from scripts.harness.checkpoint_requests import approve_option
 
 
 class LocalServer:
@@ -126,7 +127,7 @@ def approve(turn, arguments: dict) -> dict:
                 calls.extend(entries)
             checkpoint, option = approval_selection(rows[0], turn.session_id, calls, arguments)
             result = accepted(turn.app, 'POST', f'/v1/sessions/{turn.session_id}/checkpoints/{checkpoint}',
-                              {'kind': 'tool_approval', 'action': 'approve', 'option_id': option}, {200})
+                              approve_option(option), {200})
             if (result.get('id') != checkpoint or result.get('session_id') != turn.session_id
                     or result.get('kind') != 'tool_approval' or result.get('status') != 'approved'):
                 raise ValueError('local server approval did not resolve its exact one-shot checkpoint')

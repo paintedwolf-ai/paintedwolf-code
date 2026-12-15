@@ -9,6 +9,7 @@ from ..installed_evidence import GuestMarker
 from ..support_matrix import support
 from .process import run
 from .records import retain
+from ..campaign.runtime import PROCESS_STREAMS
 
 SCANNER_FILES = {"main.rs", "app.vue", "run.ps1", "safe.html", "ignored.vue", "data.proto", ".semgrepignore"}
 PROBES = {
@@ -74,6 +75,6 @@ def execute(binding: dict, capability: str, case: str, evidence_root: Path) -> d
             scanner_report(result["stdout"], binding)
         except (ValueError, TypeError) as error:
             passed, validation = False, str(error)
-    streams = {name: result.pop(name) for name in ("stdout", "stderr")}
+    streams = {name: result.pop(name) for name in PROCESS_STREAMS}
     result["validation_error"] = validation
     return retain(binding, capability, case, evidence_root, "passed" if passed else "failed", result, streams)

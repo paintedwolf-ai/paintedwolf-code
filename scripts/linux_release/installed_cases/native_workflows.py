@@ -41,6 +41,13 @@ def native_lock():
         os.close(descriptor)
 
 
+def package_database_control(family):
+    """Check the installed package manager before trusting an absence result."""
+    return {"deb": (["dpkg-query", "--show", "--showformat=${Package}", "dpkg"], "dpkg"),
+            "rpm": (["rpm", "--query", "--queryformat", "%{NAME}", "rpm"], "rpm"),
+            "pacman": (["pacman", "--query", "--quiet", "pacman"], "pacman")}[family]
+
+
 def query(family):
     return native_dispatch(
         deb=["dpkg-query", "--show", "--showformat=${db:Status-Status}", PACKAGE],
@@ -90,10 +97,7 @@ def prepare_install(final, source, artifact_id, file_root, install_root, case_in
         return code, stdout.decode("utf-8", errors="strict").strip()
 
     def absent(entries, label, *, capture=True):
-        controls = {"deb": (["dpkg-query", "--show", "--showformat=${Package}", "dpkg"], "dpkg"),
-                    "rpm": (["rpm", "--query", "--queryformat", "%{NAME}", "rpm"], "rpm"),
-                    "pacman": (["pacman", "--query", "--quiet", "pacman"], "pacman")}
-        arguments, expected = controls[family]
+        arguments, expected = package_database_control(family)
         health_code, name = run(label + "-database-control", arguments, capture=capture)
         if health_code or name != expected:
             raise CaseUnavailable("native package database failed its positive installed-manager control")

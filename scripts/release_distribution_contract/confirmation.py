@@ -8,6 +8,7 @@ import urllib.request
 
 from release_semver import release_channels, parse
 from release_distribution import PUBLIC_READ_HEADERS
+from release_pointer_headers import served_from_cache
 from .platforms import package_urls, ORIGIN
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -72,7 +73,7 @@ def no_store(headers) -> None:
     cache = headers.get("Cache-Control", "").lower()
     if "no-store" not in {part.strip() for part in cache.split(",")}:
         raise ValueError("website release state must be served with Cache-Control: no-store")
-    if headers.get("CF-Cache-Status", "").upper() in {"HIT", "STALE", "UPDATING"} or int(headers.get("Age", "0")) > 0:
+    if served_from_cache(headers):
         raise ValueError("website release state was served from a cache")
 
 

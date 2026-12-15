@@ -40,7 +40,7 @@ def observed_journal(binding: dict, root: Path, transaction: dict, phase: str, *
             or re.fullmatch(r"[a-f0-9]{32}", binding["execution_nonce"]) is None):
         raise ValueError("first launch journal requires the actual fresh execution nonce")
     if (type(row["format_version"]) is not int or row["format_version"] != 1
-            or row["status"] not in {"passed", "failed", "unverified"}
+            or row["status"] not in evidence.CASE_EXIT_CODES
             or row["source_commit"] != binding["source_commit"] or row["artifact_id"] != binding["artifact"]["id"]
             or first_launch and row["execution_nonce"] != binding.get("execution_nonce")
             or not isinstance(row["evidence"], list) or not 1 <= len(row["evidence"]) <= 17):
@@ -323,6 +323,6 @@ def diagnostic_main(arguments: list[str]) -> int:
                     'continued_startup': first if args.continue_installed else None, 'cases': cases, 'complete_candidate': False, 'application_qualified': False,
                     'qualification_authority': False, 'publication_authority': False}
         (args.output / 'diagnostic.json').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n')
-        return {'passed': 0, 'failed': 1, 'unverified': 2}[status]
+        return evidence.CASE_EXIT_CODES[status]
     except (OSError, ValueError, TypeError, KeyError) as error:
         parser.exit(2, 'Native startup diagnostic refused: ' + str(error) + '\n')

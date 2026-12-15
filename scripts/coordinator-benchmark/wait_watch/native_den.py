@@ -1,7 +1,6 @@
 """Native Den keyboard-navigation smoke driver for Linux (Xvfb+xdotool+pyatspi) and macOS (Tauri+osascript)."""
 from __future__ import annotations
 
-import hashlib
 import os
 import pathlib
 import platform
@@ -11,16 +10,11 @@ import tempfile
 import time
 from typing import Any
 
-from wait_watch.observers import DenObserver
+from wait_watch.observers import DenObserver, optional_file_sha256
 
-def _file_sha256(path: pathlib.Path) -> str:
-    if not path.is_file():
-        return ""
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+
+def accessibility_denied(err_text: str) -> bool:
+    return any(tok in err_text for tok in ("-1719", "-25211", "TCC_ACCESSIBILITY_DENIED", "not allowed assistive access"))
 
 
 def _run_linux_smoke(out_dir: pathlib.Path, *, window_title: str = "Painted Wolf Code") -> dict[str, Any]:
@@ -132,14 +126,14 @@ def _run_linux_smoke(out_dir: pathlib.Path, *, window_title: str = "Painted Wolf
                 image = subprocess.run([convert, "xwd:-", str(rendered)], stdin=capture, check=False)
                 if image.returncode == 0 and rendered.is_file() and rendered.stat().st_size:
                     rendered.replace(screenshot_path)
-                    screenshot_sha = _file_sha256(screenshot_path)
+                    screenshot_sha = optional_file_sha256(screenshot_path)
 
     pid_proc = subprocess.run([xdotool, "getwindowpid", window_id], capture_output=True, text=True, check=False)
     exe_sha = ""
     if pid_proc.returncode == 0 and pid_proc.stdout.strip().isdigit():
         exe_path = pathlib.Path(f"/proc/{pid_proc.stdout.strip()}/exe")
         if exe_path.exists():
-            exe_sha = _file_sha256(exe_path.resolve())
+            exe_sha = optional_file_sha256(exe_path.resolve())
 
     return DenObserver(
         status="passed",
@@ -192,7 +186,7 @@ def _run_macos_smoke(out_dir: pathlib.Path, *, app_name: str = "Painted Wolf Cod
     )
     if proc.returncode != 0:
         err_text = (proc.stderr or proc.stdout or "").strip()
-        if any(tok in err_text for tok in ("-1719", "-25211", "TCC_ACCESSIBILITY_DENIED", "not allowed assistive access")):
+        if accessibility_denied(err_text):
             reason = "macOS Accessibility/TCC permission unavailable for System Events keyboard navigation"
         elif "WINDOW_NOT_RUNNING" in err_text or "WINDOW_NOT_VISIBLE" in err_text:
             reason = f"native Den window ({app_name}) is not running (launch via scripts/e2e-tauri-dev.sh)"
@@ -224,7 +218,7 @@ def _run_macos_smoke(out_dir: pathlib.Path, *, app_name: str = "Painted Wolf Cod
             capture = subprocess.run([screencapture, "-x", str(rendered)], capture_output=True, check=False)
             if capture.returncode == 0 and rendered.is_file() and rendered.stat().st_size:
                 rendered.replace(screenshot_path)
-                screenshot_sha = _file_sha256(screenshot_path)
+                screenshot_sha = optional_file_sha256(screenshot_path)
 
     return DenObserver(
         status="passed",

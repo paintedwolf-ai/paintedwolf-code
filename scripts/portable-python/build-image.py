@@ -17,6 +17,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -103,78 +104,48 @@ def sha256_tree(root: Path, rel_paths: list[str] | None = None) -> str:
     return h.hexdigest()
 
 
-WASI_ALLOWED_IMPORTS = frozenset(
-    {
-        "args_get",
-        "args_sizes_get",
-        "clock_res_get",
-        "clock_time_get",
-        "environ_get",
-        "environ_sizes_get",
-        "fd_advise",
-        "fd_close",
-        "fd_fdstat_get",
-        "fd_fdstat_set_flags",
-        "fd_filestat_get",
-        "fd_prestat_dir_name",
-        "fd_prestat_get",
-        "fd_read",
-        "fd_readdir",
-        "fd_seek",
-        "fd_tell",
-        "fd_write",
-        "poll_oneoff",
-        "proc_exit",
-        "random_get",
-        "sched_yield",
-    }
-)
+def load_wasi_imports(path: Path) -> dict[str, str]:
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    remaining = {"runtime", "workspace", "socket", "denied"}
+    if not isinstance(rows, list):
+        raise ValueError("expected WASI import groups")
+    policy: dict[str, str] = {}
+    for row in rows:
+        if (not isinstance(row, list) or len(row) < 2
+                or not isinstance(row[0], str) or row[0] not in remaining):
+            raise ValueError(f"invalid or duplicate WASI import group: {row!r}")
+        group, *names = row
+        remaining.remove(group)
+        for name in names:
+            if (not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name)
+                    or name in policy):
+                raise ValueError(f"invalid or duplicate WASI import: {name!r}")
+            policy[name] = group
+    if remaining:
+        raise ValueError(f"missing WASI import groups: {sorted(remaining)}")
+    return policy
 
-WASI_MEDIATED_FS_IMPORTS = frozenset(
-    {
-        "fd_allocate",
-        "fd_datasync",
-        "fd_filestat_set_size",
-        "fd_filestat_set_times",
-        "fd_pread",
-        "fd_pwrite",
-        "fd_renumber",
-        "fd_sync",
-        "path_create_directory",
-        "path_filestat_get",
-        "path_filestat_set_times",
-        "path_link",
-        "path_open",
-        "path_readlink",
-        "path_remove_directory",
-        "path_rename",
-        "path_symlink",
-        "path_unlink_file",
-    }
-)
 
-WASI_NO_AUTHORITY_SOCKET_IMPORTS = frozenset(
-    {
-        "sock_accept",
-        "sock_recv",
-        "sock_send",
-        "sock_shutdown",
-    }
-)
+# The LGPL kit carries the same declaration next to the standalone builder.
+SCRIPT_DIR = Path(__file__).resolve().parent
+POLICY_DIR = (SCRIPT_DIR if SCRIPT_DIR.name == "build-scripts"
+              else SCRIPT_DIR.parents[1] / "lycaon/internal/pythonruntime")
+WASI_IMPORTS = load_wasi_imports(POLICY_DIR / "wasi-imports.json")
 
 
 def classify_wasm_import(mod: str, name: str, kind: str) -> dict[str, str]:
     entry: dict[str, str] = {"module": mod, "name": name, "kind": kind}
-    if mod == "wasi_snapshot_preview1":
-        if name in WASI_ALLOWED_IMPORTS:
+    if mod == "wasi_snapshot_preview1" and kind == "func":
+        group = WASI_IMPORTS.get(name)
+        if group == "runtime":
             entry["disposition"] = "allowed"
             entry["authority"] = "runtime"
             return entry
-        if name in WASI_MEDIATED_FS_IMPORTS:
+        if group == "workspace":
             entry["disposition"] = "mediated"
             entry["authority"] = "workspace_adapter"
             return entry
-        if name in WASI_NO_AUTHORITY_SOCKET_IMPORTS:
+        if group == "socket":
             entry["disposition"] = "mediated"
             entry["authority"] = "none"
             entry["failure_mode"] = "ENOSYS/ENOTSUP (no preopened sockets)"

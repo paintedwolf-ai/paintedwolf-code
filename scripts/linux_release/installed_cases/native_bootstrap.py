@@ -11,7 +11,7 @@ from ..support_matrix import native_dispatch
 from ..installed_evidence import ReleaseSnapshot, fresh_package, object_fields
 from ..campaign.environment import CompletedQuery, package_inventory, package_inventory_arguments
 from ..campaign.runtime import bind
-from .native_workflows import PACKAGE, native_lock, prepare_install, query
+from .native_workflows import PACKAGE, native_lock, package_database_control, prepare_install, query
 from .native_package.native import command, current_package, operations
 from .native_package.payload import inspect
 from .records import CaseUnavailable, Journal, retain
@@ -156,10 +156,7 @@ def bootstrap(final, source, artifact_id, packages: Path, install: Path, output:
                     code, _ = run('remove', remove)
                     if code:
                         raise ValueError('bootstrap could not remove its selected owned package')
-                    controls = {'deb': (['dpkg-query', '--show', '--showformat=${Package}', 'dpkg'], 'dpkg'),
-                        'rpm': (['rpm', '--query', '--queryformat', '%{NAME}', 'rpm'], 'rpm'),
-                        'pacman': (['pacman', '--query', '--quiet', 'pacman'], 'pacman')}
-                    arguments, expected = controls[family]
+                    arguments, expected = package_database_control(family)
                     code, observed = run('database-control', arguments)
                     if code or observed != expected:
                         raise CaseUnavailable('bootstrap package database failed its positive control')

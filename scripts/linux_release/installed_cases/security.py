@@ -13,7 +13,7 @@ import subprocess
 import time
 
 from ..campaign.environment import graphical_session
-from ..campaign.runtime import unchanged
+from ..campaign.runtime import PROCESS_STREAMS, unchanged
 from .app import InstalledApp
 from .desktop_processes_gui import PROCESSES_GUI_PROBES
 from .logind_context import execution_session
@@ -144,7 +144,7 @@ def inhibitor_lifetime(binding: dict) -> tuple[str, dict, dict]:
             {'execution_session': context, 'launch_identity': identity, 'before': baseline, 'held': held, 'after': final,
              'exit_code': result['exit_code'], 'timed_out': result['timed_out'],
              'output_limit': result['output_limit']},
-            {name: result[name] for name in ('stdout', 'stderr')})
+            {name: result[name] for name in PROCESS_STREAMS})
 
 
 def receive(stream, size):

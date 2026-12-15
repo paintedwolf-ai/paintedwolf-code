@@ -7,11 +7,12 @@ import hashlib
 import json
 import re
 
-from ..installed_evidence import IDENTIFIER
+from ..installed_evidence import IDENTIFIER, PROCESS_FIELDS
 from ..installed_cases.provider import GUI_LABEL, GUI_API_KEY, gui_endpoint
 from .. import installed_evidence as evidence
 
 EDITOR_TEXT = 'Installed editor fixture changed through the native UI.\nFind the qualification needle.\n'
+SSH_FIELDS = ('host', 'port', 'user')
 MAX_TRANSACTIONS = 128
 MAX_DOCUMENT = 16 << 10
 
@@ -151,7 +152,7 @@ def binding(value: dict) -> dict:
 
 
 def process_identity(value: dict) -> dict:
-    if (not isinstance(value, dict) or set(value) != {'pid', 'parent_pid', 'start_time_ticks'}
+    if (not isinstance(value, dict) or set(value) != PROCESS_FIELDS
             or any(type(number) is not int for number in value.values())
             or value['pid'] <= 1 or value['parent_pid'] < 1 or value['start_time_ticks'] <= 0):
         raise ValueError('native input process identity is invalid')

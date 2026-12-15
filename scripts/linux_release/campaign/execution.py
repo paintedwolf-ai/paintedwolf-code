@@ -122,7 +122,7 @@ def execute_case(binding: dict, capability: str, case: str, root: Path) -> dict:
     if result.get("status") == "unverified" and not result.get("evidence"):
         return retain(binding, capability, case, root, "unverified", {"reason": result.get("reason", "native-case-driver-required")})
     case_result = evidence.object_fields(result, {"id", "status", "evidence"})
-    if case_result["id"] != case or case_result["status"] not in {"passed", "failed", "unverified"}:
+    if case_result["id"] != case or case_result["status"] not in evidence.CASE_EXIT_CODES:
         raise ValueError("installed case driver returned a different case or invalid status")
     if not isinstance(case_result["evidence"], list) or not case_result["evidence"]:
         raise ValueError("installed case driver omitted retained observations")

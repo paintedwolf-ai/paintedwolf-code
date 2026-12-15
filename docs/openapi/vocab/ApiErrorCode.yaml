@@ -4,6 +4,7 @@ go_const_prefix: ApiErrorCode
 http_status: true
 groups:
   socket_resolution: Socket resolution failures translated to typed sandbox policy refusals.
+  provider_transient: Transient provider availability errors eligible for benchmark retry or classification.
 values:
   - id: approval_capacity_exceeded
     status: 422
@@ -868,14 +869,17 @@ values:
       model emitted an unparseable tool call as prose (SSE host_error)
   - id: provider_rate_limited
     status: 503
+    groups: [provider_transient]
     comment: >-
       SSE host_error after provider HTTP 429 retry exhaustion
   - id: provider_overloaded
     status: 503
+    groups: [provider_transient]
     comment: >-
       SSE host_error after provider HTTP 503/529 capacity exhaustion
   - id: provider_server_error
     status: 502
+    groups: [provider_transient]
     comment: >-
       SSE host_error after a provider-side HTTP 5xx response exhausts retries
   - id: thinking_override_unavailable
@@ -888,10 +892,12 @@ values:
       provider returned a terminal HTTP request rejection (SSE host_error)
   - id: provider_unreachable
     status: 502
+    groups: [provider_transient]
     comment: >-
       provider request never reached the configured endpoint (SSE host_error)
   - id: provider_silent
     status: 504
+    groups: [provider_transient]
     comment: >-
       provider accepted the request but sent no headers before the deadline
   - id: model_refused

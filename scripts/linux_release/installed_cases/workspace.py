@@ -16,6 +16,7 @@ from .desktop_ui import DesktopUI, interactive_window
 from ..installed_input.focus import EntryFocus
 from ..installed_input.protocol import EDITOR_TEXT, NativeInput
 from .records import CaseFailed, CaseUnavailable, retain
+from ..campaign.runtime import PROCESS_STREAMS
 from .process import run
 from .workspace_trash import TRASH_CASE, execute_same_and_cross_volume_trash
 from .ui_adapter import dismiss_first_run_gate
@@ -148,9 +149,9 @@ def edit_and_find(app, path: Path) -> tuple[dict, dict]:
             if skipped:
                 observations['normal_post_onboarding_shell'] = wait_for_post_onboarding_shell(ui)
             opened = run(app.binding, 'pw', ['open', str(path.parent)], timeout=30)
-            observations['project_open'] = {key: value for key, value in opened.items() if key not in {'stdout', 'stderr'}}
-            streams = {'project-open-' + name: opened[name][:512 << 10] for name in ('stdout', 'stderr')}
-            truncated = any(len(opened[name]) > 512 << 10 for name in ('stdout', 'stderr'))
+            observations['project_open'] = {key: value for key, value in opened.items() if key not in PROCESS_STREAMS}
+            streams = {'project-open-' + name: opened[name][:512 << 10] for name in PROCESS_STREAMS}
+            truncated = any(len(opened[name]) > 512 << 10 for name in PROCESS_STREAMS)
             observations['project_open']['retained_output_truncated'] = truncated
             if opened['exit_code'] or opened['timed_out'] or opened['output_limit'] or truncated:
                 raise CaseFailed('installed CLI refused the owned fixture project')

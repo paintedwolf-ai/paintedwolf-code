@@ -14,6 +14,7 @@ import urllib.parse
 
 from .app import InstalledApp, session_environment
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from ..campaign.runtime import PROCESS_STREAMS
 from .process import run
 from .records import CaseFailed, CaseUnavailable, node_observation, retain
 from .x11.ownership import (
@@ -650,9 +651,9 @@ def execute_same_and_cross_volume_trash(binding: dict, root: Path) -> dict:
 
                 opened = run(binding, "pw", ["open", str(canary.parent)], timeout=30)
                 observations["project_open"] = {
-                    key: value for key, value in opened.items() if key not in {"stdout", "stderr"}
+                    key: value for key, value in opened.items() if key not in PROCESS_STREAMS
                 }
-                streams = {"project-open-" + name: opened[name][: 512 << 10] for name in ("stdout", "stderr")}
+                streams = {"project-open-" + name: opened[name][: 512 << 10] for name in PROCESS_STREAMS}
                 if opened["exit_code"] or opened["timed_out"] or opened["output_limit"]:
                     raise CaseFailed("installed CLI refused the owned trash fixture project")
 

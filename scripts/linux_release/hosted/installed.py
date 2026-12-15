@@ -19,7 +19,7 @@ from ..campaign.artifact_bundle import Limits, retain_tree
 from ..campaign.guests import verify_execution_receipt
 from ..campaign.capacity import limits
 from ..campaign.environment import release
-from ..installed_evidence import artifacts, retained_file
+from ..installed_evidence import CASE_EXIT_CODES, artifacts, retained_file
 from ..campaign.execution import read
 from ..installed_results import admit
 from ..campaign.runtime import file_identity, stable
@@ -217,7 +217,7 @@ def _preserved_case_status(evidence_dir: Path, source_commit: str, artifact: dic
             and case_artifact.get('id') == artifact['id']
             and case_artifact.get('identity') == artifact['identity']
             and document.get('capability') == capability and document.get('case') == case
-            and document.get('status') in {'passed', 'failed', 'unverified'}):
+            and document.get('status') in CASE_EXIT_CODES):
         if document['status'] == 'passed' and not binding_valid:
             return 'unverified'
         return document['status']
@@ -257,7 +257,7 @@ def _interrupted_admission(catalog: dict, final: dict, contract: dict, source_co
     rows = [row for row in expand(catalog) if row['environment'] == environment_id
             and row['installation'] == artifact['installation'] and row['architecture'] == artifact['architecture']]
     rows = [row for row in rows if variant_id in {item['id'] for item in requirements(catalog, environment_id, row['capability'])}]
-    counts = {'passed': 0, 'failed': 0, 'unverified': 0}
+    counts = dict.fromkeys(CASE_EXIT_CODES, 0)
     admitted_rows = []
     for row in rows:
         case_outcomes = {}
@@ -313,7 +313,7 @@ def retain(selected: dict, checkout: Path, facts: dict, output: Path) -> dict:
         campaign = read(campaign_path)
         admission = admit(catalog, campaign, final, selected['source_commit'], leaf / 'evidence')
         counts = {status: sum(case['status'] == status for row in campaign['results'] for case in row['cases'])
-                  for status in ('passed', 'failed', 'unverified')}
+                  for status in CASE_EXIT_CODES}
         interrupted = _campaign_interrupted(campaign, leaf / 'evidence')
         complete = not interrupted
     else:

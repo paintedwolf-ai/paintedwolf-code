@@ -41,6 +41,7 @@ from .wayland.session import (
     _ONBOARDING_PRIORITY_LABELS,
     _OWNED_AT_SPI_APP_NAMES,
     _check_tools,
+    check_session_tools,
     _extract_pw_nodes,
     _walk_sway_tree,
 )
@@ -375,11 +376,8 @@ def execute_pure_wayland_case(
         return _execute_pure_wayland_case_inprocess(binding, capability, case, root)
 
     _, need_vk = entry
-    tools = ["sway", "swaymsg", "dbus-daemon"]
-    if need_vk:
-        tools.extend(["gcc", "wayland-scanner", "xkbcomp"])
     try:
-        _check_tools(tuple(tools))
+        check_session_tools(need_vk)
     except CaseUnavailable as error:
         return retain(
             binding,

@@ -12,6 +12,7 @@ from grounding.friction_probe import (
     probe_worker_report_refusals,
 )
 from grounding.sidecar_driver import (
+    complete_leg_calls,
     IsolatedSidecarProcess,
     ScriptedTurn,
     extract_product_observations,
@@ -30,6 +31,7 @@ from .sidecar_support import (
     _unwrap_closeout_grounding,
     _wait_for_session_pending,
 )
+from harness_requests import tool_call, workflow_request
 
 
 def _run_gate_slot(
@@ -67,23 +69,16 @@ def _run_gate_slot(
         )
         before_child = probe_store_db(sidecar.store_db_path, child_sid, trace_log_path=trace_log)
 
-        def _complete_leg_call(brief: str, findings: list[dict[str, Any]], leg_status: str = "complete") -> list[dict[str, Any]]:
-            return [
-                {
-                    "id": str(uuid.uuid4()),
-                    "name": "complete_leg",
-                    "args": {"leg_status": leg_status, "brief": brief, "findings": findings},
-                }
-            ]
-
         if selector == "G03-03-open-worker-leg-gate-blocks":
-            client.respond(child_req["id"], tool_calls=_complete_leg_call(f"{prefix} Closed without survey evidence.", []))
+            client.respond(child_req["id"], tool_calls=complete_leg_calls(f"{prefix} Closed without survey evidence.", []))
             child_req2 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
-            client.respond(child_req2["id"], tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n gate.go"}}])
+            client.respond(child_req2["id"], tool_calls=[tool_call(
+                str(uuid.uuid4()), "command", {"command": "cat -n gate.go"},
+            )])
             child_req3 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
             client.respond(
                 child_req3["id"],
-                tool_calls=_complete_leg_call(
+                tool_calls=complete_leg_calls(
                     f"{prefix} Completed after reading gate.go.",
                     [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
                 ),
@@ -92,7 +87,7 @@ def _run_gate_slot(
             # Implementer attempts complete_leg(complete) with zero workspace mutation/artifact -> WORKER_SUMMARY_NO_ARTIFACT
             client.respond(
                 child_req["id"],
-                tool_calls=_complete_leg_call(
+                tool_calls=complete_leg_calls(
                     f"{prefix} Implementer finished without disk artifact.",
                     [],
                 ),
@@ -100,7 +95,7 @@ def _run_gate_slot(
             child_req2 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
             client.respond(
                 child_req2["id"],
-                tool_calls=_complete_leg_call(
+                tool_calls=complete_leg_calls(
                     f"{prefix} Partial leg after artifact gate refusal.",
                     [],
                     leg_status="partial",
@@ -151,12 +146,10 @@ def _run_gate_slot(
         before = probe_store_db(sidecar.store_db_path, sid, trace_log_path=trace_log)
         client.request(
             f"/v1/sessions/{sid}/workflow-runs",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "workflow_id": "options",
-                "workflow_version": "1.0.0",
-                "request": f"{prefix} Decide whether gate.go is ready for {selector}.",
-            },
+            workflow_request(
+                "options", "1.0.0",
+                f"{prefix} Decide whether gate.go is ready for {selector}.",
+            ),
         )
         deadline = time.monotonic() + 120.0
         submitted = False
@@ -170,10 +163,8 @@ def _run_gate_slot(
                 client.respond(
                     pend["id"],
                     tool_calls=[
-                        {
-                            "id": str(uuid.uuid4()),
-                            "name": "submit_verdict",
-                            "args": {
+                        tool_call(
+                            str(uuid.uuid4()), "submit_verdict", {
                                 "verdict": {
                                     "verdict": "SELECTED",
                                     "winner": "gate.go",
@@ -181,7 +172,7 @@ def _run_gate_slot(
                                 },
                                 "cited_evidence": [{"handle": "read#99", "path": "gate.go", "line": 3}],
                             },
-                        }
+                        )
                     ],
                 )
                 submitted = True
@@ -190,22 +181,15 @@ def _run_gate_slot(
                 if "command" in tools and not any(m.get("role") == "tool" for m in msgs):
                     client.respond(
                         pend["id"],
-                        tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n gate.go"}}],
+                        tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n gate.go"})],
                     )
                 else:
                     client.respond(
                         pend["id"],
-                        tool_calls=[
-                            {
-                                "id": str(uuid.uuid4()),
-                                "name": "complete_leg",
-                                "args": {
-                                    "leg_status": "complete",
-                                    "brief": f"{prefix} Surveyed gate.go.",
-                                    "findings": [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
-                                },
-                            }
-                        ],
+                        tool_calls=complete_leg_calls(
+                            f"{prefix} Surveyed gate.go.",
+                            [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
+                        ),
                     )
             else:
                 client.respond(pend["id"], content=f"{prefix} Waiting for review gate.")
@@ -260,33 +244,24 @@ def _run_gate_slot(
         before_child = probe_store_db(sidecar.store_db_path, child_sid, trace_log_path=trace_log)
         client.respond(
             child_req["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n gate.go"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n gate.go"})],
         )
         child_req2 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
         client.respond(
             child_req2["id"],
             tool_calls=[
-                {
-                    "id": str(uuid.uuid4()),
-                    "name": "record_finding",
-                    "args": {"summary": f"{prefix} Unresolved ungrounded finding.", "ref": "read#88:1"},
-                }
+                tool_call(
+                    str(uuid.uuid4()), "record_finding", {"summary": f"{prefix} Unresolved ungrounded finding.", "ref": "read#88:1"},
+                )
             ],
         )
         child_req3 = _wait_for_session_pending(client, child_sid, root_sid, timeout=120.0)
         client.respond(
             child_req3["id"],
-            tool_calls=[
-                {
-                    "id": str(uuid.uuid4()),
-                    "name": "complete_leg",
-                    "args": {
-                        "leg_status": "complete",
-                        "brief": f"{prefix} Completed after finding gate check.",
-                        "findings": [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
-                    },
-                }
-            ],
+            tool_calls=complete_leg_calls(
+                f"{prefix} Completed after finding gate check.",
+                [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
+            ),
         )
         try:
             root_resume = client.wait_pending(root_sid, timeout=30.0)

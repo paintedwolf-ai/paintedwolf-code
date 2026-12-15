@@ -19,16 +19,19 @@ from .document_suite.raster import BOX_COLUMNS
 from .document_suite.session import qualify
 from .app import InstalledApp
 from .approval import token
+from ..campaign.runtime import PROCESS_STREAMS
 from .process import run
 from .provider import ProviderFixture
 from .products import require_owned_guest
 from .records import CaseUnavailable, retain
 from .workflow import ToolTurn, accepted
+from scripts.harness.checkpoint_requests import approve_option
 
 # Public test fixture, deliberately shared with the recognizer's existing contracts.
 CANARY = 'AKIAQYJK4TXV6NHRWMFD'
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="160"><rect width="100%" height="100%" fill="white"/><text x="24" y="55" font-family="sans-serif" font-size="32">Painted Wolf Code</text>{}</svg>'
-SECRET = '<text x="24" y="115" font-family="sans-serif" font-size="32">aws key ' + CANARY + '</text>'
+HEADING_SVG = SVG.format('').encode('utf-8')
+CANARY_SVG = SVG.format('<text x="24" y="115" font-family="sans-serif" font-size="32">aws key ' + CANARY + '</text>').encode('utf-8')
 
 
 class VisualProvider(ProviderFixture):
@@ -122,7 +125,7 @@ def redact(turn, path: Path):
                 calls.extend(rows)
             checkpoint, option = redaction_selection(checkpoints[0], turn.session_id, calls, path)
             result = accepted(turn.app, 'POST', f'/v1/sessions/{turn.session_id}/checkpoints/{checkpoint}',
-                              {'kind': 'tool_approval', 'action': 'approve', 'option_id': option}, {200})
+                              approve_option(option), {200})
             if (result.get('id') != checkpoint or result.get('session_id') != turn.session_id
                     or result.get('kind') != 'tool_approval' or result.get('status') != 'approved'):
                 raise ValueError('visual fixture did not resolve its selected redaction checkpoint')
@@ -321,10 +324,10 @@ def read_pixels(binding: dict, raw: bytes) -> tuple[dict, dict]:
     text = re.sub('[^A-Z0-9]', '', ' '.join(word['text'] for word in words).upper())
     return {'image_sha256': hashlib.sha256(raw).hexdigest(), 'image_bytes': len(raw), 'words': words,
             'public_heading_read': 'PAINTEDWOLFCODE' in text, 'fixture_canary_read': CANARY in text}, \
-           {key: result[key] for key in ('stdout', 'stderr')}
+           {key: result[key] for key in PROCESS_STREAMS}
 
 
-def visual_roundtrip(binding: dict, secret: bool) -> tuple[dict, dict]:
+def visual_roundtrip(binding: dict, verify_redaction: bool) -> tuple[dict, dict]:
     from .ui_adapter import GuiToolTurn, approve_redacted_send_via_ui
     from .workflow import wait_settled
     app = InstalledApp(binding)
@@ -337,9 +340,10 @@ def visual_roundtrip(binding: dict, secret: bool) -> tuple[dict, dict]:
                     turn_cls = GuiToolTurn if gui_mode else ToolTurn
                     with turn_cls(app, provider, Path(directory), vision=True) as turn:
                         path = turn.workspace / 'fixture.svg'
-                        path.write_text(SVG.format(SECRET if secret else ''))
+                        fixture_bytes = CANARY_SVG if verify_redaction else HEADING_SVG
+                        path.write_bytes(fixture_bytes)
                         turn.submit()
-                        if secret:
+                        if verify_redaction:
                             observations['redacted_send'] = (
                                 approve_redacted_send_via_ui(app) if gui_mode else redact(turn, path)
                             )
@@ -351,13 +355,14 @@ def visual_roundtrip(binding: dict, secret: bool) -> tuple[dict, dict]:
                             raise
                         if not gui_mode:
                             wait_settled(app, turn.session_id)
-                            observations['result'] = visual_result(results, secret)
+                            observations['result'] = visual_result(results, verify_redaction)
                         else:
                             observations['result'] = {'via': 'atspi_ui_adapter', 'invocations': results}
                         if len(provider.images) != 1 or provider.canary_in_text:
                             raise ValueError('visual provider received missing/ambiguous pixels or an unredacted fixture value')
-                        fixture_bytes = path.read_bytes()
-                        if secret:
+                        if path.read_bytes() != fixture_bytes:
+                            raise ValueError('visual fixture changed between launch and pixel verification')
+                        if verify_redaction:
                             observations['positive_control'] = verify_positive_canary_control(binding, fixture_bytes)
                         pixels, raw_streams = read_pixels(binding, provider.images[0])
                         if not pixels['public_heading_read'] or pixels['fixture_canary_read']:
@@ -390,7 +395,7 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         observations, streams, failed = {}, {}, False
         for role in ('ocr-engine', 'document-core'):
             result = run(binding, 'pw', ['diagnostics', role], timeout=90)
-            streams.update({role + '-' + key: result.pop(key) for key in ('stdout', 'stderr')})
+            streams.update({role + '-' + key: result.pop(key) for key in PROCESS_STREAMS})
             observations[role] = result
             failed |= result['exit_code'] != 0 or result['timed_out'] or result['output_limit']
         if not failed:

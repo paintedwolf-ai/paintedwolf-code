@@ -17,6 +17,7 @@ from ..payload import load as load_payload
 from ..payload_inventory import Executable, PackageManifest
 from ..support_matrix import architectures, machines
 from .. import installed_evidence as evidence
+from ..payload_inventory import PAYLOAD_KEYS
 from ..installed_cases.native_package.payload import (
     SETUID_LAUNCHER as RELATIVE_SETUID_LAUNCHER,
     inspect,
@@ -28,6 +29,8 @@ PAYLOAD = load_payload()
 ROLES = {PAYLOAD["application"], *PAYLOAD["runtime_attestation_helpers"]}
 SETUID_LAUNCHER = Path("/") / RELATIVE_SETUID_LAUNCHER
 MANIFEST_LIMIT = 16 << 20
+# The order binds captured pipes to their retained log files.
+PROCESS_STREAMS = ("stdout", "stderr")
 
 
 def file_identity(path: Path) -> dict:
@@ -71,7 +74,7 @@ def manifest_payload(payload: object, root: Path, observed: dict[Path, dict]) ->
         raise ValueError("installed manifest differs from the selected native layout")
     entries = {}
     for raw in payload:
-        entry = evidence.object_fields(raw, {"path", "kind", "mode", "sha256", "size", "target"})
+        entry = evidence.object_fields(raw, PAYLOAD_KEYS)
         name = entry["path"]
         rel = PurePosixPath(name) if isinstance(name, str) else None
         if (rel is None or not name or name in {".", "manifest.json"} or rel.is_absolute()
