@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 )
 
 func TestPythonTerminalAdmissionUsesRecordedOperationID(t *testing.T) {
@@ -215,11 +216,10 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 			ToolCallID: "call-br09-py-" + sc.id,
 		},
 		Turn: tools.InvocationTurn{
-			TurnSurfaceID:        sc.id,
-			TurnOfferedToolNames: append([]string(nil), floor...),
-			WorkersInFlight:      sc.workersInFlight,
-			ResultsPending:       sc.resultsPending,
-			DirectWorkReturns:    sc.directReturns,
+			TurnSurfaceID:     sc.id,
+			WorkersInFlight:   sc.workersInFlight,
+			ResultsPending:    sc.resultsPending,
+			DirectWorkReturns: sc.directReturns,
 		},
 		Source: tools.InvocationSource{
 			ActiveRootID: "root-main",
@@ -228,12 +228,13 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 				Label: "main",
 				Path:  wsDir,
 			}},
-			// Deliberately false so enforcement MUST come from surface command_effects!
+			// Only the surface limits effects here.
 			ReadOnly: false,
 			AskMode:  false,
 		},
 	}
 
+	toolstest.OfferNative(t, &baseTC.Turn, floor...)
 	req, _ := buildPortablePythonRequest(ctx, rt.Boundary, pythonhttp.HTTPAuthority{}, rt.Executor.Secrets, baseTC, "python", false)
 	if !req.ReadOnly {
 		t.Fatalf("%s buildPortablePythonRequest ReadOnly = false, want true", sc.id)

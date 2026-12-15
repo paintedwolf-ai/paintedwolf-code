@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -81,7 +82,7 @@ func TestWiredSkillsCatalogFiltersStockSkillsByReaderReach(t *testing.T) {
 		},
 		Turn: tools.InvocationTurn{
 			TurnSurfaceID:        "implement_routing",
-			TurnOfferedToolNames: []string{"recall", "task", "web_search"},
+			TurnOfferedToolNames: []string{"skills_read", "recall", "task", "web_search"},
 		},
 	})
 	out, err := rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "research-current-information"}, coordinator)
@@ -96,7 +97,7 @@ func TestWiredSkillsCatalogFiltersStockSkillsByReaderReach(t *testing.T) {
 	restricted := coordinator
 	restricted.Identity.Agent = "mystery-agent"
 	restricted.Turn.TurnSurfaceID = ""
-	restricted.Turn.TurnOfferedToolNames = []string{"recall"}
+	restricted.Turn.TurnOfferedToolNames = []string{"skills_read", "recall"}
 	restricted = withRequestReader(t, restricted)
 	out, err = rt.Registry.Run(t.Context(), "skills_read", map[string]any{"need": "research-current-information"}, restricted)
 	if err != nil {
@@ -129,7 +130,7 @@ func TestWiredSkillTemplateVarsRenderCallerShapeAndCaps(t *testing.T) {
 		},
 		Turn: tools.InvocationTurn{
 			TurnSurfaceID:        "implement_routing",
-			TurnOfferedToolNames: []string{"recall", "task", "web_search"},
+			TurnOfferedToolNames: []string{"skills_read", "recall", "task", "web_search"},
 		},
 	})
 	body := "coord:{% if is_coordinator %}yes{% else %}no{% endif %} branch:{% if on_worker_branch %}yes{% else %}no{% endif %} git:{% if has_git %}yes{% else %}no{% endif %} roots:{{ root_count }}"
@@ -168,7 +169,7 @@ func TestSkillReadUseSecretsDistinguishesResponseTypeEnumNarrowing(t *testing.T)
 			},
 		}
 	}
-	offered := []string{"ask_user", "command", "secret_generate", "secret_list", "secret_revoke"}
+	offered := []string{"skills_read", "ask_user", "command", "secret_generate", "secret_list", "secret_revoke"}
 	makeCtx := func(enumVals []any) tools.ToolContext {
 		return withRequestReader(t, tools.ToolContext{
 			Identity: tools.InvocationIdentity{Agent: "coordinator", SessionID: sessionID},
@@ -299,7 +300,7 @@ resources:
 						ActiveRootID: "main",
 					},
 					Turn: tools.InvocationTurn{
-						TurnOfferedToolNames: []string{"command", "secret_generate", "secret_list", "secret_revoke", "verify"},
+						TurnOfferedToolNames: []string{"skills_read", "command", "secret_generate", "secret_list", "secret_revoke", "verify"},
 						TurnOfferedToolSchemas: map[string]map[string]any{
 							"command":         {"type": "object"},
 							"secret_generate": {"type": "object"},
@@ -319,7 +320,7 @@ resources:
 					},
 					Turn: tools.InvocationTurn{
 						TurnSurfaceID:        "implement_investigate",
-						TurnOfferedToolNames: []string{"ask_user", "command", "secret_generate", "secret_list", "secret_revoke"},
+						TurnOfferedToolNames: []string{"skills_read", "ask_user", "command", "secret_generate", "secret_list", "secret_revoke"},
 						TurnOfferedToolSchemas: map[string]map[string]any{
 							"ask_user":        askSchema,
 							"command":         {"type": "object"},
@@ -377,7 +378,7 @@ resources:
 func TestCanAskUserSecretRespectsFieldAndRootAllOfIntersections(t *testing.T) {
 	rt, sessionID := newWiredSkillHost(t)
 	repoDir := gitRepoDir(t)
-	offered := []string{"ask_user", "command", "secret_generate", "secret_list", "secret_revoke"}
+	offered := []string{"skills_read", "ask_user", "command", "secret_generate", "secret_list", "secret_revoke"}
 
 	for _, tc := range []struct {
 		name      string
@@ -486,10 +487,10 @@ func TestCanAskUserSecretRespectsFieldAndRootAllOfIntersections(t *testing.T) {
 	}
 }
 
-// withRequestReader carries the Reader of the request tctx's turn fields
-// describe: its plan, or its surface's, with the offered names promoted.
+// withRequestReader projects the offered tools onto the caller’s surface.
 func withRequestReader(t *testing.T, tctx tools.ToolContext) tools.ToolContext {
 	t.Helper()
+	toolstest.OfferNative(t, &tctx.Turn, tctx.Turn.TurnOfferedToolNames...)
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
 	profileID, err := prompts.ToolProfileForAgent(tctx.Identity.Agent)
