@@ -1,4 +1,4 @@
-//go:build ics_preflight && (darwin || linux)
+//go:build darwin || linux
 
 package toolhost
 
@@ -18,6 +18,9 @@ import (
 )
 
 func TestIndexedPipeline100kParityAndWork(t *testing.T) {
+	if testing.Short() {
+		t.Skip("100k pipeline parity runs in the full suite")
+	}
 	var plansMu sync.Mutex
 	var lastPlan commandprogram.TypedPipePlan
 	recordPlan := func(p commandprogram.TypedPipePlan) {
