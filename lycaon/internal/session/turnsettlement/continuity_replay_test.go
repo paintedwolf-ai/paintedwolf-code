@@ -501,7 +501,7 @@ func TestContinuityReplay_CaseA_CanonicalSevenWorkerReproduction(t *testing.T) {
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Verify all five items."},
 		{Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostLoopWake, Visibility: api.MessageVisibilityInternal, Content: surface.HostLoopWakeSentinel},
 	}
-	dispBlocked := f.guards.CheckReportEligibility(ctx, f.sess, hostHistory, "implement_investigate", []string{"update_progress"}, true)
+	dispBlocked := f.guards.CheckReportEligibility(ctx, f.sess, hostHistory, "implement_investigate", []string{"update_progress"})
 	if dispBlocked == nil || dispBlocked.Status != promptresult.EligibilityStatusBlocked || dispBlocked.PendingProgressCount != 4 {
 		t.Fatalf("expected blocked eligibility with 4 pending rows, got %+v", dispBlocked)
 	}
@@ -568,7 +568,7 @@ func TestContinuityReplay_CaseA_CanonicalSevenWorkerReproduction(t *testing.T) {
 			ID: seeded.Rows[i].ID, State: progresstest.State("done"),
 		})
 	}
-	dispReady := f.guards.CheckReportEligibility(ctx, f.sess, hostHistory, "implement_investigate", []string{"update_progress"}, true)
+	dispReady := f.guards.CheckReportEligibility(ctx, f.sess, hostHistory, "implement_investigate", []string{"update_progress"})
 	if dispReady == nil || dispReady.Status != promptresult.EligibilityStatusEligible {
 		t.Fatalf("expected eligible disposition after all obligations settled, got %+v", dispReady)
 	}
@@ -618,7 +618,7 @@ func TestContinuityReplay_CaseA_ForcedLegacyFalseWakeVariant(t *testing.T) {
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Check both items."},
 		{Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostLoopWake, Visibility: api.MessageVisibilityInternal, Content: surface.HostLoopWakeSentinel},
 	}
-	disp := f.guards.CheckReportEligibility(ctx, f.sess, falseWakeHistory, "implement_investigate", []string{"update_progress"}, true)
+	disp := f.guards.CheckReportEligibility(ctx, f.sess, falseWakeHistory, "implement_investigate", []string{"update_progress"})
 	if disp == nil || disp.Status != promptresult.EligibilityStatusBlocked || !disp.HasActiveWorkers {
 		t.Fatalf("forced legacy false wake must still block report eligibility, got %+v", disp)
 	}
@@ -644,7 +644,7 @@ func TestContinuityReplay_CaseA_ForcedLegacyFalseWakeVariant(t *testing.T) {
 	progresstest.UpdateRows(t, f.progressStore, f.sess.ID, progress.UpdateRowSpec{
 		ID: seeded.Rows[1].ID, State: progresstest.State("done"),
 	})
-	dispReady := f.guards.CheckReportEligibility(ctx, f.sess, falseWakeHistory, "implement_investigate", nil, true)
+	dispReady := f.guards.CheckReportEligibility(ctx, f.sess, falseWakeHistory, "implement_investigate", nil)
 	if dispReady == nil || dispReady.Status != promptresult.EligibilityStatusEligible {
 		t.Fatalf("expected eligible after late result recovery, got %+v", dispReady)
 	}
@@ -660,7 +660,7 @@ func TestContinuityReplay_CaseA_DirectIdleAssignment(t *testing.T) {
 	history := []api.Message{
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Explain the layout."},
 	}
-	disp := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", nil, true)
+	disp := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", nil)
 	if disp == nil || disp.Status != promptresult.EligibilityStatusEligible {
 		t.Fatalf("direct idle assignment must be immediately eligible, got %+v", disp)
 	}
@@ -693,7 +693,7 @@ func TestContinuityReplay_ColdRestartCompactionAndGenuineHold(t *testing.T) {
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Continue work."},
 		{Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostLoopWake, Visibility: api.MessageVisibilityInternal, Content: surface.HostLoopWakeSentinel},
 	}
-	disp := f.guards.CheckReportEligibility(ctx, f.sess, compactedHistory, "implement_investigate", nil, true)
+	disp := f.guards.CheckReportEligibility(ctx, f.sess, compactedHistory, "implement_investigate", nil)
 	if disp == nil || disp.Status != promptresult.EligibilityStatusBlocked || !disp.HasActiveWorkers || disp.PendingProgressCount != 2 {
 		t.Fatalf("cold restart + compaction must preserve parked worker and 2 pending rows, got %+v", disp)
 	}
@@ -716,7 +716,7 @@ func TestContinuityReplay_ColdRestartCompactionAndGenuineHold(t *testing.T) {
 			ID: row.ID, State: progresstest.State("done"),
 		})
 	}
-	dispAfter := f.guards.CheckReportEligibility(ctx, f.sess, compactedHistory, "implement_investigate", nil, true)
+	dispAfter := f.guards.CheckReportEligibility(ctx, f.sess, compactedHistory, "implement_investigate", nil)
 	if dispAfter == nil || dispAfter.Status != promptresult.EligibilityStatusEligible {
 		t.Fatalf("expected eligible after post-restart completion, got %+v", dispAfter)
 	}
@@ -763,7 +763,7 @@ func TestContinuityReplay_NonReviewDocumentComparisonTransfer(t *testing.T) {
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Compare documents A, B, and C."},
 		{Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostLoopWake, Visibility: api.MessageVisibilityInternal, Content: surface.HostLoopWakeSentinel},
 	}
-	disp := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", nil, true)
+	disp := f.guards.CheckReportEligibility(ctx, f.sess, history, "implement_investigate", nil)
 	if disp == nil || disp.Status != promptresult.EligibilityStatusEligible {
 		t.Fatalf("expected eligible document comparison report, got %+v", disp)
 	}

@@ -3,6 +3,7 @@ package turnguards
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -19,10 +20,12 @@ import (
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,6 +41,36 @@ type stubState struct {
 
 func (s stubState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	return s.state
+}
+
+func (s stubState) ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading {
+	return workeroutcomes.SessionReading{
+		State:  s.state,
+		Parent: readingFromImplementState(s.state),
+	}
+}
+
+func readingFromImplementState(state surface.ImplementSessionState) workeroutcomes.ParentReading {
+	reading := workeroutcomes.ParentReading{
+		Generation:         state.WorkerGeneration,
+		Known:              !state.WorkerReadUnknown,
+		PendingOverlayJobs: append([]string(nil), state.PendingOverlayIDs...),
+	}
+	for i := 0; i < state.WorkersInFlight; i++ {
+		id := fmt.Sprintf("worker-%d", i+1)
+		reading.Workers = append(reading.Workers, workeroutcomes.WorkerReading{
+			Key:   workeroutcomes.WorkerRoundKey{WorkerID: id, Ordinal: 1, JobID: "job-" + id},
+			State: workerstate.Working,
+		})
+	}
+	for _, jobID := range state.DeliveredJobIDs {
+		reading.Workers = append(reading.Workers, workeroutcomes.WorkerReading{
+			Key:         workeroutcomes.WorkerRoundKey{WorkerID: "delivered-" + jobID, Ordinal: 1, JobID: jobID},
+			State:       workerstate.Delivered,
+			Unaccounted: true,
+		})
+	}
+	return reading
 }
 
 type stubProgress struct {

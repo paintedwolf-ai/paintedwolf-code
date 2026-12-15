@@ -288,13 +288,41 @@ func ParentSessionWorkerCycleIdle(
 	return ws.Satisfied, nil
 }
 
+// SessionReading bundles coordinator turn axes with the exact ParentReading
+// and progress snapshot observed while constructing them, keeping worker
+// generation and progress version coherent across a single read.
+type SessionReading struct {
+	State        surface.ImplementSessionState
+	Parent       ParentReading
+	ParentErr    error
+	Progress     progress.Snapshot
+	ProgressRead bool
+	ProgressErr  error
+}
+
 // ReadParent derives the shared parent-scoped worker reading for sess.
 // Worker-enabled coordinator sessions require live worker dependencies and
-// return a typed ReadUnknownError if dependencies are missing; non-worker or
-// child sessions return an empty known reading.
+// return a typed ReadUnknownError if dependencies are missing; a nil *State
+// fails closed for coordinator sessions rather than returning Known=true.
+// Explicitly worker-disabled states or worker child sessions return an empty
+// known reading.
 func (m *State) ReadParent(ctx context.Context, sess *api.Session) (ParentReading, error) {
-	if m == nil || sess == nil {
+	if sess == nil || sess.IsWorkerChild() {
 		return ParentReading{Known: true}, nil
+	}
+	if m == nil {
+		uerr := &ReadUnknownError{
+			Kind:      ReadUnknownMissingDependencies,
+			ProjectID: sess.ProjectID,
+			SessionID: sess.ID,
+			Detail:    "workeroutcomes state reader is nil",
+		}
+		return ParentReading{
+			ProjectID:            sess.ProjectID,
+			CoordinatorSessionID: sess.ID,
+			Known:                false,
+			Unknown:              uerr,
+		}, uerr
 	}
 	return ReadParent(ctx, ReadParentRequest{
 		ProjectID:            sess.ProjectID,
@@ -349,20 +377,22 @@ func (m *State) WorkerCycleIdleByID(ctx context.Context, projectID, parentSessio
 	return ws.Satisfied, nil
 }
 
-func (m *State) applyWorkerReading(ctx context.Context, sess *api.Session, state *surface.ImplementSessionState, includeOverlayPaths bool) {
+func (m *State) applyWorkerReading(ctx context.Context, sess *api.Session, state *surface.ImplementSessionState, includeOverlayPaths bool) (ParentReading, error) {
+	reading := ParentReading{Known: true}
+	var readErr error
 	if m.workerEnabled || m.workers != nil || m.workerFacts.Records != nil {
-		reading, err := m.ReadParent(ctx, sess)
-		if err != nil || !reading.Known {
+		reading, readErr = m.ReadParent(ctx, sess)
+		if readErr != nil || !reading.Known {
 			state.WorkerReadUnknown = true
 			kind := ReadUnknownNone
-			if uerr, ok := IsReadUnknown(err); ok {
+			if uerr, ok := IsReadUnknown(readErr); ok {
 				kind = uerr.Kind
 			} else if reading.Unknown != nil {
 				kind = reading.Unknown.Kind
 			}
 			workerCycleLog.Warn("parent worker reading failed",
-				"session_id", sess.ID, "project_id", sess.ProjectID, "unknown_kind", kind, "err", err)
-			return
+				"session_id", sess.ID, "project_id", sess.ProjectID, "unknown_kind", kind, "err", readErr)
+			return reading, readErr
 		}
 		state.WorkerGeneration = reading.Generation
 		work := reading.Work()
@@ -383,7 +413,7 @@ func (m *State) applyWorkerReading(ctx context.Context, sess *api.Session, state
 			ids := reading.DeliveredJobIDs()
 			state.DeliveredJobIDs = ids
 			state.WorkersDelivered = len(ids)
-			return
+			return reading, nil
 		}
 	}
 	if m.deliveredIDs != nil {
@@ -400,6 +430,7 @@ func (m *State) applyWorkerReading(ctx context.Context, sess *api.Session, state
 			state.WorkersDelivered = n
 		}
 	}
+	return reading, readErr
 }
 
 // ShouldNudge decides whether a terminal job wakes coordination.
@@ -504,11 +535,39 @@ func (m *State) CountsForSession(ctx context.Context, sess *api.Session) surface
 
 // ForSession returns coordinator turn axes from the shared parent worker reading.
 func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.ImplementSessionState {
-	if m == nil || sess == nil {
-		return surface.ImplementSessionState{}
+	return m.ForSessionWithReading(ctx, sess).State
+}
+
+// ForSessionWithReading returns coordinator turn axes together with the exact
+// ParentReading and progress snapshot used to compute them, keeping generation
+// and progress version coherent across a single read.
+func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) SessionReading {
+	if sess == nil {
+		return SessionReading{Parent: ParentReading{Known: true}}
+	}
+	if m == nil {
+		if sess.IsWorkerChild() {
+			return SessionReading{Parent: ParentReading{Known: true}}
+		}
+		uerr := &ReadUnknownError{
+			Kind:      ReadUnknownMissingDependencies,
+			ProjectID: sess.ProjectID,
+			SessionID: sess.ID,
+			Detail:    "workeroutcomes state reader is nil",
+		}
+		return SessionReading{
+			State: surface.ImplementSessionState{WorkerReadUnknown: true},
+			Parent: ParentReading{
+				ProjectID:            sess.ProjectID,
+				CoordinatorSessionID: sess.ID,
+				Known:                false,
+				Unknown:              uerr,
+			},
+			ParentErr: uerr,
+		}
 	}
 	state := surface.ImplementSessionState{}
-	m.applyWorkerReading(ctx, sess, &state, true)
+	reading, readErr := m.applyWorkerReading(ctx, sess, &state, true)
 	if m.workflows != nil {
 		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
 			b := batch.Read(vars)
@@ -518,9 +577,15 @@ func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.Imple
 		}
 	}
 	var progressSnapshot progress.Snapshot
+	var progressRead bool
+	var progressErr error
 	if m.progress != nil {
+		progressRead = true
 		rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
-		if snapshot, err := m.progress.Snapshot(ctx, rootID); err == nil {
+		snapshot, err := m.progress.Snapshot(ctx, rootID)
+		if err != nil {
+			progressErr = err
+		} else {
 			if m.reconciliation != nil {
 				snapshot.Reconciliation = m.reconciliation.Reconciliation(rootID)
 			}
@@ -549,5 +614,12 @@ func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.Imple
 			state.ProgressGatedToolAttemptedSinceIntent = progress.ProgressGatedToolAttemptedSinceBoundary(msgs, since)
 		}
 	}
-	return state
+	return SessionReading{
+		State:        state,
+		Parent:       reading,
+		ParentErr:    readErr,
+		Progress:     progressSnapshot,
+		ProgressRead: progressRead,
+		ProgressErr:  progressErr,
+	}
 }

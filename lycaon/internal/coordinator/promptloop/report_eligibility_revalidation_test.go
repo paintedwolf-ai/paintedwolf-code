@@ -29,7 +29,7 @@ func TestHandleAcceptedCloseoutReport_BlocksIneligibleBeforeCitationRepair(t *te
 					return nil, nil
 				},
 				CloseoutTrackingDeps: CloseoutTrackingDeps{
-					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string, bool) *promptresult.EligibilityDisposition {
+					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string) *promptresult.EligibilityDisposition {
 						return &promptresult.EligibilityDisposition{
 							Status:               promptresult.EligibilityStatusBlocked,
 							BlockReason:          "open_progress",
@@ -102,7 +102,7 @@ func TestHandleAcceptedCloseoutReport_GenerationChangeInvalidatesCitationRepairA
 					return nil, nil
 				},
 				CloseoutTrackingDeps: CloseoutTrackingDeps{
-					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string, bool) *promptresult.EligibilityDisposition {
+					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string) *promptresult.EligibilityDisposition {
 						return currentDisp
 					},
 					ResumeCloseoutWork: func(context.Context, string) { resumeCalled++ },
@@ -174,7 +174,7 @@ func TestHandleAcceptedCloseoutReport_FinalPublicationRevalidationCatchesRace(t 
 					return nil, nil
 				},
 				CloseoutTrackingDeps: CloseoutTrackingDeps{
-					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string, bool) *promptresult.EligibilityDisposition {
+					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string) *promptresult.EligibilityDisposition {
 						checks++
 						if checks == 1 {
 							return &promptresult.EligibilityDisposition{
@@ -269,7 +269,7 @@ func TestHandleAcceptedCloseoutReport_RaceDuringDurablePromotionAbortsCommit(t *
 					return nil, nil
 				},
 				CloseoutTrackingDeps: CloseoutTrackingDeps{
-					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string, bool) *promptresult.EligibilityDisposition {
+					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string) *promptresult.EligibilityDisposition {
 						status := promptresult.EligibilityStatusEligible
 						reason := ""
 						if !eligible {
@@ -367,7 +367,7 @@ func TestProcessPromptLoopAssistantTurn_SideReplyPromotesAsDraftWithoutCompletio
 				return nil
 			},
 			CloseoutTrackingDeps: CloseoutTrackingDeps{
-				CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string, bool) *promptresult.EligibilityDisposition {
+				CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string) *promptresult.EligibilityDisposition {
 					return &promptresult.EligibilityDisposition{
 						Status:               promptresult.EligibilityStatusSideReply,
 						WorkerGeneration:     10,
@@ -446,7 +446,7 @@ func TestHandleAcceptedCloseoutReport_WriterStaleVersionAbortsPromotion(t *testi
 					return nil, nil
 				},
 				CloseoutTrackingDeps: CloseoutTrackingDeps{
-					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string, bool) *promptresult.EligibilityDisposition {
+					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string) *promptresult.EligibilityDisposition {
 						return &promptresult.EligibilityDisposition{
 							Status:           promptresult.EligibilityStatusEligible,
 							WorkerGeneration: 40,

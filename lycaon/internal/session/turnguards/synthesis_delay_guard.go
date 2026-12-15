@@ -27,7 +27,7 @@ func (m *Service) OpenProgress(ctx context.Context, sess *api.Session, history [
 	if m == nil || m.progress == nil || sess == nil || !invokeAllowed || !workersIdle {
 		return nil, false
 	}
-	decision, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, workersIdle, true, nil, invokeAllowed)
+	decision, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, nil)
 	if !decision.WorkersIdleForCloseout() {
 		return nil, false
 	}

@@ -253,6 +253,7 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 		r, err := f.svc.Instruct(ctx, f.coord, op(fmt.Sprintf("batch-call-%d", i+1)), workerops.Instruction{
 			Worker:        name,
 			Instructions:  fmt.Sprintf("finish gap %d", i+1),
+			RoundCheck:    workerops.RoundCheckExact,
 			ExpectedRound: 1,
 		}, makeEnqueue(fmt.Sprintf("job-r2-%d", i+1)))
 		testutil.FailErr(t, "instruct "+name, err)
@@ -266,6 +267,7 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 	replayed, err := f.svc.Instruct(ctx, f.coord, op("batch-call-1"), workerops.Instruction{
 		Worker:        "w1",
 		Instructions:  "finish gap 1",
+		RoundCheck:    workerops.RoundCheckExact,
 		ExpectedRound: 1,
 	}, makeEnqueue("job-should-not-enqueue"))
 	testutil.FailErr(t, "replay batch-call-1", err)
@@ -303,6 +305,7 @@ func TestBatchFiveDirectionsReplaySiblingRejectionClosedMidBatchAndNewerRound(t 
 	if _, err := f.svc.Instruct(ctx, f.coord, op("batch-stale-op"), workerops.Instruction{
 		Worker:        "w1",
 		Instructions:  "stale round direction",
+		RoundCheck:    workerops.RoundCheckExact,
 		ExpectedRound: 1,
 	}, makeEnqueue("unused-stale")); !errors.As(err, &stale) || stale.ExpectedRound != 1 || stale.ActualRound != 2 {
 		t.Fatalf("stale round err = %v, want StaleRoundError(expected=1, actual=2)", err)

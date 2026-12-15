@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -635,6 +636,7 @@ func runDC06OverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) dc
 		{Content: "Deferred overlay."},
 		{Content: "Reviewing overlay and job-2."},
 	}, true)
+	ovDir := filepath.Join(t.TempDir(), "ov")
 	ovTask := wire.WorkerTask{
 		ID:              "job-ov",
 		ProjectID:       testdbseed.DefaultProjectID,
@@ -642,8 +644,8 @@ func runDC06OverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) dc
 		AgentType:       "fixer",
 		Status:          wire.WorkerStatusComplete,
 		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite},
-		WorkspaceRoot:   "/tmp/dc06-ov",
-		WorkspacePath:   "/tmp/dc06-ov",
+		WorkspaceRoot:   ovDir,
+		WorkspacePath:   ovDir,
 		MergeStatus:     wire.WorkerMergeStatusPending,
 		Result: &wire.WorkerResult{
 			Status:  "complete",

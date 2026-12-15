@@ -89,8 +89,8 @@ type ObligationsProjection struct {
 }
 
 // WorkerOutcomeFact captures the latest effective outcome per worker while
-// retaining any older outstanding deliveries or overlays, for DC03/DC04
-// settlement and report-eligibility evaluation.
+// retaining any older outstanding deliveries or overlays, for turn settlement
+// and report-eligibility evaluation.
 type WorkerOutcomeFact struct {
 	Key                 WorkerRoundKey
 	State               workerstate.State
@@ -110,8 +110,8 @@ type WorkerOutcomeFact struct {
 }
 
 // EligibilityInputs is the versioned shared disposition contract consumed by
-// wake/sleep admission (DC02), continuation/settlement (DC03), and report
-// closeout eligibility (DC04).
+// wake/sleep admission, continuation/settlement, and report closeout
+// eligibility.
 type EligibilityInputs struct {
 	ProjectID               string
 	CoordinatorSessionID    string

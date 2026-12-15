@@ -142,7 +142,7 @@ type CloseoutTrackingDeps struct {
 	TurnCloseoutNudge                   TurnCloseoutNudge
 	IterationRunwayNudge                IterationRunwayNudge
 	BeforeFinishNoToolTurn              func(ctx context.Context, sess *api.Session, history []api.Message, lastAssistant string, draft guidance.CloseoutDraft, surfaceID string, workersIdle bool, turnTools []string, invokeAllowed bool) (reject *guidance.Refusal, block bool)
-	CheckReportEligibility              func(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string, turnTools []string, invokeAllowed bool) *promptresult.EligibilityDisposition
+	CheckReportEligibility              func(ctx context.Context, sess *api.Session, history []api.Message, surfaceID string, turnTools []string) *promptresult.EligibilityDisposition
 	CitationRoots                       func(ctx context.Context, sess *api.Session) evidence.CitationRoots
 	OnGroundedSynthesisAccepted         func(ctx context.Context, sess *api.Session, sessionID string)
 	MaxCloseoutCitationGroundingRetries int

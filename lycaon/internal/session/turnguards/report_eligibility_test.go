@@ -33,8 +33,12 @@ func (s stubParentState) ForSession(context.Context, *api.Session) surface.Imple
 	return s.state
 }
 
-func (s stubParentState) ReadParent(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-	return s.reading, s.err
+func (s stubParentState) ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading {
+	return workeroutcomes.SessionReading{
+		State:     s.state,
+		Parent:    s.reading,
+		ParentErr: s.err,
+	}
 }
 
 func newEligibilityTestService(t *testing.T, state State, snap progress.Snapshot) (*Service, *api.Session, *closeouts.Service) {
@@ -164,7 +168,7 @@ func TestBeforeFinish_UnknownWorkerReadNeverCertifiesSettlement(t *testing.T) {
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Summarize."},
 	}
 
-	disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil, true)
+	disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil)
 	if disp == nil || disp.Status != promptresult.EligibilityStatusUnknown || disp.AllowsOrdinaryCompletion() {
 		t.Fatalf("unknown worker read must not allow ordinary completion: %+v", disp)
 	}
@@ -206,7 +210,7 @@ func TestBeforeFinish_SideReplyDuringRunningReviewAndAskMode(t *testing.T) {
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Start background review"},
 		{ID: "u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "What is currently running?"},
 	}
-	disp := svc.CheckReportEligibility(t.Context(), sess, directHistory, "implement_investigate", nil, true)
+	disp := svc.CheckReportEligibility(t.Context(), sess, directHistory, "implement_investigate", nil)
 	if disp == nil || !disp.IsSideReply() {
 		t.Fatalf("expected side_reply disposition for direct user question during running review, got %+v", disp)
 	}
@@ -275,7 +279,7 @@ func TestBeforeFinish_UnknownProgressReadBlocksNormalAndForcedThenRecovers(t *te
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Finish task."},
 	}
 	// Unknown progress read must NOT be treated as plan-free.
-	disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil, true)
+	disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil)
 	if disp == nil || disp.Status != promptresult.EligibilityStatusUnknown || disp.BlockReason != string(workeroutcomes.EligibilityBlockUnknownProgressRead) {
 		t.Fatalf("expected unknown progress read disposition, got %+v", disp)
 	}
@@ -294,7 +298,7 @@ func TestBeforeFinish_UnknownProgressReadBlocksNormalAndForcedThenRecovers(t *te
 	fp.snap = progress.Snapshot{
 		Rows: []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: "Done"}},
 	}.WithDocumentVersion(1)
-	dispAfter := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil, true)
+	dispAfter := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil)
 	if dispAfter == nil || dispAfter.Status != promptresult.EligibilityStatusEligible {
 		t.Fatalf("expected eligible after progress read recovers, got %+v", dispAfter)
 	}
@@ -326,7 +330,7 @@ func TestBeforeFinish_SideReplyAfterWorkersSettledAndAdoptionSemantics(t *testin
 		// A rejected mutation attempt does NOT adopt the assignment.
 		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "update_progress", Outcome: api.ToolResultOutcomeRejected}},
 	}
-	disp := svc.CheckReportEligibility(t.Context(), sess, sideHistory, "implement_investigate", []string{"update_progress"}, true)
+	disp := svc.CheckReportEligibility(t.Context(), sess, sideHistory, "implement_investigate", []string{"update_progress"})
 	if disp == nil || !disp.IsSideReply() {
 		t.Fatalf("direct user status reply after workers settled (with rejected mutation only) must remain SideReply, got %+v", disp)
 	}
@@ -338,7 +342,7 @@ func TestBeforeFinish_SideReplyAfterWorkersSettledAndAdoptionSemantics(t *testin
 	adoptedHistory := append(append([]api.Message(nil), sideHistory[:2]...),
 		api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "update_progress", Outcome: api.ToolResultOutcomeCompleted}},
 	)
-	dispAdopted := svc.CheckReportEligibility(t.Context(), sess, adoptedHistory, "implement_investigate", []string{"update_progress"}, true)
+	dispAdopted := svc.CheckReportEligibility(t.Context(), sess, adoptedHistory, "implement_investigate", []string{"update_progress"})
 	if dispAdopted == nil || dispAdopted.IsSideReply() || dispAdopted.Status != promptresult.EligibilityStatusBlocked {
 		t.Fatalf("adopted turn with completed update_progress must be gated, got %+v", dispAdopted)
 	}
@@ -359,7 +363,7 @@ func TestCheckReportEligibility_OutOfRangeProgressVersionFailsClosed(t *testing.
 	history := []api.Message{
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Finish task."},
 	}
-	disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil, true)
+	disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil)
 	if disp == nil || disp.Status != promptresult.EligibilityStatusUnknown ||
 		disp.BlockReason != string(workeroutcomes.EligibilityBlockUnknownProgressRead) {
 		t.Fatalf("out-of-range progress version must fail closed as unknown_progress_read, got %+v", disp)
@@ -370,4 +374,73 @@ func TestCheckReportEligibility_OutOfRangeProgressVersionFailsClosed(t *testing.
 	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Done.", guidance.ParseCloseoutDraft("Done.", citationmd.Options{}), "implement_investigate", true, nil, true); !blocked || reject == nil {
 		t.Fatalf("BeforeFinish with out-of-range progress version must block: blocked=%v reject=%v", blocked, reject)
 	}
+}
+
+func TestBeforeFinish_MissingStateReaderFailsClosedAndCannotAuthorizeSettlement(t *testing.T) {
+	snap := progress.Snapshot{
+		RunID: "run-nil-state",
+		Rows:  []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: "Done"}},
+	}.WithDocumentVersion(1)
+	svc, sess, _ := newEligibilityTestService(t, nil, snap)
+
+	history := []api.Message{
+		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Finish task."},
+		{Role: api.MessageRoleAssistant, Content: "All done."},
+	}
+	disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil)
+	if disp == nil || disp.Status != promptresult.EligibilityStatusUnknown ||
+		disp.BlockReason != string(workeroutcomes.EligibilityBlockUnknownWorkerRead) ||
+		disp.AllowsOrdinaryCompletion() {
+		t.Fatalf("nil state reader must fail closed as unknown_worker_read, got %+v", disp)
+	}
+
+	reject, blocked := svc.BeforeFinish(
+		t.Context(), sess, history, "All done.", guidance.CloseoutDraft{}, "implement_investigate", true, nil, false,
+	)
+	if !blocked || reject == nil || !errors.Is(reject, guidance.ErrCloseoutStopped) {
+		t.Fatalf("forced BeforeFinish with nil state reader must refuse settlement, got blocked=%v reject=%v", blocked, reject)
+	}
+
+	if err := svc.AssertCompletion(t.Context(), sess); err == nil || !errors.Is(err, guidance.ErrCloseoutStopped) {
+		t.Fatalf("AssertCompletion with nil state reader must refuse settlement, got %v", err)
+	}
+
+	// A typed-nil *workeroutcomes.State must also fail closed rather than
+	// silently returning Known=true.
+	var typedNil *workeroutcomes.State
+	svcTypedNil, sessTypedNil, _ := newEligibilityTestService(t, typedNil, snap)
+	dispTypedNil := svcTypedNil.CheckReportEligibility(t.Context(), sessTypedNil, history, "implement_investigate", nil)
+	if dispTypedNil == nil || dispTypedNil.Status != promptresult.EligibilityStatusUnknown ||
+		dispTypedNil.BlockReason != string(workeroutcomes.EligibilityBlockUnknownWorkerRead) ||
+		dispTypedNil.AllowsOrdinaryCompletion() {
+		t.Fatalf("typed-nil *workeroutcomes.State must fail closed as unknown_worker_read, got %+v", dispTypedNil)
+	}
+	if err := svcTypedNil.AssertCompletion(t.Context(), sessTypedNil); err == nil || !errors.Is(err, guidance.ErrCloseoutStopped) {
+		t.Fatalf("AssertCompletion with typed-nil *workeroutcomes.State must refuse settlement, got %v", err)
+	}
+
+	// Contrast: an explicitly worker-disabled non-nil *workeroutcomes.State
+	// with a single shared progress reader reads progress once and authorizes
+	// settlement on a terminal plan.
+	countingProg := &countingProgress{snap: snap}
+	disabledState := workeroutcomes.NewState(workeroutcomes.StatePorts{Progress: countingProg})
+	svcDisabled, sessDisabled, _ := newEligibilityTestService(t, disabledState, snap)
+	svcDisabled.SetProgress(countingProg)
+	dispDisabled := svcDisabled.CheckReportEligibility(t.Context(), sessDisabled, history, "implement_investigate", nil)
+	if dispDisabled == nil || !dispDisabled.AllowsOrdinaryCompletion() {
+		t.Fatalf("explicitly worker-disabled *workeroutcomes.State must allow terminal completion, got %+v", dispDisabled)
+	}
+	if countingProg.reads != 1 {
+		t.Fatalf("CheckReportEligibility took %d progress snapshots, want 1", countingProg.reads)
+	}
+}
+
+type countingProgress struct {
+	snap  progress.Snapshot
+	reads int
+}
+
+func (c *countingProgress) Snapshot(context.Context, string) (progress.Snapshot, error) {
+	c.reads++
+	return c.snap, nil
 }

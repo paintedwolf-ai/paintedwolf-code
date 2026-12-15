@@ -1,6 +1,7 @@
 package workeroutcomes
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -153,7 +154,7 @@ func assignmentKey(meta *api.WorkerSummaryMeta, env workercompletion.WorkerCompl
 	if id := strings.TrimSpace(env.JobID); id != "" {
 		return "job:" + id
 	}
-	return strings.Repeat("#", fallbackIdx+1)
+	return "#" + strconv.Itoa(fallbackIdx)
 }
 
 // TerminalWorkerEnvelopesSince returns worker completion envelopes since sinceIdx.

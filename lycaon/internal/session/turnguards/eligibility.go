@@ -15,43 +15,21 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ParentReader exposes DC01's parent-scoped worker reading when backed by
-// *workeroutcomes.State.
-type ParentReader interface {
-	ReadParent(context.Context, *api.Session) (workeroutcomes.ParentReading, error)
-}
-
 // CheckReportEligibility evaluates the shared assignment report eligibility
 // decision and returns the compact versioned disposition for promptloop
-// revalidation and turn settlement (DC03).
+// revalidation and turn settlement.
 func (m *Service) CheckReportEligibility(
 	ctx context.Context,
 	sess *api.Session,
 	history []api.Message,
 	surfaceID string,
 	turnTools []string,
-	invokeAllowed bool,
 ) *promptresult.EligibilityDisposition {
 	if m == nil || sess == nil {
 		return nil
 	}
-	decision, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, true, false, turnTools, invokeAllowed)
+	decision, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, turnTools)
 	return decision.Disposition()
-}
-
-// EvaluateReportEligibility computes the shared assignment report eligibility
-// decision from DC01's ParentReading, current scoped progress, surface
-// declaration, and typed turn ownership.
-func (m *Service) EvaluateReportEligibility(
-	ctx context.Context,
-	sess *api.Session,
-	history []api.Message,
-	surfaceID string,
-	turnTools []string,
-	invokeAllowed bool,
-) workeroutcomes.ReportEligibilityDecision {
-	decision, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, true, false, turnTools, invokeAllowed)
-	return decision
 }
 
 func (m *Service) evaluateFinishEligibility(
@@ -59,10 +37,7 @@ func (m *Service) evaluateFinishEligibility(
 	sess *api.Session,
 	history []api.Message,
 	surfaceID string,
-	callerWorkersIdle bool,
-	hasCallerWorkersIdle bool,
 	turnTools []string,
-	invokeAllowed bool,
 ) (workeroutcomes.ReportEligibilityDecision, surface.ImplementSessionState) {
 	if m == nil || sess == nil {
 		return workeroutcomes.ReportEligibilityDecision{
@@ -71,14 +46,22 @@ func (m *Service) evaluateFinishEligibility(
 		}, surface.ImplementSessionState{}
 	}
 
-	var implState surface.ImplementSessionState
+	var sr workeroutcomes.SessionReading
 	if m.state != nil {
-		implState = m.state.ForSession(ctx, sess)
+		sr = m.state.ForSessionWithReading(ctx, sess)
 	}
-	root := sessiontree.RootID(ctx, m.store, sess.ID)
+	implState := sr.State
+
 	var snap progress.Snapshot
 	progressReadFailed := false
-	if m.progress != nil {
+	if sr.ProgressRead {
+		if sr.ProgressErr != nil {
+			progressReadFailed = true
+		} else {
+			snap = sr.Progress
+		}
+	} else if m.progress != nil {
+		root := sessiontree.RootID(ctx, m.store, sess.ID)
 		if s, err := m.progress.Snapshot(ctx, root); err != nil {
 			progressReadFailed = true
 		} else {
@@ -100,36 +83,42 @@ func (m *Service) evaluateFinishEligibility(
 	}
 
 	var inputs workeroutcomes.EligibilityInputs
-	hasInputs := false
-	if reader, ok := m.state.(ParentReader); ok {
-		reading, err := reader.ReadParent(ctx, sess)
-		if err != nil {
-			unknownErr, ok := workeroutcomes.IsReadUnknown(err)
-			if !ok {
-				unknownErr = &workeroutcomes.ReadUnknownError{
-					Kind:      workeroutcomes.ReadUnknownReadFailed,
-					ProjectID: sess.ProjectID,
-					SessionID: sess.ID,
-					Err:       err,
-				}
-			}
-			inputs = workeroutcomes.EligibilityInputs{
-				ProjectID:            sess.ProjectID,
-				CoordinatorSessionID: sess.ID,
-				ProgressVersion:      progressVersion,
-				RunID:                runID,
-				IntentID:             intentID,
-				Known:                false,
-				Unknown:              unknownErr,
-			}
-		} else {
-			inputs = reading.EligibilityInputs(progressVersion, runID, intentID)
+	if m.state == nil {
+		inputs = workeroutcomes.EligibilityInputs{
+			ProjectID:            sess.ProjectID,
+			CoordinatorSessionID: sess.ID,
+			ProgressVersion:      progressVersion,
+			RunID:                runID,
+			IntentID:             intentID,
+			Known:                false,
+			Unknown: &workeroutcomes.ReadUnknownError{
+				Kind:      workeroutcomes.ReadUnknownMissingDependencies,
+				ProjectID: sess.ProjectID,
+				SessionID: sess.ID,
+				Detail:    "turnguards state reader is not configured",
+			},
 		}
-		hasInputs = true
-	}
-
-	if !hasInputs && hasCallerWorkersIdle && !callerWorkersIdle && implState.WorkersInFlight == 0 {
-		implState.WorkersInFlight = 1
+	} else if sr.ParentErr != nil {
+		unknownErr, ok := workeroutcomes.IsReadUnknown(sr.ParentErr)
+		if !ok {
+			unknownErr = &workeroutcomes.ReadUnknownError{
+				Kind:      workeroutcomes.ReadUnknownReadFailed,
+				ProjectID: sess.ProjectID,
+				SessionID: sess.ID,
+				Err:       sr.ParentErr,
+			}
+		}
+		inputs = workeroutcomes.EligibilityInputs{
+			ProjectID:            sess.ProjectID,
+			CoordinatorSessionID: sess.ID,
+			ProgressVersion:      progressVersion,
+			RunID:                runID,
+			IntentID:             intentID,
+			Known:                false,
+			Unknown:              unknownErr,
+		}
+	} else {
+		inputs = sr.Parent.EligibilityInputs(progressVersion, runID, intentID)
 	}
 
 	hostCycleTurn := surface.HostCycleTurn(history)
@@ -142,20 +131,14 @@ func (m *Service) evaluateFinishEligibility(
 
 	req := workeroutcomes.ReportEligibilityRequest{
 		Inputs:              inputs,
-		HasInputs:           hasInputs,
 		Progress:            snap,
 		ProgressReadFailed:  progressReadFailed,
-		SurfaceID:           strings.TrimSpace(surfaceID),
 		SurfaceMayFinish:    surfaceMayFinish,
 		HostCycleTurn:       hostCycleTurn,
-		BatchClosed:         false, // BatchClosed is enforced by COORDINATOR_BATCH_ALREADY_CLOSED.
 		DirectUserSideReply: directSideReply,
 		WorkerChild:         sess.IsWorkerChild(),
 		AskMode:             sess.Mode == api.SessionModeAsk,
 		PendingUserInput:    implState.PendingUserInput,
-		ForcedCloseout:      !invokeAllowed,
-		LegacyState:         &implState,
-		History:             history,
 	}
 	decision := workeroutcomes.EvaluateReportEligibility(req)
 	return decision, implState

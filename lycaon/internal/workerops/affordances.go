@@ -17,7 +17,7 @@ import (
 type RoundCheck uint8
 
 const (
-	// RoundCheckNone leaves legacy direct callers without turn observation unconstrained.
+	// RoundCheckNone leaves direct non-turn callers without turn-compiled roster observation unconstrained.
 	RoundCheckNone RoundCheck = iota
 	// RoundCheckExact requires the worker's latest round ordinal to equal ExpectedRound (including 0 for roundless).
 	RoundCheckExact
@@ -61,11 +61,7 @@ func validateObservedRound(snap Snapshot, in Instruction) error {
 	if latest, ok := snap.Latest(); ok {
 		actual = latest.Ordinal
 	}
-	check := in.RoundCheck
-	if check == RoundCheckNone && in.ExpectedRound > 0 {
-		check = RoundCheckExact
-	}
-	switch check {
+	switch in.RoundCheck {
 	case RoundCheckNone:
 		return nil
 	case RoundCheckUnreadable:

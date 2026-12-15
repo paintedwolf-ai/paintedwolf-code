@@ -45,9 +45,7 @@ func TestEvaluateReportEligibility_CanonicalIncident(t *testing.T) {
 
 	d1 := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
 		Inputs:           readingWithParked.EligibilityInputs(4, "run-incident", "intent-3"),
-		HasInputs:        true,
 		Progress:         snap,
-		SurfaceID:        "implement_investigate",
 		SurfaceMayFinish: true,
 		HostCycleTurn:    true,
 	})
@@ -77,9 +75,7 @@ func TestEvaluateReportEligibility_CanonicalIncident(t *testing.T) {
 
 	d2 := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
 		Inputs:           readingAllIdle.EligibilityInputs(4, "run-incident", "intent-3"),
-		HasInputs:        true,
 		Progress:         snap,
-		SurfaceID:        "implement_investigate",
 		SurfaceMayFinish: true,
 		HostCycleTurn:    true,
 	})
@@ -234,9 +230,7 @@ func TestEvaluateReportEligibility_IndependentBlockersAndPriority(t *testing.T) 
 			t.Parallel()
 			d := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
 				Inputs:           tc.reading.EligibilityInputs(1, "run-1", "intent-1"),
-				HasInputs:        true,
 				Progress:         tc.snap,
-				SurfaceID:        "implement_investigate",
 				SurfaceMayFinish: tc.mayFinish,
 				HostCycleTurn:    tc.hostCycle,
 			})
@@ -258,8 +252,6 @@ func TestEvaluateReportEligibility_ExemptSideReplyAndPlanFree(t *testing.T) {
 	// Direct user side reply during running review -> EligibilityStatusSideReply.
 	side := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
 		Inputs:              activeReading.EligibilityInputs(0, "run-1", "intent-side"),
-		HasInputs:           true,
-		SurfaceID:           "implement_investigate",
 		SurfaceMayFinish:    true,
 		HostCycleTurn:       false,
 		DirectUserSideReply: true,
@@ -273,9 +265,8 @@ func TestEvaluateReportEligibility_ExemptSideReplyAndPlanFree(t *testing.T) {
 
 	// Ask mode -> Exempt.
 	ask := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
-		Inputs:    activeReading.EligibilityInputs(0, "", ""),
-		HasInputs: true,
-		AskMode:   true,
+		Inputs:  activeReading.EligibilityInputs(0, "", ""),
+		AskMode: true,
 	})
 	if ask.Status != promptresult.EligibilityStatusExempt || !ask.Eligible {
 		t.Fatalf("Ask mode must be exempt, got %+v", ask)
@@ -288,9 +279,7 @@ func TestEvaluateReportEligibility_ExemptSideReplyAndPlanFree(t *testing.T) {
 	}
 	planFree := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
 		Inputs:           partialReading.EligibilityInputs(0, "", "intent-1"),
-		HasInputs:        true,
 		Progress:         progress.Snapshot{},
-		SurfaceID:        "implement_investigate",
 		SurfaceMayFinish: true,
 	})
 	if !planFree.Eligible || !planFree.HasOpenPartialOutcome {
@@ -305,9 +294,7 @@ func TestEvaluateReportEligibility_ExemptSideReplyAndPlanFree(t *testing.T) {
 	}}.WithDocumentVersion(2)
 	naDecision := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
 		Inputs:           workeroutcomes.ParentReading{Known: true}.EligibilityInputs(2, "run-1", "intent-1"),
-		HasInputs:        true,
 		Progress:         naSnap,
-		SurfaceID:        "implement_investigate",
 		SurfaceMayFinish: true,
 	})
 	if !naDecision.Eligible || !naDecision.PlanTerminalWithNA {
@@ -328,10 +315,10 @@ func TestEvaluateReportEligibility_SubstantiveKeyIgnoresLabelRewrite(t *testing.
 
 	reading := workeroutcomes.ParentReading{CoordinatorSessionID: "coord-1", Known: true}
 	d1 := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
-		Inputs: reading.EligibilityInputs(1, "run-1", "intent-1"), HasInputs: true, Progress: snap1, SurfaceMayFinish: true,
+		Inputs: reading.EligibilityInputs(1, "run-1", "intent-1"), Progress: snap1, SurfaceMayFinish: true,
 	})
 	d2 := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
-		Inputs: reading.EligibilityInputs(2, "run-1", "intent-1"), HasInputs: true, Progress: snap2, SurfaceMayFinish: true,
+		Inputs: reading.EligibilityInputs(2, "run-1", "intent-1"), Progress: snap2, SurfaceMayFinish: true,
 	})
 	if d1.SubstantiveKey != d2.SubstantiveKey {
 		t.Fatalf("label rewrite changed SubstantiveKey: %q vs %q", d1.SubstantiveKey, d2.SubstantiveKey)
@@ -372,9 +359,7 @@ func TestEvaluateReportEligibility_OutOfRangeProgressVersionFailsClosed(t *testi
 	reading := workeroutcomes.ParentReading{CoordinatorSessionID: "coord-1", Known: true}
 	dec := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
 		Inputs:           reading.EligibilityInputs(0, "run-overflow", "intent-1"),
-		HasInputs:        true,
 		Progress:         snap,
-		SurfaceID:        "implement_investigate",
 		SurfaceMayFinish: true,
 	})
 	if dec.Eligible || dec.Status != promptresult.EligibilityStatusUnknown ||
@@ -388,13 +373,37 @@ func TestEvaluateReportEligibility_OutOfRangeProgressVersionFailsClosed(t *testi
 	// Negative ProgressVersion in EligibilityInputs must also fail closed.
 	negDec := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
 		Inputs:           reading.EligibilityInputs(-1, "run-overflow", "intent-1"),
-		HasInputs:        true,
 		Progress:         allTerminalProgress(),
-		SurfaceID:        "implement_investigate",
 		SurfaceMayFinish: true,
 	})
 	if negDec.Eligible || negDec.Status != promptresult.EligibilityStatusUnknown ||
 		negDec.BlockReason != workeroutcomes.EligibilityBlockUnknownProgressRead {
 		t.Fatalf("negative progress version must fail closed as unknown_progress_read, got %+v", negDec)
+	}
+}
+
+func TestEvaluateReportEligibility_ZeroInputsFailClosed(t *testing.T) {
+	t.Parallel()
+	dec := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
+		Progress:         allTerminalProgress(),
+		SurfaceMayFinish: true,
+	})
+	if dec.Eligible || dec.Status != promptresult.EligibilityStatusUnknown ||
+		dec.BlockReason != workeroutcomes.EligibilityBlockUnknownWorkerRead {
+		t.Fatalf("zero-value Inputs must fail closed as unknown_worker_read, got %+v", dec)
+	}
+}
+
+func TestBatchFacts_UnidentifiedOutcomesStayDistinct(t *testing.T) {
+	t.Parallel()
+	partialMeta := batchWorkerSummary("", api.WorkerSummaryStatusPartial, workercompletion.WorkerCompletionReport{LegStatus: "partial"})
+	completeMeta := batchWorkerSummary("", api.WorkerSummaryStatusComplete, workercompletion.WorkerCompletionReport{LegStatus: "complete"})
+	history := []api.Message{
+		{Role: api.MessageRoleUser, Content: "verify all cards"},
+		{Role: api.MessageRoleAssistant, WorkerSummary: partialMeta},
+		{Role: api.MessageRoleAssistant, WorkerSummary: completeMeta},
+	}
+	if !workeroutcomes.OpenRepairSinceUserIntent(history, false) {
+		t.Fatal("distinct unidentified partial and complete summaries must not collapse onto the same key")
 	}
 }

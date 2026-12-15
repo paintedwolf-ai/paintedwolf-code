@@ -332,9 +332,9 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 		t.Fatal("an open plan must keep the synthesis surface unreachable (G5 gates entry on AllTerminal)")
 	}
 	openDecision := workeroutcomes.EvaluateReportEligibility(workeroutcomes.ReportEligibilityRequest{
+		Inputs:           workeroutcomes.ParentReading{Known: true}.EligibilityInputs(1, "", ""),
 		Progress:         openPlanFixture,
 		SurfaceMayFinish: true,
-		LegacyState:      &empty,
 	})
 	if openDecision.Eligible || openDecision.BlockReason != workeroutcomes.EligibilityBlockOpenProgress {
 		t.Fatalf("open plan must block report eligibility on open_progress, got %+v", openDecision)

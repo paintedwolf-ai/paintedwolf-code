@@ -120,7 +120,7 @@ func (s *deferredTurnSettlementStore) remove(sessionID string) {
 }
 
 // NoteEligibility records the turn's shared report eligibility disposition so
-// Finish and SettlePending (DC03) receive the exact same decision without
+// Finish and SettlePending receive the exact same decision without
 // reconstructing booleans.
 //
 // Deferred eligibility lifetime:
@@ -192,7 +192,7 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 	m.End(sessionID)
 	closeoutBlocked := m.deferredTurnSettlement.takeCloseoutBlocked(sessionID)
 	// Keep eligibility readable via m.Eligibility(sessionID) throughout
-	// OnTurnComplete so DC03 wake/sleep admission observes the exact same
+	// OnTurnComplete so wake/sleep admission observes the exact same
 	// disposition without reconstructing booleans.
 	eligibility := m.deferredTurnSettlement.peekEligibility(sessionID)
 	if m.gate.InProgress(hostCtx, sessionID) {

@@ -72,7 +72,6 @@ type Instruction struct {
 	// AgentType changes the agent between rounds; scope mode follows its lane.
 	AgentType string
 	// RoundCheck selects how ExpectedRound is validated under the worker lock.
-	// When RoundCheckNone and ExpectedRound > 0, exact round matching applies.
 	RoundCheck RoundCheck
 	// ExpectedRound is the worker's latest round ordinal observed when the turn
 	// was compiled (0 for a roundless worker under RoundCheckExact).

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -26,6 +27,14 @@ type countingState struct {
 func (c *countingState) ForSession(context.Context, *api.Session) surface.ImplementSessionState {
 	c.readings++
 	return c.state
+}
+
+func (c *countingState) ForSessionWithReading(context.Context, *api.Session) workeroutcomes.SessionReading {
+	c.readings++
+	return workeroutcomes.SessionReading{
+		State:  c.state,
+		Parent: readingFromImplementState(c.state),
+	}
 }
 
 // TestGuardEntryTakesExactlyOneStateReading verifies I8: BeforeFinish and

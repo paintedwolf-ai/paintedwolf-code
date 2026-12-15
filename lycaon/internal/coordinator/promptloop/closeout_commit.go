@@ -337,12 +337,10 @@ func (l *turnCloseout) checkReportEligibility(
 		return nil
 	}
 	var turnTools []string
-	invokeAllowed := true
 	if st != nil {
 		turnTools = st.turnTools
-		invokeAllowed = !st.proseFinish
 	}
-	return l.Deps.CheckReportEligibility(ctx, sess, history, surfaceID, turnTools, invokeAllowed)
+	return l.Deps.CheckReportEligibility(ctx, sess, history, surfaceID, turnTools)
 }
 
 // invalidateCloseoutRepair retires obsolete citation repair directives when

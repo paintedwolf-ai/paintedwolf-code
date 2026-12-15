@@ -272,7 +272,7 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 		}
 		invokeAllowed := !st.proseTurn(sess, step, maxIter)
 		if !sess.IsWorkerChild() && l.Closeout.Deps.CheckReportEligibility != nil {
-			st.eligibility = l.Closeout.Deps.CheckReportEligibility(ctx, sess, st.history, surfaceID, st.turnTools, invokeAllowed)
+			st.eligibility = l.Closeout.Deps.CheckReportEligibility(ctx, sess, st.history, surfaceID, st.turnTools)
 		}
 		var blocked bool
 		var refusal *guidance.Refusal
