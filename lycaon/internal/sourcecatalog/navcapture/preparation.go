@@ -247,53 +247,71 @@ func (idx *CaptureIndex) runLateSubscriberCatchup(
 ) {
 	defer close(sub.done)
 	if len(prior) > 0 {
-		lane := build.scopeID
-		if lane == "" {
-			lane = "navigation"
+		// The active build may hold the only I/O slot while waiting for a
+		// later file. Replay warm captures independently under CPU admission.
+		missing, fenced, canceled := idx.replayCaptures(ctx, build, sub, prior, false)
+		if !fenced && !canceled && len(missing) > 0 {
+			_, fenced, canceled = idx.replayCaptures(ctx, build, sub, missing, true)
 		}
-		release, err := idx.broker.Acquire(ctx, backgroundwork.Request{
-			Key:       "nav-catchup:" + build.key,
-			Lane:      lane,
-			Priority:  backgroundwork.PriorityProactive,
-			Resources: []backgroundwork.Resource{backgroundwork.ResourceCPU, backgroundwork.ResourceIO},
-		})
-		if err != nil {
-			sub.finishCatchup(false, true)
+		sub.finishCatchup(fenced, canceled)
+		if fenced || canceled {
 			return
 		}
-		for _, cf := range prior {
-			if ctx.Err() != nil || idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen {
-				release()
-				sub.finishCatchup(idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen, ctx.Err() != nil)
-				return
-			}
-			var outcome snapshotFileOutcome
-			if cf.skipped {
-				outcome = snapshotFileOutcome{
-					file: cf.file, rel: cf.rel, lang: cf.lang, contentID: cf.contentID,
-					skipped: true, skipWhy: cf.skipWhy,
-				}
-			} else {
-				var fenced, canceled bool
-				outcome, fenced, canceled = idx.analyzeSnapshotItem(ctx, build, cf.file, cf.rel, cf.lang, build.maxFileBytes, build.analyzer)
-				if fenced || canceled {
-					release()
-					sub.finishCatchup(fenced, canceled)
-					return
-				}
-			}
-			sub.applyOutcome(outcome)
-			build.mu.Lock()
-			build.notifyLocked()
-			build.mu.Unlock()
-		}
-		release()
-		sub.finishCatchup(false, false)
 	}
 	select {
 	case <-build.done:
 	case <-ctx.Done():
 	}
+}
+
+// prior is a private copy of the metadata taken when the subscriber joined.
+// Reuse it for evicted files instead of retaining another list or file bytes.
+func (idx *CaptureIndex) replayCaptures(ctx context.Context, build *snapshotBuild, sub *ReachPreparation, prior []completedBuildFile, allowIO bool) (missing []completedBuildFile, fenced, canceled bool) {
+	lane := build.scopeID
+	if lane == "" {
+		lane = "navigation"
+	}
+	resources := []backgroundwork.Resource{backgroundwork.ResourceCPU}
+	if allowIO {
+		resources = append(resources, backgroundwork.ResourceIO)
+	}
+	release, err := idx.broker.Acquire(ctx, backgroundwork.Request{
+		Key: "nav-catchup:" + build.key, Lane: lane, Priority: backgroundwork.PriorityProactive, Resources: resources,
+	})
+	if err != nil {
+		return nil, false, true
+	}
+	defer release()
+	missing = prior[:0]
+	for _, cf := range prior {
+		fenced = idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen
+		if ctx.Err() != nil || fenced {
+			return nil, fenced, ctx.Err() != nil
+		}
+		outcome := snapshotFileOutcome{file: cf.file, rel: cf.rel, lang: cf.lang, contentID: cf.contentID, skipped: cf.skipped, skipWhy: cf.skipWhy}
+		if allowIO {
+			outcome, fenced, canceled = idx.analyzeSnapshotItem(ctx, build, cf.file, cf.rel, cf.lang, build.maxFileBytes, build.analyzer)
+			if fenced || canceled {
+				return nil, fenced, canceled
+			}
+		} else if !cf.skipped {
+			key := captureCacheKey{scopeID: build.scopeID, rootPath: cleanAbs(cf.file.RootPath), relPath: cf.rel, contentID: cf.contentID}
+			cached, hit, err := idx.lookupCached(build.invalidationGen, key)
+			if err != nil {
+				return nil, true, false
+			}
+			if !hit {
+				missing = append(missing, cf)
+				continue
+			}
+			outcome.capture = cached
+		}
+		sub.applyOutcome(outcome)
+		build.mu.Lock()
+		build.notifyLocked()
+		build.mu.Unlock()
+	}
+	return missing, false, false
 }
 
 func (p *ReachPreparation) finishCatchup(fenced, canceled bool) {
