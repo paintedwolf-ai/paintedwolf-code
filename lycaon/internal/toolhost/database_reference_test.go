@@ -1,0 +1,97 @@
+package toolhost
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/skills"
+	"github.com/lycaon/lycaon/internal/testsetup/relationships"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
+	skilltools "github.com/lycaon/lycaon/internal/tools/native/skills"
+)
+
+// Obtain the executable blocks from the skills_read activation supplied by
+// the stock resolver. Never execute a second copy of the authored queries.
+func callerBlocks(t *testing.T, reader prompts.Reader) map[string][]string {
+	t.Helper()
+	roster, diags := extpacks.LoadEffectiveSkills(relationships.Stage(t, relationships.Trace))
+	if len(diags) != 0 {
+		t.Fatalf("unexpected study catalog errors: %v", diags)
+	}
+	vars, err := prompts.SkillVars(reader)
+	testutil.FailErr(t, "skill profile", err)
+	tool := skilltools.SkillsReadTool{
+		Skills:       func(context.Context, tools.ToolContext) []skills.Skill { return roster },
+		TemplateVars: func(context.Context, tools.ToolContext) map[string]any { return vars },
+	}
+	output := &tools.ToolInvocationOut{}
+	_, err = tool.Run(t.Context(), map[string]any{"need": relationships.Trace, "resource": relationships.Reference}, tools.ToolContext{Effects: tools.InvocationEffects{Out: output}})
+	testutil.FailErr(t, "activate caller resource", err)
+	if output.Skill == nil {
+		t.Fatal("missing activation")
+	}
+	blocks := map[string][]string{}
+	for i, body := range strings.Split(output.Skill.Instructions, "```") {
+		if i%2 == 0 {
+			continue
+		}
+		lang, code, ok := strings.Cut(body, "\n")
+		if !ok || strings.TrimSpace(code) == "" {
+			t.Fatal("empty code block")
+		}
+		blocks[lang] = append(blocks[lang], code)
+	}
+	if len(blocks["sql"]) != 2 {
+		t.Fatalf("expected two progressive queries, got %d", len(blocks["sql"]))
+	}
+	return blocks
+}
+
+func callerRows(t *testing.T, output string) {
+	t.Helper()
+	rows := strings.Split(strings.TrimSpace(output), "\n")
+	if len(rows) != 2 {
+		t.Fatalf("expected one declaration and one call, got %q", output)
+	}
+	def, call := strings.Split(rows[0], "|"), strings.Split(rows[1], "|")
+	if len(def) != 4 || def[0] == "" || strings.Join(def[1:], "|") != "Callee|source.go|3" || len(call) != 8 ||
+		strings.Join(call[:4], "|") != "Caller|source.go|2|16" || call[4] == "" || call[4] == def[0] ||
+		call[5] != "0" || call[6] != "discarded" || call[7] != def[0] {
+		t.Fatalf("wrong declaration identity, caller site or result use: %q", output)
+	}
+}
+
+func verifyCallerCLI(t *testing.T, f *programtest.Fixture, reader prompts.Reader, operand string) {
+	t.Helper()
+	blocks := callerBlocks(t, reader)
+	if len(blocks["sqlite"]) != 1 {
+		t.Fatal("missing named binding")
+	}
+	script := blocks["sql"][0] + blocks["sqlite"][0] + blocks["sql"][1]
+	out := callComposedProgram(t, f, "sqlite3 "+operand+" '"+strings.ReplaceAll(script, "'", "'\\''")+"'")
+	if out.Status != 0 || out.CompletedEffects != 0 {
+		t.Fatalf("caller reference CLI: %+v", out)
+	}
+	callerRows(t, out.Stdout)
+}
+
+func verifyCallerGuest(t *testing.T, reader prompts.Reader, run func(map[string]any) portablepython.ToolResponse) {
+	t.Helper()
+	blocks := callerBlocks(t, reader)
+	if len(blocks["python"]) != 1 {
+		t.Fatal("missing guest binding")
+	}
+	code := fmt.Sprintf("import workspace\nwith workspace.connect(workspace.roots()[0]) as db:\n    for row in db.execute(%q):\n        print(*row,sep='|')\n    sql=%q\n    %s\n", blocks["sql"][0], blocks["sql"][1], strings.ReplaceAll(strings.TrimSpace(blocks["python"][0]), "\n", "\n    "))
+	out := run(map[string]any{"code": code})
+	if out.Workspace.Rows != 2 || out.Workspace.Refused != 0 {
+		t.Fatalf("guest workspace evidence: %+v", out.Workspace)
+	}
+	callerRows(t, out.Stdout)
+}

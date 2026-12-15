@@ -289,6 +289,9 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 		}
 		return nil, prompts.DatabaseClaim{}, ""
 	}
+	if route == "ask" && arm == prompts.DatabaseWorked {
+		t.Run("reference-cli", func(t *testing.T) { verifyCallerCLI(t, f, reader, claim.Operand) })
+	}
 	var example string
 	for i, segment := range strings.Split(rendered, "`") {
 		if i%2 == 1 && strings.HasPrefix(segment, "sqlite3 ") {

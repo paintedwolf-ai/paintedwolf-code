@@ -5,13 +5,10 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/decide"
@@ -19,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/skills"
+	"github.com/lycaon/lycaon/internal/testsetup/relationships"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -26,44 +24,6 @@ import (
 	skilltools "github.com/lycaon/lycaon/internal/tools/native/skills"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 )
-
-const (
-	traceSkill         = "trace-a-system-invariant"
-	investigationSkill = "investigate-code-relationships"
-	callersResource    = "references/callers.md"
-)
-
-func relationshipFixture(t *testing.T, name string) string {
-	t.Helper()
-	data, err := os.ReadFile("testdata/relationships/" + name)
-	testutil.FailErr(t, "load skill fixture", err)
-	return string(data)
-}
-
-// Stage mutually exclusive stock-catalog candidates using the same reference
-// bytes. No production extension or user skill participates in this study.
-func stagedRelationships(t *testing.T, owner string) *extpacks.EffectiveCatalog {
-	t.Helper()
-	if owner != "" {
-		dir := config.Platform.Join("skills", owner)
-		entry := dir.Join("SKILL.md")
-		var body string
-		switch owner {
-		case traceSkill:
-			base, err := config.Read(entry)
-			testutil.FailErr(t, "read trace procedure", err)
-			body = string(base) + relationshipFixture(t, "pointer.md")
-		case investigationSkill:
-			body = relationshipFixture(t, "SKILL.md")
-		default:
-			t.Fatalf("unknown owner %q", owner)
-		}
-		configtest.Overlay(t, map[config.Rel]string{entry: body, dir.Join(callersResource): relationshipFixture(t, "callers.md")})
-	}
-	packs, err := extpacks.DiscoverStockContent()
-	testutil.FailErr(t, "inventory study pack", err)
-	return extpacks.Resolve(t.Context(), extpacks.ResolveInput{Packs: packs, Desired: extpacks.EmptyDesired()})
-}
 
 func skillCosts(t *testing.T, role, stage, body string) {
 	t.Helper()
@@ -109,7 +69,7 @@ func relationshipRead(t *testing.T, role string, roster []skills.Skill, reader p
 	if output.Skill == nil || output.Skill.Name != skill || output.Skill.PackID != "painted-wolf/platform" || output.Skill.Project || output.Skill.Instructions == "" {
 		t.Fatalf("missing or wrong stock activation for %s", skill)
 	}
-	if resource == "" && !slices.Contains(output.Skill.Resources, callersResource) {
+	if resource == "" && !slices.Contains(output.Skill.Resources, relationships.Reference) {
 		t.Fatalf("entry point %s does not expose its reference", skill)
 	}
 	skillCosts(t, role, skill+"/"+resource, text)
@@ -119,9 +79,9 @@ func relationshipRead(t *testing.T, role string, roster []skills.Skill, reader p
 func TestRelationshipSkillRoutes(t *testing.T) {
 	signatures := map[string]map[string]string{}
 	delivered := map[string]string{}
-	for _, owner := range []string{"", traceSkill, investigationSkill} {
+	for _, owner := range []string{"", relationships.Trace, relationships.Dedicated} {
 		t.Run("owner="+owner, func(t *testing.T) {
-			eff := stagedRelationships(t, owner)
+			eff := relationships.Stage(t, owner)
 			agents, err := agentdef.LoadEffectiveWithCatalog(eff)
 			testutil.FailErr(t, "load installed selectors", err)
 			exercised := map[string]bool{}
@@ -146,29 +106,29 @@ func TestRelationshipSkillRoutes(t *testing.T) {
 				skillCosts(t, role, "selector-input", strings.Join(candidates, "\n"))
 				if owner == "" {
 					signatures[role] = sig
-					if _, ok := sig[investigationSkill]; ok {
+					if _, ok := sig[relationships.Dedicated]; ok {
 						t.Fatal("trial leaked into stock")
 					}
 				} else {
 					old := maps.Clone(sig)
-					delete(old, investigationSkill)
+					delete(old, relationships.Dedicated)
 					if !maps.Equal(signatures[role], old) {
 						t.Fatalf("%s lost or altered a stock candidate", role)
 					}
 				}
-				if _, ok := sig[investigationSkill]; ok && (owner != investigationSkill || !agent.Skills.Includes(investigationSkill)) {
+				if _, ok := sig[relationships.Dedicated]; ok && (owner != relationships.Dedicated || !agent.Skills.Includes(relationships.Dedicated)) {
 					t.Fatalf("new procedure escaped %s selector", role)
 				}
-				for _, skill := range []string{traceSkill, investigationSkill} {
+				for _, skill := range []string{relationships.Trace, relationships.Dedicated} {
 					_, available := sig[skill]
 					if !available || owner != skill {
-						relationshipRead(t, role, roster, reader, skill, callersResource, false)
+						relationshipRead(t, role, roster, reader, skill, relationships.Reference, false)
 						continue
 					}
 					exercised[role] = true
 					relationshipRead(t, role, roster, reader, skill, "", true)
-					body := relationshipRead(t, role, roster, reader, skill, callersResource, true)
-					repeat := relationshipRead(t, role, roster, reader, skill, callersResource, true)
+					body := relationshipRead(t, role, roster, reader, skill, relationships.Reference, true)
+					repeat := relationshipRead(t, role, roster, reader, skill, relationships.Reference, true)
 					if body != repeat || delivered[role] != "" && delivered[role] != body {
 						t.Fatalf("reference drift across owners or reads for %s", role)
 					}
@@ -179,7 +139,7 @@ func TestRelationshipSkillRoutes(t *testing.T) {
 			if owner != "" && !exercised["coordinator"] {
 				t.Fatal("coordinator could not open trial reference")
 			}
-			if owner == traceSkill && (!exercised["skeptic"] || !exercised["code-reviewer"]) {
+			if owner == relationships.Trace && (!exercised["skeptic"] || !exercised["code-reviewer"]) {
 				t.Fatal("existing review procedures lost their declared reference")
 			}
 			checkDatabaseSkillBoundary(t, eff, owner)
@@ -209,8 +169,8 @@ func checkDatabaseSkillBoundary(t *testing.T, eff *extpacks.EffectiveCatalog, ow
 					t.Errorf("device route %s eligible=%v", role, ordinary)
 				}
 				if owner != "" {
-					relationshipRead(t, role, roster, reader, owner, callersResource, true)
-					relationshipRead(t, role, skills.Selector{}.Select(roster), reader, owner, callersResource, false)
+					relationshipRead(t, role, roster, reader, owner, relationships.Reference, true)
+					relationshipRead(t, role, skills.Selector{}.Select(roster), reader, owner, relationships.Reference, false)
 				}
 			}
 		}
@@ -222,7 +182,7 @@ type relationshipTask struct{ category, need string }
 func relationshipTasks(t *testing.T) []relationshipTask {
 	t.Helper()
 	var tasks []relationshipTask
-	for line := range strings.SplitSeq(strings.TrimSpace(relationshipFixture(t, "tasks.tsv")), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(relationships.Fixture(t, "tasks.tsv")), "\n") {
 		category, need, ok := strings.Cut(line, "\t")
 		if !ok || category == "" || need == "" {
 			t.Fatalf("invalid study task %q", category)
