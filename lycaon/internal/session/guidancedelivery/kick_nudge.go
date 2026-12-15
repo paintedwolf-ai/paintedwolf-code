@@ -407,13 +407,7 @@ func (m *Service) GateObligations(ctx context.Context, sessionID string, frame i
 	}
 	out := make([]prompts.GateObligation, len(rows))
 	for i, row := range rows {
-		out[i] = prompts.GateObligation{
-			ID:       row.ID,
-			Purpose:  row.Purpose,
-			Satisfy:  append([]string(nil), row.Satisfy...),
-			Missing:  append([]string(nil), row.Missing...),
-			Required: append([]string(nil), row.Required...),
-		}
+		out[i] = prompts.GateObligation(row).Clone()
 	}
 	return out, nil
 }
