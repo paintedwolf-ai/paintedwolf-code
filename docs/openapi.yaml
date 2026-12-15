@@ -18044,12 +18044,15 @@ components:
           description: Present only on indexing_credentials.
         turn_id:
           type: string
+          format: uuid
           description: Turn identifier correlated with this activity lease, when known.
         attempt_id:
           type: string
+          format: uuid
           description: Turn attempt identifier correlated with this activity lease, when known.
         call_id:
           type: string
+          format: uuid
           description: Model or utility call identifier correlated with this activity lease, when known.
         role:
           $ref: '#/components/schemas/ActivityCallRole'

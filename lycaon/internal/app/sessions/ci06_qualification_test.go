@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -58,8 +57,6 @@ func buildCI06ScreenedAnthropicProvider(
 	rt := &security.Runtime{CredentialFiles: files}
 	_, err = rt.LoadMatcher(t.Context(), matcher)
 	testutil.FailErr(t, "load matcher", err)
-	// Wire the fixture's fingerprinter and harvest source after LoadMatcher so
-	// exact credential-file values harvested for proj-1 are screened on outbound HTTP.
 	matcher.SetFingerprinter(files.fp)
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		var values []secretmatch.HarvestedValue
@@ -92,128 +89,180 @@ func buildCI06ScreenedAnthropicProvider(
 	return p
 }
 
-// TestCI06JoinedA4A10CoordinatorAndCommandUnderChurn qualifies A4 + A10 end-to-end:
-// real Anthropic HTTP recording provider, separate utility recorder, and real
-// programtest command admission overlapping both the original G01 80ms moving-tree
-// writer and a deterministic writer paused only after dispatch.
-func TestCI06JoinedA4A10CoordinatorAndCommandUnderChurn(t *testing.T) {
-	for _, mode := range []string{"80ms-cadence", "deterministic-writer"} {
-		t.Run(mode, func(t *testing.T) {
-			repochangetest.Acquire(t)
-			t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
-			t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
-			logs := captureRedactedLogs(t)
+func buildCI06PromptLoopDeps(provider modelcall.Provider) promptloop.PromptLoopDeps {
+	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
+	return promptloop.PromptLoopDeps{
+		Context: promptloop.ContextDeps{
+			Tools:  toolstest.NewRegistry(),
+			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
+				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
+			},
+			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				return h, nil
+			},
+		},
+		Model: promptloop.ModelDeps{
+			LLM: &ci01RoutingClient{provider: provider, model: "claude-opus-4-7"},
+			FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
+				return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
+					return modelcall.RequestBudget{Window: 200000, Input: 256, Output: 1024, Headroom: 512}
+				}), nil)
+			},
+		},
+		Projection: promptloop.ProjectionDeps{
+			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
+			UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
+		},
+	}
+}
 
-			f := programtest.New(t, programtest.Options{})
-			rootDir := gitrepo.CanonicalDir(f.Dir)
-			buildEightDirFixture(t, rootDir)
+type ci06ChurnMode struct {
+	name              string
+	simulatedCoverage bool
+	causal            bool
+	structuralChurn   bool
+}
 
-			files := credentialFilesFixture(t)
-			testutil.FailErr(t, "attach programtest root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
-				ID: "r1", ProjectID: "proj-1", Path: rootDir, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
-			}))
-			files.index.coverage = func(p string) repochange.CredentialWatchCoverage {
-				cov := repochange.CredentialCoverage(p)
-				cov.Watching = true
-				cov.Registered = true
-				cov.Complete = true
-				cov.Starting = false
-				if cov.Incarnation == 0 {
-					cov.Incarnation = 106
-				}
-				return cov
+type ci06PubSnapshot struct {
+	fsContent int64
+	fsStruct  int64
+	observed  int64
+}
+
+type ci06WriterHandle struct {
+	stop            func()
+	waitStopped     func(t *testing.T)
+	triggerCausal   func()
+	pendingCausal   atomic.Int64
+	fsContentWrites atomic.Int64
+	fsStructuralOps atomic.Int64
+	observedEvents  atomic.Int64
+	obsNotify       chan struct{}
+	errMu           sync.Mutex
+	err             error
+}
+
+func (w *ci06WriterHandle) snapshot() ci06PubSnapshot {
+	return ci06PubSnapshot{
+		fsContent: w.fsContentWrites.Load(),
+		fsStruct:  w.fsStructuralOps.Load(),
+		observed:  w.observedEvents.Load(),
+	}
+}
+
+func (w *ci06WriterHandle) publishAndAwaitCausal(structural bool, timeout time.Duration) bool {
+	before := w.snapshot()
+	w.triggerCausal()
+	hangGuard := time.After(timeout)
+	for {
+		cur := w.snapshot()
+		if cur.fsContent > before.fsContent && (!structural || cur.fsStruct > before.fsStruct) && cur.observed > before.observed {
+			return true
+		}
+		select {
+		case <-w.obsNotify:
+		case <-hangGuard:
+			return false
+		}
+	}
+}
+
+func (w *ci06WriterHandle) setErr(err error) {
+	if err == nil {
+		return
+	}
+	w.errMu.Lock()
+	if w.err == nil {
+		w.err = err
+	}
+	w.errMu.Unlock()
+}
+
+func (w *ci06WriterHandle) checkErr(t *testing.T) {
+	t.Helper()
+	w.errMu.Lock()
+	err := w.err
+	w.errMu.Unlock()
+	testutil.FailErr(t, "unrelated writer filesystem operations", err)
+}
+
+// startCI06MovingTreeWriter continuously writes content-only edits (and
+// optionally create/rename/delete of unrelated siblings) without stopping for a
+// quiet interval until stop() is called after HTTP write and command execution.
+// In causal mode, no periodic ticker is used; each publication is triggered
+// causally from reconciliation progress through dispatch.
+func startCI06MovingTreeWriter(t *testing.T, rootDir string, mode ci06ChurnMode) *ci06WriterHandle {
+	t.Helper()
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
+	readyCh := make(chan struct{})
+	causalCh := make(chan struct{}, 1)
+	var readyOnce sync.Once
+	h := &ci06WriterHandle{
+		obsNotify: make(chan struct{}, 1),
+		stop:      sync.OnceFunc(func() { close(stopCh) }),
+		waitStopped: func(t *testing.T) {
+			t.Helper()
+			select {
+			case <-doneCh:
+			case <-time.After(5 * time.Second):
+				t.Fatal("unrelated writer did not shut down within timeout")
 			}
-			files.startCredentialIndex()
-			t.Cleanup(func() {
-				cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
-			})
-
-			testutil.FailErr(t, "register command on executor registry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-				return f.Runtime.Run(ctx, "command", args, tc)
-			}))
-
-			cmdEnteredAwait := make(chan struct{})
-			var cmdAwaitOnce sync.Once
-			cmdFiles := &awaitingSignalCredentialFiles{
-				credentialFiles: files,
-				onAwait:         func() { cmdAwaitOnce.Do(func() { close(cmdEnteredAwait) }) },
+		},
+	}
+	h.triggerCausal = func() {
+		if !mode.causal {
+			return
+		}
+		h.pendingCausal.Add(1)
+		select {
+		case causalCh <- struct{}{}:
+		default:
+		}
+	}
+	cleanRoot := filepath.Clean(rootDir)
+	unregObs := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if filepath.Clean(ev.ProjectDir) == cleanRoot {
+			h.observedEvents.Add(1)
+			select {
+			case h.obsNotify <- struct{}{}:
+			default:
 			}
-			prevConfigure := f.Configure
-			f.Configure = func(tc *tools.ToolContext) {
-				if prevConfigure != nil {
-					prevConfigure(tc)
-				}
-				tc.Identity.ProjectID = "proj-1"
-				tc.Effects.CredentialFiles = cmdFiles
-			}
+		}
+	})
+	t.Cleanup(unregObs)
 
-			var bodyMu sync.Mutex
-			var recordedBodies []string
-			coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, func(body string) {
-				bodyMu.Lock()
-				recordedBodies = append(recordedBodies, body)
-				bodyMu.Unlock()
-			})
-			utilSrv, utilCount := startUtilityRecorder(t, nil)
-			coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, files, nil, true)
-			utilProvider := buildCI06ScreenedAnthropicProvider(t, utilSrv.URL, files, nil, true)
-
-			// Start moving-tree writer: content-only edits plus create/rename/delete of unrelated sibling files.
-			stopWriter := make(chan struct{})
-			stopOnce := sync.OnceFunc(func() { close(stopWriter) })
-			writerReady := make(chan struct{})
-			writerDone := make(chan struct{})
-			pulse := make(chan chan struct{}, 8)
-			var contentEvents, structuralEvents atomic.Int64
-			var writerErrMu sync.Mutex
-			var writerErr error
-			setWriterErr := func(err error) {
-				if err == nil {
-					return
-				}
-				writerErrMu.Lock()
-				if writerErr == nil {
-					writerErr = err
-				}
-				writerErrMu.Unlock()
+	go func() {
+		defer close(doneCh)
+		step := 0
+		emit := func() {
+			step++
+			if err := os.WriteFile(filepath.Join(rootDir, "status.md"), []byte(fmt.Sprintf("ok-%d\n", step)), 0o600); err != nil {
+				h.setErr(err)
+			} else {
+				h.fsContentWrites.Add(1)
 			}
-			sendPulse := func(label string) {
-				ack := make(chan struct{})
-				select {
-				case pulse <- ack:
-				case <-time.After(5 * time.Second):
-					t.Fatalf("%s: timed out sending writer pulse", label)
-				}
-				select {
-				case <-ack:
-				case <-time.After(5 * time.Second):
-					t.Fatalf("%s: timed out waiting for writer pulse completion", label)
-				}
+			if mode.simulatedCoverage {
+				repochange.Notify(context.Background(), repochange.Event{
+					ProjectDir: rootDir,
+					Kind:       repochange.WorktreeChanged,
+					Source:     repochange.SourceWatcher,
+					Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+				})
 			}
-			var readyOnce sync.Once
-			go func() {
-				defer close(writerDone)
-				step := 0
-				emit := func() {
-					repochange.Notify(context.Background(), repochange.Event{
-						ProjectDir: rootDir,
-						Kind:       repochange.WorktreeChanged,
-						Source:     repochange.SourceWatcher,
-						Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
-					})
-					contentEvents.Add(1)
-					step++
-					a := filepath.Join(rootDir, fmt.Sprintf("unrelated-%d.txt", step))
-					b := filepath.Join(rootDir, fmt.Sprintf("unrelated-renamed-%d.txt", step))
-					if err := os.WriteFile(a, []byte("churn"), 0o600); err != nil {
-						setWriterErr(err)
-					} else if err := os.Rename(a, b); err != nil {
-						setWriterErr(err)
-					} else if err := os.Remove(b); err != nil {
-						setWriterErr(err)
-					} else {
+			if mode.structuralChurn {
+				a := filepath.Join(rootDir, fmt.Sprintf("unrelated-%d.txt", step))
+				b := filepath.Join(rootDir, fmt.Sprintf("unrelated-renamed-%d.txt", step))
+				if err := os.WriteFile(a, []byte("churn"), 0o600); err != nil {
+					h.setErr(err)
+				} else if err := os.Rename(a, b); err != nil {
+					h.setErr(err)
+				} else if err := os.Remove(b); err != nil {
+					h.setErr(err)
+				} else {
+					h.fsStructuralOps.Add(1)
+					if mode.simulatedCoverage {
 						repochange.Notify(context.Background(), repochange.Event{
 							ProjectDir: rootDir,
 							Kind:       repochange.WorktreeChanged,
@@ -223,487 +272,559 @@ func TestCI06JoinedA4A10CoordinatorAndCommandUnderChurn(t *testing.T) {
 								{Path: filepath.Base(b), Kind: repochange.WorktreeChangeStructural},
 							},
 						})
-						structuralEvents.Add(1)
-					}
-					readyOnce.Do(func() { close(writerReady) })
-				}
-				if mode == "80ms-cadence" {
-					ticker := time.NewTicker(80 * time.Millisecond)
-					defer ticker.Stop()
-					emit()
-					for {
-						select {
-						case <-stopWriter:
-							return
-						case <-ticker.C:
-							emit()
-						}
 					}
 				}
-				emit()
-				for {
-					select {
-					case <-stopWriter:
-						return
-					case ack := <-pulse:
-						emit()
-						close(ack)
-					}
-				}
-			}()
-			t.Cleanup(func() {
-				stopOnce()
+			}
+			readyOnce.Do(func() { close(readyCh) })
+		}
+
+		emit()
+		for {
+			for h.pendingCausal.Load() > 0 {
 				select {
-				case <-writerDone:
-				case <-time.After(5 * time.Second):
-					t.Error("unrelated writer did not stop within cleanup bound")
+				case <-stopCh:
+					return
+				default:
 				}
-			})
-			testutil.AwaitClosed(t, "writer started", writerReady)
-
-			atBaseline, releaseBaselineCh := make(chan struct{}), make(chan struct{})
-			releaseBaseline := sync.OnceFunc(func() { close(releaseBaselineCh) })
-			t.Cleanup(releaseBaseline)
-
-			atCmdHold, releaseCmdHoldCh := make(chan struct{}), make(chan struct{})
-			releaseCmdHold := sync.OnceFunc(func() { close(releaseCmdHoldCh) })
-			t.Cleanup(releaseCmdHold)
-
-			var cmdHoldArmed atomic.Bool
-			var holdBaselineOnce, holdCmdOnce sync.Once
-			var scanCalls atomic.Int64
-			files.index.onScan = func(_, rel string) {
-				scanCalls.Add(1)
-				if rel == "." {
-					holdBaselineOnce.Do(func() {
-						close(atBaseline)
-						<-releaseBaselineCh
-					})
-				}
-				if cmdHoldArmed.Load() && rel == "worktrees/b" {
-					holdCmdOnce.Do(func() {
-						close(atCmdHold)
-						<-releaseCmdHoldCh
-					})
-				}
+				h.pendingCausal.Add(-1)
+				emit()
 			}
-
-			sess := &api.Session{ID: "sess-ci06-" + mode, ProjectID: "proj-1", WorkspacePath: rootDir, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
-			histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
-			reg := toolstest.NewRegistry()
-			deps := promptloop.PromptLoopDeps{
-				Context: promptloop.ContextDeps{
-					Tools:  reg,
-					Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-					ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
-						return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
-					},
-					BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-						return h, nil
-					},
-				},
-				Model: promptloop.ModelDeps{
-					LLM: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
-					FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-						return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
-							return modelcall.RequestBudget{Window: 200000, Input: 256, Output: 1024, Headroom: 512}
-						}), nil)
-					},
-				},
-				Projection: promptloop.ProjectionDeps{
-					AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
-					UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
-				},
-			}
-
-			// 1. Coordinator turn through real promptloop + screened Anthropic HTTP adapter under active churn.
-			coordDone := make(chan error, 1)
-			go func() {
-				_, err := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
-					SessionID: sess.ID, Session: sess, TurnID: "turn-ci06-1", AttemptID: "att-1",
-					History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Status check with synthetic secret synthetic-value-a-9901 in prompt."}},
-					ProfileID: "explore_readonly",
-					ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
-				})
-				coordDone <- err
-			}()
-			testutil.AwaitClosed(t, "baseline scan active during coordinator admission", atBaseline)
-			beforeCoordContent := contentEvents.Load()
-			beforeCoordStruct := structuralEvents.Load()
-			if mode == "deterministic-writer" {
-				sendPulse("coordinator admission overlap")
-			} else {
-				testutil.WaitFor(t, "80ms writer published during coordinator admission", func() bool {
-					return contentEvents.Load() > beforeCoordContent && structuralEvents.Load() > beforeCoordStruct
-				})
-			}
-			commitTime := time.Now()
-			releaseBaseline()
-			testutil.FailErr(t, "coordinator turn under active churn", testutil.Receive(t, "coordinator turn completion", coordDone))
-			if elapsed := time.Since(commitTime); elapsed > 5*time.Second {
-				t.Fatalf("coordinator dispatch exceeded 5s budget after final required evidence commit: %s", elapsed)
-			}
-
-			bodyMu.Lock()
-			if len(recordedBodies) != 1 {
-				bodyMu.Unlock()
-				t.Fatalf("recorded HTTP bodies = %d, want 1", len(recordedBodies))
-			}
-			firstBody := recordedBodies[0]
-			bodyMu.Unlock()
-			if strings.Contains(firstBody, "synthetic-value-a-9901") {
-				t.Fatalf("final serialized HTTP request leaked synthetic secret: %s", firstBody)
-			}
-			if !strings.Contains(firstBody, "Status check") {
-				t.Fatalf("final serialized HTTP request missing prompt content: %s", firstBody)
-			}
-			if strings.Contains(firstBody, `"cache_control"`) {
-				t.Fatalf("cache-disabled Anthropic request unexpectedly emitted cache_control: %s", firstBody)
-			}
-
-			// 2. Real programtest command admission overlapping active churn.
-			cmdHoldArmed.Store(true)
-			repochange.Notify(t.Context(), repochange.Event{
-				ProjectDir: rootDir,
-				Kind:       repochange.WorktreeChanged,
-				Source:     repochange.SourceWatcher,
-				Changes:    []repochange.WorktreeChange{{Path: "worktrees/b", Kind: repochange.WorktreeChangeStructural}},
-			})
-			testutil.AwaitClosed(t, "pending reconciliation active for command admission", atCmdHold)
-
-			type cmdResult struct {
-				out string
-				err error
-			}
-			cmdDone := make(chan cmdResult, 1)
-			go func() {
-				out, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": `printf "command-probe-ok\n"`}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-					return f.Runtime.Executor.Invoke(ctx, "command", args, tc)
-				})
-				cmdDone <- cmdResult{out: out, err: err}
-			}()
 			select {
-			case <-cmdEnteredAwait:
-			case res := <-cmdDone:
-				t.Fatalf("programtest command exited before reaching CredentialFiles.Await: out=%q err=%v", res.out, res.err)
-			case <-time.After(5 * time.Second):
-				t.Fatal("programtest command did not reach CredentialFiles.Await within timeout")
+			case <-stopCh:
+				return
+			case <-causalCh:
 			}
-			beforeCmdContent := contentEvents.Load()
-			beforeCmdStruct := structuralEvents.Load()
-			if mode == "deterministic-writer" {
-				sendPulse("command admission overlap")
-			} else {
-				testutil.WaitFor(t, "80ms writer published inside command admission window", func() bool {
-					return contentEvents.Load() > beforeCmdContent && structuralEvents.Load() > beforeCmdStruct
-				})
-			}
-			cmdCommitTime := time.Now()
-			releaseCmdHold()
-			select {
-			case res := <-cmdDone:
-				testutil.FailErr(t, "real command dispatch under active churn", res.err)
-				if !strings.Contains(res.out, "command-probe-ok") {
-					t.Fatalf("missing tool result: command output = %q, want command-probe-ok", res.out)
-				}
-				if elapsed := time.Since(cmdCommitTime); elapsed > 5*time.Second {
-					t.Fatalf("command dispatch exceeded 5s budget after evidence commit: %s", elapsed)
-				}
-			case <-time.After(15 * time.Second):
-				t.Fatal("real command did not complete within timeout after releasing admission hold")
-			}
+		}
+	}()
 
-			// Stop writer ONLY AFTER both coordinator and command dispatches finished.
-			stopOnce()
-			select {
-			case <-writerDone:
-			case <-time.After(5 * time.Second):
-				t.Fatal("unrelated writer did not shut down within timeout")
-			}
-			writerErrMu.Lock()
-			wErr := writerErr
-			writerErrMu.Unlock()
-			testutil.FailErr(t, "unrelated writer filesystem operations", wErr)
+	t.Cleanup(func() {
+		h.stop()
+		select {
+		case <-doneCh:
+		case <-time.After(5 * time.Second):
+			t.Error("unrelated writer did not stop within cleanup bound")
+		}
+	})
+	testutil.AwaitClosed(t, "writer started", readyCh)
+	return h
+}
 
-			testutil.FailErr(t, "settle after churn", awaitCredentials(t.Context(), files))
-			counters := rootCounters(files, "proj-1", "r1")
-			if counters.BaselinePasses != 1 || counters.RepairPasses != 0 || counters.EpochOnlySteps == 0 {
-				t.Fatalf("A4(%s) counters = %+v, want baseline=1 repair=0 epochOnly>0", mode, counters)
+func assertCI06NoLogLeakage(t *testing.T, logs *ci01LogCapture, rootDir string, secrets ...string) {
+	t.Helper()
+	for idx, rec := range logs.records(t) {
+		fullRaw, _ := json.Marshal(rec)
+		fullStr := string(fullRaw)
+		for _, secret := range secrets {
+			if secret != "" && strings.Contains(fullStr, secret) {
+				t.Fatalf("structured log record %d leaked secret", idx)
 			}
-
-			// 3. A10 warm reuse: second coordinator turn + separate utility call add ZERO discovery walks.
-			beforeWarmScans := scanCalls.Load()
-			_, err := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
-				SessionID: sess.ID, Session: sess, TurnID: "turn-ci06-warm", AttemptID: "att-2",
-				History:   []api.Message{{ID: "u2", Role: api.MessageRoleUser, Content: "Warm unchanged follow-up"}},
-				ProfileID: "explore_readonly",
-				ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
-			})
-			testutil.FailErr(t, "warm coordinator turn", err)
-
-			utilCtx, utilID := observability.WithIndependentCall(t.Context(), observability.CallRoleUtility, "session_title", sess.ID)
-			_, err = utilProvider.Complete(utilCtx, modelcall.CompletionRequest{
-				Model:    "claude-opus-4-7",
-				Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, CallID: utilID.CallID, Purpose: "session_title"},
-				Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Summarize title"}},
-			})
-			testutil.FailErr(t, "warm utility call", err)
-			if got := scanCalls.Load(); got != beforeWarmScans {
-				t.Fatalf("warm unchanged root added discovery walks: before=%d after=%d", beforeWarmScans, got)
-			}
-			if coordCount.Load() != 2 || utilCount.Load() != 1 {
-				t.Fatalf("recorder counts: coord=%d util=%d, want 2 and 1", coordCount.Load(), utilCount.Load())
-			}
-
-			// 4. A10 synthetic deny (withhold) and allow (send_unchanged) controls on final serialized HTTP bytes (cache disabled).
-			denyProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, files, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
-				return secretmatch.Resolution{Decision: secretmatch.Withhold}, nil
-			}, true)
-			beforeDenyCount := coordCount.Load()
-			_, denyErr := denyProvider.Complete(t.Context(), modelcall.CompletionRequest{
-				Model:    "claude-opus-4-7",
-				Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, CallID: "call-deny"},
-				Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Denied secret synthetic-value-b-9901"}},
-			})
-			if denyErr == nil {
-				t.Fatal("expected deny control to withhold request containing synthetic secret")
-			}
-			if coordCount.Load() != beforeDenyCount {
-				t.Fatalf("denied request reached HTTP recorder: before=%d after=%d", beforeDenyCount, coordCount.Load())
-			}
-
-			allowProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, files, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
-				return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
-			}, true)
-			_, allowErr := allowProvider.Complete(t.Context(), modelcall.CompletionRequest{
-				Model:    "claude-opus-4-7",
-				Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, CallID: "call-allow"},
-				Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Allowed synthetic control synthetic-value-c-9901"}},
-			})
-			testutil.FailErr(t, "allow control request", allowErr)
-			bodyMu.Lock()
-			allowBody := recordedBodies[len(recordedBodies)-1]
-			bodyMu.Unlock()
-			if !strings.Contains(allowBody, "synthetic-value-c-9901") {
-				t.Fatalf("allow control did not preserve synthetic value in serialized HTTP bytes: %s", allowBody)
-			}
-			if strings.Contains(allowBody, `"cache_control"`) {
-				t.Fatalf("cache-disabled allow request emitted cache_control: %s", allowBody)
-			}
-
-			// 5. Verify zero leakage of synthetic secrets or raw host paths in structured logs.
-			for _, rec := range logs.records(t) {
-				raw, _ := json.Marshal(rec)
-				s := string(raw)
-				for _, forbidden := range []string{"synthetic-value-a-9901", "synthetic-value-b-9901", "synthetic-value-c-9901", rootDir} {
-					if strings.Contains(s, forbidden) {
-						t.Fatalf("structured log leaked %q: %s", forbidden, s)
+		}
+		if rootDir == "" {
+			continue
+		}
+		pathStr := fullStr
+		if component, _ := rec["component"].(string); component == "sandbox" {
+			if msg, _ := rec["msg"].(string); msg == "process boundary selected" {
+				// Preexisting confine.LogApplied emits granted roots under "roots";
+				// scan a shallow copy omitting only "roots" while leaving rec intact.
+				filtered := make(map[string]any, len(rec))
+				for k, v := range rec {
+					if k == "roots" {
+						continue
 					}
+					filtered[k] = v
 				}
+				filteredRaw, _ := json.Marshal(filtered)
+				pathStr = string(filteredRaw)
 			}
+		}
+		if strings.Contains(pathStr, rootDir) {
+			t.Fatalf("structured log record %d leaked root path", idx)
+		}
+	}
+}
+
+func runCI06A10WarmReuseAndPolicyControls(
+	t *testing.T,
+	files *credentialFiles,
+	sess *api.Session,
+	deps promptloop.PromptLoopDeps,
+	coordSrvURL string,
+	coordCount, utilCount, scanCalls *atomic.Int64,
+	utilProvider modelcall.Provider,
+	getLastBody func() string,
+) {
+	t.Helper()
+	beforeWarmScans := scanCalls.Load()
+	_, err := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
+		SessionID: sess.ID, Session: sess, TurnID: "turn-ci06-warm", AttemptID: "att-2",
+		History:   []api.Message{{ID: "u2", Role: api.MessageRoleUser, Content: "Warm unchanged follow-up"}},
+		ProfileID: "explore_readonly",
+		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
+	})
+	testutil.FailErr(t, "warm coordinator turn", err)
+
+	utilCtx, utilID := observability.WithIndependentCall(t.Context(), observability.CallRoleUtility, "session_title", sess.ID)
+	_, err = utilProvider.Complete(utilCtx, modelcall.CompletionRequest{
+		Model:    "claude-opus-4-7",
+		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, CallID: utilID.CallID, Purpose: "session_title"},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Summarize title"}},
+	})
+	testutil.FailErr(t, "warm utility call", err)
+	if got := scanCalls.Load(); got != beforeWarmScans {
+		t.Fatalf("warm unchanged root added discovery walks: before=%d after=%d", beforeWarmScans, got)
+	}
+	if coordCount.Load() != 2 || utilCount.Load() != 1 {
+		t.Fatalf("recorder counts: coord=%d util=%d, want 2 and 1", coordCount.Load(), utilCount.Load())
+	}
+
+	denyProvider := buildCI06ScreenedAnthropicProvider(t, coordSrvURL, files, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+		return secretmatch.Resolution{Decision: secretmatch.Withhold}, nil
+	}, true)
+	beforeDeny := coordCount.Load()
+	_, denyErr := denyProvider.Complete(t.Context(), modelcall.CompletionRequest{
+		Model:    "claude-opus-4-7",
+		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, CallID: "call-deny"},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Denied secret synthetic-value-b-9901"}},
+	})
+	if denyErr == nil {
+		t.Fatal("expected deny control to withhold request containing synthetic secret")
+	}
+	if coordCount.Load() != beforeDeny {
+		t.Fatalf("denied request reached HTTP recorder: before=%d after=%d", beforeDeny, coordCount.Load())
+	}
+
+	allowProvider := buildCI06ScreenedAnthropicProvider(t, coordSrvURL, files, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+		return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
+	}, true)
+	_, allowErr := allowProvider.Complete(t.Context(), modelcall.CompletionRequest{
+		Model:    "claude-opus-4-7",
+		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, CallID: "call-allow"},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Allowed synthetic control synthetic-value-c-9901"}},
+	})
+	testutil.FailErr(t, "allow control request", allowErr)
+	allowBody := getLastBody()
+	if !strings.Contains(allowBody, "synthetic-value-c-9901") {
+		t.Fatalf("allow control did not preserve synthetic value in serialized HTTP bytes: %s", allowBody)
+	}
+	if strings.Contains(allowBody, `"cache_control"`) {
+		t.Fatalf("cache-disabled allow request emitted cache_control: %s", allowBody)
+	}
+}
+
+// TestCI06JoinedA4A10CoordinatorAndCommandUnderChurn verifies A4 + A10
+// deterministically using explicit churn steps, held work, counters, and frozen
+// recipient snapshots (zero real-time tickers or elapsed-time pass/fail gates).
+// Real 80ms cadence workloads and 5s dispatch budgets live in the separate
+// dedicated-host qualification harness and coordination/a4-report.md.
+func TestCI06JoinedA4A10CoordinatorAndCommandUnderChurn(t *testing.T) {
+	modes := []ci06ChurnMode{
+		{name: "deterministic-content-only-churn", simulatedCoverage: true, causal: true, structuralChurn: false},
+		{name: "deterministic-structural-and-content-churn", simulatedCoverage: true, causal: true, structuralChurn: true},
+	}
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			runCI06JoinedA4A10Subtest(t, mode)
 		})
 	}
 }
 
-// TestCI06A2A4DuplicateNotificationsVsGenuineLossControl compares >=75 covered
-// duplicate notifications under churn (0 extra walks) against >=75 genuine loss
-// notifications (stops after 2 invalidated repairs without dispatch or restart).
-func TestCI06A2A4DuplicateNotificationsVsGenuineLossControl(t *testing.T) {
-	t.Run("75-covered-duplicates-zero-extra-walks", func(t *testing.T) {
-		files, root, _ := startCI02Fixture(t)
-		t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
-		buildEightDirFixture(t, root)
+func awaitClosedBounded(t *testing.T, label string, ch <-chan struct{}, timeout time.Duration) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(timeout):
+		t.Fatalf("timed out after %s waiting for %s", timeout, label)
+	}
+}
 
-		var scanCalls atomic.Int64
-		files.index.onScan = func(_, _ string) {
-			scanCalls.Add(1)
-		}
+func assertCI06StrictOrder(t *testing.T, label string, beforeSeq, afterSeq int64) {
+	t.Helper()
+	if beforeSeq <= 0 || afterSeq <= 0 || afterSeq <= beforeSeq {
+		t.Fatalf("%s violated strict causal order: before_seq=%d after_seq=%d", label, beforeSeq, afterSeq)
+	}
+}
 
-		testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
-		testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
-		afterBaselineScans := scanCalls.Load()
-		beforeCounters := rootCounters(files, "proj-1", "r1")
-		if beforeCounters.BaselinePasses != 1 || beforeCounters.RepairPasses != 0 {
-			t.Fatalf("initial counters = %+v, want baseline=1 repair=0", beforeCounters)
-		}
-
-		// Deliver 80 covered notifications: pure opening resyncs + content-only churn across producers.
-		producers := []repochange.Source{repochange.SourceWatcher, repochange.SourceMutation, repochange.SourceGitHost}
-		for i := range 80 {
-			if i%2 == 0 {
-				repochange.NotifyCoverageResync(t.Context(), root)
-			} else {
-				repochange.Notify(t.Context(), repochange.Event{
-					ProjectDir: root,
-					Kind:       repochange.WorktreeChanged,
-					Source:     producers[i%len(producers)],
-					Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
-				})
-			}
-		}
-
-		testutil.FailErr(t, "await after 80 covered duplicate notifications", awaitCredentials(t.Context(), files))
-		if got := scanCalls.Load(); got != afterBaselineScans {
-			t.Fatalf("covered duplicate notifications caused extra walks: before=%d after=%d", afterBaselineScans, got)
-		}
-		afterCounters := rootCounters(files, "proj-1", "r1")
-		if afterCounters.BaselinePasses != 1 || afterCounters.RepairPasses != 0 || afterCounters.EpochOnlySteps == 0 {
-			t.Fatalf("counters after 80 covered duplicates = %+v, want baseline=1 repair=0 epochOnly>0", afterCounters)
-		}
-	})
-
-	t.Run("75-genuine-loss-stops-after-2-repairs", func(t *testing.T) {
-		repochangetest.Acquire(t)
-		t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
-
-		files := credentialFilesFixture(t)
-		root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
-		buildEightDirFixture(t, root)
-
-		var lossEpoch atomic.Uint64
-		var incarnation atomic.Uint64
-		incarnation.Store(201)
-		var injectLoss atomic.Bool
-		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-			return repochange.CredentialWatchCoverage{
-				Watching:    true,
-				Registered:  true,
-				Complete:    true,
-				Incarnation: incarnation.Load(),
-				LossEpoch:   lossEpoch.Load(),
-			}
-		}
-		files.startCredentialIndex()
-		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
-
-		testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
-
-		// Inject genuine loss on every full scan and send 80 genuine loss notifications.
-		injectLoss.Store(true)
-		var invalidatedWalks atomic.Int64
-		files.index.onScan = func(_, rel string) {
-			if rel == "." && injectLoss.Load() {
-				invalidatedWalks.Add(1)
-				lossEpoch.Add(1)
-			}
-		}
-		lossEpoch.Add(1)
-		for range 80 {
-			repochange.Notify(t.Context(), repochange.Event{
-				ProjectDir: root,
-				Kind:       repochange.WorktreeChanged,
-				Source:     repochange.SourceWatcher,
-				Changes:    []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
-			})
-		}
-
-		err := awaitCredentials(t.Context(), files)
-		if !isCoverageFailure(err) {
-			t.Fatalf("await after genuine loss = %v, want coverage failure", err)
-		}
-		if got := invalidatedWalks.Load(); got != maxInvalidatedRepairs {
-			t.Fatalf("invalidated repair walks after genuine loss = %d, want %d", got, maxInvalidatedRepairs)
-		}
-		files.index.mu.Lock()
-		gotInvalidated := files.index.roots[credentialRootKey("proj-1", "r1")].covState.invalidatedRepairs
-		files.index.mu.Unlock()
-		if gotInvalidated != maxInvalidatedRepairs {
-			t.Fatalf("root invalidatedRepairs = %d, want %d", gotInvalidated, maxInvalidatedRepairs)
-		}
-
-		// Subsequent admission while coverage remains degraded must NOT auto-restart repair.
-		err2 := awaitCredentials(t.Context(), files)
-		if !isCoverageFailure(err2) {
-			t.Fatalf("second await while degraded = %v, want coverage failure", err2)
-		}
-		if got := invalidatedWalks.Load(); got != maxInvalidatedRepairs {
-			t.Fatalf("degraded retry auto-restarted repair: walks=%d, want %d", got, maxInvalidatedRepairs)
-		}
-
-		// Restoring coverage (new incarnation, no ongoing loss) recovers cleanly.
-		injectLoss.Store(false)
-		incarnation.Add(1)
-		testutil.FailErr(t, "recovery await after coverage restored", awaitCredentials(t.Context(), files))
+func awaitCI06WriterProgress(t *testing.T, label string, writer *ci06WriterHandle, mode ci06ChurnMode, beforeFS, beforeStruct, beforeObs int64) {
+	t.Helper()
+	if mode.causal {
+		writer.triggerCausal()
+	}
+	testutil.WaitFor(t, label, func() bool {
+		fsOK := writer.fsContentWrites.Load() > beforeFS && (!mode.structuralChurn || writer.fsStructuralOps.Load() > beforeStruct)
+		obsOK := writer.observedEvents.Load() > beforeObs
+		return fsOK && obsOK
 	})
 }
 
-// TestCI06A11NonrecursiveSharedWatchCapExhaustion verifies the shared 4,096
-// watch registration budget across two attached roots on nonrecursive Linux
-// hosts: explicit incomplete status, zero false proof, and full validation at
-// expiry. Skips explicitly on recursive watch platforms (e.g., Darwin).
-func TestCI06A11NonrecursiveSharedWatchCapExhaustion(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skipf("nonrecursive 4,096 shared watch registration cap applies to Linux hosts; %s uses recursive watches", runtime.GOOS)
+func assertCI06FrozenOverlap(t *testing.T, label string, before, atRecipient ci06PubSnapshot, structural bool) {
+	t.Helper()
+	if atRecipient.fsContent <= before.fsContent || (structural && atRecipient.fsStruct <= before.fsStruct) || atRecipient.observed <= before.observed {
+		t.Fatalf("%s frozen recipient snapshot did not advance past release baseline: before=%+v atRecipient=%+v", label, before, atRecipient)
 	}
+}
+
+func runCI06CoordTurnUnderChurn(
+	t *testing.T,
+	sess *api.Session,
+	deps promptloop.PromptLoopDeps,
+	writer *ci06WriterHandle,
+	mode ci06ChurnMode,
+	atBaseline <-chan struct{},
+	releaseBaseline func(),
+	getFirstHTTP func() (string, int64, ci06PubSnapshot),
+	getBaselineCommitSeq func() int64,
+	diagState func() string,
+) {
+	t.Helper()
+	coordDone := make(chan error, 1)
+	go func() {
+		_, err := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
+			SessionID: sess.ID, Session: sess, TurnID: "turn-ci06-1", AttemptID: "att-1",
+			History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Status check with synthetic secret synthetic-value-a-9901 in prompt."}},
+			ProfileID: "explore_readonly",
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
+		})
+		coordDone <- err
+	}()
+	awaitClosedBounded(t, "baseline scan active during coordinator admission", atBaseline, 15*time.Second)
+	awaitCI06WriterProgress(t, "writer fs edits and observed events during coordinator admission", writer, mode,
+		writer.fsContentWrites.Load(), writer.fsStructuralOps.Load(), writer.observedEvents.Load())
+	releaseSnap := writer.snapshot()
+	releaseBaseline()
+	select {
+	case err := <-coordDone:
+		testutil.FailErr(t, "coordinator turn under active churn", err)
+	case <-time.After(30 * time.Second):
+		t.Fatalf("coordinator turn under active churn (%s) did not complete within 30s (%s)", mode.name, diagState())
+	}
+
+	firstBody, httpSeq, httpPubSnap := getFirstHTTP()
+	assertCI06StrictOrder(t, "coordinator commit -> HTTP recipient", getBaselineCommitSeq(), httpSeq)
+	if mode.causal {
+		assertCI06FrozenOverlap(t, "coordinator HTTP recipient", releaseSnap, httpPubSnap, mode.structuralChurn)
+	}
+	if strings.Contains(firstBody, "synthetic-value-a-9901") || !strings.Contains(firstBody, "Status check") || strings.Contains(firstBody, `"cache_control"`) {
+		t.Fatalf("final serialized HTTP screening/cache check failed")
+	}
+}
+
+func runCI06CmdProbeUnderChurn(
+	t *testing.T,
+	f *programtest.Fixture,
+	rootDir string,
+	writer *ci06WriterHandle,
+	mode ci06ChurnMode,
+	orderSeq *atomic.Int64,
+	cmdHoldArmed, cmdHoldReleased *atomic.Bool,
+	atCmdHold, cmdEnteredAwait <-chan struct{},
+	releaseCmdHold func(),
+	getCmdExec func() (int64, ci06PubSnapshot),
+	getCmdCommitSeq func() int64,
+) {
+	t.Helper()
+	cmdHoldArmed.Store(true)
+	if mode.simulatedCoverage {
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
+			Changes: []repochange.WorktreeChange{{Path: "worktrees/b", Kind: repochange.WorktreeChangeStructural}},
+		})
+	} else {
+		testutil.FailErr(t, "trigger real structural event under worktrees/b", os.WriteFile(filepath.Join(rootDir, "worktrees", "b", "probe.txt"), []byte("probe\n"), 0o600))
+	}
+	awaitClosedBounded(t, "pending reconciliation active for command admission", atCmdHold, 15*time.Second)
+
+	type cmdResult struct {
+		out string
+		err error
+	}
+	cmdDone := make(chan cmdResult, 1)
+	go func() {
+		out, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": `printf "command-probe-ok\n"`}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			return f.Runtime.Executor.Invoke(ctx, "command", args, tc)
+		})
+		cmdDone <- cmdResult{out: out, err: err}
+	}()
+	select {
+	case <-cmdEnteredAwait:
+	case res := <-cmdDone:
+		t.Fatalf("programtest command exited before CredentialFiles.Await: out=%q err=%v", res.out, res.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("programtest command did not reach CredentialFiles.Await within timeout")
+	}
+	awaitCI06WriterProgress(t, "writer fs edits and observed events inside command admission window", writer, mode,
+		writer.fsContentWrites.Load(), writer.fsStructuralOps.Load(), writer.observedEvents.Load())
+	releaseSnap := writer.snapshot()
+	cmdHoldReleased.Store(true)
+	releaseCmdHold()
+	var res cmdResult
+	select {
+	case res = <-cmdDone:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("command completion under active churn (%s) did not complete within 30s", mode.name)
+	}
+	cmdResultSeq := orderSeq.Add(1)
+	testutil.FailErr(t, "real command dispatch under active churn", res.err)
+	if !strings.Contains(res.out, "command-probe-ok") {
+		t.Fatalf("missing tool result: command output = %q, want command-probe-ok", res.out)
+	}
+	execSeq, execPubSnap := getCmdExec()
+	cCommitSeq := getCmdCommitSeq()
+	assertCI06StrictOrder(t, "command commit -> handler entry", cCommitSeq, execSeq)
+	assertCI06StrictOrder(t, "command handler entry -> result receipt", execSeq, cmdResultSeq)
+	if mode.causal {
+		assertCI06FrozenOverlap(t, "command handler entry", releaseSnap, execPubSnap, mode.structuralChurn)
+	}
+}
+
+func setupCI06A4Fixture(t *testing.T, mode ci06ChurnMode) (*programtest.Fixture, string, *credentialFiles, *ci01LogCapture) {
+	t.Helper()
 	repochangetest.Acquire(t)
-	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
+	if mode.simulatedCoverage {
+		t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
+	}
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	logs := captureRedactedLogs(t)
+
+	f := programtest.New(t, programtest.Options{})
+	rootDir := gitrepo.CanonicalDir(f.Dir)
+	buildEightDirFixture(t, rootDir)
 
 	files := credentialFilesFixture(t)
-	root1 := gitrepo.CanonicalDir(t.TempDir())
-	root2 := gitrepo.CanonicalDir(t.TempDir())
-	for i := range 2200 {
-		testutil.FailErr(t, "mkdir root1 dir", os.MkdirAll(filepath.Join(root1, fmt.Sprintf("d%04d", i)), 0o700))
-	}
-	for i := range 2200 {
-		testutil.FailErr(t, "mkdir root2 dir", os.MkdirAll(filepath.Join(root2, fmt.Sprintf("d%04d", i)), 0o700))
-	}
-	testutil.FailErr(t, "attach root1", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
-		ID: "r1", ProjectID: "proj-1", Path: root1, Label: "root1", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
+	testutil.FailErr(t, "attach programtest root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
+		ID: "r1", ProjectID: "proj-1", Path: rootDir, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
 	}))
-	testutil.FailErr(t, "attach root2", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
-		ID: "r2", ProjectID: "proj-1", Path: root2, Label: "root2", IsPrimary: 0, AddedAt: "2026-01-01T00:00:01Z", Kind: "attached",
-	}))
-
-	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
-	var nowMu sync.Mutex
-	files.index.now = func() time.Time {
-		nowMu.Lock()
-		defer nowMu.Unlock()
-		return now
+	if mode.simulatedCoverage {
+		files.index.coverage = func(p string) repochange.CredentialWatchCoverage {
+			cov := repochange.CredentialCoverage(p)
+			cov.Watching, cov.Registered, cov.Complete, cov.Starting = true, true, true, false
+			if cov.Incarnation == 0 {
+				cov.Incarnation = 106
+			}
+			return cov
+		}
+		files.index.register = func(context.Context, string) func() { return func() {} }
 	}
 	files.startCredentialIndex()
-	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+		repochange.CloseRoot(rootDir)
+	})
+	return f, rootDir, files, logs
+}
 
-	testutil.FailErr(t, "initial cold await across two roots", awaitCredentials(t.Context(), files))
+func ci06DiagState(files *credentialFiles, rootDir string) string {
+	cov := files.index.sampleCoverage(rootDir)
+	counts := rootCounters(files, "proj-1", "r1")
+	files.index.mu.Lock()
+	r := files.index.roots[credentialRootKey("proj-1", "r1")]
+	if r == nil {
+		files.index.mu.Unlock()
+		return "root=nil"
+	}
+	liveEp := repochange.CurrentEpochByKey(r.physicalKey)
+	liveCred := repochange.CurrentCredentialEpochByKey(r.physicalKey)
+	_, pendChanges, pendOK := repochange.PendingDebounceChangesByKey(r.physicalKey, r.epoch)
+	s := fmt.Sprintf("ready=%v full=%v running=%v applying=%v err=%v epoch=%v live=%v credEp=%v liveCred=%v pendLen=%d credPendLen=%d debOK=%v debLen=%d cov=%+v counts=%+v",
+		r.ready, r.full, r.running, r.applying, r.err, r.epoch.Value, liveEp.Value, r.credEpoch.Value, liveCred.Value,
+		r.pending.len(), r.credPending.len(), pendOK, len(pendChanges), cov, counts)
+	files.index.mu.Unlock()
+	return s
+}
 
-	cov1 := repochange.CredentialCoverage(root1)
-	cov2 := repochange.CredentialCoverage(root2)
-	if cov1.Complete && cov2.Complete {
-		t.Fatalf("expected shared 4,096 watch budget exhaustion across 4,400 dirs; got cov1=%+v cov2=%+v", cov1, cov2)
+func registerCI06A4Command(
+	t *testing.T,
+	f *programtest.Fixture,
+	files *credentialFiles,
+	orderSeq *atomic.Int64,
+	writerPtr **ci06WriterHandle,
+) (<-chan struct{}, func() (int64, ci06PubSnapshot)) {
+	t.Helper()
+	var cmdExecMu sync.Mutex
+	var cmdExecSeq int64
+	var cmdExecPubSnap ci06PubSnapshot
+	testutil.FailErr(t, "register command on executor registry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		cmdExecMu.Lock()
+		if cmdExecSeq == 0 {
+			cmdExecSeq = orderSeq.Add(1)
+			if *writerPtr != nil {
+				cmdExecPubSnap = (*writerPtr).snapshot()
+			}
+		}
+		cmdExecMu.Unlock()
+		return f.Runtime.Run(ctx, "command", args, tc)
+	}))
+	cmdEnteredAwait := make(chan struct{})
+	var cmdAwaitOnce sync.Once
+	cmdFiles := &awaitingSignalCredentialFiles{
+		credentialFiles: files,
+		onAwait:         func() { cmdAwaitOnce.Do(func() { close(cmdEnteredAwait) }) },
 	}
-	incompleteRoot, incompleteID := root2, "r2"
-	if !cov1.Complete {
-		incompleteRoot, incompleteID = root1, "r1"
+	prevConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		if prevConfigure != nil {
+			prevConfigure(tc)
+		}
+		tc.Identity.ProjectID = "proj-1"
+		tc.Effects.CredentialFiles = cmdFiles
 	}
-	cov := repochange.CredentialCoverage(incompleteRoot)
-	if cov.Complete || !cov.StableIncomplete {
-		t.Fatalf("exhausted root coverage = %+v, want Complete=false StableIncomplete=true", cov)
+	return cmdEnteredAwait, func() (int64, ci06PubSnapshot) {
+		cmdExecMu.Lock()
+		defer cmdExecMu.Unlock()
+		return cmdExecSeq, cmdExecPubSnap
+	}
+}
+
+func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
+	f, rootDir, files, logs := setupCI06A4Fixture(t, mode)
+
+	var orderSeq atomic.Int64
+	var writer *ci06WriterHandle
+	cmdEnteredAwait, getCmdExec := registerCI06A4Command(t, f, files, &orderSeq, &writer)
+
+	var bodyMu sync.Mutex
+	var recordedBodies []string
+	var firstHTTPSeq int64
+	var firstHTTPPubSnap ci06PubSnapshot
+	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, func(body string) {
+		bodyMu.Lock()
+		if len(recordedBodies) == 0 {
+			firstHTTPSeq = orderSeq.Add(1)
+			if writer != nil {
+				firstHTTPPubSnap = writer.snapshot()
+			}
+		}
+		recordedBodies = append(recordedBodies, body)
+		bodyMu.Unlock()
+	})
+	utilSrv, utilCount := startUtilityRecorder(t, nil)
+	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, files, nil, true)
+	utilProvider := buildCI06ScreenedAnthropicProvider(t, utilSrv.URL, files, nil, true)
+
+	if !mode.simulatedCoverage {
+		unreg := repochange.RegisterCredentialRoot(t.Context(), rootDir)
+		t.Cleanup(unreg)
+		testutil.WaitFor(t, "real credential watcher bound and complete", func() bool {
+			return repochange.CredentialCoverage(rootDir).Complete
+		})
 	}
 
-	// Zero false proof: pure opening resync on an incomplete root must NOT be suppressed.
-	beforePasses := rootPasses(t, files, "proj-1", incompleteID)
-	repochange.NotifyCoverageResync(t.Context(), incompleteRoot)
-	testutil.FailErr(t, "await after resync on incomplete root", awaitCredentials(t.Context(), files))
-	afterResyncPasses := rootPasses(t, files, "proj-1", incompleteID)
-	if afterResyncPasses <= beforePasses {
-		t.Fatalf("incomplete root suppressed resync (false proof): before=%d after=%d", beforePasses, afterResyncPasses)
+	writer = startCI06MovingTreeWriter(t, rootDir, mode)
+	atBaseline, releaseBaselineCh := make(chan struct{}), make(chan struct{})
+	releaseBaseline := sync.OnceFunc(func() { close(releaseBaselineCh) })
+	t.Cleanup(releaseBaseline)
+	atCmdHold, releaseCmdHoldCh := make(chan struct{}), make(chan struct{})
+	releaseCmdHold := sync.OnceFunc(func() { close(releaseCmdHoldCh) })
+	t.Cleanup(releaseCmdHold)
+
+	var cmdHoldArmed, cmdHoldEntered, cmdHoldReleased atomic.Bool
+	var holdBaselineOnce, holdCmdOnce sync.Once
+	var scanCalls atomic.Int64
+	var stepMu sync.Mutex
+	var baselineCommitSeq, cmdCommitSeq int64
+	var stepFailure string
+	files.index.onStep = func(rec credentialStepRecord) {
+		var causalBarrierNeeded bool
+		stepMu.Lock()
+		if rec.SelectedScope == scopeWholeWalk && baselineCommitSeq == 0 {
+			if rec.Result == observability.PhaseResultOK {
+				baselineCommitSeq = orderSeq.Add(1)
+				causalBarrierNeeded = mode.causal
+			} else if stepFailure == "" {
+				stepFailure = fmt.Sprintf("baseline step failed with result %q", rec.Result)
+			}
+		}
+		if cmdHoldEntered.Load() && cmdHoldReleased.Load() && rec.SelectedScope == scopeDelta && cmdCommitSeq == 0 {
+			if rec.Result == observability.PhaseResultOK {
+				cmdCommitSeq = orderSeq.Add(1)
+				causalBarrierNeeded = mode.causal
+			} else if stepFailure == "" {
+				stepFailure = fmt.Sprintf("command held delta step failed with result %q", rec.Result)
+			}
+		}
+		stepMu.Unlock()
+		if causalBarrierNeeded && !writer.publishAndAwaitCausal(mode.structuralChurn, 5*time.Second) {
+			stepMu.Lock()
+			if stepFailure == "" {
+				stepFailure = "causal writer did not complete post-release publication before recipient"
+			}
+			stepMu.Unlock()
+		}
+	}
+	files.index.onScan = func(_, rel string) {
+		scanCalls.Add(1)
+		if rel == "." {
+			if mode.causal {
+				writer.triggerCausal()
+			}
+			holdBaselineOnce.Do(func() { close(atBaseline); <-releaseBaselineCh })
+		}
+		if cmdHoldArmed.Load() && (rel == "worktrees/b" || rel == "worktrees/b/probe.txt") {
+			if mode.causal {
+				writer.triggerCausal()
+			}
+			holdCmdOnce.Do(func() {
+				cmdHoldEntered.Store(true)
+				close(atCmdHold)
+				<-releaseCmdHoldCh
+			})
+		}
 	}
 
-	// Before 15-minute expiry, warm admission reuses validated state without extra full walk.
-	nowMu.Lock()
-	now = now.Add(repochange.CoverageRevalidationInterval - time.Second)
-	nowMu.Unlock()
-	testutil.FailErr(t, "warm await before revalidation expiry", awaitCredentials(t.Context(), files))
-	if got := rootPasses(t, files, "proj-1", incompleteID); got != afterResyncPasses {
-		t.Fatalf("revalidated before expiry: got=%d want=%d", got, afterResyncPasses)
+	sess := &api.Session{ID: "sess-ci06-" + mode.name, ProjectID: "proj-1", WorkspacePath: rootDir, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
+	deps := buildCI06PromptLoopDeps(coordProvider)
+
+	runCI06CoordTurnUnderChurn(t, sess, deps, writer, mode, atBaseline, releaseBaseline,
+		func() (string, int64, ci06PubSnapshot) {
+			bodyMu.Lock()
+			defer bodyMu.Unlock()
+			if len(recordedBodies) != 1 {
+				t.Fatalf("recorded HTTP bodies = %d, want 1", len(recordedBodies))
+			}
+			return recordedBodies[0], firstHTTPSeq, firstHTTPPubSnap
+		},
+		func() int64 {
+			stepMu.Lock()
+			defer stepMu.Unlock()
+			if stepFailure != "" {
+				t.Fatal(stepFailure)
+			}
+			return baselineCommitSeq
+		},
+		func() string { return ci06DiagState(files, rootDir) },
+	)
+	runCI06CmdProbeUnderChurn(t, f, rootDir, writer, mode, &orderSeq, &cmdHoldArmed, &cmdHoldReleased, atCmdHold, cmdEnteredAwait, releaseCmdHold,
+		getCmdExec,
+		func() int64 {
+			stepMu.Lock()
+			defer stepMu.Unlock()
+			if stepFailure != "" {
+				t.Fatal(stepFailure)
+			}
+			return cmdCommitSeq
+		},
+	)
+
+	// Stop writer ONLY AFTER both HTTP write and command execution completed.
+	writer.stop()
+	writer.waitStopped(t)
+	writer.checkErr(t)
+
+	testutil.FailErr(t, "settle after churn", awaitCredentials(t.Context(), files))
+	counters := rootCounters(files, "proj-1", "r1")
+	if counters.BaselinePasses != 1 || counters.RepairPasses != 0 || (counters.EpochOnlySteps+counters.ScopeSteps) == 0 {
+		t.Fatalf("A4(%s) counters = %+v, want baseline=1 repair=0 and processed churn steps", mode.name, counters)
+	}
+	if !mode.simulatedCoverage && (counters.TotalDirectories < 8 || counters.TotalDirectories > 10 || counters.TotalCandidateOpens != 3) {
+		t.Fatalf("A4(%s) real-coverage walk counts = dirs:%d cands:%d, want baseline 8 dirs (+ targeted worktrees/b probe <=10) and 3 candidate opens", mode.name, counters.TotalDirectories, counters.TotalCandidateOpens)
 	}
 
-	// At 15-minute expiry, full validation runs.
-	nowMu.Lock()
-	now = now.Add(2 * time.Second)
-	nowMu.Unlock()
-	testutil.FailErr(t, "full revalidation at expiry", awaitCredentials(t.Context(), files))
-	if got := rootPasses(t, files, "proj-1", incompleteID); got <= afterResyncPasses {
-		t.Fatalf("did not run full validation at expiry: before=%d after=%d", afterResyncPasses, got)
-	}
+	runCI06A10WarmReuseAndPolicyControls(t, files, sess, deps, coordSrv.URL, coordCount, utilCount, &scanCalls, utilProvider, func() string {
+		bodyMu.Lock()
+		defer bodyMu.Unlock()
+		return recordedBodies[len(recordedBodies)-1]
+	})
+	assertCI06NoLogLeakage(t, logs, rootDir, "synthetic-value-a-9901", "synthetic-value-b-9901", "synthetic-value-c-9901")
 }

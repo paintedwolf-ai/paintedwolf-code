@@ -200,20 +200,22 @@ logging** writes the same tree, and `./task logs:tui` (`pw logs` in a release)
 reads it. Start with `sessions.jsonl`, which maps coordinator and worker
 sessions before you open the large provider log.
 
-- **Captures are redacted, not to zero.** Bodies are bounded, and one name list
+- **Captures are redacted, not to zero.** Bodies are bounded, and one list
   redacts bearer tokens, PEM blocks, secret-named fields and credential
-  assignments in every capture. A bare opaque value in prose survives, so read a
-  capture before sharing it ([outbound secret guardrails](security.md#outbound-secret-guardrails)).
-- **One layout source.** Every file name, switch and redirect is declared in
-  [`lycaon/internal/debugpaths`](../lycaon/internal/debugpaths/debugpaths.go);
-  the writer, the viewer and the shell helpers resolve through it, so adding a
-  capture means naming it once.
+  assignments. Bare opaque values in prose survive; review before sharing
+  ([outbound secret guardrails](security.md#outbound-secret-guardrails)).
+- **One layout source.** File names, switches and redirects live in
+  [`lycaon/internal/debugpaths`](../lycaon/internal/debugpaths/debugpaths.go),
+  shared by the writer, viewer and shell helpers.
 - **Capture never slows product work.** Performance records and console output
-  go through bounded asynchronous sinks that drop and count instead of blocking.
-- **Timeline captures.** Compositing and repaint cost are visible only in a Web
-  Inspector timeline of a `den:app` build. Pair each recording with
-  `den-perf.jsonl`, which names what was running during each stall, and record
-  one interaction per capture.
+  use bounded async sinks that drop and count instead of blocking.
+- **Timeline captures.** Compositing and repaint cost appear only in a `den:app`
+  Web Inspector timeline; pair each recording with `den-perf.jsonl` (one
+  interaction per capture).
+- **Foreground wait phase tracing.** Filter engine logs for `msg="host phase"`
+  and inspect `phase` and `state` (`entered`, `waiting`, `stalled`, `completed`,
+  `failed`, `canceled`); root-scoped entries emit opaque `root_hash` instead of
+  paths.
 
 ## Scanner and engine pins
 
