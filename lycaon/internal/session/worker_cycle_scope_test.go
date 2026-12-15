@@ -8,8 +8,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -362,7 +362,7 @@ func checkWorkerCapacityPublication(t *testing.T, gc *oar.GuardContext) {
 	}
 
 	// Neither occurrence metadata nor a legacy count may displace ledger facts.
-	code := policycode.CoordinatorWorkerInFlight.String()
+	const code = workeradmission.CoordinatorWorkerInFlightCode
 	data := gc.RejectData[code]
 	if data["active_count"] != 3 || data["active_worker_count"] != int64(3) {
 		t.Fatalf("worker count data = %v", data)
@@ -382,7 +382,7 @@ func checkWorkerCapacityPublication(t *testing.T, gc *oar.GuardContext) {
 	gc.ObservationData["worker_spawn_blocked"] = false
 	result, err := sessionTestOARPipeline(t).EvaluateBlock(ctx, oar.AnchorCoordinatorPreInvoke, gc)
 	testutil.FailErr(t, "evaluate dispatch with conflicting diagnostics", err)
-	if result.Decision == nil || result.Decision.Code != policycode.CoordinatorWorkerInFlight || !maps.Equal(result.Decision.Copy, want) {
+	if result.Decision == nil || result.Decision.Code != code || !maps.Equal(result.Decision.Copy, want) {
 		t.Fatalf("metadata changed the capacity decision: %+v, want %v", result.Decision, want)
 	}
 	cfg, err := guidance.LoadHintConfigStock()

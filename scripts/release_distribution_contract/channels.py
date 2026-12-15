@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 
-from release_semver import compare, parse
+from release_semver import publication_channels, release_channels, compare, parse
 from .document_schema import exact, require
 
 FIELDS = {'schema_version', 'source_commit', 'version', 'channel', 'signing_generation', 'channels', 'controls'}
@@ -19,16 +19,17 @@ def decision(channel, version, controls):
     require(current is None or compare(parse(version), parse(current['version'])) >= 0,
             'channel plan cannot regress its primary feed')
     selected = [channel]
-    previous = controls.get('preview')
-    if channel == 'stable' and (previous is None or compare(parse(previous['version']), parse(version)) <= 0):
-        selected.append('preview')
+    for secondary in release_channels()[channel]["also_publishes"]:
+        previous = controls[secondary]
+        if previous is None or compare(parse(previous["version"]), parse(version)) <= 0:
+            selected.append(secondary)
     return selected
 
 
 def select(channel, version, generation, source, *, read=None):
     from release_distribution import read_storage
     read = read or read_storage
-    require(isinstance(version, str) and channel in {'stable', 'preview'}
+    require(isinstance(version, str) and channel in release_channels()
             and parse(version).channel == channel and isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source)
             and type(generation) is int and generation > 0, 'channel plan requires exact release identities')
     retained = read(f'release-metadata/{version}/channel-plan.json')
@@ -37,7 +38,7 @@ def select(channel, version, generation, source, *, read=None):
         check(retained, read=read)
         return retained
     controls = {name: read(f'updates/{name}/key-{generation}/latest.json')
-                for name in (['stable', 'preview'] if channel == 'stable' else ['preview'])}
+                for name in publication_channels(channel)}
     channels = decision(channel, version, controls)
     return {'schema_version': 1, 'source_commit': source, 'version': version, 'channel': channel,
             'signing_generation': generation, 'channels': channels, 'controls': controls}
@@ -51,7 +52,7 @@ def validate(plan, source, version, channel, generation):
             and isinstance(source, str) and re.fullmatch('[a-f0-9]{40}', source)
             and parse(version).channel == channel, 'channel plan differs from the selected release')
     require(isinstance(plan['controls'], dict)
-            and set(plan['controls']) == ({'stable', 'preview'} if channel == 'stable' else {'preview'}),
+            and set(plan['controls']) == set(publication_channels(channel)),
             'channel plan lacks its exact retained observations')
     require(plan['channels'] == decision(channel, version, plan['controls']),
             'channel plan differs from its retained monotonic decision')
@@ -81,7 +82,7 @@ def main():
     parser.add_argument('--file', type=Path, required=True)
     parser.add_argument('--source')
     parser.add_argument('--version')
-    parser.add_argument('--channel', choices=('stable', 'preview'))
+    parser.add_argument('--channel', choices=release_channels())
     parser.add_argument('--generation', type=int)
     args = parser.parse_args()
     if args.operation == 'select':

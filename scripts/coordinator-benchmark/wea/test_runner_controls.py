@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.request import urlopen
 
+from capture_storage import ledger_path
 from wea import runner
 
 PROVENANCE = {"harness_source": {"git_head": "fixture"},
@@ -50,7 +51,8 @@ class TestRunnerCustodyControls(unittest.TestCase):
                  ("approve_once", "no enabled once"), ("approve_chat", "no enabled chat")]
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            with closing(sqlite3.connect(directory / "store.db")) as db, db:
+            ledger_path(directory).parent.mkdir(exist_ok=True)
+            with closing(sqlite3.connect(ledger_path(directory))) as db, db:
                 _db_fixture(db)
                 db.executemany("INSERT INTO messages (session_id, tool_result_call_id, tool_result_json) VALUES (?, ?, ?)", [
                     ("other", "target", '{"outcome":"rejected"}'),
@@ -139,7 +141,8 @@ class TestRunnerCustodyControls(unittest.TestCase):
                 profile.mkdir(parents=True)
                 before = runner.sha256_bytes(b"alpha\nbeta\n")
                 after = runner.sha256_bytes(b"alpha\nBETA\n")
-                with closing(sqlite3.connect(profile / "store.db")) as db, db:
+                ledger_path(profile).parent.mkdir(exist_ok=True)
+                with closing(sqlite3.connect(ledger_path(profile))) as db, db:
                     _db_fixture(db)
                     _persist_edit(db, "bad-basis" if defect == "stale basis" else before, after,
                                   author="external" if defect == "wrong author" else "agent")
@@ -180,7 +183,8 @@ class TestRunnerCustodyControls(unittest.TestCase):
                 root = Path(tmp)
                 profile = root / "evidence/app"
                 profile.mkdir(parents=True)
-                with closing(sqlite3.connect(profile / "store.db")) as db, db:
+                ledger_path(profile).parent.mkdir(exist_ok=True)
+                with closing(sqlite3.connect(ledger_path(profile))) as db, db:
                     _db_fixture(db)
                 app = Mock(directory=profile, token="local-fixture")
                 app.process.pid = os.getpid()
@@ -254,7 +258,7 @@ class TestRunnerCustodyControls(unittest.TestCase):
         self.assertEqual(runner._extract_planned_approved_destinations(evidence, allowed_call_id="", allowed_tool_result={}), [])
 
     def test_worker_control_requires_admitted_progress_and_observes_real_promotion_bytes(self):
-        for defect in (None, "no progress", "no landed bytes"):
+        for defect in (None, "no progress", "refused", "no dispatch", "no landed bytes"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 out = root / "evidence"
@@ -262,7 +266,8 @@ class TestRunnerCustodyControls(unittest.TestCase):
                 profile.mkdir(parents=True)
                 worker_file = root / "worker_target.txt"
                 target = out / "project/worker_target.txt"
-                with closing(sqlite3.connect(profile / "store.db")) as db, db:
+                ledger_path(profile).parent.mkdir(exist_ok=True)
+                with closing(sqlite3.connect(ledger_path(profile))) as db, db:
                     _db_fixture(db)
                     db.executescript("""
                         CREATE TABLE worker_jobs (id TEXT, child_session_id TEXT, status TEXT, merge_status TEXT, error TEXT, failure_json TEXT);
@@ -287,6 +292,10 @@ class TestRunnerCustodyControls(unittest.TestCase):
                             return "progress", {"outcome": "rejected", "codes": ["PROGRESS_MISSING"]}, {}
                     elif name == "task":
                         self.assertEqual(sid, "coordinator")
+                        if defect == "refused":
+                            return "task", {"outcome": "rejected", "dispatch": {"worker_id": "job"}}, {}
+                        if defect == "no dispatch":
+                            return "task", {"outcome": "completed", "invocation": {"evidence": {"owner_ref": "job"}}}, {}
                         worker_file.write_bytes(target.read_bytes())
                         return "task", {"dispatch": {"worker_id": "job"}, "outcome": "completed"}, {}
                     elif name == "command":
@@ -295,7 +304,7 @@ class TestRunnerCustodyControls(unittest.TestCase):
                         if args["command"].startswith("edit "):
                             worker_file.write_bytes(b"worker landed line\n")
                     elif name == "complete_leg":
-                        with closing(sqlite3.connect(profile / "store.db")) as db, db:
+                        with closing(sqlite3.connect(ledger_path(profile))) as db, db:
                             db.execute("UPDATE worker_jobs SET status='complete' WHERE id='job'")
                     elif name == "pack_board":
                         return "board", {"content": '{"overlay_merge_plan":{"promote_sequence":["result"]}}', "outcome": "completed"}, {}
@@ -320,6 +329,11 @@ class TestRunnerCustodyControls(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, "PROGRESS_MISSING"):
                             runner.run_track_control("workers", out)
                         calls.assert_called_once()
+                    elif defect in ("refused", "no dispatch"):
+                        with self.assertRaises(RuntimeError):
+                            runner.run_track_control("workers", out)
+                        self.assertEqual([call.args[2] for call in calls.call_args_list], ["update_progress", "task"])
+                        export.assert_not_called()
                     else:
                         receipt = runner.run_track_control("workers", out, export_dir=root / "replay")
                         self.assertEqual(receipt["checker"]["verdict"], "pass" if defect is None else "fail", receipt["checker"])

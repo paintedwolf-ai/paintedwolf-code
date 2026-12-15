@@ -9,8 +9,9 @@ import threading
 from episode_runtime import execute, assert_execution_quiescence
 from capture_storage import cleanup_private_config
 from application_environment import isolated_command
-from progress import save, timestamp
+from progress import failure_receipt, save, timestamp
 from snapshot import identity
+from vocab_catalog import model_eligibility_roles
 from smoke import Application
 from recovery import infrastructure_recovery, recovery_delay
 
@@ -23,7 +24,7 @@ def validate_receipt(receipt, model):
     if type(receipt['accepted']) is not bool:
         raise ValueError('provider preflight acceptance must be boolean')
     role = model.get('role', 'coordinator')
-    if receipt.get('role', 'coordinator') != role:
+    if role not in model_eligibility_roles() or receipt.get('role', 'coordinator') != role:
         raise ValueError('provider preflight returned another application role')
     expected = ['utility_text'] if role == 'lite' else STAGES
     if receipt['accepted'] is True:
@@ -80,8 +81,8 @@ def probe(run, private, model, cancelled):
                        'failure_kind':'harness', 'attempt':str(attempt.relative_to(run))}
             save(final, {**receipt, 'configuration_sha256':binding, 'completed_at':timestamp()})
             return receipt
-        save(attempt/'disposition.json', {'action':'retry', 'retry_at':time.time() + recovery_delay(number), 'failure':{
-            'kind':receipt.get('failure_kind','provider'), 'code':receipt['code'], 'retryable':receipt['retryable']}})
+        save(attempt/'disposition.json', {'action':'retry', 'retry_at':time.time() + recovery_delay(number),
+            'failure': failure_receipt(receipt.get('failure_kind', 'provider'), receipt['code'], retryable=receipt['retryable'])})
         recovery = infrastructure_recovery(root)
         if recovery['exhausted']:
             exhausted = {**receipt, 'retryable':False, 'code':'infrastructure_recovery_exhausted',
@@ -135,8 +136,8 @@ class Admission:
         if not failures:
             return None
         receipt = failures[0]
-        return {'blocked':'provider_preflight', 'failure':{
-            'kind':receipt.get('failure_kind','provider'), 'code':receipt['code'], 'retryable':False},
+        return {'blocked':'provider_preflight', 'failure': failure_receipt(
+            receipt.get('failure_kind', 'provider'), receipt['code'], retryable=False),
             'preflight_failures':failures}
 
 
@@ -148,7 +149,7 @@ def main():
     parser.add_argument('--rate-state', type=pathlib.Path, required=True)
     parser.add_argument('--provider', required=True)
     parser.add_argument('--model', required=True)
-    parser.add_argument('--role', choices=['coordinator','agent_pool','lite'], default='coordinator')
+    parser.add_argument('--role', choices=model_eligibility_roles(), default='coordinator')
     args = parser.parse_args()
     if not args.allow_live:
         raise ValueError('provider preflight spends tokens and requires --allow-live')

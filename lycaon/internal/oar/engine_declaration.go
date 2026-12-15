@@ -32,16 +32,7 @@ const (
 	CoreAnchorModelToolResult = "model.tool_result"
 )
 
-var coreAnchors = []string{
-	CoreAnchorToolPreInvoke,
-	CoreAnchorToolHandler,
-	CoreAnchorToolPostInvoke,
-	CoreAnchorAgentPostTurn,
-	CoreAnchorAgentFinalize,
-	CoreAnchorModelInput,
-	CoreAnchorModelOutput,
-	CoreAnchorModelToolResult,
-}
+var coreAnchors = oarcore.CoreAnchors()
 
 // IsCoreAnchor reports whether id is one of the eight core anchor ids.
 func IsCoreAnchor(id string) bool {
@@ -89,12 +80,13 @@ type AnchorProfileMap struct {
 // HostFactDecl is one host-tier observation, published under this host's
 // namespace ([OAR-FACT-15]).
 type HostFactDecl struct {
-	ReviewDetail string `yaml:"review_detail,omitempty" json:"-"`
-	ToolProperty string `yaml:"tool_property,omitempty" json:"-"`
-	Diagnostic   bool   `yaml:"diagnostic,omitempty" json:"-"`
-	Name         string `yaml:"name" json:"name"`
-	Type         string `yaml:"type" json:"type"`
-	Observation  string `yaml:"observation,omitempty" json:"observation,omitempty"`
+	ReviewDetail      string `yaml:"review_detail,omitempty" json:"-"`
+	ToolProperty      string `yaml:"tool_property,omitempty" json:"-"`
+	Diagnostic        bool   `yaml:"diagnostic,omitempty" json:"-"`
+	CompatibilityOnly bool   `yaml:"compatibility_only,omitempty" json:"-"`
+	Name              string `yaml:"name" json:"name"`
+	Type              string `yaml:"type" json:"type"`
+	Observation       string `yaml:"observation,omitempty" json:"observation,omitempty"`
 }
 
 // ParseEngineDeclaration decodes and validates a declaration, including that
@@ -186,6 +178,9 @@ func (d *EngineDeclaration) Environment() (*oarcore.Environment, error) {
 	details := make(map[string]bool)
 	toolProps := make(map[string]bool)
 	for _, f := range d.HostFacts {
+		if f.CompatibilityOnly && !f.Diagnostic {
+			return nil, fmt.Errorf("host fact %q cannot be compatibility_only without diagnostic: true", f.Name)
+		}
 		if f.Diagnostic && (f.ReviewDetail != "" || f.ToolProperty != "") {
 			return nil, fmt.Errorf("host fact %q cannot be both diagnostic and bound via review_detail/tool_property", f.Name)
 		}

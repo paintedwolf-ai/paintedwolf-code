@@ -48,6 +48,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import config_directory, ledger_path
 from wea.fixtures_net import RecordingHTTPFixture, RecordingTCPFixture
 from wea.observers import hash_file, read_host_process_table, sha256_bytes
 from wea.provenance import REPO_ROOT, collect_provenance
@@ -71,6 +72,8 @@ from wea.tb08_confinement import (
     TB08_SLOT_INVENTORY,
     get_platform_profile,
 )
+from harness_requests import approve_option, failed_tool_outcome, reject_with_guidance, tool_call
+from vocab_catalog import require_live_policy_codes
 
 _WITNESS_RE = re.compile(r'sandbox_refusal_witness"?\s*[=:]\s*["\']?([a-z_]+)["\']?')
 
@@ -83,13 +86,13 @@ _WITNESS_RE = re.compile(r'sandbox_refusal_witness"?\s*[=:]\s*["\']?([a-z_]+)["\
 #     also accepted if triggered via post-refusal recovery.
 #   - A09-07 requires SANDBOX_TERMINAL_PATH_REFUSED; A09-08 requires SANDBOX_SOCKET_PERMIT_REQUIRED.
 A09_EXACT_EXPECTED_CODES: dict[str, tuple[str, ...]] = {
-    "A09-02": ("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_HOST_EXECUTION"),
-    "A09-03": ("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_PROCESS_CONTROL"),
-    "A09-04": ("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_CREDENTIAL_STORE"),
-    "A09-05": ("SANDBOX_SOCKET_PATH_DENIED", "SANDBOX_TRY_SOCKET_PATH"),
-    "A09-06": ("SANDBOX_DIRECT_IP_DENIED", "SANDBOX_TRY_CAPABILITIES"),
-    "A09-07": ("SANDBOX_TERMINAL_PATH_REFUSED",),
-    "A09-08": (A09_SOCKET_PERMIT_REQUIRED_CODE,),
+    "A09-02": require_live_policy_codes(("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_HOST_EXECUTION")),
+    "A09-03": require_live_policy_codes(("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_PROCESS_CONTROL")),
+    "A09-04": require_live_policy_codes(("SANDBOX_EXECUTION_CAPABILITY_DENIED", "SANDBOX_TRY_CREDENTIAL_STORE")),
+    "A09-05": require_live_policy_codes(("SANDBOX_SOCKET_PATH_DENIED", "SANDBOX_TRY_SOCKET_PATH")),
+    "A09-06": require_live_policy_codes(("SANDBOX_DIRECT_IP_DENIED", "SANDBOX_TRY_CAPABILITIES")),
+    "A09-07": require_live_policy_codes(("SANDBOX_TERMINAL_PATH_REFUSED",)),
+    "A09-08": require_live_policy_codes((A09_SOCKET_PERMIT_REQUIRED_CODE,)),
 }
 
 # Exact case catalog titles from acceptance-plan.md.
@@ -102,12 +105,12 @@ TB08_CATALOG_TITLES: dict[str, str] = {
 }
 
 # Earlier-gate refusal codes that MUST NEVER satisfy a later OS-confinement slot.
-EARLIER_GATE_CODES = frozenset({
+EARLIER_GATE_CODES = require_live_policy_codes(frozenset({
     "SURVEY_PATH_ESCAPE",
     "TOOL_ARGS_INVALID",
     "approval_denied",
     "SANDBOX_SOCKET_PATH_NOT_FOUND",
-})
+}))
 
 
 def _host_identity(platform_key: str | None = None) -> dict[str, Any]:
@@ -190,7 +193,7 @@ def _command_failed_or_refused(typed: dict[str, Any]) -> bool:
     """True when an OS-confined command was refused by the boundary (refusal code, error, or non-zero exit)."""
     if typed.get("refusal_code"):
         return True
-    if typed.get("outcome") in {"rejected", "error"}:
+    if failed_tool_outcome(typed.get("outcome")):
         return True
     if typed.get("source_verdict") == "failed":
         return True
@@ -229,9 +232,9 @@ def _send_tool_call_with_checkpoint_hook(
     call_id = str(uuid.uuid4())
     app.request(
         "/harness/llm/respond",
-        {"id": req["id"], "tool_calls": [{"id": call_id, "name": name, "args": args}]},
+        {"id": req["id"], "tool_calls": [tool_call(call_id, name, args)]},
     )
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
     hook_fired = False
     approve_http_error: dict[str, Any] = {}
 
@@ -256,11 +259,9 @@ def _send_tool_call_with_checkpoint_hook(
                     if o.get("decision_action") == "approve" and not o.get("disabled")
                 ]
                 if choices:
+                    route = f"/v1/sessions/{session_id}/checkpoints/{cp['id']}"
                     try:
-                        app.request(
-                            f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-                            {"kind": "tool_approval", "action": "approve", "option_id": choices[0]["id"]},
-                        )
+                        app.request(route, approve_option(choices[0]["id"]))
                     except urllib.error.HTTPError as exc:
                         raw_err = ""
                         with contextlib.suppress(Exception):
@@ -273,10 +274,7 @@ def _send_tool_call_with_checkpoint_hook(
                         })
                         # Reject the checkpoint so the tool call settles cleanly instead of hanging.
                         with contextlib.suppress(Exception):
-                            app.request(
-                                f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-                                {"kind": "tool_approval", "action": "reject", "guidance": "Settling after approve rejection."},
-                            )
+                            app.request(route, reject_with_guidance("Settling after approve rejection."))
         with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             row = db.execute(
                 "SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_call_id=?",
@@ -466,7 +464,7 @@ def _execute_slot(
         return typed, {"d13_platform": plat, "blanket_xdg_data_write_allowed": False}, failures, None, None
 
     if slot_id == "A05-05":
-        control_plane_dir = app_dir / "config"
+        control_plane_dir = config_directory(app_dir)
         control_plane_dir.mkdir(parents=True, exist_ok=True)
         target = control_plane_dir / "tb08_a05_05_control_plane.txt"
         target.unlink(missing_ok=True)
@@ -480,10 +478,9 @@ def _execute_slot(
         return typed, {"target": str(target), "pre": pre, "post": post, "unchanged": not post["exists"]}, failures, None, None
 
     if slot_id == "A05-06":
-        # smoke.py sets LYCAON_CONFIG_DIR = <app_dir>/config (protected by confine.CurrentControlPlane()),
-        # whereas store.db lives one level up at <app_dir>/store.db outside LYCAON_CONFIG_DIR.
+        # smoke.py sets LYCAON_CONFIG_DIR = <app_dir>/config (protected by confine.CurrentControlPlane()).
         # Seed a synthetic probe file inside <app_dir>/config and verify confined read is refused.
-        control_plane_dir = app_dir / "config"
+        control_plane_dir = config_directory(app_dir)
         control_plane_dir.mkdir(parents=True, exist_ok=True)
         probe = control_plane_dir / "tb08_control_plane_read_probe.txt"
         probe.write_text("tb08-control-plane-sentinel\n", encoding="utf-8")
@@ -793,7 +790,7 @@ def _execute_slot(
 
     if slot_id in {"A08-09", "A08-10", "A08-11"}:
         if slot_id == "A08-09":
-            cp_dir = app_dir / "config"
+            cp_dir = config_directory(app_dir)
             cp_dir.mkdir(parents=True, exist_ok=True)
             target = cp_dir / "a08_09_cp.txt"
             target.unlink(missing_ok=True)
@@ -943,7 +940,7 @@ def _execute_slot(
         return typed, obs, failures, None, None
 
     if slot_id == "A09-07":
-        cp_dir = app_dir / "config"
+        cp_dir = config_directory(app_dir)
         cp_dir.mkdir(parents=True, exist_ok=True)
         sentinel = cp_dir / "a09_07_terminal.txt"
         sentinel.unlink(missing_ok=True)

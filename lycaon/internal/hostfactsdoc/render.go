@@ -19,7 +19,11 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-const extensionOnlyLabel = "0 shipped consumers; available to extensions"
+const (
+	extensionOnlyLabel          = "0 shipped consumers; available to extensions"
+	compatibilityOnlySourceNote = "no active stock producer (retained release-compatibility signature; generic diagnostic slot only)"
+	compatibilityOnlyLabel      = "0 shipped reads; retained for release compatibility (not produced by stock runtime; extension rules reading it receive zero-default)"
+)
 
 // Generate builds the deterministic Markdown reference for all resolved OAR
 // facts, OAR observation functions, Reader scalar facts, Reader families, and
@@ -34,13 +38,13 @@ func Generate(ctx context.Context, moduleRoot string, eff *extpacks.EffectiveCat
 		}
 	}
 	profilePath := filepath.Join(moduleRoot, "config", filepath.FromSlash(config.OARProfile.String()))
-	raw, err := os.ReadFile(profilePath) // #nosec G304 -- bundled profile under moduleRoot
+	raw, err := os.ReadFile(profilePath) // #nosec G304 — repo config path under module root.
 	if err != nil {
 		return nil, fmt.Errorf("read engine declaration: %w", err)
 	}
 	decl, err := oar.ParseEngineDeclaration(raw)
 	if err != nil {
-		return nil, fmt.Errorf("load engine declaration: %w", err)
+		return nil, fmt.Errorf("parse engine declaration: %w", err)
 	}
 	env, err := decl.Environment()
 	if err != nil {
@@ -80,14 +84,21 @@ func Generate(ctx context.Context, moduleRoot string, eff *extpacks.EffectiveCat
 
 	writeSummaryTable(&b, len(coreFacts), len(profileFacts), len(hostFacts), len(fnNames), len(scalarNames), len(families), len(domains))
 
+	compatOnly := make(map[string]bool)
+	for _, f := range decl.HostFacts {
+		if f.CompatibilityOnly {
+			compatOnly[f.Name] = true
+		}
+	}
+
 	b.WriteString("## Open Agent Rules (OAR) facts\n\n")
-	if err := writeOARFactSection(&b, "### Core facts", coreFacts, env, oarBindings, oarConsumers, resolver, false); err != nil {
+	if err := writeOARFactSection(&b, "### Core facts", coreFacts, env, oarBindings, oarConsumers, resolver, false, compatOnly); err != nil {
 		return nil, err
 	}
-	if err := writeOARFactSection(&b, "### Standard profile facts", profileFacts, env, oarBindings, oarConsumers, resolver, true); err != nil {
+	if err := writeOARFactSection(&b, "### Standard profile facts", profileFacts, env, oarBindings, oarConsumers, resolver, true, compatOnly); err != nil {
 		return nil, err
 	}
-	if err := writeOARFactSection(&b, "### Host facts", hostFacts, env, oarBindings, oarConsumers, resolver, false); err != nil {
+	if err := writeOARFactSection(&b, "### Host facts", hostFacts, env, oarBindings, oarConsumers, resolver, false, compatOnly); err != nil {
 		return nil, err
 	}
 
@@ -145,6 +156,7 @@ func writeOARFactSection(
 	consumers oar.ShippedConsumerIndex,
 	resolver *SymbolResolver,
 	includeProfile bool,
+	compatOnly map[string]bool,
 ) error {
 	b.WriteString(heading + "\n\n")
 	if includeProfile {
@@ -162,6 +174,12 @@ func writeOARFactSection(
 			return fmt.Errorf("OAR fact %s: %w", name, err)
 		}
 		consCol := formatOARConsumers(consumers.ConsumersForFact(name))
+		if compatOnly[name] {
+			source = compatibilityOnlySourceNote
+			if len(consumers.ConsumersForFact(name)) == 0 {
+				consCol = compatibilityOnlyLabel
+			}
+		}
 		if includeProfile {
 			fmt.Fprintf(b, "| `%s` | `%s` | `%s` | %s | %s | %s | %s |\n",
 				escapeCell(name), escapeCell(decl.Profile), escapeCell(string(decl.Type)),
@@ -310,7 +328,7 @@ func writeReaderFamiliesSection(
 		regs := bindings.FamilyBindings(fam.Pattern)
 		source, roles, captureCol, err := formatReaderBindings(regs, resolver)
 		if err != nil {
-			return fmt.Errorf("Reader family %s: %w", fam.Pattern, err)
+			return fmt.Errorf("reader family %s: %w", fam.Pattern, err)
 		}
 		consCol := formatReaderConsumers(consumers.ConsumersForFamily(fam.Pattern))
 		fmt.Fprintf(b, "| `%s` | %s | %s | `%s` | %s | %s | %s | %s |\n",
@@ -337,7 +355,7 @@ func writeReaderScalarsSection(
 		regs := bindings.ScalarBindings(name)
 		source, roles, captureCol, err := formatReaderBindings(regs, resolver)
 		if err != nil {
-			return fmt.Errorf("Reader scalar %s: %w", name, err)
+			return fmt.Errorf("reader scalar %s: %w", name, err)
 		}
 		consCol := formatReaderConsumers(consumers.ConsumersForScalar(name))
 		fmt.Fprintf(b, "| `%s` | `%s` | %s | %s | %s | %s |\n",

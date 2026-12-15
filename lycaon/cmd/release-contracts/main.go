@@ -52,6 +52,10 @@ func run(ctx context.Context, repoRoot string, argv []string, stdout, stderr io.
 			fmt.Fprintf(stderr, "release compatibility: %v\n", err)
 			return 1
 		}
+		if err := releasecontract.CheckBundledCompatibilityOnlyConsumers(ctx); err != nil {
+			fmt.Fprintf(stderr, "compatibility-only host facts: %v\n", err)
+			return 1
+		}
 		if err := releasecontract.CheckPublishedMigrations(ctx, repoRoot, versions); err != nil {
 			fmt.Fprintf(stderr, "release migrations: %v\n", err)
 			return 1

@@ -10,21 +10,25 @@ import re
 import sqlite3
 import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, TypedDict
 
-CORRELATION_FIELDS = (
-    "session_id",
-    "job_id",
-    "handle",
-    "invocation_id",
-    "workspace_id",
-    "occurrence_id",
-    "claim_id",
-    "turn",
-    "revision",
-    "event_seq",
-    "clock_domain",
-)
+
+class Correlation(TypedDict, total=False):
+    """A trial may collect only a subset of the observer join keys."""
+    session_id: str
+    job_id: str
+    handle: str
+    invocation_id: str
+    workspace_id: str
+    occurrence_id: str
+    claim_id: str
+    turn: int
+    revision: int
+    event_seq: int
+    clock_domain: str
+
+
+CORRELATION_FIELDS = tuple(Correlation.__annotations__)
 
 # Canonical SQLite tables audited by the storage observer (matching lycaon/internal/db/schema.sql).
 STORAGE_TABLES = (
@@ -464,6 +468,14 @@ class RenderedInputObserver:
 
 class DenObserver:
     """Observer 5: native Den accessibility / keyboard-navigation capture schema."""
+
+    @staticmethod
+    def keyboard_action(key: str, *, key_code: int | None = None) -> dict[str, Any]:
+        """Capture the native key code only on platforms that report one."""
+        action = {"kind": "keyboard", "key": key, "ts_ns": time.time_ns()}
+        if key_code is not None:
+            action["key_code"] = key_code
+        return action
 
     def __init__(
         self,

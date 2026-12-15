@@ -1,4 +1,3 @@
-import { WATCH_CONDITION_KIND } from "../api/vocab.generated.ts";
 import { watchTimerSchedule } from "./watch-timer-schedule.ts";
 import type {
   AgentWatch,
@@ -150,7 +149,7 @@ export function previewNextRuns(
   const candidates: number[] = [];
 
   for (const cond of conditions) {
-    if (cond.kind !== WATCH_CONDITION_KIND.TIMER) continue;
+    if (cond.kind !== "timer") continue;
     const schedule = watchTimerSchedule(cond);
     if (schedule.mode === "at") {
       const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(schedule.at);
@@ -249,7 +248,7 @@ export function convertAgentConditionForStanding(
   cond: WatchCondition,
   opts: { repeat: boolean; baseMs: number; timeZone: string },
 ): WatchCondition {
-  if (cond.kind !== WATCH_CONDITION_KIND.TIMER) return { ...cond };
+  if (cond.kind !== "timer") return { ...cond };
   if (cond.delay_ms != null && cond.delay_ms > 0) {
     if (opts.repeat) {
       const mins = Math.min(10_080, Math.max(15, Math.ceil(cond.delay_ms / 60_000)));

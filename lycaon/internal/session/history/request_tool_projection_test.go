@@ -115,7 +115,7 @@ func TestProjectedRecallKeepsOriginalRecoveryTarget(t *testing.T) {
 			row = candidate
 		}
 	}
-	if !row.RequestAssembly.ModelProjected || row.Content == content {
+	if !row.ModelProjected || row.Content == content {
 		t.Fatal("fixture did not cross model projection")
 	}
 	result := projectRecordedToolBodies(t.Context(), true, []api.Message{row})[0]

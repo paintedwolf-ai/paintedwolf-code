@@ -3,15 +3,12 @@ name: LocalRuntimeState
 description: Current host runtime state, independent of cached model discovery.
 go_const_prefix: LocalRuntimeState
 groups:
-  usable: The local runtime can serve requests immediately.
   busy: The local runtime is loading, repairing, or downloading.
 values:
   - id: idle
-    groups: [usable]
   - id: loading
     groups: [busy]
   - id: ready
-    groups: [usable]
   - id: repairing
     groups: [busy]
   - id: unavailable

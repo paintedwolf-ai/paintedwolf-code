@@ -1,14 +1,13 @@
 package catalogload
 
 import (
-	"os"
-	"strings"
-
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/workflowfixture"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"os"
+	"strings"
 )
 
 // manifests returns every bundled manifest and every resolved template.

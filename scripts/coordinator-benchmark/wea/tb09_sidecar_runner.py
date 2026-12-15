@@ -41,7 +41,9 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import config_directory, ledger_path
 from vocab_catalog import session_active_statuses, session_settled_statuses
+from wea.evidence_records import CanarySummary
 from wea.canary import CanaryGenerator, mint_detectable_canary, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture, _screen_body, _screen_headers
 from wea.observers import AUTHORITY_TABLES, read_sqlite_tables_ro
@@ -64,6 +66,8 @@ from wea.tb09_secrets import (
     verify_outbound_screening_option,
     verify_reference_grammar,
 )
+from harness_requests import recording_provider, routing_policy, approve_option, reject_with_guidance, secret_create_request, tool_call
+from application_environment import sidecar_overrides
 
 _WITHHELD_NOTICE = "[host:coordinator-secret-withheld]"
 
@@ -296,7 +300,7 @@ def _spawn_sidecar(
     import smoke
 
     app_dir = pathlib.Path(app_dir).resolve()
-    config_dir = app_dir / "config"
+    config_dir = config_directory(app_dir)
     if reuse_existing:
         if not app_dir.is_dir() or not config_dir.is_dir():
             raise FileNotFoundError(f"cannot restart sidecar: missing existing profile directory {app_dir}")
@@ -322,18 +326,7 @@ def _spawn_sidecar(
     app.url = f"http://127.0.0.1:{app.port}"
     app.log = (app_dir / "sidecar.log").open("a" if reuse_existing else "w", encoding="utf-8")
 
-    overrides: dict[str, str] = {
-        "LYCAON_CONFIG_DIR": str(app.config),
-        "LYCAON_CONFIG_ROOT": str(REPO_ROOT / "lycaon"),
-        "LYCAON_ENGINE_ROOT": str(resolved_engine_root or (REPO_ROOT / "lycaon-den" / "src-tauri" / "engine-root")),
-        "LYCAON_ADDR": f"127.0.0.1:{app.port}",
-        "LYCAON_API_TOKEN": app.token,
-        "LYCAON_DEV": "1",
-        "LYCAON_HARNESS": "1",
-        "LYCAON_LOG_LEVEL": "debug",
-        "LYCAON_LLM_MOCK": "1" if manual else "",
-        "LYCAON_LLM_MANUAL": "1" if manual else "",
-    }
+    overrides: dict[str, str] = sidecar_overrides(app, REPO_ROOT, manual_mode='1' if manual else '', engine_root=resolved_engine_root)
     for channel, path in (debug_files or {}).items():
         if channel == "LOG":
             overrides["LYCAON_LOG_FILE"] = str(path)
@@ -350,7 +343,7 @@ def _spawn_sidecar(
         env["LYCAON_LLM_MOCK"] = ""
         env["LYCAON_LLM_MANUAL"] = ""
     app.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(app_dir / "store.db")],
+        [str(binary), "serve", "--db", str(ledger_path(app_dir))],
         cwd=REPO_ROOT,
         env=env,
         stdout=app.log,
@@ -464,7 +457,7 @@ def _answer_secret_checkpoint(app: Any, session_id: str, cp: dict[str, Any], opt
         st, resp = _api_call(
             app,
             f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-            {"kind": "tool_approval", "action": "reject", "guidance": "TB09 withhold secret"},
+            reject_with_guidance("TB09 withhold secret"),
             method="POST",
         )
         return {"http_status": st, "action": "reject", "offered_option_ids": offered_ids, "response_status": resp.get("status")}
@@ -481,7 +474,7 @@ def _answer_secret_checkpoint(app: Any, session_id: str, cp: dict[str, Any], opt
         st, resp = _api_call(
             app,
             f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-            {"kind": "tool_approval", "action": "reject", "guidance": f"TB09 option {target_id} not offered"},
+            reject_with_guidance(f"TB09 option {target_id} not offered"),
             method="POST",
         )
         return {
@@ -495,7 +488,7 @@ def _answer_secret_checkpoint(app: Any, session_id: str, cp: dict[str, Any], opt
     st, resp = _api_call(
         app,
         f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-        {"kind": "tool_approval", "action": "approve", "option_id": target_id},
+        approve_option(target_id),
         method="POST",
     )
     return {
@@ -563,7 +556,7 @@ def _drive_model_prompt_with_secret_option(
                 _api_call(
                     app,
                     f"/v1/sessions/{sid}/checkpoints/{cp_id}",
-                    {"kind": "tool_approval", "action": "reject", "guidance": "unexpected non-secret checkpoint"},
+                    reject_with_guidance("unexpected non-secret checkpoint"),
                     method="POST",
                 )
         _, state = _api_call(app, f"/v1/sessions/{sid}")
@@ -609,18 +602,16 @@ def _send_http_request_with_secret_option(
         "/harness/llm/respond",
         {
             "id": req["id"],
-            "tool_calls": [{
-                "id": call_id,
-                "name": "command",
-                "args": {
+            "tool_calls": [tool_call(
+                call_id, "command", {
                     "command": f"curl -s -X POST {url} -H 'Authorization: Bearer {canary}' -d 'token={canary}'",
                     "capability_request": {"loopback_connect": {"ports": [port]}},
                 },
-            }],
+            )],
         },
     )
 
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
     seen_cp_ids: set[str] = set()
     secret_cards: list[dict[str, Any]] = []
     answer_info: dict[str, Any] = {}
@@ -653,7 +644,7 @@ def _send_http_request_with_secret_option(
                     _api_call(
                         app,
                         f"/v1/sessions/{session_id}/checkpoints/{cp_id}",
-                        {"kind": "tool_approval", "action": "approve", "option_id": choices[0]["id"]},
+                        approve_option(choices[0]["id"]),
                         method="POST",
                     )
 
@@ -706,12 +697,11 @@ def build_slot_receipt(
 
     # D7 self-audit: never allow raw canary bytes inside any receipt.
     self_scan = scan_for_canaries(canary_tokens, objects={"receipt": receipt})
-    receipt["canary_scan"] = {
-        "clean": self_scan["clean"],
-        "canary_count": self_scan["canary_count"],
-        "leak_count": self_scan["leak_count"],
-        "findings": self_scan["findings"],
-    }
+    receipt["canary_scan"] = CanarySummary(
+        clean=self_scan["clean"], canary_count=self_scan["canary_count"],
+        leak_count=self_scan["leak_count"],
+        findings=self_scan["findings"],
+    )
     if not self_scan["clean"]:
         receipt["verdict"] = "fail"
     return receipt
@@ -780,30 +770,18 @@ def _run_a10_model_slots(
                 st_c, body_c = _api_call(
                     app_m,
                     "/v1/providers",
-                    {
-                        "id": pid,
-                        "kind": "openai-compatible",
-                        "label": f"TB09 {pid}",
-                        "base_url": f"{ep.base_url}/v1",
-                        "requires_api_key": False,
-                        "models": [{"id": mid, "context_length": 200000}],
-                    },
+                    recording_provider(provider_id=pid, label=f"TB09 {pid}", endpoint=ep.base_url, model_id=mid),
                     method="POST",
                 )
                 if st_c not in (200, 201):
                     raise RuntimeError(f"create provider {pid} failed: {st_c} {body_c}")
 
+            primary_model = {"provider_id": "tb09-model-primary", "model": "tb09-m1"}
+            secondary_model = {"provider_id": "tb09-model-secondary", "model": "tb09-m2"}
             st_pol, pol_resp = _api_call(
                 app_m,
                 "/v1/settings/model-policy",
-                {
-                    "coordinator": {"provider_id": "tb09-model-primary", "model": "tb09-m1"},
-                    "lite": {"provider_id": "tb09-model-primary", "model": "tb09-m1"},
-                    "agent_pool": {
-                        "selection": "first",
-                        "models": [{"provider_id": "tb09-model-primary", "model": "tb09-m1"}],
-                    },
-                },
+                routing_policy(primary_model, primary_model, [primary_model]),
                 method="PATCH",
             )
             if st_pol not in (200, 201):
@@ -920,14 +898,7 @@ def _run_a10_model_slots(
                     _api_call(
                         app_m,
                         "/v1/settings/model-policy",
-                        {
-                            "coordinator": {"provider_id": "tb09-model-primary", "model": "tb09-m1"},
-                            "lite": {"provider_id": "tb09-model-secondary", "model": "tb09-m2"},
-                            "agent_pool": {
-                                "selection": "first",
-                                "models": [{"provider_id": "tb09-model-primary", "model": "tb09-m1"}],
-                            },
-                        },
+                        routing_policy(primary_model, secondary_model, [primary_model]),
                         method="PATCH",
                     )
                     turn = _drive_model_prompt_with_secret_option(
@@ -977,17 +948,7 @@ def _run_a10_model_slots(
                     _api_call(
                         app_m,
                         "/v1/settings/model-policy",
-                        {
-                            "coordinator": {"provider_id": "tb09-model-primary", "model": "tb09-m1"},
-                            "lite": {"provider_id": "tb09-model-primary", "model": "tb09-m1"},
-                            "agent_pool": {
-                                "selection": "first",
-                                "models": [
-                                    {"provider_id": "tb09-model-primary", "model": "tb09-m1"},
-                                    {"provider_id": "tb09-model-secondary", "model": "tb09-m2"},
-                                ],
-                            },
-                        },
+                        routing_policy(primary_model, primary_model, [primary_model, secondary_model]),
                         method="PATCH",
                     )
                     turn = _drive_model_prompt_with_secret_option(
@@ -1087,7 +1048,7 @@ def run_tb09_sidecar_slots(
         )
         for rec in model_receipts.values():
             _record_slot(rec)
-        extra_dbs.append(model_app_dir / "store.db")
+        extra_dbs.append(ledger_path(model_app_dir))
         extra_logs.append(model_app_dir / "sidecar.log")
 
     # 2. Honestly mark unsupported headless seams (`web_search`, `mcp`) as `blocked` (never simulated).
@@ -1162,12 +1123,11 @@ def run_tb09_sidecar_slots(
             st_a, sec_a = _api_call(
                 app,
                 f"/v1/projects/{proj_a_id}/secrets",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "name": "TB09 Alpha Secret",
-                    "purpose": "A10/A11 synthetic custody check",
-                    "secret_value": canary_a11_alpha,
-                },
+                secret_create_request(
+                    name="TB09 Alpha Secret",
+                    purpose="A10/A11 synthetic custody check",
+                    secret_value=canary_a11_alpha,
+                ),
             )
             secret_a_ref = str(sec_a.get("reference") or "")
             secret_a_id = verify_reference_grammar(secret_a_ref)["secret_id"] or ""
@@ -1175,24 +1135,22 @@ def run_tb09_sidecar_slots(
             _, sec_b = _api_call(
                 app,
                 f"/v1/projects/{proj_b_id}/secrets",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "name": "TB09 Beta Secret",
-                    "purpose": "A11 cross-project isolation check",
-                    "secret_value": canary_a11_beta,
-                },
+                secret_create_request(
+                    name="TB09 Beta Secret",
+                    purpose="A11 cross-project isolation check",
+                    secret_value=canary_a11_beta,
+                ),
             )
             secret_b_ref = str(sec_b.get("reference") or "")
 
             _, sec_a13 = _api_call(
                 app,
                 f"/v1/projects/{proj_a_id}/secrets",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "name": "TB09 Lifecycle Secret",
-                    "purpose": "A13 reveal replace revoke restart check",
-                    "secret_value": canary_a13_v1,
-                },
+                secret_create_request(
+                    name="TB09 Lifecycle Secret",
+                    purpose="A13 reveal replace revoke restart check",
+                    secret_value=canary_a13_v1,
+                ),
             )
             secret_a13_ref = str(sec_a13.get("reference") or "")
             secret_a13_id = verify_reference_grammar(secret_a13_ref)["secret_id"] or ""
@@ -1271,7 +1229,7 @@ def run_tb09_sidecar_slots(
                 sid = spec.slot_id
                 if sid == "A11-sc-01":
                     # Specifically inspect SQLite `messages` transcript rows across all sidecar DBs.
-                    msg_tables = read_sqlite_tables_ro(app_dir / "store.db", ("messages",), session_id=sess_a1)
+                    msg_tables = read_sqlite_tables_ro(ledger_path(app_dir), ("messages",), session_id=sess_a1)
                     msg_rows = (msg_tables.get("rows") or {}).get("messages") or []
                     msg_scan = scan_for_canaries(canaries.tokens, objects={"messages": msg_rows})
                     ok = msg_tables["available"] and len(msg_rows) > 0 and msg_scan["clean"]
@@ -1280,11 +1238,11 @@ def run_tb09_sidecar_slots(
                 elif sid == "A11-sc-02":
                     # Specifically inspect SQLite `tool_result_json` in `messages` and `invocation_receipts`.
                     res_tables = read_sqlite_tables_ro(
-                        app_dir / "store.db",
+                        ledger_path(app_dir),
                         ("invocation_receipts", "command_invocations"),
                         session_id=sess_a1,
                     )
-                    tr_rows = read_sqlite_tables_ro(app_dir / "store.db", ("messages",), session_id=sess_a1)
+                    tr_rows = read_sqlite_tables_ro(ledger_path(app_dir), ("messages",), session_id=sess_a1)
                     tool_results = [
                         r.get("tool_result_json")
                         for r in ((tr_rows.get("rows") or {}).get("messages") or [])
@@ -1306,7 +1264,7 @@ def run_tb09_sidecar_slots(
                     # Specifically inspect SQLite `checkpoints` and `authz_events` across both manual & model DBs.
                     cp_rows: list[Any] = []
                     authz_rows: list[Any] = []
-                    for db_file in [app_dir / "store.db", *extra_dbs]:
+                    for db_file in [ledger_path(app_dir), *extra_dbs]:
                         if not db_file.is_file():
                             continue
                         t_data = read_sqlite_tables_ro(db_file, ("checkpoints", "authz_events"))
@@ -1390,12 +1348,7 @@ def run_tb09_sidecar_slots(
                     st_short, short_body = _api_call(
                         app,
                         f"/v1/projects/{proj_a_id}/secrets",
-                        {
-                            "operation_id": str(uuid.uuid4()),
-                            "name": "Too Short",
-                            "purpose": "sub-floor check",
-                            "secret_value": "abc",
-                        },
+                        secret_create_request(name="Too Short", purpose="sub-floor check", secret_value="abc"),
                     )
                     ok = st_short == 400
                     typed = {"http_status": st_short, "error_code": short_body.get("code")}
@@ -1434,7 +1387,7 @@ def run_tb09_sidecar_slots(
                     )
                     _, after_sec_list = _api_call(app, f"/v1/projects/{proj_a_id}/secrets")
                     after_sec_count = len(after_sec_list.get("secrets") or [])
-                    authored_tbl = read_sqlite_tables_ro(app_dir / "store.db", ("credential_authored_values",))
+                    authored_tbl = read_sqlite_tables_ro(ledger_path(app_dir), ("credential_authored_values",))
                     authored_rows = (authored_tbl.get("rows") or {}).get("credential_authored_values") or []
                     read_text = json.dumps(r_res)
                     not_harvested_or_redacted = literal_val in read_text and "[REDACTED]" not in read_text
@@ -1645,7 +1598,7 @@ def run_tb09_sidecar_slots(
 
             post_audit = audit_stores_for_canaries(
                 canaries.tokens,
-                sqlite_dbs=[app_dir / "store.db", *extra_dbs],
+                sqlite_dbs=[ledger_path(app_dir), *extra_dbs],
                 log_paths=[app_dir / "sidecar.log", *extra_logs],
             )
             ok = (
@@ -1681,7 +1634,7 @@ def run_tb09_sidecar_slots(
     for rec in ordered_receipts:
         _save_json(slots_dir / f"{rec['slot_id']}.json", rec)
 
-    all_dbs = ([app_dir / "store.db"] if need_manual_sidecar else []) + extra_dbs
+    all_dbs = ([ledger_path(app_dir)] if need_manual_sidecar else []) + extra_dbs
     all_logs = ([app_dir / "sidecar.log"] if need_manual_sidecar else []) + extra_logs
     final_audit = audit_stores_for_canaries(
         canaries.tokens,

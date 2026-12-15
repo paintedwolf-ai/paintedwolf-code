@@ -1,12 +1,13 @@
-package prompts_test
+package prompts
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -14,7 +15,7 @@ func TestResolveReferenceAndIndexReaderFactConsumers(t *testing.T) {
 	eff, err := extpacks.ResolveStockCatalog(context.Background(), nil)
 	testutil.FailErr(t, "ResolveStockCatalog", err)
 
-	vocab, err := prompts.BuildReaderFactVocabulary(eff)
+	vocab, err := BuildReaderFactVocabulary(eff)
 	testutil.FailErr(t, "BuildReaderFactVocabulary", err)
 
 	firstTool := firstSortedKey(t, vocab.Tools)
@@ -24,16 +25,16 @@ func TestResolveReferenceAndIndexReaderFactConsumers(t *testing.T) {
 	cases := []struct {
 		ref      string
 		wantOK   bool
-		wantKind prompts.ReaderBindingKind
+		wantKind ReaderBindingKind
 		wantName string
 	}{
-		{ref: "session_mode", wantOK: true, wantKind: prompts.ReaderBindingScalar, wantName: "session_mode"},
-		{ref: "caps.vision", wantOK: true, wantKind: prompts.ReaderBindingScalar, wantName: "caps.vision"},
-		{ref: "profile_has_" + firstTool, wantOK: true, wantKind: prompts.ReaderBindingFamily, wantName: prompts.ReaderFamilyProfileHas.Pattern},
-		{ref: "can_run.git", wantOK: true, wantKind: prompts.ReaderBindingFamily, wantName: prompts.ReaderFamilyCanRun.Pattern},
-		{ref: "can_run", wantOK: true, wantKind: prompts.ReaderBindingFamily, wantName: prompts.ReaderFamilyCanRun.Pattern},
-		{ref: "receipt_kind." + firstReceiptTool, wantOK: true, wantKind: prompts.ReaderBindingFamily, wantName: prompts.ReaderFamilyReceiptKind.Pattern},
-		{ref: "mints." + firstEvidenceKind, wantOK: true, wantKind: prompts.ReaderBindingFamily, wantName: prompts.ReaderFamilyMints.Pattern},
+		{ref: "session_mode", wantOK: true, wantKind: ReaderBindingScalar, wantName: "session_mode"},
+		{ref: "caps.vision", wantOK: true, wantKind: ReaderBindingScalar, wantName: "caps.vision"},
+		{ref: "profile_has_" + firstTool, wantOK: true, wantKind: ReaderBindingFamily, wantName: ReaderFamilyProfileHas.Pattern},
+		{ref: "can_run.git", wantOK: true, wantKind: ReaderBindingFamily, wantName: ReaderFamilyCanRun.Pattern},
+		{ref: "can_run", wantOK: true, wantKind: ReaderBindingFamily, wantName: ReaderFamilyCanRun.Pattern},
+		{ref: "receipt_kind." + firstReceiptTool, wantOK: true, wantKind: ReaderBindingFamily, wantName: ReaderFamilyReceiptKind.Pattern},
+		{ref: "mints." + firstEvidenceKind, wantOK: true, wantKind: ReaderBindingFamily, wantName: ReaderFamilyMints.Pattern},
 		{ref: "profile_has_not_a_real_tool_xyz", wantOK: false},
 		{ref: "", wantOK: false},
 	}
@@ -45,17 +46,17 @@ func TestResolveReferenceAndIndexReaderFactConsumers(t *testing.T) {
 		}
 	}
 
-	if _, err := prompts.IndexReaderFactConsumers(nil); err == nil {
+	if _, err := IndexReaderFactConsumers(nil); err == nil {
 		t.Fatal("expected error for nil effective catalog")
 	}
 
-	idx1, err := prompts.IndexReaderFactConsumers(eff)
+	idx1, err := IndexReaderFactConsumers(eff)
 	testutil.FailErr(t, "IndexReaderFactConsumers #1", err)
-	idx2, err := prompts.IndexReaderFactConsumers(eff)
+	idx2, err := IndexReaderFactConsumers(eff)
 	testutil.FailErr(t, "IndexReaderFactConsumers #2", err)
 
-	if len(idx1.Scalars) == 0 || len(idx1.Families) == 0 {
-		t.Fatalf("expected non-empty scalar (%d) and family (%d) consumer indices", len(idx1.Scalars), len(idx1.Families))
+	if len(idx1.Scalars) == 0 || len(idx1.Families) == 0 || len(idx1.Raw) == 0 {
+		t.Fatalf("expected non-empty scalar (%d), family (%d), and raw (%d) consumer indices", len(idx1.Scalars), len(idx1.Families), len(idx1.Raw))
 	}
 	for name, c1 := range idx1.Scalars {
 		if !slices.Equal(c1, idx2.Scalars[name]) {
@@ -67,11 +68,89 @@ func TestResolveReferenceAndIndexReaderFactConsumers(t *testing.T) {
 			t.Fatalf("non-deterministic family consumers for %s", pat)
 		}
 	}
-	if len(idx1.ConsumersForScalar("has_git")) == 0 {
-		t.Fatal("expected shipped template consumers for has_git")
+	if len(idx1.ConsumersForScalar("has_git")) == 0 || !idx1.HasDeclaredScalar("has_git") {
+		t.Fatal("expected shipped template consumers and declared scalar marker for has_git")
 	}
-	if len(idx1.ConsumersForFamily(prompts.ReaderFamilyProfileHas.Pattern)) == 0 {
+	if idx1.HasDeclaredScalar("unrelated_local_var") {
+		t.Fatal("unrelated_local_var unexpectedly marked as declared Reader scalar")
+	}
+	if len(idx1.ConsumersForFamily(ReaderFamilyProfileHas.Pattern)) == 0 {
 		t.Fatal("expected shipped template consumers for profile_has_{tool}")
+	}
+
+	// Raw references are captured before declared-only filtering.
+	cloned := *eff
+	cloned.Loaded = make(map[string]extpacks.UnitEffective, len(eff.Loaded)+1)
+	for k, v := range eff.Loaded {
+		cloned.Loaded[k] = v
+	}
+	cloned.Loaded["agents/prompts/raw_probe.md"] = extpacks.UnitEffective{
+		WinnerPackID: "painted-wolf/platform",
+		Content:      []byte("{{ paintedwolf.hunk_count }} {{ unrelated_local_var }}"),
+	}
+	probeIdx, err := IndexReaderFactConsumers(&cloned)
+	testutil.FailErr(t, "IndexReaderFactConsumers with raw probe", err)
+	if !slices.Contains(probeIdx.RawConsumersFor("paintedwolf.hunk_count"), "agents/prompts/raw_probe.md") {
+		t.Fatalf("RawConsumersFor(paintedwolf.hunk_count) = %v, want raw_probe.md", probeIdx.RawConsumersFor("paintedwolf.hunk_count"))
+	}
+	if !slices.Contains(probeIdx.RawConsumersFor("unrelated_local_var"), "agents/prompts/raw_probe.md") {
+		t.Fatalf("RawConsumersFor(unrelated_local_var) = %v, want raw_probe.md", probeIdx.RawConsumersFor("unrelated_local_var"))
+	}
+	if probeIdx.HasDeclaredScalar("unrelated_local_var") {
+		t.Fatal("unrelated_local_var should remain undeclared")
+	}
+}
+
+func TestIndexReaderFactConsumersFailsOnMissingSkillResource(t *testing.T) {
+	basePacks, err := extpacks.DiscoverStockContent()
+	testutil.FailErr(t, "DiscoverStockContent", err)
+
+	tmpDir := t.TempDir()
+	skillDir := filepath.Join(tmpDir, "skills", "probe-skill")
+	refDir := filepath.Join(skillDir, "references")
+	testutil.FailErr(t, "mkdir skill references", os.MkdirAll(refDir, 0o755))
+	skillMD := "---\nname: probe-skill\ndescription: Probe skill\n---\nbody\n"
+	testutil.FailErr(t, "write SKILL.md", os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(skillMD), 0o600))
+	resPath := filepath.Join(refDir, "extra.md")
+	testutil.FailErr(t, "write references/extra.md", os.WriteFile(resPath, []byte("{{ has_git }}\n"), 0o600))
+
+	// Attach the on-disk skill unit to the existing painted-wolf/platform stock pack.
+	packs := make([]extpacks.PackContent, len(basePacks))
+	copy(packs, basePacks)
+	attached := false
+	for i := range packs {
+		if packs[i].Manifest.ID == "painted-wolf/platform" {
+			packs[i].Units = append(append([]extpacks.InventoriedUnit(nil), packs[i].Units...), extpacks.InventoriedUnit{
+				ID:      "skills/probe-skill",
+				Kind:    "skills",
+				Path:    extpacks.OnDisk(filepath.Join(skillDir, "SKILL.md")),
+				Content: []byte(skillMD),
+			})
+			attached = true
+			break
+		}
+	}
+	if !attached {
+		t.Fatal("painted-wolf/platform stock pack not found")
+	}
+	eff := extpacks.Resolve(context.Background(), extpacks.ResolveInput{
+		Packs:   packs,
+		Desired: extpacks.EmptyDesired(),
+	})
+
+	// Positive control: references/extra.md is discovered and indexed before removal.
+	idx, err := IndexReaderFactConsumers(eff)
+	testutil.FailErr(t, "IndexReaderFactConsumers with readable resource", err)
+	if !slices.Contains(idx.ConsumersForScalar("has_git"), "skills/probe-skill/references/extra.md") {
+		t.Fatalf("expected skills/probe-skill/references/extra.md in has_git consumers, got %v", idx.ConsumersForScalar("has_git"))
+	}
+
+	// Deterministic failure control: inventory the loaded skill, remove references/extra.md,
+	// and verify the shared stock-skill indexing helper fails instead of skipping the missing file.
+	loadedSkills, _ := extpacks.LoadEffectiveSkills(eff)
+	testutil.FailErr(t, "remove references/extra.md", os.Remove(resPath))
+	if err := indexStockSkillConsumers(eff, loadedSkills, func(string, string) {}); err == nil {
+		t.Fatal("expected indexStockSkillConsumers to fail when an inventoried stock skill resource is missing")
 	}
 }
 

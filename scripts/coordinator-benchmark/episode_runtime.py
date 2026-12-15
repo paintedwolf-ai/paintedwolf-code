@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 import traceback
-from progress import EXIT_BY_INTERRUPTION, cleanup_confirmed, save, timestamp
+from progress import failure_receipt, EXIT_BY_INTERRUPTION, cleanup_confirmed, save, timestamp
 from local_runtime import stop_process
 from recovery import infrastructure_recovery, recovery_delay
 
@@ -28,8 +28,8 @@ def retained_retry(directory, attempt, result):
     if not path.exists():
         number = len(list(directory.glob('attempt-*'))) - 1
         interrupted = result['kind'] == 'interrupted'
-        save(path, {'action':'retry', 'failure':{
-            'kind':'harness', 'code':'retained_processing_interrupted' if interrupted else 'retained_processing_failed', 'retryable':True},
+        save(path, {'action':'retry', 'failure': failure_receipt(
+            'harness', 'retained_processing_interrupted' if interrupted else 'retained_processing_failed', retryable=True),
             'exit':result, 'retry_at':time.time() + recovery_delay(number)})
     recovery = infrastructure_recovery(directory)
     if recovery['exhausted']:

@@ -21,9 +21,22 @@ import (
 	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
-var validCalendarWeekdays = map[string]bool{
-	"monday": true, "tuesday": true, "wednesday": true, "thursday": true,
-	"friday": true, "saturday": true, "sunday": true,
+const (
+	calendarEveryDay = "every_day"
+	calendarWeekdays = "weekdays"
+)
+
+func calendarDayGroup(day string) bool {
+	return day == calendarEveryDay || day == calendarWeekdays
+}
+
+func calendarWeekday(day string) bool {
+	for weekday := time.Sunday; weekday <= time.Saturday; weekday++ {
+		if day == strings.ToLower(weekday.String()) {
+			return true
+		}
+	}
+	return false
 }
 
 func invalidField(field, msg string) error {
@@ -431,13 +444,13 @@ func parseCalendarDays(field string, raw any) ([]string, error) {
 		if !ok || d == "" {
 			return nil, invalidField(field, "each day must be a string")
 		}
-		if d == "every_day" || d == "weekdays" {
+		if calendarDayGroup(d) {
 			if len(items) != 1 {
 				return nil, invalidField(field, d+" cannot be combined with other day entries")
 			}
 			return []string{d}, nil
 		}
-		if !validCalendarWeekdays[d] {
+		if !calendarWeekday(d) {
 			return nil, invalidField(field, fmt.Sprintf("invalid weekday %q", d))
 		}
 		if seen[d] {

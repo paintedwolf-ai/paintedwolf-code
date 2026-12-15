@@ -133,11 +133,11 @@ components:
           x-go-name: "UiVisibility"
           $ref: "#/components/schemas/ToolResultUiVisibility"
           description: >
-            Quiet-chrome for Den verbose prefs. The host stamps the visibility
-            the raised code's category, severity and emit channel declare in
-            the policy vocabulary, or its approval outcome declares; a result
-            with no code is `normal`. `benign` hides unless verbose; `normal`
-            stays visible (worker_dispatch, SPEC_POSTURE, …).
+            Quiet-chrome for Den verbose prefs. Host stamps from the policy
+            registry (`guard:` emit, advisory/informational/expected_behavior
+            categories, info|warning severity) or a structured reject `code` with
+            no registry row. `benign` hides unless verbose; `normal` stays
+            visible (worker_dispatch, SPEC_POSTURE, …).
         dispatch:
           x-go-pointer: true
           $ref: "#/components/schemas/WorkerDispatch"
@@ -275,17 +275,17 @@ components:
         owner:
           type: string
         lifecycle:
-          x-go-type: "string"
-          $ref: "#/components/schemas/InvocationLifecycle"
+          type: string
+          enum: [read_only, db_transaction, journaled_mutation, durable_job, effect_attempt, ephemeral_control]
         reversibility:
-          x-go-type: "string"
-          $ref: "#/components/schemas/InvocationReversibility"
+          type: string
+          enum: [reversible, recoverable, irreversible]
         evidence_policy:
-          x-go-type: "string"
-          $ref: "#/components/schemas/InvocationEvidencePolicy"
+          type: string
+          enum: [result, commit, journal, job, attempt, control]
         recovery_policy:
-          x-go-type: "string"
-          $ref: "#/components/schemas/InvocationRecoveryPolicy"
+          type: string
+          enum: [none, owner, journal, resume, abandon]
         status:
           $ref: "#/components/schemas/InvocationStatus"
         invoked:
@@ -467,14 +467,6 @@ components:
             `wait %1`). Present only with state parked.
     InvocationStatus:
       $ref: ../invocation-status.generated.yaml#/components/schemas/InvocationStatus
-    InvocationLifecycle:
-      $ref: ../invocation-lifecycle.generated.yaml#/components/schemas/InvocationLifecycle
-    InvocationReversibility:
-      $ref: ../invocation-reversibility.generated.yaml#/components/schemas/InvocationReversibility
-    InvocationEvidencePolicy:
-      $ref: ../invocation-evidence-policy.generated.yaml#/components/schemas/InvocationEvidencePolicy
-    InvocationRecoveryPolicy:
-      $ref: ../invocation-recovery-policy.generated.yaml#/components/schemas/InvocationRecoveryPolicy
     SourceVerdict:
       $ref: ../source-verdict.generated.yaml#/components/schemas/SourceVerdict
     InvocationReceiptList:

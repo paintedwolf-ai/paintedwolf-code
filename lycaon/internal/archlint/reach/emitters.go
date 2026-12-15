@@ -16,9 +16,11 @@ import (
 
 // archlint.Finding kinds for declarations nothing in the product emits.
 const (
-	KindUnemittedCode  = "unemitted-code"
-	KindUnproducedFact = "unproduced-fact"
-	KindUnfiredAnchor  = "unfired-anchor"
+	KindUnemittedCode             = "unemitted-code"
+	KindUnproducedFact            = "unproduced-fact"
+	KindUnfiredAnchor             = "unfired-anchor"
+	KindRetainedCompatibilityFact = "retained-compatibility-fact"
+	KindInvalidCompatibilityFact  = "invalid-compatibility-fact"
 )
 
 // rejectionCodeFact is the fact a policy reads when it only presents a
@@ -48,8 +50,16 @@ type Emitters struct {
 	Plumbing []string
 	derived  []string
 	codes    map[string]declaredCode
-	facts    map[string]string
+	facts    map[string]declaredFact
 	anchors  map[string]string
+}
+
+type declaredFact struct {
+	pos               string
+	diagnostic        bool
+	compatibilityOnly bool
+	reviewDetail      string
+	toolProperty      string
 }
 
 type declaredCode struct {
@@ -64,7 +74,7 @@ type declaredCode struct {
 
 // LoadEmitters reads the declarations a spec names under repoRoot.
 func LoadEmitters(repoRoot string, spec EmitterSpec) (*Emitters, error) {
-	e := &Emitters{Plumbing: spec.Plumbing, derived: spec.Derived, codes: map[string]declaredCode{}, facts: map[string]string{}, anchors: map[string]string{}}
+	e := &Emitters{Plumbing: spec.Plumbing, derived: spec.Derived, codes: map[string]declaredCode{}, facts: map[string]declaredFact{}, anchors: map[string]string{}}
 	if err := e.loadRegistry(repoRoot, spec.Registry); err != nil {
 		return nil, err
 	}
@@ -227,14 +237,24 @@ func (e *Emitters) loadFacts(root, rel string) error {
 	}
 	var profile struct {
 		Facts []struct {
-			Name string `yaml:"name"`
+			Name              string `yaml:"name"`
+			Diagnostic        bool   `yaml:"diagnostic"`
+			CompatibilityOnly bool   `yaml:"compatibility_only"`
+			ReviewDetail      string `yaml:"review_detail"`
+			ToolProperty      string `yaml:"tool_property"`
 		} `yaml:"host_facts"`
 	}
 	if err := yaml.Unmarshal(raw, &profile); err != nil {
 		return fmt.Errorf("%s: %w", rel, err)
 	}
 	for _, fact := range profile.Facts {
-		e.facts[fact.Name] = rel
+		e.facts[fact.Name] = declaredFact{
+			pos:               rel,
+			diagnostic:        fact.Diagnostic,
+			compatibilityOnly: fact.CompatibilityOnly,
+			reviewDetail:      fact.ReviewDetail,
+			toolProperty:      fact.ToolProperty,
+		}
 	}
 	if len(e.facts) == 0 {
 		return fmt.Errorf("%s declares no host facts", rel)
@@ -295,9 +315,15 @@ func (e *Emitters) findings(passes []*pass) []archlint.Finding {
 		}
 	}
 	for _, name := range sortedKeys(e.facts) {
+		decl := e.facts[name]
 		bare := strings.TrimPrefix(name, factNamespace)
-		if !flows[name] && !flows[bare] && !produced[name] && !produced[bare] && !inFamily(name, families) {
-			out = append(out, archlint.Finding{Kind: KindUnproducedFact, Key: name, Pos: e.facts[name],
+		isProduced := flows[name] || flows[bare] || produced[name] || produced[bare] || inFamily(name, families)
+		if decl.compatibilityOnly {
+			out = append(out, judgeCompatibilityFact(name, decl, isProduced))
+			continue
+		}
+		if !isProduced {
+			out = append(out, archlint.Finding{Kind: KindUnproducedFact, Key: name, Pos: decl.pos,
 				Message: "host fact " + name + " is declared but the product never produces it"})
 		}
 	}
@@ -310,6 +336,31 @@ func (e *Emitters) findings(passes []*pass) []archlint.Finding {
 			Message: "code " + code + " is registered but the product never emits it"})
 	}
 	return out
+}
+
+func judgeCompatibilityFact(name string, decl declaredFact, isProduced bool) archlint.Finding {
+	if !decl.diagnostic || decl.reviewDetail != "" || decl.toolProperty != "" {
+		return archlint.Finding{
+			Kind:    KindInvalidCompatibilityFact,
+			Key:     name,
+			Pos:     decl.pos,
+			Message: "host fact " + name + " marks compatibility_only without diagnostic-only classification",
+		}
+	}
+	if isProduced {
+		return archlint.Finding{
+			Kind:    KindInvalidCompatibilityFact,
+			Key:     name,
+			Pos:     decl.pos,
+			Message: "host fact " + name + " marks compatibility_only but the product produces it",
+		}
+	}
+	return archlint.Finding{
+		Kind:    KindRetainedCompatibilityFact,
+		Key:     name,
+		Pos:     decl.pos,
+		Message: "host fact " + name + " is retained for release compatibility only (unproduced diagnostic)",
+	}
 }
 
 func inFamily(name string, families []string) bool {

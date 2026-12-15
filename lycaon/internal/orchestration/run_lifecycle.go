@@ -34,10 +34,7 @@ func (o *OrchestratorImpl) Cancel(ctx context.Context, runID string, reason Term
 			return err
 		}
 		if run != nil {
-			phase, terminal, err := workflowStatusPhase(run)
-			if err != nil {
-				return err
-			}
+			phase, terminal := workflowStatusPhase(run)
 			o.mu.Lock()
 			state.phase = phase
 			if terminal {
@@ -99,13 +96,12 @@ func (o *OrchestratorImpl) abortRunBatch(ctx context.Context, state *runState, b
 	return nil
 }
 
-func workflowStatusPhase(run *api.WorkflowRun) (phase string, terminal bool, err error) {
-	switch {
-	case run.Status.IsTerminal():
-		return string(run.Status), true, nil
-	case run.Status.IsActive():
-		return run.CurrentPhase, false, nil
-	default:
-		return "", false, fmt.Errorf("orchestration: unknown workflow run status %q", run.Status)
+func workflowStatusPhase(run *api.WorkflowRun) (phase string, terminal bool) {
+	switch run.Status {
+	case api.WorkflowRunStatusComplete, api.WorkflowRunStatusFailed, api.WorkflowRunStatusCanceled, api.WorkflowRunStatusInterrupted:
+		return string(run.Status), true
+	case api.WorkflowRunStatusRunning, api.WorkflowRunStatusPaused, api.WorkflowRunStatusPausedOnChild:
+		return run.CurrentPhase, false
 	}
+	return run.CurrentPhase, false
 }

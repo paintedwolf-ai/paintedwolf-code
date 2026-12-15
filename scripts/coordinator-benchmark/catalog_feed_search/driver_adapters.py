@@ -375,14 +375,27 @@ def map_replace_apply_to_answer(
     )
 
 
+def refusal_code(value: object) -> str | None:
+    return value if isinstance(value, str) and value and value == value.strip() else None
+
+
+def explicit_refusal(result: dict[str, object], *, include_nested: bool = False) -> str | None:
+    """Read only the structured D1 fields, in transport precedence order."""
+    for key in ("rejection_code", "code", "error_code"):
+        if result.get(key):
+            return refusal_code(result[key])
+    if include_nested:
+        for key in ("rejection", "error"):
+            record = result.get(key)
+            if isinstance(record, dict) and record.get("code"):
+                return refusal_code(record["code"])
+    return None
+
+
 def map_agent_tool_result(tool_name: str, raw_result: dict[str, object]) -> AgentDiscoveryObservation:
     """Capture model-facing tool result, generation/coverage facts, and rejection code."""
     ok = bool(raw_result.get("ok", True)) and not bool(raw_result.get("error"))
-    rejection_code = None
-    for field_name in ("rejection_code", "code", "error_code"):
-        if raw_result.get(field_name):
-            rejection_code = str(raw_result[field_name])
-            break
+    rejection_code = explicit_refusal(raw_result)
     gen_id = str(raw_result["generation_id"]) if raw_result.get("generation_id") else None
     fresh_val = raw_result.get("fresh")
     fresh = bool(fresh_val) if fresh_val is not None else None

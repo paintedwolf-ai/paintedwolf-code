@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 
+from .records import clipboard_unavailable, node_observation
 from .app import InstalledApp, session_environment
 from .desktop_ui import (
     ONBOARDING_LAYOUT, ONBOARDING_SKIP, ONBOARDING_STEPS, DesktopUI,
@@ -647,11 +648,7 @@ def execute_primary_selection(binding: dict, root: Path) -> dict:
             "primary-selection",
             root,
             "unverified",
-            {
-                "reason": "installed-desktop-primary-selection-tools-unavailable",
-                "xclip_present": bool(xclip_bin),
-                "xdotool_present": bool(xdotool_bin),
-            },
+            clipboard_unavailable("installed-desktop-primary-selection-tools-unavailable", xclip_bin, xdotool_bin),
         )
 
     clip_marker = f"pw-clipboard-keep-{secrets.token_hex(6)}"
@@ -676,11 +673,7 @@ def execute_primary_selection(binding: dict, root: Path) -> dict:
             with DesktopUI(app) as ui:
                 observations["onboarding_dismissed"] = _dismiss_onboarding_if_present(ui)
                 identity, composer = _find_installed_composer(ui)
-                observations["composer"] = {
-                    "pid": identity.get("pid"),
-                    "role": int(composer.getRole()),
-                    "name": composer.name or "",
-                }
+                observations["composer"] = node_observation(identity.get("pid"), int(composer.getRole()), composer.name or "")
                 focused = _focus_composer(composer)
                 observations["composer_focused"] = bool(focused)
                 if focused is False:

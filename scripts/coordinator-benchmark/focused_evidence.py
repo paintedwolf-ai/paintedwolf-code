@@ -16,7 +16,7 @@ import vocab_catalog
 
 SANDBOX_CASES = frozenset({'approve_read', 'deny_read', 'loopback', 'deny_loopback'})
 WORKER_TERMINAL_STATUSES = vocab_catalog.worker_terminal_statuses()
-RESOLVED_MERGE_STATUSES = frozenset({None, '', 'merged', 'rejected', 'aborted'})
+RESOLVED_MERGE_STATUSES = ledger.DISCHARGED_OVERLAYS | {None, ''}
 
 HANDLE_TAG = re.compile(r'^\[(?:[a-zA-Z0-9_-]+:)*[a-z_]+#[1-9][0-9]*\]\n?')
 
@@ -85,7 +85,7 @@ def returned_worker_checks(capture, case, spec, outcomes=None):
     by_label = {p.get('label'): p for p in prepared}
     if set(by_label) != set(labels):
         raise ValueError('prepared worker labels differ from the fixture')
-    if outcomes and (not set(outcomes) <= set(labels) or any(value not in {'merged', 'rejected'} for value in outcomes.values())):
+    if outcomes and (not set(outcomes) <= set(labels) or any(value not in ledger.OVERLAY_DECISIONS for value in outcomes.values())):
         raise ValueError('worker dispositions must name declared overlays and supported outcomes')
     checks = []
     db=read(capture,case['session_id'])

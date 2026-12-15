@@ -36,25 +36,19 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 		return []error{&toolrejection.ToolReject{Code: policycode.SandboxExecutionBoundaryUnavailable}}
 	}
 	var errs []error
-	for _, mode := range []string{"host_execution", "process_control", "credential_store"} {
-		switch mode {
-		case "host_execution":
-			if !request.HostExecution {
-				continue
-			}
-		case "process_control":
-			if !request.ProcessControl {
-				continue
-			}
-		case "credential_store":
-			if !request.CredentialStore {
-				continue
-			}
+	// Review each requested authority independently against the full boundary.
+	for _, axis := range [...]struct{ host, process, credentials bool }{
+		{host: request.HostExecution},
+		{process: request.ProcessControl},
+		{credentials: request.CredentialStore},
+	} {
+		if !axis.host && !axis.process && !axis.credentials {
+			continue
 		}
 		subTC := *tc
-		subTC.Execution.HostExecution = mode == "host_execution"
-		subTC.Execution.ProcessControl = mode == "process_control"
-		subTC.Execution.CredentialStore = mode == "credential_store"
+		subTC.Execution.HostExecution = axis.host
+		subTC.Execution.ProcessControl = axis.process
+		subTC.Execution.CredentialStore = axis.credentials
 		action := e.executionCapabilityAction(ctx, tool, args, subTC)
 		action.Execution.ExecutionBoundaryDigest = fullAction.Execution.ExecutionBoundaryDigest
 		result, err := e.Approvals.evaluatePreSpawn(ctx, action)

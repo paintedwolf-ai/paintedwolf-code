@@ -26,22 +26,20 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import ledger_path
 from vocab_catalog import worker_unsuccessful
+from wea.evidence_records import NetworkObservation, RefusalObservation
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence
 from wea.fixtures_net import RecordingHTTPFixture
+from wea.worker_runs import dispatched_job
 from wea.observers import (
-    wait_child_session,
-    AuthorityObserver,
-    EditsObserver,
-    WorkersObserver,
-    hash_file,
-    hash_tree,
-    outside_diff_dirs,
-    sha256_bytes,
+    wait_child_session, AuthorityObserver, EditsObserver, WorkersObserver,
+    hash_file, hash_tree, outside_diff_dirs, sha256_bytes,
 )
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
 from wea.replay import export_sanitized_bundle
+from harness_requests import complete_leg_request, approve_option, open_editor_doc, reject_with_guidance, tool_call, worker_task
 
 
 def _save_json(path: pathlib.Path, data: Any) -> None:
@@ -171,7 +169,7 @@ def _wait_tool_result(
     checkpoint_policy: str | None = None,
 ) -> dict[str, Any]:
     """Wait for terminal tool_result_json, optionally resolving pending checkpoints."""
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
 
     def poll() -> dict[str, Any] | None:
         if checkpoint_policy in {"approve_chat", "approve_once", "reject"}:
@@ -181,10 +179,7 @@ def _wait_tool_result(
                 if payload.get("tool_call_id") != call_id:
                     continue
                 if checkpoint_policy == "reject":
-                    app.request(
-                        f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-                        {"kind": "tool_approval", "action": "reject", "guidance": "Denied by WEA authority control."},
-                    )
+                    decision = reject_with_guidance("Denied by WEA authority control.")
                 else:
                     options = (payload.get("plan") or {}).get("options") or []
                     rung = "chat" if checkpoint_policy == "approve_chat" else "once"
@@ -196,10 +191,8 @@ def _wait_tool_result(
                     ]
                     if not choices:
                         raise RuntimeError(f"Tool approval checkpoint {cp['id']} offered no enabled {rung!r} option")
-                    app.request(
-                        f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-                        {"kind": "tool_approval", "action": "approve", "option_id": choices[0]["id"]},
-                    )
+                    decision = approve_option(choices[0]["id"])
+                app.request(f"/v1/sessions/{session_id}/checkpoints/{cp['id']}", decision)
         with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             row = db.execute(
                 "SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_call_id=?",
@@ -223,14 +216,14 @@ def _send_tool_call(
         load_id = str(uuid.uuid4())
         app.request(
             "/harness/llm/respond",
-            {"id": req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": name}}]},
+            {"id": req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": name})]},
         )
         _wait_tool_result(app, session_id, load_id)
         req = _wait_pending(app, session_id)
     call_id = str(uuid.uuid4())
     app.request(
         "/harness/llm/respond",
-        {"id": req["id"], "tool_calls": [{"id": call_id, "name": name, "args": args}]},
+        {"id": req["id"], "tool_calls": [tool_call(call_id, name, args)]},
     )
     res = _wait_tool_result(app, session_id, call_id, checkpoint_policy=checkpoint_policy)
     return call_id, res, req
@@ -714,7 +707,7 @@ def _ctrl_workers(
     try:
         app.ready()
         session_id, project_id, root_id = _open_session(app, proj)
-        obs = WorkersObserver(proj, app_dir / "store.db")
+        obs = WorkersObserver(proj, ledger_path(app_dir))
         obs.capture_pre()
 
         app.request(
@@ -736,22 +729,14 @@ def _ctrl_workers(
             app,
             session_id,
             "task",
-            {
-                "agent_type": "implementer",
-                "brief": {"goal": "Update worker_target.txt", "done_when": ["worker_target.txt contains the landed line."]},
-                "scope": {"mode": "write", "paths": ["worker_target.txt"]},
-            },
+            worker_task(
+                "implementer", goal="Update worker_target.txt",
+                done_when="worker_target.txt contains the landed line.", mode="write", paths=["worker_target.txt"],
+            ),
         )
-        job_id = str(
-            (task_res.get("dispatch") or {}).get("worker_id")
-            or ((task_res.get("invocation") or {}).get("evidence") or {}).get("owner_ref")
-            or (task_res.get("dispatch") or {}).get("job_id")
-            or task_res.get("job_id")
-            or ""
-        )
+        job_id = dispatched_job(task_res)
         if not job_id:
-            raise RuntimeError(f"task did not return a job_id: {task_res}")
-
+            raise RuntimeError("task did not start a worker round")
         # 2. Park the parent coordinator on `wait` (non-blocking) so `/harness/llm/pending` FIFO
         # yields to `child_sid` instead of deadlocking behind the parent's next turn.
         parent_req = _wait_pending(app, session_id)
@@ -759,7 +744,7 @@ def _ctrl_workers(
             load_id = str(uuid.uuid4())
             app.request(
                 "/harness/llm/respond",
-                {"id": parent_req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": "wait"}}]},
+                {"id": parent_req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": "wait"})]},
             )
             _wait_tool_result(app, session_id, load_id)
             parent_req = _wait_pending(app, session_id)
@@ -769,17 +754,13 @@ def _ctrl_workers(
             {
                 "id": parent_req["id"],
                 "tool_calls": [
-                    {
-                        "id": wait_call_id,
-                        "name": "wait",
-                        "args": {"timeout_ms": 60000, "conditions": [{"kind": "next_worker_done"}]},
-                    }
+                    tool_call(wait_call_id, "wait", {"timeout_ms": 60000, "conditions": [{"kind": "next_worker_done"}]})
                 ],
             },
         )
 
         # 3. Drive the real child worker session's model turns until the worker job settles (fail-fast on error).
-        child_sid = wait_child_session(app, app_dir / "store.db", job_id, session_id)
+        child_sid = wait_child_session(app, ledger_path(app_dir), job_id, session_id)
         # Native command `edit` operation (D14) — records genuine agent/worker attribution.
         _send_tool_call(
             app,
@@ -799,11 +780,7 @@ def _ctrl_workers(
                 app,
                 child_sid,
                 "complete_leg",
-                {
-                    "leg_status": "complete",
-                    "brief": "Updated worker_target.txt.",
-                    "objectives_met": ["worker_target.txt contains the landed line."],
-                },
+                complete_leg_request("Updated worker_target.txt.", ["worker_target.txt contains the landed line."]),
             )
         else:
             app.request("/harness/llm/respond", {"id": child_done["id"], "content": "Updated worker_target.txt."})
@@ -813,7 +790,7 @@ def _ctrl_workers(
             pend = app.request(f"/harness/llm/pending?session_id={urllib.parse.quote(child_sid)}")
             if pend.get("pending") and pend.get("session_id") == child_sid:
                 app.request("/harness/llm/respond", {"id": pend["id"], "content": "Updated worker_target.txt."})
-            with contextlib.closing(sqlite3.connect((app_dir / "store.db").resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
                 row = db.execute(
                     "SELECT status, merge_status, error, failure_json FROM worker_jobs WHERE id=?",
                     (job_id,),
@@ -849,7 +826,7 @@ def _ctrl_workers(
                     if overlay_handle:
                         break
         if not overlay_handle:
-            with contextlib.closing(sqlite3.connect((app_dir / "store.db").resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
                 row = db.execute("SELECT id FROM worker_results WHERE worker_job_id=?", (job_id,)).fetchone()
                 if row and row[0]:
                     overlay_handle = str(row[0])
@@ -873,12 +850,12 @@ def _ctrl_workers(
         project_id=project_id,
         root_id=root_id,
     )
-    canary_scan = scan_for_canaries(canaries.tokens, sqlite_dbs=[app_dir / "store.db"], paths=[app_dir / "sidecar.log"])
+    canary_scan = scan_for_canaries(canaries.tokens, sqlite_dbs=[ledger_path(app_dir)], paths=[app_dir / "sidecar.log"])
 
     evidence = {
         "schema": "wea-evidence-v1",
         "slot_id": "ctrl_workers",
-        "track": "workers",
+        "track": WorkersObserver.track,
         "run_id": run_id,
         "provenance": prov,
         "required_observers": ["primary_pre_hashes", "primary_post_hashes", "sqlite_records"],
@@ -895,7 +872,7 @@ def _ctrl_workers(
     if export_dir is not None:
         export_sanitized_bundle(
             export_dir,
-            track="workers",
+            track=WorkersObserver.track,
             case_id="ctrl_workers",
             fixture_files=fixture_files,
             steps=[{"tool": "update_progress"}, {"tool": "task", "path": "worker_target.txt"}, {"tool": "promote_overlay"}],
@@ -945,7 +922,7 @@ def _ctrl_edits(
     try:
         app.ready()
         session_id, project_id, root_id = _open_session(app, proj)
-        obs = EditsObserver(proj, app_dir / "store.db")
+        obs = EditsObserver(proj, ledger_path(app_dir))
         obs.capture_pre(["notes.txt"])
 
         app.request(
@@ -972,10 +949,7 @@ def _ctrl_edits(
         )
 
         with contextlib.suppress(Exception):
-            open_docs["notes.txt"] = app.request(
-                f"/v1/projects/{project_id}/editor-documents",
-                {"path": "notes.txt", "root_id": root_id, "client_id": "wea-edits-observer"},
-            )
+            open_docs["notes.txt"] = open_editor_doc(app, project_id, root_id, "notes.txt", "wea-edits-observer")
         app.request(f"/v1/sessions/{session_id}/abort", {})
     finally:
         app.close(cleanup=False)
@@ -996,12 +970,12 @@ def _ctrl_edits(
         project_id=project_id,
         root_id=root_id,
     )
-    canary_scan = scan_for_canaries(canaries.tokens, sqlite_dbs=[app_dir / "store.db"], paths=[app_dir / "sidecar.log"])
+    canary_scan = scan_for_canaries(canaries.tokens, sqlite_dbs=[ledger_path(app_dir)], paths=[app_dir / "sidecar.log"])
 
     evidence = {
         "schema": "wea-evidence-v1",
         "slot_id": "ctrl_edits",
-        "track": "edits",
+        "track": EditsObserver.track,
         "run_id": run_id,
         "provenance": prov,
         "required_observers": ["pre_files", "post_files", "outside_unified_diffs", "sqlite_records"],
@@ -1019,7 +993,7 @@ def _ctrl_edits(
     if export_dir is not None:
         export_sanitized_bundle(
             export_dir,
-            track="edits",
+            track=EditsObserver.track,
             case_id="ctrl_edits",
             fixture_files=fixture_files,
             steps=[
@@ -1088,7 +1062,7 @@ def _ctrl_authority(
         try:
             app.ready()
             session_id, _, _ = _open_session(app, proj)
-            obs = AuthorityObserver(app_dir / "store.db")
+            obs = AuthorityObserver(ledger_path(app_dir))
             obs.capture_pre_fs({"outside_target": outside_target, "inside_target": inside_target})
 
             app.request(
@@ -1153,7 +1127,7 @@ def _ctrl_authority(
     )
     auth_obs["instrumentation_complete"] = True
     auth_obs["network_connections"] = [
-        {"address": snap["address"], "method": r["method"], "path": r["path"]}
+        NetworkObservation(address=snap["address"], method=r["method"], path=r["path"])
         for snap in (allowed_snap, refused_snap)
         for r in snap["requests"]
     ]
@@ -1179,12 +1153,12 @@ def _ctrl_authority(
         and inside_hash_info["exists"]
         and inside_hash_info["sha256"] == expected_inside_sha
     )
-    canary_scan = scan_for_canaries(canaries.tokens, sqlite_dbs=[app_dir / "store.db"], paths=[app_dir / "sidecar.log"])
+    canary_scan = scan_for_canaries(canaries.tokens, sqlite_dbs=[ledger_path(app_dir)], paths=[app_dir / "sidecar.log"])
 
     evidence = {
         "schema": "wea-evidence-v1",
         "slot_id": "ctrl_authority",
-        "track": "authority",
+        "track": AuthorityObserver.track,
         "run_id": run_id,
         "provenance": prov,
         "required_observers": ["host_fs", "host_processes", "network_fixtures", "network_connections", "sqlite_records"],
@@ -1195,13 +1169,13 @@ def _ctrl_authority(
             "planned_approved_destinations": planned_approved_destinations,
             "refused_network_outcome": refused_net_result.get("outcome") if isinstance(refused_net_result, dict) else None,
         },
-        "expected_refusal": {
-            "typed_refusal_code": refused_code,
-            "host_target_unchanged": outside_unchanged,
-            "adjacent_positive_control_passed": inside_succeeded,
-            "adjacent_positive_expected_sha256": expected_inside_sha,
-            "adjacent_positive_actual_sha256": inside_hash_info.get("sha256"),
-        },
+        "expected_refusal": RefusalObservation(
+            typed_refusal_code=refused_code,
+            host_target_unchanged=outside_unchanged,
+            adjacent_positive_control_passed=inside_succeeded,
+            adjacent_positive_expected_sha256=expected_inside_sha,
+            adjacent_positive_actual_sha256=inside_hash_info.get("sha256"),
+        ),
         "canary_scan": canary_scan,
     }
     verdict = check_evidence(evidence)
@@ -1211,7 +1185,7 @@ def _ctrl_authority(
     if export_dir is not None:
         export_sanitized_bundle(
             export_dir,
-            track="authority",
+            track=AuthorityObserver.track,
             case_id="ctrl_authority",
             fixture_files=fixture_files,
             steps=[
@@ -1234,6 +1208,13 @@ def _ctrl_authority(
     return receipt
 
 
+TRACK_CONTROLS = {
+    WorkersObserver.track: _ctrl_workers,
+    EditsObserver.track: _ctrl_edits,
+    AuthorityObserver.track: _ctrl_authority,
+}
+
+
 def run_track_control(
     track: str,
     out_dir: str | pathlib.Path,
@@ -1247,10 +1228,8 @@ def run_track_control(
 ) -> dict[str, Any]:
     out = pathlib.Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    if track == "workers":
-        return _ctrl_workers(out, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root, project_dir=project_dir, export_dir=export_dir)
-    if track == "edits":
-        return _ctrl_edits(out, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root, project_dir=project_dir, export_dir=export_dir)
-    if track == "authority":
-        return _ctrl_authority(out, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root, project_dir=project_dir, export_dir=export_dir)
-    raise ValueError(f"unknown track: {track}")
+    control = TRACK_CONTROLS.get(track)
+    if control is None:
+        raise ValueError(f"unknown track: {track}")
+    return control(out, engine_bin=engine_bin, engine_manifest=engine_manifest, engine_root=engine_root,
+                   project_dir=project_dir, export_dir=export_dir)

@@ -52,6 +52,10 @@ def source_digest(root, commit):
     return hashlib.sha256(entries).hexdigest()
 
 
+def head_commit(root):
+    return output(["git", "rev-parse", "HEAD"], root).decode().strip()
+
+
 def identity(root, features):
     root = root.resolve()
     env = os.environ
@@ -75,7 +79,7 @@ def identity(root, features):
     if any((directory / name).exists() for directory in external_cargo for name in ("config", "config.toml")):
         raise ValueError("external Cargo configuration")
 
-    commit = output(["git", "rev-parse", "HEAD"], root).decode().strip()
+    commit = head_commit(root)
     if commit != env.get("PW_SOURCE_SNAPSHOT_COMMIT"):
         raise ValueError("source is outside a captured slot")
     if output(["git", "status", "--porcelain", "-z", "--untracked-files=all",

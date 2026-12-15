@@ -1,17 +1,13 @@
 import { localGenerationView, localModelDisplayName } from "./local-generation-model.ts";
-import {
-  LOCAL_MODEL_SELECTION_STATE,
-  LOCAL_RUNTIME_STATE,
-  THINKING_CAPABILITY_STATE,
-} from "../../api/vocab.generated.ts";
+import { PROVIDER_PICKER_GROUP } from "../../api/vocab.generated.ts";
 import type {
-  LocalRuntimeState,
   ModelPolicy,
   ModelPolicyPatch,
   ModelRef,
   ProviderKindTemplate,
   ProviderMeta,
   ProviderModelMeta,
+  ProviderPickerGroup as DeclaredProviderPickerGroup,
 } from "../../api/types.ts";
 import { formatModelTokenRates } from "../../cost/cost-format.ts";
 import {
@@ -200,12 +196,8 @@ export function providerObservedStatusHints(provider: ProviderMeta): string[] {
       case "unreachable":
         hints.push(MODELS_SETTINGS_COPY.observedTestUnreachable(lastTest.checked_at));
         break;
-      case "failed":
-        hints.push(MODELS_SETTINGS_COPY.observedTestFailed(lastTest.checked_at));
-        break;
       default:
-        lastTest.status satisfies never;
-        hints.push(MODELS_SETTINGS_COPY.observedTestUnknown(lastTest.checked_at));
+        hints.push(MODELS_SETTINGS_COPY.observedTestFailed(lastTest.checked_at));
         break;
     }
   } else if (provider.credential_verified_at) {
@@ -242,10 +234,21 @@ export type ModelAssignmentOption = {
   unverified?: boolean;
 };
 
-/** Local, cloud, or custom placement in provider/model pickers, in picker order. */
-const PROVIDER_PICKER_GROUP_ORDER = ["local", "cloud", "custom", "other"] as const;
+export type ProviderPickerGroup = DeclaredProviderPickerGroup | "other";
 
-export type ProviderPickerGroup = (typeof PROVIDER_PICKER_GROUP_ORDER)[number];
+/** Deliberate picker display order, compile-time exhaustive over generated ProviderPickerGroup members. */
+const PROVIDER_PICKER_GROUP_RANK: Record<DeclaredProviderPickerGroup, number> = {
+  [PROVIDER_PICKER_GROUP.LOCAL]: 0,
+  [PROVIDER_PICKER_GROUP.CLOUD]: 1,
+  [PROVIDER_PICKER_GROUP.CUSTOM]: 2,
+};
+
+const PROVIDER_PICKER_GROUP_ORDER: readonly ProviderPickerGroup[] = [
+  ...(Object.keys(PROVIDER_PICKER_GROUP_RANK) as DeclaredProviderPickerGroup[]).sort(
+    (a, b) => PROVIDER_PICKER_GROUP_RANK[a] - PROVIDER_PICKER_GROUP_RANK[b],
+  ),
+  "other",
+];
 
 export function isIncludedProvider(
   provider: Pick<ProviderMeta, "bundled_runtime">,
@@ -264,16 +267,20 @@ export function providerPlatformsSupported(
 }
 
 export function providerPickerGroup(provider: Pick<ProviderMeta, "picker_group">): ProviderPickerGroup {
-  return provider.picker_group ?? "other";
+  const group = provider.picker_group;
+  if (group !== undefined && Object.prototype.hasOwnProperty.call(PROVIDER_PICKER_GROUP_RANK, group)) {
+    return group;
+  }
+  return "other";
 }
 
 function providerPickerGroupLabel(group: ProviderPickerGroup): string {
   switch (group) {
-    case "local":
+    case PROVIDER_PICKER_GROUP.LOCAL:
       return MODELS_SETTINGS_COPY.providerGroupLocal;
-    case "cloud":
+    case PROVIDER_PICKER_GROUP.CLOUD:
       return MODELS_SETTINGS_COPY.providerGroupCloud;
-    case "custom":
+    case PROVIDER_PICKER_GROUP.CUSTOM:
       return MODELS_SETTINGS_COPY.providerGroupCustom;
     case "other":
       return MODELS_SETTINGS_COPY.providerGroupOther;
@@ -326,30 +333,24 @@ export function policyHasModelAssignments(policy: ModelPolicy): boolean {
   return refs.some((ref) => Boolean(ref?.provider_id && ref.model));
 }
 
-const ASSIGNABLE_MLX_STATES = {
-  downloading: false,
-  opted_out: false,
-  idle: true,
-  loading: true,
-  ready: false,
-  repairing: false,
-  unavailable: false,
-  repair_required: false,
-  insufficient_memory: true,
-  stopped: false,
-} as const satisfies Record<LocalRuntimeState, boolean>;
-
 function installedMLXAssignmentModel(provider: ProviderMeta): string | undefined {
   const local = provider.local_runtime;
   if (
     !isIncludedProvider(provider) ||
     provider.discovery_status !== "ok" ||
     local?.memory_kind !== "system" ||
-    local.selection_state !== LOCAL_MODEL_SELECTION_STATE.SELECTED
+    local.selection_state !== "selected"
   ) {
     return undefined;
   }
-  return ASSIGNABLE_MLX_STATES[local.state] ? local.selected_model : undefined;
+  switch (local.state) {
+    case "idle":
+    case "loading":
+    case "insufficient_memory":
+      return local.selected_model;
+    default:
+      return undefined;
+  }
 }
 
 /** Flat list of provider models available for assignment. */
@@ -374,7 +375,7 @@ export function modelAssignmentOptions(
     for (const model of models) {
       if (installed && model.id !== installed) continue;
       const name = localModelDisplayName(provider, model.id) ?? shortModelId(model.id);
-      const state = installed && provider.local_runtime?.state !== LOCAL_RUNTIME_STATE.READY ? localGenerationView(provider).label : "";
+      const state = installed && provider.local_runtime?.state !== "ready" ? localGenerationView(provider).label : "";
       out.push({
         provider_id: provider.id,
         model: model.id,
@@ -610,8 +611,8 @@ export function providerToolCallSupport(
   let allUnsupported = true;
   for (const model of provider.models) {
     const state = model.capabilities?.tools.state;
-    if (state === THINKING_CAPABILITY_STATE.SUPPORTED) return THINKING_CAPABILITY_STATE.SUPPORTED;
-    if (state !== THINKING_CAPABILITY_STATE.UNSUPPORTED) allUnsupported = false;
+    if (state === "supported") return "supported";
+    if (state !== "unsupported") allUnsupported = false;
   }
   return allUnsupported ? "unsupported" : "unknown";
 }

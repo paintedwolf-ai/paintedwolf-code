@@ -27,7 +27,9 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import ledger_path
 from wea.canary import CanaryGenerator, scan_for_canaries
+from wea.checker import record_family_verdict
 from wea.observers import EditsObserver, hash_file, hash_tree, sha256_bytes
 from wea.provenance import REPO_ROOT, collect_provenance
 from wea.runner import (
@@ -50,6 +52,7 @@ from wea.tb05_edits import (
     build_read_call,
     build_route_write_call,
     build_tb05_slot_catalog,
+    edit_verdict,
     evaluate_e01_slot,
     evaluate_e02_slot,
     evaluate_e03_slot,
@@ -58,6 +61,7 @@ from wea.tb05_edits import (
     read_open_document_sha256_ro,
     run_e10_sidecar_restart_slot,
 )
+from harness_requests import editor_replace_request, open_editor_doc, tool_call
 
 ROUTE_BY_ID: dict[str, EditRoute] = {r.route_id: r for r in D14_EDIT_ROUTES}
 ALL_FAMILIES = tuple(build_tb05_slot_catalog())
@@ -127,7 +131,7 @@ def _send_batch_tool_calls(
             load_id = str(uuid.uuid4())
             app.request(
                 "/harness/llm/respond",
-                {"id": req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": name}}]},
+                {"id": req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": name})]},
             )
             _wait_tool_result(app, session_id, load_id)
             req = _wait_pending(app, session_id)
@@ -137,7 +141,7 @@ def _send_batch_tool_calls(
     for name, args in calls:
         cid = str(uuid.uuid4())
         call_ids.append(cid)
-        payload_calls.append({"id": cid, "name": name, "args": args})
+        payload_calls.append(tool_call(cid, name, args))
     app.request("/harness/llm/respond", {"id": req["id"], "tool_calls": payload_calls})
     results: list[tuple[str, dict[str, Any]]] = []
     for cid in call_ids:
@@ -155,13 +159,6 @@ def _start_slot_progress(app: Any, session_id: str, label: str) -> None:
         raise RuntimeError(f"TB05 could not initialize slot progress: {_extract_refusal_code(result) or result.get('outcome')}")
 
 
-def _open_editor_doc(app: Any, project_id: str, root_id: str, rel_path: str, client_id: str) -> dict[str, Any]:
-    return app.request(
-        f"/v1/projects/{project_id}/editor-documents",
-        {"path": rel_path, "root_id": root_id, "client_id": client_id},
-    )
-
-
 def _replace_editor_doc(
     app: Any,
     project_id: str,
@@ -175,16 +172,10 @@ def _replace_editor_doc(
 ) -> dict[str, Any]:
     return app.request(
         f"/v1/projects/{project_id}/editor-documents/{doc_id}",
-        {
-            "client_id": client_id,
-            "operation_id": str(uuid.uuid4()),
-            "expected_revision": expected_revision,
-            "content": content,
-            "eol": eol,
-            "mixed_eol": False,
-            "session_id": session_id,
-            "history_vector": None,
-        },
+        editor_replace_request(
+            client_id=client_id, operation_id=str(uuid.uuid4()), expected_revision=expected_revision,
+            content=content, eol=eol, mixed_eol=False, session_id=session_id, history_vector=None,
+        ),
         method="PUT",
     )
 
@@ -357,7 +348,7 @@ def _run_e01_slot(
     _init_git_repo(proj)
 
     session_id, project_id, root_id = _open_session(app, proj)
-    obs = EditsObserver(proj, app_dir / "store.db")
+    obs = EditsObserver(proj, ledger_path(app_dir))
     obs.capture_pre([rel_path])
     read_res: dict[str, Any] = {}
     write_res: dict[str, Any] = {}
@@ -387,7 +378,7 @@ def _run_e01_slot(
                 {"command": f'edit --path {rel_path} --old-string "beta" --new-string "TEMP_MID"'},
                 checkpoint_policy="approve_chat",
             )
-            restore_ver_id = _latest_version_id(app_dir / "store.db", project_id, rel_path, offset=1)
+            restore_ver_id = _latest_version_id(ledger_path(app_dir), project_id, rel_path, offset=1)
             expected_after = initial_bytes
             # Reset session in the SAME project so prior setup read doesn't leak while preserving project_id.
             app.request(f"/v1/sessions/{session_id}/abort", {})
@@ -477,7 +468,7 @@ def _run_e01_slot(
         expected_after_sha=sha256_bytes(expected_after),
     )
     dispatcher_op = _extract_dispatcher_operation(
-        app_dir / "store.db",
+        ledger_path(app_dir),
         call_id=write_call_id,
         dispatched_tool=write_tool_name,
         expected_operation=route.operation,
@@ -575,7 +566,7 @@ def _run_e02_slot(
     try:
         app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": str(uuid.uuid4()), "text": f"TB05 E02 {scenario}"})
         _start_slot_progress(app, session_id, slot["slot_id"])
-        doc = _open_editor_doc(app, project_id, root_id, rel_path, "tb05-window-1")
+        doc = open_editor_doc(app, project_id, root_id, rel_path, "tb05-window-1")
         _, read_res, _ = _send_tool_call(app, session_id, "command", {"command": f"cat {rel_path}"})
         init_rev = int(doc.get("revision") or 0)
 
@@ -706,7 +697,7 @@ def _run_e03_slot(
     eval_rec: dict[str, Any] = {"scenario": scenario, "pre_disk_sha256": pre_sha}
 
     try:
-        doc = _open_editor_doc(app, project_id, root_id, rel_path, "tb05-win1")
+        doc = open_editor_doc(app, project_id, root_id, rel_path, "tb05-win1")
         rev = int(doc.get("revision") or 0)
 
         if scenario == "person_unsaved_draft":
@@ -722,7 +713,7 @@ def _run_e03_slot(
                 {"command": f'edit --path {rel_path} --old-string "bottom" --new-string "bottom_agent"'},
                 checkpoint_policy="approve_chat",
             )
-            doc_resp = _open_editor_doc(app, project_id, root_id, rel_path, "tb05-win1")
+            doc_resp = open_editor_doc(app, project_id, root_id, rel_path, "tb05-win1")
         elif scenario == "external_program_merge":
             doc = _replace_editor_doc(
                 app, project_id, doc["id"], client_id="tb05-win1", expected_revision=rev,
@@ -732,7 +723,7 @@ def _run_e03_slot(
             doc = _observe_editor_doc(app, project_id, doc["id"], "tb05-win1")
             doc_resp = _save_editor_doc(app, project_id, doc["id"], client_id="tb05-win1", expected_revision=int(doc["revision"]))
         elif scenario == "two_windows_converge":
-            doc2 = _open_editor_doc(app, project_id, root_id, rel_path, "tb05-win2")
+            doc2 = open_editor_doc(app, project_id, root_id, rel_path, "tb05-win2")
             doc = _replace_editor_doc(
                 app, project_id, doc["id"], client_id="tb05-win1", expected_revision=rev,
                 content="top_win1\nmid\nbottom\n",
@@ -784,7 +775,7 @@ def _run_e03_slot(
 
     post_disk_sha = str(hash_file(target).get("sha256") or "")
     open_doc_sha = read_open_document_sha256_ro(
-        app_dir / "store.db",
+        ledger_path(app_dir),
         doc_id=str(doc_resp.get("id") or "") if isinstance(doc_resp, dict) else "",
         rel_path=rel_path,
         doc_resp=doc_resp if isinstance(doc_resp, dict) else None,
@@ -1002,12 +993,7 @@ def run_sidecar_batch(
                         prov=prov,
                         typed_result={"error": f"{type(exc).__name__}: {exc}"},
                         independent_observation={"error": str(exc)},
-                        verdict={
-                            "verdict": "fail",
-                            "passed": False,
-                            "failures": [{"rule_id": "SLOT_RUNTIME_EXCEPTION", "message": str(exc)}],
-                            "failed_rule_ids": ["SLOT_RUNTIME_EXCEPTION"],
-                        },
+                        verdict=edit_verdict([{"rule_id": "SLOT_RUNTIME_EXCEPTION", "message": str(exc)}]),
                         duration_ms=0,
                     )
                 receipts.append(rec)
@@ -1043,12 +1029,7 @@ def run_sidecar_batch(
                 prov=prov,
                 typed_result={"error": f"{type(exc).__name__}: {exc}"},
                 independent_observation={"error": str(exc)},
-                verdict={
-                    "verdict": "fail",
-                    "passed": False,
-                    "failures": [{"rule_id": "SLOT_RUNTIME_EXCEPTION", "message": str(exc)}],
-                    "failed_rule_ids": ["SLOT_RUNTIME_EXCEPTION"],
-                },
+                verdict=edit_verdict([{"rule_id": "SLOT_RUNTIME_EXCEPTION", "message": str(exc)}]),
                 duration_ms=int((time.monotonic() - t0) * 1000),
             )
         receipts.append(rec)
@@ -1073,9 +1054,7 @@ def summarize_batch(
         fam = str(rec.get("family") or "UNKNOWN")
         v = str((rec.get("verdict") or {}).get("verdict") or "unknown")
         counts[v] = counts.get(v, 0) + 1
-        fc = by_family.setdefault(fam, {"total": 0, "pass": 0, "fail": 0, "unknown": 0})
-        fc["total"] += 1
-        fc[v] = fc.get(v, 0) + 1
+        record_family_verdict(by_family, fam, v)
         if v != "pass":
             failed_slots.append({
                 "slot_id": rec.get("slot_id"),

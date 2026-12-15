@@ -147,17 +147,51 @@ var darwinLoginKeychainFiles = []string{
 	"login.keychain",
 }
 
-// darwinLoginKeychainLiterals returns the exact login keychain database paths
-// admitted read-only when CredentialStore is granted.
-func darwinLoginKeychainLiterals() []string {
+// declaresDarwinKeychains reports whether stores explicitly declares
+// ~/Library/Keychains and that directory is neither a symlink escape nor under
+// the control plane.
+func (s OSCredentialStores) declaresDarwinKeychains() (lexicalDir, canonicalDir string, ok bool) {
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
-		return nil
+		return "", "", false
 	}
-	lexicalDir := filepath.Clean(filepath.Join(home, "Library", "Keychains"))
-	canonicalDir := fspath.CanonicalPath(lexicalDir)
+	lexicalDir = filepath.Clean(filepath.Join(home, "Library", "Keychains"))
+	declared := false
+	for _, storePath := range expandHomePaths(s.Paths) {
+		if PathEqual(lexicalDir, storePath) {
+			declared = true
+			break
+		}
+	}
+	if !declared {
+		return "", "", false
+	}
+	parent := fspath.CanonicalPath(filepath.Dir(lexicalDir))
+	if parent == "" {
+		parent = filepath.Dir(lexicalDir)
+	}
+	expectedCanonical := filepath.Join(parent, filepath.Base(lexicalDir))
+	canonicalDir = fspath.CanonicalPath(lexicalDir)
 	if canonicalDir == "" {
-		canonicalDir = lexicalDir
+		canonicalDir = expectedCanonical
+	}
+	if !PathEqual(canonicalDir, expectedCanonical) {
+		return "", "", false
+	}
+	for _, root := range controlPlaneReadDenyRootsResolved() {
+		if PathAtOrUnder(lexicalDir, root) || PathAtOrUnder(canonicalDir, root) {
+			return "", "", false
+		}
+	}
+	return lexicalDir, canonicalDir, true
+}
+
+// darwinLoginKeychainLiterals returns the exact login keychain database paths
+// admitted read-only when CredentialStore is granted and Keychains is declared.
+func darwinLoginKeychainLiterals(stores OSCredentialStores) []string {
+	lexicalDir, canonicalDir, ok := stores.declaresDarwinKeychains()
+	if !ok {
+		return nil
 	}
 	seen := map[string]bool{}
 	var out []string
@@ -183,15 +217,14 @@ func darwinLoginKeychainLiterals() []string {
 }
 
 // darwinLoginKeychainMetadataDirs returns the Keychains directory paths that
-// require file-read-metadata traversal when CredentialStore is granted.
-func darwinLoginKeychainMetadataDirs() []string {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
+// require file-read-metadata traversal when CredentialStore is granted and
+// Keychains is declared.
+func darwinLoginKeychainMetadataDirs(stores OSCredentialStores) []string {
+	lexicalDir, canonicalDir, ok := stores.declaresDarwinKeychains()
+	if !ok {
 		return nil
 	}
-	lexicalDir := filepath.Clean(filepath.Join(home, "Library", "Keychains"))
-	canonicalDir := fspath.CanonicalPath(lexicalDir)
-	if canonicalDir == "" || canonicalDir == lexicalDir {
+	if canonicalDir == lexicalDir {
 		return []string{lexicalDir}
 	}
 	out := []string{canonicalDir, lexicalDir}

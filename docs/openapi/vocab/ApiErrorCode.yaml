@@ -3,7 +3,6 @@ description: Closed machine-readable error identity emitted by the private Den-s
 go_const_prefix: ApiErrorCode
 http_status: true
 groups:
-  provider_transient: Transient provider availability errors eligible for benchmark retry or classification.
   attachment_refusal: The host refused a composer attachment before submission.
   document_command_unsettled: The document command stays queued until replay confirms its outcome.
   document_too_large: The document or request payload exceeded the editor size limit.
@@ -13,24 +12,16 @@ groups:
   home_prompt_refresh: Read the current launch state before retrying a first prompt.
   home_replacement_refresh: Read the current launch state after a first prompt replacement races admission.
   mode_upgrade_refusal: The host refused a session mode upgrade definitively.
-  notice_rail_suppressed: API error codes handled inline rather than published to the notice rail.
   project_removal_unconfirmed: The host may have removed the project despite the failed response.
-  search_query_lint: The search query or pattern syntax was rejected by the host.
-  source_analysis_degraded: Source symbol analysis is incomplete or unavailable.
-  source_history_conflict: The source history or mutation diverged under the caller.
+  provider_transient: Transient provider availability errors eligible for benchmark retry or classification.
+  socket_resolution: Socket resolution failures translated to typed sandbox policy refusals.
   source_interest_backoff: Back off and retry viewport interest when the source view is at capacity.
   source_observation_missing: The command observation, its session, or its source history no longer exists.
-  source_only_document: The file is readable as source but cannot be opened as an editable document.
-  source_presentation_history_stale: The source presentation effect changed or its history was not found.
-  source_presentation_stale: The source presentation effect changed or is no longer found.
   source_view_moved: The paged source view moved, is preparing, or was evicted.
   source_view_reopen: The paged source view handle is no longer valid and must be reopened.
-  source_view_retryable: The paged source view is preparing or its revision advanced; retry reading.
-  source_write_conflict: The source file or editor revision moved before a write completed.
   stale_review: The reviewed workflow run, blueprint, or choice moved under the reviewer.
   workflow_changed: The workflow run moved under the caller's view of it.
   workflow_exit_stale: The workflow run already settled or moved before an exit request.
-  worktree_missing: The target worktree is unavailable or no longer exists.
 values:
   - id: approval_capacity_exceeded
     status: 422
@@ -42,12 +33,12 @@ values:
       The host does not retain this source view, presentation, or interest handle for the
       caller (never issued, expired, released, evicted, or issued before a restart); reopen
       it with the same intent.
-    groups: [notice_rail_suppressed, source_view_moved, source_view_reopen]
+    groups: [source_view_moved, source_view_reopen]
   - id: source_view_revision_changed
     status: 409
     comment: >-
       Numeric source coordinates or intent refer to an outdated revision.
-    groups: [source_view_moved, source_view_retryable]
+    groups: [source_view_moved]
   - id: source_view_capacity
     groups: [source_interest_backoff]
     status: 503
@@ -61,7 +52,7 @@ values:
     status: 409
     comment: >-
       The source view is still preparing its first projection.
-    groups: [source_view_moved, source_view_retryable]
+    groups: [source_view_moved]
   - id: trust_review_changed
     status: 409
     comment: >-
@@ -74,12 +65,10 @@ values:
     status: 503
     comment: >-
       structural analysis exceeded its parser budget; the file remains readable
-    groups: [source_analysis_degraded]
   - id: source_analysis_unavailable
     status: 503
     comment: >-
       structural analysis failed; the file remains readable
-    groups: [source_analysis_degraded]
   - id: invalid_page_cursor
     status: 400
     comment: >-
@@ -359,12 +348,10 @@ values:
     status: 404
     comment: >-
       named worktree_id is not registered for this project repository
-    groups: [worktree_missing]
   - id: worktree_unavailable
     status: 409
     comment: >-
       named worktree checkout is retired, missing on disk, or failed registration verification
-    groups: [worktree_missing]
   - id: git_state_changed
     status: 409
     comment: >-
@@ -462,12 +449,12 @@ values:
     status: 409
     comment: >-
       source bytes diverged during operation recovery
-    groups: [file_changed, source_history_conflict]
+    groups: [file_changed]
   - id: source_history_changed
     status: 409
     comment: >-
       undo or redo targeted a lifecycle head that is no longer current
-    groups: [file_changed, source_history_conflict]
+    groups: [file_changed]
   - id: workflow_run_not_active
     status: 409
     comment: >-
@@ -790,12 +777,10 @@ values:
     status: 403
     comment: >-
       source mutations and editor document admission require a writable project file; worker workspaces are read-only
-    groups: [source_only_document]
   - id: source_binary
     status: 415
     comment: >-
       editor document requires editable text
-    groups: [source_only_document]
   - id: unsupported_encoding
     status: 415
     comment: >-
@@ -812,12 +797,12 @@ values:
     status: 409
     comment: >-
       source request targeted a different physical checkout
-    groups: [file_changed, notice_rail_suppressed, source_view_reopen]
+    groups: [file_changed, source_view_reopen]
   - id: source_write_conflict
     status: 409
     comment: >-
       in-app editor save refused because the file changed on disk since it was loaded
-    groups: [file_changed, source_write_conflict]
+    groups: [file_changed]
   - id: source_permission_change_failed
     status: 422
     comment: >-
@@ -826,7 +811,7 @@ values:
     status: 409
     comment: >-
       editor document command targeted a stale document or file revision
-    groups: [file_changed, source_write_conflict]
+    groups: [file_changed]
   - id: editor_replica_epoch
     status: 409
     comment: >-
@@ -843,7 +828,6 @@ values:
     status: 409
     comment: >-
       file presentation targeted a different source effect
-    groups: [source_presentation_history_stale, source_presentation_stale]
   - id: source_already_exists
     status: 409
     comment: >-
@@ -937,18 +921,18 @@ values:
     comment: >-
       model emitted an unparseable tool call as prose (SSE host_error)
   - id: provider_rate_limited
-    status: 503
     groups: [provider_transient]
+    status: 503
     comment: >-
       SSE host_error after provider HTTP 429 retry exhaustion
   - id: provider_overloaded
-    status: 503
     groups: [provider_transient]
+    status: 503
     comment: >-
       SSE host_error after provider HTTP 503/529 capacity exhaustion
   - id: provider_server_error
-    status: 502
     groups: [provider_transient]
+    status: 502
     comment: >-
       SSE host_error after a provider-side HTTP 5xx response exhausts retries
   - id: thinking_override_unavailable
@@ -960,13 +944,13 @@ values:
     comment: >-
       provider returned a terminal HTTP request rejection (SSE host_error)
   - id: provider_unreachable
-    status: 502
     groups: [provider_transient]
+    status: 502
     comment: >-
       provider request never reached the configured endpoint (SSE host_error)
   - id: provider_silent
-    status: 504
     groups: [provider_transient]
+    status: 504
     comment: >-
       provider accepted the request but sent no headers before the deadline
   - id: model_refused
@@ -1076,7 +1060,7 @@ values:
     status: 429
     comment: >-
       request rejected by rate limiter
-    groups: [source_interest_backoff, document_command_unsettled, mode_upgrade_refusal, notice_rail_suppressed]
+    groups: [source_interest_backoff, document_command_unsettled, mode_upgrade_refusal]
   - id: queue_revision_conflict
     status: 409
     comment: >-
@@ -1146,12 +1130,10 @@ values:
     status: 400
     comment: >-
       search DSL parse/compile rejected the query
-    groups: [search_query_lint]
   - id: search_pattern_invalid
     status: 400
     comment: >-
       code search regex/pattern flags failed to compile
-    groups: [search_query_lint]
   - id: search_export_invalid_format
     status: 400
     comment: >-
@@ -1376,7 +1358,7 @@ values:
     status: 413
     comment: >-
       source content exceeds the editor's open and save cap
-    groups: [document_too_large, document_update_refusal, source_only_document]
+    groups: [document_too_large, document_update_refusal]
   - id: source_version_changed
     status: 409
     comment: >-
@@ -1435,26 +1417,32 @@ values:
     comment: >-
       pricing source or cost tracking is disabled
   - id: sandbox_socket_path_invalid
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path is not an absolute, clean path
   - id: sandbox_socket_path_not_found
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path does not exist
   - id: sandbox_socket_path_not_socket
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path is not a Unix socket
   - id: sandbox_socket_path_refused
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path could not be inspected
   - id: sandbox_socket_path_limit
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant exceeded the socket path limit
   - id: sandbox_socket_path_changed
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path changed identity while it was resolved
@@ -1474,12 +1462,11 @@ values:
     status: 404
     comment: >-
       source history, presentation, or baseline pin not found
-    groups: [source_observation_missing, file_changed, source_presentation_history_stale]
+    groups: [source_observation_missing, file_changed]
   - id: source_presentation_not_found
     status: 404
     comment: >-
       source presentation not found
-    groups: [source_presentation_stale]
   - id: source_pin_not_found
     status: 404
     comment: >-
@@ -1510,7 +1497,7 @@ values:
     status: 404
     comment: >-
       editor document id not found
-    groups: [document_update_refusal, source_only_document]
+    groups: [document_update_refusal]
   - id: file_operation_not_found
     status: 404
     comment: >-

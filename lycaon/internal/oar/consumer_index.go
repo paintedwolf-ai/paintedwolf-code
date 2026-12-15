@@ -60,7 +60,13 @@ func (idx ShippedConsumerIndex) ConsumersForFunction(name string) []FactConsumer
 
 // IndexRuleSetConsumers extracts parsed fact and function references from every
 // compiled rule and hint in rs against env. It never scans prose or source text.
-func IndexRuleSetConsumers(rs *RuleSet, env *oarcore.Environment) ShippedConsumerIndex {
+func IndexRuleSetConsumers(rs *RuleSet, env *oarcore.Environment) (ShippedConsumerIndex, error) {
+	if rs == nil {
+		return ShippedConsumerIndex{}, fmt.Errorf("oar consumer index: nil rule set")
+	}
+	if env == nil {
+		return ShippedConsumerIndex{}, fmt.Errorf("oar consumer index: nil environment")
+	}
 	factSets := make(map[string]map[FactConsumer]bool)
 	fnSets := make(map[string]map[FactConsumer]bool)
 
@@ -69,17 +75,15 @@ func IndexRuleSetConsumers(rs *RuleSet, env *oarcore.Environment) ShippedConsume
 		if name == "" {
 			return
 		}
-		if env != nil {
-			if _, isFn := env.Functions[name]; isFn {
-				if fnSets[name] == nil {
-					fnSets[name] = make(map[FactConsumer]bool)
-				}
-				fnSets[name][consumer] = true
-				return
+		if _, isFn := env.Functions[name]; isFn {
+			if fnSets[name] == nil {
+				fnSets[name] = make(map[FactConsumer]bool)
 			}
-			if _, isFact := env.Facts[name]; !isFact {
-				return
-			}
+			fnSets[name][consumer] = true
+			return
+		}
+		if _, isFact := env.Facts[name]; !isFact {
+			return
 		}
 		if factSets[name] == nil {
 			factSets[name] = make(map[FactConsumer]bool)
@@ -87,32 +91,35 @@ func IndexRuleSetConsumers(rs *RuleSet, env *oarcore.Environment) ShippedConsume
 		factSets[name][consumer] = true
 	}
 
-	if rs != nil {
-		for _, r := range rs.All() {
-			if r == nil {
-				continue
-			}
-			id := r.Qualified()
-			indexCompiledRule(r, id, record)
+	for _, r := range rs.All() {
+		if r == nil {
+			continue
 		}
-		for _, h := range rs.Hints() {
-			if h == nil {
-				continue
-			}
-			id := oarcore.Identity(h.Namespace, h.ID)
-			for _, ref := range hintCopyRefs(h) {
-				record(ref, FactConsumer{Kind: ConsumerHintCopy, ID: id})
-			}
+		if err := indexCompiledRule(r, r.Qualified(), record); err != nil {
+			return ShippedConsumerIndex{}, err
+		}
+	}
+	for _, h := range rs.Hints() {
+		if h == nil {
+			continue
+		}
+		id := oarcore.Identity(h.Namespace, h.ID)
+		refs, err := hintCopyRefs(h)
+		if err != nil {
+			return ShippedConsumerIndex{}, fmt.Errorf("oar consumer index hint %s: %w", id, err)
+		}
+		for _, ref := range refs {
+			record(ref, FactConsumer{Kind: ConsumerHintCopy, ID: id})
 		}
 	}
 
 	return ShippedConsumerIndex{
 		Facts:     flattenConsumerSets(factSets),
 		Functions: flattenConsumerSets(fnSets),
-	}
+	}, nil
 }
 
-func indexCompiledRule(r *Rule, id string, record func(name string, consumer FactConsumer)) {
+func indexCompiledRule(r *Rule, id string, record func(name string, consumer FactConsumer)) error {
 	copySet := make(map[string]bool)
 	for _, name := range copyRefs(r.Copy) {
 		copySet[name] = true
@@ -120,11 +127,12 @@ func indexCompiledRule(r *Rule, id string, record func(name string, consumer Fac
 	}
 
 	condRefs := make(map[string]bool)
-	for _, name := range conditionExprRefs(r.When) {
-		condRefs[name] = true
-	}
-	for _, step := range r.Flow {
-		for _, name := range conditionExprRefs(step) {
+	for _, expr := range append([]string{r.When}, r.Flow...) {
+		refs, err := conditionExprRefs(expr)
+		if err != nil {
+			return fmt.Errorf("oar consumer index rule %s condition: %w", id, err)
+		}
+		for _, name := range refs {
 			condRefs[name] = true
 		}
 	}
@@ -134,6 +142,11 @@ func indexCompiledRule(r *Rule, id string, record func(name string, consumer Fac
 	if len(r.OnFire) > 0 {
 		condRefs["fire_count"] = true
 		condRefs["breaker_count"] = true
+	}
+	for _, name := range r.RequiresFacts {
+		if !copySet[name] {
+			condRefs[name] = true
+		}
 	}
 	if r.document != nil {
 		for name := range r.document.Refs {
@@ -147,60 +160,66 @@ func indexCompiledRule(r *Rule, id string, record func(name string, consumer Fac
 	}
 
 	if r.NextSteps != nil {
-		for _, name := range nextStepsRefs(r.NextSteps.Steps) {
+		refs, err := nextStepsRefs(r.NextSteps.Steps)
+		if err != nil {
+			return fmt.Errorf("oar consumer index rule %s next_steps: %w", id, err)
+		}
+		for _, name := range refs {
 			record(name, FactConsumer{Kind: ConsumerRuleNextSteps, ID: id})
 		}
 	}
+	return nil
 }
 
-func conditionExprRefs(expr string) []string {
+func conditionExprRefs(expr string) ([]string, error) {
 	if strings.TrimSpace(expr) == "" {
-		return nil
+		return nil, nil
 	}
-	refs, err := oarcore.ConditionReferences(expr)
-	if err != nil {
-		return nil
-	}
-	return refs
+	return oarcore.ConditionReferences(expr)
 }
 
-func nextStepsRefs(steps []NextStep) []string {
+func nextStepsRefs(steps []NextStep) ([]string, error) {
 	var out []string
-	var walk func(items []NextStep)
-	walk = func(items []NextStep) {
+	var walk func(items []NextStep) error
+	walk = func(items []NextStep) error {
 		for _, step := range items {
-			out = append(out, conditionExprRefs(step.When)...)
-			for _, text := range []string{step.Say, step.Otherwise} {
-				if strings.TrimSpace(text) == "" {
-					continue
-				}
-				bindings, err := oarcore.ParseCopy(text)
-				if err != nil {
-					continue
-				}
-				for _, b := range bindings {
-					out = append(out, b.Name)
-				}
+			// nextStepRefs captures When facts plus Say, Otherwise, Program, Probe,
+			// Args, and Pick fact dependencies using the runtime checker's semantics.
+			stepRefs, err := nextStepRefs(step)
+			if err != nil {
+				return err
 			}
+			out = append(out, stepRefs...)
+			// Also retain any observation function or non-catalogue fact refs in step.When.
+			whenRefs, err := conditionExprRefs(step.When)
+			if err != nil {
+				return err
+			}
+			out = append(out, whenRefs...)
 			if len(step.Or) > 0 {
-				walk(step.Or)
+				if err := walk(step.Or); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	walk(steps)
-	return out
-}
-
-func hintCopyRefs(h *oarcore.Hint) []string {
-	if h == nil || len(h.Copy) == 0 {
 		return nil
 	}
-	var out []string
+	if err := walk(steps); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func hintCopyRefs(h *oarcore.Hint) ([]string, error) {
+	if h == nil || len(h.Copy) == 0 {
+		return nil, nil
+	}
 	keys := make([]string, 0, len(h.Copy))
 	for k := range h.Copy {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	var out []string
 	for _, k := range keys {
 		text := h.Copy[k]
 		if strings.TrimSpace(text) == "" {
@@ -208,13 +227,13 @@ func hintCopyRefs(h *oarcore.Hint) []string {
 		}
 		bindings, err := oarcore.ParseCopy(text)
 		if err != nil {
-			continue
+			return nil, err
 		}
 		for _, b := range bindings {
 			out = append(out, b.Name)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func flattenConsumerSets(in map[string]map[FactConsumer]bool) map[string][]FactConsumer {
@@ -242,8 +261,8 @@ func IndexEffectiveConsumers(
 	schemaDir string,
 	decl *EngineDeclaration,
 ) (ShippedConsumerIndex, error) {
-	if decl == nil {
-		decl = InstalledEngineDeclaration()
+	if eff == nil {
+		return ShippedConsumerIndex{}, fmt.Errorf("oar consumer index: nil effective catalog")
 	}
 	if decl == nil {
 		return ShippedConsumerIndex{}, fmt.Errorf("oar consumer index: nil engine declaration")
@@ -257,14 +276,9 @@ func IndexEffectiveConsumers(
 		return ShippedConsumerIndex{}, err
 	}
 	loader.SetDeclaration(decl)
-	var rs *RuleSet
-	if eff != nil {
-		rs, err = loader.LoadEffectivePolicyWithCatalog(eff)
-	} else {
-		rs, err = loader.LoadEffectivePolicy()
-	}
+	rs, err := loader.LoadEffectivePolicyWithCatalog(eff)
 	if err != nil {
 		return ShippedConsumerIndex{}, err
 	}
-	return IndexRuleSetConsumers(rs, env), nil
+	return IndexRuleSetConsumers(rs, env)
 }

@@ -345,7 +345,7 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
-  getProjectSourceRaw: { method: "GET", path: "/v1/projects/{id}/source/raw", query: [
+  getProjectSourceRaw: { method: "GET", path: "/v1/projects/{id}/source/raw", imageMediaTypes: ["image/avif","image/bmp","image/gif","image/jpeg","image/png","image/svg+xml","image/vnd.microsoft.icon","image/webp","image/x-icon"], query: [
     {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"file_id","type":"string"},
     {"name":"path","type":"string","minLength":1},
