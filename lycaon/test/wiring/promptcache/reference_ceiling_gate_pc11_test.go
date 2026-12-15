@@ -4382,11 +4382,20 @@ func pc11ActiveWorkingSetAlloc(effectiveLiveBudget, hardCeiling, targetTokens in
 // suffix fits within (allocRows, allocTokens) and advances it by lessReserve()
 // (stable_cutoff.go:17,39-48) once exceeded.
 func pc11AdvanceWorkingSetStart(histTurns []pc11HistTurn, wsStart, allocRows, allocTokens int) int {
+	return pc11AdvanceWorkingSetStartWithPending(histTurns, wsStart, 0, 0, allocRows, allocTokens)
+}
+
+// pc11AdvanceWorkingSetStartWithPending mirrors working_set.go:211 +
+// stable_cutoff.go:88-113 on the post-persist durable history that BG_PAGE
+// evaluates (existing histTurns plus the current step's newly persisted rows),
+// snapping forced advances to the nearest PrefixGridRowStep (32) canonical
+// ordinal anchor when feasible.
+func pc11AdvanceWorkingSetStartWithPending(histTurns []pc11HistTurn, wsStart, pendingRows, pendingTokens, allocRows, allocTokens int) int {
 	if len(histTurns) <= 1 {
 		return 0
 	}
 	wsStart = min(max(wsStart, 1), len(histTurns)-1)
-	wsRows, wsTokens := 0, 0
+	wsRows, wsTokens := pendingRows, pendingTokens
 	for i := wsStart; i < len(histTurns); i++ {
 		wsRows += histTurns[i].rows
 		wsTokens += histTurns[i].driverTokens()
@@ -4394,16 +4403,51 @@ func pc11AdvanceWorkingSetStart(histTurns []pc11HistTurn, wsStart, allocRows, al
 	if wsRows <= allocRows && wsTokens <= allocTokens {
 		return wsStart
 	}
+	floor := wsStart
+	floorRows, floorTokens := wsRows, wsTokens
+	for floor < len(histTurns)-1 && (floorRows > allocRows || floorTokens > allocTokens) {
+		floorRows -= histTurns[floor].rows
+		floorTokens -= histTurns[floor].driverTokens()
+		floor++
+	}
 	const prefixGridRowStep = 32
 	targetRows := allocRows - min(prefixGridRowStep, allocRows/2)
 	tokenReserve := min(max(2048, allocTokens/16), allocTokens/4)
 	targetTokens := allocTokens - tokenReserve
-	for wsStart < len(histTurns)-1 && (wsRows > targetRows || wsTokens > targetTokens) {
-		wsRows -= histTurns[wsStart].rows
-		wsTokens -= histTurns[wsStart].driverTokens()
-		wsStart++
+	pick := floor
+	pickRows, pickTokens := floorRows, floorTokens
+	for pick < len(histTurns)-1 && (pickRows > targetRows || pickTokens > targetTokens) {
+		pickRows -= histTurns[pick].rows
+		pickTokens -= histTurns[pick].driverTokens()
+		pick++
 	}
-	return wsStart
+	if pick < len(histTurns) && histTurns[pick].startOrd > 0 && allocRows > prefixGridRowStep {
+		anchorOrd := (histTurns[pick].startOrd + prefixGridRowStep/2) / prefixGridRowStep * prefixGridRowStep
+		if floor < len(histTurns) && histTurns[floor].startOrd > 0 && anchorOrd <= histTurns[floor].startOrd {
+			anchorOrd = (histTurns[floor].startOrd/prefixGridRowStep + 1) * prefixGridRowStep
+		}
+		anchor := -1
+		for i := floor; i < len(histTurns); i++ {
+			if histTurns[i].startOrd >= anchorOrd {
+				anchor = i
+				break
+			}
+		}
+		if anchor >= floor && anchor < len(histTurns)-1 {
+			if anchor < pick {
+				return anchor
+			}
+			anchorRows, anchorTokens := pendingRows, pendingTokens
+			for i := anchor; i < len(histTurns); i++ {
+				anchorRows += histTurns[i].rows
+				anchorTokens += histTurns[i].driverTokens()
+			}
+			if anchorRows*3 >= pickRows && anchorTokens*3 >= pickTokens {
+				return anchor
+			}
+		}
+	}
+	return pick
 }
 
 // pc11ForegroundFitTrigger evaluates the declared foreground request fit gate
@@ -4756,7 +4800,15 @@ func pc11ForegroundFitWithOmissionRefit(
 	kept, newDriver, newCap, newMin, newRows = visTurns, visFitDriver, visCap, visMin, visRows
 	nextHeld = heldFitStart
 	for pass := 0; pass < 4; pass++ {
-		passBudget := max(0, fgBudget-trimNoticeTokens-curOmBind)
+		// When recall omission notices are active (curOmBind > 0), DeterministicFitWithReserve
+		// replaces omitted spans with the recall omission notice rather than inserting a
+		// separate ContextTrimNotice (request_fit.go:457-514); avoid double-subtracting
+		// trimNoticeTokens alongside curOmBind.
+		noticeTok := curOmBind
+		if noticeTok == 0 {
+			noticeTok = trimNoticeTokens
+		}
+		passBudget := max(0, fgBudget-noticeTok)
 		var dCount int
 		k, d, c, m, r, dCount := pc11DropForegroundFitTurnsWithReserve(
 			visTurns, visFitDriver, visCap, visMin, visRows, passBudget, fgReserve, targetRows, minTailRows,
@@ -4983,7 +5035,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			prevReportedPrompt = 0
 			prevTranscriptEst = 0
 		} else if len(histTurns) > 1 {
-			wsStart = pc11AdvanceWorkingSetStart(histTurns, wsStart, wsAllocRows, wsAllocTokens)
+			wsStart = pc11AdvanceWorkingSetStartWithPending(histTurns, wsStart, stepRows, stepNewBinding, wsAllocRows, wsAllocTokens)
 		}
 		stepStandingMin := coordStandingMin
 		stepTurnState, fitStepTurnState, provStepTurnState := pc11StepTurnStateTokens(workload, step, wSpec.coordCalls, src, providerSrc)
@@ -8390,6 +8442,21 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	testutil.FailErr(t, "pc11RenderScriptedCompactionReplacement projection control", err)
 	if repWireEst <= repFitEst {
 		t.Fatalf("expected registry.go:451 wire projection (%d) > unprojected ApplyView fit (%d)", repWireEst, repFitEst)
+	}
+	// Working-set post-append + 32-row grid anchor control (stable_cutoff.go:88-113):
+	// 64 body turns (128 rows, ord 2..129) fit within allocRows=128 before append,
+	// but adding 2 pending rows (total 130 > 128) must advance and snap to the
+	// PrefixGridRowStep=32 canonical ordinal boundary (startOrd == 32, index 16).
+	wsGridTurns := make([]pc11HistTurn, 65)
+	wsGridTurns[0] = pc11HistTurn{startOrd: 1, rows: 1, bindingTokens: 18}
+	for i := 1; i < len(wsGridTurns); i++ {
+		wsGridTurns[i] = pc11HistTurn{startOrd: i * 2, rows: 2, bindingTokens: 226}
+	}
+	if got := pc11AdvanceWorkingSetStartWithPending(wsGridTurns, 1, 0, 0, 128, 16384); got != 1 {
+		t.Fatalf("pre-append 128-row working set must hold at 1, got %d", got)
+	}
+	if got := pc11AdvanceWorkingSetStartWithPending(wsGridTurns, 1, 2, 226, 128, 16384); got != 16 || wsGridTurns[got].startOrd != 32 {
+		t.Fatalf("post-append 130-row working set must snap to 32-row grid anchor (idx=16 ord=32), got idx=%d ord=%d", got, wsGridTurns[got].startOrd)
 	}
 	if strings.TrimSpace(wfBlock) == "" {
 		t.Fatalf("expected non-empty active-workflow inject for build surface implement_investigate")
