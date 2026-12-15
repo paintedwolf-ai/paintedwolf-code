@@ -50,16 +50,40 @@ def requirement_files(root, suites):
     return list(dict.fromkeys([REQUIREMENTS, *requirements]))
 
 
-def environment(work, tools, files):
-    """An interpreter whose every process records `files` into work/data."""
-    data = work / "data"
-    data.mkdir(parents=True)
+def suite_python(root, suite):
+    """The interpreter satisfying a suite's pyproject.toml requires-python, or sys.executable."""
+    return python_tools.select_python(Path(root) / suite["start"].rstrip("/"))
+
+
+def provision_targets(root, suites):
+    """Deduplicated (requirements_path, interpreter) pairs needed by the parent reader and every suite."""
+    root = Path(root)
+    targets = [(REQUIREMENTS, Path(sys.executable))]
+    for suite in suites.values():
+        python = suite_python(root, suite)
+        targets.append((REQUIREMENTS, python))
+        if suite.get("requirements"):
+            targets.append((root / suite["requirements"], python))
+    return list(dict.fromkeys(targets))
+
+
+def environment(work, tools, files, *, base_python=None, data=None):
+    """An interpreter whose every process records `files` into data (default work/data)."""
+    if data is None:
+        data = work / "data"
+        data.mkdir(parents=True)
+    else:
+        data.mkdir(parents=True, exist_ok=True)
     rc = work / "coveragerc"
+    rc.parent.mkdir(parents=True, exist_ok=True)
     include = "".join(f"\n    */{path}" for path in files)
     rc.write_text(f"[run]\ndata_file = {data / '.coverage'}\nparallel = True\nsigterm = True\n"
                   f"patch = _exit, execv, fork\ninclude ={include}\n")
     home = work / "python"
-    venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt", clear=True).create(home)
+    if python_tools._same_interpreter(base_python):
+        venv.EnvBuilder(with_pip=False, symlinks=os.name != "nt", clear=True).create(home)
+    else:
+        subprocess.run([str(base_python), "-I", "-m", "venv", "--without-pip", "--clear", str(home)], check=True)
     python = home / ("Scripts/python.exe" if os.name == "nt" else "bin/python3")
     purelib = Path(subprocess.run([str(python), "-I", "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
                                   capture_output=True, text=True, check=True).stdout.strip())
@@ -118,12 +142,13 @@ def run(root, suites):
     root = Path(root)
     failed = []
     for name, suite in sorted(suites.items()):
+        python = suite_python(root, suite)
         # Coverage tools stay off the path: suites assert what happens when coverage.py is absent.
-        paths = [str(python_tools.provision(root / suite["requirements"]))] if suite.get("requirements") else []
+        paths = [str(python_tools.provision(root / suite["requirements"], python=python))] if suite.get("requirements") else []
         paths += filter(None, [os.environ.get("PYTHONPATH")])
         env = {**os.environ, "PYTHONPATH": os.pathsep.join(paths)}
         print(f"Script tests: {name}: unittest discover -s {suite['start']} -p '{suite['pattern']}'", flush=True)
-        if subprocess.call(suite_command(sys.executable, root, name, suite), cwd=root, env=env) != 0:
+        if subprocess.call(suite_command(python, root, name, suite), cwd=root, env=env) != 0:
             failed.append(name)
     return failed
 
@@ -132,21 +157,38 @@ def measure(root, files, suites, work, *, suite_env=None):
     """{path: Measurement, or the error that kept it from being read} under every suite whose tree holds a changed
     source; None when a suite fails."""
     root = Path(root)
-    tools = [python_tools.provision(requirements) for requirements in requirement_files(root, suites)]
-    shutil.rmtree(work, ignore_errors=True)
-    python, data = environment(work, tools, files)
-    env = {**os.environ, **(suite_env or {}), "PATH": f"{python.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+    selected = []
     for name, suite in sorted(suites.items()):
         start = suite["start"].rstrip("/")
-        if not any(path.startswith(start + "/") for path in files):
-            continue
+        if any(path.startswith(start + "/") for path in files):
+            selected.append((name, suite))
+    reader_tools = python_tools.provision(REQUIREMENTS)
+    shutil.rmtree(work, ignore_errors=True)
+    data = work / "data"
+    data.mkdir(parents=True)
+    venvs = {}
+    for name, suite in selected:
+        start = suite["start"].rstrip("/")
+        base_python = suite_python(root, suite)
+        req_list = [REQUIREMENTS]
+        if suite.get("requirements"):
+            req_list.append(root / suite["requirements"])
+        key = (base_python, tuple(req_list))
+        if key not in venvs:
+            tools = [python_tools.provision(req, python=base_python) for req in req_list]
+            venv_work = work / f"env-{len(venvs)}"
+            python, _ = environment(venv_work, tools, files, base_python=base_python, data=data)
+            venvs[key] = python
+        python = venvs[key]
+        env = {**os.environ, **(suite_env or {}), "PATH": f"{python.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
         print(f"Changed coverage (Python): {name}: unittest discover -s {start} -p '{suite['pattern']}'", flush=True)
         if subprocess.call(suite_command(python, root, name, suite), cwd=root, env=env) != 0:
             return None
     if not any(data.glob("started.*")):
         missing = RuntimeError("coverage.py did not start in any measured suite process")
         return {path: missing for path in files}
-    sys.path.extend(str(t) for t in tools if str(t) not in sys.path)
+    if str(reader_tools) not in sys.path:
+        sys.path.append(str(reader_tools))
     from coverage.exceptions import CoverageException
     from coverage.parser import PythonParser
     executed = executed_lines(data, files)
