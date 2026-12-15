@@ -3,6 +3,8 @@ package command
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +15,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -54,12 +55,27 @@ func lockPendingVerify(programID string) func() {
 	}
 }
 
+// pendingVerifySaveAsRecord binds one parked/backgrounded verify program to its
+// preflighted relative scratch destination and authoritative receipt digest
+// WITHOUT storing any raw verify commands or arguments.
 type pendingVerifySaveAsRecord struct {
-	SessionID    string         `json:"session_id"`
-	InvocationID string         `json:"invocation_id"`
-	ProgramID    string         `json:"program_id"`
-	DestRel      string         `json:"dest_rel"`
-	OriginalArgs map[string]any `json:"original_args,omitempty"`
+	SessionID    string `json:"session_id"`
+	InvocationID string `json:"invocation_id"`
+	ProgramID    string `json:"program_id"`
+	DestRel      string `json:"dest_rel"`
+	DestBinding  string `json:"dest_binding"`
+}
+
+func computeVerifyDestBinding(sessionID, invocationID, argsDigest, destRel string) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte(strings.TrimSpace(sessionID)))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(strings.TrimSpace(invocationID)))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(strings.TrimSpace(argsDigest)))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(strings.TrimSpace(destRel)))
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func pendingVerifyRecordRel(programID string) string {
@@ -93,19 +109,23 @@ func (r *ProgramRuntime) persistPendingVerifySaveAs(run *programRun) error {
 	if invID == "" {
 		invID = strings.TrimSpace(run.parentReceipt)
 	}
-	if metaDir == "" || scratchDir == "" || sessionID == "" || invID == "" {
+	if metaDir == "" || scratchDir == "" || sessionID == "" || invID == "" || r.Recorder == nil {
 		return fmt.Errorf("%w: missing host metadata or occurrence identity for pending verify save_as", scratchexport.ErrOutcomePersistence)
 	}
 	dest, err := scratchexport.NormalizeDestination(destRel)
 	if err != nil {
 		return err
 	}
+	toolName, argsDigest, ok, recErr := r.Recorder.ReceiptVerifyOrigin(context.Background(), sessionID, invID)
+	if recErr != nil || !ok || toolName != "verify" || strings.TrimSpace(argsDigest) == "" {
+		return fmt.Errorf("%w: authoritative verify receipt unavailable", scratchexport.ErrOutcomePersistence)
+	}
 	rec := pendingVerifySaveAsRecord{
 		SessionID:    sessionID,
 		InvocationID: invID,
 		ProgramID:    programID,
 		DestRel:      dest.RelPath,
-		OriginalArgs: run.tc.Execution.PendingSaveAsArgs,
+		DestBinding:  computeVerifyDestBinding(sessionID, invID, argsDigest, dest.RelPath),
 	}
 	raw, err := json.Marshal(rec)
 	if err != nil {
@@ -164,10 +184,6 @@ func (r *ProgramRuntime) settlePendingVerifySaveAs(ctx context.Context, run *pro
 		settleTC.Host.ScratchExport = r.ScratchExport
 	}
 	settleTC.Host.AuthorizeScratchWrite = r.resolveScratchAuthorizer(settleTC, settleTC.Identity.SessionID)
-	// Keep pending-verify/<programID>.json intact for the session lifetime so
-	// restart and duplicate ReceiptResult calls always recover/replay the exact
-	// first bounded response (including late export_error) rather than falling
-	// back to a bare program result.
 	return settleVerifyExportOnce(ctx, settleTC, destRel, settledRaw)
 }
 
@@ -203,7 +219,7 @@ func (r *ProgramRuntime) settlePendingVerifySaveAsByProgramID(ctx context.Contex
 		return scratchexport.AttachExportFailure(settledRaw, "", destErr)
 	}
 	// Require positive match to non-empty authoritative parent receipt identity
-	// AND original destination bound to invocation_receipts.args_digest.
+	// AND tamper-proof DestBinding computed from invocation_receipts.args_digest.
 	parentReceiptID = strings.TrimSpace(parentReceiptID)
 	if parentReceiptID == "" ||
 		rec.SessionID != strings.TrimSpace(sessionID) ||
@@ -212,10 +228,9 @@ func (r *ProgramRuntime) settlePendingVerifySaveAsByProgramID(ctx context.Contex
 		rec.InvocationID != parentReceiptID {
 		return scratchexport.AttachExportFailure(settledRaw, dest.RelPath, scratchexport.ErrWriteNotAuthorized)
 	}
-	if !r.verifyPendingDestinationAgainstReceipt(ctx, sessionID, parentReceiptID, dest.RelPath, rec.OriginalArgs) {
+	if !r.verifyPendingDestinationBinding(ctx, sessionID, parentReceiptID, dest.RelPath, rec.DestBinding) {
 		return scratchexport.AttachExportFailure(settledRaw, dest.RelPath, scratchexport.ErrWriteNotAuthorized)
 	}
-	// Fail closed if no real runtime scratch write authorizer is configured.
 	auth := r.resolveScratchAuthorizer(tools.ToolContext{}, rec.SessionID)
 	settleTC := tools.ToolContext{
 		Invocation: tools.Invocation{ID: rec.InvocationID},
@@ -230,27 +245,16 @@ func (r *ProgramRuntime) settlePendingVerifySaveAsByProgramID(ctx context.Contex
 	return settleVerifyExportOnce(ctx, settleTC, dest.RelPath, settledRaw)
 }
 
-func (r *ProgramRuntime) verifyPendingDestinationAgainstReceipt(ctx context.Context, sessionID, receiptID, destRel string, origArgs map[string]any) bool {
-	if r == nil || r.Recorder == nil || len(origArgs) == 0 {
+func (r *ProgramRuntime) verifyPendingDestinationBinding(ctx context.Context, sessionID, receiptID, destRel, gotBinding string) bool {
+	if r == nil || r.Recorder == nil || strings.TrimSpace(gotBinding) == "" {
 		return false
 	}
-	rawSaveAs, hasSaveAs, saveErr := tools.SaveAsArg(origArgs)
-	if saveErr != nil || !hasSaveAs {
+	toolName, argsDigest, ok, err := r.Recorder.ReceiptVerifyOrigin(ctx, sessionID, receiptID)
+	if err != nil || !ok || toolName != "verify" || strings.TrimSpace(argsDigest) == "" {
 		return false
 	}
-	origDest, normErr := scratchexport.NormalizeDestination(rawSaveAs)
-	if normErr != nil || origDest.RelPath != destRel {
-		return false
-	}
-	gotDigest, digestErr := invocation.ToolArgsDigest("verify", origArgs)
-	if digestErr != nil || gotDigest == "" {
-		return false
-	}
-	toolName, wantDigest, ok, err := r.Recorder.ReceiptVerifyOrigin(ctx, sessionID, receiptID)
-	if err != nil || !ok || toolName != "verify" || wantDigest == "" || gotDigest != wantDigest {
-		return false
-	}
-	return true
+	wantBinding := computeVerifyDestBinding(sessionID, receiptID, argsDigest, destRel)
+	return gotBinding == wantBinding
 }
 
 func settleVerifyExportOnce(ctx context.Context, settleTC tools.ToolContext, destRel, settledRaw string) string {
@@ -258,8 +262,6 @@ func settleVerifyExportOnce(ctx context.Context, settleTC tools.ToolContext, des
 	if svc == nil {
 		return scratchexport.AttachExportFailure(settledRaw, destRel, scratchexport.ErrScratchUnavailable)
 	}
-	// 1. Check durable replay first (idempotent across duplicate delivery & restart),
-	// enforcing live write-door authorization on every settlement/replay check.
 	_, replayed, found, lookupErr := svc.LookupReplay(
 		ctx,
 		settleTC.Identity.SessionID,
@@ -271,12 +273,19 @@ func settleVerifyExportOnce(ctx context.Context, settleTC tools.ToolContext, des
 	)
 	if lookupErr != nil {
 		failedBody := scratchexport.AttachExportFailure(settledRaw, destRel, lookupErr)
-		// Persist terminal denial so a previously denied settlement cannot
-		// become a later successful write if policy is later relaxed!
+		// Durably record terminal denial (with HostMetaRoot intentFailed fallback
+		// on SQLite persistence error) so a previously denied settlement cannot
+		// become a later successful write if policy is relaxed!
 		if errors.Is(lookupErr, scratchexport.ErrWriteNotAuthorized) {
-			out := scratchexport.NewExportFailure(scratchexport.SafeScratchDestDisplay(destRel), lookupErr)
-			out.ResponseBody = failedBody
-			_ = svc.RecordFinalResponse(ctx, settleTC.Identity.SessionID, settleTC.Invocation.ID, out)
+			_ = svc.RecordTerminalDenial(
+				ctx,
+				settleTC.Host.SessionScratchExportMetaDir,
+				settleTC.Identity.SessionID,
+				settleTC.Invocation.ID,
+				destRel,
+				failedBody,
+				lookupErr,
+			)
 		}
 		return failedBody
 	}
@@ -288,8 +297,6 @@ func settleVerifyExportOnce(ctx context.Context, settleTC tools.ToolContext, des
 			return replayed.ResponseBody
 		}
 	}
-	// 2. Publish once with opaque/mixed custody; late publication failures are
-	// attached visibly to settledRaw with safe static diagnostics (never raw host paths).
 	origin := scratchexport.OriginInput{
 		Custody:           scratchexport.CustodyMixed,
 		ExternalUntrusted: true,

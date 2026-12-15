@@ -193,6 +193,15 @@ func (s *Service) RecordFinalResponse(ctx context.Context, sessionID, invocation
 	return s.Publisher.Outcomes.RecordExportOutcome(ctx, sessionID, invocationID, outcome)
 }
 
+// RecordTerminalDenial delegates to Publisher.RecordTerminalDenial so an
+// authorization denial remains durable even across SQLite persistence faults.
+func (s *Service) RecordTerminalDenial(ctx context.Context, hostMetaRoot, sessionID, invocationID, destRel, responseBody string, cause error) error {
+	if s == nil || s.Publisher == nil {
+		return ErrScratchUnavailable
+	}
+	return s.Publisher.RecordTerminalDenial(ctx, hostMetaRoot, sessionID, invocationID, destRel, responseBody, cause)
+}
+
 // Publish rechecks write-door authorization and publishes the framed payload
 // atomically with no-clobber semantics, custody binding, and quota accounting.
 // Same-occurrence replay is handled inside Publisher.Publish before live

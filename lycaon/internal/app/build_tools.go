@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -28,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretspan"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -417,25 +419,9 @@ func (b *serveBuilder) wireMCP() error {
 				Provenance: b.storage.Sessions.Evidence, SourceObserver: b.storage.Sessions.Evidence,
 				SourceRuns: b.sessions.Manager.Verification, ExternalHidden: programSettings.ExternalHidden(),
 				Clock: b.startup.cfg.TestProgramClock, GitStartSSH: b.startup.cfg.TestGitStartSSH,
-				ScratchExport:     b.sessions.Manager.ToolContext.ScratchExport(),
-				ScratchExportDirs: b.existingScratchExportDirectories,
-				AuthorizeScratchWrite: func(authCtx context.Context, sessionID string, dest scratchexport.Destination) error {
-					if _, err := scratchexport.NormalizeDestination(dest.RelPath); err != nil {
-						return err
-					}
-					sess, sessErr := b.storage.Sessions.Sessions.Get(authCtx, sessionID)
-					if sessErr != nil || sess == nil || sess.Mode == wire.SessionModeAsk {
-						return scratchexport.ErrWriteNotAuthorized
-					}
-					if sess.ParentSessionID != "" {
-						if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Coordinator == nil ||
-							b.sessions.Manager.Coordinator.Context == nil || b.sessions.Manager.Coordinator.Context.Deps.Policy == nil ||
-							!b.sessions.Manager.Coordinator.Context.Deps.Policy.IsOperationVisible(authCtx, sess, "write") {
-							return scratchexport.ErrWriteNotAuthorized
-						}
-					}
-					return nil
-				},
+				ScratchExport:         b.sessions.Manager.ToolContext.ScratchExport(),
+				ScratchExportDirs:     b.existingScratchExportDirectories,
+				AuthorizeScratchWrite: b.authorizeScratchWrite,
 			}); err != nil {
 				return err
 			}
@@ -556,4 +542,35 @@ func (a derivedCommandWatchAdapter) ReconcileShellJoin(ctx context.Context, tc t
 		WorkerJobID: tc.Identity.WorkerJobID,
 	}.Normalized()
 	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
+}
+
+// authorizeScratchWrite enforces live session, destination, effective root
+// mode, and worker write authority for background/restart verify settlement.
+func (b *serveBuilder) authorizeScratchWrite(ctx context.Context, sessionID string, dest scratchexport.Destination) error {
+	if _, err := scratchexport.NormalizeDestination(dest.RelPath); err != nil {
+		return err
+	}
+	if b == nil || b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
+		return scratchexport.ErrWriteNotAuthorized
+	}
+	sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
+	if err != nil || sess == nil || sess.Mode != wire.SessionModeAgent {
+		return scratchexport.ErrWriteNotAuthorized
+	}
+	if b.sessions == nil || b.sessions.Manager == nil {
+		return scratchexport.ErrWriteNotAuthorized
+	}
+	if b.sessions.Manager.ToolContext != nil {
+		tctx, buildErr := b.sessions.Manager.ToolContext.Build(ctx, sess, sess.AgentType, inject.Machine{})
+		if buildErr != nil || tctx.Source.AskMode || tctx.Source.ReadOnly {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+	}
+	if sess.ParentSessionID != "" {
+		if b.sessions.Manager.Coordinator == nil || b.sessions.Manager.Coordinator.Context == nil ||
+			!toolpolicy.IsOperationVisible(ctx, b.sessions.Manager.Coordinator.Context.Deps.Policy, sess, "write") {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+	}
+	return nil
 }

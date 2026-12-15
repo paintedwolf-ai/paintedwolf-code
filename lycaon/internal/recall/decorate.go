@@ -13,11 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/search"
 )
 
-// decorate adds attribution, currency, and — on narrow answers — bodies.
-func (s *Service) decorate(ctx context.Context, caller Caller, scope Scope, hits []search.Hit) ([]Hit, []string) {
-	return s.decorateWithOptions(ctx, caller, scope, hits, false)
-}
-
 // decorateWithOptions adds attribution, currency, and bodies. When fullBodies
 // is true (for save_as exports), it attaches complete retained bodies for all
 // matching hits, bypassing BodyInlineMaxHits and BodyMaxLines inline caps.

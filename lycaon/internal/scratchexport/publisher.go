@@ -550,6 +550,7 @@ func (p *Publisher) failBeforeStaging(ctx context.Context, req PublishRequest, d
 				InvocationID:      req.InvocationID,
 				DisplayPath:       destDisplay,
 				StagedRel:         stagedRel,
+				Origin:            req.Origin,
 				State:             intentFailed,
 				StagedCleanupDone: true,
 				FailureCode:       ErrorCode(cause),
@@ -561,6 +562,45 @@ func (p *Publisher) failBeforeStaging(ctx context.Context, req PublishRequest, d
 		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
 	}
 	return Receipt{}, cause
+}
+
+// RecordTerminalDenial durably records an authorization denial outcome so a
+// previously denied settlement cannot later become a successful write even if
+// policy is relaxed. If Outcomes.RecordExportOutcome fails (e.g. SQLite
+// interruption), it persists a durable intentFailed record under hostMetaRoot
+// so subsequent LookupReplay/Recover still observes the terminal denial.
+func (p *Publisher) RecordTerminalDenial(ctx context.Context, hostMetaRoot, sessionID, invocationID, destRel, responseBody string, cause error) error {
+	if p == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(invocationID) == "" {
+		return nil
+	}
+	destDisplay := SafeScratchDestDisplay(destRel)
+	failOutcome := NewExportFailure(destDisplay, cause)
+	failOutcome.ResponseBody = responseBody
+	recErr := p.recordOutcome(ctx, sessionID, invocationID, failOutcome)
+	if recErr == nil {
+		return nil
+	}
+	if strings.TrimSpace(hostMetaRoot) != "" {
+		intentID := uuid.NewString()
+		stagedRel, _ := expectedStagedRel(intentID)
+		failedIntent := PublicationIntent{
+			IntentID:          intentID,
+			SessionID:         sessionID,
+			InvocationID:      invocationID,
+			DestRel:           destRel,
+			DisplayPath:       destDisplay,
+			StagedRel:         stagedRel,
+			State:             intentFailed,
+			StagedCleanupDone: true,
+			FailureCode:       ErrorCode(cause),
+			FailureDetail:     SafeRejectDetail(cause),
+			ResponseBody:      responseBody,
+		}
+		if wErr := writeIntent(hostMetaRoot, intentsSubdir+"/"+intentID+".json", failedIntent); wErr != nil {
+			return errors.Join(recErr, wErr)
+		}
+	}
+	return recErr
 }
 
 func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, intentRel string, intent PublicationIntent, cause error) (bool, error) {

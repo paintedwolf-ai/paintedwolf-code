@@ -145,20 +145,6 @@ func FormatReplayedSaveAs(outcome *scratchexport.ExportOutcome) (string, error) 
 	return "", MapSaveAsReject(outcome.Destination, fmt.Errorf("%w: %s (%s)", scratchexport.ErrRecordedExportFailed, outcome.ErrorCode, outcome.ErrorDetail))
 }
 
-// RecordSaveAsOutcome persists the final bounded operation response alongside
-// the occurrence so replay preserves continuation, metadata, warnings, and
-// post-consumption export failure fallbacks.
-func RecordSaveAsOutcome(ctx context.Context, tc ToolContext, outcome scratchexport.ExportOutcome) {
-	if tc.Host.ScratchExport == nil {
-		return
-	}
-	invID, err := TrustedSaveAsInvocationID(tc)
-	if err != nil {
-		return
-	}
-	_ = tc.Host.ScratchExport.RecordFinalResponse(ctx, tc.Identity.SessionID, invID, outcome)
-}
-
 func offeredSchemaAllowsSaveAs(schema map[string]any) bool {
 	if schema == nil {
 		return false
@@ -169,20 +155,6 @@ func offeredSchemaAllowsSaveAs(schema map[string]any) bool {
 	}
 	_, allowed := props[scratchexport.SaveAsArgName]
 	return allowed
-}
-
-// PublishSaveAs stages, frames, binds custody, and atomically publishes a
-// save_as export using the invocation's authoritative scratch export service
-// and trusted invocation identity.
-func PublishSaveAs(
-	ctx context.Context,
-	tc ToolContext,
-	rawDest string,
-	producerLimit int64,
-	origin scratchexport.OriginInput,
-	frame func(effectiveCeiling int64) (scratchexport.FramedPayload, error),
-) (scratchexport.Receipt, error) {
-	return PublishSaveAsWithResponse(ctx, tc, rawDest, producerLimit, origin, frame, nil, nil)
 }
 
 // PublishSaveAsWithResponse stages, frames, binds custody, and atomically

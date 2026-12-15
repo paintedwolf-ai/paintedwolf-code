@@ -18,6 +18,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
+	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/outputviews"
@@ -31,6 +32,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type recoveryTestNames struct {
@@ -523,5 +526,75 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 	testutil.FailErr(t, "read sess-b file", err)
 	if string(gotB) != "untouched-b" {
 		t.Fatalf("cross-session effect on sess-b: got %q", string(gotB))
+	}
+}
+
+type stubAppWritePolicy struct {
+	writeVisible bool
+}
+
+func (s stubAppWritePolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
+	return nil
+}
+
+func (s stubAppWritePolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
+	return nil
+}
+
+func (s stubAppWritePolicy) IsOperationVisible(_ context.Context, _ *api.Session, toolName string) bool {
+	return toolName == "write" && s.writeVisible
+}
+
+func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "authz.db"))
+	testdbseed.InsertProject(t, database, "proj-auth")
+	testdbseed.InsertSession(t, database, "sess-agent", "proj-auth")
+	testdbseed.InsertSession(t, database, "sess-ask", "proj-auth")
+	testdbseed.InsertSession(t, database, "sess-worker-ro", "proj-auth")
+	_, err := database.ExecContext(ctx, `UPDATE sessions SET mode = 'ask' WHERE id = 'sess-ask'`)
+	testutil.FailErr(t, "set ask mode", err)
+	_, err = database.ExecContext(ctx, `UPDATE sessions SET parent_session_id = 'sess-agent' WHERE id = 'sess-worker-ro'`)
+	testutil.FailErr(t, "set worker parent", err)
+
+	policy := &stubAppWritePolicy{writeVisible: false}
+	loop := promptloop.NewPromptLoopForTest(promptloop.PromptLoopDeps{
+		Context: promptloop.ContextDeps{Policy: policy},
+	})
+	b := &serveBuilder{
+		storage: persistence.Runtime{
+			Database: database,
+			Sessions: sessionstore.NewSQL(database),
+		},
+		sessions: &sessions.Runtime{
+			Manager: &session.Manager{
+				Coordinator: loop,
+			},
+		},
+	}
+
+	validDest, err := scratchexport.NormalizeDestination("out.json")
+	testutil.FailErr(t, "normalize dest", err)
+
+	// 1. Invalid destination rejected.
+	if err := b.authorizeScratchWrite(ctx, "sess-agent", scratchexport.Destination{RelPath: "../escape.json"}); err == nil {
+		t.Fatal("expected invalid destination rejection")
+	}
+	// 2. Ask-mode session denied.
+	if err := b.authorizeScratchWrite(ctx, "sess-ask", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("ask-mode err = %v, want ErrWriteNotAuthorized", err)
+	}
+	// 3. Agent-mode worker with write denied by policy -> denied!
+	if err := b.authorizeScratchWrite(ctx, "sess-worker-ro", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("restricted worker err = %v, want ErrWriteNotAuthorized", err)
+	}
+	// 4. Writable Agent-mode coordinator session -> allowed!
+	if err := b.authorizeScratchWrite(ctx, "sess-agent", validDest); err != nil {
+		t.Fatalf("writable agent session denied: %v", err)
+	}
+	// 5. Writable Agent-mode worker -> allowed!
+	policy.writeVisible = true
+	if err := b.authorizeScratchWrite(ctx, "sess-worker-ro", validDest); err != nil {
+		t.Fatalf("writable worker session denied: %v", err)
 	}
 }
