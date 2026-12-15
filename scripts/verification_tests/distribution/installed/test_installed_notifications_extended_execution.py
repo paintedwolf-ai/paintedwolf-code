@@ -484,12 +484,12 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         notice = {'id': 7}
         with (
             mock.patch.object(delivery, '_background_owned_window', return_value='owned'),
-            mock.patch.object(delivery.time, 'sleep', side_effect=lambda seconds: events.append(seconds)),
+            mock.patch.object(delivery.time, 'sleep', side_effect=lambda _: events.append('hold')),
             mock.patch.object(delivery, '_finished_notice', return_value=notice),
         ):
             self.assertEqual(delivery._background_turn(ui, {}, 'xdotool', {}, provider, turn, bus),
                              ('owned', notice))
-        self.assertEqual(events[:3], ['send', 5, 'release'])
+        self.assertEqual(events[:3], ['send', 'hold', 'release'])
         provider.finished.wait.assert_called_once_with(20)
 
     def test_delivery_binds_two_withdrawals_to_the_owned_chat_window(self):
@@ -540,6 +540,9 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         app, bus, ui, turn, provider = [mock.MagicMock() for _ in range(5)]
         for resource in (ui, turn, provider):
             resource.__enter__.return_value = resource
+        events = []
+        turn.submit.side_effect = lambda: events.append('send')
+        provider.release.set.side_effect = lambda: events.append('release')
         turn.session_id = 'owned-session'
         provider.finished.wait.return_value = True
         provider.errors = []
@@ -552,13 +555,14 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
             mock.patch.object(chat, 'GuiToolTurn', return_value=turn),
             mock.patch.object(chat, '_HeldCompletion', return_value=provider),
             mock.patch.object(chat.shutil, 'which', return_value='/usr/bin/xdotool'),
-            mock.patch.object(chat, '_background_owned_window', return_value='owned'),
+            mock.patch.object(chat, '_background_owned_window', side_effect=lambda *_: events.append('background') or 'owned'),
             mock.patch.object(chat, '_finished_notice', return_value=notice),
             mock.patch.object(chat, '_await_activated_chat') as verify,
-            mock.patch.object(chat.time, 'sleep'),
+            mock.patch.object(chat.time, 'sleep', side_effect=lambda _: events.append('hold')),
             mock.patch.object(chat.subprocess, 'run', return_value=SimpleNamespace(stdout='710\n')),
         ):
             chat.notification_chat(app, bus, observations)
+        self.assertEqual(events[:4], ['send', 'background', 'hold', 'release'])
         ui.click.assert_called_once_with('New chat')
         bus.emit_activation_and_action.assert_called_once_with(19, token='pw-qualification_TIME710')
         verify.assert_called_once_with(ui, {'DISPLAY': ':7'}, '/usr/bin/xdotool', 'owned', {'pid': 99},

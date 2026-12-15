@@ -32,7 +32,7 @@ import tempfile
 import time
 
 from .app import InstalledApp
-from .desktop_ui import DesktopUI, interactive_window
+from .desktop_ui import DesktopUI, interactive_window, retry_inventory
 from .process import run
 from .profile_observer import project_for_owned_root
 from .records import CaseFailed, CaseUnavailable, retain
@@ -210,14 +210,16 @@ def _observe_opened_fixture_in_ui(app: InstalledApp, filename: str, *, timeout: 
             try:
                 for _app_node, window in ui.windows(scan_deadline):
                     for node in ui.descendants(window, scan_deadline):
-                        try:
-                            name = str(getattr(node, "name", "") or "")
-                        except Exception:
-                            continue
+                        name = str(getattr(node, "name", "") or "")
                         if filename in name and ui.visible(node):
                             return True
             except CaseUnavailable:
                 pass
+            except Exception as error:
+                # An AT-SPI application can disappear between enumeration and
+                # dereference. Rescan only while our original launcher is live.
+                if not retry_inventory(app, error):
+                    raise
             if time.monotonic() >= deadline:
                 return False
             time.sleep(0.25)
