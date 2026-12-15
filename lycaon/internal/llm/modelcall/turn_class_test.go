@@ -9,7 +9,7 @@ import (
 
 func TestClassifyTurnReadsTheDeclaredClass(t *testing.T) {
 	withTools := []tools.ToolMeta{{Name: "update_progress"}}
-	for _, declared := range []turnclass.Class{turnclass.Orchestration, turnclass.Open, ""} {
+	for _, declared := range append(turnclass.All(), "") {
 		if got := ClassifyTurn(CompletionRequest{TurnClass: declared}); got != turnclass.Open {
 			t.Fatalf("declared %q without tools = %q, want open", declared, got)
 		}
