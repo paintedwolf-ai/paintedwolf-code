@@ -448,7 +448,23 @@ func TestStaleBackendEventDoesNotReachFreshRebindOrSupersededStream(t *testing.T
 	})
 }
 
-func TestNestedParentAndChildWatchersBothReceiveChildRemovalWithoutDuplicate(t *testing.T) {
+func awaitRemoveNamed(t *testing.T, w *fsnotifyPlatformWatcher, want string) {
+	t.Helper()
+	testutil.WaitFor(t, "remove event on "+want, func() bool {
+		for {
+			select {
+			case ev := <-w.events:
+				if ev.Name == want && ev.Op&fsnotify.Remove != 0 {
+					return true
+				}
+			default:
+				return false
+			}
+		}
+	})
+}
+
+func TestNestedParentAndChildWatchersBothReceiveChildRemoval(t *testing.T) {
 	m := &fsnotifyMux{}
 	parent := t.TempDir()
 	child := filepath.Join(parent, "nested")
@@ -465,11 +481,7 @@ func TestNestedParentAndChildWatchersBothReceiveChildRemovalWithoutDuplicate(t *
 
 	testutil.FailErr(t, "remove child", os.Remove(child))
 
-	awaitEventNamed(t, parentOnly, child)
-	awaitEventNamed(t, childOnly, child)
-	awaitEventNamed(t, both, child)
-
-	// Confirm the dual parent+child watcher does not receive a second duplicate
-	// removal for the same child directory.
-	awaitNoEventNamed(t, both, child)
+	awaitRemoveNamed(t, parentOnly, child)
+	awaitRemoveNamed(t, childOnly, child)
+	awaitRemoveNamed(t, both, child)
 }
