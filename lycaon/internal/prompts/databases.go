@@ -41,7 +41,7 @@ type DatabaseCandidate struct {
 // CompactHints selects parts of the same pack lesson. None of these
 // fields authorizes a program, exposes a variable or supplies prompt text.
 type CompactHints struct {
-	Callers, Schema, Coverage, Ranking bool
+	Callers, Schema, Coverage, Ranking, Scope bool
 }
 
 // DatabaseClaim is the only database fact exposed on a workspace row.
@@ -64,12 +64,13 @@ func (c DatabaseCandidate) claim(reader Reader, writable, first bool) DatabaseCl
 		return f
 	case DatabasePurpose:
 		f.Purpose = true
-	case DatabaseCompact, DatabaseNoPurpose, DatabaseNoDiscovery, DatabaseNoCoverage, DatabaseWithExample, DatabaseDirect:
+	case DatabaseCompact, DatabaseNoPurpose, DatabaseNoDiscovery, DatabaseNoCoverage, DatabaseWithExample, DatabaseWithScope, DatabaseDirect:
 		f.Compact = CompactHints{
 			Callers:  c.Discovery != DatabaseNoPurpose,
 			Schema:   c.Discovery != DatabaseNoDiscovery && c.Discovery != DatabaseDirect,
 			Coverage: c.Discovery != DatabaseNoCoverage,
-			Ranking:  c.Discovery == DatabaseWithExample || c.Discovery == DatabaseDirect,
+			Ranking:  c.Discovery == DatabaseWithExample || c.Discovery == DatabaseWithScope || c.Discovery == DatabaseDirect,
+			Scope:    c.Discovery == DatabaseWithScope,
 		}
 	case DatabaseWorked:
 		f.Namespace = c.Namespace
