@@ -3,6 +3,7 @@ package search
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -40,20 +41,41 @@ func warmWatchedCatalog(t *testing.T, h *harness) *sourcecatalog.Catalog {
 	repochangetest.Watch(t, h.root)
 	cat := discoveryCatalog(t)
 	root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
-	deadline := time.Now().Add(15 * time.Second)
+	AwaitSearchIndex(t, cat, h.tc.Identity.ProjectID, root)
+	return cat
+}
+
+// AwaitSearchIndex shares one readiness condition with the external program-entry tests.
+// The catalog owns discovery. Polling status does not pin a reader or advance its generation.
+func AwaitSearchIndex(t *testing.T, cat *sourcecatalog.Catalog, projectID string, root sourcecatalog.Root) {
+	t.Helper()
+	ctx := t.Context()
+	if deadline, ok := t.Deadline(); ok {
+		// Leave time to report the last observed revision before the test process exits.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-time.Second))
+		defer cancel()
+	}
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	var last sourcecatalog.TreeStatus
 	for {
-		reader, status, err := cat.Trees.OpenIndex(t.Context(), h.tc.Identity.ProjectID, root, 2*time.Second)
-		testutil.FailErr(t, "open warm catalog index", err)
-		if reader != nil {
-			testutil.FailErr(t, "close warm catalog reader", reader.Close())
+		status, err := cat.Trees.IndexStatus(ctx, projectID, root)
+		if err != nil {
+			t.Fatalf("warm catalog: %v (last revision %d, status %+v)", err, last.Revision, last)
+		}
+		if status.State == sourcecatalog.StateFailed {
+			t.Fatalf("warm catalog discovery failed: %+v", status)
 		}
 		if status.State == sourcecatalog.StateReady && status.Complete && !status.Refreshing {
-			return cat
+			return
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("catalog did not settle ready+complete: status=%+v", status)
+		last = status
+		select {
+		case <-ctx.Done():
+			t.Fatalf("warm catalog: %v (last revision %d, status %+v)", ctx.Err(), last.Revision, last)
+		case <-tick.C:
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -131,21 +153,7 @@ func TestIndexedRgFileListParityA01(t *testing.T) {
 	}
 	cat := discoveryCatalog(t)
 	root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		reader, status, err := cat.Trees.OpenIndex(t.Context(), h.tc.Identity.ProjectID, root, 2*time.Second)
-		testutil.FailErr(t, "open warm catalog index", err)
-		if reader != nil {
-			testutil.FailErr(t, "close warm catalog reader", reader.Close())
-		}
-		if status.State == sourcecatalog.StateReady && status.Complete && !status.Refreshing {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("catalog did not settle ready+complete: status=%+v", status)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	AwaitSearchIndex(t, cat, h.tc.Identity.ProjectID, root)
 	logs := discoveryCapture(t)
 
 	cases := [][]string{
@@ -511,21 +519,7 @@ func TestIndexedMidIterationInvalidation(t *testing.T) {
 			}
 			cat := discoveryCatalog(t)
 			root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
-			deadline := time.Now().Add(15 * time.Second)
-			for {
-				reader, status, err := cat.Trees.OpenIndex(t.Context(), h.tc.Identity.ProjectID, root, 2*time.Second)
-				testutil.FailErr(t, "open warm catalog", err)
-				if reader != nil {
-					testutil.FailErr(t, "close warm reader", reader.Close())
-				}
-				if status.State == sourcecatalog.StateReady && status.Complete && !status.Refreshing {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("catalog did not settle: %+v", status)
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
+			AwaitSearchIndex(t, cat, h.tc.Identity.ProjectID, root)
 
 			h.owners.Catalog = cat
 			h.owners.PlanMode = PlanModeAuto
@@ -597,21 +591,7 @@ func TestIndexedDeniedSubtreeWithoutHits(t *testing.T) {
 
 	cat := discoveryCatalog(t)
 	root := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		reader, status, err := cat.Trees.OpenIndex(t.Context(), h.tc.Identity.ProjectID, root, 2*time.Second)
-		testutil.FailErr(t, "open warm catalog", err)
-		if reader != nil {
-			testutil.FailErr(t, "close warm reader", reader.Close())
-		}
-		if status.State == sourcecatalog.StateReady && status.Complete && !status.Refreshing {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("catalog did not settle: %+v", status)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	AwaitSearchIndex(t, cat, h.tc.Identity.ProjectID, root)
 
 	// Selective queries with NO hits inside denied/ must still emit Permission
 	// denied and match forced-off status/stderr/stdout byte-for-byte.
@@ -927,41 +907,7 @@ func TestWarm100kBaselineVsIndexed(t *testing.T) {
 	h.root = resolved
 	h.tc.Source.Roots[0].Path = resolved
 
-	repochangetest.Acquire(t)
-	repochangetest.Watch(t, h.root)
-	cat := discoveryCatalog(t)
-	catRoot := sourcecatalog.Root{ID: h.tc.Source.Roots[0].ID, Path: h.root}
-	suiteDeadline := time.Now().Add(5 * time.Minute)
-	if dl, ok := t.Deadline(); ok {
-		if headroom := dl.Add(-30 * time.Second); headroom.Before(suiteDeadline) {
-			suiteDeadline = headroom
-		}
-	}
-	var lastRev uint64
-	lastAdvance := time.Now()
-	const stallTimeout = 45 * time.Second
-	for {
-		reader, status, err := cat.Trees.OpenIndex(t.Context(), h.tc.Identity.ProjectID, catRoot, 5*time.Second)
-		testutil.FailErr(t, "open warm 100k catalog", err)
-		if reader != nil {
-			testutil.FailErr(t, "close warm 100k reader", reader.Close())
-		}
-		if status.State == sourcecatalog.StateReady && status.Complete && !status.Refreshing {
-			break
-		}
-		if status.Revision != lastRev {
-			lastRev = status.Revision
-			lastAdvance = time.Now()
-		}
-		now := time.Now()
-		if now.After(suiteDeadline) {
-			t.Fatalf("100k catalog did not settle within suite deadline (last_rev=%d): %+v", lastRev, status)
-		}
-		if now.Sub(lastAdvance) > stallTimeout {
-			t.Fatalf("100k catalog stalled without revision progress for %s (rev=%d): %+v", stallTimeout, lastRev, status)
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
+	cat := warmWatchedCatalog(t, h)
 
 	logs := discoveryCapture(t)
 	sha := func(s string) string {

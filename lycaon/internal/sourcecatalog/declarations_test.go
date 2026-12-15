@@ -1799,6 +1799,9 @@ func waitCatalogComplete(t *testing.T, cat *Catalog, projectID string, root Root
 		if reader != nil {
 			testutil.FailErr(t, "close warm reader", reader.Close())
 		}
+		if status.State == StateFailed || (!status.Refreshing && status.Error != "") {
+			t.Fatalf("warm catalog failed: %+v", status)
+		}
 		return status.State == StateReady && status.Complete && !status.Refreshing
 	})
 }

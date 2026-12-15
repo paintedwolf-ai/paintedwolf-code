@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -77,21 +76,7 @@ func TestProgramEntryPlanModeAutoAndEarlyPipeClose(t *testing.T) {
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })
 	root := sourcecatalog.Root{ID: "r1", Path: f.Dir}
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		reader, status, err := catalog.Trees.OpenIndex(t.Context(), testdbseed.DefaultProjectID, root, 2*time.Second)
-		testutil.FailErr(t, "open warm index", err)
-		if reader != nil {
-			testutil.FailErr(t, "close warm reader", reader.Close())
-		}
-		if status.State == sourcecatalog.StateReady && status.Complete && !status.Refreshing {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("catalog did not settle: %+v", status)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	search.AwaitSearchIndex(t, catalog, testdbseed.DefaultProjectID, root)
 
 	searches, err := search.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary}, f.Recorder, nil)
 	testutil.FailErr(t, "prepare search owners", err)
