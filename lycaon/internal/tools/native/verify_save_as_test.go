@@ -799,7 +799,7 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	if !ok {
 		t.Fatal("verify contract missing")
 	}
-	beginVerifyReceipt := func(msgID, callID string, args map[string]any) invocation.Receipt {
+	beginVerifyReceipt := func(msgID, callID string, args map[string]any) *api.InvocationReceipt {
 		testutil.FailErr(t, "append assistant tool call "+callID, sessionstore.NewSQL(f.Database).Transcript.AppendMessages(ctx, f.Session, api.Message{
 			ID:        msgID,
 			Role:      api.MessageRoleAssistant,
