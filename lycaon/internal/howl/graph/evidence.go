@@ -27,9 +27,6 @@ type analysis struct {
 	rows           rows
 	counts         map[scope]tally
 	docs           []*document
-	fields         map[fieldName][]binding
-	messages       map[string][]binding
-	byPath         map[string]*document
 	modules        map[string][]*document
 }
 

@@ -4,24 +4,24 @@ import (
 	"database/sql/driver"
 )
 
-func (d *document) args(i int) []int {
-	if d.file.Lang == "ocaml" {
+func (u *unit) args(i int) []int {
+	if u.file.Lang == "ocaml" {
 		var result []int
-		for j := d.first[i]; j != 0; j = d.next[j] {
-			if d.nodes[j].Field == "argument" {
+		for j := u.first[i]; j != 0; j = u.next[j] {
+			if u.nodes[j].Field == "argument" {
 				result = append(result, j)
 			}
 		}
 		return result
 	}
-	j := d.field(i, "arguments", "argument_list", "value_arguments")
+	j := u.field(i, "arguments", "argument_list", "value_arguments")
 	if j < 0 {
-		for c := d.first[i]; c != 0; c = d.next[c] {
-			if has("call_suffix argument_part", d.nodes[c].Kind) && d.first[c] > 0 && has("value_arguments arguments", d.nodes[d.first[c]].Kind) {
-				j = d.first[c]
+		for c := u.first[i]; c != 0; c = u.next[c] {
+			if has("call_suffix argument_part", u.nodes[c].Kind) && u.first[c] > 0 && has("value_arguments arguments", u.nodes[u.first[c]].Kind) {
+				j = u.first[c]
 				break
 			}
-			if has("arguments argument_list value_arguments args call_body", d.nodes[c].Kind) {
+			if has("arguments argument_list value_arguments args call_body", u.nodes[c].Kind) {
 				j = c
 				break
 			}
@@ -30,7 +30,7 @@ func (d *document) args(i int) []int {
 	if j < 0 {
 		return nil
 	}
-	return d.children(j)
+	return u.children(j)
 }
 
 func (d *document) slots(i int) {

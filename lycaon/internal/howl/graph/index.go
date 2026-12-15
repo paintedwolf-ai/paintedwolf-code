@@ -16,26 +16,24 @@ type document struct {
 	packageName   string
 	aliases       map[string]string
 	*unit
-	components         map[symbol][]binding
-	signals            map[symbol][]int
-	analysis           *analysis
-	provider           descriptor
-	module             string
-	ids                []string
-	owner              []int
-	items              map[int]int
-	keys               map[symbol]bool
-	pointerRemaining   int
+	components map[symbol][]binding
+	signals    map[symbol][]int
+	analysis   *analysis
+	provider   descriptor
+	module     string
+	ids        []string
+	owner      []int
+
 	flowRemaining      int
 	candidateRemaining int
-	pointerCut         bool
-	names              map[int]string
-	definitions        map[int]binding
-	symbols            map[symbol][]binding
-	imports            map[symbol]imported
-	masks              map[symbol][]int
-	parameters         map[int][]int
-	returns            map[int][]int
+
+	names       map[int]string
+	definitions map[int]binding
+	symbols     map[symbol][]binding
+	imports     map[symbol]imported
+	masks       map[symbol][]int
+	parameters  map[int][]int
+	returns     map[int][]int
 }
 
 type binding struct {
@@ -68,7 +66,7 @@ func moduleName(f File) string {
 func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
 	d := &document{unit: u, analysis: a, provider: providers[u.file.Lang], module: moduleName(u.file), ids: make([]string, n), owner: make([]int, n),
-		keys: map[symbol]bool{}, pointerRemaining: pointerQuota(u), flowRemaining: n, candidateRemaining: max(n, MaxCandidates), items: map[int]int{}, names: map[int]string{}, definitions: map[int]binding{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
+		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
 	a.modules[d.module] = append(a.modules[d.module], d)
 	for _, rel := range semantic {
@@ -89,6 +87,14 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	for _, tag := range d.decls {
 		tags[[2]int{tag.Start, tag.End}] = tag
 	}
+	var pointers pointerBuilder
+	if u.file.Lang == "json" && a.request["nodes"] {
+		pointers = pointerBuilder{keys: map[symbol]bool{}, items: map[int]int{}, remaining: pointerQuota(u)}
+	}
+	var dartBodies map[int]int
+	if u.file.Lang == "dart" {
+		dartBodies = map[int]int{}
+	}
 	for i, v := range u.nodes {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -103,14 +109,14 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 			d.ids[i] = nodeID(prefix, i, v)
 		}
 		if d.file.Lang == "dart" && v.Kind == "function_signature" && d.next[i] > 0 && d.nodes[d.next[i]].Kind == "function_body" {
-			d.items[d.next[i]] = i
+			dartBodies[d.next[i]] = i
 		}
-		if d.file.Lang == "dart" && d.items[i] != 0 {
-			d.owner[i] = d.items[i]
+		if d.file.Lang == "dart" && dartBodies[i] != 0 {
+			d.owner[i] = dartBodies[i]
 		}
 		d.identify(i, tags[[2]int{v.Start, v.End}])
 		if i != 0 && d.file.Lang == "json" && a.request["nodes"] {
-			d.names[i] = d.pointer(i)
+			d.names[i] = pointers.pointer(d, i)
 		}
 		if i != 0 && d.file.Lang == "json" && a.request["edges"] && has("object array", d.nodes[v.Parent].Kind) {
 			d.edge(v.Parent, i, "member", "proven")
@@ -234,9 +240,9 @@ func (d *document) define(i int, kind, name, qualified string) {
 	v := d.nodes[i]
 	d.analysis.definition(d.ids[i], name, qualified, kind, d.file, v)
 }
-func (d *document) firstName(i int) int {
-	for j := d.first[i]; j != 0; j = d.next[j] {
-		if isName(d.nodes[j].Kind) {
+func (u *unit) firstName(i int) int {
+	for j := u.first[i]; j != 0; j = u.next[j] {
+		if isName(u.nodes[j].Kind) {
 			return j
 		}
 	}

@@ -50,11 +50,11 @@ func commentEdit(old, next binding) (CommentSpan, bool) {
 	return first, true
 }
 
-func (d *document) prose(c CommentSpan) bool {
-	raw := d.text[c.Start:c.End]
+func (u *unit) prose(c CommentSpan) bool {
+	raw := u.text[c.Start:c.End]
 	prefix := "# "
-	if d.file.Lang == "go" {
-		if d.specialComments {
+	if u.file.Lang == "go" {
+		if u.specialComments {
 			return false
 		}
 		prefix = "// "

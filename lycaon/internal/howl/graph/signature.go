@@ -2,36 +2,36 @@ package graph
 
 import "strings"
 
-func (d *document) params(i int) []int {
-	switch d.file.Lang {
+func (u *unit) params(i int) []int {
+	switch u.file.Lang {
 	case "ocaml":
-		if d.nodes[i].Kind == "value_definition" {
-			i = d.first[i]
+		if u.nodes[i].Kind == "value_definition" {
+			i = u.first[i]
 		}
 		var result []int
-		for c := d.first[i]; c > 0; c = d.next[c] {
-			if d.nodes[c].Kind == "parameter" {
+		for c := u.first[i]; c > 0; c = u.next[c] {
+			if u.nodes[c].Kind == "parameter" {
 				result = append(result, c)
 			}
 		}
 		return result
 	case "swift", "ql", "solidity", "cairo":
 		var result []int
-		for c := d.first[i]; c > 0; c = d.next[c] {
-			if has("parameter varDecl", d.nodes[c].Kind) {
+		for c := u.first[i]; c > 0; c = u.next[c] {
+			if has("parameter varDecl", u.nodes[c].Kind) {
 				result = append(result, c)
 			}
 		}
 		return result
 	case "c", "cpp":
-		if j := d.field(i, "declarator"); j > 0 {
+		if j := u.field(i, "declarator"); j > 0 {
 			i = j
 		}
 	}
-	j := d.field(i, "parameters", "parameter")
+	j := u.field(i, "parameters", "parameter")
 	if j < 0 {
-		for c := d.first[i]; c != 0; c = d.next[c] {
-			if has("parameters parameter_list formal_parameters formal_parameter_list function_value_parameters function_parameters", d.nodes[c].Kind) {
+		for c := u.first[i]; c != 0; c = u.next[c] {
+			if has("parameters parameter_list formal_parameters formal_parameter_list function_value_parameters function_parameters", u.nodes[c].Kind) {
 				j = c
 				break
 			}
@@ -40,7 +40,7 @@ func (d *document) params(i int) []int {
 	if j < 0 {
 		return nil
 	}
-	return d.children(j)
+	return u.children(j)
 }
 
 func (d *document) narrow(options []binding, args []int) []binding {
@@ -84,22 +84,22 @@ func (d *document) narrow(options []binding, args []int) []binding {
 
 // A Dart invocation is a suffix in a sequence of assignable selectors.
 // Only a literal head and plain member selectors have a static spelling.
-func (d *document) dartTarget(i int) string {
-	p := d.nodes[i].Parent
+func (u *unit) dartTarget(i int) string {
+	p := u.nodes[i].Parent
 	var target strings.Builder
-	for j := d.first[p]; j != 0 && j != i; j = d.next[j] {
+	for j := u.first[p]; j != 0 && j != i; j = u.next[j] {
 		if target.Len() > 1024 {
 			return ""
 		}
-		switch d.nodes[j].Kind {
+		switch u.nodes[j].Kind {
 		case "identifier":
 			target.Reset()
-			target.WriteString(d.name(j))
+			target.WriteString(u.name(j))
 		case "selector":
-			if !strings.HasPrefix(d.raw(j), ".") {
+			if !strings.HasPrefix(u.raw(j), ".") {
 				return ""
 			}
-			target.WriteString(d.name(j))
+			target.WriteString(u.name(j))
 		default:
 			target.Reset()
 		}

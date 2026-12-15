@@ -7,30 +7,38 @@ import (
 	"strings"
 )
 
-// structuralLinks emits semantic relationships for document constructs.
+// structuralIndex lives only for the binding pass. It owns the visible
+// cross-file declarations, never syntax or a reference to a later snapshot.
+type structuralIndex struct {
+	fields   map[fieldName][]binding
+	messages map[string][]binding
+	byPath   map[string]*document
+}
+
+// resolve emits semantic relationships for document constructs.
 // Delimiters and strings alone never constitute a reference.
-func (d *document) structuralLinks() {
+func (idx *structuralIndex) resolve(d *document) {
 	switch d.file.Lang {
 	case "dockerfile":
-		d.stages()
+		linkStages(d)
 	case "hcl":
-		d.localFields()
+		idx.linkLocalFields(d)
 	case "html":
-		d.labels()
+		linkLabels(d)
 	case "xml":
-		d.namespaces()
+		linkNamespaces(d)
 	case "yaml":
-		d.anchors()
+		linkAnchors(d)
 	case "proto":
-		d.messageTypes()
+		idx.linkMessageTypes(d)
 	case "promql":
-		d.selectors()
+		linkSelectors(d)
 	}
 }
 
-func (d *document) ancestor(i int, kinds string) int {
-	for j := d.nodes[i].Parent; j >= 0; j = d.nodes[j].Parent {
-		if has(kinds, d.nodes[j].Kind) {
+func (u *unit) ancestor(i int, kinds string) int {
+	for j := u.nodes[i].Parent; j >= 0; j = u.nodes[j].Parent {
+		if has(kinds, u.nodes[j].Kind) {
 			return j
 		}
 	}
@@ -52,7 +60,7 @@ func (d *document) link(i int, to *document, target int, name string) {
 	d.analysis.emit("refs", d.ids[i], name, dest, d.ids[d.owner[i]], d.file.Path, int64(n.Line), int64(n.Column), resolution)
 }
 
-func (d *document) stages() {
+func linkStages(d *document) {
 	prior := map[string]int{}
 	for i, n := range d.nodes {
 		switch n.Kind {
@@ -76,7 +84,7 @@ func (d *document) stages() {
 	}
 }
 
-func (d *document) anchors() {
+func linkAnchors(d *document) {
 	var previous map[string]int
 	for i, n := range d.nodes {
 		switch n.Kind {
@@ -96,7 +104,7 @@ func (d *document) anchors() {
 	}
 }
 
-func (d *document) labels() {
+func linkLabels(d *document) {
 	ids := map[string][]int{}
 	hidden := map[int]bool{}
 	var uses []int
@@ -136,7 +144,7 @@ func (d *document) labels() {
 	}
 }
 
-func (d *document) namespaces() {
+func linkNamespaces(d *document) {
 	bindings := map[symbol]int{}
 	var names []int
 	for i, n := range d.nodes {
@@ -172,11 +180,12 @@ type fieldName struct{ dir, key string }
 
 // Index the entire authorized module once. A missing or duplicated declaration
 // can never win by file traversal order.
-func (a *analysis) structuralIndex() {
-	a.fields = map[fieldName][]binding{}
-	a.byPath = map[string]*document{}
-	a.messages = map[string][]binding{}
-	for _, d := range a.docs {
+func indexStructures(docs []*document) *structuralIndex {
+	idx := &structuralIndex{}
+	idx.fields = map[fieldName][]binding{}
+	idx.byPath = map[string]*document{}
+	idx.messages = map[string][]binding{}
+	for _, d := range docs {
 		if d.malformed {
 			continue
 		}
@@ -192,10 +201,10 @@ func (a *analysis) structuralIndex() {
 				}
 				key := d.first[i]
 				k := fieldName{path.Dir(d.file.Path), d.name(key)}
-				a.fields[k] = append(a.fields[k], binding{doc: d, index: key})
+				idx.fields[k] = append(idx.fields[k], binding{doc: d, index: key})
 			}
 		case "proto":
-			a.byPath[d.file.Path] = d
+			idx.byPath[d.file.Path] = d
 			pkg := ""
 			for j := d.first[0]; j != 0; j = d.next[j] {
 				if d.nodes[j].Kind == "package" {
@@ -207,12 +216,13 @@ func (a *analysis) structuralIndex() {
 					continue
 				}
 				name := strings.TrimPrefix(pkg+"."+b.name, ".")
-				a.messages[name] = append(a.messages[name], b)
+				idx.messages[name] = append(idx.messages[name], b)
 			}
 		}
 	}
+	return idx
 }
-func (d *document) localFields() {
+func (idx *structuralIndex) linkLocalFields(d *document) {
 	for i, n := range d.nodes {
 		if n.Kind != "variable_expr" || d.raw(i) != "local" {
 			continue
@@ -224,7 +234,7 @@ func (d *document) localFields() {
 		}
 		use := d.first[j]
 		key := d.name(use)
-		matches := d.analysis.fields[fieldName{path.Dir(d.file.Path), key}]
+		matches := idx.fields[fieldName{path.Dir(d.file.Path), key}]
 		if len(matches) == 1 && key != "" && len(d.analysis.omissions) == 0 {
 			d.link(use, matches[0].doc, matches[0].index, key)
 		} else {
@@ -232,7 +242,7 @@ func (d *document) localFields() {
 		}
 	}
 }
-func (d *document) selectors() {
+func linkSelectors(d *document) {
 	for i, n := range d.nodes {
 		if n.Kind != "range_vector_selector" {
 			continue
@@ -249,18 +259,27 @@ var pointerEscape = strings.NewReplacer("~", "~0", "/", "~1")
 
 func pointerQuota(u *unit) int { return len(u.text)*3 + len(u.nodes)*64 }
 
-func (d *document) segment(i int, prefix, key string) string {
+// pointerBuilder accounts for decoded keys and prefix work while projecting
+// nodes. Drop these potentially large lookup maps at the end of indexing.
+type pointerBuilder struct {
+	keys      map[symbol]bool
+	items     map[int]int
+	remaining int
+	cut       bool
+}
+
+func (p *pointerBuilder) segment(d *document, i int, prefix, key string) string {
 	size := len(prefix) + 1 + len(key)
-	if size > d.pointerRemaining {
-		d.pointerCut = true
+	if size > p.remaining {
+		p.cut = true
 		d.gap(i, "nodes", "pointer_limit")
 		return ""
 	}
-	d.pointerRemaining -= size
+	p.remaining -= size
 	return prefix + "/" + key
 }
-func (d *document) pointer(i int) string {
-	if d.pointerCut {
+func (p *pointerBuilder) pointer(d *document, i int) string {
+	if p.cut {
 		return ""
 	}
 	parent := d.nodes[i].Parent
@@ -278,29 +297,29 @@ func (d *document) pointer(i int) string {
 			return ""
 		}
 		k := symbol{parent, key}
-		if d.keys[k] {
+		if p.keys[k] {
 			d.gap(i, "nodes", "duplicate_key")
 			d.gap(i, "edges", "duplicate_key")
 		}
-		d.keys[k] = true
-		return d.segment(i, prefix, pointerEscape.Replace(key))
+		p.keys[k] = true
+		return p.segment(d, i, prefix, pointerEscape.Replace(key))
 	}
 	if d.nodes[parent].Kind == "array" {
-		position := d.items[parent]
-		d.items[parent]++
-		return d.segment(i, prefix, strconv.Itoa(position))
+		position := p.items[parent]
+		p.items[parent]++
+		return p.segment(d, i, prefix, strconv.Itoa(position))
 	}
 	return prefix
 }
 
-func (d *document) messageTypes() {
+func (idx *structuralIndex) linkMessageTypes(d *document) {
 	visible := map[*document]bool{d: true}
 	for i, n := range d.nodes {
 		if n.Kind != "import" {
 			continue
 		}
 		file := d.name(d.field(i, "path"))
-		target := d.analysis.byPath[file]
+		target := idx.byPath[file]
 		if target == nil {
 			d.analysis.emit("imports", d.ids[i], d.file.Path, int64(n.Line), file, nil, nil, "unresolved")
 			d.gap(i, "imports", "missing_import")
@@ -316,7 +335,7 @@ func (d *document) messageTypes() {
 			continue
 		}
 		name := strings.TrimPrefix(d.name(i), ".")
-		matches := d.analysis.messages[name]
+		matches := idx.messages[name]
 		if len(matches) > MaxCandidates {
 			d.link(i, d, -1, name)
 			continue

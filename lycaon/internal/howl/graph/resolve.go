@@ -12,8 +12,9 @@ func (a *analysis) resolve(ctx context.Context) error {
 		return nil
 	}
 	a.namespaces()
+	var structures *structuralIndex
 	if a.request["refs"] || a.request["edges"] || a.request["imports"] {
-		a.structuralIndex()
+		structures = indexStructures(a.docs)
 	}
 	for _, d := range a.docs {
 		if d.malformed {
@@ -39,7 +40,7 @@ func (a *analysis) resolve(ctx context.Context) error {
 			d.versionLimits()
 		}
 		if a.request["refs"] || a.request["edges"] || d.file.Lang == "proto" && a.request["imports"] {
-			d.structuralLinks()
+			structures.resolve(d)
 		}
 		for i, n := range d.nodes {
 			if err := ctx.Err(); err != nil {
@@ -65,18 +66,18 @@ func (d *document) callSite(i int) bool {
 	}
 	return d.formSite(i)
 }
-func (d *document) target(i int) string {
-	if d.file.Lang == "dart" && d.nodes[i].Kind == "selector" {
-		return d.dartTarget(i)
+func (u *unit) target(i int) string {
+	if u.file.Lang == "dart" && u.nodes[i].Kind == "selector" {
+		return u.dartTarget(i)
 	}
 
-	j := d.field(i, "function", "name", "command", "callee", "method", "target")
-	if j < 0 && d.first[i] > 0 {
-		j = d.first[i]
+	j := u.field(i, "function", "name", "command", "callee", "method", "target")
+	if j < 0 && u.first[i] > 0 {
+		j = u.first[i]
 	}
-	target := d.name(j)
-	if obj := d.field(i, "object", "receiver"); obj >= 0 && obj != j {
-		target = d.name(obj) + "." + target
+	target := u.name(j)
+	if obj := u.field(i, "object", "receiver"); obj >= 0 && obj != j {
+		target = u.name(obj) + "." + target
 	}
 	return strings.ReplaceAll(target, "::", ".")
 }

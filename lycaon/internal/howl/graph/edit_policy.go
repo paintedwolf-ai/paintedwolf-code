@@ -57,44 +57,44 @@ func (d *document) preserveName(original, next string) bool {
 	}
 	return true
 }
-func (d *document) generated() bool {
-	if d.file.Generated {
+func (u *unit) generated() bool {
+	if u.file.Generated {
 		return true
 	}
-	preamble := strings.ToLower(d.text[:min(len(d.text), 2048)])
+	preamble := strings.ToLower(u.text[:min(len(u.text), 2048)])
 	return strings.Contains(preamble, "@generated") || strings.Contains(preamble, "do not edit") || strings.Contains(preamble, "auto-generated")
 }
-func (d *document) declarationName(i int) int {
-	switch d.file.Lang {
+func (u *unit) declarationName(i int) int {
+	switch u.file.Lang {
 	case "ocaml":
-		if d.nodes[i].Kind == "value_definition" && d.first[i] > 0 {
-			return d.field(d.first[i], "pattern")
+		if u.nodes[i].Kind == "value_definition" && u.first[i] > 0 {
+			return u.field(u.first[i], "pattern")
 		}
 
 	case "commonlisp", "scheme":
-		return d.first[i]
+		return u.first[i]
 	case "clojure":
-		return d.word(d.next[d.first[i]])
+		return u.word(u.next[u.first[i]])
 	case "julia":
-		if d.nodes[i].Kind == "assignment" {
-			return d.first[d.first[i]]
+		if u.nodes[i].Kind == "assignment" {
+			return u.first[u.first[i]]
 		}
 	case "elixir":
-		if args := d.next[d.first[i]]; args > 0 && d.first[args] > 0 {
-			return d.first[d.first[args]]
+		if args := u.next[u.first[i]]; args > 0 && u.first[args] > 0 {
+			return u.first[u.first[args]]
 		}
 	}
-	name := d.field(i, "name", "declarator", "function", "lhs", "pattern")
-	if name < 0 && has("kotlin powershell", d.file.Lang) {
-		name = d.first[i]
+	name := u.field(i, "name", "declarator", "function", "lhs", "pattern")
+	if name < 0 && has("kotlin powershell", u.file.Lang) {
+		name = u.first[i]
 	}
-	if name > 0 && d.nodes[name].Kind == "function_declarator" {
-		return d.field(name, "declarator")
+	if name > 0 && u.nodes[name].Kind == "function_declarator" {
+		return u.field(name, "declarator")
 	}
-	if name < 0 && d.file.Lang == "cairo" {
-		return d.firstName(i)
+	if name < 0 && u.file.Lang == "cairo" {
+		return u.firstName(i)
 	}
-	return d.word(name)
+	return u.word(name)
 }
 
 func (d descriptor) labelEdits() bool {
