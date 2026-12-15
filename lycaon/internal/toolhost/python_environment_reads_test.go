@@ -221,7 +221,7 @@ func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 
 func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.T) {
 	ctx := t.Context()
-	f := programtest.New(t, programtest.Options{})
+	f := newComposedProgramFixture(t)
 	scratchDir := t.TempDir()
 	metaDir := t.TempDir()
 	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)

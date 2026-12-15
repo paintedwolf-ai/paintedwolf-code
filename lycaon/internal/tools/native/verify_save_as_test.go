@@ -568,10 +568,11 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	// 7. Actual background command_output delivery preserves bounded SaveAsResult
 	// across duplicate reads when a verify call continues as a background job!
 	f.Runtime.Parking = nil
-	f.Runtime.ParkThreshold = 15 * time.Millisecond
+	f.Runtime.ParkThreshold = 0
 	bgRaw, _, err := invokeVerify(map[string]any{
-		"command": "sleep 0.2 && echo verify-bg-ok",
-		"save_as": "verify-bg.json",
+		"command":         "sleep 1.5 && echo verify-bg-ok",
+		"timeout_seconds": 1,
+		"save_as":         "verify-bg.json",
 	})
 	testutil.FailErr(t, "VerifyTool.Run backgrounded", err)
 	var bgDoc command.RunningProgramResult

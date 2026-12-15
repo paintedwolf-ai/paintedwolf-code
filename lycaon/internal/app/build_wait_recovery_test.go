@@ -407,10 +407,10 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 		byName:    map[string]string{"alpha": "sess-a", "beta": "sess-b"},
 	})
 
-	dirsA, err := folders.Ensure("sess-a")
+	dirsA, err := folders.Ensure("alpha")
 	testutil.FailErr(t, "ensure sess-a dirs", err)
 	scratchA, metaA := dirsA.Scratch, dirsA.ExportMeta
-	dirsB, err := folders.Ensure("sess-b")
+	dirsB, err := folders.Ensure("beta")
 	testutil.FailErr(t, "ensure sess-b dirs", err)
 	scratchB := dirsB.Scratch
 	testutil.FailErr(t, "write unrelated sess-b file", os.WriteFile(filepath.Join(scratchB, "other.txt"), []byte("untouched-b"), 0o600))
@@ -557,9 +557,9 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	insertChildSession := func(id, parentID string) {
 		t.Helper()
 		_, qErr := database.ExecContext(ctx, `
-			INSERT INTO sessions (id, project_id, mode, parent_session_id, agent_type, created_at, updated_at)
-			VALUES (?, 'proj-auth', 'agent', ?, 'implementer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
-		`, id, parentID)
+			INSERT INTO sessions (id, project_id, mode, parent_session_id, root_session_id, agent_type, created_at, updated_at)
+			VALUES (?, 'proj-auth', 'agent', ?, ?, 'implementer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+		`, id, parentID, parentID)
 		testutil.FailErr(t, "insert child session "+id, qErr)
 	}
 	insertChildSession("sess-worker-under-ask", "sess-ask")

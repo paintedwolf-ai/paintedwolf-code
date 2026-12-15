@@ -27,7 +27,7 @@ func TestProjectSchemaEligibilityMatrix(t *testing.T) {
 		CanWriteScratch:          true,
 	}
 
-	for name := range EligibleTools {
+	for name := range eligibleTools {
 		got := ProjectSchema(name, baseSchema(), fullElig)
 		props := got["properties"].(map[string]any)
 		if _, ok := props[SaveAsArgName]; !ok {

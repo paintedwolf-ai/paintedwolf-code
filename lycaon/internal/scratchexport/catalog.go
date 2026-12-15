@@ -20,8 +20,8 @@ type ProducerSpec struct {
 	DefaultCustody    CustodyClass
 }
 
-// EligibleTools is the complete table of top-level tools that may project save_as.
-var EligibleTools = map[string]ProducerSpec{
+// eligibleTools is the complete table of top-level tools that may project save_as.
+var eligibleTools = map[string]ProducerSpec{
 	"recall":            {Name: "recall", DefaultFormat: FormatJSON, DedicatedSelector: true, DefaultCustody: CustodyMixed},
 	"fetch_url":         {Name: "fetch_url", DefaultFormat: FormatText, DedicatedSelector: true, DefaultCustody: CustodyExternal},
 	"web_search":        {Name: "web_search", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyExternal},
@@ -30,8 +30,8 @@ var EligibleTools = map[string]ProducerSpec{
 	"verify":            {Name: "verify", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyMixed},
 }
 
-// RecordViewSpecs declares producer semantics for recall.record views.
-var RecordViewSpecs = map[string]ProducerSpec{
+// recordViewSpecs declares producer semantics for recall.record views.
+var recordViewSpecs = map[string]ProducerSpec{
 	"scan.findings":   {Name: "scan.findings", DefaultFormat: FormatJSONL, DedicatedSelector: true, DefaultCustody: CustodyLocal},
 	"scan.list":       {Name: "scan.list", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
 	"scan.summary":    {Name: "scan.summary", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
@@ -47,13 +47,13 @@ var RecordViewSpecs = map[string]ProducerSpec{
 
 // ToolSupportsSaveAs reports whether toolName belongs to the save_as family.
 func ToolSupportsSaveAs(toolName string) (ProducerSpec, bool) {
-	spec, ok := EligibleTools[strings.TrimSpace(toolName)]
+	spec, ok := eligibleTools[strings.TrimSpace(toolName)]
 	return spec, ok
 }
 
 // RecordViewSpec returns the producer specification for a recall.record view.
 func RecordViewSpec(view string) (ProducerSpec, bool) {
-	spec, ok := RecordViewSpecs[strings.TrimSpace(view)]
+	spec, ok := recordViewSpecs[strings.TrimSpace(view)]
 	return spec, ok
 }
 
