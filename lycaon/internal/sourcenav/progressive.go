@@ -19,7 +19,7 @@ const (
 	publicationInterval     = 100 * time.Millisecond
 )
 
-type stageReach func(navcapture.ReachRequest, ReachListInput) string
+type stageReach func(navcapture.ReachRequest, ReachListInput) PublishedReach
 
 type reachDelivery struct {
 	sessionID string

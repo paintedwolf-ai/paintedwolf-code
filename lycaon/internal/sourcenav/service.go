@@ -171,12 +171,12 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		deliveredReads: deliveredReads,
 	}
 
-	publish := func(req navcapture.ReachRequest, list ReachListInput) string {
+	publish := func(req navcapture.ReachRequest, list ReachListInput) PublishedReach {
 		pending.reach = s.stageReach(evalCtx, in, sessGen, req, list)
 		if pending.reach == nil {
-			return ""
+			return PublishedReach{}
 		}
-		return pending.reach.view.Path
+		return pending.reach.view
 	}
 	discard := func() {
 		if pending.reach != nil {

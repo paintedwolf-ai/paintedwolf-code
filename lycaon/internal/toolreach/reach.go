@@ -65,6 +65,7 @@ type Request struct {
 	schemas          map[string]map[string]any
 	recallViews      map[string]bool
 	recallViewsKnown bool
+	hasProjectRoots  bool
 	known            bool
 }
 
@@ -721,3 +722,12 @@ func (reach Request) CanRecallWindow() bool {
 	}
 	return reach.AcceptsField("recall", "query") && reach.AcceptsField("recall", "window")
 }
+
+// WithProjectRoots freezes whether this turn has a known attached project root.
+func (r Request) WithProjectRoots(count int, known bool) Request {
+	r.hasProjectRoots = known && count > 0
+	return r
+}
+
+// CanRecallReach requires the same project-root authority at suggestion and use.
+func (r Request) CanRecallReach() bool { return r.hasProjectRoots && r.CanRecallWindow() }

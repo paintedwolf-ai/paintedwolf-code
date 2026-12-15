@@ -82,12 +82,12 @@ func TestReachRecallAuthorityAndGeneration(t *testing.T) {
 		{"no reader", nil, false, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			reach := toolreach.Offered(test.tools).WithSchemas(schemas)
+			reach := toolreach.Offered(test.tools).WithSchemas(schemas).WithProjectRoots(1, true)
 			view := publisher.PublishReach(toolreach.WithRequest(t.Context(), reach), publish)
 			if view.Withdraw != nil {
 				defer view.Withdraw()
 			}
-			query := reachQueryPattern.FindString(view.Path)
+			query := reachQueryPattern.FindString(view.Path + view.Alternate)
 			if reachPointerPattern.MatchString(view.Path) != test.file || (query != "") != test.handle {
 				t.Fatalf("pointers disagree with admitted readers: %q", view.Path)
 			}

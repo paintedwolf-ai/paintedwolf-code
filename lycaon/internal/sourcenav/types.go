@@ -64,9 +64,10 @@ type ReachPublishRequest struct {
 // PublishedReach binds one occurrence to a stable path. Advance is serialized
 // by the subscriber. Withdraw may race it and must fence all future updates.
 type PublishedReach struct {
-	Path     string
-	Advance  func(context.Context, string) bool
-	Withdraw func()
+	Alternate string
+	Path      string
+	Advance   func(context.Context, string) bool
+	Withdraw  func()
 }
 
 // ReachPublisher publishes a read-only UTF-8 progressive reach list (e.g.

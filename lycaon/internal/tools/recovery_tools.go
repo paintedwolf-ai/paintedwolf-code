@@ -56,7 +56,7 @@ func TurnReach(tc ToolContext) toolreach.Request {
 			}
 		}
 	}
-	return req.WithRecallViews(allowed)
+	return req.WithRecallViews(allowed).WithProjectRoots(tc.Turn.TurnRootCount, tc.Turn.TurnRootCountKnown)
 }
 
 // RegisterRecoveryFacts publishes the frozen request and its tool facts lazily.

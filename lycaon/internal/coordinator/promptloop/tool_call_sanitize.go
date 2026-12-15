@@ -127,7 +127,7 @@ func (st *promptLoopTurnState) requestReach() toolreach.Request {
 	return toolreach.Freeze(st.offeredToolNames, st.turnToolPlan).
 		WithProgramTable(st.turnPrograms).
 		WithSchemas(st.offeredToolSchemas).
-		WithRecallViews(allowed)
+		WithRecallViews(allowed).WithProjectRoots(st.turnRootCount, st.turnRootCountKnown)
 }
 
 // deferredToolNames are the tools the frozen plan can load onto a later request.

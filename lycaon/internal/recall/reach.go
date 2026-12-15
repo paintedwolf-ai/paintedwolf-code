@@ -18,7 +18,11 @@ type ReachReader interface {
 var reachSelector = regexp.MustCompile(`(?i)\bhandle\s*:\s*["']?reach(?:#|$)`)
 
 func answerReach(ctx context.Context, req Request) (*Result, error) {
-	query := strings.TrimSpace(req.Query)
+	const querySize = len("handle:reach#") + 36
+	if len(req.Query) != querySize {
+		return nil, &ErrWindowInvalid{Field: "query", Reason: "use one exact handle:reach# identifier"}
+	}
+	query := req.Query
 	raw, ok := strings.CutPrefix(query, "handle:reach#")
 	host, err := uuid.Parse(raw)
 	if !ok || err != nil || host.String() != raw {

@@ -224,9 +224,9 @@ func evaluateAreaContext(
 		return Note{}, sessionAreaKey{}, false
 	}
 
-	var pointer string
+	var view PublishedReach
 	if publish != nil && hasReach && evalCtx.Err() == nil {
-		pointer = publish(req, ReachListInput{
+		view = publish(req, ReachListInput{
 			Policy:          PolicyAreaContext,
 			AreaDir:         best.key.dir,
 			TargetNames:     best.declaredCallables,
@@ -243,7 +243,7 @@ func evaluateAreaContext(
 		return Note{}, sessionAreaKey{}, false
 	}
 
-	summary := formatAreaContextSummary(best, reachRes, hasReach, pointer)
+	summary := view.fit(func(pointer string) string { return formatAreaContextSummary(best, reachRes, hasReach, pointer) })
 	if summary == "" {
 		return Note{}, sessionAreaKey{}, false
 	}
@@ -251,7 +251,7 @@ func evaluateAreaContext(
 		Policy:           PolicyAreaContext,
 		Variant:          VariantAreaContext,
 		Summary:          summary,
-		Pointer:          pointer,
+		Pointer:          view.Path,
 		Path:             best.key.dir,
 		DedupKey:         fmt.Sprintf("%s|%s|%s", best.key.rootID, best.key.viewID, best.key.dir),
 		DistinctFiles:    reachRes.DistinctFiles,
@@ -356,5 +356,8 @@ func formatAreaContextSummary(cand *areaCandidate, reach navcapture.ReachResult,
 	full := base + guidePart + reachPart + ptrPart + "."
 	noGuides := base + reachPart + ptrPart + "."
 	minimal := base + ptrPart + "."
+	if reachPart != "" {
+		minimal = "Area " + dir + reachPart + ptrPart + "."
+	}
 	return fitReachNote(full, noGuides, minimal)
 }

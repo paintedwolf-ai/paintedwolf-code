@@ -171,3 +171,14 @@ func fitNoteBytes(limit int, candidates ...string) string {
 	}
 	return ""
 }
+
+// fit renders the full pair when it fits. Otherwise keep the primary
+// selector verbatim so the delivered note can still settle this occurrence.
+func (p PublishedReach) fit(render func(string) string) string {
+	if p.Alternate != "" && p.Path != "" {
+		if note := render(p.Path + " or " + p.Alternate); note != "" {
+			return note
+		}
+	}
+	return render(p.Path)
+}

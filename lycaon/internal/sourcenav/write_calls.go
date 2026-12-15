@@ -274,9 +274,9 @@ func buildWriteCallsNote(
 		return Note{}, false
 	}
 
-	var pointer string
+	var view PublishedReach
 	if publish != nil && evalCtx.Err() == nil {
-		pointer = publish(req, ReachListInput{
+		view = publish(req, ReachListInput{
 			Policy:      PolicyWriteCalls,
 			TargetPath:  cand.path,
 			TargetNames: cand.changedNames,
@@ -287,7 +287,7 @@ func buildWriteCallsNote(
 		return Note{}, false
 	}
 
-	summary := formatWriteCallsSummary(cand, multiFile, res, pointer)
+	summary := view.fit(func(pointer string) string { return formatWriteCallsSummary(cand, multiFile, res, pointer) })
 	if summary == "" {
 		return Note{}, false
 	}
@@ -295,7 +295,7 @@ func buildWriteCallsNote(
 		Policy:           PolicyWriteCalls,
 		Variant:          VariantWriteCalls,
 		Summary:          summary,
-		Pointer:          pointer,
+		Pointer:          view.Path,
 		Path:             cand.path,
 		DedupKey:         fmt.Sprintf("%s|%s|%s|%s", cand.rootID, cand.viewID, cand.path, strings.Join(cand.changedNames, ",")),
 		DistinctFiles:    res.DistinctFiles,
@@ -327,7 +327,7 @@ func formatWriteCallsSummary(cand writeCandidate, multiFile bool, res navcapture
 			ptrPart = " -> " + pointer
 		}
 		full := fmt.Sprintf("Calls named %s%s: indexing (partial)%s.", label, fileSuffix, ptrPart)
-		short := fmt.Sprintf("Calls named %s: indexing%s.", cleanName, ptrPart)
+		short := fmt.Sprintf("Calls named %s%s: indexing%s.", label, fileSuffix, ptrPart)
 		return fitReachNote(full, short)
 	}
 
@@ -347,8 +347,8 @@ func formatWriteCallsSummary(cand writeCandidate, multiFile bool, res navcapture
 		// Same-name ambiguity rule: suppress inline example paths and label explicitly.
 		full := fmt.Sprintf("Same-name calls named %s%s: %d %s in %d %s (%s, multiple declarations)%s.",
 			label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
-		short := fmt.Sprintf("Same-name calls %s: %d %s/%d %s (%s)%s.",
-			cleanName, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
+		short := fmt.Sprintf("Same-name calls %s%s: %d %s/%d %s (%s)%s.",
+			label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
 		return fitReachNote(full, short)
 	}
 
@@ -363,8 +363,8 @@ func formatWriteCallsSummary(cand writeCandidate, multiFile bool, res navcapture
 		label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, examplePart, ptrPart)
 	withoutExample := fmt.Sprintf("Calls named %s%s: %d %s in %d %s (%s)%s.",
 		label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
-	minimal := fmt.Sprintf("Calls named %s: %d %s/%d %s (%s)%s.",
-		cleanName, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
+	minimal := fmt.Sprintf("Calls named %s%s: %d %s/%d %s (%s)%s.",
+		label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
 	return fitReachNote(withExample, withoutExample, minimal)
 }
 
