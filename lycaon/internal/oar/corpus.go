@@ -390,7 +390,7 @@ func fixtureDeclaration(host *EngineDeclaration, in FixtureInput) (*EngineDeclar
 		ExpressionNodesMax: 256,
 		ProfileMap:         AnchorProfileMap{Version: SupportedSpecVersion, Core: map[string]string{}, Unsupported: []string{}},
 	}
-	for _, core := range coreAnchors {
+	for _, core := range oarcore.CoreAnchors() {
 		decl.ProfileMap.Core[core] = core
 	}
 	if len(in.Profile) > 0 {

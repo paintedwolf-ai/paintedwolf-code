@@ -17,32 +17,16 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// The standard fixes eight core anchor ids. The host's anchor profile map
-// binds each to the local anchor that implements it ([OAR-PROF-2]).
-
-// Core anchor ids, frozen by the specification in spec order.
 const (
-	CoreAnchorToolPreInvoke   = "tool.pre_invoke"
-	CoreAnchorToolHandler     = "tool.handler"
-	CoreAnchorToolPostInvoke  = "tool.post_invoke"
-	CoreAnchorAgentPostTurn   = "agent.post_turn"
-	CoreAnchorAgentFinalize   = "agent.finalize"
-	CoreAnchorModelInput      = "model.input"
-	CoreAnchorModelOutput     = "model.output"
-	CoreAnchorModelToolResult = "model.tool_result"
+	CoreAnchorToolPreInvoke   = oarcore.CoreAnchorToolPreInvoke
+	CoreAnchorToolHandler     = oarcore.CoreAnchorToolHandler
+	CoreAnchorToolPostInvoke  = oarcore.CoreAnchorToolPostInvoke
+	CoreAnchorAgentPostTurn   = oarcore.CoreAnchorAgentPostTurn
+	CoreAnchorAgentFinalize   = oarcore.CoreAnchorAgentFinalize
+	CoreAnchorModelInput      = oarcore.CoreAnchorModelInput
+	CoreAnchorModelOutput     = oarcore.CoreAnchorModelOutput
+	CoreAnchorModelToolResult = oarcore.CoreAnchorModelToolResult
 )
-
-var coreAnchors = oarcore.CoreAnchors()
-
-// IsCoreAnchor reports whether id is one of the eight core anchor ids.
-func IsCoreAnchor(id string) bool {
-	for _, a := range coreAnchors {
-		if a == id {
-			return true
-		}
-	}
-	return false
-}
 
 // EngineDeclaration is everything this engine declares about itself: the
 // published anchor profile map, the standard profiles it claims, its host
@@ -222,7 +206,7 @@ func (d *EngineDeclaration) Supports(core string) bool {
 // ([OAR-PROF-4]).
 func (d *EngineDeclaration) ResolveAnchor(on string) (string, error) {
 	on = strings.TrimSpace(on)
-	if !IsCoreAnchor(on) {
+	if !oarcore.IsCoreAnchor(on) {
 		if d != nil {
 			for _, anchor := range d.HostAnchors {
 				if anchor == on {

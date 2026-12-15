@@ -18,14 +18,14 @@ import (
 type terminalSendArgs struct {
 	ID      string
 	Input   string
-	Observe terminalObserveMode
+	Observe TerminalObserveMode
 }
 
 // SendResult omits byte counts because resolved input lengths can disclose protected material.
 type SendResult struct {
 	ID       string                  `json:"id"`
 	Running  bool                    `json:"running"`
-	Observe  terminalObserveMode     `json:"observe"`
+	Observe  TerminalObserveMode     `json:"observe"`
 	Surface  string                  `json:"surface,omitempty"`
 	State    *terminalSnapshotState  `json:"state,omitempty"`
 	Snapshot *terminalSnapshotGrid   `json:"snapshot,omitempty"`
