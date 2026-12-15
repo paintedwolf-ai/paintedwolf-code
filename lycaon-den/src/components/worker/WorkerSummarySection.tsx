@@ -5,6 +5,7 @@ import { useBriefing, type BriefingTarget } from "../../briefing/briefing-live.t
 import { fileSummariesEnabled, fileSummariesSettingKnown } from "../../settings/editor/file-summary-settings.ts";
 import { WorkerTranscriptSection } from "./WorkerTranscriptSection.tsx";
 import { WORKER_SUMMARY_LABELS as LABELS } from "../../chat/host-markers.generated.ts";
+import { BRIEFING_ATTEMPT_STATUS } from "../../api/vocab.generated.ts";
 
 /** Splits the worker summary into its labelled blocks, in display order. */
 export function workerSummaryBlocks(text: string): Map<string, string> {
@@ -56,7 +57,7 @@ export function WorkerSummarySection(props: Props) {
         source: result.source,
       }));
     }
-    if (snapshot?.status === "pending" && !view().stalled) {
+    if (snapshot?.status === BRIEFING_ATTEMPT_STATUS.PENDING && !view().stalled) {
       return LABELS.map((label) => ({ id: label, label }));
     }
     return [];
