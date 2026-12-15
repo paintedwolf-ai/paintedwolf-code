@@ -66,7 +66,7 @@ func NewProvisionedScalibrScanner(id, dir string) *ScalibrScanner {
 func (s *ScalibrScanner) ID() string { return s.id }
 
 func (s *ScalibrScanner) Categories() []api.ScanCategory {
-	return []api.ScanCategory{api.ScanCategorySCA, api.ScanCategorySecurity}
+	return scanoutput.SecurityCategories(api.ScanCategorySCA)
 }
 
 func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanoutput.Result, error) {
@@ -148,7 +148,7 @@ func (s *ScalibrScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanou
 // and its GHSA twin both match) into a single row keyed by the canonical id.
 func mapPackageVulns(vulns []*inventory.PackageVuln, projectDir, driverID string) []api.SecurityFinding {
 	out := make([]api.SecurityFinding, 0, len(vulns))
-	categories := []api.ScanCategory{api.ScanCategorySCA, api.ScanCategorySecurity}
+	categories := scanoutput.SecurityCategories(api.ScanCategorySCA)
 	for _, pv := range vulns {
 		if pv == nil || pv.Vulnerability == nil || strings.TrimSpace(pv.Vulnerability.Id) == "" {
 			continue
@@ -249,7 +249,7 @@ func NewGitleaksScanner(opts GitleaksOptions) (*GitleaksScanner, error) {
 func (g *GitleaksScanner) ID() string { return g.id }
 
 func (g *GitleaksScanner) Categories() []api.ScanCategory {
-	return []api.ScanCategory{api.ScanCategorySecret, api.ScanCategorySecurity}
+	return scanoutput.SecurityCategories(api.ScanCategorySecret)
 }
 
 func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanoutput.Result, error) {
@@ -294,7 +294,7 @@ func (g *GitleaksScanner) Run(ctx context.Context, req scan.ScanRequest) (*scano
 	raw = filterGitleaksFindings(g.profile, raw)
 	findings := make([]api.SecurityFinding, 0, len(raw))
 	var identities []scanoutput.SecretIdentity
-	secretCats := []api.ScanCategory{api.ScanCategorySecret, api.ScanCategorySecurity}
+	secretCats := scanoutput.SecurityCategories(api.ScanCategorySecret)
 	for i := range raw {
 		f := &raw[i]
 		secret := f.Secret

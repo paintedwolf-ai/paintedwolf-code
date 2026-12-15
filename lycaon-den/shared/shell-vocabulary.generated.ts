@@ -133,6 +133,69 @@ export const CONTEXT_NAV_ITEM_ID = {
   RUNNING: "running",
 } as const satisfies Record<string, ContextNavItemId>;
 
+/** Command scopes, from lowest to highest dispatch priority. */
+export type CommandScope =
+  | "global"
+  | "files"
+  | "composer"
+  | "overlay";
+
+export const COMMAND_SCOPES: readonly CommandScope[] = [
+  "global",
+  "files",
+  "composer",
+  "overlay",
+];
+
+export const COMMAND_SCOPE = {
+  GLOBAL: "global",
+  FILES: "files",
+  COMPOSER: "composer",
+  OVERLAY: "overlay",
+} as const satisfies Record<string, CommandScope>;
+
+/** Desktop platforms with system shortcut reservations. */
+export type TauriPlatform =
+  | "linux"
+  | "macos"
+  | "windows";
+
+export const TAURI_PLATFORMS: readonly TauriPlatform[] = [
+  "linux",
+  "macos",
+  "windows",
+];
+
+export const TAURI_PLATFORM = {
+  LINUX: "linux",
+  MACOS: "macos",
+  WINDOWS: "windows",
+} as const satisfies Record<string, TauriPlatform>;
+
+/** Chord modifiers, in canonical binding order. */
+export type ChordModifier =
+  | "Mod"
+  | "Ctrl"
+  | "Alt"
+  | "Shift"
+  | "Super";
+
+export const CHORD_MODIFIERS: readonly ChordModifier[] = [
+  "Mod",
+  "Ctrl",
+  "Alt",
+  "Shift",
+  "Super",
+];
+
+export const CHORD_MODIFIER = {
+  MOD: "Mod",
+  CTRL: "Ctrl",
+  ALT: "Alt",
+  SHIFT: "Shift",
+  SUPER: "Super",
+} as const satisfies Record<string, ChordModifier>;
+
 /** Settings sections. */
 export type SettingsSection =
   | "general"

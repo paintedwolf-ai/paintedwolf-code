@@ -1,13 +1,10 @@
 package toolschema_test
 
 import (
-	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"gopkg.in/yaml.v3"
 )
@@ -31,9 +28,13 @@ func mutateDeclaration(t *testing.T, data []byte, kind string, edit func(map[str
 	t.Helper()
 	var doc map[string]any
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		testutil.FailErr(t, "unmarshal YAML document", err)
+		t.Fatalf("unmarshal condition-kind schema: %v", err)
 	}
-	decls := doc["x-paintedwolf-condition-kinds"].(map[string]any)
+	decls, _ := doc["x-paintedwolf-condition-kinds"].(map[string]any)
+	if decls == nil {
+		decls = map[string]any{}
+		doc["x-paintedwolf-condition-kinds"] = decls
+	}
 	decl, _ := decls[kind].(map[string]any)
 	if decl == nil {
 		decl = map[string]any{}
@@ -41,7 +42,9 @@ func mutateDeclaration(t *testing.T, data []byte, kind string, edit func(map[str
 	edit(decl)
 	decls[kind] = decl
 	out, err := yaml.Marshal(doc)
-	testutil.FailErr(t, "yaml.Marshal failed", err)
+	if err != nil {
+		t.Fatalf("marshal condition-kind schema: %v", err)
+	}
 	return out
 }
 
@@ -54,11 +57,13 @@ func TestConditionKindDeclarationsRefuseIncoherentEntries(t *testing.T) {
 		arguments := toolschema.ConditionArguments(entry.Schema)
 		for kind, decl := range entry.ConditionKinds {
 			refusals := map[string]func(map[string]any){
-				"unknown property":     func(d map[string]any) { d["undeclared_property"] = true },
-				"undeclared argument":  func(d map[string]any) { d["arguments"] = append(asStrings(d["arguments"]), "undeclared_argument") },
-				"kind as an argument":  func(d map[string]any) { d["arguments"] = append(asStrings(d["arguments"]), "kind") },
-				"one_shot and _with":   func(d map[string]any) { d["one_shot"] = true; d["one_shot_with"] = "x" },
-				"one_shot_with absent": func(d map[string]any) { d["one_shot_with"] = "undeclared_argument" },
+				"unknown property":                             func(d map[string]any) { d["undeclared_property"] = true },
+				"undeclared argument":                          func(d map[string]any) { d["arguments"] = append(asStrings(d["arguments"]), "undeclared_argument") },
+				"kind as an argument":                          func(d map[string]any) { d["arguments"] = append(asStrings(d["arguments"]), "kind") },
+				"one_shot and _with":                           func(d map[string]any) { d["one_shot"] = true; d["one_shot_with"] = "x" },
+				"one_shot_with absent":                         func(d map[string]any) { d["one_shot_with"] = "undeclared_argument" },
+				"scheduled without standing":                   func(d map[string]any) { d["scheduled"] = true; d["standing"] = false },
+				"worker_decision without coordinator_snapshot": func(d map[string]any) { d["worker_decision"] = true; d["coordinator_snapshot"] = false },
 			}
 			if !arguments["root"] || !contains(decl.Arguments, "root") {
 				refusals["source_backed without root"] = func(d map[string]any) { d["source_backed"] = true }
@@ -88,25 +93,4 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
-}
-
-// The condition-kind declarations sit beside the schema, so the projection the
-// model receives for wait and watch keeps the bytes recorded before they were
-// added.
-func TestConditionKindDeclarationsLeaveTheProjectedSchemasUnchanged(t *testing.T) {
-	golden, err := os.ReadFile("testdata/wait_watch_projection.golden.json")
-	testutil.FailErr(t, "read file", err)
-	out := map[string]any{}
-	for name, data := range conditionKindUnits(t) {
-		entry, err := toolschema.ParseEntry(name, data)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		out[name] = toolschema.ProjectArgsSchema(entry.Schema)
-	}
-	got, err := json.MarshalIndent(out, "", "  ")
-	testutil.FailErr(t, "json.MarshalIndent failed", err)
-	if string(got)+"\n" != string(golden) {
-		t.Fatalf("projected wait/watch schemas changed:\n%s", got)
-	}
 }

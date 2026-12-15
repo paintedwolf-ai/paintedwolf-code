@@ -1,10 +1,14 @@
 package invariants
 
 import (
+	"encoding/json"
 	"fmt"
 	"path"
+	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"gopkg.in/yaml.v3"
 )
 
@@ -104,60 +108,128 @@ func loadToolNamesCatalog(c *Corpus) (*Vocabulary, error) {
 }
 
 func loadPolicyCodesCatalog(c *Corpus) (*Vocabulary, error) {
-	const dir = "lycaon/config/packs/painted-wolf/platform/policy"
-	files := c.Tree(dir, ".yaml", ".yml")
-	vals := make(map[string]bool, len(files))
+	const registryPath = "schemas/guidance_registry.json"
+	const outcomesPath = "lycaon/config/packs/painted-wolf/security/host/approval-outcome-codes.yaml"
+	const retiredPath = "lycaon/config/packs/painted-wolf/platform/host/retired-policy-codes.yaml"
+	const packsRoot = "lycaon/config/packs/painted-wolf"
+
+	files := c.Tree(packsRoot, ".yaml", ".yml")
+	packPolicyIDs := map[string]bool{}
 	for _, f := range files {
+		if match, _ := path.Match("*/policy/*.yaml", f.Rel); !match {
+			continue
+		}
 		var doc struct {
 			ID string `yaml:"id"`
 		}
 		if err := yaml.Unmarshal(f.Bytes(), &doc); err != nil {
-			return nil, fmt.Errorf("parse %s/%s: %w", dir, f.Rel, err)
+			return nil, fmt.Errorf("parse %s/%s: %w", packsRoot, f.Rel, err)
 		}
 		id := strings.TrimSpace(doc.ID)
 		if id == "" {
-			id = strings.TrimSuffix(path.Base(f.Rel), path.Ext(f.Rel))
+			return nil, fmt.Errorf("%s/%s: policy declaration missing id", packsRoot, f.Rel)
 		}
-		if id != "" {
-			vals[id] = true
+		if packPolicyIDs[id] {
+			return nil, fmt.Errorf("%s/%s: duplicate policy id %q", packsRoot, f.Rel, id)
 		}
+		packPolicyIDs[id] = true
 	}
-	if len(vals) < 2 {
-		return nil, fmt.Errorf("policy codes catalog loaded only %d entries", len(vals))
+
+	vals, retired, err := parsePolicyCodesCatalog(c.Bytes(registryPath), c.Bytes(outcomesPath), c.Bytes(retiredPath), packPolicyIDs)
+	if err != nil {
+		return nil, err
 	}
 	return &Vocabulary{
 		Name:      "policy-codes",
 		Kind:      "catalog",
-		Source:    dir,
+		Source:    registryPath,
 		Values:    vals,
-		GoPackage: "internal/guidance",
+		Retired:   retired,
+		GoPackage: "internal/policycode",
 		LoaderPrefixes: []string{
-			dir,
+			registryPath,
+			outcomesPath,
+			retiredPath,
 			"lycaon/cmd/codegen-guidance-registry",
+			"lycaon/cmd/codegen-policy-codes",
 			"lycaon/internal/guidance",
 			"lycaon/internal/policycode",
+			"lycaon/internal/approvaloutcome",
 		},
 	}, nil
 }
 
-func loadProviderKindsCatalog(c *Corpus) (*Vocabulary, error) {
-	const src = "lycaon/config/packs/painted-wolf/platform/host/providers.yaml"
-	var doc struct {
-		Providers []struct {
-			Kind string `yaml:"kind"`
-		} `yaml:"providers"`
+func parsePolicyCodesCatalog(registryRaw, outcomesRaw, retiredRaw []byte, packPolicyIDs map[string]bool) (map[string]bool, map[string]bool, error) {
+	var reg struct {
+		HintCodes map[string]json.RawMessage `json:"hint_codes"`
 	}
-	if err := yaml.Unmarshal(c.Bytes(src), &doc); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", src, err)
+	if err := json.Unmarshal(registryRaw, &reg); err != nil {
+		return nil, nil, fmt.Errorf("parse guidance registry: %w", err)
 	}
-	vals := map[string]bool{}
-	for _, p := range doc.Providers {
-		if p.Kind != "" {
-			vals[p.Kind] = true
+	if len(reg.HintCodes) == 0 {
+		return nil, nil, fmt.Errorf("guidance registry declares no hint_codes")
+	}
+	if len(packPolicyIDs) == 0 {
+		return nil, nil, fmt.Errorf("stock policy packs declare no policy files")
+	}
+
+	var missingInRegistry, missingInPacks []string
+	for id := range packPolicyIDs {
+		if _, ok := reg.HintCodes[id]; !ok {
+			missingInRegistry = append(missingInRegistry, id)
 		}
 	}
-	if len(vals) < 2 {
-		return nil, fmt.Errorf("provider kinds catalog loaded only %d entries", len(vals))
+	for id := range reg.HintCodes {
+		if !packPolicyIDs[id] {
+			missingInPacks = append(missingInPacks, id)
+		}
+	}
+	if len(missingInRegistry) > 0 || len(missingInPacks) > 0 {
+		sort.Strings(missingInRegistry)
+		sort.Strings(missingInPacks)
+		return nil, nil, fmt.Errorf("guidance registry and stock pack policy declarations diverge (missing in registry: %v; missing in packs: %v)", missingInRegistry, missingInPacks)
+	}
+
+	var outcomesCfg approvaloutcome.Config
+	if err := config.DecodeYAML(outcomesRaw, &outcomesCfg); err != nil {
+		return nil, nil, fmt.Errorf("parse approval outcomes: %w", err)
+	}
+	if err := approvaloutcome.ValidateRows(&outcomesCfg); err != nil {
+		return nil, nil, fmt.Errorf("validate approval outcomes: %w", err)
+	}
+	if len(outcomesCfg.Outcomes) == 0 {
+		return nil, nil, fmt.Errorf("approval outcome catalog declares no outcomes")
+	}
+
+	vals := make(map[string]bool, len(reg.HintCodes)+len(outcomesCfg.Outcomes))
+	for id := range reg.HintCodes {
+		vals[id] = true
+	}
+	for id := range outcomesCfg.Outcomes {
+		vals[id] = true
+	}
+
+	var retiredDoc struct {
+		RetiredCodes map[string]yaml.Node `yaml:"retired_codes"`
+	}
+	if err := config.DecodeYAML(retiredRaw, &retiredDoc); err != nil {
+		return nil, nil, fmt.Errorf("parse retired policy codes: %w", err)
+	}
+	retired := make(map[string]bool, len(retiredDoc.RetiredCodes))
+	for id := range retiredDoc.RetiredCodes {
+		if vals[id] {
+			return nil, nil, fmt.Errorf("retired policy code %s is also declared active", id)
+		}
+		retired[id] = true
+	}
+	return vals, retired, nil
+}
+
+func loadProviderKindsCatalog(c *Corpus) (*Vocabulary, error) {
+	const src = "lycaon/config/packs/painted-wolf/platform/host/provider-kinds.yaml"
+	vals, err := parseProviderKindsCatalog(c.Bytes(src))
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", src, err)
 	}
 	return &Vocabulary{
 		Name:      "provider-kinds",
@@ -167,11 +239,31 @@ func loadProviderKindsCatalog(c *Corpus) (*Vocabulary, error) {
 		GoPackage: "internal/llm",
 		LoaderPrefixes: []string{
 			src,
+			"lycaon/config/packs/painted-wolf/platform/host/providers.yaml",
 			"lycaon/internal/llm/providerkind",
 			"lycaon/internal/llm/providerprofile",
 			"lycaon/internal/llm/providers",
 		},
 	}, nil
+}
+
+func parseProviderKindsCatalog(raw []byte) (map[string]bool, error) {
+	var doc struct {
+		Kinds map[string]yaml.Node `yaml:"kinds"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	vals := make(map[string]bool, len(doc.Kinds))
+	for kind := range doc.Kinds {
+		if strings.TrimSpace(kind) != "" {
+			vals[kind] = true
+		}
+	}
+	if len(vals) < 2 {
+		return nil, fmt.Errorf("provider kinds catalog loaded only %d entries", len(vals))
+	}
+	return vals, nil
 }
 
 func loadTopLevelKeysCatalog(c *Corpus, name, src, goPkg string, loaders []string) (*Vocabulary, error) {

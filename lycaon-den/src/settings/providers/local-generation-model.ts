@@ -1,4 +1,4 @@
-import type { LocalGenerationStatus, ProviderMeta } from "../../api/types.ts";
+import type { LocalGenerationStatus, LocalRuntimeState, ProviderMeta } from "../../api/types.ts";
 import { isLocalRuntimeStateBusy } from "../../api/vocab-groups.generated.ts";
 import { LOCAL_RUNTIME_STATE } from "../../api/vocab.generated.ts";
 
@@ -13,7 +13,7 @@ const STATES = {
   repair_required: { label: "Repair needed", detail: "The installed model needs repair." },
   insufficient_memory: { label: "Not enough memory", detail: "There is not enough memory to load the local model." },
   stopped: { label: "Stopped", detail: "The local model service has stopped." },
-} satisfies Record<LocalGenerationStatus["state"], { label: string; detail: string }>;
+} satisfies Record<LocalRuntimeState, { label: string; detail: string }>;
 
 const ABSENT_PRESENTATION = {
   label: "Unavailable",

@@ -4,9 +4,10 @@ from __future__ import annotations
 from dataclasses import asdict
 import json
 from pathlib import Path
+from vocab_catalog import require_live_policy_codes
 
 from grounding.delivery_log import DeliveryLog, DeliveryRecord
-from grounding.reference_resolver import Citation, PermittedScope, has_citable_observation, parse_handle, resolve_citation
+from grounding.reference_resolver import ADMITTED_URL_KINDS, Citation, PermittedScope, has_citable_observation, parse_handle, resolve_citation
 from grounding.sidecar_driver import (
     _DELIVERY_TAG_RE,
     _derive_actual_range_and_numbering,
@@ -15,14 +16,13 @@ from grounding.sidecar_driver import (
     _strip_cat_n_prefixes,
 )
 
-_CITATION_CODES = frozenset({
+_CITATION_CODES = require_live_policy_codes(frozenset({
     "WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_EXCERPT_HANDLE_MISMATCH",
     "WORKER_URL_NOT_OBSERVED", "SYNTH_HANDLE_NOT_IN_LEGS", "SYNTH_URL_NOT_OBSERVED",
     "SYNTH_CITATION_UNVERIFIABLE", "INVEST_HANDLE_NOT_OBSERVED", "INVEST_URL_NOT_OBSERVED",
     "INVEST_CITATION_UNVERIFIABLE",
-})
-_REQUIRED_CODES = frozenset({"SYNTH_CITATIONS_REQUIRED", "INVEST_CITATIONS_REQUIRED"})
-_URL_KINDS = frozenset({"web", "fetch", "browser", "http", "web_fetch", "web_page"})
+}))
+_REQUIRED_CODES = require_live_policy_codes(frozenset({"SYNTH_CITATIONS_REQUIRED", "INVEST_CITATIONS_REQUIRED"}))
 
 
 def _citations(args: dict) -> list[Citation]:
@@ -84,7 +84,7 @@ def _provider_delivery(message: dict, witness: dict, session: str, leg: str) -> 
             continue
         _, kind, _ = parsed
         path = (match.group("path") or "").strip('"')
-        url = path if path.startswith(("https://", "http://")) else typed_url if kind in _URL_KINDS else ""
+        url = path if path.startswith(("https://", "http://")) else typed_url if kind in ADMITTED_URL_KINDS else ""
         if url:
             path = ""
         ranges, numbered, mismatch = _derive_actual_range_and_numbering(source, delivery_tags=(tag,))

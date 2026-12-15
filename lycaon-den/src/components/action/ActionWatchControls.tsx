@@ -1,4 +1,3 @@
-import { WATCH_CONDITION_KIND } from "../../api/vocab.generated.ts";
 import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AgentWatch, AgentWatchReceipt } from "../../api/types.ts";
@@ -27,9 +26,13 @@ type Props = {
   client?: LycaonClient | null;
 };
 
+function watchRoleForTool(tool: string) {
+  return catalogOwn(TOOL_WATCH_ROLES, presentedToolName(tool));
+}
+
 function parseWatchHandlesFromPart(part: ToolPartView): string[] {
   const handles: string[] = [];
-  const watchRole = catalogOwn(TOOL_WATCH_ROLES, presentedToolName(part.tool));
+  const watchRole = watchRoleForTool(part.tool);
   if (watchRole === TOOL_WATCH_ROLE.CONTROL && typeof part.args?.handle === "string") {
     const h = part.args.handle.trim();
     if (h) handles.push(h);
@@ -66,7 +69,7 @@ function canWakeWatch(watch: AgentWatch): boolean {
   }
   if (
     watch.repeat &&
-    watch.conditions.some((c) => c.kind === WATCH_CONDITION_KIND.TIMER)
+    watch.conditions.some((c) => c.kind === "timer")
   ) {
     return false;
   }
@@ -82,10 +85,9 @@ export function ActionWatchControls(props: Props) {
   >(new Map());
 
   const explicitHandles = createMemo(() => parseWatchHandlesFromPart(props.part));
-  const isRelevantTool = createMemo(() => {
-    const watchRole = catalogOwn(TOOL_WATCH_ROLES, presentedToolName(props.part.tool));
-    return Boolean(watchRole || props.processId);
-  });
+  const isRelevantTool = createMemo(() =>
+    Boolean(watchRoleForTool(props.part.tool) || props.processId),
+  );
 
   createEffect(
     () => {

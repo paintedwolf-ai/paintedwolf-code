@@ -63,6 +63,13 @@ def _check_tools(required: tuple[str, ...]) -> dict[str, str]:
     return found
 
 
+def check_session_tools(need_vk_combo: bool) -> None:
+    required = ("sway", "swaymsg", "dbus-daemon")
+    if need_vk_combo:
+        required += ("gcc", "wayland-scanner", "xkbcomp")
+    _check_tools(required)
+
+
 def _walk_sway_tree(node: dict, output_name: str | None = None):
     cur_out = node.get("name") if node.get("type") == "output" else output_name
     yield cur_out, node
@@ -123,10 +130,7 @@ class PureWaylandSession:
         self.app_stderr = b""
 
     def __enter__(self) -> PureWaylandSession:
-        tools = ["sway", "swaymsg", "dbus-daemon"]
-        if self.need_vk_combo:
-            tools.extend(["gcc", "wayland-scanner", "xkbcomp"])
-        _check_tools(tuple(tools))
+        check_session_tools(self.need_vk_combo)
         bound_launcher = (self.binding.get("launcher") or {}).get("path")
         launcher = Path(bound_launcher) if bound_launcher else Path("/usr/libexec/painted-wolf-code/pw-launch")
         if not launcher.is_file():

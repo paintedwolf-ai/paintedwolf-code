@@ -193,12 +193,14 @@ func (c *Controller) ObserveDelivered(topic api.EventTopic, data json.RawMessage
 			return fmt.Errorf("decode worker activity: %w", err)
 		}
 		c.setStructuredActive("worker:", ev.WorkerID, ev.Status.IsExecuting())
-	} else if topic == api.EventTopicScan {
+		return nil
+	}
+	if topic == api.EventTopicScan {
 		var ev api.CodeScanEvent
 		if err := json.Unmarshal(data, &ev); err != nil {
 			return fmt.Errorf("decode scan activity: %w", err)
 		}
-		c.setStructuredActive("scan:", ev.ScanID, ev.Status.IsActive())
+		c.setStructuredActive("scan:", ev.ScanID, ev.Status.Active())
 	}
 	return nil
 }

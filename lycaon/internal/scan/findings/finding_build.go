@@ -150,7 +150,7 @@ func LevelToGuidanceSeverity(level api.FindingLevel) api.ScanGuidanceSeverity {
 		return api.ScanGuidanceSeverityError
 	case api.FindingLevelMedium:
 		return api.ScanGuidanceSeverityWarning
-	case api.FindingLevelLow, api.FindingLevelInfo:
+	case api.FindingLevelLow, api.FindingLevelInfo, api.FindingLevelUnknown:
 		return api.ScanGuidanceSeverityInfo
 	default:
 		return api.ScanGuidanceSeverityError

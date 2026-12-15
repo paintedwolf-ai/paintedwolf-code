@@ -14,6 +14,7 @@ const provider = (id: string, fields: Partial<typeof fixtureProvider> = {}) => (
 const pricingSource = (id: string, enabled: boolean, status: PricingSourceMeta["status"] = "offline"): PricingSourceMeta =>
   ({ id, label: id, kind: id, enabled, status });
 const noContent = () => new HttpResponse(null, { status: 204 });
+const fixturePricingSources = ["models-dev", "litellm", "ai-pricing-fyi"];
 
 /** Default Den test host: each handler answers one OpenAPI operation. */
 export const lycaonHandlers = [
@@ -44,12 +45,8 @@ export const lycaonHandlers = [
   operationHandler("checkMcpProviders", () => ({ providers: mockMcpCheck })),
   operationHandler("getPricingSettings", () => ({
     cost_tracking_enabled: true,
-    sources: [
-      { id: "models-dev", enabled: true },
-      { id: "litellm", enabled: true },
-      { id: "ai-pricing-fyi", enabled: true },
-    ],
-    available_sources: ["models-dev", "litellm", "ai-pricing-fyi"].map((id) => pricingSource(id, true)),
+    sources: fixturePricingSources.map((id) => ({ id, enabled: true })),
+    available_sources: fixturePricingSources.map((id) => pricingSource(id, true)),
   })),
   operationHandler("updatePricingSettings", async ({ request }) => {
     const body = (await request.json()) as SettingsPricing;

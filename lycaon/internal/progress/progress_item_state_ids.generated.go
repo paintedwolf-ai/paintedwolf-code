@@ -10,3 +10,13 @@ const (
 	ProgressStateNA       = "na"
 	ProgressStateOptional = "optional"
 )
+
+// IsInitialProgressItemState reports whether the value is in the initial
+// group: A new row can start in this state.
+func IsInitialProgressItemState(v string) bool {
+	switch v {
+	case ProgressStatePending, ProgressStateOptional:
+		return true
+	}
+	return false
+}

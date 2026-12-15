@@ -356,7 +356,7 @@ func validatePutAgentUse(req PutRequest) error {
 
 // validatePutIdentity enforces chat and project provenance.
 func validatePutIdentity(req PutRequest) error {
-	if sessionlessOrigin(req.Origin) {
+	if IsProjectEnteredManagedSecretOrigin(req.Origin) {
 		if req.SessionID != "" || req.ChatSessionID != "" {
 			return fmt.Errorf("%w: a %s value is a project act and names no session", ErrInvalidPut, req.Origin)
 		}
@@ -393,15 +393,10 @@ func validatePutProvenance(req PutRequest) error {
 	} else if req.Format != "" || req.EntropyBits != 0 {
 		return fmt.Errorf("%w: imported values cannot claim generated metadata", ErrInvalidPut)
 	}
-	if agentAuthoredOrigin(req.Origin) == (req.PersonID != "") {
+	if IsPersonSuppliedManagedSecretOrigin(req.Origin) != (req.PersonID != "") {
 		return fmt.Errorf("%w: a %s value names a person exactly when a person supplied it", ErrInvalidPut, req.Origin)
 	}
 	return nil
-}
-
-// sessionlessOrigin reports project acts without a creating chat.
-func sessionlessOrigin(origin string) bool {
-	return origin == OriginFileMarked || origin == OriginSettingsEntered
 }
 
 const maxNameRunes = 80

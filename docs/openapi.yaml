@@ -5610,6 +5610,7 @@ paths:
       tags:
         - projects
       operationId: getProjectSourceRaw
+      x-image-response: true
       summary: Read a jailed image payload for the in-app image viewer
       description: |
         Streams image bytes under the same path jail as GET /source. Content
@@ -5672,6 +5673,10 @@ paths:
                 type: string
                 format: binary
             image/x-icon:
+              schema:
+                type: string
+                format: binary
+            image/vnd.microsoft.icon:
               schema:
                 type: string
                 format: binary
@@ -17575,11 +17580,6 @@ components:
       enum:
         - file_change
         - git_ref
-    StandingWatchTargetKind:
-      type: string
-      enum:
-        - new_chat
-        - existing_chat
     WakeReason:
       type: string
       enum:
@@ -19862,11 +19862,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - purpose
-            - structure
-            - key_behavior
+          $ref: '#/components/schemas/FileBriefingSectionKind'
         text:
           type: string
           maxLength: 8192
@@ -24091,15 +24087,11 @@ components:
           x-go-name: UiVisibility
           $ref: '#/components/schemas/ToolResultUiVisibility'
           description: |
-            Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
+            Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
         dispatch:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerDispatch'
           description: Producer-stated worker dispatch identity.
-        instruction:
-          x-go-pointer: true
-          $ref: '#/components/schemas/WorkerInstructReceipt'
-          description: What an instruct_worker call did.
         completion:
           x-go-pointer: true
           $ref: '#/components/schemas/ToolCompletion'
@@ -29560,13 +29552,7 @@ components:
           type: string
           description: Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
         response_type:
-          type: string
-          enum:
-            - text
-            - single_choice
-            - multi_choice
-            - secret
-          description: Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
+          $ref: '#/components/schemas/FeedbackResponseType'
         options:
           type: array
           items:
@@ -32715,6 +32701,7 @@ components:
         - initial
     FeedbackResponseType:
       type: string
+      description: 'How a workflow ask collects its answer, and which resolve endpoint takes it: text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.'
       enum:
         - text
         - single_choice
@@ -33182,42 +33169,6 @@ components:
           $ref: '#/components/schemas/IndexWarmingSkipKind'
         skip_reason:
           type: string
-    InvocationLifecycle:
-      type: string
-      description: The kind of effect a tool call has, which decides how it recovers.
-      enum:
-        - read_only
-        - db_transaction
-        - journaled_mutation
-        - durable_job
-        - effect_attempt
-        - ephemeral_control
-    InvocationReversibility:
-      type: string
-      description: Whether a tool call's effect can be undone.
-      enum:
-        - reversible
-        - recoverable
-        - irreversible
-    InvocationEvidencePolicy:
-      type: string
-      description: The proof a settled tool call keeps.
-      enum:
-        - result
-        - commit
-        - journal
-        - job
-        - attempt
-        - control
-    InvocationRecoveryPolicy:
-      type: string
-      description: How a tool call left unfinished is settled after a restart.
-      enum:
-        - none
-        - owner
-        - journal
-        - resume
-        - abandon
     InvocationStatus:
       type: string
       description: Durable state of one registered tool call.
@@ -33321,17 +33272,37 @@ components:
         owner:
           type: string
         lifecycle:
-          x-go-type: string
-          $ref: '#/components/schemas/InvocationLifecycle'
+          type: string
+          enum:
+            - read_only
+            - db_transaction
+            - journaled_mutation
+            - durable_job
+            - effect_attempt
+            - ephemeral_control
         reversibility:
-          x-go-type: string
-          $ref: '#/components/schemas/InvocationReversibility'
+          type: string
+          enum:
+            - reversible
+            - recoverable
+            - irreversible
         evidence_policy:
-          x-go-type: string
-          $ref: '#/components/schemas/InvocationEvidencePolicy'
+          type: string
+          enum:
+            - result
+            - commit
+            - journal
+            - job
+            - attempt
+            - control
         recovery_policy:
-          x-go-type: string
-          $ref: '#/components/schemas/InvocationRecoveryPolicy'
+          type: string
+          enum:
+            - none
+            - owner
+            - journal
+            - resume
+            - abandon
         status:
           $ref: '#/components/schemas/InvocationStatus'
         invoked:
@@ -33426,32 +33397,6 @@ components:
         leg_id:
           type: string
           pattern: ^[A-Za-z0-9_.:-]+$
-    WorkerInstructOutcome:
-      type: string
-      description: What an instruction to a worker did.
-      enum:
-        - queued
-        - started
-    WorkerInstructReceipt:
-      x-go-generate: true
-      type: object
-      required:
-        - outcome
-        - instruction_seq
-      additionalProperties: false
-      properties:
-        outcome:
-          $ref: '#/components/schemas/WorkerInstructOutcome'
-        round:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The worker round the instruction reached.
-        instruction_seq:
-          type: integer
-          format: int64
-          minimum: 1
-          description: The instruction's place in the worker conversation.
     ToolCompletion:
       x-go-generate: true
       type: object
@@ -33526,6 +33471,15 @@ components:
           type: array
           items:
             type: string
+    CoverageDisposition:
+      type: string
+      description: A reviewer's assessment of a coverage obligation or gap.
+      enum:
+        - satisfied
+        - covered
+        - immaterial
+        - material_open
+        - essential_open
     CitationGroundingCitedEvidence:
       x-go-generate: true
       type: object
@@ -33567,13 +33521,8 @@ components:
           type: string
           pattern: ^[a-zA-Z0-9_.-]+$
         disposition:
-          type: string
-          enum:
-            - satisfied
-            - covered
-            - immaterial
-            - material_open
-            - essential_open
+          x-go-type: string
+          $ref: '#/components/schemas/CoverageDisposition'
         reason:
           type: string
         obligations:
@@ -33780,24 +33729,6 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CitationGrounding'
       description: Host-accepted worker report retained with its successful submitting invocation.
-    FileEditCheckout:
-      x-go-generate: true
-      type: object
-      required:
-        - worktree_id
-        - root_id
-        - path
-      additionalProperties: false
-      description: Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it.
-      properties:
-        worktree_id:
-          type: string
-          format: uuid
-        root_id:
-          type: string
-          format: uuid
-        path:
-          type: string
     FileEditSource:
       type: string
       enum:
@@ -33846,9 +33777,6 @@ components:
           type: string
           format: uuid
           description: Attached folder containing the file. Absent for edits outside attached folders.
-        checkout:
-          x-go-pointer: true
-          $ref: '#/components/schemas/FileEditCheckout'
         reference:
           $ref: '#/components/schemas/FileEditReference'
         added:
@@ -33884,9 +33812,6 @@ components:
           description: The write removed the file; its diff has no current file target.
         path:
           type: string
-        checkout:
-          x-go-pointer: true
-          $ref: '#/components/schemas/FileEditCheckout'
         before:
           type:
             - string
@@ -36516,6 +36441,31 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PreviewAttachment'
+    ManagedSecretScope:
+      type: string
+      description: Where a managed secret may be used.
+      enum:
+        - chat
+        - project
+    ManagedSecretOrigin:
+      type: string
+      description: How a managed secret came to be held.
+      enum:
+        - generated
+        - ask_user_response
+        - detected
+        - file_marked
+        - composer_marked
+        - settings_entered
+        - cookie_jar
+        - token_jar
+    ManagedSecretFormat:
+      type: string
+      description: The alphabet of a generated managed secret.
+      enum:
+        - base64url
+        - hex
+        - alphanumeric
     ManagedSecret:
       x-go-generate: true
       type: object
@@ -36557,22 +36507,12 @@ components:
         purpose:
           type: string
         scope:
-          type: string
-          enum:
-            - chat
-            - project
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretScope'
         origin:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretOrigin'
           description: How the capability was created. This is immutable provenance, not a claim about where the current stored value lives or whether an external credential still matches it. `file_marked` means a person marked a value in a project file; `composer_marked` means a person protected selected draft text for a chat; `settings_entered` means a person typed a value into project settings. File marks and settings entries are project acts; composer marks initially take chat scope. `cookie_jar` means the host stored the cookies an agent's own `http_request` calls received under a named jar; every cookie value in it is screened like any other managed value. `token_jar` is the same for tokens `http_request` captured from responses.
-          enum:
-            - generated
-            - ask_user_response
-            - detected
-            - file_marked
-            - composer_marked
-            - settings_entered
-            - cookie_jar
-            - token_jar
         custody:
           type: string
           enum:
@@ -36582,11 +36522,8 @@ components:
             - host
           description: 'Who supplied the current value, recorded in the encrypted vault when the bytes entered. `person` means a person gave the value to Painted Wolf Code, which may hold the only copy, or chose to hold a value the host generated: revealing it or handing it to any file, process, service, or MCP server needs that person''s verified presence on this device. `file` means a person marked bytes already in a project file, which governs them. `chat` means the host generated the value for one chat, which alone has held it. `host` means the host generated or captured the value for the agent''s work beyond one chat. Absent when no value is readable.'
         format:
-          type: string
-          enum:
-            - base64url
-            - hex
-            - alphanumeric
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretFormat'
           description: Present only for generated material.
         entropy_bits:
           x-go-type: int64
@@ -41921,6 +41858,13 @@ components:
           type: string
         changed:
           type: boolean
+    FileBriefingSectionKind:
+      type: string
+      description: File briefing sections in presentation order.
+      enum:
+        - purpose
+        - structure
+        - key_behavior
     BriefingTextForm:
       type: string
       description: How a briefing input's stored text reads. The host declares it for every input it records.
@@ -45043,7 +44987,6 @@ components:
         - session
     ContributionActionKind:
       type: string
-      description: What a contributed command does when invoked.
       enum:
         - editor_action
         - workflow_start
@@ -45388,7 +45331,6 @@ components:
         - title
         - target_kind
         - preset
-        - writes
       properties:
         id:
           type: string
@@ -45401,9 +45343,6 @@ components:
           type: boolean
         preset:
           $ref: '#/components/schemas/EditorActionPreset'
-        writes:
-          type: boolean
-          description: True when the preset's boundary lets the action write; a read-only action answers in prose.
     ContributionSyntaxStyle:
       x-go-generate: true
       type: object
@@ -48396,6 +48335,11 @@ components:
           format: uuid
         view:
           $ref: '#/components/schemas/SourceView'
+    StandingWatchTargetKind:
+      type: string
+      enum:
+        - new_chat
+        - existing_chat
     EventScopeKind:
       type: string
       enum:

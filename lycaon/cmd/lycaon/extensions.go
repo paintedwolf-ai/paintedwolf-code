@@ -135,7 +135,7 @@ func runExtInspectCommand(ctx context.Context, args []string) error {
 	inspection := commandInspection{
 		ID: command.ID, Provider: id.Provider, Palette: command.InPalette(), When: command.When,
 		Enablement: command.Enablement, Input: resolved.Input, Output: resolved.Output, Interaction: command.Interaction,
-		Executor: contribution.ExecutorFor(resolved.Action.Kind), Invocation: contribution.InvocationScopeFor(resolved.Action.Kind),
+		Executor: api.ContributionExecutor(contribution.ExecutorFor(contribution.ActionKind(resolved.Action.Kind))), Invocation: api.ContributionInvocationScope(contribution.InvocationScopeFor(contribution.ActionKind(resolved.Action.Kind))),
 		Action: resolved.Action, Result: resolved.Result, Icon: resolved.Icon, OperationChain: chain,
 		OperationConsumers: consumers, CatalogRevision: eff.Revision,
 		Menus: []*contribution.Menu{}, Keybindings: []*contribution.Keybinding{},

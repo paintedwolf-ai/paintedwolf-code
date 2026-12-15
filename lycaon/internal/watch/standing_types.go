@@ -43,7 +43,16 @@ const (
 // Underway reports a run admitted to its session and not yet settled. A
 // pending run has not been admitted.
 func (s WatchRunStatus) Underway() bool {
-	return s.IsActive()
+	switch s {
+	case RunQueued, RunRunning, RunWaitingForOwner:
+		return true
+	case RunPending, RunCompleted, RunFailed, RunFenced, RunCanceled,
+		RunSkippedOverlap, RunSkippedUnchanged, RunSkippedDailyCap,
+		RunSkippedBusy, RunMissed:
+		return false
+	default:
+		return false
+	}
 }
 
 type StandingTarget struct {

@@ -22,17 +22,18 @@ import (
 )
 
 type Closeout struct {
-	Batch      *batchcontrol.Service
-	Closeout   *closeoutassembly.Service
-	Closeouts  *closeouts.Service
-	Evidence   *closeoutevidence.Service
-	Guards     *turnguards.Service
-	Hints      *guidance.HintConfig
-	Nudges     *turnnudges.Service
-	Policy     *policyfacts.Service
-	Rejects    *guidance.StaticRejectFormatter
-	RenderKick func(context.Context, prompts.Reader, string, map[string]any) (string, error)
-	Reports    ReportDocuments
+	Batch            *batchcontrol.Service
+	Closeout         *closeoutassembly.Service
+	Closeouts        *closeouts.Service
+	Evidence         *closeoutevidence.Service
+	Guards           *turnguards.Service
+	Hints            *guidance.HintConfig
+	Nudges           *turnnudges.Service
+	Policy           *policyfacts.Service
+	Rejects          *guidance.StaticRejectFormatter
+	RenderRepairKick func(context.Context, prompts.Reader, string, map[string]any) (string, error)
+	RenderKick       func(context.Context, prompts.Reader, string, map[string]any) (string, error)
+	Reports          ReportDocuments
 }
 
 func (m *Closeout) Build() promptloop.CloseoutDeps {
@@ -64,6 +65,7 @@ func (m *Closeout) Build() promptloop.CloseoutDeps {
 	deps.EvidenceLedger = m.Evidence
 	deps.MaxCloseoutCitationGroundingRetries = limits.DefaultCitationGroundingRetries
 	deps.RenderHostKick = m.RenderKick
+	deps.RenderRepairKick = m.RenderRepairKick
 	deps.BeginCloseoutIntent = m.Closeouts.BeginIntent
 	deps.RecordGroundingFriction = m.Closeouts.RecordGroundingFriction
 	deps.NoteCloseoutGroundingReject = m.Closeouts.NoteCloseoutGroundingReject

@@ -317,8 +317,10 @@ func contentPartIsInstruction(authority api.ContentAuthority) bool {
 	case api.ContentAuthoritySystem, api.ContentAuthorityUser, api.ContentAuthorityDeveloper:
 		return true
 	case api.ContentAuthorityNone, api.ContentAuthorityUnknown:
+		return false
+	default:
+		return false
 	}
-	return false
 }
 
 // dataHeader is the one host-authored line above an authority-none part. It names

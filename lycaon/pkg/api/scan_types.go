@@ -29,6 +29,19 @@ func ScanCategoryList() string {
 	return strings.Join(parts, ", ")
 }
 
+// Active reports a scan that is queued or running. An undeclared status is
+// not active.
+func (s CodeScanStatus) Active() bool {
+	switch s {
+	case CodeScanStatusPending, CodeScanStatusRunning:
+		return true
+	case CodeScanStatusComplete, CodeScanStatusFailed, CodeScanStatusTimedOut, CodeScanStatusCanceled, CodeScanStatusSuperseded:
+		return false
+	default:
+		return false
+	}
+}
+
 // ScanTargetKind distinguishes full source runs from incremental updates, including empty ones.
 type ScanTargetKind string
 
@@ -68,8 +81,8 @@ const (
 	ScanTriggerAuthorityRefresh ScanTrigger = "authority_refresh"
 )
 
-// FindingLevelRank returns lower values for more severe normalized levels.
-// Empty and undeclared values share the unknown bucket.
+// FindingLevelRank returns lower values for more severe normalized levels. An
+// undeclared level ranks with unknown.
 func FindingLevelRank(level FindingLevel) int {
 	switch level {
 	case FindingLevelCritical:

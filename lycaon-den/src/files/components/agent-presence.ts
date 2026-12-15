@@ -113,7 +113,7 @@ function orderedChats(
 /** Live file states in presentation priority order. */
 export type AgentFileState = "waiting" | "editing" | "landing" | "ready" | "reading" | "sandbox" | "reserved";
 
-const STATE_RANK: Record<AgentFileState, number> = {
+export const AGENT_FILE_STATE_RANK: Record<AgentFileState, number> = {
   waiting: 0,
   editing: 1,
   landing: 2,
@@ -181,12 +181,12 @@ function draftFact(draft: AgentWorkerDraft): string {
   }
 }
 
-const DRAFT_STATE: Record<AgentWorkerDraft["state"], AgentFileState> = {
+export const AGENT_DRAFT_FILE_STATE = {
   reserved: "reserved",
   drafting: "sandbox",
   ready: "ready",
   landing: "landing",
-};
+} as const satisfies Record<AgentWorkerDraft["state"], Exclude<AgentFileState, "reading">>;
 
 type FileFact = { state: AgentFileState | null; label: string; lingers: boolean };
 
@@ -218,7 +218,7 @@ export function projectAgentFiles(
       add(activity.root_id, activity.path, chat, { state: activity.kind, label: name(activity.kind), lingers: true });
     }
     for (const draft of presence.worker_drafts) {
-      add(draft.root_id, draft.path, chat, { state: DRAFT_STATE[draft.state], label: name(draftFact(draft)), lingers: false });
+      add(draft.root_id, draft.path, chat, { state: AGENT_DRAFT_FILE_STATE[draft.state], label: name(draftFact(draft)), lingers: false });
     }
     const readFiles = new Map<string, { rootId: string; path: string; stale: boolean }>();
     for (const read of presence.reads) {
@@ -237,7 +237,7 @@ export function projectAgentFiles(
   const files = new Map<string, AgentFilePresence>();
   for (const [key, list] of facts) {
     list.sort((a, b) =>
-      (a.state ? STATE_RANK[a.state] : Number.POSITIVE_INFINITY) - (b.state ? STATE_RANK[b.state] : Number.POSITIVE_INFINITY)
+      (a.state ? AGENT_FILE_STATE_RANK[a.state] : Number.POSITIVE_INFINITY) - (b.state ? AGENT_FILE_STATE_RANK[b.state] : Number.POSITIVE_INFINITY)
       || a.order - b.order);
     const strongest = list[0]!.state ? list[0]! : null;
     const byOrder = [...list].sort((a, b) => a.order - b.order);

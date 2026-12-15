@@ -44,7 +44,7 @@ func typedFacts(result api.ToolResult) []api.ActionFact {
 
 // statusFacts state how a call ended when its family has not: a refusal and
 // its code, or completion. A running process already states a success.
-func statusFacts(result api.ToolResult, facts []api.ActionFact) []api.ActionFact {
+func statusFacts(result api.ToolResult, facts []api.ActionFact, requireStatedResult bool) []api.ActionFact {
 	if _, ok := factOf(facts, api.ActionFactResult); ok {
 		return nil
 	}
@@ -63,7 +63,9 @@ func statusFacts(result api.ToolResult, facts []api.ActionFact) []api.ActionFact
 			out = append(out, stoppedByFact("host_stop", code))
 		}
 	case statusDone:
-		out = append(out, resultFact(api.ActionResultOutcomeCompleted))
+		if !requireStatedResult {
+			out = append(out, resultFact(api.ActionResultOutcomeCompleted))
+		}
 	}
 	return out
 }

@@ -209,9 +209,9 @@ func TestCloseoutRecoveryCopyUsesCallableTools(t *testing.T) {
 						return guidance.RetainedCloseout{}
 					},
 					CloseoutTrackingDeps: CloseoutTrackingDeps{
-						RenderHostKick: func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
+						RenderRepairKick: func(ctx context.Context, reader prompts.Reader, id string, data map[string]any) (string, error) {
 							var err error
-							rendered, err = engine.RenderKick(ctx, reader, id, data)
+							rendered, err = engine.RenderRepairKick(ctx, reader, id, data)
 							return rendered, err
 						},
 					},

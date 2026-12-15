@@ -6,8 +6,29 @@ package toolpresentation
 
 import (
 	"maps"
+	"slices"
 	"strings"
 )
+
+// Activity roles declared in tool-presentation.yaml.
+const (
+	RoleCommand       = "command"
+	RoleInvestigation = "investigation"
+	RoleSecurityScan  = "security_scan"
+	RoleCoordination  = "coordination"
+	RoleEndpoint      = "endpoint"
+	RoleInspection    = "inspection"
+	RoleProcess       = "process"
+	RoleAutomatedTest = "automated_test"
+	RoleInterfaceTest = "interface_test"
+	RoleMutation      = "mutation"
+	RoleResearch      = "research"
+)
+
+// AllRoles lists every declared activity role in tier order.
+func AllRoles() []string {
+	return []string{RoleCommand, RoleInvestigation, RoleSecurityScan, RoleCoordination, RoleEndpoint, RoleInspection, RoleProcess, RoleAutomatedTest, RoleInterfaceTest, RoleMutation, RoleResearch}
+}
 
 var longRunningSet = map[string]struct{}{
 	"command":         {},
@@ -440,6 +461,24 @@ var titleKeys = map[string][]string{
 	"write":                          {"path"},
 }
 var fallbackTitleKeys = []string{"path", "file", "file_path", "command", "pattern", "query", "name_glob", "blueprint_path", "recipe", "url", "ref", "message", "to_agent", "tools", "paths", "refs"}
+var waitConditionPriority = []string{
+	"process_done",
+	"http_ready",
+	"port_ready",
+	"overlay_promote_pending",
+	"scan_done",
+	"all_workers_idle",
+	"next_worker_done",
+}
+var waitConditionLabels = map[string]string{
+	"process_done":            "Waiting for a command to finish",
+	"http_ready":              "Waiting for a service",
+	"port_ready":              "Waiting for a port",
+	"overlay_promote_pending": "Waiting to combine results",
+	"scan_done":               "Waiting for search to finish",
+	"all_workers_idle":        "Waiting for workers",
+	"next_worker_done":        "Waiting for workers",
+}
 var retiredPresentedAs = map[string]string{
 	"decline_worker_budget":       "worker_cancel",
 	"delegate_decompose":          "plan_from_blueprint",
@@ -454,4 +493,107 @@ var retiredPresentedAs = map[string]string{
 	"plan_append_review_evidence": "submit_verdict",
 	"request_budget":              "complete_leg",
 	"state_update":                "workflow_advance",
+}
+
+var actionNouns = map[string]string{
+	"capture_page":        "url",
+	"chmod":               "path",
+	"chown":               "path",
+	"code_rewrite":        "pattern",
+	"command":             "command",
+	"command_output":      "command",
+	"command_stop":        "command",
+	"copy":                "path",
+	"delete":              "path",
+	"diff":                "path",
+	"edit":                "path",
+	"extract_archive":     "path",
+	"fetch_url":           "url",
+	"find":                "pattern",
+	"git_blame":           "path",
+	"git_commit":          "message",
+	"git_merge":           "message",
+	"git_stash":           "message",
+	"grep":                "pattern",
+	"held_result":         "path",
+	"http_request":        "request",
+	"jq":                  "query",
+	"jq_edit":             "path",
+	"list_dir":            "path",
+	"measure_page":        "url",
+	"mkdir":               "path",
+	"move":                "path",
+	"page_open":           "url",
+	"read":                "path",
+	"recall":              "query",
+	"replace_lines":       "path",
+	"request_tools":       "need",
+	"restore_version":     "path",
+	"scan_compare":        "scan",
+	"scan_list":           "scan",
+	"scan_pack":           "scan",
+	"scan_query":          "scan",
+	"scan_summary":        "scan",
+	"skills_read":         "skill",
+	"source_history":      "path",
+	"stat":                "path",
+	"submit_verdict":      "phase",
+	"summarize":           "path",
+	"survey_repo":         "path",
+	"terminal_close":      "command",
+	"terminal_open":       "command",
+	"terminal_read":       "command",
+	"terminal_send":       "command",
+	"terminal_snapshot":   "command",
+	"verify":              "command",
+	"view_image":          "path",
+	"view_video":          "path",
+	"wc":                  "path",
+	"web_search":          "query",
+	"workflow_advance":    "transition",
+	"workflow_transition": "transition",
+	"write":               "path",
+}
+
+// Noun returns the action card noun declared for name, or "target" when omitted.
+func Noun(name string) string {
+	if noun, ok := actionNouns[strings.ToLower(strings.TrimSpace(name))]; ok {
+		return noun
+	}
+	return "target"
+}
+
+var sessionSteps = map[string]string{
+	"page_act":          "act",
+	"page_close":        "close",
+	"page_snapshot":     "snapshot",
+	"terminal_close":    "close",
+	"terminal_open":     "open",
+	"terminal_read":     "read",
+	"terminal_send":     "send",
+	"terminal_snapshot": "snapshot",
+}
+
+// SessionStep returns the session step label declared for name, or empty.
+func SessionStep(name string) string {
+	return sessionSteps[strings.ToLower(strings.TrimSpace(name))]
+}
+
+var suppressSubjectDetailSet = map[string]struct{}{
+	"answer_decision": {},
+}
+
+// SuppressSubjectDetail reports whether SubjectTitle keeps only the subject line for name.
+func SuppressSubjectDetail(name string) bool {
+	_, ok := suppressSubjectDetailSet[strings.ToLower(strings.TrimSpace(name))]
+	return ok
+}
+
+var previewTitleKeys = map[string][]string{
+	"python": {"purpose", "module", "script"},
+}
+
+// PreviewTitleKeys returns the bounded argument preview keys declared for name.
+func PreviewTitleKeys(name string) []string {
+	return slices.Clone(previewTitleKeys[strings.ToLower(strings.TrimSpace(name))])
 }

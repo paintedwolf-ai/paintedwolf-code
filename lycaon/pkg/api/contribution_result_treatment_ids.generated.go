@@ -28,3 +28,18 @@ var allContributionResultTreatmentValues = []ContributionResultTreatment{
 func AllContributionResultTreatmentValues() []ContributionResultTreatment {
 	return append([]ContributionResultTreatment(nil), allContributionResultTreatmentValues...)
 }
+
+// IsMcpTool reports whether the value is in the mcp_tool group: Result
+// treatments an mcp_tool command may declare.
+func (v ContributionResultTreatment) IsMcpTool() bool {
+	switch v {
+	case ContributionResultOutput, ContributionResultDiscard:
+		return true
+	}
+	return false
+}
+
+// ContributionResultTreatmentMcpToolValues returns the mcp_tool group in vocab order.
+func ContributionResultTreatmentMcpToolValues() []ContributionResultTreatment {
+	return []ContributionResultTreatment{ContributionResultOutput, ContributionResultDiscard}
+}

@@ -1,10 +1,9 @@
 package toolrejection
 
-import (
-	"github.com/lycaon/lycaon/internal/policycode"
-)
+import "github.com/lycaon/lycaon/internal/policycode"
 
-// RejectObservationCitationsRequired is the observation token for citation-required rejections.
+// RejectObservationCitationsRequired is the rejection observation token shared
+// by Invest and Synth citation-required rejections and closeout grounding checks.
 const RejectObservationCitationsRequired = "citations_required"
 
 // rejectCodeObservation maps rejection codes to validation tokens.
@@ -43,10 +42,10 @@ var rejectCodeObservation = map[string]string{
 	policycode.BrowserUnavailable.String():                   "unavailable",
 	policycode.CaptureActionsBounds.String():                 "resource_limit",
 	policycode.CaptureActionFailed.String():                  "action_failed",
-	policycode.CaptureDownloadDirDenied.String():             "download_dir_denied",
 	policycode.CaptureModeInvalid.String():                   "mode_invalid",
 	policycode.CaptureNavigationDenied.String():              "policy_denied",
 	policycode.CaptureOutputOversized.String():               "resource_limit",
+	policycode.CaptureDownloadDirDenied.String():             "download_dir_denied",
 	policycode.CaptureProcessNotRunning.String():             "not_running",
 	policycode.CaptureProjectDirInvalid.String():             "project_dir_invalid",
 	policycode.CaptureProjectDirMissing.String():             "missing",

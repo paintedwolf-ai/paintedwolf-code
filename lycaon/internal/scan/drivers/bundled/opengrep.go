@@ -70,7 +70,7 @@ func NewOpenGrepScanner(opts OpenGrepOptions) *OpenGrepScanner {
 func (o *OpenGrepScanner) ID() string { return o.id }
 
 func (o *OpenGrepScanner) Categories() []api.ScanCategory {
-	return []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity}
+	return scanoutput.SecurityCategories(api.ScanCategorySAST)
 }
 
 func (o *OpenGrepScanner) Run(ctx context.Context, req scan.ScanRequest) (*scanoutput.Result, error) {

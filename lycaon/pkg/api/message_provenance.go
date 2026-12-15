@@ -47,31 +47,17 @@ func NormalizeMessageProvenance(msg Message) Message {
 	return msg
 }
 
-// messageOriginTraits declares what each origin implies for content the host
-// did not label itself. An origin missing here gets the zero traits: unknown
-// trust.
-type messageOriginTraits struct {
-	// trust is the tier content of this origin starts with.
-	trust ContentTrustTier
-}
-
-var messageOrigins = map[MessageOrigin]messageOriginTraits{
-	MessageOriginHost:       {trust: ContentTrustTierTrusted},
-	MessageOriginUser:       {trust: ContentTrustTierTrusted},
-	MessageOriginModel:      {trust: ContentTrustTierTrusted},
-	MessageOriginProject:    {trust: ContentTrustTierTrusted},
-	MessageOriginTool:       {trust: ContentTrustTierUntrusted},
-	MessageOriginPeerAgent:  {trust: ContentTrustTierUntrusted},
-	MessageOriginAttachment: {trust: ContentTrustTierUntrusted},
-	MessageOriginRetrieval:  {trust: ContentTrustTierUntrusted},
-	MessageOriginUnknown:    {trust: ContentTrustTierUnknown},
-}
-
 func defaultContentTrustTier(origin MessageOrigin) ContentTrustTier {
-	if traits, ok := messageOrigins[origin]; ok {
-		return traits.trust
+	switch origin {
+	case MessageOriginHost, MessageOriginUser, MessageOriginModel, MessageOriginProject:
+		return ContentTrustTierTrusted
+	case MessageOriginTool, MessageOriginPeerAgent, MessageOriginAttachment, MessageOriginRetrieval:
+		return ContentTrustTierUntrusted
+	case MessageOriginUnknown:
+		return ContentTrustTierUnknown
+	default:
+		return ContentTrustTierUnknown
 	}
-	return ContentTrustTierUnknown
 }
 
 func defaultMessageProvenance(msg Message) (MessageOrigin, ContentAuthority, ContentTrustTier) {

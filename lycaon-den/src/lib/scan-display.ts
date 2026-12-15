@@ -14,14 +14,7 @@ import {
   SCAN_COVERAGE_STATUS,
 } from "../api/vocab.generated.ts";
 
-const LEVEL_ORDER: FindingLevel[] = [
-  "critical",
-  "high",
-  "medium",
-  "low",
-  "info",
-  "unknown",
-];
+const LEVEL_ORDER = Object.values(FINDING_LEVEL);
 
 const LEVEL_LABEL: Record<FindingLevel, string> = {
   critical: "Critical",

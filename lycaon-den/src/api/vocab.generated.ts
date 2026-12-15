@@ -79,6 +79,7 @@ import type {
   CoordinatorBatchPhase,
   CostEstimateCoverage,
   CostScope,
+  CoverageDisposition,
   DetectionPackRejectCode,
   DraftStatus,
   EditorActionPreset,
@@ -103,6 +104,7 @@ import type {
   ExternalAccessVisibility,
   ExternalAccessVisibilitySummary,
   FeedbackResponseType,
+  FileBriefingSectionKind,
   FileEditSource,
   FindingDisposition,
   FindingExportFormat,
@@ -127,10 +129,6 @@ import type {
   IndexWarmingSkipKind,
   IndexWarmingTier,
   IndexWarmingTrigger,
-  InvocationEvidencePolicy,
-  InvocationLifecycle,
-  InvocationRecoveryPolicy,
-  InvocationReversibility,
   InvocationStatus,
   LLMCallStatus,
   LLMRetryReason,
@@ -142,6 +140,9 @@ import type {
   LogFormat,
   LoopbackHolderKind,
   ManagedFilesState,
+  ManagedSecretFormat,
+  ManagedSecretOrigin,
+  ManagedSecretScope,
   McpCheckRowStatus,
   McpCredentialWire,
   McpProviderClass,
@@ -271,7 +272,6 @@ import type {
   WebSearchProvider,
   WorkerBlockerClass,
   WorkerDependencyState,
-  WorkerInstructOutcome,
   WorkerInstructionStatus,
   WorkerMergeStatus,
   WorkerMessageSenderRole,
@@ -1307,6 +1307,14 @@ export const COST_SCOPE = {
   PROJECT: "project",
 } as const satisfies Record<string, CostScope>;
 
+export const COVERAGE_DISPOSITION = {
+  SATISFIED: "satisfied",
+  COVERED: "covered",
+  IMMATERIAL: "immaterial",
+  MATERIAL_OPEN: "material_open",
+  ESSENTIAL_OPEN: "essential_open",
+} as const satisfies Record<string, CoverageDisposition>;
+
 export const DETECTION_PACK_REJECT_CODE = {
   PROJECT_UNKNOWN_ID: "project_unknown_id",
   PROJECT_FIELDS_FORBIDDEN: "project_fields_forbidden",
@@ -1503,6 +1511,12 @@ export const FEEDBACK_RESPONSE_TYPE = {
   MULTI_CHOICE: "multi_choice",
   SECRET: "secret",
 } as const satisfies Record<string, FeedbackResponseType>;
+
+export const FILE_BRIEFING_SECTION_KIND = {
+  PURPOSE: "purpose",
+  STRUCTURE: "structure",
+  KEY_BEHAVIOR: "key_behavior",
+} as const satisfies Record<string, FileBriefingSectionKind>;
 
 export const FILE_EDIT_SOURCE = {
   FILE_EDIT: "file_edit",
@@ -1717,38 +1731,6 @@ export const INDEX_WARMING_TRIGGER = {
   BOOTSTRAP: "bootstrap",
 } as const satisfies Record<string, IndexWarmingTrigger>;
 
-export const INVOCATION_EVIDENCE_POLICY = {
-  RESULT: "result",
-  COMMIT: "commit",
-  JOURNAL: "journal",
-  JOB: "job",
-  ATTEMPT: "attempt",
-  CONTROL: "control",
-} as const satisfies Record<string, InvocationEvidencePolicy>;
-
-export const INVOCATION_LIFECYCLE = {
-  READ_ONLY: "read_only",
-  DB_TRANSACTION: "db_transaction",
-  JOURNALED_MUTATION: "journaled_mutation",
-  DURABLE_JOB: "durable_job",
-  EFFECT_ATTEMPT: "effect_attempt",
-  EPHEMERAL_CONTROL: "ephemeral_control",
-} as const satisfies Record<string, InvocationLifecycle>;
-
-export const INVOCATION_RECOVERY_POLICY = {
-  NONE: "none",
-  OWNER: "owner",
-  JOURNAL: "journal",
-  RESUME: "resume",
-  ABANDON: "abandon",
-} as const satisfies Record<string, InvocationRecoveryPolicy>;
-
-export const INVOCATION_REVERSIBILITY = {
-  REVERSIBLE: "reversible",
-  RECOVERABLE: "recoverable",
-  IRREVERSIBLE: "irreversible",
-} as const satisfies Record<string, InvocationReversibility>;
-
 export const INVOCATION_STATUS = {
   RUNNING: "running",
   COMPLETED: "completed",
@@ -1848,6 +1830,28 @@ export const MANAGED_FILES_STATE = {
   REMOVED: "removed",
   RETAINED: "retained",
 } as const satisfies Record<string, ManagedFilesState>;
+
+export const MANAGED_SECRET_FORMAT = {
+  BASE64URL: "base64url",
+  HEX: "hex",
+  ALPHANUMERIC: "alphanumeric",
+} as const satisfies Record<string, ManagedSecretFormat>;
+
+export const MANAGED_SECRET_ORIGIN = {
+  GENERATED: "generated",
+  ASK_USER_RESPONSE: "ask_user_response",
+  DETECTED: "detected",
+  FILE_MARKED: "file_marked",
+  COMPOSER_MARKED: "composer_marked",
+  SETTINGS_ENTERED: "settings_entered",
+  COOKIE_JAR: "cookie_jar",
+  TOKEN_JAR: "token_jar",
+} as const satisfies Record<string, ManagedSecretOrigin>;
+
+export const MANAGED_SECRET_SCOPE = {
+  CHAT: "chat",
+  PROJECT: "project",
+} as const satisfies Record<string, ManagedSecretScope>;
 
 export const MCP_CHECK_ROW_STATUS = {
   HEALTHY: "healthy",
@@ -2873,11 +2877,6 @@ export const WORKER_DEPENDENCY_STATE = {
   WAITING: "waiting",
   BLOCKED: "blocked",
 } as const satisfies Record<string, WorkerDependencyState>;
-
-export const WORKER_INSTRUCT_OUTCOME = {
-  QUEUED: "queued",
-  STARTED: "started",
-} as const satisfies Record<string, WorkerInstructOutcome>;
 
 export const WORKER_INSTRUCTION_STATUS = {
   APPLIED: "applied",
