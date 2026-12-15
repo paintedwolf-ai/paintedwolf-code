@@ -183,7 +183,9 @@ class CredentialReviewTests(unittest.TestCase):
         import sqlite3
         with sqlite3.connect(":memory:") as cn:
             cn.execute("CREATE TABLE checkpoints(id,session_id,status,kind,tool_name,payload_json,args_json)")
-            plan = {"subject": {"kind": "loopback_connect", "targets": [{"details": {"connect_ports": [54321]}}]},
+            details = {"connect": True, "listen": False, "port": 54321}
+            target = {"kind": "local_port", "details": details}
+            plan = {"subject": {"kind": "local_port", "targets": [target]},
                     "presentation": {"tool": "command", "command": "fixture command"}}
             payload = {"tool_call_id": "call_A", "approval_plan": plan}
             cn.execute("INSERT INTO checkpoints VALUES('cp','session','pending','tool_approval','loopback_connect',?,?)",
@@ -194,6 +196,16 @@ class CredentialReviewTests(unittest.TestCase):
                 self.assertEqual(row, ("cp", "call_A", "loopback_connect", None, None, "fixture command", "[54321]"))
                 with self.assertRaises(CaseFailed):
                     review.pending_review(turn, "call_B")
+                for targets in ([], [target, target], [dict(target, kind="action")],
+                                [dict(target, details=dict(details, listen=True))],
+                                [dict(target, details=dict(details, connect=False))],
+                                [dict(target, details=dict(details, any_port=True))],
+                                [dict(target, details=dict(details, port="54321"))]):
+                    with self.subTest(targets=targets):
+                        plan["subject"]["targets"] = targets
+                        cn.execute("UPDATE checkpoints SET payload_json=?", (json.dumps(payload),))
+                        with self.assertRaises(CaseFailed):
+                            review.pending_review(turn, "call_A")
 
     def test_review_is_scoped_to_the_matching_pending_command(self):
         from contextlib import nullcontext
