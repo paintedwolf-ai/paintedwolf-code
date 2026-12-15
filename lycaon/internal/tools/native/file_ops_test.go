@@ -163,7 +163,7 @@ func TestCopySourcePreservesOutputReadRefusalAndRejectsGitInCopyPage(t *testing.
 	// without falling through to write validation and without creating destination.
 	_, err := tool.Run(context.Background(), map[string]any{
 		"copies": []any{
-			map[string]any{"from": "$output/prog.stdout", "to": "$scratch/out-copy.txt"},
+			map[string]any{"from": "@output/prog.stdout", "to": "@scratch/out-copy.txt"},
 		},
 	}, tc)
 	reject := toolrejection.AsToolReject(err)
