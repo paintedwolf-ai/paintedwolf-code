@@ -28,6 +28,8 @@ var Family = invariants.Family{Name: "fail-closed", NeedsTypes: true, Invariants
 		Name:    "security-overlays-only-tighten",
 		Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + securityOverlayDir)},
 		Exempt: []invariants.Exemption{
+			{Key: "cmd/codegen-credential-names", Reason: "the generator compares its output to the bundled catalog in check mode and never takes a host file as input to that catalog"},
+			{Key: "cmd/codegen-policy-codes", Reason: "the generated guidance registry supplies declarations alongside bundled approval outcomes and retired codes. Check mode compares both emitted files. No host file overlays an approval rule."},
 			{Key: "internal/authzcontext", Reason: "the host file is the module checkout's own copy of the bundled audit catalog, read in place of the embedded one in a source checkout; nothing layers over it"},
 			{Key: "internal/layeredfs/privategit", Reason: "reads the bundled git-config allowlist alone to sanitize host repository config files; nothing overlays the allowlist"},
 			{Key: "internal/releasecontract", Reason: "reads approval outcomes from two independent release snapshots to compare historical receipts. Neither snapshot supplies runtime authority or overlays the other"},
