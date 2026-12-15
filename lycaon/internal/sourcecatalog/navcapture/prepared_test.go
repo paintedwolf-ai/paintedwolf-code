@@ -206,4 +206,27 @@ func TestPreparedCallsRecoverWarmAliasesAndChangedPins(t *testing.T) {
 	if old.ValidateCalls(ctx) {
 		t.Fatal("previous revision survived replacement")
 	}
+	// A new actor can reuse ordinary name rows but never borrow the old
+	// actor's syntax or calls. The old syntax stays charged until cleared.
+	old = lookup(3)
+	req.Manifest.Visibility = "p:other:v"
+	req.Manifest.BindingSession = "other"
+	defer idx.ClearBindings("other")
+	if idx.PreparedCalls(ctx, req) != nil {
+		t.Fatal("detached calls crossed grants")
+	}
+	build(6)
+	other := lookup(3)
+	before := idx.Stats()
+	idx.ClearBindings("s")
+	if old.ValidateCalls(ctx) || !other.ValidateCalls(ctx) || idx.Stats().Bytes >= before.Bytes {
+		t.Fatal("clear failed to release only the old actor")
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	for _, e := range idx.entries {
+		if rich := e.Value.(*captureCacheEntry).rich; rich != nil && rich.session == "s" {
+			t.Fatal("inactive syntax still retained")
+		}
+	}
 }
