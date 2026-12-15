@@ -849,35 +849,23 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 		promoteCalls *int,
 		resumeCalled *int,
 	) *PromptLoop {
-		loop := &PromptLoop{
-			Closeout: &turnCloseout{
-				Deps: CloseoutDeps{
-					AssertCompletion: assertCompletion,
-					EvaluateCloseoutBlock: func(context.Context, *api.Session, *oar.GuardContext) (*oar.Decision, error) {
-						return nil, nil
+		return NewPromptLoopForTest(PromptLoopDeps{
+			Closeout: CloseoutDeps{
+				AssertCompletion: assertCompletion,
+				CloseoutTrackingDeps: CloseoutTrackingDeps{
+					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string) *promptresult.EligibilityDisposition {
+						return check()
 					},
-					CloseoutTrackingDeps: CloseoutTrackingDeps{
-						CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string) *promptresult.EligibilityDisposition {
-							return check()
-						},
-						ResumeCloseoutWork: func(context.Context, string) { *resumeCalled++ },
-					},
+					ResumeCloseoutWork: func(context.Context, string) { *resumeCalled++ },
 				},
-				Projection: &turnProjection{
-					Deps: ProjectionDeps{
-						PromoteMessageIfCurrent: func(_ context.Context, _ string, _ string, _ api.Message, _ store.PromotionVersionGuard) error {
-							*promoteCalls++
-							return nil
-						},
-					},
-					Nudges: &turnNudges{},
-				},
-				Nudges: &turnNudges{},
 			},
-		}
-		loop.Closeout.Projection.Closeout = loop.Closeout
-		loop.Closeout.Projection.Nudges.Projection = loop.Closeout.Projection
-		return loop
+			Projection: ProjectionDeps{
+				PromoteMessageIfCurrent: func(_ context.Context, _ string, _ string, _ api.Message, _ store.PromotionVersionGuard) error {
+					*promoteCalls++
+					return nil
+				},
+			},
+		})
 	}
 
 	blockedReportDisp := func() *promptresult.EligibilityDisposition {
@@ -911,7 +899,7 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 				&promptLoopTurnState{}, []api.Message{msg}, msg, guidance.CloseoutRead{Draft: draft},
 			)
 			testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
-			if out.committed || !out.retry || promoteCalls != 0 {
+			if out.committed || !out.retry || promoteCalls != 0 || resumeCalled != 1 {
 				t.Fatalf("%s must not commit under blocked_report: out=%+v promoteCalls=%d", tc.name, out, promoteCalls)
 			}
 		})
@@ -947,13 +935,24 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 			}
 			return gateRefusal
 		}, &promoteCalls, &resumeCalled)
-		loop.Closeout.Tools = &turnTools{Projection: loop.Closeout.Projection}
+		var archivedCode string
+		drafts := &inPlaceStore{}
+		loop.Projection.Deps.AppendDraftVersion = func(_ context.Context, _, _, _, code string) (int, error) {
+			archivedCode = code
+			return 1, nil
+		}
+		loop.Projection.Deps.UpdateMessage = drafts.Update
 		draft := guidance.ParseCloseoutDraft("Gate failed.\n[verify: blocked - Full gate exited 255]", citationmd.Options{})
 		msg := api.Message{ID: "a-gate", Role: api.MessageRoleAssistant, Content: draft.Synthesis, DraftStatus: api.DraftStatusLive}
+		drafts.Append(msg)
 		out, err := loop.Closeout.handleAcceptedCloseoutReport(
 			t.Context(), &api.Session{ID: "coord-1", ProjectID: "proj-1"}, "coord-1", "implement_investigate",
 			&promptLoopTurnState{}, []api.Message{msg}, msg, guidance.CloseoutRead{Draft: draft},
 		)
+		retracted := drafts.Find(msg.ID)
+		if archivedCode != gateRefusal.Code() || retracted.Visibility != api.MessageVisibilityInternal || retracted.DraftStatus != api.DraftStatusRejected {
+			t.Fatalf("retracted draft = %+v, archive code = %q", retracted, archivedCode)
+		}
 		reject, ok := guidance.RefusalFromError(err)
 		if !ok || reject.Code() != "WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT" || out.committed || promoteCalls != 0 || barrierCalls != 1 {
 			t.Fatalf("independent barrier gate must block valid blocked report: err=%v out=%+v promoteCalls=%d barrierCalls=%d", err, out, promoteCalls, barrierCalls)
@@ -961,14 +960,12 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 	})
 
 	t.Run("stale drift at promotion aborts", func(t *testing.T) {
-		calls := 0
+		gateChecked := false
 		promoteCalls, resumeCalled := 0, 0
 		loop := newLoop(func() *promptresult.EligibilityDisposition {
-			calls++
-			if calls <= 2 {
+			if !gateChecked {
 				return blockedReportDisp()
 			}
-			// Simulate verification going stale before durable promotion.
 			return &promptresult.EligibilityDisposition{
 				Status:               promptresult.EligibilityStatusBlocked,
 				BlockReason:          "open_progress",
@@ -979,7 +976,10 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 				PendingRows:          []string{"p2"},
 				SubstantiveKey:       "blocked:p2",
 			}
-		}, nil, &promoteCalls, &resumeCalled)
+		}, func(context.Context, *api.Session, promptresult.CompletionBarrierMode) error {
+			gateChecked = true
+			return nil
+		}, &promoteCalls, &resumeCalled)
 		draft := guidance.ParseCloseoutDraft("Gate failed.\n[verify: blocked - Full gate exited 255]", citationmd.Options{})
 		msg := api.Message{ID: "a-3", Role: api.MessageRoleAssistant, Content: draft.Synthesis, DraftStatus: api.DraftStatusLive}
 		out, err := loop.Closeout.handleAcceptedCloseoutReport(
@@ -987,8 +987,8 @@ func TestHandleAcceptedCloseoutReport_BlockedReportValidationAndPromotionDrift(t
 			&promptLoopTurnState{}, []api.Message{msg}, msg, guidance.CloseoutRead{Draft: draft},
 		)
 		testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
-		if out.committed || !out.retry || promoteCalls != 0 {
-			t.Fatalf("blocked_report drift to blocked at promotion must abort: out=%+v promoteCalls=%d calls=%d", out, promoteCalls, calls)
+		if out.committed || !out.retry || promoteCalls != 0 || resumeCalled != 1 {
+			t.Fatalf("blocked_report drift to blocked at promotion must abort: out=%+v promoteCalls=%d barrier=%v", out, promoteCalls, gateChecked)
 		}
 	})
 }
