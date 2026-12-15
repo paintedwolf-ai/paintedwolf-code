@@ -36,8 +36,9 @@ func (a *analysis) resolve(ctx context.Context) error {
 		if d.unit.malformed {
 			continue
 		}
+		pass := flowPass{doc: d}
 		if a.request["edges"] && d.unit.file.Lang == "python" {
-			d.versionLimits()
+			pass.versionLimits()
 		}
 		if a.request["refs"] || a.request["edges"] || d.unit.file.Lang == "proto" && a.request["imports"] {
 			structures.resolve(d)
@@ -53,7 +54,7 @@ func (a *analysis) resolve(ctx context.Context) error {
 				d.invoke(i)
 			}
 			if a.request["edges"] {
-				d.flow(i)
+				pass.flow(i)
 			}
 		}
 	}

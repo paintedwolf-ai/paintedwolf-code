@@ -2,6 +2,13 @@ package graph
 
 import "slices"
 
+// flowPass owns assignment and control-flow evidence for one document.
+// Ambiguity witnesses expire once the pass has emitted the document's edges.
+type flowPass struct {
+	doc           *document
+	ambiguousFlow map[int]bool
+}
+
 type choice struct {
 	condition, arm int
 	alternative    bool
@@ -9,7 +16,8 @@ type choice struct {
 
 // A complete if/else kill needs two exclusive arms in the same entry scope.
 // A loop, exception handler or nested conditional prevents that proof.
-func (d *document) versionChoice(i int) (choice, bool) {
+func (pass *flowPass) versionChoice(i int) (choice, bool) {
+	d := pass.doc
 	var branch choice
 	for prev, p := i, d.unit.nodes[i].Parent; p > 0 && p != d.owner[i]; prev, p = p, d.unit.nodes[p].Parent {
 		switch d.unit.nodes[p].Kind {
@@ -37,9 +45,10 @@ func (d *document) versionChoice(i int) (choice, bool) {
 // Walk backwards over storage versions, not spelling matches. A writer
 // in an exclusive sibling never reaches this read. A full two-arm join
 // consumes older versions even when no single writer dominates the read.
-func (d *document) reaches(i int, name string) {
-	possible := d.ambiguousFlow[d.owner[i]]
-	use, _ := d.versionChoice(i)
+func (pass *flowPass) reaches(i int, name string) {
+	d := pass.doc
+	possible := pass.ambiguousFlow[d.owner[i]]
+	use, _ := pass.versionChoice(i)
 	for owner := d.owner[i]; ; owner = d.owner[owner] {
 		writes := d.masks[symbol{owner, name}]
 		end, defining := slices.BinarySearch(writes, i)
@@ -47,7 +56,7 @@ func (d *document) reaches(i int, name string) {
 			return
 		}
 		capture := owner != d.owner[i]
-		possible = possible || d.ambiguousFlow[owner]
+		possible = possible || pass.ambiguousFlow[owner]
 		if capture {
 			// A closure may run after later assignments in its defining
 			// scope. Source order alone cannot pick one captured version.
@@ -67,7 +76,7 @@ func (d *document) reaches(i int, name string) {
 			if parent := d.unit.nodes[write].Parent; parent >= 0 && assignment(d.unit.nodes[parent].Kind) && d.unit.nodes[parent].End >= d.unit.nodes[i].End {
 				continue
 			}
-			branch, conditional := d.versionChoice(write)
+			branch, conditional := pass.versionChoice(write)
 			closed := false
 			if branch.arm != 0 {
 				if branch.condition == use.condition {
@@ -114,8 +123,9 @@ func (d *document) reaches(i int, name string) {
 // non-local writes and early exits need a control-flow proof beyond direct
 // if/else joins. Emit one witness per unsupported construct and prohibit
 // unconditional version claims for reads in the affected owner.
-func (d *document) versionLimits() {
-	d.ambiguousFlow = map[int]bool{}
+func (pass *flowPass) versionLimits() {
+	d := pass.doc
+	pass.ambiguousFlow = map[int]bool{}
 	for i, n := range d.unit.nodes {
 		var reason string
 		switch n.Kind {
@@ -126,11 +136,11 @@ func (d *document) versionLimits() {
 		case "while_statement", "for_statement", "try_statement", "match_statement", "with_statement", "break_statement", "continue_statement":
 			reason = "control_transfer"
 		case "raise_statement", "return_statement":
-			if _, conditional := d.versionChoice(i); conditional {
+			if _, conditional := pass.versionChoice(i); conditional {
 				reason = "control_transfer"
 			}
 		case "if_statement":
-			if _, nested := d.versionChoice(i); nested {
+			if _, nested := pass.versionChoice(i); nested {
 				reason = "nested_branch"
 			}
 			if alt := d.unit.field(i, "alternative"); alt > 0 && d.unit.nodes[alt].Kind != "else_clause" {
@@ -138,7 +148,7 @@ func (d *document) versionLimits() {
 			}
 		}
 		if reason != "" {
-			d.ambiguousFlow[d.owner[i]] = true
+			pass.ambiguousFlow[d.owner[i]] = true
 			d.gap(i, "edges", reason)
 		}
 	}
