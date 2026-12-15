@@ -11,15 +11,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
-type SessionPosture string
-
-const (
-	SessionPostureSpec        SessionPosture = "spec"
-	SessionPostureBuild       SessionPosture = "build"
-	SessionPostureOrchestrate SessionPosture = "orchestrate"
-	SessionPostureVet         SessionPosture = "vet"
-)
-
 // IsWorkerChild reports an isolated worker session spawned from a coordinator parent.
 func (s *Session) IsWorkerChild() bool {
 	return s != nil && strings.TrimSpace(s.ParentSessionID) != ""
@@ -345,16 +336,6 @@ const (
 	PromptCacheTierStanding PromptCacheTier = "standing"
 	// PromptCacheTierHistory closes stable history, which grows every call.
 	PromptCacheTierHistory PromptCacheTier = "history"
-)
-
-// FeedbackResponseType selects the workflow feedback input shape.
-type FeedbackResponseType string
-
-const (
-	FeedbackResponseText         FeedbackResponseType = "text"
-	FeedbackResponseSingleChoice FeedbackResponseType = "single_choice"
-	FeedbackResponseMultiChoice  FeedbackResponseType = "multi_choice"
-	FeedbackResponseSecret       FeedbackResponseType = "secret"
 )
 
 // MaxMessageNavigationRefs bounds durable interaction metadata per message.

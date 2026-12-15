@@ -189,10 +189,10 @@ func (d *Document) DisplayRow(index int) int {
 }
 
 // RowAtLine resolves original coordinates without sending an index of the whole document.
-func (d *Document) RowAtLine(line int, side string) int {
+func (d *Document) RowAtLine(line int, side api.SourceComparisonLineSide) int {
 	d.prepare()
 	rows := d.afterRows
-	if side == "before" {
+	if side == api.SourceComparisonLineSideBefore {
 		rows = d.beforeRows
 	}
 	if len(rows) == 0 || line > len(rows) {

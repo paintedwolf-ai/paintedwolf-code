@@ -3,10 +3,8 @@ package specsync
 import (
 	"go/constant"
 	"go/types"
-	"regexp"
 	"slices"
 	"sort"
-	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -19,8 +17,8 @@ import (
 
 const (
 	toolSchemasDir    = "lycaon/config/packs/painted-wolf/platform/tools/schemas"
-	scannerSlotsPath  = "lycaon-den/src/settings/extensions/scanners-catalog-model.ts"
-	waitLabelsPath    = "lycaon-den/src/chat/session/thinking-activity-label.ts"
+	scannerSlotsPath  = "docs/openapi/vocab/ScanCategory.yaml"
+	waitCatalog       = "lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml"
 	waitToolSchema    = toolSchemasDir + "/wait.yaml"
 	redactionSourceIn = "internal/secretmatch"
 )
@@ -32,9 +30,9 @@ var enumRules = []invariants.Invariant{
 	{Name: "string-enums-match-openapi-and-types", Anchors: []invariants.Anchor{openAPI, denTypes, apiPkg}, Check: stringEnumsMatch},
 	{Name: "grouped-vocabularies-match-generated-go-and-den", Anchors: []invariants.Anchor{invariants.Dir("docs/openapi/vocab"), apiPkg}, Check: groupedVocabulariesMatchGenerated},
 	{Name: "redaction-sources-match-the-wire", Anchors: []invariants.Anchor{invariants.Decl(redactionSourceIn, "RedactionSource"), invariants.Decl("pkg/api", "RedactionSource")}, Check: redactionSourcesMatchTheWire},
-	{Name: "scanner-slots-match-go", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath)}, Check: scannerSlotsMatchGo},
-	{Name: "wait-triggers-agree", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitLabelsPath)}, Check: waitTriggersAgree},
-	{Name: "verdict-coverage-matches-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml")}, Check: verdictCoverageMatchesTheWire},
+	{Name: "scanner-slots-match-go", Anchors: []invariants.Anchor{invariants.File(scannerSlotsPath), invariants.Decl("internal/scan/catalog", "SlotCategories")}, Check: scannerSlotsMatchGo},
+	{Name: "wait-triggers-agree", Anchors: []invariants.Anchor{invariants.File(waitToolSchema), invariants.File(waitCatalog), invariants.Decl("internal/coordinator/loopwake", "WaitTrigger")}, Check: waitTriggersAgree},
+	{Name: "verdict-coverage-matches-the-wire", Anchors: []invariants.Anchor{openAPI, invariants.File(toolSchemasDir + "/submit_verdict.yaml"), invariants.File(toolSchemasDir + "/complete_leg.yaml")}, Check: verdictCoverageMatchesTheWire},
 }
 
 // apiEnums are the string enums pkg/api declares, read once per corpus.
@@ -100,44 +98,39 @@ func redactionSourcesMatchTheWire(r *invariants.Run) {
 	}
 }
 
-var scannerSlotsTS = regexp.MustCompile(`export const SCANNER_SLOTS = \[([^\]]*)\] as const;`)
-
-// Den lists the scanner slots itself so empty slots keep their display order;
-// the list and its order follow Go.
+// Both scanner pickers use the slot order in ScanCategory.
 func scannerSlotsMatchGo(r *invariants.Run) {
-	match := scannerSlotsTS.FindStringSubmatch(r.Text(scannerSlotsPath))
-	if match == nil {
-		r.Fatalf("SCANNER_SLOTS not found in %s", scannerSlotsPath)
+	var doc struct {
+		Values []struct {
+			ID     string   `yaml:"id"`
+			Groups []string `yaml:"groups"`
+		} `yaml:"values"`
 	}
-	var den []string
-	for _, part := range strings.Split(match[1], ",") {
-		if part = strings.Trim(strings.TrimSpace(part), `"`); part != "" {
-			den = append(den, part)
+	must(r, "decode scanner categories", yaml.Unmarshal(r.Bytes(scannerSlotsPath), &doc))
+	var slots []string
+	for _, value := range doc.Values {
+		want := slices.Contains(value.Groups, "slot")
+		if want {
+			slots = append(slots, value.ID)
+		}
+		if scancatalog.IsSlotCategory(value.ID) != want {
+			r.Report("scanner category %q slot membership differs from ScanCategory", value.ID)
 		}
 	}
-	if goSlots := scancatalog.SlotCategories(); !slices.Equal(den, goSlots) {
-		r.Report("Den SCANNER_SLOTS %v, Go SlotCategories %v; the order is display order", den, goSlots)
+	r.Expect(len(slots), "scanner slots")
+	if got := scancatalog.SlotCategories(); !slices.Equal(got, slots) {
+		r.Report("Go SlotCategories %v, declared display order %v", got, slots)
 	}
 }
-
-var waitLabelsTS = regexp.MustCompile(`(?s)WAIT_CONDITION_LABELS[^=]*=\s*\{(.*?)\n\};`)
 
 // The wait tool's condition kinds, the host's triggers and Den's labels are
 // one set; the timer is not a condition.
 func waitTriggersAgree(r *invariants.Run) {
 	var unit struct {
-		Schema struct {
-			Properties map[string]struct {
-				Items struct {
-					Properties map[string]struct {
-						Enum []string `yaml:"enum"`
-					} `yaml:"properties"`
-				} `yaml:"items"`
-			} `yaml:"properties"`
-		} `yaml:"schema"`
+		Schema map[string]any `yaml:"schema"`
 	}
 	must(r, "decode "+waitToolSchema, yaml.Unmarshal(r.Bytes(waitToolSchema), &unit))
-	schema := unit.Schema.Properties["conditions"].Items.Properties["kind"].Enum
+	schema := toolschema.ConditionKindEnum(unit.Schema)
 	r.Expect(len(schema), "wait condition kinds")
 	var host []string
 	for _, trigger := range stringConsts(r, "internal/coordinator/loopwake", "WaitTrigger") {
@@ -146,17 +139,17 @@ func waitTriggersAgree(r *invariants.Run) {
 		}
 	}
 	r.Diff("wait condition kinds vs loopwake triggers", schema, host)
-	block := waitLabelsTS.FindStringSubmatch(r.Text(waitLabelsPath))
-	if block == nil {
-		r.Fatalf("WAIT_CONDITION_LABELS not found in %s", waitLabelsPath)
+	var catalog struct {
+		Conditions []struct {
+			Kind string `yaml:"kind"`
+		} `yaml:"wait_conditions"`
 	}
-	var den []string
-	for _, m := range regexp.MustCompile(`(?m)^\s*([a-z_]+):`).FindAllStringSubmatch(block[1], -1) {
-		if m[1] != "timer" {
-			den = append(den, m[1])
-		}
+	must(r, "decode "+waitCatalog, yaml.Unmarshal(r.Bytes(waitCatalog), &catalog))
+	var kinds []string
+	for _, row := range catalog.Conditions {
+		kinds = append(kinds, row.Kind)
 	}
-	r.Diff("wait condition kinds vs Den labels", schema, den)
+	r.Diff("wait condition kinds vs presentation catalog", schema, kinds)
 }
 
 // The coverage member a review phase offers decodes as the wire
@@ -164,17 +157,27 @@ func waitTriggersAgree(r *invariants.Run) {
 func verdictCoverageMatchesTheWire(r *invariants.Run) {
 	cfg, err := toolschema.LoadSchemaDir(r.Path(toolSchemasDir))
 	must(r, "load tool schemas", err)
-	meta, ok := cfg.ToolMeta("submit_verdict")
-	if !ok {
-		r.Fatalf("submit_verdict has no schema")
-	}
-	defs, _ := meta.ArgsSchema["$defs"].(map[string]any)
-	review, _ := defs["coverage_review"].(map[string]any)
-	assessment := schemaChild(schemaChild(review, "assessments"), "items")
 	wire := invariantDoc(r).Components.Schemas
-	sameMembers(r, "coverage_review", review, wire["CoverageReview"])
-	sameMembers(r, "coverage_review.assessments[]", assessment, wire["CoverageAssessment"])
-	r.Diff("coverage dispositions", stringList(schemaChild(wire["CoverageAssessment"], "disposition")["enum"]), stringList(schemaChild(assessment, "disposition")["enum"]))
+	if schemaChild(wire["CoverageAssessment"], "disposition")["$ref"] != "#/components/schemas/CoverageDisposition" {
+		r.Report("coverage assessment does not reference the disposition vocabulary")
+	}
+	values := stringList(wire["CoverageDisposition"]["enum"])
+	r.Expect(len(values), "coverage dispositions")
+	for _, name := range []string{"submit_verdict", "complete_leg"} {
+		meta, ok := cfg.ToolMeta(name)
+		if !ok {
+			r.Fatalf("%s has no schema", name)
+		}
+		group := "properties"
+		if name == "submit_verdict" {
+			group = "$defs"
+		}
+		review := asMap(asMap(meta.ArgsSchema[group])["coverage_review"])
+		assessment := schemaChild(schemaChild(review, "assessments"), "items")
+		sameMembers(r, name+".coverage_review", review, wire["CoverageReview"])
+		sameMembers(r, name+".coverage_review.assessments[]", assessment, wire["CoverageAssessment"])
+		r.Diff(name+" coverage dispositions", values, stringList(schemaChild(assessment, "disposition")["enum"]))
+	}
 }
 
 func sameMembers(r *invariants.Run, name string, fragment, wire map[string]any) {

@@ -31,6 +31,19 @@ func AllCodeScanStatusValues() []CodeScanStatus {
 	return append([]CodeScanStatus(nil), allCodeScanStatusValues...)
 }
 
+// CodeScanStatusByAssessmentPriority returns current values in ascending rank order. First present status wins when aggregating multiple scans into one assessment.
+func CodeScanStatusByAssessmentPriority() []CodeScanStatus {
+	return []CodeScanStatus{
+		CodeScanStatusRunning,
+		CodeScanStatusPending,
+		CodeScanStatusFailed,
+		CodeScanStatusTimedOut,
+		CodeScanStatusCanceled,
+		CodeScanStatusSuperseded,
+		CodeScanStatusComplete,
+	}
+}
+
 // IsActive reports whether the value is in the active group: The scan is
 // queued or running, so a new request for its path waits on it.
 func (v CodeScanStatus) IsActive() bool {

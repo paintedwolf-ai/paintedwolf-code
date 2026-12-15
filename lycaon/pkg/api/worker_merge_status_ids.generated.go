@@ -31,6 +31,19 @@ func AllWorkerMergeStatusValues() []WorkerMergeStatus {
 	return append([]WorkerMergeStatus(nil), allWorkerMergeStatusValues...)
 }
 
+// WorkerMergeStatusByBoardOrder returns current values in ascending rank order. Overlay counts on the orientation board, with applying counted under pending.
+func WorkerMergeStatusByBoardOrder() []WorkerMergeStatus {
+	return []WorkerMergeStatus{
+		WorkerMergeStatusPending,
+		WorkerMergeStatusApplying,
+		WorkerMergeStatusRebasing,
+		WorkerMergeStatusMerged,
+		WorkerMergeStatusOrphaned,
+		WorkerMergeStatusRejected,
+		WorkerMergeStatusAborted,
+	}
+}
+
 // IsInFlight reports whether the value is in the in_flight group: The overlay
 // still has a merge to run or one under way, so its project is busy and the
 // overlay stays live.

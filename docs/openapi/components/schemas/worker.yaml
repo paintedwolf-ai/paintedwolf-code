@@ -162,8 +162,8 @@ components:
       properties:
         id: { type: string, pattern: '^[a-zA-Z0-9_.-]+$' }
         disposition:
-          type: string
-          enum: [satisfied, covered, immaterial, material_open, essential_open]
+          x-go-type: "string"
+          $ref: coverage-disposition.generated.yaml#/components/schemas/CoverageDisposition
         reason: { type: string }
         obligations:
           type: array

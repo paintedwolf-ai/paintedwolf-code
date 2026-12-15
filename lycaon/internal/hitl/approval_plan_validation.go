@@ -236,8 +236,8 @@ func validApprovalStage(stage ApprovalStage) bool {
 }
 
 func validApprovalSubjectKind(kind ApprovalSubjectKind) bool {
-	for _, candidate := range approvalSubjectKinds {
-		if candidate == kind {
+	for _, candidate := range api.AllApprovalSubjectKinds() {
+		if ApprovalSubjectKind(candidate) == kind {
 			return true
 		}
 	}

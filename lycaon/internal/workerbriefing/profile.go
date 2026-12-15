@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/briefing"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -25,12 +26,9 @@ const (
 	summaryMaxTokens = 400
 )
 
-// summaryLabels are the summary's blocks, in display order.
-var summaryLabels = []string{"Contribution", "Verification", "Remaining"}
-
 var (
 	summaryTemplate = briefing.Template{ID: briefing.WorkerResultQuestion, Version: "3"}
-	summaryContract = briefing.Contract{MaxRunes: 1800, Labels: summaryLabels}
+	summaryContract = briefing.Contract{MaxRunes: 1800, Labels: hostmarker.WorkerSummaryLabels()}
 )
 
 // Workers resolves a result handle to the settled round job that produced it.

@@ -100,17 +100,14 @@ func ParseCapabilityRequest(args map[string]any) (*CapabilityRequest, *toolrejec
 		}
 	}
 	out := &CapabilityRequest{}
-	for name, target := range map[string]*bool{"process_control": &out.ProcessControl, "host_execution": &out.HostExecution} {
-		if raw, present := obj[name]; present {
-			switch value := raw.(type) {
-			case bool:
-				*target = value
-			case map[string]any:
-				*target = len(value) == 0
-			}
-			if !*target {
-				return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{"capability": name, "reason": name + " must be true or an empty object"})
-			}
+	if raw, present := obj["process_control"]; present {
+		if reject := parseTrueOrEmpty(raw, "process_control", &out.ProcessControl); reject != nil {
+			return nil, reject
+		}
+	}
+	if raw, present := obj["host_execution"]; present {
+		if reject := parseTrueOrEmpty(raw, "host_execution", &out.HostExecution); reject != nil {
+			return nil, reject
 		}
 	}
 	if raw, present := obj["credential_store"]; present {
@@ -555,22 +552,40 @@ func ResolveCapabilitySockets(req *CapabilityRequest) ([]confine.SocketGrant, *t
 	return out, nil
 }
 
+func parseTrueOrEmpty(raw any, name string, target *bool) *toolrejection.ToolReject {
+	switch value := raw.(type) {
+	case bool:
+		*target = value
+	case map[string]any:
+		*target = len(value) == 0
+	}
+	if !*target {
+		return toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{"capability": name, "reason": name + " must be true or an empty object"})
+	}
+	return nil
+}
+
 func SocketResolveReject(err error) *toolrejection.ToolReject {
 	var se *confine.SocketResolveError
 	if errors.As(err, &se) && se != nil {
 		code := isolation.CodeSocketPathRefused
-		switch se.Code {
-		case confine.SocketResolveInvalid:
-			code = isolation.CodeSocketPathInvalid
-		case confine.SocketResolveNotFound:
-			code = isolation.CodeSocketPathNotFound
-		case confine.SocketResolveNotSocket:
-			code = isolation.CodeSocketPathNotSocket
-		case confine.SocketResolveLimit:
-			code = isolation.CodeSocketPathLimit
-		case confine.SocketResolveChanged:
-			code = isolation.CodeSocketPathChanged
-		default:
+		if se.Code.IsSocketResolution() {
+			switch se.Code {
+			case confine.SocketResolveInvalid:
+				code = isolation.CodeSocketPathInvalid
+			case confine.SocketResolveNotFound:
+				code = isolation.CodeSocketPathNotFound
+			case confine.SocketResolveNotSocket:
+				code = isolation.CodeSocketPathNotSocket
+			case confine.SocketResolveLimit:
+				code = isolation.CodeSocketPathLimit
+			case confine.SocketResolveChanged:
+				code = isolation.CodeSocketPathChanged
+			case confine.SocketResolveRefused:
+				code = isolation.CodeSocketPathRefused
+			default:
+				code = isolation.CodeSocketPathRefused
+			}
 		}
 		return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})
 	}

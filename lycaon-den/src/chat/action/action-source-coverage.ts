@@ -1,10 +1,16 @@
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import { isApiErrorCode } from "../../api/http.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeSourceObservationMissing } from "../../api/vocab-groups.generated.ts";
 import type { ActionFact, CommandObservationStatus } from "../../api/types.ts";
 import { subscribeSourceHistoryInvalidation } from "../../files/source/source-invalidation.ts";
 import { BOUNDARY_REASONS, GAP_REASONS } from "../../files/source/source-command-window.ts";
 import { withSourceObservation, type CardAction } from "./action-merge.ts";
+import {
+  ACTION_FACT_KIND,
+  SOURCE_WINDOW_COVERAGE,
+  SOURCE_WINDOW_GAP_REASON,
+} from "../../api/vocab.generated.ts";
 
 type FolderCoverage = NonNullable<ActionFact["source_coverage"]>[number];
 
@@ -23,7 +29,7 @@ function readObservation(client: LycaonClient, project: string, chat: string, wi
       if (state.settling) cache.delete(key);
       return state;
     }, (error) => {
-      if (isApiErrorCode(error, ["not_found", "session_not_found", "source_history_not_found"])) return null;
+      if (error instanceof LycaonApiError && isApiErrorCodeSourceObservationMissing(error.code)) return null;
       cache.delete(key);
       throw error;
     });
@@ -35,7 +41,7 @@ export function useActionCoverage(
   action: Accessor<CardAction>,
   scope: { client?: LycaonClient | null; projectId?: string; sessionId?: string },
 ): Accessor<CardAction> {
-  const observation = () => action().facts.find((fact) => fact.kind === "source_observation");
+  const observation = () => action().facts.find((fact) => fact.kind === ACTION_FACT_KIND.SOURCE_OBSERVATION);
   const windows = createMemo(() => observation()?.source_windows?.join(",") ?? "");
   const address = createMemo(() => {
     const { client, projectId, sessionId } = scope;
@@ -101,11 +107,11 @@ export function useActionCoverage(
 export function activityCoverageNotices(coverage: readonly FolderCoverage[] = []): string[] {
   const notices = new Set<string>();
   for (const entry of coverage) {
-    const folder = entry.folder === "/" && entry.reason === "unconfined" ? "Everything outside the project" : entry.folder;
-    if (entry.coverage === "not_observed") {
+    const folder = entry.folder === "/" && entry.reason === SOURCE_WINDOW_GAP_REASON.UNCONFINED ? "Everything outside the project" : entry.folder;
+    if (entry.coverage === SOURCE_WINDOW_COVERAGE.NOT_OBSERVED) {
       const reason = entry.reason ? GAP_REASONS[entry.reason] : "no reason was recorded";
       notices.add(`${folder} was not observed: ${reason}.`);
-    } else if (entry.coverage === "partial") {
+    } else if (entry.coverage === SOURCE_WINDOW_COVERAGE.PARTIAL) {
       const skipped = (entry.boundaries ?? []).map(({ path, reason }) =>
         `${path === "." ? folder : path} (${BOUNDARY_REASONS[reason]})`);
       if (entry.omitted_boundaries) skipped.push(`${entry.omitted_boundaries.toLocaleString()} more`);

@@ -1,10 +1,10 @@
 package invariants_test
 
 import (
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
 )
 
@@ -78,6 +78,51 @@ func TestVocabularyListsFailInEveryStatementSource(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule), tc.want, 1)
+		})
+	}
+}
+
+func TestEnumColumnsMatchGoCatchesIncorrectSQLMember(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, sqlschema.Family, "enum-columns-match-go")
+	const goPkg = `package demo
+
+type Kind string
+
+const (
+	KindAlpha Kind = "alpha"
+	KindBeta  Kind = "beta"
+)
+`
+	for name, tc := range map[string]struct {
+		schema    string
+		want      invariantstest.Outcome
+		wantCount int
+	}{
+		"clean": {
+			schema:    "CREATE TABLE items (kind TEXT NOT NULL CHECK (kind IN (\n    -- values:internal/demo.Kind\n    'alpha', 'beta'\n))) STRICT;\n",
+			want:      invariantstest.Passes,
+			wantCount: 0,
+		},
+		"incorrect sql member": {
+			schema:    "CREATE TABLE items (kind TEXT NOT NULL CHECK (kind IN (\n    -- values:internal/demo.Kind\n    'alpha', 'bogus'\n))) STRICT;\n",
+			want:      invariantstest.Violates,
+			wantCount: 2,
+		},
+		"missing sql member": {
+			schema:    "CREATE TABLE items (kind TEXT NOT NULL CHECK (kind IN (\n    -- values:internal/demo.Kind\n    'alpha'\n))) STRICT;\n",
+			want:      invariantstest.Violates,
+			wantCount: 1,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := map[string]string{
+				"lycaon/go.mod":                 "module github.com/lycaon/lycaon\n\ngo 1.26\n",
+				"lycaon/internal/demo/types.go": goPkg,
+				invariants.SchemaPath:           tc.schema,
+			}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, tc.wantCount)
 		})
 	}
 }

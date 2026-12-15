@@ -61,6 +61,21 @@ func WorkerStatusExecutingValues() []WorkerStatus {
 	return []WorkerStatus{WorkerStatusPending, WorkerStatusRunning}
 }
 
+// IsInProgress reports whether the value is in the in_progress group: The
+// worker is actively running, waiting on a wake, or held for follow-up.
+func (v WorkerStatus) IsInProgress() bool {
+	switch v {
+	case WorkerStatusRunning, WorkerStatusWaiting, WorkerStatusHeld:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusInProgressValues returns the in_progress group in vocab order.
+func WorkerStatusInProgressValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusRunning, WorkerStatusWaiting, WorkerStatusHeld}
+}
+
 // IsStartedUnsettled reports whether the value is in the started_unsettled
 // group: The worker has started and not settled, so stopping its workflow asks
 // it to cancel.

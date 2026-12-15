@@ -290,6 +290,27 @@ func lastProjectedBody(rows, fitted []api.Message) int64 {
 	return last
 }
 
+// peekWorkingSet computes the working-set boundary without mutating tracker state.
+func (t *cutoffTracker) peekWorkingSet(key cutoffKey, sessionID string, rows []api.Message, alloc workingSetAllocation) int64 {
+	idx := api.UserIntentBoundary(rows) - 1
+	if idx < 0 || rows[idx].Ord <= 0 {
+		return 0
+	}
+	start := rows[idx].Ord + 1
+	after := rows[idx+1:]
+	t.mu.Lock()
+	st, found := t.sessions.Load(sessionID)
+	t.mu.Unlock()
+	held := int64(0)
+	if found && st.key == key && st.lineageHolds(rows) {
+		held = st.work.ord
+	}
+	if boundary := selectWorkingSetBoundary(after, alloc, held); boundary.startOrd != 0 {
+		start = boundary.startOrd
+	}
+	return start
+}
+
 // heldFit returns the held fit and body-projection ordinals. It creates no
 // record, so a request that never fitted leaves no state behind.
 func (t *cutoffTracker) heldFit(key cutoffKey, sessionID string, rows []api.Message) (held, bodies int64) {
@@ -298,4 +319,26 @@ func (t *cutoffTracker) heldFit(key cutoffKey, sessionID string, rows []api.Mess
 	}
 	t.update(sessionID, key, rows, func(st *cutoffState) { held, bodies = st.fit.ord, st.bodies })
 	return held, bodies
+}
+
+// peekHeldFit reads the held fit and body-projection ordinals without mutating tracker state.
+func (t *cutoffTracker) peekHeldFit(key cutoffKey, sessionID string, rows []api.Message) (held, bodies int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st, found := t.sessions.Load(sessionID)
+	if !found || st.key != key || !st.lineageHolds(rows) {
+		return 0, 0
+	}
+	return st.fit.ord, st.bodies
+}
+
+// peekTail reads the held tail ordinal without mutating tracker state.
+func (t *cutoffTracker) peekTail(key cutoffKey, sessionID string, rows []api.Message) int64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st, found := t.sessions.Load(sessionID)
+	if !found || st.key != key || !st.lineageHolds(rows) {
+		return 0
+	}
+	return st.tail.ord
 }

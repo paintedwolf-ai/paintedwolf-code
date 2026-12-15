@@ -28,6 +28,7 @@ func NewSearchExportServer(t *testing.T) (db.Handle, *hostapi.Server) {
 	store := store.NewSQL(sqlDB)
 	reg := project.NewSQLRegistry(sqlDB)
 	srv := hostapi.NewServer(RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: store, Projects: reg}}), nil, hostapi.TestAPIToken)
+	StopBackgroundOnCleanup(t, srv)
 	// Unscoped exports also search every attached root's source; an unsettled
 	// root makes the code leg report partial coverage, which export marks truncated.
 	for projectID, root := range roots {

@@ -10,21 +10,25 @@ import re
 import sqlite3
 import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, TypedDict
 
-CORRELATION_FIELDS = (
-    "session_id",
-    "job_id",
-    "handle",
-    "invocation_id",
-    "workspace_id",
-    "occurrence_id",
-    "claim_id",
-    "turn",
-    "revision",
-    "event_seq",
-    "clock_domain",
-)
+
+class Correlation(TypedDict, total=False):
+    """A trial may collect only a subset of the observer join keys."""
+    session_id: str
+    job_id: str
+    handle: str
+    invocation_id: str
+    workspace_id: str
+    occurrence_id: str
+    claim_id: str
+    turn: int
+    revision: int
+    event_seq: int
+    clock_domain: str
+
+
+CORRELATION_FIELDS = tuple(Correlation.__annotations__)
 
 # Canonical SQLite tables audited by the storage observer (matching lycaon/internal/db/schema.sql).
 STORAGE_TABLES = (
@@ -42,6 +46,16 @@ STORAGE_TABLES = (
     "invocation_programs",
     "invocation_program_outputs",
 )
+
+
+def optional_file_sha256(path: pathlib.Path) -> str:
+    if not path.is_file():
+        return ""
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def canonical_sha256(obj: Any) -> str:
@@ -160,11 +174,6 @@ class StorageObserver:
                     tables[name] = _query_table(db, name, session_id)
                 else:
                     tables_missing.append(name)
-            # Also support legacy/alias table names if present in an older or test DB.
-            for alias in ("await_leases", "watch_occurrences"):
-                if alias not in tables and _table_exists(db, alias):
-                    tables_present.append(alias)
-                    tables[alias] = _query_table(db, alias, session_id)
             # Narrow invocation_programs and invocation_program_outputs to session receipts if session_id given.
             if session_id and "invocation_receipts" in tables:
                 receipt_ids = {r.get("id") for r in tables["invocation_receipts"] if r.get("id")}
@@ -459,6 +468,14 @@ class RenderedInputObserver:
 
 class DenObserver:
     """Observer 5: native Den accessibility / keyboard-navigation capture schema."""
+
+    @staticmethod
+    def keyboard_action(key: str, *, key_code: int | None = None) -> dict[str, Any]:
+        """Capture the native key code only on platforms that report one."""
+        action = {"kind": "keyboard", "key": key, "ts_ns": time.time_ns()}
+        if key_code is not None:
+            action["key_code"] = key_code
+        return action
 
     def __init__(
         self,

@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import sys
 import re
 from pathlib import Path
 import subprocess
@@ -15,13 +16,17 @@ import urllib.error
 import urllib.request
 import urllib.parse
 
-from release_semver import compare, parse
+from release_semver import publication_channels, release_channels, compare, parse
 from release_distribution_contract import ledger
 
 # Cloudflare refuses Python's default urllib agent on the public release domains.
 PUBLIC_READ_HEADERS = {"Cache-Control": "no-cache, no-store", "User-Agent": "painted-wolf-release/1"}
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class PointerConflict(ValueError):
+    pass
 
 
 def encoded(value: dict) -> bytes:
@@ -59,12 +64,17 @@ def storage_json(url: str, token: str) -> tuple[bytes, dict]:
     return raw, json.loads(raw)
 
 
+def storage_endpoint() -> tuple[str, str]:
+    account, bucket, token = (os.environ[name] for name in ("CLOUDFLARE_ACCOUNT_ID", "R2_BUCKET", "CLOUDFLARE_API_TOKEN"))
+    base = f"https://api.cloudflare.com/client/v4/accounts/{account}/r2/buckets/{bucket}/objects"
+    return base, token
+
+
 def read_storage_bytes(key: str) -> bytes | None:
     if os.environ.get("RELEASE_R2_TRANSPORT") == "s3":
         from release_storage.s3 import read_bytes
         return read_bytes(key)
-    account, bucket, token = (os.environ[name] for name in ("CLOUDFLARE_ACCOUNT_ID", "R2_BUCKET", "CLOUDFLARE_API_TOKEN"))
-    base = f"https://api.cloudflare.com/client/v4/accounts/{account}/r2/buckets/{bucket}/objects"
+    base, token = storage_endpoint()
     _, listing = storage_json(base + "?" + urllib.parse.urlencode({"prefix": key, "per_page": 20}), token)
     if listing.get("success") is not True:
         raise ValueError("release storage listing failed")
@@ -116,7 +126,7 @@ def validate_advance(manifest: dict, current: dict | None, optional: bool = Fals
         return True
     if order < 0 and optional:
         return False
-    raise ValueError("updater pointer may only advance or retry the identical release")
+    raise PointerConflict("updater pointer may only advance or retry the identical release")
 
 
 def cask_version(content: bytes) -> str:
@@ -129,15 +139,14 @@ def cask_version(content: bytes) -> str:
 
 
 def stage_casks(source: Path, tap: Path, channel: str, *, channels: list[str] | None = None) -> None:
-    expected = {"painted-wolf-code@preview.rb"}
-    if channel == "stable":
-        expected.add("painted-wolf-code.rb")
+    packages = {release_channels()[name]["cask"]: name for name in publication_channels(channel)}
     candidates = sorted(source.glob("*.rb"))
-    if {candidate.name for candidate in candidates} != expected:
+    if {candidate.name for candidate in candidates} != packages.keys():
         raise ValueError("release package set differs from its channel")
     changes = []
     for candidate in candidates:
-        if channels is not None and candidate.name == "painted-wolf-code@preview.rb" and "preview" not in channels:
+        target = packages[candidate.name]
+        if target != channel and channels is not None and target not in channels:
             continue
         incoming = candidate.read_bytes()
         version = cask_version(incoming)
@@ -150,7 +159,7 @@ def stage_casks(source: Path, tap: Path, channel: str, *, channels: list[str] | 
                     raise ValueError("published package changed for the same version")
                 continue
             if order < 0:
-                if channel == "stable" and candidate.name == "painted-wolf-code@preview.rb":
+                if target != channel:
                     continue
                 raise ValueError("package publication would regress its channel")
         changes.append((destination, incoming))
@@ -198,7 +207,7 @@ def main() -> None:
     casks = commands.add_parser("casks")
     casks.add_argument("--source", type=Path, required=True)
     casks.add_argument("--tap", type=Path, required=True)
-    casks.add_argument("--channel", choices=("stable", "preview"), required=True)
+    casks.add_argument("--channel", choices=release_channels(), required=True)
     casks.add_argument("--plan", type=Path, required=True)
     activation = commands.add_parser("activate")
     activation.add_argument("--file", type=Path, required=True)
@@ -206,7 +215,7 @@ def main() -> None:
     activation.add_argument("--storage-prefix", default="")
     website = commands.add_parser("website")
     website.add_argument("--base-url", default="https://paintedwolf.ai")
-    website.add_argument("--channel", choices=("stable", "preview"), required=True)
+    website.add_argument("--channel", choices=release_channels(), required=True)
     website.add_argument("--version")
     website.add_argument("--manifest-sha256")
     website.add_argument("--distribution-sha256")
@@ -242,18 +251,21 @@ def main() -> None:
     elif args.command == "activate":
         activate(args.file, args.output, args.storage_prefix)
     else:
-        from release_distribution_contract.confirmation import wait_for_website
+        from release_distribution_contract.confirmation import WebsiteState, wait_for_website
         from release_distribution_contract.channels import check
         plan = json.loads(args.plan.read_bytes())
         check(plan)
         if plan["channel"] != args.channel or plan["version"] != args.version or plan["signing_generation"] != args.generation:
             raise ValueError("website differs from the selected publication plan")
         for channel in plan["channels"]:
-            wait_for_website(args.base_url, {"channel": channel, "version": args.version,
-                             "manifest_sha256": args.manifest_sha256, "distribution_sha256": args.distribution_sha256,
-                             "withdrawn_version": args.withdrawn_version},
-                             catalog=args.catalog)
+            expected = WebsiteState(channel=channel, version=args.version, manifest_sha256=args.manifest_sha256,
+                                    distribution_sha256=args.distribution_sha256, withdrawn_version=args.withdrawn_version)
+            wait_for_website(args.base_url, expected, catalog=args.catalog)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except PointerConflict as error:
+        print(error, file=sys.stderr)
+        raise SystemExit(os.EX_DATAERR) from error

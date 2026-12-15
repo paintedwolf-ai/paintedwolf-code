@@ -319,11 +319,7 @@ components:
             Card question (ask_user one decision; markdown OK; host-capped at 800
             code points so the prompt fits the 12rem composer-dock prompt area).
         response_type:
-          type: string
-          enum: [text, single_choice, multi_choice, secret]
-          description: >-
-            Discriminates the resolve endpoint — text answers go to feedback,
-            choices to decisions, and secret values to the protected secret endpoint.
+          $ref: feedback-response-type.generated.yaml#/components/schemas/FeedbackResponseType
         options:
           type: array
           items:

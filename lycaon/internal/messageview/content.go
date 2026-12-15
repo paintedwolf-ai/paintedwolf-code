@@ -92,15 +92,13 @@ func argumentPreview(tool, callID string, args map[string]any, prefix string, me
 	// oversized scripts or purposes stay compact without losing their title or
 	// masking a late redaction.
 	preview := map[string]any{}
-	if tool == "python" {
-		for _, key := range []string{"purpose", "module", "script"} {
-			raw, ok := args[key].(string)
-			if !ok || len(fieldMarks(meta, prefix+"."+key)) > 0 {
-				continue
-			}
-			if bounded := actioncard.BoundPythonTitleValue(raw); bounded != "" {
-				preview[key] = bounded
-			}
+	for _, key := range toolpresentation.PreviewTitleKeys(tool) {
+		raw, ok := args[key].(string)
+		if !ok || len(fieldMarks(meta, prefix+"."+key)) > 0 {
+			continue
+		}
+		if bounded := actioncard.BoundPythonTitleValue(raw); bounded != "" {
+			preview[key] = bounded
 		}
 	}
 	return preview, &ref
