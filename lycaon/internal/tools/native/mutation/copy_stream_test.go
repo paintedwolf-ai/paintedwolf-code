@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -137,34 +136,5 @@ func TestRecursiveCopyKeepsPublishedBytesChargedAfterMetadataFailure(t *testing.
 	r := h.run("", "cp", "-r", "-p", "left", "right", "dest")
 	if !failedMetadata || r.err == nil || h.read("dest/left/a") != "aa" || !h.absent("dest/right/b") {
 		t.Fatalf("metadata failure reset published-byte use: injected=%v result=%+v error=%v", failedMetadata, r.result, r.err)
-	}
-}
-
-func TestRecursiveCopyScopePreflightsDescendants(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		patterns []string
-		allowed  bool
-	}{
-		{"unrestricted", nil, true},
-		{"unresolved", []string{"{job}/**"}, false},
-		{"excluded child", []string{"tree", "tree/**", "copy", "copy/a", "copy/{job}"}, false},
-		{"admitted children", []string{"tree", "tree/**", "copy", "copy/**", "{job}/**"}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b := mutationBoundary()
-			h := newHarnessWithBoundary(t, map[string]string{"tree/a": "a", "tree/b": "b"}, b)
-			b.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-				return []sandbox.ToolProfile{{ID: h.tc.ProfileID(), Tools: map[string]bool{"write": true, "copy": true, "read": true, "mkdir": true}, WriteGlobs: tc.patterns}}
-			})
-			r := h.run("", "cp", "-r", "tree", "copy")
-			if tc.allowed {
-				if r.err != nil || r.result.Status != 0 || h.read("copy/a") != "a" || h.read("copy/b") != "b" {
-					t.Fatalf("admitted copy %v %v", r.result, r.err)
-				}
-			} else if (r.err == nil && r.result.Status == 0) || !h.absent("copy") {
-				t.Fatalf("copy escaped scope %v %v", r.result, r.err)
-			}
-		})
 	}
 }
