@@ -156,11 +156,10 @@ func WinnerMatchReceiptHandles(report string) []string {
 	if err := json.Unmarshal([]byte(report), &parsed); err != nil {
 		return nil
 	}
-	return MatchReceiptHandles(parsed.Matches)
+	return matchReceiptHandles(parsed.Matches)
 }
 
-// MatchReceiptHandles returns the deduplicated non-empty receipt handles in match order.
-func MatchReceiptHandles(matches []RecordedMatch) []string {
+func matchReceiptHandles(matches []RecordedMatch) []string {
 	if len(matches) == 0 {
 		return nil
 	}
