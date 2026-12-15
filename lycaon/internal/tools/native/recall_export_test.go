@@ -146,7 +146,7 @@ func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t 
 			Tool:          "read",
 			Path:          fmt.Sprintf("file%02d.go", i+1),
 			Body:          longBody,
-			SourceContext: &api.SourceContext{Branch: fmt.Sprintf("branch-%02d", i+1)},
+			SourceContext: &api.SourceContext{Locations: []api.NavigationTarget{{ProjectID: "p1", RootID: "r1", Path: fmt.Sprintf("file%02d.go", i+1), EntryKind: api.NavigationEntryKindFile}}},
 		}
 	}
 	bigRes := &recall.Result{
@@ -188,7 +188,11 @@ func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t 
 		t.Fatalf("expected retryable export_error on late failure, got %+v", lateEnv.ExportError)
 	}
 	// Verify SourceContext attribution was NOT broadened to omitted hits 21..25.
-	if failCtx.Effects.Out.SourceContext != nil && failCtx.Effects.Out.SourceContext.Branch == "branch-25" {
-		t.Fatalf("late publication failure attributed omitted hit beyond bounded inline window: %+v", failCtx.Effects.Out.SourceContext)
+	if failCtx.Effects.Out.SourceContext != nil {
+		for _, loc := range failCtx.Effects.Out.SourceContext.Locations {
+			if loc.Path == "file25.go" {
+				t.Fatalf("late publication failure attributed omitted hit beyond bounded inline window: %+v", loc)
+			}
+		}
 	}
 }

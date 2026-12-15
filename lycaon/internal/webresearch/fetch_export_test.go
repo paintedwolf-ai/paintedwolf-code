@@ -43,6 +43,11 @@ func (m *memOutcomeStore) LookupExportOutcome(_ context.Context, sessionID, invo
 	return rec, ok, nil
 }
 
+func isRejectCode(err error, code string) bool {
+	var rej *toolrejection.ToolReject
+	return errors.As(err, &rej) && rej.Code == code
+}
+
 func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	var hits atomic.Int32
 	longBody := strings.Repeat("line-of-extracted-document-content\n", 400)
@@ -93,7 +98,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "noauth.txt",
 	}, noAuthCtx)
-	if !toolrejection.IsCode(err, "SCRATCH_EXPORT_WRITE_DENIED") {
+	if !isRejectCode(err, "SCRATCH_EXPORT_WRITE_DENIED") {
 		t.Fatalf("absent authorizer err = %v, want SCRATCH_EXPORT_WRITE_DENIED", err)
 	}
 	if hits.Load() != 0 {
@@ -109,7 +114,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "stale.txt",
 	}, staleCtx)
-	if !toolrejection.IsCode(err, "SCRATCH_EXPORT_WRITE_DENIED") {
+	if !isRejectCode(err, "SCRATCH_EXPORT_WRITE_DENIED") {
 		t.Fatalf("stale offer err = %v, want SCRATCH_EXPORT_WRITE_DENIED", err)
 	}
 	if hits.Load() != 0 {
@@ -124,7 +129,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "untrusted-id.txt",
 	}, untrustedIDCtx)
-	if !toolrejection.IsCode(err, "SCRATCH_EXPORT_INVALID_DESTINATION") {
+	if !isRejectCode(err, "SCRATCH_EXPORT_INVALID_DESTINATION") {
 		t.Fatalf("untrusted identity err = %v, want SCRATCH_EXPORT_INVALID_DESTINATION", err)
 	}
 	if hits.Load() != 0 {
@@ -136,7 +141,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "../escape.txt",
 	}, baseCtx)
-	if !toolrejection.IsCode(err, "SCRATCH_EXPORT_INVALID_DESTINATION") {
+	if !isRejectCode(err, "SCRATCH_EXPORT_INVALID_DESTINATION") {
 		t.Fatalf("traversal err = %v, want SCRATCH_EXPORT_INVALID_DESTINATION", err)
 	}
 	if hits.Load() != 0 {
@@ -150,7 +155,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "denied.txt",
 	}, askCtx)
-	if !toolrejection.IsCode(err, "SCRATCH_EXPORT_WRITE_DENIED") {
+	if !isRejectCode(err, "SCRATCH_EXPORT_WRITE_DENIED") {
 		t.Fatalf("read-only err = %v, want SCRATCH_EXPORT_WRITE_DENIED", err)
 	}
 	if hits.Load() != 0 {
@@ -208,7 +213,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "@scratch/full.txt",
 	}, otherOccCtx)
-	if !toolrejection.IsCode(err, "SCRATCH_EXPORT_DESTINATION_EXISTS") {
+	if !isRejectCode(err, "SCRATCH_EXPORT_DESTINATION_EXISTS") {
 		t.Fatalf("different occurrence collision err = %v, want SCRATCH_EXPORT_DESTINATION_EXISTS", err)
 	}
 	if hits.Load() != 1 {
@@ -258,7 +263,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 		"url":     srv.URL + "/doc1.txt",
 		"save_as": "@scratch/full.txt",
 	}, revokedReplayCtx)
-	if !toolrejection.IsCode(err, "SCRATCH_EXPORT_WRITE_DENIED") {
+	if !isRejectCode(err, "SCRATCH_EXPORT_WRITE_DENIED") {
 		t.Fatalf("revoked authorization on replay err = %v, want SCRATCH_EXPORT_WRITE_DENIED", err)
 	}
 	if hits.Load() != 1 {

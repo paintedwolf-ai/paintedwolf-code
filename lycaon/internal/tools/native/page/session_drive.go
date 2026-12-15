@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -89,6 +90,20 @@ func SnapshotHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHa
 		if err != nil {
 			return "", err
 		}
+		saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
+		if saveErr != nil {
+			return "", saveErr
+		}
+		if hasSaveAs {
+			effect, replayed, preErr := tools.PreflightSaveAs(ctx, tctx, SnapshotToolName, saveAs)
+			if preErr != nil {
+				return "", preErr
+			}
+			if replayed != nil {
+				return tools.FormatReplayedSaveAs(replayed)
+			}
+			saveAs = effect.RelPath
+		}
 		if live != nil {
 			live.Claim(ctx, tctx.Identity.SessionID, in.ID, tctx.Invocation.MessageID, tctx.Identity.ToolCallID)
 		}
@@ -101,10 +116,33 @@ func SnapshotHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHa
 		if err != nil {
 			return "", mapBrowserReject(err)
 		}
+		// Single capture preserves visual receipt on tctx.Effects.Out.Visual
+		// whether returned inline or exported via save_as.
 		attachPageVisual(tctx, out)
 		result := universalResult(in.ID, out, in.Caption)
 		result.LivePages = pages.List(tctx.Identity.SessionID)
 		payload, _ := literaljson.Marshal(result)
+		if hasSaveAs {
+			var urls []string
+			if u := strings.TrimSpace(out.FinalURL); u != "" {
+				urls = []string{u}
+			}
+			origin := scratchexport.OriginInput{
+				Custody:           scratchexport.CustodyExternal,
+				ExternalUntrusted: true,
+				SourceTool:        SnapshotToolName,
+				SourceURLs:        urls,
+				ExactMappingValid: false,
+			}
+			meta := map[string]any{
+				"id":        in.ID,
+				"final_url": out.FinalURL,
+				"mime":      out.Mime,
+				"width":     out.Width,
+				"height":    out.Height,
+			}
+			return tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(payload), origin, meta)
+		}
 		return string(payload), nil
 	}
 }

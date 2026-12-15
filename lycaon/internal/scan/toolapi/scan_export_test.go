@@ -122,10 +122,10 @@ func TestScanFindingsExportJSONLOffsetZeroStabilityAndResumeFromFirstOmitted(t *
 
 	// 2. Full export emits one newline-terminated JSON object per finding.
 	findings := []api.SecurityFinding{
-		{RuleID: "rule-a", Level: api.FindingLevelHigh, Message: "msg-1", Locations: []api.SecurityFindingLocation{{Path: "a.go", StartLine: 10}}},
-		{RuleID: "rule-b", Level: api.FindingLevelMedium, Message: "msg-2", Locations: []api.SecurityFindingLocation{{Path: "b.go", StartLine: 20}}},
-		{RuleID: "rule-c", Level: api.FindingLevelLow, Message: "msg-3", Locations: []api.SecurityFindingLocation{{Path: "c.go", StartLine: 30}}},
-		{RuleID: "rule-d", Level: api.FindingLevelLow, Message: "msg-4", Locations: []api.SecurityFindingLocation{{Path: "d.go", StartLine: 40}}},
+		{RuleID: "rule-a", Level: api.FindingLevelHigh, Message: "msg-1", Locations: []api.SecurityFindingLocation{{URI: "a.go", StartLine: 10}}},
+		{RuleID: "rule-b", Level: api.FindingLevelMedium, Message: "msg-2", Locations: []api.SecurityFindingLocation{{URI: "b.go", StartLine: 20}}},
+		{RuleID: "rule-c", Level: api.FindingLevelLow, Message: "msg-3", Locations: []api.SecurityFindingLocation{{URI: "c.go", StartLine: 30}}},
+		{RuleID: "rule-d", Level: api.FindingLevelLow, Message: "msg-4", Locations: []api.SecurityFindingLocation{{URI: "d.go", StartLine: 40}}},
 	}
 	coord := &stubScanExportCoord{findings: findings}
 	tctx.Invocation.ID = "inv-scan-2"
@@ -164,13 +164,14 @@ func TestScanFindingsExportJSONLOffsetZeroStabilityAndResumeFromFirstOmitted(t *
 	}
 	unstableCoord.mutateOnQuery = func() {
 		unstableCoord.findings = append(unstableCoord.findings, api.SecurityFinding{
-			RuleID: "rule-e", Level: api.FindingLevelHigh, Message: "late", Locations: []api.SecurityFindingLocation{{Path: "e.go", StartLine: 50}},
+			RuleID: "rule-e", Level: api.FindingLevelHigh, Message: "late", Locations: []api.SecurityFindingLocation{{URI: "e.go", StartLine: 50}},
 		})
 	}
 	tctx.Invocation.ID = "inv-scan-unstable"
 	ctxUnstable, _ := tools.WithSaveAsDispatch(context.Background(), "unstable.jsonl")
 	_, err = (ResultViews{}).runScanQuery(ctxUnstable, map[string]any{"scan_ids": []any{"scan-unstable"}}, tctx, unstableCoord, nil)
-	if !toolrejection.IsCode(err, "SCAN_INVENTORY_STALE") {
+	var unstableRej *toolrejection.ToolReject
+	if !errors.As(err, &unstableRej) || unstableRej.Code != "SCAN_INVENTORY_STALE" {
 		t.Fatalf("unstable inventory err = %v, want SCAN_INVENTORY_STALE", err)
 	}
 	if _, statErr := os.Lstat(filepath.Join(scratchRoot, "unstable.jsonl")); !errors.Is(statErr, fs.ErrNotExist) {

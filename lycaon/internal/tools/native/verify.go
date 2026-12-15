@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -26,8 +27,26 @@ type VerifyTool struct {
 }
 
 func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+	saveAs, hasSaveAs, saveErr := tools.SaveAsArg(args)
+	if saveErr != nil {
+		return "", saveErr
+	}
+	if hasSaveAs {
+		effect, replayed, preErr := tools.PreflightSaveAs(ctx, tc, "verify", saveAs)
+		if preErr != nil {
+			return "", preErr
+		}
+		if replayed != nil {
+			return tools.FormatReplayedSaveAs(replayed)
+		}
+		saveAs = effect.RelPath
+	}
 	if item, ok := args["objective_id"].(string); ok && item != "" {
-		return t.verifyObjective(ctx, item, args, tc)
+		raw, err := t.verifyObjective(ctx, item, args, tc)
+		if err != nil || !hasSaveAs {
+			return raw, err
+		}
+		return publishVerifySaveAs(ctx, tc, saveAs, raw)
 	}
 	declared := ""
 	if t.DeclaredCommand != nil {
@@ -45,6 +64,7 @@ func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.Tool
 	if program == nil {
 		program = map[string]any{}
 	}
+	delete(program, scratchexport.SaveAsArgName)
 	if source, _ := program["command"].(string); strings.TrimSpace(source) == "" {
 		if declared == "" {
 			return "", &toolrejection.ToolReject{Code: "VERIFY_COMMAND_UNDECLARED"}
@@ -52,7 +72,25 @@ func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.Tool
 		program["command"] = declared
 	}
 	tc.Execution.VerificationCheck = true
-	return t.Programs.Run(ctx, "verify", program, tc)
+	raw, err := t.Programs.Run(ctx, "verify", program, tc)
+	if err != nil || !hasSaveAs {
+		return raw, err
+	}
+	return publishVerifySaveAs(ctx, tc, saveAs, raw)
+}
+
+func publishVerifySaveAs(ctx context.Context, tc tools.ToolContext, saveAs, raw string) (string, error) {
+	origin := scratchexport.OriginInput{
+		Custody:           scratchexport.CustodyLocal,
+		SourceTool:        "verify",
+		ExactMappingValid: false,
+	}
+	meta := map[string]any{"tool": "verify"}
+	if tc.Effects.Out != nil && tc.Effects.Out.SourceRun != nil {
+		meta["verdict"] = tc.Effects.Out.SourceRun.Verdict
+		meta["exit_code"] = tc.Effects.Out.SourceRun.ExitCode
+	}
+	return tools.PublishSingleJSONResponse(ctx, tc, saveAs, raw, origin, meta)
 }
 
 func rejectDeclaredCommandOverride(declared string, args map[string]any) error {
