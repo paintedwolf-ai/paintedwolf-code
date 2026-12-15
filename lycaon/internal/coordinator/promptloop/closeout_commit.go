@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -283,7 +284,7 @@ func closeoutHasCitationIssues(gc *oar.GuardContext) bool {
 	if gc == nil {
 		return false
 	}
-	return gc.Rejection.RejectObservation == oar.RejectObservationCitationsRequired || len(gc.Grounding.UnobservedCitedHandles) > 0 || len(gc.Grounding.UnobservedCitedURLs) > 0 || gc.Grounding.CitationUnverifiable
+	return gc.Rejection.RejectObservation == toolrejection.RejectObservationCitationsRequired || len(gc.Grounding.UnobservedCitedHandles) > 0 || len(gc.Grounding.UnobservedCitedURLs) > 0 || gc.Grounding.CitationUnverifiable
 }
 
 func (l *turnCloseout) completeCloseout(ctx context.Context, sessionID string, st *promptLoopTurnState) {
