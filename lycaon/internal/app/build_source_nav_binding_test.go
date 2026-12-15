@@ -60,11 +60,13 @@ func checkBindingOrder(t *testing.T, first string) {
 
 	const before = "def helper(): return 0\n"
 	const after = "def helper(): return 1\n"
+	testutil.FailErr(t, "create package", os.Mkdir(filepath.Join(root.Path, "sample"), 0700))
 	for name, src := range map[string]string{
-		"a.py":     after,
-		"b.py":     "def helper(): return 2\n",
-		"calls.py": "from a import helper as h\ndef run():\n    return h()\n",
-		"other.py": "from b import helper\ndef run():\n    return helper()\n",
+		"sample/__init__.py": "pass\n",
+		"sample/a.py":        after,
+		"b.py":               "def helper(): return 2\n",
+		"calls.py":           "from sample.a import helper as h\ndef run():\n    return h()\n",
+		"other.py":           "from b import helper\ndef run():\n    return helper()\n",
 	} {
 		if name == "other.py" && first == "alias-only" {
 			src = "def run(): return None\n"
@@ -103,14 +105,15 @@ func checkBindingOrder(t *testing.T, first string) {
 		})
 		ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
 		facts := guidance.ToolResultFacts{SourceNav: guidance.SourceNavObservation{InvocationID: occurrence, Writes: []guidance.SourceNavCommittedWrite{{
-			RootID: root.ID, ViewID: "primary", Path: "a.py", BeforeRevision: "a0", AfterRevision: "a1", BeforeBytes: []byte(before), AfterBytes: []byte(after),
+			RootID: root.ID, ViewID: "primary", Path: "sample/a.py", BeforeRevision: "a0", AfterRevision: "a1", BeforeBytes: []byte(before), AfterBytes: []byte(after),
 		}}}}
-		command, raw, policy := "cat update > a.py", `{"status":0}`, sourcenav.PolicyWriteCalls
+		command, raw, policy := "cat update > sample/a.py", `{"status":0}`, sourcenav.PolicyWriteCalls
 		if occurrence == "area" {
-			command, policy = "cat a.py", sourcenav.PolicyAreaContext
+			command, policy = "cat sample/a.py", sourcenav.PolicyAreaContext
 			result, err := f.Call(t, ctx, command)
 			testutil.FailErr(t, "read declaration", err)
 			raw, facts = result, getLast().Facts
+			facts.SourceNav.AreaReads = append(facts.SourceNav.AreaReads, facts.SourceNav.AreaReads...)
 		}
 		out, delivered := pf.AfterTool(ctx, sess, "command", map[string]any{"command": command}, raw, 1, facts)
 		pointer := reachPointerPattern.FindString(out)
@@ -135,7 +138,7 @@ func checkBindingOrder(t *testing.T, first string) {
 		assertBindingGeneration(t, waitBoundSelector(t, tc, ptr), first == "alias-only")
 	}
 	assertBindingGeneration(t, waitBoundSelector(t, tc, deliver("warm")), first == "alias-only")
-	if stats := cat.Captures.Stats(); stats.Parses != 4 || stats.BackgroundBuilds != 1 {
+	if stats := cat.Captures.Stats(); stats.Parses != 5 || stats.BackgroundBuilds != 1 {
 		t.Fatalf("repeated caller capture: %+v", stats)
 	}
 	revoked.Store(true)
@@ -146,7 +149,7 @@ func checkBindingOrder(t *testing.T, first string) {
 
 func assertBindingGeneration(t *testing.T, body string, aliasOnly bool) {
 	t.Helper()
-	if !strings.Contains(body, "resolved: calls.py:3:12 ") || strings.Contains(body, "resolved: other.py:") || strings.Contains(body, "other.py:3 helper") == aliasOnly || !strings.Contains(body, "criterion: same_name_call_sites") {
+	if strings.Count(body, "resolved: calls.py:3:12 ") != 1 || strings.Contains(body, "resolved: other.py:") || strings.Contains(body, "other.py:3 helper") == aliasOnly || !strings.Contains(body, "criterion: same_name_call_sites") {
 		t.Fatalf("mixed graph edges and same-name witnesses: %s", body)
 	}
 }

@@ -2,12 +2,57 @@ package navcapture
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/filekind"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 )
 
-// PreparedCalls returns only a previously admitted graph. Source serializes
-// release with readers and refuses a stale generation or a busy selection.
+// The detached projection shares the existing cache budget. Never retain a
+// build, manifest, request context, source reader or authority callback.
+type callBudget struct {
+	index *CaptureIndex
+	root  string
+}
+
+func (b callBudget) Reserve(ctx context.Context, root string, n int64) (func(), error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	idx := b.index
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if root != b.root || n < 0 || n > idx.maxBytes/4-idx.preparedBytes || n > idx.maxBytes-idx.activeBytes-idx.bytes {
+		return nil, graph.ErrLimit
+	}
+	idx.preparedBytes += n
+	idx.bytes += n
+	idx.peakBytes = max(idx.peakBytes, idx.bytes+idx.activeBytes)
+	return func() {
+		idx.mu.Lock()
+		defer idx.mu.Unlock()
+		idx.preparedBytes -= n
+		idx.bytes -= n
+	}, nil
+}
+
+type callSnapshot struct {
+	id                                  graph.Identity
+	calls                               *graph.PreparedCalls
+	scopeID, session, rootPath, version string
+	gen                                 uint64
+	timer                               *time.Timer
+	used                                time.Time
+}
+
+// PreparedCalls is a short-lived selection under the current occurrence's
+// authority. The index never stores this wrapper.
+type PreparedCalls struct {
+	snapshot *callSnapshot
+	validate func(context.Context, graph.Identity) error
+}
+
 func (idx *CaptureIndex) PreparedCalls(ctx context.Context, req ReachRequest) *PreparedCalls {
 	m := req.Manifest
 	if !req.BindCalls || m.BindingCurrent == nil || !m.Enumerated || !m.BindingCurrent() || m.Authorize == nil || ctx.Err() != nil {
@@ -20,65 +65,82 @@ func (idx *CaptureIndex) PreparedCalls(ctx context.Context, req ReachRequest) *P
 		v.used = time.Now()
 	}
 	idx.mu.Unlock()
-	if v == nil || v.session != m.BindingSession || v.rootPath != cleanAbs(m.RootPath) || v.source.ValidateCalls(ctx, v.id) != nil {
+	if v == nil || v.session != m.BindingSession || v.rootPath != cleanAbs(m.RootPath) {
 		return nil
 	}
-	return &PreparedCalls{view: v}
+	current, authorize := m.BindingCurrent, m.Authorize
+	return &PreparedCalls{snapshot: v, validate: func(check context.Context, scope graph.Identity) error {
+		if check.Err() != nil {
+			return check.Err()
+		}
+		if scope != v.id || v.version != sourceparse.New().Version() || !current() || idx.ScopeInvalidationGen(v.scopeID) != v.gen || !authorize(check) {
+			return graph.ErrRevoked
+		}
+		return nil
+	}}
 }
 
-// Keep at most one quarter of the existing capture budget across all
-// retained Sources. Only the prepared graph escapes the background flight.
-func (idx *CaptureIndex) keepPrepared(build *snapshotBuild, v *bindingView) {
+func (p *PreparedCalls) LookupCalls(ctx context.Context, target graph.CallTarget, limit int) graph.CallResult {
+	if p == nil {
+		return graph.CallResult{Reason: "unprepared"}
+	}
+	v := p.snapshot
+	r, err := v.calls.LookupCalls(ctx, v.id, target, limit, p.validate)
+	if err != nil || r.Scope != v.id {
+		return graph.CallResult{Reason: "unavailable"}
+	}
+	return r
+}
+func (p *PreparedCalls) ValidateCalls(ctx context.Context) bool {
+	return p == nil || p.snapshot.calls.ValidateCalls(ctx, p.snapshot.id, p.validate) == nil
+}
+
+// Evict the previous version for this lane and keep at most eight snapshots
+// under the byte cap. Expiry is absolute even under sustained warm reads.
+func (idx *CaptureIndex) keepPrepared(build *snapshotBuild, v *callSnapshot) bool {
 	idx.mu.Lock()
 	build.mu.Lock()
 	ok := !build.closed && !build.invalidated && idx.builds[build.key] == build && len(build.subscribers) > 0
 	build.mu.Unlock()
-	if !ok || v.charged > idx.maxBytes/4 || v.session == "" || idx.scopeInvalidationGens[v.scopeID] != v.gen {
+	if !ok || v.session == "" || idx.scopeInvalidationGens[v.scopeID] != v.gen {
 		idx.mu.Unlock()
-		return
+		return false
 	}
 	if idx.prepared == nil {
-		idx.prepared = map[string]*bindingView{}
+		idx.prepared = map[string]*callSnapshot{}
 	}
-	var retired []*bindingView
+	var retired []*callSnapshot
 	retire := func(key string) {
 		old := idx.prepared[key]
 		delete(idx.prepared, key)
 		old.timer.Stop()
 		retired = append(retired, old)
 	}
-	if idx.prepared[build.key] != nil {
-		retire(build.key)
+	var oldest string
+	for k, old := range idx.prepared {
+		if k == build.key || old.id.Visibility == v.id.Visibility && old.id.RootID == v.id.RootID && old.id.SnapshotID != v.id.SnapshotID {
+			retire(k)
+			continue
+		}
+		if oldest == "" || old.used.Before(idx.prepared[oldest].used) {
+			oldest = k
+		}
 	}
-	for {
-		total := v.charged
-		var key string
-		for k, old := range idx.prepared {
-			total += old.charged
-			if key == "" || old.used.Before(idx.prepared[key].used) {
-				key = k
-			}
-		}
-		if total <= idx.maxBytes/4 && len(idx.prepared) < 8 {
-			break
-		}
-		retire(key)
+	if len(idx.prepared) >= 8 {
+		retire(oldest)
 	}
 	idx.prepared[build.key] = v
-	v.cached = true
-	idx.activeBytes -= v.charged
-	idx.bytes += v.charged
 	v.used = time.Now()
-	v.timer = time.AfterFunc(time.Minute, func() { idx.evictBindings(func(other *bindingView) bool { return other == v }) })
+	v.timer = time.AfterFunc(time.Minute, func() { idx.evictBindings(func(other *callSnapshot) bool { return other == v }) })
 	idx.mu.Unlock()
 	for _, old := range retired {
-		old.dispose()
+		_ = old.calls.Close()
 	}
+	return true
 }
-
-func (idx *CaptureIndex) evictBindings(match func(*bindingView) bool) {
+func (idx *CaptureIndex) evictBindings(match func(*callSnapshot) bool) {
 	idx.mu.Lock()
-	var evicted []*bindingView
+	var evicted []*callSnapshot
 	for k, v := range idx.prepared {
 		if match(v) {
 			delete(idx.prepared, k)
@@ -88,7 +150,7 @@ func (idx *CaptureIndex) evictBindings(match func(*bindingView) bool) {
 	}
 	idx.mu.Unlock()
 	for _, v := range evicted {
-		v.dispose()
+		_ = v.calls.Close()
 	}
 }
 
@@ -109,5 +171,5 @@ func (idx *CaptureIndex) ClearBindings(session string) {
 	for _, b := range builds {
 		b.invalidate()
 	}
-	idx.evictBindings(func(v *bindingView) bool { return v.session == session })
+	idx.evictBindings(func(v *callSnapshot) bool { return v.session == session })
 }

@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"strconv"
-	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -18,23 +16,19 @@ import (
 // Missing warm syntax, stale pins and quota pressure leave ordinary name
 // evidence available without performing another crawl or parse.
 type bindingView struct {
-	index                      *CaptureIndex
-	scopeID, session, rootPath string
-	gen                        uint64
-	current                    func() bool
-	charged                    int64
-	cached                     bool
-	timer                      *time.Timer
-	used                       time.Time
-	closeOnce                  sync.Once
-	id                         graph.Identity
-	files                      []graph.File
-	inputs                     map[string]bindingInput
-	source                     *graph.Source
-	cache                      *graph.Cache
-	parser                     *sourceparse.Parser
-	inputBytes                 int64
-	partial                    bool
+	index      *CaptureIndex
+	scopeID    string
+	gen        uint64
+	current    func() bool
+	version    string
+	id         graph.Identity
+	files      []graph.File
+	inputs     map[string]bindingInput
+	source     *graph.Source
+	cache      *graph.Cache
+	parser     *sourceparse.Parser
+	inputBytes int64
+	partial    bool
 }
 
 type bindingContextKey struct{}
@@ -51,9 +45,10 @@ func (b *snapshotBuild) bindingView(ctx context.Context) *bindingView {
 		return nil
 	}
 	v := &bindingView{
-		index: b.index, scopeID: b.scopeID, session: m.BindingSession, rootPath: cleanAbs(m.RootPath), gen: b.invalidationGen, current: m.BindingCurrent, parser: sourceparse.New(), inputs: make(map[string]bindingInput),
+		index: b.index, scopeID: b.scopeID, gen: b.invalidationGen, current: m.BindingCurrent, parser: sourceparse.New(), inputs: make(map[string]bindingInput),
 		id: graph.Identity{RootID: m.RootID, Label: m.RootID, SnapshotID: strconv.FormatUint(m.Revision, 10), Visibility: m.Visibility},
 	}
+	v.version = v.parser.Version()
 	v.cache = graph.NewCacheWithBudget(v)
 	return v
 }
@@ -62,7 +57,7 @@ func (v *bindingView) Validate(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !v.current() || v.index.ScopeInvalidationGen(v.scopeID) != v.gen {
+	if v.parser.Version() != v.version || !v.current() || v.index.ScopeInvalidationGen(v.scopeID) != v.gen {
 		return graph.ErrRevoked
 	}
 	return nil
@@ -109,18 +104,8 @@ func (v *bindingView) Reserve(ctx context.Context, root string, n int64) (func()
 		return nil, graph.ErrLimit
 	}
 	idx.activeBytes += n
-	v.charged += n
 	idx.peakBytes = max(idx.peakBytes, idx.activeBytes+idx.bytes)
-	return func() {
-		idx.mu.Lock()
-		defer idx.mu.Unlock()
-		v.charged -= n
-		if v.cached {
-			idx.bytes -= n
-		} else {
-			idx.activeBytes -= n
-		}
-	}, nil
+	return func() { idx.releaseActiveBytes(n) }, nil
 }
 
 // CaptureNavigation projects a single authorized miss under graph admission.
@@ -163,79 +148,31 @@ func (v *bindingView) store(ctx context.Context, f graph.File, src []byte, synta
 }
 
 func (v *bindingView) close() {
-	if v == nil {
+	if v.source != nil {
+		_ = v.source.Close()
+	}
+	_ = v.cache.Close()
+	v.index.releaseActiveBytes(v.inputBytes)
+}
+
+// Detach only the bounded call index. The source, cache, replay inputs and
+// authorization functions never escape the admitted background operation.
+func (v *bindingView) prepare(ctx context.Context, b *snapshotBuild, eligible, excluded int) {
+	if len(v.inputs) != eligible || eligible == 0 || v.Validate(ctx) != nil || !b.manifest.Authorize(ctx) {
 		return
-	}
-	v.index.mu.Lock()
-	cached := v.cached
-	v.index.mu.Unlock()
-	if !cached {
-		v.dispose()
-	}
-}
-
-func (v *bindingView) dispose() {
-	v.closeOnce.Do(func() {
-		if v == nil {
-			return
-		}
-		if v.source != nil {
-			_ = v.source.Close()
-		}
-		if v.cache != nil {
-			_ = v.cache.Close()
-		}
-		v.dropInputs()
-	})
-}
-
-func (v *bindingView) dropInputs() {
-	v.inputs = nil
-	v.files = nil
-	v.index.mu.Lock()
-	defer v.index.mu.Unlock()
-	v.index.activeBytes -= v.inputBytes
-	v.charged -= v.inputBytes
-	v.inputBytes = 0
-}
-
-func (v *bindingView) prepare(ctx context.Context, eligible, excluded int, auth func(context.Context) bool) bool {
-	if len(v.inputs) != eligible || eligible == 0 || v.Validate(ctx) != nil || !auth(ctx) {
-		return false
 	}
 	v.partial = excluded != 0
 	v.source = graph.NewSourceWithBudget(v.cache, v, v, v)
-	if v.source.PrepareCalls(ctx) != nil || v.source.ValidateCalls(ctx, v.id) != nil || !auth(ctx) {
-		return false
+	if v.source.PrepareCalls(ctx) != nil || v.source.ValidateCalls(ctx, v.id) != nil || !b.manifest.Authorize(ctx) {
+		return
 	}
-	v.dropInputs()
-	return true
-}
-
-// LookupCalls only reads an already prepared selection. The graph enforces
-// per-target coverage, cancellation and the aggregate call-site limit.
-func (p *ReachPreparation) PreparedCalls() *PreparedCalls {
-	b := p.build
-	b.mu.Lock()
-	v := b.bindings
-	b.mu.Unlock()
-	return &PreparedCalls{view: v}
-}
-
-type PreparedCalls struct{ view *bindingView }
-
-func (p *PreparedCalls) LookupCalls(ctx context.Context, target graph.CallTarget, limit int) graph.CallResult {
-	if p == nil || p.view == nil {
-		return graph.CallResult{Reason: "unprepared"}
+	calls, err := v.source.DetachCalls(ctx, v.id, callBudget{v.index, v.id.RootID})
+	if err != nil {
+		return
 	}
-	v := p.view
-	result, err := v.source.LookupCalls(ctx, v.id, target, limit)
-	if err != nil || result.Scope != v.id {
-		return graph.CallResult{Reason: "unavailable"}
+	m := b.manifest
+	ready := &callSnapshot{calls: calls, id: v.id, scopeID: v.scopeID, session: m.BindingSession, rootPath: cleanAbs(m.RootPath), gen: v.gen, version: v.version}
+	if v.Validate(ctx) != nil || !m.Authorize(ctx) || !v.index.keepPrepared(b, ready) {
+		_ = calls.Close()
 	}
-	return result
-}
-
-func (p *PreparedCalls) ValidateCalls(ctx context.Context) bool {
-	return p == nil || p.view == nil || p.view.source.ValidateCalls(ctx, p.view.id) == nil
 }

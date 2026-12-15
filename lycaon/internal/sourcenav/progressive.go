@@ -222,7 +222,7 @@ func (s *Service) followReach(d *reachDelivery) {
 		if extends {
 			d.list.Result = result
 			if result.Finished && d.request.BindCalls {
-				d.list.bindCalls(d.ctx, prep.PreparedCalls())
+				d.list.bindCalls(d.ctx, s.captures.PreparedCalls(d.ctx, d.request))
 			}
 			if !d.list.mayDeliver(d.ctx, d.request.Manifest) {
 				d.withdraw()

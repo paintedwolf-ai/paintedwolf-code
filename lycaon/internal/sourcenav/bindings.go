@@ -53,7 +53,15 @@ func (l *ReachListInput) bindCalls(ctx context.Context, p *navcapture.PreparedCa
 	l.bindings = nil
 	l.prepared = p
 	remaining := graph.MaxCallSites
+	seen := make(map[graph.CallTarget]bool, len(l.targets))
 	for _, target := range l.targets {
+		if seen[target] {
+			continue
+		}
+		seen[target] = true
+		if ctx.Err() != nil {
+			return
+		}
 		if remaining <= 0 {
 			l.bindings = append(l.bindings, targetEvidence{target, graph.CallResult{Truncated: true, Reason: "site_limit"}})
 			continue
@@ -98,7 +106,10 @@ func writeCallEvidence(b *strings.Builder, in ReachListInput) {
 }
 
 func (l *ReachListInput) externalSite(t graph.CallTarget, r graph.CallResult, s graph.CallSite) bool {
-	return s.Path != t.Path && s.TargetID != "" && s.TargetID == r.TargetID && (l.AreaDir == "" || !strings.HasPrefix(s.Path, l.AreaDir+"/"))
+	if s.Path == t.Path || s.TargetID == "" || s.TargetID != r.TargetID {
+		return false
+	}
+	return l.Policy != PolicyAreaContext || (l.AreaDir != "" && l.AreaDir != "." && !strings.HasPrefix(s.Path, l.AreaDir+"/"))
 }
 
 func (l *ReachListInput) hasSites() bool {

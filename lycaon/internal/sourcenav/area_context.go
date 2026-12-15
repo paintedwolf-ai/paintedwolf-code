@@ -203,7 +203,7 @@ func evaluateAreaContext(
 	if evalCtx.Err() != nil || parentCtx.Err() != nil {
 		return Note{}, sessionAreaKey{}, false
 	}
-	if captures != nil && manifests != nil && len(best.declaredCallables) > 0 && filekind.IsCallableLanguage(best.language) {
+	if captures != nil && manifests != nil && best.key.dir != "." && len(best.declaredCallables) > 0 && filekind.IsCallableLanguage(best.language) {
 		if manifest, ok := manifests.SnapshotManifest(evalCtx, best.key.rootID, best.key.viewID); ok && evalCtx.Err() == nil {
 			req = navcapture.ReachRequest{
 				Manifest:             manifest,

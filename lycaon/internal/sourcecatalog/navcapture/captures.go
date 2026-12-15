@@ -125,7 +125,8 @@ type CaptureIndex struct {
 	// freshness.
 	scopeInvalidationGens map[string]uint64
 	builds                map[string]*snapshotBuild
-	prepared              map[string]*bindingView
+	prepared              map[string]*callSnapshot
+	preparedBytes         int64
 	maxEntries            int
 	maxBytes              int64
 	bytes                 int64
@@ -244,7 +245,7 @@ func (idx *CaptureIndex) InvalidateRoot(rootPath string, paths ...string) {
 	if rootPath == "" {
 		return
 	}
-	idx.evictBindings(func(v *bindingView) bool { return v.rootPath == rootPath })
+	idx.evictBindings(func(v *callSnapshot) bool { return v.rootPath == rootPath })
 	var pathSet map[string]struct{}
 	if len(paths) > 0 {
 		pathSet = make(map[string]struct{}, len(paths))
@@ -308,7 +309,7 @@ func (idx *CaptureIndex) InvalidateScope(scopeID string) {
 		}
 	}
 	idx.mu.Unlock()
-	idx.evictBindings(func(v *bindingView) bool { return v.scopeID == scopeID })
+	idx.evictBindings(func(v *callSnapshot) bool { return v.scopeID == scopeID })
 	for _, b := range toCancel {
 		b.invalidate()
 	}
