@@ -821,9 +821,6 @@ func buildReplaySideReport(s PairedCaptureSummary, m PairedSideMetrics) *PairedR
 	}
 }
 
-// independentWorkloadSpec and independentReplayWorkloadSpec are owned
-// canonically in workload_schedule_pc11_test.go.
-
 // validateReplayIndependentWorkloadCounts cross-checks actual captured
 // exchanges and completion counts against independent PC03 workload script
 // expectations so truncated self-consistent "complete" receipts cannot pass.

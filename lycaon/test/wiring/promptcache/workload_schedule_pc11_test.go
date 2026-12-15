@@ -32,24 +32,36 @@ type independentWorkloadSpec struct {
 	workerCompleteCheckpoint   int
 	progressSeeded             bool
 	progressUpdateStep         int
+	writeImplArrivalStep       int
+	progressArrivalStep        int
+	recallIndexArrivalStep     int
+	recallRecordArrivalStep    int
 	fanoutAckStep              int
 	fanoutSynthesisStep        int
 	workflowBoundaryChromeRows int
 	firstPrompt                string
 	boot2CheckpointReply       string
 	boot2Prompt                string
+	recallAnchorQuery          string
+	recallWirePrefix           string
+	recallRecordSourceSeq      int64
 }
 
 func independentReplayWorkloadSpec(workload string) (independentWorkloadSpec, bool) {
 	switch workload {
 	case "review_short":
 		return independentWorkloadSpec{
-			coordCalls:       40,
-			minUtilityCalls:  1,
-			filesRead:        37,
-			requireRecall:    true,
-			coordCheckpoints: []int{1, 20, 40},
-			firstPrompt:      "Inspect pkg/mod001.go through pkg/mod037.go and recover H48Anchor001 via recall.",
+			coordCalls:              40,
+			minUtilityCalls:         1,
+			filesRead:               37,
+			requireRecall:           true,
+			coordCheckpoints:        []int{1, 20, 40},
+			recallIndexArrivalStep:  39,
+			recallRecordArrivalStep: 40,
+			firstPrompt:             "Inspect pkg/mod001.go through pkg/mod037.go and recover H48Anchor001 via recall.",
+			recallAnchorQuery:       "H48Anchor001",
+			recallWirePrefix:        "call_h48",
+			recallRecordSourceSeq:   6,
 		}, true
 	case "implementation_long":
 		return independentWorkloadSpec{
@@ -61,21 +73,33 @@ func independentReplayWorkloadSpec(workload string) (independentWorkloadSpec, bo
 			coordCheckpoints:           []int{1, 100, 200, 300},
 			progressSeeded:             true,
 			progressUpdateStep:         297,
+			writeImplArrivalStep:       297,
+			progressArrivalStep:        298,
+			recallIndexArrivalStep:     299,
+			recallRecordArrivalStep:    300,
 			workflowBoundaryChromeRows: 2,
 			firstPrompt:                "Inspect pkg/mod001.go through pkg/mod297.go and recover H48Anchor001 via recall.",
+			recallAnchorQuery:          "H48Anchor001",
+			recallWirePrefix:           "call_h48",
+			recallRecordSourceSeq:      8,
 		}, true
 	case "restart_mid_session":
 		return independentWorkloadSpec{
-			coordCalls:           300,
-			minUtilityCalls:      1,
-			filesRead:            296,
-			restartBoots:         2,
-			restartAtCall:        150,
-			requireRecall:        true,
-			coordCheckpoints:     []int{1, 150, 300},
-			firstPrompt:          "Inspect pkg/mod001.go through pkg/mod149.go and checkpoint at call 150.",
-			boot2CheckpointReply: "H48 boot1 checkpoint at call 150 persisted.",
-			boot2Prompt:          "Continue after restart at call 150, inspect pkg/mod151.go through pkg/mod297.go, and recover H48RestartAnchor001.",
+			coordCalls:              300,
+			minUtilityCalls:         1,
+			filesRead:               296,
+			restartBoots:            2,
+			restartAtCall:           150,
+			requireRecall:           true,
+			coordCheckpoints:        []int{1, 150, 300},
+			recallIndexArrivalStep:  299,
+			recallRecordArrivalStep: 300,
+			firstPrompt:             "Inspect pkg/mod001.go through pkg/mod149.go and checkpoint at call 150.",
+			boot2CheckpointReply:    "H48 boot1 checkpoint at call 150 persisted.",
+			boot2Prompt:             "Continue after restart at call 150, inspect pkg/mod151.go through pkg/mod297.go, and recover H48RestartAnchor001.",
+			recallAnchorQuery:       "H48RestartAnchor001",
+			recallWirePrefix:        "call_rb",
+			recallRecordSourceSeq:   6,
 		}, true
 	case "worker_fanout":
 		return independentWorkloadSpec{
@@ -99,6 +123,71 @@ func independentReplayWorkloadSpec(workload string) (independentWorkloadSpec, bo
 	}
 }
 
+// pc11ScriptedStepEvent identifies the single logical workload event arriving
+// at a scripted coordinator step. All turn-token, binding, tool-call, OAI
+// framing, byte-estimate, and row-count accounting functions classify each step
+// through pc11ClassifyScriptedCoordinatorStep rather than repeating workload
+// step schedules.
+type pc11ScriptedStepEvent int
+
+const (
+	pc11EventUnknown pc11ScriptedStepEvent = iota
+	pc11EventFirstPrompt
+	pc11EventFirstModRead
+	pc11EventModRead
+	pc11EventWriteImpl
+	pc11EventUpdateProgress
+	pc11EventRecallIndex
+	pc11EventRecallRecord
+	pc11EventRestartBoot2
+	pc11EventFanoutRequestTools
+	pc11EventFanoutDispatch3
+	pc11EventFanoutWaitWake
+	pc11EventFanoutUpdateProgress
+)
+
+func pc11ClassifyScriptedCoordinatorStep(workload string, step, totalCoord int) pc11ScriptedStepEvent {
+	if step <= 1 {
+		return pc11EventFirstPrompt
+	}
+	spec, ok := independentReplayWorkloadSpec(workload)
+	if !ok {
+		return pc11EventUnknown
+	}
+	if spec.fanoutAckStep > 0 {
+		switch step {
+		case 2:
+			return pc11EventFanoutRequestTools
+		case 3:
+			return pc11EventFanoutDispatch3
+		case spec.fanoutAckStep:
+			return pc11EventFanoutWaitWake
+		default:
+			return pc11EventFanoutUpdateProgress
+		}
+	}
+	// Resolve tail arrival steps relative to totalCoord when callers evaluate a
+	// custom-length synthetic plan, defaulting to spec's canonical schedule when
+	// totalCoord matches spec.coordCalls.
+	tailShift := totalCoord - spec.coordCalls
+	switch {
+	case step == 2:
+		return pc11EventFirstModRead
+	case spec.restartAtCall > 0 && step == spec.restartAtCall+1:
+		return pc11EventRestartBoot2
+	case spec.writeImplArrivalStep > 0 && step == spec.writeImplArrivalStep+tailShift:
+		return pc11EventWriteImpl
+	case spec.progressArrivalStep > 0 && step == spec.progressArrivalStep+tailShift:
+		return pc11EventUpdateProgress
+	case spec.recallIndexArrivalStep > 0 && step == spec.recallIndexArrivalStep+tailShift:
+		return pc11EventRecallIndex
+	case spec.recallRecordArrivalStep > 0 && step == spec.recallRecordArrivalStep+tailShift:
+		return pc11EventRecallRecord
+	default:
+		return pc11EventModRead
+	}
+}
+
 func pc11CheckpointLabel(workload, producer string, coordStep, workerStep int) string {
 	spec, ok := independentReplayWorkloadSpec(workload)
 	if !ok {
@@ -114,10 +203,11 @@ func pc11CheckpointLabel(workload, producer string, coordStep, workerStep int) s
 }
 
 func host48FirstPrompt(workload string) string {
-	if spec, ok := independentReplayWorkloadSpec(workload); ok && spec.firstPrompt != "" {
-		return spec.firstPrompt
+	spec, ok := independentReplayWorkloadSpec(workload)
+	if !ok || spec.firstPrompt == "" {
+		panic(fmt.Sprintf("host48FirstPrompt: unknown PC11 workload %q", workload))
 	}
-	return "Inspect repository modules."
+	return spec.firstPrompt
 }
 
 func host48RestartBoot2CheckpointAndPrompt() (checkpointReply, boot2Prompt string) {
@@ -161,7 +251,6 @@ func pc11StepTurnStateTokens(workload string, step, _ int, src, providerSrc pc11
 	}
 }
 
-
 func lookupAllowanceManifest(
 	manifests []AllowanceManifest,
 	workload, windowMode string,
@@ -186,65 +275,35 @@ func findProducerAllowance(
 	return ProducerOccurrenceAllowance{}, false
 }
 
-
 func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, occ pc11ScriptedOccurrenceSizes) (histCap, histMin int) {
-	if step == 1 {
+	switch pc11ClassifyScriptedCoordinatorStep(workload, step, totalCoord) {
+	case pc11EventFirstPrompt:
 		return occ.firstUserPrompt, occ.firstUserPrompt
-	}
-	switch workload {
-	case "worker_fanout":
-		switch step {
-		case 2:
-			return occ.requestToolsTask, occ.requestToolsTask
-		case 3:
-			return occ.fanoutDispatch3, occ.fanoutDispatch3
-		case 4:
-			return occ.fanoutWaitWake, occ.fanoutWaitWake
-		default:
-			if occ.fanoutUpdateProgress > 0 {
-				return occ.fanoutUpdateProgress, occ.fanoutUpdateProgress
-			}
-			return occ.updateProgress, occ.updateProgress
+	case pc11EventFanoutRequestTools:
+		return occ.requestToolsTask, occ.requestToolsTask
+	case pc11EventFanoutDispatch3:
+		return occ.fanoutDispatch3, occ.fanoutDispatch3
+	case pc11EventFanoutWaitWake:
+		return occ.fanoutWaitWake, occ.fanoutWaitWake
+	case pc11EventFanoutUpdateProgress:
+		if occ.fanoutUpdateProgress > 0 {
+			return occ.fanoutUpdateProgress, occ.fanoutUpdateProgress
 		}
-	case "implementation_long":
-		switch step {
-		case 2:
-			return occ.catModFirstCap, occ.catModFirstMin
-		case totalCoord - 3:
-			return occ.writeImplTurn, occ.writeImplTurn
-		case totalCoord - 2:
-			return occ.updateProgress, occ.updateProgress
-		case totalCoord - 1:
-			return occ.recallIndexTurn, occ.recallIndexTurn
-		case totalCoord:
-			return occ.recallRecordTurn, occ.recallRecordTurn
-		default:
-			return pc11SelectModReadCap(workload, step, occ), occ.catModTurnMin
-		}
-	case "restart_mid_session":
-		switch step {
-		case 2:
-			return occ.catModFirstCap, occ.catModFirstMin
-		case 151:
-			return occ.restartBoot2Turn, occ.restartBoot2Turn
-		case totalCoord - 1:
-			return occ.recallIndexTurn, occ.recallIndexTurn
-		case totalCoord:
-			return occ.recallRecordTurn, occ.recallRecordTurn
-		default:
-			return pc11SelectModReadCap(workload, step, occ), occ.catModTurnMin
-		}
-	default: // review_short
-		switch step {
-		case 2:
-			return occ.catModFirstCap, occ.catModFirstMin
-		case totalCoord - 1:
-			return occ.recallIndexTurn, occ.recallIndexTurn
-		case totalCoord:
-			return occ.recallRecordTurn, occ.recallRecordTurn
-		default:
-			return pc11SelectModReadCap(workload, step, occ), occ.catModTurnMin
-		}
+		return occ.updateProgress, occ.updateProgress
+	case pc11EventFirstModRead:
+		return occ.catModFirstCap, occ.catModFirstMin
+	case pc11EventWriteImpl:
+		return occ.writeImplTurn, occ.writeImplTurn
+	case pc11EventUpdateProgress:
+		return occ.updateProgress, occ.updateProgress
+	case pc11EventRestartBoot2:
+		return occ.restartBoot2Turn, occ.restartBoot2Turn
+	case pc11EventRecallIndex:
+		return occ.recallIndexTurn, occ.recallIndexTurn
+	case pc11EventRecallRecord:
+		return occ.recallRecordTurn, occ.recallRecordTurn
+	default:
+		return pc11SelectModReadCap(workload, step, occ), occ.catModTurnMin
 	}
 }
 
@@ -253,42 +312,15 @@ func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, oc
 // stored api.Message rows, excluding pre-history AGENTS.md which lives in
 // projection.frame on both routes).
 func pc11ScriptedCoordinatorTurnBindingTokens(workload string, step, totalCoord int, occ pc11ScriptedOccurrenceSizes) int {
-	if step == 1 {
+	switch pc11ClassifyScriptedCoordinatorStep(workload, step, totalCoord) {
+	case pc11EventFirstPrompt:
 		return occ.firstUserPromptBinding
-	}
-	switch workload {
-	case "implementation_long":
-		switch step {
-		case 2:
-			return occ.catModFirstBinding
-		case totalCoord - 3:
-			return occ.writeImplBinding
-		case totalCoord - 2, totalCoord - 1, totalCoord:
-			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
-			return capTok
-		default:
-			return pc11SelectModReadBinding(workload, step, occ)
-		}
-	case "restart_mid_session":
-		switch step {
-		case 2:
-			return occ.catModFirstBinding
-		case 151, totalCoord - 1, totalCoord:
-			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
-			return capTok
-		default:
-			return pc11SelectModReadBinding(workload, step, occ)
-		}
-	case "review_short":
-		switch step {
-		case 2:
-			return occ.catModFirstBinding
-		case totalCoord - 1, totalCoord:
-			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
-			return capTok
-		default:
-			return pc11SelectModReadBinding(workload, step, occ)
-		}
+	case pc11EventFirstModRead:
+		return occ.catModFirstBinding
+	case pc11EventWriteImpl:
+		return occ.writeImplBinding
+	case pc11EventModRead:
+		return pc11SelectModReadBinding(workload, step, occ)
 	default:
 		capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
 		return capTok
@@ -296,45 +328,18 @@ func pc11ScriptedCoordinatorTurnBindingTokens(workload string, step, totalCoord 
 }
 
 // pc11ScriptedCoordinatorTurnFitBindingTokens returns the publisher-projected
-// compaction.EstimateMessagesTokens size for coordinator step `step` (matching
-// assembly/engine.go:352 -> request_fit.go:103, excluding pre-history AGENTS.md).
+// compaction.EstimateMessagesTokens size for coordinator step `step` (excluding
+// pre-history AGENTS.md).
 func pc11ScriptedCoordinatorTurnFitBindingTokens(workload string, step, totalCoord int, occ pc11ScriptedOccurrenceSizes) int {
-	if step == 1 {
+	switch pc11ClassifyScriptedCoordinatorStep(workload, step, totalCoord) {
+	case pc11EventFirstPrompt:
 		return occ.firstUserPromptBinding
-	}
-	switch workload {
-	case "implementation_long":
-		switch step {
-		case 2:
-			return occ.catModFirstFitBinding
-		case totalCoord - 3:
-			return occ.writeImplFitBinding
-		case totalCoord - 2, totalCoord - 1, totalCoord:
-			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
-			return capTok
-		default:
-			return pc11SelectModReadFitBinding(workload, step, occ)
-		}
-	case "restart_mid_session":
-		switch step {
-		case 2:
-			return occ.catModFirstFitBinding
-		case 151, totalCoord - 1, totalCoord:
-			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
-			return capTok
-		default:
-			return pc11SelectModReadFitBinding(workload, step, occ)
-		}
-	case "review_short":
-		switch step {
-		case 2:
-			return occ.catModFirstFitBinding
-		case totalCoord - 1, totalCoord:
-			capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
-			return capTok
-		default:
-			return pc11SelectModReadFitBinding(workload, step, occ)
-		}
+	case pc11EventFirstModRead:
+		return occ.catModFirstFitBinding
+	case pc11EventWriteImpl:
+		return occ.writeImplFitBinding
+	case pc11EventModRead:
+		return pc11SelectModReadFitBinding(workload, step, occ)
 	default:
 		capTok, _ := pc11ScriptedCoordinatorTurnTokens(workload, step, totalCoord, occ)
 		return capTok
@@ -342,100 +347,67 @@ func pc11ScriptedCoordinatorTurnFitBindingTokens(workload string, step, totalCoo
 }
 
 // pc11ScriptedCoordinatorTurnOAIToolExtra returns the exact per-tool OpenAI
-// wire tool_call JSON framing delta (wire_openai.go:183-190) for the tool
-// call(s) arriving at coordinator step `step`: 0 for opener (step 1) and
-// restart Boot 2 (step 151), per-tool measured deltas for request_tools,
-// 3x parallel task dispatch, update_progress, write command, recall index/record,
-// and command reads.
+// wire tool_call JSON framing delta for the tool call(s) arriving at
+// coordinator step `step`: 0 for opener and restart Boot 2, per-tool measured
+// deltas for request_tools, 3x parallel task dispatch, update_progress, write
+// command, recall index/record, and command reads.
 func pc11ScriptedCoordinatorTurnOAIToolExtra(workload string, step, totalCoord int, occ pc11ScriptedOccurrenceSizes) int {
-	if step <= 1 {
+	switch pc11ClassifyScriptedCoordinatorStep(workload, step, totalCoord) {
+	case pc11EventFirstPrompt, pc11EventRestartBoot2:
 		return 0
-	}
-	switch workload {
-	case "worker_fanout":
-		switch step {
-		case 2:
-			if occ.openaiRequestToolsDelta > 0 {
-				return occ.openaiRequestToolsDelta
-			}
-			return occ.openaiToolCallDelta
-		case 3:
-			if occ.openaiFanoutDispatch3Delta > 0 {
-				return occ.openaiFanoutDispatch3Delta
-			}
-			return 3 * occ.openaiToolCallDelta
-		case 4:
-			if occ.openaiWaitDelta > 0 {
-				return occ.openaiWaitDelta
-			}
-			return occ.openaiToolCallDelta
-		default:
-			if occ.openaiFanoutUpdProgDelta > 0 {
-				return occ.openaiFanoutUpdProgDelta
-			}
-			if occ.openaiUpdateProgressDelta > 0 {
-				return occ.openaiUpdateProgressDelta
-			}
-			return occ.openaiToolCallDelta
-		}
-	case "implementation_long":
-		switch step {
-		case totalCoord - 3:
-			if occ.openaiWriteImplDelta > 0 {
-				return occ.openaiWriteImplDelta
-			}
-		case totalCoord - 2:
-			if occ.openaiUpdateProgressDelta > 0 {
-				return occ.openaiUpdateProgressDelta
-			}
-		case totalCoord - 1:
-			if occ.openaiRecallIndexDelta > 0 {
-				return occ.openaiRecallIndexDelta
-			}
-		case totalCoord:
-			if occ.openaiRecallRecordDelta > 0 {
-				return occ.openaiRecallRecordDelta
-			}
+	case pc11EventFanoutRequestTools:
+		if occ.openaiRequestToolsDelta > 0 {
+			return occ.openaiRequestToolsDelta
 		}
 		return occ.openaiToolCallDelta
-	case "restart_mid_session":
-		switch step {
-		case 151:
-			return 0
-		case totalCoord - 1:
-			if occ.openaiRecallIndexDelta > 0 {
-				return occ.openaiRecallIndexDelta
-			}
-		case totalCoord:
-			if occ.openaiRecallRecordDelta > 0 {
-				return occ.openaiRecallRecordDelta
-			}
+	case pc11EventFanoutDispatch3:
+		if occ.openaiFanoutDispatch3Delta > 0 {
+			return occ.openaiFanoutDispatch3Delta
+		}
+		return 3 * occ.openaiToolCallDelta
+	case pc11EventFanoutWaitWake:
+		if occ.openaiWaitDelta > 0 {
+			return occ.openaiWaitDelta
 		}
 		return occ.openaiToolCallDelta
-	default: // review_short
-		switch step {
-		case totalCoord - 1:
-			if occ.openaiRecallIndexDelta > 0 {
-				return occ.openaiRecallIndexDelta
-			}
-		case totalCoord:
-			if occ.openaiRecallRecordDelta > 0 {
-				return occ.openaiRecallRecordDelta
-			}
+	case pc11EventFanoutUpdateProgress:
+		if occ.openaiFanoutUpdProgDelta > 0 {
+			return occ.openaiFanoutUpdProgDelta
 		}
+		if occ.openaiUpdateProgressDelta > 0 {
+			return occ.openaiUpdateProgressDelta
+		}
+		return occ.openaiToolCallDelta
+	case pc11EventWriteImpl:
+		if occ.openaiWriteImplDelta > 0 {
+			return occ.openaiWriteImplDelta
+		}
+		return occ.openaiToolCallDelta
+	case pc11EventUpdateProgress:
+		if occ.openaiUpdateProgressDelta > 0 {
+			return occ.openaiUpdateProgressDelta
+		}
+		return occ.openaiToolCallDelta
+	case pc11EventRecallIndex:
+		if occ.openaiRecallIndexDelta > 0 {
+			return occ.openaiRecallIndexDelta
+		}
+		return occ.openaiToolCallDelta
+	case pc11EventRecallRecord:
+		if occ.openaiRecallRecordDelta > 0 {
+			return occ.openaiRecallRecordDelta
+		}
+		return occ.openaiToolCallDelta
+	default:
 		return occ.openaiToolCallDelta
 	}
 }
 
-// pc11ScriptedCoordinatorTurnReqEstTCDelta computes the exact
-// modelcall.EstimateRequestInput (request_budget.go:44-60) marshaled ToolCalls
-// JSON overhead over compaction.EstimateMessagesTokens for each scripted
-// coordinator turn's actual tool call(s) and wire call-ID shape.
 // pc11ScriptedWriteImplArgsJSON marshals the scripted implementation_long write
-// command arguments through encoding/json.Marshal (matching anthropic_wire.go,
-// openai.go, and compaction/tokens.go:154), which HTML-escapes '>' as '\u003e'.
+// command arguments through encoding/json.Marshal, which HTML-escapes '>' as
+// '>'.
 func pc11ScriptedWriteImplArgsJSON(windowMode string) (string, error) {
-	writeCmd := fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode)
+	writeCmd := fmt.Sprintf("printf 'package h48pkg\n// applied %s\n' > pkg/impl_applied.go", windowMode)
 	raw, err := json.Marshal(map[string]any{"command": writeCmd})
 	if err != nil {
 		return "", err
@@ -444,95 +416,75 @@ func pc11ScriptedWriteImplArgsJSON(windowMode string) (string, error) {
 }
 
 func pc11ScriptedCoordinatorTurnToolCalls(workload, windowMode string, step, totalCoord, modIdx int) []api.ToolCall {
-	if step <= 1 || (workload == "restart_mid_session" && step == 151) {
+	ev := pc11ClassifyScriptedCoordinatorStep(workload, step, totalCoord)
+	if ev == pc11EventFirstPrompt || ev == pc11EventRestartBoot2 {
 		return nil
 	}
 	const (
 		synthHostCallID  = "call_00000001"
 		synthRecallMsgID = "00000000-0000-4000-8000-000000000001"
 	)
+	spec, _ := independentReplayWorkloadSpec(workload)
+	wirePrefix := spec.recallWirePrefix
+	if wirePrefix == "" {
+		wirePrefix = "call_h48"
+	}
+	anchorQuery := spec.recallAnchorQuery
+	if anchorQuery == "" {
+		anchorQuery = "H48Anchor001"
+	}
+	sourceSeq := spec.recallRecordSourceSeq
+	if sourceSeq <= 0 {
+		sourceSeq = 6
+	}
 	n := step - 1
-	switch workload {
-	case "worker_fanout":
-		switch step {
-		case 2:
-			return []api.ToolCall{{ID: synthHostCallID, WireID: "call_wf_load_task", Name: "request_tools", Args: map[string]any{"need": "task"}}}
-		case 3:
-			taskA := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")
-			taskA["name"] = "worker-a"
-			taskB := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")
-			taskB["name"] = "worker-b"
-			taskC := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")
-			taskC["name"] = "worker-c"
-			return []api.ToolCall{
-				{ID: "call_00000001", WireID: "call_wf_a", Name: "task", Args: taskA},
-				{ID: "call_00000002", WireID: "call_wf_b", Name: "task", Args: taskB},
-				{ID: "call_00000003", WireID: "call_wf_c", Name: "task", Args: taskC},
-			}
-		case 4:
-			return []api.ToolCall{{ID: synthHostCallID, WireID: "call_wf_wait_workers", Name: "wait", Args: map[string]any{
-				"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-			}}}
-		default:
-			return []api.ToolCall{{ID: synthHostCallID, WireID: "call_wf_progress_done", Name: "update_progress", Args: map[string]any{
-				"update": []any{map[string]any{"id": "p1", "state": "done"}},
-				"acknowledge_results": []string{
-					"00000000-0000-4000-8000-000000000091",
-					"00000000-0000-4000-8000-000000000092",
-					"00000000-0000-4000-8000-000000000093",
-				},
-			}}}
+	switch ev {
+	case pc11EventFanoutRequestTools:
+		return []api.ToolCall{{ID: synthHostCallID, WireID: "call_wf_load_task", Name: "request_tools", Args: map[string]any{"need": "task"}}}
+	case pc11EventFanoutDispatch3:
+		taskA := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")
+		taskA["name"] = "worker-a"
+		taskB := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")
+		taskB["name"] = "worker-b"
+		taskC := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")
+		taskC["name"] = "worker-c"
+		return []api.ToolCall{
+			{ID: "call_00000001", WireID: "call_wf_a", Name: "task", Args: taskA},
+			{ID: "call_00000002", WireID: "call_wf_b", Name: "task", Args: taskB},
+			{ID: "call_00000003", WireID: "call_wf_c", Name: "task", Args: taskC},
 		}
-	case "implementation_long":
-		switch step {
-		case totalCoord - 3:
-			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_write_%03d", n), Name: "command", Args: map[string]any{
-				"command": fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode),
-			}}}
-		case totalCoord - 2:
-			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_progress_%03d", n), Name: "update_progress", Args: map[string]any{
-				"update": []any{map[string]any{"id": "p1", "state": "done"}},
-			}}}
-		case totalCoord - 1:
-			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_rec_idx_%03d", n), Name: "recall", Args: map[string]any{
-				"history": map[string]any{"through_ord": 900, "search": "H48Anchor001"},
-			}}}
-		case totalCoord:
-			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_rec_body_%03d", n), Name: "recall", Args: map[string]any{
-				"history": map[string]any{"through_ord": 900, "message_id": synthRecallMsgID, "source_seq": int64(8), "format": "record", "body_runes": 4096},
-			}}}
-		default:
-			idx := max(1, modIdx)
-			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_%03d", idx), Name: "command", Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)}}}
-		}
-	case "restart_mid_session":
-		switch step {
-		case totalCoord - 1:
-			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_rb_rec_idx_%03d", n), Name: "recall", Args: map[string]any{
-				"history": map[string]any{"through_ord": 900, "search": "H48RestartAnchor001"},
-			}}}
-		case totalCoord:
-			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_rb_rec_body_%03d", n), Name: "recall", Args: map[string]any{
-				"history": map[string]any{"through_ord": 900, "message_id": synthRecallMsgID, "source_seq": int64(6), "format": "record", "body_runes": 4096},
-			}}}
-		default:
-			idx := max(1, modIdx)
-			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_rb_%03d", idx), Name: "command", Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)}}}
-		}
+	case pc11EventFanoutWaitWake:
+		return []api.ToolCall{{ID: synthHostCallID, WireID: "call_wf_wait_workers", Name: "wait", Args: map[string]any{
+			"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
+		}}}
+	case pc11EventFanoutUpdateProgress:
+		return []api.ToolCall{{ID: synthHostCallID, WireID: "call_wf_progress_done", Name: "update_progress", Args: map[string]any{
+			"update": []any{map[string]any{"id": "p1", "state": "done"}},
+			"acknowledge_results": []string{
+				"00000000-0000-4000-8000-000000000091",
+				"00000000-0000-4000-8000-000000000092",
+				"00000000-0000-4000-8000-000000000093",
+			},
+		}}}
+	case pc11EventWriteImpl:
+		return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("%s_write_%03d", wirePrefix, n), Name: "command", Args: map[string]any{
+			"command": fmt.Sprintf("printf 'package h48pkg\n// applied %s\n' > pkg/impl_applied.go", windowMode),
+		}}}
+	case pc11EventUpdateProgress:
+		return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("%s_progress_%03d", wirePrefix, n), Name: "update_progress", Args: map[string]any{
+			"update": []any{map[string]any{"id": "p1", "state": "done"}},
+		}}}
+	case pc11EventRecallIndex:
+		return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("%s_rec_idx_%03d", wirePrefix, n), Name: "recall", Args: map[string]any{
+			"history": map[string]any{"through_ord": 900, "search": anchorQuery},
+		}}}
+	case pc11EventRecallRecord:
+		return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("%s_rec_body_%03d", wirePrefix, n), Name: "recall", Args: map[string]any{
+			"history": map[string]any{"through_ord": 900, "message_id": synthRecallMsgID, "source_seq": sourceSeq, "format": "record", "body_runes": 4096},
+		}}}
 	default:
-		switch step {
-		case totalCoord - 1:
-			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_rec_idx_%03d", n), Name: "recall", Args: map[string]any{
-				"history": map[string]any{"through_ord": 900, "search": "H48Anchor001"},
-			}}}
-		case totalCoord:
-			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_rec_body_%03d", n), Name: "recall", Args: map[string]any{
-				"history": map[string]any{"through_ord": 900, "message_id": synthRecallMsgID, "source_seq": int64(6), "format": "record", "body_runes": 4096},
-			}}}
-		default:
-			idx := max(1, modIdx)
-			return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("call_h48_%03d", idx), Name: "command", Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)}}}
-		}
+		idx := max(1, modIdx)
+		return []api.ToolCall{{ID: synthHostCallID, WireID: fmt.Sprintf("%s_%03d", wirePrefix, idx), Name: "command", Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", idx)}}}
 	}
 }
 
@@ -545,72 +497,58 @@ func pc11ScriptedCoordinatorTurnReqEstTCDelta(workload, windowMode string, step,
 }
 
 // pc11ScriptedCoordinatorTurnBindingBytes computes estimateSingleMessageBytes
-// (canonical_window.go:353-369: max(1, len(body)) + len(json.Marshal(ToolCalls)))
-// directly from independent scripted fixture bodies and tool calls.
+// (max(1, len(body)) + len(json.Marshal(ToolCalls))) directly from independent
+// scripted fixture bodies and tool calls.
 func pc11ScriptedCoordinatorTurnBindingBytes(workload, windowMode string, step, totalCoord, modIdx, readBodyBytes int, occ pc11ScriptedOccurrenceSizes) int {
-	if step <= 1 {
+	ev := pc11ClassifyScriptedCoordinatorStep(workload, step, totalCoord)
+	if ev == pc11EventFirstPrompt {
 		return max(1, occ.firstUserPromptBytes)
 	}
-	if workload == "restart_mid_session" && step == 151 {
+	if ev == pc11EventRestartBoot2 {
 		return max(1, occ.restartCkptBytes) + max(1, occ.restartBoot2PromptBytes)
 	}
 	calls := pc11ScriptedCoordinatorTurnToolCalls(workload, windowMode, step, totalCoord, modIdx)
 	tcBytes := pc11EstimateToolCallsMarshalBytes(calls)
 	bodyBytes := readBodyBytes
 	if bodyBytes <= 0 {
-		switch workload {
-		case "worker_fanout":
-			switch step {
-			case 2:
-				bodyBytes = occ.requestToolsTaskBytes
-			case 3:
-				bodyBytes = occ.fanoutDispatch3Bytes
-			case 4:
-				bodyBytes = occ.fanoutWaitWakeBytes
-			default:
-				if occ.fanoutUpdateProgressBytes > 0 {
-					bodyBytes = occ.fanoutUpdateProgressBytes
-				} else {
-					bodyBytes = occ.updateProgressBytes
-				}
-			}
-		case "implementation_long":
-			switch step {
-			case totalCoord - 3:
-				bodyBytes = occ.writeImplBytes
-			case totalCoord - 2:
+		switch ev {
+		case pc11EventFanoutRequestTools:
+			bodyBytes = occ.requestToolsTaskBytes
+		case pc11EventFanoutDispatch3:
+			bodyBytes = occ.fanoutDispatch3Bytes
+		case pc11EventFanoutWaitWake:
+			bodyBytes = occ.fanoutWaitWakeBytes
+		case pc11EventFanoutUpdateProgress:
+			if occ.fanoutUpdateProgressBytes > 0 {
+				bodyBytes = occ.fanoutUpdateProgressBytes
+			} else {
 				bodyBytes = occ.updateProgressBytes
-			case totalCoord - 1:
-				bodyBytes = occ.recallIndexBytes
-			case totalCoord:
-				bodyBytes = occ.recallRecordBytes
 			}
-		default:
-			switch step {
-			case totalCoord - 1:
-				bodyBytes = occ.recallIndexBytes
-			case totalCoord:
-				bodyBytes = occ.recallRecordBytes
-			}
+		case pc11EventWriteImpl:
+			bodyBytes = occ.writeImplBytes
+		case pc11EventUpdateProgress:
+			bodyBytes = occ.updateProgressBytes
+		case pc11EventRecallIndex:
+			bodyBytes = occ.recallIndexBytes
+		case pc11EventRecallRecord:
+			bodyBytes = occ.recallRecordBytes
 		}
 	}
 	return tcBytes + max(1, bodyBytes)
 }
 
-
 func pc11ScriptedStepInputRows(workload string, step int) int {
-	if step == 1 {
+	spec, _ := independentReplayWorkloadSpec(workload)
+	switch pc11ClassifyScriptedCoordinatorStep(workload, step, spec.coordCalls) {
+	case pc11EventFirstPrompt:
 		return 1
+	case pc11EventFanoutDispatch3:
+		return 4
+	case pc11EventFanoutWaitWake:
+		return 6 // wait call + wait result + 3 worker summaries + [host:loop-wake]
+	default:
+		return 2
 	}
-	if workload == "worker_fanout" {
-		switch step {
-		case 3:
-			return 4
-		case 4:
-			return 6 // wait call + wait result + 3 worker summaries + [host:loop-wake]
-		}
-	}
-	return 2
 }
 
 func validatePC11WorkloadOrdering(workload string, exchanges []PairedCapturedExchange) []PC11ReferenceCeilingViolation {
