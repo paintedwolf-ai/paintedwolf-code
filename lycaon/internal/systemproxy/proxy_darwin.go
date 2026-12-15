@@ -289,18 +289,6 @@ func goString(value *C.char) string {
 	return C.GoString(value)
 }
 
-// Lookup resolves system proxy settings for target.
-func Lookup(target *url.URL) (*url.URL, error) {
-	if target == nil {
-		return nil, errors.New("system proxy target is required")
-	}
-	config, err := Current()
-	if err != nil {
-		return nil, err
-	}
-	return config.ProxyFor(target)
-}
-
 // evaluateMacOSAutomatic lets CFNetwork run the configured auto-configuration for target.
 func evaluateMacOSAutomatic(target *url.URL) (*url.URL, error) {
 	return lookupWith(func(fields *cProxyFields) C.int {

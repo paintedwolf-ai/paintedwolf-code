@@ -2,7 +2,6 @@ package linuxbus
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/godbus/dbus/v5"
@@ -89,37 +88,4 @@ func (p CredentialReadPolicy) Validate() error {
 		}
 	}
 	return nil
-}
-
-func (p CredentialReadPolicy) service(name string) (CredentialService, bool) {
-	for _, service := range p.Services {
-		if service.Name == name {
-			return service, true
-		}
-	}
-	return CredentialService{}, false
-}
-
-func (s CredentialService) includesPath(path dbus.ObjectPath) bool {
-	if !path.IsValid() {
-		return false
-	}
-	for _, root := range s.Paths {
-		if string(path) == root || strings.HasPrefix(string(path), root+"/") {
-			return true
-		}
-	}
-	return false
-}
-
-func (s CredentialService) method(path dbus.ObjectPath, iface, name, signature string) (CredentialMethod, bool) {
-	if !s.includesPath(path) {
-		return CredentialMethod{}, false
-	}
-	for _, method := range s.Interfaces[iface].Methods {
-		if method.Name == name && slices.Contains(method.Signatures, signature) {
-			return method, true
-		}
-	}
-	return CredentialMethod{}, false
 }
