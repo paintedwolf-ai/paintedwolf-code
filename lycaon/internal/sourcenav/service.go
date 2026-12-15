@@ -70,7 +70,8 @@ func (p PendingNote) HasNote() bool {
 	return strings.TrimSpace(p.Note.Policy) != "" && strings.TrimSpace(p.Note.Summary) != ""
 }
 
-const defaultForegroundMaxParseFiles = 8
+// DefaultForegroundMaxParseFiles bounds synchronous cold analysis per selection.
+const DefaultForegroundMaxParseFiles = 8
 
 // Service evaluates CT04 source navigation policies deterministically with
 // bounded foreground work, lock-free parsing/reach/publication, monotonic

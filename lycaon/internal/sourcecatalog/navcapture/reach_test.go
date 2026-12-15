@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1210,91 +1211,98 @@ func TestLookupReachProgressiveReservePreservesWarmRows(t *testing.T) {
 }
 
 func TestLateSubscriberReplaysBeforeTailReleasesOnlyIOSlot(t *testing.T) {
-	for _, mode := range []string{"analyzer", "read"} {
-		t.Run(mode, func(t *testing.T) { checkBlockedTail(t, mode == "read") })
-	}
-}
-
-func checkBlockedTail(t *testing.T, read bool) {
-	for _, first := range []string{"A", "B"} {
-		t.Run(first, func(t *testing.T) {
-			root := t.TempDir()
-			for _, name := range []string{"a.go", "b.go"} {
-				writeTestFile(t, root, name, "package p\nfunc F(){ A(); B() }\n")
-			}
-			enter, release := make(chan struct{}), make(chan struct{})
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			reserve := 0
-			if read {
-				reserve = 1
-			}
-			broker := backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
-				backgroundwork.ResourceCPU: {Total: 2, InteractiveReserve: reserve}, backgroundwork.ResourceIO: {Total: 1},
-			})
-			idx := navcapture.NewCaptureIndex(nil, broker, 16, 1<<20)
-			req := navcapture.ReachRequest{
-				Manifest: navcapture.CaptureManifest{ScopeID: "late", ViewID: "v", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
-					pinDiskFile(t, "r", root, "a.go"), pinDiskFile(t, "r", root, "b.go"),
-				}}, Language: "go", TargetNames: []string{first},
-				Analyzer: func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
-					if !read && path == "b.go" {
+	for _, mode := range []string{"read", "analyzer", "saturated"} {
+		cpu := 1
+		if mode == "analyzer" {
+			cpu = 2
+		}
+		for _, first := range []string{"A", "B"} {
+			t.Run(mode+"/"+first, func(t *testing.T) {
+				root := t.TempDir()
+				for _, name := range []string{"a.go", "b.go"} {
+					writeTestFile(t, root, name, "package p\nfunc F(){ A(); B() }\n")
+				}
+				enter, release := make(chan struct{}), make(chan struct{})
+				resume := sync.OnceFunc(func() { close(release) })
+				defer resume()
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				broker := backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
+					backgroundwork.ResourceCPU: {Total: cpu + 1, InteractiveReserve: 1}, backgroundwork.ResourceIO: {Total: 1},
+				})
+				idx := navcapture.NewCaptureIndex(nil, broker, 16, 1<<20)
+				req := navcapture.ReachRequest{
+					Manifest: navcapture.CaptureManifest{ScopeID: "late", ViewID: "v", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
+						pinDiskFile(t, "r", root, "a.go"), pinDiskFile(t, "r", root, "b.go"),
+					}}, Language: "go", TargetNames: []string{first},
+					Analyzer: func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
+						if mode != "read" && path == "b.go" {
+							close(enter)
+							select {
+							case <-ctx.Done():
+								return navcapture.FileCapture{}, ctx.Err()
+							case <-release:
+							}
+						}
+						return outlineCaptureAnalyzer(ctx, path, src)
+					},
+				}
+				if mode == "read" {
+					tail := &req.Manifest.Files[1]
+					original := tail.ReadBytes
+					tail.ReadBytes = func(ctx context.Context) ([]byte, error) {
 						close(enter)
 						select {
 						case <-ctx.Done():
-							return navcapture.FileCapture{}, ctx.Err()
+							return nil, ctx.Err()
 						case <-release:
+							return original(ctx)
 						}
 					}
-					return outlineCaptureAnalyzer(ctx, path, src)
-				},
-			}
-			if read {
-				tail := &req.Manifest.Files[1]
-				original := tail.ReadBytes
-				tail.ReadBytes = func(ctx context.Context) ([]byte, error) {
-					close(enter)
-					select {
-					case <-ctx.Done():
-						return nil, ctx.Err()
-					case <-release:
-						return original(ctx)
+				}
+				active := idx.StartPreparation(ctx, req)
+				defer active.Unsubscribe()
+				select {
+				case <-enter:
+				case <-time.After(5 * time.Second):
+					t.Fatal("tail never started")
+				}
+				second := "B"
+				if first == "B" {
+					second = "A"
+				}
+				req.TargetNames = []string{second}
+				late := idx.StartPreparation(ctx, req)
+				defer late.Unsubscribe()
+				// When all background CPU slots are occupied, interactive work
+				// can still enter. The late selector must wait for admission.
+				leave, err := broker.Acquire(ctx, backgroundwork.Request{Key: "interactive", Priority: backgroundwork.PriorityInteractive, Resources: []backgroundwork.Resource{backgroundwork.ResourceCPU}})
+				testutil.FailErr(t, "interactive reserve", err)
+				leave()
+				if mode == "saturated" {
+					if snap := late.Snapshot(); snap.Coverage.Complete || snap.DistinctSites != 0 {
+						t.Fatalf("unadmitted catchup: %+v", snap)
+					}
+				} else {
+					testutil.WaitFor(t, "late selector catches up during blocked I/O", func() bool {
+						snap := late.Snapshot()
+						return snap.DistinctSites == 1 && snap.Rows[0].Name == second && !snap.Coverage.Complete
+					})
+				}
+				resume()
+				<-late.Done()
+				<-active.Done()
+				for sub, want := range map[*navcapture.ReachPreparation]string{active: first, late: second} {
+					snap := sub.Snapshot()
+					if !snap.Coverage.Complete || snap.DistinctSites != 2 || snap.Rows[0].Name != want || snap.Rows[1].Name != want || snap.Rows[0].Path == snap.Rows[1].Path {
+						t.Fatalf("incomplete selection for %s: %+v", want, snap)
 					}
 				}
-			}
-			active := idx.StartPreparation(ctx, req)
-			defer active.Unsubscribe()
-			select {
-			case <-enter:
-			case <-time.After(5 * time.Second):
-				t.Fatal("tail never started")
-			}
-			second := "B"
-			if first == "B" {
-				second = "A"
-			}
-			req.TargetNames = []string{second}
-			late := idx.StartPreparation(ctx, req)
-			defer late.Unsubscribe()
-			deadline, stop := context.WithTimeout(ctx, 5*time.Second)
-			defer stop()
-			for snap := late.Snapshot(); ; {
-				if snap.DistinctSites == 1 && snap.Rows[0].Name == second && !snap.Coverage.Complete {
-					break
+				if idx.Stats().Parses != 2 || idx.Stats().BackgroundBuilds != 1 {
+					t.Fatalf("lost rows or repeated work: %+v", idx.Stats())
 				}
-				next, ok := late.WaitGeneration(deadline, snap.Generation)
-				if !ok {
-					t.Fatalf("late selector failed behind pending I/O: %+v", snap)
-				}
-				snap = next
-			}
-			close(release)
-			<-late.Done()
-			<-active.Done()
-			if !active.Snapshot().Coverage.Complete || !late.Snapshot().Coverage.Complete || idx.Stats().Parses != 2 || idx.Stats().BackgroundBuilds != 1 {
-				t.Fatalf("lost rows or repeated work: %+v", idx.Stats())
-			}
-		})
+			})
+		}
 	}
 }
 

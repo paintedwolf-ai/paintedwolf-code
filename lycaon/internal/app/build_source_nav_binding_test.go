@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +35,7 @@ type heldCallFile struct {
 	workspaceManifestProvider
 	entered, release chan struct{}
 	once             sync.Once
+	foreground       atomic.Bool
 	reads            atomic.Int64
 }
 
@@ -42,6 +44,11 @@ func (g *heldCallFile) SnapshotManifest(ctx context.Context, root, view string) 
 	for i, file := range m.Files {
 		if file.Path == "calls.py" {
 			m.Files[i].ReadBytes = func(ctx context.Context) ([]byte, error) {
+				// Never gate the caller that must release this reader.
+				if guidance.AdvisoryDeliveryMetaFromContext(ctx).OccurrenceKey != "" {
+					g.foreground.Store(true)
+					return nil, context.Canceled
+				}
 				g.reads.Add(1)
 				g.once.Do(func() { close(g.entered) })
 				select {
@@ -51,6 +58,11 @@ func (g *heldCallFile) SnapshotManifest(ctx context.Context, root, view string) 
 					return file.ReadBytes(ctx)
 				}
 			}
+			// Hold the first background read, even if enumeration order
+			// changes. The second foreground lookup must still see the
+			// entire cold batch, never join a blocked single-file flight.
+			m.Files[0], m.Files[i] = m.Files[i], m.Files[0]
+			break
 		}
 	}
 	return m, ok
@@ -75,6 +87,15 @@ func checkBindingOrder(t *testing.T, first string) {
 		}
 		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root.Path, name), []byte(src), 0600))
 	}
+	// Keep cold selection beyond the foreground parse cap in both
+	// projections, including when the area excludes the entire package.
+	// The held file must be reached by the background subscriber.
+	const extra = sourcenav.DefaultForegroundMaxParseFiles + 1
+	for i := range extra {
+		path := filepath.Join(root.Path, fmt.Sprintf("support_%d.py", i))
+		testutil.FailErr(t, "write support", os.WriteFile(path, []byte("pass\n"), 0600))
+	}
+	const files = 5 + extra
 	var revoked atomic.Bool
 	cat := sourcecatalog.New()
 	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
@@ -131,6 +152,9 @@ func checkBindingOrder(t *testing.T, first string) {
 			facts.SourceNav.AreaReads = append(facts.SourceNav.AreaReads, facts.SourceNav.AreaReads...)
 		}
 		out, delivered := pf.AfterTool(ctx, sess, "command", map[string]any{"command": command}, raw, 1, facts)
+		if gate.foreground.Load() {
+			t.Fatalf("%s read the held caller synchronously", occurrence)
+		}
 		pointer := reachPointerPattern.FindString(out)
 		if pointer == "" || !delivered.RenderedCode(policy) {
 			t.Fatalf("%s missing pointer: %+v %q", occurrence, delivered.Codes, out)
@@ -172,7 +196,7 @@ func checkBindingOrder(t *testing.T, first string) {
 			t.Fatalf("different file encoding cannot prove graph edges: %s", body)
 		}
 	}
-	if stats := cat.Captures.Stats(); stats.Parses != 5 || stats.BackgroundBuilds != 1 {
+	if stats := cat.Captures.Stats(); stats.Parses != files || stats.BackgroundBuilds != 1 {
 		t.Fatalf("repeated caller capture: %+v", stats)
 	}
 	if first == "alias-only" {
@@ -181,7 +205,7 @@ func checkBindingOrder(t *testing.T, first string) {
 		// authorized occurrence even though its spelling lookup returns zero.
 		cat.Captures.ClearBindings(sess.ID)
 		assertBindingGeneration(t, waitBoundSelector(t, tc, deliver("recover")), true)
-		if st := cat.Captures.Stats(); st.BackgroundBuilds != 2 || st.Parses != 10 {
+		if st := cat.Captures.Stats(); st.BackgroundBuilds != 2 || st.Parses != 2*files {
 			t.Fatalf("unexpected rebind work %+v", st)
 		}
 	}
