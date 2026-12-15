@@ -17,7 +17,6 @@ var nonPathMutatingAck = map[string]string{
 	"process_signal":    "signals processes by reference; no filesystem path argument",
 	"terminal_open":     "same as command",
 	"terminal_send":     "writes bytes to a pty, not to a path",
-	"terminal_read":     "reads terminal output",
 	"terminal_snapshot": "reads terminal state",
 	"terminal_close":    "closes a terminal session",
 

@@ -1054,8 +1054,8 @@ func runRealJobPreRemovalParity(
 	hRecall, _, relRecall, doneRecall := startJob(recallSess)
 
 	// Hold approval pause on both jobs and verify awaiting_approval parity.
-	endWaitLegacy := bg.BeginPersonWait(legacySess, hLegacy)
-	endWaitRecall := bg.BeginPersonWait(recallSess, hRecall)
+	endWaitLegacy := bg.BeginPersonWait(t.Context(), legacySess, hLegacy)
+	endWaitRecall := bg.BeginPersonWait(t.Context(), recallSess, hRecall)
 
 	// Synchronize on live publication and REQUIRE successful nonempty reads of
 	// output.txt + valid status.json with expected producer markers BEFORE
