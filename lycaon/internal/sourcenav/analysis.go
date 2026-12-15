@@ -47,7 +47,7 @@ func analyzeRevision(ctx context.Context, path string, src []byte, limit int) (r
 		if !facts.HasTagger || tree.RootNode() == nil || tree.RootNode().HasErrorOrMissing() {
 			return errors.New("unavailable navigation captures")
 		}
-		out = facts.FileTags(path, entry.Name, src)
+		out = facts.FileTags(path, entry.Name)
 		return ctx.Err()
 	})
 	if err != nil {

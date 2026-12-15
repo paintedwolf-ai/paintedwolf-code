@@ -122,7 +122,7 @@ func CaptureNavigation(ctx context.Context, path, lang string, src []byte) (repo
 	if err != nil {
 		return repomap.FileTagOutcome{}, true, err
 	}
-	out := facts.FileTags(path, lang, src)
+	out := facts.FileTags(path, lang)
 	if err := v.Validate(ctx); err != nil {
 		return repomap.FileTagOutcome{}, true, err
 	}
@@ -153,9 +153,7 @@ func (v *bindingView) close() {
 
 // Detach only the bounded call index. The source, cache, replay inputs and
 // authorization functions never escape the admitted background operation.
-func (v *bindingView) prepare(ctx context.Context, b *snapshotBuild, eligible int) {
-	// Only the requested language family participates in resolution. Require
-	// every eligible input from the enumerated manifest before publishing.
+func (v *bindingView) prepare(ctx context.Context, b *snapshotBuild, eligible, excluded int) {
 	if len(v.inputs) != eligible || eligible == 0 || v.Validate(ctx) != nil || !b.manifest.Authorize(ctx) {
 		return
 	}
@@ -168,7 +166,7 @@ func (v *bindingView) prepare(ctx context.Context, b *snapshotBuild, eligible in
 		return
 	}
 	m := b.manifest
-	ready := &callSnapshot{calls: calls, id: v.id, scopeID: v.scopeID, session: m.BindingSession, rootPath: cleanAbs(m.RootPath), gen: v.gen, version: v.version}
+	ready := &callSnapshot{mixed: excluded != 0, calls: calls, id: v.id, scopeID: v.scopeID, session: m.BindingSession, rootPath: cleanAbs(m.RootPath), gen: v.gen, version: v.version}
 	if v.Validate(ctx) != nil || !m.Authorize(ctx) || !v.index.keepPrepared(b, ready) {
 		_ = calls.Close()
 	}

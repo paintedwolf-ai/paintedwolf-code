@@ -712,7 +712,20 @@ func assertEndToEndReachReadAndControls(
 	}
 	// Binding preparation is asynchronous. Read the published path through
 	// its original session grant until its complete generation arrives.
-	reachBody := waitBoundSelector(t, ownTC, pointer)
+	first, err := projectpaths.ResolveRead(t.Context(), nil, ownTC, pointer)
+	testutil.FailErr(t, "resolve initial caller generation", err)
+	raw, err := first.ReadBounded(1 << 20)
+	testutil.FailErr(t, "read initial caller generation", err)
+	reachBody := string(raw)
+	if strings.HasPrefix(reachBody, "state: partial\n") {
+		if !strings.Contains(reachBody, "eligible=1 ") || !strings.Contains(reachBody, "skipped=0") {
+			t.Fatalf("unexpected caller inventory: %s", reachBody)
+		}
+		reachBody = waitBoundSelector(t, ownTC, pointer)
+	}
+	if !strings.HasPrefix(reachBody, "state: complete\n") || !strings.Contains(reachBody, "pending=0 skipped=0") {
+		t.Fatalf("incomplete caller generation: %s", reachBody)
+	}
 	if !strings.Contains(reachBody, "caller/use.go") || !strings.Contains(reachBody, "Alpha") {
 		t.Fatalf("structured read of %s missing expected caller evidence:\n%s", pointer, reachBody)
 	}

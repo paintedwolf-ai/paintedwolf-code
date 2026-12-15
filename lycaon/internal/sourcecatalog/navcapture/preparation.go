@@ -486,7 +486,7 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 	}
 
 	if view != nil {
-		view.prepare(ctx, build, len(items))
+		view.prepare(ctx, build, len(items), excludedFam)
 		if ctx.Err() == nil {
 			idx.recordFailure(build)
 		}

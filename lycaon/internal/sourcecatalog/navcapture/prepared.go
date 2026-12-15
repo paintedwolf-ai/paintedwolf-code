@@ -38,6 +38,7 @@ func (b callBudget) Reserve(ctx context.Context, root string, n int64) (func(), 
 }
 
 type callSnapshot struct {
+	mixed                               bool
 	id                                  graph.Identity
 	calls                               *graph.PreparedCalls
 	scopeID, session, rootPath, version string
@@ -88,6 +89,11 @@ func (p *PreparedCalls) LookupCalls(ctx context.Context, target graph.CallTarget
 	r, err := v.calls.LookupCalls(ctx, v.id, target, limit, p.validate)
 	if err != nil || r.Scope != v.id {
 		return graph.CallResult{Reason: "unavailable"}
+	}
+	// The graph saw the complete eligible family. Excluded languages
+	// limit global coverage without making same-family imports ambiguous.
+	if v.mixed && r.Complete {
+		r.Complete, r.Reason = false, "partial_analysis"
 	}
 	return r
 }
