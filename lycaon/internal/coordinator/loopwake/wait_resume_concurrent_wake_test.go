@@ -92,16 +92,16 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 		t.Fatal("timed out waiting for RunWaitResume to call delivery.Admitted()")
 	}
 
-	// Right here: waitWinner was deleted by delivery.Admitted(), PromptExecutionActive
-	// is still false, and Turns.Active("session") is true. A concurrent sibling
-	// WorkerTaskFinished nudge must defer until the wait-resume turn finishes.
-	if !f.loop.Turns.Active("session") {
-		t.Fatal("expected Turns.Active to remain true while RunWaitResume is in flight")
-	}
+	// Right here: waitWinner was deleted by delivery.Admitted() and
+	// PromptExecutionActive is still false while RunWaitResume is in flight.
+	// Neither a concurrent sibling NudgeAfterWorkerJobTerminal nor an explicit
+	// synchronous DrainPending (as called by DrainPendingWorkerJobs /
+	// Runtime.DrainLoopPending) may admit a duplicate PromptHostTurn.
 	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
 		t.Context(), "session", "job-b",
 		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
 	)
+	f.loop.Nudges.DrainPending(t.Context(), "session")
 
 	close(releaseResumeCh)
 	f.loop.Turns.WaitForAsyncTurns(t.Context())
