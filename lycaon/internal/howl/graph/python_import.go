@@ -26,13 +26,19 @@ func (u *unit) pythonModule() pythonModule {
 		return pythonSource
 	}
 	for i := u.first[0]; i != 0; i = u.next[i] {
+		// A bare literal may be the direct child or the sole child of
+		// expression_statement. Never descend through tuples or calls.
+		j := i
 		if u.nodes[i].Kind == "expression_statement" {
-			j := u.first[i]
-			if j != 0 && u.next[j] == 0 && u.nodes[j].Kind == "string" && strings.IndexAny(u.raw(j), "\"'") == 0 {
-				continue
+			j = u.first[i]
+			if j == 0 || u.next[j] != 0 {
+				return pythonPackage
 			}
 		}
-		if !has("comment pass_statement", u.nodes[i].Kind) {
+		if u.nodes[j].Kind == "string" && strings.IndexAny(u.raw(j), "\"'") == 0 {
+			continue
+		}
+		if !has("comment pass_statement", u.nodes[j].Kind) && u.raw(j) != "pass" {
 			return pythonPackage
 		}
 	}

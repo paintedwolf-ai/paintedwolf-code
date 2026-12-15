@@ -32,7 +32,8 @@ func TestPythonPackageCallIdentity(t *testing.T) {
 					t.Fatalf("projected call %q for %q", got, stmt)
 				}
 				const full = "SELECT c.caller,c.callee,c.line,c.col,c.returned FROM calls c JOIN refs r ON r.id=c.site_id AND r.target_id=c.callee_id JOIN edges e ON e.evidence_id=r.id AND e.target_id=r.target_id AND e.source_id=c.caller_id AND e.kind='invokes' JOIN definitions d ON d.id=r.target_id WHERE d.path='app/pkg/tools.py';"
-				if got := c.query(t, full, 0); got != childRow {
+				// refs and edges have partial construct coverage even for proven sites.
+				if got := c.query(t, full, 3); got != childRow {
 					t.Fatalf("full graph identity %q for %q", got, stmt)
 				}
 			}
@@ -137,15 +138,20 @@ func TestPythonModuleIsolationAcrossLanguages(t *testing.T) {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			w := childFixture(n)
 			w["app/pkg/tools.js"] = "export function convert(){return 3;}\n"
-			w["app/pkg/__init__.py"] = "'package docs'\npass\n"
-			w["app/pkg/tools/__init__.py"] = childDef
-			delete(w, "app/pkg/tools.py")
 			c := managed(t, w)
-			if got := c.query(t, childSQL, 0); got != childRow {
-				t.Fatalf("lost exact package binding %q", got)
-			}
-			if got := c.query(t, "SELECT d.path FROM calls c JOIN definitions d ON d.id=c.callee_id JOIN refs r ON r.id=c.site_id AND r.target_id=d.id;", 0); got != "app/pkg/tools/__init__.py\n" {
-				t.Fatalf("wrong child declaration %q", got)
+			for _, path := range []string{"app/pkg/tools.py", "app/pkg/tools/__init__.py"} {
+				delete(w, "app/pkg/tools.py")
+				w[path] = childDef
+				for _, init := range []string{"", "pass\n", "'package docs'\n", "'package docs'\npass\n"} {
+					w["app/pkg/__init__.py"] = init
+					t.Logf("child %s parent %q", path, init)
+					if got := c.query(t, childSQL, 0); got != childRow {
+						t.Fatalf("lost exact package binding %q", got)
+					}
+					if got := c.query(t, "SELECT d.path FROM calls c JOIN definitions d ON d.id=c.callee_id JOIN refs r ON r.id=c.site_id AND r.target_id=d.id;", 3); got != path+"\n" {
+						t.Fatalf("wrong child declaration %q", got)
+					}
+				}
 			}
 		})
 	}
