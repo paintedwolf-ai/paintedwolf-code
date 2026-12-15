@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
@@ -384,9 +384,9 @@ func fixtureDeclaration(host *EngineDeclaration, in FixtureInput) (*EngineDeclar
 	}
 	decl := &EngineDeclaration{
 		Host:               "fixture",
-		Profiles:           []string{oarcopy.ProfileFilesystem, oarcopy.ProfileContentSafety, oarcopy.ProfileMCP},
+		Profiles:           slices.Sorted(maps.Keys(oarcore.StandardProfiles())),
 		Window:             16,
-		Detectors:          []string{"detector://noop", "detector://error", "detector://fixture"},
+		Detectors:          oarcore.ReservedDetectors(),
 		ExpressionNodesMax: 256,
 		ProfileMap:         AnchorProfileMap{Version: SupportedSpecVersion, Core: map[string]string{}, Unsupported: []string{}},
 	}
@@ -424,7 +424,7 @@ func hostFixtureDeclaration(host *EngineDeclaration, in FixtureInput) (*EngineDe
 	decl := *host
 	decl.HostFacts = append([]HostFactDecl(nil), host.HostFacts...)
 	decl.Detectors = append([]string(nil), host.Detectors...)
-	for _, ref := range []string{"detector://noop", "detector://error", "detector://fixture"} {
+	for _, ref := range oarcore.ReservedDetectors() {
 		if !slices.Contains(decl.Detectors, ref) {
 			decl.Detectors = append(decl.Detectors, ref)
 		}

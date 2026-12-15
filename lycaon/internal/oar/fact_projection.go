@@ -2,10 +2,13 @@ package oar
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
+	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
@@ -273,20 +276,86 @@ func counterActivation(gc *GuardContext) map[string]any {
 	}
 }
 
-func mcpActivation(gc *GuardContext) map[string]any {
-	return map[string]any{
-		"mcp_server_id":          gc.MCP.MCPServerID,
-		"mcp_tool_name":          gc.MCP.MCPToolName,
-		"mcp_qualified_tool":     gc.MCP.MCPQualifiedTool,
-		"mcp_server_configured":  gc.MCP.MCPServerConfigured,
-		"mcp_server_enabled":     gc.MCP.MCPServerEnabled,
-		"mcp_configured_servers": gc.MCP.configuredServers(),
-		"mcp_enabled_servers":    gc.MCP.enabledServers(),
-		"mcp_result":             mapOrEmpty(gc.MCP.MCPFields),
-		"mcp_call_ok":            gc.MCP.MCPCallOK,
-		"mcp_error_code":         gc.MCP.MCPErrorCode,
-		"mcp_schema_matched":     gc.MCP.MCPSchemaMatched,
+type mcpFactBinding struct {
+	name string
+	typ  oarcore.FactType
+	eval func(*GuardContext) any
+}
+
+func bindMCPString(name string, eval func(*GuardContext) string) mcpFactBinding {
+	return mcpFactBinding{name: name, typ: oarcore.TypeString, eval: func(gc *GuardContext) any { return eval(gc) }}
+}
+
+func bindMCPBool(name string, eval func(*GuardContext) bool) mcpFactBinding {
+	return mcpFactBinding{name: name, typ: oarcore.TypeBool, eval: func(gc *GuardContext) any { return eval(gc) }}
+}
+
+func bindMCPStringList(name string, eval func(*GuardContext) []string) mcpFactBinding {
+	return mcpFactBinding{name: name, typ: oarcore.TypeListString, eval: func(gc *GuardContext) any { return eval(gc) }}
+}
+
+func bindMCPMap(name string, eval func(*GuardContext) map[string]any) mcpFactBinding {
+	return mcpFactBinding{name: name, typ: oarcore.TypeMap, eval: func(gc *GuardContext) any { return eval(gc) }}
+}
+
+func registeredMCPBindings() []mcpFactBinding {
+	return []mcpFactBinding{
+		bindMCPString("mcp_server_id", func(gc *GuardContext) string { return gc.MCP.MCPServerID }),
+		bindMCPString("mcp_tool_name", func(gc *GuardContext) string { return gc.MCP.MCPToolName }),
+		bindMCPString("mcp_qualified_tool", func(gc *GuardContext) string { return gc.MCP.MCPQualifiedTool }),
+		bindMCPBool("mcp_server_configured", func(gc *GuardContext) bool { return gc.MCP.MCPServerConfigured }),
+		bindMCPBool("mcp_server_enabled", func(gc *GuardContext) bool { return gc.MCP.MCPServerEnabled }),
+		bindMCPStringList("mcp_configured_servers", func(gc *GuardContext) []string { return gc.MCP.configuredServers() }),
+		bindMCPStringList("mcp_enabled_servers", func(gc *GuardContext) []string { return gc.MCP.enabledServers() }),
+		bindMCPMap("mcp_result", func(gc *GuardContext) map[string]any { return mapOrEmpty(gc.MCP.MCPFields) }),
+		bindMCPBool("mcp_call_ok", func(gc *GuardContext) bool { return gc.MCP.MCPCallOK }),
+		bindMCPString("mcp_error_code", func(gc *GuardContext) string { return gc.MCP.MCPErrorCode }),
+		bindMCPBool("mcp_schema_matched", func(gc *GuardContext) bool { return gc.MCP.MCPSchemaMatched }),
 	}
+}
+
+func resolveMCPBindings(profile oarcore.ProfileDef, bindings []mcpFactBinding) ([]mcpFactBinding, error) {
+	byName := make(map[string]mcpFactBinding, len(bindings))
+	for _, b := range bindings {
+		if _, dup := byName[b.name]; dup {
+			return nil, fmt.Errorf("oar: duplicate MCP fact binding %q", b.name)
+		}
+		declaredType, declared := profile.Facts[b.name]
+		if !declared {
+			return nil, fmt.Errorf("oar: undeclared MCP fact binding %q", b.name)
+		}
+		if b.typ != declaredType {
+			return nil, fmt.Errorf("oar: MCP fact binding %q has type %q, want %q", b.name, b.typ, declaredType)
+		}
+		byName[b.name] = b
+	}
+	names := make([]string, 0, len(profile.Facts))
+	for name := range profile.Facts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	resolved := make([]mcpFactBinding, 0, len(names))
+	for _, name := range names {
+		b, ok := byName[name]
+		if !ok {
+			return nil, fmt.Errorf("oar: missing MCP fact binding for standard profile fact %q", name)
+		}
+		resolved = append(resolved, b)
+	}
+	return resolved, nil
+}
+
+var mcpBindings, mcpBindingsErr = resolveMCPBindings(
+	oarcore.StandardProfiles()[oarcopy.ProfileMCP],
+	registeredMCPBindings(),
+)
+
+func mcpActivation(gc *GuardContext) map[string]any {
+	out := make(map[string]any, len(mcpBindings))
+	for _, b := range mcpBindings {
+		out[b.name] = b.eval(gc)
+	}
+	return out
 }
 
 func executionActivation(gc *GuardContext) map[string]any {
