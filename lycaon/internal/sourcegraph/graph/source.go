@@ -151,7 +151,7 @@ func (s *Source) Load(ctx context.Context, tables []string) (relation.Snapshot, 
 		}
 	}
 	if body {
-		if err := s.analyze(ctx, want); err != nil {
+		if err := s.analyze(ctx, want, nil); err != nil {
 			return relation.Snapshot{}, err
 		}
 		for k, v := range s.live.rows {

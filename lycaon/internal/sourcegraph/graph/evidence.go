@@ -16,7 +16,7 @@ type tally struct {
 }
 
 type analysis struct {
-	observed       []observedCall
+	navigation     *callIndex
 	writes         pythonMutations
 	requirements   GoRequirements
 	goFunctions    map[goFunction][]binding
