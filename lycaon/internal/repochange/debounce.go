@@ -520,28 +520,16 @@ const (
 	maxPendingInspectPaths   = 256
 )
 
-// PendingDebounceChanges reports whether every generation in (since, live] on
-// the shared worktree stream is contiguously accounted for by active debounced
-// bursts with explicit, non-collapsed, non-resync path changes. Any gap,
-// resync, collapse, bound overflow, or non-debounced generation returns ok=false.
-func PendingDebounceChanges(dir string, since Epoch) (Epoch, []WorktreeChange, bool) {
-	return PendingDebounceChangesByKey(physicalDir(dir), since)
-}
-
-// PendingDebounceChangesByKey is the pre-resolved-key variant of
-// PendingDebounceChanges that performs no filesystem I/O under locks.
+// PendingDebounceChangesByKey reports whether every generation in (since, live]
+// on the shared worktree stream is contiguously accounted for by active
+// debounced bursts with explicit, non-collapsed, non-resync path changes. Uses
+// a pre-resolved physical key so no filesystem I/O runs under locks.
 func PendingDebounceChangesByKey(key string, since Epoch) (Epoch, []WorktreeChange, bool) {
 	return processWatchers().debounce.pendingChangesAfterByKey(key, since, CurrentEpochByKey)
 }
 
-// PendingCredentialDebounceChanges is the credential-only stream counterpart of
-// PendingDebounceChanges.
-func PendingCredentialDebounceChanges(dir string, since Epoch) (Epoch, []WorktreeChange, bool) {
-	return PendingCredentialDebounceChangesByKey(physicalDir(dir), since)
-}
-
-// PendingCredentialDebounceChangesByKey is the pre-resolved-key variant of
-// PendingCredentialDebounceChanges that performs no filesystem I/O under locks.
+// PendingCredentialDebounceChangesByKey is the credential-only stream
+// counterpart of PendingDebounceChangesByKey.
 func PendingCredentialDebounceChangesByKey(key string, since Epoch) (Epoch, []WorktreeChange, bool) {
 	return processWatchers().credDebounce.pendingChangesAfterByKey(key, since, CurrentCredentialEpochByKey)
 }

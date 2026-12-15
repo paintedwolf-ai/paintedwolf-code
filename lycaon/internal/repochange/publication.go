@@ -16,15 +16,9 @@ type publicationKey struct {
 
 var publicationSeq atomic.Uint64
 
-// PublicationAfter returns the completion channel for an event publishing
-// the generation immediately after prior. A dirty epoch with no publication
-// still requires reconciliation.
-func PublicationAfter(root string, prior Epoch) <-chan struct{} {
-	return PublicationAfterByKey(physicalDir(root), prior)
-}
-
-// PublicationAfterByKey is the pre-resolved-key variant of PublicationAfter
-// that performs no filesystem canonicalization under caller locks.
+// PublicationAfterByKey returns the completion channel for an event publishing
+// the generation immediately after prior using a pre-resolved physical key so
+// no filesystem canonicalization runs under caller locks.
 func PublicationAfterByKey(key string, prior Epoch) <-chan struct{} {
 	if key == "" || prior.BootID != epochBoot {
 		return nil
