@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/testsetup/relationships"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -76,6 +77,19 @@ func relationshipRead(t *testing.T, role string, roster []skills.Skill, reader p
 	return output.Skill.Instructions
 }
 
+func relationshipReader(t *testing.T, eff *extpacks.EffectiveCatalog, profile string) prompts.Reader {
+	t.Helper()
+	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
+	testutil.FailErr(t, "load study profiles", err)
+	schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
+	testutil.FailErr(t, "load study schemas", err)
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles: profiles, Schemas: schemas, RootCount: 1, HasGit: true, WebSearch: true,
+	}, prompts.TurnProjection{ProfileID: profile, Declared: true})
+	testutil.FailErr(t, "project study profile", err)
+	return reader
+}
+
 func TestRelationshipSkillRoutes(t *testing.T) {
 	signatures := map[string]map[string]string{}
 	delivered := map[string]string{}
@@ -86,8 +100,7 @@ func TestRelationshipSkillRoutes(t *testing.T) {
 			testutil.FailErr(t, "load installed selectors", err)
 			exercised := map[string]bool{}
 			for _, agent := range agents {
-				reader, err := prompts.DeclaredReader(eff, agent.ToolProfile)
-				testutil.FailErr(t, "declared skill reader", err)
+				reader := relationshipReader(t, eff, agent.ToolProfile)
 				role := agent.ID
 				roster := relationshipRoster(t, eff, reader, agent.Skills, hostresources.Snapshot{}, hostresources.Reach{})
 				sig := map[string]string{}

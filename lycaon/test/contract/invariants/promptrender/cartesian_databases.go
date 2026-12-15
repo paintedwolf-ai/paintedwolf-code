@@ -139,7 +139,16 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 						return fmt.Errorf("database operand mismatch %s axis %d root %d arm %s", label, axis, i, arm)
 					}
 					want := shown && first && worked && py && pk.python
-					if (code != "") != want || want && (code != `"`+refs[i].Variable+`"` || !strings.Contains(rendered, "workspace.connect("+code+")")) {
+					if want {
+						help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts(refs[i].Variable))
+						if err != nil {
+							return err
+						}
+						if strings.TrimSpace(help) == "" || !strings.Contains(rendered, strings.TrimSpace(help)) {
+							return fmt.Errorf("Python help disagrees with database projection %s axis %d root %d", label, axis, i)
+						}
+					}
+					if (code != "") != want || want && code != `"`+refs[i].Variable+`"` {
 						return fmt.Errorf("database Python route %s axis %d root %d wrong for %s %+v", label, axis, i, arm, route)
 					}
 					if strings.Contains(rendered, "`sqlite3 "+roots[i].operand+" ") != claim.Example {
