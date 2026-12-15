@@ -1,4 +1,4 @@
-package tools
+package projectpaths
 
 import (
 	"context"
@@ -10,11 +10,12 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // WorkspaceImportAvailable inspects only exact import candidates. The same
 // branch, actor and directory resolution applies to teaching and invocation.
-func WorkspaceImportAvailable(ctx context.Context, tc ToolContext, b *sandbox.Boundary) bool {
+func WorkspaceImportAvailable(ctx context.Context, tc tools.ToolContext, b *sandbox.Boundary) bool {
 	if !b.DatabasePythonAllowed(ctx, tc.Identity.SessionID, tc.ProfileID()) {
 		return false
 	}
@@ -22,7 +23,7 @@ func WorkspaceImportAvailable(ctx context.Context, tc ToolContext, b *sandbox.Bo
 	if err != nil || active.Outside || active.Path == "" || confine.PathObservationRestricted(active.Path) {
 		return false
 	}
-	dir, err := CallerRootDir(tc, active)
+	dir, err := tools.CallerRootDir(tc, active)
 	if err != nil || confine.PathObservationRestricted(dir) {
 		return false
 	}
@@ -30,14 +31,14 @@ func WorkspaceImportAvailable(ctx context.Context, tc ToolContext, b *sandbox.Bo
 	if err != nil {
 		return false
 	}
-	docs, canReadEditor := ProjectDocuments(tc)
+	docs, canReadEditor := tools.ProjectDocuments(tc)
 	candidates := pythonruntime.WorkspaceImportCandidates()
 	for _, name := range candidates {
 		if ctx.Err() != nil || b.AssertReadGlobs(ctx, name, tc.ProfileID()) != nil {
 			return false
 		}
 		if canReadEditor {
-			if err := docs.VisitUnsavedDocuments(ctx, tc.Identity.ProjectID, branch, active.ID, name, true, func(EditorDocumentState) error {
+			if err := docs.VisitUnsavedDocuments(ctx, tc.Identity.ProjectID, branch, active.ID, name, true, func(tools.EditorDocumentState) error {
 				return errors.New("module is shadowed")
 			}); err != nil {
 				return false

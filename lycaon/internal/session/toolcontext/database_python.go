@@ -6,7 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,5 +17,5 @@ func (m *Service) DatabasePythonReady(ctx context.Context, sess *api.Session, re
 		return false
 	}
 	tc, err := m.buildSourceContext(ctx, sess, profile)
-	return err == nil && slices.Equal(tc.Source.Roots, refs) && tools.WorkspaceImportAvailable(ctx, tc, b)
+	return err == nil && slices.Equal(tc.Source.Roots, refs) && projectpaths.WorkspaceImportAvailable(ctx, tc, b)
 }
