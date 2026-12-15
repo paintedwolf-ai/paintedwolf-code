@@ -832,4 +832,64 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 			}
 		})
 	}
+	assertPendingVerifyAmbientSurfaceIsolation(t, ctx, b, policy)
+}
+
+func assertPendingVerifyAmbientSurfaceIsolation(t *testing.T, ctx context.Context, b *serveBuilder, policy toolpolicy.Engine) {
+	t.Helper()
+	// Production ReplaceCoordinatorSurface adapter under an ambient writable coordinator surface:
+	// coordinator with blank stored surface FAILS CLOSED, while implement worker with blank surface SUCCEEDS.
+	ambientCoordCtx := toolpolicy.WithCoordinatorSurface(ctx, "implement_investigate")
+	for _, tcCase := range []struct {
+		name      string
+		sessionID string
+		wantSaved bool
+	}{
+		{name: "coordinator blank surface fails closed under ambient surface", sessionID: "sess-coord", wantSaved: false},
+		{name: "worker blank surface succeeds without inheriting ambient surface", sessionID: "sess-worker-impl", wantSaved: true},
+	} {
+		t.Run(tcCase.name, func(t *testing.T) {
+			sDir := t.TempDir()
+			mDir := t.TempDir()
+			pSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), scratchexport.NewMemoryOutcomeStore())
+			coord := scratchexport.PendingVerifyCoordinator{
+				Service:      pSvc,
+				OriginLookup: fixedVerifyOriginLookup{digest: "digest-ambient-" + tcCase.sessionID},
+				SessionDirs: func(context.Context, string) (string, string, bool, error) {
+					return sDir, mDir, true, nil
+				},
+				AuthorizeWrite: func(authCtx context.Context, sessionID string, d scratchexport.Destination) error {
+					return b.authorizeScratchWriteWithPolicy(authCtx, sessionID, d, policy)
+				},
+				WithSurface: toolpolicy.ReplaceCoordinatorSurface,
+			}
+			testutil.FailErr(t, "PersistPending", coord.PersistPending(ctx, scratchexport.PersistPendingRequest{
+				SessionID: tcCase.sessionID, InvocationID: "inv-amb-" + tcCase.sessionID, ProgramID: "prog-amb-" + tcCase.sessionID,
+				DestRel: "amb.json", ScratchDir: sDir, MetaDir: mDir, SurfaceID: "",
+			}))
+			out := coord.SettleByProgramID(ambientCoordCtx, tcCase.sessionID, "prog-amb-"+tcCase.sessionID, "inv-amb-"+tcCase.sessionID, `{"verdict":"pass"}`)
+			var env map[string]any
+			testutil.FailErr(t, "unmarshal settled", json.Unmarshal([]byte(out), &env))
+			if tcCase.wantSaved {
+				if env["save_as_result"] == nil {
+					t.Fatalf("expected save_as_result, got %s", out)
+				}
+			} else {
+				if env["export_error"] == nil || env["save_as_result"] != nil {
+					t.Fatalf("expected export_error without save_as_result, got %s", out)
+				}
+				if _, statErr := os.Stat(filepath.Join(sDir, "amb.json")); !errors.Is(statErr, fs.ErrNotExist) {
+					t.Fatalf("expected no published file, stat err = %v", statErr)
+				}
+			}
+		})
+	}
+}
+
+type fixedVerifyOriginLookup struct {
+	digest string
+}
+
+func (f fixedVerifyOriginLookup) VerifyReceiptOrigin(_ context.Context, _, _ string) (string, string, bool, error) {
+	return "verify", f.digest, true, nil
 }

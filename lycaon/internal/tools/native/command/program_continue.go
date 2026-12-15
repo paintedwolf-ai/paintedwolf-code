@@ -301,7 +301,7 @@ func pendingVerifyCoordinator(r *ProgramRuntime) scratchexport.PendingVerifyCoor
 		OriginLookup:   r.VerifyOrigin,
 		SessionDirs:    r.ScratchExportDirs,
 		AuthorizeWrite: r.AuthorizeScratchWrite,
-		WithSurface:    toolpolicy.WithCoordinatorSurface,
+		WithSurface:    toolpolicy.ReplaceCoordinatorSurface,
 	}
 }
 

@@ -87,10 +87,7 @@ func wrapTurnScratchWriteAuthorizer(pol toolpolicy.Engine, sess *api.Session, to
 	turnSurface := strings.TrimSpace(toolCtx.Turn.TurnSurfaceID)
 	prevAuth := toolCtx.Host.AuthorizeScratchWrite
 	toolCtx.Host.AuthorizeScratchWrite = func(authCtx context.Context, dest scratchexport.Destination) error {
-		checkCtx := authCtx
-		if turnSurface != "" {
-			checkCtx = toolpolicy.WithCoordinatorSurface(checkCtx, turnSurface)
-		}
+		checkCtx := toolpolicy.ReplaceCoordinatorSurface(authCtx, turnSurface)
 		if !toolpolicy.IsScratchWriteAllowed(checkCtx, pol, sess, profileID) {
 			return scratchexport.ErrWriteNotAuthorized
 		}

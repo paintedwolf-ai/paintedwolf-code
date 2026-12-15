@@ -461,6 +461,14 @@ func TestIsScratchWriteAllowed(t *testing.T) {
 	if lister.gotFilter.ProfileID != "coordinator" || lister.gotFilter.SurfaceID != "implement_routing" {
 		t.Fatalf("unexpected filter forwarded: %+v", lister.gotFilter)
 	}
+	// ReplaceCoordinatorSurface with blank string clears an inherited ambient surface.
+	clearedCtx := ReplaceCoordinatorSurface(WithCoordinatorSurface(t.Context(), "implement_investigate"), "")
+	if !IsScratchWriteAllowed(clearedCtx, eng, sess, "coordinator") {
+		t.Fatal("expected allowed lister call to execute with cleared surface")
+	}
+	if lister.gotFilter.SurfaceID != "" {
+		t.Fatalf("ReplaceCoordinatorSurface(blank) leaked ambient surface %q", lister.gotFilter.SurfaceID)
+	}
 	lister.allowed = false
 	if IsScratchWriteAllowed(ctx, eng, sess, "coordinator") {
 		t.Fatal("denied lister must fail closed")

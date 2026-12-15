@@ -26,6 +26,12 @@ func WithCoordinatorSurface(ctx context.Context, surfaceID string) context.Conte
 	return context.WithValue(ctx, coordinatorSurfaceContextKey{}, surfaceID)
 }
 
+// ReplaceCoordinatorSurface binds surfaceID on ctx, explicitly clearing any
+// inherited coordinator surface when surfaceID is blank.
+func ReplaceCoordinatorSurface(ctx context.Context, surfaceID string) context.Context {
+	return context.WithValue(ctx, coordinatorSurfaceContextKey{}, strings.TrimSpace(surfaceID))
+}
+
 func coordinatorSurfaceFromContext(ctx context.Context) string {
 	if ctx == nil {
 		return ""
