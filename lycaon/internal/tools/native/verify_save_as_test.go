@@ -58,11 +58,16 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 		DeclaredCommand: func(string) string { return "printf 'verify-ok'" },
 	}
 
-	var curInvID string
+	var replayInvID string
+	var capturedInvID string
 	var curMaxSpill int
 	var curOut *tools.ToolInvocationOut
 	f.Configure = func(tc *tools.ToolContext) {
-		tc.Invocation.ID = curInvID
+		if replayInvID != "" {
+			tc.Invocation.ID = replayInvID
+		} else {
+			capturedInvID = tc.Invocation.ID
+		}
 		tc.Effects.Out = curOut
 		tc.Host.SessionScratchDir = scratchDir
 		tc.Host.SessionScratchExportMetaDir = hostMetaDir
@@ -72,7 +77,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 	}
 
 	// 1. Preflight traversal refusal rejects BEFORE executing verify (0 persistent execution records).
-	curInvID, curMaxSpill, curOut = "inv-verify-bad", 64<<20, &tools.ToolInvocationOut{}
+	replayInvID, curMaxSpill, curOut = "", 64<<20, &tools.ToolInvocationOut{}
 	_, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "../escape.json"}, tool.Run)
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != "SCRATCH_EXPORT_INVALID_DESTINATION" {
@@ -84,9 +89,12 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 
 	// 2. Single synchronous verify run exports JSON to scratch while preserving
 	// out.SourceRun execution receipt and conservative CustodyMixed (opaque subprocess).
-	curInvID, curMaxSpill, curOut = "inv-verify-1", 64<<20, &tools.ToolInvocationOut{}
+	replayInvID, curMaxSpill, curOut = "", 64<<20, &tools.ToolInvocationOut{}
 	raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify.json"}, tool.Run)
 	testutil.FailErr(t, "verify save_as", err)
+	if capturedInvID == "" {
+		t.Fatalf("expected programtest to mint a host tc.Invocation.ID")
+	}
 	if n := countExecutions(); n != 1 {
 		t.Fatalf("persistent invocation_programs count = %d, want 1", n)
 	}
@@ -116,6 +124,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 	// 3. Same-occurrence replay after removing verify.json returns the recorded
 	// bounded response WITHOUT re-executing verify (persistent count stays 1!) or recreating the file!
 	testutil.FailErr(t, "remove verify.json", os.Remove(filepath.Join(scratchDir, "verify.json")))
+	replayInvID = capturedInvID
 	replayed, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify.json"}, tool.Run)
 	testutil.FailErr(t, "verify save_as replay", err)
 	if replayed != raw {
@@ -130,7 +139,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 
 	// 4. Late publication failure (tiny ceiling) preserves the original verify
 	// outcome with export_error attached AND keeps out.SourceRun intact!
-	curInvID, curMaxSpill, curOut = "inv-verify-late", 16, &tools.ToolInvocationOut{}
+	replayInvID, curMaxSpill, curOut = "", 16, &tools.ToolInvocationOut{}
 	lateRaw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-late.json"}, tool.Run)
 	testutil.FailErr(t, "verify late publication failure must preserve original outcome", err)
 	if !strings.Contains(lateRaw, "verify-ok") || !strings.Contains(lateRaw, `"export_error"`) {
@@ -146,7 +155,7 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 		Programs:        f.Runtime,
 		DeclaredCommand: func(string) string { return "sleep 5 &" },
 	}
-	curInvID, curMaxSpill, curOut = "inv-verify-bg", 64<<20, &tools.ToolInvocationOut{}
+	replayInvID, curMaxSpill, curOut = "", 64<<20, &tools.ToolInvocationOut{}
 	bgRaw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-bg.json"}, bgTool.Run)
 	testutil.FailErr(t, "background verify save_as", err)
 	var bgEnv struct {

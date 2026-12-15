@@ -2,6 +2,7 @@ package scratchexport
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -190,12 +191,19 @@ func FormatSavedEnvelope(receipt Receipt, metadata map[string]any) (string, erro
 }
 
 // AttachExportFailure preserves the original completed operation result
-// alongside a structured export_error when final publication fails after the
-// operation already succeeded.
+// alongside a structured export_error (including retryability and destination
+// path) when final publication fails after the operation already succeeded.
 func AttachExportFailure(originalResult, dest string, exportErr error) string {
+	retryable := errors.Is(exportErr, ErrDestinationExists) ||
+		errors.Is(exportErr, ErrParentMissing) ||
+		errors.Is(exportErr, ErrInvalidDestination) ||
+		errors.Is(exportErr, ErrQuotaExceeded) ||
+		errors.Is(exportErr, ErrRecordTooLarge)
 	failure := map[string]any{
 		"destination": dest,
+		"path":        dest,
 		"code":        ErrorCode(exportErr),
+		"retryable":   retryable,
 		"detail":      exportErr.Error(),
 	}
 	trimmed := strings.TrimSpace(originalResult)
