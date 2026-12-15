@@ -20,9 +20,11 @@ import (
 func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 	t.Setenv(configdir.EnvDev, "1")
 	t.Setenv(configdir.EnvHarness, "0")
-	t.Setenv(prompts.DatabaseTrialEnv, "worked")
-	if arm := prompts.DatabaseDiscoveryFor("unqualified", "any"); arm != prompts.DatabaseNames {
-		t.Fatal("unqualified route taught", arm)
+	for _, candidate := range prompts.DatabaseTrials() {
+		t.Setenv(prompts.DatabaseTrialEnv, string(candidate))
+		if arm := prompts.DatabaseDiscoveryFor("unqualified", "any"); arm != prompts.DatabaseNames {
+			t.Fatal("unqualified route taught", arm)
+		}
 	}
 	if !configdir.IsDevelopmentBuild() {
 		return
@@ -82,13 +84,31 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 				}
 				return text, notice
 			}
-			render(prompts.DatabaseAbsent)
-			render(prompts.DatabasePurpose)
 			undeclared, plainNotice := render(prompts.DatabaseUndisclosed)
 			names, namesNotice := render(prompts.DatabaseNames)
-			worked, _ := render(prompts.DatabaseWorked)
-			if names == undeclared || names == worked || namesNotice == plainNotice {
-				t.Fatal("teaching/control render missing")
+			if names == undeclared || namesNotice == plainNotice {
+				t.Fatal("names control missing")
+			}
+			lessons := map[prompts.DatabaseDiscovery]string{}
+			seen := map[string]prompts.DatabaseDiscovery{names: prompts.DatabaseNames}
+			for _, arm := range prompts.DatabaseTrials() {
+				if arm == prompts.DatabaseNames || arm == prompts.DatabaseUndisclosed {
+					continue
+				}
+				text, notice := render(arm)
+				if arm == prompts.DatabaseAbsent {
+					if text != undeclared || notice != plainNotice {
+						t.Fatal("undisclosed leaked into output")
+					}
+					continue
+				}
+				if notice != namesNotice {
+					t.Fatalf("%s repeated guidance on change", arm)
+				}
+				if prev, ok := seen[text]; ok {
+					t.Fatalf("%s collapsed into %s", arm, prev)
+				}
+				seen[text], lessons[arm] = arm, text
 			}
 			for _, codec := range []string{"cl100k_base", "o200k_base"} {
 				counter, err := tokenest.NewCounter(codec)
@@ -98,10 +118,16 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 					testutil.FailErr(t, "count tokens", err)
 					return n
 				}
-				lesson := count(worked) - count(names)
-				t.Logf("%s %s label_bytes=%d explanation=%d row=%d notice=%d", mode, codec, len(label), lesson, count(names)-count(undeclared), count(namesNotice)-count(plainNotice))
-				if lesson <= 0 || lesson > 192 {
-					t.Fatal("worked explanation exceeded token budget", lesson)
+				for _, arm := range prompts.DatabaseTrials() {
+					text, ok := lessons[arm]
+					if !ok {
+						continue
+					}
+					lesson := count(text) - count(names)
+					t.Logf("mode=%s codec=%s label_bytes=%d arm=%s explanation=%d bytes=%d row=%d notice=%d", mode, codec, len(label), arm, lesson, len(text)-len(names), count(names)-count(undeclared), count(namesNotice)-count(plainNotice))
+					if lesson <= 0 || lesson > 192 {
+						t.Fatalf("%s explanation has %d tokens", arm, lesson)
+					}
 				}
 			}
 		}

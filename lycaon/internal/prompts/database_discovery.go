@@ -1,8 +1,10 @@
 package prompts
 
 import (
-	"github.com/lycaon/lycaon/internal/configdir"
 	"os"
+	"slices"
+
+	"github.com/lycaon/lycaon/internal/configdir"
 )
 
 // The model trial affects teaching only. Neither provider input nor command
@@ -16,7 +18,19 @@ const (
 	DatabaseNames       DatabaseDiscovery = "names"
 	DatabasePurpose     DatabaseDiscovery = "purpose"
 	DatabaseWorked      DatabaseDiscovery = "worked"
+	DatabaseCompact     DatabaseDiscovery = "compact"
+	DatabaseNoPurpose   DatabaseDiscovery = "compact-no-purpose"
+	DatabaseNoDiscovery DatabaseDiscovery = "compact-no-discovery"
+	DatabaseNoCoverage  DatabaseDiscovery = "compact-no-coverage"
+	DatabaseWithExample DatabaseDiscovery = "compact-example"
+	DatabaseDirect      DatabaseDiscovery = "compact-direct"
 )
+
+// DatabaseTrials lists the variants accepted by the development harness.
+// It is independent of route qualification, which remains opt-in.
+func DatabaseTrials() []DatabaseDiscovery {
+	return []DatabaseDiscovery{DatabaseAbsent, DatabaseUndisclosed, DatabaseNames, DatabasePurpose, DatabaseCompact, DatabaseNoPurpose, DatabaseNoDiscovery, DatabaseNoCoverage, DatabaseWithExample, DatabaseDirect, DatabaseWorked}
+}
 
 type databaseRoute struct{ provider, model string }
 
@@ -25,8 +39,7 @@ var qualifiedDatabaseRoutes = map[databaseRoute]DatabaseDiscovery{}
 
 func DatabaseDiscoveryFor(provider, model string) DatabaseDiscovery {
 	if configdir.IsHarnessChannel() {
-		switch choice := DatabaseDiscovery(os.Getenv(DatabaseTrialEnv)); choice {
-		case DatabaseAbsent, DatabaseUndisclosed, DatabaseNames, DatabasePurpose, DatabaseWorked:
+		if choice := DatabaseDiscovery(os.Getenv(DatabaseTrialEnv)); slices.Contains(DatabaseTrials(), choice) {
 			return choice
 		}
 	}

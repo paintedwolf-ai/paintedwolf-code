@@ -24,7 +24,7 @@ func TestDatabaseCellRejectsContradictoryProjection(t *testing.T) {
 			rows[1]["database"] = prompts.DatabaseClaim{Operand: roots[1].operand}
 			rows[2]["database"] = prompts.DatabaseClaim{Operand: roots[2].operand, Namespace: "db", Example: true}
 		}
-		if err := databaseCellError(rows, roots, true, false, true); (fault == "") != (err == nil) {
+		if err := databaseCellError(rows, roots, true, false, prompts.DatabaseWorked); (fault == "") != (err == nil) {
 			t.Fatalf("fault %q returned %v", fault, err)
 		}
 	}
