@@ -133,6 +133,51 @@ func (s *Service) deliveredOnlyPending(in EvaluateInput, deliveredReads []delive
 	}, true
 }
 
+func (s *Service) preparePreparsedReadContext(ctx context.Context, in EvaluateInput, deliveredReads []deliveredReadRecord) (PendingNote, bool) {
+	if ctx.Err() != nil || in.DisabledPolicies[PolicyReadContext] || len(in.Observation.Reads) == 0 {
+		return s.deliveredOnlyPending(in, deliveredReads)
+	}
+	hasParsed := false
+	for _, w := range in.Observation.Reads {
+		if w.ParsedUnits != nil {
+			hasParsed = true
+			break
+		}
+	}
+	if !hasParsed {
+		return s.deliveredOnlyPending(in, deliveredReads)
+	}
+	sessGen, tGen, priorDelivered, claimedReads, _ := s.snapshotState(in)
+	pending := PendingNote{
+		sessionID:      in.SessionID,
+		turnID:         in.TurnID,
+		sessionGen:     sessGen,
+		turnGen:        tGen,
+		deliveredReads: deliveredReads,
+	}
+	if cand, ok := evaluateReadContext(ctx, in, priorDelivered, claimedReads, true); ok && strings.TrimSpace(cand.summary) != "" {
+		if tok, reserved := s.reserveRead(in.SessionID, sessGen, tGen, cand.unitKey); reserved {
+			unitCopy := cand.unitKey
+			pending.Note = Note{
+				Policy:        PolicyReadContext,
+				Variant:       cand.variant,
+				Summary:       cand.summary,
+				Path:          cand.path,
+				DedupKey:      fmt.Sprintf("%s|%s|%s|%s|%d-%d", cand.rootID, cand.viewID, cand.path, cand.revision, cand.unit.FirstLine, cand.unit.LastLine),
+				UnitFirstLine: cand.unit.FirstLine,
+				UnitLastLine:  cand.unit.LastLine,
+			}
+			pending.readUnit = &unitCopy
+			pending.readToken = tok
+			return pending, true
+		}
+	}
+	if len(deliveredReads) > 0 {
+		return pending, true
+	}
+	return PendingNote{}, false
+}
+
 // Prepare evaluates the winning navigation candidate without holding the shared
 // service mutex across parsing, manifest reads, reach queries, or publication.
 // Returns (pending, true) whenever either a winning note or delivered read
@@ -147,12 +192,12 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		budget = DefaultForegroundBudget
 	}
 	// Account for optional capture work separately from intervening ordinary
-	// tool or settlement time. Exhausted CaptureWorkElapsed or an already-expired
-	// initial CaptureDeadline (with zero recorded work) stops immediately with
-	// no retry while preserving delivered-line settlement.
+	// tool or settlement time. When optional budget is exhausted, never start new
+	// parsing or I/O; still allow pure in-memory formatting of already-succeeded
+	// ParsedUnits from Phase 1 while preserving delivered-line settlement.
 	remaining := budget - in.Observation.CaptureWorkElapsed
 	if remaining <= 0 {
-		return s.deliveredOnlyPending(in, deliveredReads)
+		return s.preparePreparsedReadContext(ctx, in, deliveredReads)
 	}
 	now := time.Now()
 	deadline := now.Add(remaining)
@@ -160,12 +205,12 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		deadline = in.Observation.CaptureDeadline
 	}
 	if !now.Before(deadline) {
-		return s.deliveredOnlyPending(in, deliveredReads)
+		return s.preparePreparsedReadContext(ctx, in, deliveredReads)
 	}
 	evalCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	if evalCtx.Err() != nil {
-		return s.deliveredOnlyPending(in, deliveredReads)
+		return s.preparePreparsedReadContext(ctx, in, deliveredReads)
 	}
 
 	// Snapshot read/area dedup state and generations briefly; release mutex before I/O or parsing.
@@ -193,7 +238,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 
 	// Priority 2: SOURCE_READ_CONTEXT (missing enclosing name > missing boundary).
 	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyReadContext] && len(in.Observation.Reads) > 0 {
-		if cand, ok := evaluateReadContext(evalCtx, in, priorDelivered, claimedReads); ok && evalCtx.Err() == nil && strings.TrimSpace(cand.summary) != "" {
+		if cand, ok := evaluateReadContext(evalCtx, in, priorDelivered, claimedReads, false); ok && evalCtx.Err() == nil && strings.TrimSpace(cand.summary) != "" {
 			if tok, reserved := s.reserveRead(in.SessionID, sessGen, tGen, cand.unitKey); reserved {
 				unitCopy := cand.unitKey
 				pending.Note = Note{

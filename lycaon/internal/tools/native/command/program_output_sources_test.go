@@ -931,10 +931,24 @@ func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t 
 	testutil.FailErr(t, "confirm delivered guide.md", err)
 
 	// Block directory policy checks until the lower-priority area sub-context
-	// expires (no brittle sleep timer) so the test stays deterministic under load.
+	// expires (bounded with a fallback timer and explicit deadline check) so the
+	// test stays deterministic under load and can never hang if unbounded.
+	policyCalls := 0
+	var deadlineErr error
 	slowPolicyCtx := tools.WithAgentPolicy(ctx, func(pCtx context.Context, _ []agentpolicy.Target) error {
-		<-pCtx.Done()
-		return pCtx.Err()
+		policyCalls++
+		dl, hasDL := pCtx.Deadline()
+		if !hasDL || time.Until(dl) > sourcenav.DefaultForegroundBudget {
+			deadlineErr = fmt.Errorf("area policy context missing bounded deadline: hasDL=%v remaining=%v", hasDL, time.Until(dl))
+			return deadlineErr
+		}
+		select {
+		case <-pCtx.Done():
+			return pCtx.Err()
+		case <-time.After(2 * time.Second):
+			deadlineErr = errors.New("area policy context deadline did not fire within 2s fallback")
+			return deadlineErr
+		}
 	})
 
 	out := &tools.ToolInvocationOut{}
@@ -949,6 +963,12 @@ func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t 
 	}
 
 	recordSourceNavReadDelivery(slowPolicyCtx, run, pin, mdSrc, obs)
+	if deadlineErr != nil {
+		t.Fatal(deadlineErr)
+	}
+	if policyCalls == 0 {
+		t.Fatalf("expected slow directory policy callback to be reached at least once")
+	}
 	if len(out.Facts.SourceNav.Reads) != 1 || out.Facts.SourceNav.Reads[0].ParsedUnits == nil {
 		t.Fatalf("expected structural ParsedUnits captured before slow directory scan, got %+v", out.Facts.SourceNav.Reads)
 	}

@@ -235,3 +235,46 @@ func TestPrepareReusesNoUnitParsedResultWithoutReparsing(t *testing.T) {
 		t.Fatalf("expected no note when matching empty ParsedUnits is reused, got %+v", cand.Note)
 	}
 }
+
+func TestPrepareDeliversPreparsedReadContextWhenAreaOvershootsBudget(t *testing.T) {
+	t.Parallel()
+
+	svc := sourcenav.NewService(nil, nil, nil)
+	src := []byte("package sample\n\nfunc Target() int {\n\tx := 1\n\ty := 2\n\treturn x + y\n}\n")
+	parsed := &guidance.SourceNavParsedUnits{
+		RootID:   "r1",
+		ViewID:   "primary",
+		Path:     "sample.go",
+		Revision: "rev-1",
+		Units: []guidance.SourceNavStructuralUnit{
+			{Kind: "function", Name: "Target", NameLine: 3, FirstLine: 3, LastLine: 7, Named: true},
+		},
+	}
+
+	// CaptureWorkElapsed reached 26ms because lower-priority area work overshot
+	// after Phase 1 already produced an authorized ParsedUnits. Prepare must still
+	// emit SOURCE_READ_CONTEXT from ParsedUnits without starting any new parsing.
+	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+		SessionID: "s-preparsed-overshoot",
+		TurnID:    "t1",
+		CallerID:  "coordinator",
+		Observation: guidance.SourceNavObservation{
+			InvocationID:       "inv-overshoot",
+			CaptureWorkElapsed: sourcenav.DefaultForegroundBudget + time.Millisecond,
+			Reads: []guidance.SourceNavReadWindow{{
+				RootID:      "r1",
+				ViewID:      "primary",
+				Path:        "sample.go",
+				Revision:    "rev-1",
+				FirstLine:   3,
+				LastLine:    4,
+				SourceBytes: src,
+				ParsedUnits: parsed,
+			}},
+		},
+	})
+	if !ok || !cand.HasNote() || cand.Note.Policy != sourcenav.PolicyReadContext {
+		t.Fatalf("expected SOURCE_READ_CONTEXT from preparsed units, got ok=%v cand=%+v", ok, cand)
+	}
+	svc.Settle(cand, true, true)
+}
