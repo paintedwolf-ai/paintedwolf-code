@@ -554,7 +554,7 @@ class PortalFileDriverTests(unittest.TestCase):
             mock.patch.object(chooser.DesktopUI, "_x11_window_local_client_pid", return_value=1771) as pid,
             mock.patch.object(chooser.subprocess, "run") as title,
         ):
-            title.return_value.stdout = "Choose\\n"
+            title.return_value.stdout = "Choose\n"
             self.assertTrue(dismiss(env))
             self.assertEqual(title.call_args.args[0], ["xdotool", "getwindowname", "17"])
             self.assertFalse(dismiss(dict(env, WAYLAND_DISPLAY="wayland-0")))
@@ -566,9 +566,9 @@ class PortalFileDriverTests(unittest.TestCase):
             pid.return_value = 1772
             self.assertFalse(dismiss(env))
             pid.return_value = 1771
-            title.return_value.stdout = "Choose another\\n"
+            title.return_value.stdout = "Choose another\n"
             self.assertFalse(dismiss(env))
-            title.return_value.stdout = "Choose\\n"
+            title.return_value.stdout = "Choose\n"
             active.side_effect = ["17", "18"]
             self.assertFalse(dismiss(env))
             active.side_effect = ["17", "17", "18", "18"]
