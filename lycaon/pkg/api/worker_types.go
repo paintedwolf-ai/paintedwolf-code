@@ -570,18 +570,6 @@ func WorkerReviewSucceeded(task WorkerTask) bool {
 	return WorkerTaskLegStatus(task) == string(CompletionLegStatusComplete) && !WorkerTaskOverlayOpen(&task)
 }
 
-// ResolveExecutionTarget applies the documented local target only to an
-// omitted selection. An unknown target must never schedule a local job.
-func ResolveExecutionTarget(target ExecutionTarget) (ExecutionTarget, error) {
-	switch target {
-	case "", ExecutionTargetLocal:
-		return ExecutionTargetLocal, nil
-	case ExecutionTargetRunner:
-		return target, nil
-	}
-	return "", fmt.Errorf("unknown execution target %q", target)
-}
-
 // ValidateWorkerMergeStatus refuses unrecognized non-empty merge statuses
 // while preserving empty status for read-only workers.
 func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
