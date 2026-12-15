@@ -311,7 +311,9 @@ func (p *ReachPreparation) Unsubscribe() {
 	delete(b.subscribers, p)
 	shouldCancel := len(b.subscribers) == 0 && !b.closed
 	var releaseBuild int64
+	var bindings *bindingView
 	if shouldCancel {
+		bindings, b.bindings = b.bindings, nil
 		b.closed = true
 		b.completed = nil
 		releaseBuild = b.retainedBytes
@@ -320,6 +322,7 @@ func (p *ReachPreparation) Unsubscribe() {
 	b.mu.Unlock()
 
 	if shouldCancel {
+		bindings.close()
 		if b.index != nil && releaseBuild > 0 {
 			b.index.releaseActiveBytes(releaseBuild)
 		}
@@ -362,6 +365,7 @@ func isExcludedFile(rootID, rel, excludeRootID, excludePath, excludeSubtree stri
 func snapshotBuildKey(manifest CaptureManifest, family string) string {
 	return strings.Join([]string{
 		manifest.ScopeID,
+		manifest.Visibility,
 		manifest.RootID,
 		manifest.ViewID,
 		strconv.FormatUint(manifest.Revision, 10),

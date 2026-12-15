@@ -40,6 +40,11 @@ type PinnedFile struct {
 // CaptureManifest is an immutable snapshot manifest binding scope, root, view,
 // revision, enumeration completeness, and authorized files.
 type CaptureManifest struct {
+	// BindingCurrent checks the pinned generation without I/O. Authorize
+	// revalidates the session and root grant at delivery.
+	BindingCurrent   func() bool
+	Authorize        func(context.Context) bool
+	Visibility       string
 	AwaitFirst       func(context.Context) (CaptureManifest, bool)
 	RootPath         string
 	ScopeID          string
@@ -53,6 +58,8 @@ type CaptureManifest struct {
 
 // ReachRequest specifies a snapshot-bound reach query over a CaptureManifest.
 type ReachRequest struct {
+	// BindCalls requests background-only resolution for a delivered selection.
+	BindCalls      bool
 	Manifest       CaptureManifest
 	Language       string
 	TargetNames    []string
@@ -307,7 +314,7 @@ func (idx *CaptureIndex) scanReachManifest(
 		// For capped foreground requests, defer up to MaxParseFiles cold misses
 		// until all available warm hits have been folded within the deadline.
 		if req.MaxParseFiles > 0 {
-			if len(queuedMisses) >= req.MaxParseFiles || (req.MaxForegroundBytes > 0 && effectiveFileSize(file) > req.MaxForegroundBytes) {
+			if req.BindCalls || len(queuedMisses) >= req.MaxParseFiles || (req.MaxForegroundBytes > 0 && effectiveFileSize(file) > req.MaxForegroundBytes) {
 				if req.Manifest.Enumerated {
 					res.Coverage.PendingFiles++
 				}

@@ -10,9 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 )
 
 type writeCandidate struct {
+	targets               []graph.CallTarget
 	rank                  int // 0=removed, 1=signature_changed, 2=body_changed, 3=created
 	rootID                string
 	viewID                string
@@ -183,6 +185,7 @@ func analyzeCommittedWrite(ctx context.Context, w guidance.SourceNavCommittedWri
 		}
 	}
 	return writeCandidate{
+		targets:               committedTargets(w.Path, lang, w.AfterBytes, changes, afterDefinitions),
 		remainingDeclarations: remaining,
 		rank:                  changeKindRank(changes[0].Kind),
 		rootID:                w.RootID,
@@ -268,6 +271,11 @@ func buildWriteCallsNote(
 		AllowPrefilter:       true,
 		Analyzer:             repomapCaptureAnalyzer,
 	}
+	if in.coldParseReserve > 0 && len(cand.targets) != 0 && manifest.Authorize != nil {
+		// A spelling prefilter cannot discharge aliases or imported calls.
+		req.BindCalls = true
+		req.AllowPrefilter = false
+	}
 	res := captures.LookupReach(evalCtx, req)
 	if parentCtx.Err() != nil {
 		return Note{}, false
@@ -279,6 +287,7 @@ func buildWriteCallsNote(
 	var view PublishedReach
 	if publish != nil && evalCtx.Err() == nil {
 		view = publish(req, ReachListInput{
+			targets:     cand.targets,
 			Policy:      PolicyWriteCalls,
 			TargetPath:  cand.path,
 			TargetNames: cand.changedNames,

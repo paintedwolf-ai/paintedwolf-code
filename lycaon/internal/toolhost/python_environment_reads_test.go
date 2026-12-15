@@ -128,7 +128,7 @@ func TestPythonBindingReadsPerCall(t *testing.T) {
 	if metadataReads != 1 || valueReads != 0 {
 		t.Fatal("program did not reuse one metadata-only binding snapshot")
 	}
-
+	assertIndependentPythonBindings(t, f, runner, counter, values, meta.Reference)
 }
 
 func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
