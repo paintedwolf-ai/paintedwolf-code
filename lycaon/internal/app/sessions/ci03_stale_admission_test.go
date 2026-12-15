@@ -88,21 +88,10 @@ func buildCI03ScreenedHTTPProvider(t *testing.T, files *credentialFiles) (modelc
 	raw := anthropic.New("anthropic", srv.URL+"/v1", "test-key", []modelinfo.Entry{{
 		ID: "claude-opus-4-7", ContextLength: 200000, MaxTokens: 4096,
 	}})
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
-	testutil.FailErr(t, "build matcher", err)
+	// Keep this fixture private. LoadMatcher publishes a global capture
+	// redactor and its matcher must not be reconfigured after publication.
+	matcher := buildTestSecretMatcher(t, files, "proj-1")
 	rt := &security.Runtime{CredentialFiles: files}
-	_, err = rt.LoadMatcher(t.Context(), matcher)
-	testutil.FailErr(t, "load matcher", err)
-	matcher.SetFingerprinter(files.fp)
-	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
-		var values []secretmatch.HarvestedValue
-		for _, value := range files.harvest.FileValues("proj-1") {
-			values = append(values, secretmatch.HarvestedValue{
-				Secret: value.Secret(), Name: value.Name, RuleID: value.RuleID, Source: value.Source,
-			})
-		}
-		return values
-	})
 	screen := llm.NewModelSecretScreen(matcher, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
 		return secretmatch.Resolution{Decision: secretmatch.SendRedacted}, nil
 	})
