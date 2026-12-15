@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // Direct-IP declaration bounds.
@@ -100,17 +101,14 @@ func ParseCapabilityRequest(args map[string]any) (*CapabilityRequest, *toolrejec
 		}
 	}
 	out := &CapabilityRequest{}
-	for name, target := range map[string]*bool{"process_control": &out.ProcessControl, "host_execution": &out.HostExecution} {
-		if raw, present := obj[name]; present {
-			switch value := raw.(type) {
-			case bool:
-				*target = value
-			case map[string]any:
-				*target = len(value) == 0
-			}
-			if !*target {
-				return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{"capability": name, "reason": name + " must be true or an empty object"})
-			}
+	if raw, present := obj["process_control"]; present {
+		if reject := parseTrueOrEmpty(raw, "process_control", &out.ProcessControl); reject != nil {
+			return nil, reject
+		}
+	}
+	if raw, present := obj["host_execution"]; present {
+		if reject := parseTrueOrEmpty(raw, "host_execution", &out.HostExecution); reject != nil {
+			return nil, reject
 		}
 	}
 	if raw, present := obj["credential_store"]; present {
@@ -383,11 +381,6 @@ func parseSocketPaths(pathsRaw any) ([]string, *toolrejection.ToolReject) {
 		out = append(out, p)
 	}
 	sort.Strings(out)
-	if len(out) == 0 {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeSocketPathInvalid, map[string]any{
-			"reason": "socket_paths must contain 1 to 8 paths",
-		})
-	}
 	return out, nil
 }
 
@@ -555,22 +548,34 @@ func ResolveCapabilitySockets(req *CapabilityRequest) ([]confine.SocketGrant, *t
 	return out, nil
 }
 
+func parseTrueOrEmpty(raw any, name string, target *bool) *toolrejection.ToolReject {
+	switch value := raw.(type) {
+	case bool:
+		*target = value
+	case map[string]any:
+		*target = len(value) == 0
+	}
+	if !*target {
+		return toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{"capability": name, "reason": name + " must be true or an empty object"})
+	}
+	return nil
+}
+
+var socketResolveRejectCodes = map[wire.ApiErrorCode]string{
+	confine.SocketResolveInvalid:   isolation.CodeSocketPathInvalid,
+	confine.SocketResolveNotFound:  isolation.CodeSocketPathNotFound,
+	confine.SocketResolveNotSocket: isolation.CodeSocketPathNotSocket,
+	confine.SocketResolveRefused:   isolation.CodeSocketPathRefused,
+	confine.SocketResolveLimit:     isolation.CodeSocketPathLimit,
+	confine.SocketResolveChanged:   isolation.CodeSocketPathChanged,
+}
+
 func SocketResolveReject(err error) *toolrejection.ToolReject {
 	var se *confine.SocketResolveError
 	if errors.As(err, &se) && se != nil {
-		code := isolation.CodeSocketPathRefused
-		switch se.Code {
-		case confine.SocketResolveInvalid:
-			code = isolation.CodeSocketPathInvalid
-		case confine.SocketResolveNotFound:
-			code = isolation.CodeSocketPathNotFound
-		case confine.SocketResolveNotSocket:
-			code = isolation.CodeSocketPathNotSocket
-		case confine.SocketResolveLimit:
-			code = isolation.CodeSocketPathLimit
-		case confine.SocketResolveChanged:
-			code = isolation.CodeSocketPathChanged
-		default:
+		code, ok := socketResolveRejectCodes[se.Code]
+		if !ok {
+			code = isolation.CodeSocketPathRefused
 		}
 		return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})
 	}

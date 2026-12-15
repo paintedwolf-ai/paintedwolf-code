@@ -2,38 +2,30 @@ package usernotice
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // Notice tiers describe whether the application remains usable.
 const (
 	// TierCatastrophic blocks application startup.
-	TierCatastrophic = "catastrophic"
+	TierCatastrophic = string(wire.NoticeTierCatastrophic)
 	// TierNonCatastrophic renders at one scope while the app keeps working.
-	TierNonCatastrophic = "non_catastrophic"
+	TierNonCatastrophic = string(wire.NoticeTierNonCatastrophic)
 )
 
 // Notice scopes identify the rendering boundary.
 const (
-	ScopeApp     = "app"
-	ScopeProject = "project"
-	ScopeSession = "session"
+	ScopeApp     = string(wire.NoticeScopeApp)
+	ScopeProject = string(wire.NoticeScopeProject)
+	ScopeSession = string(wire.NoticeScopeSession)
 )
 
 // DefaultResolutionID names the single resolution of an unconditional notice.
 const DefaultResolutionID = "default"
-
-var allowedTiers = map[string]struct{}{
-	TierCatastrophic:    {},
-	TierNonCatastrophic: {},
-}
-
-var allowedScopes = map[string]struct{}{
-	ScopeApp:     {},
-	ScopeProject: {},
-	ScopeSession: {},
-}
 
 // sessionScopeSurfaces can carry session notices.
 var sessionScopeSurfaces = map[string]struct{}{
@@ -205,10 +197,10 @@ func validateNotification(code string, entry Entry) error {
 }
 
 func validateResolutionTierScope(label string, r Resolution, entry Entry) error {
-	if _, ok := allowedTiers[r.Tier]; !ok {
+	if !slices.Contains(wire.AllNoticeTierValues(), wire.NoticeTier(r.Tier)) {
 		return fmt.Errorf("%s: resolution %q has unknown tier %q", label, r.ID, r.Tier)
 	}
-	if _, ok := allowedScopes[r.Scope]; !ok {
+	if !slices.Contains(wire.AllNoticeScopeValues(), wire.NoticeScope(r.Scope)) {
 		return fmt.Errorf("%s: resolution %q has unknown scope %q", label, r.ID, r.Scope)
 	}
 	if r.Tier == TierCatastrophic {

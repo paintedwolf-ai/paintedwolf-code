@@ -9,9 +9,9 @@ from pathlib import Path
 
 from ...campaign.runtime import file_identity
 from ..app import InstalledApp
-from ..conversation_gui import _wait_session_idle
+from ..profile_observer import wait_session_idle
 from ..gui_host_approval import approve_gui_host_once
-from ..nix.remote import SCRIPT, select, successful
+from ..nix.remote import SCRIPT, remote_observations, select, successful
 from ..nix_workflows import witness
 from .command import PlannedCommandFixture
 from ..records import CaseFailed
@@ -59,7 +59,7 @@ def run_phase(turn, provider, fixture, mode):
         raise CaseFailed('installed remote builder command did not complete')
     project_id = turn.observations['project_id']
     invocation = command_receipt(turn.app, project_id, turn.session_id, calls[0].get('tool_call_id'))
-    if not _wait_session_idle(turn.app, project_id, turn.session_id)[0]:
+    if not wait_session_idle(turn.app, project_id, turn.session_id)[0]:
         raise CaseFailed('installed remote builder session did not settle')
     return {'native': witness(turn, nonce), 'turn': turn.observations, 'invocation': invocation,
             'provider': provider.observations[start:]}
@@ -68,7 +68,7 @@ def run_phase(turn, provider, fixture, mode):
 def scenario(binding):
     fixture, remote = select(native_binding(binding))
     namespace = Path('/proc/self/ns/pid').stat().st_ino
-    observations = {'endpoint': remote['uri'], 'server': remote['server'], 'derivation': remote['derivation'], 'phases': []}
+    observations = remote_observations(remote)
     with tempfile.TemporaryDirectory(prefix='paintedwolf-native-ssh-') as directory, InstalledApp(binding) as app:
         ordinary = Path(directory).resolve() / 'ordinary'
         approved = ordinary.parent / 'approved'

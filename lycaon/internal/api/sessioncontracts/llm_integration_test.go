@@ -49,7 +49,7 @@ func TestProviderPromptAgainstStubBackend(t *testing.T) {
 	defer mockServer.Close()
 
 	tmp := t.TempDir()
-	providersYAML := "providers:\n  - id: test-openai\n    base_url: " + mockServer.URL + "\n    api_key_env: TEST_PHASE04_KEY\n    models:\n      - id: gpt-test\n        input_per_1k: 0.001\n        output_per_1k: 0.002\n        currency: USD\n" + contractfixture.MinimalShipHTTPRetryYAML
+	providersYAML := "providers:\n  - id: test-openai\n    kind: openai-compatible\n    base_url: " + mockServer.URL + "\n    api_key_env: TEST_PHASE04_KEY\n    models:\n      - id: gpt-test\n        input_per_1k: 0.001\n        output_per_1k: 0.002\n        currency: USD\n" + contractfixture.MinimalShipHTTPRetryYAML
 	configtest.Overlay(t, map[config.Rel]string{config.Providers: providersYAML})
 	localProviders := filepath.Join(tmp, "providers.local.yaml")
 	if err := os.WriteFile(localProviders, []byte(providersYAML), 0o644); err != nil {
@@ -119,6 +119,7 @@ func TestProductionPromptWithoutProvider(t *testing.T) {
 	tmp := t.TempDir()
 	providersYAML := `providers:
   - id: test-openai
+    kind: openai-compatible
     base_url: https://example.invalid/v1
     api_key_env: TEST_PHASE04_KEY
     models:

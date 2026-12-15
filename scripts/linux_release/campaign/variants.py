@@ -5,7 +5,9 @@ import hashlib
 import json
 import re
 
-from .environment import DESKTOPS, query
+from .environment import query
+from ..support_matrix import support
+from ..installed_evidence import CaseResult, ObservedEnvironment, ObservedVariant, ReleaseSnapshot
 from ..installed_cases.records import CaseUnavailable
 from ..support_matrix import variants
 
@@ -18,7 +20,7 @@ def requirements(catalog: dict, environment_id: str, capability: str) -> list[di
 
 
 def snapshot(value: object, variant: dict) -> dict:
-    if not isinstance(value, dict) or set(value) != {'kind', 'value', 'channel'}:
+    if not isinstance(value, dict) or set(value) != ReleaseSnapshot.__required_keys__:
         raise ValueError('qualification snapshot requires an exact typed identity')
     release = variant['release']
     pattern = r'[a-f0-9]{40}' if release['snapshot_kind'] == 'nixos-revision' else r'[a-f0-9]{64}'
@@ -28,19 +30,21 @@ def snapshot(value: object, variant: dict) -> dict:
     return value
 
 
-def release_version(os_release: dict) -> str | None:
+def release_version(os_release: dict, release: dict) -> str | None:
     version = os_release.get('VERSION_ID')
-    if os_release['ID'] in {'rhel', 'rocky', 'almalinux', 'centos'} and version:
+    if release.get("version_precision") == "major" and version:
         version = version.split('.')[0]
     return version
 
 
-def observed(observations: dict, selected_snapshot: dict, variant_observation: dict) -> dict:
+def observed(observations: dict, selected_snapshot: dict, variant_observation: dict, release: dict) -> dict:
     """The admission record of what this guest actually ran on."""
     monitors = variant_observation.get('monitors')
-    return {'os_id': observations['os_release']['ID'], 'version_id': release_version(observations['os_release']),
-            'snapshot': selected_snapshot, 'display_protocol': observations['session']['Type'],
-            'scales_percent': monitors['scales_percent'] if monitors else []}
+    return ObservedEnvironment(
+        os_id=observations['os_release']['ID'], version_id=release_version(observations['os_release'], release),
+        snapshot=selected_snapshot, display_protocol=observations['session']['Type'],
+        scales_percent=monitors['scales_percent'] if monitors else [],
+    )
 
 
 def observe(variant: dict, selected_snapshot: dict, observations: dict, binding: dict) -> dict:
@@ -48,7 +52,7 @@ def observe(variant: dict, selected_snapshot: dict, observations: dict, binding:
     release, actual = variant['release'], observations['os_release']
     if actual['ID'] not in release['os_ids']:
         raise ValueError('actual distribution differs from the selected qualification variant')
-    version = release_version(actual)
+    version = release_version(actual, release)
     if release['version_id'] is not None and version != release['version_id']:
         raise ValueError('actual release differs from the selected qualification variant')
     if observations['session']['Type'] != variant['display']['protocol']:
@@ -64,14 +68,15 @@ def observe(variant: dict, selected_snapshot: dict, observations: dict, binding:
     if variant['display']['xwayland'] == 'disabled' or variant['display']['clipboard_manager'] == 'absent':
         raise CaseUnavailable('actual-xwayland-and-clipboard-absence-observer-required')
     session = observations['session']
-    if session.get('Desktop', '').casefold() in DESKTOPS['Plasma']:
+    if session.get('Desktop', '').casefold() in support()['desktops']['Plasma']['session_ids']:
         from .plasma import observe as plasma_monitors
         monitors = plasma_monitors(session)
     else:
         monitors = gnome_monitors(session)
     if monitors['scales_percent'] != sorted(variant['scales_percent']):
         raise ValueError('actual logical monitor scales differ from the selected qualification variant')
-    return {'format_version': 1, 'variant': variant, 'snapshot': selected_snapshot, 'monitors': monitors, 'factory': factory}
+    return ObservedVariant(format_version=1, variant=variant, snapshot=selected_snapshot,
+                           monitors=monitors, factory=factory)
 
 
 def gnome_monitors(session: dict) -> dict:
@@ -116,7 +121,9 @@ def aggregate(catalog: dict, observations: dict[str, list[tuple[str, dict]]], kn
             samples = [next(case for case in row['cases'] if case['id'] == case_id) for row in actual.values()]
             status = ('failed' if any(case['status'] == 'failed' for case in samples) else
                       'unverified' if set(actual) != required or any(case['status'] != 'passed' for case in samples) else 'passed')
-            cases.append({'id': case_id, 'status': status, 'evidence': [record for case in samples for record in case['evidence']]})
+            cases.append(CaseResult(id=case_id, status=status, evidence=[
+                record for case in samples for record in case['evidence']
+            ]))
         status = ('failed' if any(case['status'] == 'failed' for case in cases) else
                   'unverified' if any(case['status'] != 'passed' for case in cases) else 'passed')
         facts = {name: json.dumps({identifier: {'sha256': hashlib.sha256(row['environment_facts'][name].encode()).hexdigest(),

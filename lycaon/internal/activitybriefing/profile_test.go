@@ -38,7 +38,7 @@ func (p *programs) ReadProgramActivityPage(context.Context, string, string, stri
 		whole = append(whole, wire.CommandActivity{ID: "sibling"})
 	}
 	return wire.CommandProgramReceiptPage{Activities: whole,
-		Executions: []wire.CommandExecutionReceipt{{Command: "go test ./...", State: p.activity.State, StatusCode: &exit,
+		Executions: []wire.CommandExecutionReceipt{{Command: "go test ./...", State: wire.CommandExecutionState(p.activity.State), StatusCode: &exit,
 			Outputs: []wire.CommandExecutionOutput{{Stream: "stdout", Preview: "ok  pkg", TailPreview: "ok  pkg\nPASS"}}}}}, nil
 }
 
@@ -54,10 +54,10 @@ func commandTarget() briefing.Target {
 	return briefing.Target{ProjectID: project, Ref: raw}
 }
 
-func activity(phase, state string, steps ...string) wire.CommandActivity {
+func activity(phase wire.CommandActivityPhase, state wire.CommandActivityState, steps ...string) wire.CommandActivity {
 	out := wire.CommandActivity{ID: "act", Phase: phase, State: state}
 	for _, step := range steps {
-		out.Steps = append(out.Steps, wire.CommandActivityStep{Command: "step", State: step, Count: 1})
+		out.Steps = append(out.Steps, wire.CommandActivityStep{Command: "step", State: wire.CommandActivityState(step), Count: 1})
 	}
 	return out
 }

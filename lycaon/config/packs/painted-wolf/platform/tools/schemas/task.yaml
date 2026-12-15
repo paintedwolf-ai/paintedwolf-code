@@ -101,7 +101,7 @@ schema:
         mode:
           description: "Use write for mutating profiles (private view; no remote or publishing)."
           type: string
-          enum: [read, write]
+          enum: [read, write]  # codegen:TaskScopeMode
         paths:
           type: array
           maxItems: 12

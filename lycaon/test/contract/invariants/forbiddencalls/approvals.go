@@ -89,12 +89,13 @@ var concurrency = []invariants.Invariant{{
 }}
 
 var isolation = []invariants.Invariant{{
-	// Isolation codes come from the outcome registry's constants.
+	// Isolation codes come from the outcome registry, whose policy code
+	// values are generated from the catalog.
 	Name:    "isolation-codes-have-one-registry",
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/isolation/outcomes.go")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if f.Rel == "internal/isolation/outcomes.go" {
+			if f.Rel == "internal/isolation/outcomes.go" || f.Rel == "internal/policycode/codes.generated.go" || f.Rel == "internal/policycode/stock.generated.go" {
 				continue
 			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {

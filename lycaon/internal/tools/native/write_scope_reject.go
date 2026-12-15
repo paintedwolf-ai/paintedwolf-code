@@ -28,14 +28,7 @@ func ProgramWriteScopeReject(ctx context.Context, boundary *sandbox.Boundary, tc
 }
 
 func coordinatorOrchestrateWriteDenied(turn tools.InvocationTurn, path, profileID, tool string) *toolrejection.ToolReject {
-	data := map[string]any{
-		"tool":                tool,
-		"profile":             profileID,
-		"turn_surface":        strings.TrimSpace(turn.TurnSurfaceID),
-		"workers_in_flight":   turn.WorkersInFlight,
-		"results_pending":     turn.ResultsPending,
-		"direct_work_returns": turn.DirectWorkReturns,
-	}
+	data := turn.OrchestrationFacts(profileID, tool)
 	if path != "" {
 		data["path"] = path
 	}

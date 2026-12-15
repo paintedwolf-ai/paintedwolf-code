@@ -203,7 +203,7 @@ func (t *SourceHistoryTool) runEffects(
 		return "", fmt.Errorf("source history head: %w", err)
 	}
 	resp.Recorded = true
-	resp.Tip = &sourceHistoryTip{State: head.State, SHA256Short: sourceview.ShortSHA(head.SHA256), VersionID: head.VersionID}
+	resp.Tip = &sourceHistoryTip{State: string(head.State), SHA256Short: sourceview.ShortSHA(head.SHA256), VersionID: head.VersionID}
 	limit := toolkit.BoundedIntArg(args, "limit", sourceHistoryDefaultLimit, 1, sourceHistoryMaxLimit).Effective
 	beforeOrdinal := int64(toolkit.BoundedIntArg(args, "before_ordinal", 0, 0, 1<<62).Effective)
 	page, err := ledger.Files.QueryFileEffects(ctx, tctx.Identity.ProjectID, branch, head.FileID, 0, beforeOrdinal, limit)
@@ -415,17 +415,17 @@ func (t *SourceHistoryTool) runVersion(
 		Path:      display,
 		Recorded:  true,
 		VersionID: ver.ID,
-		State:     ver.State,
+		State:     string(ver.State),
 	}
 	if ver.SHA256 != "" {
 		resp.HeadSHA256Short = sourceview.ShortSHA(ver.SHA256)
 	}
 
-	if ver.State == "absent" {
+	if ver.State == api.SourceVersionStateAbsent {
 		resp.Note = "the file did not exist at this version"
 		return marshalSourceHistory(display, resp)
 	}
-	if ver.State == "directory" {
+	if ver.State == api.SourceVersionStateDirectory {
 		resp.Note = "the path was a directory at this version"
 		return marshalSourceHistory(display, resp)
 	}

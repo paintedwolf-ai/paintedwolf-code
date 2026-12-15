@@ -4,8 +4,7 @@ import { BriefingEvidenceLink, BriefingSummary, type SummarySection } from "../.
 import { useBriefing, type BriefingTarget } from "../../briefing/briefing-live.ts";
 import { fileSummariesEnabled, fileSummariesSettingKnown } from "../../settings/editor/file-summary-settings.ts";
 import { WorkerTranscriptSection } from "./WorkerTranscriptSection.tsx";
-
-const LABELS = ["Contribution", "Verification", "Remaining"] as const;
+import { WORKER_SUMMARY_LABELS as LABELS } from "../../chat/host-markers.generated.ts";
 
 /** Splits the worker summary into its labelled blocks, in display order. */
 export function workerSummaryBlocks(text: string): Map<string, string> {

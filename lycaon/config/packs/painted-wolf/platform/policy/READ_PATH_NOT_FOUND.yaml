@@ -8,6 +8,7 @@ when: paintedwolf.operation in ["read", "edit", "write", "replace_lines", "code_
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:read
+x-paintedwolf-families: [peer_shared, path_not_found]
 message: read path does not exist
 what: '{{ tool }} could not open {{ paintedwolf.path }} — path does not exist in the attached folders.'
 cause: The path must name an existing file; directories and out-of-scope paths are rejected separately.

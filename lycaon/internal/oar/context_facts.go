@@ -248,6 +248,11 @@ type RejectionFacts struct {
 	RejectObservation string
 }
 
+// Reject observations the host compares outside the rejection catalog.
+const (
+	RejectObservationCloseoutNoNewEvidence = "closeout_no_new_evidence"
+)
+
 type MCPFacts struct {
 	MCPServerID         string
 	MCPToolName         string

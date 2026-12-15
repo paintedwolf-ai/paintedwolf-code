@@ -248,15 +248,7 @@ components:
         long_running:
           type: boolean
     CodeScanStatus:
-      type: string
-      enum:
-      - pending
-      - running
-      - complete
-      - failed
-      - timed_out
-      - canceled
-      - superseded
+      $ref: ../code-scan-status.generated.yaml#/components/schemas/CodeScanStatus
     ScanCoverageStatus:
       type: string
       description: What absence of findings proves. complete covers the whole tree; bounded covers every file the source generation admitted while a budget left directories unobserved (see source_admission_mode); partial means the engine could not read or parse part of what it was given; unavailable means the run produced no coverage.
@@ -400,7 +392,7 @@ components:
         fix:
           type: string
         severity:
-          type: string
+          $ref: ../scan-guidance-severity.generated.yaml#/components/schemas/ScanGuidanceSeverity
         rule_id:
           type: string
           pattern: '^[a-zA-Z0-9_.:/-]+$'

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
@@ -193,10 +194,11 @@ func encodeChatCompletionRequest(req modelcall.CompletionRequest, p *Provider, s
 		req.Messages = providerwire.SystemPreamble(req.Messages)
 	}
 	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	controls := p.resolveRequestControls(req, model, opts)
+	rules := req.EffectiveCatalogRules()
+	controls := p.resolveRequestControlsWith(rules, req, model, opts)
 	// Cache gates use the resolved wire model id and its catalog facts.
 	req.Model = model
-	proj := providerwire.ProjectPromptCache(req, p.profile.PromptCache, entry.EffectiveCapabilities())
+	proj := providerwire.ProjectPromptCacheWith(rules, req, p.profile.PromptCache, entry.EffectiveCapabilities())
 	wire := Request{
 		Model: model,
 		Messages: ProjectMessages(req.Messages, MessageProjection{
@@ -206,6 +208,8 @@ func encodeChatCompletionRequest(req modelcall.CompletionRequest, p *Provider, s
 			GoogleThoughtSignatures: p.profile.GoogleThoughtSignatures,
 			ProviderID:              p.id,
 			Model:                   model,
+			ModelIDNamespace:        p.profile.ModelIDNamespace,
+			Rules:                   rules,
 			Vision:                  vision,
 			SessionID:               req.Debug.SessionID,
 			PromptCache:             proj,
@@ -256,8 +260,11 @@ type MessageProjection struct {
 	ReasoningWire           providerprofile.ReasoningWireStyle
 	GoogleThoughtSignatures bool
 	// ProviderID and Model gate that echo to reasoning this exact pair produced.
-	ProviderID  string
-	Model       string
+	ProviderID       string
+	Model            string
+	ModelIDNamespace providerkind.ModelIDNamespace
+	// Rules pins one catalog-rules generation across correlated request lookups.
+	Rules       *providerprofile.CatalogRules
 	Vision      bool
 	SessionID   string
 	PromptCache providerwire.PromptCacheProjection
@@ -274,7 +281,7 @@ func ProjectMessages(msgs []api.Message, proj MessageProjection) []Message {
 	if proj.ReasoningWire == providerprofile.ReasoningWireNone {
 		scope = providerwire.ReasoningReplayNone
 	}
-	msgs = providerwire.ProjectReasoning(msgs, proj.ProviderID, proj.Model, scope)
+	msgs = providerwire.ProjectReasoningWith(proj.Rules, msgs, proj.ProviderID, proj.Model, proj.ModelIDNamespace, scope)
 	out := make([]Message, 0, len(msgs))
 	pendingToolCallIDs := make(providerwire.ToolCallPairs)
 	vision := proj.Vision

@@ -10,6 +10,7 @@ import sys
 import zipfile
 
 from ci_policy import github
+from verification_results import GO_EXECUTED_ACTIONS
 
 ARTIFACT = "nightly-timings"
 FILE = "timings.json"
@@ -58,7 +59,7 @@ def test_durations(root):
                 if not isinstance(event, dict):
                     continue
                 name, package = event.get("Test"), event.get("Package")
-                if (event.get("Action") in ("pass", "fail") and isinstance(name, str) and "/" not in name
+                if (event.get("Action") in GO_EXECUTED_ACTIONS and isinstance(name, str) and "/" not in name
                         and isinstance(package, str) and valid_seconds(event.get("Elapsed"))):
                     key = (package, name)
                     tests[key] = max(tests.get(key, 0), event["Elapsed"])

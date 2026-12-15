@@ -11,6 +11,8 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/watchkind"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *StandingEngine) DispatchProjectRuns(ctx context.Context, projectID string) error {
@@ -772,7 +774,7 @@ func sameOptionalCondition(a, b *awaitstore.Condition) bool {
 
 func hasStandingTimer(conds []awaitstore.Condition) bool {
 	for _, c := range conds {
-		if c.Kind == "timer" {
+		if watchkind.Is(c.Kind, watchkind.IsScheduled) {
 			return true
 		}
 	}
@@ -833,7 +835,7 @@ func checkSessionTarget(ctx context.Context, e *StandingEngine, projectID, sessi
 	if err != nil || pid != strings.TrimSpace(projectID) {
 		return false, false, err
 	}
-	return true, status == "busy" || status == "preparing", nil
+	return true, api.SessionStatus(status).IsWorking(), nil
 }
 
 func lookupProjectDefaults(ctx context.Context, e *StandingEngine, projectID string) (string, string, string, Authority) {
