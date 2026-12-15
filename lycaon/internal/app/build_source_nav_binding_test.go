@@ -37,37 +37,56 @@ type heldCallFile struct {
 	entered, release chan struct{}
 	once             sync.Once
 	foreground       atomic.Bool
-	reads            atomic.Int64
+	mu               sync.Mutex
+	reads            map[string]int
 }
 
 func (g *heldCallFile) SnapshotManifest(ctx context.Context, root, view string) (navcapture.CaptureManifest, bool) {
 	m, ok := g.workspaceManifestProvider.SnapshotManifest(ctx, root, view)
 	for i, file := range m.Files {
-		if file.Path == "calls.py" {
-			m.Files[i].ReadBytes = func(ctx context.Context) ([]byte, error) {
+		m.Files[i].ReadBytes = func(ctx context.Context) ([]byte, error) {
+			g.mu.Lock()
+			g.reads[file.Path]++
+			g.mu.Unlock()
+			if file.Path == "calls.py" {
 				// Never gate the caller that must release this reader.
 				if guidance.AdvisoryDeliveryMetaFromContext(ctx).OccurrenceKey != "" {
 					g.foreground.Store(true)
 					return nil, context.Canceled
 				}
-				g.reads.Add(1)
 				g.once.Do(func() { close(g.entered) })
 				select {
 				case <-ctx.Done():
 					return nil, ctx.Err()
 				case <-g.release:
-					return file.ReadBytes(ctx)
 				}
 			}
+			return file.ReadBytes(ctx)
+		}
+		if file.Path == "calls.py" {
 			// Hold the first background read, even if enumeration order
 			// changes. The second foreground lookup must still see the
 			// entire cold batch, never join a blocked single-file flight.
 			m.Files[0], m.Files[i] = m.Files[i], m.Files[0]
-			break
 		}
 	}
 	return m, ok
 }
+
+func (g *heldCallFile) assertReads(t *testing.T, files, passes int) {
+	t.Helper()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.reads) != files {
+		t.Fatalf("read %d paths, expected %d", len(g.reads), files)
+	}
+	for path, n := range g.reads {
+		if n != passes || !strings.HasSuffix(path, ".py") {
+			t.Fatalf("unexpected read work %s=%d, wanted %d reads per eligible file", path, n, passes)
+		}
+	}
+}
+
 func checkBindingOrder(t *testing.T, first string, aliasOnly bool) {
 	f, proj, root, _, sess, pf, getLast := setupEndToEndSourceNavFixture(t)
 	dataDir := t.TempDir()
@@ -112,7 +131,7 @@ func checkBindingOrder(t *testing.T, first string, aliasOnly bool) {
 	}
 	views.SetReachAuthorizer(provider.authorizeReach)
 	publisher := outputReachPublisher{dataDir: dataDir, outputViews: views, screenText: func(_ context.Context, _, s string) (string, error) { return s, nil }}
-	gate := &heldCallFile{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
+	gate := &heldCallFile{reads: make(map[string]int), workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(gate.release) })
 	defer release()
 	svc := functionalNavigation(t, cat.Captures, gate, publisher)
@@ -174,9 +193,12 @@ func checkBindingOrder(t *testing.T, first string, aliasOnly bool) {
 	}
 	other := deliver(second)
 	staged := deliver("delayed")
-	// Settlement schedules an asynchronous subscription. Keep the tail
-	// blocked until both selectors are actually sharing this build.
-	testutil.WaitFor(t, "second selector to join", func() bool { return cat.Captures.Stats().BackgroundJoins == 1 })
+	// Settle queues the follower asynchronously. Keep the first build open
+	// until both consumers have attached to the same snapshot.
+	testutil.WaitFor(t, "attach both delivery subscribers", func() bool {
+		stats := cat.Captures.Stats()
+		return stats.BackgroundJoins > 0 || stats.BackgroundBuilds > 1
+	})
 	release()
 	for _, ptr := range []string{pointer, other} {
 		assertBindingGeneration(t, waitBoundSelector(t, tc, ptr), aliasOnly)
@@ -187,9 +209,7 @@ func checkBindingOrder(t *testing.T, first string, aliasOnly bool) {
 	}
 	svc.Settle(delayed, true, true)
 	assertBindingGeneration(t, waitBoundSelector(t, tc, staged), aliasOnly)
-	if reads := gate.reads.Load(); reads != 1 {
-		t.Fatalf("delayed settlement repeated disk reads: %d", reads)
-	}
+	gate.assertReads(t, files, 1)
 	assertBindingGeneration(t, waitBoundSelector(t, tc, deliver("warm")), aliasOnly)
 	if first == "write" && !aliasOnly {
 		body := waitBoundSelector(t, tc, deliver("normalized"))
@@ -197,7 +217,8 @@ func checkBindingOrder(t *testing.T, first string, aliasOnly bool) {
 			t.Fatalf("different file encoding cannot prove graph edges: %s", body)
 		}
 	}
-	if stats := cat.Captures.Stats(); stats.Parses != files || stats.BackgroundBuilds != 1 {
+	gate.assertReads(t, files, 1)
+	if stats := cat.Captures.Stats(); stats.Parses != files || stats.BackgroundBuilds != 1 || stats.BackgroundJoins != 1 {
 		t.Fatalf("repeated caller capture: %+v", stats)
 	}
 	if aliasOnly {
@@ -206,6 +227,7 @@ func checkBindingOrder(t *testing.T, first string, aliasOnly bool) {
 		// authorized occurrence even though its spelling lookup returns zero.
 		cat.Captures.ClearBindings(sess.ID)
 		assertBindingGeneration(t, waitBoundSelector(t, tc, deliver("recover")), true)
+		gate.assertReads(t, files, 2)
 		if st := cat.Captures.Stats(); st.BackgroundBuilds != 2 || st.Parses != 2*files {
 			t.Fatalf("unexpected rebind work %+v", st)
 		}
