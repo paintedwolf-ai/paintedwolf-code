@@ -45,14 +45,18 @@ func (l *lease) Validate(context.Context) error {
 }
 
 type countedParser struct {
-	gate  chan struct{}
-	calls atomic.Int64
+	gate             chan struct{}
+	noninterruptible bool
+	calls            atomic.Int64
 }
 
 func (*countedParser) Version() string { return "test" }
 func (p *countedParser) Parse(ctx context.Context, _ File, b []byte) (Syntax, error) {
 	p.calls.Add(1)
 	if p.gate != nil {
+		if p.noninterruptible {
+			ctx = context.WithoutCancel(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return Syntax{}, ctx.Err()
@@ -283,29 +287,51 @@ func TestCloseRetiresEveryRootAndChargesOutstandingPins(t *testing.T) {
 }
 
 func TestFinalWaiterReturnsOnlyAfterCancellationCleanup(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		host := &heldBudget{}
-		c := NewCacheWithBudget(host)
-		p := &countedParser{gate: make(chan struct{})}
-		v := fixture(map[string]string{"a.py": "pass"})
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		finished := make(chan int64, 1)
-		go func() {
-			s := NewSourceWithBudget(c, v, p, c.memory.external)
-			_, err := s.Load(ctx, []string{"calls"})
-			if !errors.Is(err, context.Canceled) {
-				t.Errorf("cancellation: %v", err)
-			}
-			s.Close()
-			finished <- host.bytes.Load()
-		}()
-		synctest.Wait()
-		cancel()
-		if n := <-finished; n != 0 || p.calls.Load() != 1 {
-			t.Fatalf("unreleased parser charge: %d stats=%+v", n, c.Stats())
+	for _, count := range []int{1, 65} {
+		for _, tail := range []bool{false, true} {
+			t.Run(fmt.Sprintf("files=%d/noninterruptible=%t", count, tail), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					host := &heldBudget{}
+					c := NewCacheWithBudget(host)
+					defer c.Close()
+					p := &countedParser{gate: make(chan struct{}), noninterruptible: tail}
+					files := make(map[string]string, count)
+					for i := range count {
+						files[fmt.Sprintf("mod%d.py", i)] = "pass"
+					}
+					v := fixture(files)
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					finished := make(chan error, 1)
+					go func() {
+						s := NewSourceWithBudget(c, v, p, host)
+						_, err := s.LoadCallee(ctx, []string{"calls"}, "mod0.f")
+						s.Close()
+						finished <- err
+					}()
+					synctest.Wait()
+					admitted := int64(min(count, 4))
+					charged := host.bytes.Load()
+					if p.calls.Load() != admitted || v.reads.Load() != admitted || charged <= 0 || c.Stats().Bytes != charged {
+						t.Errorf("blocked work: reads=%d parses=%d charged=%d stats=%+v", v.reads.Load(), p.calls.Load(), charged, c.Stats())
+					}
+					cancel()
+					synctest.Wait()
+					if tail && (len(finished) != 0 || host.bytes.Load() == 0) {
+						t.Error("source released while noninterruptible parser still running")
+					}
+					close(p.gate)
+					if err := <-finished; !errors.Is(err, context.Canceled) {
+						t.Fatalf("cancellation: %v", err)
+					}
+					stats := c.Stats()
+					if p.calls.Load() != admitted || v.reads.Load() != admitted || host.bytes.Load() != 0 || stats.Bytes != 0 || stats.HighWater < charged || stats.HighWater > rootCapacity || stats.ModuleMisses != 0 {
+						t.Fatalf("work after cancellation: reads=%d parses=%d charged=%d stats=%+v", v.reads.Load(), p.calls.Load(), host.bytes.Load(), stats)
+					}
+				})
+			})
 		}
-	})
+	}
 }
 
 type refusedParser struct{ calls atomic.Int64 }
