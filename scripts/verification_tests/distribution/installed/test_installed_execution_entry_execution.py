@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from linux_release import installed_evidence as evidence
 from linux_release.campaign import execution
+from linux_release.hosted import plan
 
 
 class InstalledExecutionInputTests(unittest.TestCase):
@@ -42,6 +43,99 @@ class InstalledExecutionInputTests(unittest.TestCase):
         with patch.object(execution.subprocess, 'run', side_effect=dirty):
             with self.assertRaises(ValueError):
                 execution.current_tree(Path('/repo'))
+
+    def _init_controller_repo(self, root: Path) -> tuple[str, str]:
+        tracked = (
+            'scripts/linux_release/campaign/execution.py',
+            'packaging/linux/payload.json',
+            'packaging/linux/support-matrix.json',
+            'docs/schemas/events/session-status.generated.json',
+            'docs/openapi/components/schemas/session/tool-results.yaml',
+            'packaging/release-platforms.json',
+            'Taskfile.yml',
+            'scripts/verification-plan.json',
+            '.github/workflows/linux-installed.yml',
+            'README.md',
+        )
+
+        def git(*arguments: str) -> str:
+            result = subprocess.run(['git', '-C', str(root), *arguments],
+                                    capture_output=True, text=True, check=True)
+            return result.stdout.strip()
+
+        git('init')
+        git('config', 'user.name', 'Test Author')
+        git('config', 'user.email', 'test@example.com')
+        for relative in tracked:
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f'initial:{relative}\n', encoding='utf-8')
+        git('add', '--', *tracked)
+        git('-c', 'commit.gpgsign=false', 'commit', '-m', 'Initial controller inputs')
+        return git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
+
+    def test_real_git_mutations_guard_shared_inputs_and_preserve_hosted_only_workflows(self):
+        self.assertEqual(plan.HOSTED_CONTROLLER_INPUTS, (*execution.CONTROLLER_INPUTS, '.github/workflows'))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            commit, tree = self._init_controller_repo(root)
+            self.assertEqual(execution.current_tree(root), evidence.source(tree))
+            self.assertEqual(plan.observed_controller(root), (commit, tree))
+
+            (root / 'README.md').write_text('unrelated tracked edit\n', encoding='utf-8')
+            (root / 'scratch.txt').write_text('unrelated untracked file\n', encoding='utf-8')
+            self.assertEqual(execution.current_tree(root), evidence.source(tree))
+            self.assertEqual(plan.observed_controller(root), (commit, tree))
+            subprocess.run(['git', '-C', str(root), 'checkout', '--', 'README.md'], check=True)
+            (root / 'scratch.txt').unlink()
+
+            for relative in (
+                'packaging/linux/payload.json',
+                'docs/schemas/events/session-status.generated.json',
+                'docs/openapi/components/schemas/session/tool-results.yaml',
+                'packaging/linux/support-matrix.json',
+                'packaging/release-platforms.json',
+                'Taskfile.yml',
+                'scripts/verification-plan.json',
+                'scripts/linux_release/campaign/execution.py',
+            ):
+                with self.subTest(dirty_tracked=relative):
+                    (root / relative).write_text('mutated\n', encoding='utf-8')
+                    with self.assertRaises(ValueError):
+                        execution.current_tree(root)
+                    with self.assertRaises(ValueError):
+                        plan.observed_controller(root)
+                    subprocess.run(['git', '-C', str(root), 'checkout', '--', relative], check=True)
+                    self.assertEqual(execution.current_tree(root), evidence.source(tree))
+                    self.assertEqual(plan.observed_controller(root), (commit, tree))
+
+            untracked_runtime = root / 'packaging/linux/untracked/extra.json'
+            untracked_runtime.parent.mkdir(parents=True, exist_ok=True)
+            untracked_runtime.write_text('{}\n', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                execution.current_tree(root)
+            with self.assertRaises(ValueError):
+                plan.observed_controller(root)
+            untracked_runtime.unlink()
+            untracked_runtime.parent.rmdir()
+            self.assertEqual(execution.current_tree(root), evidence.source(tree))
+            self.assertEqual(plan.observed_controller(root), (commit, tree))
+
+            workflow = root / '.github/workflows/linux-installed.yml'
+            workflow.write_text('mutated workflow\n', encoding='utf-8')
+            self.assertEqual(execution.current_tree(root), evidence.source(tree))
+            with self.assertRaises(ValueError):
+                plan.observed_controller(root)
+            subprocess.run(['git', '-C', str(root), 'checkout', '--', '.github/workflows/linux-installed.yml'],
+                           check=True)
+
+            untracked_workflow = root / '.github/workflows/extra.yml'
+            untracked_workflow.write_text('name: extra\n', encoding='utf-8')
+            self.assertEqual(execution.current_tree(root), evidence.source(tree))
+            with self.assertRaises(ValueError):
+                plan.observed_controller(root)
+            untracked_workflow.unlink()
+            self.assertEqual(plan.observed_controller(root), (commit, tree))
 
 
 class InstalledExecutionEntryTests(unittest.TestCase):
