@@ -12,6 +12,7 @@ import (
 func TestSingleDestructiveRetry(t *testing.T) {
 	r := roots(root("one", "A"))
 	d := workspace.NewDirectory(filepath.Join(t.TempDir(), "private"), nil)
+	t.Cleanup(func() { testutil.FailErr(t, "close approval directory", d.Close()) })
 	ctx := t.Context()
 	capture := func() *workspace.Frame {
 		f, err := d.Capture(ctx, r, r.Scope)
@@ -70,6 +71,15 @@ func TestSingleDestructiveRetry(t *testing.T) {
 	f = capture()
 	if admit() == nil {
 		t.Fatal("old grant survived revocation")
+	}
+	pending, err = f.PendingWrites(ctx, e, 3, nil)
+	if err != nil || len(pending) != 1 {
+		t.Fatal(pending, err)
+	}
+	testutil.FailErr(t, "retire pending write", d.Retire())
+	c = pending[0]
+	if _, err := f.DecideWrite(ctx, e, 3, c.ID, c.Digest, true, nil); err == nil {
+		t.Fatal("granted pending write after authority retired")
 	}
 }
 
