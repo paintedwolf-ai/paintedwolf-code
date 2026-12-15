@@ -13,15 +13,16 @@ import (
 )
 
 type writeCandidate struct {
-	rank          int // 0=removed, 1=signature_changed, 2=body_changed, 3=created
-	rootID        string
-	viewID        string
-	path          string
-	lang          string
-	earliestLine  int
-	changes       []repomap.CallableChange
-	changedNames  []string
-	primaryChange repomap.CallableChange
+	rank                  int // 0=removed, 1=signature_changed, 2=body_changed, 3=created
+	rootID                string
+	viewID                string
+	path                  string
+	lang                  string
+	earliestLine          int
+	changes               []repomap.CallableChange
+	changedNames          []string
+	remainingDeclarations map[string]int
+	primaryChange         repomap.CallableChange
 }
 
 type collapsedWrite struct {
@@ -138,12 +139,14 @@ func analyzeCommittedWrite(ctx context.Context, w guidance.SourceNavCommittedWri
 	}
 
 	var afterCallables []repomap.CallableFact
+	var afterDefinitions []repomap.DefinitionSpan
 	if !w.AfterAbsent && len(w.AfterBytes) > 0 {
 		afterOut := repomap.TagsFromBytes(ctx, w.Path, w.AfterBytes)
 		if afterOut.Failure != nil {
 			return writeCandidate{}, false
 		}
 		afterCallables = afterOut.Callables
+		afterDefinitions = afterOut.Definitions
 	}
 
 	changes := repomap.DiffCallables(lang, beforeCallables, afterCallables)
@@ -171,16 +174,26 @@ func analyzeCommittedWrite(ctx context.Context, w guidance.SourceNavCommittedWri
 		return writeCandidate{}, false
 	}
 
+	// Count only the committed revision. A removed or renamed declaration
+	// contributes no stale ambiguity even when the manifest still has old bytes.
+	remaining := make(map[string]int, len(names))
+	for _, def := range afterDefinitions {
+		norm := filekind.NormalizeIdentifier(lang, def.Name)
+		if _, wanted := seen[norm]; wanted {
+			remaining[norm]++
+		}
+	}
 	return writeCandidate{
-		rank:          changeKindRank(changes[0].Kind),
-		rootID:        w.RootID,
-		viewID:        w.ViewID,
-		path:          w.Path,
-		lang:          lang,
-		earliestLine:  earliest,
-		changes:       changes,
-		changedNames:  names,
-		primaryChange: changes[0],
+		remainingDeclarations: remaining,
+		rank:                  changeKindRank(changes[0].Kind),
+		rootID:                w.RootID,
+		viewID:                w.ViewID,
+		path:                  w.Path,
+		lang:                  lang,
+		earliestLine:          earliest,
+		changes:               changes,
+		changedNames:          names,
+		primaryChange:         changes[0],
 	}, true
 }
 
@@ -244,15 +257,16 @@ func buildWriteCallsNote(
 		return Note{}, false
 	}
 	req := navcapture.ReachRequest{
-		Manifest:       manifest,
-		Language:       cand.lang,
-		TargetNames:    cand.changedNames,
-		Role:           navcapture.ReachRoleCall,
-		ExcludeRootID:  cand.rootID,
-		ExcludePath:    cand.path,
-		MaxParseFiles:  defaultForegroundMaxParseFiles,
-		AllowPrefilter: true,
-		Analyzer:       repomapCaptureAnalyzer,
+		Manifest:             manifest,
+		Language:             cand.lang,
+		TargetNames:          cand.changedNames,
+		Role:                 navcapture.ReachRoleCall,
+		ExcludeRootID:        cand.rootID,
+		ExcludePath:          cand.path,
+		ExcludedDeclarations: cand.remainingDeclarations,
+		MaxParseFiles:        defaultForegroundMaxParseFiles,
+		AllowPrefilter:       true,
+		Analyzer:             repomapCaptureAnalyzer,
 	}
 	res := captures.LookupReach(evalCtx, req)
 	if parentCtx.Err() != nil {

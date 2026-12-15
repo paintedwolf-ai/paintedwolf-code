@@ -158,6 +158,9 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 		done:           make(chan struct{}),
 	}
 
+	req.addExcludedDeclarations(sub.visibleDecls, sub.normTargets)
+	sub.req.ExcludedDeclarations = nil
+
 	idx.mu.Lock()
 	invalidationGen := idx.scopeInvalidationGens[req.Manifest.ScopeID]
 	build := idx.builds[key]

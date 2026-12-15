@@ -713,6 +713,12 @@ func extractDeclaredCallablesAndUnits(ctx context.Context, in areaReadInput, lan
 		Revision: in.revision,
 		Units:    units,
 	}
+	parsed.DeclarationCounts = make(map[string]int, len(out.Definitions))
+	for _, def := range out.Definitions {
+		if name := filekind.NormalizeIdentifier(lang, def.Name); name != "" {
+			parsed.DeclarationCounts[name]++
+		}
+	}
 	if len(out.Callables) == 0 {
 		return nil, parsed
 	}

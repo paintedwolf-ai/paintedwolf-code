@@ -99,6 +99,37 @@ func (c *areaCandidate) addObservation(ar guidance.SourceNavAreaRead) {
 	}
 }
 
+// declarationCounts counts each delivered file once regardless of overlapping
+// windows. Reuse the authorized parse for multiple declarations in one file.
+// The candidate already restricts the reads to one root, view and directory.
+func (c *areaCandidate) declarationCounts(obs *guidance.SourceNavObservation) map[string]int {
+	counts := make(map[string]int, len(c.seenCallables))
+	seen := make(map[string]bool)
+	for i := len(obs.AreaReads) - 1; i >= 0; i-- {
+		ar := obs.AreaReads[i]
+		if ar.Generated || ar.RootID != c.key.rootID || ar.ViewID != c.key.viewID || strings.TrimSuffix(filepath.ToSlash(ar.Dir), "/") != c.key.dir || !strings.EqualFold(ar.Language, c.language) || seen[ar.Path] {
+			continue
+		}
+		if ar.ObservedLines <= 0 && (ar.FirstLine <= 0 || ar.LastLine < ar.FirstLine) {
+			continue
+		}
+		seen[ar.Path] = true
+		_, parsed, _ := obs.LookupReadCache(ar.RootID, ar.ViewID, ar.Path, ar.Revision)
+		if parsed != nil && parsed.DeclarationCounts != nil {
+			for name, n := range parsed.DeclarationCounts {
+				if _, wanted := c.seenCallables[name]; wanted {
+					counts[name] += n
+				}
+			}
+			continue
+		}
+		for _, name := range ar.DeclaredCallables {
+			counts[filekind.NormalizeIdentifier(c.language, name)]++
+		}
+	}
+	return counts
+}
+
 func (c *areaCandidate) finalizeObservedLines() {
 	total := c.unrangedLines
 	for _, spans := range c.fileSpans {
@@ -172,15 +203,16 @@ func evaluateAreaContext(
 	if captures != nil && manifests != nil && len(best.declaredCallables) > 0 && filekind.IsCallableLanguage(best.language) {
 		if manifest, ok := manifests.SnapshotManifest(evalCtx, best.key.rootID, best.key.viewID); ok && evalCtx.Err() == nil {
 			req := navcapture.ReachRequest{
-				Manifest:       manifest,
-				Language:       best.language,
-				TargetNames:    best.declaredCallables,
-				Role:           navcapture.ReachRoleCall,
-				ExcludeRootID:  best.key.rootID,
-				ExcludeSubtree: best.key.dir,
-				MaxParseFiles:  defaultForegroundMaxParseFiles,
-				AllowPrefilter: true,
-				Analyzer:       repomapCaptureAnalyzer,
+				Manifest:             manifest,
+				Language:             best.language,
+				TargetNames:          best.declaredCallables,
+				Role:                 navcapture.ReachRoleCall,
+				ExcludeRootID:        best.key.rootID,
+				ExcludeSubtree:       best.key.dir,
+				ExcludedDeclarations: best.declarationCounts(&in.Observation),
+				MaxParseFiles:        defaultForegroundMaxParseFiles,
+				AllowPrefilter:       true,
+				Analyzer:             repomapCaptureAnalyzer,
 			}
 			reachRes = captures.LookupReach(evalCtx, req)
 			hasReach = true
@@ -280,6 +312,9 @@ func formatAreaContextSummary(cand *areaCandidate, reach navcapture.ReachResult,
 			scope := "complete"
 			if !reach.Coverage.Complete {
 				scope = "partial"
+			}
+			if reach.Ambiguity.Ambiguous {
+				scope += ", same-name calls across possible declarations"
 			}
 			reachText = fmt.Sprintf("%d external call %s (%s)",
 				reach.DistinctFiles, pluralWord(reach.DistinctFiles, "file", "files"), scope)

@@ -57,10 +57,13 @@ type ReachRequest struct {
 	ExcludeRootID  string
 	ExcludePath    string
 	ExcludeSubtree string
-	MaxFileBytes   int64
-	MaxParseFiles  int
-	AllowPrefilter bool
-	Analyzer       CaptureAnalyzer
+	// ExcludedDeclarations counts normalized names in authorized, already parsed
+	// exclusions. These contribute to ambiguity, never call rows or cache keys.
+	ExcludedDeclarations map[string]int
+	MaxFileBytes         int64
+	MaxParseFiles        int
+	AllowPrefilter       bool
+	Analyzer             CaptureAnalyzer
 }
 
 // ReachRow is one confirmed syntactic match in a pinned snapshot.
@@ -147,6 +150,7 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 	prefilterReq := buildPrefilterRequirement(req.Language, req.TargetNames)
 
 	acc := newReachAccumulator(role, normTargets)
+	req.addExcludedDeclarations(acc.visibleDecls, normTargets)
 	var partialReason string
 
 	if !req.Manifest.Enumerated {
@@ -533,6 +537,17 @@ func classifyCaptureError(err error) string {
 		return "size_cap"
 	default:
 		return "missing_pin"
+	}
+}
+
+func (req ReachRequest) addExcludedDeclarations(counts map[string]int, targets map[string]string) {
+	if (req.ExcludePath == "" && req.ExcludeSubtree == "") || (req.Role != "" && req.Role != ReachRoleCall) {
+		return
+	}
+	for name, count := range req.ExcludedDeclarations {
+		if _, ok := targets[name]; ok && count > 0 {
+			counts[name] = count
+		}
 	}
 }
 

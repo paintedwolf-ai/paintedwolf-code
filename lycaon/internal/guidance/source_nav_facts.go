@@ -19,11 +19,12 @@ type SourceNavStructuralUnit struct {
 // SourceNavParsedUnits binds a successful per-invocation parse to the exact
 // authorized (RootID, ViewID, Path, Revision) identity it came from.
 type SourceNavParsedUnits struct {
-	RootID   string
-	ViewID   string
-	Path     string
-	Revision string
-	Units    []SourceNavStructuralUnit
+	RootID            string
+	ViewID            string
+	Path              string
+	Revision          string
+	Units             []SourceNavStructuralUnit
+	DeclarationCounts map[string]int
 }
 
 // SourceNavReadWindow describes one exact contiguous source slice delivered to

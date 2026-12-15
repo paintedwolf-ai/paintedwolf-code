@@ -1,0 +1,75 @@
+package sourcenav_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
+	"github.com/lycaon/lycaon/internal/sourcenav"
+)
+
+func TestCommittedDeclarationAmbiguityUsesFinalRevision(t *testing.T) {
+	warmGoGrammar(t)
+	const original = "package local\nfunc Run(){Run()}\n"
+	const edited = "package local\nfunc Run(){Run();Run()}\n"
+	const renamed = "package local\nfunc Renamed(){Run()}\n"
+	for _, tc := range []struct {
+		name, before, after string
+		ambiguous           bool
+	}{
+		{"create", "", original, true},
+		{"body", original, edited, true},
+		{"rename", original, renamed, false},
+		{"delete", original, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "overlay", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
+				{RootID: "a", Path: "pkg/source.go", OverlayBytes: []byte(original)},
+				{RootID: "b", Path: "pkg/source.go", OverlayBytes: []byte("package other\nfunc Run(){}\n")},
+				{RootID: "a", Path: "caller/use.go", OverlayBytes: []byte("package user\nfunc Use(){Run()}\n")},
+			}}
+			pub := &stubPublisher{pointer: "@output/reach/result.txt", ok: true}
+			svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
+			defer svc.ClearSession("session")
+			note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
+				SessionID: "session", TurnID: "turn", CallerID: "coordinator",
+				Observation: guidance.SourceNavObservation{Writes: []guidance.SourceNavCommittedWrite{{
+					Path: "pkg/source.go", RootID: "a", ViewID: "overlay", BeforeRevision: "before", AfterRevision: "after",
+					BeforeAbsent: tc.before == "", AfterAbsent: tc.after == "", BeforeBytes: []byte(tc.before), AfterBytes: []byte(tc.after),
+				}}},
+			})
+			if !ok || !note.CoverageComplete || note.DistinctFiles != 1 || note.DistinctSites != 1 || note.Ambiguous != tc.ambiguous {
+				t.Fatalf("unexpected call selection: %+v", note)
+			}
+			if len(pub.bodies) != 1 || !strings.Contains(pub.bodies[0], "caller/use.go") || strings.Contains(pub.bodies[0], "pkg/source.go:") || strings.Contains(note.Summary, "caller/use.go") == tc.ambiguous {
+				t.Fatalf("summary=%q lists=%q", note.Summary, pub.bodies)
+			}
+		})
+	}
+}
+
+func TestAreaDeclarationCountsAreBoundToOneRevisionAndView(t *testing.T) {
+	warmGoGrammar(t)
+	manifest := navcapture.CaptureManifest{ScopeID: "project", RootID: "a", ViewID: "primary", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{
+		{RootID: "a", Path: "pkg/nested/local.go", OverlayBytes: []byte("package local\nfunc Use(){Run()}\n")},
+		{RootID: "b", Path: "pkg/nested/other.go", OverlayBytes: []byte("package other\nfunc Call(){Run()}\n")},
+	}}
+	for _, count := range []int{1, 2} {
+		read := guidance.SourceNavAreaRead{RootID: "a", ViewID: "primary", Path: "pkg/source.go", Revision: "v2", Dir: "pkg", FirstLine: 2, LastLine: 4, Language: "go", DeclaredCallables: []string{"Run"}}
+		old := read
+		old.Revision = "v1"
+		obs := guidance.SourceNavObservation{AreaReads: []guidance.SourceNavAreaRead{old, read, read}}
+		for _, key := range [][3]string{{"a", "primary", "v1"}, {"a", "overlay", "v2"}, {"b", "primary", "v2"}} {
+			obs.StoreReadCache(key[0], key[1], read.Path, key[2], nil, &guidance.SourceNavParsedUnits{DeclarationCounts: map[string]int{"Run": 8}})
+		}
+		obs.StoreReadCache("a", "primary", read.Path, "v2", nil, &guidance.SourceNavParsedUnits{DeclarationCounts: map[string]int{"Run": count}})
+		pub := &stubPublisher{pointer: "@output/reach/area.txt", ok: true}
+		svc := sourcenav.NewService(navcapture.NewCaptureIndex(nil, nil, 32, 1<<20), stubManifests{manifest: manifest, ok: true}, pub)
+		note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{SessionID: "session", TurnID: "turn", CallerID: "coordinator", Observation: obs})
+		svc.ClearSession("session")
+		if !ok || !note.CoverageComplete || note.DistinctSites != 1 || note.Ambiguous != (count > 1) || len(pub.bodies) != 1 || !strings.Contains(pub.bodies[0], "other.go") || strings.Contains(pub.bodies[0], "local.go") {
+			t.Fatalf("declarations=%d note=%+v bodies=%q", count, note, pub.bodies)
+		}
+	}
+}

@@ -130,6 +130,29 @@ func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
 			res.DistinctFiles, res.DistinctSites, res.Rows)
 	}
 
+	// Each bounded subscriber carries only its own excluded declarations.
+	req := navcapture.ReachRequest{
+		Manifest: manifest, Language: "typescript", TargetNames: []string{"render"},
+		ExcludeRootID: "r1", ExcludePath: "src/lib.ts", Analyzer: outlineCaptureAnalyzer,
+		ExcludedDeclarations: map[string]int{"render": 1, "unrelated": 5},
+	}
+	present := cat.Captures.StartPreparation(t.Context(), req)
+	defer present.Unsubscribe()
+	delete(req.ExcludedDeclarations, "render")
+	removed := cat.Captures.StartPreparation(t.Context(), req)
+	defer removed.Unsubscribe()
+	for sub, want := range map[*navcapture.ReachPreparation]int{present: 2, removed: 1} {
+		select {
+		case <-sub.Done():
+		case <-time.After(5 * time.Second):
+			t.Fatal("preparation timed out")
+		}
+		got := sub.Snapshot()
+		if !got.Coverage.Complete || got.DistinctSites != 2 || got.Ambiguity.VisibleDeclarations["render"] != want || got.Ambiguity.Ambiguous != (want > 1) || len(got.Ambiguity.VisibleDeclarations) != 1 {
+			t.Fatalf("excluded declarations crossed subscriber boundary (want %d): %+v", want, got)
+		}
+	}
+
 	// Same-name ambiguity: include src/lib.ts as well so both render declarations are visible.
 	resAll := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest:    manifest,
