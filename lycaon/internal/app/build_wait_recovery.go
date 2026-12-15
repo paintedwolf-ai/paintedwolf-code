@@ -23,6 +23,14 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 	var outputViews *outputviews.Manager
 	if b.storage.Database != nil && b.storage.Directory != "" {
 		outputViews = outputviews.New(b.storage.Database, b.storage.Directory, outputviews.DefaultMaxSessionOutputBytes)
+		var manifests workspaceManifestProvider
+		if b.sessions != nil && b.sessions.Manager != nil && b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil && b.sessions.Manager.Workspace != nil {
+			manifests = workspaceManifestProvider{
+				getSession: b.storage.Sessions.Sessions.Get,
+				getRoots:   b.sessions.Manager.Workspace.Roots,
+			}
+		}
+		outputViews.SetReachAuthorizer(manifests.authorizeReach)
 		if b.sessions != nil && b.sessions.Manager != nil {
 			if b.sessions.Manager.ToolContext != nil {
 				b.sessions.Manager.ToolContext.SetOutputViews(outputViews)
@@ -49,14 +57,6 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 					ScreenText:             screenText,
 				})
 				if b.sessions.Manager.ToolPolicy != nil {
-					var manifests workspaceManifestProvider
-					if b.storage.Sessions != nil && b.storage.Sessions.Sessions != nil && b.sessions.Manager.Workspace != nil {
-						manifests = workspaceManifestProvider{
-							getSession: b.storage.Sessions.Sessions.Get,
-							getRoots:   b.sessions.Manager.Workspace.Roots,
-						}
-					}
-					outputViews.SetReachAuthorizer(manifests.authorizeReach)
 					publisher := outputReachPublisher{
 						dataDir:     b.storage.Directory,
 						outputViews: outputViews,
