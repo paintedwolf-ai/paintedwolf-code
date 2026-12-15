@@ -136,7 +136,7 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 		s.responses.Fail(w, wire.ApiErrorCodeCommandUnavailable, "the command's operation graph cannot be resolved")
 		return
 	}
-	if contribution.InvocationScopeFor(resolved.Action.Kind) != scope.route {
+	if api.ContributionInvocationScope(contribution.InvocationScopeFor(contribution.ActionKind(resolved.Action.Kind))) != scope.route {
 		s.responses.Fail(w, wire.ApiErrorCodeInvocationScopeMismatch,
 			"action kind "+string(resolved.Action.Kind)+" does not invoke on this route")
 		return
