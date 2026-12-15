@@ -10,22 +10,21 @@ import (
 )
 
 type document struct {
-	receivers     map[string]bool
-	pyWrites      map[symbol]bool
-	py            pythonModule
-	ambiguousFlow map[int]bool
-	directProof   bool
-	reexports     map[symbol]imported
-	packageName   string
-	aliases       map[string]string
-	unit          *unit
-	components    map[symbol][]binding
-	signals       map[symbol][]int
-	analysis      *analysis
-	provider      descriptor
-	module        string
-	ids           []string
-	owner         []int
+	receivers   map[string]bool
+	pyWrites    map[symbol]bool
+	py          pythonModule
+	directProof bool
+	reexports   map[symbol]imported
+	packageName string
+	aliases     map[string]string
+	unit        *unit
+	components  map[symbol][]binding
+	signals     map[symbol][]int
+	analysis    *analysis
+	provider    descriptor
+	module      string
+	ids         []string
+	owner       []int
 
 	flowRemaining      int
 	candidateRemaining int

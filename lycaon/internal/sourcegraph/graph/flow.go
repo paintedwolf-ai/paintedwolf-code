@@ -140,7 +140,8 @@ func (d *document) connect(i int, b binding, args []int) {
 	}
 }
 
-func (d *document) flow(i int) {
+func (pass *flowPass) flow(i int) {
+	d := pass.doc
 	n := d.unit.nodes[i]
 	if n.Parent < 0 {
 		return
@@ -155,7 +156,7 @@ func (d *document) flow(i int) {
 		from, to := d.unit.field(i, "right", "value"), d.unit.field(i, "left", "name", "pattern")
 		if from >= 0 && to >= 0 {
 			d.edge(from, to, "value", "proven")
-			if b, _ := d.versionChoice(to); b.arm > 0 {
+			if b, _ := pass.versionChoice(to); b.arm > 0 {
 				if cond := d.unit.field(b.condition, "condition"); cond > 0 {
 					d.edge(cond, to, "control", "possible")
 				}
@@ -187,7 +188,7 @@ func (d *document) flow(i int) {
 	if parent := d.unit.nodes[n.Parent]; assignment(parent.Kind) && has("left pattern", n.Field) {
 		return
 	}
-	d.reaches(i, d.unit.name(i))
+	pass.reaches(i, d.unit.name(i))
 }
 
 // Calls with many possible returns and branch joins can otherwise form a
