@@ -542,7 +542,10 @@ func resolveCoordinatorSeed(
 	folderless []string,
 	planCache map[string]toolsurface.Plan,
 ) (CoordinatorState, error) {
-	roots, activeRootID, hasGit, anyGit := buildRootsForTopology(seed.roots)
+	roots, activeRootID, hasGit, anyGit, err := buildRootsForTopology(seed.roots)
+	if err != nil {
+		return CoordinatorState{}, err
+	}
 	scratch := buildTempPath(seed.temp)
 	allowlist := slices.Clone(overlay.SpawnAllowlist)
 	// A bound run's roster is the one its manifest declares (SessionPolicy.RosterFor).
