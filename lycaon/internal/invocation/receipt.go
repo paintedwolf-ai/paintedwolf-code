@@ -385,7 +385,7 @@ func (r *SQLRecorder) InterruptRunningSession(ctx context.Context, sessionID str
 
 // ReceiptVerifyOrigin returns the recorded tool_name and tamper-proof
 // args_digest for one invocation receipt scoped to sessionID.
-func (r *SQLRecorder) ReceiptVerifyOrigin(ctx context.Context, sessionID, receiptID string) (toolName, argsDigest string, ok bool, err error) {
+func ReceiptVerifyOrigin(ctx context.Context, r *SQLRecorder, sessionID, receiptID string) (toolName, argsDigest string, ok bool, err error) {
 	if r == nil || r.database == nil {
 		return "", "", false, fmt.Errorf("invocation recorder database is not configured")
 	}

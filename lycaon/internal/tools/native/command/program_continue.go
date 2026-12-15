@@ -2,14 +2,19 @@ package command
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -34,7 +39,7 @@ func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluati
 	pendingDest := strings.TrimSpace(run.tc.Execution.PendingSaveAs)
 	var pendingPersistErr error
 	if pendingDest != "" {
-		if persistErr := r.persistPendingVerifySaveAs(run); persistErr != nil {
+		if persistErr := (verifySaveAsSettler{rt: r}).persistPending(run); persistErr != nil {
 			pendingPersistErr = persistErr
 			run.tc.Execution.PendingSaveAs = ""
 		}
@@ -118,7 +123,7 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 				r.recordDetachedSettlement(context.WithoutCancel(ctx), run, ending)
 				var settledSaveAs string
 				if content, contentErr := ending.content(); contentErr == nil && strings.TrimSpace(run.tc.Execution.PendingSaveAs) != "" {
-					settledSaveAs = r.settlePendingVerifySaveAs(context.WithoutCancel(ctx), run, content)
+					settledSaveAs = (verifySaveAsSettler{rt: r}).settlePending(context.WithoutCancel(ctx), run, content)
 				}
 				settled := ending.jobResult(run)
 				if settledSaveAs != "" && settled.ProgramReceipt != nil {
@@ -289,4 +294,255 @@ func (s *programStream) follow(writer io.Writer) error {
 	}
 	s.follower = writer
 	return nil
+}
+
+type refCountLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+var (
+	pendingVerifyLocksMu sync.Mutex
+	pendingVerifyLocks   = map[string]*refCountLock{}
+)
+
+func lockPendingVerify(programID string) func() {
+	pendingVerifyLocksMu.Lock()
+	l := pendingVerifyLocks[programID]
+	if l == nil {
+		l = &refCountLock{}
+		pendingVerifyLocks[programID] = l
+	}
+	l.refs++
+	pendingVerifyLocksMu.Unlock()
+
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		pendingVerifyLocksMu.Lock()
+		l.refs--
+		if l.refs == 0 && pendingVerifyLocks[programID] == l {
+			delete(pendingVerifyLocks, programID)
+		}
+		pendingVerifyLocksMu.Unlock()
+	}
+}
+
+func computeVerifyDestBinding(sessionID, invocationID, argsDigest, destRel string) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte(strings.TrimSpace(sessionID)))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(strings.TrimSpace(invocationID)))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(strings.TrimSpace(argsDigest)))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(strings.TrimSpace(destRel)))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+type verifySaveAsSettler struct {
+	rt *ProgramRuntime
+}
+
+func (s verifySaveAsSettler) persistPending(run *programRun) error {
+	r := s.rt
+	if r == nil || run == nil || run.tool != "verify" {
+		return nil
+	}
+	destRel := strings.TrimSpace(run.tc.Execution.PendingSaveAs)
+	if destRel == "" {
+		return nil
+	}
+	programID := strings.TrimSpace(run.root.Identity.ProgramID)
+	if programID == "" {
+		return fmt.Errorf("%w: missing program identity for pending verify save_as", scratchexport.ErrOutcomePersistence)
+	}
+	unlock := lockPendingVerify(programID)
+	defer unlock()
+
+	metaDir := strings.TrimSpace(run.tc.Host.SessionScratchExportMetaDir)
+	scratchDir := strings.TrimSpace(run.tc.Host.SessionScratchDir)
+	sessionID := strings.TrimSpace(run.tc.Identity.SessionID)
+	invID := strings.TrimSpace(run.tc.Invocation.ID)
+	if invID == "" {
+		invID = strings.TrimSpace(run.parentReceipt)
+	}
+	if metaDir == "" || scratchDir == "" || sessionID == "" || invID == "" || r.Recorder == nil {
+		return fmt.Errorf("%w: missing host metadata or occurrence identity for pending verify save_as", scratchexport.ErrOutcomePersistence)
+	}
+	dest, err := scratchexport.NormalizeDestination(destRel)
+	if err != nil {
+		return err
+	}
+	toolName, argsDigest, ok, recErr := invocation.ReceiptVerifyOrigin(context.Background(), r.Recorder, sessionID, invID)
+	if recErr != nil || !ok || toolName != "verify" || strings.TrimSpace(argsDigest) == "" {
+		return fmt.Errorf("%w: authoritative verify receipt unavailable", scratchexport.ErrOutcomePersistence)
+	}
+	return scratchexport.SavePendingVerifyBinding(metaDir, scratchexport.PendingVerifyBinding{
+		SessionID:    sessionID,
+		InvocationID: invID,
+		ProgramID:    programID,
+		DestRel:      dest.RelPath,
+		DestBinding:  computeVerifyDestBinding(sessionID, invID, argsDigest, dest.RelPath),
+	})
+}
+
+func (s verifySaveAsSettler) resolveAuthorizer(tc tools.ToolContext, sessionID string) func(context.Context, scratchexport.Destination) error {
+	r := s.rt
+	if r != nil && r.AuthorizeScratchWrite != nil {
+		return func(ctx context.Context, dest scratchexport.Destination) error {
+			if tc.Host.AuthorizeScratchWrite != nil {
+				if err := tc.Host.AuthorizeScratchWrite(ctx, dest); err != nil {
+					return err
+				}
+			}
+			return r.AuthorizeScratchWrite(ctx, sessionID, dest)
+		}
+	}
+	if tc.Host.AuthorizeScratchWrite != nil {
+		return tc.Host.AuthorizeScratchWrite
+	}
+	return func(context.Context, scratchexport.Destination) error {
+		return scratchexport.ErrWriteNotAuthorized
+	}
+}
+
+func (s verifySaveAsSettler) settlePending(ctx context.Context, run *programRun, settledRaw string) string {
+	r := s.rt
+	if r == nil || run == nil || run.tool != "verify" {
+		return settledRaw
+	}
+	destRel := strings.TrimSpace(run.tc.Execution.PendingSaveAs)
+	if destRel == "" {
+		return settledRaw
+	}
+	if programID := strings.TrimSpace(run.root.Identity.ProgramID); programID != "" {
+		unlock := lockPendingVerify(programID)
+		defer unlock()
+	}
+	settleTC := run.tc
+	if strings.TrimSpace(settleTC.Invocation.ID) == "" {
+		settleTC.Invocation.ID = strings.TrimSpace(run.parentReceipt)
+	}
+	if settleTC.Host.ScratchExport == nil {
+		settleTC.Host.ScratchExport = r.ScratchExport
+	}
+	settleTC.Host.AuthorizeScratchWrite = s.resolveAuthorizer(settleTC, settleTC.Identity.SessionID)
+	return settleVerifyExportOnce(ctx, settleTC, destRel, settledRaw)
+}
+
+func (s verifySaveAsSettler) settleByProgramID(ctx context.Context, sessionID, programID, parentReceiptID, settledRaw string) string {
+	r := s.rt
+	if r == nil || r.ScratchExport == nil || r.ScratchExportDirs == nil {
+		return settledRaw
+	}
+	programID = strings.TrimSpace(programID)
+	if programID == "" {
+		return settledRaw
+	}
+	unlock := lockPendingVerify(programID)
+	defer unlock()
+
+	scratchDir, metaDir, exists, err := r.ScratchExportDirs(ctx, sessionID)
+	if err != nil || !exists || strings.TrimSpace(metaDir) == "" || strings.TrimSpace(scratchDir) == "" {
+		return settledRaw
+	}
+	rec, found, err := scratchexport.LoadPendingVerifyBinding(metaDir, programID)
+	if err != nil {
+		return scratchexport.AttachExportFailure(settledRaw, "", scratchexport.ErrOutcomePersistence)
+	}
+	if !found {
+		return settledRaw
+	}
+	dest, destErr := scratchexport.NormalizeDestination(rec.DestRel)
+	if destErr != nil {
+		return scratchexport.AttachExportFailure(settledRaw, "", destErr)
+	}
+	parentReceiptID = strings.TrimSpace(parentReceiptID)
+	if parentReceiptID == "" ||
+		rec.SessionID != strings.TrimSpace(sessionID) ||
+		rec.ProgramID != programID ||
+		strings.TrimSpace(rec.InvocationID) == "" ||
+		rec.InvocationID != parentReceiptID ||
+		!s.verifyBinding(ctx, sessionID, parentReceiptID, dest.RelPath, rec.DestBinding) {
+		return scratchexport.AttachExportFailure(settledRaw, dest.RelPath, scratchexport.ErrWriteNotAuthorized)
+	}
+	settleTC := tools.ToolContext{
+		Invocation: tools.Invocation{ID: rec.InvocationID},
+		Identity:   tools.InvocationIdentity{SessionID: rec.SessionID},
+		Host: tools.InvocationHost{
+			SessionScratchDir:           scratchDir,
+			SessionScratchExportMetaDir: metaDir,
+			ScratchExport:               r.ScratchExport,
+			AuthorizeScratchWrite:       s.resolveAuthorizer(tools.ToolContext{}, rec.SessionID),
+		},
+	}
+	return settleVerifyExportOnce(ctx, settleTC, dest.RelPath, settledRaw)
+}
+
+func (s verifySaveAsSettler) verifyBinding(ctx context.Context, sessionID, receiptID, destRel, gotBinding string) bool {
+	r := s.rt
+	if r == nil || r.Recorder == nil || strings.TrimSpace(gotBinding) == "" {
+		return false
+	}
+	toolName, argsDigest, ok, err := invocation.ReceiptVerifyOrigin(ctx, r.Recorder, sessionID, receiptID)
+	if err != nil || !ok || toolName != "verify" || strings.TrimSpace(argsDigest) == "" {
+		return false
+	}
+	return gotBinding == computeVerifyDestBinding(sessionID, receiptID, argsDigest, destRel)
+}
+
+func settleVerifyExportOnce(ctx context.Context, settleTC tools.ToolContext, destRel, settledRaw string) string {
+	svc := settleTC.Host.ScratchExport
+	if svc == nil {
+		return scratchexport.AttachExportFailure(settledRaw, destRel, scratchexport.ErrScratchUnavailable)
+	}
+	_, replayed, found, lookupErr := svc.LookupReplay(
+		ctx,
+		settleTC.Identity.SessionID,
+		settleTC.Invocation.ID,
+		settleTC.Host.SessionScratchDir,
+		settleTC.Host.SessionScratchExportMetaDir,
+		destRel,
+		settleTC.Host.AuthorizeScratchWrite,
+	)
+	if lookupErr != nil {
+		failedBody := scratchexport.AttachExportFailure(settledRaw, destRel, lookupErr)
+		if errors.Is(lookupErr, scratchexport.ErrWriteNotAuthorized) {
+			_ = svc.RecordTerminalDenial(
+				ctx,
+				settleTC.Host.SessionScratchExportMetaDir,
+				settleTC.Identity.SessionID,
+				settleTC.Invocation.ID,
+				destRel,
+				failedBody,
+				lookupErr,
+			)
+		}
+		return failedBody
+	}
+	if found {
+		if body, fmtErr := tools.FormatReplayedSaveAs(&replayed); fmtErr == nil && strings.TrimSpace(body) != "" {
+			return body
+		}
+		if strings.TrimSpace(replayed.ResponseBody) != "" {
+			return replayed.ResponseBody
+		}
+	}
+	origin := scratchexport.OriginInput{
+		Custody:           scratchexport.CustodyMixed,
+		ExternalUntrusted: true,
+		SourceTool:        "verify",
+		ExactMappingValid: false,
+	}
+	meta := map[string]any{"tool": "verify"}
+	if settleTC.Effects.Out != nil && settleTC.Effects.Out.SourceRun != nil {
+		meta["verdict"] = settleTC.Effects.Out.SourceRun.Verdict
+		meta["exit_code"] = settleTC.Effects.Out.SourceRun.ExitCode
+	}
+	out, err := tools.PublishSingleJSONResponse(ctx, settleTC, destRel, settledRaw, origin, meta)
+	if err != nil {
+		return scratchexport.AttachExportFailure(settledRaw, destRel, err)
+	}
+	return out
 }

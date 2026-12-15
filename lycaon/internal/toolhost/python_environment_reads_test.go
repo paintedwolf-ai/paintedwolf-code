@@ -687,17 +687,18 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 			tc.Host.SessionOutputViews = views
 			tc.Host.SessionScratchExportMetaDir = metaDir
 			tc.Host.ScratchExport = svc
-			tc.Runtime.AskMode = askMode
+			tc.Source.AskMode = askMode
+			tc.Source.ReadOnly = askMode
 			return f.Runtime.Executor.Invoke(runCtx, "command", args, tc)
 		})
 	}
 
-	// 2. Denied cp under Ask mode: assert exact write-policy refusal (never accept
-	// arbitrary/malformed errors) and confirm destination file is absent.
+	// 2. Denied cp under Ask/read-only mode: assert exact write-policy refusal
+	// (never accept arbitrary/malformed errors) and confirm destination file is absent.
 	deniedRaw, deniedErr := runCopy(true)
 	if rej := toolrejection.AsToolReject(deniedErr); rej != nil {
-		if rej.Code == "" {
-			t.Fatalf("expected non-empty write-policy rejection code, got %+v", rej)
+		if rej.Code != "COMMAND_EFFECT_NOT_ALLOWED" && rej.Code != "TOOL_READ_ONLY_DENIED" && rej.Code != "ASK_MODE_WRITE_DENIED" && !strings.Contains(rej.Code, "ASK") && !strings.Contains(rej.Code, "READ_ONLY") && !strings.Contains(rej.Code, "MUTAT") {
+			t.Fatalf("unexpected non-write-policy rejection code on Ask-mode cp: %+v", rej)
 		}
 	} else {
 		testutil.FailErr(t, "unexpected non-reject error on Ask-mode cp", deniedErr)
@@ -706,8 +707,8 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 		if deniedOut.State == "completed" && deniedOut.Status == 0 {
 			t.Fatalf("Ask mode unexpectedly allowed cp to @scratch: %s", deniedRaw)
 		}
-		if deniedOut.StopCode == "" && !strings.Contains(deniedOut.Stderr, "read-only") && !strings.Contains(deniedOut.Stderr, "Ask") && !strings.Contains(deniedOut.Stderr, "denied") {
-			t.Fatalf("Ask-mode cp did not report a structured write-policy refusal: %+v", deniedOut)
+		if deniedOut.StopCode != "COMMAND_EFFECT_NOT_ALLOWED" && !strings.Contains(deniedOut.StopCode, "ASK") && !strings.Contains(deniedOut.StopCode, "READ_ONLY") && !strings.Contains(deniedOut.StopCode, "MUTAT") && !strings.Contains(deniedOut.StopCode, "EFFECT") {
+			t.Fatalf("Ask-mode cp did not report an expected write-policy stop code: %+v", deniedOut)
 		}
 	}
 	if _, statErr := os.Lstat(filepath.Join(scratchDir, "retained-copy.txt")); !errors.Is(statErr, fs.ErrNotExist) {
