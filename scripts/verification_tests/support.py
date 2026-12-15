@@ -4,7 +4,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import select
 import shutil
 import signal
 import subprocess
@@ -40,22 +39,20 @@ def _close_pipes(process):
 DRAIN_MAX_BYTES = 65536
 
 
-def _drain_stream(stream, *, grace=0.05, max_bytes=DRAIN_MAX_BYTES):
+def _drain_stream(stream, *, max_bytes=DRAIN_MAX_BYTES):
     if stream is None or stream.closed:
         return ""
     chunks = []
     total = 0
     fd = stream.fileno()
-    deadline = time.monotonic() + grace
     try:
+        # The producer has exited. Descendants may still own a writer.
+        os.set_blocking(fd, False)
         while total < max_bytes:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 and total > 0:
+            try:
+                chunk = os.read(fd, max_bytes - total)
+            except BlockingIOError:
                 break
-            ready, _, _ = select.select([fd], [], [], max(0.0, remaining))
-            if not ready:
-                break
-            chunk = os.read(fd, max_bytes - total)
             if not chunk:
                 break
             chunks.append(chunk)
@@ -96,7 +93,7 @@ def reap_process(process, *, timeout=5, process_group=False):
         process.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         _signal_process(process, signal.SIGKILL, process_group=process_group)
-        process.wait(timeout=timeout)
+        process.wait()
     finally:
         _close_pipes(process)
 
