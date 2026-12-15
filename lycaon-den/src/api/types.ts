@@ -12612,6 +12612,8 @@ export interface components {
         };
         ToolFeedback: {
             code: string;
+            /** @description The host applied the optional post-invocation advisory budget to this occurrence. Keep its details and subject for host use. The model receives only the budgeted text, which may be empty. */
+            advisory_inline_only?: boolean;
             details?: {
                 [key: string]: unknown;
             };

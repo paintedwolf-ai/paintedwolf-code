@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -390,12 +391,13 @@ func TestBackgroundJobHandoffReachesProviderWithAndWithoutWatch(t *testing.T) {
 		name      string
 		registrar command.DerivedWatchRegistrar
 		publish   bool
+		reader    bool
 		cursor    int64
 	}{
-		{"unwatched", nil, true, 0},
-		{"failed watch", handoffRegistrar{-1}, true, 0},
-		{"resumed cursor", handoffRegistrar{2}, true, 2},
-		{"no output storage", nil, false, 0},
+		{"unwatched", nil, true, false, 0},
+		{"failed watch", handoffRegistrar{-1}, true, true, 0},
+		{"resumed cursor", handoffRegistrar{2}, true, true, 2},
+		{"no output storage", nil, false, true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, _, _, _, _ := newDerivedWatchProgramHarness(t)
@@ -409,7 +411,10 @@ func TestBackgroundJobHandoffReachesProviderWithAndWithoutWatch(t *testing.T) {
 				ctx.Effects.Out = out
 				inv = api.InvocationReceipt{ID: ctx.Invocation.ID, Tool: "command", ToolCallID: ctx.Identity.ToolCallID, Invoked: true}
 			}
-			raw, err := f.Call(t, t.Context(), "(echo amber) & (echo teal) &")
+			reach := toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool {
+				return name == "cat" && tc.reader
+			})
+			raw, err := f.Call(t, toolreach.WithRequest(t.Context(), reach), "(echo amber) & (echo teal) &")
 			testutil.FailErr(t, "launch two jobs", err)
 			original := decodeOutcome(t, raw)
 			jobs := projectJobs(t, raw, &inv, out.CommandProgram)
@@ -418,6 +423,13 @@ func TestBackgroundJobHandoffReachesProviderWithAndWithoutWatch(t *testing.T) {
 			}
 			for i, job := range jobs {
 				requireJobRequest(t, job, tc.cursor)
+				wantShell := ""
+				if tc.publish && tc.reader {
+					wantShell = `"$output/jobs/` + job.Handle + `/output.txt"`
+				}
+				if job.ShellOutputPath != wantShell {
+					t.Fatalf("job shell path %q, want %q", job.ShellOutputPath, wantShell)
+				}
 				if (job.WatchHandle != "") != (tc.cursor > 0) || (job.WaitCondition != nil) != (tc.cursor > 0) {
 					t.Fatalf("unexpected watch %+v", job)
 				}

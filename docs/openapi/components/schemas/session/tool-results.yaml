@@ -372,6 +372,12 @@ components:
       properties:
         code:
           type: string
+        advisory_inline_only:
+          type: boolean
+          description: >-
+            The host applied the optional post-invocation advisory budget to
+            this occurrence. Keep its details and subject for host use. The
+            model receives only the budgeted text, which may be empty.
         details:
           type: object
           additionalProperties: true

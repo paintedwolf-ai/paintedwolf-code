@@ -23,6 +23,22 @@ func ToolOffered(ctx context.Context, name string) bool {
 	return toolreach.FromContext(ctx).Status(name) == toolreach.Callable
 }
 
+// ShellOutputPath returns a quoted session file operand only when the host
+// published the directory and this request can read the file through command.
+func ShellOutputPath(ctx context.Context, tc ToolContext, directory, leaf string) string {
+	if directory == "" {
+		return ""
+	}
+	reach := toolreach.FromContext(ctx)
+	if !reach.Known() {
+		reach = TurnReach(tc)
+	}
+	if !reach.CommandReadsFiles() {
+		return ""
+	}
+	return toolreach.QuotePath(directory+leaf, nil)
+}
+
 // TurnReach freezes the request a tool context is executing under.
 func TurnReach(tc ToolContext) toolreach.Request {
 	req := toolreach.Freeze(tc.Turn.TurnOfferedToolNames, tc.Turn.TurnToolPlan).

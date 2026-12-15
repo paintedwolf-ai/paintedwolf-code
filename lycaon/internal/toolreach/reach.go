@@ -186,6 +186,19 @@ func (r Request) Program(name string) bool {
 	return r.Status(ProgramTool) != Absent && r.programs != nil && r.programs(name)
 }
 
+// CommandReadsFiles reports whether a callable command offers a file reader.
+func (r Request) CommandReadsFiles() bool {
+	if r.Status(ProgramTool) != Callable {
+		return false
+	}
+	for _, reader := range []string{"cat", "head", "tail", "sed", "grep", "read", "python"} {
+		if r.Program(reader) {
+			return true
+		}
+	}
+	return false
+}
+
 // Known reports whether this value describes an actual request.
 func (r Request) Known() bool { return r.known }
 

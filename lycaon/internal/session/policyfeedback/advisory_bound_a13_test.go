@@ -2,6 +2,7 @@ package policyfeedback_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/outputviews"
@@ -178,12 +180,39 @@ func TestStockPostInvokeOptionalInventoryCompleteness(t *testing.T) {
 	}
 }
 
+// Check the actual publisher content after merging, composition and replay.
+// Projecting this same result without host facts must deliver identical text.
+func requireSingleAdvisoryDelivery(t *testing.T, text string, facts guidance.ToolResultFacts) {
+	t.Helper()
+	result := guidance.ComposeToolResult(text, guidance.ToolResultFacts{}.Merge(facts), nil)
+	result.Tool, result.ToolCallID = "command", "call"
+	raw, err := json.Marshal(result)
+	testutil.FailErr(t, "encode host feedback", err)
+	var restored api.ToolResult
+	testutil.FailErr(t, "restore host feedback", json.Unmarshal(raw, &restored))
+	if len(restored.Feedback) == 0 || len(restored.Feedback) != len(facts.Feedback) {
+		t.Fatal("advisory occurrence lost on replay")
+	}
+	project := func(r api.ToolResult) string {
+		msg := api.Message{ID: "result", Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Content: r.Content, ToolResult: &r}
+		messages := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{msg})
+		return messages[len(messages)-1].Content
+	}
+	baseline := restored
+	baseline.Feedback = nil
+	want := project(baseline)
+	if got := project(restored); got != want || got == "" {
+		t.Fatalf("%s advisory changed publisher content by %d bytes on replay", restored.Feedback[0].Code, len(got)-len(want))
+	}
+}
+
 func TestSmallOptionalPostInvokeMessagesRemainUnchanged(t *testing.T) {
 	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
 	smallCases := []*oar.Decision{
 		{
 			Effect:   oarcore.EffectWarn,
 			Code:     "COMMAND_SETTLED_PROCESSES",
+			Data:     map[string]any{"internal": strings.Repeat("detail", 2000)},
 			Category: "informational",
 			Copy: map[string]string{
 				"message": "Processes left running when the command exited were stopped",
@@ -220,7 +249,11 @@ func TestSmallOptionalPostInvokeMessagesRemainUnchanged(t *testing.T) {
 		if got != want {
 			t.Fatalf("%s small message changed:\ngot:  %q\nwant: %q", d.Code, got, want)
 		}
+		requireSingleAdvisoryDelivery(t, got, facts)
 		fb := facts.FeedbackFor(d.Code)
+		if d.Code == "COMMAND_SETTLED_PROCESSES" && fb.Details["internal"] != d.Data["internal"] {
+			t.Fatal("lost oversized host facts behind the small render")
+		}
 		if _, hasPath := fb.Details["advisory_output_path"]; hasPath {
 			t.Fatalf("%s small message unexpectedly spilled to output view", d.Code)
 		}
@@ -417,6 +450,7 @@ func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
 				if !strings.HasPrefix(got, producerStdout+"\n") {
 					t.Fatalf("%s/%s mutated producer stdout: %q", r.name, d.Code, got)
 				}
+				requireSingleAdvisoryDelivery(t, got, facts)
 				// Verify exact delivered delta INCLUDING the leading newline separator added by Service!
 				deliveredDelta := got[len(producerStdout):]
 				ceiling := guidance.OptionalPostInvokeCeiling(d.Code)
@@ -881,6 +915,7 @@ func TestZeroRemainingBudgetStillRetainsAndDistinguishesOccurrencesRevisionsAndR
 		cur, step = f.svc.DeliverPostToolResult(guidance.WithAdvisoryDeliveryMeta(baseCtx, meta), oar.AnchorToolPost, cur, &oar.PipelineResult{Enforced: true, Decision: mkDecision(fmt.Sprintf("%d", i))})
 		if !step.RenderedCode(toolrejection.GrepStoppedFilesCode) {
 			omittedFacts = step
+			requireSingleAdvisoryDelivery(t, cur, step)
 		}
 	}
 	deliveredDelta := cur[len("base"):]
