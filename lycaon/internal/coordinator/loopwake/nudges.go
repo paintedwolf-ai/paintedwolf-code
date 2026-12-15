@@ -165,10 +165,8 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	if l.Observations.wakeConsumed(ctx, sessionID, pending) || l.Subscriptions.routeWaitWake(ctx, sessionID, pending) {
 		return
 	}
-	if wake == anchor.WorkerTaskFinished {
-		if _, covered := l.Deliveries.coversBatchWorkerCompletion(sessionID, completingJobID, env, pending); covered {
-			return
-		}
+	if wake == anchor.WorkerTaskFinished && l.Deliveries.retainBatchCompletion(sessionID, pending) {
+		return
 	}
 	blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
 	// A wake about a running worker is actionable while its job runs.

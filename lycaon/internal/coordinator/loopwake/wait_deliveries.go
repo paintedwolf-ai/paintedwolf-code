@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -312,30 +311,24 @@ func (l *WaitDeliveries) observeBatchResumeForLease(sessionID, leaseID string, o
 	l.deliveryMu.Unlock()
 	routeBatchWakes(retired, covered)
 }
-func (l *WaitDeliveries) coversBatchWorkerCompletion(sessionID, completingJobID string, env anchor.Envelope, pending pendingLoopWake) (*activeBatchResume, bool) {
-	if l == nil || env.HasWorkerDecision() {
-		return nil, false
+
+// Hold the ticket until the admitted resume reports which results reached the model.
+func (l *WaitDeliveries) retainBatchCompletion(sessionID string, pending pendingLoopWake) bool {
+	if l == nil || pending.env.HasWorkerDecision() || strings.TrimSpace(pending.completingJobID) == "" {
+		return false
 	}
-	if strings.TrimSpace(completingJobID) == "" {
-		return nil, false
-	}
-	trimmedSession := strings.TrimSpace(sessionID)
 	l.deliveryMu.Lock()
 	defer l.deliveryMu.Unlock()
-	value, ok := l.batchResumes.Load(trimmedSession)
+	value, ok := l.batchResumes.Load(strings.TrimSpace(sessionID))
 	if !ok {
-		return nil, false
+		return false
 	}
-	entry, valid := value.(*activeBatchResume)
-	if !valid || entry == nil || entry.winner == nil {
-		return nil, false
-	}
-	if pending.wake != "" {
-		pending.ticket.Record(api.WakeStateQueued, "", "", "")
-		entry.routed = append(entry.routed, pending)
-	}
-	return entry, true
+	entry := value.(*activeBatchResume)
+	pending.ticket.Record(api.WakeStateQueued, "", "", "")
+	entry.routed = append(entry.routed, pending)
+	return true
 }
+
 func (l *WaitDeliveries) scheduleWaitResumeRetry(ctx context.Context, sessionID string, winner *waitWinner, cause string) {
 	if winner == nil || !l.sameWaitWinner(sessionID, winner) || !winner.retryScheduled.CompareAndSwap(false, true) {
 		return
