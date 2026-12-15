@@ -15,6 +15,7 @@ type activityKey struct {
 
 type activityGroup struct {
 	input       activityInput
+	rule        activityRule
 	key, parent activityKey
 	ordinal     int64
 	counts      activityCounts
@@ -58,7 +59,7 @@ func readActivityGroups(ctx context.Context, tx *sql.Tx, program string, display
 }
 
 func groupActivity(g activityGroup) api.CommandActivity {
-	rule := activityPresentation(g.input)
+	rule := g.rule
 	state := activityStepState(g.counts)
 	outcome := activityStateOutcome(state)
 	if g.input.operation == backgroundOperation && state == api.CommandActivityStateCompleted {
@@ -68,7 +69,7 @@ func groupActivity(g activityGroup) api.CommandActivity {
 	if rule.process {
 		processTarget = activityProcessTarget(g.input)
 	}
-	return api.CommandActivity{ID: g.input.receipt.ID, Group: rule.group, Phase: rule.phase, Label: rule.label, Subject: activitySubject(g.input), ProcessTarget: processTarget, Directory: stringArgument(g.input.arguments, "cwd"), JobHandle: g.input.receipt.JobHandle, State: state, Outcome: outcome, StatusCode: activityStatusCode(g, rule, state), ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Repetitions: g.counts.total, Steps: []api.CommandActivityStep{}}
+	return api.CommandActivity{ID: g.input.receipt.ID, Group: rule.group, Phase: rule.phase, Label: rule.label, Subject: activitySubjectForRule(g.input, g.rule), ProcessTarget: processTarget, Directory: stringArgument(g.input.arguments, "cwd"), JobHandle: g.input.receipt.JobHandle, State: state, Outcome: outcome, StatusCode: activityStatusCode(g, rule, state), ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Repetitions: g.counts.total, Steps: []api.CommandActivityStep{}}
 }
 
 // activityStatusCode copies a single external process's exit code when it
@@ -165,14 +166,14 @@ const (
 )
 
 // Supporting steps follow recorded ancestry; sequential primaries fold by phase.
-func composeActivityGroups(groups []activityGroup, state activityProgramState) []api.CommandActivity {
+func composeActivityGroupsWith(declared activityDeclarations, groups []activityGroup, state activityProgramState) []api.CommandActivity {
+	groups = append([]activityGroup(nil), groups...)
 	byKey := make(map[activityKey]int, len(groups))
-	for i, g := range groups {
-		byKey[g.key] = i
-	}
 	primary := make(map[int]bool)
-	for i, g := range groups {
-		if activityPresentation(g.input).role == "primary" {
+	for i := range groups {
+		groups[i].rule = activityPresentationWith(declared, groups[i].input)
+		byKey[groups[i].key] = i
+		if groups[i].rule.role == "primary" {
 			primary[i] = true
 		}
 	}
@@ -185,13 +186,13 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 		if !ok && state == activityProgramSucceeded {
 			groups[i].counts.recoverUtilityExits()
 		}
-		if !ok || activityPresentation(g.input).role == "container" {
+		if !ok || g.rule.role == "container" {
 			continue
 		}
 		launched[i] = launch
 		// The job is named by the first process it runs.
-		if _, named := subjects[launch]; !named && primary[i] && activityPresentation(g.input).phase == api.CommandActivityPhaseExecute {
-			if subject := activitySubject(g.input); subject != "" {
+		if _, named := subjects[launch]; !named && primary[i] && g.rule.phase == api.CommandActivityPhaseExecute {
+			if subject := activitySubjectForRule(g.input, g.rule); subject != "" {
 				subjects[launch] = subject
 			}
 			if target := activityProcessTarget(g.input); target != "" {
@@ -210,7 +211,7 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 			assignments[i] = i
 			continue
 		}
-		if activityPresentation(g.input).role == "container" {
+		if g.rule.role == "container" {
 			continue
 		}
 		// A redirected producer supports the write its own statement made: the
@@ -287,7 +288,7 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 	}
 	if len(result) == 0 && state != activityProgramRunning && len(groups) > 0 {
 		for _, g := range groups {
-			if activityPresentation(g.input).role != "container" {
+			if g.rule.role != "container" {
 				a := groupActivity(g)
 				appendActivityStep(&a, g)
 				result = append(result, a)
@@ -314,7 +315,7 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 
 // Membership is fixed at recording time: same phase, no launches, no external processes.
 func activityFolds(active, g activityGroup) bool {
-	ar, gr := activityPresentation(active.input), activityPresentation(g.input)
+	ar, gr := active.rule, g.rule
 	if ar.group != gr.group || ar.process || gr.process {
 		return false
 	}

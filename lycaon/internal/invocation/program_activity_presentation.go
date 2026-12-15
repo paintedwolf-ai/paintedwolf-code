@@ -82,13 +82,9 @@ func activityEntries(declared activityDeclarations, input activityInput) []nativ
 	return declared.commands[input.operation]
 }
 
-// activityPresentation applies the declared entries in their stages, then the
-// declared presentation of the execution's typed effect facts.
-func activityPresentation(input activityInput) activityRule {
-	declared, err := loadActivityDeclarations()
-	if err != nil {
-		return activityRule{role: nativemanifest.ActivityRolePrimary, phase: api.CommandActivityPhase(nativemanifest.ActivityPhaseExecute)}
-	}
+// activityPresentationWith applies the declared entries in their stages, then
+// the declared presentation of the execution's typed effect facts.
+func activityPresentationWith(declared activityDeclarations, input activityInput) activityRule {
 	defaults := declared.defaults
 	switch {
 	case input.operation == backgroundOperation:
@@ -146,8 +142,8 @@ func activityPresentation(input activityInput) activityRule {
 
 // Steps read as actions: label with subject when the operation has one.
 func activityStepLabel(g activityGroup) string {
-	rule := activityPresentation(g.input)
-	if subject := activitySubject(g.input); subject != "" {
+	rule := g.rule
+	if subject := activitySubjectForRule(g.input, g.rule); subject != "" {
 		return boundedActivityText(rule.label + " · " + subject)
 	}
 	if command := g.input.receipt.Command; command != "" {
@@ -182,11 +178,10 @@ func activityPaths(arguments map[string]any, role string) []string {
 	return result
 }
 
-func activitySubject(input activityInput) string {
+func activitySubjectForRule(input activityInput, rule activityRule) string {
 	if input.operation == backgroundOperation {
 		return ""
 	}
-	rule := activityPresentation(input)
 	switch rule.subject {
 	case nativemanifest.ActivitySubjectFocus:
 		if subject, ok := summarizeActivitySubject(input); ok {

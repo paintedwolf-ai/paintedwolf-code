@@ -75,8 +75,8 @@ func checkCatalogPresentsWorkspacePaths(t *testing.T, catalog toolcontract.Langu
 					t.Fatalf("%s %v: host-recorded %q/%+v, workspace-recorded %q/%+v", name, classes,
 						activitySubject(host), activityPresentation(host), activitySubject(workspace), activityPresentation(workspace))
 				}
-				g := activityGroup{input: host, counts: activityCounts{total: 1}}
-				w := activityGroup{input: workspace, counts: activityCounts{total: 1}}
+				g := activityGroup{input: host, rule: activityPresentation(host), counts: activityCounts{total: 1}}
+				w := activityGroup{input: workspace, rule: activityPresentation(workspace), counts: activityCounts{total: 1}}
 				if activityStepLabel(g) != activityStepLabel(w) {
 					t.Fatalf("%s %v: step %q, want %q", name, classes, activityStepLabel(g), activityStepLabel(w))
 				}
