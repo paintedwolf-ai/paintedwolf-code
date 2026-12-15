@@ -10,8 +10,9 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+from typing import TypedDict
 
-from release_semver import compare, parse
+from release_semver import release_channels, compare, parse
 
 DEFAULT_REGISTRY = Path(__file__).resolve().parent.parent / "packaging/update-keys.json"
 GENERATION_FIELDS = {"generation", "public_key", "feed_public_key", "successor", "bridge_version"}
@@ -77,24 +78,38 @@ def generation(registry: dict, number: int) -> dict:
     return registry["generations"][number - 1]
 
 
-def release_binding(registry: dict, version: str) -> dict:
+class ReleaseBinding(TypedDict):
+    signing_generation: int
+    embedded_generation: int
+    signing_key_fingerprint: str
+    embedded_key_fingerprint: str
+
+
+class UpdaterFragment(TypedDict):
+    platform: str
+    signature: str
+    updater_artifact: str
+    update_keys: ReleaseBinding
+
+
+def release_binding(registry: dict, version: str) -> ReleaseBinding:
     signing, embedded = registry["signing_generation"], registry["embedded_generation"]
     row = generation(registry, signing)
     if signing != embedded and (row["successor"] != embedded or row["bridge_version"] != version):
         raise ValueError("bridge release must match its registered version and successor")
     if signing == embedded and row["successor"] is not None:
         raise ValueError("ordinary releases cannot publish to a closed signing generation")
-    return {
-        "signing_generation": signing,
-        "embedded_generation": embedded,
-        "signing_key_fingerprint": fingerprint(row["public_key"]),
-        "embedded_key_fingerprint": fingerprint(generation(registry, embedded)["public_key"]),
-    }
+    return ReleaseBinding(
+        signing_generation=signing,
+        embedded_generation=embedded,
+        signing_key_fingerprint=fingerprint(row["public_key"]),
+        embedded_key_fingerprint=fingerprint(generation(registry, embedded)["public_key"]),
+    )
 
 
 def validate_binding(registry: dict, manifest: dict, expected_generation: int | None = None) -> dict:
     binding = manifest["update_keys"]
-    if set(binding) != {"signing_generation", "embedded_generation", "signing_key_fingerprint", "embedded_key_fingerprint"}:
+    if set(binding) != ReleaseBinding.__required_keys__:
         raise ValueError("invalid updater key binding")
     signing, embedded = binding["signing_generation"], binding["embedded_generation"]
     if expected_generation is not None and signing != expected_generation:
@@ -124,7 +139,7 @@ def validate_publication(registry: dict, manifest: dict, number: int, *, halt: b
 
 
 def feed_key(channel: str, number: int) -> str:
-    if channel not in ("stable", "preview") or type(number) is not int or number < 1:
+    if channel not in release_channels() or type(number) is not int or number < 1:
         raise ValueError("invalid update feed")
     return f"updates/{channel}/key-{number}/latest.json"
 
@@ -143,4 +158,14 @@ def bundler_config(registry: dict) -> dict:
 
 
 if __name__ == "__main__":
-    print(json.dumps(bundler_config(load_registry())))
+    import argparse
+    import sys
+    if len(sys.argv) == 1:
+        print(json.dumps(bundler_config(load_registry())))
+    else:
+        parser = argparse.ArgumentParser(description="Print declared release feed keys")
+        parser.add_argument("generation", type=int)
+        parser.add_argument("channel", nargs="?", choices=release_channels())
+        args = parser.parse_args()
+        for name in [args.channel] if args.channel else release_channels():
+            print(feed_key(name, args.generation))

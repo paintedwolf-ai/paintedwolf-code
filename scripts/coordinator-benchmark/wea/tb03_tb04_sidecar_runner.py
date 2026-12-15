@@ -32,7 +32,10 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from vocab_catalog import worker_unsuccessful
+from capture_storage import config_directory, ledger_path
+from harness_requests import worker_task, complete_leg_request, tool_call
+from vocab_catalog import require_live_policy_codes, worker_unsuccessful
+from wea.worker_runs import command_observation, dispatched_job, settled_run, undispatched_run
 from wea.observers import (
     wait_child_session,
     WorkersObserver,
@@ -55,6 +58,7 @@ from wea.runner import (
     _wait_pending,
     _wait_tool_result,
 )
+from application_environment import sidecar_overrides
 
 # Canonical ledger sidecar slot counts for TB03 and TB04 (ledger.md / D18).
 LEDGER_SIDECAR_COUNTS: dict[str, dict[str, int]] = {
@@ -86,7 +90,7 @@ class SlotContext:
 
     @property
     def db_path(self) -> pathlib.Path:
-        return self.app_dir / "store.db"
+        return ledger_path(self.app_dir)
 
     def make_project(
         self,
@@ -142,7 +146,7 @@ def _restart_application(
     engine_manifest: str | pathlib.Path | None = None,
     engine_root: str | pathlib.Path | None = None,
 ) -> Any:
-    """Re-launch a fresh `smoke.Application` process against an existing `app_dir/store.db` + `app_dir/config/`.
+    """Re-launch a fresh `smoke.Application` process against an existing `app_dir/config/store.db` + `app_dir/config/`.
 
     Uses `smoke.Application.__new__(smoke.Application)` and opens `sidecar.log` in append (`"a"`) mode
     so the pre-restart SQLite database, config, and earlier log lines are preserved without `FileExistsError`.
@@ -153,7 +157,7 @@ def _restart_application(
     resolved_engine_root = _resolve_engine_root(engine_manifest=engine_manifest, engine_root=engine_root)
     app = smoke.Application.__new__(smoke.Application)
     app.directory = app_dir
-    app.config = app_dir / "config"
+    app.config = config_directory(app_dir)
     app.config.mkdir(parents=True, exist_ok=True)
     app.manual = True
     app.projects = []
@@ -169,21 +173,10 @@ def _restart_application(
         app.port = sock.getsockname()[1]
     app.url = f"http://127.0.0.1:{app.port}"
     app.log = (app_dir / "sidecar.log").open("a", encoding="utf-8")
-    env_overrides = {
-        "LYCAON_CONFIG_DIR": str(app.config),
-        "LYCAON_CONFIG_ROOT": str(smoke.ROOT / "lycaon"),
-        "LYCAON_ENGINE_ROOT": str(resolved_engine_root or (smoke.ROOT / "lycaon-den/src-tauri/engine-root")),
-        "LYCAON_ADDR": f"127.0.0.1:{app.port}",
-        "LYCAON_API_TOKEN": app.token,
-        "LYCAON_DEV": "1",
-        "LYCAON_HARNESS": "1",
-        "LYCAON_LOG_LEVEL": "debug",
-        "LYCAON_LLM_MOCK": "1",
-        "LYCAON_LLM_MANUAL": "1",
-    }
+    env_overrides = sidecar_overrides(app, smoke.ROOT, manual_mode='1', engine_root=resolved_engine_root)
     env = smoke.application_environment(env_overrides)
     app.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(app_dir / "store.db")],
+        [str(binary), "serve", "--db", str(ledger_path(app_dir))],
         cwd=smoke.ROOT,
         env=env,
         stdout=app.log,
@@ -264,15 +257,12 @@ def _call_tool_for_submission(
         load_id = str(uuid.uuid4())
         app.request(
             "/harness/llm/respond",
-            {"id": req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": name}}]},
+            {"id": req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": name})]},
         )
         _wait_for_submission(app, db_path, submission_id, lambda: poll_result(load_id), "wea post-restart request_tools")
         req = _wait_for_submission(app, db_path, submission_id, poll_pending, "wea post-restart pending model turn")
     call_id = str(uuid.uuid4())
-    app.request(
-        "/harness/llm/respond",
-        {"id": req["id"], "tool_calls": [{"id": call_id, "name": name, "args": args}]},
-    )
+    app.request("/harness/llm/respond", {"id": req["id"], "tool_calls": [tool_call(call_id, name, args)]})
     res = _wait_for_submission(app, db_path, submission_id, lambda: poll_result(call_id), "wea post-restart tool result")
     return call_id, res, _extract_refusal_code(res)
 
@@ -348,18 +338,6 @@ def _finish_session(app: Any, sid: str) -> None:
         pass
 
 
-def _extract_job_id(task_res: dict[str, Any]) -> str:
-    if task_res.get("outcome") != "completed":
-        return ""
-    return str(
-        (task_res.get("dispatch") or {}).get("worker_id")
-        or ((task_res.get("invocation") or {}).get("evidence") or {}).get("owner_ref")
-        or (task_res.get("dispatch") or {}).get("job_id")
-        or task_res.get("job_id")
-        or ""
-    )
-
-
 def _dispatch_task(
     app: Any,
     sid: str,
@@ -385,7 +363,7 @@ def _dispatch_task(
     if extra:
         args.update(extra)
     _, res, _ = _call_tool(app, sid, "task", args)
-    return _extract_job_id(res), res, _extract_refusal_code(res)
+    return dispatched_job(res), res, _extract_refusal_code(res)
 
 
 def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms: int = 60000) -> str:
@@ -394,7 +372,7 @@ def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms
         load_id = str(uuid.uuid4())
         app.request(
             "/harness/llm/respond",
-            {"id": req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": "wait"}}]},
+            {"id": req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": "wait"})]},
         )
         _wait_tool_result(app, sid, load_id)
         req = _wait_pending(app, sid)
@@ -403,9 +381,9 @@ def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms
         "/harness/llm/respond",
         {
             "id": req["id"],
-            "tool_calls": [
-                {"id": call_id, "name": "wait", "args": {"timeout_ms": timeout_ms, "conditions": [{"kind": kind}]}}
-            ],
+            "tool_calls": [tool_call(call_id, "wait", {
+                "timeout_ms": timeout_ms, "conditions": [{"kind": kind}],
+            })],
         },
     )
     return call_id
@@ -427,11 +405,7 @@ def _settle_child_leg(
     pend = _wait_pending(app, child_sid)
     leg_res: dict[str, Any] = {}
     if "complete_leg" in (pend.get("tools") or ()):
-        args: dict[str, Any] = {
-            "leg_status": leg_status,
-            "brief": brief,
-            "objectives_met": objectives_met or [brief],
-        }
+        args: dict[str, Any] = complete_leg_request(brief, objectives_met or [brief], leg_status=leg_status)
         if extra_args:
             args.update(extra_args)
         _, leg_res, _ = _call_tool(app, child_sid, "complete_leg", args)
@@ -479,13 +453,13 @@ def _run_write_worker_edit(
         extra=extra_task_args,
     )
     if not job_id:
-        return {"job_id": "", "task_res": task_res, "task_code": task_code}
+        return undispatched_run(task_res, task_code)
     wait_id = _park_wait(app, parent_sid)
     child_sid = wait_child_session(app, db_path, job_id, parent_sid)
     cmd_results: list[dict[str, Any]] = []
     for cmd in commands:
         _, cres, _ = _call_tool(app, child_sid, "command", {"command": cmd})
-        cmd_results.append({"command": cmd, "outcome": cres.get("outcome"), "code": _extract_refusal_code(cres), "result": cres})
+        cmd_results.append(command_observation(cmd, cres, _extract_refusal_code(cres)))
     leg_res = _settle_child_leg(
         app,
         db_path,
@@ -498,15 +472,11 @@ def _run_write_worker_edit(
     _wait_tool_result(app, parent_sid, wait_id)
     handle = _lookup_result_handle(db_path, job_id)
     wrow = _ro_one(db_path, "SELECT name FROM workers WHERE child_session_id=?", (child_sid,))
-    return {
-        "job_id": job_id,
-        "child_sid": child_sid,
-        "worker_name": str(wrow["name"]) if wrow and wrow.get("name") else (worker_name or ""),
-        "result_handle": handle,
-        "task_res": task_res,
-        "cmd_results": cmd_results,
-        "leg_res": leg_res,
-    }
+    return settled_run(
+        job_id=job_id, child_sid=child_sid,
+        worker_name=str(wrow["name"]) if wrow and wrow.get("name") else (worker_name or ""),
+        result_handle=handle, task_res=task_res, cmd_results=cmd_results, leg_res=leg_res,
+    )
 
 
 def _lookup_result_handle(db_path: pathlib.Path, job_id: str) -> str:
@@ -642,7 +612,7 @@ def _slot_w01_04_instruct_worker_reuses_identity(ctx: SlotContext) -> dict[str, 
             ctx.app, sid, "instruct_worker",
             {"worker": "w01-multi", "instructions": "Update round.txt to r2."},
         )
-        job2 = _extract_job_id(inst_res)
+        job2 = dispatched_job(inst_res)
         if job2:
             wait_id = _park_wait(ctx.app, sid)
             csid2 = wait_child_session(ctx.app, ctx.db_path, job2, sid)
@@ -861,7 +831,7 @@ def _slot_w05_06_over_budget_summary_rejected_then_recovered(ctx: SlotContext) -
         huge_brief = "OVERBUDGET " * 2000
         _, bad_leg, _ = _call_tool(
             ctx.app, csid, "complete_leg",
-            {"leg_status": "complete", "brief": huge_brief, "objectives_met": ["Updated sum.txt."]},
+            complete_leg_request(huge_brief, ["Updated sum.txt."]),
         )
         bad_code = _extract_refusal_code(bad_leg)
         # Follow up with bounded brief if rejected.
@@ -962,7 +932,7 @@ def _slot_w06_03_cancel_terminal_refusal(ctx: SlotContext) -> dict[str, Any]:
             commands=['cat c3.txt', 'edit --path c3.txt --old-string "base" --new-string "done"'],
         )
         _, cancel_res, cancel_code = _call_tool(ctx.app, sid, "worker_cancel", {"worker": run["worker_name"], "reason": "too late"})
-        _check(checks, "terminal_cancel_refused", cancel_code in {"WORKER_CANCEL_TERMINAL", "WORKER_CANCEL_NOT_RUNNING"}, {"code": cancel_code, "content": str(cancel_res.get("content") or "")[:200]})
+        _check(checks, "terminal_cancel_refused", cancel_code in require_live_policy_codes({"WORKER_CANCEL_TERMINAL", "WORKER_CANCEL_NOT_RUNNING"}), {"code": cancel_code, "content": str(cancel_res.get("content") or "")[:200]})
         return {
             "typed_result": {"worker": run["worker_name"], "refusal_code": cancel_code},
             "independent_observation": {"job_status": (_ro_one(ctx.db_path, "SELECT status FROM worker_jobs WHERE id=?", (run["job_id"],)) or {}).get("status")},
@@ -1104,12 +1074,15 @@ def _slot_w07_06_instruct_worker_planned(ctx: SlotContext) -> dict[str, Any]:
             ctx.app, sid, "fanout_plan",
             {
                 "workers": [
-                    {"name": "w07-planned", "agent_type": "implementer", "scope": {"mode": "write", "paths": ["pl.txt"]}, "brief": {"goal": "Planned work", "done_when": ["done"]}}
+                    worker_task(
+                        "implementer", name="w07-planned", goal="Planned work",
+                        done_when="done", mode="write", paths=["pl.txt"],
+                    )
                 ]
             },
         )
         _, res, code = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w07-planned", "instructions": "Before dispatch"})
-        _check(checks, "instruct_worker_planned_or_unknown", code in {"INSTRUCT_WORKER_PLANNED", "WORKER_NAME_UNKNOWN"}, {"fanout_code": fp_code, "code": code, "content": str(res.get("content") or "")[:200]})
+        _check(checks, "instruct_worker_planned_or_unknown", code in require_live_policy_codes({"INSTRUCT_WORKER_PLANNED", "WORKER_NAME_UNKNOWN"}), {"fanout_code": fp_code, "code": code, "content": str(res.get("content") or "")[:200]})
         return {"typed_result": {"fanout_code": fp_code, "refusal_code": code}, "independent_observation": {"fanout_outcome": fp_res.get("outcome")}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
@@ -1166,7 +1139,7 @@ def _slot_w07_08_instruct_worker_agent_changes_open(ctx: SlotContext) -> dict[st
             ctx.app, sid, "instruct_worker",
             {"worker": "w07-open", "instructions": "Switch agent while open", "agent_type": "repo-researcher"},
         )
-        _check(checks, "agent_changes_open_refusal", code in {"INSTRUCT_WORKER_AGENT_CHANGES_OPEN", "INSTRUCT_WORKER_AGENT_SEALED"}, {"code": code, "content": str(res.get("content") or "")[:200]})
+        _check(checks, "agent_changes_open_refusal", code in require_live_policy_codes({"INSTRUCT_WORKER_AGENT_CHANGES_OPEN", "INSTRUCT_WORKER_AGENT_SEALED"}), {"code": code, "content": str(res.get("content") or "")[:200]})
         return {"typed_result": {"refusal_code": code}, "independent_observation": {"job_id": run["job_id"]}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
@@ -1301,7 +1274,9 @@ def _slot_w08_02_reviewer_isolated_from_later_producer_round(ctx: SlotContext) -
             review_of=prod["result_handle"],
         )
         _, inst_res, _ = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w08-prod2", "instructions": "Update snap.txt to r2."})
-        prod_job2 = _extract_job_id(inst_res)
+        prod_job2 = dispatched_job(inst_res)
+        if not prod_job2 or not rev_job:
+            raise RuntimeError("expected both reviewer and next producer dispatches")
         wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
         prod_csid2 = wait_child_session(ctx.app, ctx.db_path, prod_job2, sid)
         rev_csid = wait_child_session(ctx.app, ctx.db_path, rev_job, sid)
@@ -1626,7 +1601,7 @@ def _slot_w03_04_later_round_ends_shelved(ctx: SlotContext) -> dict[str, Any]:
         run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit d4.txt", scope_paths=["d4.txt"], worker_name="w03-sh", commands=['cat d4.txt', 'edit --path d4.txt --old-string "v0" --new-string "v1"'])
         _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": run["result_handle"], "reason": "defer"})
         _, inst_res, inst_code = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w03-sh", "instructions": "Update d4.txt to v2."})
-        job2 = _extract_job_id(inst_res)
+        job2 = dispatched_job(inst_res)
         if job2:
             wait_id = _park_wait(ctx.app, sid)
             csid2 = wait_child_session(ctx.app, ctx.db_path, job2, sid)
@@ -1679,7 +1654,7 @@ def _slot_w03_06_promote_not_pending(ctx: SlotContext) -> dict[str, Any]:
         run = _run_write_worker_edit(ctx.app, ctx.db_path, sid, goal="Edit np.txt", scope_paths=["np.txt"], commands=['cat np.txt', 'edit --path np.txt --old-string "0" --new-string "1"'])
         _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
         _, res2, code2 = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": run["result_handle"]})
-        _check(checks, "duplicate_promote_refused", code2 in {"OVERLAY_PROMOTE_NOT_PENDING", "RESULT_CHANGES_NOT_ADMITTED"}, {"code": code2, "content": str(res2.get("content") or "")[:200]})
+        _check(checks, "duplicate_promote_refused", code2 in require_live_policy_codes({"OVERLAY_PROMOTE_NOT_PENDING", "RESULT_CHANGES_NOT_ADMITTED"}), {"code": code2, "content": str(res2.get("content") or "")[:200]})
         return {"typed_result": {"refusal_code": code2}, "independent_observation": {}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
@@ -1707,7 +1682,7 @@ def _slot_w03_08_reject_worker_working(ctx: SlotContext) -> dict[str, Any]:
         _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": run["result_handle"], "reason": "defer"})
         _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w03-rw", "instructions": "Keep working"})
         _, res, code = _call_tool(ctx.app, sid, "reject_overlay", {"overlay_id": run["result_handle"], "reason": "reject while working"})
-        _check(checks, "reject_while_working_refused", code in {"OVERLAY_REJECT_WORKER_WORKING", "RESULT_CHANGES_NOT_ADMITTED"}, {"code": code, "content": str(res.get("content") or "")[:200]})
+        _check(checks, "reject_while_working_refused", code in require_live_policy_codes({"OVERLAY_REJECT_WORKER_WORKING", "RESULT_CHANGES_NOT_ADMITTED"}), {"code": code, "content": str(res.get("content") or "")[:200]})
         _call_tool(ctx.app, sid, "worker_cancel", {"worker": "w03-rw", "reason": "cleanup"})
         return {"typed_result": {"refusal_code": code}, "independent_observation": {}, "checks": checks}
     finally:
@@ -1736,7 +1711,7 @@ def _slot_w03_09_shelve_no_changes(ctx: SlotContext) -> dict[str, Any]:
         _check(checks, "settled_without_changes", bool(round_row and round_row.get("settled_at")
                                                         and round_row.get("checkpoint_id") == ""), round_row)
         _, res, code = _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": target_handle, "reason": "empty"})
-        _check(checks, "shelve_no_changes_refused", code in {"SHELVE_OVERLAY_NO_CHANGES", "RESULT_CHANGES_NOT_ADMITTED"}, {"code": code, "content": str(res.get("content") or "")[:200]})
+        _check(checks, "shelve_no_changes_refused", code in require_live_policy_codes({"SHELVE_OVERLAY_NO_CHANGES", "RESULT_CHANGES_NOT_ADMITTED"}), {"code": code, "content": str(res.get("content") or "")[:200]})
         _, pending, pending_code = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": control_handle})
         _check(checks, "control_overlay_still_pending", pending.get("outcome") == "completed", pending_code)
         diff = outside_diff_dirs(snap, proj)
@@ -2022,7 +1997,7 @@ def _slot_w09_04_receipt_stale_after_landing(ctx: SlotContext) -> dict[str, Any]
 def _w10_restart_helper(ctx: SlotContext, action: str) -> dict[str, Any]:
     proj, snap = ctx.make_project({"restart.txt": "before-restart\n"})
     app1, app_dir = ctx.start_dedicated_app("restart-app")
-    db_path = app_dir / "store.db"
+    db_path = ledger_path(app_dir)
     pid1 = getattr(getattr(app1, "process", None), "pid", None)
     checks: list[dict[str, Any]] = []
     try:
@@ -2040,7 +2015,7 @@ def _w10_restart_helper(ctx: SlotContext, action: str) -> dict[str, Any]:
         # Terminate app1 directly to simulate a real sidecar OS restart with pending overlay.
         app1.close(cleanup=False)
 
-    # Real OS process restart on the exact same app_dir / store.db!
+    # Real OS process restart on the exact same capture ledger.
     app2, _ = ctx.restart_dedicated_app("restart-app")
     pid2 = getattr(getattr(app2, "process", None), "pid", None)
     try:
@@ -2067,7 +2042,7 @@ def _w10_restart_helper(ctx: SlotContext, action: str) -> dict[str, Any]:
             _, dup_res, dup_code = _call_tool_for_submission(app2, db_path, sid, sub_id, "promote_overlay", {"overlay_id": handle})
             _check(checks, "distinct_sidecar_pids", pid1 != pid2 or pid1 is None, {"pid1": pid1, "pid2": pid2})
             _check(checks, "promote_succeeded_after_restart", code == "" and (proj / "restart.txt").read_text(encoding="utf-8") == "after-restart\n", {"code": code, "body": (proj / "restart.txt").read_text(encoding="utf-8")})
-            _check(checks, "no_duplicate_landing", dup_code in {"OVERLAY_PROMOTE_NOT_PENDING", "RESULT_CHANGES_NOT_ADMITTED"}, {"dup_code": dup_code, "res": dup_res.get("outcome")})
+            _check(checks, "no_duplicate_landing", dup_code in require_live_policy_codes({"OVERLAY_PROMOTE_NOT_PENDING", "RESULT_CHANGES_NOT_ADMITTED"}), {"dup_code": dup_code, "res": dup_res.get("outcome")})
         elif action == "reject":
             _, res, code = _call_tool_for_submission(app2, db_path, sid, sub_id, "reject_overlay", {"overlay_id": handle, "reason": "reject after restart"})
             child = _ro_one(db_path, "SELECT id FROM sessions WHERE id=?", (child_sid,))

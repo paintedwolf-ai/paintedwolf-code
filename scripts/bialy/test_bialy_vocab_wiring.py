@@ -8,6 +8,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 THIS_DIR = pathlib.Path(__file__).resolve().parent
 SCRIPTS_DIR = THIS_DIR.parent
@@ -16,6 +17,7 @@ for d in (str(THIS_DIR), str(SCRIPTS_DIR)):
         sys.path.insert(0, d)
 
 import adopt_heads
+import calibrate
 import corpus
 import decision_head_contract
 import replay_eval
@@ -78,6 +80,53 @@ def _sample_example(kind_label: str = "answer_only") -> dict:
 
 
 class BialyVocabWiringTests(unittest.TestCase):
+    def test_calibration_and_replay_bind_scores_to_the_same_candidates(self):
+        class Corpus(_FakeCorpus):
+            def tool_cards(self):
+                return {"read": "file", "command": "shell", "search": "index"}
+
+            def skill_cards(self):
+                return {"review": "audit", "build": "compile"}
+
+        class Engine(_FakeEngine):
+            def call(self, req):
+                if req["method"] == "rank":
+                    self.calls.append(req)
+                    return {"scores": [4 if card in ("index", "audit") else 0 for card in req["candidates"]]}
+                return super().call(req)
+
+            def close(self):
+                pass
+
+            def rankings(self):
+                return {req["task"]: req["candidates"] for req in self.calls if req["method"] == "rank"}
+
+        catalog = Corpus(kind_options={"answer_only": "no tools", "run": "running"})
+        for order in (["search", "command", "read"], ["read", "search", "command"]):
+            ex = _sample_example("run")
+            ex["offered"]["loadable"] = order
+            ex["labels"]["requests"] = [{"need": "locate", "exact": ["command"], "after": ["search"]}]
+            ex["labels"]["skills"] = ["review"]
+            ex["labels"]["skill_scores"] = {"review": 4, "build": 0}
+            replay = Engine(kind_choice="run", kind_confidence=0.9)
+            report = replay_eval.score([ex], replay, catalog, dict.fromkeys(order, 100), None, "consensus")
+            self.assertEqual(report["requests"]["wanted"]["top1"], 1.0)
+            self.assertEqual(report["requests"]["wanted"]["served"], 1.0)
+            self.assertEqual(report["skills"]["judged"]["preload_precision"], 1.0)
+            self.assertEqual(replay.rankings(), {
+                "locate": [catalog.tool_cards()[name] for name in order if name != "command"],
+                ex["state"]["user"]: ["compile", "audit"],
+            })
+
+            calibration = Engine(kind_choice="run", kind_confidence=0.9)
+            with (mock.patch.object(calibrate, "Engine", return_value=calibration),
+                  mock.patch.object(calibrate.Corpus, "load", return_value=catalog),
+                  mock.patch.object(calibrate.rowfile, "load", return_value=[ex]),
+                  mock.patch.object(sys, "argv", ["calibrate", "--corpus", "corpus", "--examples", "rows",
+                                                  "--engine", "engine"]),
+                  mock.patch.object(calibrate, "print", create=True)):
+                calibrate.main()
+            self.assertEqual(calibration.rankings(), replay.rankings())
     def test_declared_heads_and_kinds_use_semantic_contract(self) -> None:
         expected_preload = decision_head_contract.preload_head_name()
         expected_required = decision_head_contract.required_release_head_names()

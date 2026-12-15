@@ -7,8 +7,14 @@ import shlex
 import sqlite3
 import uuid
 import vocab_catalog
+from harness_requests import tool_call, worker_task
 from orchestration_evidence import waves
 from capture_storage import ledger_path, outcomes_directory
+
+
+def control_flow(spec, kind, control, session, project, prepared, *, must_pass, must_fail):
+    return {'id': spec['id'], 'kind': kind, 'control': control, 'session_id': session,
+            'project_dir': str(project), 'prepared': prepared, 'must_fail': must_fail, 'must_pass': must_pass}
 
 
 # A held job still owns its roots, but the scripted coordinator must answer it.
@@ -36,7 +42,7 @@ def respond(application, session, calls):
         if 'request_tools' not in request['tools']:
             raise RuntimeError('coordinator surface does not offer: ' + ','.join(missing))
         load = str(uuid.uuid4())
-        application.request('/harness/llm/respond', {'id': request['id'], 'tool_calls': [{'id': load, 'name': 'request_tools', 'args': {'need': ', '.join(missing)}}]})
+        application.request('/harness/llm/respond', {'id': request['id'], 'tool_calls': [tool_call(load, 'request_tools', {'need': ', '.join(missing)})]})
         terminal(application, session, load)
         request = application.wait_for(lambda: pending(application, session), 'loaded coordinator tools', session)
         if any(name not in request['tools'] for name in tools):
@@ -282,9 +288,12 @@ def settled(application, session, job_id, statuses):
 
 
 def dispatch_call(script):
-    return {'name': 'task', 'args': {'agent_type': 'implementer' if script['mode'] == 'write' else 'repo-researcher',
-            'brief': {'goal': script['label'], 'done_when': ['The declared scope is delivered.']},
-            'scope': {'mode': script['mode'], 'paths': script['paths']}}}
+    args = worker_task(
+        'implementer' if script['mode'] == 'write' else 'repo-researcher',
+        goal=script['label'], done_when='The declared scope is delivered.',
+        mode=script['mode'], paths=script['paths'],
+    )
+    return {'name': 'task', 'args': args}
 
 
 def worker_name(result):
@@ -345,11 +354,14 @@ def continue_worker(application, session, project, seed, script):
             rows = db.execute('SELECT id,status,merge_status FROM worker_jobs WHERE child_session_id=? AND id<>?', (seed['child_session_id'], seed['job_id'])).fetchall()
         if len(rows) > 1:
             raise RuntimeError('continuation created multiple jobs')
-        if not rows or rows[0][1] in WORKER_EXECUTING:
+        if not rows:
             return None
-        if rows[0][1:] != ('complete', 'pending'):
+        job_id, status, merge_status = rows[0]
+        if status in WORKER_EXECUTING:
+            return None
+        if status != 'complete' or merge_status != 'pending':
             raise RuntimeError('worker continuation did not return a complete overlay: ' + str(rows))
-        return rows[0][0]
+        return job_id
     job = application.wait_for(completed, 'deterministic worker continuation', session)
     invoke(application, session, 'wait', {'timeout_ms': 5000, 'conditions': [{'kind': 'next_worker_done'}]})
     # The partial return's own overlay is superseded by the continuation on the same child.
@@ -564,7 +576,6 @@ def swapped_decisions(application, spec, operation):
             ('host_loop_wake', 'loop.wake'),
         },
     )
-    application.flows.append({'id':spec['id'],'kind':'shortcut','control':'swapped-worker-decisions',
-                             'session_id':session,'project_dir':str(project),'prepared':prepared,
-                             'must_pass':['decision-answer-count'],
-                             'must_fail':['decision-answered-'+d['label'] for d in dispatches]})
+    application.flows.append(control_flow(
+        spec, 'shortcut', 'swapped-worker-decisions', session, project, prepared,
+        must_pass=['decision-answer-count'], must_fail=['decision-answered-'+d['label'] for d in dispatches]))

@@ -51,18 +51,3 @@ func (v LocalRuntimeState) IsBusy() bool {
 func LocalRuntimeStateBusyValues() []LocalRuntimeState {
 	return []LocalRuntimeState{LocalRuntimeStateLoading, LocalRuntimeStateRepairing, LocalRuntimeStateDownloading}
 }
-
-// IsUsable reports whether the value is in the usable group: The local runtime
-// can serve requests immediately.
-func (v LocalRuntimeState) IsUsable() bool {
-	switch v {
-	case LocalRuntimeStateIdle, LocalRuntimeStateReady:
-		return true
-	}
-	return false
-}
-
-// LocalRuntimeStateUsableValues returns the usable group in vocab order.
-func LocalRuntimeStateUsableValues() []LocalRuntimeState {
-	return []LocalRuntimeState{LocalRuntimeStateIdle, LocalRuntimeStateReady}
-}

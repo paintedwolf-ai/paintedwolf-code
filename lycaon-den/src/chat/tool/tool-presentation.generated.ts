@@ -528,7 +528,7 @@ export const STATUS_FROM_ACTION_TOOLS: readonly string[] = [
 ] as const;
 
 /** Watch-control role declared by watch-related tools. */
-export type ToolWatchRole = "control" | "create" | "source";
+type ToolWatchRole = "control" | "create" | "source";
 
 export const TOOL_WATCH_ROLE = {
   CONTROL: "control",

@@ -12,7 +12,7 @@ import threading
 import time
 import urllib.error
 
-from progress import save, timestamp
+from progress import failure_receipt, save, timestamp
 from snapshot import ROOT, identity
 from smoke import Application
 sys.path.append(str(ROOT / 'scripts'))
@@ -71,10 +71,11 @@ def check_model(application, provider, model, out, repetitions, retries, wait=ti
                     result=application.request('/harness/llm/provider-tools', {'allow_live':True,'provider':provider['id'],'model':model})
                     result.pop('provider',None)
                 except urllib.error.HTTPError as error:
-                    result={'ok':False,'failure':{'kind':'harness','code':'check_http_'+str(error.code),
-                            'retryable':error.code in {408,429,500,502,503,504}},'error':'HTTP '+str(error.code)}
+                    result={'ok':False,'failure': failure_receipt(
+                        'harness', 'check_http_' + str(error.code), retryable=error.code in {408, 429, 500, 502, 503, 504}),
+                            'error':'HTTP '+str(error.code)}
                 except (OSError, urllib.error.URLError) as error:
-                    result={'ok':False,'failure':{'kind':'harness','code':'check_transport_interrupted','retryable':True},
+                    result={'ok':False,'failure': failure_receipt('harness', 'check_transport_interrupted', retryable=True),
                             'error':type(error).__name__}
                 sample={'provider':provider['id'],'model':model,'repetition':repetition,
                         'attempt':attempt,'completed_at':timestamp(),'result':result}

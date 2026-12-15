@@ -17,19 +17,32 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
+// The standard fixes eight core anchor ids. The host's anchor profile map
+// binds each to the local anchor that implements it ([OAR-PROF-2]).
+
+// Core anchor ids, frozen by the specification in spec order.
 const (
-	CoreAnchorToolPreInvoke   = oarcore.CoreAnchorToolPreInvoke
-	CoreAnchorToolHandler     = oarcore.CoreAnchorToolHandler
-	CoreAnchorToolPostInvoke  = oarcore.CoreAnchorToolPostInvoke
-	CoreAnchorAgentPostTurn   = oarcore.CoreAnchorAgentPostTurn
-	CoreAnchorAgentFinalize   = oarcore.CoreAnchorAgentFinalize
-	CoreAnchorModelInput      = oarcore.CoreAnchorModelInput
-	CoreAnchorModelOutput     = oarcore.CoreAnchorModelOutput
-	CoreAnchorModelToolResult = oarcore.CoreAnchorModelToolResult
+	CoreAnchorToolPreInvoke   = "tool.pre_invoke"
+	CoreAnchorToolHandler     = "tool.handler"
+	CoreAnchorToolPostInvoke  = "tool.post_invoke"
+	CoreAnchorAgentPostTurn   = "agent.post_turn"
+	CoreAnchorAgentFinalize   = "agent.finalize"
+	CoreAnchorModelInput      = "model.input"
+	CoreAnchorModelOutput     = "model.output"
+	CoreAnchorModelToolResult = "model.tool_result"
 )
 
-// IsCoreAnchor reports whether id is a standard lifecycle anchor.
-func IsCoreAnchor(id string) bool { return oarcore.IsCoreAnchor(id) }
+var coreAnchors = oarcore.CoreAnchors()
+
+// IsCoreAnchor reports whether id is one of the eight core anchor ids.
+func IsCoreAnchor(id string) bool {
+	for _, a := range coreAnchors {
+		if a == id {
+			return true
+		}
+	}
+	return false
+}
 
 // EngineDeclaration is everything this engine declares about itself: the
 // published anchor profile map, the standard profiles it claims, its host
@@ -67,12 +80,13 @@ type AnchorProfileMap struct {
 // HostFactDecl is one host-tier observation, published under this host's
 // namespace ([OAR-FACT-15]).
 type HostFactDecl struct {
-	ReviewDetail string `yaml:"review_detail,omitempty" json:"-"`
-	ToolProperty string `yaml:"tool_property,omitempty" json:"-"`
-	Diagnostic   bool   `yaml:"diagnostic,omitempty" json:"-"`
-	Name         string `yaml:"name" json:"name"`
-	Type         string `yaml:"type" json:"type"`
-	Observation  string `yaml:"observation,omitempty" json:"observation,omitempty"`
+	ReviewDetail      string `yaml:"review_detail,omitempty" json:"-"`
+	ToolProperty      string `yaml:"tool_property,omitempty" json:"-"`
+	Diagnostic        bool   `yaml:"diagnostic,omitempty" json:"-"`
+	CompatibilityOnly bool   `yaml:"compatibility_only,omitempty" json:"-"`
+	Name              string `yaml:"name" json:"name"`
+	Type              string `yaml:"type" json:"type"`
+	Observation       string `yaml:"observation,omitempty" json:"observation,omitempty"`
 }
 
 // ParseEngineDeclaration decodes and validates a declaration, including that
@@ -164,6 +178,9 @@ func (d *EngineDeclaration) Environment() (*oarcore.Environment, error) {
 	details := make(map[string]bool)
 	toolProps := make(map[string]bool)
 	for _, f := range d.HostFacts {
+		if f.CompatibilityOnly && !f.Diagnostic {
+			return nil, fmt.Errorf("host fact %q cannot be compatibility_only without diagnostic: true", f.Name)
+		}
 		if f.Diagnostic && (f.ReviewDetail != "" || f.ToolProperty != "") {
 			return nil, fmt.Errorf("host fact %q cannot be both diagnostic and bound via review_detail/tool_property", f.Name)
 		}

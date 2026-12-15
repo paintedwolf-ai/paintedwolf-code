@@ -14,12 +14,13 @@ import (
 type Kind string
 
 const (
-	KindSchema    Kind = oarcore.KindSchema
-	KindPolicy    Kind = oarcore.KindPolicy
-	KindInvariant Kind = oarcore.KindInvariant
-	KindDetector  Kind = oarcore.KindDetector
+	KindSchema    Kind = "schema"
+	KindPolicy    Kind = "policy"
+	KindInvariant Kind = "invariant"
+	KindDetector  Kind = "detector"
 )
 
+// kindOrder is Emit precedence: schema → policy → invariant → detector.
 var kindOrder = func() map[Kind]int {
 	order := make(map[Kind]int)
 	for i, name := range oarcore.RuleKinds() {

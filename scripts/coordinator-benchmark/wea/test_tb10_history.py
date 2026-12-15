@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from capture_storage import ledger_path
 from wea import tb10_history as history
 from wea.observers import sha256_bytes
 
@@ -19,7 +20,8 @@ class LandedHistoryChecks(unittest.TestCase):
             project = root / "project"
             project.mkdir()
             target = project / history.TARGET
-            database = root / "store.db"
+            ledger_path(root).parent.mkdir(exist_ok=True)
+            database = ledger_path(root)
             with closing(sqlite3.connect(database)) as connection, connection:
                 connection.execute("CREATE TABLE source_versions(id TEXT PRIMARY KEY)")
                 connection.execute("INSERT INTO source_versions VALUES ('baseline'), ('landing')")

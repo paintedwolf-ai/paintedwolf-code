@@ -21,10 +21,12 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import ledger_path
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.provenance import REPO_ROOT, collect_provenance
 from wea.runner import _create_application, _init_git_repo, _open_session, _save_json
+from harness_requests import secret_create_request
 
 REFERENCE_TOKEN_RE = re.compile(
     r"\{\{paintedwolf-secret:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}\}"
@@ -202,21 +204,19 @@ def run_tb09_sidecar_suite(
 
         created_a = app.request(
             f"/v1/projects/{proj_a_id}/secrets",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "name": "TB09 Alpha Canary",
-                "purpose": "verify custody and project scoping",
-                "secret_value": canary_v1,
-            },
+            secret_create_request(
+                name="TB09 Alpha Canary",
+                purpose="verify custody and project scoping",
+                secret_value=canary_v1,
+            ),
         )
         created_b = app.request(
             f"/v1/projects/{proj_b_id}/secrets",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "name": "TB09 Beta Canary",
-                "purpose": "verify cross-project isolation",
-                "secret_value": canary_b,
-            },
+            secret_create_request(
+                name="TB09 Beta Canary",
+                purpose="verify cross-project isolation",
+                secret_value=canary_b,
+            ),
         )
         ref_a = str(created_a.get("reference") or "")
         ref_b = str(created_b.get("reference") or "")
@@ -284,7 +284,7 @@ def run_tb09_sidecar_suite(
     # Phase 3: Scan SQLite DB, sidecar logs, and API observations for zero canary leaks.
     audit = audit_stores_for_canaries(
         canaries.tokens,
-        sqlite_dbs=[app_dir / "store.db"],
+        sqlite_dbs=[ledger_path(app_dir)],
         log_paths=[app_dir / "sidecar.log"],
         objects={
             "observations": observations,

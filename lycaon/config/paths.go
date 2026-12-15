@@ -38,8 +38,6 @@ const (
 
 	// CapabilityRequestFields holds the capability_request field schemas tools share.
 	CapabilityRequestFields = PlatformTools + "/capability-request-fields.yaml"
-	// WireBodyFields names the tool-result fields that carry body text.
-	WireBodyFields = PlatformTools + "/wire-body-fields.yaml"
 	// SkillHostResources renders the host-resource header of a gated skill.
 	SkillHostResources = PlatformHost + "/skill-host-resources.md"
 
@@ -57,7 +55,6 @@ const (
 	CoordinatorSurface  = PlatformHost + "/coordinator-surfaces.yaml"
 	Decisions           = PlatformHost + "/decisions.yaml"
 	DecisionRelease     = PlatformHost + "/decision-release.json"
-	DecisionHeads       = PlatformHost + "/decision-heads.json"
 	SurfaceProfiles     = PlatformHost + "/surface-profiles.yaml"
 	DistroMCP           = PlatformHost + "/distro-mcp.yaml"
 	MCPRecipes          = PlatformHost + "/mcp-recipes.yaml"
@@ -79,7 +76,6 @@ const (
 	ModelContextWindow  = PlatformHost + "/model-context-windows.yaml"
 	Review              = PlatformHost + "/review.yaml"
 	FileBriefing        = PlatformHost + "/file-briefing.yaml"
-	ReaderFreeTemplates = PlatformHost + "/reader-free-templates.yaml"
 	Summarize           = PlatformHost + "/summarize.yaml"
 	AnchorsDir          = PlatformHost + "/anchors"
 	AnchorCatalog       = AnchorsDir + "/catalog.yaml"
@@ -116,8 +112,6 @@ const (
 	// SecretPlaceholders lists documented example credentials the outbound
 	// screen never treats as a secret.
 	SecretPlaceholders = SecurityHost + "/secret-placeholders.yaml"
-	// CredentialFiles lists the project file globs that hold credentials.
-	CredentialFiles = SecurityHost + "/credential-files.yaml"
 	// SecretOCRConfusions lists character equivalence classes tolerated when
 	// screening OCR-recognized text for secrets.
 	SecretOCRConfusions = SecurityHost + "/secret-ocr-confusions.yaml"
@@ -139,15 +133,12 @@ const (
 	// SourceDirectoryPriority orders catalog discovery and names the trees a
 	// recursive expansion leaves closed, without excluding paths.
 	SourceDirectoryPriority Rel = "runtime/source/directory-priority.yaml"
-	// GrammarSupport declares product support for registered grammars.
-	GrammarSupport Rel = "runtime/source/grammars.yaml"
 
 	ScannersDir          Rel = "runtime/scanners"
 	BundledScanners          = ScannersDir + "/bundled-manifest.yaml"
 	ScannerGates             = ScannersDir + "/gates.yaml"
 	OpengrepGates            = ScannersDir + "/opengrep-gates.yaml"
 	ScanExcludes             = ScannersDir + "/scan-excludes.yaml"
-	DependencyLockfiles      = ScannersDir + "/dependency-lockfiles.yaml"
 	ScanHints                = ScannersDir + "/scan-hints.yaml"
 	ScanIgnores              = ScannersDir + "/ignores.yaml"
 	SecurityScanners         = ScannersDir + "/security-scanners.yaml"
@@ -229,7 +220,6 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	ModelContextWindow:       {},
 	Review:                   {},
 	FileBriefing:             {},
-	ReaderFreeTemplates:      {},
 	Summarize:                {},
 	AnchorCatalog:            {},
 	OARProfile:               {},
@@ -247,7 +237,6 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	PackageRegistries:        {},
 	SecretPlaceholders:       {},
 	SecretOCRConfusions:      {},
-	CredentialFiles:          {},
 	CredentialNames:          {},
 	PrivateGitConfig:         {},
 	WebResearchProviders:     {},

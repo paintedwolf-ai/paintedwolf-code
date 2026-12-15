@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -383,13 +384,13 @@ func fixtureDeclaration(host *EngineDeclaration, in FixtureInput) (*EngineDeclar
 	}
 	decl := &EngineDeclaration{
 		Host:               "fixture",
-		Profiles:           StandardProfiles(),
+		Profiles:           slices.Sorted(maps.Keys(oarcore.StandardProfiles())),
 		Window:             16,
 		Detectors:          oarcore.ReservedDetectors(),
 		ExpressionNodesMax: 256,
 		ProfileMap:         AnchorProfileMap{Version: SupportedSpecVersion, Core: map[string]string{}, Unsupported: []string{}},
 	}
-	for _, core := range oarcore.CoreAnchors() {
+	for _, core := range coreAnchors {
 		decl.ProfileMap.Core[core] = core
 	}
 	if len(in.Profile) > 0 {

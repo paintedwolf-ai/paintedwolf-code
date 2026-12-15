@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/editorturn"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Denial is a policy refusal whose reason is host copy for the person.

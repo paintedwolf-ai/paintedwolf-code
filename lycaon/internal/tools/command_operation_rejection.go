@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"strings"
+
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )

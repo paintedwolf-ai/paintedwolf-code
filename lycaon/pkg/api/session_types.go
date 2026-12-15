@@ -7,8 +7,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // IsWorkerChild reports an isolated worker session spawned from a coordinator parent.
@@ -312,10 +310,8 @@ const (
 	// blueprint still a draft. BlueprintTranscriptStatus says whether that was the
 	// human answering no or the run being superseded.
 	BlueprintCardPhaseRejected BlueprintCardPhase = "rejected"
-	// BlueprintCardPhaseUnknown is a run on a phase that declares no role the
-	// card can show.
-	BlueprintCardPhaseUnknown BlueprintCardPhase = "unknown"
 )
+
 
 // PromptCacheTier names the stable boundary a prompt-cache breakpoint closes.
 type PromptCacheTier string
@@ -456,8 +452,8 @@ type Message struct {
 	// GeneratingTokens estimates tokens for the active stream.
 	GeneratingTokens int       `json:"generating_tokens,omitempty"`
 	CreatedAt        time.Time `json:"created_at"`
-	// RequestAssembly holds transient prompt-assembly state outside HTTP and SSE.
-	RequestAssembly requestframe.State `json:"-"`
+	// ModelProjected prevents repeated data marking within one request.
+	ModelProjected bool `json:"-"`
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
 	ModelReasoning *ModelReasoning `json:"-"`
 }
@@ -631,27 +627,11 @@ const (
 	FailureClassHostFault = "host_fault"
 )
 
-// failureClassCallerFault declares, for each failure class, whether the
-// outcome describes something the caller did. Only caller faults belong in
-// repetition accounting.
-var failureClassCallerFault = map[string]bool{
-	FailureClassOwnerError:             false,
-	FailureClassHostRejection:          true,
-	FailureClassPolicyRejection:        true,
-	FailureClassContentPolicyRejection: true,
-	FailureClassIsolationRejection:     true,
-	FailureClassHostFault:              false,
-}
-
 // CallerFault reports whether this outcome describes something the caller did.
-// An outcome with no failure recorded is a plain rejection and counts; so does
-// a class nothing declares, since repetition accounting must not miss it.
+// Only these belong in repetition accounting. An outcome with no failure
+// recorded is a plain rejection and counts.
 func (f *InvocationFailure) CallerFault() bool {
-	if f == nil {
-		return true
-	}
-	fault, declared := failureClassCallerFault[f.Class]
-	return fault || !declared
+	return f == nil || (f.Class != FailureClassOwnerError && f.Class != FailureClassHostFault)
 }
 
 // VisualArtifactSource names the producer of a VisualArtifact.

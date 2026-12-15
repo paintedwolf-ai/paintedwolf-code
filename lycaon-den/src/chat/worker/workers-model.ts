@@ -5,6 +5,10 @@ import type {
   WorkerTask,
   WorkerEvent,
 } from "../../api/types.ts";
+import {
+  isWorkerStatus,
+  isWorkerStatusTerminal,
+} from "../../api/vocab-groups.generated.ts";
 import type { Message } from "../../api/types.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import {

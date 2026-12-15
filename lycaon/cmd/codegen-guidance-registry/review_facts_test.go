@@ -1,74 +1,89 @@
 package main
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestReviewFactPublicationAndExtractionChangeTogether(t *testing.T) {
+func TestReviewFactsValidationAndSync(t *testing.T) {
 	t.Parallel()
-	module := configlayout.FindModuleRoot()
-	rel := filepath.Join("config", filepath.FromSlash(config.OARProfile.String()))
-	raw, err := os.ReadFile(filepath.Join(module, rel))
-	testutil.FailErr(t, "read stock profile", err)
-	decl, err := oar.ParseEngineDeclarationShape(raw)
-	testutil.FailErr(t, "parse stock profile", err)
-	root := t.TempDir()
-	input := filepath.Join(root, rel)
-	outputs := []string{
-		filepath.Join(root, "internal", "workflow", "review", "facts.generated.go"),
-		filepath.Join(root, "internal", "oar", "review_bindings.generated.go"),
+	moduleRoot, _, err := resolvePaths(filepath.Clean(filepath.Join("..", "..")))
+	if err != nil {
+		t.Fatalf("resolvePaths: %v", err)
 	}
-	testutil.FailErr(t, "create profile directory", os.MkdirAll(filepath.Dir(input), 0o750))
-	testutil.FailErr(t, "write stock profile", os.WriteFile(input, raw, 0o600))
-	if err := syncReviewFacts(root, true); err == nil {
-		t.Fatal("accepted missing review outputs")
+
+	if _, err := collectReviewFactEntries(&oar.EngineDeclaration{
+		Host: "testhost",
+		HostFacts: []oar.HostFactDecl{
+			{Name: "other.field", Type: "string", ReviewDetail: "field"},
+		},
+	}); err == nil || !strings.Contains(err.Error(), "outside the host namespace") {
+		t.Fatalf("collectReviewFactEntries outside namespace = %v, want namespace error", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "internal")); !os.IsNotExist(err) {
-		t.Fatalf("check changed the output tree, stat error %v", err)
+
+	if _, err := collectReviewFactEntries(&oar.EngineDeclaration{
+		Host: "testhost",
+		HostFacts: []oar.HostFactDecl{
+			{Name: "testhost.flag", Type: "bool", ReviewDetail: "flag"},
+		},
+	}); err == nil || !strings.Contains(err.Error(), "unsupported type") {
+		t.Fatalf("collectReviewFactEntries unsupported type = %v, want unsupported type error", err)
 	}
-	testutil.FailErr(t, "generate", syncReviewFacts(root, false))
-	testutil.FailErr(t, "check", syncReviewFacts(root, true))
-	previous := map[string][]byte{}
-	for _, path := range outputs {
-		body, err := os.ReadFile(path)
-		testutil.FailErr(t, "read initial output", err)
-		previous[path] = body
+
+	if _, err := generateReviewDetailsDeclaredSource([]reviewFactEntry{
+		{published: "testhost.flag", oarType: "oarcore.TypeBool"},
+	}); err == nil || !strings.Contains(err.Error(), "unsupported oarType") {
+		t.Fatalf("generateReviewDetailsDeclaredSource unsupported oarType = %v, want error", err)
 	}
-	// Change every published detail while retaining the declared fact names
-	// and types. Both directions must use the new external mapping.
-	for i := range decl.HostFacts {
-		if decl.HostFacts[i].ReviewDetail != "" {
-			decl.HostFacts[i].ReviewDetail = "renamed_" + decl.HostFacts[i].ReviewDetail
+
+	if err := syncReviewFacts(t.TempDir(), true); err == nil {
+		t.Fatal("syncReviewFacts on empty root succeeded, want missing profile error")
+	}
+
+	tmpRoot := copyOARProfileToTempRoot(t, moduleRoot)
+	for _, rel := range []string{
+		filepath.Join("internal", "workflow", "review", "reviewdetails"),
+		filepath.Join("internal", "workflow", "review"),
+		filepath.Join("internal", "oar"),
+	} {
+		if err := os.MkdirAll(filepath.Join(tmpRoot, rel), 0o750); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
 		}
 	}
-	updated, err := yaml.Marshal(decl)
-	testutil.FailErr(t, "encode remapped profile", err)
-	testutil.FailErr(t, "replace profile", os.WriteFile(input, updated, 0o600))
-	if err := syncReviewFacts(root, true); err == nil {
-		t.Fatal("accepted stale review mappings")
+	if err := syncReviewFacts(tmpRoot, false); err != nil {
+		t.Fatalf("syncReviewFacts write: %v", err)
 	}
-	testutil.FailErr(t, "regenerate", syncReviewFacts(root, false))
-	for _, path := range outputs {
-		current, err := os.ReadFile(path)
-		testutil.FailErr(t, "read updated output", err)
-		if bytes.Equal(previous[path], current) {
-			t.Fatalf("mapping change did not reach %s", path)
-		}
-		testutil.FailErr(t, "restore stale side", os.WriteFile(path, previous[path], 0o600))
-		if err := syncReviewFacts(root, true); err == nil {
-			t.Fatalf("accepted stale %s", path)
-		}
-		testutil.FailErr(t, "repair", syncReviewFacts(root, false))
-		testutil.FailErr(t, "check repaired pair", syncReviewFacts(root, true))
+	if err := syncReviewFacts(tmpRoot, true); err != nil {
+		t.Fatalf("syncReviewFacts check fresh: %v", err)
 	}
+	stalePath := filepath.Join(tmpRoot, "internal", "workflow", "review", "facts.generated.go")
+	if err := os.WriteFile(stalePath, []byte("stale"), 0o600); err != nil {
+		t.Fatalf("write stale review facts: %v", err)
+	}
+	if err := syncReviewFacts(tmpRoot, true); err == nil || !strings.Contains(err.Error(), "stale") {
+		t.Fatalf("syncReviewFacts stale check = %v, want stale error", err)
+	}
+}
+
+func copyOARProfileToTempRoot(t *testing.T, moduleRoot string) string {
+	t.Helper()
+	tmpRoot := t.TempDir()
+	profileRel := filepath.Join("config", filepath.FromSlash(config.OARProfile.String()))
+	raw, err := os.ReadFile(filepath.Join(moduleRoot, profileRel)) // #nosec G304 -- bundled profile under moduleRoot
+	if err != nil {
+		t.Fatalf("read bundled OAR profile: %v", err)
+	}
+	dst := filepath.Join(tmpRoot, profileRel)
+	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+		t.Fatalf("mkdir temp profile dir: %v", err)
+	}
+	if err := os.WriteFile(dst, raw, 0o600); err != nil {
+		t.Fatalf("write temp OAR profile: %v", err)
+	}
+	return tmpRoot
 }

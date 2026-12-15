@@ -210,7 +210,7 @@ func writeTSToolClassification(b *bytes.Buffer, cfg Config, retirements map[stri
 	b.WriteString("\n")
 
 	b.WriteString("/** Watch-control role declared by watch-related tools. */\n")
-	writeUnionType(b, "ToolWatchRole", WatchRoleValues())
+	writeLocalUnionType(b, "ToolWatchRole", WatchRoleValues())
 	b.WriteString("\n")
 	writeUnionConstants(b, "TOOL_WATCH_ROLE", "ToolWatchRole", WatchRoleValues())
 	b.WriteString("\n")
@@ -314,7 +314,12 @@ func tsKey(name string) string {
 }
 
 func writeUnionType[T ~string](b *bytes.Buffer, name string, values []T) {
-	b.WriteString("export type ")
+	b.WriteString("export ")
+	writeLocalUnionType(b, name, values)
+}
+
+func writeLocalUnionType[T ~string](b *bytes.Buffer, name string, values []T) {
+	b.WriteString("type ")
 	b.WriteString(name)
 	b.WriteString(" =")
 	for i, value := range values {
@@ -464,10 +469,19 @@ func renderGo(cfg Config, retirements map[string]toolRetirement) []byte {
 		fmt.Fprintf(&b, "%q: %q,\n", name, retiredSuccessors[name])
 	}
 	b.WriteString("}\n")
+	renderGoSubjectPresentation(&b, cfg)
+	formatted, err := format.Source(b.Bytes())
+	if err != nil {
+		fatal(fmt.Errorf("gofmt generated visibility: %w", err))
+	}
+	return formatted
+}
+
+func renderGoSubjectPresentation(b *bytes.Buffer, cfg Config) {
 	b.WriteString("\nvar actionNouns = map[string]string{\n")
 	for _, name := range sortedKeys(cfg.Tools) {
 		if noun := cfg.Tools[name].Noun; noun != "" {
-			fmt.Fprintf(&b, "%q: %q,\n", name, noun)
+			fmt.Fprintf(b, "%q: %q,\n", name, noun)
 		}
 	}
 	b.WriteString("}\n\n")
@@ -478,7 +492,7 @@ func renderGo(cfg Config, retirements map[string]toolRetirement) []byte {
 	b.WriteString("\nvar sessionSteps = map[string]string{\n")
 	for _, name := range sortedKeys(cfg.Tools) {
 		if step := cfg.Tools[name].SessionStep; step != "" {
-			fmt.Fprintf(&b, "%q: %q,\n", name, step)
+			fmt.Fprintf(b, "%q: %q,\n", name, step)
 		}
 	}
 	b.WriteString("}\n\n")
@@ -488,7 +502,7 @@ func renderGo(cfg Config, retirements map[string]toolRetirement) []byte {
 	b.WriteString("\nvar suppressSubjectDetailSet = map[string]struct{}{\n")
 	for _, name := range sortedKeys(cfg.Tools) {
 		if cfg.Tools[name].SuppressSubjectDetail {
-			fmt.Fprintf(&b, "%q: {},\n", name)
+			fmt.Fprintf(b, "%q: {},\n", name)
 		}
 	}
 	b.WriteString("}\n\n")
@@ -498,9 +512,9 @@ func renderGo(cfg Config, retirements map[string]toolRetirement) []byte {
 	b.WriteString("\nvar previewTitleKeys = map[string][]string{\n")
 	for _, name := range sortedKeys(cfg.Tools) {
 		if pkeys := cfg.Tools[name].PreviewTitleKeys; len(pkeys) > 0 {
-			fmt.Fprintf(&b, "%q: {", name)
+			fmt.Fprintf(b, "%q: {", name)
 			for _, key := range pkeys {
-				fmt.Fprintf(&b, "%q,", key)
+				fmt.Fprintf(b, "%q,", key)
 			}
 			b.WriteString("},\n")
 		}
@@ -509,11 +523,6 @@ func renderGo(cfg Config, retirements map[string]toolRetirement) []byte {
 	b.WriteString("// PreviewTitleKeys returns the bounded argument preview keys declared for name.\n")
 	b.WriteString("func PreviewTitleKeys(name string) []string {\n")
 	b.WriteString("\treturn slices.Clone(previewTitleKeys[strings.ToLower(strings.TrimSpace(name))])\n}\n")
-	formatted, err := format.Source(b.Bytes())
-	if err != nil {
-		fatal(fmt.Errorf("gofmt generated visibility: %w", err))
-	}
-	return formatted
 }
 
 func checkGenerated(path string, body []byte) {

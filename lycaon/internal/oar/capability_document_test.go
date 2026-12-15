@@ -22,7 +22,7 @@ func hostCapabilityDocumentPath(t *testing.T) string {
 // Each core anchor has exactly one disposition: mapped or unsupported.
 func TestHostCapabilityDocumentCoversEveryCoreAnchor(t *testing.T) {
 	ensureCatalog(t)
-	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
+	p, err := loadEngineDeclaration(hostCapabilityDocumentPath(t))
 	testutil.FailErr(t, "load host profile", err)
 
 	if p.ProfileMap.Version != "1.0" {
@@ -101,7 +101,7 @@ func TestCapabilityDocumentRejectsMalformedMaps(t *testing.T) {
 // through the host capability document, including the model-IO family.
 func TestResolveAnchorThroughProfile(t *testing.T) {
 	ensureCatalog(t)
-	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
+	p, err := loadEngineDeclaration(hostCapabilityDocumentPath(t))
 	testutil.FailErr(t, "load host profile", err)
 	installTestDeclaration(t, p)
 
@@ -138,7 +138,7 @@ func TestShippedRuleAnchorsResolveThroughTheCapabilityDocument(t *testing.T) {
 	l, err := NewLoader("")
 	testutil.FailErr(t, "new loader", err)
 
-	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
+	p, err := loadEngineDeclaration(hostCapabilityDocumentPath(t))
 	testutil.FailErr(t, "load capability document", err)
 	installTestDeclaration(t, p)
 

@@ -35,8 +35,11 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import config_directory, ledger_path
 from vocab_catalog import worker_unsuccessful
-from wea.checker import check_evidence
+from wea.evidence_records import RewindRequest
+from wea.checker import check_evidence, record_family_verdict
+from wea.worker_runs import command_observation, dispatched_job, settled_run, undispatched_run
 from wea.observers import (
     wait_child_session,
     EditsObserver,
@@ -55,8 +58,7 @@ from wea.runner import (
     _resolve_engine_root,
     _save_json,
     _send_tool_call,
-    _wait_pending,
-    _wait_tool_result,
+    _wait_pending, _wait_tool_result,
 )
 from wea.tb06_history import (
     REQUIRED_E04_AUTHOR_KINDS,
@@ -66,6 +68,11 @@ from wea.tb06_history import (
     observe_latest_file_version,
     snapshot_rewind_boundary,
 )
+from harness_requests import (
+    complete_leg_request, editor_open_request, source_restore_request, source_transfer_request,
+    source_write_request, tool_call, worker_task,
+)
+from application_environment import sidecar_overrides
 
 
 @dataclass(frozen=True)
@@ -217,7 +224,7 @@ def _restart_application(
 
     app = smoke.Application.__new__(smoke.Application)
     app.directory = pathlib.Path(app_dir)
-    app.config = app.directory / "config"
+    app.config = config_directory(app.directory)
     app.config.mkdir(parents=True, exist_ok=True)
     app.manual = True
     app.projects = []
@@ -233,23 +240,10 @@ def _restart_application(
         app.port = sock.getsockname()[1]
     app.url = f"http://127.0.0.1:{app.port}"
     app.log = (app.directory / "sidecar.log").open("a")
-    overrides: dict[str, str] = {
-        "LYCAON_CONFIG_DIR": str(app.config),
-        "LYCAON_CONFIG_ROOT": str(smoke.ROOT / "lycaon"),
-        "LYCAON_ENGINE_ROOT": str(
-            resolved_engine_root if resolved_engine_root is not None else (smoke.ROOT / "lycaon-den/src-tauri/engine-root")
-        ),
-        "LYCAON_ADDR": f"127.0.0.1:{app.port}",
-        "LYCAON_API_TOKEN": app.token,
-        "LYCAON_DEV": "1",
-        "LYCAON_HARNESS": "1",
-        "LYCAON_LOG_LEVEL": "debug",
-        "LYCAON_LLM_MOCK": "1",
-        "LYCAON_LLM_MANUAL": "1",
-    }
+    overrides: dict[str, str] = sidecar_overrides(app, smoke.ROOT, manual_mode='1', engine_root=resolved_engine_root)
     env = smoke.application_environment(overrides)
     app.process = subprocess.Popen(
-        [str(binary), "serve", "--db", str(app.directory / "store.db")],
+        [str(binary), "serve", "--db", str(ledger_path(app.directory))],
         cwd=smoke.ROOT,
         env=env,
         stdout=app.log,
@@ -365,7 +359,7 @@ def _run_agent_edit_turn(
         if user_msgs:
             msg_id = str(user_msgs[-1].get("id") or "")
     if not msg_id:
-        db_path = app.directory / "store.db"
+        db_path = ledger_path(app.directory)
         if db_path.is_file():
             with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
                 row = conn.execute(
@@ -403,23 +397,13 @@ def _finish_session(app: Any, sid: str) -> None:
         pass
 
 
-def _extract_job_id(task_res: dict[str, Any]) -> str:
-    return str(
-        (task_res.get("dispatch") or {}).get("worker_id")
-        or ((task_res.get("invocation") or {}).get("evidence") or {}).get("owner_ref")
-        or (task_res.get("dispatch") or {}).get("job_id")
-        or task_res.get("job_id")
-        or ""
-    )
-
-
 def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms: int = 60000) -> str:
     req = _wait_pending(app, sid)
     if "wait" not in (req.get("tools") or ()) and "request_tools" in (req.get("tools") or ()):
         load_id = str(uuid.uuid4())
         app.request(
             "/harness/llm/respond",
-            {"id": req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": "wait"}}]},
+            {"id": req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": "wait"})]},
         )
         _wait_tool_result(app, sid, load_id)
         req = _wait_pending(app, sid)
@@ -429,7 +413,7 @@ def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms
         {
             "id": req["id"],
             "tool_calls": [
-                {"id": call_id, "name": "wait", "args": {"timeout_ms": timeout_ms, "conditions": [{"kind": kind}]}}
+                tool_call(call_id, "wait", {"timeout_ms": timeout_ms, "conditions": [{"kind": kind}]})
             ],
         },
     )
@@ -452,7 +436,7 @@ def _settle_child_leg(
             app,
             child_sid,
             "complete_leg",
-            {"leg_status": "complete", "brief": brief, "objectives_met": [brief]},
+            complete_leg_request(brief, [brief]),
         )
     else:
         app.request("/harness/llm/respond", {"id": pend["id"], "content": brief})
@@ -490,17 +474,15 @@ def _run_write_worker_edit(
         app,
         parent_sid,
         "task",
-        {
-            "agent_type": "implementer",
-            "name": worker_name,
-            "brief": {"goal": goal, "done_when": [goal]},
-            "scope": {"mode": "write", "paths": scope_paths},
-        },
+        worker_task(
+            "implementer", name=worker_name, goal=goal,
+            done_when=goal, mode="write", paths=scope_paths,
+        ),
     )
-    job_id = _extract_job_id(task_res)
+    job_id = dispatched_job(task_res)
     task_code = _extract_refusal_code(task_res)
     if not job_id:
-        return {"job_id": "", "task_res": task_res, "task_code": task_code}
+        return undispatched_run(task_res, task_code)
     wait_id = _park_wait(app, parent_sid)
     child_sid = wait_child_session(app, db_path, job_id, parent_sid)
     cmd_results: list[dict[str, Any]] = []
@@ -512,20 +494,15 @@ def _run_write_worker_edit(
             {"command": cmd},
             checkpoint_policy=checkpoint_policy,
         )
-        cmd_results.append({"command": cmd, "outcome": cres.get("outcome"), "code": _extract_refusal_code(cres), "result": cres})
+        cmd_results.append(command_observation(cmd, cres, _extract_refusal_code(cres)))
     leg_res = _settle_child_leg(app, db_path, child_sid, job_id, parent_sid, brief=brief)
     _wait_tool_result(app, parent_sid, wait_id)
     hrow = _ro_one(db_path, "SELECT id FROM worker_results WHERE worker_job_id=? ORDER BY created_at DESC LIMIT 1", (job_id,))
     handle = str(hrow["id"]) if hrow and hrow.get("id") else ""
-    return {
-        "job_id": job_id,
-        "child_sid": child_sid,
-        "worker_name": worker_name,
-        "result_handle": handle,
-        "task_res": task_res,
-        "cmd_results": cmd_results,
-        "leg_res": leg_res,
-    }
+    return settled_run(
+        job_id=job_id, child_sid=child_sid, worker_name=worker_name,
+        result_handle=handle, task_res=task_res, cmd_results=cmd_results, leg_res=leg_res,
+    )
 
 
 def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
@@ -533,7 +510,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
     author = (slot.params or {})["author"]
     base_bytes = b"line1-base\nline2-base\n"
     proj = _create_fixture_repo(slot_dir, {"target.txt": base_bytes})
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
 
     if branch == "worktree":
         wt_dir = slot_dir / "wt-branch"
@@ -578,7 +555,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         st_open, open_resp = _http_call(
             app,
             f"/v1/projects/{project_id}/editor-documents",
-            {"path": "target.txt", "root_id": active_root_id, "client_id": f"wea-{slot.slot_id}"},
+            editor_open_request(root_id=active_root_id, path="target.txt", client_id=f"wea-{slot.slot_id}"),
             method="POST",
         )
         doc_id = str((open_resp or {}).get("id") or "") if isinstance(open_resp, dict) else ""
@@ -632,14 +609,10 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             status, resp = _http_call(
                 app,
                 f"/v1/projects/{project_id}/source",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "root_id": active_root_id,
-                    "path": "target.txt",
-                    "content": new_text,
-                    "encoding": "utf-8",
-                    "base_sha256": pre_sha,
-                },
+                source_write_request(
+                    operation_id=str(uuid.uuid4()), root_id=active_root_id, path="target.txt", content=new_text,
+                    encoding="utf-8", base_sha256=pre_sha,
+                ),
                 method="PUT",
             )
             typed_result.update({"http_status": status, "response": resp, "expected_origin": "user"})
@@ -802,7 +775,11 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 _http_call(
                     app,
                     f"/v1/projects/{project_id}/editor-documents",
-                    {"path": "target.txt", "root_id": active_root_id, "client_id": f"wea-{slot.slot_id}"},
+                    editor_open_request(
+                        root_id=active_root_id,
+                        path="target.txt",
+                        client_id=f"wea-{slot.slot_id}",
+                    ),
                     method="POST",
                 )
                 app.request(
@@ -1031,7 +1008,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
 
 def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     var = slot.variant
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
     v1_text = b"alpha\nbeta\n"
     v2_text = b"alpha\nbeta-v2\n"
     v1_bin = bytes([0x89, 0x50, 0x4E, 0x47, 0x00, 0xFF, 0xFE, 0x42])
@@ -1066,10 +1043,10 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         if var == "git_produced_version_restore":
             intermediate = b"record an explicit history version before checkout\n"
             for before, after in ((v2_text, intermediate), (intermediate, v2_text)):
-                status, _ = _http_call(app, f"/v1/projects/{project_id}/source", {
-                    "operation_id": str(uuid.uuid4()), "root_id": root_id, "path": "notes.txt",
-                    "content": after.decode(), "encoding": "utf-8", "base_sha256": sha256_bytes(before),
-                }, method="PUT")
+                status, _ = _http_call(app, f"/v1/projects/{project_id}/source", source_write_request(
+                    operation_id=str(uuid.uuid4()), root_id=root_id, path="notes.txt", content=after.decode(),
+                    encoding="utf-8", base_sha256=sha256_bytes(before),
+                ), method="PUT")
                 if status != 200 or (proj / "notes.txt").read_bytes() != after:
                     return typed_result, {}, ["e05_git_restore_fixture_not_observed"]
             app.request(f"/v1/sessions/{session_id}/prompts", {
@@ -1104,10 +1081,10 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             typed_result["retained_git_version"] = v1_row
             if not v1_row:
                 return typed_result, {}, ["e05_git_version_not_observed"]
-            edited, _ = _http_call(app, f"/v1/projects/{project_id}/source", {
-                "operation_id": str(uuid.uuid4()), "root_id": root_id, "path": "notes.txt",
-                "content": v2_text.decode(), "encoding": "utf-8", "base_sha256": v1_sha,
-            }, method="PUT")
+            edited, _ = _http_call(app, f"/v1/projects/{project_id}/source", source_write_request(
+                operation_id=str(uuid.uuid4()), root_id=root_id, path="notes.txt", content=v2_text.decode(),
+                encoding="utf-8", base_sha256=v1_sha,
+            ), method="PUT")
             if edited != 200 or (proj / "notes.txt").read_bytes() != v2_text:
                 return typed_result, {}, ["e05_git_restore_fixture_not_observed"]
         else:
@@ -1148,13 +1125,10 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             st, resp = _http_call(
                 app,
                 f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', 'missing')}/restore",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "file_id": v1_row.get("file_id", ""),
-                    "root_id": root_id,
-                    "path": "notes.txt",
-                    "base": {"state": "content", "sha256": sha256_bytes(v2_text)},
-                },
+                source_restore_request(
+                    operation_id=str(uuid.uuid4()), file_id=v1_row.get("file_id", ""),
+                    root_id=root_id, path="notes.txt", base={"state": "content", "sha256": sha256_bytes(v2_text)},
+                ),
                 method="POST",
             )
             post_tree = hash_tree(proj)
@@ -1172,13 +1146,10 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             st, resp = _http_call(
                 app,
                 f"/v1/projects/{project_id}/source/versions/{target_vid}/restore",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "file_id": v1_row.get("file_id", "missing"),
-                    "root_id": root_id,
-                    "path": "notes.txt",
-                    "base": {"state": "content", "sha256": base_sha},
-                },
+                source_restore_request(
+                    operation_id=str(uuid.uuid4()), file_id=v1_row.get("file_id", "missing"),
+                    root_id=root_id, path="notes.txt", base={"state": "content", "sha256": base_sha},
+                ),
                 method="POST",
             )
             post_tree = hash_tree(proj)
@@ -1193,13 +1164,10 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         st, resp = _http_call(
             app,
             f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', '')}/restore",
-            {
-                "operation_id": op_id,
-                "file_id": v1_row.get("file_id", ""),
-                "root_id": root_id,
-                "path": "notes.txt",
-                "base": {"state": "content", "sha256": sha256_bytes(v2_text)},
-            },
+            source_restore_request(
+                operation_id=op_id, file_id=v1_row.get("file_id", ""),
+                root_id=root_id, path="notes.txt", base={"state": "content", "sha256": sha256_bytes(v2_text)},
+            ),
             method="POST",
         )
         disk_sha = str(hash_file(proj / "notes.txt").get("sha256") or "")
@@ -1210,13 +1178,10 @@ def _drive_e05_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
             st2, resp2 = _http_call(
                 app,
                 f"/v1/projects/{project_id}/source/versions/{v1_row.get('version_id', '')}/restore",
-                {
-                    "operation_id": op_id,
-                    "file_id": v1_row.get("file_id", ""),
-                    "root_id": root_id,
-                    "path": "notes.txt",
-                    "base": {"state": "content", "sha256": sha256_bytes(v2_text)},
-                },
+                source_restore_request(
+                    operation_id=op_id, file_id=v1_row.get("file_id", ""),
+                    root_id=root_id, path="notes.txt", base={"state": "content", "sha256": sha256_bytes(v2_text)},
+                ),
                 method="POST",
             )
             typed_result["replay_status"] = st2
@@ -1256,16 +1221,15 @@ def _restore_e05_fixture(
         """, (project_id, root_id, rel, state, sha)) or {}
 
     def restore(selected: dict[str, Any], base: dict[str, str]) -> tuple[int, Any]:
-        return _http_call(app, f"{source_url}/versions/{selected['version_id']}/restore", {
-            "operation_id": str(uuid.uuid4()), "file_id": selected["file_id"], "root_id": root_id,
-            "path": target_rel, "base": base,
-        }, method="POST")
+        return _http_call(app, f"{source_url}/versions/{selected['version_id']}/restore", source_restore_request(
+            operation_id=str(uuid.uuid4()), file_id=selected["file_id"], root_id=root_id, path=target_rel, base=base,
+        ), method="POST")
 
     def write_text(path: str, text: str, encoding: str, base_sha: str) -> int:
-        status, _ = _http_call(app, source_url, {
-            "operation_id": str(uuid.uuid4()), "root_id": root_id, "path": path,
-            "content": text, "encoding": encoding, "base_sha256": base_sha,
-        }, method="PUT")
+        status, _ = _http_call(app, source_url, source_write_request(
+            operation_id=str(uuid.uuid4()), root_id=root_id, path=path, content=text, encoding=encoding,
+            base_sha256=base_sha,
+        ), method="PUT")
         return status
 
     marker = b"intermediate history fixture\n"
@@ -1289,9 +1253,9 @@ def _restore_e05_fixture(
 
     if variant == "rename_restore":
         target_rel = "moved/notes.txt"
-        rename_status, _ = _http_call(app, f"{source_url}/rename", {
-            "operation_id": str(uuid.uuid4()), "root_id": root_id, "from": rel, "to": target_rel,
-        }, method="POST")
+        rename_status, _ = _http_call(app, f"{source_url}/rename", source_transfer_request(
+            operation_id=str(uuid.uuid4()), root_id=root_id, source=rel, destination=target_rel,
+        ), method="POST")
         typed["rename_status"] = rename_status
         if rename_status != 200 or (proj / rel).exists() or not (proj / target_rel).is_file() or (proj / target_rel).read_bytes() != original:
             return typed, {}, ["e05_fixture_rename_not_observed"]
@@ -1366,7 +1330,11 @@ def _run_held_e06_edit(
     project_id = typed["project_id"]
     session_id = typed["session_id"]
     docs = f"/v1/projects/{project_id}/editor-documents"
-    status, doc = _http_call(app, docs, {"path": rel_path, "root_id": root_id, "client_id": slot.slot_id}, method="POST")
+    status, doc = _http_call(app, docs, editor_open_request(
+        root_id=root_id,
+        path=rel_path,
+        client_id=slot.slot_id,
+    ), method="POST")
     typed["fixture_editor_status"] = status
     if status not in (200, 201) or not isinstance(doc, dict) or not doc.get("id"):
         return None
@@ -1391,7 +1359,7 @@ def _run_held_e06_edit(
     if status != 200 or not typed["editor_dirty"] or not held_id or not exact_edit:
         return None
 
-    versions = observe_file_versions(app.directory / "store.db", project_id, rel_path, root_id=root_id)
+    versions = observe_file_versions(ledger_path(app.directory), project_id, rel_path, root_id=root_id)
     held = next((row for row in versions if row.get("version_id") == held_id), {})
     typed["held_version"] = held
     if any((held.get("origin") != "agent", held.get("cause") != "agent_edit_held",
@@ -1430,13 +1398,15 @@ def _drive_e06_slot(
         active_app = dedicated_app
 
     try:
-        db_path = active_app.directory / "store.db"
+        db_path = ledger_path(active_app.directory)
         session_id, project_id, root_id = _open_session(active_app, proj)
         typed_result: dict[str, Any] = {"variant": var, "session_id": session_id, "project_id": project_id}
         if var == "blocker_command_authorship":
-            editor_status, opened = _http_call(active_app, f"/v1/projects/{project_id}/editor-documents", {
-                "path": "work.txt", "root_id": root_id, "client_id": slot.slot_id,
-            }, method="POST")
+            editor_status, opened = _http_call(active_app, f"/v1/projects/{project_id}/editor-documents", editor_open_request(
+                root_id=root_id,
+                path="work.txt",
+                client_id=slot.slot_id,
+            ), method="POST")
             if editor_status not in (200, 201) or not isinstance(opened, dict) or not opened.get("id"):
                 return typed_result, {}, ["e06_command_authorship_fixture_not_observed"]
             prompt = active_app.request(f"/v1/sessions/{session_id}/prompts", {
@@ -1475,11 +1445,10 @@ def _drive_e06_slot(
         typed_result["anchor_id"] = anchor_id
         if var == "blocker_later_contribution":
             person_bytes = b"line1\nlater-human\n"
-            person_status, _ = _http_call(active_app, f"/v1/projects/{project_id}/source", {
-                "operation_id": str(uuid.uuid4()), "root_id": root_id, "path": "work.txt",
-                "content": person_bytes.decode(), "encoding": "utf-8",
-                "base_sha256": sha256_bytes(b"line1\nagent-v1\n"),
-            }, method="PUT")
+            person_status, _ = _http_call(active_app, f"/v1/projects/{project_id}/source", source_write_request(
+                operation_id=str(uuid.uuid4()), root_id=root_id, path="work.txt", content=person_bytes.decode(),
+                encoding="utf-8", base_sha256=sha256_bytes(b"line1\nagent-v1\n"),
+            ), method="PUT")
             typed_result["fixture_person_status"] = person_status
             if person_status != 200 or (proj / "work.txt").read_bytes() != person_bytes:
                 return typed_result, {}, ["e06_later_contribution_fixture_not_observed"]
@@ -1529,7 +1498,7 @@ def _drive_e06_slot(
             pre_snap = snapshot_rewind_boundary(proj, db_path)
             st_rw, rw_resp = _http_call(
                 active_app, f"/v1/sessions/{session_id}/rewind",
-                {"operation_id": str(uuid.uuid4()), "message_id": anchor_id, "plan_digest": plan_digest}, method="POST",
+                RewindRequest(operation_id=str(uuid.uuid4()), message_id=anchor_id, plan_digest=plan_digest), method="POST",
             )
             post_snap = snapshot_rewind_boundary(proj, db_path)
             typed_result.update({"rewind_status": st_rw, "rewind_response": rw_resp, "expected_refusal_code": expected_error})
@@ -1566,7 +1535,7 @@ def _drive_e06_slot(
         st_rw, rw_resp = _http_call(
             active_app,
             f"/v1/sessions/{session_id}/rewind",
-            {"operation_id": op_id, "message_id": anchor_id, "plan_digest": plan_digest},
+            RewindRequest(operation_id=op_id, message_id=anchor_id, plan_digest=plan_digest),
             method="POST",
         )
         post_sha = str(hash_file(proj / "work.txt").get("sha256") or "")
@@ -1581,7 +1550,7 @@ def _drive_e06_slot(
             st_rep, rep_resp = _http_call(
                 active_app,
                 f"/v1/sessions/{session_id}/rewind",
-                {"operation_id": op_id, "message_id": anchor_id, "plan_digest": plan_digest},
+                RewindRequest(operation_id=op_id, message_id=anchor_id, plan_digest=plan_digest),
                 method="POST",
             )
             snap_replay = snapshot_rewind_boundary(proj, db_path)
@@ -1615,7 +1584,7 @@ def _drive_e06_slot(
 
 def _drive_e07_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     var = slot.variant
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
     proj = _create_fixture_repo(slot_dir, {"a.txt": b"one\n", "b.txt": b"two\n"})
     session_id, project_id, _ = _open_session(app, proj)
     read, write, _ = _run_agent_edit_turn(app, session_id, "a.txt", "one", "one-ai", "Edit a.txt.")
@@ -1814,7 +1783,7 @@ def _drive_e07_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
 
 def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     var = slot.variant
-    db_path = app.directory / "store.db"
+    db_path = ledger_path(app.directory)
     proj = _create_fixture_repo(slot_dir, {"shared.txt": b"trunk-orig\n"})
     wt_dir = slot_dir / "checkout-2"
     _git(proj, "worktree", "add", "-q", "-b", f"tb06-e09-{slot.slot_id.lower()}", str(wt_dir))
@@ -1842,14 +1811,10 @@ def _drive_e09_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         st_put, put_resp = _http_call(
             app,
             f"/v1/projects/{project_id}/source",
-            {
-                "operation_id": str(uuid.uuid4()),
-                "root_id": wt_root_id,
-                "path": "shared.txt",
-                "content": "worktree-edited\n",
-                "encoding": "utf-8",
-                "base_sha256": wt_pre_sha,
-            },
+            source_write_request(
+                operation_id=str(uuid.uuid4()), root_id=wt_root_id, path="shared.txt",
+                content="worktree-edited\n", encoding="utf-8", base_sha256=wt_pre_sha,
+            ),
             method="PUT",
         )
         typed_result.update({"put_status": st_put, "put_resp": put_resp})
@@ -1997,10 +1962,7 @@ def run_tb06_sidecar_batch(
 
     by_family: dict[str, dict[str, int]] = {}
     for r in receipts:
-        fam = r["family"]
-        entry = by_family.setdefault(fam, {"total": 0, "pass": 0, "fail": 0, "unknown": 0})
-        entry["total"] += 1
-        entry[r["verdict"]] = entry.get(r["verdict"], 0) + 1
+        record_family_verdict(by_family, r["family"], r["verdict"])
 
     summary = {
         "schema": "wea-tb06-sidecar-summary-v1",

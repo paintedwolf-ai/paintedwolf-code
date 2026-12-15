@@ -11,6 +11,23 @@ import time
 EXIT_BY_INTERRUPTION = {True: 'interrupted', False: 'exited'}
 
 
+def failure_receipt(kind: str, code: str, *, retryable: bool) -> dict:
+    """Keep transport policy at each call site when recording an attempt."""
+    return {'kind': kind, 'code': code, 'retryable': retryable}
+
+
+def setup_failure(operation, code, error, *, retryable):
+    return {'operation': operation, 'failure': failure_receipt('harness', code, retryable=retryable),
+            'diagnostic': str(error)}
+
+
+def grading_failure(code, *, retryable, error=None):
+    failure = failure_receipt('harness', code, retryable=retryable)
+    if error is not None:
+        failure['type'] = type(error).__name__
+    return {'phase': 'blocked', 'retryable': retryable, 'failure': failure}
+
+
 def cleanup_confirmed(exit_record):
     kind = exit_record.get('kind')
     return kind in EXIT_BY_INTERRUPTION.values() or kind == 'worker_failed'

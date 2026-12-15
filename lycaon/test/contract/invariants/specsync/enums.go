@@ -98,10 +98,14 @@ func redactionSourcesMatchTheWire(r *invariants.Run) {
 	}
 }
 
-// Both scanner pickers use the slot order in ScanCategory. Den tests the
-// live picker against the same declaration in vocab-groups.test.ts.
+// Both scanner pickers use the slot order in ScanCategory.
 func scannerSlotsMatchGo(r *invariants.Run) {
-	var doc groupedVocabDecl
+	var doc struct {
+		Values []struct {
+			ID     string   `yaml:"id"`
+			Groups []string `yaml:"groups"`
+		} `yaml:"values"`
+	}
 	must(r, "decode scanner categories", yaml.Unmarshal(r.Bytes(scannerSlotsPath), &doc))
 	var slots []string
 	for _, value := range doc.Values {

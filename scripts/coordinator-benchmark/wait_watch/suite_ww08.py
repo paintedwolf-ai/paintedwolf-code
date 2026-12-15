@@ -43,7 +43,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from bootstrap_policy import open_request  # noqa: E402
-from capture_storage import checkpoint_closed_store  # noqa: E402
+from capture_storage import checkpoint_closed_store, ledger_path  # noqa: E402
 from portable_command.handle_await import parse_content_json  # noqa: E402
 from portable_command.harness import create_isolated_session  # noqa: E402
 
@@ -64,6 +64,7 @@ from wait_watch.observers import (  # noqa: E402
     canonical_sha256,
     optional_file_sha256,
 )
+from harness_requests import tool_call
 
 SIDECAR_SLOTS = (
     "C28-api-sse-reconnect",
@@ -496,9 +497,9 @@ def run_slot_c28(
 
     proc = getattr(application, "process", None)
     if proc is not None:
-        checkpoint_closed_store(app_dir / "store.db", proc)
+        checkpoint_closed_store(ledger_path(app_dir), proc)
 
-    storage_snap = StorageObserver(app_dir / "store.db").snapshot()
+    storage_snap = StorageObserver(ledger_path(app_dir)).snapshot()
     db_regs = (storage_snap.get("tables") or {}).get("watch_registrations") or []
     db_watches = {row.get("watch_id"): row for row in db_regs}
     agent_row = db_watches.get(agent_id, {})
@@ -591,11 +592,9 @@ def run_slot_c31_ceilings(
             {
                 "id": idle_req["id"],
                 "tool_calls": [
-                    {
-                        "id": w1_id,
-                        "name": "watch",
-                        "args": {"conditions": [{"kind": "timer", "delay_ms": 120_000}], "delivery": "collect"},
-                    }
+                    tool_call(
+                        w1_id, "watch", {"conditions": [{"kind": "timer", "delay_ms": 120_000}], "delivery": "collect"},
+                    )
                 ],
             },
         )
@@ -609,11 +608,9 @@ def run_slot_c31_ceilings(
         # Register the remaining watches in two batches and vary the timers so
         # repeat-call protection cannot silently collapse the burst fixtures.
         calls = [
-            {
-                "id": str(uuid.uuid4()),
-                "name": "watch",
-                "args": {"conditions": [{"kind": "timer", "delay_ms": delay}], "delivery": "collect"},
-            }
+            tool_call(
+                str(uuid.uuid4()), "watch", {"conditions": [{"kind": "timer", "delay_ms": delay}], "delivery": "collect"},
+            )
             for delay in (180_000, 190_000, 200_000, 210_000, 220_000, 1_000, 1_200)
         ]
         application.request("/harness/llm/respond", {"id": one_watch_req["id"], "tool_calls": calls[:4]})
@@ -629,7 +626,7 @@ def run_slot_c31_ceilings(
         burst_ids = {watch_id for watch_id, _ in burst_watches}
 
         def observed_burst():
-            snapshot = StorageObserver(app_dir / "store.db").snapshot(sess_id)
+            snapshot = StorageObserver(ledger_path(app_dir)).snapshot(sess_id)
             matched = {row.get("watch_id") for row in snapshot["tables"].get("watch_matches", [])}
             return burst_ids <= matched
 
@@ -790,11 +787,9 @@ def run_slot_c31_guidance_parity(
             {
                 "id": idle_req["id"],
                 "tool_calls": [
-                    {
-                        "id": w_call_id,
-                        "name": "watch",
-                        "args": {"conditions": [{"kind": "timer", "delay_ms": 180_000}], "delivery": "collect"},
-                    }
+                    tool_call(
+                        w_call_id, "watch", {"conditions": [{"kind": "timer", "delay_ms": 180_000}], "delivery": "collect"},
+                    )
                 ],
             },
         )
@@ -968,7 +963,7 @@ def _run_native_den_linux_guest(
     actions: list[dict[str, Any]] = []
     subprocess.run([xdotool, "windowfocus", "--sync", window_id], check=False)
     for key in ("Tab", "Tab", "Shift+Tab"):
-        actions.append({"kind": "keyboard", "key": key, "ts_ns": time.time_ns()})
+        actions.append(DenObserver.keyboard_action(key))
         subprocess.run([xdotool, "key", "--window", window_id, key], check=False)
         time.sleep(0.25)
     after_tree = _snapshot_atspi()
@@ -1146,8 +1141,8 @@ def _run_native_den_macos(
         executable_sha256=exe_sha,
         before_tree=[["window", win_name]],
         actions=[
-            {"kind": "keyboard", "key": "Tab", "key_code": 48, "ts_ns": time.time_ns()},
-            {"kind": "keyboard", "key": "Shift+Tab", "key_code": 48, "ts_ns": time.time_ns()},
+            DenObserver.keyboard_action("Tab", key_code=48),
+            DenObserver.keyboard_action("Shift+Tab", key_code=48),
         ],
         after_tree=[["window", win_name]],
         screenshot_path=str(screenshot_path) if screenshot_path.is_file() else "",

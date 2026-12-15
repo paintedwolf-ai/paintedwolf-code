@@ -39,7 +39,7 @@ func readActivityInput(ctx context.Context, tx *sql.Tx, receipt api.CommandExecu
 		if input.arguments == nil {
 			input.arguments = map[string]any{}
 		}
-		(toolcontract.CommandPaths{Reads: []string{}, Writes: []string{boundedActivityText(path)}}).Put(input.arguments)
+		toolcontract.CommandPaths{Reads: []string{}, Writes: []string{boundedActivityText(path)}}.Put(input.arguments)
 	}
 	if display != nil && input.arguments != nil {
 		displayActivityPaths(input.arguments, display)
@@ -105,15 +105,21 @@ func activityArguments(ctx context.Context, body []byte, digest string) (map[str
 			result[name] = boundedActivityText(value)
 		}
 	}
-	bounded := func(paths []string) []string {
-		values := make([]string, min(len(paths), 16))
-		for i := range values {
-			values[i] = boundedActivityText(paths[i])
+	boundPaths, _ := toolcontract.CommandPathsFrom(arguments)
+	boundSlice := func(paths []string) []string {
+		if len(paths) > 16 {
+			paths = paths[:16]
 		}
-		return values
+		out := make([]string, 0, len(paths))
+		for _, path := range paths {
+			out = append(out, boundedActivityText(path))
+		}
+		return out
 	}
-	paths := activityPaths(arguments)
-	(toolcontract.CommandPaths{Reads: bounded(paths.Reads), Writes: bounded(paths.Writes)}).Put(result)
+	toolcontract.CommandPaths{
+		Reads:  boundSlice(boundPaths.Reads),
+		Writes: boundSlice(boundPaths.Writes),
+	}.Put(result)
 	options, _ := arguments["options"].([]any)
 	for _, raw := range options {
 		option, _ := raw.(map[string]any)

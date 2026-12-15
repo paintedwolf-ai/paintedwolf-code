@@ -144,6 +144,15 @@ class CoverageFixture:
     locked_dir: Path | None = None
     file_count: int = 0
 
+    def project_metadata(self, response: dict[str, Any]) -> dict[str, str]:
+        roots = response.get("roots") or []
+        return {
+            "id": str(response["id"]),
+            "root_id": str(roots[0]["id"]) if roots else "",
+            "name": f"CF09-{self.state}",
+            "root_dir": str(self.root_dir),
+        }
+
     def cleanup(self) -> None:
         """Restore permissions on locked directories before teardown."""
         if self.locked_dir is not None and self.locked_dir.exists():
@@ -151,6 +160,41 @@ class CoverageFixture:
                 os.chmod(self.locked_dir, 0o755)
             except OSError:
                 pass
+
+
+def desktop_sidecar_environment(cfg_dir: Path, den_repo: Path, port: int, token: str) -> dict[str, str]:
+    return {
+        **os.environ,
+        "LYCAON_CONFIG_DIR": str(cfg_dir),
+        "LYCAON_CONFIG_ROOT": str(den_repo / "lycaon"),
+        "LYCAON_ADDR": f"127.0.0.1:{port}",
+        "LYCAON_API_TOKEN": token,
+        "LYCAON_DEV": "1",
+        "LYCAON_DEV_CORS": "1",
+        "LYCAON_LLM_MOCK": "1",
+        "NO_PROXY": "127.0.0.1,localhost",
+    }
+
+
+def prepare_desktop_run(
+    config_path: Path, *, api_url: str, token: str, port: int, out_dir: Path,
+    projects: dict[str, dict[str, str]], warming_roots: dict[str, str], slots: list[str] | None,
+) -> dict[str, str]:
+    """Write the shared desktop spec input and return its Playwright environment."""
+    config = {
+        "api_url": api_url, "token": token, "out_dir": str(out_dir), "needle": NEEDLE_TOKEN,
+        "projects": projects, "warming_roots": warming_roots, "slots": slots or [],
+    }
+    config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+    return {
+        "PLAYWRIGHT_E2E": "desktop",
+        "PLAYWRIGHT_REUSE_SERVER": "1",
+        "LYCAON_E2E_ADDR": f"127.0.0.1:{port}",
+        "LYCAON_E2E_API_URL": api_url,
+        "LYCAON_E2E_TOKEN": token,
+        "LYCAON_E2E_BASE_URL": "http://127.0.0.1:1420",
+        "CF09_RUN_CONFIG": str(config_path),
+    }
 
 
 def populate_large_tree(root: Path, file_count: int = 30000, *, include_needle: bool = True) -> int:

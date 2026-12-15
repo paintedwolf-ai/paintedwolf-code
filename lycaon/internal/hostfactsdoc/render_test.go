@@ -3,11 +3,13 @@ package hostfactsdoc
 import (
 	"bytes"
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -88,5 +90,110 @@ func TestGenerateIsDeterministicAndRejectsUnboundObservations(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Fatalf("generated reference missing expected section/entry %q", want)
 		}
+	}
+}
+
+func TestGenerateDistinguishesCompatibilityOnlyFactsFromActiveFacts(t *testing.T) {
+	moduleRoot := configlayout.FindModuleRoot()
+	if moduleRoot == "" {
+		t.Fatal("module root not found")
+	}
+	eff, err := extpacks.ResolveStockCatalog(context.Background(), nil)
+	testutil.FailErr(t, "ResolveStockCatalog", err)
+
+	decl := oar.InstalledEngineDeclaration()
+	if decl == nil {
+		t.Fatal("installed engine declaration is nil")
+	}
+	env, err := decl.Environment()
+	testutil.FailErr(t, "Environment", err)
+	schemaDir := filepath.Join(filepath.Dir(moduleRoot), "schemas")
+	consumers, err := oar.IndexEffectiveConsumers(eff, schemaDir, decl)
+	testutil.FailErr(t, "IndexEffectiveConsumers", err)
+
+	raw, err := Generate(context.Background(), moduleRoot, eff)
+	testutil.FailErr(t, "Generate", err)
+
+	factRows := map[string][]string{}
+	fnRows := map[string][]string{}
+	section := ""
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "## ") || strings.HasPrefix(line, "### ") {
+			section = line
+			continue
+		}
+		if !strings.HasPrefix(line, "| `") {
+			continue
+		}
+		parts := strings.Split(strings.Trim(line, "|"), "|")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		if len(parts) < 6 {
+			continue
+		}
+		name := strings.Trim(parts[0], "`")
+		switch section {
+		case "### Host facts":
+			factRows[name] = parts
+		case "## Open Agent Rules (OAR) observation functions":
+			fnRows[name] = parts
+		}
+	}
+
+	var compatCount, activeExtOnlyCount, fnCount int
+	for _, f := range decl.HostFacts {
+		if _, isFn := env.Functions[f.Name]; isFn {
+			fnCount++
+			if _, ok := fnRows[f.Name]; !ok {
+				t.Fatalf("missing generated observation-function row for %s", f.Name)
+			}
+			if _, inFacts := factRows[f.Name]; inFacts {
+				t.Fatalf("observation function %s unexpectedly rendered under Host facts", f.Name)
+			}
+			continue
+		}
+		if _, isFact := env.Facts[f.Name]; !isFact {
+			t.Fatalf("declared host entry %s missing from both env.Facts and env.Functions", f.Name)
+		}
+		cells, ok := factRows[f.Name]
+		if !ok {
+			t.Fatalf("missing generated reference row for host fact %s", f.Name)
+		}
+		typeCell, sourceCell, captureCell, consumerCell := cells[1], cells[2], cells[4], cells[5]
+		if f.CompatibilityOnly {
+			compatCount++
+			if typeCell != "`"+f.Type+"`" {
+				t.Fatalf("%s type = %s, want `%s`", f.Name, typeCell, f.Type)
+			}
+			if !strings.Contains(captureCell, "`zero_default`") || !strings.Contains(captureCell, "`diagnostic`") {
+				t.Fatalf("%s capture/absence = %s, want zero_default and diagnostic preserved", f.Name, captureCell)
+			}
+			if sourceCell != compatibilityOnlySourceNote || strings.Contains(sourceCell, "FactsFromData") {
+				t.Fatalf("%s source = %q, want compatibility-only status without generic FactsFromData producer", f.Name, sourceCell)
+			}
+			if consumerCell != compatibilityOnlyLabel || consumerCell == extensionOnlyLabel {
+				t.Fatalf("%s consumers = %q, want compatibility-only consumer status distinct from extension-only", f.Name, consumerCell)
+			}
+			continue
+		}
+		if len(consumers.ConsumersForFact(f.Name)) == 0 {
+			activeExtOnlyCount++
+			if sourceCell == compatibilityOnlySourceNote {
+				t.Fatalf("active fact %s must not be marked compatibility-only", f.Name)
+			}
+			if consumerCell != extensionOnlyLabel {
+				t.Fatalf("active extension-only fact %s consumers = %q, want %q", f.Name, consumerCell, extensionOnlyLabel)
+			}
+		}
+	}
+	if compatCount == 0 {
+		t.Fatal("expected at least one compatibility_only host fact in installed declaration")
+	}
+	if activeExtOnlyCount == 0 {
+		t.Fatal("expected at least one active extension-only host fact with zero shipped consumers")
+	}
+	if fnCount == 0 {
+		t.Fatal("expected at least one host observation function in installed declaration")
 	}
 }

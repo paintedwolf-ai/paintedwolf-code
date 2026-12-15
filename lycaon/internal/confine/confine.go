@@ -515,7 +515,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		rules.add(fsRule{op: opRead, allow: true, matches: append(subpathMatches(subtrees, ""), literalMatches(literals, "")...)})
 		allow = append(allow, subtrees...)
 		if c.CredentialStore.Granted {
-			storeRoots, keychains := credentialStoreReadRoots(c.CredentialStore.Declared), darwinLoginKeychainLiterals()
+			storeRoots, keychains := credentialStoreReadRoots(c.CredentialStore.Declared), darwinLoginKeychainLiterals(c.CredentialStore.Declared)
 			rules.add(fsRule{op: opRead, allow: true, matches: append(subpathMatches(storeRoots, ""), literalMatches(keychains, "")...)})
 			allow = mergeSortedStrings(allow, storeRoots)
 			literals = mergeSortedStrings(literals, keychains)
@@ -524,7 +524,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		if len(allow) > 0 || len(literals) > 0 {
 			ancestors := traversalAncestors(matchPaths(deny), append(append([]string(nil), allow...), literals...))
 			if c.CredentialStore.Granted {
-				ancestors = mergeSortedStrings(ancestors, darwinLoginKeychainMetadataDirs())
+				ancestors = mergeSortedStrings(ancestors, darwinLoginKeychainMetadataDirs(c.CredentialStore.Declared))
 			}
 			rules.add(fsRule{op: opReadMetadata, allow: true, matches: literalMatches(ancestors, "")})
 		}

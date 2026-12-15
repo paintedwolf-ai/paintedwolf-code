@@ -10,7 +10,7 @@ import (
 func TestLoaderRejectsUnresolvableDetectorRef(t *testing.T) {
 	// [OAR-OPS-10]: unknown detector:// refs fail at load, not at dispatch.
 	ensureCatalog(t)
-	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
+	p, err := loadEngineDeclaration(hostCapabilityDocumentPath(t))
 	testutil.FailErr(t, "load profile", err)
 	installTestDeclaration(t, p)
 

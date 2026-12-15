@@ -15,6 +15,7 @@ import uuid
 _BENCH_DIR = str(Path(__file__).resolve().parent.parent / "coordinator-benchmark")
 if _BENCH_DIR not in sys.path:
     sys.path.insert(0, _BENCH_DIR)
+from harness_requests import tool_call
 import vocab_catalog
 
 SETTLED_SESSION_STATUSES = vocab_catalog.session_settled_statuses()
@@ -100,7 +101,7 @@ class Driver:
                 "operation_id": str(uuid.uuid4()), "text": "Manually test the next assistant tool call.",
             })
             request = self.next_request()
-            self.client.respond(request, tool_calls=[{"id": str(uuid.uuid4()), "name": name, "args": args}])
+            self.client.respond(request, tool_calls=[tool_call(str(uuid.uuid4()), name, args)])
             reply = self.next_request()
             self.output(format_json(reply["messages"]))
             self.client.respond(reply, content="Manual tool test finished.")

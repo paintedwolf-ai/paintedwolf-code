@@ -9,7 +9,7 @@ import time
 
 from .app import InstalledApp, session_environment
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, node_observation, retain
 from .x11 import ownership as _x11_ownership
 
 MENU_AND_NOTIFICATION_CASES = frozenset({
@@ -468,11 +468,7 @@ def execute_app_menu_and_shortcuts(binding: dict, root: Path) -> dict:
 
             with DesktopUI(app) as ui:
                 identity, menu_control = _find_app_menu_control(ui)
-                observations["menu_control"] = {
-                    "pid": identity.get("pid"),
-                    "role": int(menu_control.getRole()),
-                    "name": (menu_control.name or "").strip(),
-                }
+                observations["menu_control"] = node_observation(identity.get("pid"), int(menu_control.getRole()), (menu_control.name or "").strip())
                 candidate_pids = [
                     pid
                     for pid in (identity.get("pid"), getattr(app.process, "pid", None))

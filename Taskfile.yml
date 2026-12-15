@@ -1273,11 +1273,9 @@ tasks:
       - internal/oar/review_bindings.generated.go
       - internal/oar/fact_keys.generated.go
       - ../docs/generated/host-facts.md
-      - internal/prompts/reader_free_templates.generated.go
       - internal/policycode/codes.generated.go
       - internal/policycode/stock.generated.go
     cmds:
-      - go run ./cmd/codegen-reader-facts --root .
       - go run ./cmd/codegen-guidance-registry --root .
       - go run ./cmd/codegen-policy-codes --root .
 
@@ -1285,7 +1283,6 @@ tasks:
     desc: Fail if guidance_registry.json, generated fact bindings, or docs/generated/host-facts.md is stale
     dir: '{{.GO_DIR}}'
     cmds:
-      - go run ./cmd/codegen-reader-facts --root . --check
       - go run ./cmd/codegen-guidance-registry --root . --check
       - go run ./cmd/codegen-policy-codes --root . --check
 
@@ -1348,29 +1345,19 @@ tasks:
       - go run ./cmd/codegen-approval-explanations --check
 
   codegen:vocabulary-catalog:
-    desc: Regenerate the committed workflow vocabulary catalog snapshot and denied term table
+    desc: Regenerate the committed workflow vocabulary catalog snapshot
     dir: '{{.GO_DIR}}'
     sources:
       - internal/vocabulary/**
       - cmd/codegen-vocabulary-catalog/**/*
-      - ../schemas/agent-public-retirements.json
     cmds:
-      - >-
-        go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json
-        --denials ./internal/vocabulary/denied_terms.yaml
-        --retirements ../schemas/agent-public-retirements.json
-        --out-denials-go ./internal/vocabulary/denied_terms.generated.go
+      - go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json
 
   codegen:vocabulary-catalog:check:
     desc: Fail if the workflow vocabulary catalog snapshot is stale
     dir: '{{.GO_DIR}}'
     cmds:
-      - >-
-        go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json
-        --denials ./internal/vocabulary/denied_terms.yaml
-        --retirements ../schemas/agent-public-retirements.json
-        --out-denials-go ./internal/vocabulary/denied_terms.generated.go
-        --check
+      - go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json --check
 
   codegen:native-tool-contracts:
     desc: >-
@@ -1455,7 +1442,6 @@ tasks:
       - config/packs/painted-wolf/platform/tools/tool-presentation.yaml
       - config/packs/painted-wolf/platform/tools/schemas/*.yaml
       - config/packs/painted-wolf/platform/tools/operation-schemas/*.yaml
-      - ../schemas/agent-public-retirements.json
       - cmd/codegen-tool-presentation/**/*
     generates:
       - ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
@@ -1463,7 +1449,6 @@ tasks:
     cmds:
       - >-
         go run ./cmd/codegen-tool-presentation --root .
-        --retirements ../schemas/agent-public-retirements.json
         --out-ts ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
         --out-go ./internal/toolpresentation/visibility.generated.go
 
@@ -1473,7 +1458,6 @@ tasks:
     cmds:
       - >-
         go run ./cmd/codegen-tool-presentation --root .
-        --retirements ../schemas/agent-public-retirements.json
         --out-ts ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
         --out-go ./internal/toolpresentation/visibility.generated.go
         --check
@@ -1532,6 +1516,8 @@ tasks:
       - internal/hostmarker/**/*
       - internal/session/workercompletion/leg_status.go
       - internal/settingsoverlay/basenames.go
+      - pkg/api/completion_leg_status_ids.generated.go
+      - ../docs/openapi/vocab/CompletionLegStatus.yaml
     generates:
       - ../lycaon-den/src/chat/host-markers.generated.ts
       - config/runtime/scanners/overlay-dir.generated.yaml
@@ -1780,7 +1766,6 @@ tasks:
       - '{{.SCRIPTS_DIR}}/repo-snapshot-lock.sh'
       - '{{.SCRIPTS_DIR}}/snapshot-publish.sh'
       - lycaon/cmd/codegen-operations/**/*
-      - lycaon/cmd/internal/denvocab/**/*
     generates:
       - lycaon-den/src/api/types.ts
       - lycaon-den/src/api/operations.generated.ts

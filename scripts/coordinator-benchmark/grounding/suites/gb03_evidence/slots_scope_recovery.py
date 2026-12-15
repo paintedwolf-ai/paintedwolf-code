@@ -12,6 +12,7 @@ from grounding.friction_probe import probe_store_db
 from grounding.generators import generate_v02
 from grounding.sidecar_driver import IsolatedSidecarProcess, ScriptedTurn, run_scripted_session
 from .sidecar_support import (
+    _divergence,
     _RunnerContext,
     _cmd_turn,
     _inspect_artifact,
@@ -34,10 +35,10 @@ def _run_v06_01(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         ),
     )
     ok = "read#1" in info["minted_handles"] and not info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V06", "kind": "coordinator_own_observation_failed",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V06", kind="coordinator_own_observation_failed",
+        detail=f"handles={info['minted_handles']} refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V06", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -74,10 +75,10 @@ def _run_v06_cross_session_refusal(
         repair_reply_content="Only own observation [read#1:3].",
     )
     ok = info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V06", "kind": "cross_scope_isolation_breach",
-        "detail": f"bad_citation={bad_citation} was not refused (handles={info['minted_handles']})",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V06", kind="cross_scope_isolation_breach",
+        detail=f"bad_citation={bad_citation} was not refused (handles={info['minted_handles']})",
+    )
     return _make_report(selector=sel, family_id="V06", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -156,10 +157,10 @@ def _run_v06_10(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         repair_reply_content=f'Fresh excerpt [{rel}:3 "return 200"].',
     )
     ok = info["refused"]
-    div = None if ok else {
-        "selector": sel, "family_id": "V06", "kind": "stale_workspace_refresh_accepted",
-        "detail": f"refused={info['refused']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V06", kind="stale_workspace_refresh_accepted",
+        detail=f"refused={info['refused']}",
+    )
     return _make_report(selector=sel, family_id="V06", passed=ok, info=info, d10_before=b, d10_after=a, d10_delta=d, divergence=div)
 
 
@@ -236,10 +237,10 @@ def _run_v07_01(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         and not info["refused"]
         and info["cited_evidence_count"] >= 2
     )
-    div = None if ok else {
-        "selector": sel, "family_id": "V07", "kind": "restart_handle_reuse_or_loss",
-        "detail": f"handles={info['minted_handles']} refused={info['refused']} cited={info['cited_evidence_count']}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V07", kind="restart_handle_reuse_or_loss",
+        detail=f"handles={info['minted_handles']} refused={info['refused']} cited={info['cited_evidence_count']}",
+    )
     return _make_report(selector=sel, family_id="V07", passed=ok, info=info, d10_before=b.to_dict(), d10_after=a.to_dict(), d10_delta=a.delta_observed(b), divergence=div)
 
 
@@ -343,10 +344,10 @@ def _run_v07_02(ctx: _RunnerContext) -> tuple[dict[str, Any], dict[str, Any] | N
         for e in (c["grounding"].get("cited_evidence") or [])
     )
     ok = corrupted and (not granted_exemption) and (not grounded_read1)
-    div = None if ok else {
-        "selector": sel, "family_id": "V07", "kind": "unreadable_ledger_exemption_or_false_accept",
-        "detail": f"corrupted={corrupted} phase2_closeouts={len(phase2_closeouts)} evidence_optional={granted_exemption} grounded_read1={grounded_read1}",
-    }
+    div = None if ok else _divergence(
+        selector=sel, family_id="V07", kind="unreadable_ledger_exemption_or_false_accept",
+        detail=f"corrupted={corrupted} phase2_closeouts={len(phase2_closeouts)} evidence_optional={granted_exemption} grounded_read1={grounded_read1}",
+    )
     return _make_report(
         selector=sel, family_id="V07", passed=ok, info=info,
         d10_before=b.to_dict(), d10_after=a.to_dict(), d10_delta=a.delta_observed(b),
