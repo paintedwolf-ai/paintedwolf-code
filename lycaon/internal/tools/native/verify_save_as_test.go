@@ -261,3 +261,63 @@ func TestUnsettledVerifyLifecycleDistinguishesHandlesAndSettledState(t *testing.
 		t.Fatalf("settled verify with Running=false must NOT stay pending: got unsettled=%v handle=%q", unsettled, handle)
 	}
 }
+
+func TestSettlePendingVerifySaveAsPendingThenSingleSettlement(t *testing.T) {
+	t.Parallel()
+	scratchDir := t.TempDir()
+	hostMetaDir := t.TempDir()
+	outcomes := &verifyOutcomeStore{records: make(map[string]scratchexport.ExportOutcome)}
+	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
+
+	tc := tools.ToolContext{
+		Invocation: tools.Invocation{ID: "inv-verify-async-1"},
+		Identity:   tools.InvocationIdentity{SessionID: "sess-async", MessageID: "m1", ToolCallID: "c1"},
+		Host: tools.InvocationHost{
+			SessionScratchDir:           scratchDir,
+			SessionScratchExportMetaDir: hostMetaDir,
+			ScratchExport:               svc,
+			MaxToolSpillBytes:           64 << 20,
+			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+		},
+		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{
+			Completion:     &api.ToolCompletion{Operation: "verify", State: "parked", ResultHandle: "res-async-77"},
+			CommandProgram: &api.CommandProgramReceipt{ID: "prog-async-99", State: "parked"},
+		}},
+	}
+
+	// 1. While still parked: returns pending with distinct ResultHandle (NOT ProgramID) and writes 0 files!
+	pendingOut, err := native.SettlePendingVerifySaveAs(context.Background(), tc, "async-verify.json", `{"program_id":"prog-async-99","state":"parked"}`)
+	testutil.FailErr(t, "pending settle call", err)
+	if !strings.Contains(pendingOut, `"res-async-77"`) || strings.Contains(pendingOut, `"saved"`) {
+		t.Fatalf("pending settlement must preserve distinct result handle without publishing saved receipt: %s", pendingOut)
+	}
+	if _, statErr := os.Lstat(filepath.Join(scratchDir, "async-verify.json")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("pending settlement must not write scratch file: %v", statErr)
+	}
+
+	// 2. Once settled (Running=false, Completion.State=completed): writes ONCE to @scratch!
+	tc.Effects.Out = &tools.ToolInvocationOut{
+		Process:        &api.ToolProcessHandle{Handle: "proc-async-77", Running: false},
+		Completion:     &api.ToolCompletion{Operation: "verify", State: "completed", ResultHandle: "res-async-77"},
+		CommandProgram: &api.CommandProgramReceipt{ID: "prog-async-99", State: "completed"},
+		SourceRun:      &tools.SourceRunCapture{IsCheck: true, Verdict: api.SourceVerdictPassed, ExitCode: 0},
+	}
+	settledPayload := `{"program_id":"prog-async-99","state":"completed","outcome":"passed","status":0,"stdout":"async-ok"}`
+	settledOut, err := native.SettlePendingVerifySaveAs(context.Background(), tc, "async-verify.json", settledPayload)
+	testutil.FailErr(t, "eventual single settlement", err)
+	if !strings.Contains(settledOut, `"@scratch/async-verify.json"`) || !strings.Contains(settledOut, `"complete":true`) {
+		t.Fatalf("expected published saved envelope on settlement: %s", settledOut)
+	}
+	savedBytes, err := os.ReadFile(filepath.Join(scratchDir, "async-verify.json"))
+	testutil.FailErr(t, "read settled async-verify.json", err)
+	if !strings.Contains(string(savedBytes), "async-ok") {
+		t.Fatalf("settled file missing payload: %s", string(savedBytes))
+	}
+
+	// 3. Repeated settlement call replays the durable outcome without writing twice!
+	replayedOut, err := native.SettlePendingVerifySaveAs(context.Background(), tc, "async-verify.json", settledPayload)
+	testutil.FailErr(t, "repeated settlement replay", err)
+	if replayedOut != settledOut {
+		t.Fatalf("repeated settlement differed:\ngot:  %s\nwant: %s", replayedOut, settledOut)
+	}
+}

@@ -3,6 +3,7 @@ package toolapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
@@ -158,7 +159,43 @@ func (v ResultViews) exportScanFindingsJSONL(
 	var resumeCursor string
 	var resumeOffset *int
 
-	receipt, err := tools.PublishSaveAs(ctx, tctx, rawDest, 0, scratchexport.OriginInput{
+	var formatted string
+	formatFn := func(receipt scratchexport.Receipt) (string, error) {
+		meta := map[string]any{
+			"view":        "scan.findings",
+			"scan_ids":    scanIDs,
+			"total_match": 0,
+		}
+		if firstResp != nil {
+			meta["scan_id"] = firstResp.ScanID
+			meta["total_match"] = firstResp.TotalMatch
+		}
+		if pinnedRevision != "" {
+			meta["inventory_revision"] = pinnedRevision
+		}
+		if resumeCursor != "" {
+			meta["next_cursor"] = resumeCursor
+			if resumeOffset != nil {
+				meta["next_offset"] = *resumeOffset
+			}
+		} else if lastResp != nil && lastResp.Truncated && lastResp.NextCursor != "" {
+			meta["next_cursor"] = lastResp.NextCursor
+		}
+		out, err := scratchexport.FormatSavedEnvelope(receipt, meta)
+		if err == nil {
+			formatted = out
+		}
+		return out, err
+	}
+	fallbackFn := func(exportErr error) string {
+		fallback, marshalErr := marshalDrilldownJSON(firstResp)
+		if marshalErr != nil {
+			return scratchexport.AttachExportFailure("{}", rawDest, exportErr)
+		}
+		return scratchexport.AttachExportFailure(fallback, rawDest, exportErr)
+	}
+
+	receipt, err := tools.PublishSaveAsWithResponse(ctx, tctx, rawDest, 0, scratchexport.OriginInput{
 		Custody:           scratchexport.CustodyLocal,
 		SourceTool:        "recall",
 		ExactMappingValid: false,
@@ -184,47 +221,20 @@ func (v ResultViews) exportScanFindingsJSONL(
 			}
 		}
 		return framed, nil
-	})
+	}, formatFn, fallbackFn)
 	if err != nil {
-		fallback, marshalErr := marshalDrilldownJSON(firstResp)
-		if marshalErr != nil {
-			return "", err
+		if errors.Is(err, scratchexport.ErrOutcomePersistence) && receipt.SavedPath != "" {
+			if formatted != "" {
+				return formatted, nil
+			}
+			return formatFn(receipt)
 		}
-		out := scratchexport.AttachExportFailure(fallback, rawDest, err)
-		failOutcome := scratchexport.NewExportFailure(rawDest, err)
-		failOutcome.ResponseBody = out
-		tools.RecordSaveAsOutcome(ctx, tctx, failOutcome)
-		return out, nil
+		return fallbackFn(err), nil
 	}
-
-	meta := map[string]any{
-		"view":        "scan.findings",
-		"scan_ids":    scanIDs,
-		"total_match": 0,
+	if formatted != "" {
+		return formatted, nil
 	}
-	if firstResp != nil {
-		meta["scan_id"] = firstResp.ScanID
-		meta["total_match"] = firstResp.TotalMatch
-	}
-	if pinnedRevision != "" {
-		meta["inventory_revision"] = pinnedRevision
-	}
-	if resumeCursor != "" {
-		meta["next_cursor"] = resumeCursor
-		if resumeOffset != nil {
-			meta["next_offset"] = *resumeOffset
-		}
-	} else if lastResp != nil && lastResp.Truncated && lastResp.NextCursor != "" {
-		meta["next_cursor"] = lastResp.NextCursor
-	}
-	out, fmtErr := scratchexport.FormatSavedEnvelope(receipt, meta)
-	if fmtErr != nil {
-		return "", fmtErr
-	}
-	okOutcome := scratchexport.NewExportSuccess(receipt)
-	okOutcome.ResponseBody = out
-	tools.RecordSaveAsOutcome(ctx, tctx, okOutcome)
-	return out, nil
+	return formatFn(receipt)
 }
 
 func (v ResultViews) pinScanInventoryRevision(ctx context.Context, coord scanbase.ScanCoordinator, scanIDs []string) (string, error) {

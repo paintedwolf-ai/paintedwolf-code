@@ -2,6 +2,7 @@ package webresearch
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/scratchexport"
@@ -49,16 +50,6 @@ func exportFetchURLResult(
 		SourceURLs:        []string{res.URL},
 		ExactMappingValid: true,
 	}
-	receipt, err := tools.PublishSaveAs(ctx, tctx, rawDest, 0, origin, func(ceiling int64) (scratchexport.FramedPayload, error) {
-		return scratchexport.FrameText([]byte(selected), ceiling, false, &origTotal)
-	})
-	if err != nil {
-		out := scratchexport.AttachExportFailure(fallbackInline, rawDest, err)
-		failOutcome := scratchexport.NewExportFailure(rawDest, err)
-		failOutcome.ResponseBody = out
-		tools.RecordSaveAsOutcome(ctx, tctx, failOutcome)
-		return out, nil
-	}
 	meta := map[string]any{
 		"url":    res.URL,
 		"status": res.Status,
@@ -67,12 +58,31 @@ func exportFetchURLResult(
 	if strings.TrimSpace(res.Title) != "" {
 		meta["title"] = res.Title
 	}
-	out, fmtErr := scratchexport.FormatSavedEnvelope(receipt, meta)
-	if fmtErr != nil {
-		return "", fmtErr
+	var formatted string
+	formatFn := func(receipt scratchexport.Receipt) (string, error) {
+		out, err := scratchexport.FormatSavedEnvelope(receipt, meta)
+		if err == nil {
+			formatted = out
+		}
+		return out, err
 	}
-	okOutcome := scratchexport.NewExportSuccess(receipt)
-	okOutcome.ResponseBody = out
-	tools.RecordSaveAsOutcome(ctx, tctx, okOutcome)
-	return out, nil
+	fallbackFn := func(exportErr error) string {
+		return scratchexport.AttachExportFailure(fallbackInline, rawDest, exportErr)
+	}
+	receipt, err := tools.PublishSaveAsWithResponse(ctx, tctx, rawDest, 0, origin, func(ceiling int64) (scratchexport.FramedPayload, error) {
+		return scratchexport.FrameText([]byte(selected), ceiling, false, &origTotal)
+	}, formatFn, fallbackFn)
+	if err != nil {
+		if errors.Is(err, scratchexport.ErrOutcomePersistence) && receipt.SavedPath != "" {
+			if formatted != "" {
+				return formatted, nil
+			}
+			return scratchexport.FormatSavedEnvelope(receipt, meta)
+		}
+		return fallbackFn(err), nil
+	}
+	if formatted != "" {
+		return formatted, nil
+	}
+	return scratchexport.FormatSavedEnvelope(receipt, meta)
 }

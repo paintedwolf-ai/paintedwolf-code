@@ -138,7 +138,9 @@ func (p *Publisher) recoverPublishedIntent(
 			return &intent, err
 		}
 	}
-	if err := p.recordOutcome(ctx, intent.SessionID, intent.InvocationID, NewExportSuccess(*intent.Receipt)); err != nil {
+	outcome := NewExportSuccess(*intent.Receipt)
+	outcome.ResponseBody = intent.ResponseBody
+	if err := p.recordOutcome(ctx, intent.SessionID, intent.InvocationID, outcome); err != nil {
 		// Preserve durable intent until outcome recording succeeds.
 		report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)
 		return &intent, fmt.Errorf("%w: %w", ErrOutcomePersistence, err)
@@ -206,10 +208,11 @@ func (p *Publisher) recoverFailedIntent(
 		return &intent, holdErr
 	}
 	outcome := ExportOutcome{
-		Destination: intent.DisplayPath,
-		Succeeded:   false,
-		ErrorCode:   intent.FailureCode,
-		ErrorDetail: intent.FailureDetail,
+		Destination:  intent.DisplayPath,
+		Succeeded:    false,
+		ResponseBody: intent.ResponseBody,
+		ErrorCode:    intent.FailureCode,
+		ErrorDetail:  intent.FailureDetail,
 	}
 	if err := p.recordOutcome(ctx, intent.SessionID, intent.InvocationID, outcome); err != nil {
 		report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)

@@ -182,6 +182,23 @@ func PublishSaveAs(
 	origin scratchexport.OriginInput,
 	frame func(effectiveCeiling int64) (scratchexport.FramedPayload, error),
 ) (scratchexport.Receipt, error) {
+	return PublishSaveAsWithResponse(ctx, tc, rawDest, producerLimit, origin, frame, nil, nil)
+}
+
+// PublishSaveAsWithResponse stages, frames, binds custody, and atomically
+// publishes a save_as export while persisting the full bounded ResponseBody
+// (or bounded post-consumption fallback) in ONE atomic outcome write,
+// eliminating any two-write gap between bare receipt and response fidelity.
+func PublishSaveAsWithResponse(
+	ctx context.Context,
+	tc ToolContext,
+	rawDest string,
+	producerLimit int64,
+	origin scratchexport.OriginInput,
+	frame func(effectiveCeiling int64) (scratchexport.FramedPayload, error),
+	formatResponse func(receipt scratchexport.Receipt) (string, error),
+	fallbackResponse func(exportErr error) string,
+) (scratchexport.Receipt, error) {
 	if tc.Host.ScratchExport == nil || strings.TrimSpace(tc.Host.SessionScratchDir) == "" {
 		return scratchexport.Receipt{}, scratchexport.ErrScratchUnavailable
 	}
@@ -203,15 +220,18 @@ func PublishSaveAs(
 		Origin:                 origin,
 		AuthorizeWrite:         tc.Host.AuthorizeScratchWrite,
 		Frame:                  frame,
+		FormatResponse:         formatResponse,
+		FallbackResponse:       fallbackResponse,
 	})
 }
 
 // PublishSingleJSONResponse implements the shared single-response publisher
 // path: hands the immutable screened JSON bytes from one producer invocation
 // directly to scratch publication before inline shortening. Transformed JSON
-// envelopes are never marked as exact source mappings by default. On
-// publication failure after the operation succeeded, returns the original
-// outcome with export_error attached.
+// envelopes are never marked as exact source mappings by default. Both
+// success envelopes and post-consumption export failure fallbacks are
+// persisted atomically in ONE outcome write (zero two-write gap), and a
+// persistence failure never discards the original operation outcome.
 func PublishSingleJSONResponse(
 	ctx context.Context,
 	tc ToolContext,
@@ -225,24 +245,36 @@ func PublishSingleJSONResponse(
 	for i := range origin.Ranges {
 		origin.Ranges[i].ExactMapping = false
 	}
-	receipt, err := PublishSaveAs(ctx, tc, rawDest, 0, origin, func(ceiling int64) (scratchexport.FramedPayload, error) {
+	var formatted string
+	formatFn := func(receipt scratchexport.Receipt) (string, error) {
+		out, err := scratchexport.FormatSavedEnvelope(receipt, metadata)
+		if err == nil {
+			formatted = out
+		}
+		return out, err
+	}
+	fallbackFn := func(exportErr error) string {
+		return scratchexport.AttachExportFailure(rawJSON, rawDest, exportErr)
+	}
+	receipt, err := PublishSaveAsWithResponse(ctx, tc, rawDest, 0, origin, func(ceiling int64) (scratchexport.FramedPayload, error) {
 		return scratchexport.FrameJSONEnvelope(json.RawMessage(rawJSON), ceiling, false, nil, nil, nil)
-	})
+	}, formatFn, fallbackFn)
 	if err != nil {
-		out := scratchexport.AttachExportFailure(rawJSON, rawDest, err)
-		failOutcome := scratchexport.NewExportFailure(rawDest, err)
-		failOutcome.ResponseBody = out
-		RecordSaveAsOutcome(ctx, tc, failOutcome)
-		return out, nil
+		// If publication succeeded on disk and only durable outcome recording
+		// failed (durable intentPublished remains on disk for recovery), still
+		// return the formatted saved envelope without losing the operation!
+		if errors.Is(err, scratchexport.ErrOutcomePersistence) && receipt.SavedPath != "" {
+			if formatted != "" {
+				return formatted, nil
+			}
+			return scratchexport.FormatSavedEnvelope(receipt, metadata)
+		}
+		return fallbackFn(err), nil
 	}
-	out, fmtErr := scratchexport.FormatSavedEnvelope(receipt, metadata)
-	if fmtErr != nil {
-		return "", fmtErr
+	if formatted != "" {
+		return formatted, nil
 	}
-	okOutcome := scratchexport.NewExportSuccess(receipt)
-	okOutcome.ResponseBody = out
-	RecordSaveAsOutcome(ctx, tc, okOutcome)
-	return out, nil
+	return scratchexport.FormatSavedEnvelope(receipt, metadata)
 }
 
 // MapSaveAsReject translates a scratchexport error into a structured,

@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recall"
@@ -88,9 +89,44 @@ func exportRecallResult(
 		return json.RawMessage(raw), cont, err
 	}
 
+	meta := map[string]any{
+		"resolution":   result.Resolution,
+		"scope_stated": result.ScopeStated,
+		"count":        result.Count,
+		"receipt":      result.Receipt,
+	}
+	if result.Removed > 0 {
+		meta["removed"] = result.Removed
+	}
+	var formatted string
+	formatFn := func(receipt scratchexport.Receipt) (string, error) {
+		out, err := scratchexport.FormatSavedEnvelope(receipt, meta)
+		if err == nil {
+			formatted = out
+		}
+		return out, err
+	}
+	var boundedFallback string
+	var fallbackRecorded bool
+	fallbackFn := func(exportErr error) string {
+		if boundedFallback == "" {
+			bounded := recall.BoundResultForInline(result, explicitLimit)
+			if bounded != nil && !fallbackRecorded {
+				fallbackRecorded = true
+				for _, hit := range bounded.Hits {
+					tctx.RecordSourceContext(hit.SourceContext)
+				}
+			}
+			if boundedRaw, encErr := literaljson.Marshal(bounded); encErr == nil {
+				boundedFallback = string(boundedRaw)
+			}
+		}
+		return scratchexport.AttachExportFailure(boundedFallback, rawDest, exportErr)
+	}
+
 	// Base origin is overridden by framed.Origin computed strictly from the
 	// included prefix of result.Hits after framing.
-	receipt, err := tools.PublishSaveAs(ctx, tctx, rawDest, 0, scratchexport.OriginInput{
+	receipt, err := tools.PublishSaveAsWithResponse(ctx, tctx, rawDest, 0, scratchexport.OriginInput{
 		Custody:           scratchexport.CustodyLocal,
 		SourceTool:        recall.ToolName,
 		ExactMappingValid: false,
@@ -161,45 +197,20 @@ func exportRecallResult(
 		includedOrigin := originForRecallHits(result.Hits[:includedCount])
 		framed.Origin = &includedOrigin
 		return framed, nil
-	})
+	}, formatFn, fallbackFn)
 	if err != nil {
-		// Late publication failure: derive the ordinary bounded inline view
-		// from the already-computed result (no extra store call, no broadened
-		// inline exposure, and no extra evidence attribution beyond the
-		// bounded inline hits!).
-		bounded := recall.BoundResultForInline(result, explicitLimit)
-		if bounded != nil {
-			for _, hit := range bounded.Hits {
-				tctx.RecordSourceContext(hit.SourceContext)
+		if errors.Is(err, scratchexport.ErrOutcomePersistence) && receipt.SavedPath != "" {
+			if formatted != "" {
+				return formatted, nil
 			}
+			return scratchexport.FormatSavedEnvelope(receipt, meta)
 		}
-		boundedRaw, encErr := literaljson.Marshal(bounded)
-		if encErr != nil {
-			return "", encErr
-		}
-		out := scratchexport.AttachExportFailure(string(boundedRaw), rawDest, err)
-		failOutcome := scratchexport.NewExportFailure(rawDest, err)
-		failOutcome.ResponseBody = out
-		tools.RecordSaveAsOutcome(ctx, tctx, failOutcome)
-		return out, nil
+		return fallbackFn(err), nil
 	}
-	meta := map[string]any{
-		"resolution":   result.Resolution,
-		"scope_stated": result.ScopeStated,
-		"count":        result.Count,
-		"receipt":      result.Receipt,
+	if formatted != "" {
+		return formatted, nil
 	}
-	if result.Removed > 0 {
-		meta["removed"] = result.Removed
-	}
-	out, fmtErr := scratchexport.FormatSavedEnvelope(receipt, meta)
-	if fmtErr != nil {
-		return "", fmtErr
-	}
-	okOutcome := scratchexport.NewExportSuccess(receipt)
-	okOutcome.ResponseBody = out
-	tools.RecordSaveAsOutcome(ctx, tctx, okOutcome)
-	return out, nil
+	return scratchexport.FormatSavedEnvelope(receipt, meta)
 }
 
 func originForRecallHits(hits []recall.Hit) scratchexport.OriginInput {

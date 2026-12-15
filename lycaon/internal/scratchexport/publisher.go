@@ -60,6 +60,7 @@ type PublicationIntent struct {
 	QuotaSettled      bool        `json:"quota_settled,omitempty"`
 	StagedCleanupDone bool        `json:"staged_cleanup_done,omitempty"`
 	Receipt           *Receipt    `json:"receipt,omitempty"`
+	ResponseBody      string      `json:"response_body,omitempty"`
 	FailureCode       string      `json:"failure_code,omitempty"`
 	FailureDetail     string      `json:"failure_detail,omitempty"`
 	CreatedAt         string      `json:"created_at"`
@@ -81,6 +82,13 @@ type PublishRequest struct {
 	// Frame receives the effective byte ceiling (after spill ceiling, available
 	// quota, and producer limit) and returns the boundary-framed payload.
 	Frame func(effectiveCeiling int64) (FramedPayload, error)
+	// FormatResponse optionally renders the bounded saved envelope for receipt
+	// so durable intent and RecordExportOutcome persist it atomically in one write.
+	FormatResponse func(receipt Receipt) (string, error)
+	// FallbackResponse optionally renders the bounded post-consumption fallback
+	// response on export failure so durable intent and RecordExportOutcome retain
+	// it atomically without turning a completed operation into a fresh rejection.
+	FallbackResponse func(exportErr error) string
 }
 
 // Publisher coordinates rooted no-clobber staging, quota accounting, origin
@@ -436,6 +444,13 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 	settledQuota = true
 
 	receipt := buildReceipt(intent, version)
+	outcome := NewExportSuccess(receipt)
+	if req.FormatResponse != nil {
+		if body, fmtErr := req.FormatResponse(receipt); fmtErr == nil && body != "" {
+			outcome.ResponseBody = body
+			intent.ResponseBody = body
+		}
+	}
 	intent.Receipt = &receipt
 	intent.QuotaSettled = true
 	intent.StagedCleanupDone = true
@@ -448,8 +463,9 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return receipt, err
 	}
 
-	// 9. Record export outcome and ONLY clear the durable intent on success.
-	if err := p.recordOutcome(ctx, req.SessionID, req.InvocationID, NewExportSuccess(receipt)); err != nil {
+	// 9. Record export outcome atomically (with full bounded ResponseBody) and
+	// ONLY clear the durable intent on success.
+	if err := p.recordOutcome(ctx, req.SessionID, req.InvocationID, outcome); err != nil {
 		return receipt, fmt.Errorf("%w: %w", ErrOutcomePersistence, err)
 	}
 	_ = removeFile(req.HostMetaRoot, intentRel)
@@ -495,7 +511,11 @@ func (p *Publisher) replayRecordedOccurrenceLocked(ctx context.Context, req Publ
 }
 
 func (p *Publisher) failBeforeStaging(ctx context.Context, req PublishRequest, destDisplay string, cause error) (Receipt, error) {
-	if recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, NewExportFailure(destDisplay, cause)); recErr != nil {
+	failOutcome := NewExportFailure(destDisplay, cause)
+	if req.FallbackResponse != nil {
+		failOutcome.ResponseBody = req.FallbackResponse(cause)
+	}
+	if recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, failOutcome); recErr != nil {
 		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
 	}
 	return Receipt{}, cause
@@ -505,10 +525,15 @@ func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, inte
 	cleanupErr := removeStagedFile(req.ScratchRoot, intent.StagedRel, intent.StagedIdentity, intent.SHA256, intent.StagedStat)
 	cleaned := cleanupErr == nil || errors.Is(cleanupErr, fs.ErrNotExist)
 
+	failOutcome := NewExportFailure(intent.DisplayPath, cause)
+	if req.FallbackResponse != nil {
+		failOutcome.ResponseBody = req.FallbackResponse(cause)
+	}
 	intent.State = intentFailed
 	intent.StagedCleanupDone = cleaned
 	intent.FailureCode = ErrorCode(cause)
 	intent.FailureDetail = cause.Error()
+	intent.ResponseBody = failOutcome.ResponseBody
 	persistErr := writeIntent(req.HostMetaRoot, intentRel, intent)
 
 	// Reconcile quota around actual retained state: if staged bytes remain on
@@ -520,7 +545,7 @@ func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, inte
 	}
 	retained, holdErr := p.reconcileIntentQuota(holdCtx, req.ScratchRoot, intent)
 
-	recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, NewExportFailure(intent.DisplayPath, cause))
+	recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, failOutcome)
 	var errs []error
 	errs = append(errs, cause)
 	if holdErr != nil {
@@ -547,11 +572,16 @@ func (p *Publisher) failAfterRename(ctx context.Context, req PublishRequest, int
 	// restart never contradicts the failure outcome already delivered, while
 	// ensuring retained bytes stay held immediately, are charged once, and
 	// conservative custody persists durably even after the failed intent is cleared.
+	failOutcome := NewExportFailure(intent.DisplayPath, cause)
+	if req.FallbackResponse != nil {
+		failOutcome.ResponseBody = req.FallbackResponse(cause)
+	}
 	intent.State = intentFailed
 	intent.PostRename = true
 	intent.StagedCleanupDone = true
 	intent.FailureCode = ErrorCode(cause)
 	intent.FailureDetail = cause.Error()
+	intent.ResponseBody = failOutcome.ResponseBody
 
 	if matches, _ := verifyFileMatchesIntent(req.ScratchRoot, intent.DestRel, intent.StagedIdentity, intent.Bytes, intent.SHA256); matches {
 		_ = p.recordConservativePostRenameProvenance(req.HostMetaRoot, req.ScratchRoot, intent)
@@ -571,7 +601,7 @@ func (p *Publisher) failAfterRename(ctx context.Context, req PublishRequest, int
 		errs = append(errs, fmt.Errorf("%w: persist post-rename failure intent: %w", ErrOutcomePersistence, persistErr))
 		return retained, errors.Join(errs...)
 	}
-	if recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, NewExportFailure(intent.DisplayPath, cause)); recErr != nil {
+	if recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, failOutcome); recErr != nil {
 		errs = append(errs, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
 		return retained, errors.Join(errs...)
 	}

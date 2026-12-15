@@ -29,8 +29,10 @@ type ServiceRequest struct {
 	ConfiguredSpillCeiling int64
 	ProducerLimit          int64
 	Origin                 OriginInput
-	AuthorizeWrite         WriteAuthorizer
-	Frame                  func(effectiveCeiling int64) (FramedPayload, error)
+	AuthorizeWrite   WriteAuthorizer
+	Frame            func(effectiveCeiling int64) (FramedPayload, error)
+	FormatResponse   func(receipt Receipt) (string, error)
+	FallbackResponse func(exportErr error) string
 }
 
 // Service provides authoritative preflight, write-door authorization,
@@ -133,20 +135,47 @@ func (s *Service) LookupReplay(
 			return dest, outcome, true, nil
 		}
 	}
-	rec, replayed, replayErr := s.Publisher.replayRecordedOccurrenceLocked(ctx, PublishRequest{
-		SessionID:    sessionID,
-		InvocationID: invocationID,
-		ScratchRoot:  scratchRoot,
-		HostMetaRoot: hostMetaRoot,
-		Destination:  rawDest,
-	})
-	if !replayed {
+	intentRel, intent, foundIntent, intentErr := findIntentForOccurrence(hostMetaRoot, sessionID, invocationID)
+	if intentErr != nil {
+		return dest, ExportOutcome{}, true, intentErr
+	}
+	if !foundIntent {
 		return dest, ExportOutcome{}, false, nil
 	}
-	if replayErr != nil {
-		return dest, ExportOutcome{}, true, replayErr
+	var rep RecoveryReport
+	settled, recErr := s.Publisher.recoverIntent(ctx, hostMetaRoot, scratchRoot, intentRel, intent, &rep)
+	if recErr != nil {
+		// If persistence failed during recovery but intent already holds a
+		// settled bounded response, return it rather than re-running the producer.
+		if settled != nil && strings.TrimSpace(settled.ResponseBody) != "" {
+			out := ExportOutcome{
+				Destination:  settled.DisplayPath,
+				Succeeded:    settled.State == intentPublished,
+				Receipt:      settled.Receipt,
+				ResponseBody: settled.ResponseBody,
+				ErrorCode:    settled.FailureCode,
+				ErrorDetail:  settled.FailureDetail,
+			}
+			return dest, out, true, nil
+		}
+		return dest, ExportOutcome{}, true, recErr
 	}
-	return dest, NewExportSuccess(rec), true, nil
+	if settled != nil && settled.Receipt != nil {
+		out := NewExportSuccess(*settled.Receipt)
+		out.ResponseBody = settled.ResponseBody
+		return dest, out, true, nil
+	}
+	if settled != nil && settled.State == intentFailed {
+		out := ExportOutcome{
+			Destination:  settled.DisplayPath,
+			Succeeded:    false,
+			ResponseBody: settled.ResponseBody,
+			ErrorCode:    settled.FailureCode,
+			ErrorDetail:  settled.FailureDetail,
+		}
+		return dest, out, true, nil
+	}
+	return dest, ExportOutcome{}, true, fmt.Errorf("%w: occurrence reconciled without receipt", ErrRecordedExportFailed)
 }
 
 // RecordFinalResponse persists the final bounded operation response (saved
@@ -203,6 +232,8 @@ func (s *Service) Publish(ctx context.Context, req ServiceRequest) (Receipt, err
 		ProducerLimit:          req.ProducerLimit,
 		Origin:                 req.Origin,
 		Frame:                  req.Frame,
+		FormatResponse:         req.FormatResponse,
+		FallbackResponse:       req.FallbackResponse,
 	})
 }
 

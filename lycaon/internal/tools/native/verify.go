@@ -81,6 +81,21 @@ func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.Tool
 	return publishVerifySaveAs(ctx, tc, saveAs, raw)
 }
 
+// SettlePendingVerifySaveAs performs write-once settlement for a previously
+// parked, held, or background verify invocation when it reaches a settled
+// lifecycle state. Repeated settlement calls for the same occurrence replay
+// the durable outcome without writing twice or clobbering.
+func SettlePendingVerifySaveAs(ctx context.Context, tc tools.ToolContext, rawDest, settledRaw string) (string, error) {
+	effect, replayed, preErr := tools.PreflightSaveAs(ctx, tc, "verify", rawDest)
+	if preErr != nil {
+		return "", preErr
+	}
+	if replayed != nil {
+		return tools.FormatReplayedSaveAs(replayed)
+	}
+	return publishVerifySaveAs(ctx, tc, effect.RelPath, settledRaw)
+}
+
 func publishVerifySaveAs(ctx context.Context, tc tools.ToolContext, saveAs, raw string) (string, error) {
 	// Never publish a parked, held, or background start receipt as a completed
 	// save_as export! Inspect authoritative lifecycle facts even when raw JSON

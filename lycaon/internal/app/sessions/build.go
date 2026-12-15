@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -78,6 +79,10 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	outcomeAuth := newOutcomeAuthorizer(deps.Storage.Sessions, mgr)
 	mgr.SetInvocationOutcomes(outcomes)
 	mgr.SetInvocationOutcomeAuthorizer(outcomeAuth)
+	mgr.ToolContext.SetScratchExport(scratchexport.NewService(
+		scratchexport.NewSessionQuota(256<<20),
+		invocation.NewScratchExportOutcomeAdapter(outcomes),
+	))
 
 	if deps.RegisterRecovery != nil {
 		if err := deps.RegisterRecovery(bootrecovery.Entry{
