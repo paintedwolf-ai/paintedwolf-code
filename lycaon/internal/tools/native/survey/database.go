@@ -7,12 +7,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -38,7 +38,7 @@ type DatabaseView struct {
 	history       *historyView
 	index         []graph.File
 	indexErr      error
-	ignored       sandbox.SurveyScope
+	ignored       *sourcescope.Scope
 }
 
 func (v *DatabaseView) Identity() graph.Identity { return v.IdentityValue }
@@ -95,10 +95,6 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		// already pinned path is safe even when full watch coverage is absent.
 		return nil, graph.ErrRevoked
 	}
-	inv, err := sourceInventoryForScope(ctx, catalogOrProcess(v.Catalog), v.Tools.Identity.ProjectID, v.Root, v.Root.Path)
-	if err != nil {
-		return nil, workspace.ErrUnavailable
-	}
 	drafts := map[string]tools.EditorDocumentState{}
 	if selected == "" {
 		drafts = maps.Clone(v.draftsAtPin)
@@ -110,7 +106,7 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	pinModule := moduleDraft.Absent
 	var files []graph.File
 	partial := false
-	err = inv.walk(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+	err := v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		if selected != "" && e.Path != selected && (!e.IsDir || !strings.HasPrefix(selected, e.Path+"/")) {
 			return sourcecatalog.WalkSkip
 		}
@@ -124,7 +120,7 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 			return sourcecatalog.WalkSkip
 		}
 		if e.IsDir {
-			if !admitsCatalogEntry(v.ignored, e.Path, true) {
+			if !v.ignored.AdmitPath(e.Path, true) {
 				return sourcecatalog.WalkSkip
 			}
 			return sourcecatalog.WalkContinue
@@ -209,7 +205,7 @@ func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorD
 
 func (v *DatabaseView) ensureScope() {
 	if v.ignored == nil {
-		v.ignored = newIgnoreScope(v.Root, v.Root.Path)
+		v.ignored = sourcescope.New(v.Root.Path, sourcescope.Options{Plane: sourcescope.Plane{IgnoreFiles: true}})
 	}
 }
 

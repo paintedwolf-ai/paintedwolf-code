@@ -60,11 +60,11 @@ func (v *DatabaseView) admitsPath(name string) bool {
 		return false
 	}
 	for i, r := range name {
-		if r == '/' && (v.Scope.Filter != nil && !v.Scope.Filter(name[:i], true) || !admitsCatalogEntry(v.ignored, name[:i], true)) {
+		if r == '/' && (v.Scope.Filter != nil && !v.Scope.Filter(name[:i], true) || !v.ignored.AdmitPath(name[:i], true)) {
 			return false
 		}
 	}
-	if v.Scope.Filter != nil && !v.Scope.Filter(name, false) || !admitsCatalogEntry(v.ignored, name, false) {
+	if v.Scope.Filter != nil && !v.Scope.Filter(name, false) || !v.ignored.AdmitPath(name, false) {
 		return false
 	}
 	return true
