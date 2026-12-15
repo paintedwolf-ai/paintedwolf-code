@@ -319,6 +319,26 @@ func assertDeleteWritePath(
 	})
 }
 
+func assertCopySourcePath(
+	ctx context.Context,
+	boundary *sandbox.Boundary,
+	tctx tools.ToolContext,
+	relPath, _ string,
+) (projectpaths.Resolved, error) {
+	if sandbox.HasParentTraversal(relPath) {
+		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: "COPY_PATH_DENIED", Data: map[string]any{"path": filepath.ToSlash(relPath)}}
+	}
+	resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, relPath)
+	if err != nil {
+		var structured *toolrejection.ToolReject
+		if errors.As(err, &structured) || toolrejection.HostRefusal(err) != nil {
+			return projectpaths.Resolved{}, err
+		}
+		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: "COPY_PATH_DENIED", Data: map[string]any{"path": filepath.ToSlash(relPath)}}
+	}
+	return resolved, nil
+}
+
 func assertCopyWritePath(
 	ctx context.Context,
 	boundary *sandbox.Boundary,

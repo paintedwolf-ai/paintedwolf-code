@@ -349,6 +349,7 @@ func TestA8LiveGenerationOverwriteConsumingRecallJobOutput(t *testing.T) {
 	// 2. Overwrite the live generation file on disk AFTER the consuming read:
 	// @scratch/live-capture.json MUST keep exact gen-1 bytes & digest!
 	liveFilePath := filepath.Join(outputRoot, scratch.JobOutputsSubdir, handle, "output.txt")
+	testutil.FailErr(t, "chmod live generation file for overwrite", os.Chmod(liveFilePath, 0o600))
 	testutil.FailErr(t, "overwrite live generation file", os.WriteFile(liveFilePath, []byte("gen2-overwritten-on-disk\n"), 0o600))
 	afterOverwriteBytes, err := os.ReadFile(filepath.Join(scratchRoot, "live-capture.json"))
 	testutil.FailErr(t, "re-read live-capture.json after overwrite", err)

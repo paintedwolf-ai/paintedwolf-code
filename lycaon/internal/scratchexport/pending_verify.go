@@ -356,6 +356,9 @@ func (c PendingVerifyCoordinator) settleOnce(
 		FormatResponse: func(rec Receipt) (string, error) {
 			return FormatSavedEnvelope(rec, meta)
 		},
+		FallbackResponse: func(exportErr error) string {
+			return AttachExportFailure(settledRaw, destRel, exportErr)
+		},
 	})
 	if err != nil {
 		return AttachExportFailure(settledRaw, destRel, err)
