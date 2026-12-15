@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // The declared secret scopes are exactly the ask_user schema's scope enum.
@@ -37,18 +39,33 @@ func TestSecretScopesMatchAskUserSchema(t *testing.T) {
 	if len(enum) == 0 {
 		t.Fatal("ask_user schema declares no secret scopes")
 	}
-	for _, scope := range enum {
-		if !workflowdef.SecretScope(scope).Known() {
-			t.Fatalf("schema scope %q is not a declared secret scope", scope)
+	values := api.AllManagedSecretScopeValues()
+	if len(enum) != len(values) {
+		t.Fatalf("schema scopes %v differ from managed scopes %v", enum, values)
+	}
+	normalize := func(scope, purpose string) (normalizedAskUser, error) {
+		return normalizeAskUserRequest(UserInputRequest{
+			Prompt:       "Deploy credential",
+			ResponseType: workflowdef.FeedbackResponseSecret,
+			Secret:       &workflowdef.SecretInputSpec{Name: "deploy", Scope: scope, Purpose: purpose},
+		})
+	}
+	check := func(scope string, want api.ManagedSecretScope) {
+		t.Helper()
+		ask, err := normalize(scope, "publish")
+		testutil.FailErr(t, "normalize secret request", err)
+		if meta := runstate.SecretInputMeta(ask.secret); meta == nil || meta.Scope != want {
+			t.Fatalf("scope %q projected %+v, want %q", scope, meta, want)
 		}
 	}
-	for _, scope := range workflowdef.SecretScopes() {
-		found := false
-		for _, s := range enum {
-			found = found || s == string(scope)
-		}
-		if !found {
-			t.Fatalf("declared scope %q is not in the ask_user schema", scope)
-		}
+	for i, scope := range enum {
+		check(scope, values[i])
+	}
+	check("", api.ManagedSecretScopeChat)
+	if _, err := normalize("undeclared", "publish"); err == nil {
+		t.Fatal("accepted an undeclared secret scope")
+	}
+	if _, err := normalize(string(api.ManagedSecretScopeProject), ""); err == nil {
+		t.Fatal("accepted project-wide reuse without a purpose")
 	}
 }
