@@ -113,7 +113,7 @@ export function SessionDatabasesPanel(props: Props) {
         <Show when={error()}><p role="alert">Database unavailable or changed. Refresh before continuing.</p></Show>
         <Show when={!busy() && !error() && !entries().length}><p>No available databases</p></Show>
         <For each={entries()}>{(row) => (
-          <section class="mb-2 break-words">
+          <section class="mb-2 wrap-break-word">
             <strong>{row.name}</strong> · {row.label}
             <p>Generation {row.generation} · {row.bytes.toLocaleString()} bytes{row.read_only ? " · Read only" : ""}</p>
             <Show when={row.last_commit}><p>Last saved {new Date(row.last_commit).toLocaleString()}</p></Show>

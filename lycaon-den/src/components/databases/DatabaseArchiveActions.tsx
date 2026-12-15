@@ -25,6 +25,7 @@ export function DatabaseArchiveActions(props: Props) {
     client: props.client, row: props.row, sessionId: props.sessionId,
   }));
   let closed = false;
+  let importInput: HTMLInputElement | undefined;
   onCleanup(() => { closed = true; });
   function current() {
     if (closed || props.client !== client || props.row !== row || props.sessionId !== session || row.read_only)
@@ -74,12 +75,13 @@ export function DatabaseArchiveActions(props: Props) {
     if (busy() || item !== pending()) return;
     setBusy(true);
     const request = item.request;
+    const checking = uncertain();
     async function submit() {
       current();
       const result = await client.reviewSessionDatabaseArchive(session, {
         ...request,
-        mode: uncertain() ? "check" : "apply",
-        image: uncertain() ? "" : request.image,
+        mode: checking ? "check" : "apply",
+        image: checking ? "" : request.image,
         digest: item.result.digest,
       });
       current();
@@ -119,15 +121,17 @@ export function DatabaseArchiveActions(props: Props) {
       <Show when={!pending()}>
         <DenInput aria-label="Table to export" value={table()} disabled={busy()} onInput={(event) => setTable(event.currentTarget.value)} />
         <DenButton compact variant="secondary" disabled={busy() || !table()} onClick={() => void inspect("export")}>Review export</DenButton>
-        <Show when={isTauriRuntime()} fallback={
-          <input type="file" aria-label="Review SQLite import" disabled={busy()} onChange={(event) => {
+        <Show when={!isTauriRuntime()}>
+          <input ref={importInput} type="file" hidden aria-label="Review SQLite import" disabled={busy()} onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = "";
             if (file) void inspect("import", file);
           }} />
-        }>
-          <DenButton compact variant="secondary" disabled={busy()} onClick={() => void inspect("import")}>Review import</DenButton>
         </Show>
+        <DenButton compact variant="secondary" disabled={busy()} onClick={() => {
+          if (isTauriRuntime()) void inspect("import");
+          else importInput?.click();
+        }}>Review import</DenButton>
         <DenButton compact variant="secondary" disabled={busy()} onClick={() => void inspect("restore")}>Review recovery</DenButton>
       </Show>
       <Show when={pending()} keyed>{(item) => <>

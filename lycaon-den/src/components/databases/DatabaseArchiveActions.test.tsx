@@ -9,7 +9,8 @@ afterEach(cleanup);
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
-vi.mock("../../platform/runtime.ts", () => ({ isTauriRuntime: () => true }));
+const nativeRuntime = vi.fn(() => true);
+vi.mock("../../platform/runtime.ts", () => ({ isTauriRuntime: () => nativeRuntime() }));
 const session = crypto.randomUUID();
 const row: SessionDatabase = {
   root_id: crypto.randomUUID(), name: "app.db", label: "app", read_only: false,
@@ -72,4 +73,27 @@ it("checks an uncertain restore without a second destructive approval", async ()
   await click("Check transfer receipt");
   await waitFor(() => expect(review).toHaveBeenCalledTimes(3));
   expect(review.mock.calls[2]?.[1]).toEqual({ ...review.mock.calls[1]?.[1], mode: "check" });
+});
+
+it("opens the hidden browser picker and reviews selected bytes before import", async () => {
+  nativeRuntime.mockReturnValue(false);
+  try {
+    const review = mount();
+    const input = screen.getByLabelText<HTMLInputElement>("Review SQLite import");
+    expect(input.hidden).toBe(true);
+    const opened = vi.spyOn(input, "click").mockImplementation(() => {});
+    await click("Review import");
+    expect(opened).toHaveBeenCalledOnce();
+    expect(review).not.toHaveBeenCalled();
+    const file = new File(["x"], "export.sqlite");
+    Object.defineProperty(file, "arrayBuffer", { value: async () => new Uint8Array([120]).buffer });
+    fireEvent.change(input, { target: { files: [file] } });
+    await screen.findByRole("button", { name: "Approve import" });
+    expect(review).toHaveBeenCalledOnce();
+    expect(review).toHaveBeenCalledWith(session, expect.objectContaining({
+      action: "import", mode: "inspect", image: "eA==", root_id: row.root_id, generation: row.generation,
+    }));
+  } finally {
+    nativeRuntime.mockReturnValue(true);
+  }
 });

@@ -69,21 +69,23 @@ export function FilesNavigationPane(props: Props) {
       summarySelection={props.summarySelection}
       onOpenSummaryLocation={props.onOpenSummaryLocation}
       databases={
-        <Show when={!props.hidden && props.client && props.chatId}>
-          <SessionDatabasesPanel
-            projectId={props.projectId}
-            client={props.client!}
-            sessionId={props.chatId!}
-            review={props.paneMode === "review"}
-            revision={JSON.stringify([
-              props.appStore.state.sessionViewEpoch, props.appStore.state.approvalsRevision,
-              props.appStore.state.projectTrustRevision, props.appStore.state.gitWorktreeEpoch,
-              props.appStore.state.currentSession?.mode, props.scopeMarksVersion,
-              props.roots.map((root) => [root.id, root.label]),
-              Object.keys(props.appStore.state.sessionActivity?.[props.chatId!]?.activities ?? {}),
-            ])}
-          />
-        </Show>
+        <Show when={!props.hidden && props.client} keyed>{(client) =>
+          <Show when={props.chatId} keyed>{(session) =>
+            <SessionDatabasesPanel
+              projectId={props.projectId}
+              client={client}
+              sessionId={session}
+              review={props.paneMode === "review"}
+              revision={JSON.stringify([
+                props.appStore.state.sessionViewEpoch, props.appStore.state.approvalsRevision,
+                props.appStore.state.projectTrustRevision, props.appStore.state.gitWorktreeEpoch,
+                props.appStore.state.currentSession?.mode, props.scopeMarksVersion,
+                props.roots.map((root) => [root.id, root.label]),
+                Object.keys(props.appStore.state.sessionActivity?.[session]?.activities ?? {}),
+              ])}
+            />
+          }</Show>
+        }</Show>
       }
       review={
         <ReviewLens
