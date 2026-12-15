@@ -1011,7 +1011,7 @@ func runCI03FailedAliasLookupSubtest(t *testing.T) {
 	// Controlled registration and explicit events isolate this deterministic
 	// alias-lookup failure control from competing native watcher events that
 	// could widen or supersede the targeted "aliasdir/.ENV" scope.
-	files.index.register = func(string) func() { return func() {} }
+	files.index.register = func(context.Context, string) func() { return func() {} }
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 34}
 	}
@@ -1065,6 +1065,18 @@ func runCI03FailedAliasLookupSubtest(t *testing.T) {
 	if !stillKnown || hasUpperBeforeRecovery {
 		t.Fatalf("committed known membership changed on failed alias lookup: aliasdir/.env=%v aliasdir/.ENV=%v, want true/false", stillKnown, hasUpperBeforeRecovery)
 	}
+	var initialActiveBeforeRecovery, upperPresentBeforeRecovery bool
+	for _, v := range files.harvest.FileValues("proj-1") {
+		if v.Secret() == "alias-initial-1111" && !v.Retired {
+			initialActiveBeforeRecovery = true
+		}
+		if v.Secret() == "alias-upper-2222" {
+			upperPresentBeforeRecovery = true
+		}
+	}
+	if !initialActiveBeforeRecovery || upperPresentBeforeRecovery {
+		t.Fatalf("harvest changed on failed alias lookup: initialActive=%v upperPresent=%v, want true/false", initialActiveBeforeRecovery, upperPresentBeforeRecovery)
+	}
 
 	testutil.FailErr(t, "restore aliasdir mode", os.Chmod(subDir, 0o700))
 	testutil.FailErr(t, "recover after alias permission restore", awaitCredentials(t.Context(), files))
@@ -1076,17 +1088,21 @@ func runCI03FailedAliasLookupSubtest(t *testing.T) {
 	if hasLower || !hasUpper {
 		t.Fatalf("known after recovery: aliasdir/.env=%v aliasdir/.ENV=%v, want false/true", hasLower, hasUpper)
 	}
-	var sawUpper, sawInitialActive bool
+	var sawUpperActive, sawInitialActive, sawInitialRetired bool
 	for _, v := range files.harvest.FileValues("proj-1") {
 		if v.Secret() == "alias-upper-2222" && !v.Retired {
-			sawUpper = true
+			sawUpperActive = true
 		}
-		if v.Secret() == "alias-initial-1111" && !v.Retired {
-			sawInitialActive = true
+		if v.Secret() == "alias-initial-1111" {
+			if v.Retired {
+				sawInitialRetired = true
+			} else {
+				sawInitialActive = true
+			}
 		}
 	}
-	if !sawUpper || sawInitialActive {
-		t.Fatalf("harvest after alias recovery: sawUpper=%v sawInitialActive=%v, want true/false", sawUpper, sawInitialActive)
+	if !sawUpperActive || sawInitialActive || !sawInitialRetired {
+		t.Fatalf("harvest after alias recovery: sawUpperActive=%v sawInitialActive=%v sawInitialRetired=%v, want true/false/true", sawUpperActive, sawInitialActive, sawInitialRetired)
 	}
 }
 
