@@ -146,6 +146,12 @@ func TestCompatibilityOnlyFactsReachability(t *testing.T) {
     type: int
   - name: paintedwolf.imitation
     type: int
+  - name: paintedwolf.logged_builder
+    type: int
+  - name: paintedwolf.method
+    type: int
+  - name: paintedwolf.truncated
+    type: int
   - name: paintedwolf.nil_compute
     type: int
   - name: paintedwolf.nil_reader
@@ -188,6 +194,9 @@ var (
 	Recovered = NewFactKey[int]("paintedwolf.recovered")
 	Computed = NewFactKey[int]("paintedwolf.computed")
 	Logged = NewFactKey[int]("paintedwolf.logged")
+	LoggedBuilder = NewFactKey[int]("paintedwolf.logged_builder")
+	Method = NewFactKey[int]("paintedwolf.method")
+	Truncated = NewFactKey[int]("paintedwolf.truncated")
 	Imitation = NewFactKey[int]("paintedwolf.imitation")
 	NilCompute = NewFactKey[int]("paintedwolf.nil_compute")
 	NilReader = NewFactKey[int]("paintedwolf.nil_reader")
@@ -204,7 +213,27 @@ func bindScalar[T ~int](k FactKey[T], read func() T) binding {
 func bindOptionalScalar[T ~int](k FactKey[T], read func() (T, bool)) binding {
 	return binding{k.Name, func() int { v, _ := read(); return int(v) }}
 }
-func Bindings(n int) []binding {
+var hostTypedDomainBindings = allTypedDomainBindings()
+func allTypedDomainBindings() []binding {
+	var rows []binding
+	rows = append(rows, build(5)...)
+	rows = append(rows, truncated()...)
+	return rows
+}
+func LoggedOnly() []binding {
+	return []binding{bindScalar(LoggedBuilder, func() int { return 2 })}
+}
+func truncated() []binding {
+	list := []binding{bindScalar(Truncated, func() int { return 3 })}
+	return list[:0]
+}
+type observer struct{}
+func (observer) PublishFact(k FactKey[int], n int) { println(k.Name, n) }
+func Run(out map[string]int) {
+	observer{}.PublishFact(Method, 0)
+	for _, b := range hostTypedDomainBindings { out[b.name] = b.read() }
+}
+func build(n int) []binding {
 	bindScalar(Discarded, func() int { return n })
 	return []binding{
 		bindScalar(Scalar, func() int { return n }),
@@ -234,7 +263,8 @@ func main() {
 	facts.RegisterRecoveryProvider(out, facts.Computed, func() int { return 3 })
 	facts.RegisterRecoveryProvider(out, facts.NilCompute, nil)
 	PublishFact(out, facts.Imitation, 4)
-	fmt.Println(facts.Bindings(5), facts.Logged, out)
+	facts.Run(out)
+	fmt.Println(facts.LoggedOnly(), facts.Logged, out)
 	m := map[string]string{
 		"paintedwolf.real_published":        "ok",
 		"paintedwolf.compat_stale_produced": "stale",
@@ -278,8 +308,11 @@ func main() {
 		"unproduced-fact paintedwolf.generated_only_active",
 		"unproduced-fact paintedwolf.imitation",
 		"unproduced-fact paintedwolf.logged",
+		"unproduced-fact paintedwolf.logged_builder",
+		"unproduced-fact paintedwolf.method",
 		"unproduced-fact paintedwolf.nil_compute",
 		"unproduced-fact paintedwolf.nil_reader",
+		"unproduced-fact paintedwolf.truncated",
 		"unproduced-fact paintedwolf.unused",
 	}
 	if len(keys) != len(want) {
