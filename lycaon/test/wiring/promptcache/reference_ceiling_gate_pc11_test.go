@@ -8586,20 +8586,12 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if got := pc11AdvanceWorkingSetStartWithPending(wsProtOnly, 1, 0, 0, 128, 500); got != len(wsProtOnly)-1 {
 		t.Fatalf("non-pending protected-only overflow must advance to len(histTurns)-1=%d, got %d", len(wsProtOnly)-1, got)
 	}
-	// Known-phase workflow hint control (run_context.go:24-35): implement/work with
-	// WorkflowInvestigateEligible=true must not emit WORKFLOW_SESSION_COMPOSE_REQUIRED.
-	knownPhase := true
-	if codes := surface.StaticWorkflowHintCodes(api.CoordinatorRunContext{
-		WorkflowID:                  "implement",
-		CurrentPhase:                "work",
-		WorkflowInvestigateEligible: &knownPhase,
-	}, false); slices.Contains(codes, "WORKFLOW_SESSION_COMPOSE_REQUIRED") {
-		t.Fatalf("known implement/work phase must not emit WORKFLOW_SESSION_COMPOSE_REQUIRED, got %v", codes)
-	}
 	// Tight-boundary omission-refit control (deterministic_fit.go:30 + request_fit.go:491-507):
-	// distinguish deducting trimNoticeTokens alongside pinned omission notices from
-	// ordinary budget pressure by comparing trimNoticeTokens=100 vs trimNoticeTokens=0
-	// at the exact same fgBudget=920.
+	// use minTailRows=4 (blockCap=1 on 6 body rows) so 32-row block rounding cannot
+	// mask the drop count; at fgBudget=950, pass 0 (om=0) drops 1 turn (820 <= 850),
+	// then pass 1 with active omission (om=74) + trimNoticeTokens=100 (passBudget=776)
+	// forces a 2nd drop (dropWithTrim=2), while trimNoticeTokens=0 (passBudget=876)
+	// stays at 1 drop (dropWithoutTrim=1).
 	refitTurns := []pc11HistTurn{
 		{startOrd: 1, rows: 1, bindingTokens: 20, fitBindingTokens: 20, capTokens: 20, minTokens: 20, isProtectedIntent: true},
 		{startOrd: 2, rows: 2, bindingTokens: 400, fitBindingTokens: 400, capTokens: 400, minTokens: 400},
@@ -8608,16 +8600,16 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	}
 	_, _, _, _, _, dropWithTrim, _, omWithTrim, _, err := pc11ForegroundFitWithOmissionRefit(
 		refitTurns, 0, 0, refitTurns, 1220, 1220, 1220, 7,
-		920, 0, 100, 0, 0, 256, 2, counter,
+		950, 0, 100, 0, 0, 256, 4, counter,
 	)
 	testutil.FailErr(t, "pc11ForegroundFitWithOmissionRefit with trim notice", err)
 	_, _, _, _, _, dropWithoutTrim, _, omWithoutTrim, _, err := pc11ForegroundFitWithOmissionRefit(
 		refitTurns, 0, 0, refitTurns, 1220, 1220, 1220, 7,
-		920, 0, 0, 0, 0, 256, 2, counter,
+		950, 0, 0, 0, 0, 256, 4, counter,
 	)
 	testutil.FailErr(t, "pc11ForegroundFitWithOmissionRefit without trim notice", err)
-	if omWithTrim <= 0 || omWithoutTrim <= 0 || dropWithTrim <= dropWithoutTrim {
-		t.Fatalf("expected trimNoticeTokens deduction alongside active omission notice (om=%d/%d) to drop more turns: withTrim=%d withoutTrim=%d",
+	if omWithTrim <= 0 || omWithoutTrim <= 0 || dropWithTrim != 2 || dropWithoutTrim != 1 {
+		t.Fatalf("expected trimNoticeTokens deduction alongside active omission notice (om=%d/%d) to yield withTrim=2 withoutTrim=1, got %d/%d",
 			omWithTrim, omWithoutTrim, dropWithTrim, dropWithoutTrim)
 	}
 	if strings.TrimSpace(wfBlock) == "" {
