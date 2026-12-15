@@ -382,8 +382,11 @@ func TestFinalTurnWithNoAnswerStillEndsWithSomething(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newMarkdownRun(t, tc.completions...)
 			r.withAssembler()
+			client := r.deps.Model.LLM.(*sequentialLLMClient)
 			r.deps.Context.BuildMessages = func(_ context.Context, _ *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-				frame.RunContext.PhaseCoordinatorSurface = surface.SurfaceImplementDispatch
+				if len(client.requests)+1 == tc.limit {
+					frame.RunContext.PhaseCoordinatorSurface = surface.SurfaceImplementDispatch
+				}
 				return history, nil
 			}
 			var closingSurface string
@@ -394,6 +397,9 @@ func TestFinalTurnWithNoAnswerStillEndsWithSomething(t *testing.T) {
 			}
 			r.deps.Context.Limits = loopTestLimits(tc.limit)
 			result, message := r.run(t, []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Is it safe?"}})
+			if len(client.requests) != tc.limit || client.requests[tc.limit-1].Debug.Surface != surface.SurfaceImplementDispatch {
+				t.Fatalf("expected %d requests ending in %s, got %d requests", tc.limit, surface.SurfaceImplementDispatch, len(client.requests))
+			}
 			if closingSurface != surface.SurfaceImplementDispatch {
 				t.Fatalf("host closing received surface %q, want %s", closingSurface, surface.SurfaceImplementDispatch)
 			}
