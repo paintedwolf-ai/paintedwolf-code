@@ -2,6 +2,7 @@ import { editorHistory } from "../../components/source/editor/editor-history.ts"
 import { Annotation, Prec, Transaction, type ChangeSpec, type Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin, keymap } from "@codemirror/view";
 import type { DocumentReplica } from "./document-replica.ts";
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { modPressed, shortcutPlatform } from "../../shortcuts/platform.ts";
 import type { TauriPlatform } from "../../platform/runtime.ts";
 import { isImeComposition } from "../../platform/interaction/ime-composition.ts";
@@ -16,7 +17,7 @@ type HistoryKeyEvent = Pick<KeyboardEvent, "key" | "code" | "shiftKey" | "altKey
  * the key text: a browser may report Control+Shift+Z with the unshifted "z", which a keymap matches as undo.
  */
 export function documentHistoryKey(event: HistoryKeyEvent, platform: TauriPlatform = shortcutPlatform()): "undo" | "redo" | null {
-  const other = platform === "macos" ? event.ctrlKey : event.metaKey;
+  const other = platform === TAURI_PLATFORM.MACOS ? event.ctrlKey : event.metaKey;
   if (!modPressed(event, platform) || event.altKey || other) return null;
   const z = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() === "z" : event.code === "KeyZ";
   return z ? event.shiftKey ? "redo" : "undo" : null;
@@ -45,7 +46,7 @@ export function documentEditorBinding(replica: DocumentReplica): Extension {
   })), Prec.highest(keymap.of([{
     // Keymaps run after editing styles, so Emacs keeps Control+Y for yank and Vim for scrolling.
     key: "Mod-y",
-    run: () => shortcutPlatform() !== "macos" && command("redo")(),
+    run: () => shortcutPlatform() !== TAURI_PLATFORM.MACOS && command("redo")(),
   }])), EditorView.domEventHandlers({
     beforeinput(event) {
       if (event.inputType === "historyUndo") return command("undo")();
