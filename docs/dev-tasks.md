@@ -212,10 +212,9 @@ sessions before you open the large provider log.
 - **Timeline captures.** Compositing and repaint cost appear only in a `den:app`
   Web Inspector timeline; pair each recording with `den-perf.jsonl` (one
   interaction per capture).
-- **Foreground wait phase tracing.** Filter engine logs for `msg="host phase"`
-  and inspect `phase` and `state` (`entered`, `waiting`, `stalled`, `completed`,
-  `failed`, `canceled`); root-scoped entries emit opaque `root_hash` instead of
-  paths.
+- **Foreground waits.** Filter engine logs by `msg="host phase"`. Follow
+  `turn_id`, `attempt_id`, `call_id`, `phase` and `state`. Credential waits identify
+  `root_id`, `joined_job_id` and `owner_call_id`.
 
 ## Scanner and engine pins
 
