@@ -3,6 +3,7 @@ package modelcall
 import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ModelThinking is the resolved thinking treatment for one (provider, model).
@@ -18,7 +19,7 @@ type ModelThinking struct {
 // ResolveModelThinking intersects model evidence with transport controls.
 func ResolveModelThinking(profile providerprofile.Profile, entry modelinfo.Entry, model string) ModelThinking {
 	declared, _ := thinkingDeclaration(entry, model)
-	if declared != nil && declared.State != "supported" {
+	if declared != nil && declared.State != api.ThinkingCapabilityStateSupported {
 		return ModelThinking{Style: modelinfo.ThinkStyleNone}
 	}
 	rule, ruleOK := modelinfo.MatchThinkingRule(model)
@@ -78,14 +79,14 @@ func (thinking ModelThinking) EffortString(level ThinkLevel) (string, bool) {
 // ResolveThinkingCapabilities intersects declared controls with the transport.
 func ResolveThinkingCapabilities(profile providerprofile.Profile, entry modelinfo.Entry, model string) modelinfo.ThinkingCapabilities {
 	declared, source := thinkingDeclaration(entry, model)
-	if declared != nil && declared.State != "supported" {
+	if declared != nil && declared.State != api.ThinkingCapabilityStateSupported {
 		out := *declared.Clone()
 		out.Source = source
 		return out
 	}
 	mt := ResolveModelThinking(profile, entry, model)
 	if mt.Style == modelinfo.ThinkStyleNone {
-		return modelinfo.ThinkingCapabilities{State: "unsupported", Source: "transport"}
+		return modelinfo.ThinkingCapabilities{State: api.ThinkingCapabilityStateUnsupported, Source: "transport"}
 	}
 	if declared == nil {
 		return modelinfo.ThinkingCapabilities{State: "unknown"}

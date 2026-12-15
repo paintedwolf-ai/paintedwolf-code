@@ -39,7 +39,7 @@ schema:
               mode:
                 description: "read or write scope mode for this leg."
                 type: string
-                enum: [read, write]
+                enum: [read, write]  # codegen:TaskScopeMode
               paths:
                 description: "Optional focus globs resolved in each leg's session (bare = leg session folder, `@label/path` = a leg-attached folder); never an access boundary."
                 type: array

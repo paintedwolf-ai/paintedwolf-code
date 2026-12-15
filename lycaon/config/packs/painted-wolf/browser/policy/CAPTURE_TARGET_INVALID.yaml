@@ -3,7 +3,7 @@ id: CAPTURE_TARGET_INVALID
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.capture_actions_required, paintedwolf.capture_held_target, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.capture_actions_required, paintedwolf.capture_held_target, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "CAPTURE_TARGET_INVALID"
 effect: block
 x-paintedwolf-category: recoverable

@@ -14,7 +14,7 @@ type publicationSettlement struct {
 	ledger Ledger
 }
 
-func (c savePublisher) settlePublicationFailure(ctx context.Context, d *Document, m *Mutation, status string, cause error) error {
+func (c savePublisher) settlePublicationFailure(ctx context.Context, d *Document, m *Mutation, status MutationStatus, cause error) error {
 	s := c.s
 	changed, err := (publicationSettlement{store: s.store, ledger: s.ledger}).settle(ctx, d, m, status, cause)
 	if err != nil {
@@ -27,11 +27,11 @@ func (c savePublisher) settlePublicationFailure(ctx context.Context, d *Document
 }
 
 // Terminal publication and retained agent bytes commit together.
-func (s publicationSettlement) settle(ctx context.Context, d *Document, m *Mutation, status string, cause error) (bool, error) {
+func (s publicationSettlement) settle(ctx context.Context, d *Document, m *Mutation, status MutationStatus, cause error) (bool, error) {
 	next, failed := *d, *m
 	next.replicaCommit = nil
 	failed.Status, failed.Error, failed.UpdatedAt = status, cause.Error(), time.Now().UTC()
-	if status == "conflict" {
+	if status == MutationConflict {
 		next.Diverged = true
 	}
 	var existing string
@@ -69,7 +69,7 @@ func (s publicationSettlement) settle(ctx context.Context, d *Document, m *Mutat
 			}
 			next.HeldAgentVersionID = held
 			publicationError := ""
-			if status != "conflict" {
+			if status != MutationConflict {
 				publicationError = cause.Error()
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE editor_agent_receipts SET held_version_id=?,publication_requested=0,publication_error=? WHERE document_id=? AND operation_id=?`, held, publicationError, d.ID, m.ID); err != nil {

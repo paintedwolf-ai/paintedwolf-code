@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/visual"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -28,10 +29,10 @@ const maxAskSecretAgentUseLifetimeSeconds = int64((365 * 24 * time.Hour) / time.
 const (
 	askUserPhasePrefix = "ask-"
 	askUserCompareMin  = 2
-	askUserCompareMax  = 4
 )
 
-var askUserCompareLabels = []string{"A", "B", "C", "D"}
+var askUserCompareLabels = hostmarker.CompareLabels()
+var askUserCompareMax = len(askUserCompareLabels)
 var askUserReviewOptions = []string{"Approve", "Request changes", "Reject"}
 
 // UserInputRequest is the host input for RequestUserInput.
@@ -130,7 +131,7 @@ func (m *Asks) RequestUserInput(ctx context.Context, sessionID string, req UserI
 	if approval := m.Approvals.InheritedApprovalSnapshot(ctx, run); approval != nil {
 		return UserInputHandle{}, askUserReject("ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", map[string]any{
 			"blueprint_status":           approval.Status,
-			"inherited_blueprint_status": approval.Status, "inherited_blueprint_approved": approval.Status == "approved",
+			"inherited_blueprint_status": approval.Status, "inherited_blueprint_approved": approval.Status == string(wire.BlueprintStatusApproved),
 			"inherited_parent_run": approval.ParentRunID,
 			"parent_run_id":        approval.ParentRunID,
 		})

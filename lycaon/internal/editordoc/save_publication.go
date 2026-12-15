@@ -203,7 +203,7 @@ func (c savePublisher) prepareSaveMutation(ctx context.Context, d *Document, ope
 		RootID: d.RootID, Path: d.Path, ExpectedSHA256: expected,
 		AfterSHA256: textfile.SHA256(after), Encoding: d.Encoding, Content: content,
 		DraftRevision: d.Revision, EOL: d.EOL, Checkpoint: checkpoint, BeforeCheckpoint: head.PublishedCheckpoint,
-		BeforeBytes: before, AfterBytes: after, Status: "prepared",
+		BeforeBytes: before, AfterBytes: after, Status: MutationPrepared,
 		SessionID: actor.SessionID, Turn: actor.Turn, CreatedAt: now, UpdatedAt: now,
 		Origin: actor.Origin, PersonID: actor.PersonID, ToolCallID: actor.ToolCallID, ToolName: actor.ToolName}
 	return m, nil
@@ -222,12 +222,12 @@ func (c savePublisher) finishMutation(ctx context.Context, p *project.Project, d
 		return nil, err
 	}
 	d = current
-	if m.Status == "prepared" {
+	if m.Status == MutationPrepared {
 		result, err := s.publishMutation(ctx, p, d, m)
 		if err != nil {
-			status := "failed"
+			status := MutationFailed
 			if errors.Is(err, projectsource.ErrSourceWriteConflict) {
-				status = "conflict"
+				status = MutationConflict
 			}
 			if settleErr := s.settlePublicationFailure(ctx, d, m, status, err); settleErr != nil {
 				return nil, errors.Join(err, settleErr)
@@ -235,15 +235,15 @@ func (c savePublisher) finishMutation(ctx context.Context, p *project.Project, d
 			return nil, err
 		}
 		m.AfterSHA256, m.BeforeBytes, m.AfterBytes = result.SHA256, result.Before, result.After
-		m.Status, m.UpdatedAt = "file_applied", time.Now().UTC()
+		m.Status, m.UpdatedAt = MutationFileApplied, time.Now().UTC()
 		if err := s.store.UpdateMutation(ctx, m); err != nil {
 			return nil, err
 		}
 	}
-	if m.Status != "file_applied" && m.Status != "complete" {
+	if m.Status != MutationFileApplied && m.Status != MutationComplete {
 		return nil, ErrRevisionConflict
 	}
-	if m.Status == "file_applied" {
+	if m.Status == MutationFileApplied {
 		if err := s.commit(ctx, p, d, m); err != nil {
 			return nil, err
 		}
@@ -313,7 +313,7 @@ func (c saveCommitter) commit(ctx context.Context, p *project.Project, d *Docume
 	done := *m
 	done.Checkpoint = nil
 	done.BeforeCheckpoint = nil
-	done.Status, done.Error, done.Content, done.BeforeBytes, done.AfterBytes = "complete", "", "", nil, nil
+	done.Status, done.Error, done.Content, done.BeforeBytes, done.AfterBytes = MutationComplete, "", "", nil, nil
 	done.UpdatedAt = time.Now().UTC()
 	op := api.SourceChangeOpWrite
 	if m.Creates() {

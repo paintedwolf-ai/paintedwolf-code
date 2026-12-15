@@ -7,7 +7,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from linux_release import support_matrix
 from linux_release.support_matrix import CATALOG, expand
 
 
@@ -34,6 +36,24 @@ class LinuxSupportMatrixTests(unittest.TestCase):
             self.assertTrue(row["issues"])
             self.assertTrue(row["cases"])
             self.assertEqual(row["emulation_allowed"], row["tier"] == "installed-functional")
+
+    def test_native_dispatch_and_declared_release_helpers_require_complete_families(self):
+        from linux_release import payload as linux_payload
+        families = support_matrix.package_families()
+        self.assertEqual(set(families), {"deb", "rpm", "pacman"})
+        dispatched = support_matrix.native_dispatch(**{family: family for family in families})
+        self.assertEqual(dispatched.keys(), families.keys())
+        self.assertEqual(set(support_matrix.setup_packages()), {"deb", "rpm"})
+        self.assertEqual(support_matrix.nix_systems(), {"x86_64": "x86_64-linux", "aarch64": "aarch64-linux"})
+        self.assertEqual(set(support_matrix.release_systems()), {"darwin", "linux", "windows"})
+        for modified in (dict(families, extra={}), {k: v for k, v in families.items() if k != "rpm"}):
+            with patch.object(support_matrix, "package_families", return_value=modified):
+                with self.assertRaises(ValueError):
+                    support_matrix.native_dispatch(deb=1, rpm=2, pacman=3)
+        loaded_payload = linux_payload.load()
+        self.assertEqual(loaded_payload["application"], "painted-wolf-code")
+        self.assertEqual(loaded_payload["document_probe"], {"engine": "pw", "document_core": "pw-document-core"})
+        self.assertIn("pw-generations", loaded_payload["native_package_only"])
 
     def test_native_arch_is_distinct_from_nix_and_does_not_invent_artix_arm(self):
         rows = expand(self.catalog)
@@ -83,6 +103,9 @@ class LinuxSupportMatrixTests(unittest.TestCase):
             lambda c: c["environments"][0].update(portal=""),
             lambda c: c["architectures"].append({"id": "uncovered", "nix_system": "uncovered-linux"}),
             lambda c: c["installations"].append(copy.deepcopy(c["installations"][0])),
+            lambda c: c["installations"][0].update(package_extension="../package"),
+            lambda c: c["installations"][0].update(package_extension=""),
+            lambda c: c["installations"][0].update(package_extension=c["installations"][1]["package_extension"]),
         ]
         for mutation in mutations:
             catalog = copy.deepcopy(self.catalog)

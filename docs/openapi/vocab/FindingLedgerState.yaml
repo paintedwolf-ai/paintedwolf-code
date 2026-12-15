@@ -13,16 +13,21 @@ ts_labels:
   type_import: ../api/types.ts
   doc: >-
     Chip labels for the ledger's state vocabulary.
+groups:
+  recorded: The ledger stores this state; the others are derived at read time.
 values:
   - id: open
+    groups: [recorded]
     comment: >-
       the scanner's authoritative set still reports the finding.
     label: Open
   - id: reopened
+    groups: [recorded]
     comment: >-
       the series recorded the finding as fixed and then observed it again.
     label: Reopened
   - id: fixed
+    groups: [recorded]
     comment: >-
       the finding left under complete coverage and an unchanged scanner
       execution identity. Engine evidence of a change, never proof of

@@ -151,9 +151,6 @@ var pairArgKeys = []string{"copies", "moves"}
 // pairPathKeys are the canonical endpoints inside a pair.
 var pairPathKeys = []string{"from", "to"}
 
-// commandStreamTools bind stream files through a command plan.
-var commandStreamTools = map[string]bool{"command": true, "verify": true, "terminal_open": true}
-
 // Path rules include scalar, list, and batch endpoints, and every file a
 // command plan streams to or from.
 func filesFromArgs(tool string, args map[string]any) []string {
@@ -167,7 +164,7 @@ func filesFromArgs(tool string, args map[string]any) []string {
 		}
 		return files
 	}
-	if commandStreamTools[tool] {
+	if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		return commandStreamFiles(args)
 	}
 	switch tool {

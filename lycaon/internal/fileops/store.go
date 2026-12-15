@@ -5,11 +5,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var ErrConflict = errors.New("file operation identity conflict")
@@ -32,7 +36,8 @@ type Request struct {
 	SessionID                                                               string
 	Turn                                                                    int
 	Body                                                                    []byte
-	State, Phase                                                            string
+	State                                                                   api.SourceOperationState
+	Phase                                                                   string
 	EntriesProcessed, BytesProcessed                                        int64
 	Cancelable                                                              bool
 	ResponseStatus                                                          int
@@ -45,7 +50,7 @@ type Request struct {
 }
 
 func (r Request) Terminal() bool {
-	return r.State == "completed" || r.State == "failed" || r.State == "canceled" || r.State == "interrupted"
+	return r.State.IsTerminal()
 }
 
 type Store struct {
@@ -84,6 +89,9 @@ func scanRequest(row interface{ Scan(...any) error }) (Request, error) {
 	}
 	if err != nil {
 		return r, err
+	}
+	if !slices.Contains(api.AllSourceOperationStateValues(), r.State) {
+		return r, fmt.Errorf("source file request %s has undeclared state %q", r.ID, r.State)
 	}
 	r.FirstAnswerKind = FirstAnswerKind(firstAnswer)
 	r.CreatedAt, err = time.Parse(time.RFC3339Nano, created)
@@ -209,7 +217,8 @@ func (s *Store) List(ctx context.Context, projectID, personID string) ([]Request
 		}
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM source_file_requests WHERE project_id=? AND person_id=? ORDER BY CASE WHEN state IN ('queued','running') THEN 0 ELSE 1 END,COALESCE(completed_at, created_at) DESC,id LIMIT 100`, projectID, personID)
+	terminal, terminalArgs := stateSet(api.SourceOperationStateTerminalValues())
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM source_file_requests WHERE project_id=? AND person_id=? ORDER BY CASE WHEN state IN (`+terminal+`) THEN 1 ELSE 0 END,COALESCE(completed_at, created_at) DESC,id LIMIT 100`, append([]any{projectID, personID}, terminalArgs...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -253,14 +262,15 @@ func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, erro
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for _, r := range s.memory {
-			if r.ID > after && r.State != "completed" && r.State != "canceled" {
+			if r.ID > after && r.State.IsRecoverable() {
 				requests = append(requests, r)
 			}
 		}
 		sort.Slice(requests, func(i, j int) bool { return requests[i].ID < requests[j].ID })
 		return requests[:min(len(requests), limit)], nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM source_file_requests WHERE state IN ('queued','running','failed','interrupted') AND id>? ORDER BY id LIMIT ?`, after, limit)
+	recoverable, recoverableArgs := stateSet(api.SourceOperationStateRecoverableValues())
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM source_file_requests WHERE state IN (`+recoverable+`) AND id>? ORDER BY id LIMIT ?`, append(recoverableArgs, after, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -283,9 +293,9 @@ func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile func(co
 	if !applied && r.Terminal() {
 		return nil
 	}
-	r.State, r.Phase, r.Cancelable = "interrupted", "interrupted", false
+	r.State, r.Phase, r.Cancelable = api.SourceOperationStateInterrupted, "interrupted", false
 	if applied {
-		r.State, r.Phase = "completed", "completed"
+		r.State, r.Phase = api.SourceOperationStateCompleted, "completed"
 		r.ResponseStatus, r.ResponseBody = outcome.Status, outcome.Body
 	}
 	if r.CompletedAt == nil {
@@ -295,4 +305,13 @@ func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile func(co
 	}
 	r.UpdatedAt = time.Now().UTC()
 	return s.Update(ctx, r)
+}
+
+// stateSet renders a declared state group as SQL placeholders and arguments.
+func stateSet(states []api.SourceOperationState) (string, []any) {
+	args := make([]any, len(states))
+	for i, state := range states {
+		args[i] = string(state)
+	}
+	return strings.TrimSuffix(strings.Repeat("?,", len(states)), ","), args
 }

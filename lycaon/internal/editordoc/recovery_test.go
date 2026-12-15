@@ -60,7 +60,7 @@ func TestRecoverySettlesOtherDocumentsAfterOneLedgerFailure(t *testing.T) {
 	if err := service.Recover(t.Context()); err == nil {
 		t.Fatal("recovery hid the remaining ledger failure")
 	}
-	for i, want := range []string{"file_applied", "complete"} {
+	for i, want := range []MutationStatus{MutationFileApplied, MutationComplete} {
 		mutation, err := store.Mutation(t.Context(), operations[i])
 		testutil.FailErr(t, "read recovered mutation", err)
 		if mutation.Status != want {

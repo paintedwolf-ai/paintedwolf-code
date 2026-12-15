@@ -42,3 +42,18 @@ var allFindingLedgerStateValues = []FindingLedgerState{
 func AllFindingLedgerStateValues() []FindingLedgerState {
 	return append([]FindingLedgerState(nil), allFindingLedgerStateValues...)
 }
+
+// IsRecorded reports whether the value is in the recorded group: The ledger
+// stores this state; the others are derived at read time.
+func (v FindingLedgerState) IsRecorded() bool {
+	switch v {
+	case FindingLedgerOpen, FindingLedgerReopened, FindingLedgerFixed:
+		return true
+	}
+	return false
+}
+
+// FindingLedgerStateRecordedValues returns the recorded group in vocab order.
+func FindingLedgerStateRecordedValues() []FindingLedgerState {
+	return []FindingLedgerState{FindingLedgerOpen, FindingLedgerReopened, FindingLedgerFixed}
+}

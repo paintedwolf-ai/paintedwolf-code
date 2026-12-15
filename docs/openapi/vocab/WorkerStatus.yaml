@@ -1,10 +1,21 @@
 name: WorkerStatus
 go_const_prefix: WorkerStatus
+groups:
+  executing: The worker is queued for or running its leg, so the host stays awake for it.
+  in_progress: The worker is actively running, waiting on a wake, or held for follow-up.
+  terminal: The worker has settled; nothing more runs for it.
 values:
   - id: pending
+    groups: [executing]
   - id: running
+    groups: [executing, in_progress]
   - id: waiting
+    groups: [in_progress]
   - id: complete
+    groups: [terminal]
   - id: failed
+    groups: [terminal]
   - id: canceled
+    groups: [terminal]
   - id: held
+    groups: [in_progress]

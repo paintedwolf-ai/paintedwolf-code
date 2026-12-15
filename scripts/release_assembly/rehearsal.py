@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import feed_signing  # noqa: E402
+from update_keys import ReleaseBinding, UpdaterFragment  # noqa: E402
 from release_assembly.artifact_limits import check as check_limits  # noqa: E402
 from release_distribution_contract.platforms import detached_signatures, load_platforms  # noqa: E402
 
@@ -91,8 +92,7 @@ def platform_results(directory: Path, release: str, key: Key) -> Path:
     directory.mkdir(parents=True)
     (directory / "opengrep").mkdir()
     bindings = json.loads(run([sys.executable, str(ROOT / "scripts/release-metadata.py")]).stdout)
-    keys = {field: bindings[field] for field in ("signing_generation", "embedded_generation",
-                                                 "signing_key_fingerprint", "embedded_key_fingerprint")}
+    keys = ReleaseBinding(**{field: bindings[field] for field in ReleaseBinding.__annotations__})
     for row in load_platforms(CATALOG).values():
         if row["publication"] != "public":
             continue
@@ -113,10 +113,14 @@ def platform_results(directory: Path, release: str, key: Key) -> Path:
                     {"schema_version": 1, "platform": row["updater_key"]}) + "\n")
             continue
         artifact = updater_archive(directory / f"{stem}.{updater}", release)
-        signature = key.sign(artifact, release)
-        (directory / f"{artifact.name}.sig").write_text(signature)
-        (directory / f"fragment-{row['updater_key']}.json").write_text(json.dumps(
-            {"platform": row["updater_key"], "signature": signature, "updater_artifact": artifact.name, "update_keys": keys}))
+        fragment = UpdaterFragment(
+            platform=row["updater_key"],
+            signature=key.sign(artifact, release),
+            updater_artifact=artifact.name,
+            update_keys=keys,
+        )
+        (directory / f"{fragment['updater_artifact']}.sig").write_text(fragment["signature"])
+        (directory / f"fragment-{fragment['platform']}.json").write_text(json.dumps(fragment))
     return directory
 
 
@@ -150,8 +154,13 @@ def assembly(work: Path, key) -> dict:
     mismatched = work / "mismatched"
     shutil.copytree(results, mismatched)
     fragment = mismatched / "fragment-darwin-aarch64.json"
-    rebound = json.loads(fragment.read_text())
-    rebound["signature"] = key.sign(darwin, "0.0.1")
+    original = json.loads(fragment.read_text())
+    rebound = UpdaterFragment(
+        platform=original["platform"],
+        signature=key.sign(darwin, "0.0.1"),
+        updater_artifact=original["updater_artifact"],
+        update_keys=ReleaseBinding(**original["update_keys"]),
+    )
     fragment.write_text(json.dumps(rebound))
     receipt["assembly"] = {"production": "passed", "platforms": sorted(manifest["platforms"]), "casks": casks,
                            "seeded_signature_for_another_version": refused(

@@ -1473,26 +1473,52 @@ tasks:
         --user-notices-dir config/packs/painted-wolf/platform/host/user-notices
 
   codegen:host-markers:
-    desc: Generate Den bindings for host transcript markers and worker leg statuses
+    desc: Generate Den bindings for host transcript markers, worker leg statuses, and overlay directory metadata
     dir: '{{.GO_DIR}}'
     sources:
       - cmd/codegen-host-markers/**/*
       - internal/hostmarker/**/*
       - internal/session/workercompletion/leg_status.go
+      - internal/settingsoverlay/basenames.go
+      - pkg/api/completion_leg_status_ids.generated.go
+      - ../docs/openapi/vocab/CompletionLegStatus.yaml
     generates:
       - ../lycaon-den/src/chat/host-markers.generated.ts
+      - config/runtime/scanners/overlay-dir.generated.yaml
     cmds:
       - >-
         go run ./cmd/codegen-host-markers
         --out-ts ../lycaon-den/src/chat/host-markers.generated.ts
+        --out-overlay-dir config/runtime/scanners/overlay-dir.generated.yaml
 
   codegen:host-markers:check:
-    desc: Fail if the Den host-marker bindings are stale
+    desc: Fail if the generated host-marker or overlay-directory bindings are stale
     dir: '{{.GO_DIR}}'
     cmds:
       - >-
         go run ./cmd/codegen-host-markers --check
         --out-ts ../lycaon-den/src/chat/host-markers.generated.ts
+        --out-overlay-dir config/runtime/scanners/overlay-dir.generated.yaml
+
+  codegen:credential-names:
+    desc: Generate the credential-name table from security/host/credential-names.yaml
+    dir: '{{.GO_DIR}}'
+    sources:
+      - config/packs/painted-wolf/security/host/credential-names.yaml
+      - cmd/codegen-credential-names/**/*
+      - internal/credentialname/credentialname.go
+      - internal/secretmatch/variable.go
+    generates:
+      - internal/credentialname/names.generated.go
+      - ../lycaon-den/src/api/secret-variable-names.generated.ts
+    cmds:
+      - go run ./cmd/codegen-credential-names --out-go ./internal/credentialname/names.generated.go --out-ts ../lycaon-den/src/api/secret-variable-names.generated.ts
+
+  codegen:credential-names:check:
+    desc: Fail if the credential-name table is stale
+    dir: '{{.GO_DIR}}'
+    cmds:
+      - go run ./cmd/codegen-credential-names --out-go ./internal/credentialname/names.generated.go --out-ts ../lycaon-den/src/api/secret-variable-names.generated.ts --check
 
   codegen:web-research-catalog:
     desc: >-
@@ -1530,15 +1556,20 @@ tasks:
     dir: '{{.GO_DIR}}'
     sources:
       - cmd/codegen-contribution-facts/**/*
+      - cmd/internal/denvocab/**/*
       - internal/contribution/vocabulary.go
+      - internal/contribution/shell_vocabulary.go
+      - internal/hostos/*.go
     generates:
       - ../lycaon-den/src/contributions/contribution-facts.generated.ts
       - ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+      - ../lycaon-den/shared/shell-vocabulary.generated.ts
     cmds:
       - >-
         go run ./cmd/codegen-contribution-facts
         --out-ts ../lycaon-den/src/contributions/contribution-facts.generated.ts
         --out-reserved-ts ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+        --out-shell-ts ../lycaon-den/shared/shell-vocabulary.generated.ts
 
   codegen:contribution-facts:check:
     desc: Fail if the contribution fact or reserved-chord codegen output is stale
@@ -1548,6 +1579,7 @@ tasks:
         go run ./cmd/codegen-contribution-facts
         --out-ts ../lycaon-den/src/contributions/contribution-facts.generated.ts
         --out-reserved-ts ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+        --out-shell-ts ../lycaon-den/shared/shell-vocabulary.generated.ts
         --check
 
   codegen:browser-driver:
@@ -1701,6 +1733,7 @@ tasks:
     generates:
       - lycaon-den/src/api/types.ts
       - lycaon-den/src/api/operations.generated.ts
+      - lycaon-den/src/api/vocab.generated.ts
       - lycaon/internal/api/operations.generated.go
       - lycaon/pkg/api/types.generated.go
       - lycaon/pkg/api/types_index.generated_test.go

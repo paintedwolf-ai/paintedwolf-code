@@ -98,7 +98,7 @@ func (s *Comparisons) attachRecordedTextAttribution(ctx context.Context, baselin
 }
 
 func textSide(side ComparisonSide) bool {
-	return side.Availability == ContentAvailable || side.Availability == ContentAbsent
+	return side.Availability == api.SourceContentAvailabilityAvailable || side.Availability == api.SourceContentAvailabilityAbsent
 }
 
 func sliceTextSpans(spans []TextSpan, from, through uint32) []TextSpan {

@@ -3,11 +3,12 @@ package actioncard
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func init() {
-	register(terminalResult, "terminal_open", "terminal_send", "terminal_read", "terminal_snapshot", "terminal_close")
+	register(terminalResult, toolcontract.ToolsByOwner(toolcontract.OwnerTerminals)...)
 }
 
 // terminalStep names each terminal tool in a session's step sequence.

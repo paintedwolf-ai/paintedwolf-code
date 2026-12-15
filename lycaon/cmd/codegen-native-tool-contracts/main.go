@@ -70,6 +70,9 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err := cfg.ValidateSurveyNeutral(known); err != nil {
 		return err
 	}
+	if err := cfg.ValidateToolClasses(known); err != nil {
+		return err
+	}
 	if err := cfg.ValidateBoundedInProcess(known); err != nil {
 		return err
 	}
@@ -123,6 +126,11 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
+	inspection, err := renderScanInspectionTools(cfg, schemas)
+	if err != nil {
+		return err
+	}
+	contractBody = append(contractBody, inspection...)
 	httpTool, httpArguments, err := httpArgumentTable(cfg.ToolContractRows(), schemas)
 	if err != nil {
 		return err
@@ -299,6 +307,9 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 		}
 	}
 	b.WriteString("}\n\n")
+	renderCatalogNames(&b, cfg, rows)
+	renderToolNames(&b, rows)
+	renderToolClasses(&b, cfg, rows)
 	b.WriteString("var compiledFamilies = map[string][]string{\n")
 	for _, id := range cfg.FamilyIDs() {
 		b.WriteString("\t")
