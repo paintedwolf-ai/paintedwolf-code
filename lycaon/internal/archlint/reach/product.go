@@ -18,6 +18,10 @@ import (
 // it fills from a field.
 type productFlow struct {
 	flows map[string]bool
+	// Bare observation keys may feed diagnostic metadata. A string in a
+	// log or another argument is not a write to the observation map.
+	observations map[string]bool
+	providers    map[string]bool
 	// prefixes start names the product builds at run time, such as a fact
 	// family completed by a field name.
 	prefixes    map[string]bool
@@ -50,7 +54,10 @@ func productMains(lc *packages.Config, pkgs []*ssa.Package, patterns []string) (
 }
 
 func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
-	flow := productFlow{flows: map[string]bool{}, prefixes: map[string]bool{}, fieldWrites: map[string]bool{}, keyFields: map[string]map[string]bool{}}
+	flow := productFlow{
+		flows: map[string]bool{}, prefixes: map[string]bool{}, fieldWrites: map[string]bool{},
+		observations: map[string]bool{}, providers: map[string]bool{}, keyFields: map[string]map[string]bool{},
+	}
 	plumbing := map[string]bool{}
 	var declarations []string
 	if cfg.Emitters != nil {
@@ -95,6 +102,7 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 			if entry.provider {
 				for _, name := range entry.names {
 					flow.flows[name] = true
+					flow.providers[name] = true
 				}
 			}
 		}
@@ -155,6 +163,9 @@ func (f productFlow) scan(instr ssa.Instruction, declaring bool) {
 			// produced under that name.
 			if _, isConst := in.Value.(*ssa.Const); !isConst || !declaring {
 				f.flows[key] = true
+				if m, ok := in.Map.Type().Underlying().(*types.Map); ok && types.Identical(m.Elem(), types.Universe.Lookup("any").Type()) {
+					f.observations[key] = true
+				}
 			}
 		}
 		if !declaring {

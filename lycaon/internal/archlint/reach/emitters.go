@@ -288,6 +288,7 @@ func (e *Emitters) loadAnchors(root, rel string) error {
 func (e *Emitters) findings(passes []*pass) []archlint.Finding {
 	flows := map[string]bool{}
 	produced := map[string]bool{}
+	observations := map[string]bool{}
 	families := append([]string(nil), e.derived...)
 	for _, p := range passes {
 		for s := range p.product.flows {
@@ -298,6 +299,12 @@ func (e *Emitters) findings(passes []*pass) []archlint.Finding {
 			if strings.HasPrefix(prefix, factNamespace) && len(prefix) > len(factNamespace) {
 				families = append(families, prefix)
 			}
+		}
+		for key := range p.product.observations {
+			observations[key] = true
+		}
+		for key := range p.product.providers {
+			produced[key] = true
 		}
 		for key, fields := range p.product.keyFields {
 			for field := range fields {
@@ -317,7 +324,10 @@ func (e *Emitters) findings(passes []*pass) []archlint.Finding {
 	for _, name := range sortedKeys(e.facts) {
 		decl := e.facts[name]
 		bare := strings.TrimPrefix(name, factNamespace)
-		isProduced := flows[name] || flows[bare] || produced[name] || produced[bare] || inFamily(name, families)
+		// A bare key can flow through a declared provider or a projected
+		// field. General observation metadata can only supply diagnostic
+		// values, never a typed authority binding.
+		isProduced := flows[name] || produced[name] || produced[bare] || (decl.diagnostic && observations[bare]) || inFamily(name, families)
 		if decl.compatibilityOnly {
 			out = append(out, judgeCompatibilityFact(name, decl, isProduced))
 			continue

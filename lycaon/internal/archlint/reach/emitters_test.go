@@ -158,7 +158,7 @@ func TestCompatibilityOnlyFactsReachability(t *testing.T) {
     type: int
   - name: paintedwolf.discarded
     type: int
-  - name: paintedwolf.unused_recovery_output
+  - name: paintedwolf.unused
     type: int
   - name: paintedwolf.generated_only_active
     type: string
@@ -201,7 +201,7 @@ var (
 	NilCompute = NewFactKey[int]("paintedwolf.nil_compute")
 	NilReader = NewFactKey[int]("paintedwolf.nil_reader")
 	Discarded = NewFactKey[int]("paintedwolf.discarded")
-	Unused = NewFactKey[int]("paintedwolf.unused_recovery_output")
+	Unused = NewFactKey[int]("paintedwolf.unused")
 )
 `)
 	write("mod/facts/providers.go", `package facts
@@ -267,7 +267,8 @@ func main() {
 	facts.RegisterRecoveryProvider(out, facts.NilCompute, nil)
 	PublishFact(out, facts.Imitation, 4)
 	facts.Run(out)
-	fmt.Println(facts.LoggedOnly(), facts.Logged, out)
+	fmt.Println(facts.LoggedOnly(), facts.Logged, out, "unused")
+	fmt.Println(map[string]any{"discarded": 2})
 	m := map[string]string{
 		"paintedwolf.real_published":        "ok",
 		"paintedwolf.compat_stale_produced": "stale",
@@ -316,7 +317,7 @@ func main() {
 		"unproduced-fact paintedwolf.nil_compute",
 		"unproduced-fact paintedwolf.nil_reader",
 		"unproduced-fact paintedwolf.truncated",
-		"unproduced-fact paintedwolf.unused_recovery_output",
+		"unproduced-fact paintedwolf.unused",
 	}
 	if len(keys) != len(want) {
 		t.Fatalf("findings = %q, want %q", keys, want)
