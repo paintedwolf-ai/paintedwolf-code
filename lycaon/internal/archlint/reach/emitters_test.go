@@ -122,13 +122,7 @@ func TestLoadEmittersTracksHostBindingHintCodes(t *testing.T) {
 	}
 }
 
-func TestCompatibilityOnlyFactsReachability(t *testing.T) {
-	dir := t.TempDir()
-	write := func(rel, body string) {
-		p := filepath.Join(dir, filepath.FromSlash(rel))
-		testutil.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(p), 0o755))
-		testutil.FailErr(t, "write "+rel, os.WriteFile(p, []byte(body), 0o600))
-	}
+func writeCompatibilityCatalog(write func(string, string)) {
 	write("registry.json", `{"hint_codes":{"LIVE_HINT":{"summary":"ok"}}}`)
 	write("anchors.yaml", "anchors:\n  - id: anchor.live\n")
 	write("packs/demo/policy/LIVE_HINT.yaml", "spec_version: \"1.0\"\nid: LIVE_HINT\nkind: hint\nmessage: ok\n")
@@ -193,6 +187,9 @@ func TestCompatibilityOnlyFactsReachability(t *testing.T) {
     diagnostic: true
     compatibility_only: true
 `)
+}
+
+func writeCompatibilityProgram(write func(string, string), providers string) {
 	write("mod/go.mod", "module example.com/compat\n\ngo 1.24\n")
 	write("mod/facts/fact_keys.generated.go", `package facts
 
@@ -229,6 +226,41 @@ var toolPropertyBindings = []ToolPropertyBinding{
 var Other = []ToolPropertyBinding{{"paintedwolf.property_other", func() int { return 1 }}}
 func ToolPropertyBindings() []ToolPropertyBinding { return slices.Clone(toolPropertyBindings) }
 `)
+	write("mod/facts/providers.go", providers)
+	write("mod/cmd/app/main.go", `package main
+
+import (
+	"fmt"
+	"example.com/compat/facts"
+)
+
+func PublishFact(out map[string]int, key facts.FactKey[int], value int) { println(key.Name) }
+func main() {
+	out := map[string]int{}
+	facts.PublishFact(out, facts.Published, 1)
+	facts.PublishRecoveryFact(out, facts.Recovered, 2)
+	facts.RegisterRecoveryProvider(out, facts.Computed, func() int { return 3 })
+	facts.RegisterRecoveryProvider(out, facts.NilCompute, nil)
+	PublishFact(out, facts.Imitation, 4)
+	facts.Run(out)
+	fmt.Println(facts.LoggedOnly(), facts.Logged, out, "unused", "paintedwolf.unused")
+	fmt.Println(map[string]any{"discarded": 2})
+	m := map[string]string{
+		"paintedwolf.real_published":        "ok",
+		"paintedwolf.compat_stale_produced": "stale",
+	}
+	fmt.Println("anchor.live", "LIVE_HINT", m, facts.KeyGeneratedOnlyActive, facts.KeyCompatValid)
+}
+`)
+}
+
+func TestCompatibilityOnlyFactsReachability(t *testing.T) {
+	dir := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		testutil.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(p), 0o755))
+		testutil.FailErr(t, "write "+rel, os.WriteFile(p, []byte(body), 0o600))
+	}
 	const providers = `package facts
 import "example.com/compat/toolcontract"
 func buildToolPropertyIndexes() map[string]toolcontract.ToolPropertyBinding {
@@ -309,32 +341,8 @@ func RegisterRecoveryProvider[T any](out map[string]T, k FactKey[T], compute fun
 }
 func unused() { PublishFact(map[string]int{}, Unused, 1) }
 `
-	write("mod/facts/providers.go", providers)
-	write("mod/cmd/app/main.go", `package main
-
-import (
-	"fmt"
-	"example.com/compat/facts"
-)
-
-func PublishFact(out map[string]int, key facts.FactKey[int], value int) { println(key.Name) }
-func main() {
-	out := map[string]int{}
-	facts.PublishFact(out, facts.Published, 1)
-	facts.PublishRecoveryFact(out, facts.Recovered, 2)
-	facts.RegisterRecoveryProvider(out, facts.Computed, func() int { return 3 })
-	facts.RegisterRecoveryProvider(out, facts.NilCompute, nil)
-	PublishFact(out, facts.Imitation, 4)
-	facts.Run(out)
-	fmt.Println(facts.LoggedOnly(), facts.Logged, out, "unused", "paintedwolf.unused")
-	fmt.Println(map[string]any{"discarded": 2})
-	m := map[string]string{
-		"paintedwolf.real_published":        "ok",
-		"paintedwolf.compat_stale_produced": "stale",
-	}
-	fmt.Println("anchor.live", "LIVE_HINT", m, facts.KeyGeneratedOnlyActive, facts.KeyCompatValid)
-}
-`)
+	writeCompatibilityCatalog(write)
+	writeCompatibilityProgram(write, providers)
 
 	emitters, err := reach.LoadEmitters(dir, reach.EmitterSpec{
 		Registry: "registry.json",
