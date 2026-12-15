@@ -819,7 +819,7 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 	if step.full {
 		paths = []string{"."}
 	}
-	err = i.refresh(stepCtx, root, paths, stats)
+	err = i.scanner().refresh(stepCtx, root, paths, stats)
 	durMS := max(int64(0), i.now().Sub(started).Milliseconds())
 	rec := step.toRecord(root, stats, 0, err, durMS)
 	stepSpan.End(err, "enumerations", rec.Counts.Enumerations, "directories", rec.Counts.Directories, "credential_candidates", rec.Counts.Candidates, "credential_bytes", rec.Counts.Bytes, "seed_ms", rec.Timings.SeedMS, "harvest_ms", rec.Timings.HarvestMS, "publication_wait_ms", rec.Timings.PublicationWaitMS)
