@@ -130,8 +130,8 @@ func analyzeCommittedWrite(ctx context.Context, w guidance.SourceNavCommittedWri
 
 	var beforeCallables []repomap.CallableFact
 	if !w.BeforeAbsent && len(w.BeforeBytes) > 0 {
-		beforeOut := repomap.TagsFromBytes(ctx, w.Path, w.BeforeBytes)
-		if beforeOut.Failure != nil {
+		beforeOut, err := AnalyzeSource(ctx, w.Path, w.BeforeBytes)
+		if err != nil {
 			return writeCandidate{}, false
 		}
 		beforeCallables = beforeOut.Callables
@@ -140,8 +140,8 @@ func analyzeCommittedWrite(ctx context.Context, w guidance.SourceNavCommittedWri
 	var afterCallables []repomap.CallableFact
 	var afterDefinitions []repomap.DefinitionSpan
 	if !w.AfterAbsent && len(w.AfterBytes) > 0 {
-		afterOut := repomap.TagsFromBytes(ctx, w.Path, w.AfterBytes)
-		if afterOut.Failure != nil {
+		afterOut, err := AnalyzeSource(ctx, w.Path, w.AfterBytes)
+		if err != nil {
 			return writeCandidate{}, false
 		}
 		afterCallables = afterOut.Callables
@@ -339,9 +339,9 @@ func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navca
 	if ctx.Err() != nil {
 		return navcapture.FileCapture{}, ctx.Err()
 	}
-	out := repomap.TagsFromBytes(ctx, path, src)
-	if out.Failure != nil {
-		return navcapture.FileCapture{}, fmt.Errorf("parse %s: %s", path, out.Failure.Reason)
+	out, err := AnalyzeSource(ctx, path, src)
+	if err != nil {
+		return navcapture.FileCapture{}, fmt.Errorf("parse %s: %w", path, err)
 	}
 	fc := navcapture.FileCapture{
 		Language:    out.Language,

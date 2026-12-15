@@ -8,14 +8,19 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/repomap"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcenav"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
+	"github.com/lycaon/lycaon/internal/tsparse"
+	ts "github.com/odvcencio/gotreesitter"
 )
 
 func TestMain(m *testing.M) {
@@ -1036,4 +1041,30 @@ func TestPendingNoteHasNoteRequiresNonblankSummary(t *testing.T) {
 			t.Fatalf("%s with nonblank summary must report HasNote()=true", policy)
 		}
 	}
+}
+
+func TestNavigationAndGraphUseOneAuthorizedParse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := "example.go"
+		src := []byte("package example\nfunc Build() int {\n return Run()\n}\n")
+		parser := sourceparse.New()
+		release := make(chan struct{})
+		var parses atomic.Int32
+		ctx := parser.Scope(tsparse.WithParseObserver(t.Context(), func(*ts.Language, []byte) { parses.Add(1); <-release }))
+		var nav repomap.FileTagOutcome
+		var syntax graph.Syntax
+		var navErr, graphErr error
+		go func() { nav, navErr = sourcenav.AnalyzeSource(ctx, path, src) }()
+		go func() { syntax, graphErr = parser.Parse(ctx, graph.File{Path: path, Lang: "go"}, src) }()
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		if navErr != nil || graphErr != nil || parses.Load() != 1 || len(syntax.Declarations) == 0 || len(nav.Callables) != 1 || nav.Callables[0].Name != "Build" || len(nav.Calls) != 1 || nav.Calls[0].Name != "Run" || len(nav.Units) == 0 {
+			t.Fatalf("parses=%d graph=%v navigation=%v declarations=%v navigation facts=%+v", parses.Load(), graphErr, navErr, syntax.Declarations, nav)
+		}
+		// A different grant never reuses the prior scope or its completed tree.
+		if _, err := sourcenav.AnalyzeSource(parser.Scope(ctx), path, src); err != nil || parses.Load() != 2 {
+			t.Fatalf("new grant parse count=%d err=%v", parses.Load(), err)
+		}
+	})
 }

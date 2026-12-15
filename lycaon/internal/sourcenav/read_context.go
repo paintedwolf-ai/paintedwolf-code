@@ -267,8 +267,8 @@ func resolveReadWindowUnits(
 	if ctx.Err() != nil {
 		return nil, false
 	}
-	out := repomap.TagsFromBytes(ctx, rel, w.SourceBytes)
-	if out.Failure != nil || ctx.Err() != nil {
+	out, err := AnalyzeSource(ctx, rel, w.SourceBytes)
+	if err != nil || ctx.Err() != nil {
 		return nil, false
 	}
 	invParsed[key] = out.Units

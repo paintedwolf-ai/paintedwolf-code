@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"io"
 	"math"
@@ -689,8 +688,8 @@ func extractDeclaredCallablesAndUnits(ctx context.Context, in areaReadInput, lan
 	if in.firstLine < 1 || in.lastLine < in.firstLine {
 		return nil, nil
 	}
-	out := repomap.TagsFromBytes(ctx, in.fileRel, in.captured)
-	if out.Failure != nil || ctx.Err() != nil {
+	out, err := sourcenav.AnalyzeSource(ctx, in.fileRel, in.captured)
+	if err != nil || ctx.Err() != nil {
 		return nil, nil
 	}
 	units := make([]guidance.SourceNavStructuralUnit, len(out.Units))

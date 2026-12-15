@@ -1,0 +1,47 @@
+package sourcenav
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/repomap"
+	ts "github.com/odvcencio/gotreesitter"
+)
+
+// AnalyzeSource projects one authorized revision through the shared navigation
+// query. A caller may supply an analysis scope for concurrent readers. Only
+// detached facts leave the callback, never a tree or borrowed node.
+func AnalyzeSource(ctx context.Context, path string, src []byte) (repomap.FileTagOutcome, error) {
+	if err := ctx.Err(); err != nil {
+		return repomap.FileTagOutcome{}, err
+	}
+	if len(src) > MaxRevisionBytes {
+		return repomap.FileTagOutcome{}, errors.New("navigation revision exceeds capture limit")
+	}
+	entry := filekind.Detect(ctx, filekind.DetectReq{Filename: filepath.Base(path), HeadSample: src, Mode: filekind.DepthDeep}).Grammar
+	if entry == nil {
+		return repomap.FileTagOutcome{}, errors.New("unknown navigation grammar")
+	}
+	// The owner derives Markdown section boundaries from its Markdown parser.
+	if entry.Name == "markdown" {
+		out := repomap.TagsFromBytes(ctx, path, src)
+		if out.Failure != nil {
+			return repomap.FileTagOutcome{}, out.Failure
+		}
+		return out, ctx.Err()
+	}
+	var out repomap.FileTagOutcome
+	err := repomap.BorrowFacts(ctx, *entry, src, repomap.NavigationFacts, func(tree *ts.Tree, facts repomap.TreeFacts) error {
+		if !facts.HasTagger || tree.RootNode() == nil {
+			return errors.New("unavailable navigation captures")
+		}
+		out = facts.FileTags(path, entry.Name, src)
+		return ctx.Err()
+	})
+	if err != nil {
+		return repomap.FileTagOutcome{}, err
+	}
+	return out, nil
+}
