@@ -43,9 +43,11 @@ func TestCI02OpeningReservationBlocksConcurrentBindersAndCapturesExactEpoch(t *t
 		t.Fatalf("credential coverage before reservation = %+v, want incomplete with zero Opened", cov)
 	}
 
+	secondStarted := make(chan struct{})
 	secondDone := make(chan struct{})
 	go func() {
 		defer close(secondDone)
+		close(secondStarted)
 		reg.Ensure(t.Context(), root)
 	}()
 
@@ -54,6 +56,7 @@ func TestCI02OpeningReservationBlocksConcurrentBindersAndCapturesExactEpoch(t *t
 		credDone <- reg.RegisterCredentialRoot(t.Context(), root)
 	}()
 
+	resyncStarted := make(chan struct{})
 	resyncDone := make(chan struct{})
 	resyncEvent := make(chan Event, 4)
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
@@ -63,15 +66,18 @@ func TestCI02OpeningReservationBlocksConcurrentBindersAndCapturesExactEpoch(t *t
 	}))
 	go func() {
 		defer close(resyncDone)
+		close(resyncStarted)
 		reg.NotifyCoverageResync(t.Context(), root)
 	}()
 
+	testutil.AwaitClosed(t, "second Ensure started", secondStarted)
+	testutil.AwaitClosed(t, "NotifyCoverageResync started", resyncStarted)
 	select {
 	case <-secondDone:
 		t.Fatal("concurrent Ensure returned before opening reservation completed")
 	case <-resyncDone:
 		t.Fatal("concurrent NotifyCoverageResync returned before opening reservation completed")
-	case <-time.After(30 * time.Millisecond):
+	default:
 	}
 
 	close(releaseHook)
