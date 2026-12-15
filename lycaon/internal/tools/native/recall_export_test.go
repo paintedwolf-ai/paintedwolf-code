@@ -170,9 +170,12 @@ func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t 
 		Hits        []recall.Hit `json:"hits"`
 		Truncated   bool         `json:"truncated"`
 		ExportError struct {
-			Code      string `json:"code"`
-			Retryable bool   `json:"retryable"`
-			Path      string `json:"path"`
+			Code               string `json:"code"`
+			Path               string `json:"path"`
+			OperationCompleted bool   `json:"operation_completed"`
+			RerunOperation     bool   `json:"rerun_operation"`
+			ExportAction       string `json:"export_action"`
+			Detail             string `json:"detail"`
 		} `json:"export_error"`
 	}
 	testutil.FailErr(t, "unmarshal late failure fallback", json.Unmarshal([]byte(lateOut), &lateEnv))
@@ -184,8 +187,15 @@ func TestExportRecallResultOriginBoundToIncludedRecordsAndConservativeCustody(t 
 			t.Fatalf("hit %d unexpectedly carried inline body when len(hits)=%d > BodyInlineMaxHits", i, len(lateEnv.Hits))
 		}
 	}
-	if lateEnv.ExportError.Code != "SCRATCH_EXPORT_DESTINATION_EXISTS" || !lateEnv.ExportError.Retryable {
-		t.Fatalf("expected retryable export_error on late failure, got %+v", lateEnv.ExportError)
+	if lateEnv.ExportError.Code != "SCRATCH_EXPORT_DESTINATION_EXISTS" ||
+		lateEnv.ExportError.Path != "@scratch/late-fail.json" ||
+		!lateEnv.ExportError.OperationCompleted ||
+		lateEnv.ExportError.RerunOperation ||
+		lateEnv.ExportError.ExportAction != "choose_new_destination" {
+		t.Fatalf("unexpected non-rerunning export_error on late failure: %+v", lateEnv.ExportError)
+	}
+	if strings.Contains(lateEnv.ExportError.Detail, scratchRoot) || strings.Contains(lateOut, scratchRoot) {
+		t.Fatalf("export_error leaked raw host scratch path %q in provider envelope: %s", scratchRoot, lateOut)
 	}
 	// Verify SourceContext attribution was NOT broadened to omitted hits 21..25.
 	if failCtx.Effects.Out.SourceContext != nil {

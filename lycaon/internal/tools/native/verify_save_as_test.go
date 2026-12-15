@@ -138,15 +138,48 @@ func TestVerifySaveAsRealExecutionCountCustodyParkedGuardReplayAndLateFailure(t 
 	}
 
 	// 4. Late publication failure (tiny ceiling) preserves the original verify
-	// outcome with export_error attached AND keeps out.SourceRun intact!
+	// outcome with safe non-rerunning export_error (no raw host paths!) AND keeps
+	// out.SourceRun intact; replaying that occurrence returns the recorded bounded
+	// response without re-executing verify (persistent count increments only once!).
+	execBeforeLate := countExecutions()
 	replayInvID, curMaxSpill, curOut = "", 16, &tools.ToolInvocationOut{}
 	lateRaw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-late.json"}, tool.Run)
 	testutil.FailErr(t, "verify late publication failure must preserve original outcome", err)
 	if !strings.Contains(lateRaw, "verify-ok") || !strings.Contains(lateRaw, `"export_error"`) {
 		t.Fatalf("late publication failure lost original verify result or export_error: %s", lateRaw)
 	}
+	if strings.Contains(lateRaw, scratchDir) || strings.Contains(lateRaw, hostMetaDir) {
+		t.Fatalf("verify late export_error leaked raw host path: %s", lateRaw)
+	}
+	var lateVerifyEnv struct {
+		ExportError struct {
+			Code               string `json:"code"`
+			Path               string `json:"path"`
+			OperationCompleted bool   `json:"operation_completed"`
+			RerunOperation     bool   `json:"rerun_operation"`
+			ExportAction       string `json:"export_action"`
+		} `json:"export_error"`
+	}
+	testutil.FailErr(t, "unmarshal verify late failure", json.Unmarshal([]byte(lateRaw), &lateVerifyEnv))
+	if !lateVerifyEnv.ExportError.OperationCompleted || lateVerifyEnv.ExportError.RerunOperation || lateVerifyEnv.ExportError.Path != "@scratch/verify-late.json" {
+		t.Fatalf("unexpected verify late export_error: %+v", lateVerifyEnv.ExportError)
+	}
 	if curOut.SourceRun == nil || curOut.SourceRun.Verdict != api.SourceVerdictPassed {
 		t.Fatalf("late publication failure lost execution receipt: %+v", curOut.SourceRun)
+	}
+	if n := countExecutions(); n != execBeforeLate+1 {
+		t.Fatalf("late failure run recorded %d executions, want %d", n, execBeforeLate+1)
+	}
+	// Replay of the late-failed occurrence returns the recorded bounded outcome
+	// without re-executing verify!
+	replayInvID = capturedInvID
+	lateReplayed, err := f.Invoke(t, t.Context(), "verify", map[string]any{"save_as": "verify-late.json"}, tool.Run)
+	testutil.FailErr(t, "verify late failure replay", err)
+	if lateReplayed != lateRaw {
+		t.Fatalf("replayed late failure differed:\ngot:  %s\nwant: %s", lateReplayed, lateRaw)
+	}
+	if n := countExecutions(); n != execBeforeLate+1 {
+		t.Fatalf("replay of late-failed verify re-executed producer: count=%d want %d", n, execBeforeLate+1)
 	}
 
 	// 5. Background/parked verify response must NEVER be published as completed

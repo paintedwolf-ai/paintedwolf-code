@@ -191,20 +191,22 @@ func FormatSavedEnvelope(receipt Receipt, metadata map[string]any) (string, erro
 }
 
 // AttachExportFailure preserves the original completed operation result
-// alongside a structured export_error (including retryability and destination
-// path) when final publication fails after the operation already succeeded.
+// alongside a structured export_error when final publication fails after the
+// operation already succeeded. It never encourages rerunning the completed
+// operation, never leaks raw host paths from exportErr.Error(), and reports a
+// safe diagnostic message plus an actionable export correction hint.
 func AttachExportFailure(originalResult, dest string, exportErr error) string {
-	retryable := errors.Is(exportErr, ErrDestinationExists) ||
-		errors.Is(exportErr, ErrParentMissing) ||
-		errors.Is(exportErr, ErrInvalidDestination) ||
-		errors.Is(exportErr, ErrQuotaExceeded) ||
-		errors.Is(exportErr, ErrRecordTooLarge)
+	safeDest := safeScratchDestDisplay(dest)
+	code := ErrorCode(exportErr)
+	action, detail := safeExportFailureGuidance(exportErr)
 	failure := map[string]any{
-		"destination": dest,
-		"path":        dest,
-		"code":        ErrorCode(exportErr),
-		"retryable":   retryable,
-		"detail":      exportErr.Error(),
+		"destination":         safeDest,
+		"path":                safeDest,
+		"code":                code,
+		"operation_completed": true,
+		"rerun_operation":     false,
+		"export_action":       action,
+		"detail":              detail,
 	}
 	trimmed := strings.TrimSpace(originalResult)
 	if strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
@@ -224,4 +226,38 @@ func AttachExportFailure(originalResult, dest string, exportErr error) string {
 		return originalResult
 	}
 	return string(encoded)
+}
+
+func safeScratchDestDisplay(raw string) string {
+	if norm, err := NormalizeDestination(raw); err == nil && norm.DisplayPath != "" {
+		return norm.DisplayPath
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "/") || strings.Contains(trimmed, ":\\") {
+		return "@scratch/<invalid>"
+	}
+	return trimmed
+}
+
+func safeExportFailureGuidance(err error) (action, detail string) {
+	switch {
+	case errors.Is(err, ErrDestinationExists):
+		return "choose_new_destination", "destination already exists in @scratch; existing file was preserved"
+	case errors.Is(err, ErrParentMissing):
+		return "create_parent_directory", "parent directory does not exist in @scratch"
+	case errors.Is(err, ErrParentNotDirectory):
+		return "choose_new_destination", "parent path in @scratch is not a directory"
+	case errors.Is(err, ErrInvalidDestination), errors.Is(err, ErrReservedPath), errors.Is(err, ErrSymlinkComponent), errors.Is(err, ErrNonRegularTarget), errors.Is(err, ErrHardLinkTarget):
+		return "use_valid_relative_path", "destination must be a new regular file at a valid relative path inside @scratch"
+	case errors.Is(err, ErrQuotaExceeded):
+		return "free_scratch_or_narrow_selection", "export exceeded available @scratch quota or configured spill ceiling"
+	case errors.Is(err, ErrRecordTooLarge):
+		return "narrow_selection_or_use_inline_result", "single mandatory export record exceeded the effective byte ceiling"
+	case errors.Is(err, ErrWriteNotAuthorized):
+		return "use_inline_result", "scratch export write is not authorized under current session posture"
+	case errors.Is(err, ErrScratchUnavailable), errors.Is(err, ErrHostMetaUnavailable):
+		return "use_inline_result", "session scratch export storage is unavailable"
+	default:
+		return "use_inline_result", "scratch export publication failed; original operation result was preserved"
+	}
 }
