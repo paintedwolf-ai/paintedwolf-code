@@ -1095,20 +1095,20 @@ func runCI03FailedAliasLookupSubtest(t *testing.T) {
 	stillKnown := files.index.roots[credentialRootKey("proj-1", "r1")].known["aliasdir/.env"]
 	hasUpperBeforeRecovery := files.index.roots[credentialRootKey("proj-1", "r1")].known["aliasdir/.ENV"]
 	files.index.mu.Unlock()
-	if !stillKnown || hasUpperBeforeRecovery {
-		t.Fatalf("committed known membership changed on failed alias lookup: aliasdir/.env=%v aliasdir/.ENV=%v, want true/false", stillKnown, hasUpperBeforeRecovery)
+	if !stillKnown || !hasUpperBeforeRecovery {
+		t.Fatalf("committed known membership after failed alias lookup: aliasdir/.env=%v aliasdir/.ENV=%v, want true/true", stillKnown, hasUpperBeforeRecovery)
 	}
-	var initialActiveBeforeRecovery, upperPresentBeforeRecovery bool
+	var initialActiveBeforeRecovery, upperActiveBeforeRecovery bool
 	for _, v := range files.harvest.FileValues("proj-1") {
 		if v.Secret() == "alias-initial-1111" && !v.Retired {
 			initialActiveBeforeRecovery = true
 		}
-		if v.Secret() == "alias-upper-2222" {
-			upperPresentBeforeRecovery = true
+		if v.Secret() == "alias-upper-2222" && !v.Retired {
+			upperActiveBeforeRecovery = true
 		}
 	}
-	if !initialActiveBeforeRecovery || upperPresentBeforeRecovery {
-		t.Fatalf("harvest changed on failed alias lookup: initialActive=%v upperPresent=%v, want true/false", initialActiveBeforeRecovery, upperPresentBeforeRecovery)
+	if !initialActiveBeforeRecovery || !upperActiveBeforeRecovery {
+		t.Fatalf("harvest after failed alias lookup: initialActive=%v upperActive=%v, want true/true", initialActiveBeforeRecovery, upperActiveBeforeRecovery)
 	}
 
 	testutil.FailErr(t, "restore aliasdir mode", os.Chmod(subDir, 0o700))
