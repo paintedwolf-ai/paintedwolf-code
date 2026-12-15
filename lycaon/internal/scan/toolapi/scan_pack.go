@@ -50,6 +50,7 @@ type ScanPackToolResult struct {
 	Findings        []api.SecurityFinding     `json:"findings,omitempty"`
 	Message         string                    `json:"message,omitempty"`
 	WaitTimedOut    bool                      `json:"wait_timed_out,omitempty"`
+	NextRequests    map[string]map[string]any `json:"next_requests,omitempty"`
 }
 
 type ReceiptOptions struct {
@@ -103,6 +104,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 	case waiting:
 		out.Status = api.CodeScanStatusPending
 		out.FindingsStored, out.Findings, out.GuidancePreview = 0, nil, nil
+		out.NextRequests = nil
 		if options.waitTimedOut {
 			out.WaitTimedOut = true
 			out.Message = fullPassPendingMessage(ctx, true)
@@ -112,6 +114,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 	case len(missing) > 0:
 		out.Status = api.CodeScanStatusFailed
 		out.FindingsStored, out.Findings, out.GuidancePreview = 0, nil, nil
+		out.NextRequests = nil
 		out.Error = fmt.Sprintf("scanner(s) %s did not start", strings.Join(missing, ", "))
 		out.Message = "one or more scanners did not start, so this pass covers less than was requested; read per_scan"
 	}
@@ -243,7 +246,7 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 		out.Message = "one or more scanners failed; read per_scan error fields or GET /v1/projects/{id}/scans/{scan_id}?view=full"
 	case packHasIncompleteCoverage(perScan):
 		out.Status = api.CodeScanStatusComplete
-		out.Message = scanPackIncompleteCoverageMessage(ctx)
+		out.addCoverageRequests(ctx, options.full)
 	case totalFindings == 0:
 		out.Status = api.CodeScanStatusComplete
 		out.Message = "scan complete with zero findings"
@@ -302,11 +305,42 @@ func scanPackPendingMessage(ctx context.Context, timedOut bool) string {
 	return "scan enqueued; wait with a scan_done condition parks until it finishes; retain this exact scan_ids array for a cross-engine aggregate. Do not re-run scan_pack for the same scope."
 }
 
-func scanPackIncompleteCoverageMessage(ctx context.Context) string {
-	if scanViewReachable(ctx, "scan.summary") {
-		return `scan finished with incomplete coverage; review per_scan coverage_status and warning_summary, and read diagnostic locations with recall (record.view="scan.summary", params.view="full")`
+// A completed pack can contain both useful findings and gaps. Its two
+// drill-downs use different schemas. Only diagnostics accept view=full.
+func (out *ScanPackToolResult) addCoverageRequests(ctx context.Context, full bool) {
+	out.Message = "scan finished with incomplete coverage; review per_scan coverage_status and warning_summary"
+	reach := toolreach.FromContext(ctx)
+	var load bool
+	offer := func(key, view string, params map[string]any) {
+		call := toolreach.Call{Tool: "recall", Args: map[string]any{"record": map[string]any{"view": view, "params": params}}}
+		steps, ok := reach.Sequence(ctx, call)
+		if !ok || len(steps) == 0 {
+			return
+		}
+		if steps[0].Tool == toolreach.LoaderTool {
+			load = true
+		}
+		if steps[len(steps)-1].Tool != call.Tool {
+			return
+		}
+		if out.NextRequests == nil {
+			out.NextRequests = make(map[string]map[string]any)
+		}
+		out.NextRequests[key] = call.Args
+		out.Message += "; " + view + " for " + key
 	}
-	return "scan finished with incomplete coverage; review per_scan coverage_status and warning_summary for diagnostic details"
+	if !full {
+		offer("diagnostics", "scan.summary", map[string]any{"scan_ids": out.ScanIDs, "view": "full"})
+	}
+	if out.FindingsCount > 0 {
+		offer("findings", "scan.findings", map[string]any{"scan_ids": out.ScanIDs})
+	}
+	if load {
+		out.Message += "; load recall with " + toolreach.Load("recall").Text()
+	}
+	if len(out.NextRequests) > 0 {
+		out.Message += "; use each next_requests value as recall arguments"
+	}
 }
 
 func scanPackCompleteMessage(ctx context.Context, totalFindings, storedFindings, engineCount int) string {

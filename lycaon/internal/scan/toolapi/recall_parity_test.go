@@ -402,7 +402,7 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 	}
 
 	// Emitted scan_ids pack cases (pending, incomplete coverage, complete with findings) via ResultViews.Summary.
-	_, handlers, _, store, projectA, _ := setupScanRecallParityHarness(t, nil)
+	registry, handlers, _, store, projectA, _ := setupScanRecallParityHarness(t, nil)
 	canonA, err := scanbase.CanonicalPath(projectA)
 	testutil.FailErr(t, "canonA", err)
 	companionID := seedCompareScan(t, store, compareSeedOpts{
@@ -443,6 +443,7 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 		findings:   []wire.SecurityFinding{findingstest.Finding("R-ok", wire.FindingLevelHigh, "", "ok.go", 1)},
 	})
 
+	checkCoverageRequests(t, registry, store, projectA, incompleteID, companionID)
 	for _, tc := range []struct {
 		name     string
 		scanIDs  []any
@@ -461,6 +462,9 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 			if strings.Contains(authOut.Message, "scan_summary") || strings.Contains(authOut.Message, "scan_query") {
 				t.Fatalf("%s authorized leaked retired tool name: %q", tc.name, authOut.Message)
 			}
+			if tc.scanIDs[0] != incompleteID && len(authOut.NextRequests) != 0 {
+				t.Fatal("non-gap receipt offered coverage requests")
+			}
 			if !strings.Contains(authOut.Message, tc.wantView) {
 				t.Fatalf("%s authorized should guide to reachable %s: %q", tc.name, tc.wantView, authOut.Message)
 			}
@@ -471,7 +475,7 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 			testutil.FailErr(t, tc.name+" denied", err)
 			var denyOut scantoolapi.ScanPackToolResult
 			testutil.FailErr(t, tc.name+" decode denied", json.Unmarshal([]byte(denyRaw), &denyOut))
-			if strings.Contains(denyOut.Message, "scan_summary") || strings.Contains(denyOut.Message, "scan_query") || strings.Contains(denyOut.Message, "scan.summary") || strings.Contains(denyOut.Message, "scan.findings") {
+			if len(denyOut.NextRequests) > 0 || strings.Contains(denyOut.Message, "scan_summary") || strings.Contains(denyOut.Message, "scan_query") || strings.Contains(denyOut.Message, "scan.summary") || strings.Contains(denyOut.Message, "scan.findings") {
 				t.Fatalf("%s denied must emit neutral recovery: %q", tc.name, denyOut.Message)
 			}
 		})
@@ -565,5 +569,108 @@ func TestScanFindingsAccountingSaveAsPreservesRevisionCountsAndGaps(t *testing.T
 	testutil.FailErr(t, "recall scan.findings accounting replay", err)
 	if replayed != raw || acct.called != 1 {
 		t.Fatalf("replay mismatch or extra accounting call: called=%d replayed=%s", acct.called, replayed)
+	}
+}
+
+func checkCoverageRequests(t *testing.T, registry *tools.DefaultRegistry, store *scanbase.SQLStore, project, incompleteID, companionID string) {
+	t.Helper()
+	views := scantoolapi.ResultViews{Reads: store.Reads}
+	pass := scanbase.FullPass{ID: "gap", Members: []scanbase.FullPassMember{
+		{Phase: wire.FullPassMemberStarted, Scan: &wire.CodeScan{ID: incompleteID}},
+		{Phase: wire.FullPassMemberStarted, Scan: &wire.CodeScan{ID: companionID}},
+	}}
+	read := func(t *testing.T, ctx context.Context, p scanbase.FullPass) scantoolapi.ScanPackToolResult {
+		t.Helper()
+		raw, err := views.FullPassReceipt(ctx, p, scantoolapi.ReceiptOptions{})
+		testutil.FailErr(t, "coverage receipt", err)
+		var out scantoolapi.ScanPackToolResult
+		testutil.FailErr(t, "decode coverage receipt", json.Unmarshal([]byte(raw), &out))
+		return out
+	}
+	const diagnostics, findings = "scan.summary", "scan.findings"
+	both := []string{diagnostics, findings}
+	for _, grants := range [][]string{both, {diagnostics}, {findings}, nil} {
+		t.Run("coverage_"+strings.Join(grants, "_"), func(t *testing.T) {
+			tc := recallToolContext("sess-coverage", project, grants, "recall")
+			ctx := toolreach.WithRequest(t.Context(), tools.TurnReach(tc))
+			out := read(t, ctx, pass)
+			if len(out.NextRequests) != len(grants) || out.Status != wire.CodeScanStatusComplete || out.FindingsCount != 2 || len(out.PerScan[0].WarningSummary) == 0 {
+				t.Fatalf("wrong coverage or reach: %+v", out)
+			}
+			for _, view := range grants {
+				key := "findings"
+				params := map[string]any{"scan_ids": []any{incompleteID, companionID}}
+				if view == diagnostics {
+					key = "diagnostics"
+					params["view"] = "full"
+				}
+				want := map[string]any{"record": map[string]any{"view": view, "params": params}}
+				args := out.NextRequests[key]
+				if !reflect.DeepEqual(args, want) {
+					t.Fatalf("wrong %s request: %+v", view, args)
+				}
+				data, err := registry.Run(ctx, "recall", args, tc)
+				testutil.FailErr(t, "execute "+view, err)
+				record, _ := extractRecallRecordData(t, data)
+				follow, _ := record["next_requests"].(map[string]any)
+				if len(record) == 0 || (view == diagnostics && follow["diagnostics"] != nil) {
+					t.Fatalf("empty or recursive %s result", view)
+				}
+			}
+		})
+	}
+	tc := recallToolContext("sess-coverage", project, both, "recall")
+	ctx := toolreach.WithRequest(t.Context(), tools.TurnReach(tc))
+	single := pass
+	single.Members = single.Members[:1]
+	result := read(t, ctx, single)
+	if len(result.NextRequests) != 2 {
+		t.Fatal("single engine lost its follow-ups")
+	}
+	for key, args := range result.NextRequests {
+		raw, err := registry.Run(ctx, "recall", args, tc)
+		testutil.FailErr(t, key, err)
+		record, _ := extractRecallRecordData(t, raw)
+		if len(record) == 0 {
+			t.Fatal("missing single-engine data")
+		}
+	}
+	checkZeroFindingCoverage(t, ctx, store, pass)
+	for _, phase := range []wire.FullPassMemberPhase{wire.FullPassMemberWaitingForPass, wire.FullPassMemberNotStarted} {
+		partial := pass
+		partial.Members = append(partial.Members, scanbase.FullPassMember{Phase: phase, ScannerID: "delayed"})
+		out := read(t, ctx, partial)
+		if out.Status == wire.CodeScanStatusComplete || len(out.NextRequests) > 0 {
+			t.Fatal("incomplete pass leaked a finished subset")
+		}
+	}
+	tc.Turn.TurnOfferedToolNames = []string{"request_tools"}
+	tc.Turn.TurnToolPlan = toolsurface.Compile(tc.Turn.TurnOfferedToolNames, []string{"recall"})
+	deferred := read(t, toolreach.WithRequest(t.Context(), tools.TurnReach(tc)), pass)
+	if len(deferred.NextRequests) > 0 || !strings.Contains(deferred.Message, "request_tools") {
+		t.Fatal("deferred view bypassed loading")
+	}
+	tc.Turn.TurnOfferedToolNames = []string{"recall"}
+	tc.Turn.TurnOfferedToolSchemas = map[string]map[string]any{"recall": {"properties": map[string]any{"query": map[string]any{"type": "string"}}}}
+	projected := read(t, toolreach.WithRequest(t.Context(), tools.TurnReach(tc)), pass)
+	if len(projected.NextRequests) > 0 || strings.Contains(projected.Message, "recall") {
+		t.Fatal("query-only projection offered a record")
+	}
+}
+
+func checkZeroFindingCoverage(t *testing.T, ctx context.Context, store *scanbase.SQLStore, pass scanbase.FullPass) {
+	t.Helper()
+	scan, err := store.Reads.Get(ctx, pass.Members[0].Scan.ID)
+	testutil.FailErr(t, "read partial scan", err)
+	empty := wire.CodeScan{ID: "empty-gap", CanonicalPath: scan.CanonicalPath, SourceSnapshotID: scan.SourceSnapshotID, ScannerID: scan.ScannerID, Categories: scan.Categories, Status: wire.CodeScanStatusComplete, CoverageStatus: wire.ScanCoveragePartial, CreatedAt: time.Now().UTC(), Warnings: []wire.ScanWarning{{Kind: "file_partial_semantics", File: "no-sites.go", StartLine: 1, Construct: "indirect", Message: "partial semantics"}}}
+	testutil.FailErr(t, "insert zero-finding gap", store.Runs.Insert(ctx, empty, nil, ""))
+	pass.Members = []scanbase.FullPassMember{{Phase: wire.FullPassMemberStarted, Scan: &empty}}
+	views := scantoolapi.ResultViews{Reads: store.Reads}
+	raw, err := views.FullPassReceipt(ctx, pass, scantoolapi.ReceiptOptions{})
+	testutil.FailErr(t, "read zero-finding gap", err)
+	var out scantoolapi.ScanPackToolResult
+	testutil.FailErr(t, "decode zero-finding gap", json.Unmarshal([]byte(raw), &out))
+	if out.NextRequests["diagnostics"] == nil || out.NextRequests["findings"] != nil {
+		t.Fatal("empty scan should only offer coverage diagnostics")
 	}
 }

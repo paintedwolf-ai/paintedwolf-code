@@ -2,8 +2,8 @@ tags: [scans]
 description: >-
   Run the host's configured code scanners over the active project and return one
   scan_pack. Use it when the ask is security or code-quality work and the board
-  shows no complete scan at the current head. Returns per_scan[].scan_id — pass
-  that exact array to recall with record.view "scan.summary" or "scan.findings"
+  shows no complete scan at the current head. Pass the top-level scan_ids array
+  as recall record.params.scan_ids for "scan.summary" or "scan.findings"
   for a cross-engine aggregate, or set completion=summary to receive the
   aggregate when this call finishes. Without paths it asks for a full pass and
   returns its pass_id; the pass's scanners start together, so a scanner still
