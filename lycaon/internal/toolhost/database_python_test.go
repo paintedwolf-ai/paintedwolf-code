@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -56,6 +57,8 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Freeze(offered, plan).WithProgramTable(programs))
 	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 2, SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
 	testutil.FailErr(t, "reader", err)
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
 	prompt := func() string {
 		rows, _, _, _ := svc.PromptRootRows(ctx, sess)
 		rows = svc.ProjectDatabases(ctx, sess.ID, "fixture", rows)
@@ -63,8 +66,14 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 		if len(projected) != 2 {
 			t.Fatal("missing projected roots")
 		}
-		pointer, _ := projected[0]["database_python"].(string)
-		return pointer
+		text, err := engine.Render(ctx, "partials/workspace-roots.md", map[string]any{"root_count": len(rows), "workspace_roots": projected})
+		testutil.FailErr(t, "workspace prompt", err)
+		for i, segment := range strings.Split(text, "`") {
+			if i%2 == 1 && strings.Contains(segment, "workspace.connect(") {
+				return segment
+			}
+		}
+		return ""
 	}
 	run := func(args map[string]any) portablepython.ToolResponse {
 		raw, err := f.Invoke(t, ctx, "python", args, runner.Run)
@@ -84,6 +93,11 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 	if !strings.Contains(help.Stdout, pointer) {
 		t.Fatal("discovery named another target")
 	}
+	start := strings.Index(help.Stdout, "import workspace")
+	if start < 0 {
+		t.Fatal("no executable guest example")
+	}
+	run(map[string]any{"code": help.Stdout[start:]})
 	code := `import workspace
 assert len(workspace.roots())==2
 with workspace.connect(workspace.roots()[0]) as db:

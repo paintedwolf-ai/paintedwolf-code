@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -337,6 +338,7 @@ func buildPortablePythonRequest(
 	http.Tool = tc
 	return portablepython.ToolRequest{
 		Databases:          pythonDatabases(ctx, boundary, tc, roots, initiatingTool),
+		WorkspaceHelp:      renderWorkspaceHelp,
 		ManagedRequestHelp: authority.ResolvesSecrets,
 		HTTP:               http,
 		CallID:             tc.Identity.ToolCallID,
@@ -353,6 +355,12 @@ func buildPortablePythonRequest(
 		Editor:             editorBridge,
 		MutationDoor:       mutationDoor,
 	}
+}
+
+func renderWorkspaceHelp(ctx context.Context, variable string) (string, error) {
+	return guidance.RenderGuidanceWithReach(ctx, toolreach.FromContext(ctx), "workspace-python", map[string]any{
+		"workspace_variable": strconv.Quote(variable),
+	})
 }
 
 func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmission.PolicyEvaluator {

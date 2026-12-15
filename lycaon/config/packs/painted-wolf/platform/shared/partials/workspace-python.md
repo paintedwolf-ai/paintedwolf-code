@@ -1,0 +1,1 @@
+with workspace.connect({{ workspace_variable }}) as db:

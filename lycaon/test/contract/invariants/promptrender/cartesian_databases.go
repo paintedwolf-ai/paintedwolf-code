@@ -44,22 +44,11 @@ func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save, 
 		if shown && (claim.Operand != root.operand || claim.Writable != (save && root.save)) {
 			return fmt.Errorf("root %d has wrong binding or mode", i)
 		}
-		example, _ := row["database_example"].(string)
-		sql, _ := row["database_sql"].(string)
-		if !shown || !first || !worked {
-			if example != "" || sql != "" {
-				return fmt.Errorf("extra example on root %d", i)
-			}
-			continue
+		example, present := row["database_example"].(bool)
+		if present != (shown && first && worked) || example != (present && len(root.operand) <= 44) {
+			return fmt.Errorf("root %d has wrong worked binding", i)
 		}
-		first = false
-		if len(root.operand) <= 44 {
-			if example != "sqlite3 "+root.operand+" '"+prompts.DatabaseRankingSQL+"'" || sql != "" {
-				return fmt.Errorf("wrong first eligible operand")
-			}
-		} else if sql != prompts.DatabaseRankingSQL || example != "" {
-			return fmt.Errorf("long operand substituted")
-		}
+		first = first && !shown
 	}
 	return nil
 }
@@ -132,10 +121,10 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 						return fmt.Errorf("database operand mismatch %s axis %d root %d arm %s", label, axis, i, arm)
 					}
 					want := shown && first && worked && py && pk.python
-					if (code != "") != want || want && (!strings.Contains(rendered, code) || !strings.Contains(code, `workspace.connect("`+refs[i].Variable+`")`)) {
+					if (code != "") != want || want && (code != `"`+refs[i].Variable+`"` || !strings.Contains(rendered, "workspace.connect("+code+")")) {
 						return fmt.Errorf("database Python route %s axis %d root %d wrong for %s %+v", label, axis, i, arm, route)
 					}
-					if example, _ := row["database_example"].(string); example != "" && !strings.Contains(rendered, example) {
+					if strings.Contains(rendered, "`sqlite3 "+roots[i].operand+" ") != (row["database_example"] == true) {
 						return fmt.Errorf("database projection %s omitted executable example", label)
 					}
 					if (row["database_purpose"] == true) != (shown && first && arm == prompts.DatabasePurpose) {
@@ -147,7 +136,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				if strings.Contains(rendered, `ls "$db"/*.db`) != (taught && pk.list) {
 					return fmt.Errorf("database listing mismatch %s axis %d arm %s", label, axis, arm)
 				}
-				if strings.Contains(rendered, "workspace.connect(") != (taught && py && pk.python) || strings.Contains(rendered, prompts.DatabaseRankingSQL) != taught {
+				if strings.Contains(rendered, "workspace.connect(") != (taught && py && pk.python) || (strings.Contains(rendered, "`sqlite3 ") || strings.Contains(rendered, "`SELECT ")) != taught {
 					return fmt.Errorf("database disclosure mismatch %s axis %d arm %s %+v", label, axis, arm, route)
 				}
 				sum.DatabaseCells++

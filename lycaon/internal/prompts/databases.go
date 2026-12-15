@@ -43,8 +43,6 @@ type DatabaseClaim struct {
 	Writable bool
 }
 
-const DatabaseRankingSQL = "SELECT callee, count(DISTINCT path) AS files FROM calls GROUP BY callee_id, callee ORDER BY files DESC, callee, callee_id LIMIT 10"
-
 // DatabaseClaims applies the actual request's projected command effects. The
 // caller's narrower root policy wins independently for each visible root.
 func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
@@ -81,16 +79,10 @@ func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
 		}
 		row["database_namespace"] = c.Namespace
 		row["database_save"] = anyWrite
-		if reader.CanReachProgram("ls") {
-			row["database_list"] = "List with `ls \"$" + c.Namespace + "\"/*.db`. "
-		}
+		row["database_list"] = reader.CanReachProgram("ls")
+		row["database_example"] = len(c.Operand) <= 44
 		if c.Python && len(c.Variable) <= 24 && c.Variable != "" && c.Variable == row["variable"] && slices.Contains(reader.Offered(), "python") {
-			row["database_python"] = "with workspace.connect(" + strconv.Quote(c.Variable) + ") as db:"
-		}
-		if len(c.Operand) <= 44 {
-			row["database_example"] = "sqlite3 " + c.Operand + " '" + DatabaseRankingSQL + "'"
-		} else {
-			row["database_sql"] = DatabaseRankingSQL
+			row["database_python"] = strconv.Quote(c.Variable)
 		}
 	}
 	return out

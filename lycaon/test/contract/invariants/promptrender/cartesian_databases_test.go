@@ -9,7 +9,7 @@ import (
 func TestDatabaseCellRejectsContradictoryProjection(t *testing.T) {
 	roots := databaseTopologies[3]
 	valid := prompts.DatabaseClaim{Operand: roots[1].operand}
-	example := "sqlite3 " + valid.Operand + " '" + prompts.DatabaseRankingSQL + "'"
+	example := true
 	for _, fault := range []string{"", "stale-write", "hidden", "omitted", "retargeted"} {
 		rows := []map[string]any{{}, {"database": valid, "database_example": example}, {"database": prompts.DatabaseClaim{Operand: roots[2].operand}}}
 		switch fault {
@@ -20,7 +20,8 @@ func TestDatabaseCellRejectsContradictoryProjection(t *testing.T) {
 		case "omitted":
 			delete(rows[1], "database")
 		case "retargeted":
-			rows[1]["database_example"] = "sqlite3 " + roots[2].operand + " '" + prompts.DatabaseRankingSQL + "'"
+			delete(rows[1], "database_example")
+			rows[2]["database_example"] = true
 		}
 		if err := databaseCellError(rows, roots, true, false, true); (fault == "") != (err == nil) {
 			t.Fatalf("fault %q returned %v", fault, err)

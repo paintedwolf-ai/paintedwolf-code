@@ -74,7 +74,7 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 				kick["after"] = rows
 				notice, err := engine.RenderKick(ctx, reader, "coordinator-roots-changed", kick)
 				testutil.FailErr(t, "root notice", err)
-				if strings.Contains(notice, prompts.DatabaseRankingSQL) {
+				if strings.Contains(notice, "`sqlite3 ") || strings.Contains(notice, "`SELECT ") {
 					t.Fatal("change notice repeated tutorial")
 				}
 				return text, notice

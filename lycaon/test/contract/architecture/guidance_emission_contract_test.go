@@ -1,8 +1,13 @@
 package contract
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -83,5 +88,49 @@ func TestEmissionSitesNameRegisteredCodes(t *testing.T) {
 	sort.Strings(emittedNotRegistered)
 	if len(emittedNotRegistered) > 0 {
 		t.Fatalf("emit sites reference codes missing from hint registry: %v", emittedNotRegistered)
+	}
+}
+
+// Database guidance producers can name facts, modes, tools, and pack refs.
+// All teaching copy and executable snippets belong to the template pack.
+func TestDatabaseGuidanceProducersEmitFactsOnly(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(contractcheck.RepoRoot(t), "lycaon", "internal")
+	symbol := regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_-]*$")
+	for path, name := range map[string]string{
+		"prompts/databases.go":             "DatabaseClaims",
+		"toolhost/command_registration.go": "renderWorkspaceHelp",
+		"portablepython/service.go":        "workspaceHelp",
+	} {
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, filepath.Join(root, path), nil, parser.SkipObjectResolution)
+		contractcheck.FailErr(t, "parse guidance producer", err)
+		found := false
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Name.Name != name {
+				continue
+			}
+			found = true
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				switch v := n.(type) {
+				case *ast.BasicLit:
+					if v.Kind == token.STRING {
+						value, err := strconv.Unquote(v.Value)
+						if err != nil || value != "" && !symbol.MatchString(value) {
+							t.Errorf("%s must supply typed facts or identifiers only at %s", name, fset.Position(v.Pos()))
+						}
+					}
+				case *ast.BinaryExpr:
+					if v.Op == token.ADD {
+						t.Errorf("%s constructs copy at %s", name, fset.Position(v.Pos()))
+					}
+				}
+				return true
+			})
+		}
+		if !found {
+			t.Errorf("guidance producer %s missing from %s", name, path)
+		}
 	}
 }

@@ -276,8 +276,16 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 		}
 		return nil, prompts.DatabaseClaim{}, ""
 	}
-	example, _ := projected[0]["database_example"].(string)
-	if example == "" || !strings.Contains(rendered, example) {
+	var example string
+	for i, segment := range strings.Split(rendered, "`") {
+		if i%2 == 1 && strings.HasPrefix(segment, "sqlite3 ") {
+			if example != "" {
+				t.Fatal("ambiguous example")
+			}
+			example = segment
+		}
+	}
+	if projected[0]["database_example"] != true || !strings.HasPrefix(example, "sqlite3 "+claim.Operand+" ") {
 		t.Fatalf("missing executable example for %s", route)
 	}
 

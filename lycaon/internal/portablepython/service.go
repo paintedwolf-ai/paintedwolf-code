@@ -452,7 +452,8 @@ type AdmissionOptions struct {
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
-	Databases func(context.Context, string) (Databases, error)
+	Databases     func(context.Context, string) (Databases, error)
+	WorkspaceHelp func(context.Context, string) (string, error)
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
@@ -528,6 +529,21 @@ type ToolResponse struct {
 	DocumentEvidence         *pythondocuments.EvidenceLog             `json:"-"`
 }
 
+func (s *Service) workspaceHelp(ctx context.Context, req ToolRequest, execID string) (string, error) {
+	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "workspace") || req.Databases == nil || req.WorkspaceHelp == nil || !s.WorkspaceAvailable() {
+		return "", nil
+	}
+	d, err := req.Databases(ctx, execID)
+	if err != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
+		return "", nil
+	}
+	text, err := req.WorkspaceHelp(ctx, d.Order[0])
+	if err != nil {
+		return "", err
+	}
+	return text, d.Validate(ctx)
+}
+
 // ExecuteTool validates direct tool arguments (when RawArgs is supplied),
 // handles manifest-backed read-only pip inventory and on-demand help,
 // dispatches unshadowed `python -m http.server` to StartPreviewListener, and
@@ -562,11 +578,9 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		return s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
 	}
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "portablepython.help" {
-		var help string
-		if len(req.Args) == 1 && strings.EqualFold(req.Args[0], "workspace") && req.Databases != nil && s.WorkspaceAvailable() {
-			if d, err := req.Databases(ctx, execID); err == nil && len(d.Order) > 0 && d.Validate != nil && d.Validate(ctx) == nil {
-				help = pythoncatalog.WorkspaceExample(d.Order[0])
-			}
+		help, err := s.workspaceHelp(ctx, req, execID)
+		if err != nil {
+			return nil, err
 		}
 		if help == "" && len(req.Args) == 0 {
 			help = s.PackageHelp()
