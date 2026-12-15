@@ -133,6 +133,7 @@ func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
 	service.BindDatabaseWorkers(source)
 	resolve := func() databaseAssignment {
 		t.Helper()
+		worker.Mode, worker.RootSessionID = source.root.Mode, source.root.ID
 		source.authority = store.RootAuthority{RootSessionID: source.root.ID, Mode: source.root.Mode}
 		got, ok := service.databaseAssignment(t.Context(), &worker)
 		if !ok || got.owner != source.root.ID || got.mode != source.root.Mode {

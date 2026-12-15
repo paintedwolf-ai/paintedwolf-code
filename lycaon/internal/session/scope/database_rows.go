@@ -44,12 +44,12 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 		return databaseAssignment{}, false
 	}
 	mode, err := root.WithModeIntent(nil)
-	if err != nil {
+	if err != nil || sess.Mode != mode || (sess.RootSessionID != "" && sess.RootSessionID != root.RootSessionID) {
 		return databaseAssignment{}, false
 	}
 	assignment := databaseAssignment{owner: root.RootSessionID, mode: mode}
 	if !sess.IsWorkerChild() {
-		return assignment, root.RootSessionID == sess.ID && mode == sess.Mode
+		return assignment, root.RootSessionID == sess.ID
 	}
 	if m.databaseViews.workers == nil {
 		return databaseAssignment{}, false

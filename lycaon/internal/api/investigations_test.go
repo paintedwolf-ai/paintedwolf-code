@@ -302,6 +302,10 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 		t.Fatal("settled worker lost its source for review")
 	}
 	testutil.FailErr(t, "completed review", review.Guard(ctx, keys, func() error { return nil }))
+	entry := review.Entries()[0]
+	if _, _, ro := review.Operand(entry.RootID(), entry.Label); !ro {
+		t.Fatal("completed worker exposed as writable")
+	}
 	next, err := e.queue.EnqueueWithProjectID(ctx, e.projectID, wire.WorkerTask{ParentSessionID: e.sessionID, ChildSessionID: e.childID, AgentType: "implementer", Brief: "next", Prompt: "next", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: task.CreatedAt.AddDate(0, 0, 1)})
 	testutil.FailErr(t, "replacement", err)
 	denied(ctx)
@@ -344,7 +348,9 @@ func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {
 	testutil.FailErr(t, "memory", err)
 	capture := func(write bool) *workspace.Frame {
 		t.Helper()
-		f := host.Workspace.DatabaseFrame(ctx, sess, profile)
+		current, err := e.store.Sessions.Get(ctx, sess.ID)
+		testutil.FailErr(t, "refresh child", err)
+		f := host.Workspace.DatabaseFrame(ctx, current, profile)
 		if f == nil || len(f.Entries()) != 1 {
 			t.Fatal("missing worker assignment")
 		}
@@ -367,6 +373,9 @@ func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {
 	first := capture(true)
 	_, err = e.store.Sessions.SetMode(ctx, parent.ID, wire.SessionModeAsk)
 	testutil.FailErr(t, "parent ask", err)
+	if host.Workspace.DatabaseFrame(ctx, sess, profile) != nil {
+		t.Fatal("stale root mode accepted for admission")
+	}
 	deny(first)
 	reader := capture(false)
 	_, err = e.store.Sessions.SetMode(ctx, parent.ID, parent.Mode)
