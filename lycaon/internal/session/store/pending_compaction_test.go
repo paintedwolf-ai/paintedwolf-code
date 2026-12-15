@@ -375,7 +375,7 @@ func TestPendingCompactionEnrichmentPromotesStoredPayloadNotCallerMutation(t *te
 		}},
 		Continuation: &messageview.Continuation{
 			Format:  messageview.ContinuationFormat,
-			Summary: messageview.ContinuationSummary{Facts: []string{"stored fact"}},
+			Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "stored fact"}}},
 		},
 	}
 	staged, err := st.Compaction.StagePendingCompactionEnrichment(ctx, sess.ID, stagedCandidate)
@@ -396,7 +396,7 @@ func TestPendingCompactionEnrichmentPromotesStoredPayloadNotCallerMutation(t *te
 	}}
 	mutatedCaller.Continuation = &messageview.Continuation{
 		Format:  messageview.ContinuationFormat,
-		Summary: messageview.ContinuationSummary{Facts: []string{"mutated caller fact"}},
+		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "mutated caller fact"}}},
 	}
 
 	promoted, err := st.Compaction.PromotePendingCompactionEnrichment(ctx, sess.ID, mutatedCaller)
@@ -416,7 +416,7 @@ func TestPendingCompactionEnrichmentPromotesStoredPayloadNotCallerMutation(t *te
 	if len(active.Messages) != 1 || !strings.Contains(active.Messages[0].Content, stagedRel) || strings.Contains(active.Messages[0].Content, attackerRel) {
 		t.Fatalf("active view did not publish stored payload: %+v", active.Messages)
 	}
-	if active.Continuation == nil || len(active.Continuation.Summary.Facts) != 1 || active.Continuation.Summary.Facts[0] != "stored fact" {
+	if active.Continuation == nil || len(active.Continuation.Summary.Facts) != 1 || active.Continuation.Summary.Facts[0].Text != "stored fact" {
 		t.Fatalf("active continuation did not match stored payload: %+v", active.Continuation)
 	}
 	if _, err := os.Lstat(stagedPath); err != nil {
