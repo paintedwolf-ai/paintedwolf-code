@@ -33,11 +33,12 @@ func backupDDL(name string, n int) string {
 }
 
 func (s *session) checkpointLayout(ctx context.Context, db string, required map[string]string) error {
+	// #nosec G202 -- quote escapes schema and stored names. Backup names are hex and rowid aliases are fixed.
 	rows, err := s.c.QueryContext(ctx, "SELECT name,columns FROM "+quote(db)+".howl_checkpoint")
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	count := 0
 	for rows.Next() {
 		var name string
@@ -59,7 +60,7 @@ func (s *session) clearCheckpoints(ctx context.Context, except int64) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var names []string
 	for rows.Next() {
 		var name string
@@ -85,12 +86,12 @@ func (s *session) capture(ctx context.Context, name string, generation, rowCount
 	if err != nil {
 		return err
 	}
-	if err = s.authorize(ctx, deps); err != nil {
+	if err := s.authorize(ctx, deps); err != nil {
 		return err
 	}
 	s.tx.mark(deps)
 	m := preimage{Generation: generation, Root: s.leases["main"].RootID, Sources: deps.ordered(), Rows: rowCount}
-	if err = s.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", name).Scan(&m.Table); err != nil {
+	if err := s.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", name).Scan(&m.Table); err != nil {
 		return err
 	}
 	m.DDL, err = declarations(ctx, s.c, m.Table)
@@ -98,7 +99,7 @@ func (s *session) capture(ctx context.Context, name string, generation, rowCount
 		return err
 	}
 	var seq bool
-	if err = s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name='sqlite_sequence')").Scan(&seq); err != nil {
+	if err := s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name='sqlite_sequence')").Scan(&seq); err != nil {
 		return err
 	}
 	if seq {
@@ -114,6 +115,7 @@ func (s *session) capture(ctx context.Context, name string, generation, rowCount
 	if _, err = s.c.ExecContext(ctx, backupDDL(name, len(cols))); err != nil {
 		return err
 	}
+	// #nosec G202 -- quote escapes schema and stored names. Backup names are hex and rowid aliases are fixed.
 	if _, err = s.c.ExecContext(ctx, "INSERT INTO main."+backupName(name)+" SELECT "+strings.Join(cols, ",")+" FROM main."+quote(m.Table)); err != nil {
 		return err
 	}

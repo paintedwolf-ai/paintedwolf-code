@@ -25,17 +25,24 @@ type Transfer struct {
 
 // Verified authenticates the metadata and image before exposing either.
 func (t Transfer) Verified(data []byte, key [32]byte) bool {
-	return key != [32]byte{} && len(data) > 0 && len(data) <= ImageBytes && hmac.Equal([]byte(transferTag(t, data, key)), []byte(t.Tag))
+	if key == [32]byte{} || len(data) == 0 || len(data) > ImageBytes {
+		return false
+	}
+	tag, err := transferTag(t, data, key)
+	return err == nil && hmac.Equal([]byte(tag), []byte(t.Tag))
 }
 
-func transferTag(t Transfer, data []byte, key [32]byte) string {
+func transferTag(t Transfer, data []byte, key [32]byte) (string, error) {
 	t.Tag = ""
-	header, _ := json.Marshal(t)
+	header, err := json.Marshal(t)
+	if err != nil {
+		return "", err
+	}
 	mac := hmac.New(sha256.New, key[:])
 	mac.Write([]byte("howl table transfer v1\x00"))
 	mac.Write(header)
 	mac.Write(data)
-	return hex.EncodeToString(mac.Sum(nil))
+	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 
 // Export is callable by the host's reviewed file owner only. The writer is
@@ -65,7 +72,10 @@ func Export(ctx context.Context, in Invocation, table string, output io.Writer, 
 			return err
 		}
 		t = Transfer{Sources: deps.ordered(), RootID: s.leases["main"].RootID, Table: table, Generation: s.generations["main"]}
-		t.Tag = transferTag(t, b, key)
+		t.Tag, err = transferTag(t, b, key)
+		if err != nil {
+			return err
+		}
 		if err := s.approve(ctx, Write{Sources: t.Sources, SQL: "EXPORT " + quote(table) + " " + t.Tag, RootID: t.RootID, Generation: t.Generation, Objects: []string{table}}); err != nil {
 			return err
 		}
@@ -111,7 +121,7 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, t
 		defer release()
 		b := make([]byte, ImageBytes+1)
 		n, err := io.ReadFull(input, b)
-		if err != nil && err != io.ErrUnexpectedEOF {
+		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 			return err
 		}
 		b = b[:n]
@@ -204,7 +214,7 @@ func runTransfer(ctx context.Context, in Invocation, fn func(context.Context, *s
 	if err != nil {
 		return result, err
 	}
-	defer func() { err = errors.Join(err, s.close()) }()
+	defer func() { err = errors.Join(err, s.close(ctx)) }()
 	if s.policy.ReadOnly {
 		return result, errors.New("read-only database")
 	}

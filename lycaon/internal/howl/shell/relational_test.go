@@ -65,7 +65,7 @@ func measuredSession(t *testing.T) (*session, *queryLedger, *strings.Builder) {
 	s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h, Stdout: &out, Stderr: io.Discard}, mainPath, true)
 	testutil.FailErr(t, "open workspace", err)
 	t.Cleanup(func() {
-		if err := s.close(); err != nil {
+		if err := s.close(t.Context()); err != nil {
 			t.Error(err)
 		}
 		if files, err := os.ReadDir(h.dir); err != nil || len(files) != 0 {

@@ -139,7 +139,7 @@ func TestCheckpointIdentity(t *testing.T) {
 			if _, err = s.c.ExecContext(t.Context(), "UPDATE main."+backupName("q")+" SET "+mutation+" WHERE rowid=1"); err != nil {
 				testutil.FailErr(t, "exec context", err)
 			}
-			if err := s.close(); err != nil {
+			if err := s.close(t.Context()); err != nil {
 				testutil.FailErr(t, "close", err)
 			}
 			in.AdmitWrite = func(context.Context, Write) error { t.Fatal("approved tampered data"); return nil }

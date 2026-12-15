@@ -100,7 +100,7 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 			return err
 		}
 	}
-	if err = s.pin(ctx); err != nil {
+	if err := s.pin(ctx); err != nil {
 		return err
 	}
 	deps := proof{}
@@ -110,11 +110,12 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 	if _, err = s.c.ExecContext(ctx, "DELETE FROM temp.howl_metadata"); err != nil {
 		return err
 	}
+	// #nosec G202 -- Only the quoted schema alias varies.
 	rows, err := s.c.QueryContext(ctx, "SELECT type,name,tbl_name,rootpage,sql FROM "+quote(db)+".sqlite_schema ORDER BY rowid")
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var kind, name, table string
 		var rootpage int64
@@ -142,10 +143,10 @@ func (s *session) metadata(ctx context.Context, db, text string) error {
 			return err
 		}
 	}
-	if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	if err = s.execute(ctx, p, deps); err != nil {
+	if err := s.execute(ctx, p, deps); err != nil {
 		return err
 	}
 	if auto {

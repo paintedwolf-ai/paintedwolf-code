@@ -29,7 +29,7 @@ func (r *Reviews) List(ctx context.Context) ([]Review, error) {
 		if err != nil {
 			return ErrUnavailable
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var id, state string
 			var b []byte

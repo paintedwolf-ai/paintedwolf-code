@@ -68,10 +68,8 @@ func TestBrokerImageAuthority(t *testing.T) {
 				if err == nil || published {
 					t.Fatal("published with an unowned journal")
 				}
-			} else {
-				if l.Validate(ctx) == nil || b.Guard(ctx, []string{l.RootID}, publish) == nil || published {
-					t.Fatal("rebound image retained authority")
-				}
+			} else if l.Validate(ctx) == nil || b.Guard(ctx, []string{l.RootID}, publish) == nil || published {
+				t.Fatal("rebound image retained authority")
 			}
 			for _, ro := range []bool{true, false} {
 				if next, err := b.Open(ctx, operand, ro); err == nil {

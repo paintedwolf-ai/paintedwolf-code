@@ -108,7 +108,7 @@ func (s *session) approve(ctx context.Context, w Write) error {
 // Hash raw bytes rather than JSON strings for statement text. Even invalid
 // UTF-8 must not alias another input. Include the alias-to-incarnation mapping
 // at each step, before a later DETACH can erase it.
-func (s *session) advancePrefix(kind, text string, sources []Source) {
+func (s *session) advancePrefix(kind, text string, sources []Source) error {
 	type input struct {
 		Root       string
 		Generation int64
@@ -117,13 +117,17 @@ func (s *session) advancePrefix(kind, text string, sources []Source) {
 	for alias, l := range s.leases {
 		roots[alias] = input{l.RootID, s.generations[alias]}
 	}
-	data, _ := json.Marshal(struct {
+	data, err := json.Marshal(struct {
 		Prior, Kind string
 		Statement   [32]byte
 		Inputs      map[string]input
 		Sources     []Source
 	}{s.prefix, kind, sha256.Sum256([]byte(text)), roots, approvalSources(sources)})
+	if err != nil {
+		return err
+	}
 	s.prefix = fmt.Sprintf("%x", sha256.Sum256(data))
+	return nil
 }
 
 // The execution token is diagnostic provenance. Its observable values are

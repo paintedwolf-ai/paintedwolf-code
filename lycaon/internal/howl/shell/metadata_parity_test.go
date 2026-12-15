@@ -53,7 +53,7 @@ func TestMetadataParity(t *testing.T) {
 		}
 		scan, err := c.QueryContext(ctx, "SELECT type,name,tbl_name,sql FROM "+dbName+".sqlite_schema ORDER BY name")
 		testutil.FailErr(t, "query context", err)
-		defer scan.Close()
+
 		var master strings.Builder
 		for scan.Next() {
 			var kind, name, owner string
@@ -108,10 +108,10 @@ func TestMetadataParity(t *testing.T) {
 			}
 			fmt.Fprintf(&master, "%s|%s|%s|%s\n", kind, name, owner, actual)
 		}
+		testutil.FailErr(t, "close schema rows", scan.Close())
 		if err := scan.Err(); err != nil {
 			testutil.FailErr(t, "drain result rows", err)
 		}
-		scan.Close()
 		for _, table := range []string{"sqlite_master", "sqlite_schema"} {
 			q := "SELECT type,name,tbl_name,sql FROM " + dbName + "." + table + " ORDER BY name"
 			if got := managed(q); got != master.String() {

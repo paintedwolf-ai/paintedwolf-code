@@ -82,12 +82,12 @@ func (f *Frame) ledgerAccess(ctx context.Context, keys []string, write bool, fn 
 		if err != nil {
 			return ErrUnavailable
 		}
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return ErrUnavailable
 		}
-		defer tx.Rollback()
+		defer func() { _ = tx.Rollback() }()
 		if err := fn(tx); err != nil {
 			return err
 		}
@@ -201,8 +201,11 @@ func (r *Reviews) Enqueue(ctx context.Context, in relation.Intent) error {
 	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	pending, _ := json.Marshal(Review{Intent: in})
-	err := r.access(ctx, true, func(tx *sql.Tx) error {
+	pending, err := json.Marshal(Review{Intent: in})
+	if err != nil {
+		return err
+	}
+	err = r.access(ctx, true, func(tx *sql.Tx) error {
 		count, size, _, err := reviewUsage(ctx, tx, in.PlanID)
 		if err != nil || count >= maxReviews || size+len(pending) > maxReviewBytes {
 			return shell.ErrQuota

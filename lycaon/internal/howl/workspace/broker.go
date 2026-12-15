@@ -124,7 +124,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 	if err != nil {
 		return nil, ErrUnavailable
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var ready bool
 	err = db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&ready)
 	if err := privateSidecars(path, l.ReadOnly); err != nil {
@@ -182,7 +182,7 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			if err != nil {
 				return ErrUnavailable
 			}
-			defer db.Close()
+			defer func() { _ = db.Close() }()
 			result, err := db.ExecContext(ctx, "UPDATE activations SET ready=1 WHERE owner=?", key)
 			if err != nil {
 				return ErrUnavailable

@@ -68,11 +68,11 @@ func (s *session) snapshotTable(ctx context.Context, name string) ([]byte, proof
 	if err != nil {
 		return nil, nil, err
 	}
-	if err = s.authorize(ctx, deps); err != nil {
+	if err := s.authorize(ctx, deps); err != nil {
 		return nil, nil, err
 	}
 	var canonical string
-	if err = s.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", name).Scan(&canonical); err != nil {
+	if err := s.c.QueryRowContext(ctx, "SELECT name FROM main.howl_objects WHERE name=? AND kind='table'", name).Scan(&canonical); err != nil {
 		return nil, nil, err
 	}
 	m := imageManifest{s.leases["main"].RootID, canonical, schema.Digest(), s.generations["main"], deps.ordered()}
@@ -131,16 +131,18 @@ func copyValues(ctx context.Context, from, to *sql.Conn, name, target string) er
 	relation := "main." + quote(name)
 	// Unary plus preserves SQLite storage classes and suppresses driver-side
 	// DATE, BOOLEAN and TIMESTAMP conversions.
+	// #nosec G202 -- storedColumns returns quoted names or fixed rowid aliases. quote escapes table names and values are bound.
 	rows, err := from.QueryContext(ctx, "SELECT +"+strings.Join(names, ",+")+" FROM "+relation)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
+	// #nosec G202 -- storedColumns returns quoted names or fixed rowid aliases. quote escapes table names and values are bound.
 	insert, err := to.PrepareContext(ctx, "INSERT INTO main."+quote(target)+"("+strings.Join(names, ",")+") VALUES("+strings.TrimSuffix(strings.Repeat("?,", len(names)), ",")+")")
 	if err != nil {
 		return err
 	}
-	defer insert.Close()
+	defer func() { _ = insert.Close() }()
 	args, dest := make([]any, len(names)), make([]any, len(names))
 	for i := range args {
 		dest[i] = &args[i]
@@ -187,7 +189,7 @@ func storedColumns(ctx context.Context, from *sql.Conn, name string) ([]string, 
 	if err != nil {
 		return nil, err
 	}
-	defer cols.Close()
+	defer func() { _ = cols.Close() }()
 	var names []string
 	used := map[string]bool{}
 	for cols.Next() {
@@ -222,7 +224,7 @@ func declarations(ctx context.Context, from *sql.Conn, name string) ([]declarati
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var list []declaration
 	for rows.Next() {
 		var kind, text string

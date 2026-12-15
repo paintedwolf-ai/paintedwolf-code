@@ -40,7 +40,7 @@ func Run(ctx context.Context, in Invocation) (result Result, err error) {
 		return result, err
 	}
 	defer func() {
-		closeErr := s.close()
+		closeErr := s.close(ctx)
 		if closeErr != nil {
 			err = errors.Join(err, closeErr)
 		}
@@ -166,7 +166,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return nil
 	})
 	if err == nil {
-		s.advancePrefix("sql", text, s.result.Evidence[start:])
+		return s.advancePrefix("sql", text, s.result.Evidence[start:])
 	}
 	return err
 }

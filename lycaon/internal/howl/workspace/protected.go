@@ -55,7 +55,7 @@ func (f *Frame) ProtectsLink(ctx context.Context, matches func(os.FileInfo) bool
 	if err != nil {
 		return false, ErrUnavailable
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	held, err := root.Stat(".")
 	if err != nil || !os.SameFile(info, held) {
 		return false, ErrUnavailable
@@ -68,7 +68,7 @@ func (f *Frame) linkedEntry(ctx context.Context, root *os.Root, dir string, matc
 	if err != nil {
 		return false, ErrUnavailable
 	}
-	defer entries.Close()
+	defer func() { _ = entries.Close() }()
 	for {
 		if err := ctx.Err(); err != nil {
 			return false, err

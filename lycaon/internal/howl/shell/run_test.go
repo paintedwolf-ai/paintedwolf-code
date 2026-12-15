@@ -113,7 +113,7 @@ func TestScriptBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("workspace: %v", err)
 	}
-	defer s.close()
+	defer s.close(t.Context())
 	s.opts = Options{format: format{mode: "list", sep: "|"}}
 	text := "/*\nCREATE TABLE danger(id);\n.quit\n*/\nSELECT '" + strings.Repeat(";", 40000) + "';\n"
 	b := batch{src: bufio.NewReader(strings.NewReader(text)), bol: true}

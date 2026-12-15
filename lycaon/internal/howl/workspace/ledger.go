@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -57,7 +58,7 @@ func (inv Inventory) AvailableNamespace() string {
 func namespace(ctx context.Context, tx *sql.Tx, scope string, inv Inventory) (string, error) {
 	var name string
 	err := tx.QueryRowContext(ctx, "SELECT name FROM namespaces WHERE scope=?", scope).Scan(&name)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		name = inv.Namespace
 		if name == "" {
 			name = inv.AvailableNamespace()
@@ -81,7 +82,7 @@ func (l *Ledger) resolve(ctx context.Context, inv Inventory) (*mapping, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	scope := opaque(inv.Scope.Project, inv.Scope.Session)
 	var previous int64
 	if err := tx.QueryRowContext(ctx, "SELECT epoch FROM generations WHERE scope=?", scope).Scan(&previous); err != nil && err != sql.ErrNoRows {
@@ -160,7 +161,7 @@ func activeIDs(ctx context.Context, tx *sql.Tx, scope string) (map[string]bool, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	ids := map[string]bool{}
 	for rows.Next() {
 		var k string

@@ -31,36 +31,36 @@ func (s *session) openCatalog(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err = s.validateSchema(ctx, "main"); err != nil {
+	if err := s.validateSchema(ctx, "main"); err != nil {
 		return err
 	}
 	s.catalog = v
 	if s.policy.ReadOnly || v == catalogVersion {
 		return nil
 	}
-	if err = s.acquireWriter(ctx); err != nil {
+	if err := s.acquireWriter(ctx); err != nil {
 		return err
 	}
 	if _, err = s.c.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
-	if err = s.pin(ctx); err != nil {
+	if err := s.pin(ctx); err != nil {
 		return err
 	}
-	if err = s.validateSchema(ctx, "main"); err != nil {
+	if err := s.validateSchema(ctx, "main"); err != nil {
 		return err
 	}
 	current, err := s.catalogVersion(ctx, "main")
 	if err != nil || current != v {
 		return fail(Stale, "changed catalog")
 	}
-	if err = s.installCurrent(ctx, "main"); err != nil {
+	if err := s.installCurrent(ctx, "main"); err != nil {
 		return err
 	}
-	if err = s.validateSchema(ctx, "main"); err != nil {
+	if err := s.validateSchema(ctx, "main"); err != nil {
 		return err
 	}
-	if err = s.publish(ctx, []string{s.leases["main"].RootID}, func() error {
+	if err := s.publish(ctx, []string{s.leases["main"].RootID}, func() error {
 		_, e := s.c.ExecContext(ctx, "COMMIT")
 		return e
 	}); err != nil {

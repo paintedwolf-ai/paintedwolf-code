@@ -79,7 +79,7 @@ func TestEmptyWorkspace(t *testing.T) {
 		if s.generations["main"] != 0 || s.policy.ReadOnly != ro {
 			t.Error("wrong starting state")
 		}
-		if err := s.close(); err != nil {
+		if err := s.close(t.Context()); err != nil {
 			t.Fatalf("close: %v", err)
 		}
 	}
@@ -102,7 +102,7 @@ func TestDamagedWorkspace(t *testing.T) {
 				t.Fatalf("alter: %v", err)
 			}
 		}
-		if err := s.close(); err != nil {
+		if err := s.close(t.Context()); err != nil {
 			t.Fatalf("close: %v", err)
 		}
 		switch fault {
@@ -115,7 +115,7 @@ func TestDamagedWorkspace(t *testing.T) {
 			t.Fatalf("damage: %v", err)
 		}
 		if s, err := openWorkspace(ctx, in, "/db/one.db", false); err == nil {
-			s.close()
+			s.close(t.Context())
 			t.Errorf("accepted %s workspace", fault)
 		}
 	}
@@ -190,7 +190,7 @@ func TestRefuseRecoveryAndLostProvenance(t *testing.T) {
 			if _, err := s.c.ExecContext(t.Context(), q); err != nil {
 				testutil.FailErr(t, "exec context", err)
 			}
-			if err := s.close(); err != nil {
+			if err := s.close(t.Context()); err != nil {
 				testutil.FailErr(t, "close", err)
 			}
 		}
@@ -215,7 +215,7 @@ func TestPinnedGenerations(t *testing.T) {
 		if err := s.script(t.Context(), strings.NewReader(q)); err == nil || out.Len() != 0 || len(s.result.Commits) != 0 {
 			t.Errorf("stale %q, output %q, err %v", q, out.String(), err)
 		}
-		if err := s.close(); err != nil {
+		if err := s.close(t.Context()); err != nil {
 			testutil.FailErr(t, "close", err)
 		}
 		invoke(t, h, "validate", 0, "2\n", mainPath, "SELECT x FROM q")

@@ -40,11 +40,12 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 			return errors.New("historical request dependency")
 		}
 	}
+	// #nosec G202 -- quote escapes table names and any values use placeholders.
 	rows, err := s.c.QueryContext(ctx, "SELECT * FROM main."+quote(table)+" ORDER BY rowid")
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	sites := map[string]bool{}
 	for rows.Next() {
 		var values [4]any
@@ -93,10 +94,14 @@ func (s *session) stageIntent(ctx context.Context, table string, deps proof) err
 		fmt.Fprintln(s.in.Stderr, "empty edit selection, no preview queued")
 		return nil
 	}
+	// #nosec G202 -- quote escapes table names and any values use placeholders.
 	if _, err := s.c.ExecContext(ctx, "DELETE FROM main."+quote(table)); err != nil {
 		return err
 	}
-	id, payload := intent.Outbox()
+	id, payload, err := intent.Outbox()
+	if err != nil {
+		return err
+	}
 	if _, err = s.c.ExecContext(ctx, "INSERT INTO main.howl_outbox VALUES(?,?)", id, string(payload)); err != nil {
 		return err
 	}
@@ -123,7 +128,10 @@ func (s *session) deliverIntents(ctx context.Context) error {
 		if err := json.Unmarshal([]byte(payload), &intent); err != nil || intent.RootID != s.leases["main"].RootID {
 			return errors.New("invalid pending preview")
 		}
-		expected, canonical := intent.Outbox()
+		expected, canonical, err := intent.Outbox()
+		if err != nil {
+			return err
+		}
 		if expected != id || !bytes.Equal(canonical, []byte(payload)) {
 			return errors.New("invalid pending preview identity")
 		}
@@ -187,9 +195,11 @@ func (s *session) fillCatalog(ctx context.Context, name string, rows [][]driver.
 	if err := o.Validate(ctx, rows); err != nil {
 		return err
 	}
+	// #nosec G202 -- quote escapes table names and any values use placeholders.
 	if _, err := s.c.ExecContext(ctx, "DELETE FROM howl."+quote(name)); err != nil {
 		return err
 	}
+	// #nosec G202 -- quote escapes table names and any values use placeholders.
 	text := "INSERT INTO howl." + quote(name) + " VALUES(" + strings.TrimSuffix(strings.Repeat("?,", len(o.Columns)), ",") + ")"
 	for _, row := range rows {
 		args := make([]any, len(row))

@@ -67,7 +67,7 @@ func (f *Frame) seal(ctx context.Context, keys []string, image []byte, key *[32]
 				return err
 			}
 			var count int
-			if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM archive_seals").Scan(&count); err != nil {
+			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM archive_seals").Scan(&count); err != nil {
 				return err
 			}
 			if count >= 256 {
@@ -182,7 +182,7 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 			image = buf.Bytes()
 		} else {
 			image = req.Image
-			if err = f.seal(ctx, out.Roots, image, &secret, &transfer, false); err != nil {
+			if err := f.seal(ctx, out.Roots, image, &secret, &transfer, false); err != nil {
 				return ArchiveReview{}, err
 			}
 		}
@@ -190,12 +190,12 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 		out.SourceGeneration = transfer.Generation
 		out.Sources = transfer.Sources
 		out.Roots = append(out.Roots, transfer.RootID)
-		if err = review(fmt.Sprintf("%x", sha256.Sum256(image))); err != nil {
+		if err := review(fmt.Sprintf("%x", sha256.Sum256(image))); err != nil {
 			return ArchiveReview{}, err
 		}
 		if req.Mode == "apply" {
 			if req.Action == "export" {
-				if err = f.seal(ctx, out.Roots, image, &secret, &transfer, true); err != nil {
+				if err := f.seal(ctx, out.Roots, image, &secret, &transfer, true); err != nil {
 					return ArchiveReview{}, err
 				}
 				out.Image = image
@@ -244,7 +244,7 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 	if req.Action != "export" && req.Mode == "apply" || out.Digest == "" {
 		return ArchiveReview{}, ErrUnavailable
 	}
-	if err = f.Guard(ctx, out.Roots, ctx.Err); err != nil {
+	if err := f.Guard(ctx, out.Roots, ctx.Err); err != nil {
 		return ArchiveReview{}, err
 	}
 	if len(out.Image) > 0 {

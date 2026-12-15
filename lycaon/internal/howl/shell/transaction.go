@@ -103,7 +103,11 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		return err
 	}
 	current := s.generations["main"]
-	commit := Commit{AffectedKnown: true, Affected: s.tx.affected, inputs: s.receiptInputs(), Ordinal: len(s.result.Commits) + 1, OperationID: s.in.OperationID, Generation: current + 1, Partial: s.tx.deps.reason() != ""}
+	inputs, err := s.receiptInputs()
+	if err != nil {
+		return err
+	}
+	commit := Commit{AffectedKnown: true, Affected: s.tx.affected, inputs: inputs, Ordinal: len(s.result.Commits) + 1, OperationID: s.in.OperationID, Generation: current + 1, Partial: s.tx.deps.reason() != ""}
 	r, err := s.c.ExecContext(ctx, "UPDATE howl_owner SET generation=generation+1 WHERE generation=?", current)
 	if err != nil {
 		return err
@@ -218,7 +222,7 @@ func (s *session) checkDelivery(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var prior []Commit
 	deps := proof{}
 	for rows.Next() {

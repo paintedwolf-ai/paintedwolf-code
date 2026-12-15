@@ -197,7 +197,8 @@ func TestBrokerNeverAdoptsOrdinaryOrStalePaths(t *testing.T) {
 	if _, err := b.Open(t.Context(), path, true); err == nil {
 		t.Fatal("reopened retired lease")
 	}
-	if lease.Close() != nil || lease.Close() != nil || pins != 0 {
+	first, repeated := lease.Close(), lease.Close()
+	if first != nil || repeated != nil || pins != 0 {
 		t.Fatal("lease cleanup")
 	}
 }

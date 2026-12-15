@@ -25,9 +25,9 @@ func (s *session) inputGenerations(deps proof) map[string]int64 {
 	}
 	return v
 }
-func (s *session) receiptInputs() string {
-	b, _ := json.Marshal(s.inputGenerations(s.tx.deps))
-	return string(b)
+func (s *session) receiptInputs() (string, error) {
+	b, err := json.Marshal(s.inputGenerations(s.tx.deps))
+	return string(b), err
 }
 
 // Receipt checks an exact operation and reviewed request under current
@@ -41,7 +41,7 @@ func Receipt(ctx context.Context, in Invocation) (out []Commit, err error) {
 		return nil, diagnostic{err}
 	}
 	defer func() {
-		if e := s.close(); e != nil {
+		if e := s.close(ctx); e != nil {
 			err = diagnostic{errors.Join(err, e)}
 		}
 	}()

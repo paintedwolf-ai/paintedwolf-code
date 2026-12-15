@@ -80,7 +80,7 @@ func TestCompetingClaims(t *testing.T) {
 		s, err := openWorkspace(ctx, Invocation{Broker: h, Budget: h, OperationID: id, Stdout: out, Stderr: io.Discard, AdmitWrite: func(context.Context, Write) error { return nil }}, mainPath, false)
 		testutil.FailErr(t, "open workspace", err)
 		t.Cleanup(func() {
-			if err := s.close(); err != nil {
+			if err := s.close(t.Context()); err != nil {
 				t.Error(err)
 			}
 		})

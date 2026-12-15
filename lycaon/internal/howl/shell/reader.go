@@ -48,7 +48,7 @@ func OpenReader(ctx context.Context, in Invocation) (*Reader, error) {
 		return nil, diagnostic{err}
 	}
 	if err = sqlconn.LimitRows(s.c, ReaderRowLimit); err != nil {
-		return nil, diagnostic{errors.Join(err, s.close())}
+		return nil, diagnostic{errors.Join(err, s.close(ctx))}
 	}
 	child, cancel := context.WithCancel(ctx)
 	return &Reader{ctx: child, cancel: cancel, parent: ctx, s: s}, nil
@@ -69,7 +69,7 @@ func (r *Reader) Close() error {
 		}
 		r.active = nil
 	}
-	err = errors.Join(err, r.s.leases["main"].Validate(r.parent), r.s.close())
+	err = errors.Join(err, r.s.leases["main"].Validate(r.parent), r.s.close(r.parent))
 	r.s = nil
 	if err != nil {
 		return diagnostic{err}

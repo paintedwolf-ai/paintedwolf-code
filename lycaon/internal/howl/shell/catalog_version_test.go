@@ -27,7 +27,7 @@ func TestCatalogMigration(t *testing.T) {
 			if _, err = s.c.ExecContext(ctx, "DROP TABLE main.howl_affected;PRAGMA main.user_version=0;"+tc.mutation); err != nil {
 				testutil.FailErr(t, "exec context", err)
 			}
-			if err = s.close(); err != nil {
+			if err = s.close(t.Context()); err != nil {
 				testutil.FailErr(t, "close", err)
 			}
 			before, err := os.ReadFile(path)
@@ -41,7 +41,7 @@ func TestCatalogMigration(t *testing.T) {
 			if tc.mutation != "" {
 				for _, ro := range []bool{true, false} {
 					if s, err := openWorkspace(ctx, in, mainPath, ro); err == nil {
-						_ = s.close()
+						_ = s.close(t.Context())
 						t.Fatal("accepted incompatible layout")
 					}
 					unchanged()
@@ -56,7 +56,7 @@ func TestCatalogMigration(t *testing.T) {
 			in.Broker = limitBroker{h, 1}
 			if s, err := openWorkspace(ctx, in, mainPath, false); err == nil || Kind(err) != BudgetExceeded {
 				if s != nil {
-					_ = s.close()
+					_ = s.close(t.Context())
 				}
 				t.Fatalf("unexpected catalog version result: %v", err)
 			}

@@ -323,7 +323,7 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 		start := out.Len()
 		for i, s := range row {
 			if i > 0 {
-				out.WriteString("  ")
+				_, _ = out.WriteString("  ")
 			}
 			gap := widths[i] - uniseg.StringWidth(s)
 			leading := 0
@@ -332,9 +332,9 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 			} else if numeric[i] {
 				leading = gap
 			}
-			out.WriteString(strings.Repeat(" ", leading))
-			out.WriteString(s)
-			out.WriteString(strings.Repeat(" ", gap-leading))
+			_, _ = out.WriteString(strings.Repeat(" ", leading))
+			_, _ = out.WriteString(s)
+			_, _ = out.WriteString(strings.Repeat(" ", gap-leading))
 			if out.Len()+1 > left {
 				out.Truncate(start)
 				out.truncated = true
@@ -342,7 +342,7 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 			}
 		}
 		out.Truncate(start + len(bytes.TrimRight(out.Bytes()[start:], " ")))
-		out.WriteByte('\n')
+		_ = out.WriteByte('\n')
 		return true
 	}
 	if f.header {
@@ -359,7 +359,7 @@ func (f format) columns(ctx context.Context, rows *sql.Rows, cols []string, left
 	for i, row := range cells {
 		start := out.Len()
 		if i > 0 && multiline {
-			out.WriteByte('\n')
+			_ = out.WriteByte('\n')
 		}
 		for {
 			more := false

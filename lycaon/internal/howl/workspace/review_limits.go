@@ -50,8 +50,8 @@ func (r *Reviews) decode(b []byte, id, state string) (Review, error) {
 	}
 	if item.Digest != "" {
 		canonical := Review{Intent: item.Intent, Preview: item.Preview, Bases: item.Bases, State: "ready"}
-		wire, _ := json.Marshal(canonical)
-		if opaque(r.entry.Key, r.entry.root.Authority, string(wire)) != item.Digest {
+		wire, err := json.Marshal(canonical)
+		if err != nil || opaque(r.entry.Key, r.entry.root.Authority, string(wire)) != item.Digest {
 			return Review{}, ErrUnavailable
 		}
 	} else if len(item.Preview.Hunks) != 0 || len(item.Bases) != 0 || state != "pending" && state != "refused" && state != "failed" {

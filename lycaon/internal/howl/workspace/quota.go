@@ -29,7 +29,7 @@ func (d *Directory) audit(ctx context.Context) error {
 	if err != nil {
 		return ErrUnavailable
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 	files := map[string]int64{}
 	var total int64
 	for {

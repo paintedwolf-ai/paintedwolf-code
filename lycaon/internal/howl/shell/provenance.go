@@ -237,7 +237,10 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 					return nil, err
 				}
 			}
-			body, _ := json.Marshal([]any{sha256.Sum256([]byte(p.SQL)), inputs, scope, slices.Sorted(maps.Keys(cols))})
+			body, err := json.Marshal([]any{sha256.Sum256([]byte(p.SQL)), inputs, scope, slices.Sorted(maps.Keys(cols))})
+			if err != nil {
+				return nil, err
+			}
 			digest := fmt.Sprintf("%x", sha256.Sum256(body))
 			src := Source{lease.RootID, data.ID, name, why, digest}
 			deps.add(src)
@@ -265,7 +268,8 @@ func (s *session) record(ctx context.Context, p *admit.Plan, deps proof) error {
 		if len(written) == 0 {
 			continue
 		}
-		rows, err := s.c.QueryContext(ctx, "SELECT name,type FROM "+db+".sqlite_schema WHERE sql IS NOT NULL")
+		// #nosec G202 -- Only quoted main or temp identifiers vary. Values use placeholders.
+		rows, err := s.c.QueryContext(ctx, "SELECT name,type FROM "+quote(db)+".sqlite_schema WHERE sql IS NOT NULL")
 		if err != nil {
 			return err
 		}
@@ -273,13 +277,13 @@ func (s *session) record(ctx context.Context, p *admit.Plan, deps proof) error {
 		for rows.Next() {
 			var name, kind string
 			if err := rows.Scan(&name, &kind); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				return err
 			}
 			if !s.policy.Reserved(name) {
 				objects[name] = kind
 			} else if db == "temp" && name != "howl_objects" && name != "howl_metadata" && name != "sqlite_sequence" {
-				rows.Close()
+				_ = rows.Close()
 				return errors.New("reserved TEMP declaration")
 			}
 		}
@@ -290,7 +294,8 @@ func (s *session) record(ctx context.Context, p *admit.Plan, deps proof) error {
 			return errors.New("workspace object quota exceeded")
 		}
 		if p.DDL {
-			_, err := s.c.ExecContext(ctx, "DELETE FROM "+db+".howl_objects WHERE name NOT IN (SELECT name FROM "+db+".sqlite_schema)")
+			// #nosec G202 -- Only quoted main or temp identifiers vary. Values use placeholders.
+			_, err := s.c.ExecContext(ctx, "DELETE FROM "+quote(db)+".howl_objects WHERE name NOT IN (SELECT name FROM "+quote(db)+".sqlite_schema)")
 			if err != nil {
 				return err
 			}
@@ -301,7 +306,7 @@ func (s *session) record(ctx context.Context, p *admit.Plan, deps proof) error {
 					continue
 				}
 				var known bool
-				if err := s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+db+".howl_objects WHERE name=?)", name).Scan(&known); err != nil {
+				if err := s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+quote(db)+".howl_objects WHERE name=?)", name).Scan(&known); err != nil {
 					return err
 				}
 				if known {
@@ -324,7 +329,8 @@ func (s *session) record(ctx context.Context, p *admit.Plan, deps proof) error {
 			if err != nil {
 				return err
 			}
-			_, err = s.c.ExecContext(ctx, "INSERT OR REPLACE INTO "+db+".howl_objects VALUES(?,?,?,?)", name, kind, s.generations["main"]+1, string(data))
+			// #nosec G202 -- Only quoted main or temp identifiers vary. Values use placeholders.
+			_, err = s.c.ExecContext(ctx, "INSERT OR REPLACE INTO "+quote(db)+".howl_objects VALUES(?,?,?,?)", name, kind, s.generations["main"]+1, string(data))
 			if err != nil {
 				return err
 			}

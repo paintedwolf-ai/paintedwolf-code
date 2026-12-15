@@ -115,7 +115,7 @@ func TestHistoricalRequestSelection(t *testing.T) {
 	if _, err := s.c.ExecContext(t.Context(), "UPDATE main.howl_objects SET evidence=replace(evidence,'pinned','prior') WHERE name='q'"); err != nil {
 		testutil.FailErr(t, "exec context", err)
 	}
-	if err := s.close(); err != nil {
+	if err := s.close(t.Context()); err != nil {
 		testutil.FailErr(t, "close", err)
 	}
 	q := &queue{plans: map[string]relation.Intent{}}

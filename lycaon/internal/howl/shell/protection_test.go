@@ -19,7 +19,7 @@ func TestProtectedManifest(t *testing.T) {
 	invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE user_data(calls); CREATE TABLE investigations(x); CREATE TABLE edit_plans(y); INSERT INTO user_data(calls) VALUES(8)")
 	s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h, OperationID: "matrix", Stdout: io.Discard, Stderr: io.Discard, AdmitWrite: func(context.Context, Write) error { return nil }}, mainPath, false)
 	testutil.FailErr(t, "open workspace", err)
-	defer s.close()
+	defer s.close(t.Context())
 	if err := s.script(t.Context(), strings.NewReader("ATTACH '/db/peer.db' AS Other; BEGIN; CREATE TEMP TABLE shadow(x);")); err != nil {
 		testutil.FailErr(t, "script", err)
 	}
@@ -126,7 +126,7 @@ func TestColumnAuthority(t *testing.T) {
 	h.facts["calls"][0][9] = "unknown"
 	s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h, OperationID: "columns", Stdout: io.Discard, Stderr: io.Discard}, mainPath, false)
 	testutil.FailErr(t, "open workspace", err)
-	defer s.close()
+	defer s.close(t.Context())
 	controls, proofs := 0, 0
 	for _, obj := range objects {
 		if obj.Kind == schema.Index {

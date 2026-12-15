@@ -40,8 +40,8 @@ func (b *handoffBroker) Guard(ctx context.Context, keys []string, publish func()
 		}
 	}
 	return b.registry.WithPeer(ctx, b.peer.area.registry, func(dst, src Inventory) error {
-		return b.Frame.guard(ctx, dst, keys, func() error {
-			return b.peer.Frame.guard(ctx, src, source, func() error {
+		return b.guard(ctx, dst, keys, func() error {
+			return b.peer.guard(ctx, src, source, func() error {
 				return b.assignment.Guard(ctx, publish)
 			})
 		})

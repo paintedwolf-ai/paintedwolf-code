@@ -3,7 +3,6 @@ package shell
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,7 +20,7 @@ func (s *session) refresh(ctx context.Context, visible proof) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var name, kind string
 		var gen int64
@@ -92,7 +91,9 @@ func (s *session) dot(ctx context.Context, line string) error {
 	if err := s.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
-	s.advancePrefix("dot", line, nil)
+	if err := s.advancePrefix("dot", line, nil); err != nil {
+		return err
+	}
 	switch fields[0] {
 	case ".quit":
 		return errQuit
@@ -173,12 +174,13 @@ func (s *session) list(ctx context.Context, cmd, pattern string) error {
 	var lines []string
 	combined := proof{}
 	for db := range s.policy.Schemas {
-		query := fmt.Sprintf("SELECT type,name,tbl_name,coalesce(sql,'') FROM \"%s\".sqlite_schema WHERE name LIKE ? OR tbl_name LIKE ? ORDER BY rowid", db)
+		// #nosec G202 -- quote escapes schema identifiers. LIKE patterns are bound.
+		query := "SELECT type,name,tbl_name,coalesce(sql,'') FROM " + quote(db) + ".sqlite_schema WHERE name LIKE ? OR tbl_name LIKE ? ORDER BY rowid"
 		rows, err := s.c.QueryContext(ctx, query, pattern, pattern)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var kind, name, table, ddl string
 			if err := rows.Scan(&kind, &name, &table, &ddl); err != nil {

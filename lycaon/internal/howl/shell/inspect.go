@@ -80,7 +80,7 @@ func (s *session) inspect(ctx context.Context, out *Metadata, names *[]string) e
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	deps := proof{}
 	for rows.Next() {
 		var name, kind string
@@ -106,7 +106,7 @@ func (s *session) inspect(ctx context.Context, out *Metadata, names *[]string) e
 	if err != nil {
 		return err
 	}
-	defer saved.Close()
+	defer func() { _ = saved.Close() }()
 	for saved.Next() {
 		var text string
 		var image preimage

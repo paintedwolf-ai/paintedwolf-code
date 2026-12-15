@@ -60,7 +60,7 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		hashes := map[string]string{}
 		var sqlText strings.Builder
 		for rows.Next() {
@@ -76,12 +76,12 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 			if err != nil {
 				return err
 			}
-			if err = s.authorize(ctx, deps); err != nil {
+			if err := s.authorize(ctx, deps); err != nil {
 				return err
 			}
 			s.tx.mark(deps)
 			var exists bool
-			if err = s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE AND type='table')", name).Scan(&exists); err != nil {
+			if err := s.c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE name=? COLLATE NOCASE AND type='table')", name).Scan(&exists); err != nil {
 				return err
 			}
 			if exists {
@@ -95,7 +95,7 @@ func Restore(ctx context.Context, in Invocation, expectedGeneration int64) (Resu
 			hashes[name] = digest
 			fmt.Fprintf(&sqlText, "RESTORE %s %d %s\n", quote(name), generation, digest)
 		}
-		if err = errors.Join(rows.Err(), rows.Close()); err != nil {
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
 		}
 		if len(w.Objects) == 0 {
@@ -163,6 +163,7 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 		}
 		return nil
 	}
+	// #nosec G202 -- quote escapes object and stored column names. Backup names use fixed hex digits.
 	text := "DROP TABLE IF EXISTS main." + quote(name)
 	toks, _, err := sqlconn.Lex(s.c, text)
 	if err != nil {
@@ -177,14 +178,14 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 			return errors.New("checkpoint would change dependent objects")
 		}
 	}
-	if err = sqlconn.Authorize(s.c, plan.Check); err != nil {
+	if err := sqlconn.Authorize(s.c, plan.Check); err != nil {
 		return err
 	}
 	_, step := s.c.ExecContext(ctx, text)
-	if err = errors.Join(step, sqlconn.Authorize(s.c, nil)); err != nil {
+	if err := errors.Join(step, sqlconn.Authorize(s.c, nil)); err != nil {
 		return err
 	}
-	if err = s.record(ctx, plan, deps); err != nil {
+	if err := s.record(ctx, plan, deps); err != nil {
 		return err
 	}
 	created, err := createTable(ctx, s.c, m.Table, s.policy, m.DDL)
@@ -195,6 +196,7 @@ func (s *session) readCheckpoint(ctx context.Context, name, digest string, apply
 	if err != nil {
 		return err
 	}
+	// #nosec G202 -- quote escapes object and stored column names. Backup names use fixed hex digits.
 	r, err := s.c.ExecContext(ctx, "INSERT INTO main."+quote(m.Table)+"("+strings.Join(cols, ",")+") SELECT * FROM main."+backupName(name))
 	if err != nil {
 		return err

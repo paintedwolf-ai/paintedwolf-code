@@ -33,11 +33,12 @@ func (s *session) validateSchema(ctx context.Context, alias string) error {
 	if err := s.checkpointLayout(ctx, alias, required); err != nil {
 		return err
 	}
+	// #nosec G202 -- Only the quoted schema alias varies.
 	rows, err := s.c.QueryContext(ctx, "SELECT type,name,sql FROM "+quote(alias)+".sqlite_schema WHERE sql IS NOT NULL")
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	users := map[string]string{}
 	for rows.Next() {
 		var kind, name, sql string
@@ -68,11 +69,12 @@ func (s *session) validateSchema(ctx context.Context, alias string) error {
 	if len(required) != 0 {
 		return fail(Recovery, "incomplete workspace schema")
 	}
+	// #nosec G202 -- Only the quoted schema alias varies.
 	metadata, err := s.c.QueryContext(ctx, "SELECT name,kind FROM "+quote(alias)+".howl_objects")
 	if err != nil {
 		return err
 	}
-	defer metadata.Close()
+	defer func() { _ = metadata.Close() }()
 	for metadata.Next() {
 		var name, kind string
 		if err := metadata.Scan(&name, &kind); err != nil {

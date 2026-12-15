@@ -2,8 +2,6 @@ package workspace_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestReviewedIntentDisposition(t *testing.T) {
+func reviewFixture(t *testing.T) (*registry, string, *workspace.Directory, *workspace.Frame, string) {
+	t.Helper()
 	ctx := t.Context()
 	r := roots(root("src", "src"))
 	dir := t.TempDir()
@@ -33,6 +32,23 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	if err := lease.Close(); err != nil {
 		testutil.FailErr(t, "close", err)
 	}
+	return r, dir, d, f, key
+}
+func submitIntent(t *testing.T, ctx context.Context, reviews *workspace.Reviews, in relation.Intent) workspace.Review {
+	t.Helper()
+	if err := reviews.Enqueue(ctx, in); err != nil {
+		testutil.FailErr(t, "enqueue", err)
+	}
+	list, err := reviews.List(ctx)
+	if err != nil || len(list) == 0 || list[0].State != "ready" || list[0].Digest == "" || list[0].Intent.PlanID != in.PlanID || list[0].Intent.Origin != in.Origin {
+		t.Fatalf("proposal %+v err %v", list, err)
+	}
+	return list[0]
+}
+
+func TestReviewedIntentDisposition(t *testing.T) {
+	ctx := t.Context()
+	r, dir, d, f, key := reviewFixture(t)
 	base := "v1"
 	calls := 0
 	proposal := func(ctx context.Context, in relation.Intent) (relation.Preview, []string, error) {
@@ -43,21 +59,12 @@ func TestReviewedIntentDisposition(t *testing.T) {
 	testutil.FailErr(t, "reviews", err)
 	newIntent := func(name string) relation.Intent {
 		in := relation.Intent{Origin: relation.Origin{SessionID: "session", Agent: "worker", Turn: 1, MessageID: "message", ToolCallID: "call"}, RootID: key, OperationID: "exec", Statement: 1, Ordinal: 1, SnapshotID: "exec", Rename: &relation.Rename{DefinitionID: "x", NewName: name}}
-		b, _ := json.Marshal(in)
-		in.PlanID = fmt.Sprintf("%x", sha256.Sum256(b))
+		id, _, err := in.Outbox()
+		testutil.FailErr(t, "encode", err)
+		in.PlanID = id
 		return in
 	}
-	submit := func(name string) workspace.Review {
-		in := newIntent(name)
-		if err := reviews.Enqueue(ctx, in); err != nil {
-			testutil.FailErr(t, "enqueue", err)
-		}
-		list, err := reviews.List(ctx)
-		if err != nil || len(list) == 0 || list[0].State != "ready" || list[0].Digest == "" || list[0].Intent.PlanID != in.PlanID || list[0].Intent.Origin != in.Origin {
-			t.Fatalf("proposal %+v err %v", list, err)
-		}
-		return list[0]
-	}
+	submit := func(name string) workspace.Review { return submitIntent(t, ctx, reviews, newIntent(name)) }
 	first := submit("Y")
 	for _, change := range []func(*relation.Origin){
 		func(o *relation.Origin) { o.Agent = "parent" },
@@ -85,7 +92,7 @@ func TestReviewedIntentDisposition(t *testing.T) {
 		if err := prepared([]string{"journal"}); err != nil {
 			return 0, false, err
 		}
-		if d.Close() != workspace.ErrBusy {
+		if !errors.Is(d.Close(), workspace.ErrBusy) {
 			t.Fatal("cleared during review")
 		}
 		publications++

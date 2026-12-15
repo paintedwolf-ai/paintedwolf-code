@@ -74,7 +74,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		}
 		if attached {
 			// A failed schema check must never leave a queryable peer in a long-lived reader.
-			if _, drop := s.c.ExecContext(context.Background(), "DETACH DATABASE \""+alias+"\""); drop != nil {
+			if _, drop := s.c.ExecContext(context.WithoutCancel(ctx), "DETACH DATABASE \""+alias+"\""); drop != nil {
 				err = errors.Join(err, drop)
 				// Leave the failed alias under lease but unreachable until connection teardown.
 				delete(s.policy.Schemas, alias)
@@ -118,7 +118,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		if err != nil {
 			return err
 		}
-		if err = s.createLayout(ctx, alias, objects); err != nil {
+		if err := s.createLayout(ctx, alias, objects); err != nil {
 			return err
 		}
 	}

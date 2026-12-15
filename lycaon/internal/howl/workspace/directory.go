@@ -60,7 +60,7 @@ func RestoreDirectory(ctx context.Context, dir, project, session string) (string
 	if err != nil {
 		return "", err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	name, err := ReadNamespace(ctx, db, project, session)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
@@ -167,7 +167,7 @@ func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	path := filepath.Join(d.dir, ledgerName)
 	if _, err := conn.ExecContext(ctx, "ATTACH DATABASE ? AS durable", ledgerURI(path, mode)); err != nil {
 		return err
@@ -184,13 +184,14 @@ func (d *Directory) transfer(ctx context.Context, db *sql.DB, load bool) (result
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	for _, table := range []string{"namespaces", "generations", "reservations", "incarnations"} {
 		// Both schema copies are created by OpenLedger. Compare every column
 		// against the indexed destination and transfer only new or changed rows.
 		// Replacing unchanged rows would advance SQLite's file-change counter
 		// on every write-capable lease, even one that only runs a SELECT.
 		src, dst := from+"."+table, to+"."+table
+		// #nosec G202 -- Both schema names and all four table names come from the closed ledger list above.
 		q := "INSERT OR REPLACE INTO " + dst + " SELECT incoming.* FROM " + src + " AS incoming NATURAL LEFT JOIN " + dst + " AS current WHERE current.scope IS NULL"
 		if _, err := tx.ExecContext(ctx, q); err != nil {
 			return err

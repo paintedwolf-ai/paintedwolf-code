@@ -35,7 +35,7 @@ func CopyInvestigation(ctx context.Context, from, to Invocation, h Handoff) (out
 		return out, err
 	}
 	defer func() {
-		if e := source.close(); e != nil {
+		if e := source.close(ctx); e != nil {
 			out.Status = 1
 			err = errors.Join(err, e)
 		}

@@ -98,7 +98,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	ok := false
 	defer func() {
 		if !ok {
-			s.closeConnection()
+			_ = s.closeConnection(ctx)
 		}
 	}()
 	if err := validLease(ctx, main); err != nil {
@@ -148,7 +148,7 @@ func (s *session) openMain(ctx context.Context, main *Lease) error {
 	if err != nil {
 		return errors.New("cannot open private SQLite workspace")
 	}
-	if err = s.initialize(ctx, bootstrap); err != nil {
+	if err := s.initialize(ctx, bootstrap); err != nil {
 		return err
 	}
 	if main.New && !s.policy.ReadOnly {
@@ -163,13 +163,13 @@ func validLease(ctx context.Context, l *Lease) error {
 	}
 	return l.Validate(ctx)
 }
-func (s *session) closeConnection() error {
+func (s *session) closeConnection(ctx context.Context) error {
 	s.discard(0)
 	defer s.releaseWriter()
 	var err error
 	if s.c != nil {
 		if !s.autocommit() {
-			_, err = s.c.ExecContext(context.Background(), "ROLLBACK")
+			_, err = s.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
 		}
 		err = errors.Join(err, s.c.Close(), s.db.Close())
 	}
@@ -311,6 +311,7 @@ func (s *session) createLayout(ctx context.Context, alias string, objects []sche
 			return fmt.Errorf("create %s: %w", o.Name, err)
 		}
 	}
+	// #nosec G202 -- quote escapes the database alias. Owner and digest use placeholders.
 	_, err := s.c.ExecContext(ctx, "INSERT INTO "+quote(alias)+".howl_owner VALUES(1,?,?,0)", s.leases[alias].RootID, schema.Digest())
 	return err
 }
@@ -329,8 +330,8 @@ func (s *session) identity(ctx context.Context, alias string) error {
 	return nil
 }
 
-func (s *session) close() error {
-	err := s.closeConnection()
+func (s *session) close(ctx context.Context) error {
+	err := s.closeConnection(ctx)
 	for _, lease := range s.leases {
 		err = errors.Join(err, lease.Close())
 	}

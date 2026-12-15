@@ -28,16 +28,19 @@ type Intent struct {
 
 // Outbox returns the identity and exact durable bytes used by both the SQL
 // outbox and the review ledger. The ID itself is assigned after encoding.
-func (in Intent) Outbox() (string, []byte) {
+func (in Intent) Outbox() (string, []byte, error) {
 	in.PlanID = ""
-	payload, _ := json.Marshal(in)
+	payload, err := json.Marshal(in)
+	if err != nil {
+		return "", nil, err
+	}
 	id := sha256.Sum256(payload)
-	return hex.EncodeToString(id[:]), payload
+	return hex.EncodeToString(id[:]), payload, nil
 }
 
 func (in Intent) ValidID() bool {
-	id, _ := in.Outbox()
-	return id == in.PlanID
+	id, _, err := in.Outbox()
+	return err == nil && id == in.PlanID
 }
 
 type Rename struct{ DefinitionID, NewName string }
