@@ -24,6 +24,21 @@ def standard_library(root, name):
 
 
 def verify_live_guest(script, client, session, moved):
+    # A namesake in the project remains ordinary user data, even while
+    # the managed path resolves a saved investigation in the same turn.
+    ordinary = moved / "Promoted.db"
+    marker = "ordinary=" + secrets.token_hex(6)
+    with ordinary.open("x", encoding="utf-8") as stream:
+        stream.write(marker + "\n")
+    try:
+        script.command(client, session, "cat ./Promoted.db", marker, exact_row=True)
+        script.command(client, session, """sqlite3 -readonly "$db/Promoted.db" "SELECT note FROM notes" """,
+                       "kept", exact_row=True)
+        if ordinary.read_bytes() != (marker + "\n").encode():
+            raise AssertionError("managed command touched the project namesake")
+    finally:
+        ordinary.unlink()
+
     # The missing callee stays absent throughout. Only the completeness of
     # the inspected source changes. An incomplete zero is never proof.
     missing = "COUNT(*) FROM calls WHERE callee='AbsentForThisFixture'"

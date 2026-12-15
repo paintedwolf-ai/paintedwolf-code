@@ -123,8 +123,9 @@ class Script:
         if evidence is None:
             require(status != 0 and result.get("outcome") in {"error", "rejected"}, "missing refusal")
         else:
-            outcome = "completed" if expected_status == 0 else "error"
-            require(status == expected_status and result.get("outcome") == outcome,
+            # A partial SQL query completes the tool invocation. Its process
+            # status and diagnostics are what distinguish it from a true zero.
+            require(status == expected_status and result.get("outcome") == "completed",
                     f"unexpected status={status} outcome={result.get('outcome')} settled={bool(receipt.get('settled_at'))}")
             if exact_row:
                 # Host evidence tags precede the program, and policy feedback
