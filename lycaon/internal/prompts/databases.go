@@ -86,6 +86,12 @@ func WorkspacePythonFacts(variable string) map[string]any {
 // DatabaseClaims applies the actual request's projected command effects. The
 // caller's narrower root policy wins independently for each visible root.
 func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
+	return projectRoots(reader, rows, true)
+}
+
+// Only the standing workspace block may teach. A change notice carries the
+// authorized operand and its permission even when the first root changes.
+func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[string]any {
 	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	save, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 	visible := reader.Valid() && reader.CanReachProgram("sqlite3") && reader.Effects().Allows(query)
@@ -101,7 +107,7 @@ func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
 		if !visible || !ok || c.Discovery == DatabaseAbsent || c.Discovery == DatabaseUndisclosed || c.Profile != reader.ProfileID() || c.RootID == "" || c.RootID != row["id"] || c.Variable == "" || c.Variable != row["variable"] || c.RootGeneration != src["database_root_generation"] || c.Label != row["label"] || c.Operand == "" || c.Namespace == "" || row["requires_exact_approval"] == true {
 			continue
 		}
-		claim := c.claim(reader, writable, first < 0)
+		claim := c.claim(reader, writable, standing && first < 0)
 		row["database"] = claim
 		if first < 0 {
 			first = i
@@ -154,7 +160,7 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 	if !validRows || !validItems {
 		reader = Reader{}
 	}
-	projected := DatabaseClaims(reader, rows)
+	projected := projectRoots(reader, rows, false)
 	byID := make(map[string]map[string]any, len(projected))
 	for _, row := range projected {
 		if id, ok := row["id"].(string); ok && id != "" {
