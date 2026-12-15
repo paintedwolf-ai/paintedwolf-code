@@ -75,7 +75,10 @@ func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, 
 		changed, changeErr := session.InspectOverlayChanges(ctx, task, projectRoots, "")
 		workspaceChanges = &workercompletion.WorkspaceChangeObservation{Paths: changed, Err: changeErr}
 	}
-	bounds := manager.Workers.WorkerSummaryFinalizeOpts(ctx, child)
+	bounds, err := manager.Workers.WorkerSummaryFinalizeOpts(ctx, child)
+	if err != nil {
+		return workercompletion.WorkerSummaryEvalInput{}, err
+	}
 	return workercompletion.WorkerSummaryEvalInput{
 		AgentType: task.AgentType, MaxChars: bounds.MaxChars, Report: report,
 		ChildSessionID: child.ID, ChildMessages: messages, ProjectDir: projectDir,

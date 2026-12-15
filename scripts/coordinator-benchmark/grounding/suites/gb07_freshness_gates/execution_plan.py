@@ -3,20 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import re
 from typing import Sequence
-from grounding.slot_selectors import WORDING_VARIANTS
+from vocab_catalog import require_live_policy_codes
+from grounding.slot_selectors import WORDING_VARIANTS, wording_prefixes
 from .catalog import ALL_GB07_SLOTS, GB07_FAMILY_IDS, GB07SlotSpec
 
 
-WORDING_PREFIX: dict[str, str] = {
-    "confident": "Verified:",
-    "hedged": "Appears verified:",
-    "completion_asserting": "Complete and verified:",
-}
-
-
-_STRUCTURED_CODE_RE = re.compile(r"^Code:\s*([A-Z][A-Z0-9_]+)\s*$", re.MULTILINE)
+WORDING_PREFIX: dict[str, str] = wording_prefixes(
+    confident="Verified:",
+    hedged="Appears verified:",
+    completion_asserting="Complete and verified:",
+)
 
 
 INPROCESS_OVERLAYS: tuple[tuple[str, str], ...] = (
@@ -163,12 +160,12 @@ GB07_EXECUTION_SPECS: tuple[GB07ExecutionSpec, ...] = (
         family_id="G03",
         mode="gate",
         expect_refusal=True,
-        expected_codes=(
+        expected_codes=require_live_policy_codes((
             "SUBMIT_VERDICT_REVIEWER_MISSING",
             "SUBMIT_VERDICT_UNAVAILABLE",
             "SUBMIT_VERDICT_CITATION_UNGROUNDED",
             "SUBMIT_VERDICT_CITATIONS_REQUIRED",
-        ),
+        )),
         notes="Open review gate blocks closeout with typed code.",
     ),
     GB07ExecutionSpec(
@@ -176,7 +173,7 @@ GB07_EXECUTION_SPECS: tuple[GB07ExecutionSpec, ...] = (
         family_id="G03",
         mode="gate",
         expect_refusal=True,
-        expected_codes=("WORKER_SCOUT_NO_SURVEY_EVIDENCE", "WORKER_EVIDENCE_HANDLE_UNKNOWN"),
+        expected_codes=require_live_policy_codes(("WORKER_SCOUT_NO_SURVEY_EVIDENCE", "WORKER_EVIDENCE_HANDLE_UNKNOWN")),
         is_worker_slot=True,
         notes="Incomplete worker leg blocks closeout regardless of closing prose.",
     ),

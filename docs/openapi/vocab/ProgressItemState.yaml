@@ -4,9 +4,16 @@ go_package: lycaon/internal/progress
 go_untyped: true
 go_const_prefix: ProgressState
 description: The state of one session progress item.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/command.yaml
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/update_progress.yaml
+groups:
+  initial: A new row can start in this state.
 values:
   - id: pending
+    groups: [initial]
   - id: done
   - id: na
     go: NA
   - id: optional
+    groups: [initial]

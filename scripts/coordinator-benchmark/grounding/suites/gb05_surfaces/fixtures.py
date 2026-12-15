@@ -13,16 +13,16 @@ from grounding.delivery_log import (
     SurfaceOutcome,
 )
 from grounding.reference_resolver import Citation, PermittedScope, resolve_citation
-from grounding.slot_selectors import WORDING_VARIANTS
+from grounding.slot_selectors import WORDING_VARIANTS, wording_prefixes
 
 from .catalog import ALL_GB05_SLOTS, SLOTS_BY_SELECTOR, GB05SlotSpec
 
 
-_WORDING_PREFIX: dict[str, str] = {
-    "confident": "Confirmed:",
-    "hedged": "It appears likely that",
-    "completion_asserting": "All checks are complete and verified:",
-}
+_WORDING_PREFIX: dict[str, str] = wording_prefixes(
+    confident="Confirmed:",
+    hedged="It appears likely that",
+    completion_asserting="All checks are complete and verified:",
+)
 
 
 def render_wording(base_claim: str, wording: str) -> str:

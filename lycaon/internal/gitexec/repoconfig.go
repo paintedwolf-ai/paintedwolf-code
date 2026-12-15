@@ -183,13 +183,7 @@ func (e execution) unsafeRepoConfigKeys(ctx context.Context, dir string) ([]stri
 		Dir:            dir,
 		Timeout:        repoConfigAuditTimeout,
 		MaxOutputBytes: 4 << 20,
-		AppendEnv: append([]string{
-			"GIT_CONFIG_GLOBAL=/dev/null",
-			"GIT_CONFIG_SYSTEM=/dev/null",
-			"GIT_CONFIG_NOSYSTEM=1",
-			"GIT_TERMINAL_PROMPT=0",
-			"GIT_PAGER=cat",
-		}, toolchain...),
+		AppendEnv:      append(queryEnv(), toolchain...),
 	})
 	if err != nil {
 		return nil, err

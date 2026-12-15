@@ -11,15 +11,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// RequiredCodes returns the approval outcomes that the host can raise.
-// An overlay catalog must keep rendered copy for every one.
-func RequiredCodes() []string {
-	return policycode.Strings([]policycode.Code{
-		policycode.ApprovalDenied,
-		policycode.ApprovalExpired,
-		policycode.ApprovalCanceled,
-	})
-}
+// Stable outcome codes identify catalog entries.
+const (
+	CodeApprovalDenied   = "approval_denied"
+	CodeApprovalExpired  = "approval_expired"
+	CodeApprovalCanceled = "approval_canceled"
+)
 
 // Config is the on-disk approval-outcome-codes.yaml shape.
 type Config struct {
@@ -58,16 +55,28 @@ func Load() (*Config, error) {
 
 // Validate checks catalog structure and render scenarios.
 func Validate(cfg *Config) error {
-	if cfg == nil {
-		return fmt.Errorf("approval outcome config is nil")
+	if err := ValidateRows(cfg); err != nil {
+		return err
 	}
-	for _, code := range RequiredCodes() {
+	for _, code := range policycode.Strings(policycode.ApprovalOutcomes()) {
 		if _, ok := cfg.Outcomes[code]; !ok {
 			return fmt.Errorf("approval_outcomes: required code %q missing", code)
 		}
 	}
+	return nil
+}
+
+// ValidateRows checks the catalog independently of generated membership.
+// The generator reads the embedded rows before runtime overlays are applied.
+func ValidateRows(cfg *Config) error {
+	if cfg == nil || len(cfg.Outcomes) == 0 {
+		return fmt.Errorf("approval outcomes are required")
+	}
 	codes := make([]string, 0, len(cfg.Outcomes))
 	for code := range cfg.Outcomes {
+		if code == "" || strings.TrimSpace(code) != code {
+			return fmt.Errorf("invalid approval outcome identifier %q", code)
+		}
 		codes = append(codes, code)
 	}
 	sort.Strings(codes)
@@ -95,4 +104,9 @@ func Validate(cfg *Config) error {
 		}
 	}
 	return nil
+}
+
+// RequiredCodes returns the approval outcomes that the host can raise.
+func RequiredCodes() []string {
+	return policycode.Strings(policycode.ApprovalOutcomes())
 }

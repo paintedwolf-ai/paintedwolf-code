@@ -43,9 +43,36 @@ func AllFindingLedgerStateValues() []FindingLedgerState {
 	return append([]FindingLedgerState(nil), allFindingLedgerStateValues...)
 }
 
-// IsPresent reports whether the value is in the present group: The scanner
-// still reports the finding, so an unexpired ignore entry displaces it.
-func (v FindingLedgerState) IsPresent() bool {
+// FindingLedgerStateByStateSort returns current values in ascending rank order. Order of the ledger's state column, most actionable first.
+func FindingLedgerStateByStateSort() []FindingLedgerState {
+	return []FindingLedgerState{
+		FindingLedgerReopened,
+		FindingLedgerOpen,
+		FindingLedgerUnverified,
+		FindingLedgerNotObserved,
+		FindingLedgerIgnored,
+		FindingLedgerFixed,
+	}
+}
+
+// IsAbsent reports whether the value is in the absent group: The finding is no
+// longer reported by the latest observation.
+func (v FindingLedgerState) IsAbsent() bool {
+	switch v {
+	case FindingLedgerFixed, FindingLedgerNotObserved, FindingLedgerUnverified:
+		return true
+	}
+	return false
+}
+
+// FindingLedgerStateAbsentValues returns the absent group in vocab order.
+func FindingLedgerStateAbsentValues() []FindingLedgerState {
+	return []FindingLedgerState{FindingLedgerFixed, FindingLedgerNotObserved, FindingLedgerUnverified}
+}
+
+// IsOpen reports whether the value is in the open group: The finding is
+// currently active and needs attention.
+func (v FindingLedgerState) IsOpen() bool {
 	switch v {
 	case FindingLedgerOpen, FindingLedgerReopened:
 		return true
@@ -53,8 +80,8 @@ func (v FindingLedgerState) IsPresent() bool {
 	return false
 }
 
-// FindingLedgerStatePresentValues returns the present group in vocab order.
-func FindingLedgerStatePresentValues() []FindingLedgerState {
+// FindingLedgerStateOpenValues returns the open group in vocab order.
+func FindingLedgerStateOpenValues() []FindingLedgerState {
 	return []FindingLedgerState{FindingLedgerOpen, FindingLedgerReopened}
 }
 

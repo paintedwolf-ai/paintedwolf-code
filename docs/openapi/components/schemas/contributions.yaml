@@ -38,6 +38,8 @@ components:
       - den
       - project
       - session
+    ContributionResultTreatment:
+      $ref: contribution-result-treatment.generated.yaml#/components/schemas/ContributionResultTreatment
     ContributionActionKind:
       type: string
       enum:
@@ -204,8 +206,8 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/ContributionInteraction'
         result_treatment:
-          type: string
-          enum: [output, discard, effect, receipt]
+          x-go-type: "string"
+          $ref: '#/components/schemas/ContributionResultTreatment'
     ContributionMenu:
       x-go-generate: true
       type: object
@@ -318,7 +320,7 @@ components:
         target_required:
           type: boolean
         preset:
-          type: string
+          $ref: './editor-action-preset.generated.yaml#/components/schemas/EditorActionPreset'
     ContributionSyntaxStyle:
       x-go-generate: true
       type: object
@@ -597,8 +599,8 @@ components:
         action_kind: { x-go-type: "string", $ref: '#/components/schemas/ContributionActionKind'}
         action_ref: {type: string}
         result_treatment:
-          type: string
-          enum: [output, discard, effect, receipt]
+          x-go-type: "string"
+          $ref: '#/components/schemas/ContributionResultTreatment'
     ContributionFrameResponse:
       x-go-generate: true
       type: object

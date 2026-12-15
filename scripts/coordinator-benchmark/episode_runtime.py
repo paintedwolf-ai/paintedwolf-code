@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 import traceback
-from progress import save, timestamp
+from progress import failure_receipt, EXIT_BY_INTERRUPTION, cleanup_confirmed, save, timestamp
 from local_runtime import stop_process
 from recovery import infrastructure_recovery, recovery_delay
 
@@ -22,14 +22,14 @@ class RetainedProcessingExhausted(RuntimeError):
 
 
 def retained_retry(directory, attempt, result):
-    if result['kind'] not in {'exited', 'interrupted', 'worker_failed'}:
+    if not cleanup_confirmed(result):
         raise RuntimeError('retained processing cleanup is unconfirmed')
     path = attempt / 'disposition.json'
     if not path.exists():
         number = len(list(directory.glob('attempt-*'))) - 1
         interrupted = result['kind'] == 'interrupted'
-        save(path, {'action':'retry', 'failure':{
-            'kind':'harness', 'code':'retained_processing_interrupted' if interrupted else 'retained_processing_failed', 'retryable':True},
+        save(path, {'action':'retry', 'failure': failure_receipt(
+            'harness', 'retained_processing_interrupted' if interrupted else 'retained_processing_failed', retryable=True),
             'exit':result, 'retry_at':time.time() + recovery_delay(number)})
     recovery = infrastructure_recovery(directory)
     if recovery['exhausted']:
@@ -134,14 +134,14 @@ def command_worker(directory, guard_fd):
             save(directory / 'execution.json', {'phase': 'cleanup', 'updated_at': timestamp(),
                  'guardian_pid': os.getpid(), 'launcher_pid': process.pid,
                  'launcher_returncode': process.returncode})
-            ended = {'kind': 'interrupted' if interrupted else 'exited', 'returncode': process.returncode}
+            ended = {'kind': EXIT_BY_INTERRUPTION[interrupted], 'returncode': process.returncode}
     except Exception:
         (directory / 'worker-error.txt').write_text(traceback.format_exc())
         ended = {'kind': 'worker_failed', 'returncode': None}
     if process is not None:
         try:
             stop_process(process)
-            if ended['kind'] in {'exited', 'interrupted'}:
+            if ended['kind'] in EXIT_BY_INTERRUPTION.values():
                 ended['returncode'] = process.returncode
         except Exception:
             (directory / 'cleanup-error.txt').write_text(traceback.format_exc())

@@ -1,5 +1,6 @@
 import type { LycaonClient } from "../../api/client.ts";
-import { LycaonApiError, isApiErrorCode } from "../../api/http.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeProjectRemovalUnconfirmed } from "../../api/vocab-groups.generated.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import type {
   ProjectBackgroundProcess,
@@ -17,9 +18,7 @@ import {
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import { clientNoticeError } from "../../notices/client-notices.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
-
-/** Failures after which the removal may still have settled on the host. */
-const OUTCOME_UNKNOWN_CODES = ["internal_error", "host_fault"] as const;
+import { API_ERROR_CODE, MANAGED_FILES_STATE } from "../../api/vocab.generated.ts";
 
 /** Consecutive unanswered status reads before the outcome is reported as unconfirmed. */
 const STATUS_TRANSPORT_RETRIES = 8;
@@ -164,11 +163,11 @@ export function createProjectRemoval(options: {
     try {
       return await client.createProjectRemoval(projectId, req);
     } catch (error) {
-      if (error instanceof LycaonApiError && error.code === "project_removal_assessment_changed") {
+      if (error instanceof LycaonApiError && error.code === API_ERROR_CODE.PROJECT_REMOVAL_ASSESSMENT_CHANGED) {
         pending.delete(projectId);
         throw error;
       }
-      if (error instanceof LycaonApiError && !isApiErrorCode(error, OUTCOME_UNKNOWN_CODES)) {
+      if (error instanceof LycaonApiError && !isApiErrorCodeProjectRemovalUnconfirmed(error.code)) {
         pending.delete(projectId);
         throw error;
       }
@@ -243,7 +242,14 @@ export function createProjectRemoval(options: {
         result = await settle(client, projectId, request);
       }
       pending.delete(projectId);
-      if (["removed", "interrupted", "failed"].includes(result.cleanup_state)) {
+      const cleanupRefreshesExtensions = {
+        not_requested: false,
+        removed: true,
+        retained: false,
+        failed: true,
+        interrupted: true,
+      } as const satisfies Record<typeof result.cleanup_state, boolean>;
+      if (cleanupRefreshesExtensions[result.cleanup_state]) {
         options.extensionsChanged();
       }
       if (result.project_state === "deleted") {
@@ -253,9 +259,9 @@ export function createProjectRemoval(options: {
           options.report(error);
         }
       }
-      const managedFilesMessage = result.managed_files_state === "pending"
+      const managedFilesMessage = result.managed_files_state === MANAGED_FILES_STATE.PENDING
         ? "The project was removed. Cleanup of its managed files is pending."
-        : result.managed_files_state === "retained" && result.project_state === "deleted"
+        : result.managed_files_state === MANAGED_FILES_STATE.RETAINED && result.project_state === "deleted"
           ? "The project was removed. Its managed files could not be identified for cleanup."
           : "";
       if (result.reason || managedFilesMessage || result.project_state !== "deleted") {

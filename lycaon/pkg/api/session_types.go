@@ -7,17 +7,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/lycaon/lycaon/pkg/requestframe"
-)
-
-type SessionPosture string
-
-const (
-	SessionPostureSpec        SessionPosture = "spec"
-	SessionPostureBuild       SessionPosture = "build"
-	SessionPostureOrchestrate SessionPosture = "orchestrate"
-	SessionPostureVet         SessionPosture = "vet"
 )
 
 // IsWorkerChild reports an isolated worker session spawned from a coordinator parent.
@@ -323,6 +312,7 @@ const (
 	BlueprintCardPhaseRejected BlueprintCardPhase = "rejected"
 )
 
+
 // PromptCacheTier names the stable boundary a prompt-cache breakpoint closes.
 type PromptCacheTier string
 
@@ -335,11 +325,6 @@ const (
 	// PromptCacheTierHistory closes stable history, which grows every call.
 	PromptCacheTierHistory PromptCacheTier = "history"
 )
-
-// IsChoice reports whether the response is one of the structured-option types.
-func (t FeedbackResponseType) IsChoice() bool {
-	return t == FeedbackResponseSingleChoice || t == FeedbackResponseMultiChoice
-}
 
 // MaxMessageNavigationRefs bounds durable interaction metadata per message.
 const MaxMessageNavigationRefs = 128
@@ -467,8 +452,8 @@ type Message struct {
 	// GeneratingTokens estimates tokens for the active stream.
 	GeneratingTokens int       `json:"generating_tokens,omitempty"`
 	CreatedAt        time.Time `json:"created_at"`
-	// RequestAssembly holds transient prompt-assembly state outside HTTP and SSE.
-	RequestAssembly requestframe.State `json:"-"`
+	// ModelProjected prevents repeated data marking within one request.
+	ModelProjected bool `json:"-"`
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
 	ModelReasoning *ModelReasoning `json:"-"`
 }

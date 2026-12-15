@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -310,4 +313,83 @@ func TestTSGroupsExportEveryGroup(t *testing.T) {
 	if e.validateTSGroups() == nil {
 		t.Fatal("storage vocabulary accepted ts_groups")
 	}
+}
+
+// Mutating a real generated CHECK region in lycaon/internal/db/schema.sql is
+// refused by checkOutputs and restored byte-for-byte by regeneration.
+func TestRealSchemaGeneratedCheckDriftIsCaughtAndRestored(t *testing.T) {
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	testutil.FailErr(t, "resolve repo root", err)
+
+	vocabDir := filepath.Join(repoRoot, "docs", "openapi", "vocab")
+	enums, err := loadVocabDir(vocabDir)
+	testutil.FailErr(t, "load real vocab enums", err)
+	predicates, err := loadPredicates(filepath.Join(vocabDir, "predicates"), enums)
+	testutil.FailErr(t, "load real vocab predicates", err)
+
+	realSchemaPath := filepath.Join(repoRoot, "lycaon", "internal", "db", "schema.sql")
+	realSchema, err := os.ReadFile(realSchemaPath)
+	testutil.FailErr(t, "read real schema.sql", err)
+
+	tmpRoot := t.TempDir()
+	tmpSchemaPath := filepath.Join(tmpRoot, "lycaon", "internal", "db", "schema.sql")
+	testutil.FailErr(t, "mkdir temp schema dir", os.MkdirAll(filepath.Dir(tmpSchemaPath), 0o750))
+	testutil.FailErr(t, "write clean schema.sql copy", os.WriteFile(tmpSchemaPath, realSchema, 0o600))
+
+	cleanOutputs, err := planSQLOutputs(tmpRoot, enums, predicates)
+	testutil.FailErr(t, "plan SQL outputs on clean real schema.sql", err)
+	if len(cleanOutputs) != 1 {
+		t.Fatalf("expected 1 SQL output for schema.sql, got %d", len(cleanOutputs))
+	}
+	testutil.FailErr(t, "checkOutputs on clean real schema.sql", checkOutputs(cleanOutputs))
+
+	// Programmatically locate a real generated SQL region in schema.sql and
+	// replace its first quoted SQL literal without depending on indentation or order.
+	lines := bytes.SplitAfter(realSchema, []byte("\n"))
+	firstLiteral := regexp.MustCompile(`'[^']+'`)
+	mutated := false
+	for i := 0; i < len(lines); i++ {
+		if !sqlRegionStart.MatchString(strings.TrimRight(string(lines[i]), "\n")) {
+			continue
+		}
+		for j := i + 1; j < len(lines); j++ {
+			if sqlRegionEnd.MatchString(strings.TrimRight(string(lines[j]), "\n")) {
+				break
+			}
+			if loc := firstLiteral.FindIndex(lines[j]); loc != nil {
+				var replaced bytes.Buffer
+				replaced.Write(lines[j][:loc[0]])
+				replaced.WriteString("'__drift_member__'")
+				replaced.Write(lines[j][loc[1]:])
+				lines[j] = replaced.Bytes()
+				mutated = true
+				break
+			}
+		}
+		if mutated {
+			break
+		}
+	}
+	if !mutated {
+		t.Fatal("real schema.sql contains no generated SQL region with a quoted literal")
+	}
+	corruptedSchema := bytes.Join(lines, nil)
+	testutil.FailErr(t, "write mutated schema.sql", os.WriteFile(tmpSchemaPath, corruptedSchema, 0o600))
+
+	driftOutputs, err := planSQLOutputs(tmpRoot, enums, predicates)
+	testutil.FailErr(t, "plan SQL outputs on mutated schema.sql", err)
+	if err := checkOutputs(driftOutputs); err == nil {
+		t.Fatal("checkOutputs accepted mutated WorkerStatus generated CHECK member in real schema.sql")
+	}
+
+	// Regenerating restores the exact original schema.sql bytes and passes checkOutputs.
+	for _, out := range driftOutputs {
+		testutil.FailErr(t, "write regenerated schema.sql", os.WriteFile(out.path, out.body, 0o600))
+	}
+	restored, err := os.ReadFile(tmpSchemaPath)
+	testutil.FailErr(t, "read restored schema.sql", err)
+	if !bytes.Equal(restored, realSchema) {
+		t.Fatal("regenerated schema.sql did not restore the exact original bytes")
+	}
+	testutil.FailErr(t, "checkOutputs after regeneration", checkOutputs(driftOutputs))
 }

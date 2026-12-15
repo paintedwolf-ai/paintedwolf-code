@@ -3,7 +3,25 @@ description: Closed machine-readable error identity emitted by the private Den-s
 go_const_prefix: ApiErrorCode
 http_status: true
 groups:
+  attachment_refusal: The host refused a composer attachment before submission.
+  document_command_unsettled: The document command stays queued until replay confirms its outcome.
+  document_too_large: The document or request payload exceeded the editor size limit.
+  document_update_refusal: A document update refusal that no retry of the same update can overcome.
+  feedback_closed: A feedback submission can no longer be accepted for this choice.
+  file_changed: The file changed or disappeared since the caller read it.
+  home_prompt_refresh: Read the current launch state before retrying a first prompt.
+  home_replacement_refresh: Read the current launch state after a first prompt replacement races admission.
+  mode_upgrade_refusal: The host refused a session mode upgrade definitively.
+  project_removal_unconfirmed: The host may have removed the project despite the failed response.
   provider_transient: Transient provider availability errors eligible for benchmark retry or classification.
+  socket_resolution: Socket resolution failures translated to typed sandbox policy refusals.
+  source_interest_backoff: Back off and retry viewport interest when the source view is at capacity.
+  source_observation_missing: The command observation, its session, or its source history no longer exists.
+  source_view_moved: The paged source view moved, is preparing, or was evicted.
+  source_view_reopen: The paged source view handle is no longer valid and must be reopened.
+  stale_review: The reviewed workflow run, blueprint, or choice moved under the reviewer.
+  workflow_changed: The workflow run moved under the caller's view of it.
+  workflow_exit_stale: The workflow run already settled or moved before an exit request.
 values:
   - id: approval_capacity_exceeded
     status: 422
@@ -15,11 +33,14 @@ values:
       The host does not retain this source view, presentation, or interest handle for the
       caller (never issued, expired, released, evicted, or issued before a restart); reopen
       it with the same intent.
+    groups: [source_view_moved, source_view_reopen]
   - id: source_view_revision_changed
     status: 409
     comment: >-
       Numeric source coordinates or intent refer to an outdated revision.
+    groups: [source_view_moved]
   - id: source_view_capacity
+    groups: [source_interest_backoff]
     status: 503
     comment: >-
       Pinned source presentations exhausted the bounded retention budget.
@@ -31,6 +52,7 @@ values:
     status: 409
     comment: >-
       The source view is still preparing its first projection.
+    groups: [source_view_moved]
   - id: trust_review_changed
     status: 409
     comment: >-
@@ -55,6 +77,7 @@ values:
     status: 415
     comment: >-
       request body Content-Type is absent, malformed, or unsupported by the endpoint
+    groups: [mode_upgrade_refusal]
   - id: method_not_allowed
     status: 405
     comment: >-
@@ -67,6 +90,7 @@ values:
     status: 413
     comment: >-
       request body exceeded configured limit
+    groups: [document_too_large, document_update_refusal, mode_upgrade_refusal]
   - id: prompt_text_too_large
     status: 413
     comment: >-
@@ -184,6 +208,7 @@ values:
     comment: >-
       checkpoint resolve targeted a non-pending record
   - id: feedback_not_pending
+    groups: [feedback_closed]
     status: 409
     comment: >-
       feedback resolve targeted a non-pending phase
@@ -240,15 +265,18 @@ values:
     status: 409
     comment: >-
       choice transition when: readiness false
+    groups: [stale_review]
   - id: choice_transition_pending_input
     status: 409
     comment: >-
       choice transition blocked by pending user input latch
+    groups: [stale_review]
   - id: decision_choice_invalid
     status: 422
     comment: >-
       choice resolve had an invalid choice or selection count
   - id: not_choice_phase
+    groups: [feedback_closed]
     status: 409
     comment: >-
       choice resolve targeted a non-choice phase
@@ -329,6 +357,7 @@ values:
     comment: >-
       checkout HEAD or working-tree state changed since preview; refresh before retrying
   - id: internal_error
+    groups: [document_command_unsettled, project_removal_unconfirmed]
     status: 500
     comment: >-
       unhandled server error fallthrough
@@ -336,6 +365,7 @@ values:
     status: 400
     comment: >-
       request body is not one well-formed JSON value of the expected shape
+    groups: [document_update_refusal, mode_upgrade_refusal]
   - id: invalid_path
     status: 400
     comment: >-
@@ -344,6 +374,7 @@ values:
     status: 409
     comment: >-
       blueprint bytes changed before approval committed
+    groups: [stale_review]
   - id: idempotency_conflict
     status: 409
     comment: >-
@@ -353,16 +384,19 @@ values:
     comment: >-
       The caller has no Home start under this launch id.
   - id: home_start_conflict
+    groups: [home_replacement_refresh, home_prompt_refresh]
     status: 409
     comment: >-
       The launch id was reused with different choices, another person holds it, or a
       replacement named a stale revision or operation.
   - id: home_start_closed
+    groups: [home_prompt_refresh]
     status: 409
     comment: >-
       The Home start was stopped or retired, or its operation was replaced; it admits no
       further work.
   - id: home_start_admitted
+    groups: [home_replacement_refresh]
     status: 409
     comment: >-
       The first prompt was already admitted; a changed prompt is a follow-up turn.
@@ -415,14 +449,17 @@ values:
     status: 409
     comment: >-
       source bytes diverged during operation recovery
+    groups: [file_changed]
   - id: source_history_changed
     status: 409
     comment: >-
       undo or redo targeted a lifecycle head that is no longer current
+    groups: [file_changed]
   - id: workflow_run_not_active
     status: 409
     comment: >-
       blueprint approval targeted an inactive workflow run
+    groups: [stale_review, workflow_changed, workflow_exit_stale]
   - id: cursor_generation_expired
     status: 409
     comment: >-
@@ -436,6 +473,7 @@ values:
     comment: >-
       request body failed validation; details.field names the field when one is at fault
       and details.reason carries the host's explanation
+    groups: [document_update_refusal, mode_upgrade_refusal]
   - id: provider_catalog_unavailable
     status: 503
     recovery: provider_setup
@@ -446,6 +484,7 @@ values:
     status: 409
     comment: >-
       workflow run state transition rejected
+    groups: [stale_review]
   - id: invalid_workflow_target
     status: 400
     comment: >-
@@ -467,6 +506,7 @@ values:
     comment: >-
       command program receipt is not retained for this chat
   - id: not_found
+    groups: [source_observation_missing]
     status: 404
     comment: >-
       no route matches the request path; resources use <resource>_not_found
@@ -474,6 +514,7 @@ values:
     status: 404
     comment: >-
       filesystem path does not exist
+    groups: [file_changed]
   - id: persist_not_confirmed
     status: 403
     comment: >-
@@ -525,6 +566,7 @@ values:
     comment: >-
       blueprint approve blocked — human_approval readiness gate unmet; blueprint not
       marked approved
+    groups: [stale_review]
   - id: project_not_found
     status: 404
     comment: >-
@@ -664,22 +706,27 @@ values:
     status: 400
     comment: >-
       prompt attachment rejected by sniff/allowlist
+    groups: [attachment_refusal]
   - id: attachment_too_large
     status: 413
     comment: >-
       prompt attachment exceeded count/byte/turn caps
+    groups: [attachment_refusal]
   - id: attachment_undecodable
     status: 400
     comment: >-
       prompt attachment is an admitted video whose codec the managed browser cannot decode
+    groups: [attachment_refusal]
   - id: attachment_not_found
     status: 400
     comment: >-
       prompt attachment blob id is not in the project's upload store
+    groups: [attachment_refusal]
   - id: attachment_unavailable
     status: 503
     comment: >-
       prompt attachment storage is unavailable
+    groups: [attachment_refusal]
   - id: reference_out_of_jail
     status: 400
     comment: >-
@@ -708,6 +755,7 @@ values:
     status: 409
     comment: >-
       another file operation reserves this path
+    groups: [file_changed]
   - id: source_trash_recovery_unavailable
     status: 410
     comment: >-
@@ -720,6 +768,7 @@ values:
     status: 404
     comment: >-
       file not found under project or worker workspace roots
+    groups: [file_changed]
   - id: source_binary_denied
     status: 415
     comment: >-
@@ -748,10 +797,12 @@ values:
     status: 409
     comment: >-
       source request targeted a different physical checkout
+    groups: [file_changed, source_view_reopen]
   - id: source_write_conflict
     status: 409
     comment: >-
       in-app editor save refused because the file changed on disk since it was loaded
+    groups: [file_changed]
   - id: source_permission_change_failed
     status: 422
     comment: >-
@@ -760,6 +811,7 @@ values:
     status: 409
     comment: >-
       editor document command targeted a stale document or file revision
+    groups: [file_changed]
   - id: editor_replica_epoch
     status: 409
     comment: >-
@@ -780,6 +832,7 @@ values:
     status: 409
     comment: >-
       in-app file create refused because a file or folder already occupies that path
+    groups: [file_changed]
   - id: source_cross_root
     status: 400
     comment: >-
@@ -788,6 +841,7 @@ values:
     status: 409
     comment: >-
       delete refused because the folder still has children and recursive was not set
+    groups: [file_changed]
   - id: source_inventory_pending
     status: 409
     comment: >-
@@ -867,18 +921,18 @@ values:
     comment: >-
       model emitted an unparseable tool call as prose (SSE host_error)
   - id: provider_rate_limited
-    status: 503
     groups: [provider_transient]
+    status: 503
     comment: >-
       SSE host_error after provider HTTP 429 retry exhaustion
   - id: provider_overloaded
-    status: 503
     groups: [provider_transient]
+    status: 503
     comment: >-
       SSE host_error after provider HTTP 503/529 capacity exhaustion
   - id: provider_server_error
-    status: 502
     groups: [provider_transient]
+    status: 502
     comment: >-
       SSE host_error after a provider-side HTTP 5xx response exhausts retries
   - id: thinking_override_unavailable
@@ -890,13 +944,13 @@ values:
     comment: >-
       provider returned a terminal HTTP request rejection (SSE host_error)
   - id: provider_unreachable
-    status: 502
     groups: [provider_transient]
+    status: 502
     comment: >-
       provider request never reached the configured endpoint (SSE host_error)
   - id: provider_silent
-    status: 504
     groups: [provider_transient]
+    status: 504
     comment: >-
       provider accepted the request but sent no headers before the deadline
   - id: model_refused
@@ -1006,6 +1060,7 @@ values:
     status: 429
     comment: >-
       request rejected by rate limiter
+    groups: [source_interest_backoff, document_command_unsettled, mode_upgrade_refusal]
   - id: queue_revision_conflict
     status: 409
     comment: >-
@@ -1118,6 +1173,7 @@ values:
       the model answered its final, tool-less turn with a tool call, which the host
       did not run, so no summary was recorded (SSE host_error)
   - id: host_fault
+    groups: [document_command_unsettled, project_removal_unconfirmed]
     status: 500
     comment: >-
       the host could not record a tool call's outcome and stopped the turn (SSE
@@ -1150,6 +1206,7 @@ values:
   - id: session_mode_locked
     status: 409
     comment: A started Agent chat cannot switch to Ask.
+    groups: [mode_upgrade_refusal]
   - id: session_mode_unavailable
     status: 503
     comment: The root chat mode could not be verified.
@@ -1160,6 +1217,7 @@ values:
     status: 404
     comment: >-
       session id not found
+    groups: [source_observation_missing, mode_upgrade_refusal]
   - id: session_not_pinned
     status: 409
     comment: >-
@@ -1184,10 +1242,12 @@ values:
     status: 401
     comment: >-
       bearer token missing or invalid
+    groups: [document_command_unsettled, mode_upgrade_refusal]
   - id: forbidden
     status: 403
     comment: >-
       the authenticated person does not hold the authority the operation requires
+    groups: [mode_upgrade_refusal]
   - id: worker_not_found
     status: 404
     comment: >-
@@ -1197,6 +1257,7 @@ values:
     comment: >-
       worker cancel targeted a terminal job
   - id: decision_not_pending
+    groups: [feedback_closed]
     status: 409
     comment: >-
       no pending needs_decision for the worker job
@@ -1204,14 +1265,17 @@ values:
     status: 409
     comment: >-
       cannot start workflow while another is active
+    groups: [workflow_changed]
   - id: workflow_revision_conflict
     status: 409
     comment: >-
       workflow command targeted a stale run revision
+    groups: [stale_review, workflow_changed, workflow_exit_stale]
   - id: workflow_replacement_target_required
     status: 409
     comment: >-
       catalog replacement did not identify the reviewed active lineage
+    groups: [workflow_changed]
   - id: workflow_start_requires_human_approval
     status: 403
     comment: >-
@@ -1289,14 +1353,17 @@ values:
     status: 413
     comment: >-
       source text exceeds the supported comparison size
+    groups: [document_too_large, document_update_refusal]
   - id: source_content_too_large
     status: 413
     comment: >-
       source content exceeds the editor's open and save cap
+    groups: [document_too_large, document_update_refusal]
   - id: source_version_changed
     status: 409
     comment: >-
       the file or retained edit changed after it was opened; reload it
+    groups: [file_changed]
   - id: source_path_ambiguous
     status: 409
     comment: >-
@@ -1350,26 +1417,32 @@ values:
     comment: >-
       pricing source or cost tracking is disabled
   - id: sandbox_socket_path_invalid
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path is not an absolute, clean path
   - id: sandbox_socket_path_not_found
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path does not exist
   - id: sandbox_socket_path_not_socket
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path is not a Unix socket
   - id: sandbox_socket_path_refused
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path could not be inspected
   - id: sandbox_socket_path_limit
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant exceeded the socket path limit
   - id: sandbox_socket_path_changed
+    groups: [socket_resolution]
     status: 400
     comment: >-
       socket grant path changed identity while it was resolved
@@ -1389,6 +1462,7 @@ values:
     status: 404
     comment: >-
       source history, presentation, or baseline pin not found
+    groups: [source_observation_missing, file_changed]
   - id: source_presentation_not_found
     status: 404
     comment: >-
@@ -1405,6 +1479,7 @@ values:
     status: 404
     comment: >-
       source version not found
+    groups: [file_changed]
   - id: source_commit_not_found
     status: 404
     comment: >-
@@ -1413,6 +1488,7 @@ values:
     status: 404
     comment: >-
       logical source file id not found
+    groups: [file_changed]
   - id: git_movement_not_found
     status: 404
     comment: >-
@@ -1421,6 +1497,7 @@ values:
     status: 404
     comment: >-
       editor document id not found
+    groups: [document_update_refusal]
   - id: file_operation_not_found
     status: 404
     comment: >-

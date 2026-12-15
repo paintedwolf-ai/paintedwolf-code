@@ -34,20 +34,35 @@ func main() {
 	}
 }
 
+func stockOutcomes() (*approvaloutcome.Config, error) {
+	data, err := config.ReadEmbedded(config.ApprovalOutcomeCodes)
+	if err != nil {
+		return nil, err
+	}
+	var cfg approvaloutcome.Config
+	if err := config.DecodeYAML(data, &cfg); err != nil {
+		return nil, err
+	}
+	if err := approvaloutcome.ValidateRows(&cfg); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
 func run(root string, check bool) error {
 	registry, err := os.ReadFile(filepath.Join(root, "..", "schemas", "guidance_registry.json")) // #nosec G304 -- repo path
 	if err != nil {
 		return err
 	}
-	outcomes, err := approvaloutcome.Load()
+	outcomes, err := stockOutcomes()
 	if err != nil {
 		return err
 	}
-	vocabulary, err := policycode.LoadVocabulary()
+	vocabulary, err := policycode.LoadEmbeddedVocabulary()
 	if err != nil {
 		return err
 	}
-	retired, err := config.Read(config.RetiredPolicyCodes)
+	retired, err := config.ReadEmbedded(config.RetiredPolicyCodes)
 	if err != nil {
 		return err
 	}
@@ -125,6 +140,7 @@ func retiredCodes(raw []byte, live []declared) ([]declared, error) {
 type declared struct {
 	id, ident  string
 	visibility api.ToolResultUiVisibility
+	approval   bool
 }
 
 // declaredCodes reads every registry row and approval outcome.
@@ -151,9 +167,9 @@ func declaredCodes(registry []byte, outcomes *approvaloutcome.Config, vocabulary
 		out = append(out, declared{id: id, visibility: visibility})
 	}
 	for id, row := range outcomes.Outcomes {
-		out = append(out, declared{id: id, visibility: row.UIVisibility})
+		out = append(out, declared{id: id, visibility: row.UIVisibility, approval: true})
 	}
-	reserved := map[string]bool{"Code": true, "Resolve": true, "Strings": true, "LoadVocabulary": true, "Vocabulary": true, "VocabularyValue": true, "Metadata": true}
+	reserved := map[string]bool{"ApprovalOutcomes": true, "Code": true, "Resolve": true, "Strings": true, "LoadVocabulary": true, "Vocabulary": true, "VocabularyValue": true, "Metadata": true}
 	idents := map[string]string{}
 	for i := range out {
 		ident := identFor(out[i].id)
@@ -195,7 +211,15 @@ func renderNamed(codes []declared) ([]byte, error) {
 	for _, c := range codes {
 		fmt.Fprintf(&b, "\t%s = Code{%s, %s}\n", c.ident, strconv.Quote(c.id), visibilityIdent(c.visibility))
 	}
-	b.WriteString(")\n")
+	b.WriteString(")\n\n")
+	b.WriteString("// ApprovalOutcomes returns the outcomes declared by the stock approval catalog.\n")
+	b.WriteString("func ApprovalOutcomes() []Code {\nreturn []Code{\n")
+	for _, c := range codes {
+		if c.approval {
+			fmt.Fprintf(&b, "%s,\n", c.ident)
+		}
+	}
+	b.WriteString("}\n}\n")
 	return format.Source(b.Bytes())
 }
 

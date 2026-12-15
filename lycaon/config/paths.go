@@ -43,6 +43,7 @@ const (
 
 	// Platform host shells — operator YAML each subsystem reads by a fixed path.
 	Providers           = PlatformHost + "/providers.yaml"
+	ProviderKinds       = PlatformHost + "/provider-kinds.yaml"
 	CredentialStoreRead = PlatformHost + "/credential-store-read.yaml"
 	PricingSources      = PlatformHost + "/pricing-sources.yaml"
 	ModelPolicy         = PlatformHost + "/model-policy.yaml"
@@ -114,9 +115,9 @@ const (
 	// SecretOCRConfusions lists character equivalence classes tolerated when
 	// screening OCR-recognized text for secrets.
 	SecretOCRConfusions = SecurityHost + "/secret-ocr-confusions.yaml"
-	// SecretURLParameters names the URL query parameters whose values are
-	// credentials.
-	SecretURLParameters = SecurityHost + "/secret-url-parameters.yaml"
+	// CredentialNames names the fields and URL query parameters whose values
+	// are credentials.
+	CredentialNames = SecurityHost + "/credential-names.yaml"
 	// PrivateGitConfig is the allowlist of source config keys a worker's
 	// private Git repository keeps.
 	PrivateGitConfig = SecurityHost + "/private-git-config.yaml"
@@ -151,6 +152,7 @@ const (
 
 	// Runtime, non-scanner.
 	ModelRoleExclusions  Rel = "runtime/model-role-exclusions.yaml"
+	ModelFeedExclusions  Rel = "runtime/model-feed-exclusions.yaml"
 	SearchGrammar        Rel = "runtime/search/grammar.json"
 	StorageDensity       Rel = "runtime/storage/density.yaml"
 	StorageDebug         Rel = "runtime/storage/debug.yaml"
@@ -187,6 +189,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	EvidenceKinds:       {},
 	PlatformFlows + "/" + WorkflowRegistryFile: {},
 	Providers:                {},
+	ProviderKinds:            {},
 	PricingSources:           {},
 	ModelPolicy:              {},
 	Compaction:               {},
@@ -234,7 +237,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	PackageRegistries:        {},
 	SecretPlaceholders:       {},
 	SecretOCRConfusions:      {},
-	SecretURLParameters:      {},
+	CredentialNames:          {},
 	PrivateGitConfig:         {},
 	WebResearchProviders:     {},
 	WebResearchLimits:        {},

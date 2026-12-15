@@ -502,3 +502,40 @@ func wasmInfiniteLoopModule() []byte {
 	mod = append(mod, wasmSection(10, code)...)
 	return mod
 }
+
+func TestWASIImportAuthority(t *testing.T) {
+	policy := DefaultWASIImportPolicy()
+	if len(policy) == 0 {
+		t.Fatal("missing WASI policy")
+	}
+	for _, spec := range policy {
+		for _, other := range []WasmImportSpec{
+			{Module: "env", Name: spec.Name, Kind: spec.Kind},
+			{Module: spec.Module, Name: spec.Name, Kind: "memory"},
+			{Module: spec.Module, Name: spec.Name + "_unknown", Kind: spec.Kind},
+		} {
+			report := AuditObservedImports([]WasmImportSpec{other}, policy)
+			if report.Passed || len(report.Undeclared) != 1 || report.Observed[0].Authority != "none" {
+				t.Fatalf("changed import identity received authority: %+v", report)
+			}
+		}
+	}
+
+	var groups [][]string
+	testutil.FailErr(t, "read policy", json.Unmarshal([]byte(wasiImports), &groups))
+	for i, group := range groups {
+		for _, replacement := range [][][]string{
+			nil, {group, group}, {group[:1]}, {nil},
+			{append(slices.Clone(group), group[1])},
+			{append(slices.Clone(group), groups[(i+1)%len(groups)][1])},
+			{append(slices.Clone(group), "bad name")},
+			{append([]string{"unknown"}, group[1:]...)},
+		} {
+			data, err := json.Marshal(slices.Concat(groups[:i], replacement, groups[i+1:]))
+			testutil.FailErr(t, "marshal policy", err)
+			if specs, err := parseWASIImports(string(data)); err == nil || len(specs) != 0 {
+				t.Fatalf("broken policy granted authority replacing %s with %v: %+v", group[0], replacement, specs)
+			}
+		}
+	}
+}

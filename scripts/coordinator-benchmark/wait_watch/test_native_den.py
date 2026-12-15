@@ -30,7 +30,7 @@ class NativeDenReceiptTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory(prefix="wait watch receipt ")
         self.addCleanup(scratch.cleanup)
-        self.out = Path(scratch.name)
+        self.out = Path(scratch.name).resolve(strict=True)
         self.desktop = [Accessible("application", "dev.paintedwolf.code",
                                    [Accessible("panel", "Startup")])]
         self.atspi = SimpleNamespace(Registry=SimpleNamespace(getDesktop=lambda _: self.desktop))

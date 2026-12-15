@@ -54,9 +54,6 @@ const (
 	appStateDirName = "app-state-v1"
 )
 
-// sqliteJournalSuffixes name the files SQLite keeps beside a database.
-var sqliteJournalSuffixes = []string{"-wal", "-shm", "-journal"}
-
 var configRootRegistry = []ConfigRootEntry{
 	// Durable files
 	{Name: storeFileName + db.IntegrityFailureSuffix, IsDir: false, Class: ClassArchiveExcluded, StoreCoupled: true, IncludeInDiagnostics: true, Reason: "confirmed corruption bound to the physical store; excluded from restored history, included in diagnostics because it holds only the host-written diagnosis and a file identity"},
@@ -171,7 +168,7 @@ func entryNames(match func(ConfigRootEntry) bool) []string {
 // isStoreFile reports the database, journals, and quarantine that db.RemoveStore owns.
 func isStoreFile(name string) bool {
 	rest, ok := strings.CutPrefix(name, storeFileName)
-	return ok && (rest == "" || rest == db.IntegrityFailureSuffix || slices.Contains(sqliteJournalSuffixes, rest))
+	return ok && (rest == "" || rest == db.IntegrityFailureSuffix || slices.Contains(enginepaths.SQLiteSidecarSuffixes(), rest))
 }
 
 // IsDiagnosticsAllowed reports whether a config-root file may enter a diagnostics bundle.

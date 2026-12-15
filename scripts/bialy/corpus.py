@@ -23,10 +23,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "coordinator-benchmark"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(ROOT / "scripts"))
 from artifact_paths import build_dir  # noqa: E402
-import vocab_catalog  # noqa: E402
+import decision_head_contract  # noqa: E402
 
 
 def decide_dir():
@@ -38,7 +38,7 @@ DEFAULT_PATH = decide_dir() / "corpus.json"
 
 SCHEMA = "pw-decide-corpus/3"
 
-KINDS = vocab_catalog.decision_kind_names()
+KINDS = decision_head_contract.turn_kind_names()
 
 
 class Corpus:

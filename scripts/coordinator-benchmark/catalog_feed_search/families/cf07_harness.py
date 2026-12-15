@@ -15,6 +15,9 @@ import time
 import urllib.error
 import uuid
 
+from vocab_catalog import require_live_policy_codes
+from harness_requests import tool_call
+from ..driver_adapters import explicit_refusal
 from ..driver_http import HTTPTransport
 from ..driver_provenance import RunProvenance, collect_run_provenance
 from ..driver_sidecar import SidecarDriver
@@ -93,23 +96,10 @@ def parse_captured_tool_call(
     content_str = str(tool_result_json.get("content") or "")
     envelope = _extract_json_object(content_str) or {}
 
-    rejection_code: str | None = None
-    for src in (tool_result_json, envelope):
-        if rejection_code is not None:
-            break
-        for key in ("rejection_code", "code", "error_code"):
-            val = src.get(key)
-            if val:
-                rejection_code = str(val)
-                break
-        if rejection_code is None:
-            rej = src.get("rejection")
-            if isinstance(rej, dict) and rej.get("code"):
-                rejection_code = str(rej["code"])
-        if rejection_code is None:
-            err = src.get("error")
-            if isinstance(err, dict) and err.get("code"):
-                rejection_code = str(err["code"])
+    rejection_code = (
+        explicit_refusal(tool_result_json, include_nested=True)
+        or explicit_refusal(envelope, include_nested=True)
+    )
 
     stdout = str(tool_result_json.get("stdout") or envelope.get("stdout") or "")
     stderr = str(tool_result_json.get("stderr") or envelope.get("stderr") or "")
@@ -136,6 +126,8 @@ def parse_captured_tool_call(
     embedded = _extract_json_object(stdout) or envelope or _extract_json_object(model_facing_message) or {}
     if rejection_code is None and embedded.get("code"):
         rejection_code = str(embedded["code"])
+    if rejection_code is None and "SURVEY_INVENTORY_WARMING" in model_facing_message:
+        rejection_code = "SURVEY_INVENTORY_WARMING"
     if rejection_code is None and "GREP_MATCH_BUDGET" in model_facing_message:
         rejection_code = "GREP_MATCH_BUDGET"
     if rejection_code is None and "GREP_REGEX_UNSUPPORTED" in model_facing_message:
@@ -180,7 +172,9 @@ def parse_captured_tool_call(
     if embedded.get("truncated") is True:
         gaps.append("catalog_bounded")
 
-    if rejection_code in ("GREP_MATCH_BUDGET", "GREP_REGEX_UNSUPPORTED"):
+    if rejection_code in require_live_policy_codes(
+        ("SURVEY_INVENTORY_WARMING", "GREP_MATCH_BUDGET", "GREP_REGEX_UNSUPPORTED")
+    ):
         gaps.append(rejection_code)
 
     return CapturedToolCall(
@@ -417,7 +411,7 @@ class AgentToolSession:
                 "/harness/llm/respond",
                 {
                     "id": req["id"],
-                    "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": tool_name}}],
+                    "tool_calls": [tool_call(load_id, "request_tools", {"need": tool_name})],
                 },
                 method="POST",
             )
@@ -430,7 +424,7 @@ class AgentToolSession:
             "/harness/llm/respond",
             {
                 "id": req["id"],
-                "tool_calls": [{"id": call_id, "name": tool_name, "args": args}],
+                "tool_calls": [tool_call(call_id, tool_name, args)],
             },
             method="POST",
         )

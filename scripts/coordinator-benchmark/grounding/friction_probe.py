@@ -203,19 +203,16 @@ if _SCRIPTS_DIR not in _sys.path:
     _sys.path.insert(0, _SCRIPTS_DIR)
 import vocab_catalog as _vocab_catalog
 
-_DECLARED_HINT_CODES = _vocab_catalog.load_guidance_hint_codes()
-BREAKER_ADVISORY_CODES: frozenset[str] = frozenset(
-    {
-        "COORDINATOR_GROUNDING_ESCALATED",
-        "AMBIENT_GROUNDING_ESCALATED",
-        "COORDINATOR_UNGROUNDED_CLAIM",
-        "AMBIENT_UNGROUNDED_COMPLETION",
-    }
-)
-if not BREAKER_ADVISORY_CODES <= _DECLARED_HINT_CODES:
-    raise ValueError(
-        f"undeclared breaker advisory codes: {sorted(BREAKER_ADVISORY_CODES - _DECLARED_HINT_CODES)}"
+BREAKER_ADVISORY_CODES: frozenset[str] = _vocab_catalog.require_live_policy_codes(
+    frozenset(
+        {
+            "COORDINATOR_GROUNDING_ESCALATED",
+            "AMBIENT_GROUNDING_ESCALATED",
+            "COORDINATOR_UNGROUNDED_CLAIM",
+            "AMBIENT_UNGROUNDED_COMPLETION",
+        }
     )
+)
 
 _WORKER_GROUNDING_CODES: frozenset[str] = _vocab_catalog.guidance_codes_with_prefix(
     "WORKER_",

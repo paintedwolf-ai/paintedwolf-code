@@ -42,7 +42,7 @@ schema:
     level:
       type: string
       # Pinned to api.AllFindingLevelValues() by the catalog-load/scan-tool-catalog-enums-match-the-wire invariant.
-      enum: [critical, high, medium, low, info, unknown]
+      enum: [critical, high, medium, low, info, unknown]  # codegen:FindingLevel
       description: Return only findings at this severity level.
     offset:
       type: integer

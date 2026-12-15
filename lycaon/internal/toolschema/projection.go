@@ -6,10 +6,11 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/wireschema"
 )
 
 // Function parameter roots exclude relational constraints.
-var functionParametersRootForbiddenKeys = []string{"oneOf", "anyOf", "allOf", "enum", "const", "not"}
+var functionParametersRootForbiddenKeys = append(wireschema.Combinators(), "enum", "const", "not")
 
 // FunctionParametersRootForbiddenKeys returns the keys a function-parameters
 // root must not carry.
@@ -171,7 +172,7 @@ func findFieldSchemas(node map[string]any, prefix, target string, depth int) []m
 	} else if items, ok := node["items"].(map[string]any); ok {
 		out = append(out, findFieldSchemas(items, prefix, target, depth+1)...)
 	}
-	for _, key := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, key := range wireschema.Combinators() {
 		if branches, ok := node[key].([]any); ok {
 			for _, raw := range branches {
 				if branch, ok := raw.(map[string]any); ok {
@@ -240,7 +241,7 @@ func projectSchemaNode(schema map[string]any) map[string]any {
 			out["additionalProperties"] = projectSchemaNode(additional)
 		}
 	}
-	for _, combinator := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, combinator := range wireschema.Combinators() {
 		if trimmed, ok := projectSchemaBranches(combinator, schema[combinator]); ok {
 			out[combinator] = trimmed
 		}
@@ -293,7 +294,7 @@ func schemaTypeValue(schema map[string]any) (any, bool) {
 }
 
 func hasSchemaCombinator(schema map[string]any) bool {
-	for _, key := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, key := range wireschema.Combinators() {
 		if items, ok := schema[key].([]any); ok && len(items) > 0 {
 			return true
 		}

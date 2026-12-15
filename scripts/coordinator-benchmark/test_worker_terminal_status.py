@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import pathlib
 import sqlite3
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 BENCH_DIR = pathlib.Path(__file__).resolve().parent
@@ -25,14 +27,23 @@ import recovery
 import report
 import sampling
 import scheduler
+import smoke_workers
 from grounding.friction_probe import probe_store_db, probe_worker_report_refusals
-from wea import fixtures_net, replay, tb08_confinement
+from wea import fixtures_net, observers, replay, tb08_confinement
 from wait_watch import suite_ww06
 from catalog_feed_search import driver_adapters
 from catalog_feed_search.families import cf09_presentation
 
 
 class WorkerTerminalStatusTests(unittest.TestCase):
+    def observe_child(self, app, job):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "store.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE worker_jobs(id TEXT, child_session_id TEXT, status TEXT, error TEXT, failure_json TEXT)")
+                db.execute("INSERT INTO worker_jobs VALUES(:id, :child_session_id, :status, '', '')", job)
+            return observers.wait_child_session(app, path, job["id"], "root")
+
     def test_every_declared_worker_status_in_resolved_and_scripted_checks(self) -> None:
         all_statuses = vocab_catalog.load_wire_enum("WorkerStatus")
         terminal = vocab_catalog.worker_terminal_statuses()
@@ -62,6 +73,23 @@ class WorkerTerminalStatusTests(unittest.TestCase):
                 resolved = next(c for c in checks if c["id"] == "resolved-worker-jobs")
                 self.assertEqual(resolved["passed"], status in terminal)
 
+                # Only a terminal job or a held question should stop polling.
+                app = SimpleNamespace(wait_for=lambda observe, label, session: observe())
+                with patch.object(smoke_workers, "job_row", return_value=job):
+                    observed = smoke_workers.settled(app, "root", job["id"], {status})
+                    if status in terminal or status == "held":
+                        self.assertIs(observed, job)
+                        with self.assertRaises(RuntimeError):
+                            smoke_workers.settled(app, "root", job["id"], set())
+                    else:
+                        self.assertIsNone(observed)
+
+                if status in terminal and status != "complete":
+                    with self.assertRaises(RuntimeError):
+                        self.observe_child(app, job)
+                else:
+                    self.assertEqual(self.observe_child(app, job), job["child_session_id"])
+
                 # Scripted worker receipt exemption: only declared 'canceled' is exempt when no receipt exists.
                 with tempfile.TemporaryDirectory() as tmp:
                     capture = pathlib.Path(tmp)
@@ -79,6 +107,7 @@ class WorkerTerminalStatusTests(unittest.TestCase):
                         self.assertEqual(errs, [job["id"]])
 
     def test_cancelled_misspelling_is_rejected_as_unresolved(self) -> None:
+        app = SimpleNamespace(wait_for=lambda observe, label, session: observe())
         job = {
             "id": "job-typo",
             "child_session_id": "child-typo",
@@ -87,6 +116,8 @@ class WorkerTerminalStatusTests(unittest.TestCase):
             "merge_status": "",
             "paths": [],
         }
+        with self.assertRaises(ValueError):
+            self.observe_child(app, job)
         facts = {"sessions": [{"id": "root", "messages": []}], "effects": [], "jobs": [job]}
         with patch.object(ledger, "read", return_value=facts), patch.object(
             ledger, "jobs", return_value=[job]

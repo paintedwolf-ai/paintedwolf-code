@@ -79,7 +79,7 @@ func (a CaptureAction) kind() string {
 }
 
 func runAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMessage, error) {
-	if !effectSteps[act.kind()] {
+	if !stepKinds[act.kind()].sendsInput {
 		res, err := dispatchAction(page, drive, act)
 		if err != nil {
 			return res, err
@@ -120,7 +120,7 @@ func dispatchAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.R
 	case "route":
 		return routeAction(drive, act)
 	case "wait_for":
-		return driverCall(page, "waitFor", withTimeout(map[string]any{"selector": act.Selector, "text": act.Text, "gone": act.Gone}, act.TimeoutMS))
+		return driverCall(page, "waitFor", withTimeout(act.waitForArgs(), act.TimeoutMS))
 	case "wait":
 		return waitAction(page, act)
 	default:
@@ -128,16 +128,8 @@ func dispatchAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.R
 	}
 }
 
-// stepTimeoutMS is the deadline the host gives a step's driver call; zero
-// for a step that waits on no target.
-func stepTimeoutMS(kind string) int {
-	switch kind {
-	case "wait_for":
-		return waitForTimeoutMS
-	case "click", "hover", "drag", "scroll", "fill", "type", "select":
-		return targetTimeoutMS
-	}
-	return 0
+func (act CaptureAction) waitForArgs() map[string]any {
+	return map[string]any{"selector": act.Selector, "text": act.Text, "gone": act.Gone}
 }
 
 func withTimeout(opts map[string]any, timeoutMS int) map[string]any {

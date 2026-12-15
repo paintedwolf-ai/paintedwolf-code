@@ -32,16 +32,7 @@ const (
 	CoreAnchorModelToolResult = "model.tool_result"
 )
 
-var coreAnchors = []string{
-	CoreAnchorToolPreInvoke,
-	CoreAnchorToolHandler,
-	CoreAnchorToolPostInvoke,
-	CoreAnchorAgentPostTurn,
-	CoreAnchorAgentFinalize,
-	CoreAnchorModelInput,
-	CoreAnchorModelOutput,
-	CoreAnchorModelToolResult,
-}
+var coreAnchors = oarcore.CoreAnchors()
 
 // IsCoreAnchor reports whether id is one of the eight core anchor ids.
 func IsCoreAnchor(id string) bool {

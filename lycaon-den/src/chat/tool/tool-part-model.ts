@@ -14,12 +14,18 @@ import type {
   ToolProcessHandle,
   ToolCompletion,
   InvocationReceipt,
+  CommandActivityState,
   CommandProgramReceipt,
   VerdictOutcome,
   HostSecretRedactionMeta,
   ToolFeedback,
   ToolResultOutcome,
 } from "../../api/types.ts";
+import {
+  isCommandProgramStateActive,
+  isCommandProgramStateUnsuccessful,
+  isMessageOriginExternallyAuthored,
+} from "../../api/vocab-groups.generated.ts";
 import {
   REDACTION_FIELD_TOOL_RESULT_ARGS,
   toolCallArgsRedactionField,
@@ -28,14 +34,19 @@ import {
 import { formatBackgroundTerminationReason } from "../../project/background-termination-reason.ts";
 import { resolveChickletTitle } from "./tool-chicklet-titles.ts";
 import { skillReadResource, skillResourceTitle } from "../skill/skill-read.ts";
-import { TOOL_CARD_KINDS } from "./tool-presentation.generated.ts";
-import { MESSAGE_ORIGIN_EXTERNALLY_AUTHORED } from "../../api/message-origin.generated.ts";
-import { presentedToolName } from "./presented-tool-name.ts";
+import {
+  STATUS_FROM_ACTION_TOOLS,
+  TOOL_CARD_KINDS,
+  type ToolCardKind,
+  TOOL_CARD_KIND,
+} from "./tool-presentation.generated.ts";
+import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import {
   getBackgroundProcessSnapshot,
   type BackgroundProcessSnapshot,
   hasHydratedBackgroundProcesses,
 } from "./background-process-store.ts";
+import { ACTION_FACT_KIND, BACKGROUND_PROCESS_TERMINATION_REASON, INVOCATION_STATUS } from "../../api/vocab.generated.ts";
 
 /** Stable transcript row identity. */
 export function toolPartStableId(
@@ -46,14 +57,15 @@ export function toolPartStableId(
 }
 
 /** Host-native tool card view. */
-export type ToolPartKind =
-  | "read"
-  | "write"
-  | "command"
-  | "skill"
-  | "generic";
+export type ToolPartKind = ToolCardKind;
 
 export type ToolPartStatus = "running" | "completed" | "error";
+
+const TOOL_RESULT_OUTCOME_IS_ERROR = {
+  completed: false,
+  rejected: true,
+  error: true,
+} as const satisfies Record<ToolResultOutcome, boolean>;
 
 export interface ToolPartView {
   /** Assistant-row and tool-call identity. */
@@ -121,18 +133,12 @@ export interface ToolPartView {
   foldMembers?: ToolPartView[];
 }
 
-const TOOL_PART_KINDS = new Set<string>([
-  "read",
-  "write",
-  "command",
-  "skill",
-  "generic",
-]);
+const STATUS_FROM_ACTION_TOOL_SET = new Set<string>(STATUS_FROM_ACTION_TOOLS);
 
 /** Host-declared card rendering family. */
 export function classifyToolKind(toolName: string): ToolPartKind {
-  const kind = TOOL_CARD_KINDS[presentedToolName(toolName)];
-  return kind && TOOL_PART_KINDS.has(kind) ? (kind as ToolPartKind) : "generic";
+  const kind = catalogOwn(TOOL_CARD_KINDS, presentedToolName(toolName));
+  return kind === undefined ? TOOL_CARD_KIND.GENERIC : kind;
 }
 
 function toolOutputText(msg?: Message): string | null {
@@ -158,35 +164,47 @@ function statusFromToolResult(
   output: string | null,
 ): ToolPartStatus {
   const invocation = resultMsg?.tool_result?.invocation;
-  if (invocation?.status === "running") return "running";
+  if (invocation?.status === INVOCATION_STATUS.RUNNING) return "running";
   if (
-    invocation?.status === "rejected" ||
-    invocation?.status === "error" ||
-    invocation?.status === "interrupted"
+    invocation?.status === INVOCATION_STATUS.REJECTED ||
+    invocation?.status === INVOCATION_STATUS.ERROR ||
+    invocation?.status === INVOCATION_STATUS.INTERRUPTED
   ) return "error";
-  if (invocation?.status === "completed") {
+  if (invocation?.status === INVOCATION_STATUS.COMPLETED) {
     return withHandle(resultMsg?.tool_result?.process)?.running
       ? "running"
       : "completed";
   }
   const program = resultMsg?.tool_result?.command_program;
   if (program) {
-    if (program.state === "running" || program.state === "waiting") return "running";
-    if (program.state !== "completed") return "error";
+    if (isCommandProgramStateActive(program.state)) return "running";
+    if (isCommandProgramStateUnsuccessful(program.state)) return "error";
     return withHandle(resultMsg?.tool_result?.process)?.running ? "running" : "completed";
   }
   if (!output && !resultMsg?.tool_result?.content_ref) return "running";
   const outcome = resultMsg?.tool_result?.outcome;
-  if (outcome === "rejected" || outcome === "error") return "error";
+  if (outcome && TOOL_RESULT_OUTCOME_IS_ERROR[outcome]) return "error";
   // A live handle is not completion.
   if (withHandle(resultMsg?.tool_result?.process)?.running) return "running";
   return "completed";
 }
 
+const BACKGROUND_PROCESS_ERROR_ACTIVITY_STATE = {
+  running: false,
+  waiting: false,
+  completed: false,
+  refused: true,
+  failed: true,
+  interrupted: false,
+  unknown: false,
+} as const satisfies Record<CommandActivityState, boolean>;
+
 function processDisplayStatus(snapshot: BackgroundProcessSnapshot): ToolPartStatus {
   if (snapshot.running) return "running";
   const state = snapshot.activity?.state;
-  return state === "failed" || state === "refused" || snapshot.terminationReason === "timed_out" ? "error" : "completed";
+  return (state !== undefined && BACKGROUND_PROCESS_ERROR_ACTIVITY_STATE[state]) || snapshot.terminationReason === BACKGROUND_PROCESS_TERMINATION_REASON.TIMED_OUT
+    ? "error"
+    : "completed";
 }
 
 /** Resolves status against the live process mirror. */
@@ -265,7 +283,7 @@ export function toolPartFromCall(
   const output = toolOutputText(resultMsg);
   const resultAction = resultMsg?.tool_result?.action;
   const status =
-    call.name === "python" && resultAction
+    STATUS_FROM_ACTION_TOOL_SET.has(presentedToolName(call.name)) && resultAction
       ? descriptorPartStatus(resultAction)
       : statusFromToolResult(resultMsg, output);
   const jobId = resultMsg?.tool_result?.dispatch?.worker_id?.trim();
@@ -294,7 +312,7 @@ export function toolPartFromCall(
     fileEditsOmitted: resultMsg?.tool_result?.file_edits_omitted ?? 0,
     visual: resultMsg?.tool_result?.visual ?? null,
     externalAccess: resultMsg?.tool_result?.external_access ?? null,
-    externallyAuthored: MESSAGE_ORIGIN_EXTERNALLY_AUTHORED.has(resultMsg?.origin ?? ""),
+    externallyAuthored: isMessageOriginExternallyAuthored(resultMsg?.origin),
     // Result-row provenance identifies host redaction.
     redaction: resultMsg?.host_secret_redaction ?? null,
     argsRedaction: argsRedactionFor(resultMsg, assistantCall),
@@ -304,7 +322,7 @@ export function toolPartFromCall(
     process: resultMsg?.tool_result?.process ?? null,
     invocation: resultMsg?.tool_result?.invocation ?? null,
     commandProgram: resultMsg?.tool_result?.command_program ?? null,
-    sourceObservation: resultMsg?.tool_result?.card_facts?.find((fact) => fact.kind === "source_observation"),
+    sourceObservation: resultMsg?.tool_result?.card_facts?.find((fact) => fact.kind === ACTION_FACT_KIND.SOURCE_OBSERVATION),
     verdict: resultMsg?.tool_result?.verdict ?? null,
     outcome: resultMsg?.tool_result?.outcome,
     codes: resultMsg?.tool_result?.codes,
@@ -330,12 +348,12 @@ function commandActivityOutcome(part: ToolPartView, activity: CommandActivityVie
   const job = activity.fact.job_handle;
   const snapshot = job && sessionId ? getBackgroundProcessSnapshot(sessionId, job) : undefined;
   if (snapshot?.running) return "Running";
-  if (snapshot?.terminationReason && snapshot.terminationReason !== "exited") return formatBackgroundTerminationReason(snapshot.terminationReason);
+  if (snapshot?.terminationReason && snapshot.terminationReason !== BACKGROUND_PROCESS_TERMINATION_REASON.EXITED) return formatBackgroundTerminationReason(snapshot.terminationReason);
   if (snapshot?.activity) return snapshot.activity.outcome;
   if (part.process && part.status !== "error") {
     const process = sessionId ? getBackgroundProcessSnapshot(sessionId, part.process.handle) : undefined;
     if (toolPartDisplayStatus(part, sessionId) === "running") return "Running";
-    if (process?.terminationReason && process.terminationReason !== "exited") return formatBackgroundTerminationReason(process.terminationReason);
+    if (process?.terminationReason && process.terminationReason !== BACKGROUND_PROCESS_TERMINATION_REASON.EXITED) return formatBackgroundTerminationReason(process.terminationReason);
     if (process?.activity) return process.activity.outcome;
     return "Completed";
   }
@@ -384,11 +402,7 @@ export function isLoopbackTarget(args?: Record<string, unknown>): boolean {
       host.startsWith("127.")
     );
   } catch {
-    const lower = rawUrl.toLowerCase();
-    return (
-      lower.includes("localhost") ||
-      lower.includes("127.0.0.1") ||
-      lower.includes("::1")
-    );
+    // An address that does not parse names no host, so it is not called local.
+    return false;
   }
 }
