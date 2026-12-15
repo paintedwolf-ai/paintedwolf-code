@@ -161,7 +161,7 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	if hint == "" {
 		hint = strings.TrimSpace(filenameHint)
 	}
-	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar)
+	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar, repomap.NavigationFacts)
 	if tree != nil {
 		defer tree.Release()
 	}
