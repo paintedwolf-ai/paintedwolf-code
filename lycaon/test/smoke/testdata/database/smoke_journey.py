@@ -127,7 +127,12 @@ class Script:
             require(status == expected_status and result.get("outcome") == outcome,
                     f"unexpected status={status} outcome={result.get('outcome')} settled={bool(receipt.get('settled_at'))}")
             if exact_row:
-                delivery = json.loads(result["content"])
+                # Host evidence tags precede the program, and policy feedback
+                # may follow it. Bind the JSON body to this exact receipt.
+                raw = result["content"]
+                delivery, _ = json.JSONDecoder().raw_decode(raw, raw.index("{"))
+                require(delivery["program_id"] == receipt["id"] and delivery["state"] == receipt["state"],
+                        "unbound command body")
                 require(delivery["status"] == status and delivery["stdout"] == evidence + "\n"
                         and not delivery.get("truncated"), f"unexpected row {delivery['stdout']!r}")
                 if expected_status == 3:
@@ -254,7 +259,11 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
             edit(initial, initial.replace("Before", "After"))
         if previous is not None:
             saved_images = images(home)
-            store = sha256((home / "store.db").read_bytes()).digest()
+            def storage():
+                return {f.name: sha256(f.read_bytes()).digest()
+                        for f in (home / "store.db", home / "store.db-wal") if f.exists()}
+            store = storage()
+            require("store.db" in store, "missing session store")
             with serve(root, previous, home, installed=True) as client:
                 health = client.health()
                 require(health["status"] == "recovery" and health.get("recovery_reason") == "schema_mismatch"
@@ -267,7 +276,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
                             "unexpected rollback refusal")
                 else:
                     raise AssertionError("old sidecar modified a newer store")
-            require(store == sha256((home / "store.db").read_bytes()).digest(), "rollback rewrote the session store")
+            require(store == storage(), "rollback rewrote the session store")
             require(saved_images and images(home) == saved_images, "rollback altered saved investigations")
             print("verified previous sidecar rollback", flush=True)
         with serve(root, exe, home, installed=installed) as client:
