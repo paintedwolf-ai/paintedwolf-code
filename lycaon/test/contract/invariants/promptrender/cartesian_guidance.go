@@ -343,6 +343,9 @@ func renderStructuralGuidanceVariants(
 		{"source-nav/read", map[string]any{"path": "demo.md", "kind": "section", "read_first": 2, "read_last": 4, "first": 1, "last": 5}},
 		// A bound alias can be external even without a name hit.
 		{"source-nav/write", map[string]any{"options": []map[string]any{{"full": true, "alternate": "other"}, {"small": true}}, "name": "Build", "sites": 0, "bound_sites": true, "pointer": "selected"}},
+		// A pointer can also accompany ordinary spelling matches. The
+		// alias-only wording must give way to the count in both layouts.
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"full": true, "alternate": "other"}, {"small": true}}, "name": "Build", "sites": 1, "files": 1, "bound_sites": true, "pointer": "selected"}},
 		// Indexing and settled counts can both lack a reader. With both
 		// readers, the fallback layouts still retain the primary selector.
 		{"source-nav/write", map[string]any{"options": []map[string]any{{"full": true}, {"small": true}}, "name": "Build", "indexing": true}},

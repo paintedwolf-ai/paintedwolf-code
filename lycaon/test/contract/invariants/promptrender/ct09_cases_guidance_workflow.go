@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -492,7 +493,8 @@ func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 	sizeLabels := []string{"one", "none", "over-cap"}
 	knobs := []casegen.Knob{
 		repKnob([]string{"can_recall", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
-		indexKnob("handles", []string{"observed_handles_sample", "observed_handles_omitted"}, sizeLabels),
+		indexKnob("handles", []string{"observed_handles_sample", "observed_handles_omitted", "repair_observations"}, sizeLabels),
+		indexKnob("repair", []string{"repair_observations", "repair_targets"}, []string{"report", "rejected-handle"}),
 		indexKnob("paths", []string{"observed_paths_sample", "observed_paths_omitted"}, sizeLabels),
 		indexKnob("urls", []string{"observed_urls_sample", "observed_urls_omitted"}, sizeLabels),
 	}
@@ -518,6 +520,23 @@ func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 			} {
 				report := guidance.FormatOffenderReport(list(sizes[knobValue[int](knobs, set, part.knob)], part.item))
 				data[part.key+"_count"], data[part.key+"_sample"], data[part.key+"_omitted"] = report.Count, report.Sample, report.Omitted
+			}
+			if knobValue[int](knobs, set, "repair") != 0 {
+				// Only a repair has a serialized choice list. Derive it from
+				// the same observed handles, including the empty ledger.
+				records := make([]evidence.Record, sizes[knobValue[int](knobs, set, "handles")])
+				for i := range records {
+					records[i] = evidence.Record{Handle: fmt.Sprintf("read#%d", i+1), Kind: "read", SourceTool: "read", Shape: evidence.ShapeFileRegion}
+				}
+				ev := guidance.CloseoutEvidence{Ledger: evidence.AssembleLedger(records)}
+				roots := evidence.CitationRoots{}
+				missing := fmt.Sprintf("read#%d", len(records)+1)
+				draft := guidance.ParseCloseoutDraft("Observed ["+missing+"].", guidance.DraftParseOptions(roots, ev.Ledger))
+				resolved := guidance.ResolveDraftCitations(roots, "implement_investigate", draft, ev, nil)
+				repair := guidance.CloseoutRepairHintData(roots, draft, resolved, ev, []string{missing})
+				for _, key := range []string{"repair_observations", "repair_targets"} {
+					data[key] = repair[key]
+				}
 			}
 			// The closeout retry sets it from the request's recall reach (requiring recall.query).
 			data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable && cr.auth.Reach.AcceptsField("recall", "query")
