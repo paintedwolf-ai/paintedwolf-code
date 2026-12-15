@@ -110,13 +110,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 	reg.Roots[1].Visible = false
 	for _, script := range []string{direct, glob} {
 		raw, err := f.Call(t, ctx, script)
-		if err == nil {
-			var result command.ProgramOutcome
-			testutil.FailErr(t, "revoked receipt", json.Unmarshal([]byte(raw), &result))
-			if result.Status == 0 || strings.Contains(result.Stdout, "peer.db") {
-				t.Fatalf("stale frame exposed peer %+v", result)
-			}
-		}
+		requireDatabasePathRefusal(t, script, raw, err)
 		gate.take()
 	}
 	frame, err = d.Capture(ctx, reg, reg.Scope)
@@ -134,7 +128,8 @@ func TestDatabaseListingAuthority(t *testing.T) {
 			outsideGate = true
 		}
 	}
-	if !outsideGate || err == nil && strings.Contains(raw, "not-visible") || launches.Load() != 0 {
+	requireDatabasePathRefusal(t, direct, raw, err)
+	if !outsideGate || strings.Contains(raw, "not-visible") || launches.Load() != 0 {
 		t.Fatalf("outside review=%+v launches=%d result=%s", reviews, launches.Load(), raw)
 	}
 
@@ -152,13 +147,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 		if !policy || launches.Load() != 0 {
 			t.Fatalf("missing %s %+v", effect, reviews)
 		}
-		if err == nil {
-			var result command.ProgramOutcome
-			testutil.FailErr(t, "policy receipt", json.Unmarshal([]byte(raw), &result))
-			if result.Status == 0 || result.Stdout != "" {
-				t.Fatalf("ignored policy %s %+v", effect, result)
-			}
-		}
+		requireDatabasePathRefusal(t, glob, raw, err)
 	}
 }
 
@@ -220,17 +209,24 @@ func TestDatabaseListingNamesake(t *testing.T) {
 	}
 	for _, script := range []string{`ls "$db_2/hidden.db"`, `ls "$db_2/../db.db"`, `ls @db_2/./db.db`} {
 		raw, err := f.Call(t, ctx, script)
-		if err == nil {
-			var got command.ProgramOutcome
-			testutil.FailErr(t, "rejected listing", json.Unmarshal([]byte(raw), &got))
-			if got.Status == 0 || got.Stdout != "" || got.CompletedEffects != 0 {
-				t.Fatalf("%s reached a file %+v", script, got)
-			}
-		}
+		requireDatabasePathRefusal(t, script, raw, err)
 		for _, r := range gate.take() {
 			if r.decision == api.GateOutsideRootsRead || len(r.targets) != 0 {
 				t.Fatalf("invalid virtual name offered device access %+v", r)
 			}
 		}
 	}
+}
+
+// A failed dispatch or a shell syntax error cannot prove confinement.
+// Require a terminal command receipt and record where execution stopped.
+func requireDatabasePathRefusal(t *testing.T, script, raw string, err error) {
+	t.Helper()
+	testutil.FailErr(t, "settle protected operand", err)
+	var out command.ProgramOutcome
+	testutil.FailErr(t, "decode protected operand", json.Unmarshal([]byte(raw), &out))
+	if out.ProgramID == "" || out.Status == 0 || out.StopCode == "" || out.Stdout != "" || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
+		t.Fatalf("protected operand %s was not refused cleanly: %+v", script, out)
+	}
+	t.Logf("operand %s status=%d stop=%s children=%d", strings.Fields(script)[0], out.Status, out.StopCode, out.ExecutedChildren)
 }

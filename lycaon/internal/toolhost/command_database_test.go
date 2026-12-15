@@ -134,13 +134,7 @@ SQL
 		`sqlite3 -readonly "` + filepath.Join(filepath.Dir(private), "other", "private.db") + `" '.schema'`,
 	} {
 		raw, err := f.Call(t, ctx, source)
-		if err == nil {
-			var out command.ProgramOutcome
-			testutil.FailErr(t, "decode refusal", json.Unmarshal([]byte(raw), &out))
-			if out.Status == 0 || out.CompletedEffects != 0 {
-				t.Fatalf("protected path succeeded %s %+v", source, out)
-			}
-		}
+		requireDatabasePathRefusal(t, source, raw, err)
 		if seen := f.Executions(t)["command"]; seen != "" {
 			t.Fatalf("protected path reached external dispatch %s %s", source, seen)
 		}
