@@ -163,10 +163,6 @@ func (i *credentialIndex) newCredentialBatch(root *credentialRoot, stats *creden
 	}
 }
 
-func (s credentialScanner) scan(ctx context.Context, root *credentialRoot, path string, batch *credentialBatch) error {
-	return s.scanWithCache(ctx, root, path, batch, newTargetedSpellingCache([]string{path}, root.known))
-}
-
 func (s credentialScanner) scanWithCache(ctx context.Context, root *credentialRoot, path string, batch *credentialBatch, spellingCache *targetedSpellingCache) error {
 	var stats *credentialStepStats
 	if batch != nil {

@@ -15,7 +15,23 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func TestCI00CI01DeterministicDualStreamTracingPublicationWaitAndGap(t *testing.T) {
+type dualStreamSeamFixture struct {
+	files          *credentialFiles
+	root           string
+	ctx            context.Context
+	armPubHold     atomic.Bool
+	pubEntered     chan struct{}
+	releasePub     chan struct{}
+	releaseOnce    sync.Once
+	holdOnce       sync.Once
+	unregBlocker   func()
+	mu             sync.Mutex
+	records        []credentialStepRecord
+	pubWaitEntered chan string
+}
+
+func newDualStreamSeamFixture(t *testing.T) *dualStreamSeamFixture {
+	t.Helper()
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
 	buildDir := filepath.Join(root, "build")
@@ -23,167 +39,152 @@ func TestCI00CI01DeterministicDualStreamTracingPublicationWaitAndGap(t *testing.
 	envPath := filepath.Join(buildDir, ".env")
 	testutil.FailErr(t, "write initial build env", os.WriteFile(envPath, []byte("TOKEN=det-seam-1111\n"), 0o600))
 
+	f := &dualStreamSeamFixture{
+		files:          files,
+		root:           root,
+		pubEntered:     make(chan struct{}),
+		releasePub:     make(chan struct{}),
+		pubWaitEntered: make(chan string, 4),
+		ctx: observability.WithCallIdentity(t.Context(), observability.CallIdentity{
+			SessionID: "sess-det-seam",
+			TurnID:    "turn-det-seam",
+			AttemptID: "att-det-seam",
+			CallID:    "call-det-1",
+			Role:      observability.CallRoleCoordinator,
+		}),
+	}
 	// Register a gated credential observer before startCredentialIndex so when
-	// step 3 arms it, NotifyCredential blocks before credentialIndex receives
+	// phase 3 arms it, NotifyCredential blocks before credentialIndex receives
 	// the event while CredentialPublicationAfter remains open.
-	var (
-		armPubHold  atomic.Bool
-		pubEntered  = make(chan struct{})
-		releasePub  = make(chan struct{})
-		releaseOnce sync.Once
-		holdOnce    sync.Once
-	)
-	releasePublication := func() { releaseOnce.Do(func() { close(releasePub) }) }
-	t.Cleanup(releasePublication)
-	unregBlocker := repochange.RegisterCredentialObserver(func(_ context.Context, _ repochange.Event) {
-		if !armPubHold.Load() {
+	t.Cleanup(f.releasePublication)
+	f.unregBlocker = repochange.RegisterCredentialObserver(func(_ context.Context, _ repochange.Event) {
+		if !f.armPubHold.Load() {
 			return
 		}
-		holdOnce.Do(func() {
-			close(pubEntered)
-			<-releasePub
+		f.holdOnce.Do(func() {
+			close(f.pubEntered)
+			<-f.releasePub
 		})
 	})
-	t.Cleanup(unregBlocker)
+	t.Cleanup(f.unregBlocker)
 
 	files.startCredentialIndex()
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
-
-	var (
-		mu             sync.Mutex
-		records        []credentialStepRecord
-		pubWaitEntered = make(chan string, 4)
-	)
 	files.index.onStep = func(rec credentialStepRecord) {
-		mu.Lock()
-		records = append(records, rec)
-		mu.Unlock()
+		f.mu.Lock()
+		f.records = append(f.records, rec)
+		f.mu.Unlock()
 	}
 	files.index.onPubWait = func(stream string) {
 		select {
-		case pubWaitEntered <- stream:
+		case f.pubWaitEntered <- stream:
 		default:
 		}
 	}
+	f.awaitCall(t, "initial admit", "call-det-1")
+	return f
+}
 
-	ctx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
-		SessionID: "sess-det-seam",
-		TurnID:    "turn-det-seam",
-		AttemptID: "att-det-seam",
-		CallID:    "call-det-1",
-		Role:      observability.CallRoleCoordinator,
-	})
-	testutil.FailErr(t, "initial admit", files.Await(ctx, tools.CredentialWait{
-		ProjectID: "proj-1", SessionID: "sess-det-seam", CallID: "call-det-1", Role: string(observability.CallRoleCoordinator),
+func (f *dualStreamSeamFixture) releasePublication() {
+	f.releaseOnce.Do(func() { close(f.releasePub) })
+}
+
+func (f *dualStreamSeamFixture) awaitCall(t *testing.T, label, callID string) {
+	t.Helper()
+	testutil.FailErr(t, label, f.files.Await(f.ctx, tools.CredentialWait{
+		ProjectID: "proj-1", SessionID: "sess-det-seam", CallID: callID, Role: string(observability.CallRoleCoordinator),
 	}))
+}
 
+func (f *dualStreamSeamFixture) notifyCred() {
+	repochange.NotifyCredential(f.ctx, repochange.Event{
+		ProjectDir:    f.root,
+		Kind:          repochange.WorktreeChanged,
+		Paths:         []string{"build/.env"},
+		Source:        repochange.SourceWatcher,
+		ProducerCause: repochange.CauseWatcherEvent,
+	})
+}
+
+func (f *dualStreamSeamFixture) notifyShared() {
+	repochange.Notify(f.ctx, repochange.Event{
+		ProjectDir:    f.root,
+		Kind:          repochange.WorktreeChanged,
+		Paths:         []string{"README.md"},
+		Source:        repochange.SourceWatcher,
+		ProducerCause: repochange.CauseWatcherEvent,
+	})
+}
+
+func (f *dualStreamSeamFixture) exerciseCoincideAndDiverge(t *testing.T) (coincideCred, divergedCred uint64) {
+	t.Helper()
 	// 1. Align both streams to the same numeric epoch so they explicitly coincide,
 	// without writing to disk (avoiding live watcher double-delivery).
-	sharedNow := repochange.CurrentEpoch(root).Value
-	credNow := repochange.CurrentCredentialEpoch(root).Value
+	sharedNow := repochange.CurrentEpoch(f.root).Value
+	credNow := repochange.CurrentCredentialEpoch(f.root).Value
 	for credNow < sharedNow {
-		repochange.NotifyCredential(ctx, repochange.Event{
-			ProjectDir:    root,
-			Kind:          repochange.WorktreeChanged,
-			Paths:         []string{"build/.env"},
-			Source:        repochange.SourceWatcher,
-			ProducerCause: repochange.CauseWatcherEvent,
-		})
-		credNow = repochange.CurrentCredentialEpoch(root).Value
+		f.notifyCred()
+		credNow = repochange.CurrentCredentialEpoch(f.root).Value
 	}
 	for sharedNow < credNow {
-		repochange.Notify(ctx, repochange.Event{
-			ProjectDir:    root,
-			Kind:          repochange.WorktreeChanged,
-			Paths:         []string{"README.md"},
-			Source:        repochange.SourceWatcher,
-			ProducerCause: repochange.CauseWatcherEvent,
-		})
-		sharedNow = repochange.CurrentEpoch(root).Value
+		f.notifyShared()
+		sharedNow = repochange.CurrentEpoch(f.root).Value
 	}
-	testutil.FailErr(t, "settle aligned baseline", files.Await(ctx, tools.CredentialWait{
-		ProjectID: "proj-1", SessionID: "sess-det-seam", CallID: "call-det-align", Role: string(observability.CallRoleCoordinator),
-	}))
+	f.awaitCall(t, "settle aligned baseline", "call-det-align")
 
-	coincideShared := repochange.CurrentEpoch(root).Value
-	coincideCred := repochange.CurrentCredentialEpoch(root).Value
+	coincideShared := repochange.CurrentEpoch(f.root).Value
+	coincideCred = repochange.CurrentCredentialEpoch(f.root).Value
 	if coincideShared != coincideCred {
 		t.Fatalf("expected coinciding epoch values, shared=%d cred=%d", coincideShared, coincideCred)
 	}
 
 	// Inject one credential delta at the coinciding point.
-	repochange.NotifyCredential(ctx, repochange.Event{
-		ProjectDir:    root,
-		Kind:          repochange.WorktreeChanged,
-		Paths:         []string{"build/.env"},
-		Source:        repochange.SourceWatcher,
-		ProducerCause: repochange.CauseWatcherEvent,
-	})
-	testutil.FailErr(t, "await coinciding credential delta", files.Await(ctx, tools.CredentialWait{
-		ProjectID: "proj-1", SessionID: "sess-det-seam", CallID: "call-det-coincide", Role: string(observability.CallRoleCoordinator),
-	}))
+	f.notifyCred()
+	f.awaitCall(t, "await coinciding credential delta", "call-det-coincide")
 
 	// 2. Diverge the shared stream ahead of the credential stream, then inject a
 	// credential delta and verify it advances the credential sequence independently.
-	for n := 0; n < 3; n++ {
-		repochange.Notify(ctx, repochange.Event{
-			ProjectDir:    root,
-			Kind:          repochange.WorktreeChanged,
-			Paths:         []string{"README.md"},
-			Source:        repochange.SourceWatcher,
-			ProducerCause: repochange.CauseWatcherEvent,
-		})
+	for range 3 {
+		f.notifyShared()
 	}
-	testutil.FailErr(t, "await shared divergence", files.Await(ctx, tools.CredentialWait{
-		ProjectID: "proj-1", SessionID: "sess-det-seam", CallID: "call-det-diverge", Role: string(observability.CallRoleCoordinator),
-	}))
-	divergedShared := repochange.CurrentEpoch(root).Value
-	divergedCred := repochange.CurrentCredentialEpoch(root).Value
+	f.awaitCall(t, "await shared divergence", "call-det-diverge")
+	divergedShared := repochange.CurrentEpoch(f.root).Value
+	divergedCred = repochange.CurrentCredentialEpoch(f.root).Value
 	if divergedShared == divergedCred {
 		t.Fatalf("expected diverged epoch sequences, both=%d", divergedShared)
 	}
 
-	repochange.NotifyCredential(ctx, repochange.Event{
-		ProjectDir:    root,
-		Kind:          repochange.WorktreeChanged,
-		Paths:         []string{"build/.env"},
-		Source:        repochange.SourceWatcher,
-		ProducerCause: repochange.CauseWatcherEvent,
-	})
-	testutil.FailErr(t, "await diverged credential delta", files.Await(ctx, tools.CredentialWait{
-		ProjectID: "proj-1", SessionID: "sess-det-seam", CallID: "call-det-diverge-cred", Role: string(observability.CallRoleCoordinator),
-	}))
+	f.notifyCred()
+	f.awaitCall(t, "await diverged credential delta", "call-det-diverge-cred")
+	return coincideCred, divergedCred
+}
 
+func (f *dualStreamSeamFixture) exerciseHeldPublicationWait(t *testing.T) {
+	t.Helper()
 	// 3. Hold an in-flight credential publication via the gated credential
 	// observer so beginCredentialPublication advances the credential epoch and
 	// holds CredentialPublicationAfter until released, proving publication_wait
 	// attribution on the separate credential stream.
-	armPubHold.Store(true)
+	f.armPubHold.Store(true)
 	pubDone := make(chan struct{})
 	go func() {
 		defer close(pubDone)
-		repochange.NotifyCredential(ctx, repochange.Event{
-			ProjectDir:    root,
-			Kind:          repochange.WorktreeChanged,
-			Paths:         []string{"build/.env"},
-			Source:        repochange.SourceWatcher,
-			ProducerCause: repochange.CauseWatcherEvent,
-		})
+		f.notifyCred()
 	}()
 	select {
-	case <-pubEntered:
+	case <-f.pubEntered:
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for credential publication observer entry")
 	}
 
 	awaitDone := make(chan error, 1)
 	go func() {
-		awaitDone <- files.Await(ctx, tools.CredentialWait{
+		awaitDone <- f.files.Await(f.ctx, tools.CredentialWait{
 			ProjectID: "proj-1", SessionID: "sess-det-seam", CallID: "call-det-pubwait", Role: string(observability.CallRoleCoordinator),
 		})
 	}()
 	select {
-	case stream := <-pubWaitEntered:
+	case stream := <-f.pubWaitEntered:
 		if stream != "credential" {
 			t.Fatalf("expected credential publication_wait entry, got stream=%q", stream)
 		}
@@ -195,38 +196,31 @@ func TestCI00CI01DeterministicDualStreamTracingPublicationWaitAndGap(t *testing.
 		t.Fatalf("Await returned before held credential publication was released: err=%v", err)
 	default:
 	}
-	releasePublication()
+	f.releasePublication()
 	<-pubDone
-	unregBlocker()
+	f.unregBlocker()
 	testutil.FailErr(t, "await held credential publication", <-awaitDone)
+}
 
+func (f *dualStreamSeamFixture) exerciseCredentialGap(t *testing.T) (sharedBeforeGap, credBeforeGap uint64) {
+	t.Helper()
 	// 4. Inject an actual credential gap alongside a shared event and verify the
 	// full repair preserves trigger_stream="credential" AND both validation cuts.
-	sharedBeforeGap := repochange.CurrentEpoch(root).Value
-	credBeforeGap := repochange.CurrentCredentialEpoch(root).Value
-	repochange.AdvanceCredentialEpoch(root) // unpublished gap on credential stream
-	repochange.NotifyCredential(ctx, repochange.Event{
-		ProjectDir:    root,
-		Kind:          repochange.WorktreeChanged,
-		Paths:         []string{"build/.env"},
-		Source:        repochange.SourceWatcher,
-		ProducerCause: repochange.CauseWatcherEvent,
-	})
-	repochange.Notify(ctx, repochange.Event{
-		ProjectDir:    root,
-		Kind:          repochange.WorktreeChanged,
-		Paths:         []string{"README.md"},
-		Source:        repochange.SourceWatcher,
-		ProducerCause: repochange.CauseWatcherEvent,
-	})
-	testutil.FailErr(t, "await gap recovery", files.Await(ctx, tools.CredentialWait{
-		ProjectID: "proj-1", SessionID: "sess-det-seam", CallID: "call-det-gap", Role: string(observability.CallRoleCoordinator),
-	}))
+	sharedBeforeGap = repochange.CurrentEpoch(f.root).Value
+	credBeforeGap = repochange.CurrentCredentialEpoch(f.root).Value
+	repochange.AdvanceCredentialEpoch(f.root) // unpublished gap on credential stream
+	f.notifyCred()
+	f.notifyShared()
+	f.awaitCall(t, "await gap recovery", "call-det-gap")
+	return sharedBeforeGap, credBeforeGap
+}
 
-	mu.Lock()
-	defer mu.Unlock()
+func (f *dualStreamSeamFixture) assertTracedRecords(t *testing.T, coincideCred, divergedCred, sharedBeforeGap, credBeforeGap uint64) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var sawCoincide, sawDiverged, sawPubWait, sawGap bool
-	for _, rec := range records {
+	for _, rec := range f.records {
 		if rec.Stream == "credential" && rec.TriggerStream == "credential" && rec.SelectedScope == scopeDelta {
 			if rec.JobSeq == 0 || rec.StepNumber == 0 || rec.ProducerReason == "" {
 				t.Fatalf("credential delta missing metadata: %+v", rec)
@@ -267,6 +261,14 @@ func TestCI00CI01DeterministicDualStreamTracingPublicationWaitAndGap(t *testing.
 	if !sawGap {
 		t.Fatal("missing credential-gap full repair record with trigger_stream=credential and both cuts")
 	}
+}
+
+func TestCI00CI01DeterministicDualStreamTracingPublicationWaitAndGap(t *testing.T) {
+	f := newDualStreamSeamFixture(t)
+	coincideCred, divergedCred := f.exerciseCoincideAndDiverge(t)
+	f.exerciseHeldPublicationWait(t)
+	sharedBeforeGap, credBeforeGap := f.exerciseCredentialGap(t)
+	f.assertTracedRecords(t, coincideCred, divergedCred, sharedBeforeGap, credBeforeGap)
 }
 
 func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
