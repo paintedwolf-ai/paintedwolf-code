@@ -257,7 +257,7 @@ func (v *DatabaseView) Close() {
 	v.indexErr = nil
 	v.ignored = nil
 	if v.history != nil {
-		v.history.DatabaseView.Close()
+		v.history.Close()
 		_ = v.history.tree.Close()
 		v.history.release()
 		v.history = nil

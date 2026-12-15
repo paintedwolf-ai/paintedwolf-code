@@ -67,7 +67,7 @@ func (p *Parser) project(ctx context.Context, entry grammars.LangEntry, src []by
 		out.syntax.Malformed = false
 		out.syntax.RecoveredPublic = true
 	}
-	if err = walk(ctx, &out.syntax, root, lang, entry.Name == "go" || entry.Name == "python"); err != nil {
+	if err := walk(ctx, &out.syntax, root, lang, entry.Name == "go" || entry.Name == "python"); err != nil {
 		return projection{}, err
 	}
 	if entry.Name == "yaml" && yamlLostScalar(out.syntax.Nodes, src) {

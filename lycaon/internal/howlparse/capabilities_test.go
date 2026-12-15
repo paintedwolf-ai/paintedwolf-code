@@ -1,6 +1,7 @@
 package howlparse
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -82,7 +83,7 @@ func TestExecutableEditObligations(t *testing.T) {
 		delete(missing, name)
 		tc, known := editable[lang]
 		applies := row[3] == "partial" || row[3] == "supported"
-		document := strings.Contains(" yaml html hcl json dockerfile proto xml ", " "+lang+" ")
+		document := slices.Contains([]string{"yaml", "html", "hcl", "json", "dockerfile", "proto", "xml"}, lang)
 		expected := known && !(document && op == "retarget") && !(lang == "json" && op == "references")
 		if applies != expected {
 			t.Errorf("unevidenced or missing implementation: %+v", row)
@@ -164,28 +165,30 @@ func TestExecutableEditObligations(t *testing.T) {
 }
 
 func TestRenameRefusesUnownedReferences(t *testing.T) {
-	for _, tc := range []struct{ path, source, next string }{
-		{"a.py", "def old(): return 1\ncallback=old\n", "fresh"},
-		{"a.py", "def old(): return 1\n", "class"},
-		{"a.py", "# @generated\ndef old(): return 1\n", "fresh"},
-		{"a.go", "package a\nfunc old() int{return 1}\n", "Exported"},
+	for _, tc := range []struct{ name, path, source, next string }{
+		{"function value", "a.py", "def old(): return 1\ncallback=old\n", "fresh"},
+		{"reserved word", "a.py", "def old(): return 1\n", "class"},
+		{"generated file", "a.py", "# @generated\ndef old(): return 1\n", "fresh"},
+		{"visibility change", "a.go", "package a\nfunc old() int{return 1}\n", "Exported"},
 	} {
-		w := workspace{tc.path: tc.source}
-		s := graph.NewSource(graph.NewCache(), w, New())
-		defer s.Close()
-		snap, err := s.Load(t.Context(), []string{"definitions"})
-		testutil.FailErr(t, "source definitions", err)
-		var target string
-		for _, d := range snap.Tables["definitions"] {
-			if d[1] == "old" {
-				target = d[0].(string)
+		t.Run(tc.name, func(t *testing.T) {
+			w := workspace{tc.path: tc.source}
+			s := graph.NewSource(graph.NewCache(), w, New())
+			defer s.Close()
+			snap, err := s.Load(t.Context(), []string{"definitions"})
+			testutil.FailErr(t, "source definitions", err)
+			var target string
+			for _, d := range snap.Tables["definitions"] {
+				if d[1] == "old" {
+					target = d[0].(string)
+				}
 			}
-		}
-		plan, err := s.Preview(t.Context(), relation.Intent{RootID: "fixture", SnapshotID: "view", PlanID: "id", OperationID: "op", Rename: &relation.Rename{DefinitionID: target, NewName: tc.next}})
-		testutil.FailErr(t, "preview invalid rename", err)
-		if target == "" || plan.Reason == "" || len(plan.Hunks) > 0 {
-			t.Errorf("unsafe rename: %+v %+v", tc, plan)
-		}
+			plan, err := s.Preview(t.Context(), relation.Intent{RootID: "fixture", SnapshotID: "view", PlanID: "id", OperationID: "op", Rename: &relation.Rename{DefinitionID: target, NewName: tc.next}})
+			testutil.FailErr(t, "preview invalid rename", err)
+			if target == "" || plan.Reason == "" || len(plan.Hunks) > 0 {
+				t.Errorf("unsafe rename: %+v %+v", tc, plan)
+			}
+		})
 	}
 }
 
