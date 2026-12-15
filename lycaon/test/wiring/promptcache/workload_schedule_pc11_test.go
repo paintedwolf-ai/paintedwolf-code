@@ -102,19 +102,19 @@ func independentReplayWorkloadSpec(workload string) (independentWorkloadSpec, bo
 		}, true
 	case "worker_fanout":
 		return independentWorkloadSpec{
-			coordCalls:               5,
-			workerCalls:              6,
-			minUtilityCalls:          1,
-			filesRead:                3,
-			workerJobsCompleted:      3,
-			minWorkerOverlap:         2,
-			requireWorkerCheck:       true,
-			coordCheckpoints:         []int{1, 5},
-			progressSeeded:           true,
-			progressUpdateStep:       4,
-			fanoutAckStep:            4,
-			fanoutSynthesisStep:      5,
-			firstPrompt:              "Fan out 3 parallel researcher workers to inspect worker_a.go, worker_b.go, and worker_c.go.",
+			coordCalls:          5,
+			workerCalls:         6,
+			minUtilityCalls:     1,
+			filesRead:           3,
+			workerJobsCompleted: 3,
+			minWorkerOverlap:    2,
+			requireWorkerCheck:  true,
+			coordCheckpoints:    []int{1, 5},
+			progressSeeded:      true,
+			progressUpdateStep:  4,
+			fanoutAckStep:       4,
+			fanoutSynthesisStep: 5,
+			firstPrompt:         "Fan out 3 parallel researcher workers to inspect worker_a.go, worker_b.go, and worker_c.go.",
 		}, true
 	default:
 		return independentWorkloadSpec{}, false
