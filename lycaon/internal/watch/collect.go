@@ -346,13 +346,13 @@ func HasActionableWatches(ctx context.Context, s *Store, owner Owner) (bool, err
 	return count > 0, err
 }
 
-// PresentedMatches returns the consumer-facing observations in batch, collapsing
+// presentMatches returns consumer-facing observations from matches, collapsing
 // duplicate watches that share one producer presentation claim while preserving
 // independent watch-local observations.
-func PresentedMatches(batch CollectedBatch) []RecordedMatch {
-	out := make([]RecordedMatch, 0, len(batch.Matches))
+func presentMatches(matches []RecordedMatch) []RecordedMatch {
+	out := make([]RecordedMatch, 0, len(matches))
 	seenShared := map[string]bool{}
-	for _, m := range batch.Matches {
+	for _, m := range matches {
 		if m.SharedPresentation {
 			if occ := strings.TrimSpace(m.OccurrenceID); occ != "" {
 				if seenShared[occ] {
@@ -364,6 +364,11 @@ func PresentedMatches(batch CollectedBatch) []RecordedMatch {
 		out = append(out, m)
 	}
 	return out
+}
+
+// PresentedMatches returns the consumer-facing observations in batch.
+func PresentedMatches(batch CollectedBatch) []RecordedMatch {
+	return presentMatches(batch.Matches)
 }
 
 // FormatCollectedBatch formats a reserved watch batch as a trusted host block.

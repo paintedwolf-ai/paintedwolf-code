@@ -477,7 +477,7 @@ func buildWatchWinner(matches []RecordedMatch, term *TerminalSelection, active [
 	reportBytes, err := json.Marshal(watchWinnerReport{
 		DeliveryID:    receiptID,
 		ActiveHandles: active,
-		Matches:       matches,
+		Matches:       presentMatches(matches),
 		Terminal:      term,
 		Overflow:      overflow,
 	})
