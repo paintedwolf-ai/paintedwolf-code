@@ -430,150 +430,215 @@ func TestAllWorkersIdleDelayedOldBusyAndInterruptNeverRearmCursor(t *testing.T) 
 }
 
 func TestWholeSetReplayMixedAlternatives(t *testing.T) {
-	database := testdbfixture.Open(t, "watch_replay_mixed.db")
-	testdbseed.InsertSession(t, database, "parent-replay-mixed", testdbseed.DefaultProjectID)
-	store := NewStore(database, nil)
-	ctx := t.Context()
-	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-replay-mixed"}
-	expires := time.Now().UTC().Add(5 * time.Minute)
 	mixedConds := []awaitstore.Condition{
 		{Kind: "all_workers_idle"},
 		{Kind: "overlay_promote_pending"},
 		{Kind: "scan_done"},
 	}
 
-	// 1. One-shot mixed watch: initial read is busy, post-subscription replay delivers a single prerequisite interrupt with no duplicate.
-	gen1 := bumpWatchParentGen(t, database, owner.SessionID)
-	calls := 0
-	store.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
-		calls++
-		if calls == 1 {
-			return WorkerWatchStateSnapshot{
-				HasWorkerCycle:      true,
-				AllWorkersIdle:      false,
-				ParentGeneration:    gen1,
-				HasParentGeneration: true,
-			}, nil
-		}
-		return WorkerWatchStateSnapshot{
-			HasWorkerCycle:           true,
-			AllWorkersIdle:           false,
-			WholeSetInterruptReason:  wholeSetInterruptPrerequisiteAction,
-			WholeSetInterruptHandles: []string{"worker-prereq"},
-			ParentGeneration:         gen1,
-			HasParentGeneration:      true,
-		}, nil
-	})
-	regOneShot, err := store.Register(ctx, RegisterRequest{
-		Owner:      owner,
-		Conditions: mixedConds,
-		Repeat:     false,
-		ExpiresAt:  expires,
-	})
-	testutil.FailErr(t, "Register one-shot mixed watch", err)
-	selOneShot, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{regOneShot.Handle}, AllowPark: false})
-	testutil.FailErr(t, "SelectOrPark one-shot mixed watch", err)
-	if len(selOneShot.Matches) != 1 || selOneShot.Matches[0].SourceKind != wholeSetInterruptPrerequisiteAction || selOneShot.Matches[0].Outcome != wholeSetInterruptPrerequisiteAction {
-		t.Fatalf("one-shot replay matches = %+v, want single %q", selOneShot.Matches, wholeSetInterruptPrerequisiteAction)
+	newFixture := func(t *testing.T, name string) (*db.Store, *Store, Owner, time.Time) {
+		t.Helper()
+		database := testdbfixture.Open(t, name+".db")
+		parentID := "parent-" + name
+		testdbseed.InsertSession(t, database, parentID, testdbseed.DefaultProjectID)
+		return database, NewStore(database, nil), Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: parentID}, time.Now().UTC().Add(5 * time.Minute)
 	}
 
-	// 2. One-shot mixed watch: generation advances before replay delivers a stale snapshot -> zero stale presentation.
-	gen2 := bumpWatchParentGen(t, database, owner.SessionID)
-	calls = 0
-	store.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
-		calls++
-		if calls == 1 {
-			return WorkerWatchStateSnapshot{
-				HasWorkerCycle:      true,
-				AllWorkersIdle:      false,
-				ParentGeneration:    gen2,
-				HasParentGeneration: true,
-			}, nil
+	setSnapshots := func(store *Store, steps ...func() WorkerWatchStateSnapshot) {
+		idx := 0
+		store.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
+			if idx >= len(steps) {
+				return steps[len(steps)-1](), nil
+			}
+			snap := steps[idx]()
+			idx++
+			return snap, nil
+		})
+	}
+
+	t.Run("one_shot_prerequisite_interrupt", func(t *testing.T) {
+		database, store, owner, expires := newFixture(t, "replay_oneshot")
+		ctx := t.Context()
+		genInitial := bumpWatchParentGen(t, database, owner.SessionID)
+		setSnapshots(store,
+			func() WorkerWatchStateSnapshot {
+				return WorkerWatchStateSnapshot{
+					HasWorkerCycle:      true,
+					AllWorkersIdle:      false,
+					ParentGeneration:    genInitial,
+					HasParentGeneration: true,
+				}
+			},
+			func() WorkerWatchStateSnapshot {
+				genPrereq := bumpWatchParentGen(t, database, owner.SessionID)
+				return WorkerWatchStateSnapshot{
+					HasWorkerCycle:           true,
+					AllWorkersIdle:           false,
+					WholeSetInterruptReason:  wholeSetInterruptPrerequisiteAction,
+					WholeSetInterruptHandles: []string{"worker-prereq"},
+					ParentGeneration:         genPrereq,
+					HasParentGeneration:      true,
+				}
+			},
+		)
+
+		reg, err := store.Register(ctx, RegisterRequest{
+			Owner:      owner,
+			Conditions: mixedConds,
+			Repeat:     false,
+			ExpiresAt:  expires,
+		})
+		testutil.FailErr(t, "Register one-shot mixed watch", err)
+		sel, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark one-shot mixed watch", err)
+		if len(sel.Matches) != 1 || sel.Matches[0].SourceKind != wholeSetInterruptPrerequisiteAction || sel.Matches[0].Outcome != wholeSetInterruptPrerequisiteAction {
+			t.Fatalf("one-shot replay matches = %+v, want single %q", sel.Matches, wholeSetInterruptPrerequisiteAction)
 		}
-		// Advance DB generation before returning stale gen2 idle snapshot to replay.
-		_ = bumpWatchParentGen(t, database, owner.SessionID)
-		return WorkerWatchStateSnapshot{
-			HasWorkerCycle:      true,
+	})
+
+	t.Run("stale_generation_rejected", func(t *testing.T) {
+		database, store, owner, expires := newFixture(t, "replay_stale")
+		ctx := t.Context()
+		genObserved := bumpWatchParentGen(t, database, owner.SessionID)
+		setSnapshots(store,
+			func() WorkerWatchStateSnapshot {
+				return WorkerWatchStateSnapshot{
+					HasWorkerCycle:      true,
+					AllWorkersIdle:      false,
+					ParentGeneration:    genObserved,
+					HasParentGeneration: true,
+				}
+			},
+			func() WorkerWatchStateSnapshot {
+				_ = bumpWatchParentGen(t, database, owner.SessionID)
+				return WorkerWatchStateSnapshot{
+					HasWorkerCycle:      true,
+					AllWorkersIdle:      true,
+					ParentGeneration:    genObserved,
+					HasParentGeneration: true,
+				}
+			},
+		)
+
+		reg, err := store.Register(ctx, RegisterRequest{
+			Owner:      owner,
+			Conditions: mixedConds,
+			Repeat:     false,
+			ExpiresAt:  expires,
+		})
+		testutil.FailErr(t, "Register stale-replay watch", err)
+		sel, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark stale-replay watch", err)
+		if len(sel.Matches) != 0 {
+			t.Fatalf("stale replay presented matches = %+v, want 0", sel.Matches)
+		}
+	})
+
+	t.Run("repeat_decision_rearm_and_new_episode", func(t *testing.T) {
+		database, store, owner, expires := newFixture(t, "replay_repeat")
+		ctx := t.Context()
+		genIdle1 := bumpWatchParentGen(t, database, owner.SessionID)
+		var genDecision int64
+		setSnapshots(store,
+			func() WorkerWatchStateSnapshot {
+				return WorkerWatchStateSnapshot{
+					HasWorkerCycle:        true,
+					AllWorkersIdle:        true,
+					OverlayPromotePending: true,
+					CompletedScans:        []ScanCompletionFact{{ScanID: "scan-1", Status: "completed"}},
+					ParentGeneration:      genIdle1,
+					HasParentGeneration:   true,
+				}
+			},
+			func() WorkerWatchStateSnapshot {
+				genDecision = bumpWatchParentGen(t, database, owner.SessionID)
+				return WorkerWatchStateSnapshot{
+					HasWorkerCycle:           true,
+					AllWorkersIdle:           false,
+					OverlayPromotePending:    true,
+					CompletedScans:           []ScanCompletionFact{{ScanID: "scan-1", Status: "completed"}},
+					WholeSetInterruptReason:  wholeSetInterruptDecision,
+					WholeSetInterruptHandles: []string{"worker-ask"},
+					ParentGeneration:         genDecision,
+					HasParentGeneration:      true,
+				}
+			},
+		)
+
+		reg, err := store.Register(ctx, RegisterRequest{
+			Owner:      owner,
+			Conditions: mixedConds,
+			Repeat:     true,
+			ExpiresAt:  expires,
+		})
+		testutil.FailErr(t, "Register repeat mixed watch", err)
+		sel1, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark repeat mixed watch", err)
+		seen := map[string]int{}
+		for _, m := range sel1.Matches {
+			seen[m.SourceKind+":"+m.Outcome]++
+		}
+		if seen["all_workers_idle:satisfied"] != 1 ||
+			seen["overlay_promote_pending:satisfied"] != 1 ||
+			seen["scan_done:satisfied"] != 1 ||
+			seen["worker_decision_needed:"+wholeSetInterruptDecision] != 1 ||
+			len(sel1.Matches) != 4 {
+			t.Fatalf("repeat mixed replay matches = %+v (counts=%v), want 1 each of idle, overlay, scan_done, decision_pending", sel1.Matches, seen)
+		}
+
+		// Stale idle event from genIdle1 must not commit ep2 after genDecision opened.
+		staleClaimed, err := store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                "state",
 			AllWorkersIdle:      true,
-			ParentGeneration:    gen2,
+			ParentGeneration:    genIdle1,
 			HasParentGeneration: true,
-		}, nil
-	})
-	regStale, err := store.Register(ctx, RegisterRequest{
-		Owner:      owner,
-		Conditions: mixedConds,
-		Repeat:     false,
-		ExpiresAt:  expires,
-	})
-	testutil.FailErr(t, "Register stale-replay watch", err)
-	selStale, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{regStale.Handle}, AllowPark: false})
-	testutil.FailErr(t, "SelectOrPark stale-replay watch", err)
-	if len(selStale.Matches) != 0 {
-		t.Fatalf("stale replay presented matches = %+v, want 0", selStale.Matches)
-	}
-	testutil.FailErr(t, "Cancel stale-replay watch", store.Cancel(ctx, owner, regStale.Handle))
-
-	// 3. Repeat mixed watch: initial idle + overlay + scan_done, then replay with decision interrupt rearms idle without duplicating idle/overlay/scan.
-	gen3 := bumpWatchParentGen(t, database, owner.SessionID)
-	calls = 0
-	store.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
-		calls++
-		if calls == 1 {
-			return WorkerWatchStateSnapshot{
-				HasWorkerCycle:        true,
-				AllWorkersIdle:        true,
-				OverlayPromotePending: true,
-				CompletedScans:        []ScanCompletionFact{{ScanID: "scan-1", Status: "completed"}},
-				ParentGeneration:      gen3,
-				HasParentGeneration:   true,
-			}, nil
+		})
+		testutil.FailErr(t, "RecordWorkerEvent stale idle", err)
+		if staleClaimed {
+			t.Fatal("stale idle from genIdle1 must not commit after genDecision")
 		}
-		return WorkerWatchStateSnapshot{
-			HasWorkerCycle:           true,
+
+		// Resolving the decision advances generation; fresh idle commits ep2.
+		genIdle2 := bumpWatchParentGen(t, database, owner.SessionID)
+		claimed, err := store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                "state",
+			AllWorkersIdle:      true,
+			ParentGeneration:    genIdle2,
+			HasParentGeneration: true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent repeat ep2", err)
+		if !claimed {
+			t.Fatal("expected rearmed repeat mixed watch to emit all_workers_idle ep2")
+		}
+		sel2, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
+		testutil.FailErr(t, "SelectOrPark repeat ep2", err)
+		if len(sel2.Matches) != 1 || sel2.Matches[0].SourceKind != "all_workers_idle" {
+			t.Fatalf("repeat ep2 matches = %+v, want single all_workers_idle", sel2.Matches)
+		}
+
+		// Older decision interrupt from genDecision must not rearm or duplicate ep2.
+		staleInterrupt, err := store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                     "state",
+			JobID:                    "job-stale-ask",
 			AllWorkersIdle:           false,
-			OverlayPromotePending:    true,
-			CompletedScans:           []ScanCompletionFact{{ScanID: "scan-1", Status: "completed"}},
 			WholeSetInterruptReason:  wholeSetInterruptDecision,
 			WholeSetInterruptHandles: []string{"worker-ask"},
-			ParentGeneration:         gen3,
+			ParentGeneration:         genDecision,
 			HasParentGeneration:      true,
-		}, nil
+		})
+		testutil.FailErr(t, "RecordWorkerEvent stale interrupt", err)
+		if staleInterrupt {
+			t.Fatal("stale interrupt from genDecision must not commit or rearm after genIdle2")
+		}
+		dupIdle, err := store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind:                "state",
+			AllWorkersIdle:      true,
+			ParentGeneration:    genIdle2,
+			HasParentGeneration: true,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent duplicate idle", err)
+		if dupIdle {
+			t.Fatal("unchanged idle at genIdle2 must not duplicate ep2 after stale interrupt")
+		}
 	})
-	regRepeat, err := store.Register(ctx, RegisterRequest{
-		Owner:      owner,
-		Conditions: mixedConds,
-		Repeat:     true,
-		ExpiresAt:  expires,
-	})
-	testutil.FailErr(t, "Register repeat mixed watch", err)
-	selRepeat1, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{regRepeat.Handle}, AllowPark: false})
-	testutil.FailErr(t, "SelectOrPark repeat mixed watch", err)
-	seen := map[string]int{}
-	for _, m := range selRepeat1.Matches {
-		seen[m.SourceKind+":"+m.Outcome]++
-	}
-	if seen["all_workers_idle:satisfied"] != 1 ||
-		seen["overlay_promote_pending:satisfied"] != 1 ||
-		seen["scan_done:satisfied"] != 1 ||
-		seen["worker_decision_needed:"+wholeSetInterruptDecision] != 1 ||
-		len(selRepeat1.Matches) != 4 {
-		t.Fatalf("repeat mixed replay matches = %+v (counts=%v), want 1 each of idle, overlay, scan_done, decision_pending", selRepeat1.Matches, seen)
-	}
-
-	// Because the decision interrupt rearmed all_workers_idle, a subsequent idle event at current gen3 fires ep2.
-	claimed, err := store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
-		Kind:                "state",
-		AllWorkersIdle:      true,
-		ParentGeneration:    gen3,
-		HasParentGeneration: true,
-	})
-	testutil.FailErr(t, "RecordWorkerEvent repeat ep2", err)
-	if !claimed {
-		t.Fatal("expected rearmed repeat mixed watch to emit all_workers_idle ep2")
-	}
-	selRepeat2, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{regRepeat.Handle}, AllowPark: false})
-	testutil.FailErr(t, "SelectOrPark repeat ep2", err)
-	if len(selRepeat2.Matches) != 1 || selRepeat2.Matches[0].SourceKind != "all_workers_idle" {
-		t.Fatalf("repeat ep2 matches = %+v, want single all_workers_idle", selRepeat2.Matches)
-	}
 }
