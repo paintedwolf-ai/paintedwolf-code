@@ -31,6 +31,7 @@ from wea.tb05_edits import (
     evaluate_e10_slot,
     query_file_durability_ro,
     read_open_document_sha256_ro,
+    verify_inproc,
 )
 from wea.tb05_sidecar_runner import (
     _build_receipt,
@@ -446,8 +447,12 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
         self.assertEqual(manifest["schema"], "wea-tb05-inproc-manifest-v1")
         self.assertEqual(manifest["lane"], "in-process")
         owner = manifest["pinned_product_owner_source"]
-        self.assertEqual(owner["git_head"], "bbeb46e72ce3d1cfc052259cadcce29185bb40bd")
-        self.assertEqual(owner["git_tree"], "1830e4d60ed640d4ecf386653377498788fa9320")
+        history = manifest["historical_pair"]
+        self.assertEqual(history["owner_head"], "bbeb46e72ce3d1cfc052259cadcce29185bb40bd")
+        self.assertEqual(history["owner_tree"], "1830e4d60ed640d4ecf386653377498788fa9320")
+        self.assertEqual(history["overlay_sha256"], "749d7c9013aae5f2386595bf070db3935df35ae5bf8696aba2d7e445dcc4482c")
+        self.assertEqual(owner["git_head"], "cb73ea9a2319284efdaf2e5a171107eb76b76edd")
+        self.assertEqual(owner["git_tree"], "4b9bdf18e624812e4e2af0ef1af2ad55da30bbcb")
         self.assertGreaterEqual(len(owner["go_owner_packages"]), 6)
 
         counts = manifest["scheduled_slot_counts"]
@@ -457,18 +462,35 @@ class TestTB05InprocManifestAndSidecarRunner(unittest.TestCase):
         self.assertEqual(sum(1 for s in slots if s["family"] == "E02"), 6)
         self.assertEqual(sum(1 for s in slots if s["family"] == "E10"), 4)
 
-        # Verify overlay SHA-256 and that every Go subtest selector exists verbatim in tb05_edits_test.go.
         overlays = manifest["test_only_overlay_files"]
         self.assertEqual(len(overlays), 1)
         go_test_path = repo_root / overlays[0]["path"]
         self.assertTrue(go_test_path.is_file())
         raw_go = go_test_path.read_bytes()
         self.assertEqual(hashlib.sha256(raw_go).hexdigest(), overlays[0]["sha256"])
-        go_text = raw_go.decode("utf-8")
-        for s in slots:
-            parent_fn, subtest = s["go_test_selector"].split("/", 1)
-            self.assertIn(f"func {parent_fn}(", go_text)
-            self.assertIn(f't.Run("{subtest}"', go_text)
+
+    def test_inproc_slot_accounting_requires_actual_run_and_terminal_pass(self) -> None:
+        manifest = json.loads(pathlib.Path(__file__).with_name("tb05_inproc_manifest.json").read_text())
+        slots = manifest["scheduled_slots"]
+        package = "github.com/lycaon/lycaon/test/wea"
+        events = [{"Package": package, "Test": slot["go_test_selector"], "Action": action}
+                  for slot in slots for action in ("run", "pass")]
+        events.append({"Package": package, "Action": "pass"})
+        self.assertEqual(verify_inproc(manifest, events), sorted(slot["slot_id"] for slot in slots))
+        for invalid in (
+            events[1:], events[2:], events[:-1], events[:2] + events,
+            [dict(events[0], Package="other"), *events[1:]],
+            [events[0], dict(events[1], Action="skip"), *events[2:]],
+            [events[0], dict(events[1], Action="fail"), *events[2:]],
+        ):
+            with self.assertRaises(ValueError):
+                verify_inproc(manifest, invalid)
+        with self.assertRaises(ValueError):
+            verify_inproc(dict(manifest, scheduled_slots=slots[1:]), events[2:])
+        with self.assertRaises(ValueError):
+            verify_inproc(dict(manifest, scheduled_slots=[slots[1], *slots[1:]]), events)
+        with self.assertRaises(ValueError):
+            verify_inproc(dict(manifest, scheduled_slots=[dict(slots[0], variant="wrong"), *slots[1:]]), events)
 
     def test_sidecar_runner_selects_all_83_slots_and_filters(self) -> None:
         all_slots = select_slots()

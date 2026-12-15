@@ -33,7 +33,7 @@ import subprocess
 import sys
 import uuid
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any, Iterable, Sequence
 
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
@@ -869,10 +869,67 @@ def run_e10_sidecar_restart_slot(
     return receipt
 
 
+def verify_inproc(manifest: dict, events: Iterable[dict]) -> list[str]:
+    """Account for the fixed slot ledger against actual test2json events."""
+    slots = manifest["scheduled_slots"]
+    expected = {f"{family}-inproc-{n}" for family, size in (("E02", 6), ("E10", 4))
+                for n in range(1, size + 1)}
+    if len(slots) != len(expected) or {s["slot_id"] for s in slots} != expected:
+        raise ValueError("incomplete or duplicate TB05 slot inventory")
+    selectors = {}
+    for slot in slots:
+        key = slot["slot_id"]
+        selector = slot["go_test_selector"]
+        parent, child = selector.split("/", 1)
+        family = key.split("-")[0]
+        if (slot["family"] != family or slot["go_package"] != "./test/wea"
+                or not parent.startswith(f"TestWEATB05_{family}_")
+                or child != key.replace("-", "_") + "_" + slot["variant"]):
+            raise ValueError(f"incorrect TB05 selector for {key}")
+        selectors[selector] = key
+
+    actions: dict[str, list[str]] = {}
+    for event in events:
+        if event.get("Package") != "github.com/lycaon/lycaon/test/wea":
+            continue
+        name = event.get("Test", "")
+        if name and not (name.startswith(("TestWEATB05_E02_", "TestWEATB05_E10_")) and "/" in name):
+            continue
+        if event["Action"] in ("run", "pass", "skip", "fail"):
+            actions.setdefault(name, []).append(event["Action"])
+    if actions.pop("", []) != ["pass"]:
+        raise ValueError("missing successful wea package result")
+    if actions != {name: ["run", "pass"] for name in selectors}:
+        bad = sorted(name for name in selectors.keys() | actions.keys()
+                     if name not in selectors or actions.get(name) != ["run", "pass"])
+        raise ValueError(f"unverified TB05 subtests: {bad}")
+    return sorted(expected)
+
+
+def run_inproc() -> list[str]:
+    manifest = json.loads(pathlib.Path(__file__).with_name("tb05_inproc_manifest.json").read_text())
+    overlay, = manifest["test_only_overlay_files"]
+    if sha256_bytes((REPO_ROOT / overlay["path"]).read_bytes()) != overlay["sha256"]:
+        raise ValueError("TB05 overlay differs from its pinned digest")
+    root = subprocess.check_output([sys.executable, "scripts/artifact_paths.py", "artifacts"],
+                                   cwd=REPO_ROOT, text=True).strip()
+    report = pathlib.Path(root) / "last-run" / "go-test.json"
+    previous = report.stat() if report.exists() else None
+    # Run the full family independently of the manifest rows. A missing slot
+    # must never exclude its test from the evidence used to check the ledger.
+    subprocess.run(["./task", "test:digest", "--", "-short=false", "-race", "-count=1",
+                    "-run", "^TestWEATB05_", "./test/wea/..."], cwd=REPO_ROOT, check=True)
+    with report.open(encoding="utf-8") as events:
+        if previous == report.stat():
+            raise ValueError("no fresh TB05 race report")
+        return verify_inproc(manifest, map(json.loads, events))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tb05_edits", description="TB05 Agent edits and the read basis harness.")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("catalog", help="Print the fixed TB05 slot catalog and counts.")
+    sub.add_parser("run-inproc", help="Run and account for all scheduled in-process slots under race.")
     p_e10 = sub.add_parser("run-e10-restart", help="Run the E10 sidecar real-restart durability slot.")
     p_e10.add_argument("--out", type=pathlib.Path, required=True)
     p_e10.add_argument("--engine", type=pathlib.Path, default=None)
@@ -880,6 +937,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_e10.add_argument("--engine-root", type=pathlib.Path, default=None)
 
     args = parser.parse_args(argv)
+    if args.cmd == "run-inproc":
+        print(json.dumps({"passed_slots": run_inproc()}))
+        return 0
     if args.cmd == "catalog":
         cat = build_tb05_slot_catalog()
         summary = {k: len(v) for k, v in cat.items()}

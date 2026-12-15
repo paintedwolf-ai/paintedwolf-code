@@ -3,9 +3,18 @@
   "card": "TB05",
   "title": "Agent edits and the read basis — in-process selector-to-variant manifest",
   "lane": "in-process",
+  "historical_pair": {
+    "owner_head": "bbeb46e72ce3d1cfc052259cadcce29185bb40bd",
+    "owner_tree": "1830e4d60ed640d4ecf386653377498788fa9320",
+    "overlay_path": "lycaon/test/wea/tb05_edits_test.go",
+    "overlay_sha256": "749d7c9013aae5f2386595bf070db3935df35ae5bf8696aba2d7e445dcc4482c",
+    "overlay_head": "3fad6597bff627e6ab30dfbec05ba932e1aaa02f",
+    "overlay_blob": "6e40f5cef94d5a3c751b06f5071aa5f13a8d9297",
+    "note": "Historical provenance only. The original owner lacks lycaon/internal/editordoc/editordoctest. Recover the original overlay and its NewStore helper together at overlay_head. The current lane exercises saved editor bytes and native WriteTool instead of the retired range helper."
+  },
   "pinned_product_owner_source": {
-    "git_head": "bbeb46e72ce3d1cfc052259cadcce29185bb40bd",
-    "git_tree": "1830e4d60ed640d4ecf386653377498788fa9320",
+    "git_head": "cb73ea9a2319284efdaf2e5a171107eb76b76edd",
+    "git_tree": "4b9bdf18e624812e4e2af0ef1af2ad55da30bbcb",
     "go_owner_packages": [
       "lycaon/internal/editordoc",
       "lycaon/internal/sourceledger",
@@ -20,11 +29,11 @@
   "test_only_overlay_files": [
     {
       "path": "lycaon/test/wea/tb05_edits_test.go",
-      "sha256": "749d7c9013aae5f2386595bf070db3935df35ae5bf8696aba2d7e445dcc4482c",
+      "sha256": "20dd3a855fc080811d49296bb4728f474ab8154346629ac8a8efd1b3e7ac9477",
       "test_only": true
     }
   ],
-  "run_command": "cd lycaon && LYCAON_DOCUMENT_CORE_BINARY=<pw-document-core> go test -v -race -count=1 -run TestWEATB05 ./test/wea/...",
+  "run_command": "python3 scripts/coordinator-benchmark/python_runtime.py scripts/coordinator-benchmark/wea/tb05_edits.py run-inproc",
   "scheduled_slot_counts": {
     "E02": 6,
     "E10": 4,
