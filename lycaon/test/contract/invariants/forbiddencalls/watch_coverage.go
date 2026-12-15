@@ -70,9 +70,9 @@ func inspectEpochFunc(rel string, fn *ast.FuncDecl) *epochFunc {
 		case *ast.CallExpr:
 			name, pkg := epochCallName(node)
 			switch {
-			case pkg == "repochange" && name == "EpochCurrent":
+			case pkg == "repochange" && (name == "EpochCurrent" || name == "EpochCurrentByKey"):
 				info.comparesEpochs = true
-			case pkg == "repochange" && name == "CredentialEpochCurrent":
+			case pkg == "repochange" && (name == "CredentialEpochCurrent" || name == "CredentialEpochCurrentByKey"):
 				info.comparesCredEpochs = true
 			case pkg == "repochange" && (name == "Coverage" || name == "DirWatched"):
 				info.consultsCatalog = true
@@ -212,12 +212,15 @@ var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/sourceledger/recorded_text_edits.go:recordedTextEdits", Reason: "compares CRDT identity epochs on immutable retained versions, not filesystem observation freshness"},
 	{Key: "internal/app/sessions/credential_index_coverage.go:canSuppressOpeningLocked", Reason: "helper called solely from nextLocked on a sampled CredentialWatchCoverage snapshot to verify opening provenance"},
 	{Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrent", Reason: "the credential-stream primitive itself; coverage is a separate question its callers ask"},
+	{Key: "internal/repochange/credential_epoch.go:CredentialEpochCurrentByKey", Reason: "the pre-resolved-key credential-stream primitive itself; coverage is a separate question its callers ask"},
 	{Key: "internal/repochange/credential_epoch.go:CredentialPublicationAfter", Reason: "looks up an in-flight credential-only notification in the current process; cache consumers separately verify credential observation coverage"},
 	{Key: "internal/repochange/debounce.go:NotifyOpeningResync", Reason: "records opening epoch reservation and gaps in a notification batch; cache consumers separately verify observation coverage"},
 	{Key: "internal/repochange/debounce.go:NotifyWorktreeChangesWithCause", Reason: "records gaps in a notification batch; cache consumers separately verify observation coverage"},
+	{Key: "internal/repochange/debounce.go:pendingChangesAfterByKey", Reason: "inspects active debounced generations strictly after since; callers separately verify observation coverage"},
 	{Key: "internal/repochange/opening_provenance.go:PureOpening", Reason: "verifies boot identity consistency on an event's opening provenance; cache consumers separately verify observation coverage"},
 	{Key: "internal/repochange/epoch_continuity.go:ContiguousAfter", Reason: "checks event stream continuity; consumers separately verify observation coverage"},
 	{Key: "internal/repochange/notify.go:EpochCurrent", Reason: "the primitive itself; coverage is a separate question its callers ask"},
+	{Key: "internal/repochange/notify.go:EpochCurrentByKey", Reason: "the pre-resolved-key primitive itself; coverage is a separate question its callers ask"},
 	{Key: "internal/repochange/publication.go:PublicationAfter", Reason: "looks up an in-flight notification in the current process; cache consumers separately verify observation coverage"},
 	{Key: "internal/sourcecatalog/refresh.go:buildRoot", Reason: "the comparison rejects a catalog build whose tree moved under it; it reuses nothing, and any consumer of the stamped generation is the one that must trust it"},
 	{Key: "internal/sourcecatalog/directory_collection.go:collectDirectoryObservation", Reason: "reuses a listing only when the directory's fresh stat stamp also matches, which holds whether or not a watch covered the directory"},
