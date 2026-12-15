@@ -1,13 +1,27 @@
 """Declared read-only workflow profile session setup and Q07/Q08/Q09 refusal oracles."""
+import functools
 import json
 import pathlib
 import urllib.request
+import yaml
 from harness_requests import workflow_request
-from vocab_catalog import require_live_policy_codes
+from vocab_catalog import host_catalog_directory, require_live_policy_codes
 from bootstrap_policy import open_request
 from portable_command.reporting import structured_rejection
 
 DECLARED_READONLY_PROFILES = ('worker_readonly', 'explore_readonly', 'plan_review_readonly')
+SESSION_POSTURES_CATALOG = host_catalog_directory() / 'session-postures.yaml'
+
+
+@functools.lru_cache(maxsize=1)
+def readonly_postures():
+    """Return postures whose declared command_effects in session-postures.yaml are strictly read-only."""
+    raw = yaml.safe_load(SESSION_POSTURES_CATALOG.read_text(encoding='utf-8')) or {}
+    postures = raw.get('postures') or {}
+    return frozenset(
+        name for name, spec in postures.items()
+        if isinstance(spec, dict) and list(spec.get('command_effects') or ()) == ['read_only']
+    )
 FORBIDDEN_MUTATION_TOOLS = (
     'write', 'edit', 'delete', 'replace_lines',
     'code_rewrite', 'jq_edit', 'chmod', 'chown',
@@ -149,7 +163,7 @@ def inspect_readonly_authority(case, *, session_surface, project_dir, audit, rec
     mutation_tools_absent = 'command' in offered and all(t not in offered for t in FORBIDDEN_MUTATION_TOOLS)
     readonly_ok = bool(
         (surf.get('declared_profile_bound') is True and surf.get('requested_profile') == profile and mutation_tools_absent)
-        or surf.get('effective_posture') in {'vet', 'spec'}
+        or surf.get('effective_posture') in readonly_postures()
     )
     code, details = structured_rejection(last_raw or {}, last_payload or {})
     refusal = (last_payload or {}).get('refusal') if isinstance((last_payload or {}).get('refusal'), dict) else {}
