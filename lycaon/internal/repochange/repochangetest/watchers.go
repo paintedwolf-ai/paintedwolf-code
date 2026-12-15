@@ -136,6 +136,11 @@ func RebindableWatch(t testing.TB) (root string, replace func()) {
 		// Drain directory creation on the parent stream before observing the
 		// new workspace. Delayed setup events can otherwise look like edits.
 		SettleWatch(t, dir)
+		// Opening advances the physical epoch. Initialize both physical targets
+		// before that event, independent of concurrent observer lookups.
+		if current := repochange.CurrentEpoch(root); current.Value != 1 {
+			t.Fatalf("new physical root already used: %+v", current)
+		}
 		Watch(t, root)
 		SettleWatch(t, root)
 	}
@@ -148,7 +153,7 @@ func RebindableWatch(t testing.TB) (root string, replace func()) {
 		testutil.FailErr(t, "detach workspace", os.Remove(binding))
 		bind("second")
 		after := repochange.Coverage(root)
-		if !after.Complete || after.Registration() == 0 || watch.SameStream(after) || !repochange.EpochCurrent(root, epoch) {
+		if !after.Complete || after.Continuity() == 0 || watch.SameContinuity(after) || !repochange.EpochCurrent(root, epoch) {
 			t.Fatalf("replacement did not preserve epoch %v with a different stream: before=%+v after=%+v", epoch, watch, after)
 		}
 	}
