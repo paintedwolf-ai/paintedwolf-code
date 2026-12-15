@@ -178,6 +178,7 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 				sub.catchingUp = true
 			}
 			build.subscribers[sub] = struct{}{}
+			idx.backgroundJoins++
 			build.mu.Unlock()
 			idx.mu.Unlock()
 

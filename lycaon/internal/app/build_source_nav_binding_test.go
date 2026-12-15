@@ -91,7 +91,7 @@ func checkBindingOrder(t *testing.T, first string) {
 	gate := &heldCallFile{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(gate.release) })
 	defer release()
-	svc := sourcenav.NewService(cat.Captures, gate, publisher)
+	svc := functionalNavigation(t, cat.Captures, gate, publisher)
 	t.Cleanup(func() { svc.ClearSession(sess.ID) })
 	pf.SetSourceNav(svc)
 	_, err := cat.Snapshot(t.Context(), proj.ID, []sourcecatalog.Root{{ID: root.ID, Path: root.Path}})
@@ -104,8 +104,12 @@ func checkBindingOrder(t *testing.T, first string) {
 			Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 		})
 		ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "cat" }))
+		source := after
+		if occurrence == "normalized" {
+			source = strings.ReplaceAll(after, "\n", "\r\n")
+		}
 		facts := guidance.ToolResultFacts{SourceNav: guidance.SourceNavObservation{InvocationID: occurrence, Writes: []guidance.SourceNavCommittedWrite{{
-			RootID: root.ID, ViewID: "primary", Path: "sample/a.py", BeforeRevision: "a0", AfterRevision: "a1", BeforeBytes: []byte(before), AfterBytes: []byte(after),
+			RootID: root.ID, ViewID: "primary", Path: "sample/a.py", BeforeRevision: "a0", AfterRevision: "a1", BeforeBytes: []byte(before), AfterBytes: []byte(source),
 		}}}}
 		command, raw, policy := "cat update > sample/a.py", `{"status":0}`, sourcenav.PolicyWriteCalls
 		if occurrence == "area" {
@@ -133,11 +137,20 @@ func checkBindingOrder(t *testing.T, first string) {
 		second = "write"
 	}
 	other := deliver(second)
+	// Settlement schedules an asynchronous subscription. Keep the tail
+	// blocked until both selectors are actually sharing this build.
+	testutil.WaitFor(t, "second selector to join", func() bool { return cat.Captures.Stats().BackgroundJoins == 1 })
 	release()
 	for _, ptr := range []string{pointer, other} {
 		assertBindingGeneration(t, waitBoundSelector(t, tc, ptr), first == "alias-only")
 	}
 	assertBindingGeneration(t, waitBoundSelector(t, tc, deliver("warm")), first == "alias-only")
+	if first == "write" {
+		body := waitBoundSelector(t, tc, deliver("normalized"))
+		if strings.Contains(body, "resolved:") || !strings.Contains(body, "reason=unknown_target") {
+			t.Fatalf("different file encoding cannot prove graph edges: %s", body)
+		}
+	}
 	if stats := cat.Captures.Stats(); stats.Parses != 5 || stats.BackgroundBuilds != 1 {
 		t.Fatalf("repeated caller capture: %+v", stats)
 	}
