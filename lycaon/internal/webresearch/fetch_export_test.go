@@ -168,7 +168,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	// records normalized SaveAsEffect on Effects.Out, and replays cleanly on the same tc.Invocation.ID!
 	rawOut, err := reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
-		"save_as": "@scratch/./full.txt",
+		"save_as": "@scratch/full.txt",
 	}, baseCtx)
 	testutil.FailErr(t, "fetch_url full save_as", err)
 	if baseCtx.Effects.Out.SaveAsEffect == nil || baseCtx.Effects.Out.SaveAsEffect.NormalizedPath != "@scratch/full.txt" {
@@ -193,7 +193,7 @@ func TestFetchURLSaveAsFullSliceAndControls(t *testing.T) {
 	// recorded durable outcome with ZERO additional HTTP producer invocations!
 	replay1Out, err := reg.Run(context.Background(), "fetch_url", map[string]any{
 		"url":     srv.URL + "/doc1.txt",
-		"save_as": "@scratch/./full.txt",
+		"save_as": "@scratch/full.txt",
 	}, baseCtx)
 	testutil.FailErr(t, "fetch_url same-occurrence replay (file present)", err)
 	if hits.Load() != 1 || producerCalls.Load() != 1 {

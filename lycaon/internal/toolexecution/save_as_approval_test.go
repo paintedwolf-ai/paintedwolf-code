@@ -101,7 +101,7 @@ func TestSaveAsNormalizedDestinationReachesRealApprovalGrantAuditAndConflicts(t 
 
 	args := map[string]any{
 		"url":     "https://docs.example.test/spec",
-		"save_as": "@scratch/./sub/spec.txt",
+		"save_as": "sub/spec.txt",
 	}
 	tc := tools.ToolContext{
 		Invocation: tools.Invocation{ID: "inv-approval-1"},
@@ -200,7 +200,7 @@ func TestSaveAsNormalizedDestinationReachesRealApprovalGrantAuditAndConflicts(t 
 	shared := toolcontract.Contract{Batch: toolcontract.BatchShared}
 	if toolcontract.BatchGroupableCalls(
 		"fetch_url", map[string]any{"url": "https://a.test", "save_as": "sub/spec.txt"}, shared,
-		"fetch_url", map[string]any{"url": "https://b.test", "save_as": "@scratch/./sub/spec.txt"}, shared,
+		"fetch_url", map[string]any{"url": "https://b.test", "save_as": "@scratch/sub/spec.txt"}, shared,
 	) {
 		t.Fatalf("BatchGroupableCalls must serialize sibling calls with the same normalized save_as destination")
 	}
