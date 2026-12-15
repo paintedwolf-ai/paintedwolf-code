@@ -2,6 +2,7 @@ package contribframe
 
 import (
 	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/theme"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -78,12 +79,17 @@ func Project(f *Frame) api.ContributionFrameResponse {
 	}
 
 	for _, action := range set.EditorActions() {
+		boundary, ok := editorturn.PresetBoundaryFor(action.Execution.Preset)
+		if !ok {
+			continue
+		}
 		out.EditorActions = append(out.EditorActions, api.ContributionEditorAction{
 			ID:             action.ID,
 			Title:          action.Title,
 			TargetKind:     string(action.Target.Kind),
 			TargetRequired: action.Target.Required,
 			Preset:         action.Execution.Preset,
+			Writes:         boundary.Writes,
 		})
 	}
 
@@ -242,8 +248,8 @@ func projectCommand(
 		Scope:           command.Scope,
 		Keywords:        append([]string(nil), command.Keywords...),
 		Icon:            resolved.Icon,
-		Executor:        string(contribution.ExecutorFor(contribution.ActionKind(resolved.Action.Kind))),
-		Invocation:      string(contribution.InvocationScopeFor(contribution.ActionKind(resolved.Action.Kind))),
+		Executor:        string(contribution.ExecutorFor(resolved.Action.Kind)),
+		Invocation:      string(contribution.InvocationScopeFor(resolved.Action.Kind)),
 		ActionKind:      string(resolved.Action.Kind),
 		When:            projectCondition(command.When),
 		Enablement:      projectCondition(command.Enablement),
@@ -253,7 +259,7 @@ func projectCommand(
 		palette := *command.Palette
 		row.Palette = &palette
 	}
-	if contribution.ActionKind(resolved.Action.Kind) == contribution.ActionNativeUI {
+	if resolved.Action.Kind == api.ContributionActionNativeUI {
 		row.HandlerID = resolved.Action.Handler
 	}
 	if resolved.Action.Ref != "" {

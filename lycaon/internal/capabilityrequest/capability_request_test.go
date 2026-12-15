@@ -63,11 +63,21 @@ func TestSocketResolutionFailuresRefuseWithTheirCode(t *testing.T) {
 			t.Fatalf("socket failure %v = %+v, want %s", err, reject, expected)
 		}
 	}
-	for _, err := range []error{nil, (*confine.SocketResolveError)(nil), errors.New("stat failed")} {
+}
+
+func TestSocketResolutionEvidenceDoesNotInventDetails(t *testing.T) {
+	t.Parallel()
+	var absent *confine.SocketResolveError
+	for _, err := range []error{nil, absent, errors.Join(errors.New("resolve failed"), absent)} {
 		reject := capabilityrequest.SocketResolveReject(err)
-		if reject == nil || reject.Code != policycode.SandboxSocketPathRefused || !reject.ArgumentValidation {
-			t.Fatalf("unclassified socket failure %v = %+v", err, reject)
+		if reject == nil || reject.Code != policycode.SandboxSocketPathRefused || !reject.BeforeEffect || !reject.ArgumentValidation || len(reject.Data) != 0 {
+			t.Fatalf("absent resolution %T produced %+v", err, reject)
 		}
+	}
+	err := errors.New("stat failed")
+	reject := capabilityrequest.SocketResolveReject(err)
+	if reject == nil || reject.Code != policycode.SandboxSocketPathRefused || !reject.BeforeEffect || !reject.ArgumentValidation || len(reject.Data) != 1 || reject.Data["reason"] != err.Error() {
+		t.Fatalf("unstructured failure lost its reason or gained a path: %+v", reject)
 	}
 }
 
