@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
@@ -693,109 +694,116 @@ func TestRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
 }
 
 func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T) {
-	t.Parallel()
+	// Initialize shared grammar tables outside the clock and before parallel
+	// tests can compete for parse slots. Real wall time is measured separately.
+	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc W() {}\n"))
+	synctest.Test(t, func(t *testing.T) {
+		// Charge real capture work through the directory policy hook. The virtual
+		// clock advances only during this work and the ordinary settlement delay.
+		ctx := tools.WithAgentPolicy(t.Context(), func(context.Context, []agentpolicy.Target) error {
+			time.Sleep(time.Millisecond)
+			return nil
+		})
+		root := t.TempDir()
+		var b strings.Builder
+		b.WriteString("package demo\n\nfunc Alpha() {\n")
+		for i := 1; i <= 20; i++ {
+			b.WriteString("\tprintln(1)\n")
+		}
+		b.WriteString("}\nfunc (d Demo) Alpha() {}\n")
+		src := []byte(b.String())
+		srcPath := filepath.Join(root, "alpha.go")
+		testutil.FailErr(t, "write alpha.go", os.WriteFile(srcPath, src, 0o600))
 
-	ctx := t.Context()
-	root := t.TempDir()
-	var b strings.Builder
-	b.WriteString("package demo\n\nfunc Alpha() {\n")
-	for i := 1; i <= 20; i++ {
-		b.WriteString("\tprintln(1)\n")
-	}
-	b.WriteString("}\nfunc (d Demo) Alpha() {}\n")
-	src := []byte(b.String())
-	srcPath := filepath.Join(root, "alpha.go")
-	testutil.FailErr(t, "write alpha.go", os.WriteFile(srcPath, src, 0o600))
+		sum := sha256.Sum256(src)
+		pin := toolcontract.SourcePin{
+			SourceID:       "disk:r1/alpha.go",
+			Revision:       "rev-alpha",
+			Representation: toolcontract.UTF8SourceBytes,
+			SHA256:         hex.EncodeToString(sum[:]),
+			EndByte:        int64(len(src)),
+		}
+		offset := bytes.Index(src, []byte("func Alpha()"))
+		delivered := []byte("func Alpha() {\n\tprintln(1)\n\tprintln(1)\n")
+		mapping := toolcontract.StreamSourceMapping{
+			Source:          pin,
+			SourceStartByte: int64(offset),
+			SourceEndByte:   int64(offset + len(delivered)),
+			OutputStartByte: 0,
+			OutputEndByte:   int64(len(delivered)),
+		}
+		obs, err := evidence.ConfirmDeliveredSource("alpha.go", pin, src, delivered, mapping, "resp-1", "del-1")
+		testutil.FailErr(t, "confirm delivered source", err)
 
-	sum := sha256.Sum256(src)
-	pin := toolcontract.SourcePin{
-		SourceID:       "disk:r1/alpha.go",
-		Revision:       "rev-alpha",
-		Representation: toolcontract.UTF8SourceBytes,
-		SHA256:         hex.EncodeToString(sum[:]),
-		EndByte:        int64(len(src)),
-	}
-	offset := bytes.Index(src, []byte("func Alpha()"))
-	delivered := []byte("func Alpha() {\n\tprintln(1)\n\tprintln(1)\n")
-	mapping := toolcontract.StreamSourceMapping{
-		Source:          pin,
-		SourceStartByte: int64(offset),
-		SourceEndByte:   int64(offset + len(delivered)),
-		OutputStartByte: 0,
-		OutputEndByte:   int64(len(delivered)),
-	}
-	obs, err := evidence.ConfirmDeliveredSource("alpha.go", pin, src, delivered, mapping, "resp-1", "del-1")
-	testutil.FailErr(t, "confirm delivered source", err)
-
-	out := &tools.ToolInvocationOut{}
-	run := &programRun{
-		tc: tools.ToolContext{
-			Source: tools.InvocationSource{
-				Roots:        []projectroot.RootRef{{ID: "r1", Path: root}},
-				ActiveRootID: "r1",
+		out := &tools.ToolInvocationOut{}
+		run := &programRun{
+			tc: tools.ToolContext{
+				Source: tools.InvocationSource{
+					Roots:        []projectroot.RootRef{{ID: "r1", Path: root}},
+					ActiveRootID: "r1",
+				},
+				Effects: tools.InvocationEffects{Out: out},
 			},
-			Effects: tools.InvocationEffects{Out: out},
-		},
-	}
+		}
 
-	// Warm the Go grammar once outside the 25ms capture budget so isolated -race
-	// runs test the warm parse-reuse path deterministically.
-	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc W() {}\n"))
+		recordSourceNavReadDelivery(ctx, run, pin, src, obs)
+		if len(out.Facts.SourceNav.Reads) != 1 || out.Facts.SourceNav.Reads[0].ParsedUnits == nil {
+			t.Fatalf("expected captured read with ParsedUnits, got %+v", out.Facts.SourceNav.Reads)
+		}
+		if out.Facts.SourceNav.CaptureWorkElapsed <= 0 {
+			t.Fatalf("expected positive CaptureWorkElapsed, got %v", out.Facts.SourceNav.CaptureWorkElapsed)
+		}
+		firstParsed := out.Facts.SourceNav.Reads[0].ParsedUnits
+		if got := firstParsed.DeclarationCounts["Alpha"]; got != 2 {
+			t.Fatalf("whole-revision declaration count = %d, want both functions despite the narrow delivered window", got)
+		}
 
-	recordSourceNavReadDelivery(ctx, run, pin, src, obs)
-	if len(out.Facts.SourceNav.Reads) != 1 || out.Facts.SourceNav.Reads[0].ParsedUnits == nil {
-		t.Fatalf("expected captured read with ParsedUnits, got %+v", out.Facts.SourceNav.Reads)
-	}
-	if out.Facts.SourceNav.CaptureWorkElapsed <= 0 {
-		t.Fatalf("expected positive CaptureWorkElapsed, got %v", out.Facts.SourceNav.CaptureWorkElapsed)
-	}
-	firstParsed := out.Facts.SourceNav.Reads[0].ParsedUnits
-	if got := firstParsed.DeclarationCounts["Alpha"]; got != 2 {
-		t.Fatalf("whole-revision declaration count = %d, want both functions despite the narrow delivered window", got)
-	}
+		// Second delivery of the same file revision in the same invocation reuses
+		// both ParsedUnits and the shared SourceBytes slice without another full copy.
+		recordSourceNavReadDelivery(ctx, run, pin, src, obs)
+		if len(out.Facts.SourceNav.Reads) != 2 || out.Facts.SourceNav.Reads[1].ParsedUnits != firstParsed {
+			t.Fatalf("expected second delivery to reuse ParsedUnits pointer")
+		}
+		if &out.Facts.SourceNav.Reads[0].SourceBytes[0] != &out.Facts.SourceNav.Reads[1].SourceBytes[0] {
+			t.Fatalf("expected repeated window to share SourceBytes backing slice")
+		}
 
-	// Second delivery of the same file revision in the same invocation reuses
-	// both ParsedUnits and the shared SourceBytes slice without another full copy.
-	recordSourceNavReadDelivery(ctx, run, pin, src, obs)
-	if len(out.Facts.SourceNav.Reads) != 2 || out.Facts.SourceNav.Reads[1].ParsedUnits != firstParsed {
-		t.Fatalf("expected second delivery to reuse ParsedUnits pointer")
-	}
-	if &out.Facts.SourceNav.Reads[0].SourceBytes[0] != &out.Facts.SourceNav.Reads[1].SourceBytes[0] {
-		t.Fatalf("expected repeated window to share SourceBytes backing slice")
-	}
+		// Simulate intervening ordinary settlement time past CaptureDeadline:
+		// sourcenav.Service.Prepare still delivers SOURCE_READ_CONTEXT from the reused parse.
+		time.Sleep(2 * sourcenav.DefaultForegroundBudget)
+		if !time.Now().After(out.Facts.SourceNav.CaptureDeadline) || out.Facts.SourceNav.CaptureWorkElapsed >= sourcenav.DefaultForegroundBudget {
+			t.Fatalf("expected expired capture deadline with work remaining, elapsed=%v", out.Facts.SourceNav.CaptureWorkElapsed)
+		}
+		svc := sourcenav.NewService(nil, nil, nil)
+		cand, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
+			SessionID:   "s-e2e",
+			TurnID:      "t1",
+			CallerID:    "coordinator",
+			Observation: out.Facts.SourceNav,
+		})
+		if !ok || !cand.HasNote() || cand.Note.Policy != sourcenav.PolicyReadContext {
+			t.Fatalf("expected SOURCE_READ_CONTEXT from captured parse, got ok=%v cand=%+v", ok, cand)
+		}
 
-	// Simulate intervening ordinary settlement time past CaptureDeadline:
-	// sourcenav.Service.Prepare still delivers SOURCE_READ_CONTEXT from the reused parse.
-	out.Facts.SourceNav.CaptureDeadline = time.Now().Add(-50 * time.Millisecond)
-	svc := sourcenav.NewService(nil, nil, nil)
-	cand, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
-		SessionID:   "s-e2e",
-		TurnID:      "t1",
-		CallerID:    "coordinator",
-		Observation: out.Facts.SourceNav,
+		// When all optional SOURCE_* policies are disabled, optional directory and
+		// parsing work must be skipped completely.
+		policyChecked := false
+		policyCtx := tools.WithAgentPolicy(ctx, func(_ context.Context, _ []agentpolicy.Target) error {
+			policyChecked = true
+			return nil
+		})
+		disabledOut := &tools.ToolInvocationOut{}
+		disabledRun := &programRun{tc: run.tc}
+		disabledRun.tc.Host.SourceNavDisabled = true
+		disabledRun.tc.Effects.Out = disabledOut
+		recordSourceNavReadDelivery(policyCtx, disabledRun, pin, src, obs)
+		if policyChecked {
+			t.Fatalf("expected SourceNavDisabled to skip optional directory policy checks")
+		}
+		if !disabledOut.Facts.SourceNav.Empty() || disabledOut.Facts.SourceNav.CaptureWorkElapsed != 0 {
+			t.Fatalf("expected no optional navigation work when disabled, got %+v", disabledOut.Facts.SourceNav)
+		}
 	})
-	if !ok || !cand.HasNote() || cand.Note.Policy != sourcenav.PolicyReadContext {
-		t.Fatalf("expected SOURCE_READ_CONTEXT from captured parse, got ok=%v cand=%+v", ok, cand)
-	}
-
-	// When all optional SOURCE_* policies are disabled, optional directory and
-	// parsing work must be skipped completely.
-	policyChecked := false
-	policyCtx := tools.WithAgentPolicy(ctx, func(_ context.Context, _ []agentpolicy.Target) error {
-		policyChecked = true
-		return nil
-	})
-	disabledOut := &tools.ToolInvocationOut{}
-	disabledRun := &programRun{tc: run.tc}
-	disabledRun.tc.Host.SourceNavDisabled = true
-	disabledRun.tc.Effects.Out = disabledOut
-	recordSourceNavReadDelivery(policyCtx, disabledRun, pin, src, obs)
-	if policyChecked {
-		t.Fatalf("expected SourceNavDisabled to skip optional directory policy checks")
-	}
-	if !disabledOut.Facts.SourceNav.Empty() || disabledOut.Facts.SourceNav.CaptureWorkElapsed != 0 {
-		t.Fatalf("expected no optional navigation work when disabled, got %+v", disabledOut.Facts.SourceNav)
-	}
 }
 
 func TestRecordSourceNavReadDeliveryExhaustedBudgetAndNoUnits(t *testing.T) {
