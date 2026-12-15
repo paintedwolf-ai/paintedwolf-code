@@ -1,4 +1,4 @@
-import { loadSourceCorpus } from "../../test/source-corpus.ts";
+import { loadSourceCorpus, loadTypeScriptCorpus, type TypeScriptSourceFile } from "../../test/source-corpus.ts";
 import { readSourceText } from "../../test/stylesheet-source.ts";
 import { execSync } from "node:child_process";
 import { join, dirname } from "node:path";
@@ -21,6 +21,20 @@ export type InvariantEntry = {
 };
 
 export const PROJECTS_REGISTRY_ALLOWLIST = ["platform/connection/app-connection.ts"];
+
+/** All non-test TypeScript/TSX sources under `components/shell`. */
+export function shellCorpus(): readonly TypeScriptSourceFile[] {
+  return loadTypeScriptCorpus(join(denSrc, "components/shell"), { excludeTests: true }).files;
+}
+
+/** Loads a single non-test TypeScript/TSX source under `lycaon-den/src` with its AST. */
+export function denTypeScriptFile(rel: string): TypeScriptSourceFile {
+  const file = loadTypeScriptCorpus(denSrc, { excludeTests: true }).file(rel);
+  if (!file) {
+    throw new Error(`TypeScript source file not found in den corpus: ${rel}`);
+  }
+  return file;
+}
 
 /** Combines the shell with its sibling controllers and components. */
 export function shellSource(): string {
