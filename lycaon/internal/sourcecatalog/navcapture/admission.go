@@ -24,7 +24,8 @@ func (b *snapshotBuild) admit(ctx context.Context, prefix string) (*preparationP
 		lane = "navigation"
 	}
 	p := &preparationPermit{build: b, request: backgroundwork.Request{Key: prefix + b.key, Lane: lane, Priority: backgroundwork.PriorityProactive}}
-	return p, p.acquire(ctx, backgroundwork.ResourceCPU)
+	err := p.acquire(ctx, backgroundwork.ResourceCPU)
+	return p, err
 }
 
 func (p *preparationPermit) drop() {
