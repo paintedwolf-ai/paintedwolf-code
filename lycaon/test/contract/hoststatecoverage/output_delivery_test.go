@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/outputviews"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -62,8 +64,8 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	return f
 }
 
-// Preserve the producer's coverage through the same bounded delivery and
-// recovery paths used for an overflowing list of search inputs.
+// This transport test uses an overflowing advisory to carry a reach list.
+// The source navigation and app suites exercise actual policy selection.
 func outputDecision(state string) *oar.Decision {
 	cov := navcapture.ReachCoverage{ManifestEnumerated: true, EligibleFiles: 31, AnalyzedFiles: 30, State: "partial"}
 	switch state {
@@ -109,6 +111,17 @@ func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn 
 		hasWindow && !seed.Window || !wantPath && hasWindow != seed.Window || hasWindow && !strings.Contains(wire, handle) {
 		t.Fatalf("seed %+v path=%q handle=%q result=%q", seed, path, handle, wire)
 	}
+	checkProviderDelivery(t, seed, wire, facts)
+	if seed.Grant == "ready" && seed.Catalog == "complete" && seed.Scratch {
+		meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
+		meta.Budget.Record(strings.Repeat("x", guidance.MaxCombinedOptionalPostInvokeWarnBytes), false)
+		meta.OccurrenceKey += "-spent"
+		spent, retained := f.feedback.DeliverPostToolResult(guidance.WithAdvisoryDeliveryMeta(ctx, meta), oar.AnchorToolPost, original, &oar.PipelineResult{Enforced: true, Decision: decision})
+		if spent != original || retained.FeedbackFor(decision.Code).Details["advisory_evidence_handle"] == nil {
+			t.Fatalf("seed %+v did not retain omitted advisory separately", seed)
+		}
+		checkProviderDelivery(t, seed, spent, retained)
+	}
 	if hasWindow {
 		caller := recall.Caller{SessionID: turn.Session, ProjectID: testdbseed.DefaultProjectID}
 		if seed.Worker {
@@ -130,6 +143,27 @@ func (f *deliveryFixture) deliver(t *testing.T, seed hoststate.OutputSeed, turn 
 		checkDeliveryBody(t, seed, text.String(), key)
 	}
 	return path
+}
+
+// The transcript appends structured feedback after formatting the inline
+// warning. It must not restore a withheld pointer or an omitted detail list.
+func checkProviderDelivery(t *testing.T, seed hoststate.OutputSeed, wire string, facts guidance.ToolResultFacts) {
+	t.Helper()
+	result := guidance.ComposeToolResult(wire, facts, nil)
+	result.Tool, result.ToolCallID = "command", "call"
+	msg := api.Message{ID: "output", Role: api.MessageRoleTool, Origin: api.MessageOriginTool,
+		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Content: wire, ToolResult: result}
+	audience := transcript.AudiencePublisher
+	if seed.Worker {
+		audience = transcript.AudiencePrivate
+	}
+	messages := transcript.ProjectFor(audience, []api.Message{msg})
+	provider := messages[len(messages)-1].Content
+	for _, token := range []string{"@output/", "advisory#", "file_with_a_long_name_29.go"} {
+		if strings.Count(provider, token) > strings.Count(wire, token) {
+			t.Fatalf("seed %+v restored withheld %q through provider metadata", seed, token)
+		}
+	}
 }
 
 func checkDeliveryBody(t *testing.T, seed hoststate.OutputSeed, body, key string) {
