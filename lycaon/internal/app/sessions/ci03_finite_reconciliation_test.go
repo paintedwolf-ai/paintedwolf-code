@@ -361,7 +361,7 @@ func runCI03FiniteBatchResyncFold(
 	}
 }
 
-func TestCI03ContinuousUnrelatedWriterProgress(t *testing.T) {
+func TestCI03UnrelatedContentEventsAcrossColdToolAndWarmAdmission(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
@@ -1386,7 +1386,7 @@ type ci03A4ChurnWriter struct {
 	err              func() error
 }
 
-func startCI03A4ChurnWriter(t *testing.T, mode, rootDir string) ci03A4ChurnWriter {
+func startCI03A4ChurnWriter(t *testing.T, rootDir string) ci03A4ChurnWriter {
 	t.Helper()
 	stopWriter := make(chan struct{})
 	stopOnce := sync.OnceFunc(func() { close(stopWriter) })
@@ -1490,7 +1490,7 @@ func startCI03A4ChurnWriter(t *testing.T, mode, rootDir string) ci03A4ChurnWrite
 
 func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T) {
 	t.Run("deterministic-writer", func(t *testing.T) {
-		runCI03A4ChurnMode(t, "deterministic-writer")
+		runCI03A4DeterministicChurn(t)
 	})
 }
 
@@ -1516,7 +1516,7 @@ func configureCI03A4CommandFixture(t *testing.T, f *programtest.Fixture, files *
 	return cmdEnteredAwait
 }
 
-func runCI03A4ChurnMode(t *testing.T, mode string) {
+func runCI03A4DeterministicChurn(t *testing.T) {
 	repochangetest.Acquire(t)
 	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
@@ -1541,7 +1541,7 @@ func runCI03A4ChurnMode(t *testing.T, mode string) {
 
 	cmdEnteredAwait := configureCI03A4CommandFixture(t, f, files)
 
-	writer := startCI03A4ChurnWriter(t, mode, rootDir)
+	writer := startCI03A4ChurnWriter(t, rootDir)
 
 	var withhold atomic.Bool
 	admitted := make(chan struct{})
@@ -1587,12 +1587,9 @@ func runCI03A4ChurnMode(t *testing.T, mode string) {
 	testutil.AwaitClosed(t, "baseline scan active during provider admission", atBaseline)
 	beforeCoordContent := writer.contentEvents.Load()
 	beforeCoordStruct := writer.structuralEvents.Load()
-	if mode == "deterministic-writer" {
-		writer.sendPulse("provider admission overlap")
-	} else {
-		testutil.WaitFor(t, "80ms writer published during provider admission", func() bool {
-			return writer.contentEvents.Load() > beforeCoordContent && writer.structuralEvents.Load() > beforeCoordStruct
-		})
+	writer.sendPulse("provider admission overlap")
+	if writer.contentEvents.Load() <= beforeCoordContent || writer.structuralEvents.Load() <= beforeCoordStruct {
+		t.Fatalf("deterministic pulse did not advance provider overlap counters")
 	}
 	releaseBaseline()
 	testutil.FailErr(t, "screened provider dispatch under active churn", testutil.Receive(t, "provider completion", coordDone))
@@ -1630,12 +1627,9 @@ func runCI03A4ChurnMode(t *testing.T, mode string) {
 	}
 	beforeCmdContent := writer.contentEvents.Load()
 	beforeCmdStruct := writer.structuralEvents.Load()
-	if mode == "deterministic-writer" {
-		writer.sendPulse("command admission overlap")
-	} else {
-		testutil.WaitFor(t, "80ms writer published inside command admission window", func() bool {
-			return writer.contentEvents.Load() > beforeCmdContent && writer.structuralEvents.Load() > beforeCmdStruct
-		})
+	writer.sendPulse("command admission overlap")
+	if writer.contentEvents.Load() <= beforeCmdContent || writer.structuralEvents.Load() <= beforeCmdStruct {
+		t.Fatalf("deterministic pulse did not advance command overlap counters")
 	}
 	releaseCmdHold()
 	select {
