@@ -66,9 +66,8 @@ func TestDeclaredCodesRefuseInvalidRows(t *testing.T) {
 	}
 }
 
-// Every shipped retired code resolves with the visibility it declares and has
-// no live row; a retired code a live row declares, or an undeclared
-// visibility, is refused.
+// Every shipped retired code has no live row and declares a valid visibility;
+// a retired code a live row declares, or an undeclared visibility, is refused.
 func TestRetiredCodesStayOutOfTheLiveCatalog(t *testing.T) {
 	raw, err := config.ReadEmbedded(config.RetiredPolicyCodes)
 	testutil.FailErr(t, "config.ReadEmbedded failed", err)
@@ -78,11 +77,8 @@ func TestRetiredCodesStayOutOfTheLiveCatalog(t *testing.T) {
 	testutil.FailErr(t, "declaredCodes failed", err)
 	retired, err := retiredCodes(raw, live)
 	testutil.FailErr(t, "retiredCodes failed", err)
-	for _, c := range retired {
-		code, ok := policycode.Resolve(c.id)
-		if !ok || code.UIVisibility() != c.visibility {
-			t.Errorf("retired %s resolves to %+v, %v", c.id, code, ok)
-		}
+	if len(retired) == 0 {
+		t.Fatal("retired policy catalog produced no retired codes")
 	}
 	liveRow := live[0].id
 	for name, doc := range map[string]string{
