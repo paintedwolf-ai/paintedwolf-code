@@ -491,7 +491,7 @@ func assertReadOnlyProfilesAttributeDenials(t *testing.T, f *askComposedFixture)
 	}
 }
 
-func TestBR09ReadOnlyCommandAdmittedAndSessionReplay211441Refused(t *testing.T) {
+func TestBR09OrchestrationAllowsReadsAndRefusesProgramWrites(t *testing.T) {
 	f := newAskComposedFixture(t)
 	f.askMode = false
 	f.sessionMode = api.SessionModeAgent
@@ -504,14 +504,9 @@ func TestBR09ReadOnlyCommandAdmittedAndSessionReplay211441Refused(t *testing.T) 
 
 	testutil.FailErr(t, "write README.md", os.WriteFile(filepath.Join(f.Dir, "README.md"), []byte("hello coordinating mode\n"), 0o644))
 
-	for _, surf := range []string{
-		surface.SurfaceImplementPark,
-		surface.SurfaceImplementDispatch,
-		surface.SurfaceImplementOverlayReview,
-	} {
+	configure := func(surf string) {
 		f.Configure = func(tc *tools.ToolContext) {
 			tc.Identity.Agent = prompts.CoordinatorProfileID
-			tc.Source.AskMode, tc.Source.ReadOnly = false, false
 			tc.Turn.TurnSurfaceID = surf
 			tc.Turn.TurnOfferedToolNames = []string{"command"}
 			tc.Turn.TurnPrograms = toolreach.TableFromPrograms(func(string) bool { return true })
@@ -519,52 +514,49 @@ func TestBR09ReadOnlyCommandAdmittedAndSessionReplay211441Refused(t *testing.T) 
 			tc.Turn.ResultsPending = 1
 			tc.Turn.DirectWorkReturns = true
 		}
-
-		raw, callErr := f.Call(t, t.Context(), "cat README.md")
-		testutil.FailErr(t, surf+" cat README.md", callErr)
-		out := decodeOutcome(t, raw)
-		if out.Refusal != nil || out.Status != 0 || !strings.Contains(out.Stdout, "hello coordinating mode") {
-			t.Fatalf("%s: read-only cat failed: outcome=%+v raw=%s", surf, out, raw)
+	}
+	run := func(source string) command.ProgramOutcome {
+		t.Helper()
+		raw, err := f.Call(t, t.Context(), source)
+		testutil.FailErr(t, "run "+source, err)
+		return decodeOutcome(t, raw)
+	}
+	for i, surf := range []string{
+		surface.SurfaceImplementPark,
+		surface.SurfaceImplementDispatch,
+		surface.SurfaceImplementOverlayReview,
+	} {
+		configure(surf)
+		out := run("cat README.md")
+		if out.Refusal != nil || out.Status != 0 || out.Stdout != "hello coordinating mode\n" {
+			t.Fatalf("%s: read %+v", surf, out)
 		}
-
-		refusedRaw, refusedErr := f.Call(t, t.Context(), "mkdir -p Books && curl https://example.com")
-		if refusedErr != nil {
-			t.Fatalf("%s: mkdir&&curl call err = %v (raw=%s)", surf, refusedErr, refusedRaw)
-		}
-		refusedOut := decodeOutcome(t, refusedRaw)
-		if refusedOut.Refusal == nil || refusedOut.Refusal.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
-			t.Fatalf("%s: mkdir&&curl refusal = %+v, want COORDINATOR_ORCHESTRATE_WRITE_DENIED (raw=%s)", surf, refusedOut.Refusal, refusedRaw)
-		}
-		if refusedOut.Refusal.Details["workers_in_flight"] != float64(1) ||
-			refusedOut.Refusal.Details["results_pending"] != float64(1) ||
-			refusedOut.Refusal.Details["direct_work_returns"] != true {
-			t.Fatalf("%s: refusal details = %+v, want workers_in_flight=1 results_pending=1 direct_work_returns=true", surf, refusedOut.Refusal.Details)
-		}
-
-		redirRaw, redirErr := f.Call(t, t.Context(), "echo hi > out.txt")
-		if redirErr != nil {
-			t.Fatalf("%s: redirect call err = %v (raw=%s)", surf, redirErr, redirRaw)
-		}
-		redirOut := decodeOutcome(t, redirRaw)
-		if redirOut.Refusal == nil || redirOut.Refusal.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
-			t.Fatalf("%s: redirect refusal = %+v, want COORDINATOR_ORCHESTRATE_WRITE_DENIED (raw=%s)", surf, redirOut.Refusal, redirRaw)
+		dir := fmt.Sprintf("folder-%d", i)
+		file := fmt.Sprintf("output-%d.txt", i)
+		for _, attempt := range []struct{ source, target string }{
+			{"mkdir -p " + dir + " && curl https://example.com", dir},
+			{"echo hi > " + file, file},
+		} {
+			ref := run(attempt.source).Refusal
+			if ref == nil || ref.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" ||
+				ref.Details["workers_in_flight"] != float64(1) || ref.Details["results_pending"] != float64(1) ||
+				ref.Details["direct_work_returns"] != true {
+				t.Fatalf("%s %q refusal %+v", surf, attempt.source, ref)
+			}
+			if _, err := os.Lstat(filepath.Join(f.Dir, attempt.target)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("%s: denied target %s, stat error %v", surf, attempt.target, err)
+			}
 		}
 	}
 
-	f.Configure = func(tc *tools.ToolContext) {
-		tc.Identity.Agent = prompts.CoordinatorProfileID
-		tc.Source.AskMode, tc.Source.ReadOnly = false, false
-		tc.Turn.TurnSurfaceID = toolcontract.SurfaceImplementInvestigate
-		tc.Turn.TurnOfferedToolNames = []string{"command"}
-		tc.Turn.TurnPrograms = toolreach.TableFromPrograms(func(string) bool { return true })
+	configure(toolcontract.SurfaceImplementInvestigate)
+	allowed := run("echo hi > permitted.txt")
+	if allowed.Refusal != nil || allowed.Status != 0 {
+		t.Fatalf("investigation redirect failed: %+v", allowed)
 	}
-	invRaw, invErr := f.Call(t, t.Context(), "mkdir -p Books")
-	if invErr == nil {
-		invOut := decodeOutcome(t, invRaw)
-		if invOut.Refusal != nil && invOut.Refusal.Code == "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
-			t.Fatalf("implement_investigate mkdir must not refuse with COORDINATOR_ORCHESTRATE_WRITE_DENIED: %+v", invOut.Refusal)
-		}
-	} else if !strings.Contains(invErr.Error(), "mkdir must not execute in Ask mode") {
-		t.Fatalf("implement_investigate mkdir unexpected err = %v (raw=%s)", invErr, invRaw)
+	data, err := os.ReadFile(filepath.Join(f.Dir, "permitted.txt"))
+	testutil.FailErr(t, "read permitted output", err)
+	if string(data) != "hi\n" {
+		t.Fatalf("published %q", data)
 	}
 }
