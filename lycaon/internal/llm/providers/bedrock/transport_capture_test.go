@@ -39,10 +39,10 @@ func TestBedrockTransportCaptureRecordsSDKWireAndExcludesSigV4Headers(t *testing
 		WithEndpoint(srv.URL).
 		WithPromptCache(providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints}).
 		WithHTTPRetry(providerretry.ProviderHTTPRetry{
-			MaxRetries: 2,
-			BackoffMs:  []int{1, 2},
-			Statuses:   []int{http.StatusServiceUnavailable},
-		})
+			Capacity: &providerretry.ProviderCapacityMapping{Statuses: []int{http.StatusServiceUnavailable}},
+		}.BindCapacitySchedule(providerretry.CapacityRetrySchedule{
+			WindowMs: 30000, InitialBackoffMs: 1, MaxBackoffMs: 2,
+		}))
 	defer p.CloseIdleConnections()
 
 	var rawBodies [][]byte

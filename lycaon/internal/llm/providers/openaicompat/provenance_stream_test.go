@@ -35,10 +35,10 @@ func TestOpenAICompatStreamRetryBindsUsageToWinningAttempt(t *testing.T) {
 
 	p := New("openai-test", srv.URL, "sk-secret", []modelinfo.Entry{{ID: "gpt-4o"}}).
 		WithHTTPRetry(providerretry.ProviderHTTPRetry{
-			MaxRetries: 2,
-			BackoffMs:  []int{1, 2},
-			Statuses:   []int{http.StatusServiceUnavailable},
-		})
+			Capacity: &providerretry.ProviderCapacityMapping{Statuses: []int{http.StatusServiceUnavailable}},
+		}.BindCapacitySchedule(providerretry.CapacityRetrySchedule{
+			WindowMs: 30000, InitialBackoffMs: 1, MaxBackoffMs: 2,
+		}))
 	defer p.CloseIdleConnections()
 
 	capture := &modelcall.RequestControlCapture{}
