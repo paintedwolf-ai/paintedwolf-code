@@ -13,6 +13,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 )
@@ -383,7 +384,7 @@ func mountFellBack(original, underlying, current string) bool {
 }
 
 func watchMountPoint(physicalRoot string) string {
-	file, err := os.Open(physicalRoot)
+	file, err := os.OpenFile(physicalRoot, fspath.DirectoryOpenFlags, 0)
 	if err != nil {
 		return ""
 	}

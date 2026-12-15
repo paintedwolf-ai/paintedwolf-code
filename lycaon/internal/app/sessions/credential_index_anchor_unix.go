@@ -5,6 +5,8 @@ package sessions
 import (
 	"io/fs"
 	"os"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 type unixPinnedRootHandle struct {
@@ -20,7 +22,7 @@ func (h unixPinnedRootHandle) Close() error {
 }
 
 func openPinnedRootHandle(path string) (pinnedRootHandle, fs.FileInfo, error) {
-	root, err := os.OpenRoot(path)
+	root, err := os.OpenRoot(fspath.DirectoryRootPath(path))
 	if err != nil {
 		return nil, nil, err
 	}
