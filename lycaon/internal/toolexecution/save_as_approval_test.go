@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type recordingAuthzLedger struct {
@@ -60,20 +62,19 @@ func (g *saveAsRecordingGate) Evaluate(_ context.Context, action hitl.ProposedAc
 	g.seenActions = append(g.seenActions, action)
 	if g.deny {
 		return &hitl.ApprovalResult{
-			Decision: hitl.ApprovalDeny,
-			Reason:   "save_as scratch target denied by rule",
+			Denied:   true,
+			DenyCode: "APPROVAL_RULE_DENIED",
 		}, nil
 	}
 	if g.askOnce {
 		if g.grantedKeys[hitl.GrantKey(action)] {
-			return &hitl.ApprovalResult{Decision: hitl.ApprovalAllow}, nil
+			return nil, nil
 		}
 		return &hitl.ApprovalResult{
-			Decision: hitl.ApprovalAsk,
-			Reason:   "save_as scratch target requires approval",
+			Decision: &gate.Decision{Primary: api.GateAuthorityMisuse},
 		}, nil
 	}
-	return &hitl.ApprovalResult{Decision: hitl.ApprovalAllow}, nil
+	return nil, nil
 }
 
 func (g *saveAsRecordingGate) GrantCovers(action hitl.ProposedAction) bool {
