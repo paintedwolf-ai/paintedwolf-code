@@ -64,7 +64,7 @@ class Script:
                     self.content = str(msg.get("content"))
         return reply(request, delta, reason)
 
-    def command(self, client, session, command, evidence, *, tool="command", expected_status=0):
+    def command(self, client, session, command, evidence, *, tool="command", expected_status=0, exact_row=False):
         self.args = dict(command=command) if tool == "command" else dict(code=command)
         self.tool = tool
         self.operands = set()
@@ -126,9 +126,13 @@ class Script:
             outcome = "completed" if expected_status == 0 else "error"
             require(status == expected_status and result.get("outcome") == outcome,
                     f"unexpected status={status} outcome={result.get('outcome')} settled={bool(receipt.get('settled_at'))}")
-            if expected_status == 3:
-                content = result.get("content", "")
-                require(evidence in content.splitlines(), f"expected line {evidence}, saw {content[:350]!r}")
+            if exact_row:
+                delivery = json.loads(result["content"])
+                require(delivery["status"] == status and delivery["stdout"] == evidence + "\n"
+                        and not delivery.get("truncated"), f"unexpected row {delivery['stdout']!r}")
+                if expected_status == 3:
+                    require("incomplete_evidence=true" in delivery["stderr"]
+                            and "truncated_output=false" in delivery["stderr"], "wrong reason for partial row")
             require(bool(re.search(r"(?:(?<![A-Za-z0-9_:])|\\n)" + re.escape(evidence) + r"(?![A-Za-z0-9_:])", self.content)),
                     "missing " + evidence)
         print("verified model delivery", evidence, status, flush=True)
