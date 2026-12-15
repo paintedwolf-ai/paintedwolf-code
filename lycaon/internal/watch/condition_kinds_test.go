@@ -149,11 +149,11 @@ func TestDeclaredCalendarDaysReachBothWatchSchedules(t *testing.T) {
 	t.Parallel()
 	data, err := config.Read(config.ToolSchemasDir.Join("watch.yaml"))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("read watch schema: %v", err)
 	}
 	entry, err := toolschema.ParseEntry("watch", data)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("parse watch schema: %v", err)
 	}
 	node := entry.Schema
 	for _, key := range []string{"properties", "conditions", "items", "properties", "calendar", "properties", "days", "items"} {
@@ -176,11 +176,11 @@ func TestDeclaredCalendarDaysReachBothWatchSchedules(t *testing.T) {
 		delete(expected, day)
 		days, err := parseCalendarDays("days", []any{day})
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("parse calendar day %q: %v", day, err)
 		}
 		standing, err := normalizeStandingCalendar("calendar", awaitstore.CalendarSpec{Days: []string{day}, Times: []string{"09:00"}})
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("normalize standing day %q: %v", day, err)
 		}
 		for wd := time.Sunday; wd <= time.Saturday; wd++ {
 			want := day == "every_day" || day == "weekdays" && wd != time.Saturday && wd != time.Sunday || day == strings.ToLower(wd.String())
