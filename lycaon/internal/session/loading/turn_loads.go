@@ -170,12 +170,7 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 	return surf, cards
 }
 
-// Begin runs the turn decision once per human request, or per worker
-// leg's brief, when the governing workflow run declares turn decisions, and
-// records it on the ledger. A host turn decides only for a request that has
-// no decision yet; otherwise it keeps the request's loads. openingMessageID
-// names the user message that opened the turn; a continuation passes none and
-// the turn keeps the newest user message.
+// Begin ranks tools for a new opening and reconciles visibility on replay.
 func (m *Service) Begin(
 	ctx context.Context, sess *api.Session, sessionID string, in promptinput.Input, history []api.Message, surfaceID, profileID, openingMessageID string,
 ) *Decision {
@@ -195,8 +190,7 @@ func (m *Service) Begin(
 	}
 	openingMessageID, text, ok := m.Request(ctx, in, history, openingMessageID, request)
 	if !ok {
-		opening, _ := RequestOpening(history, request)
-		m.reconcileVisibility(ctx, sess, opening, surfaceID, surf, availability)
+		m.reconcileVisibility(ctx, sess, openingMessageID, surfaceID, surf, availability)
 		return nil
 	}
 	if sess.IsWorkerChild() {
@@ -209,13 +203,13 @@ func (m *Service) Begin(
 	}
 	catalog, err := turnload.LoadCatalog()
 	if err != nil {
-		m.Ledger.ReconcileCatalog(sessionID, surf, turnload.RankingUnavailable)
+		m.Ledger.ReconcileCatalog(sessionID, openingMessageID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("decision catalog unavailable", "error", err)
 		return nil
 	}
 	eff, err := extpacks.CatalogForConsumers()
 	if err != nil {
-		m.Ledger.ReconcileCatalog(sessionID, surf, turnload.RankingUnavailable)
+		m.Ledger.ReconcileCatalog(sessionID, openingMessageID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("extension catalog unavailable", "error", err)
 		return nil
 	}

@@ -11,8 +11,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// workflowfacts.ResolvedWorkflowRequest binds request text to its workflow start.
-
 // ResolvedRequest supplies a coordinator's resolved workflow request.
 func (m *Service) ResolvedRequest(ctx context.Context, sess *api.Session) (workflowfacts.ResolvedWorkflowRequest, error) {
 	if m == nil || m.workflows == nil || sess == nil || sess.IsWorkerChild() {
@@ -21,30 +19,44 @@ func (m *Service) ResolvedRequest(ctx context.Context, sess *api.Session) (workf
 	return m.workflows.ResolvedRequest(ctx, sess.ID)
 }
 
-// turnRequest names the human request a turn decides for. A turn that carries
-// its own instruction decides for it. A turn a host opened decides only when
-// the request it continues has no decision yet: a workflow started from a
-// slash command, or a user turn the host parked before any model call.
+// Request reuses the decision recorded for an opening, including an abstention.
 func (m *Service) Request(ctx context.Context, in promptinput.Input, history []api.Message, openingMessageID string, resolvedRequest workflowfacts.ResolvedWorkflowRequest) (string, string, bool) {
-	if in.HostSignal == nil {
-		if text := in.UserInstruction(); text != "" {
-			if strings.TrimSpace(openingMessageID) == "" {
-				openingMessageID = NewestUserMessageID(history)
-			}
-			return openingMessageID, text, true
+	if in.Recovery != nil && in.WorkerJobID == "" {
+		if msg, ok := api.LastUserIntentMessage(history); ok {
+			text := strings.TrimSpace(api.MessageUserInstructionContent(msg))
+			return msg.ID, text, msg.ID != "" && text != "" && !m.RequestDecided(ctx, msg.ID)
 		}
-	}
-	opening, text := RequestOpening(history, resolvedRequest)
-	if opening == "" || text == "" || m.RequestDecided(ctx, opening) {
 		return "", "", false
 	}
-	return opening, text, true
+	if in.HostSignal == nil && in.Recovery == nil {
+		if text := in.UserInstruction(); text != "" {
+			opening := strings.TrimSpace(openingMessageID)
+			if opening == "" {
+				opening = in.SubmissionMessageID()
+			}
+			return opening, text, opening == "" || !m.RequestDecided(ctx, opening)
+		}
+	}
+	opening, text := continuedOpening(in.WorkerJobID, history, resolvedRequest)
+	return opening, text, opening != "" && text != "" && !m.RequestDecided(ctx, opening)
 }
 
-// HasRequest reports whether the chat holds a request a host turn could
-// continue: a user instruction or a workflow's resolved request. A worker
-// leg's request is its job brief, which every leg carries. A request that
-// cannot be read counts as present, so a store failure never drops a wake.
+// A reused child can contain assignments from several worker jobs.
+func continuedOpening(jobID string, history []api.Message, request workflowfacts.ResolvedWorkflowRequest) (string, string) {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return RequestOpening(history, request)
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		msg := history[i]
+		if msg.Kind == api.MessageKindWorkerAssignment && msg.WorkerID == jobID {
+			return msg.ID, strings.TrimSpace(api.MessageUserInstructionContent(msg))
+		}
+	}
+	return "", ""
+}
+
+// HasRequest keeps the wake actionable when the request cannot be read.
 func (m *Service) HasRequest(ctx context.Context, sess *api.Session, history []api.Message) bool {
 	if sess == nil || sess.IsWorkerChild() {
 		return true
@@ -75,7 +87,7 @@ func RequestOpening(history []api.Message, request workflowfacts.ResolvedWorkflo
 }
 
 func isUserInstruction(msg api.Message) bool {
-	return msg.Role == api.MessageRoleUser && msg.Origin == api.MessageOriginUser && strings.TrimSpace(msg.ID) != "" && strings.TrimSpace(api.MessageUserInstructionContent(msg)) != ""
+	return api.IsUserInstructionMessage(msg) && strings.TrimSpace(msg.ID) != "" && strings.TrimSpace(api.MessageUserInstructionContent(msg)) != ""
 }
 
 // NewestUserInstruction is the last message a person wrote.
@@ -89,8 +101,7 @@ func NewestUserInstruction(history []api.Message) (api.Message, bool) {
 	return api.Message{}, false
 }
 
-// requestDecided reports whether a turn decision already serves the request
-// the message opened.
+// RequestDecided preserves standing when prior decisions cannot be read.
 func (m *Service) RequestDecided(ctx context.Context, openingMessageID string) bool {
 	if m == nil || m.turnStore == nil {
 		return true

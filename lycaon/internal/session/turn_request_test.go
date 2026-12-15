@@ -149,6 +149,25 @@ func TestTurnOptimizationRunsWithoutWorkflowOptIn(t *testing.T) {
 		} else if len(engine.Decisions) == 0 {
 			t.Fatal("available engine was not consulted")
 		}
+
+		loading := mgr.Coordinator.Loading
+		standing, found := loading.RecordedStanding(t.Context(), sess.ID)
+		if !found {
+			t.Fatal("opening missing after commit")
+		}
+		fresh := turnload.NewLedger()
+		fresh.Restore(sess.ID, standing, nil)
+		loading.SetLedger(fresh)
+		next := &decidetest.Fake{}
+		loading.SetDecider(next)
+		input := promptinput.Input{Text: "inspect the logs"}
+		if got := loading.Begin(t.Context(), sess, sess.ID, input, nil, "implement_investigate", "coordinator", "u1"); got != nil || len(next.Decisions) != 0 || fresh.TurnMessageID(sess.ID) != "u1" {
+			t.Fatal("durable replay reranked or lost its opening")
+		}
+		testutil.FailErr(t, "persist next instruction", st.Transcript.AppendMessages(t.Context(), sess.ID, api.Message{ID: "u2", Role: api.MessageRoleUser, Content: input.Text}))
+		if got := loading.Begin(t.Context(), sess, sess.ID, input, nil, "implement_investigate", "coordinator", "u2"); got == nil || len(next.Decisions) == 0 || fresh.TurnMessageID(sess.ID) != "u2" {
+			t.Fatal("same text under a new opening lost its decision")
+		}
 	}
 }
 

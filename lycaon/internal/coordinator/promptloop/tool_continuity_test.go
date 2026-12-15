@@ -427,7 +427,7 @@ func TestRestorationBeforeReconciliationAndRevokedPermissionBlockExecution(t *te
 	}
 
 	// 2. After fresh reconciliation revokes instruct_worker, schema and execution are refused.
-	ledger.ReconcileCatalog("s1", turnload.Surface{
+	ledger.ReconcileCatalog("s1", "opening", turnload.Surface{
 		Immediate:  []string{"command", "request_tools"},
 		Loadable:   nil,
 		Authorized: []string{"command", "request_tools"},

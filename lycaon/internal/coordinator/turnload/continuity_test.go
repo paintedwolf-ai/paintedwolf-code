@@ -52,10 +52,10 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 	promoteLoadable := []string{"secret_generate", "web_search"}
 	promoteSurface := Surface{Immediate: promoteFloor, Loadable: promoteLoadable, Authorized: allAuthorized}
 
-	if changed := l.ReconcileCatalog("s1", promoteSurface, ""); !changed {
+	if changed := l.ReconcileCatalog("s1", "u1", promoteSurface, ""); !changed {
 		t.Fatal("visibility transition to promote floor must report changed")
 	}
-	if changed := l.ReconcileCatalog("s1", promoteSurface, ""); changed {
+	if changed := l.ReconcileCatalog("s1", "u1", promoteSurface, ""); changed {
 		t.Fatal("identical promote continuation must not report changed")
 	}
 
@@ -81,7 +81,7 @@ func TestFloorTransitionPreservesRequestedAndExpiresFloorOnly(t *testing.T) {
 
 	// Receipt 14 equivalent: return to implement_investigate (warm continuation).
 	investigateSurface := Surface{Immediate: investigateFloor, Loadable: investigateLoadable, Authorized: allAuthorized}
-	if changed := restarted.ReconcileCatalog("s1", investigateSurface, ""); !changed {
+	if changed := restarted.ReconcileCatalog("s1", "u1", investigateSurface, ""); !changed {
 		t.Fatal("return to investigate must report changed")
 	}
 	if got := standingNames(restarted, "s1"); got != wantStanding {
@@ -123,7 +123,7 @@ func TestClosedParkAndRestrictedSurfacesPreserveRequestedWithoutMakingAbsentCall
 
 	// Closed park surface: no discovery, empty loadable, instruct_worker immediate, web_search temporarily absent.
 	parkFloor := []string{"ask_user", "command", "instruct_worker", "recall", "worker_history"}
-	l.ReconcileCatalog("s1", Surface{Immediate: parkFloor, Loadable: nil, Authorized: authorized}, "")
+	l.ReconcileCatalog("s1", "u1", Surface{Immediate: parkFloor, Loadable: nil, Authorized: authorized}, "")
 	if got := standingNames(l, "s1"); got != "instruct_worker,web_search,worker_history" {
 		t.Fatalf("park standing = %s", got)
 	}
@@ -133,7 +133,7 @@ func TestClosedParkAndRestrictedSurfacesPreserveRequestedWithoutMakingAbsentCall
 
 	// Restricted phase (plan_stub): both tools are absent from surface yet remain authorized.
 	stubFloor := []string{"ask_user", "command", "recall"}
-	l.ReconcileCatalog("s1", Surface{Immediate: stubFloor, Loadable: nil, Authorized: authorized}, "")
+	l.ReconcileCatalog("s1", "u1", Surface{Immediate: stubFloor, Loadable: nil, Authorized: authorized}, "")
 	if got := standingNames(l, "s1"); got != "instruct_worker,web_search,worker_history" {
 		t.Fatalf("restricted phase standing = %s", got)
 	}
@@ -142,7 +142,7 @@ func TestClosedParkAndRestrictedSurfacesPreserveRequestedWithoutMakingAbsentCall
 	}
 
 	// Return to investigate: all requested tools return to active.
-	l.ReconcileCatalog("s1", Surface{Immediate: investigateFloor, Loadable: investigateLoadable, Authorized: authorized}, "")
+	l.ReconcileCatalog("s1", "u1", Surface{Immediate: investigateFloor, Loadable: investigateLoadable, Authorized: authorized}, "")
 	if got := sortedActive(l, "s1"); !slices.Equal(got, []string{"instruct_worker", "web_search", "worker_history"}) {
 		t.Fatalf("restored investigate active = %v", got)
 	}
@@ -165,7 +165,7 @@ func TestProviderSwitchColdEvictsPredictedAndPreservesRequested(t *testing.T) {
 	l.Activate("s1", []string{"instruct_worker", "web_search"}, "run follow-ups")
 
 	// Cross a closed park floor, then open a cold turn due to provider switch.
-	l.ReconcileCatalog("s1", Surface{Immediate: []string{"command", "instruct_worker"}, Authorized: authorized}, "")
+	l.ReconcileCatalog("s1", "u1", Surface{Immediate: []string{"command", "instruct_worker"}, Authorized: authorized}, "")
 	l.BeginTurn("s1", TurnOpening{
 		OpeningMessageID: "u2",
 		Immediate:        floor,
@@ -222,7 +222,7 @@ func TestRevokedPermissionAndMCPIdentityCollisionPruneStanding(t *testing.T) {
 	// Revoke web_search (removed from Authorized) and collide mcp_lookup onto server-b.
 	idsB := map[string]string{"mcp_lookup": "mcp:server-b"}
 	revokedAuth := []string{"command", "instruct_worker", "mcp_lookup", "request_tools"}
-	l.ReconcileCatalog("s1", Surface{
+	l.ReconcileCatalog("s1", "u1", Surface{
 		Immediate:  floor,
 		Loadable:   []string{"instruct_worker", "mcp_lookup"},
 		Authorized: revokedAuth,
@@ -237,7 +237,7 @@ func TestRevokedPermissionAndMCPIdentityCollisionPruneStanding(t *testing.T) {
 	}
 
 	// Even if web_search becomes authorized again later, it was pruned and must not resurrect.
-	l.ReconcileCatalog("s1", Surface{Immediate: floor, Loadable: loadable, Authorized: authorized, Identities: idsB}, "")
+	l.ReconcileCatalog("s1", "u1", Surface{Immediate: floor, Loadable: loadable, Authorized: authorized, Identities: idsB}, "")
 	if got := standingNames(l, "s1"); got != "instruct_worker" {
 		t.Fatalf("pruned tools must not resurrect: %s", got)
 	}
@@ -245,7 +245,7 @@ func TestRevokedPermissionAndMCPIdentityCollisionPruneStanding(t *testing.T) {
 	// Legacy receipt without MCP identity must not inherit an MCP tool on restore.
 	restored := NewLedger()
 	restored.Restore("s2", Standing{Tools: []Load{{Tool: "mcp_lookup", Source: SourceRequested, Need: "legacy"}}}, nil)
-	restored.ReconcileCatalog("s2", Surface{Immediate: floor, Loadable: []string{"mcp_lookup"}, Authorized: revokedAuth, Identities: idsB}, "")
+	restored.ReconcileCatalog("s2", "opening", Surface{Immediate: floor, Loadable: []string{"mcp_lookup"}, Authorized: revokedAuth, Identities: idsB}, "")
 	if got := standingNames(restored, "s2"); got != "" {
 		t.Fatalf("legacy MCP load without matching identity survived: %s", got)
 	}
