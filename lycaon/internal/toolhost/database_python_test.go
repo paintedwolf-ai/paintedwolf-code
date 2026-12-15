@@ -169,6 +169,7 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 	if result.Stdout != "source.go\n" || result.Workspace.Rows != 3 || result.Workspace.Refused == 0 {
 		t.Fatalf("guest disagrees with command %+v", result)
 	}
+	verifyPythonCollision(t, f, run, ordinaryHelp.Stdout)
 	verifyPythonDrafts(t, f, run)
 	verifyPythonStandardLibrary(t, f, run)
 	verifyPythonGrammarMatrix(t, ctx, f, run)
