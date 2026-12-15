@@ -39,6 +39,7 @@ func CloseHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
+		stateClosed(tctx.Effects.Out)
 		out, _ := literaljson.Marshal(terminalCloseResult{
 			ID: in.ID, ExitCode: res.ExitCode, Closed: true,
 			Report: stampBoundary(tctx, CloseToolName, closeObservation(res)),
