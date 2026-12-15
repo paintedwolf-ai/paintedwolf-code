@@ -77,11 +77,13 @@ type storeCore struct {
 	done    chan struct{}
 	// readable closes on the first published generation or when reconciliation ends.
 	// It is nil once a generation exists.
-	readable chan struct{}
-	dirty    map[string]struct{}
-	full     bool
-	epoch    repochange.Epoch
-	observed repochange.Epoch
+	readable        chan struct{}
+	dirty           map[string]struct{}
+	full            bool
+	epoch           repochange.Epoch
+	epochProbe      repochange.EpochProbe
+	coverageChecked time.Time
+	observed        repochange.Epoch
 	// swept is the epoch a whole-tree pass began at. That pass, running or
 	// published, reflects every change accepted by then.
 	swept    repochange.Epoch
@@ -329,7 +331,8 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 		}
 		core.mu.Lock()
 	}
-	epoch := repochange.CurrentEpoch(core.root.Path)
+	epoch, probe := repochange.CaptureEpoch(core.root.Path)
+	core.epochProbe = probe
 	touch := func() {}
 	if core.status.State == StateReady {
 		touch = core.touchLocked(time.Now())
@@ -339,9 +342,15 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 		core.full = true
 	}
 	// Incomplete watcher coverage requires periodic reconciliation.
-	if !core.publishingLocked() && core.status.State == StateReady && !repochange.Coverage(core.root.watchRoot()).Complete &&
-		time.Since(core.status.ValidatedAt) > repochange.CoverageRevalidationInterval {
-		core.full = true
+	if !core.publishingLocked() && core.status.State == StateReady {
+		if repochange.Coverage(core.root.watchRoot()).Complete {
+			core.coverageChecked = time.Now()
+		} else {
+			core.coverageChecked = time.Time{}
+			if time.Since(core.status.ValidatedAt) > repochange.CoverageRevalidationInterval {
+				core.full = true
+			}
+		}
 	}
 	if !core.building && (core.full || len(core.dirty) > 0) {
 		core.startRefresh(ctx, s, broker, epoch)

@@ -145,3 +145,51 @@ func TestSettledIndexIsReadableBeforeWorkerReturns(t *testing.T) {
 		}
 	})
 }
+
+func TestPeekIndexStatusNeverJoinsBoardContention(t *testing.T) {
+	ctx := workcount.Operation(t.Context(), "getBoard")
+	root := Root{ID: "r", Path: t.TempDir()}
+	c := &TreeStores{}
+	count := func() int64 { return workcount.For("blocking_waits").Count("getBoard.lock") }
+	before := count()
+	peek := func() (TreeStatus, bool) { return c.PeekIndexStatus(ctx, "project", root) }
+	if status, ok := peek(); !ok || status.Instance != 0 || len(c.trees) != 0 {
+		t.Fatalf("missing store was admitted: %+v, %v", status, ok)
+	}
+	epoch, probe := repochange.CaptureEpoch(root.Path)
+	store := &indexStore{storeCore: storeCore{root: root, instance: 10, epoch: epoch, epochProbe: probe, status: TreeStatus{State: StateReady, Complete: true, Revision: 2, ValidatedAt: time.Now()}}}
+	c.trees = map[string]projectionStore{"index\x00" + rootKey("project", root): store}
+	for _, lock := range []interface {
+		Lock()
+		Unlock()
+	}{&c.treeLifecycle, &c.mu, &store.mu} {
+		lock.Lock()
+		status, ok := peek()
+		lock.Unlock()
+		if ok || status.Complete {
+			t.Fatalf("contended %T returned %+v, %v", lock, status, ok)
+		}
+	}
+	if status, ok := peek(); !ok || status.Instance != 10 || !status.Complete || status.Refreshing {
+		t.Fatalf("ready generation: %+v, %v", status, ok)
+	}
+	store.status.ValidatedAt = time.Time{}
+	if status, ok := peek(); !ok || !status.Refreshing {
+		t.Fatalf("expired coverage: %+v, %v", status, ok)
+	}
+	store.coverageChecked = time.Now()
+	if status, ok := peek(); !ok || status.Refreshing {
+		t.Fatalf("revalidated coverage: %+v, %v", status, ok)
+	}
+	repochange.Advance(root.Path)
+	if status, ok := peek(); !ok || !status.Refreshing || store.building {
+		t.Fatalf("stale generation: %+v, %v building=%v", status, ok, store.building)
+	}
+	store.retired = true
+	if _, ok := peek(); ok {
+		t.Fatal("retired store remained visible")
+	}
+	if count() != before {
+		t.Fatalf("board status joined %d lock waits", count()-before)
+	}
+}
