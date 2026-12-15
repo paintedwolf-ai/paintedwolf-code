@@ -113,6 +113,19 @@ func runCI02DeterministicExactOneBaselineControl(t *testing.T) {
 	if !foundSuppressed {
 		t.Fatalf("expected scoped opening_suppressed epoch_only step advancing past %d with 0 enumerations; got %+v", beforeDupEp, dupSteps)
 	}
+
+	// The same covered generation still needs a targeted read for an
+	// actual content rotation, with no second full enumeration.
+	testutil.FailErr(t, "rotate fixture", os.WriteFile(filepath.Join(root, ".env"), []byte("API_KEY=ci02-det-rotated-2222\n"), 0o600))
+	repochange.NotifyCredential(t.Context(), repochange.Event{
+		ProjectDir: root, Kind: repochange.WorktreeChanged, Source: repochange.SourceWatcher,
+		Changes: []repochange.WorktreeChange{{Path: ".env", Kind: repochange.WorktreeChangeContent}},
+	})
+	testutil.FailErr(t, "admit after rotation", awaitCredentials(t.Context(), files))
+	active := activeCredentialSecrets(files, "proj-1")
+	if rootPasses(t, files, "proj-1", "r1") != 1 || !active["ci02-det-rotated-2222"] || active["ci02-det-init-1111"] {
+		t.Fatal("covered opening and rotation did not preserve one baseline and current evidence")
+	}
 }
 
 // A2: A proven pure opening resync on the same continuously covered watcher
@@ -598,15 +611,20 @@ func TestCI02WatchedNestedAndCuratedBoundaryWritesPreserveCatalogGeometry(t *tes
 	testutil.FailErr(t, "initial await", awaitCredentials(t.Context(), files))
 	testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
 
+	// The initial native binding can replay setup events after coverage
+	// becomes complete. Establish a cut before attributing epoch advances.
+	settleCredentialFixture(t, root)
+	testutil.FailErr(t, "reconcile setup publication", awaitCredentials(t.Context(), files))
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sharedBefore := repochange.CurrentEpoch(root)
 			credBefore := repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root))
 			testutil.FailErr(t, "rotate "+tc.rel, os.WriteFile(filepath.Join(root, filepath.FromSlash(tc.rel)), []byte("SECRET="+tc.rotated+"\n"), 0o600))
 
-			testutil.WaitFor(t, "credential stream observes "+tc.rel, func() bool {
-				return !repochange.CredentialEpochCurrentByKey(repochange.PhysicalKey(root), credBefore)
-			})
+			settleCredentialFixture(t, root)
+			if repochange.CredentialEpochCurrentByKey(repochange.PhysicalKey(root), credBefore) {
+				t.Fatalf("native write did not advance credential epoch for %s", tc.rel)
+			}
 			testutil.FailErr(t, "await after "+tc.rel+" write", awaitCredentials(t.Context(), files))
 			if !activeCredentialSecrets(files, "proj-1")[tc.rotated] {
 				t.Fatalf("rotated secret %q for %s not harvested: %v", tc.rotated, tc.rel, activeCredentialSecrets(files, "proj-1"))
