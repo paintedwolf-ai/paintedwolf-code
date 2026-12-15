@@ -138,18 +138,18 @@ func (r *credentialRoot) addProgressWaiter(jobID string, mon *observability.Prep
 	if r == nil || mon == nil || jobID == "" {
 		return func() {}
 	}
-	r.waitersMu.Lock()
-	r.nextWaiter++
-	id := r.nextWaiter
-	if r.waiters == nil {
-		r.waiters = make(map[uint64]credentialProgressWaiter)
+	r.waiters.mu.Lock()
+	r.waiters.nextID++
+	id := r.waiters.nextID
+	if r.waiters.entries == nil {
+		r.waiters.entries = make(map[uint64]credentialProgressWaiter)
 	}
-	r.waiters[id] = credentialProgressWaiter{jobID: jobID, mon: mon}
-	r.waitersMu.Unlock()
+	r.waiters.entries[id] = credentialProgressWaiter{jobID: jobID, mon: mon}
+	r.waiters.mu.Unlock()
 	return func() {
-		r.waitersMu.Lock()
-		delete(r.waiters, id)
-		r.waitersMu.Unlock()
+		r.waiters.mu.Lock()
+		delete(r.waiters.entries, id)
+		r.waiters.mu.Unlock()
 	}
 }
 
@@ -158,18 +158,18 @@ func (r *credentialRoot) notifyWorkUnit(jobSeq uint64, totalCompleted int64) {
 		return
 	}
 	jobID := r.joinedJobID(jobSeq)
-	r.waitersMu.Lock()
-	if len(r.waiters) == 0 {
-		r.waitersMu.Unlock()
+	r.waiters.mu.Lock()
+	if len(r.waiters.entries) == 0 {
+		r.waiters.mu.Unlock()
 		return
 	}
-	targets := make([]credentialProgressWaiter, 0, len(r.waiters))
-	for _, w := range r.waiters {
+	targets := make([]credentialProgressWaiter, 0, len(r.waiters.entries))
+	for _, w := range r.waiters.entries {
 		if w.jobID == jobID {
 			targets = append(targets, w)
 		}
 	}
-	r.waitersMu.Unlock()
+	r.waiters.mu.Unlock()
 	for _, w := range targets {
 		w.mon.RecordCumulativeWork(jobID, totalCompleted)
 	}

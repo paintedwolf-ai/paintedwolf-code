@@ -1391,9 +1391,9 @@ func assertCI04DuplicateStallCancelAndRetry(
 	if got := coordCount.Load(); got != 0 {
 		t.Fatalf("provider writes after cancel = %d, want 0", got)
 	}
-	rootEntry.waitersMu.Lock()
-	remainingWaiters := len(rootEntry.waiters)
-	rootEntry.waitersMu.Unlock()
+	rootEntry.waiters.mu.Lock()
+	remainingWaiters := len(rootEntry.waiters.entries)
+	rootEntry.waiters.mu.Unlock()
 	if remainingWaiters != 0 {
 		t.Fatalf("waiter not detached after cancel: %d remaining", remainingWaiters)
 	}
