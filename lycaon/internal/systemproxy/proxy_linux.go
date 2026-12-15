@@ -35,11 +35,6 @@ var cache = desktopCache{sources: []desktopSource{
 	func(context.Context) (Configuration, bool, error) { return readKIOConfiguration(os.LookupEnv) },
 }}
 
-// Current returns the desktop's proxy configuration.
-func Current() (Configuration, error) {
-	return CurrentContext(context.Background())
-}
-
 // CurrentContext bounds native discovery by the caller's lifetime.
 func CurrentContext(ctx context.Context) (Configuration, error) {
 	return cache.current(ctx)

@@ -254,8 +254,8 @@ import (
 
 const pacResolutionTimeout = 5 * time.Second
 
-// Current returns the macOS system proxy configuration.
-func Current() (Configuration, error) {
+// current returns the macOS system proxy configuration.
+func current() (Configuration, error) {
 	raw := C.pw_read_proxy_settings()
 	if raw.found == 0 {
 		return Configuration{Source: SourceMacOS, Mode: ModeNone}, nil
