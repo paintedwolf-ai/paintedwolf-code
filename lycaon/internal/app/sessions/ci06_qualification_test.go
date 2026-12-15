@@ -37,10 +37,40 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// Create one immutable matcher configuration before indexing or starting
+// providers. Stream lifecycle logging may overlap setup of the next recipient.
+func ci06CredentialRuntime(t *testing.T) (*credentialFiles, *security.Runtime) {
+	t.Helper()
+	files := credentialFilesFixture(t)
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "build matcher", err)
+	rt := &security.Runtime{CredentialFiles: files}
+	_, err = rt.LoadMatcher(t.Context(), matcher)
+	testutil.FailErr(t, "load runtime evidence", err)
+	t.Cleanup(rt.ReleaseRedactors)
+	files.harvest, files.fp = rt.Harvest, rt.Fingerprinter
+	return files, rt
+}
+
+func ci06ModelScreen(rt *security.Runtime, ask secretmatch.AskFunc) *llm.ModelSecretScreen {
+	if ask == nil {
+		ask = func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+			return secretmatch.Resolution{Decision: secretmatch.SendRedacted}, nil
+		}
+	}
+	screen := llm.NewModelSecretScreen(rt.Matcher, ask)
+	screen.SetManagedSecretEvidence(func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error) {
+		return rt.ModelScreeningValuesForWait(ctx, tools.CredentialWait{
+			ProjectID: projectID, SessionID: rootSessionID, ObserveRootWait: llm.CredentialRootWaitRecorder(ctx),
+		})
+	})
+	return screen
+}
+
 func buildCI06ScreenedAnthropicProvider(
 	t *testing.T,
 	baseURL string,
-	files *credentialFiles,
+	rt *security.Runtime,
 	ask secretmatch.AskFunc,
 	disableCache bool,
 ) modelcall.Provider {
@@ -53,32 +83,7 @@ func buildCI06ScreenedAnthropicProvider(
 	if disableCache {
 		raw.WithPromptCache(providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheNone})
 	}
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
-	testutil.FailErr(t, "build matcher", err)
-	rt := &security.Runtime{CredentialFiles: files}
-	_, err = rt.LoadMatcher(t.Context(), matcher)
-	testutil.FailErr(t, "load matcher", err)
-	matcher.SetFingerprinter(files.fp)
-	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
-		var values []secretmatch.HarvestedValue
-		for _, value := range files.harvest.FileValues("proj-1") {
-			values = append(values, secretmatch.HarvestedValue{
-				Secret: value.Secret(), Name: value.Name, RuleID: value.RuleID, Source: value.Source,
-			})
-		}
-		return values
-	})
-	if ask == nil {
-		ask = func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
-			return secretmatch.Resolution{Decision: secretmatch.SendRedacted}, nil
-		}
-	}
-	screen := llm.NewModelSecretScreen(matcher, ask)
-	screen.SetManagedSecretEvidence(func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error) {
-		return rt.ModelScreeningValuesForWait(ctx, tools.CredentialWait{
-			ProjectID: projectID, SessionID: rootSessionID, ObserveRootWait: llm.CredentialRootWaitRecorder(ctx),
-		})
-	})
+	screen := ci06ModelScreen(rt, ask)
 	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.json"))
 	testutil.FailErr(t, "open provider catalog", err)
 	reg, err := llm.NewRegistry(t.Context(), catalog, nil, nil)
@@ -347,7 +352,7 @@ func assertCI06NoLogLeakage(t *testing.T, logs *ci01LogCapture, rootDir string, 
 
 func runCI06A10WarmReuseAndPolicyControls(
 	t *testing.T,
-	files *credentialFiles,
+	rt *security.Runtime,
 	sess *api.Session,
 	deps promptloop.PromptLoopDeps,
 	coordSrvURL string,
@@ -379,7 +384,7 @@ func runCI06A10WarmReuseAndPolicyControls(
 		t.Fatalf("recorder counts: coord=%d util=%d, want 2 and 1", coordCount.Load(), utilCount.Load())
 	}
 
-	denyProvider := buildCI06ScreenedAnthropicProvider(t, coordSrvURL, files, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+	denyProvider := buildCI06ScreenedAnthropicProvider(t, coordSrvURL, rt, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
 		return secretmatch.Resolution{Decision: secretmatch.Withhold}, nil
 	}, true)
 	beforeDeny := coordCount.Load()
@@ -395,7 +400,7 @@ func runCI06A10WarmReuseAndPolicyControls(
 		t.Fatalf("denied request reached HTTP recorder: before=%d after=%d", beforeDeny, coordCount.Load())
 	}
 
-	allowProvider := buildCI06ScreenedAnthropicProvider(t, coordSrvURL, files, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+	allowProvider := buildCI06ScreenedAnthropicProvider(t, coordSrvURL, rt, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
 		return secretmatch.Resolution{Decision: secretmatch.SendUnchanged}, nil
 	}, true)
 	_, allowErr := allowProvider.Complete(t.Context(), modelcall.CompletionRequest{
@@ -578,7 +583,7 @@ func runCI06CmdProbeUnderChurn(
 	}
 }
 
-func setupCI06A4Fixture(t *testing.T, mode ci06ChurnMode) (*programtest.Fixture, string, *credentialFiles, *ci01LogCapture) {
+func setupCI06A4Fixture(t *testing.T, mode ci06ChurnMode) (*programtest.Fixture, string, *credentialFiles, *security.Runtime, *ci01LogCapture) {
 	t.Helper()
 	repochangetest.Acquire(t)
 	if mode.simulatedCoverage {
@@ -591,7 +596,7 @@ func setupCI06A4Fixture(t *testing.T, mode ci06ChurnMode) (*programtest.Fixture,
 	rootDir := gitrepo.CanonicalDir(f.Dir)
 	buildEightDirFixture(t, rootDir)
 
-	files := credentialFilesFixture(t)
+	files, rt := ci06CredentialRuntime(t)
 	testutil.FailErr(t, "attach programtest root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
 		ID: "r1", ProjectID: "proj-1", Path: rootDir, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
 	}))
@@ -613,7 +618,7 @@ func setupCI06A4Fixture(t *testing.T, mode ci06ChurnMode) (*programtest.Fixture,
 		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
 		repochange.CloseRoot(rootDir)
 	})
-	return f, rootDir, files, logs
+	return f, rootDir, files, rt, logs
 }
 
 func ci06DiagState(files *credentialFiles, rootDir string) string {
@@ -679,7 +684,7 @@ func registerCI06A4Command(
 }
 
 func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
-	f, rootDir, files, logs := setupCI06A4Fixture(t, mode)
+	f, rootDir, files, rt, logs := setupCI06A4Fixture(t, mode)
 
 	var orderSeq atomic.Int64
 	var writer *ci06WriterHandle
@@ -701,8 +706,8 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		bodyMu.Unlock()
 	})
 	utilSrv, utilCount := startUtilityRecorder(t, nil)
-	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, files, nil, true)
-	utilProvider := buildCI06ScreenedAnthropicProvider(t, utilSrv.URL, files, nil, true)
+	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, rt, nil, true)
+	utilProvider := buildCI06ScreenedAnthropicProvider(t, utilSrv.URL, rt, nil, true)
 
 	if !mode.simulatedCoverage {
 		unreg := repochange.RegisterCredentialRoot(t.Context(), rootDir)
@@ -822,7 +827,7 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 		t.Fatalf("A4(%s) real-coverage walk counts = dirs:%d cands:%d, want baseline 8 dirs (+ targeted worktrees/b probe <=10) and 3 candidate opens", mode.name, counters.TotalDirectories, counters.TotalCandidateOpens)
 	}
 
-	runCI06A10WarmReuseAndPolicyControls(t, files, sess, deps, coordSrv.URL, coordCount, utilCount, &scanCalls, utilProvider, func() string {
+	runCI06A10WarmReuseAndPolicyControls(t, rt, sess, deps, coordSrv.URL, coordCount, utilCount, &scanCalls, utilProvider, func() string {
 		bodyMu.Lock()
 		defer bodyMu.Unlock()
 		return recordedBodies[len(recordedBodies)-1]

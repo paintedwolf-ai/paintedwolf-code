@@ -51,7 +51,7 @@ const (
 
 func ci06FailedRetirement(t *testing.T, added int, detach bool) {
 	ctx := t.Context()
-	files, root := ci06ControlledCoverage(t)
+	files, root, _ := ci06ControlledCoverage(t)
 	store := &ci06BatchStore{}
 	testutil.FailErr(t, "attach storage", files.harvest.RestoreFiles(store))
 	var loss atomic.Uint64
