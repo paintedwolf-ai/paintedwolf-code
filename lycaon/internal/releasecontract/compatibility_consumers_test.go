@@ -198,6 +198,14 @@ func TestCheckCompatibilityOnlyConsumersReaderAndDeclarations(t *testing.T) {
 	if err := CheckCompatibilityOnlyConsumers(decl, hintIdx, cleanReaderIdx); err == nil || !strings.Contains(err.Error(), "paintedwolf.pending_count") {
 		t.Fatalf("hint consumer index = %v, want error naming paintedwolf.pending_count", err)
 	}
+	fnIdx := oar.ShippedConsumerIndex{
+		Functions: map[string][]oar.FactConsumer{
+			"paintedwolf.hunk_count": {{Kind: oar.ConsumerRuleCondition, ID: "COMPAT_FN"}},
+		},
+	}
+	if err := CheckCompatibilityOnlyConsumers(decl, fnIdx, cleanReaderIdx); err == nil || !strings.Contains(err.Error(), "paintedwolf.hunk_count") {
+		t.Fatalf("function consumer index = %v, want error naming paintedwolf.hunk_count", err)
+	}
 
 	// Reader template boundaries:
 	// - qualified paintedwolf.<fact> in template expression FAILS (via Raw)
