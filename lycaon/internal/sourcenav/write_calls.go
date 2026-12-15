@@ -288,7 +288,7 @@ func buildWriteCallsNote(
 		return Note{}, false
 	}
 
-	summary := view.fit(func(pointer string) string { return formatWriteCallsSummary(cand, multiFile, res, pointer) })
+	summary := formatWriteCallsSummary(evalCtx, cand, multiFile, res, view)
 	if summary == "" {
 		return Note{}, false
 	}
@@ -306,74 +306,33 @@ func buildWriteCallsNote(
 	}, true
 }
 
-func formatWriteCallsSummary(cand writeCandidate, multiFile bool, res navcapture.ReachResult, pointer string) string {
+func formatWriteCallsSummary(ctx context.Context, cand writeCandidate, multiFile bool, res navcapture.ReachResult, view PublishedReach) string {
 	cleanName := sanitizeDisplay(cand.primaryChange.Name)
 	cleanPath := sanitizeDisplay(cand.path)
 	if cleanName == "" || cleanPath == "" {
 		return ""
 	}
 
-	label := cleanName
-	if len(cand.changedNames) > 1 {
-		label = fmt.Sprintf("%s (+%d)", cleanName, len(cand.changedNames)-1)
+	data := map[string]any{
+		"name": cleanName, "more": len(cand.changedNames) - 1,
+		"indexing": !res.Coverage.Complete && res.DistinctSites == 0,
+		"complete": res.Coverage.Complete, "ambiguous": res.Ambiguity.Ambiguous,
+		"sites": res.DistinctSites, "files": res.DistinctFiles,
 	}
-	fileSuffix := ""
 	if multiFile {
-		fileSuffix = " in " + cleanPath
+		data["path"] = cleanPath
 	}
-
-	if !res.Coverage.Complete && res.DistinctSites == 0 {
-		ptrPart := ""
-		if pointer != "" {
-			ptrPart = " -> " + pointer
-		}
-		full := fmt.Sprintf("Calls named %s%s: indexing (partial)%s.", label, fileSuffix, ptrPart)
-		short := fmt.Sprintf("Calls named %s%s: indexing%s.", label, fileSuffix, ptrPart)
-		return fitReachNote(full, short)
-	}
-
-	scope := "complete"
-	if !res.Coverage.Complete {
-		scope = "partial"
-	}
-	ptrPart := ""
-	if pointer != "" {
-		ptrPart = " (" + pointer + ")"
-	}
-
-	siteWord := pluralWord(res.DistinctSites, "site", "sites")
-	fileWord := pluralWord(res.DistinctFiles, "file", "files")
-
-	if res.Ambiguity.Ambiguous {
-		// Same-name ambiguity rule: suppress inline example paths and label explicitly.
-		full := fmt.Sprintf("Same-name calls named %s%s: %d %s in %d %s (%s, multiple declarations)%s.",
-			label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
-		short := fmt.Sprintf("Same-name calls %s%s: %d %s/%d %s (%s)%s.",
-			label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
-		return fitReachNote(full, short)
-	}
-
-	examplePart := ""
 	// Only a completed selection establishes the visible collision count.
-	// Keep an example subordinate to the published list.
-	if res.Coverage.Complete && pointer != "" && len(res.Rows) > 0 {
-		row := res.Rows[0]
-		examplePart = fmt.Sprintf(" e.g. %s:%d", sanitizeDisplay(row.Path), row.Line)
+	full := map[string]any{"full": true}
+	var layouts []map[string]any
+	if res.Coverage.Complete && !res.Ambiguity.Ambiguous && view.Path != "" && len(res.Rows) > 0 {
+		full["example"] = sanitizeDisplay(res.Rows[0].Path)
+		data["line"] = res.Rows[0].Line
+		layouts = append(layouts, full)
+		full = map[string]any{}
 	}
-	withExample := fmt.Sprintf("Calls named %s%s: %d %s in %d %s (%s)%s%s.",
-		label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, examplePart, ptrPart)
-	withoutExample := fmt.Sprintf("Calls named %s%s: %d %s in %d %s (%s)%s.",
-		label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
-	minimal := fmt.Sprintf("Calls named %s%s: %d %s/%d %s (%s)%s.",
-		label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
-	return fitReachNote(withExample, withoutExample, minimal)
-}
-
-func pluralWord(n int, singular, plural string) string {
-	if n == 1 {
-		return singular
-	}
-	return plural
+	layouts = append(layouts, full, map[string]any{"small": true})
+	return view.fit(ctx, "source-nav/write", data, layouts...)
 }
 
 func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {

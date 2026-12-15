@@ -244,7 +244,7 @@ func evaluateAreaContext(
 		return Note{}, sessionAreaKey{}, false
 	}
 
-	summary := view.fit(func(pointer string) string { return formatAreaContextSummary(best, reachRes, hasReach, pointer) })
+	summary := formatAreaContextSummary(evalCtx, best, reachRes, hasReach, view)
 	if summary == "" {
 		return Note{}, sessionAreaKey{}, false
 	}
@@ -272,93 +272,37 @@ func areaCandidateBetter(a, b *areaCandidate) bool {
 	return a.key.dir < b.key.dir
 }
 
-func formatAreaContextSummary(cand *areaCandidate, reach navcapture.ReachResult, hasReach bool, pointer string) string {
+func formatAreaContextSummary(ctx context.Context, cand *areaCandidate, reach navcapture.ReachResult, hasReach bool, view PublishedReach) string {
 	dir := sanitizeDisplay(cand.key.dir)
 	if dir == "" {
 		return ""
 	}
-	guideText := ""
-	if len(cand.nearestGuides) > 0 {
-		clean := make([]string, 0, len(cand.nearestGuides))
-		for _, g := range cand.nearestGuides {
-			if s := sanitizeDisplay(g); s != "" {
-				clean = append(clean, s)
-			}
-		}
-		if len(clean) > 0 {
-			guideText = "guides: " + strings.Join(clean, ", ")
+	var guides []string
+	for _, g := range cand.nearestGuides {
+		if clean := sanitizeDisplay(g); clean != "" {
+			guides = append(guides, clean)
 		}
 	}
-
-	reachText := ""
-	if hasReach {
-		if !reach.Coverage.Complete && reach.DistinctSites == 0 {
-			reachText = "external calls: indexing"
-		} else if reach.DistinctSites > 0 {
-			scope := "complete"
-			if !reach.Coverage.Complete {
-				scope = "partial"
-			}
-			if reach.Ambiguity.Ambiguous {
-				scope += ", same-name calls across possible declarations"
-			}
-			reachText = fmt.Sprintf("%d external call %s (%s)",
-				reach.DistinctFiles, pluralWord(reach.DistinctFiles, "file", "files"), scope)
-		}
+	showReach := hasReach && (!reach.Coverage.Complete || reach.DistinctSites > 0)
+	if !cand.countsKnown && len(guides) == 0 && !showReach && view.Path == "" {
+		return ""
 	}
-	ptrPart := ""
-	if pointer != "" {
-		ptrPart = " (" + pointer + ")"
+	var layouts []map[string]any
+	if len(guides) > 0 {
+		layouts = append(layouts, map[string]any{"counts": cand.countsKnown, "guides": strings.Join(guides, ", "), "separator": true})
 	}
-
-	if !cand.countsKnown {
-		if guideText == "" && reachText == "" && ptrPart == "" {
-			return ""
-		}
-		var parts []string
-		if guideText != "" {
-			parts = append(parts, guideText)
-		}
-		if reachText != "" {
-			parts = append(parts, reachText)
-		}
-		prefix := fmt.Sprintf("Area %s", dir)
-		if len(parts) > 0 {
-			full := prefix + ": " + strings.Join(parts, "; ") + ptrPart + "."
-			noGuides := prefix
-			if reachText != "" {
-				noGuides += ": " + reachText
-			}
-			noGuides += ptrPart + "."
-			return fitReachNote(full, noGuides)
-		}
-		return fitReachNote(prefix + ptrPart + ".")
+	if cand.countsKnown || showReach || view.Path != "" {
+		layouts = append(layouts, map[string]any{"counts": cand.countsKnown, "separator": cand.countsKnown})
 	}
-
-	var base string
-	if cand.countsTruncated {
-		base = fmt.Sprintf("Area %s: %d+ %s, %d+ %s",
-			dir, cand.directFiles, pluralWord(cand.directFiles, "file", "files"),
-			cand.directDirs, pluralWord(cand.directDirs, "subdir", "subdirs"))
-	} else {
-		base = fmt.Sprintf("Area %s: %d %s, %d %s",
-			dir, cand.directFiles, pluralWord(cand.directFiles, "file", "files"),
-			cand.directDirs, pluralWord(cand.directDirs, "subdir", "subdirs"))
+	if cand.countsKnown && showReach {
+		layouts = append(layouts, map[string]any{})
 	}
-	guidePart := ""
-	if guideText != "" {
-		guidePart = "; " + guideText
-	}
-	reachPart := ""
-	if reachText != "" {
-		reachPart = "; " + reachText
-	}
-
-	full := base + guidePart + reachPart + ptrPart + "."
-	noGuides := base + reachPart + ptrPart + "."
-	minimal := base + ptrPart + "."
-	if reachPart != "" {
-		minimal = "Area " + dir + reachPart + ptrPart + "."
-	}
-	return fitReachNote(full, noGuides, minimal)
+	return view.fit(ctx, "source-nav/area", map[string]any{
+		"dir":       dir,
+		"truncated": cand.countsTruncated,
+		"files":     cand.directFiles, "dirs": cand.directDirs,
+		"reach": showReach, "indexing": reach.DistinctSites == 0,
+		"external": reach.DistinctFiles, "complete": reach.Coverage.Complete,
+		"ambiguous": reach.Ambiguity.Ambiguous,
+	}, layouts...)
 }

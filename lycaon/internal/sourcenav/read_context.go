@@ -2,7 +2,6 @@ package sourcenav
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -214,7 +213,7 @@ func evaluateReadWindow(
 		return readCandidate{}, false
 	}
 
-	summary := formatReadContextSummary(rel, w.FirstLine, w.LastLine, unit, variant)
+	summary := formatReadContextSummary(ctx, rel, w.FirstLine, w.LastLine, unit, variant)
 	if summary == "" {
 		return readCandidate{}, false
 	}
@@ -328,36 +327,18 @@ func readCandidateLess(a, b readCandidate) bool {
 	return a.lastLine < b.lastLine
 }
 
-func formatReadContextSummary(path string, readFirst, readLast int, unit repomap.StructuralUnit, variant string) string {
+func formatReadContextSummary(ctx context.Context, path string, readFirst, readLast int, unit repomap.StructuralUnit, variant string) string {
 	cleanPath := sanitizeDisplay(path)
 	cleanKind := sanitizeDisplay(unit.Kind)
 	cleanName := sanitizeDisplay(unit.Name)
 	if cleanPath == "" || cleanKind == "" {
 		return ""
 	}
-	if variant == VariantMissingName && cleanName != "" {
-		full := fmt.Sprintf("Read %s:%d-%d is inside %s %s (lines %d-%d).",
-			cleanPath, readFirst, readLast, cleanKind, cleanName, unit.FirstLine, unit.LastLine)
-		shortEnd := fmt.Sprintf("Inside %s %s (%s:%d-%d).",
-			cleanKind, cleanName, cleanPath, unit.FirstLine, unit.LastLine)
-		shortBase := fmt.Sprintf("Inside %s %s (%s:%d).",
-			cleanKind, cleanName, cleanPath, unit.NameLine)
-		return fitBoundedNote(full, shortEnd, shortBase)
-	}
-	if unit.Named && cleanName != "" {
-		full := fmt.Sprintf("Read %s:%d-%d covers part of %s %s (lines %d-%d).",
-			cleanPath, readFirst, readLast, cleanKind, cleanName, unit.FirstLine, unit.LastLine)
-		short := fmt.Sprintf("Read %s:%d-%d; %s %s spans %d-%d.",
-			cleanPath, readFirst, readLast, cleanKind, cleanName, unit.FirstLine, unit.LastLine)
-		minimal := fmt.Sprintf("%s %s spans %d-%d (read %d-%d).",
-			cleanKind, cleanName, unit.FirstLine, unit.LastLine, readFirst, readLast)
-		return fitBoundedNote(full, short, minimal)
-	}
-	full := fmt.Sprintf("Read %s:%d-%d covers part of %s at %s:%d-%d.",
-		cleanPath, readFirst, readLast, cleanKind, cleanPath, unit.FirstLine, unit.LastLine)
-	short := fmt.Sprintf("Read %d-%d of %s (%s:%d-%d).",
-		readFirst, readLast, cleanKind, cleanPath, unit.FirstLine, unit.LastLine)
-	minimal := fmt.Sprintf("%s spans %d-%d (read %d-%d).",
-		cleanKind, unit.FirstLine, unit.LastLine, readFirst, readLast)
-	return fitBoundedNote(full, short, minimal)
+	return fitSummary(ctx, "source-nav/read", map[string]any{
+		"path": cleanPath, "kind": cleanKind, "name": cleanName,
+		"missing_name": variant == VariantMissingName && cleanName != "",
+		"named":        unit.Named && cleanName != "",
+		"read_first":   readFirst, "read_last": readLast,
+		"first": unit.FirstLine, "last": unit.LastLine, "name_line": unit.NameLine,
+	}, MaxNoteBytes, "")
 }
