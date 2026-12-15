@@ -361,14 +361,14 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 
 		wA, err := oStore.Register(oCtx, RegisterRequest{
 			Owner:      oOwner,
-			Conditions: []awaitstore.Condition{{Kind: "scan_done"}},
+			Conditions: []awaitstore.Condition{{Kind: "worker_decision_needed"}},
 			Repeat:     true,
 			ExpiresAt:  oExp,
 		})
 		testutil.FailErr(t, "Register opaque watch A", err)
 		wB, err := oStore.Register(oCtx, RegisterRequest{
 			Owner:      oOwner,
-			Conditions: []awaitstore.Condition{{Kind: "scan_done"}},
+			Conditions: []awaitstore.Condition{{Kind: "worker_decision_needed"}},
 			Repeat:     true,
 			ExpiresAt:  oExp,
 		})
