@@ -6,6 +6,7 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -15,57 +16,109 @@ from unittest import mock
 
 from artifact_paths import run_root
 from ci_policy import render_apparmor_verification as renderer
+from verification_tests.ci import workflows
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
+# PATH is an isolated temp directory. Neither install
+# nor the parser runs here. Capture the bytes handed to each in scratch.
+STUBS = r"""
+cat() {
+    [[ "$1" == /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] || return 21
+    printf '%s\n' "$RESTRICTED"
+}
+python3() {
+    case "$1" in
+        scripts/ci_policy/render_apparmor_verification.py|scripts/artifact_paths.py) "$PYTHON" "$@" ;;
+        *) return 22 ;;
+    esac
+}
+capture() {
+    "$PYTHON" -c 'import shutil, sys; shutil.copyfile(*sys.argv[1:])' "$1" "$2"
+}
+sudo() {
+    case "$1" in
+        install)
+            [[ "$2" == -m && "$3" == 0644 && "$4" == "$RUNNER_TEMP/$TARGET" &&
+                "$5" == "/etc/apparmor.d/$TARGET" && ! -e "$RUNNER_TEMP/staged" ]] || return 23
+            capture "$4" "$RUNNER_TEMP/staged" ;;
+        apparmor_parser)
+            [[ "$2" == -r && "$3" == "/etc/apparmor.d/$TARGET" &&
+                -f "$RUNNER_TEMP/staged" && ! -e "$RUNNER_TEMP/loaded" ]] || return 24
+            capture "$RUNNER_TEMP/staged" "$RUNNER_TEMP/loaded" ;;
+        *) return 25 ;;
+    esac
+}
+"""
+
+
 class AppArmorVerificationRendererTests(unittest.TestCase):
-    def test_template_retains_both_shared_run_root_declarations(self):
-        template = renderer.TEMPLATE.read_text(encoding="utf-8")
-        self.assertIn('profile paintedwolf-go-test "@RUN_ROOT@/**/*.test" flags=(unconfined)', template)
-        self.assertIn('profile paintedwolf-smoke "@RUN_ROOT@/**/lycaon-smoke-bin-*/lycaon" flags=(unconfined)', template)
-        self.assertIn("profile paintedwolf-e2e-container /tmp/lycaon flags=(unconfined)", template)
+    def assert_profiles(self, rendered, root, sidecars):
+        expected = {
+            "paintedwolf-go-test": f"{root}/**/*.test",
+            "paintedwolf-smoke": f"{root}/**/lycaon-smoke-bin-*/lycaon",
+            "paintedwolf-e2e-container": "/tmp/lycaon",
+            **sidecars,
+        }
+        tokens = shlex.split(rendered, comments=True)
+        self.assertEqual(tokens[:4], ["abi", "<abi/4.0>,", "include", "<tunables/global>"])
+        profiles = {}
+        for start in range(4, len(tokens), 7):
+            declaration = tokens[start:start + 7]
+            self.assertEqual(len(declaration), 7, declaration)
+            kind, name, executable, *policy = declaration
+            self.assertEqual(kind, "profile")
+            self.assertNotIn(name, profiles)
+            self.assertEqual(policy, ["flags=(unconfined)", "{", "userns,", "}"])
+            profiles[name] = executable
+        self.assertEqual(profiles, expected)
 
-    def test_both_workflows_use_the_shared_renderer_without_duplicated_printf_blocks(self):
-        setup_action = (ROOT / ".github/actions/setup-verification/action.yml").read_text(encoding="utf-8")
-        e2e_workflow = (ROOT / ".github/workflows/e2e-verification.yml").read_text(encoding="utf-8")
-        for text in (setup_action, e2e_workflow):
-            self.assertIn("scripts/ci_policy/render_apparmor_verification.py", text)
-            self.assertNotIn("profile paintedwolf-go-test", text)
-            self.assertNotIn("profile paintedwolf-smoke", text)
-        self.assertIn("paintedwolf-verification-sidecar=", setup_action)
-        self.assertIn("paintedwolf-verification-wea-sidecar=", setup_action)
-        self.assertIn("paintedwolf-e2e-sidecar=", e2e_workflow)
-
-    def test_both_consumers_emit_identical_shared_declarations_and_distinct_sidecars(self):
-        resolved_root = "/var/scratch/pw-runner/tmp/pw-r-1001"
-        verification_profile = renderer.render_profile(
-            resolved_root,
-            sidecars=[
-                ("paintedwolf-verification-sidecar", "/var/cache/pw/build", "/lycaon-dev"),
-                ("paintedwolf-verification-wea-sidecar", "/var/runner/temp", "/wea-coverage/runtime/sidecar"),
-            ],
-        )
-        e2e_profile = renderer.render_profile(
-            resolved_root,
-            sidecars=[
-                ("paintedwolf-e2e-sidecar", "/var/cache/pw/artifacts", "/e2e-state/**/runtime/sidecar"),
-            ],
-        )
-        shared = renderer.render_shared(resolved_root).rstrip("\n")
-        self.assertTrue(verification_profile.startswith(shared + "\n\n"))
-        self.assertTrue(e2e_profile.startswith(shared + "\n\n"))
-        self.assertIn('profile paintedwolf-verification-sidecar "/var/cache/pw/build/lycaon-dev"', verification_profile)
-        self.assertIn(
-            'profile paintedwolf-verification-wea-sidecar "/var/runner/temp/wea-coverage/runtime/sidecar"',
-            verification_profile,
-        )
-        self.assertNotIn("paintedwolf-e2e-sidecar", verification_profile)
-        self.assertIn(
-            'profile paintedwolf-e2e-sidecar "/var/cache/pw/artifacts/e2e-state/**/runtime/sidecar"',
-            e2e_profile,
-        )
-        self.assertNotIn("paintedwolf-verification-sidecar", e2e_profile)
+    def test_workflows_stage_only_their_own_rendered_profiles(self):
+        setup = workflows.load(".github/actions/setup-verification/action.yml")["runs"]
+        e2e = workflows.load(".github/workflows/e2e-verification.yml")["jobs"]["playwright-web"]
+        with tempfile.TemporaryDirectory() as directory:
+            scratch = Path(directory).resolve()
+            build, artifacts = scratch / "build", scratch / "artifacts"
+            for job, target, sidecars in (
+                (setup, "paintedwolf-verification", {
+                    "paintedwolf-verification-sidecar": f"{build}/lycaon-dev",
+                    "paintedwolf-verification-wea-sidecar": f"{scratch}/wea-coverage/runtime/sidecar",
+                }),
+                (e2e, "paintedwolf-e2e", {
+                    "paintedwolf-e2e-sidecar": f"{artifacts}/e2e-state/**/runtime/sidecar",
+                }),
+            ):
+                scripts = [
+                    step["run"] for step in job["steps"]
+                    for command in workflows.commands(step.get("run", ""))
+                    if workflows.invocation(command)[0] == "scripts/ci_policy/render_apparmor_verification.py"
+                ]
+                self.assertEqual(len(scripts), 1, target)
+                for restricted, invalid in ((False, False), (True, False), (True, True)):
+                    with self.subTest(target=target, restricted=restricted, invalid=invalid):
+                        env = {
+                            "PATH": str(scratch), "PYTHON": sys.executable,
+                            "GITHUB_WORKSPACE": str(ROOT), "RUNNER_TEMP": str(scratch),
+                            "PW_BUILD_DIR": str(build), "PW_ARTIFACT_ROOT": str(artifacts),
+                            "PW_HOST_TMPDIR": str(scratch / ("invalid*" if invalid else "host")),
+                            "RESTRICTED": str(int(restricted)), "TARGET": target,
+                        }
+                        result = subprocess.run(
+                            ["/bin/bash", "-euo", "pipefail", "-c", STUBS + scripts[0]],
+                            cwd=ROOT, env=env, text=True, capture_output=True, check=False,
+                        )
+                        loaded = scratch / "loaded"
+                        staged = scratch / "staged"
+                        self.assertEqual(result.returncode == 0, not invalid, result.stderr)
+                        if restricted and not invalid:
+                            self.assert_profiles(loaded.read_text(), run_root(env), sidecars)
+                            self.assertEqual(loaded.read_bytes(), staged.read_bytes())
+                            staged.unlink()
+                            loaded.unlink()
+                        else:
+                            self.assertFalse(staged.exists())
+                            self.assertFalse(loaded.exists())
 
     def test_cli_renders_default_and_configured_roots_and_parses_when_apparmor_available(self):
         parser = shutil.which("apparmor_parser")
@@ -93,8 +146,9 @@ class AppArmorVerificationRendererTests(unittest.TestCase):
                     capture_output=True, text=True, check=True,
                 )
                 self.assertEqual(proc.stdout, rendered)
-                self.assertIn(f'profile paintedwolf-go-test "{expected_root}/**/*.test"', rendered)
-                self.assertIn(f'profile paintedwolf-smoke "{expected_root}/**/lycaon-smoke-bin-*/lycaon"', rendered)
+                self.assert_profiles(rendered, expected_root, {
+                    "paintedwolf-verification-sidecar": "/var/cache/pw/build/lycaon-dev",
+                })
                 if parser:
                     with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as handle:
                         handle.write(rendered)
