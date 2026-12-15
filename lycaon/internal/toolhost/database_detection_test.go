@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/testsetup/relationships"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -157,10 +159,43 @@ func TestDatabaseReachAdmission(t *testing.T) {
 // structured action, then independently run it in the same read-only registry.
 func exerciseDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.Fixture) {
 	t.Helper()
+	// Preserve the ordinary active-catalog path, then exercise installed
+	// variants with the same authority, command and underlying source.
+	runDatabaseRecovery(t, ctx, f, nil, "targeted")
+	for _, owner := range []string{"stock", relationships.Trace, relationships.Dedicated} {
+		for _, recovery := range []string{"targeted", "tables"} {
+			t.Run(owner+"/"+recovery, func(t *testing.T) {
+				catalog := installDatabaseCandidate(t, owner, recovery)
+				roster, diags := extpacks.LoadEffectiveSkills(catalog)
+				if len(diags) != 0 {
+					t.Fatalf("skills: %v", diags)
+				}
+				found := false
+				for _, skill := range roster {
+					if skill.Name == relationships.Dedicated {
+						found = true
+					}
+				}
+				if found != (owner == relationships.Dedicated) {
+					t.Fatal("skill registration leaked across candidates")
+				}
+				runDatabaseRecovery(t, ctx, f, catalog, recovery)
+			})
+		}
+	}
+}
+
+func runDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.Fixture, catalog *extpacks.EffectiveCatalog, recovery string) {
+	t.Helper()
 	testutil.FailErr(t, "anchors", anchorcatalog.InstallBundled())
 	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
 	testutil.FailErr(t, "load", err)
-	rules, err := loader.LoadEffectivePolicy()
+	var rules *oar.RuleSet
+	if catalog == nil {
+		rules, err = loader.LoadEffectivePolicy()
+	} else {
+		rules, err = loader.LoadEffectivePolicyWithCatalog(catalog)
+	}
 	testutil.FailErr(t, "policy", err)
 	pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
@@ -176,6 +211,10 @@ func exerciseDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.
 	}))
 	defer oar.ActiveNextStepObservers.Delete(t.Name())
 	reach := promptstest.StockToolReach(t, "command").WithProgramTable(toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}}))
+	columnWitness := "callee_id"
+	if recovery == "tables" {
+		columnWitness = "calls"
+	}
 	for _, tc := range []struct {
 		script  string
 		kind    shell.ErrorKind
@@ -185,7 +224,7 @@ func exerciseDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.
 		{`sqlite3 "$db/root.db" 'create table x(i)'`, shell.ReadOnly, false, ""},
 		{`printf 'select 1;create table y(i);' | sqlite3 "$db/root.db"`, shell.ReadOnly, false, ""},
 		{`sqlite3 "$db/root.db" 'select * from missing'`, shell.UnknownObject, false, "calls"},
-		{`sqlite3 "$db/root.db" 'select unlisted from calls'`, shell.UnknownObject, false, "callee_id"},
+		{`sqlite3 "$db/root.db" 'select unlisted from calls'`, shell.UnknownObject, false, columnWitness},
 		{`sqlite3 "$db/root.db" 'select unlisted from calls'`, shell.UnknownObject, true, ""},
 		{`sqlite3 "$db/root.db" 'select 1; select unlisted from calls'`, shell.UnknownObject, false, ""},
 		{`printf 'select unlisted from calls;' | sqlite3 "$db/root.db"`, shell.UnknownObject, false, ""},
@@ -216,6 +255,9 @@ func exerciseDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.
 		}
 		script, _ := steps.Calls[0].Args["command"].(string)
 		result := callComposedProgram(t, f, script)
+		if tc.witness == "calls" && strings.Contains(result.Stdout, "callee_id") {
+			t.Fatalf("expected inventory but received schema: %s", result.Stdout)
+		}
 		if result.Status != 0 || !strings.Contains(result.Stdout, tc.witness) || result.CompletedEffects != 0 || result.UncertainEffects != 0 {
 			t.Fatalf("inspection %q: %+v", script, result)
 		}

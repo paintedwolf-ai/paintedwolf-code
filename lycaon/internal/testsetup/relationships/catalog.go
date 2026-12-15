@@ -26,10 +26,14 @@ func Fixture(t *testing.T, name string) string {
 	return string(data)
 }
 
-// Stage mutually exclusive stock-catalog candidates using the same reference
-// bytes. No production extension or user skill participates in this study.
-func Stage(t *testing.T, owner string) *extpacks.EffectiveCatalog {
+// Resources specifies the complete permitted delta from the bundled pack.
+// The installed candidate test verifies the external harness against it.
+func Resources(t *testing.T, owner string, tables bool) map[config.Rel]string {
 	t.Helper()
+	files := map[config.Rel]string{}
+	if tables {
+		files[config.Platform.Join("host", "next-steps", "COMMAND_DATABASE_STOPPED.yaml")] = Fixture(t, "tables.yaml")
+	}
 	if owner != "" {
 		dir := config.Platform.Join("skills", owner)
 		entry := dir.Join("SKILL.md")
@@ -44,7 +48,17 @@ func Stage(t *testing.T, owner string) *extpacks.EffectiveCatalog {
 		default:
 			t.Fatalf("unknown owner %q", owner)
 		}
-		configtest.Overlay(t, map[config.Rel]string{entry: body, dir.Join(Reference): Fixture(t, "callers.md")})
+		files[entry] = body
+		files[dir.Join(Reference)] = Fixture(t, "callers.md")
+	}
+	return files
+}
+
+// Stage keeps isolated routing and Cartesian tests in memory.
+func Stage(t *testing.T, owner string) *extpacks.EffectiveCatalog {
+	t.Helper()
+	if files := Resources(t, owner, false); len(files) > 0 {
+		configtest.Overlay(t, files)
 	}
 	catalog, err := extpacks.ResolveStockCatalog(t.Context(), nil)
 	testutil.FailErr(t, "inventory study pack", err)
