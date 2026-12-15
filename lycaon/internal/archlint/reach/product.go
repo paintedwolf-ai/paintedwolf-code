@@ -59,6 +59,9 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 	for _, rel := range declarations {
 		plumbing[filepath.Join(cfg.Dir, filepath.FromSlash(rel))] = true
 	}
+	installed := installedBindingArrays(prog, res)
+	keys := make(map[*ssa.Global]string)
+	published := make(map[*ssa.Global]bool)
 	for fn := range res.Reachable {
 		providers := map[ssa.Value]*providedEntry{}
 		for _, b := range fn.Blocks {
@@ -73,6 +76,18 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 				if declaring {
 					recordProvider(providers, instr)
 				}
+				switch in := instr.(type) {
+				case *ssa.Store:
+					if fn.Name() == "init" {
+						if key, name := declaredFactKey(in, prog, plumbing); key != nil {
+							keys[key] = name
+						}
+					}
+				case *ssa.Call:
+					if key := publishedFactKey(in, installed); !declaring && key != nil {
+						published[key] = true
+					}
+				}
 				flow.scan(instr, declaring)
 			}
 		}
@@ -82,6 +97,11 @@ func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 					flow.flows[name] = true
 				}
 			}
+		}
+	}
+	for key, name := range keys {
+		if published[key] {
+			flow.flows[name] = true
 		}
 	}
 	return flow
@@ -300,4 +320,148 @@ func stringConst(v ssa.Value) (string, bool) {
 	}
 	s := constant.StringVal(c.Value)
 	return s, strings.TrimSpace(s) != ""
+}
+
+// The string in a generated FactKey initializer is a declaration. Only count
+// a key when its global also reaches a typed producer in the shipped program.
+// SSA visits functions in arbitrary order, so join by global identity last.
+func declaredFactKey(store *ssa.Store, prog *ssa.Program, plumbing map[string]bool) (*ssa.Global, string) {
+	global, ok := store.Addr.(*ssa.Global)
+	if !ok || global.Object() == nil || !plumbing[prog.Fset.Position(global.Pos()).Filename] {
+		return nil, ""
+	}
+	call, ok := store.Val.(*ssa.Call)
+	if !ok || len(call.Call.Args) == 0 {
+		return nil, ""
+	}
+	switch factOperation(call, global) {
+	case "NewFactKey", "NewProfileFactKey":
+		if name, ok := stringConst(call.Call.Args[0]); ok {
+			return global, name
+		}
+	}
+	return nil, ""
+}
+
+// Resolve a generic function through its declaration. Neither a method nor
+// a function in another package can represent the key's publication API.
+func factOperation(call *ssa.Call, global *ssa.Global) string {
+	callee := call.Call.StaticCallee()
+	if callee == nil || callee.Signature.Recv() != nil {
+		return ""
+	}
+	fn, ok := callee.Object().(*types.Func)
+	if !ok || fn.Origin().Pkg() != global.Pkg.Pkg || global.Object() == nil {
+		return ""
+	}
+	key, ok := global.Object().Type().(*types.Named)
+	if !ok || key.Obj().Name() != "FactKey" || key.Obj().Pkg() != global.Pkg.Pkg {
+		return ""
+	}
+	return fn.Origin().Name()
+}
+
+func publishedFactKey(call *ssa.Call, installed map[ssa.Value]bool) *ssa.Global {
+	args := call.Call.Args
+	for i := 0; i < 2 && i < len(args); i++ {
+		load, ok := args[i].(*ssa.UnOp)
+		if !ok || load.Op != token.MUL {
+			continue
+		}
+		key, ok := load.X.(*ssa.Global)
+		if !ok {
+			continue
+		}
+		switch factOperation(call, key) {
+		case "PublishFact", "PublishRecoveryFact":
+			if i == 1 && len(args) == 3 {
+				return key
+			}
+		case "RegisterRecoveryProvider":
+			if i == 1 && len(args) == 3 && concreteProvider(args[2]) {
+				return key
+			}
+		case "bindScalar", "bindOptionalScalar":
+			if i == 0 && concreteProvider(args[len(args)-1]) && installedBinding(call, installed) {
+				return key
+			}
+		}
+	}
+	return nil
+}
+
+func concreteProvider(v ssa.Value) bool {
+	switch v.(type) {
+	case *ssa.Function, *ssa.MakeClosure:
+		return true
+	}
+	return false
+}
+
+// Follow the product's single installed domain registry, not every function
+// that constructs a binding. Each contributing list reaches the initializer
+// through a direct return or variadic append. Sliced subsets do not prove
+// membership of every slot in their backing array.
+func installedBindingArrays(prog *ssa.Program, res *rta.Result) map[ssa.Value]bool {
+	installed := make(map[ssa.Value]bool)
+	for _, pkg := range prog.AllPackages() {
+		registry := pkg.Var("hostTypedDomainBindings")
+		init := pkg.Func("init")
+		if registry == nil || init == nil {
+			continue
+		}
+		if _, ok := res.Reachable[init]; !ok {
+			continue
+		}
+		for _, block := range init.Blocks {
+			for _, instr := range block.Instrs {
+				if store, ok := instr.(*ssa.Store); ok && store.Addr == registry {
+					traceBindingArrays(pkg, store.Val, installed, make(map[ssa.Value]bool))
+				}
+			}
+		}
+	}
+	return installed
+}
+
+func traceBindingArrays(pkg *ssa.Package, value ssa.Value, installed, seen map[ssa.Value]bool) {
+	if seen[value] {
+		return
+	}
+	seen[value] = true
+	switch v := value.(type) {
+	case *ssa.Slice:
+		if v.Low == nil && v.High == nil && v.Max == nil {
+			installed[v.X] = true
+		}
+	case *ssa.Call:
+		if b, ok := v.Call.Value.(*ssa.Builtin); ok && b.Name() == "append" {
+			for _, arg := range v.Call.Args {
+				traceBindingArrays(pkg, arg, installed, seen)
+			}
+			return
+		}
+		f := v.Call.StaticCallee()
+		if f == nil || f.Pkg != pkg || f.Signature.Recv() != nil {
+			return
+		}
+		for _, block := range f.Blocks {
+			if ret, ok := block.Instrs[len(block.Instrs)-1].(*ssa.Return); ok && len(ret.Results) == 1 {
+				traceBindingArrays(pkg, ret.Results[0], installed, seen)
+			}
+		}
+	}
+}
+
+func installedBinding(call *ssa.Call, installed map[ssa.Value]bool) bool {
+	for _, ref := range *call.Referrers() {
+		store, ok := ref.(*ssa.Store)
+		if !ok || store.Val != call {
+			continue
+		}
+		if slot, ok := store.Addr.(*ssa.IndexAddr); ok && installed[slot.X] {
+			return true
+		}
+	}
+	return false
 }

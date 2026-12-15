@@ -270,7 +270,11 @@ func TestAuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 		{"socket authorization", collectBatch9AuthorityWitnesses},
 	} {
 		t.Run(suite.name, func(t *testing.T) {
-			witnesses = append(witnesses, suite.run(t)...)
+			observed := suite.run(t)
+			if len(observed) == 0 {
+				t.Fatal("no authority witnesses collected")
+			}
+			witnesses = append(witnesses, observed...)
 		})
 	}
 	for _, f := range rejectinventory.UnwitnessedDecisions(inv, witnesses) {

@@ -111,27 +111,20 @@ func emit(path string, src []byte, check bool) error {
 // retiredCodes reads the retired code catalog. It refuses a code a live row or
 // approval outcome declares, and a visibility that is not a result visibility.
 func retiredCodes(raw []byte, live []declared) ([]declared, error) {
-	var doc struct {
-		RetiredCodes map[string]struct {
-			UIVisibility api.ToolResultUiVisibility `yaml:"ui_visibility"`
-		} `yaml:"retired_codes"`
-	}
-	if err := config.DecodeYAML(raw, &doc); err != nil {
-		return nil, fmt.Errorf("retired policy codes: %w", err)
+	rows, err := policycode.ParseRetired(raw)
+	if err != nil {
+		return nil, err
 	}
 	declaredLive := map[string]bool{}
 	for _, c := range live {
 		declaredLive[c.id] = true
 	}
-	out := make([]declared, 0, len(doc.RetiredCodes))
-	for id, row := range doc.RetiredCodes {
+	out := make([]declared, 0, len(rows))
+	for id, visibility := range rows {
 		if declaredLive[id] {
 			return nil, fmt.Errorf("retired policy code %s is still declared", id)
 		}
-		if row.UIVisibility != api.ToolResultUiVisibilityNormal && row.UIVisibility != api.ToolResultUiVisibilityBenign {
-			return nil, fmt.Errorf("retired policy code %s: ui_visibility %q is not a tool result visibility", id, row.UIVisibility)
-		}
-		out = append(out, declared{id: id, visibility: row.UIVisibility})
+		out = append(out, declared{id: id, visibility: visibility})
 	}
 	slices.SortFunc(out, func(a, b declared) int { return strings.Compare(a.id, b.id) })
 	return out, nil

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
@@ -48,27 +49,27 @@ func TestSessionRoleBindingRequiredFromDeclaration(t *testing.T) {
 }
 
 func TestSessionRoleClosedVocabularyDerivedOnce(t *testing.T) {
-	roles := AllSessionRoles()
+	roles := hostfact.AllRoles()
 	if len(roles) == 0 {
-		t.Fatal("AllSessionRoles returned empty slice")
+		t.Fatal("hostfact.AllRoles returned empty slice")
 	}
 	// Mutating the returned slice must not alter the canonical vocabulary.
 	roles[0] = "tampered"
-	fresh := AllSessionRoles()
+	fresh := hostfact.AllRoles()
 	if fresh[0] == "tampered" {
-		t.Fatal("AllSessionRoles returned a shared backing slice")
+		t.Fatal("hostfact.AllRoles returned a shared backing slice")
 	}
 	for _, role := range fresh {
-		if !IsValidSessionRole(role) {
-			t.Errorf("IsValidSessionRole(%q) = false, want true", role)
+		if !hostfact.ValidRole(role) {
+			t.Errorf("hostfact.ValidRole(%q) = false, want true", role)
 		}
 		if err := ValidateConditionFactValues(`paintedwolf.session_role == "`+role+`"`, nil); err != nil {
 			t.Errorf("ValidateConditionFactValues(%q) = %v", role, err)
 		}
 	}
 	for _, invalid := range []string{"", "admin", "reviewer", "tampered", "COORDINATOR"} {
-		if IsValidSessionRole(invalid) {
-			t.Errorf("IsValidSessionRole(%q) = true, want false", invalid)
+		if hostfact.ValidRole(invalid) {
+			t.Errorf("hostfact.ValidRole(%q) = true, want false", invalid)
 		}
 		if invalid != "" {
 			if err := ValidateConditionFactValues(`paintedwolf.session_role == "`+invalid+`"`, nil); err == nil {

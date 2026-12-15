@@ -225,7 +225,6 @@ var rejectCodeObservation = map[string]string{
 	policycode.ReadBinaryDenied.String():                     "binary_denied",
 	policycode.ReadFileTooLarge.String():                     "resource_limit",
 	policycode.ReadIsDirectory.String():                      "is_directory",
-	policycode.ReadOffsetBeyondEof.String():                  "beyond_eof",
 	policycode.ReadPathNotFound.String():                     "not_found",
 	policycode.ReadReviewInvalid.String():                    "read_review_invalid",
 	policycode.RenderAssetDenied.String():                    "forbidden",

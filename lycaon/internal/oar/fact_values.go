@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -25,7 +26,7 @@ var factValues = map[string]map[string]struct{}{
 		string(api.WorkerPromoteOrderCleanAfter),
 	),
 	"profile":      setOf("coordinator", "worker", "implementer", "reviewer"),
-	"session_role": setOf(AllSessionRoles()...),
+	"session_role": setOf(hostfact.AllRoles()...),
 }
 
 func surfaceFactVocabulary() map[string]struct{} {

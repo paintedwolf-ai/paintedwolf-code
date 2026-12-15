@@ -530,7 +530,6 @@ var (
 	KeyRangeReadFormsLoadableWithoutSchema      = NewFactKey[bool]("paintedwolf.range_read_forms_loadable_without_schema", oarcore.TypeBool)
 	KeyRawReadFormsLoadableWithoutSchema        = NewFactKey[bool]("paintedwolf.raw_read_forms_loadable_without_schema", oarcore.TypeBool)
 	KeyReadAddressingFormsLoadableWithoutSchema = NewFactKey[bool]("paintedwolf.read_addressing_forms_loadable_without_schema", oarcore.TypeBool)
-	KeyReadEmptyFile                            = NewFactKey[bool]("paintedwolf.read_empty_file", oarcore.TypeBool)
 	KeyReadRangeCall                            = NewFactKey[string]("paintedwolf.read_range_call", oarcore.TypeString)
 	KeyReadSymbolCall                           = NewFactKey[string]("paintedwolf.read_symbol_call", oarcore.TypeString)
 	KeyReadWindowCalls                          = NewFactKey[[]string]("paintedwolf.read_window_calls", oarcore.TypeListString)

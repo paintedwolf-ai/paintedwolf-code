@@ -21,7 +21,7 @@ var Family = invariants.Family{
 		{
 			Name: "host-content-sources-are-declared",
 			Anchors: []invariants.Anchor{
-				invariants.Func("pkg/api", "AllHostContentSources"),
+				invariants.Decl("pkg/api", "hostContentSources"),
 				invariants.Func("pkg/api", "HostContentSourceModelVisible"),
 				invariants.Func("internal/llm/transcript", "ProjectContentParts"),
 			},
@@ -232,7 +232,7 @@ func checkPartCompositeLit(
 	if originExpr != nil && isKnownNonHostOrigin(pkg.Info, originExpr, prov) {
 		return
 	}
-	isHost := false
+	var isHost bool
 	if originExpr != nil {
 		isHost = isConstUse(pkg.Info, originExpr, prov.hostOrigin)
 	} else {
@@ -414,36 +414,37 @@ func recvHasNonHostOriginInFunc(info *types.Info, recv ast.Expr, stack []ast.Nod
 	foundNonHost := false
 	foundHost := false
 	ast.Inspect(fnBody, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.AssignStmt:
-			for i, lhs := range node.Lhs {
-				if i >= len(node.Rhs) {
-					continue
-				}
-				// Case 1: part.Origin = api.MessageOriginAttachment
-				if sel, ok := lhs.(*ast.SelectorExpr); ok {
-					selection := info.Selections[sel]
-					if selection != nil && selection.Obj() == prov.partOriginField {
-						if id, ok := sel.X.(*ast.Ident); ok && info.Uses[id] == recvObj {
-							if isKnownNonHostOrigin(info, node.Rhs[i], prov) {
-								foundNonHost = true
-							} else {
-								foundHost = true
-							}
+		node, ok := n.(*ast.AssignStmt)
+		if !ok {
+			return true
+		}
+		for i, lhs := range node.Lhs {
+			if i >= len(node.Rhs) {
+				continue
+			}
+			// Case 1: part.Origin = api.MessageOriginAttachment
+			if sel, ok := lhs.(*ast.SelectorExpr); ok {
+				selection := info.Selections[sel]
+				if selection != nil && selection.Obj() == prov.partOriginField {
+					if id, ok := sel.X.(*ast.Ident); ok && info.Uses[id] == recvObj {
+						if isKnownNonHostOrigin(info, node.Rhs[i], prov) {
+							foundNonHost = true
+						} else {
+							foundHost = true
 						}
 					}
 				}
-				// Case 2: part := api.MessageContentPart{Origin: api.MessageOriginAttachment}
-				if id, ok := lhs.(*ast.Ident); ok && (info.Defs[id] == recvObj || info.Uses[id] == recvObj) {
-					if lit, ok := node.Rhs[i].(*ast.CompositeLit); ok && isPartType(info.TypeOf(lit), prov.partType) {
-						for _, elt := range lit.Elts {
-							if kv, ok := elt.(*ast.KeyValueExpr); ok {
-								if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Origin" {
-									if isKnownNonHostOrigin(info, kv.Value, prov) {
-										foundNonHost = true
-									} else {
-										foundHost = true
-									}
+			}
+			// Case 2: part := api.MessageContentPart{Origin: api.MessageOriginAttachment}
+			if id, ok := lhs.(*ast.Ident); ok && (info.Defs[id] == recvObj || info.Uses[id] == recvObj) {
+				if lit, ok := node.Rhs[i].(*ast.CompositeLit); ok && isPartType(info.TypeOf(lit), prov.partType) {
+					for _, elt := range lit.Elts {
+						if kv, ok := elt.(*ast.KeyValueExpr); ok {
+							if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Origin" {
+								if isKnownNonHostOrigin(info, kv.Value, prov) {
+									foundNonHost = true
+								} else {
+									foundHost = true
 								}
 							}
 						}
