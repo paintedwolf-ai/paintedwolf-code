@@ -121,6 +121,7 @@ func composedRegistry(t *testing.T, python bool) {
 		return
 	}
 	exerciseFreshAsk(t, ctx, f, home)
+	checkQueryCitations(t, f)
 	ctx = sandbox.WithSessionID(ctx, f.Session)
 	j := databaseJourney{f: f, peer: peer, service: service, registry: registry, latest: &latest}
 	j.routes(t, ctx, func(route string, readOnly bool) *api.Session {
