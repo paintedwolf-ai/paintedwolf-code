@@ -363,7 +363,7 @@ func (p *ProgramPaths) Cwd() Resolved { return p.cwd.Resolved }
 
 // HasReadScope reports whether this invocation has profile read globs.
 func (p *ProgramPaths) HasReadScope(ctx context.Context) bool {
-	return len(p.boundary.ReadGlobsForProfile(ctx, p.context.ProfileID())) != 0
+	return p.boundary.ReadScopeRestricted(ctx, p.context.ProfileID())
 }
 
 func directoryInfo(path BoundPath) (os.FileInfo, error) {

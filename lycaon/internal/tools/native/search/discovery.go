@@ -33,7 +33,7 @@ func (w *walker) hasRestrictedReadGlobs() bool {
 	if !w.work.restrictedChecked {
 		w.work.restrictedChecked = true
 		if boundary := w.inv.owners.Revisions.Boundary; boundary != nil {
-			w.work.restrictedRead = len(boundary.ReadGlobsForProfile(w.inv.ctx, w.inv.tc.ProfileID())) > 0
+			w.work.restrictedRead = boundary.ReadScopeRestricted(w.inv.ctx, w.inv.tc.ProfileID())
 		}
 	}
 	return w.work.restrictedRead
