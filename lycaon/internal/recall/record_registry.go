@@ -461,6 +461,22 @@ func stockViewSpecs() []ViewSpec {
 			CanonicalExample: map[string]any{"view": "summary"},
 			Validate:         validateWorkflowReviewParams,
 		},
+		{
+			Name:             "job.output",
+			Operation:        "command_output",
+			Description:      "Read command job output since cursor and current host-observed network facts.",
+			ParamsSchema:     paramsFor("job.output"),
+			CanonicalExample: map[string]any{"handle": "<job-handle>", "cursor": 0},
+			Validate:         validateJobOutputParams,
+		},
+		{
+			Name:             "terminal.output",
+			Operation:        "terminal_read",
+			Description:      "Read incremental PTY output since the last read (idle/timeout bounded).",
+			ParamsSchema:     paramsFor("terminal.output"),
+			CanonicalExample: map[string]any{"id": "<terminal-id>"},
+			Validate:         validateTerminalOutputParams,
+		},
 	}
 }
 
@@ -547,6 +563,82 @@ func validateWorkflowReviewParams(params map[string]any) error {
 		return &ErrRecordInvalid{Field: "record.params.assignment_id", View: "workflow.review", Reason: "subject view requires assignment_id"}
 	}
 	return nil
+}
+
+func validateJobOutputParams(params map[string]any) error {
+	handle, _ := params["handle"].(string)
+	if strings.TrimSpace(handle) == "" {
+		return &ErrRecordInvalid{Field: "record.params.handle", View: "job.output", Reason: "handle is required"}
+	}
+	rawCursor, exists := params["cursor"]
+	if !exists {
+		return &ErrRecordInvalid{Field: "record.params.cursor", View: "job.output", Reason: "cursor is required"}
+	}
+	switch v := rawCursor.(type) {
+	case string:
+		if !isCanonicalDecimalString(v) {
+			return &ErrRecordInvalid{Field: "record.params.cursor", View: "job.output", Reason: "cursor must be a non-negative integer or canonical decimal string"}
+		}
+		if _, err := parseNonNegInt64Decimal(v); err != nil {
+			return &ErrRecordInvalid{Field: "record.params.cursor", View: "job.output", Reason: "cursor exceeds int64 range"}
+		}
+	default:
+		n, ok := int64FromAny(rawCursor)
+		if !ok || n < 0 {
+			return &ErrRecordInvalid{Field: "record.params.cursor", View: "job.output", Reason: "cursor must be a non-negative integer or canonical decimal string"}
+		}
+	}
+	return nil
+}
+
+func validateTerminalOutputParams(params map[string]any) error {
+	id, _ := params["id"].(string)
+	if strings.TrimSpace(id) == "" {
+		return &ErrRecordInvalid{Field: "record.params.id", View: "terminal.output", Reason: "id is required"}
+	}
+	for _, field := range []string{"idle_ms", "timeout_ms"} {
+		if raw, exists := params[field]; exists {
+			if n, ok := int64FromAny(raw); !ok || n < 1 {
+				return &ErrRecordInvalid{Field: "record.params." + field, View: "terminal.output", Reason: field + " must be a positive integer"}
+			}
+		}
+	}
+	if raw, exists := params["max_bytes"]; exists {
+		if n, ok := int64FromAny(raw); !ok || n < 1024 || n > 65536 {
+			return &ErrRecordInvalid{Field: "record.params.max_bytes", View: "terminal.output", Reason: "max_bytes must be between 1024 and 65536"}
+		}
+	}
+	return nil
+}
+
+func isCanonicalDecimalString(s string) bool {
+	if s == "" || len(s) > 19 {
+		return false
+	}
+	if s == "0" {
+		return true
+	}
+	if s[0] < '1' || s[0] > '9' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func parseNonNegInt64Decimal(s string) (int64, error) {
+	var n int64
+	for i := 0; i < len(s); i++ {
+		d := int64(s[i] - '0')
+		if n > (1<<63-1-d)/10 {
+			return 0, fmt.Errorf("overflow")
+		}
+		n = n*10 + d
+	}
+	return n, nil
 }
 
 const maxSafeFloatInt = (1 << 53) - 1

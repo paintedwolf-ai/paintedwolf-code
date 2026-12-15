@@ -317,7 +317,7 @@ func (m *Manager) RecoverPending(ctx context.Context, outputDir func(context.Con
 					return affErr
 				} else if affected != 1 {
 					m.deleteCachedStat(view.SessionID, view.RelPath)
-					_ = scratch.RemoveResultOutput(dir, view.HostID)
+					_ = m.removeDerivedFiles(view, dir)
 				}
 			}
 			unlock()
@@ -352,7 +352,7 @@ func (m *Manager) EvictView(ctx context.Context, sessionID, hostID, outputDir st
 	}
 	m.deleteCachedStat(sessionID, relPath)
 	if strings.TrimSpace(outputDir) != "" {
-		return scratch.RemoveResultOutput(outputDir, hostID)
+		return m.removeDerivedFiles(View{HostID: hostID, RelPath: relPath}, outputDir)
 	}
 	return nil
 }

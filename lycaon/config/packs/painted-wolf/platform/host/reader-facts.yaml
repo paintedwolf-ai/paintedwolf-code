@@ -134,6 +134,9 @@ facts:
   - name: profile_has_recall_held_call
     type: bool
     states: Recall is offered and the effective profile permits record view held.call.
+  - name: profile_has_recall_job_output
+    type: bool
+    states: Recall is offered and the effective profile permits record view job.output.
   - name: profile_has_recall_query
     type: bool
     states: Recall is offered and its frozen projected schema accepts query and history.
@@ -155,6 +158,9 @@ facts:
   - name: profile_has_recall_source_history
     type: bool
     states: Recall is offered, workspace roots are attached, and the effective profile permits record view source.history.
+  - name: profile_has_recall_terminal_output
+    type: bool
+    states: Recall is offered and the effective profile permits record view terminal.output.
   - name: profile_has_recall_worker_history
     type: bool
     states: Recall is offered, workspace roots are attached, and the effective profile permits record view worker.history.

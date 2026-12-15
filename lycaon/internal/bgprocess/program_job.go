@@ -24,10 +24,12 @@ type ProgramJobSpec struct {
 	RootSessionID string
 	ProjectID     string
 	Cwd           string
-	CommandLine   string
-	OriginTool    string
-	ToolCallID    string
-	StartedAt     time.Time
+	CommandLine     string
+	OriginTool      string
+	ToolCallID      string
+	ProgramID       string
+	ParentReceiptID string
+	StartedAt       time.Time
 	Continued     bool // The foreground evaluator is continuing its original invocation.
 	// History is the confinement a continued program gathered in the foreground.
 	History ProgramHistory
@@ -78,6 +80,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 	runCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	proc := &Process{
 		Handle: handle, SessionID: sessionID, ProjectID: strings.TrimSpace(spec.ProjectID), RootSessionID: strings.TrimSpace(spec.RootSessionID),
+		programID: strings.TrimSpace(spec.ProgramID), parentReceiptID: strings.TrimSpace(spec.ParentReceiptID),
 		running: true, continued: spec.Continued, mode: JobModeBackground, kind: processKindProgram,
 		processRuntimeState:     processRuntimeState{done: make(chan struct{}), cancelCause: cancel, onStop: spec.OnStop, startedAt: startedAt},
 		processIOState:          processIOState{buffer: NewRingBuffer(r.ringBufferBytes), originTool: strings.TrimSpace(spec.OriginTool), toolCallID: strings.TrimSpace(spec.ToolCallID)},
@@ -122,6 +125,7 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 		r.Output.publishProject(context.WithoutCancel(ctx), event)
 	}
 	r.sweeper.onJobStarted() //nolint:contextcheck // The sweeper loop outlives this call and holds its own context.
+	r.Output.scheduleLiveOutput(context.WithoutCancel(ctx), proc, true)
 	stdout := streamWriter{proc: proc, stream: "stdout", publish: r.Output.publishStream}
 	stderr := streamWriter{proc: proc, stream: "stderr", publish: r.Output.publishStream}
 	go func() {

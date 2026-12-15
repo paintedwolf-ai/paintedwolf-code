@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -21,7 +23,9 @@ const MaxAwait = 30 * time.Second
 
 // ResultTool reports a held call's state and, once settled, its result.
 type ResultTool struct {
-	Registry *heldcall.Registry
+	Registry    *heldcall.Registry
+	Outcomes    *invocation.OutcomeStore
+	OutcomeAuth invocation.OutcomeAuthorizer
 }
 
 type resultPayload struct {
@@ -44,10 +48,59 @@ func (t *ResultTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 	wait := time.Duration(toolkit.ClampIntArg(args, "wait_ms", 0, 0, int(MaxAwait/time.Millisecond))) * time.Millisecond
 	status, err := t.Registry.Await(ctx, tctx.Identity.SessionID, handle, wait)
 	if errors.Is(err, heldcall.ErrNotFound) {
+		if t.Outcomes != nil {
+			return t.loadDurableHeldOutcome(ctx, handle, tctx)
+		}
 		return "", notFound(handle)
 	}
 	if err != nil {
 		return "", err
+	}
+	// Enforce current view authority on live Registry.Await results for any
+	// protected reader call (tracked independently on status.ProtectedView even
+	// if PruneSessionOutcomes deleted the outcome row) OR any bound outcome row.
+	if status.ProtectedView != "" {
+		if t.OutcomeAuth == nil {
+			return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}
+		}
+		if strings.TrimSpace(status.TargetHandle) == "" {
+			return "", &toolrejection.ToolReject{Code: invocation.OutcomeUnavailableCode, Data: map[string]any{"handle": handle}}
+		}
+		var tuple invocation.OutcomeTuple
+		var lookupErr error
+		if t.Outcomes != nil {
+			tuple, lookupErr = t.Outcomes.LookupHeldTuple(ctx, tctx.Identity.SessionID, tctx.Identity.ProjectID, handle)
+		} else {
+			lookupErr = invocation.ErrOutcomeNotFound
+		}
+		authTuple := tuple
+		if lookupErr != nil {
+			authTuple = invocation.OutcomeTuple{
+				SessionID:    tctx.Identity.SessionID,
+				ProjectID:    tctx.Identity.ProjectID,
+				ToolName:     status.Tool,
+				ViewName:     status.ProtectedView,
+				TargetHandle: status.TargetHandle,
+			}
+		}
+		if authErr := t.OutcomeAuth(ctx, authTuple); authErr != nil {
+			return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}
+		}
+		// Fail closed if the protected binding is missing or mismatched on view/target.
+		if lookupErr != nil || tuple.ViewName != status.ProtectedView || tuple.TargetHandle == "" || tuple.TargetHandle != status.TargetHandle {
+			return "", &toolrejection.ToolReject{Code: invocation.OutcomeUnavailableCode, Data: map[string]any{"handle": handle}}
+		}
+	} else if t.Outcomes != nil {
+		if tuple, lookupErr := t.Outcomes.LookupHeldTuple(ctx, tctx.Identity.SessionID, tctx.Identity.ProjectID, handle); lookupErr == nil {
+			if t.OutcomeAuth == nil {
+				return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}
+			}
+			if authErr := t.OutcomeAuth(ctx, tuple); authErr != nil {
+				return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}
+			}
+		} else if !errors.Is(lookupErr, invocation.ErrOutcomeNotFound) {
+			return "", &toolrejection.ToolReject{Code: invocation.OutcomeUnavailableCode, Data: map[string]any{"handle": handle}}
+		}
 	}
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = handle
@@ -119,10 +172,67 @@ func notFound(handle string) error {
 	return &toolrejection.ToolReject{Code: "HELD_CALL_NOT_FOUND", Data: map[string]any{"handle": handle}}
 }
 
+func (t *ResultTool) loadDurableHeldOutcome(ctx context.Context, handle string, tctx tools.ToolContext) (string, error) {
+	loaded, err := t.Outcomes.LoadByHeldHandle(ctx, tctx.Identity.SessionID, tctx.Identity.ProjectID, handle, t.OutcomeAuth)
+	if errors.Is(err, invocation.ErrOutcomeNotFound) {
+		return "", notFound(handle)
+	}
+	if errors.Is(err, invocation.ErrOutcomeUnauthorized) {
+		return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}
+	}
+	if errors.Is(err, invocation.ErrOutcomePending) {
+		payload := resultPayload{Handle: handle, Tool: "recall", State: "running"}
+		encoded, encErr := literaljson.Marshal(payload)
+		if encErr != nil {
+			return "", fmt.Errorf("held_result encode pending: %w", encErr)
+		}
+		return string(encoded), nil
+	}
+	if err != nil {
+		return "", &toolrejection.ToolReject{Code: invocation.OutcomeUnavailableCode, Data: map[string]any{"handle": handle}}
+	}
+	var facts guidance.ToolResultFacts
+	if loaded.Record.FactsJSON != "" {
+		_ = json.Unmarshal([]byte(loaded.Record.FactsJSON), &facts)
+	}
+	payload := resultPayload{
+		Handle:  handle,
+		Tool:    loaded.Record.Tuple.ToolName,
+		State:   "settled",
+		Outcome: string(loaded.Record.Outcome),
+		Codes:   facts.Codes,
+	}
+	if loaded.Record.Export.Status == "succeeded" {
+		expJSON, encErr := literaljson.Marshal(map[string]any{
+			"export_status":   loaded.Record.Export.Status,
+			"export_rel_path": loaded.Record.Export.RelPath,
+			"export_sha256":   loaded.Record.Export.SHA256,
+			"export_bytes":    loaded.Record.Export.Bytes,
+		})
+		if encErr != nil {
+			return "", fmt.Errorf("held_result encode export: %w", encErr)
+		}
+		payload.Result = expJSON
+	} else {
+		payload.Result = encodeResult(string(loaded.Body))
+	}
+	encoded, encErr := literaljson.Marshal(payload)
+	if encErr != nil {
+		return "", fmt.Errorf("held_result encode durable: %w", encErr)
+	}
+	return string(encoded), nil
+}
+
 // Register adds the held-call control tool to a registry.
 // Held call results are read via recall record view "held.call".
 func Register(reg *tools.DefaultRegistry, held *heldcall.Registry) error {
 	return reg.Register("held_stop", (&StopTool{Registry: held}).Run)
+}
+
+// RegisterWithOutcomes adds the held-call control tool to a registry;
+// held.call reads are bound directly onto recall via ResultTool with outcomes.
+func RegisterWithOutcomes(reg *tools.DefaultRegistry, held *heldcall.Registry, _ *invocation.OutcomeStore, _ invocation.OutcomeAuthorizer) error {
+	return Register(reg, held)
 }
 
 func heldSubject(status heldcall.Status) string {

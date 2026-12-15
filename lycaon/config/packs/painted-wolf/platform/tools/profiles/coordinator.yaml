@@ -33,7 +33,6 @@ tools:
   fetch_url: sticky
   command: sticky
   python: sticky
-  command_output: true
   command_stop: true
   held_stop: true
   verify: sticky
@@ -53,13 +52,12 @@ tools:
   page_close: sticky
   terminal_open: sticky
   terminal_send: sticky
-  terminal_read: sticky
   terminal_snapshot: sticky
   terminal_close: sticky
 deny_tools:
 read_scope: coordinator_product_read
 write_scope: coordinator_orchestration
-wait_conditions: [next_worker_done, all_workers_idle, overlay_promote_pending, scan_done, process_done, watch_match, http_ready, port_ready]
+wait_conditions: [next_worker_done, all_workers_idle, overlay_promote_pending, scan_done, process_done, output_idle, watch_match, http_ready, port_ready]
 watch_conditions: [next_worker_done, all_workers_idle, overlay_promote_pending, worker_decision_needed, worker_failed, scan_done, process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]
 recall_views:
   - shared.findings
@@ -67,6 +65,8 @@ recall_views:
   - worker.history
   - source.history
   - held.call
+  - job.output
+  - terminal.output
   - scan.list
   - scan.summary
   - scan.findings

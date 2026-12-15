@@ -7,7 +7,6 @@ command_effects: [read_only, mutation]
 tools:
   command: sticky
   python: sticky
-  command_output: sticky
   command_stop: sticky
   recall: sticky
   restore_version: sticky
@@ -21,7 +20,7 @@ tools:
   held_stop: true
   watch: sticky
   watch_control: true
-wait_conditions: [process_done, watch_match, http_ready, port_ready]
+wait_conditions: [process_done, output_idle, watch_match, http_ready, port_ready]
 watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]
 deny_tools:
   - web_search
@@ -59,5 +58,6 @@ recall_views:
   - shared.findings
   - workflow.review
   - held.call
+  - job.output
   - scan.list
   - scan.findings

@@ -187,7 +187,7 @@ func parseToolProfileWithLiveCheck(data []byte, scopes PathScopeRegistry, liveCh
 
 var supportedWaitConditions = map[string]struct{}{
 	"next_worker_done": {}, "all_workers_idle": {}, "overlay_promote_pending": {},
-	"scan_done": {}, "process_done": {}, "watch_match": {},
+	"scan_done": {}, "process_done": {}, "output_idle": {}, "watch_match": {},
 	"http_ready": {}, "port_ready": {},
 }
 

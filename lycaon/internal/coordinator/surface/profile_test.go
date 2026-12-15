@@ -56,10 +56,13 @@ func TestSelectSurfaceInvestigateDefersOperationalTools(t *testing.T) {
 		}
 	}
 	withTerminals := plan.Promote(toolcontract.Implied(toolcontract.ResourcePresence{Terminals: true})...)
-	for _, name := range []string{"terminal_send", "terminal_read", "terminal_snapshot", "terminal_close"} {
+	for _, name := range []string{"terminal_send", "terminal_snapshot", "terminal_close"} {
 		if !withTerminals.Immediate(name) {
 			t.Fatalf("terminal-promoted investigate plan missing %q: %v", name, withTerminals.ImmediateNames())
 		}
+	}
+	if withTerminals.Addressable("terminal_read") {
+		t.Fatalf("terminal-promoted investigate plan unexpectedly offered retired terminal_read: %v", withTerminals.AddressableNames())
 	}
 	sticky := plan.ImmediateNames()
 	stickySet := make(map[string]bool, len(sticky))

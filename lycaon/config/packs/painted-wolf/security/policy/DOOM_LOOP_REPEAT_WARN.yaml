@@ -47,4 +47,4 @@ x-paintedwolf-scenarios:
       handle: cmd_docker_01
       max: 8
       profile: coordinator
-      tool: command_output
+      tool: recall

@@ -94,7 +94,7 @@ var (
 	extFacts      = []string{"command_external_hidden", "command_external_shown", "can_command_external_selector"}
 	terminalFacts = []string{
 		"profile_has_terminal_send",
-		"profile_has_terminal_read",
+		"profile_has_recall_terminal_output",
 		"profile_has_terminal_signal",
 		"profile_has_terminal_close",
 		"profile_has_terminal_snapshot",

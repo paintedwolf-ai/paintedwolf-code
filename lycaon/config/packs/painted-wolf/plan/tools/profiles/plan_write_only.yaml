@@ -4,7 +4,6 @@ command_effects: [read_only, mutation]
 tools:
   command: sticky
   python: sticky
-  command_output: sticky
   command_stop: sticky
   complete_leg: sticky
   recall: sticky
@@ -26,8 +25,9 @@ deny_tools:
   - state_*
   - handoff_*
 write_scope: plan_write
-wait_conditions: [process_done, watch_match, http_ready, port_ready]
+wait_conditions: [process_done, output_idle, watch_match, http_ready, port_ready]
 watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]
 recall_views:
   - shared.findings
   - workflow.review
+  - job.output

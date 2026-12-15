@@ -193,6 +193,57 @@ func TestProjectedRecallPromptVarsDistinguishQueryAndPerViewAuthority(t *testing
 	}
 }
 
+func TestTerminalEvidenceSkillReferenceFollowsTerminalOutputAuthority(t *testing.T) {
+	scopes := sandbox.PathScopeRegistry{}
+	parseProfile := func(raw string) sandbox.ToolProfile {
+		t.Helper()
+		p, err := sandbox.ParseToolProfile([]byte(raw), scopes)
+		testutil.FailErr(t, "parse profile", err)
+		return p
+	}
+	factsFor := func(p sandbox.ToolProfile, offered []string) map[string]any {
+		t.Helper()
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:  []sandbox.ToolProfile{p},
+			RootCount: 1,
+			HasGit:    true,
+		}, prompts.TurnProjection{
+			ProfileID: p.ID,
+			Plan:      toolsurface.Compile(offered, nil),
+			Offered:   offered,
+		})
+		testutil.FailErr(t, "NewReader "+p.ID, err)
+		return reader.Facts()
+	}
+
+	fullOffered := []string{"recall", "terminal_open", "terminal_send", "terminal_snapshot", "terminal_close"}
+
+	// 1. Permitted profile exposes both terminal.output and terminal_snapshot capabilities.
+	permitted := parseProfile("id: term_permitted\ntools:\n  recall: sticky\n  terminal_open: sticky\n  terminal_send: true\n  terminal_snapshot: true\n  terminal_close: sticky\nrecall_views:\n  - terminal.output\n")
+	permFacts := factsFor(permitted, fullOffered)
+	if permFacts["profile_has_recall_terminal_output"] != true || permFacts["profile_has_terminal_snapshot"] != true {
+		t.Fatalf("permitted profile facts mismatch: terminal_output=%v snapshot=%v",
+			permFacts["profile_has_recall_terminal_output"], permFacts["profile_has_terminal_snapshot"])
+	}
+
+	// 2. Restricted profile retaining held terminal controls (including terminal_snapshot)
+	// while denying terminal.output clears profile_has_recall_terminal_output while keeping terminal_snapshot.
+	restricted := parseProfile("id: term_restricted\ntools:\n  recall: sticky\n  terminal_open: sticky\n  terminal_send: true\n  terminal_snapshot: true\n  terminal_close: sticky\ndeny_tools:\n  - terminal_read\nrecall_views:\n  - held.call\n")
+	restFacts := factsFor(restricted, fullOffered)
+	if restFacts["profile_has_recall_terminal_output"] != false || restFacts["profile_has_terminal_snapshot"] != true {
+		t.Fatalf("restricted profile facts mismatch: terminal_output=%v snapshot=%v",
+			restFacts["profile_has_recall_terminal_output"], restFacts["profile_has_terminal_snapshot"])
+	}
+
+	// 3. Profile denying both terminal.output and terminal_snapshot clears both capabilities.
+	noSnapshot := parseProfile("id: term_no_snap\ntools:\n  recall: sticky\n  terminal_open: sticky\n  terminal_send: true\n  terminal_close: sticky\ndeny_tools:\n  - terminal_read\n  - terminal_snapshot\n")
+	noSnapFacts := factsFor(noSnapshot, []string{"recall", "terminal_open", "terminal_send", "terminal_close"})
+	if noSnapFacts["profile_has_recall_terminal_output"] != false || noSnapFacts["profile_has_terminal_snapshot"] != false {
+		t.Fatalf("no-snapshot profile facts mismatch: terminal_output=%v snapshot=%v",
+			noSnapFacts["profile_has_recall_terminal_output"], noSnapFacts["profile_has_terminal_snapshot"])
+	}
+}
+
 type projectedScanRecallViewCase struct {
 	name               string
 	yaml               string

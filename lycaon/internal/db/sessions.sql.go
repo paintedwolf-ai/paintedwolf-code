@@ -147,6 +147,9 @@ SELECT (
 ) + (
     SELECT COUNT(*) FROM session_output_views vref
     WHERE vref.project_id = ?1 AND vref.blob_rel_path = ?2
+) + (
+    SELECT COUNT(*) FROM invocation_outcomes oref
+    WHERE oref.project_id = ?1 AND oref.blob_rel_path = ?2
 ) AS count
 `
 
@@ -2510,7 +2513,12 @@ UNION
 SELECT DISTINCT r.project_id, r.rel_path
 FROM compaction_spill_refs r
 JOIN tree t ON t.id = r.session_id
-ORDER BY r.project_id, r.rel_path
+UNION
+SELECT DISTINCT o.project_id, o.blob_rel_path AS rel_path
+FROM invocation_outcomes o
+JOIN tree t ON t.id = o.session_id
+WHERE o.blob_rel_path <> ''
+ORDER BY project_id, rel_path
 `
 
 type ListSessionTreeSpillRefsRow struct {

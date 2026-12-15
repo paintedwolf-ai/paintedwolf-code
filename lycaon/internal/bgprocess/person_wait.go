@@ -1,6 +1,7 @@
 package bgprocess
 
 import (
+	"context"
 	"sync"
 	"time"
 )
@@ -21,15 +22,17 @@ func (r *Registry) BeginPersonWait(sessionID, handle string) func() {
 		proc.personWaitSince = time.Now().UTC()
 	}
 	r.jobs.mu.Unlock()
+	r.Output.scheduleLiveOutput(context.Background(), proc, true)
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			r.jobs.mu.Lock()
-			defer r.jobs.mu.Unlock()
 			proc.personWaits--
 			if proc.personWaits == 0 {
 				proc.personWaited += time.Now().UTC().Sub(proc.personWaitSince)
 			}
+			r.jobs.mu.Unlock()
+			r.Output.scheduleLiveOutput(context.Background(), proc, true)
 		})
 	}
 }

@@ -109,6 +109,12 @@ func deadBranchCases() []hoststate.CustomizationCase {
 			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
 		},
 		{
+			ID: "own-implement-no-output-views", Packs: []string{deadBranchFixture("packs", "implement-no-output-views")},
+			Own:          map[string]string{"tools/profiles/implement": "fixture/implement-no-output-views"},
+			WorkerAgents: []string{"implementer"},
+			Workers:      []hoststate.WorkerSeed{overrideWorkerSeed(hoststate.WorkerLoadingStickyOnly, false)},
+		},
+		{
 			ID: "own-implement-checks-only", Packs: []string{deadBranchFixture("packs", "implement-checks-only")},
 			Own:          map[string]string{"tools/profiles/implement": "fixture/implement-checks-only"},
 			WorkerAgents: []string{"implementer"},

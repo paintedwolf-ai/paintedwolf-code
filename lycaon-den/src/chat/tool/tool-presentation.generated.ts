@@ -24,7 +24,6 @@ export const FALLBACK_CHICKLET_TITLE_KEYS: readonly string[] = [
 
 export const TOOL_TITLE_FALLBACKS: Readonly<Record<string, string>> = {
 answer_decision: "Worker decision",
-command_output: "Output from a command",
 command_stop: "Command process",
 held_stop: "Held tool call",
 preview_overlay: "Worker changes",
@@ -33,7 +32,6 @@ reject_overlay: "Worker changes",
 render_view: "Visual artifact",
 task: "Worker",
 terminal_close: "Terminal session",
-terminal_read: "Terminal session",
 terminal_send: "Terminal session",
 update_progress: "Update progress",
 view_image: "Image artifact",
@@ -53,7 +51,6 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   chmod: ["paths", "mode"],
   chown: ["paths", "owner"],
   command: ["command"],
-  command_output: [],
   command_stop: [],
   complete_leg: ["brief"],
   copy: ["copies"],
@@ -121,7 +118,6 @@ export const TOOL_CHICKLET_TITLE_KEYS: Readonly<
   task: ["name"],
   terminal_close: [],
   terminal_open: ["command", "cwd"],
-  terminal_read: [],
   terminal_send: [],
   terminal_snapshot: ["caption"],
   update_progress: ["replace", "add", "update", "remove", "acknowledge_results"],
@@ -185,7 +181,6 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   chmod: "Change permissions",
   chown: "Change owner",
   command: "Run command",
-  command_output: "Read command output",
   command_stop: "Stop command",
   complete_leg: "Complete leg",
   copy: "Copy",
@@ -253,7 +248,6 @@ export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {
   task: "Start worker",
   terminal_close: "Terminal session",
   terminal_open: "Terminal session",
-  terminal_read: "Terminal session",
   terminal_send: "Terminal session",
   terminal_snapshot: "Terminal session",
   update_progress: "Update progress",
@@ -284,7 +278,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   capture_page: "Capturing page…",
   chmod: "Changing permissions…",
   command: "Running command…",
-  command_output: "Reading output…",
   command_stop: "Stopping process…",
   complete_leg: "Reporting round outcome…",
   delete: "Deleting files…",
@@ -338,7 +331,6 @@ export const TOOL_CHICKLET_RUNNING_LABELS: Readonly<
   task: "Spawning worker…",
   terminal_close: "Closing terminal…",
   terminal_open: "Opening terminal…",
-  terminal_read: "Reading terminal…",
   terminal_send: "Sending to terminal…",
   terminal_snapshot: "Snapshotting terminal…",
   verify: "Running tests…",
@@ -376,6 +368,7 @@ export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
 
 /** Retired tools in saved transcripts, presented as their successor. */
 export const RETIRED_TOOL_PRESENTED_AS: Readonly<Record<string, string>> = {
+  command_output: "recall",
   delegate_dispatch: "task",
   edit: "command",
   held_result: "recall",
@@ -384,6 +377,7 @@ export const RETIRED_TOOL_PRESENTED_AS: Readonly<Record<string, string>> = {
   source_history: "recall",
   summarize: "command",
   survey_repo: "command",
+  terminal_read: "recall",
 };
 
 export type ToolActivityRole =
@@ -430,7 +424,6 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   chmod: { headline: "managing files", weight: 6, role: "mutation" },
   chown: { headline: "managing files", weight: 6, role: "mutation" },
   command: { headline: "running commands", weight: 3, role: "command" },
-  command_output: { headline: "running commands", weight: 3, role: "command" },
   command_stop: { headline: "running commands", weight: 3, role: "command" },
   complete_leg: { headline: "delegating work", weight: 3, role: "coordination" },
   copy: { headline: "managing files", weight: 6, role: "mutation" },
@@ -498,7 +491,6 @@ export const TOOL_ACTIVITY_PRESENTATION: Readonly<
   task: { headline: "delegating work", weight: 6, role: "coordination" },
   terminal_close: { headline: "running commands", weight: 3, role: "command" },
   terminal_open: { headline: "running commands", weight: 3, role: "command" },
-  terminal_read: { headline: "running commands", weight: 3, role: "command" },
   terminal_send: { headline: "running commands", weight: 3, role: "command" },
   terminal_snapshot: { headline: "running commands", weight: 3, role: "command" },
   update_progress: { headline: "coordinating", weight: 0, role: "coordination" },

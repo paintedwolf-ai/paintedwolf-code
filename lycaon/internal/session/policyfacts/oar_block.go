@@ -9,7 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -209,6 +211,14 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	}
 	gc := oar.NewGuardContext()
 	m.FillSessionFacts(ctx, gc, sess, tool, args)
+	if tool == "recall" {
+		if view := authorizedPostInvokeRecallView(ctx, args); view != "" {
+			if gc.ObservationData == nil {
+				gc.ObservationData = map[string]any{}
+			}
+			gc.ObservationData["tool_recall_view"] = view
+		}
+	}
 	gc.SetContentSegments([]oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: "none", TrustTier: "untrusted", Source: tool}})
 	if strings.HasPrefix(tool, "mcp_") && m.MCP != nil {
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
@@ -294,4 +304,17 @@ func (m *Service) ContentBlock(ctx context.Context, sess *api.Session, anchor st
 		return nil, false, nil
 	}
 	return m.feedback.RenderResult(ctx, anchor, res)
+}
+
+func authorizedPostInvokeRecallView(ctx context.Context, args map[string]any) string {
+	req, err := recall.ParseAndValidateRecordArgs(args)
+	if err != nil || req == nil || strings.TrimSpace(req.View) == "" {
+		return ""
+	}
+	view := strings.TrimSpace(req.View)
+	reach := toolreach.FromContext(ctx)
+	if !reach.Known() || reach.Status("recall") != toolreach.Callable || !reach.RecallViewAllowed(view) {
+		return ""
+	}
+	return view
 }

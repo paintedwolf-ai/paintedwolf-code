@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -135,22 +136,25 @@ func TestValidateToolArgsHTTPRequestRequiresStructuredJSON(t *testing.T) {
 	}
 }
 
-func TestValidateToolArgsCommandOutputRequiresCursor(t *testing.T) {
+func TestValidateToolArgsJobOutputRequiresCursor(t *testing.T) {
 	cfg, err := toolschema.LoadSchemaDirWithOperations(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	if err != nil {
 		t.Fatalf("LoadSchemaDir: %v", err)
 	}
-	meta, ok := cfg.ToolMeta("command_output")
+	if _, retiredPresent := cfg.ToolMeta("command_output"); retiredPresent {
+		t.Fatal("retired standalone command_output schema must not be offered")
+	}
+	vc, ok := toolcontract.LookupBuiltinRecallViewContract("job.output")
 	if !ok {
-		t.Fatal("command_output schema missing")
+		t.Fatal("job.output recall view contract missing")
 	}
-	if err := tools.ValidateToolArgs(meta.ArgsSchema, map[string]any{"handle": "cmd-1"}); err == nil {
-		t.Fatal("command_output without cursor must be rejected")
+	if err := tools.ValidateToolArgs(vc.ParamsSchema, map[string]any{"handle": "cmd-1"}); err == nil {
+		t.Fatal("job.output without cursor must be rejected")
 	}
-	if err := tools.ValidateToolArgs(meta.ArgsSchema, map[string]any{"handle": "cmd-1", "cursor": 0}); err != nil {
+	if err := tools.ValidateToolArgs(vc.ParamsSchema, map[string]any{"handle": "cmd-1", "cursor": 0}); err != nil {
 		t.Fatalf("initial cursor must be accepted: %v", err)
 	}
-	if err := tools.ValidateToolArgs(meta.ArgsSchema, map[string]any{"handle": "cmd-1", "cursor": -1}); err == nil {
+	if err := tools.ValidateToolArgs(vc.ParamsSchema, map[string]any{"handle": "cmd-1", "cursor": -1}); err == nil {
 		t.Fatal("negative cursor must be rejected")
 	}
 }

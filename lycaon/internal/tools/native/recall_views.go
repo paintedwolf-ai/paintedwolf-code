@@ -25,6 +25,8 @@ type DomainViewBindings struct {
 	WorkerHistory  tools.ToolHandler
 	SharedFindings tools.ToolHandler
 	WorkflowReview tools.ToolHandler
+	JobOutput      tools.ToolHandler
+	TerminalOutput tools.ToolHandler
 	ScanList       tools.ToolHandler
 	ScanSummary    tools.ToolHandler
 	ScanFindings   tools.ToolHandler
@@ -139,6 +141,8 @@ func BindRecallDomainViews(svc *recall.Service, bindings DomainViewBindings) err
 		"worker.history":  bindings.WorkerHistory,
 		"shared.findings": bindings.SharedFindings,
 		"workflow.review": bindings.WorkflowReview,
+		"job.output":      bindings.JobOutput,
+		"terminal.output": bindings.TerminalOutput,
 		"scan.list":       bindings.ScanList,
 		"scan.summary":    bindings.ScanSummary,
 		"scan.findings":   bindings.ScanFindings,
@@ -225,6 +229,26 @@ func buildCanonicalNextRequests(reg *recall.RecordRegistry, view string, params 
 			if asg, ok := params["assignment_id"].(string); ok && strings.TrimSpace(asg) != "" {
 				nextParams["assignment_id"] = asg
 			}
+		}
+	case "job.output":
+		handle, _ := obj["handle"].(string)
+		if handle == "" {
+			handle, _ = params["handle"].(string)
+		}
+		running, _ := obj["running"].(bool)
+		nextCursor, hasNext := obj["next_cursor"].(string)
+		if strings.TrimSpace(handle) != "" && running && strings.TrimSpace(nextCursor) != "" && hasNext {
+			nextParams = map[string]any{"handle": handle, "cursor": nextCursor}
+		}
+	case "terminal.output":
+		id, _ := obj["id"].(string)
+		if id == "" {
+			id, _ = params["id"].(string)
+		}
+		running, _ := obj["running"].(bool)
+		pageCont, _ := obj["page_continuation"].(bool)
+		if strings.TrimSpace(id) != "" && (running || pageCont) {
+			nextParams = map[string]any{"id": id}
 		}
 	case "scan.findings":
 		if nextOff, ok := positiveInt64Field(obj, "next_offset"); ok {

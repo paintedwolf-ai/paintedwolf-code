@@ -9,6 +9,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -16,12 +17,14 @@ import (
 
 // RunningProgramResult identifies the original program; no statements are replayed.
 type RunningProgramResult struct {
-	ProgramID     string                `json:"program_id"`
-	State         string                `json:"state"`
-	Handle        string                `json:"handle"`
-	WatchHandle   string                `json:"watch_handle,omitempty"`
-	WaitCondition *awaitstore.Condition `json:"wait_condition,omitempty"`
-	OutputCursor  int64                 `json:"output_cursor"`
+	ProgramID     string                     `json:"program_id"`
+	State         string                     `json:"state"`
+	Handle        string                     `json:"handle"`
+	OutputPath    string                     `json:"output_path,omitempty"`
+	NextRequest   *recall.RecordContinuation `json:"next_request,omitempty"`
+	WatchHandle   string                     `json:"watch_handle,omitempty"`
+	WaitCondition *awaitstore.Condition      `json:"wait_condition,omitempty"`
+	OutputCursor  int64                      `json:"output_cursor"`
 }
 
 func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time) (string, error) {
@@ -82,7 +85,8 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 		return registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
 			SessionID: session, RootSessionID: run.tc.ChatSessionID(),
 			ProjectID: run.tc.Identity.ProjectID, Cwd: cwdDisplay,
-			CommandLine: run.source, OriginTool: run.tool, ToolCallID: run.tc.Identity.ToolCallID, StartedAt: startedAt,
+			CommandLine: run.source, OriginTool: run.tool, ToolCallID: run.tc.Identity.ToolCallID,
+			ProgramID: programID, ParentReceiptID: run.parentReceipt, StartedAt: startedAt,
 			History: history, Continued: true,
 			OnStop: func(reason bgprocess.TerminationReason) {
 				supervisor.StopProgram(programID, reason)
@@ -119,10 +123,15 @@ func (r *ProgramRuntime) startProgramJob(ctx context.Context, e *programEvaluati
 
 func (r *ProgramRuntime) runningProgramResult(ctx context.Context, e *programEvaluation, handle string) (string, error) {
 	run := e.run
+	outputPath := ""
+	if r.Supervisor != nil && r.Supervisor.Background != nil {
+		outputPath, _ = r.Supervisor.Background.OutputPathForHandle(run.tc.Identity.SessionID, handle)
+	}
 	runningResult := RunningProgramResult{
 		ProgramID:    run.root.Identity.ProgramID,
 		State:        "running",
 		Handle:       handle,
+		OutputPath:   outputPath,
 		OutputCursor: 0,
 	}
 	if r.DerivedWatches != nil {
@@ -132,6 +141,12 @@ func (r *ProgramRuntime) runningProgramResult(ctx context.Context, e *programEva
 			runningResult.WaitCondition = &wc
 			runningResult.OutputCursor = handoff.OutputCursor
 		}
+	}
+	runningResult.NextRequest = &recall.RecordContinuation{
+		Record: recall.RecordRequest{
+			View:   "job.output",
+			Params: map[string]any{"handle": handle, "cursor": runningResult.OutputCursor},
+		},
 	}
 	result, err := literaljson.Marshal(runningResult)
 	return string(result), err

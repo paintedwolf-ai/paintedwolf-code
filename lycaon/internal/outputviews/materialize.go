@@ -37,6 +37,9 @@ func (m *Manager) VerifyAndRepairView(ctx context.Context, sessionID, outputDir,
 	_, isResult := scratch.ParseResultOutputRel(relPath)
 	_, isReach := scratch.ParseReachOutputRel(relPath)
 	if isResult || isReach {
+		return m.verifyAndRepairCommitted(ctx, sessionID, outputDir, relPath)
+	}
+	if _, isLive := scratch.ParseLiveOutputRel(relPath); isLive {
 		if sessionID == "" || outputDir == "" {
 			return ErrOutputViewUnavailable
 		}
@@ -45,7 +48,8 @@ func (m *Manager) VerifyAndRepairView(ctx context.Context, sessionID, outputDir,
 			return err
 		}
 		if !found {
-			return ErrOutputViewNotFound
+			// Active live files not yet finalized live only in @output until exit.
+			return nil
 		}
 		unlock := m.lockView(sessionID, relPath)
 		defer unlock()
@@ -55,6 +59,22 @@ func (m *Manager) VerifyAndRepairView(ctx context.Context, sessionID, outputDir,
 		return repairer.RepairCommandOutputView(ctx, sessionID, outputDir, relPath)
 	}
 	return nil
+}
+
+func (m *Manager) verifyAndRepairCommitted(ctx context.Context, sessionID, outputDir, relPath string) error {
+	if sessionID == "" || outputDir == "" {
+		return ErrOutputViewUnavailable
+	}
+	view, found, err := m.lookupByRelPath(ctx, sessionID, relPath)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return ErrOutputViewNotFound
+	}
+	unlock := m.lockView(sessionID, relPath)
+	defer unlock()
+	return m.verifyAndRepairLocked(ctx, view, outputDir, true)
 }
 
 // EnsureSessionViews prepares all committed views for sessionID before handing
@@ -140,7 +160,8 @@ func (m *Manager) checkRepairQuota(ctx context.Context, view View) error {
 func (m *Manager) materializeViewLocked(ctx context.Context, view View, outputDir string) error {
 	parsedResult, isResult := scratch.ParseResultOutputRel(view.RelPath)
 	parsedReach, isReach := scratch.ParseReachOutputRel(view.RelPath)
-	if !isResult && !isReach {
+	parsedLive, isLive := scratch.ParseLiveOutputRel(view.RelPath)
+	if !isResult && !isReach && !isLive {
 		return fmt.Errorf("%w: invalid view path %q", ErrOutputViewUnavailable, view.RelPath)
 	}
 	hostDataDir := project.HostDataDir(m.dataDir, view.ProjectID)
@@ -159,11 +180,16 @@ func (m *Manager) materializeViewLocked(ctx context.Context, view View, outputDi
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
 	}
-	if isReach {
+	switch {
+	case isReach:
 		if err := scratch.PublishReachOutput(outputDir, parsedReach, reader); err != nil {
 			return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
 		}
-	} else {
+	case isLive:
+		if err := scratch.PublishLiveOutputFile(outputDir, parsedLive, reader); err != nil {
+			return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
+		}
+	default:
 		if err := scratch.PublishResultOutput(outputDir, parsedResult, reader); err != nil {
 			return fmt.Errorf("%w: %w", ErrOutputViewUnavailable, err)
 		}
@@ -227,6 +253,9 @@ func (m *Manager) removeTamperedDerived(view View, outputDir string) error {
 func (m *Manager) removeDerivedFiles(view View, outputDir string) error {
 	if _, isReach := scratch.ParseReachOutputRel(view.RelPath); isReach {
 		return scratch.RemoveReachOutput(outputDir, view.HostID)
+	}
+	if parsedLive, isLive := scratch.ParseLiveOutputRel(view.RelPath); isLive {
+		return scratch.RemoveLiveOutput(outputDir, parsedLive.Subdir, parsedLive.HostID)
 	}
 	return scratch.RemoveResultOutput(outputDir, view.HostID)
 }

@@ -298,8 +298,8 @@ func TestResolveAskTurnProfileUsesReadOnlyCatalog(t *testing.T) {
 		t.Fatalf("Ask empty-baseline tool plan = %v", plan.AddressableNames())
 	}
 	withJobs := plan.Promote(toolcontract.Implied(toolcontract.ResourcePresence{CommandJobs: true})...)
-	if !withJobs.Immediate("command_output") || !withJobs.Immediate("command_stop") {
-		t.Fatalf("Ask with live/retained job missing command_output/command_stop: %v", withJobs.ImmediateNames())
+	if !withJobs.Immediate("command_stop") || withJobs.Addressable("command_output") {
+		t.Fatalf("Ask with live/retained job must promote command_stop and omit retired command_output: %v", withJobs.ImmediateNames())
 	}
 }
 

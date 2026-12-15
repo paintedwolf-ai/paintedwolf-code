@@ -14,6 +14,8 @@ var legacyRecallReaderViews = map[string]string{
 	"worker_history": "worker.history",
 	"read_findings":  "shared.findings",
 	"read_review":    "workflow.review",
+	"command_output": "job.output",
+	"terminal_read":  "terminal.output",
 	"scan_list":      "scan.list",
 	"scan_summary":   "scan.summary",
 	"scan_query":     "scan.findings",
@@ -84,15 +86,12 @@ func isLiveTool(name string) bool {
 }
 
 // KnownRecallViewOperations returns the view -> host operation map derived
-// from legacyRecallReaderViews (plus non-legacy recall views) without importing
-// internal/recall.
+// from legacyRecallReaderViews without importing internal/recall.
 func KnownRecallViewOperations() map[string]string {
-	out := make(map[string]string, len(legacyRecallReaderViews)+2)
+	out := make(map[string]string, len(legacyRecallReaderViews))
 	for op, view := range legacyRecallReaderViews {
 		out[view] = op
 	}
-	out["job.output"] = "command_output"
-	out["terminal.output"] = "terminal_read"
 	return out
 }
 
