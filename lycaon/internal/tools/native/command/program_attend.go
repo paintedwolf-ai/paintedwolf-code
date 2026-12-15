@@ -213,7 +213,6 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	if pendingDest != "" {
 		if err := persistPendingVerify(callCtx, r, run); err != nil {
 			pendingPersistErr = err
-			run.tc.Execution.PendingSaveAs = ""
 		}
 	}
 	reason := run.source
@@ -240,6 +239,9 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 		return "", false, false
 	}
 	e.call.detach()
+	if pendingPersistErr != nil {
+		run.tc.Execution.PendingSaveAs = ""
+	}
 	settleCtx := context.WithoutCancel(callCtx)
 	go func() {
 		<-ending.done
