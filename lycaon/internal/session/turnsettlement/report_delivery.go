@@ -27,7 +27,7 @@ func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks Re
 		return store.CommitReportIdle(ctx, sessions, sess.ID, admitted.RunID, guard, func(history []api.Message, phase string) (bool, error) {
 			for i := len(history) - 1; i >= 0; i-- {
 				msg := history[i]
-				if msg.Role != api.MessageRoleAssistant {
+				if msg.Role != api.MessageRoleAssistant || api.IsAgentNoteMessage(msg) {
 					continue
 				}
 				if msg.ID != entry.closeoutID || msg.Kind != api.MessageKindCompletionReport ||

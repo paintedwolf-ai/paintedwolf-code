@@ -759,9 +759,12 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 	})
 }
 
-// Combined mixed-outcome verification and mid-turn note repair in one
-// integrated flow, surviving SQLite close and reopen.
 func TestVR04_CombinedMixedOutcomeAndMidTurnRepair(t *testing.T) {
+	t.Run("immediate shutdown", func(t *testing.T) { runMixedReportReload(t, false) })
+	t.Run("drained", func(t *testing.T) { runMixedReportReload(t, true) })
+}
+
+func runMixedReportReload(t *testing.T, drain bool) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	stateDir := t.TempDir()
 	CleanupBundledRuntime(t, filepath.Join(stateDir, "config"))
@@ -769,7 +772,8 @@ func TestVR04_CombinedMixedOutcomeAndMidTurnRepair(t *testing.T) {
 	vr04WriteScript(t, projDir, "full_gate.sh", "#!/bin/sh\necho 'lane-1 FAIL'\nexit 255\n")
 	vr04WriteScript(t, projDir, "subset_gate.sh", "#!/bin/sh\necho 'subset 6 passed'\nexit 0\n")
 
-	var sessionID string
+	const fullID, subsetID = "comb-full", "comb-sub"
+	var sessionID, reportID string
 	t.Run("integrated_run", func(t *testing.T) {
 		var h *Harness
 		script := &vr04ScriptLLM{steps: []vr04Step{
@@ -778,7 +782,7 @@ func TestVR04_CombinedMixedOutcomeAndMidTurnRepair(t *testing.T) {
 			{
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
-						ID:   "comb-full",
+						ID:   fullID,
 						Name: "command",
 						Args: map[string]any{"command": "sh full_gate.sh", "verification": true, "objective_id": "p2"},
 					}}
@@ -789,7 +793,7 @@ func TestVR04_CombinedMixedOutcomeAndMidTurnRepair(t *testing.T) {
 				text: func(modelcall.CompletionRequest) string { return "Full gate failed; trying 2-file subset." },
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
-						ID:   "comb-sub",
+						ID:   subsetID,
 						Name: "command",
 						Args: map[string]any{"command": "sh subset_gate.sh", "verification": true, "objective_id": "p2"},
 					}}
@@ -829,34 +833,16 @@ func TestVR04_CombinedMixedOutcomeAndMidTurnRepair(t *testing.T) {
 		_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Run full gate and subset.")
 		testutil.FailErr(t, "prompt", err)
 
-		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
-		testutil.FailErr(t, "get messages", err)
-		if cmds := countToolResultsByName(msgs, "command"); cmds != 2 {
-			t.Fatalf("combined flow: expected exactly 2 command receipts (no replay), got %d", cmds)
+		if drain {
+			requireFailedReportQuiescence(t, h, sess, script)
 		}
-		if notes := countAgentNotes(msgs); notes != 1 {
-			t.Fatalf("combined flow: expected 1 published repaired note, got %d", notes)
-		}
-		closeout := lastAssistantCloseout(msgs)
-		if closeout == nil || closeout.CompletionReport == nil || closeout.CompletionReport.VerificationSummary == nil {
-			t.Fatalf("combined flow: closeout missing VerificationSummary")
-		}
-		if closeout.CompletionReport.VerificationSummary.RequestedCheck.Decision != "failed" {
-			t.Fatalf("combined flow: headline must remain failed, got %+v", closeout.CompletionReport.VerificationSummary.RequestedCheck)
-		}
+		reportID = requireMixedDelivery(t, h, sess.ID, fullID, subsetID)
 	})
 
 	t.Run("reload_after_reopen", func(t *testing.T) {
-		h2 := BuildForTestAt(t, stateDir)
-		msgs, err := h2.Store.Transcript.GetMessages(t.Context(), sessionID)
-		testutil.FailErr(t, "reload messages", err)
-		if countAgentNotes(msgs) != 1 {
-			t.Fatalf("combined reload: expected 1 published note")
-		}
-		closeout := lastAssistantCloseout(msgs)
-		if closeout == nil || closeout.CompletionReport == nil || closeout.CompletionReport.VerificationSummary == nil ||
-			closeout.CompletionReport.VerificationSummary.RequestedCheck.Decision != "failed" {
-			t.Fatalf("combined reload: VerificationSummary did not survive reload")
+		h := BuildForTestAt(t, stateDir)
+		if got := requireMixedDelivery(t, h, sessionID, fullID, subsetID); got != reportID {
+			t.Fatalf("reopened report = %s, want original %s", got, reportID)
 		}
 	})
 }
