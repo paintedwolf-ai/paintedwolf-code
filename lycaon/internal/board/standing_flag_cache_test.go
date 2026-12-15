@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/standingpatterns"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func awaitWarmLoad(t *testing.T, done <-chan struct{}, cache *standingFlagCache, dir string, rules []standingpatterns.Pattern) []standingpatterns.FlagCount {
@@ -19,15 +20,15 @@ func awaitWarmLoad(t *testing.T, done <-chan struct{}, cache *standingFlagCache,
 	case <-time.After(3 * time.Second):
 		t.Fatal("background standing flag warm did not run")
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if flags, ok := cache.lookup(dir, repochange.CurrentEpoch(dir), standingRulesHash(rules)); ok {
-			return flags
+	var result []standingpatterns.FlagCount
+	testutil.WaitFor(t, "background standing flag warm published snapshot", func() bool {
+		flags, ok := cache.lookup(dir, repochange.CurrentEpoch(dir), standingRulesHash(rules))
+		if ok {
+			result = flags
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatal("background standing flag warm did not publish snapshot")
-	return nil
+		return ok
+	})
+	return result
 }
 
 func TestStandingFlagCacheKeysByEpochAndRules(t *testing.T) {

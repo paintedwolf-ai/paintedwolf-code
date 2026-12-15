@@ -194,21 +194,62 @@ func assertBoundaryRotationCase(t *testing.T, fx *boundaryRotationFixture, tc bo
 	beforeCurrent, err := fx.files.Current(t.Context(), "proj-1")
 	testutil.FailErr(t, "current before", err)
 
+	// Synchronize on the expected stream and fresh epoch for this specific rotation.
+	eventCh := make(chan struct{}, 1)
+	matchEvent := func(ev repochange.Event, before repochange.Epoch) bool {
+		if filepath.Clean(ev.ProjectDir) != filepath.Clean(fx.root) {
+			return false
+		}
+		fresh := (before.BootID != "" && ev.EpochBootID != "" && ev.EpochBootID != before.BootID) || ev.WorktreeEpoch > before.Value
+		if !fresh {
+			return false
+		}
+		if len(ev.Changes) == 0 && len(ev.Paths) == 0 {
+			return true
+		}
+		for _, ch := range ev.Changes {
+			if filepath.ToSlash(ch.Path) == tc.rel || ch.Path == "." {
+				return true
+			}
+		}
+		for _, p := range ev.Paths {
+			if filepath.ToSlash(p) == tc.rel || p == "." {
+				return true
+			}
+		}
+		return false
+	}
+	if tc.name == "root_control" {
+		unreg := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+			if matchEvent(ev, beforeShared) {
+				select {
+				case eventCh <- struct{}{}:
+				default:
+				}
+			}
+		})
+		t.Cleanup(unreg)
+	} else {
+		unreg := repochange.RegisterCredentialObserver(func(_ context.Context, ev repochange.Event) {
+			if matchEvent(ev, beforeCred) {
+				select {
+				case eventCh <- struct{}{}:
+				default:
+				}
+			}
+		})
+		t.Cleanup(unreg)
+	}
+
 	writeAt := time.Now()
 	testutil.FailErr(t, "rotate "+tc.name, os.WriteFile(filepath.Join(fx.root, filepath.FromSlash(tc.rel)), []byte("TOKEN="+tc.rotated+"\n"), 0o600))
 
-	// Bounded wait for real credential event acceptance or evidence transition
-	// without treating SettleRootStatus as a causal fence.
 	var acceptedAt time.Time
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(fx.root)) != beforeCred ||
-			repochange.CurrentEpoch(fx.root) != beforeShared ||
-			activeCredentialSecrets(fx.files, "proj-1")[tc.rotated] {
-			acceptedAt = time.Now()
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
+	select {
+	case <-eventCh:
+		acceptedAt = time.Now()
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for fresh %s rotation event (path=%s shared=%d cred=%d)", tc.name, tc.rel, beforeShared.Value, beforeCred.Value)
 	}
 
 	diagSettle := repochange.SettleRootStatus(t.Context(), fx.root, 2*time.Second)
@@ -498,11 +539,38 @@ func TestCredentialBoundaryPrePublicationHoldBlocksCurrentAndAwait(t *testing.T)
 		t.Fatalf("FreshBasis(allowWait=false) during pre-publication hold = %v, want BasisWouldWait", got)
 	}
 
-	// Waiting Await MUST block while publication is held.
-	blockedCtx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	// Waiting Await MUST block while publication is held; synchronize on this
+	// caller reaching its wait decision before canceling explicitly.
+	enteredWait := make(chan struct{})
+	var enteredOnce sync.Once
+	files.index.onAwaitWait = func(rootID, _ string) {
+		if rootID == "r1" {
+			enteredOnce.Do(func() { close(enteredWait) })
+		}
+	}
+	defer func() { files.index.onAwaitWait = nil }()
+
+	blockedCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := awaitCredentials(blockedCtx, files); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Await during pre-publication hold = %v, want DeadlineExceeded", err)
+	blockedDone := make(chan error, 1)
+	go func() {
+		blockedDone <- awaitCredentials(blockedCtx, files)
+	}()
+	select {
+	case <-enteredWait:
+	case err := <-blockedDone:
+		t.Fatalf("Await returned before entering wait during pre-publication hold: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Await did not enter wait during pre-publication hold within hang guard")
+	}
+	select {
+	case err := <-blockedDone:
+		t.Fatalf("Await returned prematurely during pre-publication hold: %v", err)
+	default:
+	}
+	cancel()
+	if err := testutil.Receive(t, "canceled await during pre-publication hold", blockedDone); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Await during pre-publication hold = %v, want Canceled", err)
 	}
 
 	// Release publication hold: Await finishes and observes the rotated value.
@@ -806,6 +874,15 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 		repochange.CloseRoot(root)
 	})
 
+	startupWaitEntered := make(chan struct{})
+	var startupWaitOnce sync.Once
+	files.index.onAwaitWait = func(rootID, _ string) {
+		if rootID == "r1" {
+			startupWaitOnce.Do(func() { close(startupWaitEntered) })
+		}
+	}
+	t.Cleanup(func() { files.index.onAwaitWait = nil })
+
 	awaitDone := make(chan error, 1)
 	go func() {
 		awaitDone <- awaitCredentials(t.Context(), files)
@@ -817,14 +894,21 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 	})
 	close(scanDone)
 
-	// While Starting=true, Current MUST stay false and Await MUST remain pending!
+	// Confirm the caller reached its wait on r1 while Starting=true, and Current stays false.
+	select {
+	case <-startupWaitEntered:
+	case err := <-awaitDone:
+		t.Fatalf("Await returned early before entering startup wait: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Await did not enter startup wait within hang guard")
+	}
 	if cur, err := files.Current(t.Context(), "proj-1"); err != nil || cur {
 		t.Fatalf("Current during held startup = (%v, %v), want (false, nil)", cur, err)
 	}
 	select {
 	case err := <-awaitDone:
 		t.Fatalf("Await returned early while watcher was still starting: %v", err)
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
 
 	// Accept a boundary rotation before operational release.

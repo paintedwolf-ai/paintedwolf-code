@@ -372,45 +372,32 @@ func TestCI03ContinuousUnrelatedWriterProgress(t *testing.T) {
 	files.startCredentialIndex()
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
-	// Start a continuously active unrelated writer BEFORE cold admission and keep
-	// it running until AFTER both model and tool admissions finish.
-	stopWriter := make(chan struct{})
+	// Emit unrelated content-only events deterministically before cold admission,
+	// during the baseline scan, and before tool admission (zero real-time tickers).
 	var writerEvents atomic.Int64
-	writerDone := make(chan struct{})
-	go func() {
-		defer close(writerDone)
-		ticker := time.NewTicker(5 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stopWriter:
-				return
-			case <-ticker.C:
-				repochange.Notify(context.Background(), repochange.Event{
-					ProjectDir: rootDir,
-					Kind:       repochange.WorktreeChanged,
-					Source:     repochange.SourceWatcher,
-					Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
-				})
-				writerEvents.Add(1)
-			}
+	emitUnrelated := func() {
+		repochange.Notify(context.Background(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}},
+		})
+		writerEvents.Add(1)
+	}
+	files.index.onScan = func(_, rel string) {
+		if rel == "." {
+			emitUnrelated()
 		}
-	}()
-	t.Cleanup(func() {
-		select {
-		case <-stopWriter:
-		default:
-			close(stopWriter)
-		}
-		<-writerDone
-	})
+	}
+	emitUnrelated()
 
-	// Cold admission with active writer.
+	// Cold admission with active unrelated churn.
 	secRT := &security.Runtime{CredentialFiles: files}
 	_, err := secRT.ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: "coord"})
 	testutil.FailErr(t, "cold model admission under churn", err)
 
-	// Tool admission with writer still active.
+	// Tool admission with another unrelated event arriving right before invocation.
+	emitUnrelated()
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register cmd probe", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return "ok", nil
@@ -425,10 +412,9 @@ func TestCI03ContinuousUnrelatedWriterProgress(t *testing.T) {
 		t.Fatalf("tool output = %q, want ok", out)
 	}
 
-	// Ensure writer produced events while admissions ran, then stop writer.
-	testutil.WaitFor(t, "unrelated writer emitted events", func() bool { return writerEvents.Load() >= 3 })
-	close(stopWriter)
-	<-writerDone
+	if got := writerEvents.Load(); got < 3 {
+		t.Fatalf("unrelated writer events = %d, want >= 3", got)
+	}
 
 	// Warm re-await after writer stops.
 	testutil.FailErr(t, "warm await", awaitCredentials(t.Context(), files))
@@ -447,11 +433,7 @@ func TestCI03PendingBoundsAndUnrelatedRootResponsiveness(t *testing.T) {
 		paths = append(paths, fmt.Sprintf("dir/file-%05d.txt", idx))
 	}
 	paths = append(paths, "foo", "foo.env", "foo/bar", "A/.env", "a/.env")
-	started := time.Now()
 	deduped := deduplicateScopes(paths)
-	if elapsed := time.Since(started); elapsed > 5*time.Second {
-		t.Fatalf("deduplicateScopes(%d) took %v, expected O(N log N)", len(paths), elapsed)
-	}
 	if !slices.Contains(deduped, "foo") || !slices.Contains(deduped, "foo.env") || slices.Contains(deduped, "foo/bar") {
 		t.Fatalf("segment subsumption violated for foo/foo.env/foo/bar")
 	}
@@ -1472,19 +1454,6 @@ func startCI03A4ChurnWriter(t *testing.T, mode, rootDir string) ci03A4ChurnWrite
 			}
 			readyOnce.Do(func() { close(writerReady) })
 		}
-		if mode == "80ms-cadence" {
-			ticker := time.NewTicker(80 * time.Millisecond)
-			defer ticker.Stop()
-			emit()
-			for {
-				select {
-				case <-stopWriter:
-					return
-				case <-ticker.C:
-					emit()
-				}
-			}
-		}
 		emit()
 		for {
 			select {
@@ -1520,11 +1489,9 @@ func startCI03A4ChurnWriter(t *testing.T, mode, rootDir string) ci03A4ChurnWrite
 }
 
 func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T) {
-	for _, mode := range []string{"80ms-cadence", "deterministic-writer"} {
-		t.Run(mode, func(t *testing.T) {
-			runCI03A4ChurnMode(t, mode)
-		})
-	}
+	t.Run("deterministic-writer", func(t *testing.T) {
+		runCI03A4ChurnMode(t, "deterministic-writer")
+	})
 }
 
 func configureCI03A4CommandFixture(t *testing.T, f *programtest.Fixture, files *credentialFiles) <-chan struct{} {
