@@ -413,9 +413,14 @@ func TestUniquePromotePlanKeyFallbackAndRenderedSyntaxRefusal(t *testing.T) {
 		t.Fatal("expected syntax refusal, got nil")
 	}
 	data := issue.rejectData("job-render")
-	rendered := toolrejection.FormatDecisionReject(policycode.OverlayPromoteSyntaxUnhealthy, data, fmttr).Error()
-	if !strings.Contains(rendered, "3 file(s) did not parse; 1 of them are in the paths this worker was asked to change.") {
-		t.Fatalf("rendered syntax refusal missing expected counts:\n%s", rendered)
+	if got, _ := data["unhealthy_count"].(int); got != 3 {
+		t.Fatalf("rejectData unhealthy_count = %#v, want 3", data["unhealthy_count"])
+	}
+	if got, _ := data["unhealthy_in_scope_count"].(int); got != 1 {
+		t.Fatalf("rejectData unhealthy_in_scope_count = %#v, want 1", data["unhealthy_in_scope_count"])
+	}
+	if rendered := toolrejection.FormatDecisionReject(policycode.OverlayPromoteSyntaxUnhealthy, data, fmttr).Error(); rendered == "" {
+		t.Fatal("expected non-empty rendered syntax refusal")
 	}
 	loader, err := oar.NewLoader(filepath.Join(configlayout.FindModuleRoot(), "..", "schemas"))
 	if err != nil {

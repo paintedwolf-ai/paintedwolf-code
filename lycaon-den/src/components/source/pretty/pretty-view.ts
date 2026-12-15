@@ -1,4 +1,3 @@
-import { TAURI_PLATFORM } from "../../../../shared/shell-vocabulary.generated.ts";
 import {
   EditorSelection,
   type EditorState,
@@ -16,6 +15,7 @@ import {
   WidgetType,
 } from "@codemirror/view";
 import { isImeComposition } from "../../../platform/interaction/ime-composition.ts";
+import { TAURI_PLATFORM } from "../../../../shared/shell-vocabulary.generated.ts";
 import { shortcutPlatform } from "../../../shortcuts/platform.ts";
 import { installedEditingStyle } from "../editor/editor-editing-style-state.ts";
 

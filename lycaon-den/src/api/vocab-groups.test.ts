@@ -8,7 +8,7 @@ import { isTerminalProgressStep } from "../chat/progress/progress-model.ts";
 import { isWorkerTaskActive } from "../chat/session/session-activity.ts";
 import { canCancelWorker } from "../chat/worker/workers-model.ts";
 import { SCANNER_SLOTS, slotCandidates } from "../settings/extensions/scanners-catalog-model.ts";
-import type { ScanCategory, WorkerTask } from "./types.ts";
+import type { ScanCategory, WorkerTask, WorkflowRun } from "./types.ts";
 import { TRANSCRIPT_ITEM_KIND_META, isTranscriptItemKind, type TranscriptItemKind } from "../chat/transcript/projection/transcript-item-model.ts";
 import { ledgerStateIsAbsent } from "../lib/ledger-display.ts";
 import { isActiveScanStatus, isTerminalScanStatus } from "../lib/scan-display.ts";
@@ -18,7 +18,7 @@ import { webResearchKindRequiresCredential } from "../settings/research/web-rese
 import { DEVICE_TO_MIRROR_SECTION, isProjectSettingsMirrorSection } from "../settings/security/project-settings-overlay-copy.ts";
 import { isStandingWatchAlertPaused } from "../watches/watches-store.ts";
 import { LEG_STATUS_META } from "../workflow/workflow-explain-model.ts";
-import { isTerminalWorkflowRunStatus } from "../workflow/workflows-drawer-model.ts";
+import { canArmCatalogWorkflow } from "../workflow/workflows-drawer-model.ts";
 
 type DeclaredVocabYaml = {
   readonly name: string;
@@ -185,7 +185,7 @@ describe("generated vocabulary groupings", () => {
       expect(ledgerStateIsAbsent(state)).toBe(vocab.isFindingLedgerStateAbsent(state));
     }
     for (const status of Object.keys(vocab.WORKFLOW_RUN_STATUS_GROUPS) as (keyof typeof vocab.WORKFLOW_RUN_STATUS_GROUPS)[]) {
-      expect(isTerminalWorkflowRunStatus(status)).toBe(vocab.isWorkflowRunStatusTerminal(status));
+      expect(canArmCatalogWorkflow({ status } as WorkflowRun)).toBe(vocab.isWorkflowRunStatusTerminal(status));
     }
   });
 

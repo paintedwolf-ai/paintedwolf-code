@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AgentWatch, AgentWatchReceipt } from "../../api/types.ts";
+import { WATCH_CONDITION_KIND } from "../../api/vocab.generated.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import { catalogOwn, presentedToolName } from "../../chat/tool/presented-tool-name.ts";
 import { TOOL_WATCH_ROLES, TOOL_WATCH_ROLE } from "../../chat/tool/tool-presentation.generated.ts";
@@ -69,7 +70,7 @@ function canWakeWatch(watch: AgentWatch): boolean {
   }
   if (
     watch.repeat &&
-    watch.conditions.some((c) => c.kind === "timer")
+    watch.conditions.some((c) => c.kind === WATCH_CONDITION_KIND.TIMER)
   ) {
     return false;
   }

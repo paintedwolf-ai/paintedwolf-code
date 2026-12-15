@@ -33,7 +33,7 @@ func buildBlueprintTranscriptMeta(
 	}
 
 	// PauseReason distinguishes rejection from a superseded draft.
-	ended := run != nil && runstate.IsTerminal(run.Status) && blueprint.Status == api.BlueprintStatusDraft
+	ended := run != nil && run.Status.IsTerminal() && blueprint.Status == api.BlueprintStatusDraft
 	superseded := ended && strings.TrimSpace(run.PauseReason) == runstate.ExitReasonSupersededByWorkflowStart
 
 	switch {

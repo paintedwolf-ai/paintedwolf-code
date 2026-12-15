@@ -24041,7 +24041,7 @@ components:
           x-go-name: UiVisibility
           $ref: '#/components/schemas/ToolResultUiVisibility'
           description: |
-            Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
+            Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
         dispatch:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerDispatch'
@@ -29625,10 +29625,7 @@ components:
         purpose:
           type: string
         scope:
-          type: string
-          enum:
-            - chat
-            - project
+          $ref: '#/components/schemas/ManagedSecretScope'
           description: Chat scope lets only this chat and its workers use the reference; project scope lets later chats use it too.
         agent_use_ttl_ms:
           x-go-name: AgentUseTTLMs
@@ -32668,6 +32665,12 @@ components:
         - single_choice
         - multi_choice
         - secret
+    ManagedSecretScope:
+      type: string
+      description: Where a managed secret may be used.
+      enum:
+        - chat
+        - project
     WorkflowFeedbackMeta:
       x-go-generate: true
       type: object
@@ -33130,6 +33133,42 @@ components:
           $ref: '#/components/schemas/IndexWarmingSkipKind'
         skip_reason:
           type: string
+    InvocationLifecycle:
+      type: string
+      description: The kind of effect a tool call has, which decides how it recovers.
+      enum:
+        - read_only
+        - db_transaction
+        - journaled_mutation
+        - durable_job
+        - effect_attempt
+        - ephemeral_control
+    InvocationReversibility:
+      type: string
+      description: Whether a tool call's effect can be undone.
+      enum:
+        - reversible
+        - recoverable
+        - irreversible
+    InvocationEvidencePolicy:
+      type: string
+      description: The proof a settled tool call keeps.
+      enum:
+        - result
+        - commit
+        - journal
+        - job
+        - attempt
+        - control
+    InvocationRecoveryPolicy:
+      type: string
+      description: How a tool call left unfinished is settled after a restart.
+      enum:
+        - none
+        - owner
+        - journal
+        - resume
+        - abandon
     InvocationStatus:
       type: string
       description: Durable state of one registered tool call.
@@ -33233,37 +33272,17 @@ components:
         owner:
           type: string
         lifecycle:
-          type: string
-          enum:
-            - read_only
-            - db_transaction
-            - journaled_mutation
-            - durable_job
-            - effect_attempt
-            - ephemeral_control
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationLifecycle'
         reversibility:
-          type: string
-          enum:
-            - reversible
-            - recoverable
-            - irreversible
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationReversibility'
         evidence_policy:
-          type: string
-          enum:
-            - result
-            - commit
-            - journal
-            - job
-            - attempt
-            - control
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationEvidencePolicy'
         recovery_policy:
-          type: string
-          enum:
-            - none
-            - owner
-            - journal
-            - resume
-            - abandon
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationRecoveryPolicy'
         status:
           $ref: '#/components/schemas/InvocationStatus'
         invoked:
@@ -36452,12 +36471,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PreviewAttachment'
-    ManagedSecretScope:
-      type: string
-      description: Where a managed secret may be used.
-      enum:
-        - chat
-        - project
     ManagedSecretOrigin:
       type: string
       description: How a managed secret came to be held.
@@ -37314,6 +37327,24 @@ components:
           minLength: 4
           writeOnly: true
           description: 'The new credential. Never echoed back. Named so the host''s own request-capture scrubber redacts it by name. It holds the same length floor as minting: a replacement the screen could not recognize would silently retire a protection that worked.'
+    ManagedSecretDelivery:
+      type: string
+      description: What happened to a managed secret's value on one use.
+      enum:
+        - pending
+        - not_dispatched
+        - withheld
+        - handed_off
+        - redacted
+    ManagedSecretUseOutcome:
+      type: string
+      description: How one use of a managed secret resolved.
+      enum:
+        - resolved
+        - revoked
+        - agent_use_expired
+        - unavailable
+        - out_of_scope
     ManagedSecretUseRecipient:
       x-go-generate: true
       type: object
@@ -37342,13 +37373,8 @@ components:
           pattern: ^[A-Za-z0-9_.:-]+$
           description: Invocation identity shared with authorization history; absent for non-tool resolution.
         delivery:
-          type: string
-          enum:
-            - pending
-            - not_dispatched
-            - withheld
-            - handed_off
-            - redacted
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretDelivery'
           description: Delivery to the local executor or transport. A handoff does not imply process startup, network delivery, or successful authentication. Pending means no terminal observation was recorded.
         used_at:
           x-go-type: string
@@ -37357,14 +37383,9 @@ components:
         tool_name:
           type: string
         outcome:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretUseOutcome'
           description: '`resolved` means the host substituted the value. Other outcomes are refusals.'
-          enum:
-            - resolved
-            - revoked
-            - agent_use_expired
-            - unavailable
-            - out_of_scope
         version:
           x-go-type: int64
           type: integer

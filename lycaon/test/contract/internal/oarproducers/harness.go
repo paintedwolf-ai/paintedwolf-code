@@ -597,15 +597,10 @@ func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, o
 			continue
 		}
 		service := toolhost.GroundingService{
-			State:  grounding.NewStateStore(),
-			Ledger: evidenceStoreStub{},
+			State: grounding.NewStateStore(), Ledger: evidenceStoreStub{},
 			Config: grounding.GroundingConfig{
-				Write: grounding.GroundingModeConfig{Mode: "block"},
-				CircuitBreaker: grounding.CircuitBreakerConfig{
-					MaxUngroundedWarnings:    2,
-					MaxConsecutiveUngrounded: 2,
-					EscalateMode:             "block",
-				},
+				Write:          grounding.GroundingModeConfig{Mode: grounding.ModeBlock},
+				CircuitBreaker: grounding.CircuitBreakerConfig{MaxUngroundedWarnings: 2, MaxConsecutiveUngrounded: 2, EscalateMode: grounding.EscalateBlock},
 			},
 		}
 		const session = "finding-breaker"
