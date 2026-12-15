@@ -244,7 +244,7 @@ func reconcileMissedStandingTimersOnStart(ctx context.Context, e *StandingEngine
 			"kind": "timer", "scheduled_for": latest.UTC().Format(time.RFC3339), "catch_up": true, "missed_count": missedCount,
 		}, now)
 	}
-	if isOneShotStandingWatch(sw.Conditions) {
+	if isAtOnlyStandingWatch(sw.Conditions) {
 		if next, _ := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, now, 1); len(next) == 0 {
 			_ = markStandingWatchCompleted(ctx, e, sw.WatchID, sw.ProjectID, now)
 		}
@@ -427,7 +427,7 @@ func enqueueStandingTimerOccurrence(ctx context.Context, e *StandingEngine, sw S
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}
-	if status != RunPending && isOneShotStandingWatch(sw.Conditions) {
+	if status != RunPending && isAtOnlyStandingWatch(sw.Conditions) {
 		if next, _ := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, scheduledFor, 1); len(next) == 0 {
 			_ = markStandingWatchCompleted(ctx, e, sw.WatchID, sw.ProjectID, now)
 		}
