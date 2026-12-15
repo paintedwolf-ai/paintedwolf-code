@@ -168,9 +168,13 @@ describe("wait-target-activity", () => {
 
     // A delayed heartbeat keeps the original lease start and cannot revive a prior attempt.
     const retry: ActivityEvent = {
-      ...fgPrep, activity_id: "retry", attempt_id: "attempt-2", started_at: "2026-12-14T22:00:07Z",
+      ...fgPrep, activity_id: "retry", attempt_id: "attempt-2", started_at: "2026-12-14T22:00:06.1234Z",
     };
-    const delayed = { ...fgCred, indexing: { ...fgCred.indexing!, step_sequence: 10 } };
+    // The older lease sorts first by ID, but started one microsecond earlier.
+    const delayed = {
+      ...fgCred, started_at: "2026-12-14T14:00:06.123399-08:00",
+      indexing: { ...fgCred.indexing!, step_sequence: 10 },
+    };
     const retried = [retry, titleUtilityWait, delayed];
     expect(resolveBlockingHostPhaseLabel(retried, "s1")).toBe("Loading policy rules");
     expect(resolveThinkingActivityLabel({ activities: retried })).toBe("Loading policy rules...");
