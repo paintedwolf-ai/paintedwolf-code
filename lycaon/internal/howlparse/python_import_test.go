@@ -71,6 +71,12 @@ func TestPythonPackageCallRebinds(t *testing.T) {
 				{"app/__init__.py", "__path__ = []\n"},
 				{"app/pkg/tools.py", childDef + "convert = alternate\n"},
 				{"app/pkg/tools.py", childDef + childDef},
+				{"app/pkg/tools.py", "class convert: pass\n"},
+				{"app/pkg/tools.py", childDef + "class convert: pass\n"},
+				{"app/pkg/__init__.py", "'docs'; tools = replacement\n"},
+				{"app/pkg/__init__.py", "('docs', tools)\n"},
+				{"other.py", "import app.pkg.tools as api\ndef change(): api.convert = changed\n"},
+				{"other.py", "from app.pkg import tools as api\ndef change(): delattr(api,'convert')\n"},
 				{"app/pkg/tools.py", "if enabled:\n    " + childDef},
 				{"app/pkg/tools/__init__.py", childDef},
 				{"app/pkg.py", "pass\n"},
@@ -104,6 +110,10 @@ func TestPythonPackageCallCounterexamples(t *testing.T) {
 				childImport + "def run():\n t = alternate\n return t.convert()\n",
 				childImport + "def run():\n for t in items:\n  t.convert()\n",
 				childImport + "t.convert = other\n" + childCall,
+				childImport + "def patch(): t.convert = other\n" + childCall,
+				childImport + "def patch(): setattr(t, 'convert', other)\n" + childCall,
+				childImport + "def patch(): delattr(t, 'convert')\n" + childCall,
+				childImport + "def patch(): del t.convert\n" + childCall,
 				childImport + "from elsewhere import *\n" + childCall,
 				childImport + childImport + childCall,
 				childImport + "def run(): return t.child.convert()\n",
@@ -117,6 +127,25 @@ func TestPythonPackageCallCounterexamples(t *testing.T) {
 				if got := c.query(t, "SELECT count(*) FROM calls JOIN refs r ON r.id=calls.site_id;", 3); got != "0\n" {
 					t.Fatalf("false reference %q for %q", got, src)
 				}
+			}
+		})
+	}
+}
+
+func TestPythonModuleIsolationAcrossLanguages(t *testing.T) {
+	for _, n := range []int{4, 32} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			w := childFixture(n)
+			w["app/pkg/tools.js"] = "export function convert(){return 3;}\n"
+			w["app/pkg/__init__.py"] = "'package docs'\npass\n"
+			w["app/pkg/tools/__init__.py"] = childDef
+			delete(w, "app/pkg/tools.py")
+			c := managed(t, w)
+			if got := c.query(t, childSQL, 0); got != childRow {
+				t.Fatalf("lost exact package binding %q", got)
+			}
+			if got := c.query(t, "SELECT d.path FROM calls c JOIN definitions d ON d.id=c.callee_id JOIN refs r ON r.id=c.site_id AND r.target_id=d.id;", 0); got != "app/pkg/tools/__init__.py\n" {
+				t.Fatalf("wrong child declaration %q", got)
 			}
 		})
 	}

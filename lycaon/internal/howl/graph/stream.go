@@ -105,9 +105,10 @@ func (s *Source) includeModule(ctx context.Context, v *moduleView, e *entry) err
 	} else {
 		v.modules[m.module] = m
 	}
-	if err := s.charge(ctx, int64(128*len(m.defs))); err != nil {
+	if err := s.charge(ctx, int64(128*(len(m.defs)+len(m.modified)))); err != nil {
 		return err
 	}
+	v.writes.include(m.modified)
 	for i, d := range m.defs {
 		if !d.top {
 			continue

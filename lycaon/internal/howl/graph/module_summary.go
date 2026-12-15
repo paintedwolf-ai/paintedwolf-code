@@ -27,6 +27,7 @@ type invocation struct {
 	use           string
 }
 type moduleSummary struct {
+	modified           []string
 	py                 pythonModule
 	sites              int
 	file               File
@@ -39,6 +40,10 @@ type moduleSummary struct {
 
 func (m *moduleSummary) bytes() int64 {
 	n := int64(768 + len(m.file.Path) + len(m.module) + cap(m.defs)*192 + cap(m.calls)*216)
+	n += int64(cap(m.modified) * 16)
+	for _, module := range m.modified {
+		n += int64(len(module))
+	}
 	for _, d := range m.defs {
 		n += int64(len(d.name) + len(d.qualified) + len(d.kind))
 	}
@@ -69,6 +74,7 @@ func summarize(ctx context.Context, u *unit) (*moduleSummary, error) {
 		}
 	}
 	m.py = d.py
+	m.modified = d.modifiedModules()
 	for i, b := range m.defs {
 		if b.top && !d.definitions[b.index].exported() {
 			m.defs[i].top = false

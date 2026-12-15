@@ -17,6 +17,7 @@ type tally struct {
 }
 
 type analysis struct {
+	writes         pythonMutations
 	requirements   GoRequirements
 	goFunctions    map[goFunction][]binding
 	missingModules map[namespace]bool
@@ -27,13 +28,13 @@ type analysis struct {
 	rows           rows
 	counts         map[scope]tally
 	docs           []*document
-	modules        map[string][]*document
+	modules        map[namespace][]*document
 }
 
 func newAnalysis(r rows, request demand) *analysis {
 	r["coverage"] = nil
 	r["diagnostics"] = nil
-	return &analysis{request: request, rows: r, counts: map[scope]tally{}, modules: map[string][]*document{}}
+	return &analysis{request: request, rows: r, counts: map[scope]tally{}, modules: map[namespace][]*document{}}
 }
 
 func (a *analysis) files(files []File, partial bool) {

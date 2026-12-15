@@ -9,6 +9,14 @@ type goFunction struct{ dir, pkg, name string }
 
 type namespace struct{ lang, name string }
 
+// Only JavaScript and TypeScript share a source-module namespace.
+func moduleKey(lang, module string) namespace {
+	if lang == "typescript" {
+		lang = "javascript"
+	}
+	return namespace{lang, module}
+}
+
 // Index declared packages and static containers independently of file names.
 // The index is scoped to this immutable inventory and cannot outlive a lease.
 func (a *analysis) namespaces() {
@@ -85,17 +93,15 @@ func (d *document) importOrigins(module string) []binding {
 			return mods
 		}
 	}
-	docs := d.analysis.modules[module]
+	docs := d.analysis.modules[moduleKey(d.unit.file.Lang, module)]
 	var origins []binding
 	for _, candidate := range docs {
 		if candidate.unit.malformed {
 			continue
 		}
-		if candidate.unit.file.Lang == d.unit.file.Lang || has("typescript javascript", candidate.unit.file.Lang) && has("typescript javascript", d.unit.file.Lang) {
-			origins = append(origins, candidate.definitions[0])
-			if len(origins) > MaxCandidates {
-				break
-			}
+		origins = append(origins, candidate.definitions[0])
+		if len(origins) > MaxCandidates {
+			break
 		}
 	}
 	return origins

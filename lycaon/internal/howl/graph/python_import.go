@@ -77,26 +77,46 @@ func packageChain(module string, requireInert bool, find func(string) pythonModu
 }
 
 func (a *analysis) pythonModule(module string) pythonModule {
-	if a.incomplete || a.missingModules[namespace{"python", module}] || len(a.modules[module]) > MaxCandidates {
+	k := moduleKey("python", module)
+	candidates := a.modules[k]
+	if len(candidates) != 1 || a.incomplete || a.missingModules[k] || a.writes[module] {
 		return pythonUnknown
 	}
-	found := pythonUnknown
-	for _, d := range a.modules[module] {
-		if d.unit.file.Lang != "python" {
-			continue
-		}
-		if found != pythonUnknown || d.py == pythonUnknown {
-			return pythonUnknown
-		}
-		found = d.py
-	}
-	return found
+	return candidates[0].py
 }
+
 func (v *moduleView) pythonModule(module string) pythonModule {
-	if m := v.modules[module]; m != nil {
+	if m := v.modules[module]; m != nil && !v.writes[module] {
 		return m.py
 	}
 	return pythonUnknown
+}
+
+// Look up the exported declaration separately from the proof that the
+// imported receiver denotes a child module. Both projections require a
+// direct, unconditional function definition at the module root.
+func childFunction(n Node, kind string) bool {
+	return n.Parent == 0 && n.Kind == "function_definition" && kind == "function"
+}
+
+func (d *document) lookupChild(imp imported, i int, suffix string, deferred *pythonExternal) ([]binding, string) {
+	child, valid := d.fromChild(imp, i, suffix)
+	if !valid {
+		return nil, "dynamic_receiver"
+	}
+	if deferred != nil {
+		*deferred = child
+		return nil, "import_binding"
+	}
+	if !child.eligible(d.module, d.analysis.pythonModule) {
+		return nil, "unproven_submodule"
+	}
+	origin := d.analysis.modules[moduleKey("python", child.target.module)][0]
+	opts := origin.symbols[symbol{0, suffix}]
+	if len(opts) != 1 || !opts[0].exported() || !childFunction(origin.unit.nodes[opts[0].index], opts[0].kind) {
+		return nil, "unproven_submodule"
+	}
+	return opts, "import_binding"
 }
 
 func (d *document) fromChild(imp imported, i int, suffix string) (pythonExternal, bool) {
@@ -130,6 +150,13 @@ func (d *document) pythonWrite(i int) {
 	name := u.name(i)
 	if d.owner[i] == 0 && has("__path__ __getattr__ globals exec", name) {
 		d.py = pythonUnknown
+	}
+	if u.mutatorArgument(i) || u.nodes[n.Parent].Kind == "attribute" && u.pythonTarget(i) {
+		if d.receivers == nil {
+			d.receivers = map[string]bool{}
+		}
+		d.receivers[name] = true
+		return
 	}
 	if !u.pythonTarget(i) {
 		return
@@ -186,4 +213,45 @@ func (u *unit) pythonTarget(i int) bool {
 		return true
 	}
 	return true
+}
+
+// A sibling function or another file can replace a module member. Keep
+// only the explicit imported receiver identities, never mutated values or
+// tree references. Rebind these facts when constructing each snapshot.
+type pythonMutations map[string]bool
+
+func (p *pythonMutations) include(modules []string) {
+	for _, name := range modules {
+		if *p == nil {
+			*p = pythonMutations{}
+		}
+		(*p)[name] = true
+	}
+}
+
+func (u *unit) mutatorArgument(i int) bool {
+	p := u.nodes[i].Parent
+	if u.nodes[p].Kind != "argument_list" || u.first[p] != i {
+		return false
+	}
+	call := u.nodes[p].Parent
+	return call >= 0 && has("setattr delattr builtins.setattr builtins.delattr", u.name(u.field(call, "function")))
+}
+
+func (d *document) modifiedModules() []string {
+	if len(d.receivers) == 0 {
+		return nil
+	}
+	var names []string
+	for k, imp := range d.imports {
+		if !d.receivers[k.name] || imp.module == "" {
+			continue
+		}
+		name := strings.Clone(imp.module)
+		if imp.name != "" {
+			name += "." + imp.name
+		}
+		names = append(names, name)
+	}
+	return names
 }

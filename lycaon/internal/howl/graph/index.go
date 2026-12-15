@@ -10,6 +10,7 @@ import (
 )
 
 type document struct {
+	receivers     map[string]bool
 	pyWrites      map[symbol]bool
 	py            pythonModule
 	ambiguousFlow map[int]bool
@@ -70,7 +71,8 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], module: moduleName(u.file), ids: make([]string, n), owner: make([]int, n),
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
-	a.modules[d.module] = append(a.modules[d.module], d)
+	key := moduleKey(u.file.Lang, d.module)
+	a.modules[key] = append(a.modules[key], d)
 	for _, rel := range semantic {
 		if !a.request[rel] {
 			continue

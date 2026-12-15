@@ -14,6 +14,7 @@ const (
 )
 
 type moduleView struct {
+	writes      pythonMutations
 	byTarget    rows
 	projections map[string]rows
 	other       []File
@@ -164,7 +165,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 				target = &m.defs[site.target]
 			} else if other := s.compact.modules[site.external.target.module]; other != nil && !s.partial && site.external.eligible(m.module, s.compact.pythonModule) {
 				target = s.compact.exports[site.external.target]
-				if site.external.child && target != nil && target.node.Parent != 0 {
+				if site.external.child && target != nil && !childFunction(target.node, target.kind) {
 					target = nil
 				}
 				if target != nil {

@@ -31,6 +31,7 @@ func (a *analysis) resolve(ctx context.Context) error {
 			d.loadImport(i)
 			d.slots(i)
 		}
+		a.writes.include(d.modifiedModules())
 	}
 	for _, d := range a.docs {
 		if d.unit.malformed {
@@ -134,26 +135,7 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 			name := imp.name
 			if qualified {
 				if name != "" {
-					child, valid := d.fromChild(imp, i, suffix)
-					if !valid {
-						return nil, "dynamic_receiver"
-					}
-					if deferred != nil {
-						*deferred = child
-						return nil, "import_binding"
-					}
-					if !child.eligible(d.module, d.analysis.pythonModule) {
-						return nil, "unproven_submodule"
-					}
-					origin := d.importOrigins(child.target.module)
-					if len(origin) != 1 {
-						return nil, "ambiguous_import"
-					}
-					opts := origin[0].doc.symbols[symbol{0, suffix}]
-					if len(opts) != 1 || !opts[0].exported() || opts[0].doc.unit.nodes[opts[0].index].Parent != 0 {
-						return nil, "unproven_submodule"
-					}
-					return opts, "import_binding"
+					return d.lookupChild(imp, i, suffix, deferred)
 				}
 				name = suffix
 			}
