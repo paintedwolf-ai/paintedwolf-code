@@ -39,6 +39,7 @@ type NativeEngineRuntime struct {
 	scratchRoot         string
 	workspaceMount      string
 	useTrustedBootstrap bool
+	sqliteModule        []byte
 	audit               *ImportAuditReport
 	clock               Clock
 	entropy             Entropy
@@ -191,6 +192,7 @@ func newNativeEngineRuntime(_ context.Context, cfg RuntimeConfig, verified *veri
 		scratchRoot:         cfg.ScratchRoot,
 		workspaceMount:      wsMount,
 		useTrustedBootstrap: cfg.UseTrustedBootstrap,
+		sqliteModule:        assembleSQLite(verified),
 		audit:               audit,
 		clock:               clk,
 		entropy:             ent,
@@ -484,18 +486,18 @@ func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation) ([]string, er
 		return BuildArgv(inv)
 	}
 	return BuildBootstrapArgv(BootstrapConfig{
-		Mode:             inv.Mode,
-		Code:             inv.Code,
-		Script:           inv.Script,
-		Module:           inv.Module,
-		CLI:              inv.CLI,
-		ConsoleEntry:     inv.ConsoleEntry,
-		CWD:              normalizeGuestCWD(r.workspaceMount, inv.CWD),
-		Args:             inv.Args,
-		PackagesMount:    DefaultGuestPackagesMount,
-		ScratchMount:     DefaultGuestScratchMount,
-		HTTPBridgePath:   inv.HTTPBridgePath,
-		WorkspaceEnabled: inv.ExtraSysMounts[WorkspaceMount] != nil,
+		Mode:              inv.Mode,
+		Code:              inv.Code,
+		Script:            inv.Script,
+		Module:            inv.Module,
+		CLI:               inv.CLI,
+		ConsoleEntry:      inv.ConsoleEntry,
+		CWD:               normalizeGuestCWD(r.workspaceMount, inv.CWD),
+		Args:              inv.Args,
+		PackagesMount:     DefaultGuestPackagesMount,
+		ScratchMount:      DefaultGuestScratchMount,
+		HTTPBridgePath:    inv.HTTPBridgePath,
+		DatabaseNamespace: inv.DatabaseNamespace,
 	})
 }
 
@@ -589,7 +591,11 @@ func (r *NativeEngineRuntime) buildPreopens(
 	out = append(out, nativePreopen{guestPath: "/dev", fs: NullDeviceFS{}})
 	if r.imageDir != "" && r.manifest != nil {
 		if stdlibAbs, err := resolveInsideDir(r.imageDir, r.manifest.Interpreter.StdlibPath); err == nil {
-			out = append(out, nativePreopen{guestPath: "/usr/local/lib", fs: newHostDirSysFS(stdlibAbs, true)})
+			lib := nativePreopen{guestPath: "/usr/local/lib", fs: newHostDirSysFS(stdlibAbs, true)}
+			if r.useTrustedBootstrap && len(r.sqliteModule) != 0 {
+				lib.fs = sqliteStdlib{newHostDirSysFS(stdlibAbs, true), r.sqliteModule}
+			}
+			out = append(out, lib)
 		}
 		if r.manifest.PackagesRoot != "" {
 			if pkgAbs, err := resolveInsideDir(r.imageDir, r.manifest.PackagesRoot); err == nil {

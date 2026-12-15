@@ -1,0 +1,207 @@
+"""Managed paths in the bundled CPython sqlite3 package.
+
+The package imports connect here at build time. Ordinary opens always go
+through CPython. Reserved spellings go exclusively through the guest device.
+"""
+import base64
+import json
+import math
+import os
+import re
+from urllib.parse import unquote
+
+from _sqlite3 import DatabaseError, ProgrammingError, Row, connect as _connect
+
+
+class PartialResultError(DatabaseError):
+    """The host cannot establish complete coverage, even for an empty result."""
+
+
+_device = "/.pw_workspace/query"
+_reserved = re.compile(r"^[@$]db(?:_[0-9]+)?(?:$|[/\\])")
+
+
+def connect(database, *args, **kwargs):
+    filename = os.fspath(database)
+    name = os.fsdecode(filename)
+    if name.startswith("file:"):
+        path = unquote(name[5:].split("?", 1)[0].split("#", 1)[0])
+        if any(_reserved.match(part) for part in path.split("/")):
+            raise ProgrammingError("managed databases do not accept URIs")
+    if not _reserved.match(name):
+        return _connect(filename, *args, **kwargs)
+    if args or kwargs or type(filename) is not str:
+        raise ProgrammingError("unsupported managed connection options")
+    return _Connection(name)
+
+
+def _request(action, **fields):
+    try:
+        payload = json.dumps(dict(action=action, **fields), ensure_ascii=False).encode()
+        with open(_device, "r+b", buffering=0) as channel:
+            if channel.write(payload) != len(payload):
+                raise DatabaseError("incomplete request")
+            channel.seek(0)
+            result = json.loads(channel.read().decode())
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        raise DatabaseError("workspace unavailable") from None
+    if result.get("error") == "partial":
+        raise PartialResultError("Incomplete analysis. Inspect coverage and diagnostics.")
+    if result.get("error"):
+        raise DatabaseError(result["error"])
+    return result
+
+
+def _encode(value):
+    if value is None:
+        return {"t": "n", "v": ""}
+    if type(value) is int and -(2**63) <= value < 2**63:
+        return {"t": "i", "v": str(value)}
+    if type(value) is float and math.isfinite(value):
+        return {"t": "f", "v": repr(value)}
+    if type(value) is str:
+        return {"t": "s", "v": value}
+    if type(value) is bytes:
+        return {"t": "b", "v": base64.b64encode(value).decode()}
+    raise TypeError("unsupported SQLite parameter")
+
+
+def _decode(cell):
+    t, value = cell["t"], cell["v"]
+    if t == "n":
+        return None
+    return {"i": int, "f": float, "b": base64.b64decode, "s": str}[t](value)
+
+
+class _Resource:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+
+
+class _Connection(_Resource):
+    """One live cursor. Starting another operation closes the previous cursor."""
+
+    def __init__(self, root):
+        self._cursor = None
+        self.row_factory = None
+        self._id = _request("connect", root=root)["connection"]
+
+    def _retire(self):
+        if self._cursor is not None:
+            cursor, self._cursor = self._cursor, None
+            cursor.close()
+
+    def cursor(self):
+        if not self._id:
+            raise ProgrammingError("closed connection")
+        return _Cursor(self)
+
+    def execute(self, sql, parameters=()):
+        return self.cursor().execute(sql, parameters)
+
+    def close(self):
+        if self._id:
+            key, self._id = self._id, None
+            if self._cursor is not None:
+                self._cursor._closed, self._cursor._id = True, None
+                self._cursor = None
+            _request("close", connection=key)
+
+
+class _Row(tuple):
+    def __new__(cls, cursor, values):
+        row = super().__new__(cls, values)
+        row._names = tuple(column[0] for column in cursor.description)
+        return row
+
+    def keys(self):
+        return list(self._names)
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            for i, name in enumerate(self._names):
+                if key == name or (key.isascii() and name.isascii() and key.lower() == name.lower()):
+                    return super().__getitem__(i)
+            raise IndexError("No item with that key")
+        return super().__getitem__(key)
+
+
+class _Cursor(_Resource):
+    arraysize = 1
+
+    def __init__(self, connection):
+        self.connection = connection
+        self.row_factory = connection.row_factory
+        self._id = None
+        self._closed = False
+        self.description = None
+
+    def execute(self, sql, parameters=()):
+        if self._closed or not self.connection._id:
+            raise ProgrammingError("closed cursor")
+        if type(sql) is not str:
+            raise TypeError("expected SQL string")
+        if isinstance(parameters, dict):
+            if not all(isinstance(k, str) for k in parameters):
+                raise TypeError("expected named parameters")
+            args = {"named": {k: _encode(v) for k, v in parameters.items()}}
+        elif isinstance(parameters, (list, tuple)):
+            args = {"values": [_encode(v) for v in parameters]}
+        else:
+            raise TypeError("expected a tuple, list or mapping")
+        self.connection._retire()
+        self._closed = False
+        self.description = None
+        result = _request("execute", connection=self.connection._id, sql=sql, **args)
+        self.connection._cursor = self
+        self._id = result.get("cursor")
+        names = result.get("columns")
+        self.description = tuple((name,) + (None,) * 6 for name in names) if names else None
+        return self
+
+    def close(self):
+        self._closed = True
+        if self._id:
+            key, self._id = self._id, None
+            _request("close_cursor", connection=self.connection._id, cursor=key)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        row = self.fetchone()
+        if row is None:
+            raise StopIteration
+        return row
+
+    def fetchone(self):
+        rows = self.fetchmany(1)
+        return rows[0] if rows else None
+
+    def fetchmany(self, size=None):
+        if self._closed or not self.connection._id:
+            raise ProgrammingError("cursor closed")
+        size = self.arraysize if size is None else size
+        if type(size) is not int or size < 0:
+            raise ValueError("expected nonnegative batch size")
+        out = []
+        while self._id and len(out) < size:
+            try:
+                reply = _request("fetch", connection=self.connection._id, cursor=self._id,
+                                 count=min(32, size - len(out)))
+            except Exception:
+                self._closed, self._id = True, None
+                raise
+            factory = _Row if self.row_factory is Row else self.row_factory
+            for row in reply.get("rows", ()):
+                values = tuple(map(_decode, row))
+                out.append(values if factory is None else factory(self, values))
+            if reply.get("done"):
+                self._id = None
+        return out
+
+    def fetchall(self):
+        return self.fetchmany(2**63 - 1)

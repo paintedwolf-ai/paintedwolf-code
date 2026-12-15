@@ -453,7 +453,7 @@ type AdmissionOptions struct {
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
 	Databases     func(context.Context, string) (Databases, error)
-	WorkspaceHelp func(context.Context, string) (string, error)
+	WorkspaceHelp func(context.Context, string, string) (string, error)
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
@@ -530,14 +530,14 @@ type ToolResponse struct {
 }
 
 func (s *Service) workspaceHelp(ctx context.Context, req ToolRequest, execID string) (string, error) {
-	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "workspace") || req.Databases == nil || req.WorkspaceHelp == nil || !s.WorkspaceAvailable() {
+	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], "sqlite3") || req.Databases == nil || req.WorkspaceHelp == nil || !s.WorkspaceAvailable() {
 		return "", nil
 	}
 	d, err := req.Databases(ctx, execID)
 	if err != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
 		return "", nil
 	}
-	text, err := req.WorkspaceHelp(ctx, d.Order[0])
+	text, err := req.WorkspaceHelp(ctx, d.Namespace, d.Order[0])
 	if err != nil {
 		return "", err
 	}
@@ -723,6 +723,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 			if session := newWorkspaceSession(execCtx, access, stopLatch, observer); session != nil {
 				workspace = &workspaceDevice{session: session}
 				inv.ExtraSysMounts[pythonruntime.WorkspaceMount] = workspace
+				inv.DatabaseNamespace = session.access.Namespace
 				inv.Workspace = workspaceSettlement{inv.Workspace, workspace}
 			}
 		}

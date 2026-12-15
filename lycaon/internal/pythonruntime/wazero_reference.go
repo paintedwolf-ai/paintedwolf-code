@@ -230,18 +230,18 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	if r.useTrustedBootstrap {
 		cwd := normalizeGuestCWD(r.workspaceMount, inv.CWD)
 		argv, err = BuildBootstrapArgv(BootstrapConfig{
-			Mode:             inv.Mode,
-			Code:             inv.Code,
-			Script:           inv.Script,
-			Module:           inv.Module,
-			CLI:              inv.CLI,
-			ConsoleEntry:     inv.ConsoleEntry,
-			CWD:              cwd,
-			Args:             inv.Args,
-			PackagesMount:    DefaultGuestPackagesMount,
-			ScratchMount:     DefaultGuestScratchMount,
-			HTTPBridgePath:   inv.HTTPBridgePath,
-			WorkspaceEnabled: inv.ExtraSysMounts[WorkspaceMount] != nil,
+			Mode:              inv.Mode,
+			Code:              inv.Code,
+			Script:            inv.Script,
+			Module:            inv.Module,
+			CLI:               inv.CLI,
+			ConsoleEntry:      inv.ConsoleEntry,
+			CWD:               cwd,
+			Args:              inv.Args,
+			PackagesMount:     DefaultGuestPackagesMount,
+			ScratchMount:      DefaultGuestScratchMount,
+			HTTPBridgePath:    inv.HTTPBridgePath,
+			DatabaseNamespace: inv.DatabaseNamespace,
 		})
 	} else {
 		argv, err = BuildArgv(inv)

@@ -66,7 +66,7 @@ func (p *deviceProbe) Open(ctx context.Context, path string, ro bool) (*shell.Le
 func newDeviceProbe(t *testing.T) (*workspaceDevice, *deviceProbe) {
 	t.Helper()
 	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
-	s := newWorkspaceSession(t.Context(), Databases{Order: []string{"src"}, Roots: map[string]string{"src": "private"}, Broker: p, Budget: p, Validate: func(ctx context.Context) error { return ctx.Err() }}, pythonruntime.NewStopLatch(nil), p)
+	s := newWorkspaceSession(t.Context(), Databases{Namespace: "db", Order: []string{"src.db"}, Roots: map[string]string{"src.db": "private"}, Broker: p, Budget: p, Validate: func(ctx context.Context) error { return ctx.Err() }}, pythonruntime.NewStopLatch(nil), p)
 	d := &workspaceDevice{session: s}
 	t.Cleanup(func() {
 		_ = d.close()
@@ -101,7 +101,7 @@ func TestWorkspaceDeviceBounds(t *testing.T) {
 			t.Fatal(name)
 		}
 	}
-	f := pendingFrame(t, d, map[string]any{"action": "roots"})
+	f := pendingFrame(t, d, map[string]any{"action": "connect", "root": "@db/src.db"})
 	if _, errno := f.Write(make([]byte, workspaceRequest)); errno == 0 || p.held.Load() != 0 {
 		t.Fatal("oversized frame retained")
 	}
@@ -121,7 +121,7 @@ func TestWorkspaceDeviceBounds(t *testing.T) {
 func TestWorkspaceDeviceRevocation(t *testing.T) {
 	d, p := newDeviceProbe(t)
 	s := d.session
-	if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "src"}); err != nil {
+	if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"}); err != nil {
 		testutil.FailErr(t, "s.handle failed", err)
 	}
 	if _, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: "VALUES(1),(2),(3)"}); err != nil {
@@ -151,7 +151,7 @@ func TestWorkspaceDeviceRevocation(t *testing.T) {
 func TestWorkspaceDeviceStop(t *testing.T) {
 	d, p := newDeviceProbe(t)
 	s := d.session
-	if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "src"}); err != nil {
+	if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/src.db"}); err != nil {
 		testutil.FailErr(t, "s.handle failed", err)
 	}
 	f := pendingFrame(t, d, map[string]any{"action": "execute", "connection": s.connectionID, "sql": "select path from calls"})
