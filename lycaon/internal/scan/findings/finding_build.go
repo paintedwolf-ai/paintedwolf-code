@@ -146,7 +146,7 @@ func NormalizeVendorSeverity(severity string) api.FindingLevel {
 // An unknown or undeclared level reports as an error.
 func LevelToGuidanceSeverity(level api.FindingLevel) api.ScanGuidanceSeverity {
 	switch level {
-	case api.FindingLevelCritical, api.FindingLevelHigh, api.FindingLevelUnknown:
+	case api.FindingLevelCritical, api.FindingLevelHigh:
 		return api.ScanGuidanceSeverityError
 	case api.FindingLevelMedium:
 		return api.ScanGuidanceSeverityWarning
