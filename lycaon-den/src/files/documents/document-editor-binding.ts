@@ -3,6 +3,7 @@ import { editorHistory } from "../../components/source/editor/editor-history.ts"
 import { Annotation, Prec, Transaction, type ChangeSpec, type Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin, keymap } from "@codemirror/view";
 import type { DocumentReplica } from "./document-replica.ts";
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { modPressed, shortcutPlatform } from "../../shortcuts/platform.ts";
 import type { TauriPlatform } from "../../platform/runtime.ts";
 import { isImeComposition } from "../../platform/interaction/ime-composition.ts";
