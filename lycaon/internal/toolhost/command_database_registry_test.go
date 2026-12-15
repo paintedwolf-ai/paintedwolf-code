@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -54,6 +55,12 @@ func composedRegistry(t *testing.T, python bool) {
 	testdbseed.InsertProjectRootWithID(t, f.Database, testdbseed.DefaultProjectID, "peer", peer)
 	_, err := f.Database.ExecContext(ctx, "UPDATE project_roots SET variable=label WHERE project_id=? AND kind!='outside'", testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "assign project variables", err)
+	// Prompts put the primary first. Deliberately let attachment order differ
+	// so the binding must be matched by identity even in a fresh registry.
+	if !python {
+		_, err = f.Database.ExecContext(ctx, "UPDATE project_roots SET added_at='2001-01-01T00:00:00Z' WHERE project_id=? AND id='peer'", testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "place peer before primary", err)
+	}
 	_, err = f.Database.ExecContext(ctx, "UPDATE sessions SET scratch_name='abcdefghij' WHERE id=?", f.Session)
 	testutil.FailErr(t, "folder assignment", err)
 	session := sessionstore.NewSQL(f.Database).Sessions
@@ -311,21 +318,25 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 	}
 	listed, err := frame.Visible(ctx)
 	testutil.FailErr(t, "visible names", err)
-	if len(listed) != 2 || listed[0].RootID() != candidate.RootID || listed[0].Name != "root.db" {
+	primary, err := frame.Lookup("root.db")
+	testutil.FailErr(t, "primary identity", err)
+	other, err := frame.Lookup("peer.db")
+	testutil.FailErr(t, "peer identity", err)
+	if len(listed) != 2 || primary.RootID() != candidate.RootID || other.RootID() != "peer" || !slices.Contains(listed, primary) || !slices.Contains(listed, other) {
 		t.Fatal("listing drift", listed)
 	}
 	rawList, err := f.Call(t, ctx, `ls "$db"`)
 	testutil.FailErr(t, "list root entries", err)
 	var names command.ProgramOutcome
 	testutil.FailErr(t, "list names", json.Unmarshal([]byte(rawList), &names))
-	if names.Status != 0 || len(strings.Fields(names.Stdout)) != 2 || !strings.Contains(names.Stdout, listed[0].Name) {
+	if names.Status != 0 || !slices.Equal(strings.Fields(names.Stdout), []string{other.Name, primary.Name}) {
 		t.Fatalf("listing %s", rawList)
 	}
 	checkIdentity := func() {
 		t.Helper()
 		actual := latest.Host.Databases
-		current, err := actual.Lookup(listed[0].Name)
-		if err != nil || current != listed[0] || actual.Epoch() != candidate.RootGeneration || actual.Namespace() != candidate.Namespace {
+		current, err := actual.Lookup(primary.Name)
+		if err != nil || current != primary || actual.Epoch() != candidate.RootGeneration || actual.Namespace() != candidate.Namespace {
 			t.Fatalf("binding drift on %s: %#v %v", route, current, err)
 		}
 	}
@@ -379,7 +390,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 		}
 	}
 	checkIdentity()
-	t.Logf("hook trace route=%s epoch=%d root=%s name=%s read_program=%s writable=%v", route, frame.Epoch(), candidate.RootID, listed[0].Name, outcome.ProgramID, claim.Writable)
+	t.Logf("hook trace route=%s epoch=%d root=%s name=%s read_program=%s writable=%v", route, frame.Epoch(), candidate.RootID, primary.Name, outcome.ProgramID, claim.Writable)
 	if route == "readonly" {
 		testutil.FailErr(t, "nested cwd", os.Mkdir(filepath.Join(f.Dir, "nested"), 0700))
 		testutil.FailErr(t, "peer fact", os.WriteFile(filepath.Join(peer, "source.go"), []byte("package peer\nfunc Other() {}\n"), 0600))
@@ -390,7 +401,7 @@ func (j *databaseJourney) executeRoute(t *testing.T, ctx context.Context, sess *
 		if joined.Status != 0 || joined.Stdout != "source.go|Callee|Other\nsource.go|Caller|Other\n" {
 			t.Fatalf("cross-root facts: %+v", joined)
 		}
-		t.Logf("hook trace nested cwd primary=%s peer=%s rows=%q", listed[0].RootID(), listed[1].RootID(), joined.Stdout)
+		t.Logf("hook trace nested cwd primary=%s peer=%s rows=%q", primary.RootID(), other.RootID(), joined.Stdout)
 		raw, err = f.Call(t, ctx, "sqlite3 "+claim.Operand+" 'select sum(i) from saved'")
 		testutil.FailErr(t, "query saved data", err)
 		var read command.ProgramOutcome
