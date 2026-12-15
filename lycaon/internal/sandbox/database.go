@@ -25,25 +25,44 @@ func (b *Boundary) databaseCeiling(ctx context.Context, p ToolProfile) databaseC
 	}
 }
 
-// The invocation and live scope must agree, even when a worker inherited
-// a frozen profile. Neither can grant access lost by the other. Python is
-// an additional restriction independent of ordinary SQL availability.
-func (b *Boundary) databaseAuthority(ctx context.Context, session, profile string) databaseCeiling {
+// resolveProfiles compares the frozen actor with the current policy, even
+// when the prompt is being delivered by a different parent or worker.
+func (b *Boundary) resolveProfiles(ctx context.Context, session, profile string) (ToolProfile, *ToolProfile, bool) {
 	if b == nil {
-		return databaseCeiling{}
+		return ToolProfile{}, nil, false
 	}
 	snap, pinned := toolProfileSnapshotFromContext(ctx)
 	if pinned && (snap.boundary != b || snap.profile.ID != profile || snap.missing || snap.session != session) {
-		return databaseCeiling{}
+		return ToolProfile{}, nil, false
 	}
 	liveCtx := WithSessionID(withToolProfileSnapshot(ctx, toolProfileSnapshot{}), session)
 	p, ok := b.lookupProfile(liveCtx, profile)
 	if !ok {
+		return ToolProfile{}, nil, false
+	}
+	if pinned {
+		return p, &snap.profile, true
+	}
+	return p, nil, true
+}
+
+// PythonFolderAllowed is independent of SQL and never grants file access.
+func (b *Boundary) PythonFolderAllowed(ctx context.Context, session, profile string) bool {
+	live, frozen, ok := b.resolveProfiles(ctx, session, profile)
+	return ok && live.ToolAllowed("python") && (frozen == nil || frozen.ToolAllowed("python"))
+}
+
+// The invocation and live scope must agree, even when a worker inherited
+// a frozen profile. Neither can grant access lost by the other. Python is
+// an additional restriction independent of ordinary SQL availability.
+func (b *Boundary) databaseAuthority(ctx context.Context, session, profile string) databaseCeiling {
+	p, snapshot, ok := b.resolveProfiles(ctx, session, profile)
+	if !ok {
 		return databaseCeiling{}
 	}
-	live := b.databaseCeiling(liveCtx, p)
-	if pinned {
-		frozen := b.databaseCeiling(ctx, snap.profile)
+	live := b.databaseCeiling(ctx, p)
+	if snapshot != nil {
+		frozen := b.databaseCeiling(ctx, *snapshot)
 		if frozen.key != live.key || frozen.read != live.read || frozen.write != live.write {
 			return databaseCeiling{}
 		}
