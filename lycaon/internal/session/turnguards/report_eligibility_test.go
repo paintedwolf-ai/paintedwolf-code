@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -235,10 +236,8 @@ func TestCheckReportEligibility_AssignmentAdoptionUsesStructuredFacts(t *testing
 	}
 }
 
-func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
-	idleState := stubParentState{
-		reading: workeroutcomes.ParentReading{Known: true, Generation: 1},
-	}
+func failedVerificationFixture(t *testing.T) (progress.Row, *sessionverification.Service) {
+	t.Helper()
 	failedRow := progress.Row{
 		ID:    "p2",
 		State: progress.ProgressStatePending,
@@ -260,24 +259,9 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 			},
 		},
 	}
-	history := []api.Message{
-		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Run full gate"},
-	}
-	blockedDraft := guidance.CloseoutDraft{
-		Synthesis:    "Full gate failed.",
-		Verification: &verification.Assessment{Method: verification.Blocked, Reason: "Full gate exited 255"},
-	}
-	ordinaryDraft := guidance.CloseoutDraft{Synthesis: "All done."}
-	successDraft := guidance.CloseoutDraft{
-		Synthesis:    "All tests passed.",
-		Verification: &verification.Assessment{Method: verification.Project, Reason: "go test ./... passed"},
-	}
-	invalidBlockedDraft := guidance.CloseoutDraft{
-		Synthesis:    "Full gate failed.",
-		Verification: &verification.Assessment{Method: verification.Blocked},
-	}
 
 	db := testdbfixture.Open(t, "verification.db")
+	testdbseed.InsertSession(t, db, "coord-1", "proj-1")
 	rec := invocation.NewSQLRecorder(db).VerificationBindings()
 	_, err := rec.RecordVerificationSettlement(t.Context(), invocation.VerificationSettlement{
 		ProgramID:            "prog-full-fail-1",
@@ -297,9 +281,34 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 	})
 	testutil.FailErr(t, "record failed verification settlement", err)
 
-	currentRev, currentDigest := "rev-current", "digest-current"
 	verifSvc := sessionverification.New(nil, nil, nil, nil)
 	verifSvc.SetSettlementReader(rec)
+	return failedRow, verifSvc
+}
+
+func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
+	idleState := stubParentState{
+		reading: workeroutcomes.ParentReading{Known: true, Generation: 1},
+	}
+	failedRow, verifSvc := failedVerificationFixture(t)
+	history := []api.Message{
+		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Run full gate"},
+	}
+	blockedDraft := guidance.CloseoutDraft{
+		Synthesis:    "Full gate failed.",
+		Verification: &verification.Assessment{Method: verification.Blocked, Reason: "Full gate exited 255"},
+	}
+	ordinaryDraft := guidance.CloseoutDraft{Synthesis: "All done."}
+	successDraft := guidance.CloseoutDraft{
+		Synthesis:    "All tests passed.",
+		Verification: &verification.Assessment{Method: verification.Project, Reason: "go test ./... passed"},
+	}
+	invalidBlockedDraft := guidance.CloseoutDraft{
+		Synthesis:    "Full gate failed.",
+		Verification: &verification.Assessment{Method: verification.Blocked},
+	}
+
+	currentRev, currentDigest := "rev-current", "digest-current"
 	verifSvc.SetRevisionSource(func(context.Context, string) (string, string) {
 		return currentRev, currentDigest
 	})
