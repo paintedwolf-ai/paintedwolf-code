@@ -138,9 +138,11 @@ def _wait_session_idle(
     dump_state: Any,
     drain_followups: bool = False,
 ) -> None:
-    """Wait until zero prompt_submissions rows for session_id are queued/running/pending."""
+    """Wait until zero prompt_submissions rows for session_id are pending (queued/running)."""
+    from vocab_catalog import load_wire_enum_group
+
     guard = TimerGuard(timeout_s, phase=phase, verdict="incomplete", dump_state=dump_state)
-    active_statuses = {"queued", "running", "pending"}
+    active_statuses = load_wire_enum_group("PromptSubmissionStatus", "pending")
     drained = 0
     seen_req_ids: set[str] = set()
 

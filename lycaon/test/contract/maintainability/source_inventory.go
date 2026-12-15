@@ -219,10 +219,5 @@ func generatedOutputs(tree *workingTree) (map[string]bool, error) {
 			out["lycaon-den/src/api/event-payloads.generated.ts"] = true
 		}
 	}
-	if predicates, err := glob(tree, "docs/openapi/vocab/predicates/*.yaml"); err != nil {
-		return nil, err
-	} else if len(predicates) > 0 {
-		out["lycaon/pkg/api/predicates.generated.go"] = true
-	}
 	return out, nil
 }
