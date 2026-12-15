@@ -12,6 +12,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -764,7 +765,7 @@ func sameOptionalCondition(a, b *awaitstore.Condition) bool {
 
 func hasStandingTimer(conds []awaitstore.Condition) bool {
 	for _, c := range conds {
-		if c.Kind == "timer" {
+		if watchkind.Is(c.Kind, watchkind.IsScheduled) {
 			return true
 		}
 	}
