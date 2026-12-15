@@ -394,18 +394,82 @@ func TestEvaluateReportEligibility_ZeroInputsFailClosed(t *testing.T) {
 	}
 }
 
-func TestBatchFacts_UnidentifiedOutcomesStayDistinct(t *testing.T) {
+func TestBatchFacts_AssignmentIdentityAggregation(t *testing.T) {
 	t.Parallel()
-	partialMeta := batchWorkerSummary("", api.WorkerSummaryStatusPartial, workercompletion.WorkerCompletionReport{LegStatus: "partial"})
-	partialMeta.ChildSessionID = ""
-	completeMeta := batchWorkerSummary("", api.WorkerSummaryStatusComplete, workercompletion.WorkerCompletionReport{LegStatus: "complete"})
-	completeMeta.ChildSessionID = ""
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "verify all cards"},
-		{Role: api.MessageRoleAssistant, WorkerSummary: partialMeta},
-		{Role: api.MessageRoleAssistant, WorkerSummary: completeMeta},
-	}
-	if !workeroutcomes.OpenRepairSinceUserIntent(history, false) {
-		t.Fatal("distinct unidentified partial and complete summaries must not collapse onto the same key")
-	}
+
+	t.Run("unidentified_outcomes_stay_distinct", func(t *testing.T) {
+		t.Parallel()
+		partialMeta := batchWorkerSummary("", api.WorkerSummaryStatusPartial, workercompletion.WorkerCompletionReport{LegStatus: "partial"})
+		partialMeta.ChildSessionID = ""
+		completeMeta := batchWorkerSummary("", api.WorkerSummaryStatusComplete, workercompletion.WorkerCompletionReport{LegStatus: "complete"})
+		completeMeta.ChildSessionID = ""
+		history := []api.Message{
+			{Role: api.MessageRoleUser, Content: "verify all cards"},
+			{Role: api.MessageRoleAssistant, WorkerSummary: partialMeta},
+			{Role: api.MessageRoleAssistant, WorkerSummary: completeMeta},
+		}
+		if !workeroutcomes.OpenRepairSinceUserIntent(history, false) {
+			t.Fatal("distinct unidentified partial and complete summaries must not collapse onto the same key")
+		}
+	})
+
+	t.Run("worker_only_identity_supersedes_and_separates", func(t *testing.T) {
+		t.Parallel()
+		p1 := batchWorkerSummary("job-a", api.WorkerSummaryStatusPartial, workercompletion.WorkerCompletionReport{LegStatus: "partial"})
+		p1.ChildSessionID = ""
+		c1 := batchWorkerSummary("job-a", api.WorkerSummaryStatusComplete, workercompletion.WorkerCompletionReport{LegStatus: "complete"})
+		c1.ChildSessionID = ""
+		history := []api.Message{
+			{Role: api.MessageRoleUser, Content: "verify all cards"},
+			{Role: api.MessageRoleAssistant, WorkerSummary: p1},
+			{Role: api.MessageRoleAssistant, WorkerSummary: c1},
+		}
+		if workeroutcomes.OpenRepairSinceUserIntent(history, false) {
+			t.Fatal("later complete with same worker-only ID must supersede earlier partial")
+		}
+		cOther := batchWorkerSummary("job-b", api.WorkerSummaryStatusComplete, workercompletion.WorkerCompletionReport{LegStatus: "complete"})
+		cOther.ChildSessionID = ""
+		historyDistinct := []api.Message{
+			{Role: api.MessageRoleUser, Content: "verify all cards"},
+			{Role: api.MessageRoleAssistant, WorkerSummary: p1},
+			{Role: api.MessageRoleAssistant, WorkerSummary: cOther},
+		}
+		if !workeroutcomes.OpenRepairSinceUserIntent(historyDistinct, false) {
+			t.Fatal("distinct worker-only IDs must not supersede each other")
+		}
+	})
+
+	t.Run("malformed_envelope_uses_summary_identity_and_status", func(t *testing.T) {
+		t.Parallel()
+		malformedPartial := &api.WorkerSummaryMeta{
+			WorkerID:       "job-m1",
+			ChildSessionID: "child-m",
+			Status:         api.WorkerSummaryStatusPartial,
+			Envelope:       "not-a-valid-envelope",
+		}
+		malformedComplete := &api.WorkerSummaryMeta{
+			WorkerID:       "job-m2",
+			ChildSessionID: "child-m",
+			Status:         api.WorkerSummaryStatusComplete,
+			Envelope:       "not-a-valid-envelope",
+		}
+		historyPartial := []api.Message{
+			{Role: api.MessageRoleUser, Content: "verify all cards"},
+			{Role: api.MessageRoleAssistant, WorkerSummary: malformedPartial},
+		}
+		if !workeroutcomes.OpenRepairSinceUserIntent(historyPartial, false) {
+			t.Fatal("malformed envelope with partial status must still report open repair")
+		}
+		if workeroutcomes.OpenWorkerEnvelopeSince(historyPartial, 1) {
+			t.Fatal("malformed envelope must not be treated as an open resumable envelope")
+		}
+		historySuperseded := []api.Message{
+			{Role: api.MessageRoleUser, Content: "verify all cards"},
+			{Role: api.MessageRoleAssistant, WorkerSummary: malformedPartial},
+			{Role: api.MessageRoleAssistant, WorkerSummary: malformedComplete},
+		}
+		if workeroutcomes.OpenRepairSinceUserIntent(historySuperseded, false) {
+			t.Fatal("later complete summary with same child ID must supersede earlier malformed partial")
+		}
+	})
 }

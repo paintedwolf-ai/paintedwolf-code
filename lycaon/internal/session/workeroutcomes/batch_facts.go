@@ -48,10 +48,8 @@ func OpenRepairSinceUserIntent(history []api.Message, verifyRepair bool) bool {
 	}
 	since := api.UserIntentBoundary(history)
 	for _, entry := range latestWorkerSummariesSince(history, since) {
-		if entry.summary != nil {
-			if entry.summary.Status == api.WorkerSummaryStatusPartial || entry.summary.Status == api.WorkerSummaryStatusFailed {
-				return true
-			}
+		if entry.msg.WorkerSummary.Status == api.WorkerSummaryStatusPartial || entry.msg.WorkerSummary.Status == api.WorkerSummaryStatusFailed {
+			return true
 		}
 		if entry.hasEnvelope && surface.TerminalWorkerCompletionMessage(entry.msg) {
 			leg := EnvelopeLegStatus(entry.env)
@@ -99,16 +97,15 @@ func terminalEnvelopesLegCompleteSince(history []api.Message, sinceIdx int) bool
 }
 
 type latestWorkerEntry struct {
-	key         string
 	msg         api.Message
-	summary     *api.WorkerSummaryMeta
 	env         workercompletion.WorkerCompletionEnvelope
 	hasEnvelope bool
 }
 
 // latestWorkerSummariesSince folds the latest effective worker summary per
-// assignment (keyed by child session ID, falling back to job/worker ID) so a
-// later complete round supersedes an older partial round for the same worker.
+// assignment (keyed by child session ID, falling back to worker ID or message
+// index) so a later complete round supersedes an older partial round for the
+// same worker.
 func latestWorkerSummariesSince(history []api.Message, sinceIdx int) []latestWorkerEntry {
 	if sinceIdx < 0 {
 		sinceIdx = 0
@@ -121,11 +118,9 @@ func latestWorkerSummariesSince(history []api.Message, sinceIdx int) []latestWor
 			continue
 		}
 		env, hasEnv := ParseMessageWorkerEnvelope(msg)
-		key := assignmentKey(msg.WorkerSummary, env, i)
+		key := assignmentKey(msg.WorkerSummary, i)
 		entry := latestWorkerEntry{
-			key:         key,
 			msg:         msg,
-			summary:     msg.WorkerSummary,
 			env:         env,
 			hasEnvelope: hasEnv,
 		}
@@ -139,20 +134,12 @@ func latestWorkerSummariesSince(history []api.Message, sinceIdx int) []latestWor
 	return out
 }
 
-func assignmentKey(meta *api.WorkerSummaryMeta, env workercompletion.WorkerCompletionEnvelope, fallbackIdx int) string {
-	if meta != nil {
-		if id := strings.TrimSpace(meta.ChildSessionID); id != "" {
-			return "child:" + id
-		}
-		if id := strings.TrimSpace(meta.WorkerID); id != "" {
-			return "worker:" + id
-		}
-	}
-	if id := strings.TrimSpace(env.ChildSessionID); id != "" {
+func assignmentKey(meta *api.WorkerSummaryMeta, fallbackIdx int) string {
+	if id := strings.TrimSpace(meta.ChildSessionID); id != "" {
 		return "child:" + id
 	}
-	if id := strings.TrimSpace(env.JobID); id != "" {
-		return "job:" + id
+	if id := strings.TrimSpace(meta.WorkerID); id != "" {
+		return "worker:" + id
 	}
 	return "#" + strconv.Itoa(fallbackIdx)
 }
