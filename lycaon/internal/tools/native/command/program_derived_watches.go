@@ -50,6 +50,7 @@ func jobHandoff(ctx context.Context, supervisor *ProgramSupervisor, registrar De
 	job := ProgramBackgroundJob{Handle: handle}
 	if supervisor != nil && supervisor.Background != nil {
 		job.OutputPath, _ = supervisor.Background.OutputPathForHandle(tc.Identity.SessionID, handle)
+		job.ShellOutputPath = tools.ShellOutputPath(ctx, tc, job.OutputPath, "output.txt")
 	}
 	if registrar != nil {
 		if h, ok, err := registrar.HandoffCommand(context.WithoutCancel(ctx), tc, handle, 0); err == nil && ok {

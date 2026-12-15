@@ -1181,10 +1181,15 @@ func runRealPTYPreRemovalParity(
 		return res
 	}
 
-	ptyLeg := openPTY(legacyCtx, legacyTC)
+	shell := toolreach.Offered(append(legacyTC.Turn.TurnOfferedToolNames, "command")).WithPrograms(func(name string) bool { return name == "head" })
+	ptyLeg := openPTY(toolreach.WithRequest(legacyCtx, shell), legacyTC)
 	defer func() { _, _ = reg.Run(legacyCtx, terminal.CloseToolName, map[string]any{"id": ptyLeg.ID}, legacyTC) }()
 	ptyRec := openPTY(recallCtx, recallTC)
 	defer func() { _, _ = reg.Run(recallCtx, terminal.CloseToolName, map[string]any{"id": ptyRec.ID}, recallTC) }()
+
+	if ptyLeg.ShellOutputPath != `"$output/terminals/`+ptyLeg.ID+`/terminal.txt"` || ptyRec.ShellOutputPath != "" {
+		t.Fatalf("shell path with command %q, without %q", ptyLeg.ShellOutputPath, ptyRec.ShellOutputPath)
+	}
 
 	// Synchronize on live PTY publication and REQUIRE successful nonempty reads
 	// of terminal.txt + valid status.json containing READY BEFORE asserting

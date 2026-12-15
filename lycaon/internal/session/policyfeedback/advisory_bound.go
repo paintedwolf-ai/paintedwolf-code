@@ -532,14 +532,7 @@ func canReadOutputFile(reach toolreach.Request) bool {
 	if reach.Status("read") == toolreach.Callable || reach.Status("python") == toolreach.Callable {
 		return true
 	}
-	if reach.Status("command") == toolreach.Callable {
-		for _, prog := range []string{"cat", "head", "tail", "sed", "grep", "read", "python"} {
-			if reach.Program(prog) {
-				return true
-			}
-		}
-	}
-	return false
+	return reach.CommandReadsFiles()
 }
 
 func canRecallWindow(reach toolreach.Request) bool {
