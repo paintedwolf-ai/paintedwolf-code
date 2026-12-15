@@ -403,10 +403,10 @@ func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 	switch task.MergeStatus {
 	case WorkerMergeStatusPending, WorkerMergeStatusApplying, WorkerMergeStatusRebasing:
 		return true
-	case WorkerMergeStatusMerged, WorkerMergeStatusRejected, WorkerMergeStatusOrphaned, WorkerMergeStatusAborted:
+	case "", WorkerMergeStatusMerged, WorkerMergeStatusRejected, WorkerMergeStatusOrphaned, WorkerMergeStatusAborted:
 		return false
 	default:
-		return false
+		return true
 	}
 }
 

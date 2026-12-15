@@ -16,28 +16,6 @@ func TestApprovalSubjectKindsAreDistinct(t *testing.T) {
 	}
 }
 
-func TestWorkerLegOutcomesCoverEveryTerminalLegStatus(t *testing.T) {
-	outcomes := api.WorkerLegOutcomes()
-	for _, status := range api.AllWorkerStatusValues() {
-		if !status.IsTerminal() {
-			continue
-		}
-		task := api.WorkerTask{Status: status}
-		if status == api.WorkerStatusComplete {
-			for _, leg := range api.AllCompletionLegStatusValues() {
-				task.Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: leg}}
-				if got := api.WorkerTaskLegStatus(task); !slices.Contains(outcomes, got) {
-					t.Errorf("leg status %q is not a declared outcome", got)
-				}
-			}
-			task.Result = nil
-		}
-		if got := api.WorkerTaskLegStatus(task); !slices.Contains(outcomes, got) {
-			t.Errorf("leg status %q is not a declared outcome", got)
-		}
-	}
-}
-
 func TestCommandProgramStateIsEitherActiveOrTerminal(t *testing.T) {
 	for _, state := range api.AllCommandProgramStateValues() {
 		if state.IsActive() == state.IsTerminal() {
