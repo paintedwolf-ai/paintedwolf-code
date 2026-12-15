@@ -6,6 +6,7 @@ import type {
   ActionResultOutcome,
   ActivityKind,
   ActivityStatus,
+  AdvanceWhenGateMet,
   AdvisoryKind,
   AgentActivityKind,
   AgentIntentOperation,
@@ -30,6 +31,7 @@ import type {
   ApprovalSecretDestinationKind,
   ApprovalSecretOriginKind,
   ApprovalSubjectKind,
+  ApprovalTargetKind,
   ArtifactChangeOp,
   ArtifactReferenceKind,
   AttachmentKind,
@@ -43,6 +45,7 @@ import type {
   BriefingAttemptStatus,
   BriefingFailureKind,
   BriefingFailureStage,
+  BriefingTextForm,
   CLIOpenAction,
   CheckpointKind,
   CheckpointStatus,
@@ -77,6 +80,7 @@ import type {
   CostEstimateCoverage,
   CostScope,
   CoverageDisposition,
+  DetectionPackRejectCode,
   DraftStatus,
   EditorActionPreset,
   ElevatedAccessEffect,
@@ -85,6 +89,7 @@ import type {
   ExecutionTarget,
   ExtensionBlockedReason,
   ExtensionDiagnosticSeverity,
+  ExtensionInstallationScope,
   ExtensionMetaPackStatus,
   ExtensionPackKind,
   ExtensionPackageChangeKind,
@@ -110,6 +115,7 @@ import type {
   FindingLevel,
   FormatTool,
   FullPassMemberPhase,
+  HistoryStorageLaneId,
   HostCapability,
   HostContinuationFailure,
   HostResourceAccess,
@@ -120,6 +126,9 @@ import type {
   HostResourceLocalServiceTransport,
   HostResourcePromptMode,
   HostResourceStatus,
+  IndexWarmingSkipKind,
+  IndexWarmingTier,
+  IndexWarmingTrigger,
   InvocationStatus,
   LLMCallStatus,
   LLMRetryReason,
@@ -156,6 +165,7 @@ import type {
   NoticeScope,
   NoticeTier,
   OutlineKind,
+  PackageIdentityStatus,
   PersonRole,
   PoolSelection,
   PresenceAuthenticator,
@@ -169,6 +179,7 @@ import type {
   PromptReferenceKind,
   ProviderEndpointStyle,
   ProviderPickerGroup,
+  QueueMutateOp,
   RedactionKind,
   RedactionSource,
   RewindMode,
@@ -185,6 +196,7 @@ import type {
   SearchIssueReason,
   SearchReplaceHunkContext,
   SearchReplacePreviewState,
+  SearchReplaceSkipReason,
   SearchResultStatus,
   SearchScopeMode,
   SecretIgnoreStatus,
@@ -213,7 +225,10 @@ import type {
   SourceGitHistoryState,
   SourceHeadMatch,
   SourceIndexState,
+  SourceOperationPhase,
   SourceOperationState,
+  SourceReaderRowKind,
+  SourceRetainedComparison,
   SourceStepBriefingScopeKind,
   SourceSymbolKind,
   SourceTipState,
@@ -229,6 +244,7 @@ import type {
   SourceWindowGapReason,
   SourceWorkspaceKind,
   SpawnReason,
+  StandingWatchTargetKind,
   TaskScopeMode,
   ThinkingCapabilityState,
   ThinkingMode,
@@ -256,6 +272,7 @@ import type {
   WebSearchProvider,
   WorkerBlockerClass,
   WorkerDependencyState,
+  WorkerInstructOutcome,
   WorkerInstructionStatus,
   WorkerMergeStatus,
   WorkerMessageSenderRole,
@@ -334,6 +351,11 @@ export const ACTIVITY_STATUS = {
   ACTIVE: "active",
   DONE: "done",
 } as const satisfies Record<string, ActivityStatus>;
+
+export const ADVANCE_WHEN_GATE_MET = {
+  AUTO: "auto",
+  COORDINATOR: "coordinator",
+} as const satisfies Record<string, AdvanceWhenGateMet>;
 
 export const ADVISORY_KIND = {
   VULNERABILITY: "vulnerability",
@@ -893,6 +915,34 @@ export const APPROVAL_SUBJECT_KIND = {
   PACKAGE_SET: "package_set",
 } as const satisfies Record<string, ApprovalSubjectKind>;
 
+export const APPROVAL_TARGET_KIND = {
+  ACTION: "action",
+  ACTION_SET: "action_set",
+  TOOL: "tool",
+  HOST_RESOURCE: "host_resource",
+  PACKAGE: "package",
+  SOCKET: "socket",
+  DESTINATION: "destination",
+  DIRECT_IP: "direct_ip",
+  SECRET: "secret",
+  SECRET_RECIPIENT: "secret_recipient",
+  PROCESS_INVENTORY: "process_inventory",
+  PROCESS: "process",
+  PROCESS_CONTROL: "process_control",
+  CREDENTIAL_STORE: "credential_store",
+  HOST_EXECUTION: "host_execution",
+  LOCAL_PORT: "local_port",
+  LOCAL_LISTEN: "local_listen",
+  LOOPBACK_CONNECT: "loopback_connect",
+  PATH: "path",
+  READ_PATH: "read_path",
+  WRITE_ROOT: "write_root",
+  CREDENTIAL_FILE: "credential_file",
+  KEY_MATERIAL: "key_material",
+  CONTROL_PLANE_READ: "control_plane_read",
+  CONTROL_PLANE_WRITE: "control_plane_write",
+} as const satisfies Record<string, ApprovalTargetKind>;
+
 export const ARTIFACT_CHANGE_OP = {
   WRITTEN: "written",
   DELETED: "deleted",
@@ -947,6 +997,7 @@ export const BLUEPRINT_CARD_PHASE = {
   APPROVED: "approved",
   BUILDING: "building",
   REJECTED: "rejected",
+  UNKNOWN: "unknown",
 } as const satisfies Record<string, BlueprintCardPhase>;
 
 export const BLUEPRINT_STATUS = {
@@ -1001,6 +1052,16 @@ export const BRIEFING_FAILURE_STAGE = {
   GENERATION: "generation",
   PARSE: "parse",
 } as const satisfies Record<string, BriefingFailureStage>;
+
+export const BRIEFING_TEXT_FORM = {
+  PROSE: "prose",
+  LITERAL: "literal",
+  RECENT_RESULTS: "recent_results",
+  ACTION: "action",
+  RECEIPTS: "receipts",
+  CALL_RESULT: "call_result",
+  DIFFS: "diffs",
+} as const satisfies Record<string, BriefingTextForm>;
 
 export const CLI_OPEN_ACTION = {
   OPEN: "open",
@@ -1111,9 +1172,9 @@ export const COMPLETION_REPORT_ASK_EFFORT = {
 } as const satisfies Record<string, CompletionReportAskEffort>;
 
 export const COMPLETION_REPORT_DEFECT_CODE = {
-  REPORT_FENCE_UNREADABLE: "REPORT_FENCE_UNREADABLE",
-  REPORT_DOCUMENT_INVALID: "REPORT_DOCUMENT_INVALID",
   REPORT_CLAIM_UNREPORTED: "REPORT_CLAIM_UNREPORTED",
+  REPORT_DOCUMENT_INVALID: "REPORT_DOCUMENT_INVALID",
+  REPORT_FENCE_UNREADABLE: "REPORT_FENCE_UNREADABLE",
   REPORT_INVENTORY_UNACCOUNTED: "REPORT_INVENTORY_UNACCOUNTED",
 } as const satisfies Record<string, CompletionReportDefectCode>;
 
@@ -1255,9 +1316,18 @@ export const COVERAGE_DISPOSITION = {
   ESSENTIAL_OPEN: "essential_open",
 } as const satisfies Record<string, CoverageDisposition>;
 
+export const DETECTION_PACK_REJECT_CODE = {
+  PROJECT_UNKNOWN_ID: "project_unknown_id",
+  PROJECT_FIELDS_FORBIDDEN: "project_fields_forbidden",
+  PROJECT_UNREADABLE: "project_unreadable",
+  DUPLICATE_ID: "duplicate_id",
+  INVALID_ENTRY: "invalid_entry",
+} as const satisfies Record<string, DetectionPackRejectCode>;
+
 export const DRAFT_STATUS = {
   LIVE: "live",
   COMMITTED: "committed",
+  STEP: "step",
   WITHDRAWN: "withdrawn",
   REJECTED: "rejected",
 } as const satisfies Record<string, DraftStatus>;
@@ -1346,6 +1416,12 @@ export const EXTENSION_DIAGNOSTIC_SEVERITY = {
   WARNING: "warning",
   INFO: "info",
 } as const satisfies Record<string, ExtensionDiagnosticSeverity>;
+
+export const EXTENSION_INSTALLATION_SCOPE = {
+  STOCK: "stock",
+  DEVICE: "device",
+  TRANSITIVE: "transitive",
+} as const satisfies Record<string, ExtensionInstallationScope>;
 
 export const EXTENSION_META_PACK_STATUS = {
   COMPLETE: "complete",
@@ -1539,6 +1615,39 @@ export const FULL_PASS_MEMBER_PHASE = {
   NOT_STARTED: "not_started",
 } as const satisfies Record<string, FullPassMemberPhase>;
 
+export const HISTORY_STORAGE_LANE_ID = {
+  STORE_DB: "store.db",
+  STORE_DB_WAL: "store.db-wal",
+  STORE_DB_SHM: "store.db-shm",
+  STORE_DB_JOURNAL: "store.db-journal",
+  ARTIFACT_CLEANUP: "artifact_cleanup",
+  ATTACHMENTS: "attachments",
+  CHECKPOINT_CONTENT: "checkpoint_content",
+  SOURCE_CONTENT: "source_content",
+  MODEL_AND_EVIDENCE: "model_and_evidence",
+  RECORDINGS: "recordings",
+  ARTIFACTS: "artifacts",
+  DOCUMENT_OUTBOX: "document-outbox",
+  UPGRADE_RECOVERY: "upgrade-recovery",
+  WORKER_BRANCHES: "worker-branches",
+  SESSION_CHECKPOINTS: "session-checkpoints",
+  DRAFTS: "drafts",
+  WORKER_BASELINES: "worker-baselines",
+  RESTORE_RECOVERY: "restore_recovery",
+  WEB_INDEX: "web_index",
+  SOURCE_OBSERVATIONS: "source_observations",
+  SOURCE_CATALOG: "source_catalog",
+  FETCH_CACHE: "fetch_cache",
+  OSV_CACHE: "osv_cache",
+  MODELFEED: "modelfeed",
+  PRICING_CACHE: "pricing_cache",
+  BROWSER_CACHE: "browser_cache",
+  EXTENSION_CACHE: "extension_cache",
+  DEBUG_LOGS: "debug_logs",
+  SCAN_SCRATCH: "scan_scratch",
+  SESSION_SCRATCH: "session_scratch",
+} as const satisfies Record<string, HistoryStorageLaneId>;
+
 export const HOST_CAPABILITY = {
   SHARED_DEVICE: "shared_device",
 } as const satisfies Record<string, HostCapability>;
@@ -1597,6 +1706,31 @@ export const HOST_RESOURCE_STATUS = {
   UNAVAILABLE: "unavailable",
   UNKNOWN: "unknown",
 } as const satisfies Record<string, HostResourceStatus>;
+
+export const INDEX_WARMING_SKIP_KIND = {
+  DISCOVERY_BUSY: "discovery_busy",
+  HOURLY_SEED_CAP: "hourly_seed_cap",
+  SUMMARIZER_UNAVAILABLE: "summarizer_unavailable",
+  INTERACTIVE_SEARCH_ACTIVE: "interactive_search_active",
+  SEED_FAILURE: "seed_failure",
+} as const satisfies Record<string, IndexWarmingSkipKind>;
+
+export const INDEX_WARMING_TIER = {
+  CRAWL: "crawl",
+  SEED: "seed",
+  CRAWL_SEED: "crawl+seed",
+} as const satisfies Record<string, IndexWarmingTier>;
+
+export const INDEX_WARMING_TRIGGER = {
+  DECLARED_URL: "declared_url",
+  SEARCH: "search",
+  SEARCH_SEED: "search_seed",
+  FETCH: "fetch",
+  STACK_WARM: "stack_warm",
+  HISTORY_REWARM: "history_rewarm",
+  STARVED_REWARM: "starved_rewarm",
+  BOOTSTRAP: "bootstrap",
+} as const satisfies Record<string, IndexWarmingTrigger>;
 
 export const INVOCATION_STATUS = {
   RUNNING: "running",
@@ -1905,6 +2039,13 @@ export const OUTLINE_KIND = {
   LOG_DIGEST: "log_digest",
 } as const satisfies Record<string, OutlineKind>;
 
+export const PACKAGE_IDENTITY_STATUS = {
+  RESOLVED: "resolved",
+  NOT_FOUND: "not_found",
+  UNAVAILABLE: "unavailable",
+  UNSUPPORTED: "unsupported",
+} as const satisfies Record<string, PackageIdentityStatus>;
+
 export const PERSON_ROLE = {
   OWNER: "owner",
 } as const satisfies Record<string, PersonRole>;
@@ -1919,6 +2060,7 @@ export const PRESENCE_AUTHENTICATOR = {
   MACOS_USER_PRESENCE: "macos_user_presence",
   WINDOWS_USER_PRESENCE: "windows_user_presence",
   LINUX_USER_PRESENCE: "linux_user_presence",
+  LINUX_APP_PASSWORD: "linux_app_password",
 } as const satisfies Record<string, PresenceAuthenticator>;
 
 export const PREVIEW_EVENT_OP = {
@@ -1987,6 +2129,18 @@ export const PROVIDER_PICKER_GROUP = {
   CLOUD: "cloud",
   CUSTOM: "custom",
 } as const satisfies Record<string, ProviderPickerGroup>;
+
+export const QUEUE_MUTATE_OP = {
+  REORDER: "reorder",
+  LINK: "link",
+  UNLINK: "unlink",
+  REMOVE: "remove",
+  UPDATE: "update",
+  HOLD: "hold",
+  FIRE_NOW: "fire_now",
+  SEND: "send",
+  CANCEL_SEND: "cancel_send",
+} as const satisfies Record<string, QueueMutateOp>;
 
 export const REDACTION_KIND = {
   SECRET: "secret",
@@ -2110,6 +2264,16 @@ export const SEARCH_REPLACE_PREVIEW_STATE = {
   READY: "ready",
   LIMITED: "limited",
 } as const satisfies Record<string, SearchReplacePreviewState>;
+
+export const SEARCH_REPLACE_SKIP_REASON = {
+  SOURCE_PATH_DENIED: "source_path_denied",
+  SOURCE_BINARY: "source_binary",
+  SOURCE_TOO_LARGE: "source_too_large",
+  SOURCE_WRITE_CONFLICT: "source_write_conflict",
+  SOURCE_NOT_FOUND: "source_not_found",
+  SOURCE_WRITE_FAILED: "source_write_failed",
+  NO_HUNKS_SELECTED: "no_hunks_selected",
+} as const satisfies Record<string, SearchReplaceSkipReason>;
 
 export const SEARCH_RESULT_STATUS = {
   COMPLETE: "complete",
@@ -2312,6 +2476,17 @@ export const SOURCE_INDEX_STATE = {
   FAILED: "failed",
 } as const satisfies Record<string, SourceIndexState>;
 
+export const SOURCE_OPERATION_PHASE = {
+  PREPARING: "preparing",
+  PRESERVING: "preserving",
+  COPYING: "copying",
+  RESTORING: "restoring",
+  VERIFYING: "verifying",
+  APPLYING: "applying",
+  COMPLETED: "completed",
+  INTERRUPTED: "interrupted",
+} as const satisfies Record<string, SourceOperationPhase>;
+
 export const SOURCE_OPERATION_STATE = {
   QUEUED: "queued",
   RUNNING: "running",
@@ -2320,6 +2495,18 @@ export const SOURCE_OPERATION_STATE = {
   CANCELED: "canceled",
   INTERRUPTED: "interrupted",
 } as const satisfies Record<string, SourceOperationState>;
+
+export const SOURCE_READER_ROW_KIND = {
+  EQUAL: "equal",
+  INSERT: "insert",
+  DELETE: "delete",
+  GAP: "gap",
+} as const satisfies Record<string, SourceReaderRowKind>;
+
+export const SOURCE_RETAINED_COMPARISON = {
+  BEFORE: "before",
+  CURRENT: "current",
+} as const satisfies Record<string, SourceRetainedComparison>;
 
 export const SOURCE_STEP_BRIEFING_SCOPE_KIND = {
   FILE: "file",
@@ -2420,6 +2607,11 @@ export const SPAWN_REASON = {
   HUMAN_REQUEST: "human_request",
   CLOSEOUT: "closeout",
 } as const satisfies Record<string, SpawnReason>;
+
+export const STANDING_WATCH_TARGET_KIND = {
+  NEW_CHAT: "new_chat",
+  EXISTING_CHAT: "existing_chat",
+} as const satisfies Record<string, StandingWatchTargetKind>;
 
 export const TASK_SCOPE_MODE = {
   READ: "read",
@@ -2686,6 +2878,11 @@ export const WORKER_DEPENDENCY_STATE = {
   WAITING: "waiting",
   BLOCKED: "blocked",
 } as const satisfies Record<string, WorkerDependencyState>;
+
+export const WORKER_INSTRUCT_OUTCOME = {
+  QUEUED: "queued",
+  STARTED: "started",
+} as const satisfies Record<string, WorkerInstructOutcome>;
 
 export const WORKER_INSTRUCTION_STATUS = {
   APPLIED: "applied",
