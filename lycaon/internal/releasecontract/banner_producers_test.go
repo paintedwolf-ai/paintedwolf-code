@@ -70,7 +70,7 @@ func TestStableHintProducerAndSuccessorChanges(t *testing.T) {
 	check(t, shipped, newCode, "", "", "UNPUBLISHED_EVENT")
 	check(t, surviving, public, "", "", "SOURCE_EXTENDED")
 	check(t, "package document", public, "", "", "SOURCE_EXTENDED, SOURCE_FINISHED")
-	check(t, "package document\nfunc bad(", public, "", "", "parse banner producer")
+	check(t, "package document\nfunc bad(", public, "", "", "parse hint producer")
 	after := map[string]string{"SOURCE_FINISHED": "banner", "TRACKER_EMPTY": "guard:tracker"}
 	check(t, surviving, after, "", "", "SOURCE_EXTENDED was removed")
 	check(t, surviving, after, "", migration, "undeclared content contract")
@@ -148,7 +148,7 @@ func (r missingProducer) show(path string) ([]byte, error) {
 
 func TestBannerProducerReadFailureIsNotAnEmptyInventory(t *testing.T) {
 	tree := missingProducer{treeRelease{"lycaon/internal/tracker/emit.go": nil}}
-	err := checkBannerProducers(tree, map[string]codeSignature{"TRACKER_ENDED": {Emit: "banner"}})
+	err := checkHintProducers(tree, map[string]codeSignature{"TRACKER_ENDED": {Emit: "banner"}})
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("producer read failure = %v", err)
 	}
