@@ -34,6 +34,7 @@ type heldCallFile struct {
 	workspaceManifestProvider
 	entered, release chan struct{}
 	once             sync.Once
+	reads            atomic.Int64
 }
 
 func (g *heldCallFile) SnapshotManifest(ctx context.Context, root, view string) (navcapture.CaptureManifest, bool) {
@@ -41,6 +42,7 @@ func (g *heldCallFile) SnapshotManifest(ctx context.Context, root, view string) 
 	for i, file := range m.Files {
 		if file.Path == "calls.py" {
 			m.Files[i].ReadBytes = func(ctx context.Context) ([]byte, error) {
+				g.reads.Add(1)
 				g.once.Do(func() { close(g.entered) })
 				select {
 				case <-ctx.Done():
@@ -98,6 +100,7 @@ func checkBindingOrder(t *testing.T, first string) {
 	testutil.FailErr(t, "warm inventory", err)
 	_ = repomap.TagsFromBytes(t.Context(), "warm.py", []byte(before))
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: proj.ID}, Host: tools.InvocationHost{SessionOutputDir: f.OutputDir, SessionOutputViews: views}}
+	var delayed sourcenav.PendingNote
 	deliver := func(occurrence string) string {
 		ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
 			SessionID: sess.ID, ProjectID: proj.ID, CallerID: sess.ID, TurnID: occurrence, OccurrenceKey: occurrence, SessionOutputDir: f.OutputDir,
@@ -111,6 +114,14 @@ func checkBindingOrder(t *testing.T, first string) {
 		facts := guidance.ToolResultFacts{SourceNav: guidance.SourceNavObservation{InvocationID: occurrence, Writes: []guidance.SourceNavCommittedWrite{{
 			RootID: root.ID, ViewID: "primary", Path: "sample/a.py", BeforeRevision: "a0", AfterRevision: "a1", BeforeBytes: []byte(before), AfterBytes: []byte(source),
 		}}}}
+		if occurrence == "delayed" {
+			var ok bool
+			delayed, ok = svc.Prepare(ctx, sourcenav.EvaluateInput{SessionID: sess.ID, ProjectID: proj.ID, CallerID: sess.ID, TurnID: occurrence, SessionOutputDir: f.OutputDir, Observation: facts.SourceNav})
+			if !ok || delayed.Note.Pointer == "" || delayed.Note.CoverageComplete {
+				t.Fatalf("expected staged partial: %+v", delayed.Note)
+			}
+			return delayed.Note.Pointer
+		}
 		command, raw, policy := "cat update > sample/a.py", `{"status":0}`, sourcenav.PolicyWriteCalls
 		if occurrence == "area" {
 			command, policy = "cat sample/a.py", sourcenav.PolicyAreaContext
@@ -137,12 +148,22 @@ func checkBindingOrder(t *testing.T, first string) {
 		second = "write"
 	}
 	other := deliver(second)
+	staged := deliver("delayed")
 	// Settlement schedules an asynchronous subscription. Keep the tail
 	// blocked until both selectors are actually sharing this build.
 	testutil.WaitFor(t, "second selector to join", func() bool { return cat.Captures.Stats().BackgroundJoins == 1 })
 	release()
 	for _, ptr := range []string{pointer, other} {
 		assertBindingGeneration(t, waitBoundSelector(t, tc, ptr), first == "alias-only")
+	}
+	testutil.WaitFor(t, "shared build to release", func() bool { return cat.Captures.Stats().ActiveBuildBytes == 0 })
+	if staged == pointer || staged == other {
+		t.Fatalf("staged occurrence reused an in-flight generation %q", staged)
+	}
+	svc.Settle(delayed, true, true)
+	assertBindingGeneration(t, waitBoundSelector(t, tc, staged), first == "alias-only")
+	if reads := gate.reads.Load(); reads != 1 {
+		t.Fatalf("delayed settlement repeated disk reads: %d", reads)
 	}
 	assertBindingGeneration(t, waitBoundSelector(t, tc, deliver("warm")), first == "alias-only")
 	if first == "write" {

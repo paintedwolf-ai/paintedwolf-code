@@ -200,6 +200,9 @@ func (s *Service) followReach(d *reachDelivery) {
 		d.withdraw()
 		return
 	}
+	if d.request.BindCalls && d.replayPrepared(s.captures) {
+		return
+	}
 	d.request.MaxParseFiles = 0
 	d.request.ColdParseReserve = 0
 	prep := s.captures.StartPreparation(d.ctx, d.request)
@@ -281,4 +284,30 @@ func (d *reachDelivery) closePartial(ctx context.Context, reason string) {
 	d.list.bindings = nil
 	d.list.Result.Coverage.PartialReason = reason
 	d.view.Advance(ctx, FormatReachList(d.list))
+}
+
+// Settlement can lag behind completion of another occurrence. Reuse its
+// detached graph only while both the captures and the grant remain current.
+func (d *reachDelivery) replayPrepared(index *navcapture.CaptureIndex) bool {
+	result, p := index.ReplayPrepared(d.ctx, d.request)
+	if !d.current(index) || !d.list.mayDeliver(d.ctx, d.request.Manifest) {
+		d.withdraw()
+		return true
+	}
+	if p == nil || !extendsSelection(d.list.Result, result) {
+		return false
+	}
+	list := d.list
+	list.Result = result
+	list.bindCalls(d.ctx, p)
+	if !list.mayDeliver(d.ctx, d.request.Manifest) {
+		d.withdraw()
+		return true
+	}
+	d.list = list
+	d.view.Advance(d.ctx, FormatReachList(list))
+	if !d.current(index) || !list.mayDeliver(d.ctx, d.request.Manifest) {
+		d.withdraw()
+	}
+	return true
 }

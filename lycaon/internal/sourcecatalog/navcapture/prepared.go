@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourceparse"
@@ -192,4 +193,31 @@ func (idx *CaptureIndex) ClearBindings(session string) {
 		b.invalidate()
 	}
 	idx.evictBindings(func(v *callSnapshot) bool { return v.session == session })
+}
+
+// ReplayPrepared covers the interval between initial publication and
+// settlement. An overlapping build may have finished and detached by then.
+// Replay only fully cached selections, under normal CPU admission.
+func (idx *CaptureIndex) ReplayPrepared(ctx context.Context, req ReachRequest) (ReachResult, *PreparedCalls) {
+	p := idx.PreparedCalls(ctx, req)
+	if p == nil {
+		return ReachResult{}, nil
+	}
+	release, err := idx.broker.Acquire(ctx, backgroundwork.Request{
+		Key: "nav-replay:" + snapshotBuildKey(req.Manifest, filekind.LanguageFamily(req.Language)), Lane: req.Manifest.ScopeID,
+		Priority: backgroundwork.PriorityProactive, Resources: []backgroundwork.Resource{backgroundwork.ResourceCPU},
+	})
+	if err != nil {
+		return ReachResult{}, nil
+	}
+	defer release()
+	if !p.ValidateCalls(ctx) {
+		return ReachResult{}, nil
+	}
+	req.cacheOnly, req.AllowPrefilter = true, false
+	result := idx.LookupReach(ctx, req)
+	if !result.Coverage.Complete || !p.ValidateCalls(ctx) {
+		return ReachResult{}, nil
+	}
+	return result, p
 }

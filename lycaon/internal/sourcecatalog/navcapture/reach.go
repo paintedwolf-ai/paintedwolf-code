@@ -61,6 +61,7 @@ type CaptureManifest struct {
 type ReachRequest struct {
 	// BindCalls requests background-only resolution for a delivered selection.
 	BindCalls      bool
+	cacheOnly      bool
 	Manifest       CaptureManifest
 	Language       string
 	TargetNames    []string
@@ -312,6 +313,11 @@ func (idx *CaptureIndex) scanReachManifest(
 			continue
 		}
 
+		if req.cacheOnly {
+			res.Coverage.PendingFiles++
+			partialReason = firstNonEmpty(partialReason, "indexing")
+			continue
+		}
 		// For capped foreground requests, defer up to MaxParseFiles cold misses
 		// until all available warm hits have been folded within the deadline.
 		if req.MaxParseFiles > 0 {
