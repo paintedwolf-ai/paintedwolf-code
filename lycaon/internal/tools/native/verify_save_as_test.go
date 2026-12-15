@@ -15,13 +15,18 @@ import (
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scratchexport"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -565,41 +570,171 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 		t.Fatalf("interrupted pending persistence must report running state + operation_completed=false without save_as_pending or host paths: %s", parkedFailRaw)
 	}
 
-	// 7. Actual background command_output delivery preserves bounded SaveAsResult
-	// across duplicate reads when a verify call continues as a background job!
+	// 7. Model-facing background delivery through registered recall job.output:
+	// confirm the real verify foreground-budget continuation trigger
+	// (toolcontract.ProgramInlineWait on the runtime clock), synchronize the
+	// running-to-settled transition deterministically via gate files, enforce
+	// real job.output view reach, and assert save_as_result is delivered in the
+	// nested recall record on settlement AND duplicate read.
+	bgClock := programtest.NewManualClock()
+	f.Runtime.Clock = bgClock
 	f.Runtime.Parking = nil
 	f.Runtime.ParkThreshold = 0
-	bgRaw, _, err := invokeVerify(map[string]any{
-		"command":         "sleep 1.5 && echo verify-bg-ok",
-		"timeout_seconds": 1,
-		"save_as":         "verify-bg.json",
-	})
-	testutil.FailErr(t, "VerifyTool.Run backgrounded", err)
-	var bgDoc command.RunningProgramResult
-	testutil.FailErr(t, "unmarshal backgrounded verify", json.Unmarshal([]byte(bgRaw), &bgDoc))
-	if bgDoc.Handle == "" {
-		t.Fatalf("expected background job handle, got: %s", bgRaw)
+
+	startedPath := filepath.Join(f.Dir, "verify-bg.started")
+	gatePath := filepath.Join(f.Dir, "verify-bg.gate")
+	type bgStartRes struct {
+		raw string
+		err error
 	}
-	// Poll command_output until background job exits, then verify SaveAsResult on
-	// first settled delivery AND duplicate read!
-	outTool := &command.CommandOutputTool{Registry: f.Runtime.Supervisor.Background}
-	var bgOut1 string
+	bgCh := make(chan bgStartRes, 1)
+	go func() {
+		raw, _, runErr := invokeVerify(map[string]any{
+			"command": "touch verify-bg.started && while [ ! -f verify-bg.gate ]; do sleep 0.02; done && echo verify-bg-ok",
+			"save_as": "verify-bg.json",
+		})
+		bgCh <- bgStartRes{raw: raw, err: runErr}
+	}()
+
+	// Wait deterministically for the verify process to start AND arm its
+	// foreground wait budget timer, then advance the manual clock past
+	// toolcontract.ProgramInlineWait to trigger background continuation.
+	startDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(startDeadline) {
+		_, statErr := os.Stat(startedPath)
+		if statErr == nil && bgClock.Pending() > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, statErr := os.Stat(startedPath); statErr != nil {
+		t.Fatalf("background verify command did not start: %v", statErr)
+	}
+	bgClock.Advance(toolcontract.ProgramInlineWait + time.Millisecond)
+
+	var bgStart bgStartRes
+	select {
+	case bgStart = <-bgCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for verify background continuation after advancing ProgramInlineWait")
+	}
+	testutil.FailErr(t, "VerifyTool.Run backgrounded", bgStart.err)
+	var bgDoc command.RunningProgramResult
+	testutil.FailErr(t, "unmarshal backgrounded verify", json.Unmarshal([]byte(bgStart.raw), &bgDoc))
+	if bgDoc.Handle == "" {
+		t.Fatalf("expected background job handle after ProgramInlineWait, got: %s", bgStart.raw)
+	}
+	if !strings.Contains(bgStart.raw, `"save_as_pending"`) {
+		t.Fatalf("expected save_as_pending on backgrounded verify start receipt, got: %s", bgStart.raw)
+	}
+
+	// Wire registered recall tool with real job.output view binding and turn reach
+	// (confirming retired standalone command_output is NOT registered).
+	recallReg := tools.NewDefaultRegistry()
+	recallSvc := recall.NewService(f.Database, "")
+	recallSvc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
+	recallSvc.SetRecordOperationGate(func(context.Context, recall.Caller, string, string, map[string]any) error {
+		return nil
+	})
+	testutil.FailErr(t, "BindRecallDomainViews", native.BindRecallDomainViews(recallSvc, native.DomainViewBindings{
+		JobOutput: (&command.CommandOutputTool{Registry: f.Runtime.Supervisor.Background}).Run,
+	}))
+	testutil.FailErr(t, "RegisterRecallTool", native.RegisterRecallTool(recallReg, recallSvc))
+	if _, ok := recallReg.Definition("command_output"); ok {
+		t.Fatal("retired standalone command_output must not be registered")
+	}
+
+	offered := []string{"recall"}
+	plan := toolsurface.Compile(offered, nil)
+	makeRecallCtx := func(grants map[string]bool) (context.Context, tools.ToolContext) {
+		tc := tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID},
+			Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: f.Dir, IsPrimary: true}}},
+			Turn: tools.InvocationTurn{
+				TurnOfferedToolNames: offered,
+				TurnToolPlan:         plan,
+				RecallViewGrants:     grants,
+				TurnRootCount:        1,
+				TurnRootCountKnown:   true,
+			},
+		}
+		return toolreach.WithRequest(ctx, tools.TurnReach(tc)), tc
+	}
+	recallCtx, recallTC := makeRecallCtx(map[string]bool{"job.output": true})
+	deniedCtx, deniedTC := makeRecallCtx(nil)
+
+	jobOutputArgs := map[string]any{
+		"record": map[string]any{
+			"view":   "job.output",
+			"params": map[string]any{"handle": bgDoc.Handle, "cursor": "0"},
+		},
+	}
+
+	// View-reach negative control: without job.output grant, recall refuses.
+	if _, denyErr := recallReg.Run(deniedCtx, recall.ToolName, jobOutputArgs, deniedTC); toolrejection.AsToolReject(denyErr) == nil {
+		t.Fatalf("expected structured refusal when job.output view is not granted, got %v", denyErr)
+	}
+
+	decodeJobOutputRecord := func(raw string) map[string]any {
+		t.Helper()
+		var wrap recall.Result
+		testutil.FailErr(t, "unmarshal recall.Result", json.Unmarshal([]byte(raw), &wrap))
+		if wrap.Record == nil || wrap.Record.View != "job.output" || wrap.Record.Status != "ok" {
+			t.Fatalf("unexpected recall record envelope: %s", raw)
+		}
+		data, ok := wrap.Record.Data.(map[string]any)
+		if !ok {
+			t.Fatalf("recall job.output data type = %T, want map[string]any", wrap.Record.Data)
+		}
+		return data
+	}
+
+	// While gate is closed, recall job.output reports running=true with no save_as_result.
+	rawRunning, err := recallReg.Run(recallCtx, recall.ToolName, jobOutputArgs, recallTC)
+	testutil.FailErr(t, "recall job.output while running", err)
+	runningData := decodeJobOutputRecord(rawRunning)
+	if running, _ := runningData["running"].(bool); !running {
+		t.Fatalf("expected running=true before releasing gate, got: %s", rawRunning)
+	}
+	if _, hasEarlySave := runningData["save_as_result"]; hasEarlySave {
+		t.Fatalf("unexpected save_as_result before background job settled: %s", rawRunning)
+	}
+
+	// Release gate so the background verify job completes deterministically, then
+	// observe settlement through registered recall job.output (first AND duplicate read).
+	testutil.FailErr(t, "write release gate", os.WriteFile(gatePath, []byte("go\n"), 0o600))
+	var settledData1 map[string]any
+	var rawSettled1 string
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		rawOut, outErr := f.Invoke(t, ctx, "command_output", map[string]any{"handle": bgDoc.Handle}, outTool.Run)
-		testutil.FailErr(t, "command_output poll", outErr)
-		if strings.Contains(rawOut, `"running":false`) {
-			bgOut1 = rawOut
+		rawOut, outErr := recallReg.Run(recallCtx, recall.ToolName, jobOutputArgs, recallTC)
+		testutil.FailErr(t, "recall job.output poll", outErr)
+		data := decodeJobOutputRecord(rawOut)
+		if running, _ := data["running"].(bool); !running {
+			settledData1 = data
+			rawSettled1 = rawOut
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if !strings.Contains(bgOut1, `"save_as_result"`) || !strings.Contains(bgOut1, `"@scratch/verify-bg.json"`) {
-		t.Fatalf("actual background command_output delivery missing SaveAsResult: %s", bgOut1)
+	if settledData1 == nil {
+		t.Fatal("background verify job did not settle after releasing gate")
 	}
-	bgOut2, err := f.Invoke(t, ctx, "command_output", map[string]any{"handle": bgDoc.Handle}, outTool.Run)
-	testutil.FailErr(t, "duplicate command_output read", err)
-	if !strings.Contains(bgOut2, `"save_as_result"`) || !strings.Contains(bgOut2, `"@scratch/verify-bg.json"`) {
-		t.Fatalf("duplicate background command_output delivery lost SaveAsResult: %s", bgOut2)
+	saveRes1, _ := settledData1["save_as_result"].(string)
+	if !strings.Contains(saveRes1, `"@scratch/verify-bg.json"`) {
+		t.Fatalf("settled recall job.output nested record missing save_as_result: %s", rawSettled1)
+	}
+	rawSettled2, err := recallReg.Run(recallCtx, recall.ToolName, jobOutputArgs, recallTC)
+	testutil.FailErr(t, "duplicate recall job.output read", err)
+	settledData2 := decodeJobOutputRecord(rawSettled2)
+	saveRes2, _ := settledData2["save_as_result"].(string)
+	if saveRes2 != saveRes1 {
+		t.Fatalf("duplicate recall job.output read diverged:\nfirst:  %s\nsecond: %s", saveRes1, saveRes2)
+	}
+	savedBGBytes, err := os.ReadFile(filepath.Join(scratchDir, "verify-bg.json"))
+	testutil.FailErr(t, "read settled verify-bg.json", err)
+	if !json.Valid(savedBGBytes) || !strings.Contains(string(savedBGBytes), "verify-bg-ok") {
+		t.Fatalf("settled verify-bg.json invalid or missing output: %s", string(savedBGBytes))
 	}
 }
