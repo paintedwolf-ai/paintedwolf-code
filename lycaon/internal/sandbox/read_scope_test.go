@@ -163,3 +163,52 @@ func TestEffectiveScopeTokensAcrossBoundaries(t *testing.T) {
 		})
 	}
 }
+
+type reconcileWrites struct{ calls int }
+
+func (r *reconcileWrites) Allowed(sessionID, path string) bool {
+	r.calls++
+	return sessionID == "session" && path == "merge/file.go"
+}
+
+func TestCoordinatorScopeRequiresIndependentTurnPin(t *testing.T) {
+	root := t.TempDir()
+	profile := ToolProfile{ID: "coordinator", WriteGlobs: []string{"work/{self}/**", "work/{job}/**"}}
+	b := NewBoundary(Config{ProjectRootRequired: true}, []ToolProfile{profile})
+	for _, tc := range []struct {
+		name               string
+		tokens             ScopeTokens
+		pin                string
+		allowed, reconcile bool
+	}{
+		{"valid self", ScopeTokens{Self: "alice", Job: ".."}, "merge/**", true, true},
+		{"valid job", ScopeTokens{Self: "*", Job: "alice"}, "merge/**", true, true},
+		{"invalid rules", ScopeTokens{Self: "*", Job: ".."}, "merge/**", false, false},
+		{"narrow pin", ScopeTokens{Self: "alice"}, "work/**", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := new(reconcileWrites)
+			b.SetMergeReconcileAllowlister(r)
+			ctx := WithScopeTokens(WithSessionID(t.Context(), "session"), tc.tokens)
+			patterns, restricted := b.WriteScopeForProfile(ctx, profile.ID)
+			if !restricted || (tc.reconcile && (len(patterns) != 1 || patterns[0] != "work/alice/**")) || (!tc.reconcile && len(patterns) != 0) {
+				t.Fatalf("effective scope %v restricted %v", patterns, restricted)
+			}
+			for _, path := range []string{"work/alice/file.go", "work/bob/file.go"} {
+				permit := path == "work/alice/file.go" && tc.reconcile
+				if b.AssertReadGlobs(ctx, path, profile.ID) != nil {
+					t.Fatal("write scopes restricted unconfigured reads")
+				}
+				if (b.AssertWriteScope(ctx, root, path, profile.ID) == nil) != permit {
+					t.Fatalf("direct path %s, want allowed=%v", path, permit)
+				}
+			}
+			r.calls = 0
+			ctx = WithTurnWritePin(ctx, TurnWritePin{RootPath: root, Globs: []string{tc.pin}})
+			err := b.AssertWriteScope(ctx, root, "merge/file.go", profile.ID)
+			if (err == nil) != tc.allowed || (r.calls == 1) != tc.reconcile {
+				t.Fatalf("reconciliation calls %d, result %v", r.calls, err)
+			}
+		})
+	}
+}
