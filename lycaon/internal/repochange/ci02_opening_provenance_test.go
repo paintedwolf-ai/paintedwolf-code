@@ -43,11 +43,19 @@ func TestCI02OpeningReservationBlocksConcurrentBindersAndCapturesExactEpoch(t *t
 		t.Fatalf("credential coverage before reservation = %+v, want incomplete with zero Opened", cov)
 	}
 
-	secondStarted := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(releaseHook) })
+	t.Cleanup(releaseOnce)
+
+	waiterReached := make(chan<- chan struct{}, 8)
+	waitHook := func(ready <-chan struct{}) {
+		waiterReached <- ready
+	}
+	testOnWaitOpeningReservation.Store(&waitHook)
+	t.Cleanup(func() { testOnWaitOpeningReservation.Store(nil) })
+
 	secondDone := make(chan struct{})
 	go func() {
 		defer close(secondDone)
-		close(secondStarted)
 		reg.Ensure(t.Context(), root)
 	}()
 
@@ -56,7 +64,6 @@ func TestCI02OpeningReservationBlocksConcurrentBindersAndCapturesExactEpoch(t *t
 		credDone <- reg.RegisterCredentialRoot(t.Context(), root)
 	}()
 
-	resyncStarted := make(chan struct{})
 	resyncDone := make(chan struct{})
 	resyncEvent := make(chan Event, 4)
 	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
@@ -66,21 +73,38 @@ func TestCI02OpeningReservationBlocksConcurrentBindersAndCapturesExactEpoch(t *t
 	}))
 	go func() {
 		defer close(resyncDone)
-		close(resyncStarted)
 		reg.NotifyCoverageResync(t.Context(), root)
 	}()
 
-	testutil.AwaitClosed(t, "second Ensure started", secondStarted)
-	testutil.AwaitClosed(t, "NotifyCoverageResync started", resyncStarted)
+	// Confirm all three concurrent callers actually reached waitOpeningReservation
+	// with the same live openingReady channel before releasing the reservation.
+	var liveReady <-chan struct{}
+	for idx := range 3 {
+		select {
+		case ready := <-waiterReached:
+			if ready == nil {
+				t.Fatalf("caller %d reached waitOpeningReservation with nil channel", idx+1)
+			}
+			if liveReady == nil {
+				liveReady = ready
+			} else if ready != liveReady {
+				t.Fatalf("caller %d observed different openingReady channel", idx+1)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d of 3 concurrent callers reached waitOpeningReservation within hang guard", idx)
+		}
+	}
 	select {
 	case <-secondDone:
 		t.Fatal("concurrent Ensure returned before opening reservation completed")
 	case <-resyncDone:
 		t.Fatal("concurrent NotifyCoverageResync returned before opening reservation completed")
+	case <-credDone:
+		t.Fatal("concurrent RegisterCredentialRoot returned before opening reservation completed")
 	default:
 	}
 
-	close(releaseHook)
+	releaseOnce()
 	testutil.AwaitClosed(t, "first Ensure completed", firstDone)
 	testutil.AwaitClosed(t, "second Ensure completed", secondDone)
 	testutil.AwaitClosed(t, "NotifyCoverageResync completed", resyncDone)

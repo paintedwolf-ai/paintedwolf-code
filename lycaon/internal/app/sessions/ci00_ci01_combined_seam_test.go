@@ -311,11 +311,27 @@ func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
 	}))
 
 	credBefore := repochange.CurrentCredentialEpoch(root).Value
-	credEventCh := make(chan struct{}, 1)
+	credEventCh := make(chan repochange.Event, 1)
 	unregCredObs := repochange.RegisterCredentialObserver(func(_ context.Context, ev repochange.Event) {
-		if filepath.Clean(ev.ProjectDir) == filepath.Clean(root) {
+		if filepath.Clean(ev.ProjectDir) != filepath.Clean(root) || ev.WorktreeEpoch.Value <= credBefore {
+			return
+		}
+		matched := len(ev.Changes) == 0 && len(ev.Paths) == 0
+		for _, ch := range ev.Changes {
+			if filepath.ToSlash(ch.Path) == "build/.env" || ch.Path == "." {
+				matched = true
+				break
+			}
+		}
+		for _, p := range ev.Paths {
+			if filepath.ToSlash(p) == "build/.env" || p == "." {
+				matched = true
+				break
+			}
+		}
+		if matched {
 			select {
-			case credEventCh <- struct{}{}:
+			case credEventCh <- ev:
 			default:
 			}
 		}
@@ -327,7 +343,7 @@ func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
 	select {
 	case <-credEventCh:
 	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for native boundary rotation credential event")
+		t.Fatalf("timed out waiting for fresh native boundary rotation event on build/.env (credBefore=%d)", credBefore)
 	}
 	if repochange.CurrentCredentialEpoch(root).Value <= credBefore {
 		t.Fatalf("native boundary rotation did not advance credential epoch (remained %d)", credBefore)
