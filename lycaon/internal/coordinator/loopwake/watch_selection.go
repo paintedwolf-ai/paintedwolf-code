@@ -204,7 +204,12 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		if err != nil {
 			return "", err
 		}
-		receiptHandles := watch.MatchReceiptHandles(selResult.Matches)
+		var receiptHandles []string
+		if selResult.Winner.Kind == watch.ConditionWatchMatch {
+			receiptHandles = watch.WinnerMatchReceiptHandles(selResult.Winner.Report)
+		} else {
+			receiptHandles = watch.MatchReceiptHandles(selResult.Matches)
+		}
 		if len(receiptHandles) == 0 {
 			return string(out), nil
 		}
