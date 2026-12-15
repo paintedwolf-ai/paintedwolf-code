@@ -93,10 +93,7 @@ func replayProducerFacts(ctx context.Context, s *Store, reg Registration) error 
 
 func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, snap WorkerWatchStateSnapshot) error {
 	req := RegisterRequest{Owner: reg.Owner, Conditions: reg.Conditions, Cursors: reg.Cursors, Repeat: true}
-	facts, _, err := coordinatorSnapshotMatches(req, snap, true)
-	if err != nil {
-		return err
-	}
+	facts, _ := coordinatorSnapshotMatches(req, snap, true)
 	for _, fact := range facts {
 		var cursors map[string]string
 		if fact.Outcome == "needs_decision" {
@@ -107,23 +104,25 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 			return err
 		}
 	}
+	stateEvent := WorkerWatchEvent{
+		Kind:                     "state",
+		AllWorkersIdle:           snap.HasWorkerCycle && snap.AllWorkersIdle,
+		OverlayPromotePending:    snap.OverlayPromotePending,
+		WholeSetUnknown:          strings.TrimSpace(snap.WholeSetInterruptReason) == wholeSetInterruptUnknown,
+		WholeSetInterruptReason:  snap.WholeSetInterruptReason,
+		WholeSetInterruptHandles: snap.WholeSetInterruptHandles,
+		ParentGeneration:         snap.ParentGeneration,
+		HasParentGeneration:      snap.HasParentGeneration,
+	}
 	for i, cond := range reg.Conditions {
 		switch cond.Kind {
 		case "all_workers_idle":
-			matched, err := evaluateAllWorkersIdleEvent(s, ctx, reg, i, WorkerWatchEvent{
-				Kind:                     "state",
-				AllWorkersIdle:           snap.HasWorkerCycle && snap.AllWorkersIdle,
-				WholeSetUnknown:          strings.TrimSpace(snap.WholeSetInterruptReason) == wholeSetInterruptUnknown,
-				WholeSetInterruptReason:  snap.WholeSetInterruptReason,
-				WholeSetInterruptHandles: snap.WholeSetInterruptHandles,
-				ParentGeneration:         snap.ParentGeneration,
-				HasParentGeneration:      snap.HasParentGeneration,
-			})
+			matched, err := evaluateAllWorkersIdleEvent(s, ctx, reg, i, stateEvent)
 			if err != nil || (matched && !reg.Lifecycle.Repeat) {
 				return err
 			}
 		case "overlay_promote_pending":
-			if _, err := evaluateLevelCondition(s, ctx, reg, i, cond.Kind, snap.OverlayPromotePending); err != nil {
+			if _, err := evaluateLevelCondition(s, ctx, reg, i, cond.Kind, stateEvent.OverlayPromotePending); err != nil {
 				return err
 			}
 		}

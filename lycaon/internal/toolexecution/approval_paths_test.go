@@ -313,9 +313,9 @@ func TestPythonAwaitApprovalRejectsInvalidCWDAndScript(t *testing.T) {
 		// Braced variable, literal cwd + ./run.py, and root cwd + literal ./$app/run.py
 		// bind and reach approval with exact GuestPath values.
 		for _, tcOK := range []struct {
-			args        map[string]any
-			wantCWD     string
-			wantScript  string
+			args       map[string]any
+			wantCWD    string
+			wantScript string
 		}{
 			{
 				args:       map[string]any{"cwd": "${app}/pkg", "script": "${app}/pkg/run.py"},

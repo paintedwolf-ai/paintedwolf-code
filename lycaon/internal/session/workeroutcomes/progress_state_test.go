@@ -244,4 +244,13 @@ func TestCountsForSessionAndDeliveredIDsErrors(t *testing.T) {
 			t.Fatalf("counts after delivered IDs failure = %+v", got)
 		}
 	}
+
+	unknownState := workeroutcomes.NewState(workeroutcomes.StatePorts{
+		WorkerEnabled: true,
+		Workflows:     liveCountsBatch{"phase": batch.PhaseIntegrate, "seq": 9},
+	})
+	unknownCounts := unknownState.CountsForSession(t.Context(), sess)
+	if !unknownCounts.WorkerReadUnknown || unknownCounts.BatchPhase != batch.PhaseIntegrate || unknownCounts.BatchSeq != 9 {
+		t.Fatalf("CountsForSession on worker read failure = %+v, want WorkerReadUnknown=true with preserved batch facts", unknownCounts)
+	}
 }

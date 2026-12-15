@@ -126,11 +126,11 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 		}
 	}
 
-	matches, cursors, err := coordinatorSnapshotMatches(req, snap, false)
-	return matches, cursors, guard, err
+	matches, cursors := coordinatorSnapshotMatches(req, snap, false)
+	return matches, cursors, guard, nil
 }
 
-func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapshot, replay bool) ([]MatchInput, map[string]string, error) {
+func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapshot, replay bool) ([]MatchInput, map[string]string) {
 	var out []MatchInput
 	cursors := map[string]string{}
 	for altIdx, cond := range req.Conditions {
@@ -159,7 +159,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 					},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors
 				}
 			}
 		case "worker_failed":
@@ -190,7 +190,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 					},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors
 				}
 			}
 		case "next_worker_done":
@@ -226,7 +226,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 					},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors
 				}
 			}
 		case "all_workers_idle":
@@ -239,7 +239,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 				}
 				out = append(out, match)
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors
 				}
 			}
 		case "overlay_promote_pending":
@@ -256,7 +256,7 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 					Evidence:     map[string]any{"kind": "overlay_promote_pending"},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors
 				}
 			}
 		case "scan_done":
@@ -274,12 +274,12 @@ func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapsh
 					},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors
 				}
 			}
 		}
 	}
-	return out, cursors, nil
+	return out, cursors
 }
 
 // RecordWorkerDecisionOpened delivers an open worker decision to matching coordinator watches

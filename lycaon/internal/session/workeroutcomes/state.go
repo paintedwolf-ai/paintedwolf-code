@@ -376,7 +376,8 @@ func (m *State) WorkerCycleIdleByID(ctx context.Context, projectID, parentSessio
 	return ws.Satisfied, nil
 }
 
-func (m *State) applyWorkerReading(ctx context.Context, sess *api.Session, state *surface.ImplementSessionState, includeOverlayPaths bool) (ParentReading, error) {
+func (m *State) readWorkerSessionState(ctx context.Context, sess *api.Session, includeOverlayPaths bool) SessionReading {
+	state := surface.ImplementSessionState{}
 	reading := ParentReading{Known: true}
 	var readErr error
 	if m.workerEnabled || m.workers != nil || m.workerFacts.Records != nil {
@@ -391,7 +392,7 @@ func (m *State) applyWorkerReading(ctx context.Context, sess *api.Session, state
 			}
 			workerCycleLog.Warn("parent worker reading failed",
 				"session_id", sess.ID, "project_id", sess.ProjectID, "unknown_kind", kind, "err", readErr)
-			return reading, readErr
+			return SessionReading{State: state, Parent: reading, ParentErr: readErr}
 		}
 		state.WorkerGeneration = reading.Generation
 		work := reading.Work()
@@ -412,7 +413,7 @@ func (m *State) applyWorkerReading(ctx context.Context, sess *api.Session, state
 			ids := reading.DeliveredJobIDs()
 			state.DeliveredJobIDs = ids
 			state.WorkersDelivered = len(ids)
-			return reading, nil
+			return SessionReading{State: state, Parent: reading}
 		}
 	}
 	if m.deliveredIDs != nil {
@@ -429,7 +430,7 @@ func (m *State) applyWorkerReading(ctx context.Context, sess *api.Session, state
 			state.WorkersDelivered = n
 		}
 	}
-	return reading, readErr
+	return SessionReading{State: state, Parent: reading, ParentErr: readErr}
 }
 
 // ShouldNudge decides whether a terminal job wakes coordination.
@@ -520,8 +521,7 @@ func (m *State) CountsForSession(ctx context.Context, sess *api.Session) surface
 	if m == nil || sess == nil {
 		return surface.ImplementSessionState{}
 	}
-	state := surface.ImplementSessionState{}
-	m.applyWorkerReading(ctx, sess, &state, false)
+	state := m.readWorkerSessionState(ctx, sess, false).State
 	if m.workflows != nil {
 		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
 			b := batch.Read(vars)
@@ -549,8 +549,9 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 			ParentErr: err,
 		}
 	}
-	state := surface.ImplementSessionState{}
-	reading, readErr := m.applyWorkerReading(ctx, sess, &state, true)
+	workerReading := m.readWorkerSessionState(ctx, sess, true)
+	state := workerReading.State
+	reading, readErr := workerReading.Parent, workerReading.ParentErr
 	if m.workflows != nil {
 		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
 			b := batch.Read(vars)
