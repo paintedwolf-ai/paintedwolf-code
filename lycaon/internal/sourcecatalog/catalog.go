@@ -493,6 +493,11 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 		AdmitsCacheKey: req.AdmitsCacheKey,
 		Boundary:       policy.boundaryPath,
 		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
+			// A subtree catalog settles its own epoch. It cannot prove an
+			// advance of the attached root before observer delivery.
+			if root.watchRoot() != root.Path {
+				return nil, false
+			}
 			r, ok := c.openReadyIndex(openCtx, req.ProjectID, root)
 			if !ok || r == nil {
 				return nil, false
@@ -519,15 +524,28 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 			if curIdentity != capturedIdentity {
 				return declindex.WatchProof{}
 			}
-			cov := repochange.Coverage(root.watchRoot())
+			watchRoot := root.watchRoot()
+			cov := repochange.Coverage(watchRoot)
 			if !cov.Watching || !cov.Complete || cov.Faulted {
 				return declindex.WatchProof{}
 			}
 			epoch := repochange.CurrentEpoch(root.Path)
-			if epoch.BootID == "" || epoch.Value == 0 {
+			if epoch.BootID == "" || epoch.Value == 0 || cov.Opened.BootID != epoch.BootID || cov.Opened.Value == 0 {
 				return declindex.WatchProof{}
 			}
+			watchEpoch := epoch
+			if watchRoot != root.Path {
+				if c.isRootFenced(req.ProjectID, watchRoot) || !nestedDeclarationWatched(root) {
+					return declindex.WatchProof{}
+				}
+				watchEpoch = repochange.CurrentEpoch(watchRoot)
+				if watchEpoch.BootID != epoch.BootID || watchEpoch.Value == 0 {
+					return declindex.WatchProof{}
+				}
+			}
 			return declindex.WatchProof{
+				WatchRoot:      watchRoot,
+				WatchEpoch:     watchEpoch.Value,
 				BootID:         epoch.BootID,
 				Epoch:          epoch.Value,
 				Opened:         cov.Opened.Value,
@@ -542,6 +560,21 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 		RowBudget:        req.RowBudget,
 		BackgroundWarm:   req.backgroundWarm,
 	}
+}
+
+// A lexical child can resolve through a link outside the watch. Only
+// accept the directory at the same relative path under the physical root.
+func nestedDeclarationWatched(root Root) bool {
+	rel, err := filepath.Rel(root.Within, root.Path)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) || !repochange.DirWatched(root.Within, filepath.ToSlash(rel)) {
+		return false
+	}
+	parent, err := filepath.EvalSymlinks(root.Within)
+	if err != nil {
+		return false
+	}
+	child, err := filepath.EvalSymlinks(root.Path)
+	return err == nil && child == filepath.Join(parent, rel)
 }
 
 // EnumerateDeclarations returns verified source declarations for req.Root.

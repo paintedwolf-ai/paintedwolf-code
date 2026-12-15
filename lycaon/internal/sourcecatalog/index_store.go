@@ -370,12 +370,14 @@ func (c *TreeStores) openReadyIndex(ctx context.Context, projectID string, root 
 	}
 
 	workcount.LockCounted(ctx, &s.mu)
+	// The store key omits Within. Never borrow a different attachment's watcher.
+	sameWatch := s.root.watchRoot() == root.watchRoot()
 	retired := s.retired || s.pins.drained
 	status := s.status
 	status.Instance = s.instance
 	status.Refreshing = s.refreshingLocked()
 	s.mu.Unlock()
-	if retired || status.State != StateReady || !status.Complete || c.isRootFenced(projectID, root.Path) {
+	if !sameWatch || retired || status.State != StateReady || !status.Complete || c.isRootFenced(projectID, root.Path) {
 		return nil, false
 	}
 
