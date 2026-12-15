@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestBundledApprovalReversibilityExhaustive(t *testing.T) {
@@ -234,7 +235,7 @@ func TestActivityEntryValidateChecksHeadlineTierRange(t *testing.T) {
 		When:  nativemanifest.ActivityAlways,
 		Group: "Reading files",
 		Label: "Read file",
-		Phase: nativemanifest.ActivityPhaseInspect,
+		Phase: api.CommandActivityPhaseInspect,
 	}
 	for _, tier := range []int{0, 1, 2} {
 		entry := base

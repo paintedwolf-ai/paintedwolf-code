@@ -18,11 +18,28 @@ import (
 type activityRule struct {
 	role, group, label, subject string
 	phase                       api.CommandActivityPhase
+	headlineTier                int
 	process                     bool
 }
 
 func ruleOf(entry nativemanifest.ActivityEntry) activityRule {
-	return activityRule{role: entry.RowRole(), group: entry.Group, label: entry.Label, phase: entry.Phase, subject: entry.Subject, process: entry.Process}
+	return activityRule{
+		role:         entry.RowRole(),
+		group:        entry.Group,
+		label:        entry.Label,
+		phase:        entry.Phase,
+		headlineTier: entry.HeadlineTier,
+		subject:      entry.Subject,
+		process:      entry.Process,
+	}
+}
+
+func defaultRunActivityRule() activityRule {
+	declared, err := loadActivityDeclarations()
+	if err != nil {
+		return activityRule{role: nativemanifest.ActivityRolePrimary, group: "Running commands", label: "Run command", phase: api.CommandActivityPhaseExecute}
+	}
+	return ruleOf(declared.defaults[nativemanifest.ActivityDefaultRun])
 }
 
 const (
