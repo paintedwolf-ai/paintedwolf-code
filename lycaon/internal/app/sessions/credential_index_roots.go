@@ -103,6 +103,10 @@ func sameCredentialRootDir(left, right string) bool {
 }
 
 func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) (bool, error) {
+	return i.projectCurrentAt(ctx, projectID, nil)
+}
+
+func (i *credentialIndex) projectCurrentAt(ctx context.Context, projectID string, targets map[*credentialRoot]credentialAwaitTarget) (bool, error) {
 	rows, err := i.files.queries.ListProjectRoots(ctx, projectID)
 	if err != nil {
 		return false, err
@@ -181,7 +185,15 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 		return false, nil
 	}
 	for _, root := range checkRoots {
-		if i.roots[root.key()] != root || root.withdrawn || !sameRootFSIdentity(root.fsIdentity, infos[root]) || !i.currentLocked(root, covs[root]) {
+		if i.roots[root.key()] != root || root.withdrawn || !sameRootFSIdentity(root.fsIdentity, infos[root]) {
+			return false, nil
+		}
+		if targets != nil {
+			target, ok := targets[root]
+			if !ok || !i.reachedTargetLocked(root, covs[root], target) {
+				return false, nil
+			}
+		} else if !i.currentLocked(root, covs[root]) {
 			return false, nil
 		}
 	}
