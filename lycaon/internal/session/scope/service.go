@@ -59,6 +59,10 @@ func (m *Service) Binding(ctx context.Context, sess *api.Session) (project.Bindi
 	if sess.IsWorkerChild() {
 		bindingSessionID = sessiontree.RootID(ctx, m.store, bindingSessionID)
 	}
+	return m.bindingFor(ctx, bindingSessionID)
+}
+
+func (m *Service) bindingFor(ctx context.Context, bindingSessionID string) (project.Binding, bool, error) {
 	row, ok, err := m.store.GetWorktreeBinding(ctx, bindingSessionID)
 	if err != nil {
 		return project.Binding{}, false, err

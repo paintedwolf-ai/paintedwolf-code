@@ -118,17 +118,15 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 func buildPythonFolderEnv(tc tools.ToolContext) map[string]string {
 	env := make(map[string]string, len(tc.Source.Roots)+2)
 	for _, root := range tc.Source.Roots {
-		if root.Outside || root.Path == "" || root.ID == "" || root.Variable == "" {
-			continue
-		}
-		if confine.PathObservationRestricted(root.Path) {
+		key := root.PythonVariable()
+		if key == "" {
 			continue
 		}
 		label := root.Label
 		if label == "" {
 			label = root.ID
 		}
-		env[root.Variable] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + label
+		env[key] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + label
 	}
 	if strings.TrimSpace(tc.Host.SessionScratchDir) != "" {
 		env[projectroot.VirtualScratchLabel] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + projectroot.VirtualScratchLabel

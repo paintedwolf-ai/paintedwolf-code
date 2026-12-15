@@ -173,7 +173,7 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, request commandprogra
 			}
 		}
 		if operand.Value != "-" {
-			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: operand.Value})
+			review.PathTargets = append(review.PathTargets, projectpaths.PhysicalTarget(operand, false))
 		}
 	}
 	for _, item := range bound.Items {
@@ -181,7 +181,7 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, request commandprogra
 			continue
 		}
 		for _, value := range item.Option.Values {
-			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: value.Value})
+			review.PathTargets = append(review.PathTargets, projectpaths.PhysicalTarget(value, false))
 		}
 	}
 	return Prepared{Operation: o.ops[command], Argv: bound, Review: review, owners: o, paths: paths, request: request, spec: spec, run: utilities[command], listings: listings}, nil

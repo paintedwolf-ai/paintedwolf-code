@@ -22,7 +22,7 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 	t.Setenv(configdir.EnvHarness, "0")
 	for _, candidate := range prompts.DatabaseTrials() {
 		t.Setenv(prompts.DatabaseTrialEnv, string(candidate))
-		if arm := prompts.DatabaseDiscoveryFor("unqualified", "any"); arm != prompts.DatabaseNames {
+		if arm := prompts.DatabaseDiscoveryFor("unqualified", "any"); arm != prompts.DatabaseIndex {
 			t.Fatal("unqualified route taught", arm)
 		}
 	}
@@ -209,7 +209,7 @@ func TestDatabaseClaimOrigins(t *testing.T) {
 		candidate := prompts.DatabaseCandidate{RootID: "id", RootGeneration: 1, Label: label, Variable: v, Python: true, Namespace: ns, Operand: operand, Basename: v + ".db", Writable: true, Profile: profile.ID, Discovery: prompts.DatabaseWorked}
 		input := map[string]any{"id": "id", "label": label, "variable": v, "database_root_generation": int64(1), "database_candidate": candidate}
 		got := prompts.DatabaseClaims(reader, []map[string]any{input})[0]
-		claim := prompts.DatabaseClaim{Operand: operand, Namespace: ns, Writable: true, Save: true, List: reader.CanReachProgram("ls"), Example: true}
+		claim := prompts.DatabaseClaim{Operand: operand, Namespace: ns, Writable: true, Save: true, Example: true}
 		claim.PythonOperand = prompts.PythonDatabase{Namespace: strconv.Quote(ns), Basename: strconv.Quote(v + ".db")}
 		want := map[string]any{"id": "id", "label": label, "variable": v, "database": claim}
 		if !reflect.DeepEqual(got, want) {

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -85,7 +86,7 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 	plan := toolsurface.Compile(offered, nil)
 	programs := toolreach.NewProgramTable(map[string]bool{"sqlite3": true}, map[string]map[string]bool{"sqlite3": {"query": true}})
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Freeze(offered, plan).WithProgramTable(programs))
-	reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 2, SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
+	reader, err := prompts.NewReader(prompts.HostFacts{PythonServices: toolcontract.PythonServices{Runtime: true}, Profiles: []sandbox.ToolProfile{profile}, RootCount: 2, SessionMode: string(sess.Mode)}, prompts.TurnProjection{ProfileID: "fixture", Plan: plan, Offered: plan.ImmediateNames()})
 	testutil.FailErr(t, "reader", err)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
@@ -170,11 +171,25 @@ with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
 		t.Fatalf("guest disagrees with command %+v", result)
 	}
 	verifyPythonCollision(t, f, run, ordinaryHelp.Stdout)
-	verifyPythonDrafts(t, f, run)
+	verifyPythonDrafts(t, f, run, renderedPythonFolder(t, renderPrompt()))
 	verifyPythonStandardLibrary(t, f, run)
 	verifyPythonGrammarMatrix(t, ctx, f, run)
 	verifyPythonImports(t, f, run, prompt, pointer)
 	verifyPythonOperands(t, f, run)
+	// Give the primary a label which collides with a sibling after normalization.
+	// Its Python expression must follow variable allocation, not the label or SQL operand.
+	before := renderedPythonFolder(t, renderPrompt())
+	label := "peer!"
+	_, err = project.NewSQLRegistry(f.Database).PatchRoot(ctx, sess.ProjectID, "root", project.PatchRootParams{Label: &label})
+	testutil.FailErr(t, "rename primary", err)
+	after := renderedPythonFolder(t, renderPrompt())
+	if before == after {
+		t.Fatal("guest retained the old key after collision")
+	}
+	renamed := run(map[string]any{"code": "import os, pathlib\nprint((pathlib.Path(" + after + ") / 'source.go').read_text())"})
+	if !strings.Contains(renamed.Stdout, "func Caller()") {
+		t.Fatal("renamed lookup missed source", renamed.Stdout)
+	}
 	profile.Tools["python"] = false
 	if prompt() != "" {
 		t.Fatal("revoked Python route remained visible")
@@ -254,7 +269,24 @@ func (d workspaceDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ so
 	return nil
 }
 
-func verifyPythonDrafts(t *testing.T, f *programtest.Fixture, run func(map[string]any) portablepython.ToolResponse) {
+func renderedPythonFolder(t *testing.T, text string) string {
+	t.Helper()
+	var key string
+	for i, segment := range strings.Split(text, "`") {
+		if i%2 == 1 && strings.HasPrefix(segment, "os.environ[") {
+			if key != "" {
+				t.Fatal("multiple guest folder examples")
+			}
+			key = segment
+		}
+	}
+	if key == "" {
+		t.Fatal("missing guest folder example")
+	}
+	return key
+}
+
+func verifyPythonDrafts(t *testing.T, f *programtest.Fixture, run func(map[string]any) portablepython.ToolResponse, folder string) {
 	t.Helper()
 	old := f.Configure
 	defer func() { f.Configure = old }()
@@ -279,6 +311,9 @@ func verifyPythonDrafts(t *testing.T, f *programtest.Fixture, run func(map[strin
 		}
 		guest := run(map[string]any{"code": `import os, sqlite3
 from pathlib import Path
+root=Path(` + folder + `)
+assert "func New` + name + `()" in (root / "new.go").read_text()
+assert "func ` + name + `()" in (root / "source.go").read_text()
 with sqlite3.connect(Path(os.environ["db"]) / "root.db") as db:
     for path,name in db.execute("SELECT path,name FROM definitions WHERE kind='function' ORDER BY path"):
         print(path,name,sep='|')

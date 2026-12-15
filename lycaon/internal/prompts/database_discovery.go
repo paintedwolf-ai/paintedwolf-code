@@ -15,6 +15,7 @@ const (
 	DatabaseTrialEnv                      = "PW_DATABASE_TRIAL"
 	DatabaseAbsent      DatabaseDiscovery = "absent"
 	DatabaseUndisclosed DatabaseDiscovery = "undisclosed"
+	DatabaseIndex       DatabaseDiscovery = "index"
 	DatabaseNames       DatabaseDiscovery = "names"
 	DatabasePurpose     DatabaseDiscovery = "purpose"
 	DatabaseWorked      DatabaseDiscovery = "worked"
@@ -49,5 +50,5 @@ func DatabaseDiscoveryFor(provider, model string) DatabaseDiscovery {
 			return choice
 		}
 	}
-	return DatabaseNames
+	return DatabaseIndex
 }

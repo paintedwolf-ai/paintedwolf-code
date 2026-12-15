@@ -26,8 +26,8 @@ func databases(t *testing.T, r *project.SQLRegistry, id string) *workspace.Area 
 	l, err := workspace.OpenLedger(ctx, db)
 	testutil.FailErr(t, "catalog", err)
 	scope := workspace.Scope{Project: id, Session: "session", Actor: "coordinator"}
-	reg := r.DatabaseRegistry(scope, func(context.Context, *project.Project, project.Root) (string, bool, bool, error) {
-		return "view", true, false, nil
+	reg := r.DatabaseRegistry(scope, func(context.Context, *project.Project) (project.DatabaseRootView, error) {
+		return func(project.Root) (string, bool, bool) { return "view", true, false }, nil
 	})
 	a, err := workspace.New(reg, l, scope)
 	testutil.FailErr(t, "area", err)
@@ -127,8 +127,8 @@ func TestDatabaseLifecycleSurvivesReadOnlyRestart(t *testing.T) {
 		scope := workspace.Scope{Project: p.ID, Session: "abcdefghij", Actor: "read-only"}
 		d := workspace.NewDirectory(dir, nil)
 		t.Cleanup(func() { _ = d.Close() })
-		frame, err := d.Capture(ctx, r.DatabaseRegistry(scope, func(context.Context, *project.Project, project.Root) (string, bool, bool, error) {
-			return "scope", true, true, nil
+		frame, err := d.Capture(ctx, r.DatabaseRegistry(scope, func(context.Context, *project.Project) (project.DatabaseRootView, error) {
+			return func(project.Root) (string, bool, bool) { return "scope", true, true }, nil
 		}), scope)
 		testutil.FailErr(t, "bind read-only", err)
 		if frame.Namespace() != "db_2" {
@@ -190,13 +190,46 @@ func TestDatabaseLifecycleSurvivesReadOnlyRestart(t *testing.T) {
 	scope := workspace.Scope{Project: p.ID, Session: "abcdefghij", Actor: "reader"}
 	d := workspace.NewDirectory(dir, nil)
 	defer d.Close()
-	if _, err := d.Capture(ctx, r.DatabaseRegistry(scope, func(context.Context, *project.Project, project.Root) (string, bool, bool, error) {
-		return "scope", true, true, nil
+	if _, err := d.Capture(ctx, r.DatabaseRegistry(scope, func(context.Context, *project.Project) (project.DatabaseRootView, error) {
+		return func(project.Root) (string, bool, bool) { return "scope", true, true }, nil
 	}), scope); err == nil {
 		t.Fatal("corruption allowed retarget")
 	}
 	testutil.FailErr(t, "remove session lifecycle metadata", r.ReleaseDatabaseNamespace(t.Context(), "abcdefghij"))
 	if countRows() != 0 {
 		t.Fatal("retired metadata retained")
+	}
+}
+
+func TestDatabaseInventoryChecksActorOncePerDelivery(t *testing.T) {
+	ctx := t.Context()
+	registry := project.NewSQLRegistry(testdbfixture.Open(t, "project.db"))
+	p, err := registry.Create(ctx, project.CreateParams{Roots: []project.AttachRootParams{{Path: t.TempDir(), Label: "src"}, {Path: t.TempDir(), Label: "lib"}}})
+	testutil.FailErr(t, "roots", err)
+	actors, paths, deliveries := 0, 0, 0
+	allowed := true
+	reg := registry.DatabaseRegistry(workspace.Scope{Project: p.ID, Session: "chat", Actor: "worker"}, func(context.Context, *project.Project) (project.DatabaseRootView, error) {
+		actors++
+		if !allowed {
+			return nil, workspace.ErrStale
+		}
+		return func(root project.Root) (string, bool, bool) { paths++; return root.ID, true, true }, nil
+	})
+	visit := func(inv workspace.Inventory) error {
+		deliveries++
+		if len(inv.Roots) != len(p.Roots) {
+			t.Fatal("incomplete inventory")
+		}
+		return nil
+	}
+	for i := 1; i <= 2; i++ {
+		testutil.FailErr(t, "delivery", reg.WithInventory(ctx, visit))
+		if actors != i || paths != i*len(p.Roots) || deliveries != i {
+			t.Fatalf("actors=%d roots=%d deliveries=%d", actors, paths, deliveries)
+		}
+	}
+	allowed = false
+	if err := reg.WithInventory(ctx, visit); !errors.Is(err, workspace.ErrStale) || actors != 3 || paths != 2*len(p.Roots) || deliveries != 2 {
+		t.Fatalf("revocation: %v actors=%d roots=%d deliveries=%d", err, actors, paths, deliveries)
 	}
 }

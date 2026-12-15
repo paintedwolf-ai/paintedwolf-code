@@ -2,13 +2,76 @@ package scope
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"maps"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// DatabaseWorkers resolves the assignment from the durable queue. Missing or
+// superseded child bindings must never fall back to a coordinator scope.
+type DatabaseWorkers interface {
+	DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, bool)
+}
+
+func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
+	if m != nil {
+		m.databaseViews.workers = workers
+	}
+}
+
+type databaseAssignment struct {
+	id      string
+	attempt int64
+	status  api.WorkerStatus
+	owner   string
+	mode    api.SessionMode
+}
+
+func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, bool) {
+	resolver, ok := m.store.(interface {
+		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
+	})
+	if !ok {
+		return databaseAssignment{}, false
+	}
+	root, err := resolver.ResolveEffectiveMode(ctx, sess.ID)
+	if err != nil {
+		return databaseAssignment{}, false
+	}
+	mode, err := root.WithModeIntent(nil)
+	if err != nil || sess.Mode != mode || (sess.RootSessionID != "" && sess.RootSessionID != root.RootSessionID) {
+		return databaseAssignment{}, false
+	}
+	assignment := databaseAssignment{owner: root.RootSessionID, mode: mode}
+	if !sess.IsWorkerChild() {
+		return assignment, root.RootSessionID == sess.ID
+	}
+	if m.databaseViews.workers == nil {
+		return databaseAssignment{}, false
+	}
+	id, attempt, status, ok := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
+	if !ok {
+		return databaseAssignment{}, false
+	}
+	if job := workercontext.Job(ctx); job != "" && job != id {
+		return databaseAssignment{}, false
+	}
+	parent, err := m.store.Get(ctx, root.RootSessionID)
+	if err != nil || parent == nil || parent.IsWorkerChild() || parent.Mode != mode || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
+		return databaseAssignment{}, false
+	}
+	assignment.id, assignment.attempt, assignment.status = id, attempt, status
+	return assignment, true
+}
+
+func (a databaseAssignment) bind(ctx context.Context, session, profile string) context.Context {
+	return sandbox.WithActorScope(ctx, session, profile, a.id)
+}
 
 type databasePythonCheck func(context.Context, *api.Session, []projectroot.RootRef, string, *sandbox.Boundary) bool
 
@@ -19,16 +82,26 @@ func (m *Service) BindDatabasePython(available func() bool, ready databasePython
 }
 
 func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile string, refs []projectroot.RootRef, rows []map[string]any, kick bool) {
-	f := m.DatabaseFrame(ctx, sess, profile)
+	byID := make(map[string]projectroot.RootRef, len(refs))
+	for _, ref := range refs {
+		byID[ref.ID] = ref
+	}
+	// Folder keys belong to the guest environment even without a SQL grant.
+	for _, row := range rows {
+		id, _ := row["id"].(string)
+		if ref, ok := byID[id]; ok {
+			prompts.BindPythonFolder(row, ref, profile, kick)
+		}
+	}
+	if m.databases == nil {
+		return
+	}
+	f, ctx := m.databaseFrame(ctx, sess, profile, nil)
 	if f == nil {
 		return
 	}
 	discovery := prompts.DatabaseDiscoveryFor(sess.ProviderID, sess.Model)
 	python := discovery == prompts.DatabaseWorked && m.databaseViews.python != nil && m.databaseViews.boundary.DatabasePythonAllowed(ctx, sess.ID, profile) && m.databaseViews.python(ctx, sess, refs, profile, m.databaseViews.boundary)
-	byID := make(map[string]projectroot.RootRef, len(refs))
-	for _, ref := range refs {
-		byID[ref.ID] = ref
-	}
 	for _, row := range rows {
 		id, _ := row["id"].(string)
 		ref, ok := byID[id]
@@ -40,7 +113,7 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 			continue
 		}
 		row["database_root_generation"] = f.Epoch()
-		row["database_candidate"] = prompts.DatabaseCandidate{Discovery: discovery, Profile: profile, Python: python, Basename: basename, Variable: ref.Variable, RootID: ref.ID, Label: ref.Label, Namespace: f.Namespace(), Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
+		row["database_candidate"] = prompts.DatabaseCandidate{Discovery: discovery, Profile: profile, Python: python && !ref.Outside, Basename: basename, Variable: ref.Variable, RootID: ref.ID, Label: ref.Label, Namespace: f.Namespace(), Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
 	}
 }
 
@@ -65,7 +138,7 @@ func (m *Service) projectDatabases(ctx context.Context, session, profile string,
 		next[i] = maps.Clone(row)
 		prompts.ClearDatabaseClaims(next[i])
 	}
-	if m == nil || profile == "" || len(next) == 0 || m.databases == nil || m.store == nil {
+	if m == nil || profile == "" || len(next) == 0 || m.store == nil {
 		return next
 	}
 	sess, err := m.store.Get(ctx, session)

@@ -562,8 +562,7 @@ func requireInstalledReadOnlyListing(t *testing.T, entry, out, want string) {
 	if entry == "python" {
 		var listing portablepython.ToolResponse
 		testutil.FailErr(t, "decode Python listing", json.Unmarshal([]byte(out), &listing))
-		stderr := strings.TrimPrefix(listing.Stderr, "Could not find platform dependent libraries <exec_prefix>\n")
-		if !listing.CleanCompletion || listing.ExitCode != 0 || listing.Stop != nil || stderr != "" || listing.Stdout != want {
+		if !listing.CleanCompletion || listing.ExitCode != 0 || listing.Stop != nil || listing.Stderr != "" || listing.Stdout != want {
 			t.Fatalf("read-only Python listing = %s, want clean completion with exactly %q", out, want)
 		}
 		return

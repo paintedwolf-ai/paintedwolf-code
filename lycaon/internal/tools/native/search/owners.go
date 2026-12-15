@@ -277,15 +277,13 @@ func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, 
 // expressions and find primaries are data, not filesystem authority.
 func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
-	add := func(path string, write bool) {
-		if path != "" && path != "-" {
-			targets = append(targets, commandprogram.PathTarget{Path: path, Write: write})
-		}
+	add := func(path commandprogram.Field, write bool) {
+		projectpaths.AddFileTarget(&targets, path, write)
 	}
 	for _, item := range bound.Items {
 		if item.Option != nil && item.Option.ValueRole == "path" {
 			for _, value := range item.Option.Values {
-				add(value.Value, false)
+				add(value, false)
 			}
 		}
 	}
@@ -299,12 +297,12 @@ func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarg
 			items = items[1:]
 		}
 		for len(items) > 0 && items[0].Operand != nil && !expressionWord(items[0].Operand.Value) {
-			add(items[0].Operand.Value, deletes)
+			add(*items[0].Operand, deletes)
 			items = items[1:]
 		}
 		return targets
 	}
-	operands := bound.Operands().Values()
+	operands := bound.Operands()
 	if bound.Command == "rg" {
 		if _, files := bound.Last("--files"); files {
 			for _, path := range operands {

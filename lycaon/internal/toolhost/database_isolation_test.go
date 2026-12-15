@@ -100,12 +100,16 @@ func protectSavedDatabase(t *testing.T, f *programtest.Fixture, dir string) func
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "refusal", json.Unmarshal([]byte(raw), &out))
 			verb := strings.Fields(source)[0]
-			want, executed := "COMMAND_OPERAND_INVALID", 1
+			want, status := "COMMAND_OPERAND_INVALID", 2
+			if verb == "printf" {
+				// The redirection fails during preflight.
+				status = 1
+			}
 			if verb == "sqlite3" {
-				want, executed = "COMMAND_DATABASE_STOPPED", 0
+				want = "COMMAND_DATABASE_STOPPED"
 			}
 			t.Logf("probe %d source=%s status=%d stop=%s executed=%d", i, verb, out.Status, out.StopCode, out.ExecutedChildren)
-			if out.Status != 2 || out.StopCode != want || out.ExecutedChildren != executed || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
+			if out.Status != status || out.StopCode != want || out.ExecutedChildren != 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
 				t.Fatalf("probe %d succeeded or used an unrelated refusal", i)
 			}
 			if launches() != prior {

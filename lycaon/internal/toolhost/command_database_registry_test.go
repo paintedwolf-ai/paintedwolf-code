@@ -181,6 +181,15 @@ func exerciseFreshAsk(t *testing.T, ctx context.Context, f *programtest.Fixture,
 		}
 	}
 	exerciseDatabaseRecovery(t, ctx, f)
+	// Scope identity separates saved investigations. Confirm token binding
+	// in this empty view before staging the independent write journey.
+	effective := sandbox.ToolProfile{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects(), ReadGlobs: []string{".", "{self}/**", "{job}/**", "source.go"}}
+	f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile { return []sandbox.ToolProfile{effective} })
+	defer f.Boundary.SetProfileSource(nil)
+	out := callComposedProgram(t, f, `sqlite3 "$db/root.db" "SELECT path FROM files WHERE lang='go'"`)
+	if out.Status != 0 || out.CompletedEffects != 0 || out.Stdout != "source.go\n" {
+		t.Fatalf("templated read scope: %+v", out)
+	}
 	if state := f.Executions(t); state["command"] != "" || state["sqlite3"] == "" {
 		t.Fatalf("owner receipts: %v", state)
 	}
@@ -214,6 +223,15 @@ func (j *databaseJourney) routes(t *testing.T, ctx context.Context, configure fu
 		}
 		j.lastRows, j.lastExample = rows, example
 		j.executeRoute(t, ctx, current, rows, claim, example, route, i > 0)
+		if route == "ask" || route == "agent" {
+			t.Setenv(prompts.DatabaseTrialEnv, "")
+			_, binding, discovery := j.render(t, ctx, current, engine, route, prompts.DatabaseIndex, &effective)
+			out := callComposedProgram(t, f, discovery)
+			if !binding.Index || binding.Operand != claim.Operand || out.Status != 0 || out.CompletedEffects != 0 ||
+				!strings.Contains(out.Stdout, "definitions") || !strings.Contains(out.Stdout, "calls") {
+				t.Fatalf("%s: index discovery failed %+v %+v", route, binding, out)
+			}
+		}
 		if route == "ask" {
 			for _, variant := range []prompts.DatabaseDiscovery{prompts.DatabaseWithExample, prompts.DatabaseWithScope, prompts.DatabaseDirect} {
 				t.Setenv(prompts.DatabaseTrialEnv, string(variant))
@@ -300,7 +318,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 			example = segment
 		}
 	}
-	if !claim.Example || !strings.HasPrefix(example, "sqlite3 "+claim.Operand+" ") {
+	if !(claim.Example || claim.Index) || !strings.HasPrefix(example, "sqlite3 "+claim.Operand+" ") {
 		t.Fatalf("missing executable example for %s", route)
 	}
 

@@ -26,12 +26,12 @@ type investigationActor struct {
 	names []string
 }
 
-func (s *Lifecycle) investigationActor(ctx context.Context, sess *wire.Session, profile, root string, budget relation.Budget) (investigationActor, error) {
+func (s *Lifecycle) investigationActor(ctx context.Context, sess *wire.Session, profile, root string, budget relation.Budget, task *wire.WorkerTask) (investigationActor, error) {
 	var a investigationActor
 	if profile == "" || sess.Mode == wire.SessionModeAsk || sess.OwnerPersonID == "" {
 		return a, workspace.ErrUnavailable
 	}
-	a.frame = s.Sessions.Workspace.DatabaseFrame(ctx, sess, profile)
+	a.frame = s.Sessions.Workspace.InvestigationFrame(ctx, sess, profile, task)
 	if a.frame == nil {
 		return a, workspace.ErrUnavailable
 	}
@@ -39,8 +39,9 @@ func (s *Lifecycle) investigationActor(ctx context.Context, sess *wire.Session, 
 		if e.RootID() != root {
 			continue
 		}
-		// Resolve through write-capable broker without opening a writable lease.
-		in, err := a.frame.ReviewOperand(e, budget, true)
+		// Completed workers supply read-only sources. Check write capability
+		// on potential destinations without opening a writable lease.
+		in, err := a.frame.ReviewOperand(e, budget, task == nil || task.Status != wire.WorkerStatusComplete)
 		if err != nil {
 			return a, err
 		}
@@ -74,7 +75,7 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 	if err != nil {
 		return err
 	}
-	base, err := s.investigationActor(ctx, parent, profile, root, budget)
+	base, err := s.investigationActor(ctx, parent, profile, root, budget, nil)
 	if err != nil {
 		return err
 	}
@@ -90,7 +91,7 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 		if err != nil {
 			continue
 		}
-		actor, err := s.investigationActor(ctx, sess, workerProfile, root, budget)
+		actor, err := s.investigationActor(ctx, sess, workerProfile, root, budget, &task)
 		if err != nil {
 			continue
 		}

@@ -4,7 +4,7 @@
 
 {% if has_workspace_roots %}Programs start in the session folder; `pwd`, `$PWD` and `$OLDPWD` are absolute.
 Only attached folders are indexed; reviewed changes outside them appear in Files and Review.{% if profile_command_mutation != false %} {% if reviews_confined_writes == false %}Confined programs can write standard caches and package stores. Other outside writes use the configured approval policy.{% else %}Declared writes and redirects outside allowed folders are reviewed.{% endif %}{% endif %}
-{% endif %}{% include "partials/temporary-storage.md" %}{% if profile_command_mutation != false %}{% if profile_command_external_exec != false %}External programs run in a sandbox unless the person approves host access.{% if not command_external_hidden %} For a native-name collision, use `external -- NAME` or `external -- /path/to/NAME`.{% endif %}{% else %}Only native programs run on this surface; external programs are refused.{% endif %}{% else %}This read-only surface offers native utilities and pipelines for reading. File writes, redirects to files, and external programs are refused.{% endif %}
+{% endif %}{% include "partials/temporary-storage.md" %}{% if profile_command_mutation != false %}{% if profile_command_external_exec != false %}External programs run in a sandbox unless the person approves host access.{% if not command_external_hidden %} For a native-name collision, use `external -- NAME` or `external -- /path/to/NAME`.{% endif %}{% else %}Only native programs run on this surface; external programs are refused.{% endif %}{% else %}Read-only `command` allows native pipelines but no file writes.{% endif %}
 
 For long output, read the saved copy named in the result.
 

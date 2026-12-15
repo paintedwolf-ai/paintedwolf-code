@@ -9,10 +9,8 @@ import (
 
 func queryPathTargets(argv commandprogram.BoundArgv, paths *projectpaths.ProgramPaths) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
-	add := func(path string, write bool) {
-		if path != "" && path != "-" {
-			targets = append(targets, commandprogram.PathTarget{Path: path, Write: write})
-		}
+	add := func(path commandprogram.Field, write bool) {
+		projectpaths.AddFileTarget(&targets, path, write)
 	}
 	flag := func(key string) bool { _, ok := argv.Last(key); return ok }
 	for _, item := range argv.Items {
@@ -22,22 +20,25 @@ func queryPathTargets(argv commandprogram.BoundArgv, paths *projectpaths.Program
 		switch item.Option.ValueRole {
 		case "path":
 			for _, value := range item.Option.Values {
-				add(value.Value, false)
+				add(value, argv.Command == "jq-edit" && item.Option.Key == "--path")
 			}
 		case "name-path-pair":
 			if len(item.Option.Values) == 2 {
-				add(item.Option.Values[1].Value, false)
+				add(item.Option.Values[1], false)
 			}
 		}
 	}
-	operands := argv.Operands().Values()
+	if argv.Command == "jq-edit" {
+		return targets
+	}
+	operands := argv.Operands()
 	if argv.Command == "yq" && !pythonYqForm(argv) {
-		if len(operands) > 0 && (operands[0] == "eval" || operands[0] == "e" || operands[0] == "eval-all" || operands[0] == "ea") {
+		if len(operands) > 0 && (operands[0].Value == "eval" || operands[0].Value == "e" || operands[0].Value == "eval-all" || operands[0].Value == "ea") {
 			operands = operands[1:]
 		}
 		// Use the evaluator's file-versus-expression decision before projecting
 		// file operands. An expression never becomes a path approval target.
-		if _, explicit := argv.Last("--expression"); !explicit && len(operands) > 0 && operands[0] != "-" && !yqImplicitFile(context.Background(), paths, argv, operands[0]) {
+		if _, explicit := argv.Last("--expression"); !explicit && len(operands) > 0 && operands[0].Value != "-" && !yqImplicitFile(context.Background(), paths, argv, operands[0].Value) {
 			operands = operands[1:]
 		}
 		for _, path := range operands {
@@ -59,7 +60,7 @@ func queryPathTargets(argv commandprogram.BoundArgv, paths *projectpaths.Program
 			continue
 		}
 		if !positional {
-			add(item.Operand.Value, argv.Command == "yq" && flag("-i"))
+			add(*item.Operand, argv.Command == "yq" && flag("-i"))
 		}
 	}
 	return targets

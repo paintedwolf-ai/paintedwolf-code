@@ -7,12 +7,46 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
+
+// MissingDatabaseNamespace uses expansion provenance. An unset database
+// variable must not leave an absolute device path as its suffix.
+func MissingDatabaseNamespace(field commandprogram.Field) bool {
+	for _, missing := range field.UnsetExpansions() {
+		if workspace.NamespaceName(missing.Name) {
+			return true
+		}
+	}
+	return false
+}
+
+// PhysicalTarget preserves the originating field even when a data operand
+// expands to exactly the same string as an unrelated path operand.
+func PhysicalTarget(field commandprogram.Field, write bool) commandprogram.PathTarget {
+	return commandprogram.PathTarget{Path: field.Value, Write: write, Unresolved: MissingDatabaseNamespace(field)}
+}
+
+// AddFileTarget leaves empty and standard stream operands out of device
+// review. An unresolved path must still be rejected before any approval.
+func AddFileTarget(targets *[]commandprogram.PathTarget, field commandprogram.Field, write bool) {
+	target := PhysicalTarget(field, write)
+	if target.Unresolved || target.Path != "" && target.Path != "-" {
+		*targets = append(*targets, target)
+	}
+}
+
+func RequireDevicePath(paths *ProgramPaths, target commandprogram.PathTarget) error {
+	if target.Unresolved || DatabaseAddress(paths, target.Path) {
+		return invalidOperand(target.Path, "database operand is not a device path")
+	}
+	return nil
+}
 
 // DatabaseDir is an address in the command evaluator, never a host mount.
 func DatabaseDir(tc tools.ToolContext) string {

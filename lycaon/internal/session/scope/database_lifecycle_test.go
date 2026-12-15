@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type lifecycleInventory struct{ workspace.Inventory }
@@ -101,5 +103,71 @@ func TestDatabaseSessionAndHostLifetime(t *testing.T) {
 	testutil.FailErr(t, "read state", err)
 	if len(files) != 0 {
 		t.Fatalf("read-only lifecycle created %d entries", len(files))
+	}
+}
+
+type databaseAuthorityStore struct {
+	Store
+	root      api.Session
+	authority store.RootAuthority
+	err       error
+}
+
+func (s *databaseAuthorityStore) Get(_ context.Context, id string) (*api.Session, error) {
+	if id != s.root.ID {
+		return nil, store.ErrSessionNotFound
+	}
+	return &s.root, nil
+}
+func (s *databaseAuthorityStore) ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error) {
+	return s.authority, s.err
+}
+func (s *databaseAuthorityStore) DatabaseAssignment(context.Context, string, string, string) (string, int64, api.WorkerStatus, bool) {
+	return "job", 1, api.WorkerStatusRunning, true
+}
+
+func TestDatabaseAssignmentRequiresVerifiedRootAuthority(t *testing.T) {
+	worker := api.Session{ID: "worker", ProjectID: "project", ParentSessionID: "intermediate", OwnerPersonID: "owner", Mode: api.SessionModeAgent}
+	source := &databaseAuthorityStore{}
+	service := New(source)
+	service.BindDatabaseWorkers(source)
+	resolve := func() databaseAssignment {
+		t.Helper()
+		worker.Mode, worker.RootSessionID = source.root.Mode, source.root.ID
+		source.authority = store.RootAuthority{RootSessionID: source.root.ID, Mode: source.root.Mode}
+		got, ok := service.databaseAssignment(t.Context(), &worker)
+		if !ok || got.owner != source.root.ID || got.mode != source.root.Mode {
+			t.Fatalf("lost verified owner %+v", got)
+		}
+		return got
+	}
+	source.root = api.Session{ID: "root", ProjectID: "project", OwnerPersonID: "owner", Mode: api.SessionModeAsk}
+	first := resolve()
+	source.root.ID = "other"
+	if first == resolve() {
+		t.Fatal("root turnover retained the same assignment")
+	}
+	source.root.Mode = api.SessionModeAgent
+	last := resolve()
+	if first.mode == last.mode {
+		t.Fatal("root Ask ceiling did not change")
+	}
+	for _, change := range []func(*databaseAuthorityStore){
+		func(s *databaseAuthorityStore) { s.err = store.ErrSessionModeUnavailable },
+		func(s *databaseAuthorityStore) { s.authority.Mode = "" },
+		func(s *databaseAuthorityStore) { s.authority.Mode = "unknown" },
+		func(s *databaseAuthorityStore) { s.authority.RootSessionID = "" },
+		func(s *databaseAuthorityStore) { s.root.OwnerPersonID = "foreign" },
+		func(s *databaseAuthorityStore) { s.root.ProjectID = "other" },
+		func(s *databaseAuthorityStore) { s.root.ParentSessionID = "not-root" },
+		func(s *databaseAuthorityStore) { s.root.Mode = api.SessionModeAsk },
+	} {
+		invalid := *source
+		change(&invalid)
+		s := New(&invalid)
+		s.BindDatabaseWorkers(&invalid)
+		if _, ok := s.databaseAssignment(t.Context(), &worker); ok {
+			t.Fatal("inconsistent or unavailable root admitted")
+		}
 	}
 }

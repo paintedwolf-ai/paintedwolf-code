@@ -61,6 +61,7 @@ type WazeroRuntime struct {
 	meteredOnce         sync.Once
 	compiledMetered     wazero.CompiledModule
 	compiledMeteredErr  error
+	extensionMount      string
 	manifest            *ImageManifest
 	imageDir            string
 	scratchRoot         string
@@ -148,6 +149,7 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 		rt:                  rt,
 		wasmBytes:           append([]byte(nil), cfg.WasmBytes...),
 		compiled:            compiled,
+		extensionMount:      missingExtensionMount(cfg),
 		manifest:            cfg.Manifest,
 		imageDir:            cfg.ImageDir,
 		scratchRoot:         cfg.ScratchRoot,
@@ -402,7 +404,10 @@ func (r *WazeroRuntime) buildModuleConfig(
 	}
 	if r.imageDir != "" && r.manifest != nil {
 		if stdlibAbs, err := resolveInsideDir(r.imageDir, r.manifest.Interpreter.StdlibPath); err == nil {
-			fsCfg = fsCfg.WithReadOnlyDirMount(stdlibAbs, "/usr/local/lib")
+			fsCfg = fsCfg.WithReadOnlyDirMount(stdlibAbs, stdlibMount)
+			if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok && r.extensionMount != "" {
+				fsCfg = sysCfg.WithSysFSMount(extensionDirectory(), r.extensionMount)
+			}
 		}
 		if r.manifest.PackagesRoot != "" {
 			if pkgAbs, err := resolveInsideDir(r.imageDir, r.manifest.PackagesRoot); err == nil {

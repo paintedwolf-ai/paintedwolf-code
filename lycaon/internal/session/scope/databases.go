@@ -9,12 +9,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -55,28 +54,56 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 // DatabaseFrame shares the root session's spelling ledger. Workers have separate
 // saved investigations. A changed session or worktree cannot reuse a lease.
 func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) *workspace.Frame {
+	frame, _ := m.databaseFrame(ctx, sess, profile, nil)
+	return frame
+}
+
+// InvestigationFrame permits a reviewed transfer on exactly the selected
+// attempt. The ordinary execution and prompt paths exclude settled jobs.
+func (m *Service) InvestigationFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) *workspace.Frame {
+	frame, _ := m.databaseFrame(ctx, sess, profile, task)
+	return frame
+}
+
+// Project prompt capabilities through the same actor used to capture the
+// frame. The caller may be a parent session or an earlier queued kick.
+func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, context.Context) {
 	if m == nil || m.databases == nil || sess == nil || sess.ID == "" || sess.ProjectID == "" {
-		return nil
+		return nil, ctx
 	}
+	if prompts.DatabaseDiscoveryFor(sess.ProviderID, sess.Model) == prompts.DatabaseAbsent {
+		return nil, ctx
+	}
+	actor := sess.ID
+	if profile == "" {
+		profile = toolprofiles.DefaultToolProfileID
+	}
+	assignment, ok := m.databaseAssignment(ctx, sess)
+	if !ok {
+		return nil, ctx
+	}
+	if task != nil {
+		if task.ID == "" || task.ID != assignment.id || int64(task.Attempt) != assignment.attempt || task.Status != assignment.status || assignment.mode == api.SessionModeAsk {
+			return nil, ctx
+		}
+	} else if assignment.status == api.WorkerStatusComplete {
+		return nil, ctx
+	}
+	ctx = assignment.bind(ctx, actor, profile)
+	return m.captureDatabaseFrame(ctx, sess, profile, assignment), ctx
+}
+
+func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, profile string, assignment databaseAssignment) *workspace.Frame {
 	r, ok := m.projects.(*project.SQLRegistry)
 	if !ok || r == nil {
 		return nil
 	}
-	if prompts.DatabaseDiscoveryFor(sess.ProviderID, sess.Model) == prompts.DatabaseAbsent {
-		return nil
-	}
-	actor, owner := sess.ID, sess.ID
-	if profile == "" {
-		profile = orchestration.ProfileCoordinator
-	}
+	actor, owner := sess.ID, assignment.owner
 	policy, visible, writable := m.databaseViews.boundary.DatabaseAuthority(ctx, actor, profile)
 	if !visible {
 		return nil
 	}
-	mode, person, agent := sess.Mode, sess.OwnerPersonID, sess.AgentType
-	if sess.IsWorkerChild() {
-		owner = sessiontree.RootID(ctx, m.store, actor)
-	}
+	person, agent, parent := sess.OwnerPersonID, sess.AgentType, sess.ParentSessionID
 	name, err := m.databases.SessionName(ctx, owner)
 	if err != nil {
 		return nil
@@ -85,7 +112,7 @@ func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile 
 	if err != nil {
 		return nil
 	}
-	b, bound, err := m.Binding(ctx, sess)
+	b, bound, err := m.bindingFor(ctx, owner)
 	if err != nil {
 		return nil
 	}
@@ -103,38 +130,51 @@ func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile 
 		}
 	}
 	scope := workspace.Scope{Project: sess.ProjectID, Session: name, Principal: actor, Actor: fmt.Sprintf("%q/%q/%q/%q/%q", owner, actor, b.ID, person, policy)}
+	if assignment.id != "" {
+		scope.Actor += fmt.Sprintf("/%q/%d", assignment.id, assignment.attempt)
+	}
 	// Registry callbacks serialize access. A captured frame may lose a
 	// physical checkout but never regain it or follow a different directory.
 	roots := make(map[string]os.FileInfo)
-	reg := r.DatabaseRegistry(scope, func(ctx context.Context, p *project.Project, root project.Root) (string, bool, bool, error) {
+	reg := r.DatabaseRegistry(scope, func(ctx context.Context, p *project.Project) (project.DatabaseRootView, error) {
 		current, err := m.store.Get(ctx, actor)
 		if err != nil || current == nil || current.ProjectID != p.ID {
-			return "", false, false, workspace.ErrUnavailable
+			return nil, workspace.ErrUnavailable
 		}
-		now, ok, err := m.Binding(ctx, current)
+		active, found := m.databaseAssignment(ctx, current)
+		if !found || active != assignment || current.ParentSessionID != parent {
+			return nil, workspace.ErrStale
+		}
+		if caller := sandbox.ScopeTokensFromContext(ctx); sandbox.SessionIDFromContext(ctx) == actor && caller != (sandbox.ScopeTokens{}) && (caller.Self != profile || caller.Job != active.id) {
+			return nil, workspace.ErrStale
+		}
+		ctx = active.bind(ctx, actor, profile)
+		now, ok, err := m.bindingFor(ctx, owner)
 		if err != nil || ok != bound || now != b {
-			return "", false, false, workspace.ErrStale
+			return nil, workspace.ErrStale
 		}
-		path := root.Path
-		if bound {
-			path = checkout[root.ID]
-		}
-		var info os.FileInfo
-		if path != "" && root.Kind != project.RootKindOutside && !confine.PathObservationRestricted(root.Path) && !confine.PathObservationRestricted(path) {
-			if found, err := os.Lstat(path); err == nil && found.IsDir() {
-				info = found
-			}
-		}
-		if prior, seen := roots[root.ID]; seen && (prior == nil || info == nil || !os.SameFile(prior, info)) {
-			info = nil
-		}
-		roots[root.ID] = info
-		visible := info != nil
 		live, allowed, permit := m.databaseViews.boundary.DatabaseAuthority(ctx, actor, profile)
-		if !allowed || permit != writable || live != policy || current.Mode != mode || current.OwnerPersonID != person || current.AgentType != agent {
-			return "", false, false, workspace.ErrStale
+		if !allowed || permit != writable || live != policy || current.OwnerPersonID != person || current.AgentType != agent {
+			return nil, workspace.ErrStale
 		}
-		return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, current.Mode, current.Posture), visible, !writable || current.Mode == api.SessionModeAsk, nil
+		return func(root project.Root) (string, bool, bool) {
+			path := root.Path
+			if bound {
+				path = checkout[root.ID]
+			}
+			var info os.FileInfo
+			if path != "" && root.Kind != project.RootKindOutside && !confine.PathObservationRestricted(root.Path) && !confine.PathObservationRestricted(path) {
+				if found, err := os.Lstat(path); err == nil && found.IsDir() {
+					info = found
+				}
+			}
+			if prior, seen := roots[root.ID]; seen && (prior == nil || info == nil || !os.SameFile(prior, info)) {
+				info = nil
+			}
+			roots[root.ID] = info
+			visible := info != nil
+			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, active.mode, current.Posture), visible, !writable || active.mode == api.SessionModeAsk || active.status == api.WorkerStatusComplete
+		}, nil
 	})
 	d := m.databaseViews.get(owner, name, dir, m.databases)
 	if d == nil {
@@ -148,6 +188,7 @@ func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile 
 }
 
 type databaseViews struct {
+	workers  DatabaseWorkers
 	python   databasePythonCheck
 	boundary *sandbox.Boundary
 	mu       sync.Mutex

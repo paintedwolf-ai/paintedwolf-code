@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -172,6 +173,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 	if err != nil || f == nil || tc.Source.ReadOnly || tc.Source.AskMode {
 		return out, workspace.ErrUnavailable
 	}
+	ctx = tools.SandboxScopeContext(ctx, tc)
 	budget, err := databaseBudget()
 	if err != nil {
 		return out, err

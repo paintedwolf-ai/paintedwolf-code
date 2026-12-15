@@ -399,7 +399,7 @@ func TestRetiredEditFormsRejectedAndSourceCapturePreserved(t *testing.T) {
 	}
 	inv := h.invocation()
 	captured, err := h.publication().Capture(t.Context(), inv, commandprogram.SourceCaptureRequest{
-		Path:           "script.sh",
+		Path:           commandprogram.Field{Value: "script.sh"},
 		Representation: toolcontract.UTF8SourceBytes,
 	})
 	testutil.FailErr(t, "capture source script", err)

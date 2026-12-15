@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -69,6 +68,19 @@ func reachedRootID(tc tools.ToolContext, cwd projectpaths.Resolved) string {
 	return cwd.Root.ID
 }
 
+// Native owners may open files only after approval, but the approval
+// itself must never ask for a host grant on a session database. Check the
+// owner's typed paths before converting them to absolute device names.
+// Data such as grep patterns, SQL text and printf arguments is not a path.
+func checkPhysicalTargets(paths *projectpaths.ProgramPaths, targets []commandprogram.PathTarget) error {
+	for _, target := range targets {
+		if err := projectpaths.RequireDevicePath(paths, target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // DeviceOperand preserves ordinary SQLite's external identity and permissions.
 // Unsupported switches cannot turn a protected operand into an external argv.
 func (d *ProgramDispatcher) DeviceOperand(spec toolcontract.CommandSpecification, fields commandprogram.Fields) bool {
@@ -81,10 +93,8 @@ func (d *ProgramDispatcher) DeviceOperand(spec toolcontract.CommandSpecification
 
 func missingDatabaseNamespace(fields commandprogram.Fields) bool {
 	for _, word := range fields {
-		for _, missing := range word.UnsetExpansions() {
-			if workspace.NamespaceName(missing.Name) {
-				return true
-			}
+		if projectpaths.MissingDatabaseNamespace(word) {
+			return true
 		}
 	}
 	return false

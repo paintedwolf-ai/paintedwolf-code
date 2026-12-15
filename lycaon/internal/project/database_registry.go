@@ -10,7 +10,11 @@ import (
 
 // DatabaseView projects the caller's current worktree and permissions. Only
 // already admitted roots may be visible. Changes must advance authority.
-type DatabaseView func(context.Context, *Project, Root) (authority string, visible, readonly bool, err error)
+type DatabaseView func(context.Context, *Project) (DatabaseRootView, error)
+
+// DatabaseRootView may retain actor authority only for one inventory
+// projection. The next capture or guard must resolve that authority anew.
+type DatabaseRootView func(Root) (authority string, visible, readonly bool)
 
 type databaseRegistry struct {
 	registry *SQLRegistry
@@ -85,11 +89,15 @@ func (d *databaseRegistry) withProject(ctx context.Context, p *Project, fn func(
 	}
 	inv.Namespace = r.databaseNamespaces[p.ID][d.scope.Session]
 	inv.Changes = state.Changes
+	view, err := d.view(ctx, p)
+	if err != nil {
+		return err
+	}
+	if view == nil {
+		return workspace.ErrUnavailable
+	}
 	for _, root := range p.Roots {
-		auth, visible, ro, err := d.view(ctx, p, root)
-		if err != nil {
-			return err
-		}
+		auth, visible, ro := view(root)
 		if auth == "" {
 			return workspace.ErrUnavailable
 		}

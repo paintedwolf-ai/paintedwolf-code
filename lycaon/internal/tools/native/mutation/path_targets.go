@@ -4,28 +4,27 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // mutationPathTargets records the exact operands the mutation owners bind as
 // files. Member names, modes, templates and replacement text are not paths.
 func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
-	add := func(path string, write bool) {
-		if path != "" && path != "-" {
-			targets = append(targets, commandprogram.PathTarget{Path: path, Write: write})
-		}
+	add := func(path commandprogram.Field, write bool) {
+		projectpaths.AddFileTarget(&targets, path, write)
 	}
 	option := func(key string, write bool) {
 		for _, item := range argv.Items {
 			if item.Option != nil && item.Option.Key == key {
 				for _, value := range item.Option.Values {
-					add(value.Value, write)
+					add(value, write)
 				}
 			}
 		}
 	}
 	flag := func(key string) bool { _, ok := argv.Last(key); return ok }
-	operands := argv.Operands().Values()
+	operands := argv.Operands()
 	switch argv.Command {
 	case "rm", "rmdir", "mkdir", "tee":
 		for _, path := range operands {
@@ -34,6 +33,15 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 	case "mv":
 		for _, path := range operands {
 			add(path, true)
+		}
+	case "ln":
+		if len(operands) == 2 {
+			// Only relative-link computation reads the target. Plain -s
+			// stores target text even when the destination does not exist.
+			if flag("-r") {
+				add(operands[0], false)
+			}
+			add(operands[1], true)
 		}
 	case "cp":
 		for i, path := range operands {
@@ -62,7 +70,8 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 				dir = value.Values[0].Value
 			}
 			for _, path := range operands {
-				add(inDir(dir, path), false)
+				path.Value = inDir(dir, path.Value)
+				add(path, false)
 			}
 		}
 	case "patch":
@@ -75,15 +84,20 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 		for _, item := range argv.Items {
 			if item.Option != nil && item.Option.Key == "-i" {
 				for _, value := range item.Option.Values {
-					add(inDir(dir, value.Value), false)
+					value.Value = inDir(dir, value.Value)
+					add(value, false)
 				}
 			}
 		}
 		if len(operands) > 0 {
-			add(inDir(dir, operands[0]), !flag("--dry-run"))
+			path := operands[0]
+			path.Value = inDir(dir, path.Value)
+			add(path, !flag("--dry-run"))
 		}
 		if len(operands) > 1 {
-			add(inDir(dir, operands[1]), false)
+			path := operands[1]
+			path.Value = inDir(dir, path.Value)
+			add(path, false)
 		}
 	case "zip":
 		if len(operands) > 0 {
@@ -101,11 +115,11 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 		stream := argv.Command == "zcat" || flag("-c") || flag("-t") || flag("-l")
 		for _, path := range operands {
 			decompress := argv.Command == "gunzip" || flag("-d") || flag("-t")
-			if !stream && !decompress && strings.HasSuffix(path, ".gz") {
+			if !stream && !decompress && strings.HasSuffix(path.Value, ".gz") {
 				continue
 			}
 			if !stream && decompress {
-				if _, ok := gunzipOutput(path); !ok {
+				if _, ok := gunzipOutput(path.Value); !ok {
 					continue
 				}
 			}
@@ -113,15 +127,16 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 			if stream {
 				continue
 			}
-			output := path + ".gz"
+			output := path.Value + ".gz"
 			if decompress {
 				var ok bool
-				output, ok = gunzipOutput(path)
+				output, ok = gunzipOutput(path.Value)
 				if !ok {
 					continue
 				}
 			}
-			add(output, true)
+			path.Value = output
+			add(path, true)
 		}
 	}
 	return targets

@@ -33,6 +33,12 @@ func toolProfileSnapshotFromContext(ctx context.Context) (toolProfileSnapshot, b
 	return snapshot, ok
 }
 
+// WithActorScope binds the actor and both template inputs together. Database
+// leases use the same projection as an ordinary invocation.
+func WithActorScope(ctx context.Context, session, self, job string) context.Context {
+	return WithScopeTokens(WithSessionID(ctx, session), ScopeTokens{Self: self, Job: job})
+}
+
 // WithScopeTokens attaches scope template values for glob substitution at check time.
 func WithScopeTokens(ctx context.Context, tokens ScopeTokens) context.Context {
 	if ctx == nil {
