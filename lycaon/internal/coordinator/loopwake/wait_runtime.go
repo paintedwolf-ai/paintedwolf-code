@@ -60,10 +60,7 @@ const (
 	UserTurnSettled UserTurnContinuation = iota
 	// UserTurnContinues keeps the visible turn open.
 	UserTurnContinues
-	// UserTurnSettleOnQuiescence means the turn is otherwise eligible to settle
-	// idle, but a pending loop wake must drain first. If a real successor turn
-	// takes ownership, the successor governs settlement; if the loop goes
-	// quiescent instead, guarded deferred settlement completes.
+	// Recheck after pending wakes drain unless a successor takes ownership.
 	UserTurnSettleOnQuiescence
 )
 

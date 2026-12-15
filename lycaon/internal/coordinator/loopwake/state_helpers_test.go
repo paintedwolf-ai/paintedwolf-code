@@ -55,6 +55,6 @@ func waitLeaseOpenForTest(l *Waits, sessionID string) bool {
 	return strings.TrimSpace(st.activityID) != ""
 }
 func evaluateForTest(l *Admission, ctx context.Context, sessionID string, wake anchor.ID) (allow bool, busy bool) {
-	state, reason, _ := l.decision(ctx, sessionID)
+	state, reason, _ := l.decision(ctx, sessionID, dispatchWake)
 	return state == "" || reason == api.WakeReasonPromptActive, reason == api.WakeReasonPromptActive
 }
