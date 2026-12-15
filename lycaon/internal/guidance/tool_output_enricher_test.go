@@ -7,14 +7,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestEnricherPreservesGuardResultsAndRendersRaisedBannersOnce(t *testing.T) {
 	hints, err := LoadHintConfigStock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "load stock guidance for guard and banner delivery", err)
 	hints = hints.Clone()
 	banner := policycode.RepoMapEmpty
 	entry := hints.HintCodes[banner.String()]
