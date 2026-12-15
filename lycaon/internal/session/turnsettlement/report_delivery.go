@@ -24,7 +24,7 @@ func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks Re
 			ProgressVersion:  admitted.ProgressVersion,
 			ProgressRootID:   rootID,
 		}
-		return store.CommitReportIdle(ctx, sessions, sess.ID, admitted.RunID, guard, func(history []api.Message) (bool, error) {
+		return store.CommitReportIdle(ctx, sessions, sess.ID, admitted.RunID, guard, func(history []api.Message, phase string) (bool, error) {
 			for i := len(history) - 1; i >= 0; i-- {
 				msg := history[i]
 				if msg.Role != api.MessageRoleAssistant {
@@ -32,7 +32,7 @@ func (m *Service) BindReportDelivery(sessions store.SessionRepository, checks Re
 				}
 				if msg.ID != entry.closeoutID || msg.Kind != api.MessageKindCompletionReport ||
 					msg.DraftStatus != api.DraftStatusCommitted || msg.CompletionReport == nil ||
-					len(msg.CompletionReport.Defects) != 0 || msg.WorkflowRunID != admitted.RunID {
+					len(msg.CompletionReport.Defects) != 0 || msg.WorkflowRunID != admitted.RunID || msg.CompletionReport.Phase != phase {
 					return false, nil
 				}
 				current := checks.CheckReportEligibility(ctx, sess, history, msg.CompletionReport.SurfaceID, admitted.TurnTools)

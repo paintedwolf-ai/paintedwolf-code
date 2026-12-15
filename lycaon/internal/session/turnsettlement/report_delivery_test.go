@@ -2,115 +2,224 @@ package turnsettlement
 
 import (
 	"context"
+	"errors"
+	"math"
 	"slices"
 	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type deliveryCheck func([]api.Message, string, []string) *promptresult.EligibilityDisposition
+type deliveryGate struct {
+	noopWorkflowPolicy
+	err error
+}
 
-func (check deliveryCheck) CheckReportEligibility(_ context.Context, _ *api.Session, history []api.Message, surface string, tools []string) *promptresult.EligibilityDisposition {
-	return check(history, surface, tools)
+func (g deliveryGate) AssertSessionCompletion(context.Context, string) error {
+	return g.err
+}
+
+type deliveryFixture struct {
+	*quiescenceHarness
+	t          *testing.T
+	plan       *progress.SQLStore
+	run        db.WorkflowRuns
+	report     api.Message
+	closeout   string
+	generation int64
+	admitted   promptresult.EligibilityDisposition
+	candidate  promptresult.EligibilityDisposition
+	atCheck    func(*deliveryFixture)
+	rechecks   atomic.Int32
+	successors atomic.Int32
+}
+
+func (f *deliveryFixture) CheckReportEligibility(_ context.Context, _ *api.Session, history []api.Message, surface string, tools []string) *promptresult.EligibilityDisposition {
+	f.rechecks.Add(1)
+	if surface != f.report.CompletionReport.SurfaceID || !slices.Equal(tools, f.admitted.TurnTools) || len(history) == 0 || history[len(history)-1].ID != f.report.ID {
+		f.t.Error("lost delivery identity")
+	}
+	if f.atCheck != nil {
+		f.atCheck(f)
+	}
+	return &f.candidate
+}
+
+func (f *deliveryFixture) replaceProgress(spec progress.RowSpec) progress.Snapshot {
+	got, err := f.plan.Apply(f.t.Context(), f.sess.ID, progress.Mutation{Replace: []progress.RowSpec{spec}}, progress.ApplyOptions{})
+	if err != nil {
+		f.t.Errorf("update checklist: %v", err)
+	}
+	return got.Snapshot
+}
+
+func (f *deliveryFixture) advancePhase() {
+	run := f.run
+	changed, err := db.New(f.store.DB()).UpdateWorkflowRun(f.t.Context(), db.UpdateWorkflowRunParams{
+		ID: run.ID, Revision: run.Revision, Status: run.Status, CurrentPhase: "next", UpdatedAt: run.UpdatedAt,
+	})
+	if err != nil || changed != 1 {
+		f.t.Errorf("advance changed=%d err=%v", changed, err)
+	}
+}
+
+func newDeliveryFixture(t *testing.T) *deliveryFixture {
+	t.Helper()
+	f := &deliveryFixture{t: t}
+	f.quiescenceHarness = newQuiescenceHarness(t, progress.Snapshot{}, func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
+		return api.WakeReasonNonActionable
+	}, func(_ context.Context, wake loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+		if wake.Wake != anchor.LoopWake {
+			t.Errorf("unexpected successor wake %s", wake.Wake)
+		}
+		f.successors.Add(1)
+		f.svc.Begin(f.sess.ID)
+		return &promptresult.Result{}, nil
+	})
+	id := f.sess.ID
+	testdbseed.InsertWorkflowRun(t, f.store.DB(), "run-1", id, f.sess.ProjectID)
+	f.plan = progress.NewSQLStore(f.store.DB(), f.store)
+	f.svc.SetProgress(f.plan)
+	snap := f.replaceProgress(progress.RowSpec{Label: "Verify"})
+	run, err := db.New(f.store.DB()).ActiveWorkflowRunBySession(t.Context(), id)
+	testutil.FailErr(t, "active workflow", err)
+	f.run = run
+	f.report = api.Message{
+		ID: "report", Role: api.MessageRoleAssistant, Kind: api.MessageKindCompletionReport,
+		Content: "Verification failed.", DraftStatus: api.DraftStatusCommitted,
+		WorkflowRunID: snap.RunID, CompletionReport: &api.CompletionReportMeta{SurfaceID: "reporting", Phase: run.CurrentPhase},
+	}
+	f.closeout = f.report.ID
+	v := snap.DocumentVersion()
+	if v == 0 || v > math.MaxInt64 {
+		t.Fatalf("invalid progress version %d", v)
+	}
+	f.admitted = promptresult.EligibilityDisposition{
+		Status: promptresult.EligibilityStatusBlockedReport, RunID: snap.RunID, IntentID: "intent",
+		ProgressVersion: int64(v), PendingProgressCount: 1, TurnTools: []string{"command"},
+	}
+	f.candidate = f.admitted
+	f.deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+		return workeroutcomes.ParentReading{Known: true, CoordinatorSessionID: id, Generation: f.generation}, nil
+	}
+	f.svc.BindReportDelivery(f.store.Sessions, f)
+	return f
+}
+
+func (f *deliveryFixture) gateFailure(err error) {
+	f.svc.SetWorkflow(&WorkflowDomains{Phases: stubWorkflowPhases{}, Reports: stubWorkflowReports{}, Policy: deliveryGate{err: err}})
+}
+
+func (f *deliveryFixture) finish(queued bool) {
+	t := f.t
+	t.Helper()
+	ctx := t.Context()
+	id := f.sess.ID
+	testutil.FailErr(t, "publish report", f.store.AppendMessages(ctx, id, f.report))
+	loop := f.rt.CoordinatorLoop()
+	release := loop.Admission.BeginPromptExecution(ctx, id)
+	f.svc.Begin(id)
+	f.svc.NoteEligibility(id, &f.admitted)
+	if queued {
+		loop.Nudges.Nudge(ctx, id, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+	}
+	err := f.svc.Finish(ctx, id, false, false, f.closeout)
+	release()
+	testutil.FailErr(t, "finish", err)
+	testutil.FailErr(t, "drain", f.svc.Drain(ctx, id))
+	loop.Turns.WaitForAsyncTurns(ctx)
 }
 
 func TestBlockedDeliveryOwnership(t *testing.T) {
 	for _, tc := range []struct {
-		name                         string
-		queued, changed, resolved    bool
-		drift, generation, successor bool
+		name              string
+		before, atCheck   func(*deliveryFixture)
+		queued, successor bool
+		rechecks          int32
 	}{
-		{name: "direct delivery"},
-		{name: "consumed phase wake", queued: true},
-		{name: "new work at idle write", changed: true, successor: true},
-		{name: "progress resolved at idle write", resolved: true},
-		{name: "worker generation advanced", generation: true, successor: true},
-		{name: "eligibility changed during drain", queued: true, drift: true, successor: true},
+		{name: "direct delivery", rechecks: 1},
+		{name: "consumed phase wake", queued: true, rechecks: 1},
+		{name: "obsolete report", successor: true, before: func(f *deliveryFixture) { f.closeout = "different" }},
+		{name: "earlier run", successor: true, before: func(f *deliveryFixture) { f.report.WorkflowRunID = "prior" }},
+		{name: "earlier phase", successor: true, before: (*deliveryFixture).advancePhase},
+		{name: "worker generation advanced", successor: true, before: func(f *deliveryFixture) { f.generation++ }},
+		{name: "open workflow gate", successor: true, rechecks: 1, before: func(f *deliveryFixture) {
+			f.gateFailure(&workflowfacts.IncompleteCloseoutError{})
+		}},
+		{name: "new intent", successor: true, rechecks: 1, atCheck: func(f *deliveryFixture) { f.candidate.IntentID = "next" }},
+		{name: "eligibility changed during drain", queued: true, successor: true, rechecks: 1, atCheck: func(f *deliveryFixture) {
+			f.candidate.SubstantiveKey = "new obligation"
+		}},
+		{name: "phase advances at commit", successor: true, rechecks: 1, atCheck: (*deliveryFixture).advancePhase},
+		{name: "transcript changes at commit", successor: true, rechecks: 1, atCheck: func(f *deliveryFixture) {
+			err := f.store.AppendMessages(f.t.Context(), f.sess.ID, api.Message{ID: "next", Role: api.MessageRoleUser, Content: "Continue"})
+			if err != nil {
+				f.t.Errorf("new intent: %v", err)
+			}
+		}},
+		{name: "new work at idle write", successor: true, rechecks: 1, atCheck: func(f *deliveryFixture) {
+			f.replaceProgress(progress.RowSpec{Label: "Repair"})
+		}},
+		{name: "progress resolved at idle write", rechecks: 1, atCheck: func(f *deliveryFixture) {
+			f.replaceProgress(progress.RowSpec{Label: "Verified", State: progress.ProgressStateDone})
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			var successors atomic.Int32
-			var h *quiescenceHarness
-			h = newQuiescenceHarness(t, progress.Snapshot{}, func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-				return api.WakeReasonNonActionable
-			}, func(_ context.Context, wake loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
-				if wake.Wake != anchor.LoopWake {
-					t.Errorf("unexpected successor wake %s", wake.Wake)
-				}
-				successors.Add(1)
-				h.svc.Begin(h.sess.ID)
-				return &promptresult.Result{}, nil
-			})
-			id := h.sess.ID
-			testdbseed.InsertWorkflowRun(t, h.store.DB(), "run-1", id, h.sess.ProjectID)
-			plan := progress.NewSQLStore(h.store.DB(), h.store)
-			h.svc.SetProgress(plan)
-			mutate := func(spec progress.RowSpec) progress.Snapshot {
-				got, err := plan.Apply(ctx, id, progress.Mutation{Replace: []progress.RowSpec{spec}}, progress.ApplyOptions{})
-				testutil.FailErr(t, "update checklist", err)
-				return got.Snapshot
+			f := newDeliveryFixture(t)
+			if tc.before != nil {
+				tc.before(f)
 			}
-			snap := mutate(progress.RowSpec{Label: "Verify"})
-			report := api.Message{
-				ID: "report", Role: api.MessageRoleAssistant, Kind: api.MessageKindCompletionReport,
-				Content: "Verification failed.", DraftStatus: api.DraftStatusCommitted,
-				WorkflowRunID: snap.RunID, CompletionReport: &api.CompletionReportMeta{SurfaceID: "implement_investigate"},
-			}
-			testutil.FailErr(t, "publish report", h.store.AppendMessages(ctx, id, report))
-			admitted := &promptresult.EligibilityDisposition{
-				Status: promptresult.EligibilityStatusBlockedReport, RunID: snap.RunID, IntentID: "intent",
-				ProgressVersion: int64(snap.DocumentVersion()), PendingProgressCount: 1, TurnTools: []string{"command"},
-			}
-			h.deps.ParentWorkerReading = func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
-				state := workeroutcomes.ParentReading{Known: true, CoordinatorSessionID: id}
-				if tc.generation {
-					state.Generation++
-				}
-				return state, nil
-			}
-			h.svc.BindReportDelivery(h.store.Sessions, deliveryCheck(func(history []api.Message, surface string, tools []string) *promptresult.EligibilityDisposition {
-				if surface != report.CompletionReport.SurfaceID || !slices.Equal(tools, admitted.TurnTools) || history[len(history)-1].ID != report.ID {
-					t.Error("lost delivery identity")
-				}
-				current := *admitted
-				switch {
-				case tc.changed:
-					mutate(progress.RowSpec{Label: "Repair"})
-				case tc.resolved:
-					mutate(progress.RowSpec{Label: "Verified", State: progress.ProgressStateDone})
-				case tc.drift:
-					current.SubstantiveKey = "new obligation"
-				}
-				return &current
-			}))
-			loop := h.rt.CoordinatorLoop()
-			release := loop.Admission.BeginPromptExecution(ctx, id)
-			h.svc.Begin(id)
-			h.svc.NoteEligibility(id, admitted)
-			if tc.queued {
-				loop.Nudges.Nudge(ctx, id, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
-			}
-			testutil.FailErr(t, "finish", h.svc.Finish(ctx, id, false, false, report.ID))
-			release()
-			testutil.FailErr(t, "drain", h.svc.Drain(ctx, id))
-			loop.Turns.WaitForAsyncTurns(ctx)
-			sess, err := h.store.Sessions.Get(ctx, id)
+			f.atCheck = tc.atCheck
+			f.finish(tc.queued)
+			sess, err := f.store.Sessions.Get(t.Context(), f.sess.ID)
 			testutil.FailErr(t, "read status", err)
-			events := collectIdleDispositions(t, h.eventCh)
+			if f.rechecks.Load() != tc.rechecks {
+				t.Fatalf("report eligibility calls=%d want %d", f.rechecks.Load(), tc.rechecks)
+			}
+			events := collectIdleDispositions(t, f.eventCh)
 			if tc.successor {
-				if sess.Status != api.SessionStatusBusy || successors.Load() != 1 || len(events) != 0 {
-					t.Fatalf("new work status=%s prompts=%d idle=%v", sess.Status, successors.Load(), events)
+				if sess.Status != api.SessionStatusBusy || f.successors.Load() != 1 || len(events) != 0 {
+					t.Fatalf("new work status=%s prompts=%d idle=%v", sess.Status, f.successors.Load(), events)
 				}
-			} else if sess.Status != api.SessionStatusIdle || successors.Load() != 0 || !slices.Equal(events, []api.SessionIdleDisposition{api.SessionIdleDispositionCompleted}) {
-				t.Fatalf("delivery status=%s prompts=%d idle=%v", sess.Status, successors.Load(), events)
+			} else if sess.Status != api.SessionStatusIdle || f.successors.Load() != 0 || !slices.Equal(events, []api.SessionIdleDisposition{api.SessionIdleDispositionCompleted}) {
+				t.Fatalf("delivery status=%s prompts=%d idle=%v", sess.Status, f.successors.Load(), events)
+			}
+		})
+	}
+}
+
+func TestBlockedDeliveryReadRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail func(*deliveryFixture)
+	}{
+		{"unknown eligibility", func(f *deliveryFixture) { f.candidate.Status = promptresult.EligibilityStatusUnknown }},
+		{"unreadable workflow gate", func(f *deliveryFixture) { f.gateFailure(errors.New("gate unavailable")) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newDeliveryFixture(t)
+			tc.fail(f)
+			f.deps.IsCoordinatorSession = func(context.Context, *api.Session) bool { return false }
+			f.finish(false)
+			loop := f.rt.CoordinatorLoop()
+			testutil.WaitFor(t, "protected report read failure", func() bool {
+				sess, err := f.store.Sessions.Get(t.Context(), f.sess.ID)
+				return err == nil && sess.Status == api.SessionStatusIdle && !loop.Turns.Active(f.sess.ID)
+			})
+			loop.Turns.WaitForAsyncTurns(t.Context())
+			idle := collectIdleEvents(t, f.eventCh)
+			if f.rechecks.Load() <= 1 || f.successors.Load() != 0 || len(idle) != 1 || idle[0].IdleDisposition != api.SessionIdleDispositionTurnError || idle[0].LastMessage == "" {
+				t.Fatalf("checks=%d prompts=%d idle=%+v", f.rechecks.Load(), f.successors.Load(), idle)
 			}
 		})
 	}
