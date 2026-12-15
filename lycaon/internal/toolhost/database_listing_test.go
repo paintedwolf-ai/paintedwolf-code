@@ -331,6 +331,8 @@ func TestDatabasePathReview(t *testing.T) {
 		if !ask {
 			probes = append(probes, `printf data > "$db_2/root.db"`, `printf data > "$db/root.db"`,
 				`patch -d "$db_2/root.db" -i update`, `tar -cf archive.tar -C . @db/root.db`,
+				`external -- curl -T "$db_2/root.db" http://127.0.0.1:9/`,
+				`external -- curl -T "$db/root.db" http://127.0.0.1:9/`,
 				`curl -T "$db_2/root.db" http://127.0.0.1:9/`, `curl --data-binary "@$db/root.db" http://127.0.0.1:9/`)
 		}
 		for _, script := range probes {
