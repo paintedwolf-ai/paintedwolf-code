@@ -3,6 +3,7 @@ package approvaloutcome
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -17,6 +18,11 @@ const (
 	CodeApprovalExpired  = "approval_expired"
 	CodeApprovalCanceled = "approval_canceled"
 )
+
+// IsCode reports whether code is one of the declared approval-outcome codes.
+func IsCode(code string) bool {
+	return slices.Contains(policycode.Strings(policycode.ApprovalOutcomes()), code)
+}
 
 // Config is the on-disk approval-outcome-codes.yaml shape.
 type Config struct {
