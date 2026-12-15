@@ -23,6 +23,7 @@ const (
 func IsCode(code string) bool {
 	return slices.Contains(policycode.Strings(policycode.ApprovalOutcomes()), code)
 }
+
 // Config is the on-disk approval-outcome-codes.yaml shape.
 type Config struct {
 	Outcomes map[string]Entry `yaml:"approval_outcomes"`
