@@ -90,14 +90,11 @@ func TestFreezeTurnAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T) {
 	assertSaveAsOnEligibleSchemas(t, "coord/ask/current", askAuth.Schemas, false)
 	assertSaveAsOnEligibleSchemas(t, "coord/ask/post-load", askAuth.PostLoadSchemas, false)
 
-	// 4. Negative control: implement_routing surface (no callable command/python reader) omits save_as.
+	// 4. Negative control: read-only implement_routing surface (write denied despite callable readers) omits save_as.
 	roState := withScratch
 	roState.TurnProfile = surface.TurnProfile{SurfaceID: "implement_routing"}
 	roAuth, err := hoststate.FreezeTurnAuthority(ctx, roState)
 	contractcheck.FailErr(t, "coordinator implement_routing", err)
-	if scratchexport.HasEffectiveReader(roAuth.Offered) {
-		t.Fatalf("expected implement_routing to have no callable reader, offered=%v", roAuth.Offered)
-	}
 	assertSaveAsOnEligibleSchemas(t, "coord/implement_routing/all", mergedSchemas(roAuth.Schemas, roAuth.PostLoadSchemas), false)
 }
 
@@ -108,7 +105,7 @@ func TestFreezeWorkerAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T)
 	base := hoststate.WorkerState{
 		ID:                "save-as/worker",
 		AgentID:           orchestration.ProfileImplementer,
-		ToolProfile:       orchestration.ProfileImplementer,
+		ToolProfile:       "implement",
 		Posture:           api.SessionPostureBuild,
 		ParentSessionMode: api.SessionModeAgent,
 		BranchView:        hoststate.BranchMainGit,
@@ -151,11 +148,22 @@ func TestFreezeWorkerAuthoritySaveAsScratchMemoAndNegativeControls(t *testing.T)
 	contractcheck.FailErr(t, "worker Ask parent", err)
 	assertSaveAsOnEligibleSchemas(t, "worker/ask/current", askAuth.Schemas, false)
 
-	// 4. Negative control: read-only worker profile (path-explorer) with scratch present omits save_as.
+	// 4. Negative control: read-only worker profile (explore_readonly) with scratch present omits save_as.
 	roWorker := withScratch
 	roWorker.AgentID = orchestration.ProfilePathExplorer
-	roWorker.ToolProfile = orchestration.ProfilePathExplorer
+	roWorker.ToolProfile = "explore_readonly"
 	roAuth, err := hoststate.FreezeWorkerAuthority(ctx, roWorker)
-	contractcheck.FailErr(t, "worker path-explorer read-only", err)
-	assertSaveAsOnEligibleSchemas(t, "worker/path-explorer/all", mergedSchemas(roAuth.Schemas, roAuth.PostLoadSchemas), false)
+	contractcheck.FailErr(t, "worker explore_readonly", err)
+	assertSaveAsOnEligibleSchemas(t, "worker/explore_readonly/all", mergedSchemas(roAuth.Schemas, roAuth.PostLoadSchemas), false)
+
+	// 5. Negative control: no-reader worker profile (web_research) omits save_as even with scratch present.
+	noReaderWorker := withScratch
+	noReaderWorker.AgentID = "web-researcher"
+	noReaderWorker.ToolProfile = "web_research"
+	noReaderAuth, err := hoststate.FreezeWorkerAuthority(ctx, noReaderWorker)
+	contractcheck.FailErr(t, "worker web_research no-reader", err)
+	if scratchexport.HasEffectiveReader(noReaderAuth.Offered) {
+		t.Fatalf("expected web_research worker to have no callable reader, offered=%v", noReaderAuth.Offered)
+	}
+	assertSaveAsOnEligibleSchemas(t, "worker/web_research/all", mergedSchemas(noReaderAuth.Schemas, noReaderAuth.PostLoadSchemas), false)
 }
