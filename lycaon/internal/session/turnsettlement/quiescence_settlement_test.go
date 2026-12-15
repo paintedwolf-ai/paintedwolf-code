@@ -3,6 +3,7 @@ package turnsettlement
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -486,48 +487,68 @@ func TestQuiescenceSettlement_ChangedEligibilityBeforeDrainPreventsPrematureIdle
 }
 
 func TestQuiescenceSettlement_LiveObligationWithPendingWakeNeverSettlesIdle(t *testing.T) {
-	ctx := t.Context()
-	openSnap := progress.NewSnapshot("run-1",
-		progress.Row{ID: "p1", Label: "done", State: progress.ProgressStateDone},
-		progress.Row{ID: "p2", Label: "still open", State: progress.ProgressStatePending},
-	)
-	var h *quiescenceHarness
-	var successors atomic.Int32
-	h = newQuiescenceHarness(
-		t,
-		openSnap,
-		func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-			return api.WakeReasonNonActionable
-		},
-		func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
-			successors.Add(1)
+	for _, tc := range []struct {
+		name    string
+		unknown bool
+	}{
+		{"open progress", false},
+		{"unreadable progress at finish", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			openSnap := progress.NewSnapshot("run-1",
+				progress.Row{ID: "p1", Label: "done", State: progress.ProgressStateDone},
+				progress.Row{ID: "p2", Label: "still open", State: progress.ProgressStatePending},
+			)
+			var h *quiescenceHarness
+			var successors atomic.Int32
+			h = newQuiescenceHarness(
+				t,
+				openSnap,
+				func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
+					return api.WakeReasonNonActionable
+				},
+				func(_ context.Context, in loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+					if in.Wake != anchor.LoopWake {
+						t.Errorf("unexpected successor wake: %s", in.Wake)
+					}
+					successors.Add(1)
+					h.svc.Begin(h.sess.ID)
+					return &promptresult.Result{}, nil
+				},
+			)
+
+			var reads atomic.Int32
+			h.svc.SetProgress(hookProgressReader{onSnapshot: func(context.Context, string) (progress.Snapshot, error) {
+				if reads.Add(1) == 1 && tc.unknown {
+					return progress.Snapshot{}, errors.New("progress unavailable")
+				}
+				return openSnap, nil
+			}})
+			finishExec := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(ctx, h.sess.ID)
 			h.svc.Begin(h.sess.ID)
-			return &promptresult.Result{}, nil
-		},
-	)
+			_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+			testutil.FailErr(t, "finish turn with open progress and pending wake", h.svc.Finish(ctx, h.sess.ID, false, true, ""))
+			if !h.svc.Pending(h.sess.ID) {
+				t.Fatal("the queued wake has not yet transferred ownership")
+			}
+			finishExec()
 
-	finishExec := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(ctx, h.sess.ID)
-	h.svc.Begin(h.sess.ID)
-	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
-	testutil.FailErr(t, "finish turn with open progress and pending wake", h.svc.Finish(ctx, h.sess.ID, false, true, ""))
-	if !h.svc.Pending(h.sess.ID) {
-		t.Fatal("the queued wake has not yet transferred ownership")
-	}
-	finishExec()
+			testutil.FailErr(t, "drain stale wake with open progress", h.svc.Drain(ctx, h.sess.ID))
+			h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
-	testutil.FailErr(t, "drain stale wake with open progress", h.svc.Drain(ctx, h.sess.ID))
-	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
-
-	if successors.Load() != 1 || h.svc.Pending(h.sess.ID) {
-		t.Fatalf("successors=%d pending=%t", successors.Load(), h.svc.Pending(h.sess.ID))
-	}
-	stillBusy, err := h.store.Sessions.Get(ctx, h.sess.ID)
-	testutil.FailErr(t, "read session after drain with open progress", err)
-	if stillBusy.Status != api.SessionStatusBusy {
-		t.Fatalf("session status = %s, want busy when live obligation remains", stillBusy.Status)
-	}
-	if got := collectIdleDispositions(t, h.eventCh); len(got) != 0 {
-		t.Fatalf("unexpected idle events while live obligation remains: %v", got)
+			if reads.Load() < 2 || successors.Load() != 1 || h.svc.Pending(h.sess.ID) {
+				t.Fatalf("reads=%d successors=%d pending=%t", reads.Load(), successors.Load(), h.svc.Pending(h.sess.ID))
+			}
+			stillBusy, err := h.store.Sessions.Get(ctx, h.sess.ID)
+			testutil.FailErr(t, "read session after drain with open progress", err)
+			if stillBusy.Status != api.SessionStatusBusy {
+				t.Fatalf("session status = %s, want busy when live obligation remains", stillBusy.Status)
+			}
+			if got := collectIdleDispositions(t, h.eventCh); len(got) != 0 {
+				t.Fatalf("unexpected idle events while live obligation remains: %v", got)
+			}
+		})
 	}
 }
 
