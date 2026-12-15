@@ -165,9 +165,25 @@ what: test
 			}
 		})
 	}
+}
+
+func TestCheckCompatibilityOnlyConsumersReaderAndDeclarations(t *testing.T) {
+	testutil.FailErr(t, "InstallBundled", anchorcatalog.InstallBundled())
+	testutil.FailErr(t, "InstallEngineDeclarationBundled", oar.InstallEngineDeclarationBundled(""))
+	decl := oar.InstalledEngineDeclaration()
+
+	baseEff, err := extpacks.ResolveStockCatalog(t.Context(), nil)
+	testutil.FailErr(t, "ResolveStockCatalog", err)
+	cleanOARIdx, err := oar.IndexEffectiveConsumers(baseEff, "", decl)
+	testutil.FailErr(t, "IndexEffectiveConsumers", err)
+	cleanReaderIdx, err := prompts.IndexReaderFactConsumers(baseEff)
+	testutil.FailErr(t, "IndexReaderFactConsumers", err)
 
 	// Compiled hint proof: OAR's own compiler rejects any dynamic fact binding in
 	// a hint ([OAR-HINT-3]), and the consumer guard also rejects any hint index entry.
+	loader, err := oar.NewLoader("")
+	testutil.FailErr(t, "NewLoader", err)
+	loader.SetDeclaration(decl)
 	hintDir := t.TempDir()
 	hintYAML := "spec_version: \"1.0\"\nid: COMPAT_HINT\nkind: hint\nmessage: ok\nwhat: \"pending {{ paintedwolf.pending_count }}\"\n"
 	testutil.FailErr(t, "write hint", os.WriteFile(filepath.Join(hintDir, "COMPAT_HINT.yaml"), []byte(hintYAML), 0o600))
@@ -182,19 +198,6 @@ what: test
 	if err := CheckCompatibilityOnlyConsumers(decl, hintIdx, cleanReaderIdx); err == nil || !strings.Contains(err.Error(), "paintedwolf.pending_count") {
 		t.Fatalf("hint consumer index = %v, want error naming paintedwolf.pending_count", err)
 	}
-}
-
-func TestCheckCompatibilityOnlyConsumersReaderAndDeclarations(t *testing.T) {
-	testutil.FailErr(t, "InstallBundled", anchorcatalog.InstallBundled())
-	testutil.FailErr(t, "InstallEngineDeclarationBundled", oar.InstallEngineDeclarationBundled(""))
-	decl := oar.InstalledEngineDeclaration()
-
-	baseEff, err := extpacks.ResolveStockCatalog(t.Context(), nil)
-	testutil.FailErr(t, "ResolveStockCatalog", err)
-	cleanOARIdx, err := oar.IndexEffectiveConsumers(baseEff, "", decl)
-	testutil.FailErr(t, "IndexEffectiveConsumers", err)
-	cleanReaderIdx, err := prompts.IndexReaderFactConsumers(baseEff)
-	testutil.FailErr(t, "IndexReaderFactConsumers", err)
 
 	// Reader template boundaries:
 	// - qualified paintedwolf.<fact> in template expression FAILS (via Raw)
