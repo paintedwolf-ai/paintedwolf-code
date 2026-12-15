@@ -5,6 +5,7 @@ package linuxsandbox
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -21,10 +23,11 @@ import (
 )
 
 const (
-	execChildEnv    = "PW_TARGET_HANDLES_EXEC_CHILD"
-	execChildPre    = "pre"
-	execChildPost   = "post"
-	execPostPayload = "pw-post-exec-mem"
+	execChildEnv     = "PW_TARGET_HANDLES_EXEC_CHILD"
+	execChildPre     = "pre"
+	execChildPost    = "post"
+	execPostPayload  = "pw-post-exec-mem"
+	execReadyTimeout = 10 * time.Second
 )
 
 var targetHandlesPostExecBuf [len(execPostPayload)]byte
@@ -36,7 +39,9 @@ func TestTargetHandlesExecChild(t *testing.T) {
 	switch os.Getenv(execChildEnv) {
 	case execChildPre:
 		_, _ = os.Stdout.WriteString("ready\n")
-		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+		if _, err := bufio.NewReader(os.Stdin).ReadString('\n'); err != nil {
+			os.Exit(4)
+		}
 		exe, err := os.Executable()
 		if err != nil {
 			os.Exit(2)
@@ -49,6 +54,30 @@ func TestTargetHandlesExecChild(t *testing.T) {
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 		runtime.KeepAlive(&targetHandlesPostExecBuf)
 		os.Exit(0)
+	}
+}
+
+func readChildLine(ctx context.Context, t *testing.T, out *bufio.Reader, proc *os.Process, done <-chan struct{}, label string) string {
+	t.Helper()
+	type lineResult struct {
+		line string
+		err  error
+	}
+	ch := make(chan lineResult, 1)
+	go func() {
+		line, err := out.ReadString('\n')
+		ch <- lineResult{line: line, err: err}
+	}()
+	select {
+	case res := <-ch:
+		testutil.FailErr(t, label, res.err)
+		return res.line
+	case <-ctx.Done():
+		_ = proc.Kill()
+		<-done
+		<-ch
+		t.Fatalf("%s: %v", label, ctx.Err())
+		return ""
 	}
 }
 
@@ -73,6 +102,9 @@ func withEnv(env []string, key, value string) []string {
 }
 
 func TestTargetHandlesFollowAProcessThroughExecAndExit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), execReadyTimeout)
+	defer cancel()
+
 	cache := newTargetHandles()
 	child := exec.Command(os.Args[0], "-test.run=^TestTargetHandlesExecChild$")
 	child.Env = withEnv(os.Environ(), execChildEnv, execChildPre)
@@ -82,12 +114,16 @@ func TestTargetHandlesFollowAProcessThroughExecAndExit(t *testing.T) {
 	testutil.FailErr(t, "child output", err)
 	testutil.FailErr(t, "start child", child.Start())
 	done := make(chan struct{})
-	t.Cleanup(func() { _ = child.Process.Kill(); <-done })
+	t.Cleanup(func() {
+		_ = stdin.Close()
+		_ = child.Process.Kill()
+		<-done
+	})
 	go func() { _ = child.Wait(); close(done) }()
 	out := bufio.NewReader(stdout)
-	line, err := out.ReadString('\n')
-	if err != nil || line != "ready\n" {
-		t.Fatalf("child readiness %q: %v", line, err)
+	line := readChildLine(ctx, t, out, child.Process, done, "child readiness")
+	if line != "ready\n" {
+		t.Fatalf("child readiness %q", line)
 	}
 	pid := child.Process.Pid
 	first, err := cache.acquire(pid)
@@ -101,8 +137,7 @@ func TestTargetHandlesFollowAProcessThroughExecAndExit(t *testing.T) {
 
 	_, err = stdin.Write([]byte("go\n"))
 	testutil.FailErr(t, "release child into exec", err)
-	execLine, err := out.ReadString('\n')
-	testutil.FailErr(t, "post-exec readiness", err)
+	execLine := readChildLine(ctx, t, out, child.Process, done, "post-exec readiness")
 	addrHex, ok := strings.CutPrefix(strings.TrimSuffix(execLine, "\n"), "exec ")
 	if !ok {
 		t.Fatalf("unexpected post-exec readiness %q", execLine)
