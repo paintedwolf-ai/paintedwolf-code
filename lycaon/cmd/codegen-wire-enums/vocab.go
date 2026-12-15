@@ -53,7 +53,7 @@ type EnumDef struct {
 	// value declares its position in every rank.
 	Ranks       map[string]string `yaml:"ranks"`
 	Restrictive string            `yaml:"restrictive"`
-	Values []EnumValue       `yaml:"values"`
+	Values      []EnumValue       `yaml:"values"`
 	// PolicyFamily makes the enum the codes of one policy code family, in
 	// place of listed values.
 	PolicyFamily  string `yaml:"policy_family"`
