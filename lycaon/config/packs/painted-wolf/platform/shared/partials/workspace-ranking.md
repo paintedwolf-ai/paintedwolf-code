@@ -1,0 +1,2 @@
+To find functions called from the most files, use
+{% if not r.database.Example %}the first listed database with {% endif %}`{% if r.database.Example %}sqlite3 {{ r.database.Operand }} '{% endif %}SELECT callee, count(DISTINCT path) AS files FROM calls GROUP BY callee_id, callee ORDER BY files DESC, callee, callee_id LIMIT 10{% if r.database.Example %}'{% endif %}`

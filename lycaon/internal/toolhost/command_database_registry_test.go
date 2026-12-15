@@ -216,6 +216,19 @@ func (j *databaseJourney) routes(t *testing.T, ctx context.Context, configure fu
 		}
 		j.lastRows, j.lastExample = rows, example
 		j.executeRoute(t, ctx, current, rows, claim, example, route, i > 0)
+		if route == "ask" {
+			for _, variant := range []prompts.DatabaseDiscovery{prompts.DatabaseWithExample, prompts.DatabaseDirect} {
+				t.Setenv(prompts.DatabaseTrialEnv, string(variant))
+				_, binding, commandLine := j.render(t, ctx, current, engine, route, variant, &effective)
+				if !binding.Compact.Ranking || binding.Writable || binding.Operand != claim.Operand {
+					t.Fatalf("unreachable compact example %s: %+v", variant, binding)
+				}
+				out := callComposedProgram(t, f, commandLine)
+				if out.Status != 0 || out.CompletedEffects != 0 || out.Stdout != "Callee|1\n" {
+					t.Fatalf("read-only example %s: %+v", variant, out)
+				}
+			}
+		}
 	}
 }
 
@@ -246,7 +259,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 	testutil.FailErr(t, "projection", err)
 	projected := vars["workspace_roots"].([]map[string]any)
 	claim, shown := projected[0]["database"].(prompts.DatabaseClaim)
-	if shown != (route != "hidden" && arm == prompts.DatabaseWorked) || claim.Writable != (route == "agent") {
+	if shown != (route != "hidden" && arm != prompts.DatabaseAbsent && arm != prompts.DatabaseUndisclosed) || claim.Writable != (route == "agent") {
 		t.Fatalf("%s: wrong claims %#v", route, projected)
 	}
 	rendered, err := engine.Render(ctx, "partials/workspace-roots.md", vars)

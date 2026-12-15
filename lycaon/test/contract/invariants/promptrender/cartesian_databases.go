@@ -29,7 +29,7 @@ var databaseTopologies = [][]databaseAxis{
 
 // Check each frozen request against its independent program-mode table,
 // including cache hits. Labels alone never stand for executable operands.
-func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save, worked bool) error {
+func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save bool, arm prompts.DatabaseDiscovery) error {
 	if len(rows) != len(roots) {
 		return fmt.Errorf("root count changed")
 	}
@@ -44,9 +44,27 @@ func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save, 
 		if shown && (claim.Operand != root.operand || claim.Writable != (save && root.save)) {
 			return fmt.Errorf("root %d has wrong binding or mode", i)
 		}
-		example, present := claim.Example, claim.Namespace != ""
-		if present != (shown && first && worked) || example != (present && len(root.operand) <= 44) {
-			return fmt.Errorf("root %d has wrong worked binding", i)
+		eligible := shown && first
+		wantCompact := prompts.CompactHints{}
+		if eligible {
+			switch arm {
+			case prompts.DatabaseCompact:
+				wantCompact = prompts.CompactHints{Callers: true, Schema: true, Coverage: true}
+			case prompts.DatabaseNoPurpose:
+				wantCompact = prompts.CompactHints{Schema: true, Coverage: true}
+			case prompts.DatabaseNoDiscovery:
+				wantCompact = prompts.CompactHints{Callers: true, Coverage: true}
+			case prompts.DatabaseNoCoverage:
+				wantCompact = prompts.CompactHints{Callers: true, Schema: true}
+			case prompts.DatabaseWithExample:
+				wantCompact = prompts.CompactHints{Callers: true, Schema: true, Coverage: true, Ranking: true}
+			case prompts.DatabaseDirect:
+				wantCompact = prompts.CompactHints{Callers: true, Coverage: true, Ranking: true}
+			}
+		}
+		worked := eligible && arm == prompts.DatabaseWorked
+		if (claim.Namespace != "") != worked || claim.Compact != wantCompact || claim.Example != ((worked || wantCompact.Ranking) && len(root.operand) <= 44) {
+			return fmt.Errorf("root %d has wrong database binding for %s", i, arm)
 		}
 		first = first && !shown
 	}
@@ -61,7 +79,7 @@ type databaseProjection struct {
 	command, query, save, list, python bool
 }
 
-var databaseArms = []prompts.DatabaseDiscovery{prompts.DatabaseAbsent, prompts.DatabaseUndisclosed, prompts.DatabaseNames, prompts.DatabasePurpose, prompts.DatabaseWorked}
+var databaseArms = prompts.DatabaseTrials()
 
 type pythonRoute struct{ runtime, collision bool }
 
@@ -103,7 +121,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					}
 				}
 				projected := prompts.DatabaseClaims(auth.Reader, rows)
-				if err := databaseCellError(projected, roots, disclose, save, worked); err != nil {
+				if err := databaseCellError(projected, roots, disclose, save, arm); err != nil {
 					return fmt.Errorf("database projection %s topology %d: %w", label, axis, err)
 				}
 				vars := map[string]any{"root_count": len(rows), "workspace_roots": projected, "workspace_roots_omitted_count": omitted, "profile_has_command": auth.Reader.Held()["command"]}
@@ -133,10 +151,11 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					first = first && !shown
 				}
 				taught := !first && worked
+				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample)
 				if strings.Contains(rendered, `ls "$db"/*.db`) != (taught && pk.list) {
 					return fmt.Errorf("database listing mismatch %s axis %d arm %s", label, axis, arm)
 				}
-				if strings.Contains(rendered, "workspace.connect(") != (taught && py && pk.python) || (strings.Contains(rendered, "`sqlite3 ") || strings.Contains(rendered, "`SELECT ")) != taught {
+				if strings.Contains(rendered, "workspace.connect(") != (taught && py && pk.python) || (strings.Contains(rendered, "`sqlite3 ") || strings.Contains(rendered, "`SELECT ")) != ranked {
 					return fmt.Errorf("database disclosure mismatch %s axis %d arm %s %+v", label, axis, arm, route)
 				}
 				sum.DatabaseCells++

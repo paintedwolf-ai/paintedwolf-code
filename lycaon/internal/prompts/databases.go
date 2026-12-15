@@ -38,11 +38,18 @@ type DatabaseCandidate struct {
 	Writable                                   bool
 }
 
+// CompactHints selects parts of the same pack lesson. None of these
+// fields authorizes a program, exposes a variable or supplies prompt text.
+type CompactHints struct {
+	Callers, Schema, Coverage, Ranking bool
+}
+
 // DatabaseClaim is the only database fact exposed on a workspace row.
 // Operand and PythonVariable are already quoted for their respective runtimes.
 type DatabaseClaim struct {
 	Operand, Namespace, PythonVariable     string
 	Writable, Purpose, Save, List, Example bool
+	Compact                                CompactHints
 }
 
 func (c DatabaseCandidate) claim(reader Reader, writable, first bool) DatabaseClaim {
@@ -50,15 +57,24 @@ func (c DatabaseCandidate) claim(reader Reader, writable, first bool) DatabaseCl
 	if !first {
 		return f
 	}
-	f.Purpose = c.Discovery == DatabasePurpose
-	if c.Discovery == DatabaseWorked {
+	switch c.Discovery {
+	case DatabasePurpose:
+		f.Purpose = true
+	case DatabaseCompact, DatabaseNoPurpose, DatabaseNoDiscovery, DatabaseNoCoverage, DatabaseWithExample, DatabaseDirect:
+		f.Compact = CompactHints{
+			Callers:  c.Discovery != DatabaseNoPurpose,
+			Schema:   c.Discovery != DatabaseNoDiscovery && c.Discovery != DatabaseDirect,
+			Coverage: c.Discovery != DatabaseNoCoverage,
+			Ranking:  c.Discovery == DatabaseWithExample || c.Discovery == DatabaseDirect,
+		}
+	case DatabaseWorked:
 		f.Namespace = c.Namespace
 		f.List = reader.CanReachProgram("ls")
-		f.Example = len(c.Operand) <= 44
 		if c.Python && len(c.Variable) <= 24 && slices.Contains(reader.Offered(), "python") {
 			f.PythonVariable = strconv.Quote(c.Variable)
 		}
 	}
+	f.Example = (f.Compact.Ranking || f.Namespace != "") && len(c.Operand) <= 44
 	return f
 }
 
