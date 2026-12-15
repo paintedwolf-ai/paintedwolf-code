@@ -266,7 +266,7 @@ func buildWriteCallsNote(
 		ExcludeRootID:        cand.rootID,
 		ExcludePath:          cand.path,
 		ExcludedDeclarations: cand.remainingDeclarations,
-		MaxParseFiles:        defaultForegroundMaxParseFiles,
+		MaxParseFiles:        DefaultForegroundMaxParseFiles,
 		MaxForegroundBytes:   MaxRevisionBytes,
 		ColdParseReserve:     in.coldParseReserve,
 		AllowPrefilter:       true,

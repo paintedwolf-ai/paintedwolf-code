@@ -35,6 +35,7 @@ type heldCallFile struct {
 	workspaceManifestProvider
 	entered, release chan struct{}
 	once             sync.Once
+	foreground       atomic.Bool
 }
 
 func (g *heldCallFile) SnapshotManifest(ctx context.Context, root, view string) (navcapture.CaptureManifest, bool) {
@@ -42,6 +43,11 @@ func (g *heldCallFile) SnapshotManifest(ctx context.Context, root, view string) 
 	for i, file := range m.Files {
 		if file.Path == "calls.py" {
 			m.Files[i].ReadBytes = func(ctx context.Context) ([]byte, error) {
+				// Never gate the caller that must release this reader.
+				if guidance.AdvisoryDeliveryMetaFromContext(ctx).OccurrenceKey != "" {
+					g.foreground.Store(true)
+					return nil, context.Canceled
+				}
 				g.once.Do(func() { close(g.entered) })
 				select {
 				case <-ctx.Done():
@@ -77,9 +83,9 @@ func checkBindingOrder(t *testing.T, first string) {
 	// Keep cold selection beyond the foreground parse cap in both
 	// projections, including when the area excludes the entire package.
 	// The held file must be reached by the background subscriber.
-	const extra = 12
+	const extra = sourcenav.DefaultForegroundMaxParseFiles + 1
 	for i := range extra {
-		path := filepath.Join(root.Path, fmt.Sprintf("support_%d.py", i))
+		path := filepath.Join(root.Path, fmt.Sprintf("a_support_%d.py", i))
 		testutil.FailErr(t, "write support", os.WriteFile(path, []byte("pass\n"), 0600))
 	}
 	const files = 5 + extra
@@ -126,6 +132,9 @@ func checkBindingOrder(t *testing.T, first string) {
 			facts.SourceNav.AreaReads = append(facts.SourceNav.AreaReads, facts.SourceNav.AreaReads...)
 		}
 		out, delivered := pf.AfterTool(ctx, sess, "command", map[string]any{"command": command}, raw, 1, facts)
+		if gate.foreground.Load() {
+			t.Fatalf("%s read the held caller synchronously", occurrence)
+		}
 		pointer := reachPointerPattern.FindString(out)
 		if pointer == "" || !delivered.RenderedCode(policy) {
 			t.Fatalf("%s missing pointer: %+v %q", occurrence, delivered.Codes, out)

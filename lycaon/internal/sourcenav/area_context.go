@@ -213,7 +213,7 @@ func evaluateAreaContext(
 				ExcludeRootID:        best.key.rootID,
 				ExcludeSubtree:       best.key.dir,
 				ExcludedDeclarations: best.declarationCounts(&in.Observation),
-				MaxParseFiles:        defaultForegroundMaxParseFiles,
+				MaxParseFiles:        DefaultForegroundMaxParseFiles,
 				MaxForegroundBytes:   MaxRevisionBytes,
 				ColdParseReserve:     in.coldParseReserve,
 				AllowPrefilter:       true,
