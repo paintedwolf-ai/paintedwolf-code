@@ -1,14 +1,13 @@
 package catalogload
 
 import (
-	"os"
-	"strings"
-
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/workflowfixture"
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"os"
+	"strings"
 )
 
 // manifests returns every bundled manifest and every resolved template.
@@ -44,7 +43,7 @@ var workflows = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		reg, err := profiles.LoadPostureRegistry()
 		r.Must(err)
-		postures := sessionposture.AllSessionPostures()
+		postures := api.AllSessionPostureValues()
 		r.Expect(len(postures), "session postures")
 		for _, posture := range postures {
 			spec, err := reg.Get(posture)
