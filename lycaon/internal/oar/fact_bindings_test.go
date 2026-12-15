@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -149,20 +150,62 @@ func TestBindingAssemblyRejectsMissingAndUncoveredContexts(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects_uncovered_session_role", func(t *testing.T) {
+	t.Run("routes_each_role_and_rejects_incomplete_bindings", func(t *testing.T) {
 		t.Parallel()
-		regs := completeCustomBindings(env)
-		for i := range regs {
-			if regs[i].Name == "acme.note" {
-				regs[i].Applicability = FactApplicability{
-					AllApplicableAnchors: true,
-					SessionRoles:         []string{SessionRoleCoordinator},
+		roles := hostfact.AllRoles()
+		if len(roles) == 0 {
+			t.Fatal("no session roles")
+		}
+		bind := func(assigned []string) (*BindingSet, error) {
+			var regs []BindingRegistration
+			for _, reg := range completeCustomBindings(env) {
+				if reg.Name != "acme.lookup" {
+					regs = append(regs, reg)
+					continue
+				}
+				for i, role := range assigned {
+					reg.Applicability.SessionRoles = []string{role}
+					reg.Function = func(EvaluationContext, any) (any, error) {
+						return int64(i + 1), nil
+					}
+					regs = append(regs, reg)
 				}
 			}
+			return AssembleBindings(env, regs, AssemblyOptions{RequireComplete: true})
 		}
-		_, err := AssembleBindings(env, regs, AssemblyOptions{RequireComplete: true})
-		if err == nil || !strings.Contains(err.Error(), "uncovered applicable anchor") {
-			t.Fatalf("expected uncovered role/anchor error, got %v", err)
+		set, err := bind(roles)
+		if err != nil {
+			t.Fatalf("complete role coverage rejected: %v", err)
+		}
+		served := make(map[string]bool)
+		for i, role := range roles {
+			ctx := EvaluationContext{Anchor: "acme.pre", SessionRole: role}
+			if got, err := set.CallFunction("acme.lookup", ctx, "input"); err != nil || got != int64(i+1) {
+				t.Fatalf("role %q selected %v, %v", role, got, err)
+			}
+			served[role] = true
+		}
+		if !hostfact.RolesCoverAll(served) {
+			t.Fatal("all roles served but coverage incomplete")
+		}
+		for i, role := range roles {
+			served[role] = false
+			if hostfact.RolesCoverAll(served) {
+				t.Errorf("inactive role %q counted as served", role)
+			}
+			served[role] = true
+			partial := append(roles[:i:i], roles[i+1:]...)
+			if got, err := bind(partial); err == nil || got != nil {
+				t.Errorf("assembled without %q", role)
+			}
+		}
+		const unknown = "undeclared-role"
+		if got, err := bind(append(roles, unknown)); err == nil || got != nil {
+			t.Error("assembled a binding for an undeclared role")
+		}
+		ctx := EvaluationContext{Anchor: "acme.pre", SessionRole: unknown}
+		if _, err := set.CallFunction("acme.lookup", ctx, "input"); err == nil {
+			t.Error("undeclared role selected a binding")
 		}
 	})
 }

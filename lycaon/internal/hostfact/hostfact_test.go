@@ -5,19 +5,9 @@ import (
 	"testing"
 )
 
-func TestRolesAndHelpers(t *testing.T) {
-	if !ValidRole(RoleCoordinator) || !ValidRole(RoleWorker) || ValidRole("unknown") {
-		t.Fatal("ValidRole mismatch")
-	}
-	if !slices.Equal(AllRoles(), []string{RoleCoordinator, RoleWorker}) {
-		t.Fatalf("AllRoles = %v", AllRoles())
-	}
-	if !RolesCoverAll(map[string]bool{RoleCoordinator: true, RoleWorker: true}) {
-		t.Fatal("RolesCoverAll should be true when both roles covered")
-	}
-	if RolesCoverAll(map[string]bool{RoleCoordinator: true}) {
-		t.Fatal("RolesCoverAll should be false when worker missing")
-	}
+func TestCloneValueDeepCopiesMutableTypes(t *testing.T) {
+	t.Parallel()
+
 	empty := []string{}
 	clonedEmpty, ok := CloneValue(empty).([]string)
 	if !ok || clonedEmpty == nil || len(clonedEmpty) != 0 {
@@ -28,10 +18,6 @@ func TestRolesAndHelpers(t *testing.T) {
 	if !ok || clonedNil != nil {
 		t.Fatalf("CloneValue(nil []string) = %#v", clonedNil)
 	}
-}
-
-func TestCloneValueDeepCopiesMutableTypes(t *testing.T) {
-	t.Parallel()
 
 	strs := []string{"alpha", "beta"}
 	clonedStrs, ok := CloneValue(strs).([]string)
