@@ -85,15 +85,12 @@ func (d *EligibilityDisposition) AllowsOrdinaryCompletion() bool {
 	return d.Status == EligibilityStatusEligible || d.Status == EligibilityStatusExempt || d.Status == EligibilityStatusUnspecified
 }
 
-// AllowsBlockedReport reports whether this disposition permits publishing an
-// explicit host-verified blocked verification report while keeping ordinary
-// assignment completion false.
+// AllowsBlockedReport permits reporting a failure without closing the assignment.
 func (d *EligibilityDisposition) AllowsBlockedReport() bool {
 	return d != nil && d.Status == EligibilityStatusBlockedReport
 }
 
-// CompletionBarrierMode selects which completion-barrier policy applies to a
-// turn commit. Ordinary completion is the zero-value default.
+// The zero value enforces ordinary completion.
 type CompletionBarrierMode int
 
 const (

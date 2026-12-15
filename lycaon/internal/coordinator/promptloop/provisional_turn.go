@@ -77,9 +77,7 @@ func (l *turnProjection) commitGuardedAssistantTurn(
 	return l.commitGuardedAssistantTurnWithCheck(ctx, sess, sessionID, history, surfaceID, msg, promptresult.CompletionBarrierOrdinary, nil, nil)
 }
 
-// commitGuardedAssistantTurnWithCheck publishes a guarded row under barrierMode,
-// running beforePromote before durable promotion and checking promoGuard
-// atomically inside the SQLite promotion writer transaction when provided.
+// beforePromote runs before the write. promoGuard checks versions inside the transaction.
 func (l *turnProjection) commitGuardedAssistantTurnWithCheck(
 	ctx context.Context,
 	sess *api.Session,

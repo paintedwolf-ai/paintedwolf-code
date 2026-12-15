@@ -60,13 +60,9 @@ type ReportEligibilityRequest struct {
 	WorkerChild      bool
 	AskMode          bool
 	PendingUserInput bool
-	// ReportPhaseActive is true when the active workflow run's current phase
-	// declares the report delivery gate (never an unrelated side reply).
+	// Report phases own the reply even without a new tool effect.
 	ReportPhaseActive bool
-	// BlockedVerificationRowIDs holds pending progress row IDs whose
-	// host-recorded failed verification objective has been affirmatively
-	// verified current (non-stale) against a matching durable failed settlement
-	// and the active source revision by the host verification service.
+	// Only current, host-verified failures permit a blocked report.
 	BlockedVerificationRowIDs map[string]struct{}
 }
 

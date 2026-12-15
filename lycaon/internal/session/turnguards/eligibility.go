@@ -118,13 +118,9 @@ func (m *Service) evaluateFinishEligibility(
 
 	hostCycleTurn := surface.HostCycleTurn(history)
 	surfaceMayFinish := guard.SurfaceFinishesWithUserProse(surfaceID)
-	adoption := classifyTurnAdoption(history, turnTools)
-	directSideReply := !hostCycleTurn &&
-		!reportPhaseActive &&
-		!isUserContinuationTurn(history) &&
+	directSideReply := !isUserContinuationTurn(history) &&
 		hasPriorUserIntent(history) &&
-		adoption == turnAdoptionNone &&
-		surfaceMayFinish
+		classifyTurnAdoption(history, turnTools) == turnAdoptionNone
 
 	req := workeroutcomes.ReportEligibilityRequest{
 		Inputs:                    inputs,
@@ -193,20 +189,12 @@ func hasPriorUserIntent(history []api.Message) bool {
 type turnAdoptionState uint8
 
 const (
-	// turnAdoptionNone proves no world-mutating or assignment-scoped effect
-	// occurred since the latest visible user intent boundary.
 	turnAdoptionNone turnAdoptionState = iota
-	// turnAdoptionAdopted proves a world-mutating or assignment-scoped effect
-	// occurred since the latest visible user intent boundary.
 	turnAdoptionAdopted
-	// turnAdoptionUnknown indicates missing or unrecorded tool-effect evidence;
-	// it is distinct from proven adoption and fails closed on side-reply admission.
 	turnAdoptionUnknown
 )
 
-// classifyTurnAdoption classifies whether the current turn (since the latest
-// visible user intent boundary) had no mutating effect, proved an assignment-
-// mutating effect, or lacked sufficient recorded evidence (unknown).
+// Only a known absence of assignment effects permits a side reply.
 func classifyTurnAdoption(history []api.Message, turnTools []string) turnAdoptionState {
 	since := api.UserIntentBoundary(history)
 	issuedCalls := map[string]struct{}{}
@@ -227,7 +215,11 @@ func classifyTurnAdoption(history []api.Message, turnTools []string) turnAdoptio
 				}
 			}
 		}
-		if msg.Role != api.MessageRoleTool || msg.ToolResult == nil {
+		if msg.Role != api.MessageRoleTool {
+			continue
+		}
+		if msg.ToolResult == nil {
+			unknown = true
 			continue
 		}
 		toolResults++
@@ -257,14 +249,11 @@ func classifyTurnAdoption(history []api.Message, turnTools []string) turnAdoptio
 }
 
 func classifyToolResultAdoption(res *api.ToolResult) turnAdoptionState {
-	if res == nil {
-		return turnAdoptionUnknown
-	}
-	// Recorded durable mutation facts prove adoption even if the call failed
-	// after partial effects.
+	// Failed calls can still leave durable effects.
 	if res.Dispatch != nil ||
 		res.OverlayPromotion != nil ||
 		res.Verdict != nil ||
+		res.FileEditsOmitted > 0 ||
 		len(res.FileEdits) > 0 ||
 		len(res.FileEditPreviews) > 0 ||
 		len(res.PromotionPreviews) > 0 {
@@ -281,15 +270,16 @@ func classifyToolResultAdoption(res *api.ToolResult) turnAdoptionState {
 	if !ok {
 		return turnAdoptionUnknown
 	}
-	if res.Outcome != api.ToolResultOutcomeCompleted {
-		// Non-rejected failed/aborted mutating calls may have partial effects.
-		if contract.MutatesWorld() {
-			return turnAdoptionUnknown
-		}
+	// A current catalog entry cannot reinterpret a different executed contract.
+	if receipt := res.Invocation; receipt != nil &&
+		(receipt.Tool != name || receipt.ContractDigest != contract.Digest()) {
+		return turnAdoptionUnknown
+	}
+	if !contract.MutatesWorld() {
 		return turnAdoptionNone
 	}
-	if contract.MutatesWorld() {
-		return turnAdoptionAdopted
+	if res.Outcome != api.ToolResultOutcomeCompleted {
+		return turnAdoptionUnknown
 	}
-	return turnAdoptionNone
+	return turnAdoptionAdopted
 }

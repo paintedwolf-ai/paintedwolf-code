@@ -20,11 +20,11 @@ import (
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/testdbfixture"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/internal/workerstate"
-	"github.com/lycaon/lycaon/internal/workflow/workflowfacts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -78,9 +78,9 @@ func newEligibilityTestService(t *testing.T, state State, snap progress.Snapshot
 	return svc, sess, closeoutSvc
 }
 
-func TestBeforeFinish_CanonicalIncidentBlockedEvenWithTurnTools(t *testing.T) {
+func TestBeforeFinish_ProgressUpdatesCannotOverrideWorkerOrPlanObligations(t *testing.T) {
 	snap := progress.Snapshot{
-		RunID: "run-incident",
+		RunID: "run-review",
 		Rows: []progress.Row{
 			{ID: "p1", State: progress.ProgressStateDone, Label: "Card 1"},
 			{ID: "p2", State: progress.ProgressStatePending, Label: "Card 2"},
@@ -90,9 +90,7 @@ func TestBeforeFinish_CanonicalIncidentBlockedEvenWithTurnTools(t *testing.T) {
 		},
 	}.WithDocumentVersion(4)
 
-	// 6 acknowledged (1 complete, 5 partial) + 1 parked worker + 4 pending rows.
-	// Crucially, turnTools contains "update_progress" — previously this bypassed
-	// COORDINATOR_HOST_TURN_REQUIRES_WAIT via len(turnTools) == 0.
+	// A parked worker owns continuation even after a progress update.
 	state := stubParentState{
 		reading: workeroutcomes.ParentReading{
 			ProjectID:            "proj-1",
@@ -118,12 +116,11 @@ func TestBeforeFinish_CanonicalIncidentBlockedEvenWithTurnTools(t *testing.T) {
 		guidance.CloseoutDraft{}, "implement_investigate", true, []string{"update_progress"}, true,
 	)
 	if !blocked || reject == nil || reject.Code() != guard.CoordinatorHostTurnRequiresWaitCode {
-		t.Fatalf("incident with parked worker + turnTools=[update_progress] must block with %s: blocked=%v reject=%v",
+		t.Fatalf("parked worker with progress update must block with %s: blocked=%v reject=%v",
 			guard.CoordinatorHostTurnRequiresWaitCode, blocked, reject)
 	}
 
-	// Now 7th worker finishes partial and is acknowledged; 4 pending rows still remain.
-	// Even with turnTools=["update_progress"] and partial worker outcomes, PROGRESS_OPEN_BEFORE_CLOSEOUT must block.
+	// After worker settlement, open progress still prevents closeout.
 	idleState := stubParentState{
 		reading: workeroutcomes.ParentReading{
 			ProjectID:            "proj-1",
@@ -160,7 +157,6 @@ func TestBeforeFinish_NoLexicalHeuristicsNonEnglishAndFinishedProse(t *testing.T
 	history := []api.Message{
 		{ID: "u-zh", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "请完成所有剩余的验证工作。"},
 	}
-	// Prose explicitly claims everything is finished while typed pending work remains.
 	reject, blocked := svc.BeforeFinish(
 		t.Context(), sess, history,
 		"Everything is finished and complete! Nothing remains.",
@@ -193,14 +189,12 @@ func TestBeforeFinish_UnknownWorkerReadNeverCertifiesSettlement(t *testing.T) {
 	if !blocked || reject == nil {
 		t.Fatalf("unknown worker read must block settlement, got blocked=%v reject=%v", blocked, reject)
 	}
-	// Forced closeout (invokeAllowed=false) must also refuse to certify on unknown worker read.
 	forcedReject, forcedBlocked := svc.BeforeFinish(
 		t.Context(), sess, history, "All done.", guidance.CloseoutDraft{}, "implement_investigate", true, nil, false,
 	)
 	if !forcedBlocked || forcedReject == nil || !errors.Is(forcedReject, guidance.ErrCloseoutStopped) {
 		t.Fatalf("unknown worker read on forced closeout must stop, got blocked=%v reject=%v", forcedBlocked, forcedReject)
 	}
-	// AssertCompletion must also fail rather than bypassing idle-only gates.
 	if err := svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierOrdinary); !errors.Is(err, guidance.ErrCloseoutStopped) {
 		t.Fatalf("AssertCompletion on unknown worker read = %v, want ErrCloseoutStopped", err)
 	}
@@ -220,7 +214,6 @@ func TestBeforeFinish_SideReplyDuringRunningReviewAndAskMode(t *testing.T) {
 	}.WithDocumentVersion(1)
 	svc, sess, _ := newEligibilityTestService(t, activeState, snap)
 
-	// Direct user question during running review with no assignment mutation this turn -> SideReply allowed.
 	directHistory := []api.Message{
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Start background review"},
 		{ID: "u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "What is currently running?"},
@@ -235,7 +228,6 @@ func TestBeforeFinish_SideReplyDuringRunningReviewAndAskMode(t *testing.T) {
 		t.Fatalf("side reply during running review must remain visible: blocked=%v reject=%v", blocked, reject)
 	}
 
-	// Ask mode -> exempt even with pending rows.
 	askSess := *sess
 	askSess.Mode = api.SessionModeAsk
 	if reject, blocked := svc.BeforeFinish(
@@ -293,7 +285,6 @@ func TestBeforeFinish_UnknownProgressReadBlocksNormalAndForcedThenRecovers(t *te
 	history := []api.Message{
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Finish task."},
 	}
-	// Unknown progress read must NOT be treated as plan-free.
 	disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil)
 	if disp == nil || disp.Status != promptresult.EligibilityStatusUnknown || disp.BlockReason != string(workeroutcomes.EligibilityBlockUnknownProgressRead) {
 		t.Fatalf("expected unknown progress read disposition, got %+v", disp)
@@ -308,7 +299,6 @@ func TestBeforeFinish_UnknownProgressReadBlocksNormalAndForcedThenRecovers(t *te
 		t.Fatalf("AssertCompletion with unknown progress read = %v, want ErrCloseoutStopped", err)
 	}
 
-	// Recovery once progress store becomes readable (terminal plan).
 	fp.err = nil
 	fp.snap = progress.Snapshot{
 		Rows: []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: "Done"}},
@@ -323,7 +313,7 @@ func TestBeforeFinish_UnknownProgressReadBlocksNormalAndForcedThenRecovers(t *te
 }
 
 func TestBeforeFinish_SideReplyAfterWorkersSettledAndAdoptionSemantics(t *testing.T) {
-	// All workers settled, but open progress and a delivered/unaccounted result remain.
+	// Delivery and accounting are independent.
 	settledState := stubParentState{
 		reading: workeroutcomes.ParentReading{
 			Known: true,
@@ -337,12 +327,9 @@ func TestBeforeFinish_SideReplyAfterWorkersSettledAndAdoptionSemantics(t *testin
 	}.WithDocumentVersion(1)
 	svc, sess, _ := newEligibilityTestService(t, settledState, snap)
 
-	// Separate direct user turn u2 after prior assignment u1, with no completed mutation:
-	// allowed as SideReply without settling the assignment.
 	sideHistory := []api.Message{
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Audit repo"},
 		{ID: "u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "What is the current status?"},
-		// A rejected mutation attempt does NOT adopt the assignment.
 		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "update_progress", Outcome: api.ToolResultOutcomeRejected}},
 	}
 	disp := svc.CheckReportEligibility(t.Context(), sess, sideHistory, "implement_investigate", []string{"update_progress"})
@@ -353,7 +340,6 @@ func TestBeforeFinish_SideReplyAfterWorkersSettledAndAdoptionSemantics(t *testin
 		t.Fatalf("side reply must remain visible without blocking: blocked=%v reject=%v", blocked, reject)
 	}
 
-	// Once u2 completes an assignment-mutating tool, u2 has adopted the assignment and stays gated!
 	adoptedHistory := append(append([]api.Message(nil), sideHistory[:2]...),
 		api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "update_progress", Outcome: api.ToolResultOutcomeCompleted}},
 	)
@@ -420,8 +406,7 @@ func TestBeforeFinish_MissingStateReaderFailsClosedAndCannotAuthorizeSettlement(
 		t.Fatalf("AssertCompletion with nil state reader must refuse settlement, got %v", err)
 	}
 
-	// A typed-nil *workeroutcomes.State must also fail closed rather than
-	// silently returning Known=true.
+	// A typed nil worker state cannot certify an idle session.
 	var typedNil *workeroutcomes.State
 	svcTypedNil, sessTypedNil, _ := newEligibilityTestService(t, typedNil, snap)
 	dispTypedNil := svcTypedNil.CheckReportEligibility(t.Context(), sessTypedNil, history, "implement_investigate", nil)
@@ -434,9 +419,7 @@ func TestBeforeFinish_MissingStateReaderFailsClosedAndCannotAuthorizeSettlement(
 		t.Fatalf("AssertCompletion with typed-nil *workeroutcomes.State must refuse settlement, got %v", err)
 	}
 
-	// Contrast: an explicitly worker-disabled non-nil *workeroutcomes.State
-	// with a single shared progress reader reads progress once and authorizes
-	// settlement on a terminal plan.
+	// Explicitly disabled worker tracking permits a single progress read.
 	countingProg := &countingProgress{snap: snap}
 	disabledState := workeroutcomes.NewState(workeroutcomes.StatePorts{Progress: countingProg})
 	svcDisabled, sessDisabled, _ := newEligibilityTestService(t, disabledState, snap)
@@ -517,6 +500,15 @@ func TestCheckReportEligibility_AssignmentAdoptionUsesStructuredFacts(t *testing
 			wantSideReply: true,
 		},
 		{
+			name: "different execution contract cannot prove a read-only turn",
+			extra: []api.Message{
+				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
+					Tool: "read", Outcome: api.ToolResultOutcomeCompleted,
+					Invocation: &api.InvocationReceipt{Tool: "read", ContractDigest: "other-contract"},
+				}},
+			},
+		},
+		{
 			name: "refused mutating tool stays side reply",
 			extra: []api.Message{
 				{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c2", Name: "replace_lines"}}},
@@ -546,7 +538,7 @@ func TestCheckReportEligibility_AssignmentAdoptionUsesStructuredFacts(t *testing
 			extra: []api.Message{
 				{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
 					Tool:      "edit",
-					Outcome:   api.ToolResultOutcomeFailed,
+					Outcome:   api.ToolResultOutcomeError,
 					FileEdits: []api.FileEditSnapshot{{Path: "main.go"}},
 				}},
 			},
@@ -613,20 +605,20 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Run full gate"},
 	}
 	blockedDraft := guidance.CloseoutDraft{
-		Answer:       "Full gate failed.",
+		Synthesis:    "Full gate failed.",
 		Verification: &verification.Assessment{Method: verification.Blocked, Reason: "Full gate exited 255"},
 	}
-	ordinaryDraft := guidance.CloseoutDraft{Answer: "All done."}
+	ordinaryDraft := guidance.CloseoutDraft{Synthesis: "All done."}
 	successDraft := guidance.CloseoutDraft{
-		Answer:       "All tests passed.",
+		Synthesis:    "All tests passed.",
 		Verification: &verification.Assessment{Method: verification.Project, Reason: "go test ./... passed"},
 	}
 	invalidBlockedDraft := guidance.CloseoutDraft{
-		Answer:       "Full gate failed.",
+		Synthesis:    "Full gate failed.",
 		Verification: &verification.Assessment{Method: verification.Blocked},
 	}
 
-	db := testdbfixture.Open(t)
+	db := testdbfixture.Open(t, "verification.db")
 	rec := invocation.NewSQLRecorder(db).VerificationBindings()
 	_, err := rec.RecordVerificationSettlement(t.Context(), invocation.VerificationSettlement{
 		ProgramID:            "prog-full-fail-1",
@@ -649,7 +641,7 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 	currentRev, currentDigest := "rev-current", "digest-current"
 	verifSvc := sessionverification.New(nil, nil, nil, nil)
 	verifSvc.SetSettlementReader(rec)
-	verifSvc.SetVerificationSource(func(context.Context, string) (string, string) {
+	verifSvc.SetRevisionSource(func(context.Context, string) (string, string) {
 		return currentRev, currentDigest
 	})
 
@@ -666,7 +658,6 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 		t.Fatalf("BeforeFinish must allow valid blocked verification closeout: blocked=%v reject=%v", blocked, reject)
 	}
 
-	// Ordinary, successful, and malformed drafts must stay blocked on the pending failed row.
 	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "All done.", ordinaryDraft, "implement_investigate", true, nil, true); !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode {
 		t.Fatalf("ordinary draft on pending failed row must block with %s: blocked=%v reject=%v", progressOpenBeforeCloseoutCode, blocked, reject)
 	}
@@ -682,7 +673,6 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 	if err := svc.AssertCompletion(t.Context(), sess, promptresult.CompletionBarrierBlockedReport); err != nil {
 		t.Fatalf("AssertCompletion with blocked-report mode and clear gates = %v, want nil", err)
 	}
-	// Independent workflow gates must still reject an otherwise valid blocked report.
 	svcGated, sessGated, _ := newEligibilityTestService(t, idleState, snapOnlyFailed)
 	svcGated.Verification = verifSvc
 	svcGated.SetWorkflow(&WorkflowDomains{
@@ -705,9 +695,8 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 		t.Fatalf("AssertSessionCompletion error = %v, want %v", err, wantCompletionErr)
 	}
 
-	// Negative control: missing settlement reader fails closed (stays blocked).
 	verifNoSettlements := sessionverification.New(nil, nil, nil, nil)
-	verifNoSettlements.SetVerificationSource(func(context.Context, string) (string, string) {
+	verifNoSettlements.SetRevisionSource(func(context.Context, string) (string, string) {
 		return currentRev, currentDigest
 	})
 	svcNoSett, sessNoSett, _ := newEligibilityTestService(t, idleState, snapOnlyFailed)
@@ -717,7 +706,6 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 		t.Fatalf("missing settlement reader must fail closed, got %+v", dispNoSett)
 	}
 
-	// Negative control: stale verification (source changed since failure) still blocks.
 	currentRev, currentDigest = "rev-newer", "digest-newer"
 	dispStale := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil)
 	if dispStale == nil || dispStale.AllowsOrdinaryCompletion() || dispStale.AllowsBlockedReport() || dispStale.BlockReason != string(workeroutcomes.EligibilityBlockOpenProgress) {
@@ -725,7 +713,6 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 	}
 	currentRev, currentDigest = "rev-current", "digest-current"
 
-	// Negative control: missing ReceiptID fails closed (stays blocked).
 	noReceiptRow := failedRow
 	noReceiptRow.Verification = &progress.VerificationRecord{
 		Objective: failedRow.Verification.Objective,
@@ -738,14 +725,10 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 		t.Fatalf("failed-verification row without ReceiptID must fail closed, got %+v", dispNoRcpt)
 	}
 
-	// Negative control: non-source_tree artifact fails closed (stays blocked).
 	nonSourceRow := failedRow
-	nonSourceRow.Verification = &progress.VerificationRecord{
-		Objective: progress.VerificationObjective{
-			Artifact: progress.VerificationArtifact{Kind: "deployment", Identity: "prod", Version: "v1"},
-		},
-		Decision: progress.VerificationDecision{ReceiptID: "rcpt-deploy-1", Status: "failed"},
-	}
+	nonSourceRecord := *failedRow.Verification
+	nonSourceRecord.Objective.Artifact.Kind = "deployment"
+	nonSourceRow.Verification = &nonSourceRecord
 	svcNonSrc, sessNonSrc, _ := newEligibilityTestService(t, idleState, progress.Snapshot{Rows: []progress.Row{nonSourceRow}}.WithDocumentVersion(5))
 	svcNonSrc.Verification = verifSvc
 	dispNonSrc := svcNonSrc.CheckReportEligibility(t.Context(), sessNonSrc, history, "implement_investigate", nil)
@@ -753,7 +736,6 @@ func TestCheckReportEligibility_BlockedVerificationProgressRows(t *testing.T) {
 		t.Fatalf("non-source_tree failed-verification row must fail closed, got %+v", dispNonSrc)
 	}
 
-	// Negative control: remaining ordinary pending work still blocks.
 	snapMixed := progress.Snapshot{
 		Rows: []progress.Row{failedRow, {ID: "p3", State: progress.ProgressStatePending, Label: "Unfinished step"}},
 	}.WithDocumentVersion(3)
@@ -784,7 +766,6 @@ func TestCheckReportEligibility_WorkflowReportPhaseAccounting(t *testing.T) {
 		{ID: "u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Deliver the completed security assessment."},
 	}
 
-	// Accounted workers permit report-phase completion and never classify as SideReply.
 	accountedState := stubParentState{
 		reading: workeroutcomes.ParentReading{
 			Known: true,
@@ -805,7 +786,6 @@ func TestCheckReportEligibility_WorkflowReportPhaseAccounting(t *testing.T) {
 		t.Fatalf("report phase with accounted workers must be eligible (not side reply), got %+v", disp)
 	}
 
-	// Negative control: an unaccounted/late worker result in report phase MUST still block.
 	unaccountedState := stubParentState{
 		reading: workeroutcomes.ParentReading{
 			Known: true,

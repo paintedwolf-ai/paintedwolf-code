@@ -365,7 +365,6 @@ func TestFlowInstructWorkerRosterControls(t *testing.T) {
 		}
 	}
 
-	// Explicit stale, absent, and unreadable (zero) roster controls must all fail closed.
 	assertStale("stale round", tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"scout": 0}}, workerops.StaleRoundChanged)
 	assertStale("absent worker", tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{}}, workerops.StaleRoundUnobserved)
 	assertStale("unreadable zero roster", tools.TurnWorkerRoster{}, workerops.StaleRoundUnreadable)
