@@ -16,17 +16,19 @@ import (
 
 func boolPtr(v bool) *bool { return &v }
 
-func TestAnalyzeTextParseReuseAndParity(t *testing.T) {
-	fixtures := []struct {
-		name             string
-		filename         string
-		src              string
-		wantParses       *bool
-		wantSingleParse  bool
-		wantZeroParses   bool
-		wantMinSymbols   int
-		wantDiagNonEmpty bool
-	}{
+type parseReuseFixture struct {
+	name             string
+	filename         string
+	src              string
+	wantParses       *bool
+	wantSingleParse  bool
+	wantZeroParses   bool
+	wantMinSymbols   int
+	wantDiagNonEmpty bool
+}
+
+func parseReuseFixtures() []parseReuseFixture {
+	return []parseReuseFixture{
 		{
 			name:            "go_clean",
 			filename:        "reuse_go_clean.go",
@@ -143,8 +145,10 @@ func TestAnalyzeTextParseReuseAndParity(t *testing.T) {
 			wantZeroParses: true,
 		},
 	}
+}
 
-	for _, tc := range fixtures {
+func TestAnalyzeTextParseReuseAndParity(t *testing.T) {
+	for _, tc := range parseReuseFixtures() {
 		t.Run(tc.name, func(t *testing.T) {
 			src := []byte(tc.src)
 
