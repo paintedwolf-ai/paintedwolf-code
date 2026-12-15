@@ -251,7 +251,7 @@ func (l *WaitDeliveries) deliverUnknownWaitFailure(ctx context.Context, sessionI
 		winner.handoff.Resolve(actionoutcome.WakeResult(api.WakeReasonLookupFailed))
 		return
 	}
-	if err := l.markWaitWinnerDelivered(ctx, sessionID, winner); err != nil {
+	if err := l.markWaitWinnerDelivered(ctx, sessionID, winner, nil); err != nil {
 		slog.WarnContext(ctx, "mark unknown wait winner delivered failed",
 			"session_id", sessionID, "lease_id", winner.LeaseID, "error", err)
 		if l.waitWinners.CompareAndDelete(strings.TrimSpace(sessionID), winner) {
