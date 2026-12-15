@@ -1,6 +1,7 @@
 package search
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -273,6 +275,18 @@ func TestSearchRefusals(t *testing.T) {
 	}
 }
 
+func TestPatternRejectionPreservesEngineErrors(t *testing.T) {
+	for _, err := range []error{
+		&textsearch.PatternError{Code: textsearch.CodeRegexInvalid, Pattern: "["},
+		&textsearch.PatternError{Code: "ENGINE_ONLY"},
+		errors.New("other failure"),
+	} {
+		if got := patternRejection(err); got != err || toolrejection.AsToolReject(got) != nil {
+			t.Fatalf("engine error %T changed to %T: %v", err, got, got)
+		}
+	}
+}
+
 func TestSearchUtilityErrors(t *testing.T) {
 	h := newHarness(t, grepTree)
 	for _, c := range []struct {
@@ -306,8 +320,8 @@ func TestSearchUtilityErrors(t *testing.T) {
 			if c.stderr != "" && r.stderr != c.stderr {
 				t.Fatalf("%s: stderr %q, want %q", c.name, r.stderr, c.stderr)
 			}
-			if r.stderr == "" {
-				t.Fatalf("%s: empty stderr", c.name)
+			if r.stderr == "" || r.result.StopCode != "" {
+				t.Fatalf("%s: expected utility diagnostic without refusal, stderr %q, result %+v", c.name, r.stderr, r.result)
 			}
 		})
 	}

@@ -27,7 +27,7 @@ func TestRejectReturnsToolReject(t *testing.T) {
 }
 
 func TestRejectNilDataIsEmptyMap(t *testing.T) {
-	err := Reject("JQ_PATH_REQUIRED", nil)
+	err := Reject("JQ_TIMEOUT", nil)
 	var rej *toolrejection.ToolReject
 	if !errors.As(err, &rej) {
 		t.Fatal("expected ToolReject")
