@@ -494,7 +494,7 @@ func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 	knobs := []casegen.Knob{
 		repKnob([]string{"can_recall", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("handles", []string{"observed_handles_sample", "observed_handles_omitted", "repair_observations"}, sizeLabels),
-		indexKnob("repair", []string{"repair_observations", "repair_targets"}, []string{"report", "rejected-handle"}),
+		indexKnob("repair", []string{"repair_observations", "repair_targets"}, []string{"rejected-handle", "report"}),
 		indexKnob("paths", []string{"observed_paths_sample", "observed_paths_omitted"}, sizeLabels),
 		indexKnob("urls", []string{"observed_urls_sample", "observed_urls_omitted"}, sizeLabels),
 	}
@@ -521,7 +521,9 @@ func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 				report := guidance.FormatOffenderReport(list(sizes[knobValue[int](knobs, set, part.knob)], part.item))
 				data[part.key+"_count"], data[part.key+"_sample"], data[part.key+"_omitted"] = report.Count, report.Sample, report.Omitted
 			}
-			if knobValue[int](knobs, set, "repair") != 0 {
+			// The baseline sweep varies one knob at a time. Keep repair
+			// enabled while varying handles so both list states render.
+			if knobValue[int](knobs, set, "repair") == 0 {
 				// Only a repair has a serialized choice list. Derive it from
 				// the same observed handles, including the empty ledger.
 				records := make([]evidence.Record, sizes[knobValue[int](knobs, set, "handles")])
