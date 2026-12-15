@@ -17580,6 +17580,11 @@ components:
       enum:
         - file_change
         - git_ref
+    StandingWatchTargetKind:
+      type: string
+      enum:
+        - new_chat
+        - existing_chat
     WakeReason:
       type: string
       enum:
@@ -24087,11 +24092,15 @@ components:
           x-go-name: UiVisibility
           $ref: '#/components/schemas/ToolResultUiVisibility'
           description: |
-            Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
+            Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
         dispatch:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerDispatch'
           description: Producer-stated worker dispatch identity.
+        instruction:
+          x-go-pointer: true
+          $ref: '#/components/schemas/WorkerInstructReceipt'
+          description: What an instruct_worker call did.
         completion:
           x-go-pointer: true
           $ref: '#/components/schemas/ToolCompletion'
@@ -33169,6 +33178,42 @@ components:
           $ref: '#/components/schemas/IndexWarmingSkipKind'
         skip_reason:
           type: string
+    InvocationLifecycle:
+      type: string
+      description: The kind of effect a tool call has, which decides how it recovers.
+      enum:
+        - read_only
+        - db_transaction
+        - journaled_mutation
+        - durable_job
+        - effect_attempt
+        - ephemeral_control
+    InvocationReversibility:
+      type: string
+      description: Whether a tool call's effect can be undone.
+      enum:
+        - reversible
+        - recoverable
+        - irreversible
+    InvocationEvidencePolicy:
+      type: string
+      description: The proof a settled tool call keeps.
+      enum:
+        - result
+        - commit
+        - journal
+        - job
+        - attempt
+        - control
+    InvocationRecoveryPolicy:
+      type: string
+      description: How a tool call left unfinished is settled after a restart.
+      enum:
+        - none
+        - owner
+        - journal
+        - resume
+        - abandon
     InvocationStatus:
       type: string
       description: Durable state of one registered tool call.
@@ -33272,37 +33317,17 @@ components:
         owner:
           type: string
         lifecycle:
-          type: string
-          enum:
-            - read_only
-            - db_transaction
-            - journaled_mutation
-            - durable_job
-            - effect_attempt
-            - ephemeral_control
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationLifecycle'
         reversibility:
-          type: string
-          enum:
-            - reversible
-            - recoverable
-            - irreversible
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationReversibility'
         evidence_policy:
-          type: string
-          enum:
-            - result
-            - commit
-            - journal
-            - job
-            - attempt
-            - control
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationEvidencePolicy'
         recovery_policy:
-          type: string
-          enum:
-            - none
-            - owner
-            - journal
-            - resume
-            - abandon
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationRecoveryPolicy'
         status:
           $ref: '#/components/schemas/InvocationStatus'
         invoked:
@@ -33397,6 +33422,32 @@ components:
         leg_id:
           type: string
           pattern: ^[A-Za-z0-9_.:-]+$
+    WorkerInstructOutcome:
+      type: string
+      description: What an instruction to a worker did.
+      enum:
+        - queued
+        - started
+    WorkerInstructReceipt:
+      x-go-generate: true
+      type: object
+      required:
+        - outcome
+        - instruction_seq
+      additionalProperties: false
+      properties:
+        outcome:
+          $ref: '#/components/schemas/WorkerInstructOutcome'
+        round:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The worker round the instruction reached.
+        instruction_seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The instruction's place in the worker conversation.
     ToolCompletion:
       x-go-generate: true
       type: object
@@ -33729,6 +33780,24 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CitationGrounding'
       description: Host-accepted worker report retained with its successful submitting invocation.
+    FileEditCheckout:
+      x-go-generate: true
+      type: object
+      required:
+        - worktree_id
+        - root_id
+        - path
+      additionalProperties: false
+      description: Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it.
+      properties:
+        worktree_id:
+          type: string
+          format: uuid
+        root_id:
+          type: string
+          format: uuid
+        path:
+          type: string
     FileEditSource:
       type: string
       enum:
@@ -33777,6 +33846,9 @@ components:
           type: string
           format: uuid
           description: Attached folder containing the file. Absent for edits outside attached folders.
+        checkout:
+          x-go-pointer: true
+          $ref: '#/components/schemas/FileEditCheckout'
         reference:
           $ref: '#/components/schemas/FileEditReference'
         added:
@@ -33812,6 +33884,9 @@ components:
           description: The write removed the file; its diff has no current file target.
         path:
           type: string
+        checkout:
+          x-go-pointer: true
+          $ref: '#/components/schemas/FileEditCheckout'
         before:
           type:
             - string
@@ -44987,6 +45062,7 @@ components:
         - session
     ContributionActionKind:
       type: string
+      description: What a contributed command does when invoked.
       enum:
         - editor_action
         - workflow_start
@@ -45331,6 +45407,7 @@ components:
         - title
         - target_kind
         - preset
+        - writes
       properties:
         id:
           type: string
@@ -45343,6 +45420,9 @@ components:
           type: boolean
         preset:
           $ref: '#/components/schemas/EditorActionPreset'
+        writes:
+          type: boolean
+          description: True when the preset's boundary lets the action write; a read-only action answers in prose.
     ContributionSyntaxStyle:
       x-go-generate: true
       type: object
@@ -48335,11 +48415,6 @@ components:
           format: uuid
         view:
           $ref: '#/components/schemas/SourceView'
-    StandingWatchTargetKind:
-      type: string
-      enum:
-        - new_chat
-        - existing_chat
     EventScopeKind:
       type: string
       enum:

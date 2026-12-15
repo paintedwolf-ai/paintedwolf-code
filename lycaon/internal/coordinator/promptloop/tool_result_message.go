@@ -88,6 +88,7 @@ func applyToolResultSidecars(
 	captures toolCaptures,
 ) string {
 	guidance.ApplyTaskDispatchMetadata(toolName, tr, captures.dispatch)
+	tr.Instruction = captures.instruction
 	tr.WorkerReport = captures.workerReport
 	tr.DisplaySubject = captures.displaySubject
 	tr.OverlayPromotion = captures.overlayPromotion
