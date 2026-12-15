@@ -113,13 +113,19 @@ class Script:
             require(guest["session_id"] == session and guest["execution_id"] == execution
                     and guest["clean_completion"] is True and not guest.get("stop"), "unclean guest execution")
             status = guest["exit_code"]
+            delivery = json.loads(result["content"])
+            require(delivery["execution_id"] == execution and delivery["exit_code"] == status
+                    and delivery["clean_completion"] is True and not delivery.get("stop")
+                    and not delivery.get("stdout_truncated"), "missing clean guest result")
+            require(delivery.get("stdout") == evidence + "\n",
+                    f"unexpected guest stdout {delivery.get('stdout')!r}")
         if evidence is None:
             require(status != 0 and result.get("outcome") in {"error", "rejected"}, "missing refusal")
         else:
             outcome = "completed" if expected_status == 0 else "error"
             require(status == expected_status and result.get("outcome") == outcome,
                     f"unexpected status={status} outcome={result.get('outcome')} settled={bool(receipt.get('settled_at'))}")
-            if tool == "python" or expected_status == 3:
+            if expected_status == 3:
                 content = result.get("content", "")
                 require(evidence in content.splitlines(), f"expected line {evidence}, saw {content[:350]!r}")
             require(bool(re.search(r"(?:(?<![A-Za-z0-9_:])|\\n)" + re.escape(evidence) + r"(?![A-Za-z0-9_:])", self.content)),
