@@ -427,30 +427,20 @@ func (s ChangedPathSummary) Clone() *ChangedPathSummary {
 // ValidateWorkerMergeStatus refuses unrecognized non-empty merge statuses
 // while preserving empty status for read-only workers.
 func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
-	switch status {
-	case "",
-		WorkerMergeStatusPending, WorkerMergeStatusApplying, WorkerMergeStatusRebasing,
-		WorkerMergeStatusMerged, WorkerMergeStatusRejected, WorkerMergeStatusOrphaned, WorkerMergeStatusAborted:
+	if status == "" || slices.Contains(allWorkerMergeStatusValues, status) {
 		return nil
-	default:
-		return fmt.Errorf("unknown worker merge status %q", status)
 	}
+	return fmt.Errorf("unknown worker merge status %q", status)
 }
 
 // WorkerTaskOverlayOpen reports write workers whose branch changes are not yet on primary.
-// Unknown non-empty merge statuses fail closed (open) rather than silently closing the overlay.
 func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 	if task == nil || task.Status != WorkerStatusComplete {
 		return false
 	}
-	switch task.MergeStatus {
-	case WorkerMergeStatusPending, WorkerMergeStatusApplying, WorkerMergeStatusRebasing:
-		return true
-	case "", WorkerMergeStatusMerged, WorkerMergeStatusRejected, WorkerMergeStatusOrphaned, WorkerMergeStatusAborted:
-		return false
-	default:
-		return true
-	}
+	// Omitted means no overlay. An unfamiliar nonempty phase is not proof
+	// of settlement, so a full host grade alone cannot approve this review.
+	return task.MergeStatus != "" && (!slices.Contains(allWorkerMergeStatusValues, task.MergeStatus) || task.MergeStatus.IsInFlight())
 }
 
 // WorkerCancelResult is the worker_cancel tool and HTTP cancel response body.

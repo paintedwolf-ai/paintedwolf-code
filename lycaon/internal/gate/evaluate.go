@@ -65,24 +65,17 @@ func (d *Decision) ReasonSegments() []string {
 
 // Reuse intersects the authority shapes and scopes permitted by every active reason.
 func (d *Decision) Reuse() Reuse {
+	return reuseCatalog.intersection(d)
+}
+
+func (catalog reuseDecls) intersection(d *Decision) Reuse {
 	if d == nil {
 		return Reuse{}
 	}
 	out := Reuse{Shape: ReusePredicate, Scope: ScopeDevice, DayCarrier: ScopeDevice}
-	for _, cited := range d.Cited {
-		n, ok := reuseCatalog.facts[cited.Key]
-		if !ok {
-			continue
-		}
-		if !n.reuse.Offered() {
-			return Reuse{}
-		}
-		out = Reuse{Shape: n.reuse.Shape, Scope: n.reuse.Scope, DayCarrier: n.reuse.Scope}
-	}
-	for _, g := range d.Gates() {
-		r := ReuseFor(g)
+	narrow := func(r Reuse) bool {
 		if !r.Offered() {
-			return Reuse{}
+			return false
 		}
 		if shapeRank(r.Shape) < shapeRank(out.Shape) {
 			out.Shape = r.Shape
@@ -90,9 +83,19 @@ func (d *Decision) Reuse() Reuse {
 		if scopeRank(r.Scope) < scopeRank(out.Scope) {
 			out.Scope = r.Scope
 		}
-		// The time limit also respects the narrowest permitted scope.
 		if scopeRank(r.DayScope()) < scopeRank(out.DayCarrier) {
 			out.DayCarrier = r.DayScope()
+		}
+		return true
+	}
+	for _, g := range d.Gates() {
+		if !narrow(catalog.gates[g].reuse) {
+			return Reuse{}
+		}
+	}
+	for _, cited := range d.Cited {
+		if entry, ok := catalog.facts[cited.Key]; ok && !narrow(entry.reuse) {
+			return Reuse{}
 		}
 	}
 	return out
