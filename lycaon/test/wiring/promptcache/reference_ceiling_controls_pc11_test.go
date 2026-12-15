@@ -89,7 +89,7 @@ func buildPC11SyntheticReviewShortPlan(
 			producer:                modelcall.ProducerCoordinator,
 			occurrenceIndex:         step,
 			streamKey:               "coordinator",
-			checkpoint:              pc11CheckpointLabel("review_short", string(modelcall.ProducerCoordinator), step, 0),
+			checkpoint:              pc11CheckpointLabel("review_short", modelcall.ProducerCoordinator, step),
 			standingWriteCapTokens:  pc11SyntheticStandingTokens,
 			minStableStandingTokens: pc11SyntheticStandingTokens,
 			newHistoryCapTokens:     pc11SyntheticTurnTokens,
@@ -654,20 +654,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 	})
 
 	t.Run("worker_fanout_causal_ordering", func(t *testing.T) {
-		valid := []PairedCapturedExchange{
-			{Producer: string(modelcall.ProducerSessionTitle), SessionID: "coord"},
-			{Producer: string(modelcall.ProducerCoordinator), SessionID: "coord"},
-			{Producer: string(modelcall.ProducerCoordinator), SessionID: "coord"},
-			{Producer: string(modelcall.ProducerCoordinator), SessionID: "coord"},
-			{Producer: string(modelcall.ProducerWorker), SessionID: "worker_a"},
-			{Producer: string(modelcall.ProducerWorker), SessionID: "worker_b"},
-			{Producer: string(modelcall.ProducerWorker), SessionID: "worker_c"},
-			{Producer: string(modelcall.ProducerWorker), SessionID: "worker_a"},
-			{Producer: string(modelcall.ProducerWorker), SessionID: "worker_b"},
-			{Producer: string(modelcall.ProducerWorker), SessionID: "worker_c"},
-			{Producer: string(modelcall.ProducerCoordinator), SessionID: "coord"},
-			{Producer: string(modelcall.ProducerCoordinator), SessionID: "coord"},
-		}
+		valid := pc11FanoutSchedule()
 		if vs := validatePC11WorkloadOrdering("worker_fanout", valid); len(vs) != 0 {
 			t.Fatalf("valid parked-then-woken worker_fanout schedule failed causal ordering: %+v", vs)
 		}
@@ -770,9 +757,11 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 				)
 				testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest worker_fanout", planErr)
 
-				// Coordinator-only slice (session_title + coord steps 1..3) verifying
-				// uncached volatile-tail bloat on worker_fanout is rejected without
-				// moving the allowed ceiling.
+				t.Run("worker_completion", func(t *testing.T) {
+					checkPC11WorkerCompletion(t, plan, profile, sched)
+				})
+
+				// Isolate volatile-tail growth in the coordinator's dispatch phase.
 				var coordOnlySteps []pc11ScriptedStepSpec
 				for _, s := range plan.steps {
 					if s.producer == modelcall.ProducerSessionTitle || (s.producer == modelcall.ProducerCoordinator && s.occurrenceIndex <= 3) {
@@ -939,13 +928,8 @@ func TestPC11AuthoritativeWorkloadSpecScheduleConsistency(t *testing.T) {
 		}
 		for _, cp := range spec.coordCheckpoints {
 			want := fmt.Sprintf("coord_%d", cp)
-			if got := pc11CheckpointLabel(workload, string(modelcall.ProducerCoordinator), cp, 0); got != want {
+			if got := pc11CheckpointLabel(workload, modelcall.ProducerCoordinator, cp); got != want {
 				t.Fatalf("%s coord checkpoint %d = %q, want %q", workload, cp, got, want)
-			}
-		}
-		if spec.workerCompleteCheckpoint > 0 {
-			if got := pc11CheckpointLabel(workload, string(modelcall.ProducerWorker), 0, spec.workerCompleteCheckpoint); got != "workers_complete" {
-				t.Fatalf("%s worker checkpoint %d = %q, want workers_complete", workload, spec.workerCompleteCheckpoint, got)
 			}
 		}
 		switch workload {

@@ -29,7 +29,6 @@ type independentWorkloadSpec struct {
 	restartAtCall              int
 	requireRecall              bool
 	coordCheckpoints           []int
-	workerCompleteCheckpoint   int
 	progressSeeded             bool
 	progressUpdateStep         int
 	writeImplArrivalStep       int
@@ -111,7 +110,6 @@ func independentReplayWorkloadSpec(workload string) (independentWorkloadSpec, bo
 			minWorkerOverlap:         2,
 			requireWorkerCheck:       true,
 			coordCheckpoints:         []int{1, 5},
-			workerCompleteCheckpoint: 6,
 			progressSeeded:           true,
 			progressUpdateStep:       4,
 			fanoutAckStep:            4,
@@ -188,15 +186,15 @@ func pc11ClassifyScriptedCoordinatorStep(workload string, step, totalCoord int) 
 	}
 }
 
-func pc11CheckpointLabel(workload, producer string, coordStep, workerStep int) string {
+func pc11CheckpointLabel(workload string, producer modelcall.SessionProducerKind, send int) string {
 	spec, ok := independentReplayWorkloadSpec(workload)
 	if !ok {
 		return ""
 	}
-	if producer == string(modelcall.ProducerCoordinator) && slices.Contains(spec.coordCheckpoints, coordStep) {
-		return fmt.Sprintf("coord_%d", coordStep)
+	if producer == modelcall.ProducerCoordinator && slices.Contains(spec.coordCheckpoints, send) {
+		return fmt.Sprintf("coord_%d", send)
 	}
-	if producer == string(modelcall.ProducerWorker) && spec.workerCompleteCheckpoint > 0 && workerStep == spec.workerCompleteCheckpoint {
+	if producer == modelcall.ProducerWorker && spec.workerCalls > 0 && send == spec.workerCalls {
 		return "workers_complete"
 	}
 	return ""
