@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -322,13 +321,8 @@ func (e *Executor) applyPreInvokePolicy(
 	if err != nil {
 		return nil, err
 	}
-	if decision.Blocked {
-		e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-		reject, rejectErr := toolprofiles.PolicyBlockReject(decision, tool, profileID)
-		if rejectErr != nil {
-			return nil, rejectErr
-		}
-		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
+	if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+		return nil, err
 	}
 	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 		return nil, fmt.Errorf("agent policy write requires the approval gate")
@@ -382,13 +376,8 @@ func (e *Executor) applyPreInvokePolicy(
 		if err != nil {
 			return nil, err
 		}
-		if decision.Blocked {
-			e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-			reject, rejectErr := toolprofiles.PolicyBlockReject(decision, tool, profileID)
-			if rejectErr != nil {
-				return nil, rejectErr
-			}
-			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
+		if err := e.Approvals.checkPolicyDecision(ctx, policyEval, decision); err != nil {
+			return nil, err
 		}
 	}
 	return args, nil

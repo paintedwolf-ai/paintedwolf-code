@@ -398,5 +398,5 @@ func (e *Executor) admitProgramEntryProfile(ctx context.Context, tool, profileID
 	if err != nil {
 		return err
 	}
-	return e.Approvals.checkPolicyDecision(ctx, policyEval, decision)
+	return e.Approvals.checkProgramEntryPolicyDecision(ctx, policyEval, decision)
 }
