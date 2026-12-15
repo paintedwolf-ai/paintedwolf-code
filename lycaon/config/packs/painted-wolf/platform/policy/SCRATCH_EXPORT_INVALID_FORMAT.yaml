@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: SCRATCH_EXPORT_INVALID_FORMAT
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - recall
+    - fetch_url
+    - web_search
+    - page_snapshot
+    - terminal_snapshot
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SCRATCH_EXPORT_INVALID_FORMAT"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:scratch_export
+message: The requested scratch export format is invalid.
+what: The producer payload could not be framed in a supported scratch export format.
+cause: The export payload did not satisfy the declared text or JSON framing contract.
+why: Scratch exports enforce valid framing so downstream readers receive well-formed artifacts.
+fix: Omit save_as to inspect bounded inline output or narrow the query scope.
+instead: Omit save_as or narrow the query scope
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      profile: coordinator
+      tool: recall

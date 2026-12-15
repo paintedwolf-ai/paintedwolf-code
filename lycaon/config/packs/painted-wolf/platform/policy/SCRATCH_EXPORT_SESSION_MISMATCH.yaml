@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: SCRATCH_EXPORT_SESSION_MISMATCH
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - recall
+    - fetch_url
+    - web_search
+    - page_snapshot
+    - terminal_snapshot
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SCRATCH_EXPORT_SESSION_MISMATCH"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:scratch_export
+message: The scratch export occurrence does not belong to the active session.
+what: The host rejected a scratch export or replay request whose session identity did not match.
+cause: The invocation occurrence or persisted binding belongs to a different session.
+why: Scratch exports and their custody metadata are strictly isolated per session.
+fix: Do not reuse export identifiers across sessions; run the tool in the active session.
+instead: Run the export within the active session
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      profile: coordinator
+      tool: recall

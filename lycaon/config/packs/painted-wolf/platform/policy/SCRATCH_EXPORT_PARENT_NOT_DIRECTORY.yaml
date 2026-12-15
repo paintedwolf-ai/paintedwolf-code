@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: SCRATCH_EXPORT_PARENT_NOT_DIRECTORY
+kind: schema
+on: tool.rejected
+selector:
+  tools:
+    - recall
+    - fetch_url
+    - web_search
+    - page_snapshot
+    - terminal_snapshot
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "SCRATCH_EXPORT_PARENT_NOT_DIRECTORY"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:scratch_export
+message: A parent component of the scratch export destination is not a directory.
+what: A path component before the final filename in @scratch is a regular file rather than a directory.
+cause: An existing file occupies the directory prefix of the requested save_as path.
+why: A file cannot contain child entries in @scratch.
+fix: Choose a different relative path under @scratch whose parent components are directories.
+instead: Choose a @scratch path with valid directory parents
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      profile: coordinator
+      tool: recall

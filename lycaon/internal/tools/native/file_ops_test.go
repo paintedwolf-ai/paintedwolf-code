@@ -175,11 +175,15 @@ func TestCopySourcePreservesOutputReadRefusalAndRejectsGitInCopyPage(t *testing.
 	}
 
 	// 2. CopyPage (recursive/paged path) also refuses .git source with GIT_INTERNALS_WRITE_DENIED.
-	op, err := tool.Start(context.Background(), tc, CopyInput{
+	op, err := tool.Begin(CopyInput{
 		Pairs: []FilePair{{From: ".git/config", To: "git-copy"}},
-	})
-	testutil.FailErr(t, "Start CopyOperation", err)
-	_, err = op.Next(context.Background(), tc, 10)
+	}, nil)
+	testutil.FailErr(t, "Begin CopyOperation", err)
+	defer op.Close()
+	page, err := newCopyPage(context.Background(), tc, op, &CopyResult{})
+	testutil.FailErr(t, "newCopyPage", err)
+	defer page.Close()
+	err = page.Add(FilePair{From: ".git/config", To: "git-copy"}, defaultCopyMaxBytes)
 	reject = toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != "GIT_INTERNALS_WRITE_DENIED" {
 		t.Fatalf("CopyPage .git source err = %v, want GIT_INTERNALS_WRITE_DENIED", err)
