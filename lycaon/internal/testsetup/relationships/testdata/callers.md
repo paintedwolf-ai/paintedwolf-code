@@ -14,7 +14,7 @@ Join identities on both sides of the call. The example assumes a qualified name 
 
 ```sql
 SELECT owner.qualified_name, c.path, c.line, c.col, c.site_id,
-       c.returned, c.result_use, c.callee_id
+       c.returned, c.result_use, c.caller_id, c.callee_id
 FROM calls AS c JOIN definitions AS owner ON owner.id = c.caller_id
 JOIN definitions AS target ON target.id = c.callee_id
 WHERE target.qualified_name = :symbol

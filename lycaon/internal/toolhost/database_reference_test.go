@@ -61,9 +61,9 @@ func callerRows(t *testing.T, output string) {
 		t.Fatalf("expected one declaration and one call, got %q", output)
 	}
 	def, call := strings.Split(rows[0], "|"), strings.Split(rows[1], "|")
-	if len(def) != 4 || def[0] == "" || strings.Join(def[1:], "|") != "Callee|source.go|3" || len(call) != 8 ||
+	if len(def) != 4 || def[0] == "" || strings.Join(def[1:], "|") != "Callee|source.go|3" || len(call) != 9 ||
 		strings.Join(call[:4], "|") != "Caller|source.go|2|16" || call[4] == "" || call[4] == def[0] ||
-		call[5] != "0" || call[6] != "discarded" || call[7] != def[0] {
+		call[5] != "0" || call[6] != "discarded" || call[7] == "" || call[7] == def[0] || call[7] == call[4] || call[8] != def[0] {
 		t.Fatalf("wrong declaration identity, caller site or result use: %q", output)
 	}
 }
