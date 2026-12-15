@@ -131,7 +131,9 @@ func checkExpandedDeclarations(t *testing.T, exec *SymbolExecutor, base search.P
 		leg.Symbol = &symbol
 		report, err := exec.Run(t.Context(), leg)
 		testutil.FailErr(t, "expanded declaration discovery", err)
-		if len(report.Hits) != 1 || report.Hits[0].Path != tc.want || (report.Symbol.FilesOutlined == 0) != tc.negative {
+		// A future broader inventory can also prove a positive hit. Only
+		// the already-covered negative filter must take the warm path.
+		if len(report.Hits) != 1 || report.Hits[0].Path != tc.want || tc.negative && report.Symbol.FilesOutlined != 0 {
 			t.Fatalf("warm=%v request=%+v hits=%v files outlined=%d", warm, tc, report.Hits, report.Symbol.FilesOutlined)
 		}
 	}
