@@ -14,8 +14,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -40,7 +43,7 @@ func investigationFixture(t *testing.T) (*workerHistoryTestEnv, string, func(str
 		profile, err := host.Profiles.ResolvePromptToolProfile(ctx, sid)
 		testutil.FailErr(t, "profile", err)
 		if len(profiles) == 0 || profiles[0].ID != profile {
-			profiles = append(profiles, sandbox.ToolProfile{ID: profile, Tools: map[string]bool{"command": true}, CommandEffects: toolcontract.AllCommandEffects()})
+			profiles = append(profiles, sandbox.ToolProfile{ID: profile, Tools: map[string]bool{"command": true, "python": true}, ReadGlobs: []string{"{self}/**", "{job}/**"}, CommandEffects: toolcontract.AllCommandEffects()})
 		}
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
@@ -224,4 +227,79 @@ func TestInvestigationRoute(t *testing.T) {
 	_, err = e.store.Sessions.SetMode(ctx, e.sessionID, wire.SessionModeAsk)
 	testutil.FailErr(t, "revoke", err)
 	send(e.sessionID, &fork, false)
+}
+
+func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
+	ctx := t.Context()
+	e, _, _, id := activeInvestigation(t)
+	host := e.srv.Admin.SessionAdmin.Lifecycle.Sessions
+	sess, err := e.store.Sessions.Get(ctx, e.childID)
+	testutil.FailErr(t, "session", err)
+	profile, err := host.Profiles.PromptToolProfile(ctx, sess)
+	testutil.FailErr(t, "worker profile", err)
+	active := workercontext.WithJob(ctx, id)
+	frame := host.Workspace.DatabaseFrame(active, sess, profile)
+	if frame == nil || len(frame.Entries()) != 1 {
+		t.Fatal("missing worker frame")
+	}
+	keys := []string{frame.Entries()[0].Key}
+	current := sandbox.WithActorScope(active, sess.ID, profile, id)
+	testutil.FailErr(t, "current delivery", frame.Guard(current, keys, func() error { return nil }))
+	denied := func(ctx context.Context) {
+		t.Helper()
+		published := false
+		err := frame.Guard(ctx, keys, func() error { published = true; return nil })
+		if published || !errors.Is(err, workspace.ErrStale) {
+			t.Fatalf("stale delivery=%v err=%v", published, err)
+		}
+	}
+	denied(sandbox.WithActorScope(active, sess.ID, profile, "old-job"))
+	denied(sandbox.WithActorScope(active, sess.ID, "other", id))
+	refs, err := host.Workspace.Roots(ctx, sess)
+	testutil.FailErr(t, "roots", err)
+	checks := 0
+	host.Workspace.BindDatabasePython(func() bool { return true }, func(ctx context.Context, _ *wire.Session, _ []projectroot.RootRef, _ string, _ *sandbox.Boundary) bool {
+		checks++
+		return sandbox.SessionIDFromContext(ctx) == sess.ID && sandbox.ScopeTokensFromContext(ctx) == (sandbox.ScopeTokens{Self: profile, Job: id})
+	})
+	ambient := sandbox.WithActorScope(ctx, e.sessionID, "parent", "old-job")
+	rows, _ := prompts.WorkspaceRootRows(refs, sess.WorkspaceRootID)
+	rows = host.Workspace.ProjectDatabases(ambient, sess.ID, profile, rows)
+	kick := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, sess.WorkspaceRootID)
+	host.Workspace.RefreshDatabaseRows(ambient, sess.ID, profile, kick)
+	for _, projection := range [][]map[string]any{rows, kick["after"].([]map[string]any)} {
+		if len(projection) != 1 {
+			t.Fatalf("worker rows %+v", projection)
+		}
+		candidate, ok := projection[0]["database_candidate"].(prompts.DatabaseCandidate)
+		if !ok || !candidate.Python || candidate.Profile != profile || checks != 2 {
+			t.Fatalf("worker projection %+v checks=%d", projection, checks)
+		}
+	}
+	task, found, err := e.queue.ReadTask(ctx, id)
+	if err != nil || !found {
+		t.Fatal("worker", err)
+	}
+	if ok, err := e.queue.Complete(ctx, task, wire.WorkerResult{Status: "complete"}); err != nil || !ok {
+		t.Fatal("complete", err)
+	}
+	// A settled assignment must remain reviewable until the binding changes.
+	testutil.FailErr(t, "completed review", frame.Guard(ctx, keys, func() error { return nil }))
+	next, err := e.queue.EnqueueWithProjectID(ctx, e.projectID, wire.WorkerTask{ParentSessionID: e.sessionID, ChildSessionID: e.childID, AgentType: "implementer", Brief: "next", Prompt: "next", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: task.CreatedAt.AddDate(0, 0, 1)})
+	testutil.FailErr(t, "replacement", err)
+	denied(ctx)
+	host.Workspace.RefreshDatabaseRows(active, sess.ID, profile, kick)
+	if _, ok := kick["after"].([]map[string]any)[0]["database_candidate"]; ok {
+		t.Fatal("stale worker kick retained a binding")
+	}
+	_, err = e.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "runner", ExecutionTarget: wire.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim replacement", err)
+	denied(ctx)
+	if host.Workspace.DatabaseFrame(active, sess, profile) != nil {
+		t.Fatal("old job acquired replacement frame")
+	}
+	renewed := host.Workspace.DatabaseFrame(workercontext.WithJob(ctx, next), sess, profile)
+	if renewed == nil || len(renewed.Entries()) != 1 || renewed.Entries()[0].Key == keys[0] {
+		t.Fatal("replacement reused old authority")
+	}
 }

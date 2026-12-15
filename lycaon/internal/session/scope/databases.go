@@ -55,25 +55,42 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 // DatabaseFrame shares the root session's spelling ledger. Workers have separate
 // saved investigations. A changed session or worktree cannot reuse a lease.
 func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) *workspace.Frame {
+	frame, _ := m.databaseFrame(ctx, sess, profile)
+	return frame
+}
+
+// Project prompt capabilities through the same actor used to capture the
+// frame. The caller may be a parent session or an earlier queued kick.
+func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string) (*workspace.Frame, context.Context) {
 	if m == nil || m.databases == nil || sess == nil || sess.ID == "" || sess.ProjectID == "" {
-		return nil
+		return nil, ctx
 	}
+	if prompts.DatabaseDiscoveryFor(sess.ProviderID, sess.Model) == prompts.DatabaseAbsent {
+		return nil, ctx
+	}
+	actor := sess.ID
+	if profile == "" {
+		profile = orchestration.ProfileCoordinator
+	}
+	assignment, ok := m.databaseAssignment(ctx, sess)
+	if !ok {
+		return nil, ctx
+	}
+	ctx = assignment.bind(ctx, actor, profile)
+	return m.captureDatabaseFrame(ctx, sess, profile, assignment), ctx
+}
+
+func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, profile string, assignment databaseAssignment) *workspace.Frame {
 	r, ok := m.projects.(*project.SQLRegistry)
 	if !ok || r == nil {
 		return nil
 	}
-	if prompts.DatabaseDiscoveryFor(sess.ProviderID, sess.Model) == prompts.DatabaseAbsent {
-		return nil
-	}
 	actor, owner := sess.ID, sess.ID
-	if profile == "" {
-		profile = orchestration.ProfileCoordinator
-	}
 	policy, visible, writable := m.databaseViews.boundary.DatabaseAuthority(ctx, actor, profile)
 	if !visible {
 		return nil
 	}
-	mode, person, agent := sess.Mode, sess.OwnerPersonID, sess.AgentType
+	mode, person, agent, parent := sess.Mode, sess.OwnerPersonID, sess.AgentType, sess.ParentSessionID
 	if sess.IsWorkerChild() {
 		owner = sessiontree.RootID(ctx, m.store, actor)
 	}
@@ -103,6 +120,9 @@ func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile 
 		}
 	}
 	scope := workspace.Scope{Project: sess.ProjectID, Session: name, Principal: actor, Actor: fmt.Sprintf("%q/%q/%q/%q/%q", owner, actor, b.ID, person, policy)}
+	if assignment.id != "" {
+		scope.Actor += fmt.Sprintf("/%q/%d", assignment.id, assignment.attempt)
+	}
 	// Registry callbacks serialize access. A captured frame may lose a
 	// physical checkout but never regain it or follow a different directory.
 	roots := make(map[string]os.FileInfo)
@@ -111,6 +131,14 @@ func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile 
 		if err != nil || current == nil || current.ProjectID != p.ID {
 			return "", false, false, workspace.ErrUnavailable
 		}
+		active, found := m.databaseAssignment(ctx, current)
+		if !found || active != assignment || current.ParentSessionID != parent {
+			return "", false, false, workspace.ErrStale
+		}
+		if caller := sandbox.ScopeTokensFromContext(ctx); sandbox.SessionIDFromContext(ctx) == actor && caller != (sandbox.ScopeTokens{}) && (caller.Self != profile || caller.Job != active.id) {
+			return "", false, false, workspace.ErrStale
+		}
+		ctx = active.bind(ctx, actor, profile)
 		now, ok, err := m.Binding(ctx, current)
 		if err != nil || ok != bound || now != b {
 			return "", false, false, workspace.ErrStale
@@ -148,6 +176,7 @@ func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile 
 }
 
 type databaseViews struct {
+	workers  DatabaseWorkers
 	python   databasePythonCheck
 	boundary *sandbox.Boundary
 	mu       sync.Mutex

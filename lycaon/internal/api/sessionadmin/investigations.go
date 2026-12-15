@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -90,7 +91,7 @@ func (s *Lifecycle) investigationChoices(ctx context.Context, parent *wire.Sessi
 		if err != nil {
 			continue
 		}
-		actor, err := s.investigationActor(ctx, sess, workerProfile, root, budget)
+		actor, err := s.investigationActor(workercontext.WithJob(ctx, task.ID), sess, workerProfile, root, budget)
 		if err != nil {
 			continue
 		}

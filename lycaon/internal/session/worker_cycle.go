@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/session/projectcontrol"
+	"github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -49,6 +50,8 @@ func (m *Host) SetWorkerQueue(q WorkerCycleLister, branches workerworkspace.Bran
 		if m.Workers.Rejections != nil {
 			m.Workers.Rejections.SetSources(m.Coordinator.Context.Sessions, q)
 		}
+		assignments, _ := q.(scope.DatabaseWorkers)
+		m.Workspace.BindDatabaseWorkers(assignments)
 		m.Workers.Cards.SetQueue(q)
 		m.Workers.Summaries.SetTasks(q)
 		m.Workers.Results.SetWorkers(q)

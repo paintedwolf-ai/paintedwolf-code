@@ -388,7 +388,7 @@ func TestDatabaseAnalysisCohortSurvivor(t *testing.T) {
 func (j *databaseJourney) checkReadRevocation(t *testing.T, ctx context.Context, effective *sandbox.ToolProfile) {
 	t.Helper()
 	tc := *j.latest
-	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
+	ctx = tools.SandboxScopeContext(ctx, tc)
 	ctx, _, err := toolprofiles.NewProfilePolicyEngine(j.f.Boundary).FreezeCommandProfile(ctx, tc.ProfileID())
 	testutil.FailErr(t, "freeze effective command profile", err)
 	for _, probe := range []struct {

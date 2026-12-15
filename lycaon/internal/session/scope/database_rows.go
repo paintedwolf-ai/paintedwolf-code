@@ -2,13 +2,53 @@ package scope
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/sandbox"
 	"maps"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// DatabaseWorkers resolves the assignment from the durable queue. Missing or
+// superseded child bindings must never fall back to a coordinator scope.
+type DatabaseWorkers interface {
+	GetLatestByChildSessionID(context.Context, string) (*api.WorkerTask, bool)
+}
+
+func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
+	if m != nil {
+		m.databaseViews.workers = workers
+	}
+}
+
+type databaseAssignment struct {
+	id      string
+	attempt int
+}
+
+func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, bool) {
+	if !sess.IsWorkerChild() {
+		return databaseAssignment{}, true
+	}
+	if m.databaseViews.workers == nil {
+		return databaseAssignment{}, false
+	}
+	task, ok := m.databaseViews.workers.GetLatestByChildSessionID(ctx, sess.ID)
+	if !ok || task == nil || task.ID == "" || task.Attempt < 1 || task.ProjectID != sess.ProjectID || task.ParentSessionID != sess.ParentSessionID || task.ChildSessionID != sess.ID ||
+		(task.Status != api.WorkerStatusRunning && task.Status != api.WorkerStatusComplete) {
+		return databaseAssignment{}, false
+	}
+	if job := workercontext.Job(ctx); job != "" && job != task.ID {
+		return databaseAssignment{}, false
+	}
+	return databaseAssignment{task.ID, task.Attempt}, true
+}
+
+func (a databaseAssignment) bind(ctx context.Context, session, profile string) context.Context {
+	return sandbox.WithActorScope(ctx, session, profile, a.id)
+}
 
 type databasePythonCheck func(context.Context, *api.Session, []projectroot.RootRef, string, *sandbox.Boundary) bool
 
@@ -19,7 +59,7 @@ func (m *Service) BindDatabasePython(available func() bool, ready databasePython
 }
 
 func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile string, refs []projectroot.RootRef, rows []map[string]any, kick bool) {
-	f := m.DatabaseFrame(ctx, sess, profile)
+	f, ctx := m.databaseFrame(ctx, sess, profile)
 	if f == nil {
 		return
 	}
