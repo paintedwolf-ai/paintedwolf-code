@@ -52,7 +52,7 @@ func (p *Parser) regions(ctx context.Context, src []byte, outer graph.Syntax, ch
 		switch n.Kind {
 		case "raw_text":
 			attrs := scripts[n.Parent]
-			if !attrs.Setup() {
+			if !attrs.Setup() || !repomap.HasEmbeddedSource(src[n.Start:n.End]) {
 				continue
 			}
 			language := attrs.Language()
