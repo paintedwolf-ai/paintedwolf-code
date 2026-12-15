@@ -322,7 +322,7 @@ func loadCapturedSourceForPin(ctx context.Context, run *programRun, pin toolcont
 const (
 	maxAreaSampleNames       = 6
 	maxAreaDirEntries        = 256
-	sourceNavPrepareHeadroom = 3 * time.Millisecond
+	sourceNavPrepareHeadroom = 5 * time.Millisecond
 )
 
 // recordSourceNavReadDelivery captures typed CT04 read and area observations
@@ -562,17 +562,6 @@ func collectAreaDiskMetadata(ctx context.Context, in areaReadInput, lang string,
 		Language:          lang,
 		DeclaredCallables: declaredCallables,
 	}
-}
-
-func collectBoundedAreaRead(ctx context.Context, in areaReadInput) (guidance.SourceNavAreaRead, *guidance.SourceNavParsedUnits) {
-	if ctx.Err() != nil || in.firstLine < 1 || in.lastLine < in.firstLine {
-		return guidance.SourceNavAreaRead{}, nil
-	}
-	lang, declaredCallables, parsed := parseSourceNavUnits(ctx, in)
-	if ctx.Err() != nil {
-		return guidance.SourceNavAreaRead{}, parsed
-	}
-	return collectAreaDiskMetadata(ctx, in, lang, declaredCallables), parsed
 }
 
 // noSymlinkAncestors verifies that every component of rel under rootFS is a

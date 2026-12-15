@@ -886,6 +886,17 @@ func TestRecordSourceNavReadDeliveryExhaustedBudgetAndNoUnits(t *testing.T) {
 	}
 }
 
+func collectBoundedAreaRead(ctx context.Context, in areaReadInput) (guidance.SourceNavAreaRead, *guidance.SourceNavParsedUnits) {
+	if ctx.Err() != nil || in.firstLine < 1 || in.lastLine < in.firstLine {
+		return guidance.SourceNavAreaRead{}, nil
+	}
+	lang, declaredCallables, parsed := parseSourceNavUnits(ctx, in)
+	if ctx.Err() != nil {
+		return guidance.SourceNavAreaRead{}, parsed
+	}
+	return collectAreaDiskMetadata(ctx, in, lang, declaredCallables), parsed
+}
+
 func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t *testing.T) {
 	t.Parallel()
 
@@ -919,14 +930,11 @@ func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t 
 	obs, err := evidence.ConfirmDeliveredSource("guide.md", pin, mdSrc, delivered, mapping, "resp-1", "del-md")
 	testutil.FailErr(t, "confirm delivered guide.md", err)
 
-	// Simulate a slow directory policy check (2ms per sibling × 20 siblings = 40ms > 25ms).
+	// Block directory policy checks until the lower-priority area sub-context
+	// expires (no brittle sleep timer) so the test stays deterministic under load.
 	slowPolicyCtx := tools.WithAgentPolicy(ctx, func(pCtx context.Context, _ []agentpolicy.Target) error {
-		select {
-		case <-pCtx.Done():
-			return pCtx.Err()
-		case <-time.After(2 * time.Millisecond):
-			return nil
-		}
+		<-pCtx.Done()
+		return pCtx.Err()
 	})
 
 	out := &tools.ToolInvocationOut{}
