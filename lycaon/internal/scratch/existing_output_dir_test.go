@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type stubNames struct {
@@ -154,9 +155,7 @@ func TestExistingScratchExportDirsRecoveryRequiresOwnedPair(t *testing.T) {
 	const session, name = "session-id", "work-area"
 	f := New(t.TempDir())
 	dirs, err := f.Ensure(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "f.Ensure failed", err)
 	names := stubNames{bySession: map[string]string{session: name}, byName: map[string]string{name: session}}
 	f.BindNames(names)
 	scratch, meta, ok, err := f.ExistingScratchExportDirs(t.Context(), session)
@@ -177,7 +176,7 @@ func TestExistingScratchExportDirsRecoveryRequiresOwnedPair(t *testing.T) {
 	checkDenied(t.Context(), nil)
 	names.byName[name] = session
 	if _, err := f.Ensure(session); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "f.Ensure failed", err)
 	}
 	checkDenied(t.Context(), ErrMigrationPending)
 	f.BindNames(nil)
@@ -190,15 +189,13 @@ func TestExistingScratchExportDirsNeverRecreatesOrFollowsReplacements(t *testing
 			f := New(t.TempDir())
 			f.BindNames(stubNames{bySession: map[string]string{"s": "work"}, byName: map[string]string{"work": "s"}})
 			dirs, err := f.Ensure("work")
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "f.Ensure failed", err)
 			path := dirs.Scratch
 			if part == "export-meta" {
 				path = dirs.ExportMeta
 			}
 			if err := os.RemoveAll(path); err != nil {
-				t.Fatal(err)
+				testutil.FailErr(t, "os.RemoveAll failed", err)
 			}
 			s, m, ok, err := f.ExistingScratchExportDirs(t.Context(), "s")
 			if err != nil || ok || s != "" || m != "" {
@@ -208,7 +205,7 @@ func TestExistingScratchExportDirsNeverRecreatesOrFollowsReplacements(t *testing
 				t.Fatalf("missing folder was recreated: %v", err)
 			}
 			if err := os.Symlink(t.TempDir(), path); err != nil {
-				t.Fatal(err)
+				testutil.FailErr(t, "os.Symlink failed", err)
 			}
 			s, m, ok, err = f.ExistingScratchExportDirs(t.Context(), "s")
 			if err == nil || ok || s != "" || m != "" {
