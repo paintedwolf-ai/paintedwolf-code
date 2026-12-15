@@ -3,7 +3,10 @@ package projectpaths
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -26,13 +29,28 @@ func (p BoundPath) checkDatabaseLink(root *fseffect.ReadRoot) error {
 	return p.protectLink(match)
 }
 
+// DeviceDatabaseOperand checks whether an ordinary file can be identified
+// independently of the managed namespace, including under unknown flags.
+func DeviceDatabaseOperand(paths *ProgramPaths, args []string) (string, bool) {
+	opts, err := shell.Parse(args)
+	if DatabaseAddress(paths, opts.Operand) || (err != nil && DatabaseMention(paths, args)) {
+		return "", false
+	}
+	return opts.Operand, true
+}
+
 // DeviceDatabaseAllowed consults held metadata only for the decoded file
 // operand. Resolution here must neither create the file nor issue a grant.
-func (p *ProgramPaths) DeviceDatabaseAllowed(ctx context.Context, operand string) bool {
-	if p.context.Host.Databases == nil {
+func (p *ProgramPaths) DeviceDatabaseAllowed(ctx context.Context, argv []string) bool {
+	if len(argv) < 2 || p.context.Host.Databases == nil {
 		return true
 	}
-	if DatabaseAddress(p, operand) {
+	name := strings.ToLower(filepath.Base(argv[0]))
+	if name != "sqlite3" && name != "sqlite3.exe" {
+		return true
+	}
+	operand, device := DeviceDatabaseOperand(p, argv[1:])
+	if !device {
 		return false
 	}
 	if decoded, uri := databaseURI(operand); uri {

@@ -31,16 +31,7 @@ func (s *Service) DatabaseCommandAnchors(ctx context.Context, session, actor str
 	if err != nil || command.ID != from.MessageID || command.Role != api.MessageRoleAssistant || command.Ord <= opening.Ord {
 		return nil
 	}
-	matched := false
-	for _, call := range command.ToolCalls {
-		if call.ID == from.ToolCallID {
-			if matched || call.Name != "command" {
-				return nil
-			}
-			matched = true
-		}
-	}
-	if !matched {
+	if !hasCommandCall(&command, from.ToolCallID) {
 		return nil
 	}
 	anchors := []string{anchor.OpeningMessageID}
@@ -59,4 +50,17 @@ func (s *Service) DatabaseCommandAnchors(ctx context.Context, session, actor str
 		anchors = append(anchors, later.OpeningMessageID)
 	}
 	return anchors
+}
+
+func hasCommandCall(command *api.Message, id string) bool {
+	matched := false
+	for _, call := range command.ToolCalls {
+		if call.ID == id {
+			if matched || call.Name != "command" {
+				return false
+			}
+			matched = true
+		}
+	}
+	return matched
 }

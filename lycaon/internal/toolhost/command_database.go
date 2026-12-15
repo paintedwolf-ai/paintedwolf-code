@@ -66,8 +66,8 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		if err != nil {
 			return command.NativePrepared{}, err
 		}
-		owner, ok := dispatch.(*command.ProgramDispatcher)
-		mode, known := commandmode.SelectDatabaseMode(bound, !ok || !owner.DatabaseWritable())
+		scope := command.DatabaseScopeFor(dispatch, request)
+		mode, known := commandmode.SelectDatabaseMode(bound, !scope.Writable)
 		if !known {
 			return command.NativePrepared{}, workspace.ErrUnavailable
 		}
@@ -152,7 +152,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						return outcome, witness
 					}
 					cause := DatabaseStop(shell.Kind(err), err, result)
-					if owner.DatabaseOnly(request) && !result.Partial && len(result.Commits) == 0 {
+					if scope.Standalone && !result.Partial && len(result.Commits) == 0 {
 						switch shell.Kind(err) {
 						case shell.Syntax, shell.UnknownObject, shell.Unsupported, shell.ReadOnly:
 							cause.DatabaseDiscovery = func(ctx context.Context, session, profile string) string {

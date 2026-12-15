@@ -11,12 +11,19 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// investigationAssignments reads assignment and result identity from the
+// durable worker store. Transfer runs through the live queue admission hook.
+type investigationAssignments struct {
+	store *SQLStore
+	admit func(context.Context, api.WorkerTask, func() error) error
+}
+
 // TransferInvestigation accepts a single explicit, parent-reviewed operation.
 // Empty result means provisioning a running worker. A settled result is
 // required for adoption. Neither operation changes source or worker outcomes.
-func (q *SQLQueue) TransferInvestigation(ctx context.Context, task api.WorkerTask, result string, src, dst shell.Invocation, a workspace.Assignment) (out shell.Result, err error) {
+func (q *investigationAssignments) TransferInvestigation(ctx context.Context, task api.WorkerTask, result string, src, dst shell.Invocation, a workspace.Assignment) (out shell.Result, err error) {
 	out.Status = 1
-	if q == nil || q.db == nil || q.store == nil || task.ID == "" || task.ProjectID == "" || task.ParentSessionID == "" || task.ChildSessionID == "" || task.ParentSessionID == task.ChildSessionID || task.Attempt <= 0 || dst.AdmitWrite == nil || dst.OperationID == "" {
+	if q == nil || q.store == nil || q.admit == nil || task.ID == "" || task.ProjectID == "" || task.ParentSessionID == "" || task.ChildSessionID == "" || task.ParentSessionID == task.ChildSessionID || task.Attempt <= 0 || dst.AdmitWrite == nil || dst.OperationID == "" {
 		return out, workspace.ErrUnavailable
 	}
 	a.Project = task.ProjectID
@@ -33,7 +40,7 @@ func (q *SQLQueue) TransferInvestigation(ctx context.Context, task api.WorkerTas
 	a.Guard = func(ctx context.Context, publish func() error) error {
 		return q.guardInvestigation(ctx, task, result, publish)
 	}
-	err = q.WithTaskAdmission(ctx, task, func() error {
+	err = q.admit(ctx, task, func() error {
 		var e error
 		out, e = workspace.Handoff(ctx, src, dst, a)
 		return e
@@ -44,7 +51,7 @@ func (q *SQLQueue) TransferInvestigation(ctx context.Context, task api.WorkerTas
 // Serialize assignment identity with claim turnover and cancellation. Only
 // read the admission rows inside the writer transaction. The workspace owns
 // its independent receipt and is the sole commit point.
-func (q *SQLQueue) guardInvestigation(ctx context.Context, task api.WorkerTask, result string, publish func() error) (err error) {
+func (q *investigationAssignments) guardInvestigation(ctx context.Context, task api.WorkerTask, result string, publish func() error) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
 	defer cancel()
 	// Keep assignment ownership until publish returns, even if the
@@ -54,7 +61,7 @@ func (q *SQLQueue) guardInvestigation(ctx context.Context, task api.WorkerTask, 
 	defer release()
 	stop := context.AfterFunc(ctx, release)
 	defer stop()
-	tx, err := q.db.BeginTx(ownership, nil)
+	tx, err := q.store.db.BeginTx(ownership, nil)
 	if err != nil {
 		return err
 	}
@@ -93,8 +100,11 @@ const investigationResult = `SELECT r.id FROM worker_results r JOIN worker_attem
  ON a.id=r.worker_attempt_id AND a.worker_job_id=r.worker_job_id
  WHERE r.worker_job_id=? AND r.status='complete' AND a.attempt=? AND a.status='succeeded'`
 
-func (q *SQLQueue) InvestigationTasks(ctx context.Context, project, parent string) ([]api.WorkerTask, error) {
-	tasks, err := q.ListBySession(ctx, project, parent, api.WorkerStatusRunning, api.WorkerStatusComplete)
+func (q *investigationAssignments) InvestigationTasks(ctx context.Context, project, parent string) ([]api.WorkerTask, error) {
+	if q == nil || q.store == nil {
+		return nil, workspace.ErrUnavailable
+	}
+	tasks, err := q.store.ListBySession(ctx, project, parent, api.WorkerStatusRunning, api.WorkerStatusComplete)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +115,7 @@ func (q *SQLQueue) InvestigationTasks(ctx context.Context, project, parent strin
 		}
 		if t.Status == api.WorkerStatusComplete {
 			var id string
-			if err := q.db.QueryRowContext(ctx, investigationResult, t.ID, t.Attempt).Scan(&id); err != nil || id == "" || t.ResultHandle != "" && t.ResultHandle != id {
+			if err := q.store.db.QueryRowContext(ctx, investigationResult, t.ID, t.Attempt).Scan(&id); err != nil || id == "" || t.ResultHandle != "" && t.ResultHandle != id {
 				continue
 			}
 			t.ResultHandle = id

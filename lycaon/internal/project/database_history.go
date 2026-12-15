@@ -41,8 +41,8 @@ func (s databaseHistory) digest(n int, previous string, row []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%q/%d/%s/%s", s.Project, s.Session, s.Namespace, n, previous, row))))
 }
 
-func (r *SQLRegistry) restoreDatabaseHistory(ctx context.Context, records map[string]databaseHistory) error {
-	rows, err := r.db.QueryContext(ctx, `SELECT s.scratch_name,m.key,substr(m.value,1,?)
+func restoreDatabaseHistory(ctx context.Context, database db.Handle, records map[string]databaseHistory) error {
+	rows, err := database.QueryContext(ctx, `SELECT s.scratch_name,m.key,substr(m.value,1,?)
  FROM store_meta m JOIN sessions s ON s.scratch_name=substr(m.key,length(?)+1,10)
  WHERE m.key GLOB ? ORDER BY m.key`, maxBindingBytes+1, historyPrefix, historyPrefix+"*/*")
 	if err != nil {
@@ -114,7 +114,7 @@ func (r *SQLRegistry) RestoreDatabaseSessions(ctx context.Context) error {
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	if err := r.restoreDatabaseHistory(ctx, records); err != nil {
+	if err := restoreDatabaseHistory(ctx, r.db, records); err != nil {
 		return err
 	}
 	r.databaseHistory = records

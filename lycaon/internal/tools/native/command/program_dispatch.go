@@ -326,7 +326,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	if len(argv) == 0 {
 		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "requires a program"})
 	}
-	if !d.databaseDeviceAllowed(ctx, argv) {
+	if !d.paths.DeviceDatabaseAllowed(ctx, argv) {
 		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
 	}
 	definition, err := d.run.externalDefinition()
@@ -384,7 +384,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
 						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
 					}
-					if !d.databaseDeviceAllowed(ctx, externalArgv(execution.Argv.Values())) {
+					if !d.paths.DeviceDatabaseAllowed(ctx, externalArgv(execution.Argv.Values())) {
 						return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "database operand unavailable for launch"})
 					}
 					return ExternalStages{ToolContext: admitted, Cwd: cwd, BaseEnvironment: d.run.baseEnv, ObserveStage: observe, DeclareLaunch: d.declareLaunch, window: d.run.window}.Launch(ctx, execution, streams)
