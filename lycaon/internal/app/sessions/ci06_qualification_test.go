@@ -616,6 +616,7 @@ func setupCI06A4Fixture(t *testing.T, mode ci06ChurnMode) (*programtest.Fixture,
 
 func ci06DiagState(files *credentialFiles, rootDir string) string {
 	cov := files.index.sampleCoverage(rootDir)
+	counts := rootCounters(files, "proj-1", "r1")
 	files.index.mu.Lock()
 	r := files.index.roots[credentialRootKey("proj-1", "r1")]
 	if r == nil {
@@ -627,7 +628,7 @@ func ci06DiagState(files *credentialFiles, rootDir string) string {
 	_, pendChanges, pendOK := repochange.PendingDebounceChangesByKey(r.physicalKey, r.epoch)
 	s := fmt.Sprintf("ready=%v full=%v running=%v applying=%v err=%v epoch=%v live=%v credEp=%v liveCred=%v pendLen=%d credPendLen=%d debOK=%v debLen=%d cov=%+v counts=%+v",
 		r.ready, r.full, r.running, r.applying, r.err, r.epoch.Value, liveEp.Value, r.credEpoch.Value, liveCred.Value,
-		r.pending.len(), r.credPending.len(), pendOK, len(pendChanges), cov, r.counts.snapshot())
+		r.pending.len(), r.credPending.len(), pendOK, len(pendChanges), cov, counts)
 	files.index.mu.Unlock()
 	return s
 }
