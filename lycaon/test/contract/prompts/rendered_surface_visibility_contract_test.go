@@ -20,14 +20,15 @@ var allContentAudiences = []transcript.ContentAudience{
 func TestHostContentSourceModelVisibilityCartesian(t *testing.T) {
 	t.Parallel()
 
-	sources := append(api.AllHostContentSources(), "undeclared_host_internal_source")
+	sources := hostContentSourceCases(t, "undeclared_host_internal_source")
 	origins := api.AllMessageOriginValues()
 
-	for _, source := range sources {
+	for _, sc := range sources {
+		source := sc.source
 		for _, origin := range origins {
 			for _, authority := range api.AllContentAuthorityValues() {
 				sentinel := fmt.Sprintf("SENTINEL_%s_%s_%s", source, origin, authority)
-				wantVisible := expectedPartVisibility(origin, source)
+				wantVisible := expectedPartVisibility(origin, source, sc.declared)
 
 				msg := api.Message{
 					ID:        "msg-1",
@@ -184,7 +185,7 @@ func TestNoPartsMatchesExplicitPartsAndRoutesUnknownAuthorityAsData(t *testing.T
 func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T) {
 	t.Parallel()
 
-	sources := append(api.AllHostContentSources(), "undeclared_inherited_host_source")
+	sources := hostContentSourceCases(t, "undeclared_inherited_host_source")
 	hostEnvelopes := []struct {
 		name       string
 		role       api.MessageRole
@@ -197,8 +198,9 @@ func TestInheritedHostOriginFailsClosedOnUndeclaredAndHiddenSources(t *testing.T
 	}
 
 	for _, env := range hostEnvelopes {
-		for _, source := range sources {
-			wantVisible := api.HostContentSourceModelVisible(source)
+		for _, sc := range sources {
+			source := sc.source
+			wantVisible := expectedPartVisibility(api.MessageOriginHost, source, sc.declared)
 			for _, authority := range api.AllContentAuthorityValues() {
 				sentinel := fmt.Sprintf("INHERITED_%s_%s_%s", env.name, source, authority)
 				msg := api.Message{
@@ -340,14 +342,35 @@ func TestDynamicNonHostSourcesAndUnknownOriginsThroughLiveAndCompactionPaths(t *
 	}
 }
 
-func expectedPartVisibility(origin api.MessageOrigin, source string) bool {
+type hostContentSourceCase struct {
+	source   string
+	declared bool
+}
+
+func hostContentSourceCases(t *testing.T, undeclared string) []hostContentSourceCase {
+	t.Helper()
+	var cases []hostContentSourceCase
+	for source := range api.HostContentSources() {
+		cases = append(cases, hostContentSourceCase{source: source, declared: true})
+	}
+	if len(cases) == 0 {
+		t.Fatal("api.HostContentSources yielded no declared sources")
+	}
+	cases = append(cases, hostContentSourceCase{source: undeclared, declared: false})
+	return cases
+}
+
+func expectedPartVisibility(origin api.MessageOrigin, source string, declared bool) bool {
+	if source == api.ContentSourcePolicyFeedback {
+		return false
+	}
 	switch origin {
 	case api.MessageOriginUser, api.MessageOriginModel, api.MessageOriginTool,
 		api.MessageOriginPeerAgent, api.MessageOriginProject,
 		api.MessageOriginAttachment, api.MessageOriginRetrieval:
-		return source != api.ContentSourcePolicyFeedback
+		return true
 	default:
-		return api.HostContentSourceModelVisible(source)
+		return declared
 	}
 }
 

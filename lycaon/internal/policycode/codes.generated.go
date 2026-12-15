@@ -368,7 +368,6 @@ var (
 	ReadBinaryDenied                            = Code{"READ_BINARY_DENIED", api.ToolResultUiVisibilityBenign}
 	ReadFileTooLarge                            = Code{"READ_FILE_TOO_LARGE", api.ToolResultUiVisibilityBenign}
 	ReadIsDirectory                             = Code{"READ_IS_DIRECTORY", api.ToolResultUiVisibilityBenign}
-	ReadOffsetBeyondEof                         = Code{"READ_OFFSET_BEYOND_EOF", api.ToolResultUiVisibilityBenign}
 	ReadOnlyWriteDenied                         = Code{"READ_ONLY_WRITE_DENIED", api.ToolResultUiVisibilityBenign}
 	ReadPathNotFound                            = Code{"READ_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	ReadReviewInvalid                           = Code{"READ_REVIEW_INVALID", api.ToolResultUiVisibilityBenign}

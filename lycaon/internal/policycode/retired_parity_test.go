@@ -26,13 +26,21 @@ func TestGeneratedStockMatchesRetiredPolicyCatalog(t *testing.T) {
 	}
 
 	for id, entry := range doc.RetiredCodes {
-		got, ok := stock[id]
+		got, ok := Resolve(id)
 		if !ok {
 			t.Errorf("retired %s missing from generated stock map", id)
 			continue
 		}
-		if got.id != id || got.visibility != entry.UIVisibility {
+		if got.String() != id || got.UIVisibility() != entry.UIVisibility {
 			t.Errorf("generated stock[%q] = %+v, want {id:%q visibility:%q}", id, got, id, entry.UIVisibility)
+		}
+		var decoded Code
+		if err := decoded.UnmarshalText([]byte(id)); err != nil || decoded != got {
+			t.Errorf("persisted code %q decoded as %v, %v", id, decoded, err)
+		}
+		wire, err := decoded.MarshalText()
+		if err != nil || string(wire) != id {
+			t.Errorf("retired code %q re-encoded as %q, %v", id, wire, err)
 		}
 	}
 }

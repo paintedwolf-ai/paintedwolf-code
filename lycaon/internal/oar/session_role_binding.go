@@ -15,16 +15,6 @@ const SessionRoleFactName = oarcopy.HostFactNamespace + ".session_role"
 // SessionRoleSourceSymbol is the compiled producer symbol bound to paintedwolf.session_role.
 const SessionRoleSourceSymbol = "github.com/lycaon/lycaon/internal/oar.GuardContext.ObserveSessionRole"
 
-// AllSessionRoles returns a fresh copy of the closed session-role vocabulary.
-func AllSessionRoles() []string {
-	return hostfact.AllRoles()
-}
-
-// IsValidSessionRole reports whether role belongs to the declared session-role vocabulary.
-func IsValidSessionRole(role string) bool {
-	return hostfact.ValidRole(role)
-}
-
 // SessionRoleFor is the role of an identified session, decided by its parent
 // link alone.
 func SessionRoleFor(workerLeg bool) string {
@@ -119,7 +109,7 @@ func (gc *GuardContext) SessionRole() string {
 }
 
 func (gc *GuardContext) publishSessionRole(role string) {
-	if !IsValidSessionRole(role) {
+	if !hostfact.ValidRole(role) {
 		panic(fmt.Sprintf("oar: undeclared session role %q", role))
 	}
 	gc.SessionRoleObservation = &SessionRoleObservation{
@@ -156,7 +146,7 @@ func publishTypedSessionRoleFactOnPublisher(gc *GuardContext, pub *FactPublisher
 	if !gc.SessionRoleObservation.authenticated {
 		return fmt.Errorf("oar session role binding: unauthenticated session role observation")
 	}
-	if !IsValidSessionRole(gc.SessionRoleObservation.role) {
+	if !hostfact.ValidRole(gc.SessionRoleObservation.role) {
 		return fmt.Errorf("oar session role binding: undeclared session role %q", gc.SessionRoleObservation.role)
 	}
 	srcPub, err := pub.forSource(gc.SessionRoleObservation.sourceSymbol)

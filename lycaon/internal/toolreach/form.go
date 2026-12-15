@@ -11,11 +11,6 @@ func FormCommand(tool string, args map[string]any) (string, bool) {
 	return QuoteProgram(argv(args)), true
 }
 
-// ProgramBacked reports whether a callable tool evaluates a portable program.
-func ProgramBacked(tool string) bool {
-	return toolcontract.ProgramResultTool(tool)
-}
-
 var formArgv = map[string]func(map[string]any) []string{
 	toolcontract.ToolSummarize:   SummarizeArgv,
 	toolcontract.ToolSurveyRepo:  SurveyRepoArgv,

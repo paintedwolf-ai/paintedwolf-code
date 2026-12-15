@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -77,7 +78,7 @@ func bindScalar[T any](
 	source FactSource,
 	app FactApplicability,
 	capture CapturePoint,
-	absence AbsenceSemantics,
+	absence hostfact.AbsenceSemantics,
 	authority FactAuthority,
 	read func(*GuardContext) T,
 ) domainFactBinding {
