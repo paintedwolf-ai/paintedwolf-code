@@ -205,6 +205,7 @@ func TestTerminalOpenSendDefaultSnapshot(t *testing.T) {
 				if f.State == "running" {
 					running++
 				}
+			default:
 			}
 		}
 		if closeConfirmed && (completed != 1 || running != 0) || !closeConfirmed && (running != 1 || completed != 0) {
