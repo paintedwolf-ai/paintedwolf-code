@@ -311,6 +311,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	// when it returns; a detached program's later file edits go to Effects.
 	callTC := tc
 	run.tc.Effects.Out = &tools.ToolInvocationOut{}
+	run.tc.Effects.Out.Facts.SourceNav.InvocationID = tc.Invocation.ID
 	run.tc.Effects.GitNoRepository = &atomic.Bool{}
 	run.tc.Effects.GrepStops = &tools.GrepStops{}
 	park := call.park

@@ -223,3 +223,35 @@ func TestCommandReadsThroughAnotherStageRecordNoRead(t *testing.T) {
 		t.Fatalf("recorded reads %+v and context %+v for piped text", out.SourceReads, out.SourceContext)
 	}
 }
+
+// A real portable write runs through its own operation invocation. The
+// committed revisions belong to the outer call, even if a later stage rewrites
+// the same path. No source result was delivered by these writes.
+func TestCommandCommittedWriteNavigation(t *testing.T) {
+	f := newCaptureFixture(t)
+	configure := f.Configure
+	var parentID string
+	f.Configure = func(tc *tools.ToolContext) { configure(tc); parentID = tc.Invocation.ID }
+	const start = "package pkg\nfunc Alpha() int {return 1}\n"
+	const end = "package pkg\nfunc Alpha() int {return 2}\n"
+	f.seed(t, f.Dir, "pkg/target.go", start)
+	for _, tc := range []struct {
+		script string
+		chain  []string
+	}{
+		{`sed -i 's/return 1/return 2/' pkg/target.go`, []string{start, end}},
+		{`printf 'package pkg\nfunc Alpha() int {return 1}\n' > pkg/target.go`, []string{end, start}},
+		{`sed -i 's/return 1/return 2/' pkg/target.go; sed -i 's/return 2/return 1/' pkg/target.go; sed -i 's/return 1/return 2/' pkg/target.go`, []string{start, end, start, end}},
+	} {
+		out := f.run(t, tc.script)
+		nav := out.Facts.SourceNav
+		if parentID == "" || nav.InvocationID != parentID || len(nav.Writes) != len(tc.chain)-1 || len(nav.Reads) != 0 || len(nav.AreaReads) != 0 {
+			t.Fatalf("%q: parent attribution=%t writes=%d reads=%d areas=%d edits=%d", tc.script, nav.InvocationID == parentID, len(nav.Writes), len(nav.Reads), len(nav.AreaReads), len(out.FileEdits))
+		}
+		for i, w := range nav.Writes {
+			if w.RootID != "r1" || w.Path != "pkg/target.go" || w.ViewID != "primary" || w.BeforeRevision == "" || w.AfterRevision == "" || w.BeforeAbsent || w.AfterAbsent || string(w.BeforeBytes) != tc.chain[i] || string(w.AfterBytes) != tc.chain[i+1] || i > 0 && w.BeforeRevision != nav.Writes[i-1].AfterRevision {
+				t.Fatalf("committed write %d not bound to the expected chain: %+v", i, w)
+			}
+		}
+	}
+}

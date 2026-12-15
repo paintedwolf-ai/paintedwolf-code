@@ -92,9 +92,11 @@ type ToolInvocationOut struct {
 	// FileEdits holds the call's text changes, one per file.
 	FileEdits []api.FileEditSnapshot
 	// FileEditsOmitted counts text changes past the bounds of FileEdits.
-	FileEditsOmitted int
-	omittedFileEdits fileedit.Omitted
-	Visual           *VisualCapture
+	FileEditsOmitted       int
+	omittedFileEdits       fileedit.Omitted
+	sourceWritesIncomplete bool
+	sourceWriteBytes       int
+	Visual                 *VisualCapture
 	// ExternalAccess is Den UI metadata for exceptional external-access on this result.
 	ExternalAccess *api.ExternalAccess
 	// Skill is Den UI metadata for the skill a skills_read activation resolved to.
