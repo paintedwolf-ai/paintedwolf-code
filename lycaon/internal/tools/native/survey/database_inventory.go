@@ -2,6 +2,7 @@ package survey
 
 import (
 	"context"
+	"errors"
 	"path"
 	"path/filepath"
 
@@ -24,6 +25,12 @@ func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog
 	root := sourcecatalog.Root{ID: v.Root.ID, Path: v.Root.Path}
 	if v.watched {
 		snap, fresh, err := catalog.ObserveWithin(ctx, v.Tools.Identity.ProjectID, []sourcecatalog.Root{root}, safecmd.SurveyCatalogJoin)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
 		if err == nil && fresh && snap.State == sourcecatalog.StateReady && !snap.Moving && !snap.RootBoundary && !snap.Refreshing {
 			var expansionErr error
 			err = snap.Walk(ctx, root.ID, ".", func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
