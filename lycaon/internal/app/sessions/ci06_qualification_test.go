@@ -405,10 +405,10 @@ func runCI06A10WarmReuseAndPolicyControls(
 	testutil.FailErr(t, "allow control request", allowErr)
 	allowBody := getLastBody()
 	if !strings.Contains(allowBody, "synthetic-value-c-9901") {
-		t.Fatalf("allow control did not preserve synthetic value in serialized HTTP bytes: %s", allowBody)
+		t.Fatalf("allow control did not preserve synthetic value in serialized HTTP bytes (body_len=%d)", len(allowBody))
 	}
 	if strings.Contains(allowBody, `"cache_control"`) {
-		t.Fatalf("cache-disabled allow request emitted cache_control: %s", allowBody)
+		t.Fatalf("cache-disabled allow request emitted cache_control (body_len=%d)", len(allowBody))
 	}
 }
 
