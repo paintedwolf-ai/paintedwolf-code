@@ -229,7 +229,9 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 		wStore.SetAuthorityChecker(func(context.Context, Registration) (bool, string, error) { return false, "revoked", nil })
 		txRev, err := wDB.BeginTx(wCtx, nil)
 		testutil.FailErr(t, "BeginTx revoked wake", err)
-		_, err = commitAmbientWakeTx(wCtx, wStore, txRev, wOwner.SessionID, wBatch)
+		revBatch := wBatch
+		revBatch.Matches = append([]RecordedMatch(nil), wBatch.Matches...)
+		_, err = commitAmbientWakeTx(wCtx, wStore, txRev, wOwner.SessionID, revBatch)
 		_ = txRev.Rollback()
 		if !errors.Is(err, errWakeWithdrawn) {
 			t.Fatalf("commitAmbientWakeTx under revoked authority = %v, want errWakeWithdrawn", err)
@@ -270,7 +272,8 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 		bStore.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
 			return WorkerWatchStateSnapshot{HasWorkerCycle: true, AllWorkersIdle: false, ParentGeneration: gen0, HasParentGeneration: true}, nil
 		})
-		for range 2 {
+		const watchCount = 6
+		for range watchCount {
 			_, err := bStore.Register(bCtx, RegisterRequest{
 				Owner:      bOwner,
 				Conditions: []awaitstore.Condition{{Kind: "worker_decision_needed"}},
@@ -280,14 +283,14 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 			testutil.FailErr(t, "Register bounded decision watch", err)
 		}
 
-		// Oversized payload forces the second watch's duplicate match past MaxBatchBytes into the next batch.
+		// Six watches with full-size evidence exceed MaxBatchBytes (4 KiB), deferring later duplicates into the next batch.
 		bigReq := api.WorkerDecisionRequest{Question: strings.Repeat("q", MaxBatchBytes), Options: []string{"yes", "no"}}
 		_, err := bStore.RecordWorkerDecisionOpened(bCtx, bOwner.SessionID, "worker-b", "job-bounded-1", bigReq)
 		testutil.FailErr(t, "RecordWorkerDecisionOpened bounded", err)
 		first, ok, err := ReserveCollectBatch(bCtx, bStore, bOwner, "req-bounded-1")
 		testutil.FailErr(t, "ReserveCollectBatch bounded first", err)
-		if !ok || len(first.Matches) != 1 {
-			t.Fatalf("bounded first batch = (ok=%v, len=%d), want (true, 1)", ok, len(first.Matches))
+		if !ok || len(first.Matches) == 0 || len(first.Matches) >= watchCount || len(PresentedMatches(first)) != 1 {
+			t.Fatalf("bounded first batch = (ok=%v, reserved=%d, presented=%d), want partial batch (<%d) with 1 presentation", ok, len(first.Matches), len(PresentedMatches(first)), watchCount)
 		}
 		testutil.FailErr(t, "CommitCollectBatch bounded first", CommitCollectBatch(bCtx, bStore, bOwner.SessionID, first.DeliveryID))
 
