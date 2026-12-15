@@ -1,4 +1,4 @@
--- Howl v1 logical schema. Stock SQLite reference. Production uses durable main, graph virtual tables and a connection-local howl catalog.
+-- Workspace schema v1 for stock SQLite. Production uses durable main, graph virtual tables and a local howl catalog.
 -- Also runnable with upstream sqlite3 for compatibility and fixture checks.
 CREATE TABLE snapshot(schema_version INTEGER NOT NULL, snapshot_id TEXT NOT NULL PRIMARY KEY, root TEXT NOT NULL);
 CREATE TABLE capabilities(lang TEXT NOT NULL, relation TEXT NOT NULL, construct TEXT NOT NULL, support TEXT NOT NULL CHECK(support IN ('supported','partial','inapplicable')), reason TEXT, PRIMARY KEY(lang,relation,construct));

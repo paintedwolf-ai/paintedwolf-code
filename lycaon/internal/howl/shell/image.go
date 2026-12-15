@@ -131,13 +131,13 @@ func copyValues(ctx context.Context, from, to *sql.Conn, name, target string) er
 	relation := "main." + quote(name)
 	// Unary plus preserves SQLite storage classes and suppresses driver-side
 	// DATE, BOOLEAN and TIMESTAMP conversions.
-	// #nosec G202 -- storedColumns returns quoted names or fixed rowid aliases. quote escapes table names and values are bound.
+	// #nosec G202 -- quote escapes the table. storedColumns quotes names or supplies fixed rowid aliases.
 	rows, err := from.QueryContext(ctx, "SELECT +"+strings.Join(names, ",+")+" FROM "+relation)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
-	// #nosec G202 -- storedColumns returns quoted names or fixed rowid aliases. quote escapes table names and values are bound.
+	// #nosec G202 -- quote and storedColumns supply safe identifiers. All inserted values are bound.
 	insert, err := to.PrepareContext(ctx, "INSERT INTO main."+quote(target)+"("+strings.Join(names, ",")+") VALUES("+strings.TrimSuffix(strings.Repeat("?,", len(names)), ",")+")")
 	if err != nil {
 		return err
