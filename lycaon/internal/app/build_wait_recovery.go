@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -10,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/outputviews"
-	"github.com/lycaon/lycaon/internal/scratch"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 )
 
@@ -26,7 +24,7 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 			if b.sessions.Manager.ToolContext != nil {
 				b.sessions.Manager.ToolContext.SetOutputViews(outputViews)
 			}
-			if b.sessions.Manager.Coordinator.Tools != nil {
+			if b.sessions.Manager.Coordinator != nil && b.sessions.Manager.Coordinator.Tools != nil {
 				b.sessions.Manager.Coordinator.Tools.OutputViews = outputViews
 			}
 		}
@@ -81,15 +79,12 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 					if err := ctx.Err(); err != nil {
 						return err
 					}
-					dir, err := b.programOutputDirectory(ctx, id)
-					if errors.Is(err, sessionstore.ErrSessionNotFound) || errors.Is(err, scratch.ErrNameUnavailable) {
-						continue
-					}
+					dir, exists, err := b.existingProgramOutputDirectory(ctx, id)
 					if err != nil {
 						return fmt.Errorf("live output views recovery for session %q: %w", id, err)
 					}
-					if dir == "" {
-						return fmt.Errorf("live output views recovery for session %q: empty output directory", id)
+					if !exists || dir == "" {
+						continue
 					}
 					if err := outputViews.RecoverInterruptedLiveViews(ctx, id, dir); err != nil {
 						return err
@@ -157,6 +152,13 @@ func (b *serveBuilder) listSessionIDs(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return sessionIDs, nil
+}
+
+func (b *serveBuilder) existingProgramOutputDirectory(ctx context.Context, sessionID string) (string, bool, error) {
+	if b == nil || b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Runner == nil || b.sessions.Manager.Runner.Execution == nil {
+		return "", false, fmt.Errorf("session execution manager unavailable")
+	}
+	return b.sessions.Manager.Runner.Execution.ExistingSessionOutputDir(ctx, sessionID)
 }
 
 func (b *serveBuilder) programOutputDirectory(ctx context.Context, sessionID string) (string, error) {

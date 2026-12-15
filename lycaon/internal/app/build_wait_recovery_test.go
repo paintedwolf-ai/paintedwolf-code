@@ -2,19 +2,51 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/app/persistence"
+	"github.com/lycaon/lycaon/internal/app/sessions"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/execution"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnexecution"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+type recoveryTestNames struct {
+	bySession map[string]string
+	byName    map[string]string
+	err       error
+}
+
+func (n recoveryTestNames) NameFor(_ context.Context, sessionID string) (string, bool, error) {
+	if n.err != nil {
+		return "", false, n.err
+	}
+	name, ok := n.bySession[sessionID]
+	return name, ok, nil
+}
+
+func (n recoveryTestNames) SessionFor(_ context.Context, name string) (string, bool, error) {
+	if n.err != nil {
+		return "", false, n.err
+	}
+	id, ok := n.byName[name]
+	return id, ok, nil
+}
 
 func TestWireWaitRecoveryOrdersLiveOutputViewsAfterSessionViewsAndBeforeWaitLeases(t *testing.T) {
 	database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "recovery.db"))
@@ -119,4 +151,108 @@ func TestWireWaitRecoveryLiveOutputViewsFailsClosedOnOperationalErrors(t *testin
 			t.Fatalf("expected agent-wait-leases to be skipped after live-output-views failure, outcomes=%+v", report.Outcomes)
 		}
 	})
+
+	t.Run("missing_name_provider_fails_closed", func(t *testing.T) {
+		database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "recovery.db"))
+		testdbseed.InsertProject(t, database, "proj-nonames")
+		testdbseed.InsertSession(t, database, "sess-nonames", "proj-nonames")
+
+		stateRoot := t.TempDir()
+		lifetime := &execution.Lifetime{}
+		lifetime.SetScratch(scratch.New(stateRoot)) // deliberately no BindNames
+
+		reg := bootrecovery.New()
+		b := &serveBuilder{
+			startup:  startupBootstrap{ctx: t.Context(), recovery: reg},
+			storage:  persistence.Runtime{Database: database, Directory: stateRoot, Sessions: sessionstore.NewSQL(database)},
+			sessions: &sessions.Runtime{Manager: &session.Host{Runner: &turnexecution.Service{Execution: lifetime}}},
+		}
+		testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
+
+		report, _ := reg.Run(t.Context(), bootrecovery.PhaseServe)
+		var liveFailed bool
+		for _, outcome := range report.Outcomes {
+			if outcome.Name == "live-output-views" && outcome.Degraded() && errors.Is(outcome.Err, scratch.ErrNameUnavailable) {
+				liveFailed = true
+			}
+		}
+		if !liveFailed {
+			t.Fatalf("expected missing name provider to fail live-output-views with ErrNameUnavailable, outcomes=%+v", report.Outcomes)
+		}
+	})
+}
+
+func TestWireWaitRecoveryLiveOutputViewsLeavesReclaimedAndUnassignedAbsentWhileReconcilingInterrupted(t *testing.T) {
+	database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "recovery.db"))
+	testdbseed.InsertProject(t, database, "proj-live")
+	testdbseed.InsertSession(t, database, "sess-unassigned", "proj-live")
+	testdbseed.InsertSession(t, database, "sess-reclaimed", "proj-live")
+	testdbseed.InsertSession(t, database, "sess-interrupted", "proj-live")
+
+	stateRoot := t.TempDir()
+	folders := scratch.New(stateRoot)
+	folders.BindNames(recoveryTestNames{
+		bySession: map[string]string{
+			"sess-reclaimed":   "work-reclaimed",
+			"sess-interrupted": "work-interrupted",
+		},
+		byName: map[string]string{
+			"work-reclaimed":   "sess-reclaimed",
+			"work-interrupted": "sess-interrupted",
+		},
+	})
+
+	// Seed ONLY an existing live output status.json for sess-interrupted while
+	// leaving its scratch folder reclaimed (absent), and leaving both scratch
+	// and output absent for sess-reclaimed and sess-unassigned.
+	interruptedOutDir := filepath.Join(stateRoot, enginepaths.SessionOutputDirName, "work-interrupted")
+	statusDir := filepath.Join(interruptedOutDir, scratch.JobOutputsSubdir, "job-1")
+	testutil.FailErr(t, "mkdir status dir", os.MkdirAll(statusDir, 0700))
+	initialStatus, err := json.Marshal(bgprocess.LiveOutputStatus{
+		Handle:     "job-1",
+		State:      "live",
+		Running:    true,
+		Generation: 1,
+	})
+	testutil.FailErr(t, "marshal initial status", err)
+	statusPath := filepath.Join(statusDir, "status.json")
+	testutil.FailErr(t, "write status.json", os.WriteFile(statusPath, initialStatus, 0600))
+
+	lifetime := &execution.Lifetime{}
+	lifetime.SetScratch(folders)
+	reg := bootrecovery.New()
+	b := &serveBuilder{
+		startup:  startupBootstrap{ctx: t.Context(), recovery: reg},
+		storage:  persistence.Runtime{Database: database, Directory: stateRoot, Sessions: sessionstore.NewSQL(database)},
+		sessions: &sessions.Runtime{Manager: &session.Host{Runner: &turnexecution.Service{Execution: lifetime}}},
+	}
+	testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
+
+	report, err := reg.Run(t.Context(), bootrecovery.PhaseServe)
+	testutil.FailErr(t, "run serve recovery", err)
+	if degraded := report.Degraded(); len(degraded) != 0 {
+		t.Fatalf("degraded recovery outcomes = %+v, want none", degraded)
+	}
+
+	// Reclaimed scratch and absent output folders must remain absent.
+	for _, absentPath := range []string{
+		filepath.Join(stateRoot, enginepaths.ScratchDirName, "work-reclaimed"),
+		filepath.Join(stateRoot, enginepaths.SessionOutputDirName, "work-reclaimed"),
+		filepath.Join(stateRoot, enginepaths.ScratchDirName, "work-interrupted"),
+		filepath.Join(stateRoot, enginepaths.ScratchDirName, "sess-unassigned"),
+		filepath.Join(stateRoot, enginepaths.SessionOutputDirName, "sess-unassigned"),
+	} {
+		if _, statErr := os.Lstat(absentPath); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("absent/reclaimed work area %q unexpectedly created during recovery: %v", absentPath, statErr)
+		}
+	}
+
+	// The real interrupted output must have been reconciled to ended/interrupted.
+	raw, err := os.ReadFile(statusPath)
+	testutil.FailErr(t, "read reconciled status.json", err)
+	var reconciled bgprocess.LiveOutputStatus
+	testutil.FailErr(t, "decode reconciled status.json", json.Unmarshal(raw, &reconciled))
+	if reconciled.State != "ended" || reconciled.Running || !reconciled.Interrupted || reconciled.TerminationReason != "interrupted_by_restart" {
+		t.Fatalf("reconciled status = %+v, want ended/interrupted_by_restart", reconciled)
+	}
 }
