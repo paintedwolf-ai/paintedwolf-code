@@ -1653,7 +1653,7 @@ func runCI03A4DeterministicChurn(t *testing.T) {
 	testutil.FailErr(t, "final warm settle", awaitCredentials(t.Context(), files))
 	counters := rootCounters(files, "proj-1", "r1")
 	if counters.BaselinePasses != 1 || counters.RepairPasses != 0 || counters.EpochOnlySteps == 0 {
-		t.Fatalf("A4(%s) counters = %+v, want baseline=1 repair=0 epochOnly>0 (no root rebuild under churn)", mode, counters)
+		t.Fatalf("A4(deterministic-writer) counters = %+v, want baseline=1 repair=0 epochOnly>0 (no root rebuild under churn)", counters)
 	}
 }
 
