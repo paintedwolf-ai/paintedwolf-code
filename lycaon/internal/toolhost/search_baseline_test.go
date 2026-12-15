@@ -123,11 +123,9 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 		RawStderrHex string                               `json:"raw_stderr_hex"`
 		StdoutSHA256 string                               `json:"stdout_sha256"`
 		Outcome      programtest.NormalizedProgramOutcome `json:"outcome"`
-		Duration     string                               `json:"duration"`
 	}
 	records := make([]baseRecord, 0, len(cases))
 	for _, tc := range cases {
-		start := time.Now()
 		raw, err := f.Call(t, context.Background(), tc.program)
 		testutil.FailErr(t, "call "+tc.name, err)
 		var out command.ProgramOutcome
@@ -164,7 +162,6 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 			RawStderrHex: hex.EncodeToString([]byte(out.Stderr)),
 			StdoutSHA256: hex.EncodeToString(sum[:]),
 			Outcome:      programtest.NormalizeProgramOutcome(out),
-			Duration:     time.Since(start).String(),
 		})
 	}
 
