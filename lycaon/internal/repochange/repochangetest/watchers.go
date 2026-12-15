@@ -118,3 +118,32 @@ func HoldDelivery(t testing.TB, root string) (release func()) {
 	t.Cleanup(release)
 	return release
 }
+
+// RebindableWatch opens a workspace through an alias. Its replacement has a
+// different physical directory and registration, but the same initial epoch.
+func RebindableWatch(t testing.TB) (root string, replace func()) {
+	t.Helper()
+	dir := t.TempDir()
+	binding := filepath.Join(dir, "current")
+	root = filepath.Join(binding, "project")
+	bind := func(name string) {
+		t.Helper()
+		target := filepath.Join(dir, name)
+		testutil.FailErr(t, "create project", os.MkdirAll(filepath.Join(target, "project"), 0700))
+		testutil.FailErr(t, "bind workspace", os.Symlink(target, binding))
+		Watch(t, root)
+	}
+	bind("first")
+	epoch := repochange.CurrentEpoch(root)
+	watch := repochange.Coverage(root)
+	return root, func() {
+		t.Helper()
+		repochange.CloseRoot(root)
+		testutil.FailErr(t, "detach workspace", os.Remove(binding))
+		bind("second")
+		after := repochange.Coverage(root)
+		if !after.Complete || after.Registration() == 0 || watch.SameStream(after) || !repochange.EpochCurrent(root, epoch) {
+			t.Fatalf("replacement did not preserve epoch %v with a different stream: before=%+v after=%+v", epoch, watch, after)
+		}
+	}
+}
