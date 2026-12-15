@@ -363,7 +363,7 @@ func recheckChunk(
 // ctime), and remains readable right before SQLite publication.
 func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpdate, stampOf func(os.FileInfo) FileStamp) (string, error) {
 	fsPath := filepath.FromSlash(u.path)
-	lstatInfo, err := osRoot.Lstat(fsPath)
+	lstatInfo, err := lstatInRoot(osRoot, opener, fsPath)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
 			return "permission_denied", err
@@ -376,7 +376,7 @@ func recheckFileBeforePublish(osRoot *os.Root, opener *rootFileOpener, u fileUpd
 	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.Mode().IsRegular() {
 		return "symlink_or_nonregular", fmt.Errorf("file replaced by symlink or non-regular entry before publication: %s", u.path)
 	}
-	if !os.SameFile(u.openedInfo, lstatInfo) {
+	if !sameRootFile(u.openedInfo, lstatInfo) {
 		return "concurrent_modification", fmt.Errorf("file identity changed before publication: %s", u.path)
 	}
 	// Re-open briefly to verify read permission has not been revoked before
@@ -442,7 +442,7 @@ func scanOneFile(
 	maxBytes int64,
 ) fileUpdate {
 	fsPath := filepath.FromSlash(f.Path)
-	lstatInfo, err := osRoot.Lstat(fsPath)
+	lstatInfo, err := lstatInRoot(osRoot, opener, fsPath)
 	if err != nil {
 		return fileUpdate{
 			path:        f.Path,
@@ -488,7 +488,7 @@ func scanOneFile(
 		}
 	}
 	revKey := FormatRevisionKey(openedInfo, stampOf(openedInfo))
-	if !openedInfo.Mode().IsRegular() || !os.SameFile(lstatInfo, openedInfo) {
+	if !openedInfo.Mode().IsRegular() || !sameRootFile(lstatInfo, openedInfo) {
 		return fileUpdate{
 			path:        f.Path,
 			revisionKey: revKey,

@@ -252,6 +252,7 @@ type (
 	DeclarationRow                 = declindex.DeclarationRow
 	DeclarationFileError           = declindex.DeclarationFileError
 	DeclarationResult              = declindex.DeclarationResult
+	WarmDeclarationPrefixResult    = declindex.WarmDeclarationPrefixResult
 )
 
 const (
@@ -292,6 +293,7 @@ type DeclarationQuery struct {
 	Extractor        DeclarationExtractor
 	Admits           func(relPath string) bool
 	AdmitsDir        func(relPath string) bool
+	AdmitsCacheKey   string
 	MaxFilesPerBatch int
 	MaxFileBytes     int64
 	WarmOnly         bool
@@ -398,6 +400,14 @@ func (i *cleanDeclIndex) Instance() uint64 { return i.proof.Instance }
 func (i *cleanDeclIndex) Revision() uint64 { return i.proof.Revision }
 func (i *cleanDeclIndex) Close() error     { return i.reader.Close() }
 
+func (i *cleanDeclIndex) ValidateCoverage(ctx context.Context) (uint64, uint64, bool) {
+	p, frontier, err := i.reader.ValidateScopeCoverage(ctx, ".")
+	if err != nil || !p.Clean() || len(frontier) > 0 {
+		return 0, 0, false
+	}
+	return p.Instance, p.Revision, true
+}
+
 func (i *cleanDeclIndex) DiscoverFiles(ctx context.Context, subtree string) ([]declindex.DiscoveredFile, error) {
 	broadScope := FileScope{Audience: HumanAudience, IncludeHidden: true}
 	var out []declindex.DiscoveredFile
@@ -458,6 +468,82 @@ func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, roo
 	})
 }
 
+func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root Root) declindex.Query {
+	policy := c.policyFor(ctx, root.Path).forRoot(root)
+	capturedOnDemand := policy.rootOnDemand()
+	capturedScopeErr := policy.scope != nil && policy.scope.Err() != nil
+	capturedIdentity := root.discoveryIdentity()
+	if policy.scope != nil {
+		capturedIdentity += policy.scope.Identity()
+	}
+	return declindex.Query{
+		ProjectID:      req.ProjectID,
+		RootID:         root.ID,
+		RootPath:       root.Path,
+		Scope:          toDeclScope(req.Scope),
+		SubtreePrefix:  req.SubtreePrefix,
+		Name:           req.Name,
+		Prefix:         req.Prefix,
+		Subseq:         req.Subseq,
+		FoldCase:       req.FoldCase,
+		Drafts:         req.Drafts,
+		Extractor:      req.Extractor,
+		Admits:         req.Admits,
+		AdmitsDir:      req.AdmitsDir,
+		AdmitsCacheKey: req.AdmitsCacheKey,
+		Boundary:       policy.boundaryPath,
+		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
+			r, ok := c.openReadyIndex(openCtx, req.ProjectID, root)
+			if !ok || r == nil {
+				return nil, false
+			}
+			p, frontier, pErr := r.ValidateScopeCoverage(openCtx, ".")
+			if pErr == nil && p.Clean() && len(frontier) == 0 {
+				return &cleanDeclIndex{reader: r, proof: p}, true
+			}
+			_ = r.Close()
+			return nil, false
+		},
+		WatchState: func(watchCtx context.Context) declindex.WatchProof {
+			if watchCtx.Err() != nil || root.OnDemand || capturedOnDemand || capturedScopeErr || c.isRootFenced(req.ProjectID, root.Path) {
+				return declindex.WatchProof{}
+			}
+			curPolicy := c.policyFor(watchCtx, root.Path).forRoot(root)
+			if curPolicy.rootOnDemand() || (curPolicy.scope != nil && curPolicy.scope.Err() != nil) {
+				return declindex.WatchProof{}
+			}
+			curIdentity := root.discoveryIdentity()
+			if curPolicy.scope != nil {
+				curIdentity += curPolicy.scope.Identity()
+			}
+			if curIdentity != capturedIdentity {
+				return declindex.WatchProof{}
+			}
+			cov := repochange.Coverage(root.watchRoot())
+			if !cov.Watching || !cov.Complete || cov.Faulted {
+				return declindex.WatchProof{}
+			}
+			epoch := repochange.CurrentEpoch(root.Path)
+			if epoch.BootID == "" || epoch.Value == 0 {
+				return declindex.WatchProof{}
+			}
+			return declindex.WatchProof{
+				BootID:         epoch.BootID,
+				Epoch:          epoch.Value,
+				Opened:         cov.Opened.Value,
+				PolicyIdentity: capturedIdentity,
+				Valid:          true,
+			}
+		},
+		MaxFilesPerBatch: req.MaxFilesPerBatch,
+		MaxFileBytes:     req.MaxFileBytes,
+		WarmOnly:         req.WarmOnly,
+		Limit:            req.Limit,
+		RowBudget:        req.RowBudget,
+		BackgroundWarm:   req.backgroundWarm,
+	}
+}
+
 // EnumerateDeclarations returns verified source declarations for req.Root.
 func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQuery) (DeclarationResult, error) {
 	if err := ctx.Err(); err != nil {
@@ -471,41 +557,28 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		return DeclarationResult{}, err
 	}
 	root := cleaned[0]
-	policy := c.policyFor(ctx, root.Path).forRoot(root)
-	return c.declManager().Enumerate(ctx, rootKey(req.ProjectID, root), declindex.Query{
-		ProjectID:     req.ProjectID,
-		RootID:        root.ID,
-		RootPath:      root.Path,
-		Scope:         toDeclScope(req.Scope),
-		SubtreePrefix: req.SubtreePrefix,
-		Name:          req.Name,
-		Prefix:        req.Prefix,
-		Subseq:        req.Subseq,
-		FoldCase:      req.FoldCase,
-		Drafts:        req.Drafts,
-		Extractor:     req.Extractor,
-		Admits:        req.Admits,
-		AdmitsDir:     req.AdmitsDir,
-		Boundary:      policy.boundaryPath,
-		OpenCleanIndex: func(openCtx context.Context) (declindex.CleanIndex, bool) {
-			r, _, rErr := c.OpenIndex(openCtx, req.ProjectID, root, 0)
-			if rErr != nil || r == nil {
-				return nil, false
-			}
-			p, frontier, pErr := r.ValidateScopeCoverage(openCtx, ".")
-			if pErr == nil && p.Clean() && len(frontier) == 0 {
-				return &cleanDeclIndex{reader: r, proof: p}, true
-			}
-			_ = r.Close()
-			return nil, false
-		},
-		MaxFilesPerBatch: req.MaxFilesPerBatch,
-		MaxFileBytes:     req.MaxFileBytes,
-		WarmOnly:         req.WarmOnly,
-		Limit:            req.Limit,
-		RowBudget:        req.RowBudget,
-		BackgroundWarm:   req.backgroundWarm,
-	})
+	return c.declManager().Enumerate(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root))
+}
+
+// QueryWarmDeclarationsWithSummary serves a single-snapshot warm declaration
+// aggregate summary and matching prefix rows when the root is already warm and clean.
+func (c *TreeStores) QueryWarmDeclarationsWithSummary(
+	ctx context.Context,
+	req DeclarationQuery,
+	extFields, lineNumber bool,
+) (WarmDeclarationPrefixResult, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return WarmDeclarationPrefixResult{}, false, err
+	}
+	if c == nil {
+		return WarmDeclarationPrefixResult{}, false, nil
+	}
+	cleaned, err := cleanRoots([]Root{req.Root})
+	if err != nil {
+		return WarmDeclarationPrefixResult{}, false, err
+	}
+	root := cleaned[0]
+	return c.declManager().QueryWarmWithSummary(ctx, rootKey(req.ProjectID, root), c.toDeclQuery(ctx, req, root), extFields, lineNumber)
 }
 
 func (c *TreeStores) invalidateDeclarations(rootPath string, paths []string) {
