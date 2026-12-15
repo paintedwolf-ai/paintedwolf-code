@@ -428,8 +428,7 @@ func (r *programRun) custodyError() error {
 	return r.provenance.custodyErr
 }
 
-func (r *ProgramRuntime) programHTTPProvenance(ctx context.Context, run *programRun, hasModelVisibleOutput bool) (evidence.ProgramHTTPProvenance, error) {
-	store := r.Provenance
+func (run *programRun) programHTTPProvenance(ctx context.Context, store ProgramProvenance, hasModelVisibleOutput bool) (evidence.ProgramHTTPProvenance, error) {
 	run.provenance.mu.Lock()
 	if err := run.provenance.custodyErr; err != nil {
 		run.provenance.mu.Unlock()

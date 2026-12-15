@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"io"
 	"maps"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -78,7 +79,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			}
 		}
 	}
-	prov, err := r.programHTTPProvenance(ctx, run, staged.hasVisibleOutput())
+	prov, err := run.programHTTPProvenance(ctx, r.Provenance, staged.hasVisibleOutput())
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
