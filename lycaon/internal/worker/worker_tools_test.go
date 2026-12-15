@@ -144,6 +144,9 @@ func TestInstructWorkerStartsTheNextRoundOnce(t *testing.T) {
 	if effects.Dispatch == nil || effects.Dispatch.ChildSessionID != "child" || effects.Dispatch.AgentType != "implementer" {
 		t.Fatalf("dispatch = %+v", effects.Dispatch)
 	}
+	if effects.Instruction == nil || effects.Instruction.Outcome != api.WorkerInstructOutcomeStarted || effects.Instruction.Round != 2 || effects.Instruction.InstructionSeq < 1 {
+		t.Fatalf("instruction = %+v", effects.Instruction)
+	}
 	job, ok := f.queue.Get(effects.Dispatch.WorkerID)
 	if !ok || job.ChildSessionID != "child" || job.AgentType != "implementer" || job.EffectiveScope().Mode != api.TaskScopeModeWrite || job.Prompt != "implement the fix you found" {
 		t.Fatalf("job = %+v", job)

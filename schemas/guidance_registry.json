@@ -714,7 +714,7 @@
       "branch_instruction": "Wait for an active slot in the requested scope and total concurrency limit, then instruct a waiting worker or start only the remaining work.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "Starting another worker would exceed the session concurrency limit: {{ paintedwolf.active_worker_count }}/{{ paintedwolf.max_workers }} total, {{ paintedwolf.active_read_count }}/{{ paintedwolf.max_read_workers }} read, and {{ paintedwolf.active_write_count }}/{{ paintedwolf.max_write_workers }} write workers are currently active."
+      "summary": "Starting another worker would exceed the session concurrency limit: {{ paintedwolf.active_count }}/{{ paintedwolf.max_workers }} total, {{ paintedwolf.active_read_count }}/{{ paintedwolf.max_read_workers }} read, and {{ paintedwolf.active_write_count }}/{{ paintedwolf.max_write_workers }} write workers are currently active."
     },
     "COPY_BULK_DENIED": {
       "branch_instruction": "Reduce the pair count while retaining each source–destination assignment",

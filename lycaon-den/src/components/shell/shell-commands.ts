@@ -1,4 +1,3 @@
-import type { FocusRegionId } from "../../../shared/shell-vocabulary.generated.ts";
 import { attachDispatcher, COMMAND_DECLINED, setFilesStageActive, registerCommandHandler } from "../../shortcuts/dispatcher.ts";
 import { appMenuSurface } from "../../platform/desktop/app-menu-surface.ts";
 import { requestAppMenuOpen } from "../../platform/desktop/in-window-app-menu.ts";
