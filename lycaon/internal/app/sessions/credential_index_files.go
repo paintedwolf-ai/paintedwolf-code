@@ -513,6 +513,7 @@ func (s credentialScanner) walkAnchoredDir(
 	if s.onAnchoredHook != nil {
 		s.onAnchoredHook("before_list", rel)
 	}
+	dirFile = listingHandle(dirFile)
 	subdirs, err := s.streamAnchoredDirEntries(ctx, root, dirRoot, dirFile, rel, abs, batch, stats, seen)
 	_ = dirFile.Close()
 	if err != nil {
