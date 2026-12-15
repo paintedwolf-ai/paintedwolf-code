@@ -6598,11 +6598,20 @@ export interface components {
             decision_trigger?: components["schemas"]["TurnLoadTrigger"];
             /** @description Present only on indexing_credentials. */
             indexing?: components["schemas"]["CredentialIndexingProgress"];
-            /** @description Turn identifier correlated with this activity lease, when known. */
+            /**
+             * Format: uuid
+             * @description Turn identifier correlated with this activity lease, when known.
+             */
             turn_id?: string;
-            /** @description Turn attempt identifier correlated with this activity lease, when known. */
+            /**
+             * Format: uuid
+             * @description Turn attempt identifier correlated with this activity lease, when known.
+             */
             attempt_id?: string;
-            /** @description Model or utility call identifier correlated with this activity lease, when known. */
+            /**
+             * Format: uuid
+             * @description Model or utility call identifier correlated with this activity lease, when known.
+             */
             call_id?: string;
             /** @description Call role that opened or joined this activity lease. Absent on legacy unattributed leases. */
             role?: components["schemas"]["ActivityCallRole"];
