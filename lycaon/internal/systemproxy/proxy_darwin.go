@@ -243,7 +243,6 @@ static pw_proxy_settings pw_read_proxy_settings(void) {
 import "C"
 
 import (
-	"errors"
 	"fmt"
 	"net"
 	"net/url"
