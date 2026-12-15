@@ -26,13 +26,25 @@ func candidateFixture(t *testing.T, count int) (*CodeExecutor, *CodePlanLeg) {
 
 func candidateFixtureWithWatch(t *testing.T, count int, watch bool) (*CodeExecutor, *CodePlanLeg) {
 	t.Helper()
+	root := writeCandidates(t, count)
+	if watch {
+		repochangetest.Watch(t, root)
+		repochangetest.SettleWatch(t, root)
+	}
+	return openCandidateFixture(t, root)
+}
+
+func writeCandidates(t *testing.T, count int) string {
+	t.Helper()
 	root := t.TempDir()
 	for i := range count {
 		testutil.FailErr(t, "write candidate", os.WriteFile(filepath.Join(root, fmt.Sprintf("%03d.go", i)), []byte("package p\nfunc Target() {}\n// Target Target\n"), 0600))
 	}
-	if watch {
-		repochangetest.Watch(t, root)
-	}
+	return root
+}
+
+func openCandidateFixture(t *testing.T, root string) (*CodeExecutor, *CodePlanLeg) {
+	t.Helper()
 	c := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", c.Drain(context.Background())) })
 	testutil.FailErr(t, "prepare candidates", catalogtest.AwaitIndex(t.Context(), c, "p", sourcecatalog.Root{ID: "r", Path: root}))
@@ -287,8 +299,8 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 			for attempt, want := range []int{2, 2, 1} {
 				report, err := e.Run(t.Context(), PlanLeg{Code: leg})
 				testutil.FailErr(t, "advance discovery", err)
-				if len(report.Hits) != want || report.Limited != (attempt < 2) || hasIssueReason(report.Issues, IssueCatalogRefreshing) {
-					t.Fatalf("attempt %d report=%+v", attempt, report)
+				if len(report.Hits) != want || report.Limited != (attempt < 2) || hasIssueReason(report.CoverageIssues(ExecutorSymbol), IssueCatalogRefreshing) {
+					t.Fatalf("attempt %d report=%+v progress=%+v", attempt, report, leg.Progress)
 				}
 				if attempt > 0 && (!tc.watch || tc.disableSentinel) {
 					if !hasIssueReason(report.Issues, IssueWatchUnproven) || hasIssueReason(report.Issues, IssueCatalogBounded) || hasIssueReason(report.Issues, IssueSymbolBudget) {
@@ -302,7 +314,7 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 					seen[hit.Path] = true
 				}
 			}
-			if leg.Progress.Root != 1 || len(seen) != 5 {
+			if leg.Progress.Root != 1 || leg.Progress.After != "" || len(seen) != 5 {
 				t.Fatalf("frontier=%+v seen=%v", leg.Progress, seen)
 			}
 		})
@@ -319,14 +331,17 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 		for attempt, want := range []int{2, 2, 1} {
 			report, err := e.Run(t.Context(), PlanLeg{Code: leg})
 			testutil.FailErr(t, "advance with editor draft", err)
-			if len(report.Hits) != want || report.Limited != (attempt < 2) || hasIssueReason(report.Issues, IssueCatalogRefreshing) {
-				t.Fatalf("attempt %d report=%+v", attempt, report)
+			if len(report.Hits) != want || report.Limited != (attempt < 2) || hasIssueReason(report.CoverageIssues(ExecutorSymbol), IssueCatalogRefreshing) {
+				t.Fatalf("attempt %d report=%+v progress=%+v", attempt, report, leg.Progress)
+			}
+			if attempt > 0 && !hasIssueReason(report.Issues, IssueWatchUnproven) {
+				t.Fatalf("attempt %d missing unproven draft gap: %+v", attempt, report)
 			}
 			for _, hit := range report.Hits {
 				seen[hit.Path] = true
 			}
 		}
-		if leg.Progress.Root != 1 || len(seen) != 5 {
+		if leg.Progress.Root != 1 || leg.Progress.After != "" || len(seen) != 5 {
 			t.Fatalf("frontier=%+v seen=%v", leg.Progress, seen)
 		}
 	})
@@ -455,9 +470,20 @@ func unprovenCandidateFixture(t *testing.T) (*CodeExecutor, *CodePlanLeg) {
 	t.Helper()
 	// Darwin chooses its sentinel at attachment. Denying it later leaves an
 	// already ordered stream in place and does not exercise this fallback.
+	root := writeCandidates(t, 5)
+	// Drain fixture writes on an ordered stream before opening one that
+	// intentionally cannot order delivery. The latter must never certify
+	// startup events or consume a barrier from the first registration.
+	repochangetest.Watch(t, root)
+	repochangetest.SettleWatch(t, root)
+	first := repochange.Coverage(root)
+	repochange.CloseRoot(root)
 	repochangetest.DisableSentinel(t)
-	e, leg := candidateFixtureWithWatch(t, 5, true)
-	root := leg.PathRoots[0].Path
+	repochangetest.Watch(t, root)
+	if first.SameContinuity(repochange.Coverage(root)) {
+		t.Fatal("unproven watch reused the ordered registration")
+	}
+	e, leg := openCandidateFixture(t, root)
 	if coverage := repochange.Coverage(root); !coverage.Complete {
 		t.Fatalf("want complete watch coverage: %+v", coverage)
 	}
