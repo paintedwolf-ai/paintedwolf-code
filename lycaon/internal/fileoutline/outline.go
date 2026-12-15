@@ -129,7 +129,19 @@ func AnalyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	})
 }
 
+// AnalyzeDeclarations projects definitions and syntax health from authorized
+// bytes without collecting calls, structural units or callable signatures.
+func AnalyzeDeclarations(ctx context.Context, filenameHint string, src []byte) Result {
+	return processAnalysisCache.analyzeScope(ctx, filenameHint, src, repomap.DefinitionFacts, func() Result {
+		return analyzeScope(ctx, filenameHint, src, repomap.DefinitionFacts)
+	})
+}
+
 func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
+	return analyzeScope(ctx, filenameHint, src, repomap.NavigationFacts)
+}
+
+func analyzeScope(ctx context.Context, filenameHint string, src []byte, scope repomap.FactScope) Result {
 	text := string(src)
 	res := Result{
 		TotalLines: toolkit.CountLines(text),
@@ -161,25 +173,53 @@ func analyzeText(ctx context.Context, filenameHint string, src []byte) Result {
 	if hint == "" {
 		hint = strings.TrimSpace(filenameHint)
 	}
-	tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar)
-	if tree != nil {
-		defer tree.Release()
-	}
-	// Direct document analysis exceeds the repository-map size cap.
-	if tags.Skip.Oversized != 0 && detectRes.Grammar != nil {
-		var err error
-		tags.Definitions, tags.Language, _, tree, err = repomap.DefinitionSpansWithTree(ctx, detectRes.Grammar.Name, hint, src)
+	entry := detectRes.Grammar
+	if entry == nil || entry.Name == "markdown" || len(src) > repomap.DefaultWalkMaxFileBytes {
+		// Preserve Goldmark headings, unknown input and the distinct oversized
+		// direct-document fallback. Only this ownership-transfer path releases a tree.
+		tags, tree := repomap.TagsFromBytesWithGrammar(ctx, hint, src, detectRes.Grammar)
 		if tree != nil {
 			defer tree.Release()
 		}
-		if errors.Is(err, repomap.ErrDefinitionIncomplete) {
-			tags.Skip.ParseIncomplete++
-		} else if err != nil {
-			tags.Skip.ParseFailed++
+		// Direct document analysis exceeds the repository-map size cap.
+		if tags.Skip.Oversized != 0 && detectRes.Grammar != nil {
+			var err error
+			tags.Definitions, tags.Language, _, tree, err = repomap.DefinitionSpansWithTree(ctx, detectRes.Grammar.Name, hint, src)
+			if tree != nil {
+				defer tree.Release()
+			}
+			if errors.Is(err, repomap.ErrDefinitionIncomplete) {
+				tags.Skip.ParseIncomplete++
+			} else if err != nil {
+				tags.Skip.ParseFailed++
+			}
+			errors.As(err, &tags.Failure)
 		}
-		errors.As(err, &tags.Failure)
+		fillFromTags(ctx, &res, text, src, tags, tree)
+
+		if scope == repomap.DefinitionFacts {
+			res.Calls, res.Units, res.Callables = nil, nil, nil
+		}
+	} else {
+		projection := res
+		err := repomap.BorrowFacts(ctx, *entry, src, scope, func(tree *gotreesitter.Tree, facts repomap.TreeFacts) error {
+			fillFromTags(ctx, &projection, text, src, facts.FileTags(hint, entry.Name, src), tree)
+			return nil
+		})
+		if err == nil {
+			res = projection
+		} else {
+			failure := tsparse.CancellationFailure(ctx, entry.Name, len(src))
+			if failure == nil && !errors.As(err, &failure) {
+				failure = &tsparse.Failure{Reason: "analysis", Language: entry.Name, SourceBytes: len(src), Cause: err, Detail: err.Error()}
+			}
+			skip := repomap.SkipStats{ParseFailed: 1}
+			if failure.Incomplete() {
+				skip = repomap.SkipStats{ParseIncomplete: 1}
+			}
+			fillFromTags(ctx, &res, text, src, repomap.FileTagOutcome{Language: entry.Name, Failure: failure, Skip: skip}, nil)
+		}
 	}
-	fillFromTags(ctx, &res, text, src, tags, tree)
 	if isConfigLanguage(res.Language, base) {
 		enrichConfigOutline(&res, text)
 	}
