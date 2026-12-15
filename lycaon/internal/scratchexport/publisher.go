@@ -427,18 +427,31 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 
 	// 9. Verify exact published bytes, digest, and file version; commit provenance;
 	// settle quota once; persist intentPublished BEFORE recording outcome.
+	return p.finalizePublishedRename(ctx, req, dest, intentRel, intent, stagedIdentity, stagedResult, &settledQuota)
+}
+
+func (p *Publisher) finalizePublishedRename(
+	ctx context.Context,
+	req PublishRequest,
+	dest Destination,
+	intentRel string,
+	intent PublicationIntent,
+	stagedIdentity string,
+	stagedResult fseffect.Result,
+	settledQuota *bool,
+) (Receipt, error) {
 	version, err := verifyPublishedRegularFile(req.ScratchRoot, dest.RelPath, stagedResult.Bytes, stagedIdentity, stagedResult.SHA256)
 	if err != nil {
 		retained, failErr := p.failAfterRename(ctx, req, intentRel, intent, err)
 		if retained {
-			settledQuota = true
+			*settledQuota = true
 		}
 		return Receipt{}, failErr
 	}
 	if err := p.Provenance.Record(req.HostMetaRoot, buildOriginRecord(intent, version)); err != nil {
 		retained, failErr := p.failAfterRename(ctx, req, intentRel, intent, err)
 		if retained {
-			settledQuota = true
+			*settledQuota = true
 		}
 		return Receipt{}, failErr
 	}
@@ -446,12 +459,12 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		if err := p.Quota.Settle(ctx, req.SessionID, req.InvocationID, stagedResult.Bytes); err != nil {
 			retained, failErr := p.failAfterRename(ctx, req, intentRel, intent, err)
 			if retained {
-				settledQuota = true
+				*settledQuota = true
 			}
 			return Receipt{}, failErr
 		}
 	}
-	settledQuota = true
+	*settledQuota = true
 
 	receipt := buildReceipt(intent, version)
 	outcome := NewExportSuccess(receipt)
@@ -462,7 +475,7 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		if fmtErr != nil {
 			retained, failErr := p.failAfterRename(ctx, req, intentRel, intent, fmt.Errorf("format export response: %w", fmtErr))
 			if retained {
-				settledQuota = true
+				*settledQuota = true
 			}
 			return Receipt{}, failErr
 		}
@@ -481,7 +494,7 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return receipt, err
 	}
 
-	// 9. Record export outcome atomically (with full bounded ResponseBody) and
+	// Record export outcome atomically (with full bounded ResponseBody) and
 	// ONLY clear the durable intent on success.
 	if err := p.recordOutcome(ctx, req.SessionID, req.InvocationID, outcome); err != nil {
 		return receipt, fmt.Errorf("%w: %w", ErrOutcomePersistence, err)
