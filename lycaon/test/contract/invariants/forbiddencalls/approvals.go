@@ -95,7 +95,7 @@ var isolation = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.GoPath("internal/isolation/outcomes.go")},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
-			if f.Rel == "internal/isolation/outcomes.go" || strings.HasPrefix(f.Rel, "internal/policycode/") && strings.HasSuffix(f.Rel, ".generated.go") {
+			if f.Rel == "internal/isolation/outcomes.go" || f.Rel == "internal/policycode/codes.generated.go" || f.Rel == "internal/policycode/stock.generated.go" {
 				continue
 			}
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {

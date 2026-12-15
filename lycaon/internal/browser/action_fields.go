@@ -36,17 +36,17 @@ func targeted(extra ...string) []string {
 }
 
 var stepKinds = map[string]stepKind{
-	"click":    {fields: targeted("button", "count", "modifiers"), sendsInput: true, timeout: stepTimeoutTarget},
-	"hover":    {fields: targeted("hold_ms"), sendsInput: true, timeout: stepTimeoutTarget},
-	"drag":     {fields: targeted("to", "by", "hold_ms"), sendsInput: true, timeout: stepTimeoutTarget},
-	"scroll":   {fields: targeted("by"), sendsInput: true, timeout: stepTimeoutTarget},
-	"fill":     {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
-	"type":     {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
-	"select":   {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
-	"press":    {fields: []string{"key"}, sendsInput: true},
-	"route":    {fields: []string{"routes"}},
-	"wait_for": {fields: []string{"selector", "text", "gone"}, timeout: stepTimeoutWaitFor},
-	"wait":     {},
+	browserStepClick:   {fields: targeted("button", "count", "modifiers"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepHover:   {fields: targeted("hold_ms"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepDrag:    {fields: targeted("to", "by", "hold_ms"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepScroll:  {fields: targeted("by"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepFill:    {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepType:    {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepSelect:  {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
+	browserStepPress:   {fields: []string{"key"}, sendsInput: true},
+	browserStepRoute:   {fields: []string{"routes"}},
+	browserStepWaitFor: {fields: []string{"selector", "text", "gone"}, timeout: stepTimeoutWaitFor},
+	browserStepWait:    {},
 }
 
 // stepTimeoutMS is the deadline the host gives a step's driver call; zero

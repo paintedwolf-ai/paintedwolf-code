@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from ci_policy.github import api
+from ci_policy.qualification_receipt import QualificationIdentity
 from verification_plan import catalog
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -63,9 +64,9 @@ def select(environment):
     subprocess.run(["git", "fetch", "--no-tags", "origin", tip], cwd=ROOT, check=True)
     tree = verified_tree(source, controller, tip)
     run_id = int(environment["GITHUB_RUN_ID"])
-    return {"version": 1, "repository": repository, "run_id": run_id,
-            "run_attempt": int(environment["GITHUB_RUN_ATTEMPT"]), "event": event,
-            "source_sha": source, "source_tree": tree, "controller_sha": controller}
+    return QualificationIdentity(version=1, repository=repository, run_id=run_id,
+            run_attempt=int(environment["GITHUB_RUN_ATTEMPT"]), event=event,
+            source_sha=source, source_tree=tree, controller_sha=controller)
 
 
 def main():

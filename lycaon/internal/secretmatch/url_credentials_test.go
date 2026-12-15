@@ -76,11 +76,7 @@ func TestRedactURLCredentialsCoversEveryCatalogParameter(t *testing.T) {
 		"percent-coded": percentEncodeAll,
 	}
 	for _, scheme := range catalogURLSchemes(t) {
-		for _, entry := range catalog.Entries() {
-			if !slices.Contains(entry.In, credentialname.URL) {
-				continue
-			}
-			name := entry.Name
+		for _, name := range catalog.Names(credentialname.URL) {
 			for spellingName, spell := range spellings {
 				for _, userinfo := range []string{"", "someone:" + value + "@"} {
 					// The path carries an @ that is not userinfo.
@@ -106,7 +102,7 @@ func TestRedactURLCredentialsCoversEveryCatalogParameter(t *testing.T) {
 			joined := "zq" + name + "zq"
 			_, n := RedactURLCredentials(scheme + "://receiver.invalid/p?" + joined + "=" + value)
 			if want := catalog.Matches(credentialname.URL, joined); (n == 1) != want {
-				t.Fatalf("%s URL: parameter containing %q (%s) redacted %d times", scheme, name, entry.Match, n)
+				t.Fatalf("%s URL: parameter containing %q redacted %d times, want match=%t", scheme, name, n, want)
 			}
 		}
 		// A parameter name that does not decode is treated as a credential.

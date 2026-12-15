@@ -18,12 +18,13 @@ import (
 )
 
 type operationSpec struct {
-	OperationID  string      `yaml:"operationId"`
-	PersonAction string      `yaml:"x-person-action"`
-	RateLimit    string      `yaml:"x-rate-limit"`
-	ControlRead  string      `yaml:"x-control-read"`
-	Parameters   []yaml.Node `yaml:"parameters"`
-	Responses    map[string]struct {
+	OperationID   string      `yaml:"operationId"`
+	PersonAction  string      `yaml:"x-person-action"`
+	RateLimit     string      `yaml:"x-rate-limit"`
+	ControlRead   string      `yaml:"x-control-read"`
+	ImageResponse bool        `yaml:"x-image-response"`
+	Parameters    []yaml.Node `yaml:"parameters"`
+	Responses     map[string]struct {
 		Content map[string]yaml.Node `yaml:"content"`
 	} `yaml:"responses"`
 }
@@ -63,6 +64,8 @@ type operation struct {
 	BoundedControlRead bool
 	// Streams marks an event-stream response.
 	Streams bool
+	// ImageMediaTypes names the explicitly declared image response formats.
+	ImageMediaTypes []string
 }
 
 // rateLimitClasses are the x-rate-limit values. Each names a host admission
@@ -110,7 +113,7 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	dtoBody, err := renderGoDTOs(raw)
+	dtoBody, err := renderGoDTOs(raw, operations)
 	if err != nil {
 		fatal(err)
 	}
@@ -190,7 +193,11 @@ func loadOperations(spec document) ([]operation, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s %s (%s): %w", method, path, id, err)
 			}
-			out = append(out, operation{ID: id, Method: method, Path: path, Params: params, Query: query, RecordsPersonAction: records, RateLimit: rateLimit, BoundedControlRead: bounded, Streams: candidate.streams()})
+			media, err := candidate.imageMediaTypes()
+			if err != nil {
+				return nil, fmt.Errorf("%s %s (%s): %w", method, path, id, err)
+			}
+			out = append(out, operation{ID: id, ImageMediaTypes: media, Method: method, Path: path, Params: params, Query: query, RecordsPersonAction: records, RateLimit: rateLimit, BoundedControlRead: bounded, Streams: candidate.streams()})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -294,6 +301,13 @@ func renderTS(operations []operation, contractVersion string) ([]byte, error) {
 	b.WriteString("export const API_OPERATIONS = {\n")
 	for _, op := range operations {
 		fmt.Fprintf(&b, "  %s: { method: %q, path: %q", op.ID, op.Method, op.Path)
+		if len(op.ImageMediaTypes) != 0 {
+			encoded, err := json.Marshal(op.ImageMediaTypes)
+			if err != nil {
+				return nil, err
+			}
+			fmt.Fprintf(&b, ", imageMediaTypes: %s", encoded)
+		}
 		if len(op.Query) != 0 {
 			b.WriteString(", query: [\n")
 			for _, parameter := range op.Query {

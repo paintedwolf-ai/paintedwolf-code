@@ -402,7 +402,7 @@ func recordedVersionContent(ctx context.Context, q *db.Queries, in preparedRecor
 		}
 	}
 
-	if state == "content" && in.EntryKind == EntryKindLink {
+	if state == api.SourceVersionStateContent && in.EntryKind == EntryKindLink {
 		state = api.SourceVersionStateLink
 	}
 

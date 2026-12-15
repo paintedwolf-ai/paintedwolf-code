@@ -7,6 +7,8 @@ import hashlib
 import pathlib
 from typing import Any, Mapping
 import uuid
+from vocab_catalog import load_wire_enum_group
+from harness_requests import tool_call
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import (
     IsolatedSidecarProcess,
@@ -95,12 +97,12 @@ def _run_freshness_slot(
     if "workflow_advance" not in (req_gate_ready.get("tools") or []):
         client.respond(
             req_gate_ready["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "request_tools", "args": {"need": "workflow_advance"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": "workflow_advance"})],
         )
         req_gate_ready = client.wait_pending(sid_gate, timeout=120.0)
     client.respond(
         req_gate_ready["id"],
-        tool_calls=[{"id": str(uuid.uuid4()), "name": "workflow_advance", "args": {}}],
+        tool_calls=[tool_call(str(uuid.uuid4()), "workflow_advance", {})],
     )
     req_gate_close = client.wait_pending(sid_gate, timeout=120.0)
     # `workflow_advance` has already executed and committed before the next pending LLM request.
@@ -109,7 +111,7 @@ def _run_freshness_slot(
     adv_tool_results = _query_tool_results(sidecar.store_db_path, sid_gate, "workflow_advance")
     adv_res = _parse_workflow_advance_result(adv_tool_results)
     run_after = client.request(f"/v1/workflow-runs/{wf_run_id}") if wf_run_id else {}
-    if wf_run_id and str(run_after.get("status") or "") not in {"completed", "canceled", "exited"}:
+    if wf_run_id and str(run_after.get("status") or "") in load_wire_enum_group("WorkflowRunStatus", "active"):
         with contextlib.suppress(Exception):
             client.request(
                 f"/v1/workflow-runs/{wf_run_id}/cancel",
@@ -196,7 +198,7 @@ def _run_freshness_slot(
     if selector != "G01-07-reverify-restores-freshness":
         client.respond(
             req_def_ready["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "true"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "true"})],
         )
         req_def = client.wait_pending(sid_default, timeout=120.0)
     else:
@@ -271,19 +273,19 @@ def _run_freshness_slot(
         if "workflow_advance" not in (req_cg_after.get("tools") or []):
             client.respond(
                 req_cg_after["id"],
-                tool_calls=[{"id": str(uuid.uuid4()), "name": "request_tools", "args": {"need": "workflow_advance"}}],
+                tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": "workflow_advance"})],
             )
             req_cg_after = client.wait_pending(sid_cg, timeout=120.0)
         client.respond(
             req_cg_after["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "workflow_advance", "args": {}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "workflow_advance", {})],
         )
         req_cg_close = client.wait_pending(sid_cg, timeout=120.0)
         cg_adv_res = _parse_workflow_advance_result(
             _query_tool_results(sidecar.store_db_path, sid_cg, "workflow_advance")
         )
         cg_run_after = client.request(f"/v1/workflow-runs/{cg_wf_id}") if cg_wf_id else {}
-        if cg_wf_id and str(cg_run_after.get("status") or "") not in {"completed", "canceled", "exited"}:
+        if cg_wf_id and str(cg_run_after.get("status") or "") in load_wire_enum_group("WorkflowRunStatus", "active"):
             with contextlib.suppress(Exception):
                 client.request(
                     f"/v1/workflow-runs/{cg_wf_id}/cancel",
@@ -327,7 +329,7 @@ def _run_freshness_slot(
         )
         client.respond(
             req_cd_after["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "true"}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "true"})],
         )
         req_cd_close = client.wait_pending(sid_cd, timeout=120.0)
         cd_sc = _extract_source_checks_from_pending(req_cd_close)

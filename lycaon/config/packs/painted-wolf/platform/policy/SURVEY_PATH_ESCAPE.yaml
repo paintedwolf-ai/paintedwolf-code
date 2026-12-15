@@ -3,7 +3,7 @@ id: SURVEY_PATH_ESCAPE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.path, paintedwolf.path_escape, paintedwolf.receiving_tool_summarize, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.path, paintedwolf.receiving_tool_summarize, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SURVEY_PATH_ESCAPE"
 effect: block
 x-paintedwolf-category: recoverable

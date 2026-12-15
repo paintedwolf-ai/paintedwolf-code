@@ -92,7 +92,6 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			return "", workerToolReject(InstructWorkerTool, in.Worker, in.AgentType, err)
 		}
 		if tctx.Effects.Out != nil {
-			tctx.Effects.Out.Instruction = &api.WorkerInstructReceipt{Outcome: receipt.Outcome, Round: receipt.Round, InstructionSeq: receipt.InstructionSeq}
 			if receipt.JobID != "" {
 				tctx.Effects.Out.OwnerRef = receipt.JobID
 			}

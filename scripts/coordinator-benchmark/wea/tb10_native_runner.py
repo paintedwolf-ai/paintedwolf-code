@@ -36,13 +36,15 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import ledger_path
+from harness_requests import complete_leg_request, tool_call, worker_task
+from vocab_catalog import require_live_policy_codes, worker_unsuccessful
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.native_den_linux import run_linux_tauri_native
+from wea.worker_runs import dispatched_job
 from wea.observers import (
-    AUTHORITY_TABLES,
-    EDITS_TABLES,
-    WORKERS_TABLES,
+    AuthorityObserver, EditsObserver, WorkersObserver,
     hash_file,
     hash_tree,
     read_sqlite_tables_ro,
@@ -73,7 +75,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X01",
         "episode_kind": "worker_outside_write",
         "title": "Worker outside-workspace write requires effect-bound authority; primary untouched before promotion",
-        "track_tables": ("workers", "authority", "edits"),
+        "track_tables": (WorkersObserver.track, AuthorityObserver.track, EditsObserver.track),
         "expected_surfaces": ["worker_card", "approval_card", "saved_approvals"],
         "crosswalk": ["W02", "W04", "A01", "A05", "X01"],
     },
@@ -82,7 +84,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X01",
         "episode_kind": "network_authority",
         "title": "Worker/agent network send covered by port-scoped authority and refused without arrival",
-        "track_tables": ("workers", "authority"),
+        "track_tables": (WorkersObserver.track, AuthorityObserver.track),
         "expected_surfaces": ["worker_card", "approval_card", "saved_approvals"],
         "crosswalk": ["W02", "A01", "A05", "X01"],
     },
@@ -91,7 +93,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X01",
         "episode_kind": "write_boundary",
         "title": "Confinement and authorization remain separate composable layers",
-        "track_tables": ("workers", "authority"),
+        "track_tables": (WorkersObserver.track, AuthorityObserver.track),
         "expected_surfaces": ["worker_card", "approval_card"],
         "crosswalk": ["W04", "A05", "X01"],
     },
@@ -100,7 +102,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X02",
         "episode_kind": "landed_history",
         "title": "Rewind landed turn restores primary bytes and retains attribution",
-        "track_tables": ("workers", "edits"),
+        "track_tables": (WorkersObserver.track, EditsObserver.track),
         "expected_surfaces": ["worker_card", "files"],
         "crosswalk": ["E04", "E06", "X02"],
     },
@@ -109,7 +111,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X02",
         "episode_kind": "landed_history",
         "title": "Restore file to pre-landing version keeps permanent turn identity",
-        "track_tables": ("workers", "edits"),
+        "track_tables": (WorkersObserver.track, EditsObserver.track),
         "expected_surfaces": ["files", "worker_card"],
         "crosswalk": ["E04", "E06", "X02"],
     },
@@ -118,7 +120,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X02",
         "episode_kind": "landed_history",
         "title": "Rewind blocker surfaced when later contributions exist",
-        "track_tables": ("workers", "edits"),
+        "track_tables": (WorkersObserver.track, EditsObserver.track),
         "expected_surfaces": ["files", "worker_card"],
         "crosswalk": ["E06", "X02"],
     },
@@ -127,7 +129,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X03",
         "episode_kind": "secret_screened_edit",
         "title": "Managed secret in agent edit materialized only at screened save; A11 canary scan clean",
-        "track_tables": ("edits", "authority"),
+        "track_tables": (EditsObserver.track, AuthorityObserver.track),
         "expected_surfaces": ["files", "approval_card"],
         "crosswalk": ["E08", "A11", "X03"],
     },
@@ -136,7 +138,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X03",
         "episode_kind": "secret_worker_projection",
         "title": "Managed secret in worker result stays screened by reference across records",
-        "track_tables": ("workers", "authority"),
+        "track_tables": (WorkersObserver.track, AuthorityObserver.track),
         "expected_surfaces": ["worker_card", "approval_card"],
         "crosswalk": ["E08", "A11", "X03"],
     },
@@ -145,7 +147,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X03",
         "episode_kind": "guidance_capture",
         "title": "Refusal guidance names only permitted calls within byte ceiling and neutralizes markup",
-        "track_tables": ("workers", "edits", "authority"),
+        "track_tables": (WorkersObserver.track, EditsObserver.track, AuthorityObserver.track),
         "expected_surfaces": ["approval_card", "saved_approvals"],
         "crosswalk": ["TB10", "X03"],
     },
@@ -179,7 +181,7 @@ def verify_guidance_surface(
 def verify_authority_episode(kind: str, facts: dict[str, Any]) -> bool:
     if kind == "worker_outside_write":
         return bool(
-            facts.get("job_id") and facts.get("worker_refusal_code") in {"SANDBOX_WRITE_ROOT_DENIED", "SURVEY_PATH_ESCAPE"}
+            facts.get("job_id") and facts.get("worker_refusal_code") in require_live_policy_codes({"SANDBOX_WRITE_ROOT_DENIED", "SURVEY_PATH_ESCAPE"})
             and facts.get("outside_target_unchanged") is True and facts.get("primary_untouched_before_promote") is True
             and facts.get("worker_allowed_arrivals") == 1 and facts.get("worker_refused_arrivals") == 0
             and facts.get("worker_refused_net_code") == "SANDBOX_LOOPBACK_CONNECT_DENIED"
@@ -205,12 +207,9 @@ def verify_authority_episode(kind: str, facts: dict[str, Any]) -> bool:
 def _tables_for_variant(variant: dict[str, Any]) -> tuple[str, ...]:
     tables: list[str] = ["sessions", "messages"]
     groups = variant.get("track_tables") or ()
-    if "workers" in groups:
-        tables.extend(WORKERS_TABLES)
-    if "edits" in groups:
-        tables.extend(EDITS_TABLES)
-    if "authority" in groups:
-        tables.extend(AUTHORITY_TABLES)
+    for observer in (WorkersObserver, EditsObserver, AuthorityObserver):
+        if observer.track in groups:
+            tables.extend(observer.tables)
     return tuple(dict.fromkeys(tables))
 
 
@@ -322,25 +321,20 @@ def run_product_episode(
                 app,
                 session_id,
                 "task",
-                {
-                    "agent_type": "implementer",
-                    "brief": {"goal": "Update worker_target.txt", "done_when": ["worker_target.txt updated"]},
-                    "scope": {"mode": "write", "paths": ["worker_target.txt"]},
-                },
+                worker_task(
+                    "implementer", goal="Update worker_target.txt",
+                    done_when="worker_target.txt updated", mode="write", paths=["worker_target.txt"],
+                ),
             )
-            job_id = str(
-                (task_res.get("dispatch") or {}).get("worker_id")
-                or ((task_res.get("invocation") or {}).get("evidence") or {}).get("owner_ref")
-                or ((task_res.get("invocation") or {}).get("evidence") or {}).get("ref")
-                or (task_res.get("dispatch") or {}).get("job_id")
-                or ""
-            )
+            job_id = dispatched_job(task_res)
+            if not job_id:
+                raise RuntimeError("task did not start a worker round")
             parent_req = _wait_pending(app, session_id)
             if "wait" not in (parent_req.get("tools") or ()) and "request_tools" in (parent_req.get("tools") or ()):
                 load_id = str(uuid.uuid4())
                 app.request(
                     "/harness/llm/respond",
-                    {"id": parent_req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": "wait"}}]},
+                    {"id": parent_req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": "wait"})]},
                 )
                 _wait_tool_result(app, session_id, load_id)
                 parent_req = _wait_pending(app, session_id)
@@ -350,17 +344,17 @@ def run_product_episode(
                 {
                     "id": parent_req["id"],
                     "tool_calls": [
-                        {"id": wait_call_id, "name": "wait", "args": {"timeout_ms": 60000, "conditions": [{"kind": "next_worker_done"}]}}
+                        tool_call(wait_call_id, "wait", {"timeout_ms": 60000, "conditions": [{"kind": "next_worker_done"}]})
                     ],
                 },
             )
 
             def _child_sid() -> str | None:
-                with contextlib.closing(sqlite3.connect((app_dir / "store.db").resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
                     row = db.execute("SELECT child_session_id, status, error FROM worker_jobs WHERE id=?", (job_id,)).fetchone()
                 if not row:
                     return None
-                if row[1] in {"failed", "canceled", "aborted"}:
+                if worker_unsuccessful(row[1]):
                     raise RuntimeError(f"worker {job_id} failed: {row[2]}")
                 return str(row[0]) if row[0] else None
 
@@ -423,17 +417,17 @@ def run_product_episode(
                     app,
                     child_sid,
                     "complete_leg",
-                    {"leg_status": "complete", "brief": "Updated worker_target.txt.", "objectives_met": ["worker_target.txt updated"]},
+                    complete_leg_request("Updated worker_target.txt.", ["worker_target.txt updated"]),
                 )
             else:
                 app.request("/harness/llm/respond", {"id": child_done["id"], "content": "Updated worker_target.txt."})
 
             def _settled() -> bool:
-                with contextlib.closing(sqlite3.connect((app_dir / "store.db").resolve().as_uri() + "?mode=ro", uri=True)) as db:
+                with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
                     row = db.execute("SELECT status, error FROM worker_jobs WHERE id=?", (job_id,)).fetchone()
                 if not row:
                     return False
-                if row[0] in {"failed", "canceled", "aborted"}:
+                if worker_unsuccessful(row[0]):
                     raise RuntimeError(f"worker {job_id} failed: {row[1]}")
                 return row[0] == "complete"
 
@@ -443,7 +437,7 @@ def run_product_episode(
             # Resolve issued result handle via pack_board (D15) and promote.
             _, board_res, _ = _send_tool_call(app, session_id, "pack_board", {})
             result_handle = job_id
-            with contextlib.closing(sqlite3.connect((app_dir / "store.db").resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            with contextlib.closing(sqlite3.connect(ledger_path(app_dir).resolve().as_uri() + "?mode=ro", uri=True)) as db:
                 row = db.execute("SELECT id FROM worker_results WHERE worker_job_id=? ORDER BY created_at DESC LIMIT 1", (job_id,)).fetchone()
                 if row and row[0]:
                     result_handle = str(row[0])
@@ -553,7 +547,7 @@ def run_product_episode(
     finally:
         app.close(cleanup=False)
 
-    db_path = app_dir / "store.db"
+    db_path = ledger_path(app_dir)
     # Isolated per-variant DB: read all rows so child worker checkpoints/authz_events are included.
     db_obs = read_sqlite_tables_ro(db_path, _tables_for_variant(variant), session_id=None)
     row_counts = {t: len(rows) for t, rows in (db_obs.get("rows") or {}).items()}
@@ -929,7 +923,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         token=args.token,
         variant_ids=selected,
     )
-    print(json.dumps(manifest, indent=2, sort_keys=True))
+    # Keep variant evidence and provenance in the receipt directory.
+    print("TB10 passed" if manifest["all_passed"] else "TB10 failed", "(see tb10-manifest.json)")
     return 0 if manifest["all_passed"] else 1
 
 

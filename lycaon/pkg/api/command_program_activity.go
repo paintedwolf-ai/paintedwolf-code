@@ -13,7 +13,7 @@ func (s CommandProgramState) SettledActivityState() CommandActivityState {
 		return CommandActivityStateFailed
 	case CommandProgramStateInterrupted:
 		return CommandActivityStateInterrupted
-	default:
-		return CommandActivityStateUnknown
+	case CommandProgramStateRunning, CommandProgramStateWaiting:
 	}
+	return CommandActivityStateUnknown
 }

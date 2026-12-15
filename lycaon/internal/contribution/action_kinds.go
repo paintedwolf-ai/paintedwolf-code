@@ -35,7 +35,7 @@ var actionKindSpecs = map[api.ContributionActionKind]actionKindSpec{
 	},
 	api.ContributionActionMCPTool: {
 		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationSession,
-		DefaultResult: api.ContributionResultOutput, Results: []api.ContributionResultTreatment{api.ContributionResultOutput, api.ContributionResultDiscard}, Icon: "tool",
+		DefaultResult: api.ContributionResultOutput, Results: api.ContributionResultTreatmentMcpToolValues(), Icon: "tool",
 		ConsumesInput: true, ProducesOutput: true,
 	},
 	api.ContributionActionComposerPrefill: {

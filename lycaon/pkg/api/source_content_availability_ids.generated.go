@@ -31,21 +31,6 @@ func AllSourceContentAvailabilityValues() []SourceContentAvailability {
 	return append([]SourceContentAvailability(nil), allSourceContentAvailabilityValues...)
 }
 
-// IsReadable reports whether the value is in the readable group: The endpoint
-// content can be read directly from the host.
-func (v SourceContentAvailability) IsReadable() bool {
-	switch v {
-	case SourceContentAvailabilityAvailable, SourceContentAvailabilityBinary:
-		return true
-	}
-	return false
-}
-
-// SourceContentAvailabilityReadableValues returns the readable group in vocab order.
-func SourceContentAvailabilityReadableValues() []SourceContentAvailability {
-	return []SourceContentAvailability{SourceContentAvailabilityAvailable, SourceContentAvailabilityBinary}
-}
-
 // IsRestorable reports whether the value is in the restorable group: The
 // endpoint state is exact enough to restore or revert.
 func (v SourceContentAvailability) IsRestorable() bool {

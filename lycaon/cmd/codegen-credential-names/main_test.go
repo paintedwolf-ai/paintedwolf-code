@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
@@ -16,39 +17,47 @@ func TestBundledCatalogGeneratesTheTableCredentialnameReads(t *testing.T) {
 	testutil.FailErr(t, "config.Read failed", err)
 	entries, err := parse(raw)
 	testutil.FailErr(t, "parse failed", err)
-	got := credentialname.Bundled().Entries()
-	if len(got) != len(entries) {
-		t.Fatalf("generated table has %d entries, catalog %d", len(got), len(entries))
+	bundled := credentialname.Bundled()
+	for _, ctx := range credentialname.Contexts() {
+		var want []string
+		for _, e := range entries {
+			if slices.Contains(e.In, ctx) {
+				want = append(want, e.Name)
+			}
+		}
+		if got := bundled.Names(ctx); !slices.Equal(got, want) {
+			t.Fatalf("%s names: generated %v, catalog %v", ctx, got, want)
+		}
 	}
-	for i := range entries {
-		if got[i].Name != entries[i].Name || got[i].Match != entries[i].Match || len(got[i].In) != len(entries[i].In) {
-			t.Fatalf("entry %d: generated %+v, catalog %+v", i, got[i], entries[i])
+	for _, e := range entries {
+		for _, ctx := range e.In {
+			if !bundled.Matches(ctx, e.Name) {
+				t.Fatalf("bundled catalog did not match %q in %s", e.Name, ctx)
+			}
 		}
 	}
 }
 
-func TestRunWritesThenChecksTheTable(t *testing.T) {
-	out := filepath.Join(t.TempDir(), "names.generated.go")
-	if err := run([]string{"--out-go", out, "--check"}); err == nil {
-		t.Fatal("check passed with no output file")
+func TestGeneratedHostAndPreviewNamesStayCurrentTogether(t *testing.T) {
+	root := t.TempDir()
+	host, den := filepath.Join(root, "names.generated.go"), filepath.Join(root, "names.generated.ts")
+	args := []string{"--out-go", host, "--out-ts", den}
+	check := append([]string{"--check"}, args...)
+	if err := run(check); err == nil {
+		t.Fatal("check passed with absent outputs")
 	}
-	if err := run([]string{"--out-go", out}); err != nil {
-		testutil.FailErr(t, "run failed", err)
+	for _, file := range []string{host, den} {
+		testutil.FailErr(t, "generate", run(args))
+		testutil.FailErr(t, "verify", run(check))
+		testutil.FailErr(t, "truncate", os.Truncate(file, 0))
+		if err := run(check); err == nil {
+			t.Fatalf("accepted stale %s", file)
+		}
 	}
-	if err := run([]string{"--out-go", out, "--check"}); err != nil {
-		testutil.FailErr(t, "run failed", err)
-	}
-	if err := os.WriteFile(out, []byte("package credentialname\n"), 0o600); err != nil {
-		testutil.FailErr(t, "write file", err)
-	}
-	if err := run([]string{"--out-go", out, "--check"}); err == nil {
-		t.Fatal("check passed on a stale table")
-	}
-	if err := run(nil); err == nil {
-		t.Fatal("run accepted no output path")
-	}
-	if err := run([]string{"--unknown"}); err == nil {
-		t.Fatal("run accepted an unknown flag")
+	for _, invalid := range [][]string{nil, args[:2], args[2:], {"--unknown"}} {
+		if err := run(invalid); err == nil {
+			t.Fatalf("accepted incomplete outputs %v", invalid)
+		}
 	}
 }
 

@@ -1563,22 +1563,6 @@ func ApiErrorCodeModeUpgradeRefusalValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeUnsupportedMediaType, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeRateLimited, ApiErrorCodeSessionModeLocked, ApiErrorCodeSessionNotFound, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden}
 }
 
-// IsNoticeRailSuppressed reports whether the value is in the
-// notice_rail_suppressed group: API error codes handled inline rather than
-// published to the notice rail.
-func (v ApiErrorCode) IsNoticeRailSuppressed() bool {
-	switch v {
-	case ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeRateLimited:
-		return true
-	}
-	return false
-}
-
-// ApiErrorCodeNoticeRailSuppressedValues returns the notice_rail_suppressed group in vocab order.
-func ApiErrorCodeNoticeRailSuppressedValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeRateLimited}
-}
-
 // IsProjectRemovalUnconfirmed reports whether the value is in the
 // project_removal_unconfirmed group: The host may have removed the project
 // despite the failed response.
@@ -1595,51 +1579,36 @@ func ApiErrorCodeProjectRemovalUnconfirmedValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeInternalError, ApiErrorCodeHostFault}
 }
 
-// IsSearchQueryLint reports whether the value is in the search_query_lint
-// group: The search query or pattern syntax was rejected by the host.
-func (v ApiErrorCode) IsSearchQueryLint() bool {
+// IsProviderTransient reports whether the value is in the provider_transient
+// group: Transient provider availability errors eligible for benchmark retry
+// or classification.
+func (v ApiErrorCode) IsProviderTransient() bool {
 	switch v {
-	case ApiErrorCodeSearchQueryInvalid, ApiErrorCodeSearchPatternInvalid:
+	case ApiErrorCodeProviderRateLimited, ApiErrorCodeProviderOverloaded, ApiErrorCodeProviderServerError, ApiErrorCodeProviderUnreachable, ApiErrorCodeProviderSilent:
 		return true
 	}
 	return false
 }
 
-// ApiErrorCodeSearchQueryLintValues returns the search_query_lint group in vocab order.
-func ApiErrorCodeSearchQueryLintValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeSearchQueryInvalid, ApiErrorCodeSearchPatternInvalid}
+// ApiErrorCodeProviderTransientValues returns the provider_transient group in vocab order.
+func ApiErrorCodeProviderTransientValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeProviderRateLimited, ApiErrorCodeProviderOverloaded, ApiErrorCodeProviderServerError, ApiErrorCodeProviderUnreachable, ApiErrorCodeProviderSilent}
 }
 
-// IsSourceAnalysisDegraded reports whether the value is in the
-// source_analysis_degraded group: Source symbol analysis is incomplete or
-// unavailable.
-func (v ApiErrorCode) IsSourceAnalysisDegraded() bool {
+// IsSocketResolution reports whether the value is in the socket_resolution
+// group: Socket resolution failures translated to typed sandbox policy
+// refusals.
+func (v ApiErrorCode) IsSocketResolution() bool {
 	switch v {
-	case ApiErrorCodeSourceAnalysisIncomplete, ApiErrorCodeSourceAnalysisUnavailable:
+	case ApiErrorCodeSandboxSocketPathInvalid, ApiErrorCodeSandboxSocketPathNotFound, ApiErrorCodeSandboxSocketPathNotSocket, ApiErrorCodeSandboxSocketPathRefused, ApiErrorCodeSandboxSocketPathLimit, ApiErrorCodeSandboxSocketPathChanged:
 		return true
 	}
 	return false
 }
 
-// ApiErrorCodeSourceAnalysisDegradedValues returns the source_analysis_degraded group in vocab order.
-func ApiErrorCodeSourceAnalysisDegradedValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeSourceAnalysisIncomplete, ApiErrorCodeSourceAnalysisUnavailable}
-}
-
-// IsSourceHistoryConflict reports whether the value is in the
-// source_history_conflict group: The source history or mutation diverged under
-// the caller.
-func (v ApiErrorCode) IsSourceHistoryConflict() bool {
-	switch v {
-	case ApiErrorCodeSourceMutationDiverged, ApiErrorCodeSourceHistoryChanged:
-		return true
-	}
-	return false
-}
-
-// ApiErrorCodeSourceHistoryConflictValues returns the source_history_conflict group in vocab order.
-func ApiErrorCodeSourceHistoryConflictValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeSourceMutationDiverged, ApiErrorCodeSourceHistoryChanged}
+// ApiErrorCodeSocketResolutionValues returns the socket_resolution group in vocab order.
+func ApiErrorCodeSocketResolutionValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSandboxSocketPathInvalid, ApiErrorCodeSandboxSocketPathNotFound, ApiErrorCodeSandboxSocketPathNotSocket, ApiErrorCodeSandboxSocketPathRefused, ApiErrorCodeSandboxSocketPathLimit, ApiErrorCodeSandboxSocketPathChanged}
 }
 
 // IsSourceInterestBackoff reports whether the value is in the
@@ -1674,54 +1643,6 @@ func ApiErrorCodeSourceObservationMissingValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeNotFound, ApiErrorCodeSessionNotFound, ApiErrorCodeSourceHistoryNotFound}
 }
 
-// IsSourceOnlyDocument reports whether the value is in the
-// source_only_document group: The file is readable as source but cannot be
-// opened as an editable document.
-func (v ApiErrorCode) IsSourceOnlyDocument() bool {
-	switch v {
-	case ApiErrorCodeSourceReadOnly, ApiErrorCodeSourceBinary, ApiErrorCodeSourceContentTooLarge, ApiErrorCodeEditorDocumentNotFound:
-		return true
-	}
-	return false
-}
-
-// ApiErrorCodeSourceOnlyDocumentValues returns the source_only_document group in vocab order.
-func ApiErrorCodeSourceOnlyDocumentValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeSourceReadOnly, ApiErrorCodeSourceBinary, ApiErrorCodeSourceContentTooLarge, ApiErrorCodeEditorDocumentNotFound}
-}
-
-// IsSourcePresentationHistoryStale reports whether the value is in the
-// source_presentation_history_stale group: The source presentation effect
-// changed or its history was not found.
-func (v ApiErrorCode) IsSourcePresentationHistoryStale() bool {
-	switch v {
-	case ApiErrorCodeSourcePresentationEffectChanged, ApiErrorCodeSourceHistoryNotFound:
-		return true
-	}
-	return false
-}
-
-// ApiErrorCodeSourcePresentationHistoryStaleValues returns the source_presentation_history_stale group in vocab order.
-func ApiErrorCodeSourcePresentationHistoryStaleValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeSourcePresentationEffectChanged, ApiErrorCodeSourceHistoryNotFound}
-}
-
-// IsSourcePresentationStale reports whether the value is in the
-// source_presentation_stale group: The source presentation effect changed or
-// is no longer found.
-func (v ApiErrorCode) IsSourcePresentationStale() bool {
-	switch v {
-	case ApiErrorCodeSourcePresentationEffectChanged, ApiErrorCodeSourcePresentationNotFound:
-		return true
-	}
-	return false
-}
-
-// ApiErrorCodeSourcePresentationStaleValues returns the source_presentation_stale group in vocab order.
-func ApiErrorCodeSourcePresentationStaleValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeSourcePresentationEffectChanged, ApiErrorCodeSourcePresentationNotFound}
-}
-
 // IsSourceViewMoved reports whether the value is in the source_view_moved
 // group: The paged source view moved, is preparing, or was evicted.
 func (v ApiErrorCode) IsSourceViewMoved() bool {
@@ -1750,38 +1671,6 @@ func (v ApiErrorCode) IsSourceViewReopen() bool {
 // ApiErrorCodeSourceViewReopenValues returns the source_view_reopen group in vocab order.
 func ApiErrorCodeSourceViewReopenValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceWorkspaceMismatch}
-}
-
-// IsSourceViewRetryable reports whether the value is in the
-// source_view_retryable group: The paged source view is preparing or its
-// revision advanced; retry reading.
-func (v ApiErrorCode) IsSourceViewRetryable() bool {
-	switch v {
-	case ApiErrorCodeSourceViewRevisionChanged, ApiErrorCodeSourceViewPreparing:
-		return true
-	}
-	return false
-}
-
-// ApiErrorCodeSourceViewRetryableValues returns the source_view_retryable group in vocab order.
-func ApiErrorCodeSourceViewRetryableValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeSourceViewRevisionChanged, ApiErrorCodeSourceViewPreparing}
-}
-
-// IsSourceWriteConflict reports whether the value is in the
-// source_write_conflict group: The source file or editor revision moved before
-// a write completed.
-func (v ApiErrorCode) IsSourceWriteConflict() bool {
-	switch v {
-	case ApiErrorCodeSourceWriteConflict, ApiErrorCodeEditorRevisionConflict:
-		return true
-	}
-	return false
-}
-
-// ApiErrorCodeSourceWriteConflictValues returns the source_write_conflict group in vocab order.
-func ApiErrorCodeSourceWriteConflictValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeSourceWriteConflict, ApiErrorCodeEditorRevisionConflict}
 }
 
 // IsStaleReview reports whether the value is in the stale_review group: The
@@ -1827,21 +1716,6 @@ func (v ApiErrorCode) IsWorkflowExitStale() bool {
 // ApiErrorCodeWorkflowExitStaleValues returns the workflow_exit_stale group in vocab order.
 func ApiErrorCodeWorkflowExitStaleValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeWorkflowRunNotActive, ApiErrorCodeWorkflowRevisionConflict}
-}
-
-// IsWorktreeMissing reports whether the value is in the worktree_missing
-// group: The target worktree is unavailable or no longer exists.
-func (v ApiErrorCode) IsWorktreeMissing() bool {
-	switch v {
-	case ApiErrorCodeWorktreeNotFound, ApiErrorCodeWorktreeUnavailable:
-		return true
-	}
-	return false
-}
-
-// ApiErrorCodeWorktreeMissingValues returns the worktree_missing group in vocab order.
-func ApiErrorCodeWorktreeMissingValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeWorktreeNotFound, ApiErrorCodeWorktreeUnavailable}
 }
 
 // HTTPStatus returns the HTTP status declared for c. A value outside the

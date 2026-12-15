@@ -42,12 +42,12 @@ func (e *SocketResolveError) Unwrap() error {
 
 // Stable reject codes for ResolveSocketRequest (mapped to policy units by tools).
 const (
-	SocketResolveInvalid   wire.ApiErrorCode = "sandbox_socket_path_invalid"
-	SocketResolveNotFound  wire.ApiErrorCode = "sandbox_socket_path_not_found"
-	SocketResolveNotSocket wire.ApiErrorCode = "sandbox_socket_path_not_socket"
-	SocketResolveRefused   wire.ApiErrorCode = "sandbox_socket_path_refused"
-	SocketResolveLimit     wire.ApiErrorCode = "sandbox_socket_path_limit"
-	SocketResolveChanged   wire.ApiErrorCode = "sandbox_socket_path_changed"
+	SocketResolveInvalid   = wire.ApiErrorCodeSandboxSocketPathInvalid
+	SocketResolveNotFound  = wire.ApiErrorCodeSandboxSocketPathNotFound
+	SocketResolveNotSocket = wire.ApiErrorCodeSandboxSocketPathNotSocket
+	SocketResolveRefused   = wire.ApiErrorCodeSandboxSocketPathRefused
+	SocketResolveLimit     = wire.ApiErrorCodeSandboxSocketPathLimit
+	SocketResolveChanged   = wire.ApiErrorCodeSandboxSocketPathChanged
 )
 
 // ResolveSocketRequest validates and resolves one requested socket path.

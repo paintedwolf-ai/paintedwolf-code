@@ -187,9 +187,9 @@ func severityTone(level string) chipTone {
 		return toneLow
 	case api.FindingLevelInfo:
 		return toneInfo
-	default:
-		return toneNeutral
+	case api.FindingLevelUnknown:
 	}
+	return toneNeutral
 }
 
 // ruleThin is the hairline weight, in millimetres.

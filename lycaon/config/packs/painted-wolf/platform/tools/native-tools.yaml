@@ -419,6 +419,59 @@ tool_classes:
   inline_survey:
     - command
     - pack_board
+  # Produces visual artifacts citable by artifact UUID.
+  produces_visual:
+    - render_view
+    - capture_page
+    - terminal_open
+    - terminal_snapshot
+  # Accepts a command-surface argv/stream/operand invocation.
+  command_surface:
+    - command
+    - verify
+    - terminal_open
+  # Command-surface tool pruned to read-only fields when running in Ask mode.
+  ask_read_only_surface:
+    - command
+  # Worker overlay promotion and review tools elided by compaction diet.
+  overlay_promote:
+    - preview_overlay
+    - promote_overlay
+    - reject_overlay
+  # Process-control tools whose target authorization is reviewed inside the owner.
+  process_control:
+    - process_list
+    - process_signal
+  # Worker tools whose completed call ends the current worker round.
+  ends_worker_cycle:
+    - complete_leg
+    - request_decision
+  # Read-only repository survey tools tracked in usage analysis.
+  survey_tool:
+    - list_dir
+    - find
+    - grep
+    - read
+    - survey_repo
+  # Targeted file-inspection tools tracked in usage analysis.
+  targeted_inspection:
+    - grep
+    - read
+  # Tools admissible as follow-up next_action targets in summarize results.
+  next_action_target:
+    - read
+    - find
+    - list_dir
+    - summarize
+    - grep
+  # Browser page tools that resolve static served-tree paths for approval review.
+  static_page_target:
+    - page_open
+    - measure_page
+  # Source-bearing tools whose results project provider excerpt text.
+  source_excerpt_projection:
+    - recall
+    - source_history
 
 # Classes a retired tool held when a published build shipped it. Replayed
 # transcript rows read them; the retirement catalog still refuses new calls,
