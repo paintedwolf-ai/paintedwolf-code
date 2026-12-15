@@ -661,13 +661,17 @@ func TestA4SupportedLanguageMatrix(t *testing.T) {
 					t.Fatalf("bodyEditFrom %q did not match fixture for %s", fx.bodyEditFrom, fx.lang)
 				}
 				outBody := repomap.TagsFromBytes(t.Context(), fx.filename, []byte(bodyEditedSrc))
-				assertOnlyCallableBodyChanged(t, fx.lang, out.Callables, outBody.Callables, "", fx.wantCallableName)
+				if ch := repomap.DiffCallables(fx.lang, out.Callables, outBody.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableBodyChanged || ch[0].Name != fx.wantCallableName {
+					t.Errorf("%s body edit diff = %+v, want single body_changed %q", fx.lang, ch, fx.wantCallableName)
+				}
 				sigEditedSrc := strings.Replace(fx.src, fx.sigEditFrom, fx.sigEditTo, 1)
 				if sigEditedSrc == fx.src {
 					t.Fatalf("sigEditFrom %q did not match fixture for %s", fx.sigEditFrom, fx.lang)
 				}
 				outSig := repomap.TagsFromBytes(t.Context(), fx.filename, []byte(sigEditedSrc))
-				assertOnlyCallableHeaderChanged(t, fx.lang, out.Callables, outSig.Callables, "", fx.wantCallableName)
+				if ch := repomap.DiffCallables(fx.lang, out.Callables, outSig.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableSignatureChanged || ch[0].Name != fx.wantCallableName {
+					t.Errorf("%s sig edit diff = %+v, want single signature_changed %q", fx.lang, ch, fx.wantCallableName)
+				}
 			} else if fx.lang != "html" && fx.lang != "vue" && len(out.Calls) > 0 {
 				// Declarative formats (excluding embedded script blocks in HTML/Vue) must not invent call rows.
 				t.Errorf("declarative format %s produced unexpected calls: %+v", fx.lang, out.Calls)
@@ -828,12 +832,18 @@ func TestA4DartSiblingCallableBoundaries(t *testing.T) {
 	// Edit strictly inside second's body: first's header and body MUST remain unchanged.
 	editedTop := strings.Replace(baseSrc, "other(b);", "other(b + 1);", 1)
 	afterTop := repomap.TagsFromBytes(t.Context(), "siblings.dart", []byte(editedTop))
-	assertOnlyCallableBodyChanged(t, "dart", base.Callables, afterTop.Callables, "", "second")
+	chTop := repomap.DiffCallables("dart", base.Callables, afterTop.Callables)
+	if len(chTop) != 1 || chTop[0].Kind != repomap.CallableBodyChanged || chTop[0].Name != "second" {
+		t.Fatalf("top-level sibling body edit = %+v, want single body_changed second", chTop)
+	}
 
 	// Edit strictly inside Box.beta's expression body: Box.alpha MUST remain unchanged.
 	editedMethod := strings.Replace(baseSrc, "y + 2;", "y + 3;", 1)
 	afterMethod := repomap.TagsFromBytes(t.Context(), "siblings.dart", []byte(editedMethod))
-	assertOnlyCallableBodyChanged(t, "dart", base.Callables, afterMethod.Callables, "Box", "beta")
+	chMethod := repomap.DiffCallables("dart", base.Callables, afterMethod.Callables)
+	if len(chMethod) != 1 || chMethod[0].Kind != repomap.CallableBodyChanged || chMethod[0].Name != "beta" || chMethod[0].Scope != "Box" {
+		t.Fatalf("class sibling body edit = %+v, want single body_changed Box.beta", chMethod)
+	}
 }
 
 func TestA4NamedArrowExpressionBodies(t *testing.T) {
@@ -887,11 +897,17 @@ func TestA4NamedArrowExpressionBodies(t *testing.T) {
 				}
 			}
 			outComment := repomap.TagsFromBytes(t.Context(), tc.filename, []byte(tc.comment))
-			assertCallableHashesUnchanged(t, outBase.Callables, outComment.Callables)
+			if ch := repomap.DiffCallables(tc.lang, outBase.Callables, outComment.Callables); len(ch) != 0 {
+				t.Fatalf("%s comment-only edit produced changes: %+v", tc.lang, ch)
+			}
 			outBody := repomap.TagsFromBytes(t.Context(), tc.filename, []byte(tc.bodyEdit))
-			assertOnlyCallableBodyChanged(t, tc.lang, outBase.Callables, outBody.Callables, "", "compute")
+			if ch := repomap.DiffCallables(tc.lang, outBase.Callables, outBody.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableBodyChanged {
+				t.Fatalf("%s body edit = %+v, want body_changed", tc.lang, ch)
+			}
 			outSig := repomap.TagsFromBytes(t.Context(), tc.filename, []byte(tc.sigEdit))
-			assertOnlyCallableHeaderChanged(t, tc.lang, outBase.Callables, outSig.Callables, "", "compute")
+			if ch := repomap.DiffCallables(tc.lang, outBase.Callables, outSig.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableSignatureChanged {
+				t.Fatalf("%s sig edit = %+v, want signature_changed", tc.lang, ch)
+			}
 		})
 	}
 }
@@ -1012,35 +1028,30 @@ func TestA4CallableHeaderAndBodyChangeAttribution(t *testing.T) {
 	sigEdit := repomap.TagsFromBytes(t.Context(), "p.go", []byte(sigEditGo))
 	renamed := repomap.TagsFromBytes(t.Context(), "p.go", []byte(renamedGo))
 
-	assertCallableHashesUnchanged(t, base.Callables, commentOnly.Callables)
-	assertOnlyCallableBodyChanged(t, "go", base.Callables, bodyEdit.Callables, "", "Compute")
-	assertOnlyCallableHeaderChanged(t, "go", base.Callables, sigEdit.Callables, "", "Compute")
-	if len(base.Callables) != 1 || base.Callables[0].Name != "Compute" {
-		t.Fatalf("base callables = %+v, want single Compute", base.Callables)
+	if ch := repomap.DiffCallables("go", base.Callables, commentOnly.Callables); len(ch) != 0 {
+		t.Fatalf("comment-only edit produced changes: %+v", ch)
 	}
-	if len(renamed.Callables) != 1 || renamed.Callables[0].Name != "ComputeV2" {
-		t.Fatalf("renamed callables = %+v, want single ComputeV2 (Compute removed)", renamed.Callables)
+	if ch := repomap.DiffCallables("go", base.Callables, bodyEdit.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableBodyChanged || ch[0].Name != "Compute" {
+		t.Fatalf("body edit = %+v, want single body_changed Compute", ch)
 	}
-	if renamed.Callables[0].HeaderHash == base.Callables[0].HeaderHash {
-		t.Fatal("renamed callable must produce a distinct HeaderHash")
+	if ch := repomap.DiffCallables("go", base.Callables, sigEdit.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableSignatureChanged || ch[0].Name != "Compute" {
+		t.Fatalf("signature edit = %+v, want single signature_changed Compute", ch)
 	}
-	if renamed.Callables[0].BodyHash != base.Callables[0].BodyHash {
-		t.Fatal("renamed callable with identical body must preserve BodyHash")
+	if ch := repomap.DiffCallables("go", base.Callables, renamed.Callables); len(ch) != 2 || ch[0].Kind != repomap.CallableRemoved || ch[0].Name != "Compute" || ch[1].Kind != repomap.CallableCreated || ch[1].Name != "ComputeV2" {
+		t.Fatalf("rename diff = %+v, want removed Compute + created ComputeV2", ch)
 	}
-	// Absent -> present creation & present -> absent removal.
-	emptyOut := repomap.TagsFromBytes(t.Context(), "p.go", []byte("package p\n"))
-	if len(emptyOut.Callables) != 0 {
-		t.Fatalf("empty file callables = %+v, want none", emptyOut.Callables)
+	// Absent -> present creation.
+	if ch := repomap.DiffCallables("go", nil, base.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableCreated || ch[0].Name != "Compute" {
+		t.Fatalf("absent->present = %+v, want created Compute", ch)
 	}
 
-	// Python semantic decorator change must alter HeaderHash while keeping BodyHash.
+	// Python semantic decorator change must trigger signature_changed.
 	pyA := "@route(\"/v1\")\ndef handle(req):\n    return req\n"
 	pyB := "@route(\"/v2\")\ndef handle(req):\n    return req\n"
 	outPyA := repomap.TagsFromBytes(t.Context(), "api.py", []byte(pyA))
 	outPyB := repomap.TagsFromBytes(t.Context(), "api.py", []byte(pyB))
-	assertOnlyCallableHeaderChanged(t, "python", outPyA.Callables, outPyB.Callables, "", "handle")
-	if outPyA.Callables[0].BodyHash != outPyB.Callables[0].BodyHash {
-		t.Fatal("python decorator-only edit must preserve BodyHash")
+	if ch := repomap.DiffCallables("python", outPyA.Callables, outPyB.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableSignatureChanged {
+		t.Fatalf("python decorator edit = %+v, want signature_changed", ch)
 	}
 
 	// Declarations with no callable body (interface/prototype) are excluded.
@@ -1109,9 +1120,15 @@ func TestA4SchemeCallPrecisionAndRecursion(t *testing.T) {
 	outBody := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(bodyEdited))
 	outSig := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(sigEdited))
 
-	assertCallableHashesUnchanged(t, out.Callables, outComment.Callables)
-	assertOnlyCallableBodyChanged(t, "scheme", out.Callables, outBody.Callables, "", "run")
-	assertOnlyCallableHeaderChanged(t, "scheme", out.Callables, outSig.Callables, "", "run")
+	if ch := repomap.DiffCallables("scheme", out.Callables, outComment.Callables); len(ch) != 0 {
+		t.Fatalf("scheme comment-only edit produced changes: %+v", ch)
+	}
+	if ch := repomap.DiffCallables("scheme", out.Callables, outBody.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableBodyChanged || ch[0].Name != "run" {
+		t.Fatalf("scheme body edit = %+v, want body_changed run", ch)
+	}
+	if ch := repomap.DiffCallables("scheme", out.Callables, outSig.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableSignatureChanged || ch[0].Name != "run" {
+		t.Fatalf("scheme signature edit = %+v, want signature_changed run", ch)
+	}
 }
 
 func registeredFileForms(lang string) []string {
@@ -1159,72 +1176,4 @@ func registeredFileForms(lang string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func assertCallableHashesUnchanged(t *testing.T, before, after []repomap.CallableFact) {
-	t.Helper()
-	if len(before) != len(after) {
-		t.Fatalf("callable count changed: before=%d after=%d", len(before), len(after))
-	}
-	for i := range before {
-		if before[i].Name != after[i].Name || before[i].Scope != after[i].Scope ||
-			before[i].HeaderHash != after[i].HeaderHash || before[i].BodyHash != after[i].BodyHash {
-			t.Fatalf("callable[%d] changed unexpectedly:\nbefore=%+v\nafter =%+v", i, before[i], after[i])
-		}
-	}
-}
-
-func assertOnlyCallableBodyChanged(t *testing.T, lang string, before, after []repomap.CallableFact, wantScope, wantName string) {
-	t.Helper()
-	if len(before) != len(after) {
-		t.Fatalf("%s callable count changed on body edit: before=%d after=%d", lang, len(before), len(after))
-	}
-	matched := 0
-	for i := range before {
-		b, a := before[i], after[i]
-		isTarget := filekind.SameIdentifier(lang, b.Name, lang, wantName) &&
-			(wantScope == "" || b.Scope == wantScope)
-		if isTarget {
-			matched++
-			if b.HeaderHash != a.HeaderHash {
-				t.Errorf("%s %q body edit altered HeaderHash: %s != %s", lang, wantName, b.HeaderHash, a.HeaderHash)
-			}
-			if b.BodyHash == a.BodyHash {
-				t.Errorf("%s %q body edit did not alter BodyHash (%s)", lang, wantName, b.BodyHash)
-			}
-			continue
-		}
-		if b.HeaderHash != a.HeaderHash || b.BodyHash != a.BodyHash {
-			t.Errorf("%s non-target callable %q.%q changed on body edit of %q", lang, b.Scope, b.Name, wantName)
-		}
-	}
-	if matched != 1 {
-		t.Fatalf("%s expected 1 target callable %q (scope %q), matched %d in %+v", lang, wantName, wantScope, matched, before)
-	}
-}
-
-func assertOnlyCallableHeaderChanged(t *testing.T, lang string, before, after []repomap.CallableFact, wantScope, wantName string) {
-	t.Helper()
-	if len(before) != len(after) {
-		t.Fatalf("%s callable count changed on header edit: before=%d after=%d", lang, len(before), len(after))
-	}
-	matched := 0
-	for i := range before {
-		b, a := before[i], after[i]
-		isTarget := filekind.SameIdentifier(lang, b.Name, lang, wantName) &&
-			(wantScope == "" || b.Scope == wantScope)
-		if isTarget {
-			matched++
-			if b.HeaderHash == a.HeaderHash {
-				t.Errorf("%s %q header edit did not alter HeaderHash (%s)", lang, wantName, b.HeaderHash)
-			}
-			continue
-		}
-		if b.HeaderHash != a.HeaderHash || b.BodyHash != a.BodyHash {
-			t.Errorf("%s non-target callable %q.%q changed on header edit of %q", lang, b.Scope, b.Name, wantName)
-		}
-	}
-	if matched != 1 {
-		t.Fatalf("%s expected 1 target callable %q (scope %q), matched %d in %+v", lang, wantName, wantScope, matched, before)
-	}
 }

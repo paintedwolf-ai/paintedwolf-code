@@ -12,8 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-const toolScanCompare = "scan_compare"
-
 // FormatCompareReject maps CompareReject to a structured reject block for the model.
 func FormatCompareReject(err error, formatter *guidance.StaticRejectFormatter) error {
 	if err == nil {

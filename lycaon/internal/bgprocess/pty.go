@@ -217,6 +217,7 @@ func (r *Terminal) startPTY(
 	}
 	if !silent && !stopped {
 		r.sweeper.onJobStarted() //nolint:contextcheck // The sweeper loop outlives this call and holds its own context.
+		r.Output.scheduleLiveOutput(context.WithoutCancel(ctx), proc, true)
 	}
 	// Forward terminal replies so interactive commands do not stall.
 	if proc.screen != nil {

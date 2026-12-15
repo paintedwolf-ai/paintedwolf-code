@@ -9,7 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -209,14 +211,26 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	}
 	gc := oar.NewGuardContext()
 	m.FillSessionFacts(ctx, gc, sess, tool, args)
+	if tool == "recall" {
+		if view := authorizedPostInvokeRecallView(ctx, args); view != "" {
+			if gc.ObservationData == nil {
+				gc.ObservationData = map[string]any{}
+			}
+			gc.ObservationData["tool_recall_view"] = view
+		}
+	}
 	gc.SetContentSegments([]oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: "none", TrustTier: "untrusted", Source: tool}})
 	if strings.HasPrefix(tool, "mcp_") && m.MCP != nil {
 		oar.ObserveMCPStructuralPost(gc, tool, m.MCP, raised.Succeeded(), raised.ProviderErrorCode, output)
 	}
 	ObserveConfine(gc, raised.Confine)
-	if paths := m.optionalReads.observe(sess.ID, raised); len(paths) > 0 {
+	if paths, complete := m.optionalReads.observe(sess.ID, raised); len(paths) > 0 {
 		gc.Refusals.OptionalReadPaths = paths
-		gc.PutRejectData(optionalReadNoticeCode, map[string]any{"paths": paths})
+		data := map[string]any{"paths": paths}
+		if !complete {
+			data["optional_read_paths_complete"] = false
+		}
+		gc.PutRejectData(optionalReadNoticeCode, data)
 		defer func() {
 			if !facts.HasCode(optionalReadNoticeCode) {
 				m.optionalReads.release(sess.ID, paths)
@@ -236,6 +250,11 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ObserveHTTPRequestWebPage(gc, raised)
 	ObserveHTTPRequestLoopbackOtherSession(gc, raised)
 	ObserveSourceParsingFeedback(gc, raised)
+	if pendingNav, hasNav := m.observeSourceNavigation(ctx, gc, sess, tool, raised); hasNav {
+		defer func() {
+			m.settleSourceNavigation(pendingNav, facts, delivered)
+		}()
+	}
 	m.ObserveDeferredUnactivated(ctx, gc, sess.ID)
 	loopguard.ObserveDoomLoopWarn(gc, doomCompletionCountAfter, loopguard.DoomLoopMaxAttempts, tool, args)
 	if run, pattern := m.fruitlessSearchRun(sess, tool, args); run > 0 {
@@ -249,7 +268,14 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		facts.ContentReplaced = true
 		return "", facts.WithOutcome(api.ToolResultOutcomeError)
 	}
-	delivered, facts = m.feedback.DeliverPostToolResult(ctx, oar.AnchorToolPost, output, res)
+	deliverCtx := ctx
+	if res != nil && res.Decision != nil && raised.HasCode(res.Decision.Code) {
+		meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
+		meta.HasRaisedFeedback = true
+		meta.RaisedSubject = raised.FeedbackFor(res.Decision.Code).Subject
+		deliverCtx = guidance.WithAdvisoryDeliveryMeta(ctx, meta)
+	}
+	delivered, facts = m.feedback.DeliverPostToolResult(deliverCtx, oar.AnchorToolPost, output, res)
 	return delivered, facts
 }
 
@@ -278,4 +304,17 @@ func (m *Service) ContentBlock(ctx context.Context, sess *api.Session, anchor st
 		return nil, false, nil
 	}
 	return m.feedback.RenderResult(ctx, anchor, res)
+}
+
+func authorizedPostInvokeRecallView(ctx context.Context, args map[string]any) string {
+	req, err := recall.ParseAndValidateRecordArgs(args)
+	if err != nil || req == nil || strings.TrimSpace(req.View) == "" {
+		return ""
+	}
+	view := strings.TrimSpace(req.View)
+	reach := toolreach.FromContext(ctx)
+	if !reach.Known() || reach.Status("recall") != toolreach.Callable || !reach.RecallViewAllowed(view) {
+		return ""
+	}
+	return view
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -58,14 +59,26 @@ func assertRefusalDigest(t *testing.T, digest string) {
 }
 
 func TestHandleCommandRefusalWakesWithDigest(t *testing.T) {
-	for _, offered := range [][]string{nil, {}, {"command_output"}, {"command_stop"}, {"command_output", "command_stop"}} {
-		t.Run(strings.Join(offered, "+"), func(t *testing.T) {
-			testHandleCommandRefusalWakesWithDigest(t, offered)
+	cases := []struct {
+		name      string
+		offered   []string
+		jobOutput bool
+	}{
+		{"unknown", nil, false},
+		{"none", []string{}, false},
+		{"recall_without_job_output", []string{"recall"}, false},
+		{"recall_job_output", []string{"recall"}, true},
+		{"command_stop", []string{"command_stop"}, false},
+		{"recall_job_output+command_stop", []string{"recall", "command_stop"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			testHandleCommandRefusalWakesWithDigest(t, tc.offered, tc.jobOutput)
 		})
 	}
 }
 
-func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
+func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string, jobOutput bool) {
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	mgr.Processes.ToolPolicy = newPostToolGuidanceManager(t).ToolPolicy
@@ -85,7 +98,11 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"command-1"}, loopwake.SleepMoverHost)
 	ctx := t.Context()
 	if offered != nil {
-		ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered))
+		reach := toolreach.Offered(offered)
+		if jobOutput {
+			reach = reach.WithRecallViews(map[string]bool{"job.output": true})
+		}
+		ctx = toolreach.WithRequest(ctx, reach)
 	}
 	mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
 		SessionID: sess.ID, Handle: "command-1", OriginTool: "command", Mode: bgprocess.JobModeBackground,
@@ -111,10 +128,12 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 		text, err := engine.RenderKick(t.Context(), reader, "coordinator-process-refused", map[string]any{"command_refusal": env.CommandRefusalDigest})
 		testutil.FailErr(t, "render process refusal wake", err)
-		for _, control := range []string{"command_output", "command_stop"} {
-			if strings.Contains(text, control) != tools.ToolOffered(ctx, control) {
-				t.Errorf("wake recommends unavailable control %s: %s", control, text)
-			}
+		wantJobOutput := jobOutput && tools.ToolOffered(ctx, "recall")
+		if strings.Contains(text, "recall") != wantJobOutput {
+			t.Errorf("wake recall(job.output) mismatch (want=%v): %s", wantJobOutput, text)
+		}
+		if strings.Contains(text, "command_stop") != tools.ToolOffered(ctx, "command_stop") {
+			t.Errorf("wake recommends unavailable control command_stop: %s", text)
 		}
 		for _, required := range []string{"Do not start replacement work while this job is running"} {
 			if !strings.Contains(text, required) {
@@ -180,7 +199,7 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 			for offered := 0; offered < 4; offered++ {
 				names := []string{}
 				if offered&1 != 0 {
-					names = append(names, "command_output")
+					names = append(names, "recall")
 				}
 				if offered&2 != 0 {
 					names = append(names, "command_stop")
@@ -192,7 +211,11 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				if !running {
 					obs.FailedStages = []string{"fixture"}
 				}
-				ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
+				reach := toolreach.Offered(names)
+				if offered&1 != 0 {
+					reach = reach.WithRecallViews(map[string]bool{"job.output": true})
+				}
+				ctx := toolreach.WithRequest(t.Context(), reach)
 				text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
 				if !facts.HasCode(access.code) || facts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
 					t.Fatalf("the requestable remedy did not decide mixed refusals: %s", text)
@@ -205,9 +228,17 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				if strings.Count(text, "/host/control") != 1 {
 					t.Errorf("terminal path repeated in recovery copy: %s", text)
 				}
-				for i, control := range []string{"command_output", "command_stop"} {
+				for i, control := range []string{"recall", "command_stop"} {
 					if strings.Contains(text, "`"+control+"(") != (running && offered&(1<<i) != 0) {
 						t.Errorf("control %s running=%v offered=%v: %s", control, running, names, text)
+					}
+				}
+				// Unavailable-view control: generic recall without job.output must not suggest recall(job.output).
+				if running && offered&1 != 0 {
+					noViewCtx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
+					noViewText, _ := mgr.ToolPolicy.AfterTool(noViewCtx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+					if strings.Contains(noViewText, "`recall(") {
+						t.Errorf("generic recall without job.output suggested recall: %s", noViewText)
 					}
 				}
 			}
@@ -420,28 +451,120 @@ func TestHeldTerminalBuildRecovery(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, tool        string
+		args              map[string]any
+		recallViews       map[string]bool
 		external, running bool
 		refusals          []confine.SandboxRefusal
 	}{
-		{"shell still open", "terminal_read", true, true, []confine.SandboxRefusal{buildRefusal}},
-		{"write refusal", "terminal_open", true, true, []confine.SandboxRefusal{cacheRefusal}},
-		{"terminal closed", "terminal_close", true, false, []confine.SandboxRefusal{buildRefusal}},
-		{"external execution unavailable", "terminal_snapshot", false, true, []confine.SandboxRefusal{buildRefusal}},
-		{"text alone", "terminal_send", true, true, nil},
+		{
+			name:        "shell still open",
+			tool:        "recall",
+			args:        map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": "held"}}},
+			recallViews: map[string]bool{"terminal.output": true},
+			external:    true,
+			running:     true,
+			refusals:    []confine.SandboxRefusal{buildRefusal},
+		},
+		{"write refusal", "terminal_open", map[string]any{"id": "held"}, nil, true, true, []confine.SandboxRefusal{cacheRefusal}},
+		{"terminal closed", "terminal_close", map[string]any{"id": "held"}, nil, true, false, []confine.SandboxRefusal{buildRefusal}},
+		{"external execution unavailable", "terminal_snapshot", map[string]any{"id": "held"}, nil, false, true, []confine.SandboxRefusal{buildRefusal}},
+		{"text alone", "terminal_send", map[string]any{"id": "held"}, nil, true, true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reach := toolreach.Offered([]string{tc.tool, "command"}).WithProgramTable(toolreach.NewProgramTable(
 				map[string]bool{"external": tc.external}, map[string]map[string]bool{"external": {"dispatch": tc.external}},
 			))
+			if len(tc.recallViews) > 0 {
+				reach = reach.WithRecallViews(tc.recallViews)
+			}
 			ctx := toolreach.WithRequest(t.Context(), reach)
 			observed := len(tc.refusals) > 0
 			obs := confine.Observation{Applied: true, Running: tc.running, Refusals: confine.SandboxRefusals{
 				Witness: confine.WitnessKernel, Refusals: tc.refusals,
 			}}
-			result, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "native-build"}, tc.tool, map[string]any{"id": "held"}, output, 1, guidance.ToolResultFacts{Confine: obs})
+			result, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "native-build"}, tc.tool, tc.args, output, 1, guidance.ToolResultFacts{Confine: obs})
 			if facts.HasCode(isolation.CodeTerminalOperationRefused) != observed || strings.Contains(result, "only the failed step") != (observed && tc.external) {
 				t.Fatalf("unexpected terminal recovery: %s", result)
 			}
 		})
+	}
+}
+
+func TestRecallPostInvokeSandboxRefusalRoutingIsolation(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	writeRefusal := confine.SandboxRefusal{
+		Operation: "file-write-create", Target: "/project/out/file.txt", Grant: "/project/out",
+		Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot,
+	}
+	controlPlaneRefusal := confine.SandboxRefusal{
+		Operation: "file-read-data", Target: "/host/control/store.db",
+		Layer: confine.FloorReadControlPlane, Recovery: confine.RecoverNone,
+	}
+	obs := confine.Observation{
+		Applied: true, Running: true, FailedStages: []string{"build"},
+		Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{writeRefusal, controlPlaneRefusal}},
+	}
+	reach := toolreach.Offered([]string{"recall", "command", "command_stop", "terminal_open"}).
+		WithRecallViews(map[string]bool{"job.output": true, "terminal.output": true}).
+		WithProgramTable(toolreach.NewProgramTable(map[string]bool{"external": true}, map[string]map[string]bool{"external": {"dispatch": true}}))
+	ctx := toolreach.WithRequest(t.Context(), reach)
+
+	// 1. Authorized recall(terminal.output) fires terminal refusal ONLY, never command-job control-plane advice.
+	termArgs := map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": "term-1"}}}
+	_, termFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-term"}, "recall", termArgs, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+	if !termFacts.HasCode(isolation.CodeTerminalOperationRefused) || termFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
+		t.Fatalf("terminal.output routing leaked cross-domain policy: %+v", termFacts)
+	}
+
+	// 2. Authorized recall(job.output) fires command-job control-plane refusal ONLY, never terminal operation advice.
+	jobArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "cmd-1", "cursor": 0}}}
+	_, jobFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-job"}, "recall", jobArgs, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+	if !jobFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") || jobFacts.HasCode(isolation.CodeTerminalOperationRefused) {
+		t.Fatalf("job.output routing leaked cross-domain policy: %+v", jobFacts)
+	}
+
+	// 2b. Actual runtime providerwire RawSizedJSONObject args route identically.
+	rawTermArgs, _, _, _ := providerwire.DecodeToolCallArguments(`{"record":{"view":"terminal.output","params":{"id":"term-raw"}}}`, false, true)
+	_, rawTermFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-raw-term"}, "recall", rawTermArgs, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+	if !rawTermFacts.HasCode(isolation.CodeTerminalOperationRefused) || rawTermFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
+		t.Fatalf("raw providerwire terminal.output routing mismatch: %+v", rawTermFacts)
+	}
+	rawJobArgs, _, _, _ := providerwire.DecodeToolCallArguments(`{"record":{"view":"job.output","params":{"handle":"cmd-raw","cursor":0}}}`, false, true)
+	_, rawJobFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-raw-job"}, "recall", rawJobArgs, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+	if !rawJobFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") || rawJobFacts.HasCode(isolation.CodeTerminalOperationRefused) {
+		t.Fatalf("raw providerwire job.output routing mismatch: %+v", rawJobFacts)
+	}
+
+	// 3. Withheld views, missing reach, and non-callable recall with a view grant
+	// cannot trigger sandbox advice merely by naming a view in record.view.
+	deniedContexts := map[string]context.Context{
+		"withheld_view": toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"recall", "command", "command_stop", "terminal_open"}).
+			WithRecallViews(map[string]bool{"held.call": true})),
+		"missing_reach": t.Context(),
+		"noncallable_recall_with_grant": toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "command_stop", "terminal_open"}).
+			WithRecallViews(map[string]bool{"job.output": true, "terminal.output": true})),
+	}
+	for ctxLabel, deniedCtx := range deniedContexts {
+		for argLabel, args := range map[string]map[string]any{
+			"terminal": termArgs,
+			"job":      jobArgs,
+		} {
+			_, deniedFacts := mgr.ToolPolicy.AfterTool(deniedCtx, &api.Session{ID: "iso-" + ctxLabel + "-" + argLabel}, "recall", args, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+			if deniedFacts.HasCode(isolation.CodeTerminalOperationRefused) || deniedFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
+				t.Fatalf("%s/%s triggered sandbox refusal policy: %+v", ctxLabel, argLabel, deniedFacts)
+			}
+		}
+	}
+
+	// 4. Unrelated recall (query, held.call, flat legacy args) fires neither terminal nor command refusal policies.
+	for label, args := range map[string]map[string]any{
+		"query":     {"query": "something"},
+		"held.call": {"record": map[string]any{"view": "held.call", "params": map[string]any{"handle": "h-1"}}},
+		"flat_id":   {"id": "term-1"},
+	} {
+		_, unrelatedFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-" + label}, "recall", args, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+		if unrelatedFacts.HasCode(isolation.CodeTerminalOperationRefused) || unrelatedFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
+			t.Fatalf("unrelated recall (%s) triggered sandbox refusal policy: %+v", label, unrelatedFacts)
+		}
 	}
 }

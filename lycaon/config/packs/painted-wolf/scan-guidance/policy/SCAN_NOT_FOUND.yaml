@@ -4,9 +4,8 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - scan_summary
-    - scan_query
-requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code]
+    - recall
+requires_facts: [paintedwolf.can_recall, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable
@@ -22,4 +21,4 @@ x-paintedwolf-scenarios:
     vars:
       profile: coordinator
       scan_id: deadbeef
-      tool: scan_query
+      tool: recall

@@ -2,11 +2,94 @@ package command
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
+
+func (r *programRun) scratchRelPath(normPath string) (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	trimmed := strings.TrimSpace(normPath)
+	if trimmed == "" {
+		return "", false
+	}
+	for _, prefix := range []string{"@scratch/", "$scratch/"} {
+		if strings.HasPrefix(trimmed, prefix) {
+			dest, err := scratchexport.NormalizeDestination(strings.TrimPrefix(trimmed, prefix))
+			if err != nil {
+				return "", false
+			}
+			return dest.RelPath, true
+		}
+	}
+	scratchDir := strings.TrimSpace(r.tc.Host.SessionScratchDir)
+	if scratchDir == "" {
+		return "", false
+	}
+	cleanScratch := filepath.Clean(fspath.CanonicalPath(scratchDir))
+	cleanPath := filepath.Clean(fspath.CanonicalPath(trimmed))
+	rel, err := filepath.Rel(cleanScratch, cleanPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	dest, err := scratchexport.NormalizeDestination(filepath.ToSlash(rel))
+	if err != nil {
+		return "", false
+	}
+	return dest.RelPath, true
+}
+
+func scratchCustodyMarkers(assessment scratchexport.CustodyAssessment) []string {
+	if !assessment.Found && !assessment.PendingIntent {
+		return nil
+	}
+	isExternal := assessment.ExternalUntrusted ||
+		assessment.Custody == scratchexport.CustodyExternal ||
+		assessment.Custody == scratchexport.CustodyMixed ||
+		assessment.PendingIntent
+	if !isExternal {
+		return nil
+	}
+	var out []string
+	out = appendUniqueProvenanceStrings(out, assessment.SourceURLs...)
+	if len(out) == 0 {
+		sourceTool := strings.TrimSpace(assessment.Record.SourceTool)
+		if sourceTool == "" {
+			sourceTool = "unknown"
+		}
+		custody := string(assessment.Custody)
+		if custody == "" {
+			custody = string(scratchexport.CustodyExternal)
+		}
+		out = append(out, fmt.Sprintf("scratch-export:%s:%s", sourceTool, custody))
+	}
+	return out
+}
+
+func (r *programRun) inspectScratchCustody(rel string) (scratchexport.CustodyAssessment, bool, error) {
+	if r == nil || r.tc.Host.ScratchExport == nil {
+		return scratchexport.CustodyAssessment{}, false, nil
+	}
+	scratchDir := strings.TrimSpace(r.tc.Host.SessionScratchDir)
+	metaDir := strings.TrimSpace(r.tc.Host.SessionScratchExportMetaDir)
+	sessionID := strings.TrimSpace(r.tc.Identity.SessionID)
+	if scratchDir == "" || metaDir == "" || sessionID == "" {
+		return scratchexport.CustodyAssessment{}, false, nil
+	}
+	assessment, err := r.tc.Host.ScratchExport.Inspect(metaDir, scratchDir, sessionID, rel, true)
+	if err != nil {
+		return scratchexport.CustodyAssessment{}, false, err
+	}
+	return assessment, true, nil
+}
 
 func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) ([]string, error) {
 	var urls []string
@@ -26,6 +109,20 @@ func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) 
 		}
 	}
 	r.provenance.mu.Unlock()
+
+	for _, p := range storeQueryPaths {
+		rel, ok := r.scratchRelPath(p)
+		if !ok {
+			continue
+		}
+		assessment, checked, err := r.inspectScratchCustody(rel)
+		if err != nil {
+			return nil, err
+		}
+		if checked {
+			urls = appendUniqueProvenanceStrings(urls, scratchCustodyMarkers(assessment)...)
+		}
+	}
 
 	store := r.custody
 	if store == nil || len(storeQueryPaths) == 0 {
@@ -50,10 +147,12 @@ func (r *programRun) lookupCustodyURLs(ctx context.Context, normPaths []string) 
 }
 
 type nativeFileCustody struct {
-	action       string
-	sources      []string
-	destinations []string
-	urls         []string
+	action          string
+	sources         []string
+	destinations    []string
+	urls            []string
+	scratchSrc      *scratchexport.CustodyAssessment
+	scratchDestRels []string
 }
 
 func (r *programRun) prepareNativeFileCustody(ctx context.Context, name string, targets []commandprogram.PathTarget) (nativeFileCustody, error) {
@@ -92,6 +191,23 @@ func (r *programRun) prepareNativeFileCustody(ctx context.Context, name string, 
 			return nativeFileCustody{}, err
 		}
 		plan.urls = urls
+		if len(plan.sources) == 1 {
+			if srcRel, ok := r.scratchRelPath(plan.sources[0]); ok {
+				assessment, checked, inspectErr := r.inspectScratchCustody(srcRel)
+				if inspectErr != nil {
+					return nativeFileCustody{}, inspectErr
+				}
+				if checked && assessment.Found {
+					copied := assessment
+					plan.scratchSrc = &copied
+					for _, dst := range plan.destinations {
+						if destRel, ok := r.scratchRelPath(dst); ok {
+							plan.scratchDestRels = appendUniqueProvenanceStrings(plan.scratchDestRels, destRel)
+						}
+					}
+				}
+			}
+		}
 	}
 	return plan, nil
 }
@@ -109,6 +225,18 @@ func (p nativeFileCustody) apply(run *programRun) {
 			run.addCustodyFile(destination, p.urls)
 		} else {
 			run.clearCustodyFile(destination)
+		}
+	}
+	if p.scratchSrc != nil && len(p.scratchDestRels) > 0 && run != nil && run.tc.Host.ScratchExport != nil {
+		scratchDir := strings.TrimSpace(run.tc.Host.SessionScratchDir)
+		metaDir := strings.TrimSpace(run.tc.Host.SessionScratchExportMetaDir)
+		if scratchDir != "" && metaDir != "" {
+			exactCopy := p.action == "cp" && !p.scratchSrc.Mutated && !p.scratchSrc.PendingIntent
+			for _, destRel := range p.scratchDestRels {
+				if _, err := run.tc.Host.ScratchExport.RecordDerivedCopy(metaDir, scratchDir, p.scratchSrc.Record, destRel, exactCopy); err != nil {
+					run.recordCustodyError(err)
+				}
+			}
 		}
 	}
 }

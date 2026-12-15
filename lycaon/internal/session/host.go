@@ -226,6 +226,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	}
 	captures := checkpointcontrol.NewCapture(m.Workspace.DataDir, store.Sessions, store.Rewind, m.Workspace)
 	m.ToolContext = toolcontext.New(store.Sessions, store.Transcript, m.Workspace, m.Limits, m.Profiles, captures, turnExecution)
+	m.ToolContext.SetSourceNavDisabled(m.ToolPolicy.AllSourceNavDisabled)
 	m.ToolPolicy.SetScratchAvailable(func(ctx context.Context, sess *api.Session) bool {
 		return strings.TrimSpace(m.ToolContext.ScratchDir(ctx, sess)) != ""
 	})

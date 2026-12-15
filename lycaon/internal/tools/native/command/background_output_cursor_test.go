@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -27,11 +28,14 @@ func loadCommandOutputSchemas(t *testing.T) (rawSchema, projectedSchema map[stri
 	testutil.FailErr(t, "load catalog", err)
 	cfg, _, err := extpacks.LoadEffectiveToolSchemas(eff)
 	testutil.FailErr(t, "load effective tool schemas", err)
-	meta, ok := cfg.ToolMeta("command_output")
-	if !ok {
-		t.Fatal("command_output schema missing")
+	if _, retiredPresent := cfg.ToolMeta("command_output"); retiredPresent {
+		t.Fatal("retired standalone command_output schema must not be offered")
 	}
-	return meta.ArgsSchema, toolschema.ProjectArgsSchema(meta.ArgsSchema)
+	vc, ok := toolcontract.LookupBuiltinRecallViewContract("job.output")
+	if !ok {
+		t.Fatal("job.output recall view contract missing")
+	}
+	return vc.ParamsSchema, toolschema.ProjectArgsSchema(vc.ParamsSchema)
 }
 
 func newScreenedBackgroundRegistry(t *testing.T) *bgprocess.Registry {

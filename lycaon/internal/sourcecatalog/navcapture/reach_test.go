@@ -130,6 +130,29 @@ func TestReachFamiliesAmbiguityAndOverlays(t *testing.T) {
 			res.DistinctFiles, res.DistinctSites, res.Rows)
 	}
 
+	// Each bounded subscriber carries only its own excluded declarations.
+	req := navcapture.ReachRequest{
+		Manifest: manifest, Language: "typescript", TargetNames: []string{"render"},
+		ExcludeRootID: "r1", ExcludePath: "src/lib.ts", Analyzer: outlineCaptureAnalyzer,
+		ExcludedDeclarations: map[string]int{"render": 1, "unrelated": 5},
+	}
+	present := cat.Captures.StartPreparation(t.Context(), req)
+	defer present.Unsubscribe()
+	delete(req.ExcludedDeclarations, "render")
+	removed := cat.Captures.StartPreparation(t.Context(), req)
+	defer removed.Unsubscribe()
+	for sub, want := range map[*navcapture.ReachPreparation]int{present: 2, removed: 1} {
+		select {
+		case <-sub.Done():
+		case <-time.After(5 * time.Second):
+			t.Fatal("preparation timed out")
+		}
+		got := sub.Snapshot()
+		if !got.Coverage.Complete || got.DistinctSites != 2 || got.Ambiguity.VisibleDeclarations["render"] != want || got.Ambiguity.Ambiguous != (want > 1) || len(got.Ambiguity.VisibleDeclarations) != 1 {
+			t.Fatalf("excluded declarations crossed subscriber boundary (want %d): %+v", want, got)
+		}
+	}
+
 	// Same-name ambiguity: include src/lib.ts as well so both render declarations are visible.
 	resAll := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest:    manifest,
@@ -222,7 +245,8 @@ func TestReachPrefilterAndCoverageAccounting(t *testing.T) {
 		t.Fatalf("expected match in b.go only, got %+v", res.Rows)
 	}
 
-	// Bounded MaxParseFiles alone cannot establish complete coverage (splits pending vs skipped).
+	// Bounded MaxParseFiles on cold captures cannot establish complete coverage (splits pending vs skipped).
+	cat.Captures.InvalidateScope(manifest.ScopeID)
 	partialRes := cat.Captures.LookupReach(t.Context(), navcapture.ReachRequest{
 		Manifest:      manifest,
 		Language:      "go",
@@ -1013,5 +1037,173 @@ func TestLookupReachBetweenFileInvalidationFencesStaleRequest(t *testing.T) {
 	}
 	if got := cat.Captures.Stats().Entries; got != 1 {
 		t.Fatalf("expected 1 cached entry (scope-alive only), got %d", got)
+	}
+}
+
+func seedMixedWarmColdFixture(t *testing.T, scopeID string) (*navcapture.CaptureIndex, string, []string, []string) {
+	t.Helper()
+	root := t.TempDir()
+	coldNames := []string{"a01.go", "a02.go", "a03.go", "a04.go"}
+	warmNames := []string{"z01.go", "z02.go", "z03.go", "z04.go", "z05.go"}
+	for _, name := range append(append([]string(nil), coldNames...), warmNames...) {
+		writeTestFile(t, root, name, "package p\nfunc f() { TargetFn() }\n")
+	}
+	idx := navcapture.NewCaptureIndex(nil, nil, 0, 0)
+	warmOnly := idx.LookupReach(t.Context(), navcapture.ReachRequest{
+		Manifest:    buildMixedManifest(t, root, scopeID, true, "", warmNames),
+		Language:    "go",
+		TargetNames: []string{"TargetFn"},
+		Analyzer:    outlineCaptureAnalyzer,
+	})
+	if !warmOnly.Coverage.Complete || warmOnly.DistinctFiles != len(warmNames) {
+		t.Fatalf("pre-warm failed: complete=%v files=%d", warmOnly.Coverage.Complete, warmOnly.DistinctFiles)
+	}
+	return idx, root, coldNames, warmNames
+}
+
+func buildMixedManifest(t *testing.T, root, scopeID string, enumerated bool, incompleteReason string, names []string) navcapture.CaptureManifest {
+	t.Helper()
+	files := make([]navcapture.PinnedFile, 0, len(names))
+	for _, name := range names {
+		files = append(files, pinDiskFile(t, "r1", root, name))
+	}
+	return navcapture.CaptureManifest{
+		ScopeID:          scopeID,
+		ViewID:           "v1",
+		Revision:         1,
+		Enumerated:       enumerated,
+		IncompleteReason: incompleteReason,
+		Files:            files,
+	}
+}
+
+func TestLookupReachWarmFirstOverflowCancelPreservesWarmCoverage(t *testing.T) {
+	scope := "scope-mixed-overflow"
+	idx, root, coldNames, warmNames := seedMixedWarmColdFixture(t, scope)
+	allNames := append(append([]string(nil), coldNames...), warmNames...)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var parseCalls atomic.Int32
+	controlledAnalyzer := func(c context.Context, path string, src []byte) (navcapture.FileCapture, error) {
+		if parseCalls.Add(1) == 2 {
+			cancel()
+			return navcapture.FileCapture{}, c.Err()
+		}
+		return outlineCaptureAnalyzer(c, path, src)
+	}
+
+	res := idx.LookupReach(ctx, navcapture.ReachRequest{
+		Manifest:      buildMixedManifest(t, root, scope, true, "", allNames),
+		Language:      "go",
+		TargetNames:   []string{"TargetFn"},
+		MaxParseFiles: 3, // queues a01..a03; a04 is overflow
+		Analyzer:      controlledAnalyzer,
+	})
+	if res.Coverage.Complete || res.DistinctFiles != 6 || res.Coverage.AnalyzedFiles != 6 {
+		t.Fatalf("expected 5 warm + 1 cold = 6 files partial, got distinct=%d cov=%+v", res.DistinctFiles, res.Coverage)
+	}
+	// a02 (canceled) + a03 (queued) + a04 (overflow) = 3 pending, accounted once each.
+	if res.Coverage.PendingFiles != 3 || res.Coverage.EligibleFiles != 9 || res.Coverage.SkippedFiles != 0 {
+		t.Fatalf("unexpected accounting: %+v", res.Coverage)
+	}
+	if gotCalls := parseCalls.Load(); gotCalls != 2 {
+		t.Fatalf("expected exactly 2 bounded cold parse attempts, got %d", gotCalls)
+	}
+	if res.Coverage.PartialReason != "indexing" {
+		t.Fatalf("PartialReason = %q, want indexing", res.Coverage.PartialReason)
+	}
+	wantOrder := []string{"a01.go", "z01.go", "z02.go", "z03.go", "z04.go", "z05.go"}
+	if len(res.Rows) != len(wantOrder) {
+		t.Fatalf("row count = %d, want %d", len(res.Rows), len(wantOrder))
+	}
+	for i, want := range wantOrder {
+		if res.Rows[i].Path != want {
+			t.Fatalf("row[%d].Path = %q, want %q", i, res.Rows[i].Path, want)
+		}
+	}
+}
+
+func TestLookupReachWarmFirstNoOverflowCancelAndIncompletePrecedence(t *testing.T) {
+	scope := "scope-mixed-no-overflow"
+	idx, root, coldNames, warmNames := seedMixedWarmColdFixture(t, scope)
+
+	names := append([]string{"a01.go", "a02.go"}, warmNames...)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var parseCalls atomic.Int32
+	res := idx.LookupReach(ctx, navcapture.ReachRequest{
+		Manifest:      buildMixedManifest(t, root, scope, true, "", names),
+		Language:      "go",
+		TargetNames:   []string{"TargetFn"},
+		MaxParseFiles: 4,
+		Analyzer: func(c context.Context, _ string, _ []byte) (navcapture.FileCapture, error) {
+			parseCalls.Add(1)
+			cancel()
+			return navcapture.FileCapture{}, c.Err()
+		},
+	})
+	if res.DistinctFiles != 5 || res.Coverage.AnalyzedFiles != 5 || res.Coverage.PendingFiles != 2 || res.Coverage.EligibleFiles != 7 {
+		t.Fatalf("unexpected no-overflow cancel accounting: distinct=%d cov=%+v", res.DistinctFiles, res.Coverage)
+	}
+	if res.Coverage.PartialReason != "canceled" || parseCalls.Load() != 1 {
+		t.Fatalf("PartialReason=%q parseCalls=%d, want canceled / 1", res.Coverage.PartialReason, parseCalls.Load())
+	}
+
+	ctx2, cancel2 := context.WithCancel(t.Context())
+	defer cancel2()
+	incRes := idx.LookupReach(ctx2, navcapture.ReachRequest{
+		Manifest:      buildMixedManifest(t, root, scope, false, "walking", append(append([]string(nil), coldNames...), warmNames...)),
+		Language:      "go",
+		TargetNames:   []string{"TargetFn"},
+		MaxParseFiles: 2,
+		Analyzer: func(c context.Context, _ string, _ []byte) (navcapture.FileCapture, error) {
+			cancel2()
+			return navcapture.FileCapture{}, c.Err()
+		},
+	})
+	if incRes.Coverage.PartialReason != "walking" || incRes.Coverage.PendingFiles != 0 || incRes.DistinctFiles != 5 {
+		t.Fatalf("incomplete manifest precedence failed: distinct=%d cov=%+v", incRes.DistinctFiles, incRes.Coverage)
+	}
+}
+
+func TestLookupReachWarmFirstPhase2InvalidationDiscardsResult(t *testing.T) {
+	scope := "scope-phase2-inval"
+	idx, root, _, warmNames := seedMixedWarmColdFixture(t, scope)
+	names := append([]string{"a01.go"}, warmNames...)
+	res := idx.LookupReach(t.Context(), navcapture.ReachRequest{
+		Manifest:      buildMixedManifest(t, root, scope, true, "", names),
+		Language:      "go",
+		TargetNames:   []string{"TargetFn"},
+		MaxParseFiles: 4,
+		Analyzer: func(c context.Context, path string, src []byte) (navcapture.FileCapture, error) {
+			idx.InvalidateScope(scope)
+			return outlineCaptureAnalyzer(c, path, src)
+		},
+	})
+	if res.Coverage.Complete || res.Coverage.PartialReason != "scope_invalidated" || len(res.Rows) != 0 {
+		t.Fatalf("expected invalidated result after Phase 2 scope invalidation, got rows=%d cov=%+v", len(res.Rows), res.Coverage)
+	}
+}
+
+func TestLookupReachProgressiveReservePreservesWarmRows(t *testing.T) {
+	scope := "scope-progressive-reserve"
+	idx, root, _, warm := seedMixedWarmColdFixture(t, scope)
+	req := navcapture.ReachRequest{
+		Manifest: buildMixedManifest(t, root, scope, true, "", append([]string{"a01.go", "a02.go"}, warm...)),
+		Language: "go", TargetNames: []string{"TargetFn"}, MaxParseFiles: 4,
+		ColdParseReserve: time.Hour, Analyzer: outlineCaptureAnalyzer,
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	before := idx.Stats().Parses
+	partial := idx.LookupReach(ctx, req)
+	if partial.DistinctFiles != 5 || partial.Coverage.AnalyzedFiles != 5 || partial.Coverage.PendingFiles != 2 || partial.Coverage.SkippedFiles != 0 || partial.Coverage.PartialReason != "indexing" || idx.Stats().Parses != before {
+		t.Fatalf("expected only warm rows and both cold files pending: %+v", partial)
+	}
+	req.ColdParseReserve = 0
+	full := idx.LookupReach(ctx, req)
+	if !full.Coverage.Complete || full.DistinctFiles != 7 || idx.Stats().Parses-before != 2 {
+		t.Fatalf("without progressive deferral both cold files should complete: %+v", full)
 	}
 }

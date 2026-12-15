@@ -313,9 +313,14 @@ func configureCoordinatorTestProfiles(base []sandbox.ToolProfile, waitConds []st
 			for k, v := range profiles[i].Tools {
 				clonedTools[k] = v
 			}
-			delete(clonedTools, "command_output")
 			delete(clonedTools, "command_stop")
 			profiles[i].Tools = clonedTools
+			clonedDenies := make(map[string]bool, len(profiles[i].RecallViewDenies)+1)
+			for k, v := range profiles[i].RecallViewDenies {
+				clonedDenies[k] = v
+			}
+			clonedDenies["job.output"] = true
+			profiles[i].RecallViewDenies = clonedDenies
 		}
 	}
 	return profiles
@@ -339,9 +344,8 @@ func assertCommandJobsInjectMatchesTarget(
 	if liveBlock == "" {
 		t.Fatal("expected ## Live handles tail inject in assembled completion messages")
 	}
-	if strings.Contains(liveBlock, "command_output(handle=") != slices.Contains(targetOffered, "command_output") ||
-		strings.Contains(liveBlock, "command_output(handle=") != wantPromoted {
-		t.Fatalf("rendered command_output mismatch vs targetOffered=%v:\n%s", targetOffered, liveBlock)
+	if strings.Contains(liveBlock, `recall(record={view:"job.output"`) != wantPromoted {
+		t.Fatalf("rendered recall(job.output) mismatch vs wantPromoted=%v (targetOffered=%v):\n%s", wantPromoted, targetOffered, liveBlock)
 	}
 	if strings.Contains(liveBlock, "command_stop(handle=") != slices.Contains(targetOffered, "command_stop") {
 		t.Fatalf("rendered command_stop mismatch vs targetOffered=%v:\n%s", targetOffered, liveBlock)

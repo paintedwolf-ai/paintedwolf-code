@@ -26,7 +26,7 @@ func runGuidanceAndUtilityRenders(
 	engine := s.Engine()
 	gr := prompts.NewGuidanceRenderer(engine)
 	ur := prompts.NewUtilityPromptRenderer(engine)
-	zeroAuth := zeroToolAuthority(cReps[0].auth)
+	zeroAuth := zeroToolAuthority(utilitySessionBaseAuthority(cReps))
 
 	// RenderWithReach templates across Coordinator and Worker Reach projections and narrowed recall schema.
 	reachAuths, err := collectDistinctReachAuthorities(s, cReps, wReps)
@@ -45,9 +45,6 @@ func runGuidanceAndUtilityRenders(
 		cr := cReps[idx]
 		for _, ref := range []string{"survey/grep-specifics", "survey/find-specifics", "survey/read-specifics", "survey/jq-specifics"} {
 			if !cr.auth.Reader.Held()["command"] {
-				continue
-			}
-			if ref == "survey/read-specifics" && !cr.auth.Reader.CanReachProgram("summarize") {
 				continue
 			}
 			out, err := gr.RenderWithReader(ctx, cr.auth.Reader, ref, nil)
@@ -341,6 +338,16 @@ func renderStructuralGuidanceVariants(
 		{"reject/_reject", map[string]any{"effect": string(oarcore.EffectBlock), "code": "B3", "what": "What"}},
 		{"reject/spec-posture-block", map[string]any{"phase_required": true, "phase_name": "implement", "what": "W", "cause": "C", "why": "Y", "fix": "F", "instead": "I", "required": "R", "details": "D"}},
 		{"reject/spec-posture-block", map[string]any{}},
+		{"source-nav/read", map[string]any{"path": "demo.go", "name": "Build", "kind": "func", "read_first": 3, "read_last": 4, "first": 2, "last": 5, "name_line": 2, "missing_name": true, "named": true}},
+		{"source-nav/read", map[string]any{"path": "demo.go", "name": "Build", "kind": "func", "read_first": 2, "read_last": 4, "first": 2, "last": 5, "named": true}},
+		{"source-nav/read", map[string]any{"path": "demo.md", "kind": "section", "read_first": 2, "read_last": 4, "first": 1, "last": 5}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"full": true}, {"small": true}}, "name": "Build", "indexing": true, "pointer": "selected"}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"full": true, "alternate": "other"}, {"small": true}}, "name": "Build", "more": 2, "path": "demo.go", "ambiguous": true, "files": 2, "sites": 3, "pointer": "selected"}},
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"example": "use.go"}, {"small": true}}, "name": "Build", "complete": true, "line": 3, "sites": 1, "files": 1, "pointer": "selected"}},
+		{"source-nav/area", map[string]any{"options": []map[string]any{{"counts": true, "guides": "doc.md", "separator": true}, {"counts": true}}, "dir": "pkg", "files": 1, "dirs": 1}},
+		{"source-nav/area", map[string]any{"options": []map[string]any{{"counts": true, "separator": true, "alternate": "other"}, {}}, "dir": "pkg", "truncated": true, "files": 2, "dirs": 3, "reach": true, "external": 2, "ambiguous": true, "pointer": "selected"}},
+		{"source-nav/area", map[string]any{"options": []map[string]any{{"guides": "doc.md", "separator": true}, {}}, "dir": "pkg", "reach": true, "indexing": true}},
+		{"source-nav/area", map[string]any{"options": []map[string]any{{}}, "dir": "pkg", "reach": true, "external": 1, "complete": true}},
 		{"survey/grep-empty-structural", map[string]any{"files_parsed": 0}},
 		{"survey/grep-empty-structural", map[string]any{"files_parsed": 5}},
 		{"survey/grep-empty-text", map[string]any{"files_searched": 0}},
@@ -468,6 +475,18 @@ func runGateFeedbackRenders(
 		}
 	}
 	return nil
+}
+
+// utilitySessionBaseAuthority picks a coordinator rep whose session can mint
+// read# handles so zero-tool utility prompts (compaction, curator) evaluate
+// historical transcript handles against a session that can produce them.
+func utilitySessionBaseAuthority(cReps []coordRep) hoststate.TurnAuthority {
+	for _, cr := range cReps {
+		if cr.auth.Reader.Mints()["read"] {
+			return cr.auth
+		}
+	}
+	return cReps[0].auth
 }
 
 func zeroToolAuthority(base hoststate.TurnAuthority) hoststate.TurnAuthority {

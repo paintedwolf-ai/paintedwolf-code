@@ -138,7 +138,6 @@ var factDecls = []factDecl{
 	{"refused_read_grants", oarcore.TypeListString, FactTierHost, ""},
 	{"refused_multiple_read_grants", oarcore.TypeBool, FactTierHost, ""},
 	{"refused_credential_store_paths", oarcore.TypeListString, FactTierHost, ""},
-	{"receiving_tool_summarize", oarcore.TypeBool, FactTierHost, ""},
 	{"refused_terminal_read_paths", oarcore.TypeListString, FactTierHost, ""},
 	{"refused_terminal_write_paths", oarcore.TypeListString, FactTierHost, ""},
 	{"socket_path_references", oarcore.TypeString, FactTierHost, ""},
@@ -268,6 +267,8 @@ var factDecls = []factDecl{
 	{"reproduced_source_path", oarcore.TypeString, FactTierHost, ""},
 	{"reproduced_source_start_line", oarcore.TypeInt, FactTierHost, ""},
 	{"reproduced_source_end_line", oarcore.TypeInt, FactTierHost, ""},
+	{"source_nav_policy", oarcore.TypeString, FactTierHost, ""},
+	{"source_nav_summary", oarcore.TypeString, FactTierHost, ""},
 }
 
 // observationFn is one parameterized observation function.

@@ -27,6 +27,7 @@ func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
 		r.unindexProjectProcessLocked(proc)
 		delete(r.workDirs, handle)
 		proc.discarded = true
+		proc.liveOut.closed.Store(true)
 		if fn := r.onHandleEvicted; fn != nil {
 			go fn(sessionID, handle)
 		}
@@ -43,6 +44,14 @@ func (r *processTable) beginDrainLocked(sessionID string) *sessionDrain {
 func (r *processTable) finishDrain(sessionID string, drain *sessionDrain) {
 	for _, proc := range drain.procs {
 		<-proc.done
+	}
+	// Join live-output shutdown and release budget in order outside r.mu
+	// BEFORE deleting the drain entry or closing drain.done.
+	for handle, proc := range drain.procs {
+		proc.liveOut.stop()
+		if fn := r.onLiveBudgetRelease; fn != nil {
+			fn(sessionID, handle)
+		}
 	}
 	r.mu.Lock()
 	owned := make([]completionResources, 0, len(drain.procs))

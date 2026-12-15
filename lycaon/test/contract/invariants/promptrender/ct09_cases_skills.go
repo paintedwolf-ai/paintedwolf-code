@@ -129,11 +129,20 @@ func commandFactsOf(facts []string) []string {
 	return out
 }
 
+// recallViewFacts maps profile_has_recall_* facts to their recall view IDs.
+var recallViewFacts = map[string]string{
+	"profile_has_recall_job_output":      "job.output",
+	"profile_has_recall_terminal_output": "terminal.output",
+	"profile_has_recall_held_call":       "held.call",
+}
+
 // factTools names the tools whose presence moves fact.
 func factTools(fact string) []string {
 	switch {
 	case isCommandFact(fact):
 		return []string{"command"}
+	case recallViewFacts[fact] != "":
+		return []string{"recall"}
 	case fact == "card_may_edit":
 		return []string{"restore_version", "command"}
 	case fact == "card_may_run":
@@ -256,6 +265,11 @@ func readerKnobs(facts []string) []casegen.Knob {
 		knobs = append(knobs, casegen.Knob{Name: "tool:" + t, Facts: drives, Values: []any{toolHeld, toolAbsent, toolDeferred}, Labels: []string{"held", "absent", "deferred"}})
 	}
 	for _, f := range facts {
+		if view := recallViewFacts[f]; view != "" {
+			knobs = append(knobs, casegen.Knob{
+				Name: "recall_view:" + view, Facts: []string{f}, Values: []any{true, false}, Labels: []string{"allowed", "denied"},
+			})
+		}
 		if kind, ok := strings.CutPrefix(f, "mints."); ok {
 			knobs = append(knobs, casegen.Knob{Name: "mint:" + kind, Facts: []string{f}, Values: []any{toolHeld, toolAbsent}, Labels: []string{"held", "absent"}})
 		}
@@ -286,20 +300,22 @@ func readerKnobs(facts []string) []casegen.Knob {
 
 // skillCase is one generated case's producer inputs.
 type skillCase struct {
-	tools      map[string]int
-	effects    toolcontract.CommandEffects
-	roots      int
-	scratch    string
-	git        string
-	omitFields []string
+	tools       map[string]int
+	recallViews map[string]bool
+	effects     toolcontract.CommandEffects
+	roots       int
+	scratch     string
+	git         string
+	omitFields  []string
 }
 
 func caseOf(knobs []casegen.Knob, s casegen.Setting) skillCase {
-	c := skillCase{tools: map[string]int{}, effects: effectSets[0], roots: 1, scratch: "/tmp/pw-scratch", git: "primary"}
+	c := skillCase{tools: map[string]int{}, recallViews: map[string]bool{}, effects: effectSets[0], roots: 1, scratch: "/tmp/pw-scratch", git: "primary"}
 	// A removed tool outranks a deferred one, which outranks a loaded one.
 	rank := map[int]int{toolHeld: 0, toolDeferred: 1, toolAbsent: 2}
 	set := func(tool string, v int) {
-		if rank[v] > rank[c.tools[tool]] {
+		prev, exists := c.tools[tool]
+		if !exists || rank[v] > rank[prev] {
 			c.tools[tool] = v
 		}
 	}
@@ -308,6 +324,8 @@ func caseOf(knobs []casegen.Knob, s casegen.Setting) skillCase {
 		switch {
 		case strings.HasPrefix(k.Name, "tool:"):
 			set(strings.TrimPrefix(k.Name, "tool:"), v.(int))
+		case strings.HasPrefix(k.Name, "recall_view:"):
+			c.recallViews[strings.TrimPrefix(k.Name, "recall_view:")] = v.(bool)
 		case strings.HasPrefix(k.Name, "mint:"):
 			if v.(int) == toolAbsent {
 				for _, t := range mintTools(strings.TrimPrefix(k.Name, "mint:")) {
@@ -350,6 +368,23 @@ func (p *skillCaseProducer) projectedSchemas(names []string, omitFields []string
 	return schemas
 }
 
+func coordinatorResourcePresenceForCase(tools map[string]int) toolcontract.ResourcePresence {
+	wantsAny := func(presence toolcontract.ResourcePresence) bool {
+		for _, name := range toolcontract.Implied(presence) {
+			if v, ok := tools[name]; ok && v == toolHeld {
+				return true
+			}
+		}
+		return false
+	}
+	return toolcontract.ResourcePresence{
+		CommandJobs: wantsAny(toolcontract.ResourcePresence{CommandJobs: true}),
+		Terminals:   wantsAny(toolcontract.ResourcePresence{Terminals: true}),
+		HeldCalls:   wantsAny(toolcontract.ResourcePresence{HeldCalls: true}),
+		Watches:     wantsAny(toolcontract.ResourcePresence{Watches: true}),
+	}
+}
+
 // reader builds recipient's Reader for c, or false when production admits no
 // such session.
 func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase) (prompts.Reader, bool, error) {
@@ -366,6 +401,14 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 		plan, err := prompts.CompileSurfacePlan(skillCaseSurface, c.roots)
 		if err != nil {
 			return prompts.Reader{}, false, err
+		}
+		// Preserve the rooted no-resource baseline: only promote a live
+		// resource family when this case explicitly asks for an offered tool
+		// in that family; individual denies still filter via Without below.
+		if c.roots > 0 {
+			if live := coordinatorResourcePresenceForCase(c.tools); live != (toolcontract.ResourcePresence{}) {
+				plan = plan.Promote(toolcontract.Implied(live)...)
+			}
 		}
 		// A coordinator profile cannot defer a tool its surface lists on the
 		// floor; only the surface's loadable tools load on request.
@@ -392,6 +435,27 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 		for i := range profiles {
 			if profiles[i].ID == prompts.CoordinatorProfileID {
 				profiles[i].CommandEffects = c.effects
+				if len(c.recallViews) > 0 {
+					grants := maps.Clone(profiles[i].RecallViewGrants)
+					if grants == nil {
+						grants = map[string]bool{}
+					}
+					denies := maps.Clone(profiles[i].RecallViewDenies)
+					if denies == nil {
+						denies = map[string]bool{}
+					}
+					for view, allowed := range c.recallViews {
+						if allowed {
+							grants[view] = true
+							delete(denies, view)
+						} else {
+							delete(grants, view)
+							denies[view] = true
+						}
+					}
+					profiles[i].RecallViewGrants = grants
+					profiles[i].RecallViewDenies = denies
+				}
 			}
 		}
 		host.Profiles, host.SpawnAllowlist = profiles, spawn.AmbientAllowedAgents()
@@ -411,7 +475,26 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 		}
 	}
 	names := append(slices.Collect(maps.Keys(base.Tools)), extra...)
-	profile := sandbox.ToolProfile{ID: skillCaseProfileID, Tools: map[string]bool{}, StickyTools: map[string]bool{}, DeferredTools: map[string]bool{}, WriteGlobs: base.WriteGlobs, ReadGlobs: base.ReadGlobs, CommandEffects: c.effects}
+	workerGrants := maps.Clone(base.RecallViewGrants)
+	workerDenies := maps.Clone(base.RecallViewDenies)
+	if len(c.recallViews) > 0 {
+		if workerGrants == nil {
+			workerGrants = map[string]bool{}
+		}
+		if workerDenies == nil {
+			workerDenies = map[string]bool{}
+		}
+		for view, allowed := range c.recallViews {
+			if allowed {
+				workerGrants[view] = true
+				delete(workerDenies, view)
+			} else {
+				delete(workerGrants, view)
+				workerDenies[view] = true
+			}
+		}
+	}
+	profile := sandbox.ToolProfile{ID: skillCaseProfileID, Tools: map[string]bool{}, StickyTools: map[string]bool{}, DeferredTools: map[string]bool{}, RecallViewGrants: workerGrants, RecallViewDenies: workerDenies, WriteGlobs: base.WriteGlobs, ReadGlobs: base.ReadGlobs, CommandEffects: c.effects}
 	var immediate, deferred []string
 	for _, name := range names {
 		// toolpolicy's listing drops addressed-session tools from a worker child.
@@ -619,7 +702,7 @@ func (p *skillCaseProducer) skillDerived(site interactions.ConditionSite, recipi
 	if recipient != interactions.RecipientCoordinator {
 		return c
 	}
-	for _, tool := range []string{"profile_has_command", "profile_has_command_output", "profile_has_render_view", "profile_has_skills_read"} {
+	for _, tool := range []string{"profile_has_command", "profile_has_recall_job_output", "profile_has_render_view", "profile_has_skills_read"} {
 		for _, root := range rootAtoms {
 			if has(tool) && has(root) {
 				c.Implications = append(c.Implications, independence.Implication{If: tool, Then: root, Source: srcCoordinatorNoFolder})

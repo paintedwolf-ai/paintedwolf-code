@@ -771,6 +771,34 @@ type HomeStarts struct {
 	UpdatedAt        string `json:"updated_at"`
 }
 
+type InvocationOutcomes struct {
+	ReceiptID          string `json:"receipt_id"`
+	SessionID          string `json:"session_id"`
+	ProjectID          string `json:"project_id"`
+	AssistantMessageID string `json:"assistant_message_id"`
+	ToolCallID         string `json:"tool_call_id"`
+	ToolName           string `json:"tool_name"`
+	ViewName           string `json:"view_name"`
+	ArgsDigest         string `json:"args_digest"`
+	HeldHandle         string `json:"held_handle"`
+	HeldState          string `json:"held_state"`
+	Outcome            string `json:"outcome"`
+	BlobRelPath        string `json:"blob_rel_path"`
+	BlobSha256         string `json:"blob_sha256"`
+	RetainedBytes      int64  `json:"retained_bytes"`
+	FactsJson          string `json:"facts_json"`
+	AttributionJson    string `json:"attribution_json"`
+	ContinuationJson   string `json:"continuation_json"`
+	ExportStatus       string `json:"export_status"`
+	ExportRelPath      string `json:"export_rel_path"`
+	ExportSha256       string `json:"export_sha256"`
+	ExportBytes        int64  `json:"export_bytes"`
+	ExportErrorCode    string `json:"export_error_code"`
+	ExportMetaJson     string `json:"export_meta_json"`
+	CreatedAt          string `json:"created_at"`
+	UpdatedAt          string `json:"updated_at"`
+}
+
 type InvocationProgramDefinitions struct {
 	ProgramID        string `json:"program_id"`
 	DefinitionDigest string `json:"definition_digest"`
@@ -1622,6 +1650,25 @@ type SessionModelLimits struct {
 	SessionID          string         `json:"session_id"`
 	ResponseLimit      int64          `json:"response_limit"`
 	ExhaustedAttemptID sql.NullString `json:"exhausted_attempt_id"`
+}
+
+type SessionOutputViews struct {
+	HostID         string `json:"host_id"`
+	SessionID      string `json:"session_id"`
+	ProjectID      string `json:"project_id"`
+	OccurrenceKey  string `json:"occurrence_key"`
+	ToolName       string `json:"tool_name"`
+	ToolCallID     string `json:"tool_call_id"`
+	RelPath        string `json:"rel_path"`
+	BlobRelPath    string `json:"blob_rel_path"`
+	BlobSha256     string `json:"blob_sha256"`
+	Representation string `json:"representation"`
+	Complete       int64  `json:"complete"`
+	RetainedBytes  int64  `json:"retained_bytes"`
+	OriginalBytes  int64  `json:"original_bytes"`
+	Origin         string `json:"origin"`
+	Materialized   int64  `json:"materialized"`
+	CreatedAt      string `json:"created_at"`
 }
 
 type SessionProgress struct {

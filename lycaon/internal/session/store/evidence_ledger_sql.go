@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 )
 
 type storedLineRangesPayload struct {
@@ -138,6 +142,35 @@ func (s *sqlCore) unmarshalEvidenceBody(projectID, sha string, rec *evidence.Rec
 func evidenceOrdinalFromHandle(handle string) int {
 	_, ord := evidence.ParseHandleOrdinal(handle)
 	return ord
+}
+
+// ResolveEvidenceHandleFull reports whether handle exists in sessionID's
+// authoritative evidence store, is complete (not truncated), has an intact
+// backing blob, and matches the retained screened bytes by exact digest.
+func (ev *sqlEvidence) ResolveEvidenceHandleFull(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool {
+	if ev == nil || ev.core == nil || ev.core.queries == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(handle) == "" || len(expectedSHA256) != 64 || expectedBytes <= 0 {
+		return false
+	}
+	row, err := ev.core.queries.GetEvidenceRecordBodyMetaByHandle(ctx, db.GetEvidenceRecordBodyMetaByHandleParams{
+		SessionID: sessionID,
+		Handle:    handle,
+	})
+	if err != nil || row.Truncated != 0 || strings.TrimSpace(row.ContentBlobSha256) == "" {
+		return false
+	}
+	rec := evidence.Record{Handle: handle}
+	if ev.core.unmarshalEvidenceBody(row.ProjectID, row.ContentBlobSha256, &rec) || len(rec.Body) == 0 || len(rec.Body) > recall.BodyMaxLines {
+		return false
+	}
+	body := strings.Join(rec.Body, "\n")
+	matches := func(candidate string) bool {
+		if int64(len(candidate)) != expectedBytes {
+			return false
+		}
+		sum := sha256.Sum256([]byte(candidate))
+		return hex.EncodeToString(sum[:]) == expectedSHA256
+	}
+	return matches(body) || matches(tooloutput.LineAddressableToolJSON(body))
 }
 
 func (ev *sqlEvidence) LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error) {

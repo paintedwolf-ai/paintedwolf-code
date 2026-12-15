@@ -43,6 +43,20 @@ const RECALL_WIDEN_LABELS: Record<string, string> = {
 function recallToolChickletTitle(
   args: Record<string, unknown>,
 ): string | undefined {
+  const record = args.record;
+  if (record && typeof record === "object" && !Array.isArray(record)) {
+    const rec = record as Record<string, unknown>;
+    const view = titleArgument(rec.view);
+    const params =
+      rec.params && typeof rec.params === "object" && !Array.isArray(rec.params)
+        ? (rec.params as Record<string, unknown>)
+        : undefined;
+    const target = params
+      ? (titleArgument(params.handle) ?? titleArgument(params.id))
+      : undefined;
+    if (view && target) return truncateTitle(`${view} · ${target}`, 96);
+    if (view) return truncateTitle(view);
+  }
   const query = titleArgument(args.query);
   const widen =
     typeof args.widen === "string" ? args.widen.trim().toLowerCase() : "";
@@ -56,6 +70,7 @@ const WAIT_TOOL = "wait";
 
 const WAIT_CHICKLET_PRIORITY = [
   "process_done",
+  "output_idle",
   "http_ready",
   "port_ready",
   "overlay_promote_pending",
@@ -71,6 +86,8 @@ function waitConditionTitle(
   switch (kind) {
     case "process_done":
       return "Waiting for a command to finish";
+    case "output_idle":
+      return "Waiting for command output to settle";
     case "http_ready": {
       const url = titleArgument(entry.url);
       return url

@@ -17,22 +17,25 @@ type optionalReadNotices struct {
 	shown map[string]map[string]struct{}
 }
 
-// ForgetSession releases a chat's optional read observations.
+// ForgetSession releases a chat's optional read and source navigation observations.
 func (m *Service) ForgetSession(sessionID string) {
 	m.optionalReads.mu.Lock()
-	defer m.optionalReads.mu.Unlock()
 	delete(m.optionalReads.shown, sessionID)
+	m.optionalReads.mu.Unlock()
+	if m.sourceNav != nil {
+		m.sourceNav.ClearSession(sessionID)
+	}
 }
 
-func (n *optionalReadNotices) observe(sessionID string, facts guidance.ToolResultFacts) []string {
+func (n *optionalReadNotices) observe(sessionID string, facts guidance.ToolResultFacts) ([]string, bool) {
 	observation := facts.Confine
 	if sessionID == "" || !facts.Succeeded() || !facts.CommandExitedZero || observation.Running ||
 		len(observation.FailedStages) != 0 || observation.Destination != "" || len(observation.Refusals.Refusals) == 0 {
-		return nil
+		return nil, true
 	}
 	for _, refusal := range observation.Refusals.Refusals {
 		if refusal.Recovery != confine.RecoverReadPath || refusal.Target == "" {
-			return nil
+			return nil, true
 		}
 	}
 	n.mu.Lock()
@@ -46,16 +49,19 @@ func (n *optionalReadNotices) observe(sessionID string, facts guidance.ToolResul
 		n.shown[sessionID] = seen
 	}
 	var paths []string
+	complete := true
 	for _, refusal := range observation.Refusals.Refusals {
-		if len(seen) >= maxOptionalReadNotices {
+		if _, exists := seen[refusal.Target]; exists {
+			continue
+		}
+		if len(seen) >= maxOptionalReadNotices || len(paths) >= guidance.MaxAdvisoryProducerListItems {
+			complete = false
 			break
 		}
-		if _, exists := seen[refusal.Target]; !exists {
-			seen[refusal.Target] = struct{}{}
-			paths = append(paths, refusal.Target)
-		}
+		seen[refusal.Target] = struct{}{}
+		paths = append(paths, refusal.Target)
 	}
-	return paths
+	return paths, complete
 }
 
 func (n *optionalReadNotices) release(sessionID string, paths []string) {

@@ -39,6 +39,10 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
+	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/native/heldtools"
+	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/viewstate"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -53,6 +57,9 @@ func (b *serveBuilder) wireRuntimeServices() error {
 	if err := b.interactions.Build(b.sessions.Manager.Processes.HandleCommandCompletion, b.sessions.Manager.Processes.HandleCommandRefusal, b.sessions.Manager.Processes.HandleHeldCallSettled, b.sessions.Manager.Resources.RegisterCleanup); err != nil {
 		return err
 	}
+	if b.liveOutput != nil {
+		b.interactions.Processes.SetLiveOutputSink(b.liveOutput)
+	}
 	b.execution.Host.Commands.SetBackgroundRegistry(b.interactions.Processes)
 	if err := b.sessions.Manager.Resources.RegisterDisposal("command-programs", 19, b.execution.Host.Commands.DisposeProgramSession); err != nil {
 		return err
@@ -61,8 +68,21 @@ func (b *serveBuilder) wireRuntimeServices() error {
 	wireProcessOutputWatchProducer(b, b.watchStore())
 	b.sessions.Manager.SetHeldCalls(b.interactions.Calls)
 	b.sessions.Manager.SetPageRegistry(b.interactions.Pages)
+	b.interactions.Outcomes = b.sessions.Outcomes
+	b.interactions.OutcomeAuth = b.sessions.OutcomeAuth
 	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.boards.BrowserPool, b.boards.Progress); err != nil {
 		return err
+	}
+	if err := b.boards.BindRecallDomainViews(native.DomainViewBindings{
+		HeldCall: (&heldtools.ResultTool{
+			Registry:    b.interactions.Calls,
+			Outcomes:    b.sessions.Outcomes,
+			OutcomeAuth: b.sessions.OutcomeAuth,
+		}).Run,
+		JobOutput:      (&command.CommandOutputTool{Registry: b.interactions.Processes}).Run,
+		TerminalOutput: terminal.ReadHandler(b.interactions.Processes),
+	}); err != nil {
+		return fmt.Errorf("recall runtime view bindings: %w", err)
 	}
 	return b.wireRuntimeObservers()
 }
