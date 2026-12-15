@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -243,36 +244,69 @@ func TestAllWorkersIdleBatchResumeRealPolicyRecoveryControls(t *testing.T) {
 		}
 	})
 
-	t.Run("ordinary_non_batch_post_turn_drain_still_honors_settled_policy", func(t *testing.T) {
-		bf := newBatchResumeBarrierFixture(t)
-		records := bf.loop.Outcomes.For("session")
-		bf.deps.HostWakeActionable = BuildHostWakeActionable(HostWakeActionableDeps{
-			GetMessages: func(context.Context, string) ([]api.Message, error) { return settledHistory, nil },
-			GetSession:  func(context.Context, string) (*api.Session, error) { return &api.Session{ID: "session"}, nil },
-			ImplementSessionState: func(context.Context, *api.Session) surface.ImplementSessionState {
-				return surface.ImplementSessionState{}
-			},
+	for _, tc := range []struct {
+		name         string
+		workflow     StubLoopWF
+		wake         api.WakeState
+		reason       api.WakeReason
+		continuation api.ContinuationState
+		disposition  api.ContinuationReason
+	}{
+		{"running", StubLoopWF{run: &api.WorkflowRun{ID: "run", Status: api.WorkflowRunStatusRunning}}, api.WakeStateDelivered, "", api.ContinuationStateContinued, ""},
+		{"closed batch", closedBatchLoopWF(2), api.WakeStateSkipped, api.WakeReasonNonActionable, api.ContinuationStateNotContinued, api.ContinuationReasonAdmissionDenied},
+		{"finished", StubLoopWF{run: &api.WorkflowRun{ID: "run", Status: api.WorkflowRunStatusComplete}}, api.WakeStateDropped, api.WakeReasonNoActiveRun, api.ContinuationStateNotContinued, api.ContinuationReasonRunInactive},
+	} {
+		t.Run("post turn drain/"+tc.name, func(t *testing.T) {
+			bf := newBatchResumeBarrierFixture(t)
+			records := bf.loop.Outcomes.For("session")
+			bf.deps.WorkflowSource = workflowFixturePorts(tc.workflow)
+			bf.deps.HostWakeActionable = BuildHostWakeActionable(HostWakeActionableDeps{
+				GetMessages: func(context.Context, string) ([]api.Message, error) { return settledHistory, nil },
+			})
+			bf.deps.ParentWorkerReading = func(_ context.Context, sess *api.Session) (workeroutcomes.ParentReading, error) {
+				return workeroutcomes.ParentReading{Known: true, CoordinatorSessionID: sess.ID, PendingDeliveryJobs: []string{"job-b"}}, nil
+			}
+			bf.deps.CompletionOwed = func(_ context.Context, sessionID, jobID string) (bool, error) {
+				return sessionID == "session" && jobID == "job-b", nil
+			}
+			bf.deps.RunPrompt = func(ctx context.Context, in HostWakeActionableInput) (*promptresult.Result, error) {
+				bf.prompts.Add(1)
+				if !in.PostTurnDrain || in.CompletingJobID != "job-b" {
+					t.Errorf("wrong wake: %+v", in)
+				}
+				ctx, outcome := actionoutcome.BeginTurn(ctx, records.Turns, in.SessionID, "late-result")
+				actionoutcome.Dispatch(ctx)
+				outcome.Finish(nil, nil, "")
+				return &promptresult.Result{}, nil
+			}
+			bf.loop.SetDeps(bf.deps)
+			finish := bf.loop.Admission.BeginPromptExecution(t.Context(), "session")
+			ctx, action := actionoutcome.Capture(t.Context(), api.ContinuationActionFeedback)
+			bf.loop.Nudges.NudgeAfterWorkerJobTerminal(ctx, "session", "job-b", anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			action.Commit(records, "session", nil)
+			finish()
+			for range 2 {
+				bf.loop.Nudges.DrainPending(t.Context(), "session")
+				bf.loop.Turns.WaitForAsyncTurns(t.Context())
+			}
+			trail := bf.loop.Outcomes.Trails()["session"]
+			if len(trail.Defects) != 0 || len(trail.Wakes) != 1 || len(trail.Continuations) != 1 {
+				t.Fatalf("unexpected trail: %+v", trail)
+			}
+			wake, continuation := trail.Wakes[0], trail.Continuations[0]
+			if wake.State != tc.wake || wake.Reason != tc.reason || continuation.State != tc.continuation || continuation.Reason != tc.disposition || wake.ContinuationID != continuation.ContinuationID {
+				t.Fatalf("wake=%+v continuation=%+v", wake, continuation)
+			}
+			if tc.wake == api.WakeStateDelivered {
+				if wake.TurnID != "late-result" || continuation.TurnID != wake.TurnID || bf.prompts.Load() != 1 {
+					t.Fatalf("delivery %+v, prompts=%d", trail, bf.prompts.Load())
+				}
+			} else if bf.prompts.Load() != 0 {
+				t.Fatalf("prompts=%d", bf.prompts.Load())
+			}
+			if got := bf.workerFinishedSubjects(); len(got) != 1 || got[0] != "job-b" {
+				t.Fatalf("notices=%v", got)
+			}
 		})
-		bf.loop.SetDeps(bf.deps)
-
-		finish := bf.loop.Admission.BeginPromptExecution(t.Context(), "session")
-		ctx, action := actionoutcome.Capture(t.Context(), api.ContinuationActionFeedback)
-		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(ctx, "session", "job-b",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
-		action.Commit(records, "session", nil)
-		finish()
-		bf.loop.Nudges.DrainPending(t.Context(), "session")
-		bf.loop.Turns.WaitForAsyncTurns(t.Context())
-
-		if bf.prompts.Load() != 0 {
-			t.Fatalf("expected settled non-batch post-turn drain to skip prompt, got %d", bf.prompts.Load())
-		}
-		trail := bf.loop.Outcomes.Trails()["session"]
-		if len(trail.Defects) != 0 {
-			t.Fatalf("unexpected defects: %+v", trail.Defects)
-		}
-		if len(trail.Wakes) != 1 || trail.Wakes[0].State != api.WakeStateSkipped || trail.Wakes[0].Reason != api.WakeReasonNonActionable {
-			t.Fatalf("expected WakeStateSkipped/WakeReasonNonActionable on settled non-batch drain, got %+v", trail.Wakes)
-		}
-	})
+	}
 }
