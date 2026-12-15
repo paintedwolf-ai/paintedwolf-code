@@ -164,6 +164,29 @@ func (f *tb03RoundsFixture) insertChildSession(t *testing.T, childID, agentType 
 
 func (f *tb03RoundsFixture) runTool(t *testing.T, tool, callID string, args map[string]any, askMode bool) (string, *tools.ToolInvocationOut, error) {
 	t.Helper()
+	var roster tools.TurnWorkerRoster
+	if tool == InstructWorkerTool && f.ops != nil {
+		aff, err := f.ops.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
+		testutil.FailErr(t, "tb03 observe worker roster", err)
+		rounds := aff.ObservedRounds
+		if rounds == nil {
+			rounds = map[string]int64{}
+		}
+		if name, _ := args["worker"].(string); name != "" {
+			if _, ok := rounds[name]; !ok {
+				if w, rErr := f.records.Resolve(t.Context(), f.coord, name); rErr == nil {
+					if snap, sErr := f.ops.Reader.Read(t.Context(), f.coord, w); sErr == nil {
+						var ord int64
+						if latest, hasLatest := snap.Latest(); hasLatest {
+							ord = latest.Ordinal
+						}
+						rounds[name] = ord
+					}
+				}
+			}
+		}
+		roster = tools.TurnWorkerRoster{Known: true, Rounds: rounds}
+	}
 	effects := &tools.ToolInvocationOut{}
 	out, err := f.reg.Run(t.Context(), tool, args, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "tb03-coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
@@ -172,6 +195,7 @@ func (f *tb03RoundsFixture) runTool(t *testing.T, tool, callID string, args map[
 			Roots:        []projectroot.RootRef{{ID: "tb03-root", Label: "root", Path: f.rootDir, IsPrimary: true}},
 			AskMode:      askMode,
 		},
+		Turn:    tools.InvocationTurn{TurnWorkerRoster: roster},
 		Effects: tools.InvocationEffects{Out: effects},
 	})
 	return out, effects, err

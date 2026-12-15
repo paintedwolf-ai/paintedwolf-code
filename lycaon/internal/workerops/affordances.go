@@ -17,15 +17,13 @@ import (
 type RoundCheck uint8
 
 const (
-	// RoundCheckUnobserved (zero value) fails closed when no turn-compiled
-	// worker roster observation was supplied.
-	RoundCheckUnobserved RoundCheck = iota
+	// RoundCheckUnreadable (zero value) fails closed when the turn's worker
+	// roster was not observed or could not be read.
+	RoundCheckUnreadable RoundCheck = iota
 	// RoundCheckExact requires the worker's latest round ordinal to equal ExpectedRound (including 0 for roundless).
 	RoundCheckExact
 	// RoundCheckAbsent rejects a worker that was not present when the turn was compiled.
 	RoundCheckAbsent
-	// RoundCheckUnreadable rejects when the turn's worker roster could not be read.
-	RoundCheckUnreadable
 )
 
 // StaleRoundReason identifies why round revalidation rejected an instruction.
@@ -70,10 +68,8 @@ func validateObservedRound(snap Snapshot, in Instruction) error {
 		return nil
 	case RoundCheckAbsent:
 		return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundUnobserved, ActualRound: actual}
-	case RoundCheckUnreadable:
-		return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundUnreadable, ActualRound: actual}
 	default:
-		// Zero value (RoundCheckUnobserved) and unknown enum values fail closed.
+		// Zero value (RoundCheckUnreadable) and unknown enum values fail closed.
 		return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundUnreadable, ActualRound: actual}
 	}
 }

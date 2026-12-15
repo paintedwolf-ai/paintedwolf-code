@@ -965,6 +965,14 @@ func TestInstructWorkerHandlerEnforcesObservedRosterAndPreservesReplay(t *testin
 		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "unobserved steer"}, zeroCtx); !errors.As(err, &staleErr) || staleErr.Reason != workerops.StaleRoundUnreadable || staleErr.ActualRound != 1 {
 			t.Fatalf("zero roster err = %v, want StaleRoundUnreadable(actual=1)", err)
 		}
+		// Unreadable takes precedence even if Known and matching round are also set.
+		bothCtx := zeroCtx
+		bothCtx.Identity.ToolCallID = "call-both-flags"
+		bothCtx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{Unreadable: true, Known: true, Rounds: map[string]int64{"surveyor": 1}}
+		staleErr = nil
+		if _, err := f.reg.Run(ctx, InstructWorkerTool, map[string]any{"worker": "surveyor", "instructions": "unreadable precedence"}, bothCtx); !errors.As(err, &staleErr) || staleErr.Reason != workerops.StaleRoundUnreadable || staleErr.ActualRound != 1 {
+			t.Fatalf("both Unreadable+Known err = %v, want StaleRoundUnreadable(actual=1)", err)
+		}
 		if got := countJobs(t, f.db); got != jobsBefore {
 			t.Fatalf("zero roster rejection enqueued job: count=%d want %d", got, jobsBefore)
 		}

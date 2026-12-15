@@ -347,15 +347,31 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 	f.jobs["job-r1"].Result = &api.WorkerResult{Status: "complete", CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}
 	_, err = f.db.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = 'job-r1'`)
 	testutil.FailErr(t, "complete job-r1", err)
-	_, err = f.db.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-r1', 'job-r1', 'complete', ?)`,
-		timelayout.Format(time.Now().UTC()))
+	_, err = f.db.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('res-r1', 'job-r1', 'complete', ?)`, now())
 	testutil.FailErr(t, "insert res-r1", err)
 	_, err = db.New(f.db).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
-		SettledAt: db.NullString(timelayout.Format(time.Now().UTC())), JobID: "job-r1",
+		SettledAt: db.NullString(now()), JobID: "job-r1",
 	})
 	testutil.FailErr(t, "settle job-r1", err)
 
-	// 2. Rejected observation modes (zero value, unknown enum, absent, unreadable,
+	// 2. Zero-value Instruction (RoundCheck omitted, direct f.svc.Instruct call)
+	// fails closed as StaleRoundUnreadable with zero durable state mutation.
+	enqueuedBefore := len(f.enqueued)
+	var zeroStale *workerops.StaleRoundError
+	if _, err := f.svc.Instruct(ctx, f.coord, op("rej-zero-direct"), workerops.Instruction{
+		Worker:       "surveyor",
+		Instructions: "must not mutate on zero-value instruction",
+	}, f.enqueue("job-should-not-run-zero")); !errors.As(err, &zeroStale) || zeroStale.Reason != workerops.StaleRoundUnreadable || zeroStale.ActualRound != 1 {
+		t.Fatalf("zero-value Instruction err = %v, want StaleRoundError(reason=%q, actual=1)", err, workerops.StaleRoundUnreadable)
+	}
+	if len(f.enqueued) != enqueuedBefore {
+		t.Fatalf("zero-value rejection enqueued a job (%d vs %d)", len(f.enqueued), enqueuedBefore)
+	}
+	if _, _, ok, opErr := f.records.Operation(ctx, f.coord, "rej-zero-direct"); opErr != nil || ok {
+		t.Fatalf("zero-value rejection recorded operation receipt (ok=%v, err=%v)", ok, opErr)
+	}
+
+	// 3. Explicit rejected observation modes (unknown enum, absent, unreadable,
 	// stale) must all fail closed with zero durable state mutation.
 	rejectCases := []struct {
 		name       string
@@ -364,13 +380,11 @@ func TestInstructObservationContractEnforcesFailClosedAndPreservesDurableState(t
 		expected   int64
 		wantReason workerops.StaleRoundReason
 	}{
-		{name: "zero_value_unobserved", opID: "rej-zero", check: workerops.RoundCheckUnobserved, wantReason: workerops.StaleRoundUnreadable},
 		{name: "unknown_enum", opID: "rej-unknown", check: workerops.RoundCheck(99), wantReason: workerops.StaleRoundUnreadable},
 		{name: "absent", opID: "rej-absent", check: workerops.RoundCheckAbsent, wantReason: workerops.StaleRoundUnobserved},
 		{name: "unreadable", opID: "rej-unreadable", check: workerops.RoundCheckUnreadable, wantReason: workerops.StaleRoundUnreadable},
 		{name: "stale_round", opID: "rej-stale", check: workerops.RoundCheckExact, expected: 0, wantReason: workerops.StaleRoundChanged},
 	}
-	enqueuedBefore := len(f.enqueued)
 	for _, tc := range rejectCases {
 		t.Run(tc.name, func(t *testing.T) {
 			var stale *workerops.StaleRoundError

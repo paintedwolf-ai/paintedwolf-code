@@ -235,10 +235,22 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 
 func (e *raceQualificationEnv) invoke(t *testing.T, tool, callID string, args map[string]any) (string, *tools.ToolInvocationOut, error) {
 	t.Helper()
+	var roster tools.TurnWorkerRoster
+	if tool == InstructWorkerTool && e.ops != nil {
+		aff, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord, workerops.AffordanceScope{})
+		testutil.FailErr(t, "observe worker roster", err)
+		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
+	}
+	return e.invokeWithRoster(t, tool, callID, args, roster)
+}
+
+func (e *raceQualificationEnv) invokeWithRoster(t *testing.T, tool, callID string, args map[string]any, roster tools.TurnWorkerRoster) (string, *tools.ToolInvocationOut, error) {
+	t.Helper()
 	effects := &tools.ToolInvocationOut{}
 	out, err := e.reg.Run(t.Context(), tool, args, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
 		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: e.roots},
+		Turn:     tools.InvocationTurn{TurnWorkerRoster: roster},
 		Effects:  tools.InvocationEffects{Out: effects},
 	})
 	return out, effects, err
@@ -471,22 +483,39 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 	_, _, err = e.invoke(t, "reject_overlay", "reject-r3", map[string]any{"overlay_id": names3.Handle, "reason": "start clean"})
 	testutil.FailErr(t, "reject r3", err)
 
+	affBeforeDual, err := e.ops.Reader.SessionAffordances(t.Context(), e.coord, workerops.AffordanceScope{})
+	testutil.FailErr(t, "observe roster before dual instruct", err)
+	dualRoster := tools.TurnWorkerRoster{Known: true, Rounds: affBeforeDual.ObservedRounds}
+
 	var wg sync.WaitGroup
-	outcomes := make([]string, 2)
+	startedCount := 0
+	staleCount := 0
 	var r4Dispatch *api.WorkerDispatch
 	var mu sync.Mutex
 	for i, text := range []string{"fresh approach part A", "fresh approach part B"} {
 		wg.Add(1)
 		go func(idx int, body string) {
 			defer wg.Done()
-			raw, eff, callErr := e.invoke(t, InstructWorkerTool, "dual-"+string(rune('a'+idx)), map[string]any{
+			raw, eff, callErr := e.invokeWithRoster(t, InstructWorkerTool, "dual-"+string(rune('a'+idx)), map[string]any{
 				"worker": "fixer", "instructions": body,
-			})
-			testutil.FailErr(t, "dual instruct", callErr)
+			}, dualRoster)
+			if callErr != nil {
+				var staleErr *workerops.StaleRoundError
+				if !errors.As(callErr, &staleErr) || staleErr.Reason != workerops.StaleRoundChanged {
+					t.Errorf("dual instruct %d unexpected err: %v", idx, callErr)
+					return
+				}
+				mu.Lock()
+				staleCount++
+				mu.Unlock()
+				return
+			}
 			var parsed map[string]any
 			testutil.FailErr(t, "decode dual", json.Unmarshal([]byte(raw), &parsed))
 			mu.Lock()
-			outcomes[idx], _ = parsed["outcome"].(string)
+			if parsed["outcome"] == string(workerops.OutcomeStarted) {
+				startedCount++
+			}
 			if eff.Dispatch != nil {
 				r4Dispatch = eff.Dispatch
 			}
@@ -494,9 +523,8 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 		}(i, text)
 	}
 	wg.Wait()
-	if !((outcomes[0] == string(workerops.OutcomeStarted) && outcomes[1] == string(workerops.OutcomeQueued)) ||
-		(outcomes[1] == string(workerops.OutcomeStarted) && outcomes[0] == string(workerops.OutcomeQueued))) {
-		t.Fatalf("concurrent idle instructions outcomes = %v, want one started and one queued", outcomes)
+	if startedCount != 1 || staleCount != 1 || r4Dispatch == nil {
+		t.Fatalf("concurrent idle instructions started=%d stale=%d dispatch=%v, want 1/1/non-nil", startedCount, staleCount, r4Dispatch)
 	}
 
 	job4 := e.claimAndBranch(t, r4Dispatch.WorkerID, "")

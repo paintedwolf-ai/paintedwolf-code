@@ -455,9 +455,17 @@ func (h *tb04DispositionHarness) createWorkerAndRound(
 
 func (h *tb04DispositionHarness) runTool(t *testing.T, toolName, callID string, args map[string]any) (string, error) {
 	t.Helper()
+	var roster tools.TurnWorkerRoster
+	if toolName == InstructWorkerTool && h.ops != nil {
+		actor := workerrecords.Actor{SessionID: h.parent, Role: workerrecords.RoleCoordinator, PrincipalID: h.parent}
+		aff, err := h.ops.Reader.SessionAffordances(t.Context(), actor, workerops.AffordanceScope{})
+		testutil.FailErr(t, "tb04 observe worker roster", err)
+		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
+	}
 	return h.reg.Run(t.Context(), toolName, args, tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: h.parent, ProjectID: testdbseed.DefaultProjectID, ToolCallID: callID},
 		Source:   tools.InvocationSource{ActiveRootID: h.rootID, Roots: []projectroot.RootRef{{ID: h.rootID, Path: h.primary, IsPrimary: true}}},
+		Turn:     tools.InvocationTurn{TurnWorkerRoster: roster},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	})
 }
