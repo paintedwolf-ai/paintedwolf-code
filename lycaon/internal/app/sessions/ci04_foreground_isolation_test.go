@@ -109,8 +109,8 @@ func (c *ci04FakeClock) PhaseClock() observability.PhaseClock {
 
 func (c *ci04FakeClock) awaitPendingTimer(t *testing.T, minDuration time.Duration, minCount int) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	hangGuard := time.After(3 * time.Second)
+	for {
 		c.mu.Lock()
 		now := c.now
 		matched := 0
@@ -123,9 +123,12 @@ func (c *ci04FakeClock) awaitPendingTimer(t *testing.T, minDuration time.Duratio
 		if matched >= minCount {
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-c.armed:
+		case <-hangGuard:
+			t.Fatalf("timed out waiting for %d fake clock timers >= %s", minCount, minDuration)
+		}
 	}
-	t.Fatalf("timed out waiting for %d fake clock timers >= %s", minCount, minDuration)
 }
 
 func (c *ci04FakeClock) advance(d time.Duration) {
