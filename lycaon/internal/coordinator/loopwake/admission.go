@@ -64,7 +64,7 @@ func (l *Admission) PromptExecutionActive(sessionID string) bool {
 }
 
 func (l *Admission) ShouldLoopWake(ctx context.Context, sessionID string, wake anchor.ID) (bool, string, error) {
-	_, reason, err := l.decision(ctx, sessionID)
+	_, reason, err := l.decision(ctx, sessionID, dispatchWake)
 	switch reason {
 	case api.WakeReasonTurnBlocked:
 		return false, "execution_failed", err
@@ -76,8 +76,16 @@ func (l *Admission) ShouldLoopWake(ctx context.Context, sessionID string, wake a
 		return reason == "", string(reason), err
 	}
 }
-func (l *Admission) decision(ctx context.Context, sessionID string) (api.WakeState, api.WakeReason, error) {
-	if l.Turns.hostTurnBlocked(ctx, sessionID) {
+
+type admissionPurpose uint8
+
+const (
+	dispatchWake admissionPurpose = iota
+	planContinuation
+)
+
+func (l *Admission) decision(ctx context.Context, sessionID string, purpose admissionPurpose) (api.WakeState, api.WakeReason, error) {
+	if purpose == dispatchWake && l.Turns.hostTurnBlocked(ctx, sessionID) {
 		return api.WakeStateDeferred, api.WakeReasonTurnBlocked, nil
 	}
 	deps := l.loopDeps()
@@ -103,11 +111,11 @@ func (l *Admission) decision(ctx context.Context, sessionID string) (api.WakeSta
 	if deps.IsEscalated != nil && deps.IsEscalated(sessionID) {
 		return api.WakeStateDenied, api.WakeReasonEscalated, nil
 	}
-	if l.PromptExecutionActive(sessionID) {
+	if purpose == dispatchWake && l.PromptExecutionActive(sessionID) {
 		return api.WakeStateDeferred, api.WakeReasonPromptActive, nil
 	}
 	source := l.Facts.loopDeps().WorkflowSource
-	if source == nil {
+	if source == nil || source.Runs == nil {
 		return api.WakeStateDropped, api.WakeReasonNoActiveRun, nil
 	}
 	run, err := source.Runs.ActiveBySession(ctx, sessionID)
@@ -116,6 +124,10 @@ func (l *Admission) decision(ctx context.Context, sessionID string) (api.WakeSta
 	}
 	if run == nil || run.Status != api.WorkflowRunStatusRunning {
 		return api.WakeStateDropped, api.WakeReasonNoActiveRun, nil
+	}
+	// A planned continuation waits for the current prompt and rechecks holds at dispatch.
+	if purpose == planContinuation {
+		return "", "", nil
 	}
 	awaiting, err := source.Approvals.HumanApprovalAwaiting(ctx, sessionID)
 	if err != nil {

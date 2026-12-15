@@ -90,6 +90,7 @@ func TestCaseC_IneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 		facts   TurnSettlementFacts
 		reading workeroutcomes.ParentReading
 		readErr error
+		recheck bool
 	}{
 		{
 			name:  "active running worker",
@@ -121,7 +122,7 @@ func TestCaseC_IneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 			reading: workeroutcomes.ParentReading{Known: true, PendingDeliveryJobs: []string{"job-7"}},
 		},
 		{
-			name:  "unaccounted worker outcome",
+			name: "unaccounted worker outcome", recheck: true,
 			facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-unacc"},
 			reading: workeroutcomes.ParentReading{
 				Known: true,
@@ -135,7 +136,7 @@ func TestCaseC_IneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 			},
 		},
 		{
-			name:    "unresolved overlay",
+			name: "unresolved overlay", recheck: true,
 			facts:   TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-ovl"},
 			reading: workeroutcomes.ParentReading{Known: true, PendingOverlayJobs: []string{"job-write"}},
 		},
@@ -152,7 +153,7 @@ func TestCaseC_IneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 			},
 		},
 		{
-			name:  "actionable failed prerequisite",
+			name: "actionable failed prerequisite", recheck: true,
 			facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prereq"},
 			reading: workeroutcomes.ParentReading{
 				Known: true,
@@ -163,9 +164,9 @@ func TestCaseC_IneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 				}},
 			},
 		},
-		{name: "open required progress", facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prog", OpenRequiredProgress: true}, reading: workeroutcomes.ParentReading{Known: true}},
-		{name: "unknown progress read", facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prog-err", ProgressReadUnknown: true}, reading: workeroutcomes.ParentReading{Known: true}},
-		{name: "unknown worker read", facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-worker-err"}, readErr: errors.New("sqlite busy")},
+		{name: "open required progress", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prog", OpenRequiredProgress: true}, reading: workeroutcomes.ParentReading{Known: true}},
+		{name: "unknown progress read", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-prog-err", ProgressReadUnknown: true}, reading: workeroutcomes.ParentReading{Known: true}},
+		{name: "unknown worker read", recheck: true, facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-worker-err"}, readErr: errors.New("sqlite busy")},
 		{name: "live dependency", facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-dep", HasLiveDependency: true}, reading: workeroutcomes.ParentReading{Known: true}},
 		{name: "explicit ordinary settled false", facts: TurnSettlementFacts{Origin: TurnOriginHost, TurnID: "t-not-settled", OrdinarySettled: &boolFalse}, reading: workeroutcomes.ParentReading{Known: true}},
 	}
@@ -177,8 +178,12 @@ func TestCaseC_IneligibleHostTurnsNeverArmUserSleep(t *testing.T) {
 			h.loop.Nudges.maxReadRetryAttempts = 2
 			h.setReading(tc.reading, tc.readErr)
 			cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, tc.facts)
-			if cont != UserTurnContinues {
-				t.Fatalf("continuation = %v, want UserTurnContinues", cont)
+			want := UserTurnContinues
+			if tc.recheck {
+				want = UserTurnSettleOnQuiescence
+			}
+			if cont != want {
+				t.Fatalf("continuation = %v, want %v", cont, want)
 			}
 			if h.loop.Waits.IsSleeping(h.sessionID) {
 				rec, _ := h.loop.Waits.ActiveSleepRecord(h.sessionID)
@@ -804,7 +809,7 @@ func TestCaseC_UnknownStateUsesBoundedRecoveryAndSurfacesFailure(t *testing.T) {
 	)
 	testutil.AwaitClosed(t, "bounded read recovery exhausts and surfaces failure", exhaustedDone)
 	testutil.WaitFor(t, "read retry ownership drains after exhaustion", func() bool {
-		return !h.loop.Nudges.hasReadRetryPending(h.sessionID)
+		return !h.loop.Nudges.sessionPendingQueue(h.sessionID).retry.hasPending()
 	})
 	if h.loop.Nudges.readRetryArmed(h.sessionID) {
 		t.Fatal("read retry must not remain armed after exhaustion")
@@ -929,8 +934,8 @@ func TestCaseC_ProgressVersionChangeAbortsIdleSleepAndSchedulesContinuation(t *t
 				ProgressVersion:    1,
 				HasProgressVersion: true,
 			})
-			if cont != UserTurnContinues {
-				t.Fatalf("continuation = %v, want UserTurnContinues when progress version changed", cont)
+			if cont != UserTurnSettleOnQuiescence {
+				t.Fatalf("continuation = %v, want UserTurnSettleOnQuiescence when progress version changed", cont)
 			}
 			if h.loop.Waits.IsSleeping(h.sessionID) {
 				rec, _ := h.loop.Waits.ActiveSleepRecord(h.sessionID)
@@ -986,8 +991,8 @@ func TestCaseC_LivenessWithoutFutureWorkerEventsAndBoundedHonestBlockage(t *test
 	// Attempt 1 and Attempt 2 on unchanged pending progress: each schedules a real turn.
 	for attempt := int32(1); attempt <= 2; attempt++ {
 		cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
-		if cont != UserTurnContinues {
-			t.Fatalf("attempt %d: continuation = %v, want UserTurnContinues", attempt, cont)
+		if cont != UserTurnSettleOnQuiescence {
+			t.Fatalf("attempt %d: continuation = %v, want UserTurnSettleOnQuiescence", attempt, cont)
 		}
 		if h.loop.Waits.IsSleeping(h.sessionID) {
 			t.Fatalf("attempt %d: must not arm awaiting-user sleep with open required progress", attempt)
@@ -999,10 +1004,12 @@ func TestCaseC_LivenessWithoutFutureWorkerEventsAndBoundedHonestBlockage(t *test
 		h.loop.Turns.WaitForAsyncTurns(t.Context())
 	}
 
-	// Attempt 3 on the exact same unchanged state: exhausts bound and surfaces honest blockage.
-	cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
-	if cont != UserTurnSettled {
-		t.Fatalf("attempt 3: continuation = %v, want UserTurnSettled (bounded honest blockage)", cont)
+	// Repeated settlement of unchanged work reports exhaustion once.
+	for range 2 {
+		cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, facts)
+		if cont != UserTurnSettled {
+			t.Fatalf("exhausted continuation = %v, want UserTurnSettled", cont)
+		}
 	}
 	if blockedCount.Load() != 1 {
 		t.Fatalf("OnSettlementBlocked count = %d, want 1", blockedCount.Load())
@@ -1049,8 +1056,8 @@ func TestCaseC_TransientAndPersistentReadFailureLivenessAtSettlement(t *testing.
 			TurnID: "turn-transient",
 			RunID:  "run-1",
 		})
-		if cont != UserTurnContinues {
-			t.Fatalf("continuation = %v, want UserTurnContinues", cont)
+		if cont != UserTurnSettleOnQuiescence {
+			t.Fatalf("continuation = %v, want UserTurnSettleOnQuiescence", cont)
 		}
 		if h.loop.Waits.IsSleeping(h.sessionID) {
 			t.Fatal("transient read failure must not fabricate idle sleep")
@@ -1090,8 +1097,8 @@ func TestCaseC_TransientAndPersistentReadFailureLivenessAtSettlement(t *testing.
 			TurnID: "turn-persistent",
 			RunID:  "run-1",
 		})
-		if cont != UserTurnContinues {
-			t.Fatalf("continuation = %v, want UserTurnContinues", cont)
+		if cont != UserTurnSettleOnQuiescence {
+			t.Fatalf("continuation = %v, want UserTurnSettleOnQuiescence", cont)
 		}
 		testutil.WaitFor(t, "persistent read failure exhausts recovery", func() bool {
 			return exhausted.Load() == 1
