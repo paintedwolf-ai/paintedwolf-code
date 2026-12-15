@@ -5,7 +5,7 @@ No folder is attached now. File and command tools stay off until one is attached
 Current folders
 {% for r in after %}{% include "partials/workspace-folder.md" %}
 {% endfor %}{% if after_omitted_count > 0 %}
-{{ after_omitted_count }} more folders are omitted; the workspace block lists them all.
+{{ after_omitted_count }} more folders omitted.
 {% endif %}
-Removed or renamed-away variables no longer resolve; use the folders above.{% if session_folder_changed %} Your session folder changed to ${{ session_folder_changed.variable }}{% if session_folder_changed.label != session_folder_changed.variable %} ({{ session_folder_changed.label }}){% endif %}.{% endif %}{% if active_root and not active_root.requires_exact_approval %} Relative paths and new programs start in ${{ active_root.variable }} (session folder).{% endif %}
+Use current folder bindings.{% if session_folder_changed %} Your session folder changed to ${{ session_folder_changed.variable }}{% if session_folder_changed.label != session_folder_changed.variable %} ({{ session_folder_changed.label }}){% endif %}.{% endif %}{% if active_root and not active_root.requires_exact_approval %} Relative paths and new programs start in ${{ active_root.variable }} (session folder).{% endif %}
 {% endif %}

@@ -81,9 +81,9 @@ func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save b
 // Dedup only identical inputs to the final projection within one sweep.
 // Distinct role, policy and template revision combinations still run independently.
 type databaseProjection struct {
-	revision, profile                  string
-	mode                               api.SessionMode
-	command, query, save, list, python bool
+	revision, profile                          string
+	mode                                       api.SessionMode
+	command, query, save, list, python, folder bool
 }
 
 var databaseArms = append(prompts.DatabaseTrials(), prompts.DatabaseIndex)
@@ -94,9 +94,9 @@ var pythonRoutes = []pythonRoute{{false, false}, {false, true}, {true, false}, {
 
 func databaseCellCount() int { return len(databaseTopologies) * len(databaseArms) * len(pythonRoutes) }
 func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEngine, label, revision string, mode api.SessionMode, auth hoststate.TurnAuthority, cache *hoststate.RenderCache, sum *CartesianSummary) error {
-	read := auth.Reach.Status("command") == toolreach.Callable && auth.Reach.ProgramMode("sqlite3", "query")
+	read := auth.Reach.Status("command") == toolreach.Callable && auth.Reach.AcceptsField("command", "command") && auth.Reach.ProgramMode("sqlite3", "query")
 	save := read && mode != api.SessionModeAsk && auth.Reach.ProgramMode("sqlite3", "session")
-	pk := databaseProjection{revision, auth.Reader.ProfileID(), mode, auth.Reader.Held()["command"], read, save, auth.Reader.CanReachProgram("ls"), auth.Reach.Status("python") == toolreach.Callable}
+	pk := databaseProjection{revision, auth.Reader.ProfileID(), mode, auth.Reader.Held()["command"], read, save, auth.Reader.CanReachProgram("ls"), auth.Reach.Status("python") == toolreach.Callable, auth.PythonRuntime && auth.Reach.Status("python") == toolreach.Callable && auth.Reach.AcceptsField("python", "code")}
 	if sum.databaseProjections == nil {
 		sum.databaseProjections = map[databaseProjection]bool{}
 	}
@@ -119,6 +119,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				for i, row := range rows {
 					root := roots[i]
 					row["requires_exact_approval"] = root.hidden
+					prompts.BindPythonFolder(row, refs[i], auth.Reader.ProfileID(), false)
 					row["database_root_generation"] = int64(axis)
 					row["database_candidate"] = prompts.DatabaseCandidate{Discovery: arm, Profile: auth.Reader.ProfileID(), RootID: refs[i].ID, Variable: refs[i].Variable, Python: py, Basename: root.basename, Label: root.label, RootGeneration: int64(axis), Namespace: root.namespace, Operand: root.operand, Writable: root.save}
 				}
@@ -140,10 +141,20 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 
 				first := true
 				visibleDatabases := 0
+				folderKey := ""
 				inline, fallback, query := false, false, false
 				for i, row := range projected {
 					claim, shown := row["database"].(prompts.DatabaseClaim)
 					code := claim.PythonOperand
+					if pk.folder && folderKey == "" && !roots[i].hidden {
+						folderKey = refs[i].Variable
+					}
+					if claim.Index != (arm == prompts.DatabaseIndex && shown && first) {
+						return fmt.Errorf("%s: wrong index selection", label)
+					}
+					if claim.Index && !auth.Reach.ProgramInvocation(ctx, "sqlite3", "@"+roots[i].namespace+"/"+roots[i].basename, ".tables") {
+						return fmt.Errorf("%s: discovery denied", label)
+					}
 					if strings.Contains(rendered, roots[i].operand) != shown {
 						return fmt.Errorf("database operand mismatch %s axis %d root %d arm %s", label, axis, i, arm)
 					}
@@ -180,6 +191,9 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					}
 					first = first && !shown
 				}
+				if err := checkPythonFolder(rendered, folderKey); err != nil {
+					return fmt.Errorf("%s: %w", label, err)
+				}
 				taught := !first && worked
 				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample || arm == prompts.DatabaseWithScope)
 				if err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list && visibleDatabases > 1, query, !first && arm == prompts.DatabaseIndex); err != nil {
@@ -202,9 +216,22 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 // attachment. Both the change item and the current inventory use its binding.
 func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngine, auth hoststate.TurnAuthority, refs []projectroot.RootRef, rows []map[string]any, roots []databaseAxis, disclose bool) error {
 	kick := prompts.RootsChangedKickData(projectroot.DiffRoots(nil, refs), refs, refs[0].ID)
-	kick["after"] = rows
+	after := kick["after"].([]map[string]any)
+	folderKey := ""
+	for i, row := range after {
+		row["requires_exact_approval"] = roots[i].hidden
+		row["database_candidate"] = rows[i]["database_candidate"]
+		row["database_root_generation"] = rows[i]["database_root_generation"]
+		prompts.BindPythonFolder(row, refs[i], auth.Reader.ProfileID(), true)
+		if folderKey == "" && !roots[i].hidden && auth.PythonRuntime && auth.Reach.Status("python") == toolreach.Callable && auth.Reach.AcceptsField("python", "code") {
+			folderKey = refs[i].Variable
+		}
+	}
 	rendered, err := engine.RenderKick(ctx, auth.Reader, "coordinator-roots-changed", kick)
 	if err != nil {
+		return err
+	}
+	if err := checkPythonFolder(rendered, folderKey); err != nil {
 		return err
 	}
 	for i, root := range roots {

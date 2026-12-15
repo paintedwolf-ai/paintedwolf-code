@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 // Kick metadata never carries an absolute host path.
@@ -25,6 +26,29 @@ func DatabaseRootMatches(row map[string]any, ref projectroot.RootRef, kick bool)
 		return row["database_location"] == databaseLocation(ref.Path)
 	}
 	return row["path"] == ref.Path
+}
+
+// A key is advisory only while the exact recipient and mount identity match.
+// Use the same path digest as kick rows so no host paths leave the resolver.
+type pythonFolder struct{ Profile, ID, Label, Variable, Location string }
+
+func BindPythonFolder(row map[string]any, root projectroot.RootRef, profile string, kick bool) {
+	delete(row, "python_folder_candidate")
+	if root.PythonVariable() != "" && DatabaseRootMatches(row, root, kick) {
+		row["python_folder_candidate"] = pythonFolder{profile, root.ID, root.Label, root.Variable, databaseLocation(root.Path)}
+	}
+}
+
+func (f pythonFolder) matches(row map[string]any, profile string, standing bool) bool {
+	if f.Profile != profile || f.ID == "" || f.ID != row["id"] || f.Label != row["label"] ||
+		f.Variable != row["variable"] || row["requires_exact_approval"] == true {
+		return false
+	}
+	if !standing {
+		return f.Location == row["database_location"]
+	}
+	path, _ := row["path"].(string)
+	return path != "" && f.Location == databaseLocation(path)
 }
 
 // DatabaseCandidate is an input to final projection, never a permission.
@@ -50,7 +74,6 @@ type DatabaseClaim struct {
 	Operand, Namespace                     string
 	PythonOperand                          PythonDatabase
 	PythonHelp, Index                      bool
-	PythonFolder                           string
 	Writable, Purpose, Save, List, Example bool
 	Compact                                CompactHints
 }
@@ -65,9 +88,6 @@ func (c DatabaseCandidate) claim(reader Reader, writable, first bool) DatabaseCl
 		return f
 	case DatabaseIndex:
 		f.Index = true
-		if c.Python && slices.Contains(reader.Offered(), "python") {
-			f.PythonFolder = strconv.Quote(c.Variable)
-		}
 	case DatabasePurpose:
 		f.Purpose = true
 	case DatabaseCompact, DatabaseNoPurpose, DatabaseNoDiscovery, DatabaseNoCoverage, DatabaseWithExample, DatabaseWithScope, DatabaseDirect:
@@ -119,9 +139,12 @@ func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
 func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[string]any {
 	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	save, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-	visible := reader.Valid() && reader.CanReachProgram("sqlite3") && reader.Effects().Allows(query)
+	visible := reader.Valid() && reader.CanReachProgram("sqlite3") && reader.Effects().Allows(query) &&
+		toolschema.SchemaAcceptsField(reader.ProjectedSchema("command"), "command")
 	writable := visible && reader.Effects().Allows(save) && reader.facts["session_mode"] != "ask"
 	out := make([]map[string]any, len(rows))
+	python := reader.Valid() && reader.host.PythonServices.Runtime && slices.Contains(reader.offered, "python") &&
+		toolschema.SchemaAcceptsField(reader.ProjectedSchema("python"), "code")
 	first := -1
 	anyWrite := false
 	visibleDatabases := 0
@@ -129,7 +152,12 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 		row := maps.Clone(src)
 		out[i] = row
 		c, ok := row["database_candidate"].(DatabaseCandidate)
+		folder, _ := row["python_folder_candidate"].(pythonFolder)
 		ClearDatabaseClaims(row)
+		if python && folder.matches(row, reader.ProfileID(), standing) {
+			row["python_folder"] = strconv.Quote(folder.Variable)
+			python = false
+		}
 		if !visible || !ok || c.Discovery == DatabaseAbsent || c.Discovery == DatabaseUndisclosed || c.Profile != reader.ProfileID() || c.RootID == "" || c.RootID != row["id"] || c.Variable == "" || c.Variable != row["variable"] || c.RootGeneration != src["database_root_generation"] || c.Label != row["label"] || c.Operand == "" || c.Namespace == "" || row["requires_exact_approval"] == true {
 			continue
 		}
@@ -219,7 +247,7 @@ func projectDatabaseClaims(reader Reader, out map[string]any) {
 // ClearDatabaseClaims removes both cached inputs and rendered claims. A
 // delivery that cannot recompute its projection must not retain either.
 func ClearDatabaseClaims(row map[string]any) {
-	for _, key := range []string{"database_root_generation", "database_candidate", "database"} {
+	for _, key := range []string{"python_folder", "python_folder_candidate", "database_root_generation", "database_candidate", "database"} {
 		delete(row, key)
 	}
 }

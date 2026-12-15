@@ -76,6 +76,9 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code || len(obs.NextCalls) != want || obs.Historical == "" {
 						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
 					}
+					if want == 0 && strings.Contains(obs.Body, "visible.db") {
+						return fmt.Errorf("%s: unreached operand exposed", label)
+					}
 					if want == 2 {
 						load := obs.NextCalls[0]
 						if load.Tool != toolreach.LoaderTool || load.Partial || len(load.Args) != 1 || load.Args["need"] != "command" {

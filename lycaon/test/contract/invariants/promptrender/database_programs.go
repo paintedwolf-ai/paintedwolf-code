@@ -77,3 +77,20 @@ func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, list,
 	}
 	return nil
 }
+
+func checkPythonFolder(rendered, key string) error {
+	n := 0
+	for i, segment := range strings.Split(rendered, "`") {
+		if i%2 == 0 || !strings.HasPrefix(segment, "os.environ[") {
+			continue
+		}
+		if key == "" || segment != fmt.Sprintf("os.environ[%q]", key) || n != 0 {
+			return fmt.Errorf("folder lookup %q did not uniquely address %q", segment, key)
+		}
+		n++
+	}
+	if key != "" && n == 0 {
+		return fmt.Errorf("missing guest folder lookup for %q", key)
+	}
+	return nil
+}

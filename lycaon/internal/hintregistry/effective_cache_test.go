@@ -62,7 +62,7 @@ func TestRegistryOwnsSnapshotsAcrossReadAndWrite(t *testing.T) {
 		if len(unit.Content) == 0 {
 			continue
 		}
-		// Repeated reads also exercise the cached copy. Cold reads use an isolated source in TestRegistryColdReadPreservesCatalogBytes.
+		// Exercise cache hits here. TestRegistryColdReadPreservesCatalogBytes isolates the cold read.
 		cat := *stock
 		cat.Loaded = maps.Clone(stock.Loaded)
 		unit.Content = append(bytes.Clone(unit.Content), '\n')
