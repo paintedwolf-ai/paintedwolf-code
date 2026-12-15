@@ -508,13 +508,18 @@ class InstalledL4bDriversTests(unittest.TestCase):
         turn_ok.observations = {'results': [{'outcome': 'completed'}]}
         turn_ok.wait.return_value = [{'outcome': 'completed'}]
 
-        # chat_and_workflow positive control
-        with patch.object(conversation, 'InstalledApp', return_value=_fake_app(pid=3001)), \
+        # Capture state becomes available when the app releases its readers.
+        app = _fake_app(pid=3001)
+        del app.observations['capture_complete']
+        app.__exit__.side_effect = lambda *_: app.observations.update(capture_complete=True)
+        with patch.object(conversation, 'InstalledApp', return_value=app), \
                 patch.object(conversation, 'ProviderFixture', return_value=provider), \
                 patch.object(conversation, 'interactive_window', return_value={'visible': True}), \
                 patch('linux_release.installed_cases.workflow.ToolTurn', return_value=turn_ok), \
                 patch('linux_release.installed_cases.workflow.wait_settled'):
             self.assertEqual(conversation.chat_and_workflow({})[0], 'passed')
+            app.__exit__.side_effect = lambda *_: app.observations.update(output_limit=True)
+            self.assertEqual(conversation.chat_and_workflow({})[0], 'failed')
 
         # chat_and_workflow negative control: tool outcome error -> failed
         turn_err = MagicMock()
