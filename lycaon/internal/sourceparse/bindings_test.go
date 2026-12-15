@@ -112,6 +112,17 @@ func TestDynamicAndFunctionalBindings(t *testing.T) {
 	}
 }
 
+// JSX evaluation calls inside the returned element are not themselves
+// direct returns. Preserve UTF-8 offsets through the SQL site and owner join.
+func TestJSXBindingResolution(t *testing.T) {
+	for _, path := range []string{"app.jsx", "app.js"} {
+		for _, prefix := range []string{"π", "λ\n中文"} {
+			code := "function f(){return 1} function View(){return <div>" + prefix + "{f()}</div>}"
+			t.Run(path+"/"+prefix, bindingCase{"javascript", workspace{path: code}, path, "f()", path, "function f", 0, 0}.check)
+		}
+	}
+}
+
 func TestVueOriginalRegions(t *testing.T) {
 	const source = `<template><div><button @click="f(2)">go</button><section v-for="f in handlers"><button @click="f(1)">other</button></section></div></template>
 <script setup>
