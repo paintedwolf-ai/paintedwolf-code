@@ -511,6 +511,11 @@
           "unauthorized",
           "forbidden"
         ],
+        "notice_rail_suppressed": [
+          "source_view_not_found",
+          "source_workspace_mismatch",
+          "rate_limited"
+        ],
         "project_removal_unconfirmed": [
           "internal_error",
           "host_fault"
@@ -522,6 +527,10 @@
           "provider_unreachable",
           "provider_silent"
         ],
+        "search_query_lint": [
+          "search_query_invalid",
+          "search_pattern_invalid"
+        ],
         "socket_resolution": [
           "sandbox_socket_path_invalid",
           "sandbox_socket_path_not_found",
@@ -529,6 +538,14 @@
           "sandbox_socket_path_refused",
           "sandbox_socket_path_limit",
           "sandbox_socket_path_changed"
+        ],
+        "source_analysis_degraded": [
+          "source_analysis_incomplete",
+          "source_analysis_unavailable"
+        ],
+        "source_history_conflict": [
+          "source_mutation_diverged",
+          "source_history_changed"
         ],
         "source_interest_backoff": [
           "source_view_capacity",
@@ -539,6 +556,20 @@
           "session_not_found",
           "source_history_not_found"
         ],
+        "source_only_document": [
+          "source_read_only",
+          "source_binary",
+          "source_content_too_large",
+          "editor_document_not_found"
+        ],
+        "source_presentation_history_stale": [
+          "source_presentation_effect_changed",
+          "source_history_not_found"
+        ],
+        "source_presentation_stale": [
+          "source_presentation_effect_changed",
+          "source_presentation_not_found"
+        ],
         "source_view_moved": [
           "source_view_not_found",
           "source_view_revision_changed",
@@ -547,6 +578,14 @@
         "source_view_reopen": [
           "source_view_not_found",
           "source_workspace_mismatch"
+        ],
+        "source_view_retryable": [
+          "source_view_revision_changed",
+          "source_view_preparing"
+        ],
+        "source_write_conflict": [
+          "source_write_conflict",
+          "editor_revision_conflict"
         ],
         "stale_review": [
           "choice_transition_not_armed",
@@ -566,6 +605,10 @@
         "workflow_exit_stale": [
           "workflow_run_not_active",
           "workflow_revision_conflict"
+        ],
+        "worktree_missing": [
+          "worktree_not_found",
+          "worktree_unavailable"
         ]
       }
     },
@@ -1945,6 +1988,10 @@
           "loading",
           "repairing",
           "downloading"
+        ],
+        "usable": [
+          "idle",
+          "ready"
         ]
       }
     },
@@ -2590,6 +2637,10 @@
         "unresolved"
       ],
       "groups": {
+        "readable": [
+          "available",
+          "binary"
+        ],
         "restorable": [
           "available",
           "absent"
