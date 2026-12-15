@@ -293,6 +293,9 @@ func (l *Nudges) DrainPending(ctx context.Context, sessionID string) {
 	if l == nil {
 		return
 	}
+	if l.Admission.PromptExecutionActive(sessionID) || l.Turns.Active(sessionID) {
+		return
+	}
 	l.drainPending(context.WithoutCancel(ctx), sessionID, false)
 }
 func (l *Nudges) notifyLoopQuiescent(ctx context.Context, sessionID string) {

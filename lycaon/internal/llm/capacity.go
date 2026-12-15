@@ -281,3 +281,13 @@ func holdWaitLocked(p CapacityPolicy, holdIndex int) time.Duration {
 	d := time.Duration(p.HoldWaitMs[holdIndex]) * time.Millisecond
 	return providerretry.ClampWait(d, time.Duration(p.HoldMaxWaitMs)*time.Millisecond)
 }
+
+// InCooldown reports whether providerID/model is currently in a capacity cooldown window.
+func (g *CapacityGate) InCooldown(providerID, model string) bool {
+	if g == nil {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.remainingLocked(providerID, model) > 0
+}

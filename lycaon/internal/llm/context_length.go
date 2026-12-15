@@ -23,13 +23,13 @@ func ContextEntry(r *Registry, provider, model string) (modelinfo.Entry, bool) {
 	if snapshot == nil {
 		return modelinfo.Entry{}, false
 	}
-	entry, ok := snapshot.entries[provider]
-	if !ok {
-		return modelinfo.Entry{}, false
-	}
 	var p modelcall.Provider
 	if snapshot.providers != nil {
 		p = snapshot.providers[provider]
+	}
+	entry, ok := snapshot.entries[provider]
+	if !ok {
+		return publishedEntry(p, model)
 	}
 	for _, m := range entry.Models {
 		if modelinfo.EquivalentID(entry.Kind, m.ID, model) && m.ContextLength > 0 {

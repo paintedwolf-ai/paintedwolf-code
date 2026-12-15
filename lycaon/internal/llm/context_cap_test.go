@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/modelfeed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -113,4 +114,70 @@ func TestFeedOnlyWindowReachesLiveBudgetAndSummaryBudget(t *testing.T) {
 	if want := (compaction.SummaryBudget{Input: 22016, Output: 1536}); got != want {
 		t.Fatalf("summary budget = %+v, want %+v", got, want)
 	}
+}
+
+func TestContextLengthRuntimeRegisteredProviderParityWithRequestBudget(t *testing.T) {
+	t.Run("missing catalog entry uses registered provider published window and matches RequestBudget", func(t *testing.T) {
+		p := openaicompat.New("runtime-only", "http://127.0.0.1:0", "fixture-key", []modelinfo.Entry{
+			{ID: "gpt-5.4", ContextLength: 32768},
+		})
+		t.Cleanup(p.CloseIdleConnections)
+		reg := newTestRegistry()
+		testutil.FailErr(t, "register runtime-only", reg.Register(p))
+
+		if got := reg.ContextLength("runtime-only", "gpt-5.4"); got != 32768 {
+			t.Fatalf("ContextLength(runtime-only, gpt-5.4) = %d, want 32768", got)
+		}
+		budget := reg.RequestBudget(t.Context(), "runtime-only", modelcall.CompletionRequest{Model: "gpt-5.4"})
+		if budget.Err != nil || budget.Window != 32768 {
+			t.Fatalf("RequestBudget = (window=%d err=%v), want (32768, nil)", budget.Window, budget.Err)
+		}
+	})
+
+	t.Run("unknown model and unregistered provider fail closed to 0", func(t *testing.T) {
+		p := openaicompat.New("runtime-only", "http://127.0.0.1:0", "fixture-key", []modelinfo.Entry{
+			{ID: "gpt-5.4", ContextLength: 32768},
+		})
+		t.Cleanup(p.CloseIdleConnections)
+		reg := newTestRegistry()
+		testutil.FailErr(t, "register runtime-only", reg.Register(p))
+
+		if entry, ok := ContextEntry(reg, "runtime-only", "unknown-model"); ok || entry.ContextLength != 0 {
+			t.Fatalf("ContextEntry(unknown-model) = (%+v, %v), want (zero, false)", entry, ok)
+		}
+		if got := reg.ContextLength("runtime-only", "unknown-model"); got != 0 {
+			t.Fatalf("ContextLength(unknown-model) = %d, want 0", got)
+		}
+		if got := reg.RequestBudget(t.Context(), "runtime-only", modelcall.CompletionRequest{Model: "unknown-model"}).Window; got != 0 {
+			t.Fatalf("RequestBudget(unknown-model).Window = %d, want 0", got)
+		}
+		if got := reg.ContextLength("absent-provider", "gpt-5.4"); got != 0 {
+			t.Fatalf("ContextLength(absent-provider) = %d, want 0", got)
+		}
+	})
+
+	t.Run("configured lower catalog cap takes precedence over larger provider window", func(t *testing.T) {
+		p := openaicompat.New("capped", "http://127.0.0.1:0", "fixture-key", []modelinfo.Entry{
+			{ID: "gpt-5.4", ContextLength: 65536},
+		})
+		t.Cleanup(p.CloseIdleConnections)
+		reg := newTestRegistry()
+		reg.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+			Providers: map[string]modelcall.Provider{"capped": p},
+			Entries: map[string]CatalogEntry{
+				"capped": {
+					ID:     "capped",
+					Kind:   "openai",
+					Models: []modelinfo.Entry{{ID: "gpt-5.4", ContextLength: 16384}},
+				},
+			},
+		}))
+		if got := reg.ContextLength("capped", "gpt-5.4"); got != 16384 {
+			t.Fatalf("configured lower catalog cap = %d, want 16384", got)
+		}
+		budget := reg.RequestBudget(t.Context(), "capped", modelcall.CompletionRequest{Model: "gpt-5.4"})
+		if budget.Err != nil || budget.Window != 16384 {
+			t.Fatalf("RequestBudget(capped) = (window=%d err=%v), want (16384, nil)", budget.Window, budget.Err)
+		}
+	})
 }

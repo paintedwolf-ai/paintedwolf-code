@@ -147,25 +147,56 @@ func tokenUsageFromVertexExpress(u *vertexExpressUsageMetadata) modelcall.TokenU
 // ProjectMessages separates the standing preamble and keeps later host context
 // in conversation order, merging consecutive same-role turns.
 // Tool results pair by their host-stamped function names.
+type vertexPartOrigin struct {
+	Role        string
+	MsgIndex    int
+	BlockIndex  int
+	SourceIndex int
+}
+
 func ProjectMessages(msgs []api.Message, vision bool, sessionID string) (system *vertexExpressContent, out []vertexExpressContent) {
+	system, out, _, _ = projectMessagesWithOrigins(msgs, vision, sessionID)
+	return system, out
+}
+
+func projectMessagesWithOrigins(msgs []api.Message, vision bool, sessionID string) (system *vertexExpressContent, out []vertexExpressContent, sysOrigins []int, msgOrigins []vertexPartOrigin) {
 	var systemParts []vertexExpressPart
 	pendingCalls := make(map[string]int)
 
-	add := func(role string, parts ...vertexExpressPart) {
+	add := func(role string, srcIdx int, parts ...vertexExpressPart) {
 		if len(parts) == 0 {
 			return
 		}
+		var msgIdx, startBlock int
 		if n := len(out); n > 0 && out[n-1].Role == role {
+			msgIdx = n - 1
+			startBlock = len(out[n-1].Parts)
 			out[n-1].Parts = append(out[n-1].Parts, parts...)
-			return
+		} else {
+			msgIdx = len(out)
+			startBlock = 0
+			out = append(out, vertexExpressContent{Role: role, Parts: parts})
 		}
-		out = append(out, vertexExpressContent{Role: role, Parts: parts})
+		for k := range parts {
+			msgOrigins = append(msgOrigins, vertexPartOrigin{
+				Role:        role,
+				MsgIndex:    msgIdx,
+				BlockIndex:  startBlock + k,
+				SourceIndex: srcIdx,
+			})
+		}
 	}
 
 	// Images follow every function response of their run in the same turn.
-	var toolImages []vertexExpressPart
+	type deferredToolImage struct {
+		part   vertexExpressPart
+		srcIdx int
+	}
+	var toolImages []deferredToolImage
 	flushToolImages := func() {
-		add("user", toolImages...)
+		for _, img := range toolImages {
+			add("user", img.srcIdx, img.part)
+		}
 		toolImages = nil
 	}
 	preambleEnd := providerwire.SystemPreambleEnd(msgs)
@@ -180,12 +211,13 @@ func ProjectMessages(msgs []api.Message, vision bool, sessionID string) (system 
 			}
 			if i < preambleEnd {
 				systemParts = append(systemParts, vertexExpressPart{Text: m.Content})
+				sysOrigins = append(sysOrigins, i)
 			} else {
-				add("user", vertexExpressPart{Text: m.Content})
+				add("user", i, vertexExpressPart{Text: m.Content})
 			}
 		case api.MessageRoleAssistant:
 			if m.Content != "" {
-				add("model", vertexExpressPart{Text: m.Content})
+				add("model", i, vertexExpressPart{Text: m.Content})
 			}
 			if len(m.ToolCalls) > 0 {
 				clear(pendingCalls)
@@ -194,7 +226,7 @@ func ProjectMessages(msgs []api.Message, vision bool, sessionID string) (system 
 					if name == "" {
 						continue
 					}
-					add("model", vertexExpressPart{FunctionCall: &vertexExpressFunctionCall{
+					add("model", i, vertexExpressPart{FunctionCall: &vertexExpressFunctionCall{
 						Name: name,
 						Args: providerwire.ToolArgs(tc.Args),
 					}})
@@ -215,15 +247,18 @@ func ProjectMessages(msgs []api.Message, vision bool, sessionID string) (system 
 				continue
 			}
 			pendingCalls[name]--
-			add("user", vertexExpressPart{FunctionResponse: &vertexExpressFunctionResponse{
+			add("user", i, vertexExpressPart{FunctionResponse: &vertexExpressFunctionResponse{
 				Name:     name,
 				Response: map[string]any{vertexExpressToolResultKey: content},
 			}})
 			if image, ok := providerwire.ToolResultImage(m); ok {
-				toolImages = append(toolImages, vertexExpressPart{InlineData: &vertexExpressInlineData{MimeType: image.Mime, Data: image.Base64}})
+				toolImages = append(toolImages, deferredToolImage{
+					part:   vertexExpressPart{InlineData: &vertexExpressInlineData{MimeType: image.Mime, Data: image.Base64}},
+					srcIdx: i,
+				})
 			}
 		default:
-			add("user", vertexExpressUserParts(m.Content, m.ArtifactIDs, vision, sessionID)...)
+			add("user", i, vertexExpressUserParts(m.Content, m.ArtifactIDs, vision, sessionID)...)
 		}
 	}
 
@@ -231,7 +266,7 @@ func ProjectMessages(msgs []api.Message, vision bool, sessionID string) (system 
 	if len(systemParts) > 0 {
 		system = &vertexExpressContent{Parts: systemParts}
 	}
-	return system, out
+	return system, out, sysOrigins, msgOrigins
 }
 
 // vertexExpressUserParts adds inline image data when vision is available.
