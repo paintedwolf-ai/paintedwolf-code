@@ -161,3 +161,76 @@ func TestDatabaseListingAuthority(t *testing.T) {
 		}
 	}
 }
+
+// A real root may already own db. Its files retain ordinary policy even when
+// a managed database has the same basename as a project file.
+func TestDatabaseListingNamesake(t *testing.T) {
+	f := newComposedProgramFixture(t)
+	ctx := t.Context()
+	testutil.FailErr(t, "bind listing", f.Runtime.Registry.RegisterOperation("list_dir"))
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "bundled rules", err)
+	defer store.Close()
+	gate := &databaseListingGate{ApprovalGate: settings.NewRuleApprovalGate(store, settingstest.EmptySources())}
+	f.Runtime.Executor.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Boundary), gate))
+	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}, Roots: []workspace.Root{
+		{ID: "r1", Label: "db", Variable: "db", Authority: "registered", Visible: true, ReadOnly: true},
+		{ID: "hidden", Label: "hidden", Variable: "hidden", Authority: "hidden", ReadOnly: true},
+	}}}
+	d := workspace.NewDirectory(filepath.Join(t.TempDir(), "private", "session"), nil)
+	defer d.Close()
+	frame, err := d.Capture(ctx, reg, reg.Scope)
+	testutil.FailErr(t, "bind colliding root", err)
+	if frame.Namespace() != "db_2" {
+		t.Fatalf("unexpected namespace %s", frame.Namespace())
+	}
+	testutil.FailErr(t, "real file", os.WriteFile(filepath.Join(f.Dir, "db.db"), nil, 0600))
+	testutil.FailErr(t, "project marker", os.WriteFile(filepath.Join(f.Dir, "marker"), nil, 0600))
+	f.Configure = func(tc *tools.ToolContext) {
+		tc.Source.Roots[0].Variable = "db"
+		tc.Source.Roots[0].Label = "db"
+		tc.Host.Databases = frame
+		tc.Source.AskMode = true
+	}
+	for _, probe := range []struct {
+		script, want string
+		physical     bool
+	}{
+		{`ls "$db"`, "db.db\nmarker\n", true},
+		{`ls "$db_2"`, "db.db\n", false},
+		{`ls @db_2`, "db.db\n", false},
+	} {
+		got := callComposedProgram(t, f, probe.script)
+		if got.Status != 0 || got.Stdout != probe.want {
+			t.Fatalf("%s: %+v", probe.script, got)
+		}
+		seen := false
+		for _, r := range gate.take() {
+			if r.tool != "list_dir" {
+				continue
+			}
+			seen = true
+			if r.targets == nil || (len(r.targets) > 0) != probe.physical {
+				t.Fatalf("%s mixed namespace %+v", probe.script, r)
+			}
+		}
+		if !seen {
+			t.Fatalf("%s never reviewed", probe.script)
+		}
+	}
+	for _, script := range []string{`ls "$db_2/hidden.db"`, `ls "$db_2/../db.db"`, `ls @db_2/./db.db`} {
+		raw, err := f.Call(t, ctx, script)
+		if err == nil {
+			var got command.ProgramOutcome
+			testutil.FailErr(t, "rejected listing", json.Unmarshal([]byte(raw), &got))
+			if got.Status == 0 || got.Stdout != "" || got.CompletedEffects != 0 {
+				t.Fatalf("%s reached a file %+v", script, got)
+			}
+		}
+		for _, r := range gate.take() {
+			if r.decision == api.GateOutsideRootsRead || len(r.targets) != 0 {
+				t.Fatalf("invalid virtual name offered device access %+v", r)
+			}
+		}
+	}
+}
