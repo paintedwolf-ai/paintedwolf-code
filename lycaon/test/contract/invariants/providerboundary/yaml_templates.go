@@ -78,9 +78,9 @@ func walkYAMLWhen(r *invariants.Run, rel string, node *yaml.Node) {
 	}
 	if node.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(node.Content); i += 2 {
-			keyNode, valNode := node.Content[i], node.Content[i+1]
-			if keyNode.Kind == yaml.ScalarNode && keyNode.Value == "when" {
-				checkWhenValue(r, rel, valNode)
+			keyNode, valNode := derefYAMLNode(node.Content[i]), node.Content[i+1]
+			if keyNode != nil && keyNode.Kind == yaml.ScalarNode && keyNode.Value == "when" {
+				checkWhenValue(r, rel, valNode, map[*yaml.Node]bool{})
 				continue
 			}
 			walkYAMLWhen(r, rel, valNode)
@@ -92,7 +92,26 @@ func walkYAMLWhen(r *invariants.Run, rel string, node *yaml.Node) {
 	}
 }
 
-func checkWhenValue(r *invariants.Run, rel string, val *yaml.Node) {
+func derefYAMLNode(node *yaml.Node) *yaml.Node {
+	var seen map[*yaml.Node]bool
+	for node != nil && node.Kind == yaml.AliasNode {
+		if seen == nil {
+			seen = map[*yaml.Node]bool{}
+		}
+		if seen[node] {
+			return nil
+		}
+		seen[node] = true
+		node = node.Alias
+	}
+	return node
+}
+
+func checkWhenValue(r *invariants.Run, rel string, val *yaml.Node, seen map[*yaml.Node]bool) {
+	if val == nil || seen[val] {
+		return
+	}
+	seen[val] = true
 	switch val.Kind {
 	case yaml.ScalarNode:
 		if reason := forbiddenConditionReason(val.Value, true); reason != "" && !r.Exempt(rel) {
@@ -100,8 +119,13 @@ func checkWhenValue(r *invariants.Run, rel string, val *yaml.Node) {
 		}
 	case yaml.MappingNode:
 		for i := 0; i+1 < len(val.Content); i += 2 {
-			k := val.Content[i]
-			if k.Kind == yaml.ScalarNode {
+			k := derefYAMLNode(val.Content[i])
+			v := val.Content[i+1]
+			if k != nil && k.Kind == yaml.ScalarNode {
+				if k.ShortTag() == "!!merge" {
+					checkWhenValue(r, rel, v, seen)
+					continue
+				}
 				base := factBaseName(k.Value)
 				if alwaysForbiddenRuleFacts[base] || comparisonForbiddenRuleFacts[base] {
 					if !r.Exempt(rel) {
@@ -109,6 +133,18 @@ func checkWhenValue(r *invariants.Run, rel string, val *yaml.Node) {
 					}
 				}
 			}
+		}
+	case yaml.SequenceNode:
+		for _, item := range val.Content {
+			checkWhenValue(r, rel, item, seen)
+		}
+	case yaml.AliasNode:
+		if val.Alias != nil {
+			checkWhenValue(r, rel, val.Alias, seen)
+		}
+	case yaml.DocumentNode:
+		for _, child := range val.Content {
+			checkWhenValue(r, rel, child, seen)
 		}
 	}
 }
