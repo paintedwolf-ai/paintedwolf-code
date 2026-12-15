@@ -239,7 +239,7 @@ func databaseAnalysis(parent context.Context, parser *sourceparse.Parser, frame 
 			return nil, graph.ErrRevoked
 		}
 		if current.owner == nil {
-			current = cohort{id, repomap.WithAnalysisScope(parent, version)}
+			current = cohort{id, parser.FreshScope(parent)}
 			roots[id.RootID] = current
 		}
 		if current.id != id {
