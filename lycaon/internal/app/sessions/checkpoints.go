@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -137,9 +138,14 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		sensitivepath.Bundled(),
 		sensitivepath.Dir(filepath.Join(deps.Directory, "ask-triggers")),
 	)
+	var protectedPathsFn func() []string
 	if locErr != nil {
 		slog.WarnContext(ctx, "sensitive locations catalog unavailable", "error", locErr)
+	} else if locations != nil {
+		protectedPathsFn = locations.ProtectedPaths
 	}
+	releaseProtectedPaths := sourcescope.RegisterProtectedObservationPathsSource(protectedPathsFn)
+	deps.Resources.Track("protected-observation-paths", 23, releaseProtectedPaths)
 	writeBroker := &session.WriteRootCheckpointBroker{
 		Checkpoints:       r.Checkpoints,
 		Store:             deps.Sessions.Sessions,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -58,6 +59,16 @@ func (c ToolContext) RecordSourceIdentity(rootID, scopeRel string, kind api.Navi
 
 // RecordSourcePath resolves a structured producer path in its workspace.
 func (c ToolContext) RecordSourcePath(value string, kind api.NavigationEntryKind) {
+	c.recordSourcePathWith(value, kind, c.RecordedLocation)
+}
+
+// RecordWriteSourcePath resolves an authorized write destination in its
+// workspace, including outside paths permitted by sourcescope.OutsideRecordingPolicy.
+func (c ToolContext) RecordWriteSourcePath(value string, kind api.NavigationEntryKind) {
+	c.recordSourcePathWith(value, kind, c.RecordedWriteLocation)
+}
+
+func (c ToolContext) recordSourcePathWith(value string, kind api.NavigationEntryKind, locate func(string) (projectroot.RootRef, string, bool)) {
 	if c.Effects.Out == nil || c.Identity.ProjectID == "" {
 		return
 	}
@@ -77,7 +88,7 @@ func (c ToolContext) RecordSourcePath(value string, kind api.NavigationEntryKind
 			return
 		}
 	}
-	root, path, ok := c.RecordedLocation(value)
+	root, path, ok := locate(value)
 	if !ok {
 		return
 	}

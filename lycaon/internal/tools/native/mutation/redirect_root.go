@@ -3,9 +3,11 @@ package mutation
 import (
 	"context"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -24,6 +26,10 @@ func (p *Publication) bindOutput(ctx context.Context, destination commandprogram
 	path := destination.Target.Value
 	tc := p.Tools
 	bound, err := p.Program.Paths.Bind(ctx, path, true)
+	if err == nil && bound.Resolved.External && bound.Resolved.Abs != "" {
+		tc = withExplicitRedirectTarget(tc, bound.Resolved.Abs)
+		return bound, tc, nil
+	}
 	if err != nil && filepath.IsAbs(path) {
 		subject, subErr := pathgrant.OutputRedirectSubject(path)
 		if pathgrant.IsPathTooLong(subErr) {
@@ -39,9 +45,30 @@ func (p *Publication) bindOutput(ctx context.Context, destination commandprogram
 		if err != nil {
 			return bound, tc, err
 		}
-		return p.rebind(ctx, tc, subject.Path, true)
+		bound, tc, err = p.rebind(ctx, tc, subject.Path, true)
+		if err == nil && bound.Resolved.External && bound.Resolved.Abs != "" {
+			tc = withExplicitRedirectTarget(tc, bound.Resolved.Abs)
+		}
+		return bound, tc, err
 	}
 	return bound, tc, err
+}
+
+func withExplicitRedirectTarget(tc tools.ToolContext, abs string) tools.ToolContext {
+	canonical := fspath.CanonicalPath(abs)
+	if canonical == "" {
+		canonical = filepath.Clean(abs)
+	}
+	for _, existing := range tc.Files.ExplicitWriteTargets {
+		if confine.PathEqual(existing.Path, canonical) {
+			return tc
+		}
+	}
+	tc.Files.ExplicitWriteTargets = append(slices.Clone(tc.Files.ExplicitWriteTargets), tools.ExplicitWriteTarget{
+		Path:      canonical,
+		ExactFile: true,
+	})
+	return tc
 }
 
 // bindInput carries reviewed read access into both the binding and the stream open.

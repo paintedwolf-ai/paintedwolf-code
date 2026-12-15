@@ -61,7 +61,7 @@ func openOutsideFile(rel string, binding projectroot.OutsideBinding) (*os.File, 
 		identity, err := fspath.FileIdentity(held)
 		_ = held.Close()
 		if err != nil {
-			return nil, "", err
+			return nil, "", outsideOpenError(err)
 		}
 		if identity != binding.Identity {
 			return nil, "", ErrSourcePathDenied
@@ -133,7 +133,7 @@ func outsideOpenError(err error) error {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return ErrSourceNotFound
-	case errors.Is(err, fseffect.ErrSymlink), errors.Is(err, fseffect.ErrPredicateChanged), errors.Is(err, fseffect.ErrInvalidPath):
+	case errors.Is(err, os.ErrPermission), errors.Is(err, fseffect.ErrSymlink), errors.Is(err, fseffect.ErrPredicateChanged), errors.Is(err, fseffect.ErrInvalidPath):
 		return ErrSourcePathDenied
 	default:
 		return err
