@@ -329,6 +329,7 @@ func (ci04MaterializedRepoProvider) Wait(context.Context) error           { retu
 func (ci04MaterializedRepoProvider) Epoch() uint64                        { return 1 }
 func (ci04MaterializedRepoProvider) Busy() bool                           { return false }
 func (ci04MaterializedRepoProvider) Stop()                                {}
+func (ci04MaterializedRepoProvider) Close() error                         { return nil }
 
 type ci04OptionalSharedServices struct {
 	sess             *api.Session
