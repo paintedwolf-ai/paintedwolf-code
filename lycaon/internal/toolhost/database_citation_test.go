@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -32,11 +33,65 @@ func checkQueryCitations(t *testing.T, f *programtest.Fixture) {
 	sessions.SetDataDir(t.TempDir())
 	handle, err := sessions.Evidence.CommitProgramObservation(ctx, f.Session, "command", &page.Program, raw)
 	testutil.FailErr(t, "commit shown command outcome", err)
+	// Exercise mixtures in a single session. A zero count is a shown value,
+	// a clipped query cannot substantiate an omitted row, and a printed
+	// source line has no more source authority than an ordinary scalar.
+	const literal = "func Caller(){ Callee() }"
+	var handles []string
+	for _, sample := range []struct {
+		sql    string
+		status int
+		shown  string
+	}{
+		{"SELECT count(*) FROM definitions WHERE name='Absent'", 0, "0"},
+		{"SELECT '" + literal + "'", 0, literal},
+		{"WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<12000) SELECT CASE i WHEN 1 THEN 'shown-marker' WHEN 12000 THEN 'omitted-marker' ELSE '' END FROM c", 3, "shown-marker"},
+	} {
+		raw, err := f.Call(t, ctx, `sqlite3 "$db/root.db" "`+sample.sql+`"`)
+		testutil.FailErr(t, "mixed citation command", err)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "mixed receipt", json.Unmarshal([]byte(raw), &out))
+		if out.Status != sample.status || strings.TrimSpace(out.Stdout) != sample.shown || len(f.Delivered()) != before || out.UncertainEffects != 0 || out.CompletedEffects != 0 {
+			t.Fatalf("mixed receipt %s status=%d stdout=%d bytes delivered=%d", out.ProgramID, out.Status, len(out.Stdout), len(f.Delivered())-before)
+		}
+		receipt, err := f.Recorder.ReadProgramPage(ctx, f.Session, out.ProgramID, "", 20)
+		testutil.FailErr(t, "load mixed receipt", err)
+		if receipt.Program.StatusCode == nil || *receipt.Program.StatusCode != out.Status {
+			t.Fatal("lost recorded status", out.ProgramID)
+		}
+		id, err := sessions.Evidence.CommitProgramObservation(ctx, f.Session, "command", &receipt.Program, raw)
+		testutil.FailErr(t, "retain mixed receipt", err)
+		handles = append(handles, id)
+	}
 	ledger, err := sessions.Evidence.LoadLedger(ctx, f.Session)
 	testutil.FailErr(t, "load delivered evidence", err)
 	roots := evidence.CitationRoots{ProjectDir: f.Dir}
 	if !strings.HasPrefix(handle, "command#") || ledger.Handles[handle].SourceDelivery != nil || len(ledger.ByPath["source.go"]) != 0 {
 		t.Fatalf("query minted unexpected authority for handle %s", handle)
+	}
+	for _, probe := range []struct {
+		id    string
+		claim evidence.Triple
+		match bool
+	}{
+		{handles[0], evidence.Triple{Excerpt: "0"}, true},
+		{handles[1], evidence.Triple{Excerpt: literal}, true},
+		{handles[1], evidence.Triple{Path: "source.go", Line: 2, Excerpt: literal}, false},
+		{handles[2], evidence.Triple{Excerpt: "shown-marker"}, true},
+		{handles[2], evidence.Triple{Excerpt: "omitted-marker"}, false},
+		{handles[2], evidence.Triple{Excerpt: row}, false},
+	} {
+		got := evidence.ResolveObservation(roots, ledger, probe.id, probe.claim)
+		if (got.Verdict == evidence.VerdictMatched) != probe.match || ledger.Handles[probe.id].SourceDelivery != nil {
+			t.Fatalf("unexpected citation authority %+v %+v", probe, got)
+		}
+	}
+	for _, id := range append(handles, handle) {
+		draft := guidance.ParseCloseoutDraft("["+id+"]", guidance.DraftParseOptions(roots, ledger))
+		resolution := guidance.ResolveDraftCitations(roots, "implement_synthesis", draft, guidance.CloseoutEvidence{Ledger: ledger}, nil)
+		if len(resolution.Issues) != 0 || len(resolution.Occurrences) != 1 || resolution.Occurrences[0].Outcome != guidance.CitationGrounded || resolution.Occurrences[0].Resolution.Verdict != evidence.VerdictTraced {
+			t.Fatalf("lost historical command trace %s: %+v", id, resolution)
+		}
 	}
 	// A bare citation traces the receipt. A quoted excerpt must have
 	// reached stdout or stderr, even when the envelope has a status field.

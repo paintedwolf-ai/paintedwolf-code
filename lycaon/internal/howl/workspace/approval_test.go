@@ -92,7 +92,8 @@ func TestReviewRequiresAccessToHistoricalPeer(t *testing.T) {
 	testutil.FailErr(t, "capture", err)
 	e, p := frame.Entries()[0], frame.Entries()[1]
 	w := shell.Write{RootID: e.Key, SQL: "DELETE FROM work WHERE i IN (SELECT i FROM imported)", Digest: "digest", Generation: 3, Destructive: true, Objects: []string{"work"}, Effects: map[string]string{"work": "delete (filtered)"}, Peers: map[string]int64{p.Key: -1}}
-	if frame.WriteGate(e, nil).Admit(ctx, w) == nil {
+	gate := frame.WriteGate(e, nil)
+	if gate.Admit(ctx, w) == nil || !gate.Challenged() {
 		t.Fatal("missing challenge")
 	}
 	pending, err := frame.PendingWrites(ctx, e, 3, nil)
@@ -107,7 +108,8 @@ func TestReviewRequiresAccessToHistoricalPeer(t *testing.T) {
 	if _, err = frame.DecideWrite(ctx, e, 3, c.ID, c.Digest, true, nil); err == nil {
 		t.Fatal("authorized revoked dependency")
 	}
-	if frame.WriteGate(e, nil).Admit(ctx, w) == nil {
-		t.Fatal("reused revoked dependency")
+	gate = frame.WriteGate(e, nil)
+	if gate.Admit(ctx, w) == nil || gate.Challenged() {
+		t.Fatal("reused or offered approval on revoked dependency")
 	}
 }

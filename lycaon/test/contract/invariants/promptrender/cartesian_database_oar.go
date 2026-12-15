@@ -38,57 +38,63 @@ func runDatabaseOAR(ctx context.Context, s *Stock, h *oarproducers.Harness, cell
 	}
 	for _, cell := range cells {
 		for _, variant := range databaseStops() {
-			for _, committed := range []bool{false, true} {
-				result := shell.Result{Status: 1, IncompleteEvidence: variant.partial}
-				if committed {
-					result.Commits = []shell.Commit{{Ordinal: 1, Generation: 42, OperationID: "private-operation"}}
-				}
-				index := 1
-				if committed || variant.partial {
-					index = 3
-				}
-				rejection := toolhost.DatabaseStop(variant.kind, &shell.StatementError{Index: index, Err: errors.New("secret-error")}, result)
-				rejection.Data["database_discovery"] = "@db/hidden-label.db"
-				rejection.Data["database_relation"] = "hidden_table"
-				if variant.command != "" && !committed {
-					rejection.DatabaseDiscovery = func(context.Context, string, string) (string, string) {
-						if variant.revoked {
-							return "", ""
+			tools := []string{"command"}
+			if cell.IsBoundary && variant.command != "" {
+				tools = append(tools, "verify")
+			}
+			for _, tool := range tools {
+				for _, committed := range []bool{false, true} {
+					result := shell.Result{Status: 1, IncompleteEvidence: variant.partial}
+					if committed {
+						result.Commits = []shell.Commit{{Ordinal: 1, Generation: 42, OperationID: "private-operation"}}
+					}
+					index := 1
+					if committed || variant.partial {
+						index = 3
+					}
+					rejection := toolhost.DatabaseStop(variant.kind, &shell.StatementError{Index: index, Err: errors.New("secret-error")}, result)
+					rejection.Data["database_discovery"] = "@db/hidden-label.db"
+					rejection.Data["database_relation"] = "hidden_table"
+					if variant.command != "" && !committed {
+						rejection.DatabaseDiscovery = func(context.Context, string, string) (string, string) {
+							if variant.revoked {
+								return "", ""
+							}
+							return "@db/visible.db", variant.relation
 						}
-						return "@db/visible.db", variant.relation
 					}
-				}
-				args := map[string]any{"command": `sqlite3 "$db/hidden-label.db" 'select secret_row from hidden_table'`}
-				obs := h.ObserveRejectedTool(ctx, cell, "command", args, rejection)
-				label := fmt.Sprintf("database/%+v/%v/%s", variant, committed, cell.Label)
-				want := 0
-				if !committed && !variant.revoked && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", "@db/visible.db", variant.command) {
-					want = 1
-					if cell.Reach.Status("command") == toolreach.Loadable {
-						want++
+					args := map[string]any{"command": `sqlite3 "$db/hidden-label.db" 'select secret_row from hidden_table'`}
+					obs := h.ObserveRejectedTool(ctx, cell, tool, args, rejection)
+					label := fmt.Sprintf("database/%s/%+v/%v/%s", tool, variant, committed, cell.Label)
+					want := 0
+					if !committed && !variant.revoked && variant.command != "" && cell.Reach.AcceptsField("command", "command") && cell.Reach.ProgramInvocation(ctx, "sqlite3", "-readonly", "@db/visible.db", variant.command) {
+						want = 1
+						if cell.Reach.Status("command") == toolreach.Loadable {
+							want++
+						}
 					}
-				}
-				if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code || len(obs.NextCalls) != want || obs.Historical == "" {
-					return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
-				}
-				if want == 2 {
-					load := obs.NextCalls[0]
-					if load.Tool != toolreach.LoaderTool || load.Partial || len(load.Args) != 1 || load.Args["need"] != "command" {
-						return fmt.Errorf("%s: wrong managed loader %+v", label, load)
+					if obs.Kind != oarproducers.RefusalDeliveryPolicyRule || obs.Code != rejection.Code || len(obs.NextCalls) != want || obs.Historical == "" {
+						return fmt.Errorf("%s: incomplete or actionable protected refusal %+v", label, obs)
 					}
-				}
-				if want > 0 {
-					call := obs.NextCalls[want-1]
-					if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"], variant.command) {
-						return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
+					if want == 2 {
+						load := obs.NextCalls[0]
+						if load.Tool != toolreach.LoaderTool || load.Partial || len(load.Args) != 1 || load.Args["need"] != "command" {
+							return fmt.Errorf("%s: wrong managed loader %+v", label, load)
+						}
 					}
-				}
-				for _, forbidden := range []string{"private-operation", "secret-error", "hidden-label", "secret_row", "hidden_table"} {
-					if strings.Contains(obs.Body, forbidden) {
-						return fmt.Errorf("%s: private data in refusal", label)
+					if want > 0 {
+						call := obs.NextCalls[want-1]
+						if call.Tool != "command" || call.Partial || len(call.Args) != 1 || call.Program != "sqlite3" || !databaseDiscovery(ctx, call.Args["command"], variant.command) {
+							return fmt.Errorf("%s: wrong managed next call %+v", label, obs.NextCalls)
+						}
 					}
+					for _, forbidden := range []string{"private-operation", "secret-error", "hidden-label", "secret_row", "hidden_table"} {
+						if strings.Contains(obs.Body, forbidden) {
+							return fmt.Errorf("%s: private data in refusal", label)
+						}
+					}
+					sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
 				}
-				sum.Violations = append(sum.Violations, EvaluateDeliveredRefusalForTest(s, label, obs, cell.Auth, cell.Mode, cell.Posture, nil)...)
 			}
 		}
 	}
