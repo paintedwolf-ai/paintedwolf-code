@@ -3,7 +3,6 @@ package search
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -49,34 +48,22 @@ func warmWatchedCatalog(t *testing.T, h *harness) *sourcecatalog.Catalog {
 // The catalog owns discovery. Polling status does not pin a reader or advance its generation.
 func AwaitSearchIndex(t *testing.T, cat *sourcecatalog.Catalog, projectID string, root sourcecatalog.Root) {
 	t.Helper()
-	ctx := t.Context()
-	if deadline, ok := t.Deadline(); ok {
-		// Leave time to report the last observed revision before the test process exits.
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-time.Second))
-		defer cancel()
-	}
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
 	var last sourcecatalog.TreeStatus
-	for {
-		status, err := cat.Trees.IndexStatus(ctx, projectID, root)
+	testutil.WaitFor(t, "complete search catalog for "+projectID, func() bool {
+		status, err := cat.Trees.IndexStatus(t.Context(), projectID, root)
 		if err != nil {
 			t.Fatalf("warm catalog: %v (last revision %d, status %+v)", err, last.Revision, last)
 		}
-		if status.State == sourcecatalog.StateFailed {
-			t.Fatalf("warm catalog discovery failed: %+v", status)
-		}
-		if status.State == sourcecatalog.StateReady && status.Complete && !status.Refreshing {
-			return
+		if status.State != last.State || status.Complete != last.Complete ||
+			status.Refreshing != last.Refreshing || status.Error != last.Error {
+			t.Logf("%s catalog transition: %+v", projectID, status)
 		}
 		last = status
-		select {
-		case <-ctx.Done():
-			t.Fatalf("warm catalog: %v (last revision %d, status %+v)", ctx.Err(), last.Revision, last)
-		case <-tick.C:
+		if status.State == sourcecatalog.StateFailed || (!status.Refreshing && status.Error != "") {
+			t.Fatalf("warm catalog discovery failed: %+v", status)
 		}
-	}
+		return status.State == sourcecatalog.StateReady && status.Complete && !status.Refreshing
+	})
 }
 
 func assertParity(t *testing.T, h *harness, cat *sourcecatalog.Catalog, label string, argv ...string) (offRun, onRun run) {
