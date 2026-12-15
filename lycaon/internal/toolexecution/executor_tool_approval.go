@@ -197,9 +197,7 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 	if hitl.ApprovalPreparing(ctx) && checkpoint.ApprovalPlan == nil {
 		compiled, compileErr := hitl.CompileCheckpointApprovalPlan(checkpoint)
 		if compileErr != nil {
-			if e.approvalCoalesce != nil {
-				e.approvalCoalesce.AbortMint(chat, grantKey)
-			}
+			e.abortCoalescedMint(chat, grantKey)
 			return nil, compileErr
 		}
 		checkpoint.ApprovalPlan = compiled
