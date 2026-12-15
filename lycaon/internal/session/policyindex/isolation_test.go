@@ -290,8 +290,8 @@ func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 	baseCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
 		CallID: "coord-call-1", Role: observability.CallRoleCoordinator, SessionID: sess.ID,
 	})
-	baseCtx = observability.WithPrepStallObserver(baseCtx, func(phase string, _ time.Duration) {
-		stalledCh <- phase
+	baseCtx = observability.WithPrepStallObserver(baseCtx, func(snap observability.PrepStallSnapshot) {
+		stalledCh <- snap.Phase
 	})
 	prepCtx, mon := observability.BeginPrepProgressMonitorWithClock(baseCtx, "turn_preparation", clk.phaseClock())
 	defer mon.Stop()
@@ -302,8 +302,8 @@ func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 	defer fgSpan.End(nil)
 
 	// Cold Index from monitored coordinator WITHOUT pre-starting Warm.
-	if _, err := m.Index(fgCtx, sess); err != nil {
-		t.Fatalf("cold Index returned error: %v", err)
+	if _, ok := m.Index(fgCtx, sess); ok {
+		t.Fatal("expected cold Index miss before background build completes")
 	}
 	testutil.AwaitClosed(t, "background policy_index_build entered", entered)
 
