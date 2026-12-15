@@ -85,6 +85,8 @@ const ExportMaxHits = 1000
 
 // Request is one recall call.
 type Request struct {
+	Reach      ReachReader
+	OutputDir  string
 	History    *HistoryRequest
 	Record     *RecordRequest
 	Window     *WindowRequest
@@ -130,6 +132,9 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 		if err := ValidateWindowRequest(req); err != nil {
 			return nil, err
 		}
+	}
+	if reachSelector.MatchString(req.Query) {
+		return answerReach(ctx, req)
 	}
 	if err := validateQuery(req.Query); err != nil {
 		return nil, err

@@ -328,7 +328,7 @@ func formatWriteCallsSummary(cand writeCandidate, multiFile bool, res navcapture
 		}
 		full := fmt.Sprintf("Calls named %s%s: indexing (partial)%s.", label, fileSuffix, ptrPart)
 		short := fmt.Sprintf("Calls named %s: indexing%s.", cleanName, ptrPart)
-		return fitBoundedNote(full, short)
+		return fitReachNote(full, short)
 	}
 
 	scope := "complete"
@@ -349,7 +349,7 @@ func formatWriteCallsSummary(cand writeCandidate, multiFile bool, res navcapture
 			label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
 		short := fmt.Sprintf("Same-name calls %s: %d %s/%d %s (%s)%s.",
 			cleanName, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
-		return fitBoundedNote(full, short)
+		return fitReachNote(full, short)
 	}
 
 	examplePart := ""
@@ -365,7 +365,7 @@ func formatWriteCallsSummary(cand writeCandidate, multiFile bool, res navcapture
 		label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
 	minimal := fmt.Sprintf("Calls named %s: %d %s/%d %s (%s)%s.",
 		cleanName, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
-	return fitBoundedNote(withExample, withoutExample, minimal)
+	return fitReachNote(withExample, withoutExample, minimal)
 }
 
 func pluralWord(n int, singular, plural string) string {

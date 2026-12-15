@@ -103,7 +103,16 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 	if hasSaveAs {
 		callCtx, saveHandled = tools.WithSaveAsDispatch(callCtx, saveAs)
 	}
+	reach := toolreach.FromContext(ctx)
+	if !reach.Known() {
+		reach = tools.TurnReach(tctx)
+	}
+	var reader recall.ReachReader
+	if reach.CanRecallWindow() && tctx.Turn.TurnRootCountKnown && tctx.Turn.TurnRootCount > 0 {
+		reader, _ = tctx.Host.SessionOutputViews.(recall.ReachReader)
+	}
 	result, err := svc.Answer(callCtx, recall.Request{
+		Reach: reader, OutputDir: tctx.Host.SessionOutputDir,
 		History:    history,
 		Record:     recordReq,
 		Window:     windowReq,

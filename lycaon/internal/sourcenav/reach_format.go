@@ -154,9 +154,18 @@ func sanitizeDisplay(raw string) string {
 // MaxNoteBytes UTF-8 bytes. If no candidate fits, it returns "" so the note is
 // omitted rather than truncated mid-fact.
 func fitBoundedNote(candidates ...string) string {
+	return fitNoteBytes(MaxNoteBytes, candidates...)
+}
+
+// Leave room for the rendered policy code and the tool-result separator.
+func fitReachNote(candidates ...string) string {
+	return fitNoteBytes(MaxNoteBytes-48, candidates...)
+}
+
+func fitNoteBytes(limit int, candidates ...string) string {
 	for _, c := range candidates {
 		c = strings.TrimSpace(c)
-		if c != "" && len(c) <= MaxNoteBytes && utf8.ValidString(c) {
+		if c != "" && len(c) <= limit && utf8.ValidString(c) {
 			return c
 		}
 	}

@@ -702,3 +702,22 @@ func recallRecordArgsAdmitted(r Request, raw any, checkSchema, complete bool) bo
 	}
 	return toolcontract.ValidateArgumentInstance(schemaBytes, argBytes) == nil
 }
+
+// CanReadOutputFile reports whether an offered reader can open session files.
+func (reach Request) CanReadOutputFile() bool {
+	if !reach.Known() {
+		return false
+	}
+	if reach.Status("read") == Callable || reach.Status("python") == Callable {
+		return true
+	}
+	return reach.CommandReadsFiles()
+}
+
+// CanRecallWindow requires the offered general query and evidence window selectors.
+func (reach Request) CanRecallWindow() bool {
+	if !reach.Known() || reach.Status("recall") != Callable {
+		return false
+	}
+	return reach.AcceptsField("recall", "query") && reach.AcceptsField("recall", "window")
+}

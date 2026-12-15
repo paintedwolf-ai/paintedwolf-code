@@ -329,9 +329,9 @@ func formatAreaContextSummary(cand *areaCandidate, reach navcapture.ReachResult,
 				noGuides += ": " + reachText
 			}
 			noGuides += ptrPart + "."
-			return fitBoundedNote(full, noGuides)
+			return fitReachNote(full, noGuides)
 		}
-		return fitBoundedNote(prefix + ptrPart + ".")
+		return fitReachNote(prefix + ptrPart + ".")
 	}
 
 	var base string
@@ -356,5 +356,5 @@ func formatAreaContextSummary(cand *areaCandidate, reach navcapture.ReachResult,
 	full := base + guidePart + reachPart + ptrPart + "."
 	noGuides := base + reachPart + ptrPart + "."
 	minimal := base + ptrPart + "."
-	return fitBoundedNote(full, noGuides, minimal)
+	return fitReachNote(full, noGuides, minimal)
 }

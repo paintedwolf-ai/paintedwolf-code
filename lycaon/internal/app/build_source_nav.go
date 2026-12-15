@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -81,6 +82,11 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 		req.SessionID == "" || req.ProjectID == "" || req.ScopeID != req.ProjectID || req.ViewID != "primary" || req.RootID == "" || req.RootPath == "" || req.SessionOutputDir == "" || req.Body == "" {
 		return sourcenav.PublishedReach{}
 	}
+	reach := toolreach.FromContext(ctx)
+	file, window := reach.CanReadOutputFile(), reach.CanRecallWindow() && p.outputViews.ReachRecallAvailable()
+	if !file && !window {
+		return sourcenav.PublishedReach{}
+	}
 	if _, err := project.EnsureHostDataDir(p.dataDir, req.ProjectID); err != nil {
 		return sourcenav.PublishedReach{}
 	}
@@ -98,7 +104,14 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 	// The subscriber owns the mutable generation. Withdrawal uses only the
 	// immutable identity and may run concurrently with a final write.
 	session, host, dir := view.SessionID, view.HostID, binding.OutputDir
-	return sourcenav.PublishedReach{Path: view.OutputPath,
+	var pointers []string
+	if file {
+		pointers = append(pointers, view.OutputPath)
+	}
+	if window {
+		pointers = append(pointers, `recall(query="handle:reach#`+host+`")`)
+	}
+	return sourcenav.PublishedReach{Path: strings.Join(pointers, " or "),
 		Advance: func(ctx context.Context, body string) bool {
 			if !p.stageBlob(ctx, &binding, body) {
 				return false

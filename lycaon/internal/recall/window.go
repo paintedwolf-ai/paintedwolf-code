@@ -322,11 +322,16 @@ func (s *Service) executeWindow(ctx context.Context, req Request, scope Scope, o
 	// Decorate hit metadata (preserving record_request/currency) without inlining duplicate body.
 	hits, bodyIssues := s.decorateWithoutBodies(ctx, req.Caller, scope, live)
 	out.Hits = hits
-	out.Window = page
 	out.Resolution = ResolutionMatched
 	if len(bodyIssues) > 0 {
 		out.Issues = append(out.Issues, bodyIssues...)
 	}
+	out.setWindow(req, scope, page, len(hits))
+	return out, nil
+}
+
+func (out *Result) setWindow(req Request, scope Scope, page *WindowPage, hitCount int) {
+	out.Window = page
 	out.Truncated = page.NextRequest != nil
 	emittedLines := 0
 	emittedBytes := 0
@@ -337,8 +342,7 @@ func (s *Service) executeWindow(ctx context.Context, req Request, scope Scope, o
 		}
 	}
 	out.Count = Count{Value: emittedLines, Relation: relationFor(out.Truncated)}
-	out.Receipt = receiptFor(req, scope, len(hits), emittedBytes, out.Truncated)
-	return out, nil
+	out.Receipt = receiptFor(req, scope, hitCount, emittedBytes, out.Truncated)
 }
 
 func (s *Service) decorateWithoutBodies(ctx context.Context, caller Caller, scope Scope, hits []search.Hit) ([]Hit, []string) {
