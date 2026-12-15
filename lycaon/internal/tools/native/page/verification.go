@@ -53,13 +53,13 @@ func prepareTransition(ctx context.Context, stores []progress.Store, registry *p
 			break
 		}
 	}
-	if o.Predicate.Kind != progress.VerificationPredicateTransition || o.TurnID != tc.Turn.UserIntentID || o.SessionID != tc.Identity.SessionID {
+	if o.Predicate.Kind != "transition" || o.TurnID != tc.Turn.UserIntentID || o.SessionID != tc.Identity.SessionID {
 		return nil, fmt.Errorf("transition does not address this session and page")
 	}
-	if o.Predicate.ActionSelector == "" || len(actions) != 1 || actions[0].Type != browser.ActionClick || actions[0].Selector != o.Predicate.ActionSelector || actions[0].Testid != "" {
+	if o.Predicate.ActionSelector == "" || len(actions) != 1 || actions[0].Type != "click" || actions[0].Selector != o.Predicate.ActionSelector || actions[0].Testid != "" {
 		return nil, fmt.Errorf("transition requires its declared click selector")
 	}
-	check := &pageTransition{store: stores[0], registry: registry, tc: tc, entry: entry, objective: o, observed: progress.VerificationObservation{ReceiptID: tc.Identity.ToolCallID, Objective: o, Method: progress.VerificationMethodBrowserTransition, Selector: o.Predicate.Selector}}
+	check := &pageTransition{store: stores[0], registry: registry, tc: tc, entry: entry, objective: o, observed: progress.VerificationObservation{ReceiptID: tc.Identity.ToolCallID, Objective: o, Method: "browser_transition", Selector: o.Predicate.Selector}}
 	if check.currentArtifact(ctx) != o.Artifact {
 		return nil, fmt.Errorf("transition requires the declared document version")
 	}

@@ -61,6 +61,9 @@ func CheckCompatibilityOnlyConsumers(
 		if consumers := oarIdx.ConsumersForFact(f.Name); len(consumers) > 0 {
 			return fmt.Errorf("compatibility-only host fact %s is consumed by stock OAR surface %s", f.Name, consumers[0].String())
 		}
+		if fnConsumers := oarIdx.ConsumersForFunction(f.Name); len(fnConsumers) > 0 {
+			return fmt.Errorf("compatibility-only host fact %s is consumed as stock OAR function by %s", f.Name, fnConsumers[0].String())
+		}
 		if units := readerIdx.RawConsumersFor(f.Name); len(units) > 0 {
 			return fmt.Errorf("compatibility-only host fact %s is consumed by stock Reader template %s", f.Name, units[0])
 		}

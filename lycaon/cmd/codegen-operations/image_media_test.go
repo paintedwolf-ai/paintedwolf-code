@@ -40,6 +40,7 @@ func TestImageMediaRequiresAnExplicitClosedBinarySuccessResponse(t *testing.T) {
 		{"nonbinary", true, `{image/a: {schema: {type: string}}}`, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var spec document
 			testutil.FailErr(t, "read schema", yaml.Unmarshal([]byte(fmt.Sprintf(response, tc.optIn, tc.content)), &spec))
 			ops, err := loadOperations(spec)

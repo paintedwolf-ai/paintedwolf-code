@@ -73,14 +73,36 @@ var caseEntries = map[string]caseEntry{
 	oar.AnchorWorkerReportCheck:        {entryBlock, []string{RecipientWorker, RecipientUnscoped}, "complete_leg"},
 }
 
+// surfaceDependentFacts lists every fact whose runtime value depends on
+// gc.Session.Surface (directly or derived via surfacecatalog.ExecutionMode).
+// Case selection, knob generation, and rejected-rule cell deduplication all
+// share this single dependency decision.
+var surfaceDependentFacts = []string{
+	"paintedwolf.surface",
+	"paintedwolf.surface_execution_mode",
+}
+
+func isSurfaceDependentFact(name string) bool {
+	return slices.Contains(surfaceDependentFacts, name)
+}
+
+func dependsOnSurface(refs map[string]bool) bool {
+	for _, name := range surfaceDependentFacts {
+		if refs[name] {
+			return true
+		}
+	}
+	return false
+}
+
 // producerFacts are facts the producer itself establishes from the session,
 // the invocation, the rejection (GuardContext.DeriveToolClassFacts derives
 // the tool classes) or the doom-loop counts; they move only through the cell,
-// tool, code and doom inputs.
+// tool, code and doom inputs. Surface-dependent facts are governed by
+// surfaceDependentFacts above.
 var producerFacts = map[string]bool{
-	oar.KeySurfaceExecutionMode.Name: true,
-	"paintedwolf.operation":          true, "paintedwolf.rejection_code": true, "paintedwolf.session_role": true,
-	"paintedwolf.session_mode": true, "paintedwolf.session_posture": true, "paintedwolf.surface": true,
+	"paintedwolf.operation": true, "paintedwolf.rejection_code": true, "paintedwolf.session_role": true,
+	"paintedwolf.session_mode": true, "paintedwolf.session_posture": true,
 	"paintedwolf.worker_leg": true, "paintedwolf.anchor": true, "paintedwolf.tool_profile": true,
 	"paintedwolf.principal": true, "paintedwolf.principal_roles": true, "paintedwolf.credential_decisions": true,
 	"paintedwolf.command_form": true, "paintedwolf.native_operation": true,
@@ -225,9 +247,9 @@ func NewCaseProducer(h *Harness, cells []AuthCell, partition func(*oar.GuardCont
 			return nil, fmt.Errorf("no %s cell to generate cases from", role)
 		}
 	}
-	// Preserve one active surface per execution mode before bounding the
-	// recipient sample. The session observation supplies the surface, never
-	// the derived execution mode.
+	// Preserve one active catalog surface per declared execution mode before
+	// bounding the recipient sample. Session state supplies gc.Session.Surface,
+	// never a directly injected execution mode.
 	seenModes := map[string]bool{}
 	for _, cell := range cells {
 		if cell.Role != RecipientCoordinator || !surfacecatalog.Declares(cell.SurfaceID) {
@@ -519,7 +541,7 @@ func (p *CaseProducer) surfaceKnob(sources []string) casegen.Knob {
 			values = append(values, s)
 		}
 	}
-	return casegen.Knob{Name: "surface", Facts: []string{oar.KeySurface.Name, oar.KeySurfaceExecutionMode.Name}, Values: values}
+	return casegen.Knob{Name: "surface", Facts: slices.Clone(surfaceDependentFacts), Values: values}
 }
 
 func cellSurfaces(cells []AuthCell) []string {
@@ -543,7 +565,7 @@ func modeKnob(base api.SessionMode) casegen.Knob {
 // factKnob is a typed input for fact: occurrence data or the GuardContext
 // field its producer sets. Producer-established facts have none.
 func (p *CaseProducer) factKnob(prefix, fact string, sources []string, base any) (casegen.Knob, bool) {
-	if producerFacts[fact] || !strings.HasPrefix(fact, "paintedwolf.") {
+	if producerFacts[fact] || isSurfaceDependentFact(fact) || !strings.HasPrefix(fact, "paintedwolf.") {
 		return casegen.Knob{}, false
 	}
 	lits := literals(fact, sources...)
