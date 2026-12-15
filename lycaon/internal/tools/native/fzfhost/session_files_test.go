@@ -46,7 +46,7 @@ func TestSessionFilesRequirePathOwner(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.cfg.Cwd = dir
-			tc.cfg.Authorizer = NewDefaultAuthorizer(PolicyConfig{AllowedRoot: dir, AllowHistoryRead: true, AllowHistoryWrite: true})
+			tc.cfg.Authorizer = NewDefaultAuthorizer(PolicyConfig{AllowedRoot: dir, AllowExec: true})
 			p, err := StartSession(t.Context(), tc.cfg)
 			if p != nil {
 				_ = p.Close()

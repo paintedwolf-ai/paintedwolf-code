@@ -83,7 +83,7 @@ type HostAuthority struct {
 	receiptsTruncated bool
 }
 
-// NewHostAuthority constructs a host-backed EffectAuthorizer and held-path/exec owner.
+// NewHostAuthority constructs a host-backed effect authorizer and held-path/exec owner.
 func NewHostAuthority(cfg HostAuthorityConfig) *HostAuthority {
 	if cfg.MaxOptionFileBytes <= 0 {
 		cfg.MaxOptionFileBytes = defaultMaxOptionFileBytes
@@ -618,21 +618,6 @@ func (h *HostAuthority) AuthorizePopup(ctx context.Context, _ string) error {
 		return &RefusalError{Code: "FZF_POPUP_REFUSED", Effect: "popup", Reason: "popup_not_granted"}
 	}
 	return nil
-}
-
-// AuthorizeWalker binds the requested walker root through the held-path owner.
-func (h *HostAuthority) AuthorizeWalker(ctx context.Context, root string) (string, error) {
-	if err := h.CheckCurrentAuthority(ctx); err != nil {
-		return "", err
-	}
-	if h.cfg.Paths == nil {
-		return "", &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "no_path_owner"}
-	}
-	bound, err := h.cfg.Paths.Bind(ctx, root, false)
-	if err != nil {
-		return "", &RefusalError{Code: "FZF_WALKER_REFUSED", Effect: "walker", Reason: "walker_root_refused", Detail: err.Error()}
-	}
-	return bound.Resolved.Abs, nil
 }
 
 func readBoundFileLimited(bound projectpaths.BoundPath, maxBytes int64) ([]byte, error) {

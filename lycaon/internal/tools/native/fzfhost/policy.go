@@ -28,15 +28,13 @@ func (e *RefusalError) Error() string {
 	return fmt.Sprintf("fzf %s refused (%s/%s)", e.Effect, e.Code, e.Reason)
 }
 
-// EffectAuthorizer reauthorizes every fzf effect at startup and at each
-// subsequent callback (including --bind triggers and --listen HTTP events).
-type EffectAuthorizer interface {
+// effectAuthorizer covers non-file callbacks. Only HostAuthority owns
+// history, option files and walker reads.
+type effectAuthorizer interface {
 	AuthorizeCommand(ctx context.Context, kind string, command string) error
-	AuthorizeHistory(ctx context.Context, path string, write bool) (string, error)
 	AuthorizeListen(ctx context.Context, addr fzf.HostListenAddr, unsafe bool) error
 	AuthorizeClipboard(ctx context.Context) error
 	AuthorizePopup(ctx context.Context, tmuxSpec string) error
-	AuthorizeWalker(ctx context.Context, root string) (string, error)
 }
 
 // PolicyConfig configures DefaultAuthorizer's live capability grants.
@@ -47,14 +45,11 @@ type PolicyConfig struct {
 	AllowExec         bool
 	AllowedCommands   []string // Optional prefix/program allowlist; empty means any when AllowExec is true.
 	DeniedCommands    []string // Explicit denylist checked even when AllowExec is true.
-	AllowHistoryRead  bool
-	AllowHistoryWrite bool
 	AllowListen       bool
 	AllowRemoteListen bool
 	AllowListenUnsafe bool
 	AllowClipboard    bool
 	AllowPopup        bool
-	AllowWalker       bool
 }
 
 // DefaultAuthorizer enforces confinement and dynamic reauthorization for fzf
@@ -133,38 +128,6 @@ func (a *DefaultAuthorizer) AuthorizeCommand(_ context.Context, kind string, com
 	return nil
 }
 
-// AuthorizeHistory resolves path inside AllowedRoot and verifies read/write grant.
-func (a *DefaultAuthorizer) AuthorizeHistory(_ context.Context, path string, write bool) (string, error) {
-	a.mu.RLock()
-	cfg := a.cfg
-	a.mu.RUnlock()
-
-	if write && !cfg.AllowHistoryWrite {
-		return "", &RefusalError{
-			Code:   "FZF_HISTORY_REFUSED",
-			Effect: "history",
-			Reason: "history_write_not_granted",
-		}
-	}
-	if !write && !cfg.AllowHistoryRead {
-		return "", &RefusalError{
-			Code:   "FZF_HISTORY_REFUSED",
-			Effect: "history",
-			Reason: "history_read_not_granted",
-		}
-	}
-	resolved, err := resolveInsideRoot(cfg.AllowedRoot, path)
-	if err != nil {
-		return "", &RefusalError{
-			Code:   "FZF_HISTORY_REFUSED",
-			Effect: "history",
-			Reason: "path_outside_root",
-			Detail: err.Error(),
-		}
-	}
-	return resolved, nil
-}
-
 // AuthorizeListen checks listener grants, remote-bind policy, and --listen-unsafe.
 func (a *DefaultAuthorizer) AuthorizeListen(_ context.Context, addr fzf.HostListenAddr, unsafe bool) error {
 	a.mu.RLock()
@@ -233,33 +196,6 @@ func (a *DefaultAuthorizer) AuthorizePopup(_ context.Context, _ string) error {
 		}
 	}
 	return nil
-}
-
-// AuthorizeWalker validates walker root stays within AllowedRoot.
-func (a *DefaultAuthorizer) AuthorizeWalker(_ context.Context, root string) (string, error) {
-	a.mu.RLock()
-	cfg := a.cfg
-	a.mu.RUnlock()
-	if !cfg.AllowWalker {
-		return "", &RefusalError{
-			Code:   "FZF_WALKER_REFUSED",
-			Effect: "walker",
-			Reason: "walker_not_granted",
-		}
-	}
-	if root == "" {
-		root = "."
-	}
-	resolved, err := resolveInsideRoot(cfg.AllowedRoot, root)
-	if err != nil {
-		return "", &RefusalError{
-			Code:   "FZF_WALKER_REFUSED",
-			Effect: "walker",
-			Reason: "path_outside_root",
-			Detail: err.Error(),
-		}
-	}
-	return resolved, nil
 }
 
 func resolveInsideRoot(root, target string) (string, error) {

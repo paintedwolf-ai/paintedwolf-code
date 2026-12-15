@@ -51,7 +51,7 @@ type SessionConfig struct {
 	WinSize            lycexec.WinSize
 	Input              io.Reader // Nil in terminal_open (triggers FZF_DEFAULT_COMMAND or walker).
 	HostAuthority      *HostAuthority
-	Authorizer         EffectAuthorizer
+	Authorizer         *DefaultAuthorizer
 	ExecCommand        ExecCommandFunc
 	Launch             lycexec.LaunchPlan
 	ExpectedOptRev     string // Optional revision digest bound at prepare time.
@@ -86,7 +86,10 @@ func StartSession(ctx context.Context, cfg SessionConfig) (*NativePTY, error) {
 
 	runCtx, runCancel := context.WithCancel(ctx)
 	hostAuth := cfg.HostAuthority
-	auth := cfg.Authorizer
+	var auth effectAuthorizer
+	if cfg.Authorizer != nil {
+		auth = cfg.Authorizer
+	}
 	if hostAuth != nil {
 		hostAuth.AttachCancel(runCancel)
 		if auth == nil {
@@ -182,7 +185,7 @@ func buildHostCallbacks(
 	env map[string]string,
 	cfg SessionConfig,
 	hostAuth *HostAuthority,
-	auth EffectAuthorizer,
+	auth effectAuthorizer,
 	execFn ExecCommandFunc,
 	lookupHelper func(name string, env map[string]string) (string, error),
 ) fzf.HostCallbacks {
@@ -343,7 +346,7 @@ func runTmuxPopupHelper(
 	env map[string]string,
 	cfg SessionConfig,
 	hostAuth *HostAuthority,
-	auth EffectAuthorizer,
+	auth effectAuthorizer,
 	lookupHelper func(name string, env map[string]string) (string, error),
 ) ([]byte, int, error) {
 	if err := auth.AuthorizePopup(pCtx, tmuxSpec); err != nil {
