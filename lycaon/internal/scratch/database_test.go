@@ -41,6 +41,6 @@ func TestDatabaseStateIsPrivateAndReclaimedWithSession(t *testing.T) {
 	}
 	testutil.FailErr(t, "clear", f.Remove("investigation"))
 	if _, err := os.Stat(file.Name()); !os.IsNotExist(err) {
-		t.Fatal(err)
+		t.Fatalf("clearing the investigation left its storage accessible: %v", err)
 	}
 }

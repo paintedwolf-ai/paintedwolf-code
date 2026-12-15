@@ -141,11 +141,12 @@
     "test:wiring": {
       "named_selectors": {
         "portable-python-managed-secrets": {
-          "minimum_outcomes": 265,
+          "minimum_outcomes": 274,
           "tests": [
             "TestCommandCurlCodedEmptyAndStreamLimit",
             "TestCommandCurlManagedDeliveryAcross307And308",
             "TestCommandCurlRefusesProtectedRedirect",
+            "TestComposedPythonRegistry",
             "TestGuestEnvironmentRunnerEntries",
             "TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall",
             "TestManagedRedirectRetainsValueFreeAdmissionHop",
@@ -242,7 +243,15 @@
             "TestPythonStrictFirstContactNamesTheInvokingTool",
             "TestPythonStrictFirstContactOncePerCall",
             "TestPythonUnresolvedPlaceListBound",
-            "TestPythonUnsupportedMethodInStoredHTTPRecord"
+            "TestPythonUnsupportedMethodInStoredHTTPRecord",
+            "TestWorkspaceFrameAuthority",
+            "TestWorkspaceGuest",
+            "TestWorkspaceGuestCleanup",
+            "TestWorkspaceGuestImportPriority",
+            "TestWorkspaceGuestRedaction",
+            "TestWorkspaceGuestRevocation",
+            "TestWorkspaceImporterCoverage",
+            "TestWorkspaceRuntimeInventory"
           ]
         }
       },

@@ -98,7 +98,7 @@ func TestDatabaseLinkAdmission(t *testing.T) {
 					if runtime.GOOS == "windows" && (kind == "symlink" || kind == "parent") && errors.Is(err, os.ErrPermission) {
 						t.Skip("OS denied symbolic link capability")
 					}
-					t.Fatal(err)
+					testutil.FailErr(t, "link failed", err)
 				}
 				if runtime.GOOS != "windows" || kind != "symlink" && kind != "parent" {
 					if got := callComposedProgram(t, f, fmt.Sprintf("cat '%s'", alias)); got.Status != 0 || got.Stdout != "ordinary" {

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonnative"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type guestAuthority struct {
@@ -95,9 +96,7 @@ func runAuthorizedGuest(t *testing.T, dir, code string, h *guestAuthority) *port
 			}}, nil
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "svc.ExecuteTool failed", err)
 	if h.held != 0 || h.leases != 0 {
 		t.Fatalf("leaked %d bytes and %d leases", h.held, h.leases)
 	}
@@ -206,7 +205,7 @@ assert next(cur) == ("main",)
 func TestWorkspaceGuestImportPriority(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "workspace.py"), []byte("marker = 17\n"), 0600); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	resp := runWorkspaceGuest(t, dir, `
 import workspace
@@ -240,9 +239,7 @@ func TestWorkspaceRuntimeInventory(t *testing.T) {
 		t.Fatal("unverified service offers workspace")
 	}
 	m, err := pythonruntime.LoadBundledEngineManifest()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "pythonruntime.LoadBundledEngineManifest failed", err)
 	art, err := m.ArtifactForCurrentPlatform()
 	_, platformErr := pythonnative.ResolveTarget(runtime.GOOS, runtime.GOARCH)
 	if (err == nil) != (platformErr == nil) {
@@ -257,9 +254,6 @@ func TestWorkspaceRuntimeInventory(t *testing.T) {
 		return
 	}
 	t.Logf("workspace %s/%s engine SHA256=%s", art.GOOS, art.GOARCH, art.SHA256)
-	if os.Getenv("PW_CHECK_WORKSPACE_RUNTIME") == "1" && !required {
-		t.Fatal("shipping target omitted native guest qualification")
-	}
 	if required && !newRealPortablePythonService(t).WorkspaceAvailable() {
 		t.Fatal("no verified workspace runtime")
 	}

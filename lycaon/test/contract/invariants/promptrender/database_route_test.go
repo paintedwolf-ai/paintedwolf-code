@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/toolreach"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/oarproducers"
 )
@@ -15,25 +16,15 @@ func TestDatabaseRouteTransitions(t *testing.T) {
 	t.Cleanup(hoststate.HoldAuthorityMemos())
 	ctx := t.Context()
 	stock, err := LoadStock(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	contractcheck.FailErr(t, "LoadStock failed", err)
 	coordinators, err := hoststate.CoordinatorStates(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	contractcheck.FailErr(t, "hoststate.CoordinatorStates failed", err)
 	workers, err := hoststate.WorkerStates(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	contractcheck.FailErr(t, "hoststate.WorkerStates failed", err)
 	cells, err := buildOARAuthorityCells(ctx, stock, coordinators, workers)
-	if err != nil {
-		t.Fatal(err)
-	}
+	contractcheck.FailErr(t, "buildOARAuthorityCells failed", err)
 	h, err := oarproducers.NewHarness(stock.Catalog, stock.Schemas, stock.Engine())
-	if err != nil {
-		t.Fatal(err)
-	}
+	contractcheck.FailErr(t, "oarproducers.NewHarness failed", err)
 	seen := map[string]bool{}
 	cache := hoststate.NewRenderCache()
 	var summary CartesianSummary
@@ -59,7 +50,7 @@ func TestDatabaseRouteTransitions(t *testing.T) {
 		}
 		for range 2 {
 			if err := checkDatabaseCartesian(ctx, stock.Engine(), key, "frozen", cell.Mode, cell.Auth, cache, &summary); err != nil {
-				t.Fatal(err)
+				contractcheck.FailErr(t, "checkDatabaseCartesian failed", err)
 			}
 		}
 	}
@@ -70,7 +61,7 @@ func TestDatabaseRouteTransitions(t *testing.T) {
 		t.Fatal("missing deferred or boundary authority")
 	}
 	if err := runDatabaseOAR(ctx, stock, h, append(transitions, boundaries...), &summary); err != nil {
-		t.Fatal(err)
+		contractcheck.FailErr(t, "runDatabaseOAR failed", err)
 	}
 	if len(summary.Violations) > 0 {
 		t.Fatal(summary.Violations)

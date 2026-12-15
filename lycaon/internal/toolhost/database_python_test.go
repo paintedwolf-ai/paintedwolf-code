@@ -27,15 +27,15 @@ import (
 )
 
 func TestComposedPythonRegistry(t *testing.T) {
-	if os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("requires verified Portable Python")
-	}
 	composedRegistry(t, true)
 }
 
 func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope.Service, builder *toolcontext.Service, sess *api.Session) {
 	t.Helper()
 	image, err := portablepython.DiscoverImageDir()
+	if err != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
+		t.Skip("staged portable Python image unavailable")
+	}
 	testutil.FailErr(t, "discover verified guest", err)
 	py, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "open guest", err)

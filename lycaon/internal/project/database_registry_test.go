@@ -98,14 +98,14 @@ func TestDatabaseAreaProtectsExistingVariablesAndReservations(t *testing.T) {
 	}
 	old := f.Entries()[0]
 	if err := f.Guard(ctx, []string{old.Key}, func() error { return nil }); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "f.Guard failed", err)
 	}
 	for _, name := range []string{"away", old.Label} {
 		_, err := r.PatchRoot(ctx, p.ID, p.Roots[0].ID, project.PatchRootParams{Label: &name})
 		testutil.FailErr(t, "rename", err)
 	}
 	if err := f.Guard(ctx, []string{old.Key}, func() error { t.Fatal("reused old spelling"); return nil }); !errors.Is(err, workspace.ErrStale) {
-		t.Fatal(err)
+		t.Fatalf("unchanged spelling accepted a retired binding: %v", err)
 	}
 }
 

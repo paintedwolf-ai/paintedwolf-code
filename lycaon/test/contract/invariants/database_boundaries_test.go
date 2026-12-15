@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
@@ -11,9 +12,7 @@ import (
 
 func TestDatabaseCommandBoundaries(t *testing.T) {
 	corpus, err := invariants.Shared()
-	if err != nil {
-		t.Fatal(err)
-	}
+	contractcheck.FailErr(t, "invariants.Shared failed", err)
 	for _, fixture := range []struct{ name, path, boundary, source, bypass string }{
 		{"command-session-database-proof-owner", "lycaon/internal/toolhost/bind.go", "databaseOperation", `
 package toolhost

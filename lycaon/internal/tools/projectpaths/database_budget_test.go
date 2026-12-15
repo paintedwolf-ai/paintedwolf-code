@@ -6,19 +6,16 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/graph"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestDatabaseRetentionAdmission(t *testing.T) {
 	m, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 64, State: 64})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "toolcontract.NewProgramMemory failed", err)
 	b := DatabaseBudget{Memory: m}
 	release, err := b.Reserve(t.Context(), "first", 64)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "b.Reserve failed", err)
 	_, err = b.Reserve(t.Context(), "second", 1)
 	var limit *toolcontract.ProgramMemoryLimitError
 	if !errors.Is(err, graph.ErrLimit) || !errors.As(err, &limit) || limit.Held != 64 {

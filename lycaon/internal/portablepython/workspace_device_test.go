@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testutil"
 	w "github.com/tetratelabs/wazero/experimental/sys"
 )
 
@@ -78,9 +79,7 @@ func newDeviceProbe(t *testing.T) (*workspaceDevice, *deviceProbe) {
 func pendingFrame(t *testing.T, d *workspaceDevice, body map[string]any) w.File {
 	t.Helper()
 	b, err := json.Marshal(body)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "json.Marshal failed", err)
 	f, errno := d.OpenFile("query", 0, 0)
 	if errno != 0 {
 		t.Fatal(errno)
@@ -123,10 +122,10 @@ func TestWorkspaceDeviceRevocation(t *testing.T) {
 	d, p := newDeviceProbe(t)
 	s := d.session
 	if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "src"}); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "s.handle failed", err)
 	}
 	if _, _, err := s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: "VALUES(1),(2),(3)"}); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "s.handle failed", err)
 	}
 	f := pendingFrame(t, d, map[string]any{"action": "fetch", "connection": s.connectionID, "cursor": s.cursorID, "count": 2})
 	if _, errno := f.Seek(0, io.SeekStart); errno != 0 {
@@ -153,7 +152,7 @@ func TestWorkspaceDeviceStop(t *testing.T) {
 	d, p := newDeviceProbe(t)
 	s := d.session
 	if _, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "src"}); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "s.handle failed", err)
 	}
 	f := pendingFrame(t, d, map[string]any{"action": "execute", "connection": s.connectionID, "sql": "select path from calls"})
 	done := make(chan struct{})
