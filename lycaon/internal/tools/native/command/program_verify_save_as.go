@@ -1,25 +1,17 @@
 package command
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/tools"
 )
-
-const pendingVerifySaveAsSubdir = "pending-verify"
 
 type refCountLock struct {
 	mu   sync.Mutex
@@ -55,17 +47,6 @@ func lockPendingVerify(programID string) func() {
 	}
 }
 
-// pendingVerifySaveAsRecord binds one parked/backgrounded verify program to its
-// preflighted relative scratch destination and authoritative receipt digest
-// WITHOUT storing any raw verify commands or arguments.
-type pendingVerifySaveAsRecord struct {
-	SessionID    string `json:"session_id"`
-	InvocationID string `json:"invocation_id"`
-	ProgramID    string `json:"program_id"`
-	DestRel      string `json:"dest_rel"`
-	DestBinding  string `json:"dest_binding"`
-}
-
 func computeVerifyDestBinding(sessionID, invocationID, argsDigest, destRel string) string {
 	h := sha256.New()
 	_, _ = h.Write([]byte(strings.TrimSpace(sessionID)))
@@ -76,10 +57,6 @@ func computeVerifyDestBinding(sessionID, invocationID, argsDigest, destRel strin
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write([]byte(strings.TrimSpace(destRel)))
 	return hex.EncodeToString(h.Sum(nil))
-}
-
-func pendingVerifyRecordRel(programID string) string {
-	return pendingVerifySaveAsSubdir + "/" + programID + ".json"
 }
 
 // persistPendingVerifySaveAs durably binds the preflighted destination and
@@ -120,27 +97,13 @@ func (r *ProgramRuntime) persistPendingVerifySaveAs(run *programRun) error {
 	if recErr != nil || !ok || toolName != "verify" || strings.TrimSpace(argsDigest) == "" {
 		return fmt.Errorf("%w: authoritative verify receipt unavailable", scratchexport.ErrOutcomePersistence)
 	}
-	rec := pendingVerifySaveAsRecord{
+	return scratchexport.SavePendingVerifyBinding(metaDir, scratchexport.PendingVerifyBinding{
 		SessionID:    sessionID,
 		InvocationID: invID,
 		ProgramID:    programID,
 		DestRel:      dest.RelPath,
 		DestBinding:  computeVerifyDestBinding(sessionID, invID, argsDigest, dest.RelPath),
-	}
-	raw, err := json.Marshal(rec)
-	if err != nil {
-		return err
-	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: metaDir, Rel: filepath.FromSlash(pendingVerifyRecordRel(programID))},
-		Source:   bytes.NewReader(raw),
-		Mode:     0o600,
-		DirMode:  0o700,
 	})
-	if err != nil {
-		return fmt.Errorf("%w: %w", scratchexport.ErrOutcomePersistence, err)
-	}
-	return nil
 }
 
 func (r *ProgramRuntime) resolveScratchAuthorizer(tc tools.ToolContext, sessionID string) func(context.Context, scratchexport.Destination) error {
@@ -202,17 +165,12 @@ func (r *ProgramRuntime) settlePendingVerifySaveAsByProgramID(ctx context.Contex
 	if err != nil || !exists || strings.TrimSpace(metaDir) == "" || strings.TrimSpace(scratchDir) == "" {
 		return settledRaw
 	}
-	recPath := filepath.Join(metaDir, filepath.FromSlash(pendingVerifyRecordRel(programID)))
-	raw, err := os.ReadFile(recPath)
+	rec, found, err := scratchexport.LoadPendingVerifyBinding(metaDir, programID)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return settledRaw
-		}
 		return scratchexport.AttachExportFailure(settledRaw, "", scratchexport.ErrOutcomePersistence)
 	}
-	var rec pendingVerifySaveAsRecord
-	if err := json.Unmarshal(raw, &rec); err != nil {
-		return scratchexport.AttachExportFailure(settledRaw, "", scratchexport.ErrOutcomePersistence)
+	if !found {
+		return settledRaw
 	}
 	dest, destErr := scratchexport.NormalizeDestination(rec.DestRel)
 	if destErr != nil {
