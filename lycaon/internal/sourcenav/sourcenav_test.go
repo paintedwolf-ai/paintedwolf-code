@@ -64,6 +64,14 @@ func (p *stubPublisher) PublishReach(_ context.Context, req sourcenav.ReachPubli
 	}}
 }
 
+// Foreground admission is held open for functional and interleaving tests.
+// Exercise the actual expiry policy separately under controlled time.
+func functionalService(captures *navcapture.CaptureIndex, manifests sourcenav.ManifestProvider, publisher sourcenav.ReachPublisher) *sourcenav.Service {
+	return sourcenav.NewServiceWithForegroundDeadline(captures, manifests, publisher, func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
+		return context.WithCancel(ctx)
+	})
+}
+
 func evalAndCommit(t *testing.T, svc *sourcenav.Service, in sourcenav.EvaluateInput) (sourcenav.Note, bool) {
 	t.Helper()
 	p, ok := svc.Prepare(t.Context(), in)
