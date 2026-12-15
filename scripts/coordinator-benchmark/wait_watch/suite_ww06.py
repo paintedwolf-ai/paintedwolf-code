@@ -34,6 +34,7 @@ from portable_command.harness import (  # noqa: E402
 from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from progress import save  # noqa: E402
 
+from vocab_catalog import load_wire_enum_group  # noqa: E402
 from wait_watch.barriers import BarrierTimeoutError, ProcessBarrier, TimerGuard  # noqa: E402
 from wait_watch.driver import WaitWatchApplication, WaitWatchDriver, _confirm_parked_lease, _git_head, _host_identity  # noqa: E402
 from wait_watch.observers import (  # noqa: E402
@@ -138,9 +139,9 @@ def _wait_session_idle(
     dump_state: Any,
     drain_followups: bool = False,
 ) -> None:
-    """Wait until zero prompt_submissions rows for session_id are queued/running/pending."""
+    """Require positive evidence that every prompt submission in the session has settled."""
     guard = TimerGuard(timeout_s, phase=phase, verdict="incomplete", dump_state=dump_state)
-    active_statuses = {"queued", "running", "pending"}
+    terminal = load_wire_enum_group("PromptSubmissionStatus", "terminal")
     drained = 0
     seen_req_ids: set[str] = set()
 
@@ -150,12 +151,7 @@ def _wait_session_idle(
         subs = snap.get("tables", {}).get("prompt_submissions") or []
         if not subs:
             return False
-        active = [
-            s
-            for s in subs
-            if not s.get("completed_at") and str(s.get("status") or "").lower() in active_statuses
-        ]
-        if not active:
+        if all(s.get("status") in terminal for s in subs):
             return True
         if drain_followups and drained < 3:
             extra = smoke_workers.pending(app, session_id)
