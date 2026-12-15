@@ -28,6 +28,7 @@ func TestSourceAnalysisDependencyDirection(t *testing.T) {
 		"sourcegraph/graph/load.go": `package graph; import "github.com/lycaon/lycaon/internal/howl/workspace"`,
 	} {
 		t.Run(file, func(t *testing.T) {
+			t.Parallel()
 			bad := invariantstest.With(files, map[string]string{"lycaon/internal/" + file: code})
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, bad), check), invariantstest.Violates, 1)
 		})

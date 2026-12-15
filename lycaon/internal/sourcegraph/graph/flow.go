@@ -1,7 +1,5 @@
 package graph
 
-import ()
-
 func (u *unit) args(i int) []int {
 	if u.file.Lang == "ocaml" {
 		var result []int
