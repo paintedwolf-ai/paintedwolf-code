@@ -425,14 +425,14 @@ func TestUniquePromotePlanKeyFallbackAndRenderedSyntaxRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loader.LoadEffectivePolicy: %v", err)
 	}
-	rule, ok := rules.Get(OverlayPromoteSyntaxUnhealthyCode)
+	rule, ok := rules.Get(policycode.OverlayPromoteSyntaxUnhealthy.String())
 	if !ok || rule == nil {
-		t.Fatalf("stock OAR rules missing %s", OverlayPromoteSyntaxUnhealthyCode)
+		t.Fatalf("stock OAR rules missing %s", policycode.OverlayPromoteSyntaxUnhealthy.String())
 	}
 	gcOffered := oar.NewGuardContext()
 	gcOffered.Anchor = oar.AnchorToolRejected
 	gcOffered.Reach = toolreach.Offered([]string{"promote_overlay"})
-	gcOffered.PutRejectData(OverlayPromoteSyntaxUnhealthyCode, data)
+	gcOffered.PutRejectData(policycode.OverlayPromoteSyntaxUnhealthy.String(), data)
 	offeredSteps := oar.ResolveNextSteps(t.Context(), rule, gcOffered)
 	if offeredSteps.Err != nil {
 		t.Fatalf("ResolveNextSteps (offered, syntax_error): unexpected error: %v", offeredSteps.Err)
@@ -443,7 +443,7 @@ func TestUniquePromotePlanKeyFallbackAndRenderedSyntaxRefusal(t *testing.T) {
 	gcReadOnly := oar.NewGuardContext()
 	gcReadOnly.Anchor = oar.AnchorToolRejected
 	gcReadOnly.Reach = toolreach.Offered(nil)
-	gcReadOnly.PutRejectData(OverlayPromoteSyntaxUnhealthyCode, data)
+	gcReadOnly.PutRejectData(policycode.OverlayPromoteSyntaxUnhealthy.String(), data)
 	readOnlySteps := oar.ResolveNextSteps(t.Context(), rule, gcReadOnly)
 	if readOnlySteps.Err != nil {
 		t.Fatalf("ResolveNextSteps (unreachable, syntax_error): unexpected error: %v", readOnlySteps.Err)
@@ -454,7 +454,7 @@ func TestUniquePromotePlanKeyFallbackAndRenderedSyntaxRefusal(t *testing.T) {
 	gcTimeout := oar.NewGuardContext()
 	gcTimeout.Anchor = oar.AnchorToolRejected
 	gcTimeout.Reach = toolreach.Offered([]string{"promote_overlay"})
-	gcTimeout.PutRejectData(OverlayPromoteSyntaxUnhealthyCode, map[string]any{
+	gcTimeout.PutRejectData(policycode.OverlayPromoteSyntaxUnhealthy.String(), map[string]any{
 		"path":               "src/b.go",
 		"parse_syntax_error": false,
 		"parse_timed_out":    true,
