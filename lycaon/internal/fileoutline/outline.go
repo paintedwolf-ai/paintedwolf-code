@@ -196,10 +196,6 @@ func analyzeScope(ctx context.Context, filenameHint string, src []byte, scope re
 			errors.As(err, &tags.Failure)
 		}
 		fillFromTags(ctx, &res, text, src, tags, tree)
-
-		if scope == repomap.DefinitionFacts {
-			res.Calls, res.Units, res.Callables = nil, nil, nil
-		}
 	} else {
 		projection := res
 		err := repomap.BorrowFacts(ctx, *entry, src, scope, func(tree *gotreesitter.Tree, facts repomap.TreeFacts) error {
@@ -219,6 +215,9 @@ func analyzeScope(ctx context.Context, filenameHint string, src []byte, scope re
 			}
 			fillFromTags(ctx, &res, text, src, repomap.FileTagOutcome{Language: entry.Name, Failure: failure, Skip: skip}, nil)
 		}
+	}
+	if scope == repomap.DefinitionFacts {
+		res.Calls, res.Units, res.Callables = nil, nil, nil
 	}
 	if isConfigLanguage(res.Language, base) {
 		enrichConfigOutline(&res, text)
