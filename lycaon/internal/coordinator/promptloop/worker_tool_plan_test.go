@@ -533,6 +533,10 @@ func (s stubWorkerPolicy) IsOperationVisible(_ context.Context, _ *api.Session, 
 	return false
 }
 
+func (s stubWorkerPolicy) IsScratchWriteAllowed(_ context.Context, sess *api.Session, _ string) bool {
+	return sess != nil && sess.Mode == api.SessionModeAgent && s.writeVisible
+}
+
 func TestApplySaveAsProjectionGating(t *testing.T) {
 	makeSchema := func() map[string]any {
 		return map[string]any{
@@ -821,39 +825,86 @@ func TestWorkerTurnPlanSaveAsRespectsProfileAuthorityDeferredWriteAndPythonReade
 		t.Fatalf("writable profile with python-only reader should project save_as on deferred web_search")
 	}
 
-	// 3. Deferred write on a stub policy (without ScratchWriteAuthority) keeps positive projection,
-	// while absent write in plan fails closed even if writeVisible is true.
-	deferredWritePolicy := stubWorkerPolicy{
-		metas: []tools.ToolMeta{
-			{Name: "recall", ArgsSchema: makeSchema()},
-			{Name: "python", ArgsSchema: makeSchema()},
-			{Name: "write", Deferred: true, ArgsSchema: makeSchema()},
-		},
-		writeVisible: true,
-	}
-	turnDef, err := (&promptContext{Deps: ContextDeps{Policy: deferredWritePolicy}}).coordinatorToolsForTurn(
-		context.Background(), workerSess, "custom", nil, 0, 10, frame, &promptLoopTurnState{},
+	// 3. Unresolved / unsupported policy (lacking ScratchWriteAuthority) and nil policy
+	// both fail closed at projection AND runtime execution.
+	unsupportedPol := stubUnsupportedWorkerPolicy{metas: baseMetas}
+	turnUnresolved, err := (&promptContext{Deps: ContextDeps{Policy: unsupportedPol}}).coordinatorToolsForTurn(
+		context.Background(), workerSess, "implement", nil, 0, 10, frame, &promptLoopTurnState{},
 	)
 	if err != nil {
-		t.Fatalf("coordinatorToolsForTurn (deferred write): %v", err)
+		t.Fatalf("coordinatorToolsForTurn (unsupported policy): %v", err)
 	}
-	if !hasSaveAs(turnDef.Metas, "recall") {
-		t.Fatalf("authorized deferred write with python reader should project save_as")
+	if hasSaveAs(turnUnresolved.Metas, "recall") {
+		t.Fatalf("unsupported policy without ScratchWriteAuthority must fail closed")
 	}
-	noWritePolicy := stubWorkerPolicy{
-		metas: []tools.ToolMeta{
-			{Name: "recall", ArgsSchema: makeSchema()},
-			{Name: "python", ArgsSchema: makeSchema()},
+	for _, tcCase := range []struct {
+		name string
+		pol  toolpolicy.Engine
+	}{
+		{name: "nil policy", pol: nil},
+		{name: "unsupported policy", pol: unsupportedPol},
+	} {
+		t.Run(tcCase.name, func(t *testing.T) {
+			tcFailClosed := tools.ToolContext{
+				Invocation: tools.Invocation{ID: "inv-fail-closed-" + tcCase.name},
+				Identity:   tools.InvocationIdentity{SessionID: workerSess.ID, Agent: "implementer"},
+				Host: tools.InvocationHost{
+					SessionScratchDir:           frame.Machine.Surface.SessionScratchDir,
+					SessionScratchExportMetaDir: t.TempDir(),
+					ScratchExport:               scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil),
+					AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+				},
+			}
+			wrapTurnScratchWriteAuthorizer(tcCase.pol, workerSess, &tcFailClosed)
+			var failRej *toolrejection.ToolReject
+			if _, _, err := tools.PreflightSaveAs(context.Background(), tcFailClosed, "recall", "fail.json"); !errors.As(err, &failRej) || failRej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
+				t.Fatalf("%s err = %v, want SCRATCH_EXPORT_WRITE_DENIED", tcCase.name, err)
+			}
+		})
+	}
+}
+
+type stubUnsupportedWorkerPolicy struct {
+	metas []tools.ToolMeta
+}
+
+func (s stubUnsupportedWorkerPolicy) ListForPrompt(_ context.Context, _ *api.Session, _ string) []tools.ToolMeta {
+	return s.metas
+}
+
+func (s stubUnsupportedWorkerPolicy) EvaluateInvoke(_ context.Context, _ *api.Session, _ string, _ map[string]any) error {
+	return nil
+}
+
+func TestWrapTurnScratchWriteAuthorizerPreservesCoordinatorSurface(t *testing.T) {
+	coordSess := &api.Session{ID: "coord-surface-preserve", Mode: api.SessionModeAgent}
+	pol := stubScratchWritePolicy{
+		stubWorkerPolicy: stubWorkerPolicy{writeVisible: true},
+		allowProfile:     map[string]bool{"coordinator": true},
+	}
+	var observedSurface string
+	tctx := tools.ToolContext{
+		Turn: tools.InvocationTurn{TurnSurfaceID: "implement_investigate"},
+		Host: tools.InvocationHost{
+			AuthorizeScratchWrite: func(authCtx context.Context, _ scratchexport.Destination) error {
+				// Verify prevAuth receives the captured surface via checkCtx.
+				if !toolpolicy.IsScratchWriteAllowed(authCtx, pol, coordSess, "coordinator") {
+					return scratchexport.ErrWriteNotAuthorized
+				}
+				observedSurface = "preserved"
+				return nil
+			},
 		},
-		writeVisible: true,
 	}
-	turnNoWrite, err := (&promptContext{Deps: ContextDeps{Policy: noWritePolicy}}).coordinatorToolsForTurn(
-		context.Background(), workerSess, "custom", nil, 0, 10, frame, &promptLoopTurnState{},
-	)
+	wrapTurnScratchWriteAuthorizer(pol, coordSess, &tctx)
+	dest, err := scratchexport.NormalizeDestination("coord.json")
 	if err != nil {
-		t.Fatalf("coordinatorToolsForTurn (no write in plan): %v", err)
+		t.Fatalf("NormalizeDestination: %v", err)
 	}
-	if hasSaveAs(turnNoWrite.Metas, "recall") {
-		t.Fatalf("stub policy without write in plan must fail closed even when writeVisible is true")
+	if err := tctx.Host.AuthorizeScratchWrite(context.Background(), dest); err != nil {
+		t.Fatalf("AuthorizeScratchWrite with captured surface: %v", err)
+	}
+	if observedSurface != "preserved" {
+		t.Fatalf("expected prevAuth to run with preserved surface context")
 	}
 }

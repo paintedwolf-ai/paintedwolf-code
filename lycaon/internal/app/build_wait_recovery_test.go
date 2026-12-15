@@ -601,6 +601,10 @@ func (s stubAppWritePolicy) IsOperationVisible(_ context.Context, _ *api.Session
 	return toolName == "write" && s.writeVisible
 }
 
+func (s stubAppWritePolicy) IsScratchWriteAllowed(_ context.Context, sess *api.Session, _ string) bool {
+	return sess != nil && sess.Mode == api.SessionModeAgent && s.writeVisible
+}
+
 func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *testing.T) {
 	ctx := t.Context()
 	stateRoot := t.TempDir()
@@ -679,8 +683,11 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-rw-scope", validDest, policy); err != nil {
 		t.Fatalf("writable worker scope denied: %v", err)
 	}
-	// 8. Writable Agent-mode coordinator session -> ALLOWED!
-	if err := b.authorizeScratchWrite(ctx, "sess-agent", validDest); err != nil {
+	// 8. Coordinator with unwired (nil) policy fails closed; with wired writable policy -> ALLOWED!
+	if err := b.authorizeScratchWrite(ctx, "sess-agent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("coordinator with unwired policy err = %v, want ErrWriteNotAuthorized", err)
+	}
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-agent", validDest, policy); err != nil {
 		t.Fatalf("writable agent session denied: %v", err)
 	}
 	// 9. Unavailable authority (missing session) fails closed AND creates ZERO
@@ -737,8 +744,45 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 	if err := b.authorizeScratchWriteWithPolicy(routingCtx, "sess-coord", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("coordinator implement_routing err = %v, want ErrWriteNotAuthorized", err)
 	}
+	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-coord", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("coordinator without captured surface err = %v, want ErrWriteNotAuthorized", err)
+	}
 	investigateCtx := toolpolicy.WithCoordinatorSurface(ctx, "implement_investigate")
 	testutil.FailErr(t, "coordinator implement_investigate must be allowed", b.authorizeScratchWriteWithPolicy(investigateCtx, "sess-coord", validDest, policy))
+
+	// Successful coordinator publication through Preflight + Publish with captured surface.
+	coordScratch := t.TempDir()
+	coordMeta := t.TempDir()
+	coordSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), nil)
+	coordTC := tools.ToolContext{
+		Invocation: tools.Invocation{ID: "inv-coord-ok"},
+		Identity:   tools.InvocationIdentity{SessionID: "sess-coord"},
+		Host: tools.InvocationHost{
+			SessionScratchDir:           coordScratch,
+			SessionScratchExportMetaDir: coordMeta,
+			ScratchExport:               coordSvc,
+			AuthorizeScratchWrite: func(authCtx context.Context, d scratchexport.Destination) error {
+				return b.authorizeScratchWriteWithPolicy(authCtx, "sess-coord", d, policy)
+			},
+		},
+	}
+	_, _, okPreErr := tools.PreflightSaveAs(investigateCtx, coordTC, "recall", "coord_ok.json")
+	testutil.FailErr(t, "coordinator implement_investigate PreflightSaveAs", okPreErr)
+	pubRes, pubErr := coordSvc.Publish(investigateCtx, scratchexport.PublishRequest{
+		SessionID:             "sess-coord",
+		InvocationID:          "inv-coord-ok",
+		ScratchDir:            coordScratch,
+		HostMetaRoot:          coordMeta,
+		RawDest:               "coord_ok.json",
+		AuthorizeScratchWrite: coordTC.Host.AuthorizeScratchWrite,
+		Frame: func(limit int64) ([]byte, scratchexport.FrameMeta, error) {
+			return []byte(`{"ok":true}`), scratchexport.FrameMeta{Format: "json", Complete: true}, nil
+		},
+	})
+	testutil.FailErr(t, "coordinator implement_investigate Publish", pubErr)
+	if pubRes.Saved.Path != "@scratch/coord_ok.json" {
+		t.Fatalf("unexpected published path: %+v", pubRes.Saved)
+	}
 
 	if err := b.authorizeScratchWriteWithPolicy(ctx, "sess-worker-explorer", validDest, policy); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("explore_readonly worker even with write job scope err = %v, want ErrWriteNotAuthorized", err)

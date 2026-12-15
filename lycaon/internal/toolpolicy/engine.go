@@ -66,14 +66,14 @@ type ScratchWriteAuthority interface {
 
 // IsScratchWriteAllowed resolves whether sess and profileID (with any
 // coordinator surface carried on ctx) are authorized to write session scratch
-// exports. Returns (false, false) when eng does not implement
+// exports. Fails closed (returns false) when eng is nil or does not implement
 // ScratchWriteAuthority.
-func IsScratchWriteAllowed(ctx context.Context, eng Engine, sess *api.Session, profileID string) (allowed, supported bool) {
+func IsScratchWriteAllowed(ctx context.Context, eng Engine, sess *api.Session, profileID string) bool {
 	auth, ok := eng.(ScratchWriteAuthority)
 	if !ok || auth == nil {
-		return false, false
+		return false
 	}
-	return auth.IsScratchWriteAllowed(ctx, sess, profileID), true
+	return auth.IsScratchWriteAllowed(ctx, sess, profileID)
 }
 
 // RuleEvaluator evaluates scaffold rules before tool execution.

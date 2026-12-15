@@ -59,10 +59,12 @@ func ProjectCommandMeta(meta tools.ToolMeta, effects toolcontract.CommandEffects
 	return meta
 }
 
-// ProfileScratchWriteAllowed reports whether filter's profile and optional
+// ProfileScratchWriteAllowed reports whether filter's profile and captured
 // coordinator surface admit scratch writes:
-//   - profile+surface command effects must resolve and allow CommandMutation
-//     (restriction, never sufficient alone), AND
+//   - FreezeCommandEffects must succeed (requiring a captured coordinator
+//     surface and never falling back to broader effects on error),
+//   - admitted effects must allow CommandMutation (restriction, never
+//     sufficient alone), AND
 //   - "write" must not be explicitly denied by profile or runtime policy.
 //
 // Fails closed on any lookup error or missing policy boundary.
@@ -73,27 +75,8 @@ func (e *Metadata) ProfileScratchWriteAllowed(ctx context.Context, filter platfo
 	if e.listingProfile != nil {
 		ctx = e.listingProfile(ctx, filter.ProfileID)
 	}
-	var allowed toolcontract.CommandEffects
-	if _, frozen, err := e.FreezeCommandEffects(ctx, filter); err == nil {
-		allowed = frozen
-	} else {
-		source, ok := e.policy.(interface {
-			CommandEffects(context.Context, string) (toolcontract.CommandEffects, error)
-		})
-		if !ok {
-			return false
-		}
-		profileEffects, cErr := source.CommandEffects(ctx, filter.ProfileID)
-		if cErr != nil {
-			return false
-		}
-		restricted, rErr := surfacecatalog.RestrictCommandEffects(profileEffects, filter.SurfaceID)
-		if rErr != nil {
-			return false
-		}
-		allowed = restricted
-	}
-	if !allowed.Allows(commandEffectMutation) {
+	frozenCtx, allowed, err := e.FreezeCommandEffects(ctx, filter)
+	if err != nil || !allowed.Allows(commandEffectMutation) {
 		return false
 	}
 	checker, ok := e.policy.(interface {
@@ -102,7 +85,7 @@ func (e *Metadata) ProfileScratchWriteAllowed(ctx context.Context, filter platfo
 	if !ok {
 		return false
 	}
-	denied, err := checker.ExplicitToolDenied(ctx, filter.ProfileID, "write")
+	denied, err := checker.ExplicitToolDenied(frozenCtx, filter.ProfileID, "write")
 	return err == nil && !denied
 }
 
