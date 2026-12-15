@@ -130,7 +130,7 @@ func TestWholeSetReplayMixedAlternatives(t *testing.T) {
 					HasWorkerCycle:        true,
 					AllWorkersIdle:        true,
 					OverlayPromotePending: true,
-					CompletedScans:        []ScanCompletionFact{{ScanID: "scan-1", Status: "completed"}},
+					CompletedScans:        []ScanDoneFact{{ScanID: "scan-1", Status: "completed"}},
 					ParentGeneration:      genIdle1,
 					HasParentGeneration:   true,
 				}
@@ -141,7 +141,7 @@ func TestWholeSetReplayMixedAlternatives(t *testing.T) {
 					HasWorkerCycle:           true,
 					AllWorkersIdle:           false,
 					OverlayPromotePending:    true,
-					CompletedScans:           []ScanCompletionFact{{ScanID: "scan-1", Status: "completed"}},
+					CompletedScans:           []ScanDoneFact{{ScanID: "scan-1", Status: "completed"}},
 					WholeSetInterruptReason:  wholeSetInterruptDecision,
 					WholeSetInterruptHandles: []string{"worker-ask"},
 					ParentGeneration:         genDecision,
