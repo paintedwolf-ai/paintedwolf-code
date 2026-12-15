@@ -308,7 +308,7 @@ func scanPackPendingMessage(ctx context.Context, timedOut bool) string {
 // A completed pack can contain both useful findings and gaps. Its two
 // drill-downs use different schemas. Only diagnostics accept view=full.
 func (out *ScanPackToolResult) addCoverageRequests(ctx context.Context, full bool) {
-	out.Message = "scan finished with incomplete coverage; review per_scan coverage_status and warning_summary"
+	out.Message = "incomplete coverage: per_scan[].coverage_status, per_scan[].warning_summary"
 	reach := toolreach.FromContext(ctx)
 	var load bool
 	offer := func(key, view string, params map[string]any) {
@@ -325,9 +325,12 @@ func (out *ScanPackToolResult) addCoverageRequests(ctx context.Context, full boo
 		}
 		if out.NextRequests == nil {
 			out.NextRequests = make(map[string]map[string]any)
+			out.Message += "; recall next_requests: "
+		} else {
+			out.Message += ", "
 		}
 		out.NextRequests[key] = call.Args
-		out.Message += "; " + view + " for " + key
+		out.Message += view
 	}
 	if !full {
 		offer("diagnostics", "scan.summary", map[string]any{"scan_ids": out.ScanIDs, "view": "full"})
@@ -336,10 +339,7 @@ func (out *ScanPackToolResult) addCoverageRequests(ctx context.Context, full boo
 		offer("findings", "scan.findings", map[string]any{"scan_ids": out.ScanIDs})
 	}
 	if load {
-		out.Message += "; load recall with " + toolreach.Load("recall").Text()
-	}
-	if len(out.NextRequests) > 0 {
-		out.Message += "; use each next_requests value as recall arguments"
+		out.Message += "; " + toolreach.Load("recall").Text()
 	}
 }
 

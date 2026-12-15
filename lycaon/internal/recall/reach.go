@@ -49,7 +49,7 @@ func answerReach(ctx context.Context, req Request) (*Result, error) {
 	}
 	if want := strings.TrimSpace(req.Window.BodyDigest); want != "" && want != digest {
 		out.Window = &WindowPage{Status: WindowStatusChanged, SessionID: caller.SessionID, Handle: target.handle, BodyDigest: digest, CaptureComplete: complete, CaptureStatus: status, Segments: []WindowSegment{}}
-		out.NextAction = "The reach list advanced. Reopen this handle without the stale window."
+		out.NextAction = `recall(query="` + query + `")`
 		out.Count = Count{Relation: RelationExact}
 		out.Receipt = receiptFor(req, scope, 0, 0, false)
 		return out, nil

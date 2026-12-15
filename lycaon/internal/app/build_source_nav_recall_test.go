@@ -121,10 +121,10 @@ func reachSchemas(t *testing.T) map[string]map[string]any {
 	return map[string]map[string]any{"recall": meta.ArgsSchema}
 }
 
-type reachLookup func(*testing.T, tools.ToolContext, map[string]any, bool) *recall.WindowPage
+type reachLookup func(*testing.T, tools.ToolContext, map[string]any, bool) *recall.Result
 
 func newReachLookup(registry *tools.DefaultRegistry, argsSchema map[string]any) reachLookup {
-	return func(t *testing.T, who tools.ToolContext, args map[string]any, want bool) *recall.WindowPage {
+	return func(t *testing.T, who tools.ToolContext, args map[string]any, want bool) *recall.Result {
 		t.Helper()
 		schema, e := json.Marshal(argsSchema)
 		testutil.FailErr(t, "encode schema", e)
@@ -144,14 +144,14 @@ func newReachLookup(registry *tools.DefaultRegistry, argsSchema map[string]any) 
 		if result.Window == nil {
 			t.Fatalf("missing evidence window: %s", text)
 		}
-		return result.Window
+		return &result
 	}
 
 }
 
 func checkReachGeneration(t *testing.T, view sourcenav.PublishedReach, lookup reachLookup, tc tools.ToolContext, args map[string]any) {
 	t.Helper()
-	first := lookup(t, tc, args, true)
+	first := lookup(t, tc, args, true).Window
 	if first.CaptureComplete || first.NextRequest == nil || first.Segments[0].Lines[1].Text != "screened" {
 		t.Fatalf("unexpected first window: %+v", first)
 	}
@@ -159,21 +159,26 @@ func checkReachGeneration(t *testing.T, view sourcenav.PublishedReach, lookup re
 	testutil.FailErr(t, "marshal continuation", e)
 	var more map[string]any
 	testutil.FailErr(t, "decode continuation", json.Unmarshal(raw, &more))
-	page := lookup(t, tc, more, true)
+	page := lookup(t, tc, more, true).Window
 	if page.BodyDigest != first.BodyDigest || page.Segments[0].StartLine != recall.WindowMaxLines+1 {
 		t.Fatalf("unstable generation: %+v", page)
 	}
-	if view.Advance(t.Context(), strings.Repeat("x", 5000)) || lookup(t, tc, args, true).BodyDigest != first.BodyDigest {
+	if view.Advance(t.Context(), strings.Repeat("x", 5000)) || lookup(t, tc, args, true).Window.BodyDigest != first.BodyDigest {
 		t.Fatal("quota failure displaced retained generation")
 	}
 	if !view.Advance(t.Context(), "state: complete\nlatest\n") {
 		t.Fatal("unable to advance")
 	}
-	stale := lookup(t, tc, more, true)
+	response := lookup(t, tc, more, true)
+	stale := response.Window
 	if stale.Status != recall.WindowStatusChanged || len(stale.Segments) != 0 || stale.BodyDigest == first.BodyDigest {
 		t.Fatalf("mixed generations: %+v", stale)
 	}
-	latest := lookup(t, tc, args, true)
+	query := reachQueryPattern.FindString(response.NextAction)
+	if query != args["query"] || response.NextAction != `recall(query="`+query+`")` {
+		t.Fatalf("restart changed the authorized selector: %q", response.NextAction)
+	}
+	latest := lookup(t, tc, map[string]any{"query": query}, true).Window
 	if latest.Status != recall.WindowStatusOK || !latest.CaptureComplete || latest.Segments[0].Lines[1].Text != "latest" {
 		t.Fatalf("unexpected latest window: %+v", latest)
 	}
@@ -209,7 +214,7 @@ func TestDualReachDeliveryAndRecall(t *testing.T) {
 	testutil.FailErr(t, "register", native.RegisterRecallTool(registry, recall.NewService(f.Database, t.TempDir())))
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: proj.ID}, Host: tools.InvocationHost{SessionOutputViews: manager, SessionOutputDir: f.OutputDir}, Turn: tools.InvocationTurn{TurnOfferedToolNames: []string{"recall"}, TurnOfferedToolSchemas: schemas, TurnRootCountKnown: true, TurnRootCount: 1}}
 	lookup := newReachLookup(registry, schemas["recall"])
-	page := lookup(t, tc, map[string]any{"query": query}, true)
+	page := lookup(t, tc, map[string]any{"query": query}, true).Window
 	if len(page.Segments) == 0 || len(page.Segments[0].Lines) == 0 {
 		t.Fatal("no evidence delivered")
 	}
