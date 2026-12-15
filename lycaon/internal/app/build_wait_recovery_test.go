@@ -10,12 +10,14 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/app/interactions"
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/execution"
@@ -254,5 +256,100 @@ func TestWireWaitRecoveryLiveOutputViewsLeavesReclaimedAndUnassignedAbsentWhileR
 	testutil.FailErr(t, "decode reconciled status.json", json.Unmarshal(raw, &reconciled))
 	if reconciled.State != "ended" || reconciled.Running || !reconciled.Interrupted || reconciled.TerminationReason != "interrupted_by_restart" {
 		t.Fatalf("reconciled status = %+v, want ended/interrupted_by_restart", reconciled)
+	}
+}
+
+func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
+	database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "sink.db"))
+	testdbseed.InsertProject(t, database, "proj-sink")
+	testdbseed.InsertSession(t, database, "sess-sink", "proj-sink")
+
+	stateRoot := t.TempDir()
+	folders := scratch.New(stateRoot)
+	folders.BindNames(recoveryTestNames{
+		bySession: map[string]string{"sess-sink": "work-sink"},
+		byName:    map[string]string{"work-sink": "sess-sink"},
+	})
+	lifetime := &execution.Lifetime{}
+	lifetime.SetScratch(folders)
+
+	procs := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	reg := bootrecovery.New()
+	b := &serveBuilder{
+		startup:      startupBootstrap{ctx: t.Context(), recovery: reg},
+		storage:      persistence.Runtime{Database: database, Directory: stateRoot, Sessions: sessionstore.NewSQL(database)},
+		sessions:     &sessions.Runtime{Manager: &session.Host{Runner: &turnexecution.Service{Execution: lifetime}}},
+		interactions: interactions.Runtime{Processes: procs},
+	}
+	testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
+
+	// Nil-safe sink controls.
+	var nilSink *appLiveOutputSink
+	if dir, ok := nilSink.SessionOutputDir("sess-sink"); ok || dir != "" {
+		t.Fatalf("nil sink SessionOutputDir = (%q, %v), want empty/false", dir, ok)
+	}
+	if err := nilSink.RetainEndedFiles(t.Context(), bgprocess.LiveEndedRetention{}); err != nil {
+		t.Fatalf("nil sink RetainEndedFiles = %v, want nil", err)
+	}
+	if got := nilSink.MaxSessionBytes(); got != outputviews.DefaultMaxSessionOutputBytes {
+		t.Fatalf("nil sink MaxSessionBytes = %d, want %d", got, outputviews.DefaultMaxSessionOutputBytes)
+	}
+
+	// Wired sink resolves the session output directory, respects configured budget,
+	// and forwards ended live output retention to outputviews.
+	const customBudget = 64 * 1024
+	views := outputviews.New(database, stateRoot, customBudget)
+	sink := &appLiveOutputSink{builder: b, outputViews: views}
+	if got := sink.MaxSessionBytes(); got != customBudget {
+		t.Fatalf("wired sink MaxSessionBytes = %d, want %d", got, customBudget)
+	}
+	if dir, ok := sink.SessionOutputDir("sess-missing"); ok || dir != "" {
+		t.Fatalf("unknown session SessionOutputDir = (%q, %v), want empty/false", dir, ok)
+	}
+	outDir, ok := sink.SessionOutputDir("sess-sink")
+	wantDir := filepath.Join(stateRoot, enginepaths.SessionOutputDirName, "work-sink")
+	if !ok || outDir != wantDir {
+		t.Fatalf("wired sink SessionOutputDir = (%q, %v), want (%q, true)", outDir, ok, wantDir)
+	}
+
+	jobDir := filepath.Join(outDir, scratch.JobOutputsSubdir, "job-retain")
+	testutil.FailErr(t, "mkdir job dir", os.MkdirAll(jobDir, 0700))
+	logPath := filepath.Join(jobDir, "stdout.log")
+	testutil.FailErr(t, "write stdout.log", os.WriteFile(logPath, []byte("retained-output-line\n"), 0600))
+	testutil.FailErr(t, "RetainEndedFiles", sink.RetainEndedFiles(t.Context(), bgprocess.LiveEndedRetention{
+		SessionID: "sess-sink",
+		ProjectID: "proj-sink",
+		Subdir:    scratch.JobOutputsSubdir,
+		HostID:    "job-retain",
+		ToolName:  "command",
+		ToolCall:  "call-retain",
+		OutputDir: jobDir,
+		Files: []bgprocess.LiveEndedFile{
+			{
+				Leaf:           "stdout.log",
+				Representation: "text",
+				Content:        []byte("retained-output-line\n"),
+				Complete:       true,
+			},
+		},
+	}))
+
+	// programOutputDirectory and listSessionIDs fail closed on missing dependencies.
+	if _, err := (&serveBuilder{}).programOutputDirectory(t.Context(), "sess-sink"); err == nil {
+		t.Fatal("expected error when session store is unavailable")
+	}
+	noExecBuilder := &serveBuilder{
+		storage: persistence.Runtime{Database: database, Directory: stateRoot, Sessions: sessionstore.NewSQL(database)},
+	}
+	if _, err := noExecBuilder.programOutputDirectory(t.Context(), "sess-sink"); err == nil {
+		t.Fatal("expected error when session execution manager is unavailable")
+	}
+	if ids, err := (&serveBuilder{}).listSessionIDs(t.Context()); err != nil || len(ids) != 0 {
+		t.Fatalf("nil-db listSessionIDs = (%v, %v), want empty/nil", ids, err)
+	}
+	closedDB := testdbfixture.Open(t, filepath.Join(t.TempDir(), "closed.db"))
+	testutil.FailErr(t, "close db", closedDB.Close())
+	if _, err := (&serveBuilder{storage: persistence.Runtime{Database: closedDB}}).listSessionIDs(t.Context()); err == nil {
+		t.Fatal("expected error listing sessions from closed database")
 	}
 }
