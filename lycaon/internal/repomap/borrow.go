@@ -96,20 +96,26 @@ func BorrowFacts(ctx context.Context, entry grammars.LangEntry, src []byte, scop
 	if failure := tsparse.CancellationFailure(ctx, entry.Name, len(src)); failure != nil {
 		return failure
 	}
-	slot := defaultTaggerCache.slot(entry)
-	if failure := slot.failure(entry.Name, len(src)); failure != nil {
-		return failure
-	}
 	if group, _ := ctx.Value(analysisKey{}).(*analysisScope); group != nil {
+		slot := defaultTaggerCache.slot(entry)
+		if failure := slot.failure(entry.Name, len(src)); failure != nil {
+			return failure
+		}
 		return group.borrow(ctx, entry, src, slot, scope, visit)
 	}
-	tree, err := tsparse.Parse(ctx, slot.language, src, tsparse.Analysis)
+	tree, err := tsparse.Parse(ctx, entry.Language(), src, tsparse.Analysis)
 	if err != nil {
 		return err
 	}
 	defer tree.Release()
-	w := borrowWork{tree: tree}
-	return w.consume(ctx, entry.Name, slot, scope, visit)
+	facts, err := AnalyzeTree(ctx, entry, tree, scope)
+	if err != nil {
+		return err
+	}
+	if err := visit(tree, facts); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 func (s *analysisScope) borrow(ctx context.Context, entry grammars.LangEntry, src []byte, slot *taggerSlot, scope FactScope, visit func(*gotreesitter.Tree, TreeFacts) error) error {
@@ -248,11 +254,7 @@ func (w *borrowWork) consume(ctx context.Context, name string, slot *taggerSlot,
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	result := *selected
-	if w.done != nil {
-		result = selected.clone()
-	}
-	if err := visit(w.tree, result); err != nil {
+	if err := visit(w.tree, selected.clone()); err != nil {
 		return err
 	}
 	return ctx.Err()
