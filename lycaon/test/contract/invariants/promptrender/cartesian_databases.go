@@ -61,6 +61,8 @@ func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save b
 				wantCompact = prompts.CompactHints{Callers: true, Coverage: true}
 			case prompts.DatabaseNoCoverage:
 				wantCompact = prompts.CompactHints{Callers: true, Schema: true}
+			case prompts.DatabaseWithScope:
+				wantCompact = prompts.CompactHints{Callers: true, Schema: true, Coverage: true, Ranking: true, Scope: true}
 			case prompts.DatabaseWithExample:
 				wantCompact = prompts.CompactHints{Callers: true, Schema: true, Coverage: true, Ranking: true}
 			case prompts.DatabaseDirect:
@@ -175,7 +177,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					first = first && !shown
 				}
 				taught := !first && worked
-				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample)
+				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample || arm == prompts.DatabaseWithScope)
 				if err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list, query); err != nil {
 					return fmt.Errorf("database commands %s axis %d arm %s: %w", label, axis, arm, err)
 				}
