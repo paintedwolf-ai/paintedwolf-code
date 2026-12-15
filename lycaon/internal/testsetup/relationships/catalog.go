@@ -46,7 +46,7 @@ func Stage(t *testing.T, owner string) *extpacks.EffectiveCatalog {
 		}
 		configtest.Overlay(t, map[config.Rel]string{entry: body, dir.Join(Reference): Fixture(t, "callers.md")})
 	}
-	packs, err := extpacks.DiscoverStockContent()
+	catalog, err := extpacks.ResolveStockCatalog(t.Context(), nil)
 	testutil.FailErr(t, "inventory study pack", err)
-	return extpacks.Resolve(t.Context(), extpacks.ResolveInput{Packs: packs, Desired: extpacks.EmptyDesired()})
+	return catalog
 }
