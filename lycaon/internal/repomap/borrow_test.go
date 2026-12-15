@@ -162,3 +162,95 @@ func TestScopeRejectsOvercommitAndSupportsReentry(t *testing.T) {
 		requireDrained(t, ctx, maxAnalysisFiles+2)
 	})
 }
+
+func TestParseFailureIsOwnedPerReader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var parses atomic.Int32
+		ctx := WithAnalysisScope(tsparse.WithParseObserver(t.Context(), func(*gotreesitter.Language, []byte) {
+			parses.Add(1)
+			<-release
+			panic("injected parser fault")
+		}), "v1")
+		e := *grammars.DetectLanguageByName("go")
+		var results [2]error
+		for i := range results {
+			go func() {
+				results[i] = BorrowFacts(ctx, e, []byte("package p"), DefinitionFacts, func(*gotreesitter.Tree, TreeFacts) error { return errors.New("unexpected visitor") })
+			}()
+		}
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		var a, b *tsparse.Failure
+		if parses.Load() != 1 || !errors.As(results[0], &a) || !errors.As(results[1], &b) || a == b || a.Reason != "panic" || b.Reason != a.Reason {
+			t.Fatalf("shared mutable parse failure or unexpected result: %v", results)
+		}
+		requireDrained(t, ctx, 0)
+	})
+}
+
+func TestEmbeddedFailureIsNotAnEmptyCapture(t *testing.T) {
+	entry := *grammars.DetectLanguageByName("html")
+	src := []byte(strings.Repeat("<script></script>", maxEmbeddedElements+1) + "<script>emit()</script>")
+	var regions atomic.Int32
+	ctx := WithAnalysisScope(tsparse.WithParseObserver(t.Context(), func(lang *gotreesitter.Language, _ []byte) {
+		if lang != entry.Language() {
+			regions.Add(1)
+			panic("fault in nested grammar")
+		}
+	}), "v1")
+	out := TagsFromBytes(ctx, "child.html", src)
+	if out.Failure == nil || out.Failure.Reason != "panic" || len(out.Units) != 0 || regions.Load() != 1 {
+		t.Fatalf("lost region failure: %+v, parses=%d", out, regions.Load())
+	}
+	requireDrained(t, ctx, 1)
+}
+
+func TestBorrowPanicAndSizeLimitRelease(t *testing.T) {
+	ctx := WithAnalysisScope(t.Context(), "v1")
+	entry := *grammars.DetectLanguageByName("go")
+	for i, body := range [][]byte{make([]byte, maxAnalysisBytes+1), []byte("package p")} {
+		err := BorrowFacts(ctx, entry, body, DefinitionFacts, func(*gotreesitter.Tree, TreeFacts) error { panic("projection failed") })
+		var failure *tsparse.Failure
+		if !errors.As(err, &failure) || i == 0 && !failure.Incomplete() || i == 1 && failure.Reason != "panic" {
+			t.Fatalf("borrow failure %d: %v", i, err)
+		}
+		requireDrained(t, ctx, i)
+	}
+}
+
+func TestAttachRequiresMatchingLiveScope(t *testing.T) {
+	type reservation struct{}
+	child, cancel := context.WithCancel(context.WithValue(t.Context(), reservation{}, 1))
+	parent, revoke := context.WithCancel(t.Context())
+	defer cancel()
+	defer revoke()
+	owner := WithAnalysisScope(parent, "root-a.revision")
+	for _, token := range []string{"", "root-b.revision", "root-a.old"} {
+		if _, err := AttachAnalysisScope(child, owner, token); err == nil {
+			t.Fatalf("accepted different authority %q", token)
+		}
+	}
+	attached, err := AttachAnalysisScope(child, owner, "root-a.revision")
+	testutil.FailErr(t, "attach matching scope", err)
+	if !WithinAnalysisScope(attached) || attached.Value(reservation{}) != 1 || WithinAnalysisScope(child) {
+		t.Fatal("scope attachment changed origin or dropped caller state")
+	}
+	cancel()
+	out := TagsFromBytes(attached, "p.go", []byte("package p"))
+	if out.Failure == nil || !errors.Is(out.Failure, context.Canceled) || owner.Err() != nil {
+		t.Fatalf("child cancellation leaked: %+v", out)
+	}
+	late, err := AttachAnalysisScope(t.Context(), owner, "root-a.revision")
+	testutil.FailErr(t, "attach live caller", err)
+	revoke()
+	out = TagsFromBytes(late, "p.go", []byte("package p"))
+	if out.Failure == nil || !errors.Is(out.Failure, context.Canceled) {
+		t.Fatalf("released authority still admitted work: %+v", out)
+	}
+	if _, err = AttachAnalysisScope(t.Context(), owner, "root-a.revision"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("reattached to released authority: %v", err)
+	}
+	requireDrained(t, owner, 0)
+}

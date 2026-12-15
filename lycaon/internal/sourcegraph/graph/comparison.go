@@ -40,14 +40,7 @@ func (s *Source) compare(ctx context.Context, out rows) error {
 		}
 	}()
 	base := NewSourceWithBudget(s.cache, view, s.parser, s.transient)
-	baseCtx := ctx
-	// History is independently authorized even when content digests match.
-	if scoped, ok := s.parser.(interface {
-		FreshScope(context.Context) context.Context
-	}); ok {
-		baseCtx = scoped.FreshScope(ctx)
-	}
-	snapshot, err := base.Load(baseCtx, []string{"calls", "returns"})
+	snapshot, err := base.Load(s.freshScope(ctx), []string{"calls", "returns"})
 	if err != nil {
 		_ = base.Close()
 		return err
@@ -284,4 +277,15 @@ func change(out rows, old, new binding, kind, state string) {
 		id = fingerprint(id, old.id())
 	}
 	out.add("changes", id, kind, name, newPath, newLine, oldID, newID, oldName, oldPath, oldLine, state)
+}
+
+// History and private preview overlays are different generations even when
+// individual file digests match. They cannot inherit a pending live parse.
+func (s *Source) freshScope(ctx context.Context) context.Context {
+	if scoped, ok := s.parser.(interface {
+		FreshScope(context.Context) context.Context
+	}); ok {
+		return scoped.FreshScope(ctx)
+	}
+	return ctx
 }

@@ -63,7 +63,7 @@ func PersonDatabaseReviews(ctx context.Context, tc tools.ToolContext, entry work
 	if revisions.Memory == nil || revisions.Boundary == nil || snapshot == "" || tc.Source.AskMode || tc.Source.ReadOnly {
 		return nil, workspace.ErrUnavailable
 	}
-	broker, err := databaseBroker(tc, revisions.Boundary, nil, revisions.Memory, tc.Host.Databases, sourceparse.New(), projectpaths.DatabaseBudget{Memory: revisions.Memory}, snapshot, false)
+	broker, err := databaseBroker(ctx, tc, revisions.Boundary, nil, revisions.Memory, tc.Host.Databases, sourceparse.New(), projectpaths.DatabaseBudget{Memory: revisions.Memory}, snapshot, false)
 	if err != nil {
 		return nil, err
 	}

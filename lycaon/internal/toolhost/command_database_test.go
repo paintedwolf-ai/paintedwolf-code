@@ -6,17 +6,29 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/repomap"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
+	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/tsparse"
+	ts "github.com/odvcencio/gotreesitter"
 )
 
 type databaseRegistry struct{ workspace.Inventory }
@@ -178,4 +190,116 @@ SQL
 		t.Fatal("ordinary database changed", err)
 	}
 	t.Logf("project=root.db owner=external executions=%d stdout=%q before=%x after=%x", launches, stdout, sha256.Sum256(original), sha256.Sum256(data))
+}
+
+type databaseCohortView struct {
+	id  graph.Identity
+	src []byte
+}
+
+func (v databaseCohortView) Identity() graph.Identity { return v.id }
+func (v databaseCohortView) Files(context.Context) ([]graph.File, error) {
+	return []graph.File{{Path: "sample.go", Lang: "go", Size: int64(len(v.src)), Digest: fmt.Sprintf("%x", sha256.Sum256(v.src))}}, nil
+}
+func (v databaseCohortView) Read(context.Context, graph.File) ([]byte, error) { return v.src, nil }
+func (v databaseCohortView) Validate(ctx context.Context) error               { return ctx.Err() }
+
+// A cold command, tag lookup and CT navigation capture must all consume one
+// live tree. Vary the first acquirer; sharing definitions alone isn't enough.
+func TestDatabaseAnalysisCohort(t *testing.T) {
+	for _, leader := range []string{"sql", "structure", "tags"} {
+		t.Run(leader, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "sample", Session: "chat", Actor: "coordinator"}, Roots: []workspace.Root{{ID: "r1", Label: "sample", Visible: true, Authority: "v1"}, {ID: "r2", Label: "sibling", Visible: true, Authority: "v1"}}}}
+				dir := t.TempDir()
+				d := workspace.NewDirectory(filepath.Join(dir, "private"), nil)
+				t.Cleanup(func() { testutil.FailErr(t, "directory", d.Close()) })
+				frame, err := d.Capture(ctx, reg, reg.Scope)
+				testutil.FailErr(t, "capture", err)
+				entry := frame.Entries()[0]
+				parser := sourceparse.New()
+				cache := graph.NewCacheWithBudget(nil)
+				t.Cleanup(func() { testutil.FailErr(t, "cache", cache.Close()) })
+				limits, err := toolcontract.CatalogProgramMemoryLimits()
+				testutil.FailErr(t, "limits", err)
+				memory, err := toolcontract.NewProgramMemory(limits)
+				testutil.FailErr(t, "memory", err)
+				budget := projectpaths.DatabaseBudget{Memory: memory}
+				id := graph.Identity{RootID: entry.Key, Label: "sample", SnapshotID: "rev", Visibility: "view"}
+				src := []byte("package p\nfunc Run() { next() }\n")
+				release := make(chan struct{})
+				var parses atomic.Int32
+				parent := tsparse.WithParseObserver(ctx, func(*ts.Language, []byte) { parses.Add(1); <-release })
+				attach := databaseAnalysis(parent, parser, frame)
+				broker, err := frame.StoredBroker(dir, false, func(_ context.Context, key, _ string) (relation.Source, io.Closer, error) {
+					leaseID := id
+					leaseID.RootID = key
+					source := graph.NewScopedSource(cache, databaseCohortView{leaseID, src}, parser, budget, attach)
+					return source, source, nil
+				})
+				testutil.FailErr(t, "broker", err)
+				acquire := func(e workspace.Entry) context.Context {
+					lease, err := broker.Open(ctx, filepath.Join(dir, e.Name), true)
+					testutil.FailErr(t, "open reader", err)
+					t.Cleanup(func() { testutil.FailErr(t, "close reader", lease.Close()) })
+					testutil.FailErr(t, "authorize reader", lease.Validate(ctx))
+					caller := id
+					caller.RootID = lease.RootID
+					shared, err := attach(ctx, caller)
+					testutil.FailErr(t, "join reader", err)
+					return shared
+				}
+				structureContext := acquire(entry)
+				tagContext := acquire(entry)
+				peerContext := acquire(frame.Entries()[1])
+				for _, changed := range []string{"root", "revision", "visibility"} {
+					other := id
+					switch changed {
+					case "root":
+						other.RootID += "2"
+					case "revision":
+						other.SnapshotID += "2"
+					case "visibility":
+						other.Visibility += "2"
+					}
+					if _, err := attach(ctx, other); err == nil {
+						t.Fatalf("accepted changed %s", changed)
+					}
+				}
+				var output bytes.Buffer
+				var result shell.Result
+				var sqlErr, tagErr error
+				var structure repomap.FileTagOutcome
+				var defs []repomap.DefinitionSpan
+				jobs := map[string]func(){
+					"sql": func() {
+						result, sqlErr = shell.Run(ctx, shell.Invocation{Args: []string{filepath.Join(dir, entry.Name), "SELECT name FROM definitions WHERE name='Run'"}, Stdout: &output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: "one"})
+					},
+					"structure": func() { structure = repomap.TagsFromBytes(structureContext, "sample.go", src) },
+					"tags":      func() { defs, _, _, tagErr = repomap.DefinitionSpans(tagContext, "go", "sample.go", src) },
+				}
+				go jobs[leader]()
+				synctest.Wait()
+				first := parses.Load()
+				delete(jobs, leader)
+				for _, run := range jobs {
+					go run()
+				}
+				synctest.Wait()
+				joined := parses.Load()
+				var peer repomap.FileTagOutcome
+				go func() { peer = repomap.TagsFromBytes(peerContext, "sample.go", src) }()
+				synctest.Wait()
+				close(release)
+				synctest.Wait()
+				testutil.FailErr(t, "sql", sqlErr)
+				testutil.FailErr(t, "tags", tagErr)
+				if result.Status != 0 || output.String() != "Run\n" || first != 1 || joined != 1 || parses.Load() != 2 || len(peer.Calls) != 1 || len(defs) != 1 || defs[0].Name != "Run" ||
+					len(structure.Calls) != 1 || structure.Calls[0].Name != "next" || len(structure.Units) == 0 || len(structure.Callables) == 0 {
+					t.Fatalf("parses=%d then %d then %d, SQL %d %q defs=%v facts=%+v", first, joined, parses.Load(), result.Status, &output, defs, structure)
+				}
+			})
+		})
+	}
 }

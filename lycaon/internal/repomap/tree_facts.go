@@ -95,8 +95,8 @@ func (facts TreeFacts) navigation(ctx context.Context, name string, tree *gotree
 		facts.Calls = callReferences(name, lang, tree, src, facts.Tags, facts.Definitions)
 		var embedded embeddedAnalysis
 		facts.Units, embedded = extractStructuralUnits(ctx, name, lang, tree, src, facts.Definitions)
-		if embedded.exhausted {
-			return TreeFacts{}, &tsparse.Failure{Reason: string(gotreesitter.ParseStopIterationLimit), Language: name, SourceBytes: len(src), Detail: "embedded analysis limit"}
+		if embedded.failure != nil {
+			return TreeFacts{}, embedded.failure
 		}
 		if ctx.Err() == nil {
 			facts.Callables = extractCallableFacts(name, lang, tree, src, facts.Definitions)

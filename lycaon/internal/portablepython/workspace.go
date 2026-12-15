@@ -14,7 +14,6 @@ type Databases struct {
 	Roots    map[string]string
 	Broker   shell.Broker
 	Budget   relation.Budget
-	Scope    func(context.Context) context.Context
 	Validate func(context.Context) error
 }
 

@@ -66,7 +66,7 @@ func (p *deviceProbe) Open(ctx context.Context, path string, ro bool) (*shell.Le
 func newDeviceProbe(t *testing.T) (*workspaceDevice, *deviceProbe) {
 	t.Helper()
 	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
-	s := newWorkspaceSession(t.Context(), Databases{Order: []string{"src"}, Roots: map[string]string{"src": "private"}, Broker: p, Budget: p, Scope: context.WithoutCancel, Validate: func(ctx context.Context) error { return ctx.Err() }}, pythonruntime.NewStopLatch(nil), p)
+	s := newWorkspaceSession(t.Context(), Databases{Order: []string{"src"}, Roots: map[string]string{"src": "private"}, Broker: p, Budget: p, Validate: func(ctx context.Context) error { return ctx.Err() }}, pythonruntime.NewStopLatch(nil), p)
 	d := &workspaceDevice{session: s}
 	t.Cleanup(func() {
 		_ = d.close()
