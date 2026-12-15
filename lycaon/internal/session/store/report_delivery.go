@@ -10,13 +10,16 @@ import (
 )
 
 // CommitReportIdle fences the eligibility read against concurrent session changes.
-func CommitReportIdle(ctx context.Context, sessions SessionRepository, sessionID, runID string, guard PromotionVersionGuard, eligible func([]api.Message) (bool, error)) (bool, error) {
+func CommitReportIdle(ctx context.Context, sessions SessionRepository, sessionID, runID string, guard PromotionVersionGuard, eligible func([]api.Message, string) (bool, error)) (bool, error) {
 	q := db.New(sessions.DB())
-	run, err := reportRun(ctx, q, sessionID)
+	run, err := q.ActiveWorkflowRunBySession(ctx, guard.ProgressRootID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	if run.ID != runID || (runID != "" && run.Status != string(api.WorkflowRunStatusRunning)) {
+	if run.ID != runID || run.Status != string(api.WorkflowRunStatusRunning) {
 		return false, nil
 	}
 	seq, err := q.GetSessionTranscriptSeq(ctx, sessionID)
@@ -27,7 +30,7 @@ func CommitReportIdle(ctx context.Context, sessions SessionRepository, sessionID
 	if err != nil {
 		return false, err
 	}
-	ok, err := eligible(history)
+	ok, err := eligible(history, run.CurrentPhase)
 	if err != nil || !ok {
 		return false, err
 	}
@@ -39,7 +42,10 @@ func CommitReportIdle(ctx context.Context, sessions SessionRepository, sessionID
 		}
 	}, func(tx *sql.Tx) error {
 		qtx := q.WithTx(tx)
-		current, err := reportRun(ctx, qtx, sessionID)
+		current, err := qtx.ActiveWorkflowRunBySession(ctx, guard.ProgressRootID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrStalePromotionVersion
+		}
 		if err != nil {
 			return err
 		}
@@ -47,7 +53,8 @@ func CommitReportIdle(ctx context.Context, sessions SessionRepository, sessionID
 		if err != nil {
 			return err
 		}
-		if !busy || current.ID != run.ID || current.Status != run.Status || current.Revision != run.Revision || latest != seq {
+		if !busy || current.ID != run.ID || current.Status != run.Status || current.Revision != run.Revision ||
+			current.CurrentPhase != run.CurrentPhase || latest != seq {
 			return ErrStalePromotionVersion
 		}
 		return verifyPromotionVersionsTx(ctx, qtx, sessionID, guard)
@@ -56,12 +63,4 @@ func CommitReportIdle(ctx context.Context, sessions SessionRepository, sessionID
 		return false, nil
 	}
 	return err == nil, err
-}
-
-func reportRun(ctx context.Context, q *db.Queries, sessionID string) (db.WorkflowRuns, error) {
-	run, err := q.ActiveWorkflowRunBySession(ctx, sessionID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return db.WorkflowRuns{}, nil
-	}
-	return run, err
 }

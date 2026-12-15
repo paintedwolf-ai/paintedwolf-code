@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -36,7 +37,7 @@ func requireFailedReportQuiescence(t *testing.T, h *Harness, sess *api.Session, 
 	}
 
 	var userCalls, hostCalls int
-	var surface string
+	var requestSurface string
 	for _, req := range script.snapshotRequests() {
 		if req.Composition != modelcall.CompositionConversation || req.Debug.SessionID != sess.ID {
 			continue
@@ -45,7 +46,7 @@ func requireFailedReportQuiescence(t *testing.T, h *Harness, sess *api.Session, 
 			hostCalls++
 		} else {
 			userCalls++
-			surface = req.Debug.Surface
+			requestSurface = req.Debug.Surface
 		}
 	}
 	msgs, err := h.Store.Transcript.GetMessages(ctx, sess.ID)
@@ -58,12 +59,12 @@ func requireFailedReportQuiescence(t *testing.T, h *Harness, sess *api.Session, 
 		case api.MessageKindCompletionReport:
 			reports++
 			meta := msg.CompletionReport
-			if meta == nil || len(meta.Defects) > 0 || msg.Grounding == nil || !msg.Grounding.Traced {
+			if msg.DraftStatus != api.DraftStatusCommitted || meta == nil || len(meta.Defects) > 0 || msg.Grounding == nil || !msg.Grounding.Traced {
 				t.Error("expected an accepted grounded report")
 				continue
 			}
-			if meta.SurfaceID != surface || meta.Phase != run.CurrentPhase || msg.WorkflowRunID != run.ID {
-				t.Errorf("report binding = %s/%s, want %s/%s on the active run", meta.SurfaceID, meta.Phase, surface, run.CurrentPhase)
+			if meta.SurfaceID != requestSurface || meta.Phase != run.CurrentPhase || msg.WorkflowRunID != run.ID {
+				t.Errorf("report binding = %s/%s, want %s/%s on the active run", meta.SurfaceID, meta.Phase, requestSurface, run.CurrentPhase)
 			}
 			if meta.VerificationSummary == nil || meta.VerificationSummary.RequestedCheck == nil || meta.VerificationSummary.RequestedCheck.Decision != "failed" {
 				t.Error("report did not preserve the failed verification")
@@ -71,7 +72,7 @@ func requireFailedReportQuiescence(t *testing.T, h *Harness, sess *api.Session, 
 		}
 	}
 	t.Logf("workflow phase=%s batch=%s user calls=%d host calls=%d reports=%d wakes=%d", run.CurrentPhase, state.BatchPhase, userCalls, hostCalls, reports, wakes)
-	if surface != "implement_investigate" || userCalls != len(script.steps) || hostCalls != 0 || reports != 1 || wakes != 0 {
+	if !surface.SurfaceDeliversReport(requestSurface) || userCalls != len(script.steps) || hostCalls != 0 || reports != 1 || wakes != 0 {
 		t.Error("expected one final delivery without another turn for the unchanged failed objective")
 	}
 }
