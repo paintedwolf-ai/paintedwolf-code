@@ -123,7 +123,8 @@ func runCI06GenuineLossControl(t *testing.T) {
 	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
 
 	files := credentialFilesFixture(t)
-	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
+	attachedRoot := attachCredentialRoot(t, files)
+	root := gitrepo.CanonicalDir(attachedRoot)
 	buildEightDirFixture(t, root)
 
 	var lossEpoch, incarnation atomic.Uint64
@@ -243,7 +244,8 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	t.Cleanup(unregWT)
 
 	files := credentialFilesFixture(t)
-	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
+	attachedRoot := attachCredentialRoot(t, files)
+	root := gitrepo.CanonicalDir(attachedRoot)
 	buildEightDirFixture(t, root)
 	files.startCredentialIndex()
 	// Register closeCredentialIndex BEFORE releaseCred so LIFO t.Cleanup always
@@ -258,7 +260,7 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	initCtx, initCancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer initCancel()
 	testutil.FailErr(t, "initial cold await", awaitCredentials(initCtx, files))
-	testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
+	testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(attachedRoot).Complete })
 
 	// 1. Write pre-cut value and prove it was ACTUALLY observed into harvest
 	// before rotating so the first read cannot accidentally satisfy the rotation check.
@@ -362,7 +364,12 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 
 	releaseCred()
 	awaitClosedBounded(t, "credential notify finished", credNotifyDone, 5*time.Second)
-	testutil.FailErr(t, "screened send after single-stream delay release", testutil.Receive(t, "screened send completion", sendDone))
+	select {
+	case err := <-sendDone:
+		testutil.FailErr(t, "screened send after single-stream delay release", err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("screened send did not complete within 15s after single-stream delay release")
+	}
 	if coordCount.Load() != 1 {
 		t.Fatalf("HTTP count after release = %d, want 1", coordCount.Load())
 	}
