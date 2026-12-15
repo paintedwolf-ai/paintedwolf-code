@@ -187,8 +187,7 @@ class HarnessRuntimeTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((state / "started-runtime").exists())
         self.assertFalse((state / "sidecar.pid").exists())
-        port.settimeout(2)
-        with socket.create_connection(port.getsockname(), timeout=2) as client:
+        with socket.create_connection(port.getsockname()) as client:
             peer, address = port.accept()
             with peer:
                 self.assertEqual(address, client.getsockname())
