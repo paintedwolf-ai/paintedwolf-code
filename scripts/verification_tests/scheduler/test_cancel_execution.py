@@ -18,6 +18,7 @@ from unittest.mock import patch
 import verification_cancel as cancel
 import verification_lifecycle.custody as custody
 from verification_state import read_state
+from verification_tests import support
 
 SCRIPT = Path(__file__).resolve().parents[2].joinpath("test-execution.py")
 spec = importlib.util.spec_from_file_location("test_execution", SCRIPT)
@@ -169,21 +170,11 @@ class LifecycleTests(unittest.TestCase):
                                     "--", sys.executable, "-c", body], env=self.env,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-        def cleanup():
-            if process.poll() is None:
-                process.terminate()
-            try:
-                process.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.communicate()
-
-        self.addCleanup(cleanup)
+        self.addCleanup(support.reap_process, process)
         return process
 
-    def await_state(self, predicate):
-        while not predicate():
-            time.sleep(0.01)
+    def await_state(self, predicate, *, processes=()):
+        support.await_state(self, predicate, processes=processes, describe=lambda: json.dumps(self.queue.status()))
 
     def invoke(self, *arguments):
         return subprocess.run([sys.executable, str(SCRIPT), "cancel", "--", *arguments],
@@ -192,7 +183,7 @@ class LifecycleTests(unittest.TestCase):
     def test_a_waiting_request_is_withdrawn_and_the_queue_moves_on(self):
         self.queue.pause("cancel fixture")
         waiting = self.start("withdrawn", "raise AssertionError('must not run')")
-        self.await_state(lambda: len(self.queue.status()["runs"]) == 1)
+        self.await_state(lambda: len(self.queue.status()["runs"]) == 1, processes=(waiting,))
         ticket = self.queue.status()["runs"][0]["ticket"]
         result = self.invoke(ticket, "--reason", "superseded by a later edit")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -214,7 +205,7 @@ class LifecycleTests(unittest.TestCase):
                              "import time; from pathlib import Path\n"
                              f"Path({str(ready)!r}).touch()\n"
                              "while True: time.sleep(.01)")
-        self.await_state(ready.exists)
+        self.await_state(ready.exists, processes=(running,))
         ticket = self.queue.status()["runs"][0]["ticket"]
         refused = self.invoke(ticket, "--reason", "changed my mind")
         self.assertEqual(refused.returncode, 2)
@@ -240,7 +231,7 @@ class LifecycleTests(unittest.TestCase):
                              "                           pass_fds=(descriptor,), start_new_session=True)\n"
                              f"Path({str(ready)!r}).write_text(f'{{os.getpid()}} {{escapee.pid}}')\n"
                              "while True: time.sleep(.01)")
-        self.await_state(lambda: ready.exists() and len(ready.read_text().split()) == 2)
+        self.await_state(lambda: ready.exists() and len(ready.read_text().split()) == 2, processes=(running,))
         child, orphan = map(int, ready.read_text().split())
 
         def stop_orphan():
@@ -297,7 +288,7 @@ class LifecycleTests(unittest.TestCase):
                              "                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
                              "while True: time.sleep(.01)")
         self.addCleanup(stop.touch)
-        self.await_state(ready.exists)
+        self.await_state(ready.exists, processes=(running,))
         observed = json.loads(ready.read_text())
         pins = []
         def settle_descendants():
