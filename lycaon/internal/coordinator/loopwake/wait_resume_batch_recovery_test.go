@@ -244,6 +244,11 @@ func TestAllWorkersIdleBatchResumeRealPolicyRecoveryControls(t *testing.T) {
 		}
 	})
 
+	checkPostTurnDrain(t, settledHistory)
+}
+
+func checkPostTurnDrain(t *testing.T, settledHistory []api.Message) {
+	t.Helper()
 	for _, tc := range []struct {
 		name         string
 		workflow     StubLoopWF

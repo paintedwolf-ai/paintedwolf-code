@@ -71,6 +71,8 @@ func OpenWorkerEnvelopeSince(history []api.Message, sinceIdx int) bool {
 		switch api.WorkerSummaryStatus(entry.env.State) {
 		case api.WorkerSummaryStatusOpen, api.WorkerSummaryStatusNeedsDecision, api.WorkerSummaryStatusHeld:
 			return true
+		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusFailed, api.WorkerSummaryStatusCanceled:
+			continue
 		}
 	}
 	return false
