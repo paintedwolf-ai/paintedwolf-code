@@ -462,7 +462,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	testutil.FailErr(t, "seed late collision", os.WriteFile(filepath.Join(scratchDir, "verify-collision.json"), []byte("preexisting"), 0o600))
 	lease2 := parking.lastLease()
 	settled2 := testutil.Receive(t, "parked verify with late collision settles", lease2.settled)
-	if !strings.Contains(settled2, `"export_error"`) || !strings.Contains(settled2, `"SCRATCH_EXPORT_EXISTS"`) || !strings.Contains(settled2, `"operation_completed":true`) {
+	if !strings.Contains(settled2, `"export_error"`) || !strings.Contains(settled2, `"SCRATCH_EXPORT_DESTINATION_EXISTS"`) || !strings.Contains(settled2, `"operation_completed":true`) {
 		t.Fatalf("late settlement failure must be visible alongside completed outcome: %s", settled2)
 	}
 	if strings.Contains(settled2, scratchDir) || strings.Contains(settled2, metaDir) {

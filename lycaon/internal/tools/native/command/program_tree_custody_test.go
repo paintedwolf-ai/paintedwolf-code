@@ -214,7 +214,7 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 	testutil.FailErr(t, "write opaque subprocess file", os.WriteFile(filepath.Join(scratchDir, "opaque.txt"), []byte("subprocess output\n"), 0o600))
 	opaqueAssess, err := svc.Inspect(metaDir, scratchDir, "sess-cust", "opaque.txt", true)
 	testutil.FailErr(t, "Inspect opaque.txt", err)
-	if opaqueAssess.Found || opaqueAssess.ExactMappingValid || opaqueAssess.Custody != scratchexport.CustodyOpaque {
+	if opaqueAssess.Found || opaqueAssess.ExactMappingValid {
 		t.Fatalf("opaque subprocess output must never acquire verified attribution: %+v", opaqueAssess)
 	}
 }

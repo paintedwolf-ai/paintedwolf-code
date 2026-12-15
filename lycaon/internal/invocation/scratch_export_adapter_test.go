@@ -57,7 +57,7 @@ func TestScratchExportSQLiteAdapterAtomicSettlementPersistenceFailureAndRestartR
 		t.Helper()
 		args := map[string]any{"query": "auth", "save_as": callID + ".jsonl"}
 		seedAssistantToolCall(t, sqlDB, "s1", msgID, callID, "recall", 1, args)
-		rec, err := recorder.Begin(ctx, invocation.BeginParams{
+		rec, err := recorder.Begin(ctx, invocation.Start{
 			ProjectID:          testdbseed.DefaultProjectID,
 			SessionID:          "s1",
 			AssistantMessageID: msgID,
@@ -226,7 +226,7 @@ func TestScratchExportAdapterComposesWithOrdinarySettlementAndPreservesFirstTerm
 		t.Helper()
 		args := map[string]any{"view": "scan.findings", "save_as": callID + ".jsonl"}
 		seedAssistantToolCall(t, sqlDB, "s1", msgID, callID, "recall", 1, args)
-		rec, err := recorder.Begin(ctx, invocation.BeginParams{
+		rec, err := recorder.Begin(ctx, invocation.Start{
 			ProjectID:          testdbseed.DefaultProjectID,
 			SessionID:          "s1",
 			AssistantMessageID: msgID,
@@ -304,11 +304,11 @@ func TestScratchExportAdapterComposesWithOrdinarySettlementAndPreservesFirstTerm
 	freshAdapter := invocation.NewScratchExportOutcomeAdapter(freshStore)
 	loaded1, err := freshStore.LoadByTuple(ctx, tuple1, allowOutcomeAuth)
 	testutil.FailErr(t, "freshStore.LoadByTuple after restart", err)
-	if loaded1.Record.Tuple.ViewName != "scan.findings" || loaded1.Record.ExportStatus != "succeeded" || loaded1.Record.ExportPath != "@scratch/c1.jsonl" {
+	if loaded1.Record.Tuple.ViewName != "scan.findings" || loaded1.Record.Export.Status != "succeeded" || loaded1.Record.Export.Path != "@scratch/c1.jsonl" {
 		t.Fatalf("ordinary settlement clobbered view_name or export fields: %+v", loaded1.Record)
 	}
-	if loaded1.Record.FactsJSON != `{"source":"scan.findings"}` || string(loaded1.Body) != firstBody {
-		t.Fatalf("facts or bounded response lost: facts=%q body=%q", loaded1.Record.FactsJSON, string(loaded1.Body))
+	if loaded1.Record.FactsJSON != `{"source":"scan.findings"}` || len(loaded1.Body) != 0 {
+		t.Fatalf("facts or exported body omission lost: facts=%q body=%q", loaded1.Record.FactsJSON, string(loaded1.Body))
 	}
 	exp1, ok1, err := freshAdapter.LookupExportOutcome(ctx, "s1", r1)
 	testutil.FailErr(t, "freshAdapter.LookupExportOutcome", err)

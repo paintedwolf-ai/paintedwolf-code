@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1114,7 +1115,7 @@ func TestPublisherFormatErrorAfterRenameTruncatedRecoveryAndFailBeforeStagingPer
 	t.Run("FormatResponse error fails before rename", func(t *testing.T) {
 		scratchRoot := t.TempDir()
 		hostMetaRoot := t.TempDir()
-		rec := newMemoryOutcomeRecorder()
+		rec := newMemoryOutcomeStore()
 		pub := &Publisher{Quota: NewSessionQuota(1 << 20), Outcomes: rec}
 		_, err := pub.Publish(ctx, PublishRequest{
 			SessionID:              "sess-fmt",
@@ -1142,7 +1143,7 @@ func TestPublisherFormatErrorAfterRenameTruncatedRecoveryAndFailBeforeStagingPer
 	t.Run("interruption after_rename recovers truncated ResponseBody with continuation intact", func(t *testing.T) {
 		scratchRoot := t.TempDir()
 		hostMetaRoot := t.TempDir()
-		rec := newMemoryOutcomeRecorder()
+		rec := newMemoryOutcomeStore()
 		quota := NewSessionQuota(1 << 20)
 		wantBody := `{"view":"scan.findings","next_cursor":"cur-9","next_offset":9,"saved":{"path":"@scratch/trunc.jsonl","format":"jsonl","bytes":14,"complete":false,"export_truncated":true}}`
 		var frameCalls atomic.Int32
@@ -1189,8 +1190,8 @@ func TestPublisherFormatErrorAfterRenameTruncatedRecoveryAndFailBeforeStagingPer
 		freshSvc := NewService(NewSessionQuota(1<<20), rec)
 		rep, recErr := freshSvc.Recover(ctx, hostMetaRoot, scratchRoot, "sess-trunc")
 		testutil.FailErr(t, "Recover after_rename", recErr)
-		if rep.CompletedPublications != 1 {
-			t.Fatalf("CompletedPublications = %d, want 1", rep.CompletedPublications)
+		if len(rep.CompletedPublications) != 1 {
+			t.Fatalf("CompletedPublications = %v, want 1", rep.CompletedPublications)
 		}
 		stored, ok, lookupErr := rec.LookupExportOutcome(ctx, "sess-trunc", "inv-trunc-1")
 		testutil.FailErr(t, "LookupExportOutcome", lookupErr)
@@ -1205,8 +1206,8 @@ func TestPublisherFormatErrorAfterRenameTruncatedRecoveryAndFailBeforeStagingPer
 	t.Run("failBeforeStaging persistence failure writes durable intentFailed and reconciles without re-execution", func(t *testing.T) {
 		scratchRoot := t.TempDir()
 		hostMetaRoot := t.TempDir()
-		rec := newMemoryOutcomeRecorder()
-		rec.recordErr = errors.New("simulated sqlite failure before staging")
+		rec := newMemoryOutcomeStore()
+		rec.failErr = errors.New("simulated sqlite failure before staging")
 		wantFallback := AttachExportFailure(`{"hits":[{"id":"h1"}]}`, "too-big.json", ErrRecordTooLarge)
 
 		pub := &Publisher{Quota: NewSessionQuota(1 << 20), Outcomes: rec}
@@ -1231,7 +1232,7 @@ func TestPublisherFormatErrorAfterRenameTruncatedRecoveryAndFailBeforeStagingPer
 
 		// Restore healthy outcome store; LookupReplay reconciles durable intentFailed
 		// into the outcome store and returns the recorded failure + bounded fallback!
-		rec.recordErr = nil
+		rec.failErr = nil
 		freshSvc := NewService(NewSessionQuota(1<<20), rec)
 		_, replayed, found, replayErr := freshSvc.LookupReplay(ctx, "sess-fbs", "inv-fbs-1", scratchRoot, hostMetaRoot, "too-big.json", func(context.Context, Destination) error { return nil })
 		testutil.FailErr(t, "LookupReplay reconciles failBeforeStaging intentFailed", replayErr)

@@ -123,13 +123,9 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 			if sess != nil {
 				sessionID = sess.ID
 			}
-			sessionMode := api.SessionMode("")
-			if sess != nil {
-				sessionMode = sess.Mode
-			}
 			sessionStore := m.sessionStore
 			tctx.Host.AuthorizeScratchWrite = func(authCtx context.Context, _ scratchexport.Destination) error {
-				if sessionID == "" {
+				if sessionID == "" || sessionStore == nil {
 					return scratchexport.ErrWriteNotAuthorized
 				}
 				if resolver, ok := sessionStore.(interface {
@@ -141,17 +137,12 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, profileID string
 					}
 					return nil
 				}
-				if sessionStore != nil {
-					rootID := sessiontree.RootID(authCtx, sessionStore, sessionID)
-					if rootID != "" {
-						rootSess, rootErr := sessionStore.Get(authCtx, rootID)
-						if rootErr != nil || rootSess == nil || rootSess.Mode != api.SessionModeAgent {
-							return scratchexport.ErrWriteNotAuthorized
-						}
-						return nil
-					}
+				rootID := sessiontree.RootID(authCtx, sessionStore, sessionID)
+				if rootID == "" {
+					return scratchexport.ErrWriteNotAuthorized
 				}
-				if sessionMode != api.SessionModeAgent {
+				rootSess, rootErr := sessionStore.Get(authCtx, rootID)
+				if rootErr != nil || rootSess == nil || rootSess.Mode != api.SessionModeAgent {
 					return scratchexport.ErrWriteNotAuthorized
 				}
 				return nil

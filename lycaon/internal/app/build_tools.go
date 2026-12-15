@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/app/sessions"
@@ -563,18 +564,25 @@ func (b *serveBuilder) authorizeScratchWrite(ctx context.Context, sessionID stri
 	}
 	if sess.IsWorkerChild() {
 		if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Coordinator == nil ||
-			b.sessions.Manager.Coordinator.Context == nil ||
-			!toolpolicy.IsOperationVisible(ctx, b.sessions.Manager.Coordinator.Context.Deps.Policy, sess, "write") {
+			b.sessions.Manager.Coordinator.Runtime == nil || b.sessions.Manager.Coordinator.Runtime.Context == nil ||
+			!toolpolicy.IsOperationVisible(ctx, b.sessions.Manager.Coordinator.Runtime.Context.Deps.Policy, sess, "write") {
 			return scratchexport.ErrWriteNotAuthorized
 		}
-		if b.workerRuntime.Queue != nil && b.storage.Database != nil {
-			var jobID string
-			rowErr := b.storage.Database.QueryRowContext(ctx, `SELECT id FROM worker_tasks WHERE child_session_id = ? ORDER BY created_at DESC LIMIT 1`, sessionID).Scan(&jobID)
-			if rowErr == nil && jobID != "" {
-				task, found, taskErr := b.workerRuntime.Queue.ReadTask(ctx, jobID)
-				if taskErr != nil || !found || task == nil || !task.EffectiveScope().IsWrite() {
-					return scratchexport.ErrWriteNotAuthorized
-				}
+		if b.storage.Database == nil {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		job, jobErr := db.New(b.storage.Database).GetLatestWorkerJobByChildSession(ctx, sessionID)
+		if jobErr != nil || strings.TrimSpace(job.ID) == "" || strings.TrimSpace(job.ScopeJson) == "" {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		var scope wire.TaskScope
+		if unmarshalErr := json.Unmarshal([]byte(job.ScopeJson), &scope); unmarshalErr != nil || !scope.Normalized().IsWrite() {
+			return scratchexport.ErrWriteNotAuthorized
+		}
+		if b.workerRuntime.Queue != nil {
+			task, found, taskErr := b.workerRuntime.Queue.ReadTask(ctx, job.ID)
+			if taskErr != nil || !found || task == nil || !task.EffectiveScope().IsWrite() {
+				return scratchexport.ErrWriteNotAuthorized
 			}
 		}
 	}

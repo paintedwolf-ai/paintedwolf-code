@@ -191,8 +191,8 @@ func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 		RootID:  projectroot.VirtualScratchLabel,
 		RelPath: "ext.txt",
 	})
-	if errno != pythonruntime.ErrnoSuccess || string(snap.Content) != "python external bytes" {
-		t.Fatalf("Python ReadDocument ext.txt failed: errno=%v content=%q", errno, string(snap.Content))
+	if errno != pythonruntime.ErrnoSuccess || string(snap.Bytes) != "python external bytes" {
+		t.Fatalf("Python ReadDocument ext.txt failed: errno=%v content=%q", errno, string(snap.Bytes))
 	}
 	if len(observedFlows) != 1 || filepath.Clean(observedFlows[0].Source) != filepath.Clean(filepath.Join(scratchDir, "ext.txt")) {
 		t.Fatalf("Python read did not emit ContentFlow for scratch file: %+v", observedFlows)
