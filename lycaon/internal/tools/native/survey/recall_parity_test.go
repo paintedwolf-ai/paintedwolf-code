@@ -136,6 +136,53 @@ func (m *memHistoryOutcomes) LookupExportOutcome(_ context.Context, sessionID, i
 	return rec, ok, nil
 }
 
+func assertSourceHistoryLinesSubsetSaveAs(
+	t *testing.T,
+	h *historyHarness,
+	reg *tools.DefaultRegistry,
+	tctx tools.ToolContext,
+	scratchDir string,
+) {
+	t.Helper()
+	linesParams := map[string]any{"mode": "lines", "path": "app.go", "start_line": 2, "end_line": 3}
+	expectedLinesRaw, err := h.tool.Run(t.Context(), linesParams, tctx)
+	testutil.FailErr(t, "direct source_history lines", err)
+	var expectedLinesData any
+	testutil.FailErr(t, "decode direct lines", json.Unmarshal([]byte(expectedLinesRaw), &expectedLinesData))
+
+	linesCtx := tctx
+	linesCtx.Invocation.ID = "inv-source-history-lines"
+	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
+		"record":  map[string]any{"view": "source.history", "params": linesParams},
+		"save_as": "line-attribution.json",
+	}, linesCtx)
+	testutil.FailErr(t, "source.history lines save_as", err)
+	linesSavedBytes, err := os.ReadFile(filepath.Join(scratchDir, "line-attribution.json"))
+	testutil.FailErr(t, "read saved line-attribution.json", err)
+	var linesSaved recall.Result
+	testutil.FailErr(t, "decode saved lines recall.Result", json.Unmarshal(linesSavedBytes, &linesSaved))
+	if linesSaved.Record == nil || !reflect.DeepEqual(linesSaved.Record.Data, expectedLinesData) {
+		t.Fatalf("saved decoded lines attribution mismatch:\ngot:  %#v\nwant: %#v", linesSaved.Record, expectedLinesData)
+	}
+	linesMap, _ := linesSaved.Record.Data.(map[string]any)
+	intervals, _ := linesMap["intervals"].([]any)
+	if len(intervals) == 0 {
+		t.Fatalf("expected nonempty selected line attribution intervals, got %+v", linesMap)
+	}
+	for _, ivAny := range intervals {
+		iv, _ := ivAny.(map[string]any)
+		startL, _ := iv["start_line"].(float64)
+		endL, _ := iv["end_line"].(float64)
+		actor, _ := iv["actor"].(string)
+		if strings.TrimSpace(actor) == "" {
+			t.Fatalf("expected actor attribution on interval, got %+v", iv)
+		}
+		if endL < 2 || startL > 3 {
+			t.Fatalf("disjoint interval outside [2,3] must be excluded, got %+v", iv)
+		}
+	}
+}
+
 func TestSourceHistorySaveAsRealHandlerSelectedCoordsAndUnavailableEvidence(t *testing.T) {
 	h := newHistoryHarness(t, sourceledger.Timing{})
 	h.record(effectSeed{path: "app.go", content: "package app\n// line2 v1\n// line3 v1\n// line4 v1\n// line5 v1\n", session: "s0", op: api.SourceChangeOpCreate})
@@ -215,12 +262,17 @@ func TestSourceHistorySaveAsRealHandlerSelectedCoordsAndUnavailableEvidence(t *t
 		t.Fatalf("expected only selected lines 2..3 (no line5): %s", string(savedBytes))
 	}
 
-	// 2. Replay after removing working copy does not rerun source.history.
+	// 2. Also export mode="lines" for proper subset [2..3] and verify decoded overlapping
+	// intervals match the direct reader, carry actor attribution, and exclude disjoint intervals.
+	assertSourceHistoryLinesSubsetSaveAs(t, h, reg, tctx, scratchDir)
+
+	// 3. Replay after removing working copy does not rerun source.history.
+	callsBeforeReplay := calls.Load()
 	testutil.FailErr(t, "remove lines.json", os.Remove(filepath.Join(scratchDir, "lines.json")))
 	replayed, err := reg.Run(t.Context(), recall.ToolName, args, tctx)
 	testutil.FailErr(t, "source.history replay", err)
-	if replayed != raw || calls.Load() != 1 {
-		t.Fatalf("replay mismatch or extra call: calls=%d replayed=%s", calls.Load(), replayed)
+	if replayed != raw || calls.Load() != callsBeforeReplay {
+		t.Fatalf("replay mismatch or extra call: calls=%d want=%d replayed=%s", calls.Load(), callsBeforeReplay, replayed)
 	}
 
 	// 3. Unknown version rejects with SOURCE_VERSION_NOT_FOUND without publishing a file.

@@ -648,7 +648,7 @@ func TestRecallHitsSaveAsProducerTruncatedVsExportTruncated(t *testing.T) {
 	type savedEnv struct {
 		Saved scratchexport.SavedSummary `json:"saved"`
 	}
-	run := func(name string, maxBytes int, invID, dest string) scratchexport.SavedSummary {
+	run := func(name string, maxBytes int, invID, dest string) (scratchexport.SavedSummary, []byte) {
 		t.Helper()
 		scratchRoot := t.TempDir()
 		metaRoot := t.TempDir()
@@ -669,25 +669,37 @@ func TestRecallHitsSaveAsProducerTruncatedVsExportTruncated(t *testing.T) {
 		testutil.FailErr(t, name, err)
 		var env savedEnv
 		testutil.FailErr(t, name+" decode", json.Unmarshal([]byte(raw), &env))
-		return env.Saved
+		savedBytes, err := os.ReadFile(filepath.Join(scratchRoot, dest))
+		testutil.FailErr(t, name+" read saved", err)
+		return env.Saved, savedBytes
 	}
 
 	// 1. Producer-truncated only (fits within generous ceiling):
 	// complete=false, producer_truncated=true, export_truncated=false.
-	prodOnly := run("producer-truncated-only", 1<<20, "inv-prod-only", "prod-only.json")
+	prodOnly, _ := run("producer-truncated-only", 1<<20, "inv-prod-only", "prod-only.json")
 	if prodOnly.Complete || !prodOnly.ProducerTruncated || prodOnly.ExportTruncated {
 		t.Fatalf("expected complete=false, producer_truncated=true, export_truncated=false; got %+v", prodOnly)
 	}
 
 	// 2. Both producer-truncated AND export-truncated (tight ceiling fits a strict prefix of hits):
-	// complete=false, producer_truncated=true, export_truncated=true, continuation.next_offset in [1, len(hits)).
-	both := run("producer-and-export-truncated", 620, "inv-both-trunc", "both-trunc.json")
+	// complete=false, producer_truncated=true, export_truncated=true,
+	// continuation.next_offset == len(decodedSavedHits) and saved hits match exact input prefix in order.
+	both, bothBytes := run("producer-and-export-truncated", 620, "inv-both-trunc", "both-trunc.json")
 	if both.Complete || !both.ProducerTruncated || !both.ExportTruncated {
 		t.Fatalf("expected complete=false, producer_truncated=true, export_truncated=true; got %+v", both)
 	}
+	var savedDoc struct {
+		Hits []recall.Hit `json:"hits"`
+	}
+	testutil.FailErr(t, "decode both-trunc.json", json.Unmarshal(bothBytes, &savedDoc))
 	cont, _ := both.Continuation.(map[string]any)
 	nextOff, _ := cont["next_offset"].(float64)
-	if cont == nil || nextOff < 1 || nextOff >= float64(len(result.Hits)) {
-		t.Fatalf("expected continuation.next_offset in [1,%d), got %+v", len(result.Hits), both.Continuation)
+	if cont == nil || len(savedDoc.Hits) < 1 || len(savedDoc.Hits) >= len(result.Hits) || int(nextOff) != len(savedDoc.Hits) {
+		t.Fatalf("expected continuation.next_offset == len(savedHits) in [1,%d), got next_offset=%v len=%d", len(result.Hits), nextOff, len(savedDoc.Hits))
+	}
+	for i, gotHit := range savedDoc.Hits {
+		if gotHit.HitID != result.Hits[i].HitID {
+			t.Fatalf("saved hit[%d].HitID = %q, want %q (exact input prefix order)", i, gotHit.HitID, result.Hits[i].HitID)
+		}
 	}
 }
