@@ -156,8 +156,9 @@ func copyElements(current variable) map[int64]scalarAssignment {
 	return map[int64]scalarAssignment{}
 }
 
-// The entry charge covers the map, ordered projection and temporary sorting
-// keys. Expansion borrows the immutable ordered projection without copying it.
+// The entry charge covers the map key and scalar, ordered value and
+// folder projections, temporary sorting key, and map overhead. Expansion
+// borrows the immutable projections without copying them.
 const arrayElementBytes = 96
 
 func indexedVariable(elements map[int64]scalarAssignment, exported bool) variable {
