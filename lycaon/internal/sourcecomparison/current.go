@@ -64,7 +64,7 @@ func NewCurrent(ctx context.Context, input io.Reader, encoding, path string, mem
 		return nil, err
 	}
 	d.RawSHA256 = hex.EncodeToString(hash.Sum(nil))
-	side := api.SourceReaderSide{Path: path, SHA256: d.RawSHA256, Lines: d.Summary.After.Lines, Availability: "available"}
+	side := api.SourceReaderSide{Path: path, SHA256: d.RawSHA256, Lines: d.Summary.After.Lines, Availability: api.SourceContentAvailabilityAvailable}
 	d.Summary.Before, d.Summary.After = side, side
 	d.Summary.ChangeAreas = []api.SourceReaderChangeArea{}
 	ok = true

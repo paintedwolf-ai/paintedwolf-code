@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -12,13 +13,13 @@ import (
 type sourcePlanKind string
 
 const (
-	sourcePlanWrite      sourcePlanKind = "write"
-	sourcePlanBatchWrite sourcePlanKind = "batch_write"
-	sourcePlanCreate     sourcePlanKind = "create"
-	sourcePlanCopy       sourcePlanKind = "copy"
-	sourcePlanRename     sourcePlanKind = "rename"
-	sourcePlanDelete     sourcePlanKind = "delete"
-	sourcePlanRestore    sourcePlanKind = "restore"
+	sourcePlanWrite      = sourcePlanKind(db.SourceMutationKindWrite)
+	sourcePlanBatchWrite = sourcePlanKind(db.SourceMutationKindBatchWrite)
+	sourcePlanCreate     = sourcePlanKind(db.SourceMutationKindCreate)
+	sourcePlanCopy       = sourcePlanKind(db.SourceMutationKindCopy)
+	sourcePlanRename     = sourcePlanKind(db.SourceMutationKindRename)
+	sourcePlanDelete     = sourcePlanKind(db.SourceMutationKindDelete)
+	sourcePlanRestore    = sourcePlanKind(db.SourceMutationKindRestore)
 )
 
 // sourcePlanTraits declares what a plan kind records.
@@ -34,17 +35,17 @@ type sourcePlanTraits struct {
 	recovery bool
 }
 
-var sourcePlanKinds = map[sourcePlanKind]sourcePlanTraits{
-	sourcePlanWrite:      {op: api.SourceChangeOpWrite},
-	sourcePlanBatchWrite: {},
-	sourcePlanCreate:     {op: api.SourceChangeOpCreate, lifecycle: true, history: true},
-	sourcePlanCopy:       {op: api.SourceChangeOpCreate, lifecycle: true, history: true},
-	sourcePlanRename:     {op: api.SourceChangeOpRename, lifecycle: true, history: true},
-	sourcePlanDelete:     {op: api.SourceChangeOpDelete, lifecycle: true, history: true, recovery: true},
-	sourcePlanRestore:    {op: api.SourceChangeOpCreate, lifecycle: true, recovery: true},
+var sourcePlanKinds = map[db.SourceMutationKind]sourcePlanTraits{
+	db.SourceMutationKindWrite:      {op: api.SourceChangeOpWrite},
+	db.SourceMutationKindBatchWrite: {},
+	db.SourceMutationKindCreate:     {op: api.SourceChangeOpCreate, lifecycle: true, history: true},
+	db.SourceMutationKindCopy:       {op: api.SourceChangeOpCreate, lifecycle: true, history: true},
+	db.SourceMutationKindRename:     {op: api.SourceChangeOpRename, lifecycle: true, history: true},
+	db.SourceMutationKindDelete:     {op: api.SourceChangeOpDelete, lifecycle: true, history: true, recovery: true},
+	db.SourceMutationKindRestore:    {op: api.SourceChangeOpCreate, lifecycle: true, recovery: true},
 }
 
-func (k sourcePlanKind) traits() sourcePlanTraits { return sourcePlanKinds[k] }
+func (k sourcePlanKind) traits() sourcePlanTraits { return sourcePlanKinds[db.SourceMutationKind(k)] }
 
 // UnmarshalJSON refuses a plan kind nothing declares. The empty kind is a
 // plan's zero value, which durable rows hold before planning; it has no traits.
@@ -53,7 +54,7 @@ func (k *sourcePlanKind) UnmarshalJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return err
 	}
-	if _, ok := sourcePlanKinds[sourcePlanKind(s)]; !ok && s != "" {
+	if _, ok := sourcePlanKinds[db.SourceMutationKind(s)]; !ok && s != "" {
 		return fmt.Errorf("unknown source mutation plan kind %q", s)
 	}
 	*k = sourcePlanKind(s)

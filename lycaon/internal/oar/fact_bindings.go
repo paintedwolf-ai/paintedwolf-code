@@ -5,6 +5,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
@@ -59,24 +60,11 @@ var validCapturePoints = map[CapturePoint]bool{
 	CaptureFunction:      true,
 }
 
-// AbsenceSemantics specifies how an absent observation behaves internally and outwardly.
-type AbsenceSemantics string
-
 const (
-	// AbsenceZeroDefault presents absence as the spec-defined typed zero.
-	AbsenceZeroDefault AbsenceSemantics = "zero_default"
-	// AbsenceExplicitZeroDistinct tracks internal presence so absent and explicit zero differ
-	// while preserving the spec-defined outward zero representation.
-	AbsenceExplicitZeroDistinct AbsenceSemantics = "explicit_zero_distinct"
-	// AbsenceRequired rejects evaluation when the observation is omitted in an applicable context.
-	AbsenceRequired AbsenceSemantics = "required"
+	AbsenceZeroDefault          = hostfact.AbsenceZeroDefault
+	AbsenceExplicitZeroDistinct = hostfact.AbsenceExplicitZeroDistinct
+	AbsenceRequired             = hostfact.AbsenceRequired
 )
-
-var validAbsenceSemantics = map[AbsenceSemantics]bool{
-	AbsenceZeroDefault:          true,
-	AbsenceExplicitZeroDistinct: true,
-	AbsenceRequired:             true,
-}
 
 // FactAuthority ranks write precedence when multiple contributors touch a fact.
 type FactAuthority int
@@ -105,16 +93,11 @@ func (a FactAuthority) String() string {
 	}
 }
 
-// Session role vocabulary for conditional fact applicability.
+// Session role vocabulary shared with prompt Reader bindings.
 const (
-	SessionRoleCoordinator = "coordinator"
-	SessionRoleWorker      = "worker"
+	SessionRoleCoordinator = hostfact.RoleCoordinator
+	SessionRoleWorker      = hostfact.RoleWorker
 )
-
-var validSessionRoles = map[string]bool{
-	SessionRoleCoordinator: true,
-	SessionRoleWorker:      true,
-}
 
 // FactApplicability declares the contexts in which a binding applies.
 // Either AllApplicableAnchors is true or Anchors names explicit declared anchors.
@@ -186,7 +169,7 @@ type BindingRegistration struct {
 	Source        FactSource
 	Applicability FactApplicability
 	Capture       CapturePoint
-	Absence       AbsenceSemantics
+	Absence       hostfact.AbsenceSemantics
 	Authority     FactAuthority
 	// Function is the executable handler when Kind == BindingKindFunction.
 	Function func(evalCtx EvaluationContext, arg any) (any, error)
@@ -198,7 +181,7 @@ func ScalarBinding[T any](
 	source FactSource,
 	applicability FactApplicability,
 	capture CapturePoint,
-	absence AbsenceSemantics,
+	absence hostfact.AbsenceSemantics,
 	authority FactAuthority,
 ) BindingRegistration {
 	return BindingRegistration{
@@ -218,7 +201,7 @@ func CallableBinding[Arg, Ret any](
 	key FunctionKey[Arg, Ret],
 	source FactSource,
 	applicability FactApplicability,
-	absence AbsenceSemantics,
+	absence hostfact.AbsenceSemantics,
 	authority FactAuthority,
 	fn func(EvaluationContext, Arg) (Ret, error),
 ) BindingRegistration {
@@ -286,7 +269,7 @@ func (s *BindingSet) NewPublisher(evalCtx EvaluationContext) (*FactPublisher, er
 		return nil, fmt.Errorf("oar binding publisher: undeclared anchor %q", evalCtx.Anchor)
 	}
 	role := strings.TrimSpace(evalCtx.SessionRole)
-	if role != "" && !validSessionRoles[role] {
+	if role != "" && !hostfact.ValidRole(role) {
 		return nil, fmt.Errorf("oar binding publisher: unknown session role %q", evalCtx.SessionRole)
 	}
 	capHint := len(s.facts)
@@ -314,7 +297,7 @@ func (s *BindingSet) NewContextFreePublisher(sessionRole string, guard *GuardCon
 		return nil, fmt.Errorf("oar binding publisher: nil binding set")
 	}
 	role := strings.TrimSpace(sessionRole)
-	if role != "" && !validSessionRoles[role] {
+	if role != "" && !hostfact.ValidRole(role) {
 		return nil, fmt.Errorf("oar binding publisher: unknown session role %q", sessionRole)
 	}
 	capHint := len(s.facts)

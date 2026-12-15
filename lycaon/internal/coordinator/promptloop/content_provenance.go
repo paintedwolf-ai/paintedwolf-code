@@ -82,6 +82,8 @@ func oarContentOrigin(origin api.MessageOrigin) string {
 		return "resource"
 	case api.MessageOriginRetrieval:
 		return "retrieval"
+	case api.MessageOriginUnknown:
+		return "unknown"
 	default:
 		return "unknown"
 	}
@@ -97,9 +99,9 @@ func oarContentAuthority(authority api.ContentAuthority) string {
 		return "user"
 	case api.ContentAuthorityUnknown, "":
 		return "unknown"
-	default:
-		return "none"
+	case api.ContentAuthorityNone:
 	}
+	return "none"
 }
 
 // oarContentTrustTier maps a declared tier to its OAR value. A tier outside the

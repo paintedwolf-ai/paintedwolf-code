@@ -128,8 +128,10 @@ func activityStateOutcome(state api.CommandActivityState) string {
 		return "Failed"
 	case api.CommandActivityStateCompleted:
 		return "Finished"
-	default:
+	case api.CommandActivityStateUnknown:
 		return "Outcome unknown"
+	default:
+		return "Unrecognized activity"
 	}
 }
 
