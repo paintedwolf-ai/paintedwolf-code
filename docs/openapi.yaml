@@ -5551,6 +5551,7 @@ paths:
       tags:
         - projects
       operationId: getProjectSourceRaw
+      x-image-response: true
       summary: Read a jailed image payload for the in-app image viewer
       description: |
         Streams image bytes under the same path jail as GET /source. Content
@@ -5613,6 +5614,10 @@ paths:
                 type: string
                 format: binary
             image/x-icon:
+              schema:
+                type: string
+                format: binary
+            image/vnd.microsoft.icon:
               schema:
                 type: string
                 format: binary
@@ -17483,6 +17488,27 @@ components:
         - denied
         - dropped
         - superseded
+    WatchConditionKind:
+      type: string
+      enum:
+        - next_worker_done
+        - all_workers_idle
+        - overlay_promote_pending
+        - scan_done
+        - process_done
+        - http_ready
+        - port_ready
+        - worker_decision_needed
+        - worker_failed
+        - process_output
+        - file_change
+        - git_ref
+        - timer
+    WatchGateKind:
+      type: string
+      enum:
+        - file_change
+        - git_ref
     WakeReason:
       type: string
       enum:
@@ -19761,11 +19787,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - purpose
-            - structure
-            - key_behavior
+          $ref: '#/components/schemas/FileBriefingSectionKind'
         text:
           type: string
           maxLength: 8192
@@ -27252,9 +27274,15 @@ components:
             - stale
             - unavailable
           description: models.dev document freshness for catalog merge.
+        bundled_runtime:
+          type: boolean
+          description: |
+            True when this provider uses the bundled local generation runtime (derived from provider-kinds.yaml), independent of local_runtime status availability.
         local_runtime:
           x-go-pointer: true
           $ref: '#/components/schemas/LocalGenerationStatus'
+        picker_group:
+          $ref: '#/components/schemas/ProviderPickerGroup'
         discovery_status:
           type: string
           enum:
@@ -28051,6 +28079,7 @@ components:
       type: object
       required:
         - id
+        - kind
       additionalProperties: false
       properties:
         id:
@@ -28059,7 +28088,7 @@ components:
           description: Instance id the caller chooses; unique among provider instances.
         kind:
           type: string
-          description: Provider type for this instance, immutable afterward. Defaults to the instance id.
+          description: Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward.
         base_url:
           type: string
           description: Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived.
@@ -29948,21 +29977,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - process_done
-            - process_output
-            - next_worker_done
-            - all_workers_idle
-            - overlay_promote_pending
-            - worker_decision_needed
-            - worker_failed
-            - scan_done
-            - http_ready
-            - port_ready
-            - timer
-            - file_change
-            - git_ref
+          $ref: '#/components/schemas/WatchConditionKind'
         process_id:
           type: string
           pattern: ^[A-Za-z0-9:._-]+$
@@ -30015,10 +30030,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - git_ref
-            - file_change
+          $ref: '#/components/schemas/WatchGateKind'
         root_id:
           type: string
           pattern: ^[A-Za-z0-9:._-]+$
@@ -41615,6 +41627,13 @@ components:
           type: string
         changed:
           type: boolean
+    FileBriefingSectionKind:
+      type: string
+      description: File briefing sections in presentation order.
+      enum:
+        - purpose
+        - structure
+        - key_behavior
     SourceSeenFile:
       x-go-generate: true
       type: object
@@ -43670,6 +43689,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LocalModelTier'
+    ProviderPickerGroup:
+      type: string
+      description: Where instances of a provider kind sit in provider and model pickers. Each kind in provider-kinds.yaml declares one.
+      enum:
+        - local
+        - cloud
+        - custom
     ProviderListResponse:
       x-go-generate: true
       type: object
@@ -43745,6 +43771,20 @@ components:
               - macos
               - windows
               - linux
+        picker_group:
+          $ref: '#/components/schemas/ProviderPickerGroup'
+        requires_deployments:
+          type: boolean
+          description: |
+            True when this kind's model ids are the person's deployment names, so a new instance needs at least one. Omitted means false.
+        requires_account_id:
+          type: boolean
+          description: |
+            True when this kind's endpoint names the person's account. Omitted means false.
+        api_key_optional:
+          type: boolean
+          description: |
+            True when the person chooses whether this kind's endpoint needs an API key. Omitted means false.
     ProviderKindListResponse:
       x-go-generate: true
       type: object

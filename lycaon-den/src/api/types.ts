@@ -6422,6 +6422,10 @@ export interface components {
         /** @enum {string} */
         WakeState: "received" | "queued" | "deferred" | "delivered" | "consumed" | "routed_to_wait" | "held" | "skipped" | "denied" | "dropped" | "superseded";
         /** @enum {string} */
+        WatchConditionKind: "next_worker_done" | "all_workers_idle" | "overlay_promote_pending" | "scan_done" | "process_done" | "http_ready" | "port_ready" | "worker_decision_needed" | "worker_failed" | "process_output" | "file_change" | "git_ref" | "timer";
+        /** @enum {string} */
+        WatchGateKind: "file_change" | "git_ref";
+        /** @enum {string} */
         WakeReason: "worker_cycle" | "prompt_active" | "turn_blocked" | "human_approval_awaiting" | "host_obligation_held" | "pending_user_input" | "active_hold" | "workflow_terminal" | "non_actionable" | "batch_closed" | "turn_rearm" | "no_request" | "loop_disabled" | "wrong_session_role" | "escalated" | "policy_denied" | "stale_batch" | "precedence_busy" | "job_terminal" | "budget_exhausted" | "session_closed" | "session_missing" | "no_active_run" | "lookup_failed" | "prompt_interrupted" | "user_stopped" | "rewound" | "turn_settled" | "defect";
         /** @enum {string} */
         TurnOutcomeKind: "completed" | "failed" | "canceled" | "refused";
@@ -7328,8 +7332,7 @@ export interface components {
             kind?: string;
         };
         FileBriefingSection: {
-            /** @enum {string} */
-            kind: "purpose" | "structure" | "key_behavior";
+            kind: components["schemas"]["FileBriefingSectionKind"];
             text: string;
         };
         FileBriefingResponse: {
@@ -10447,7 +10450,10 @@ export interface components {
              * @enum {string}
              */
             catalog_status?: "ok" | "stale" | "unavailable";
+            /** @description True when this provider uses the bundled local generation runtime (derived from provider-kinds.yaml), independent of local_runtime status availability. */
+            bundled_runtime?: boolean;
             local_runtime?: components["schemas"]["LocalGenerationStatus"];
+            picker_group?: components["schemas"]["ProviderPickerGroup"];
             /**
              * @description Live /models discovery outcome for this list projection.
              * @enum {string}
@@ -10776,8 +10782,8 @@ export interface components {
         CreateProviderRequest: {
             /** @description Instance id the caller chooses; unique among provider instances. */
             id: string;
-            /** @description Provider type for this instance, immutable afterward. Defaults to the instance id. */
-            kind?: string;
+            /** @description Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward. */
+            kind: string;
             /** @description Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived. */
             base_url?: string;
             /** @description Human-facing display name. Empty displays the instance id. */
@@ -11550,8 +11556,7 @@ export interface components {
             times: string[];
         };
         WatchCondition: {
-            /** @enum {string} */
-            kind: "process_done" | "process_output" | "next_worker_done" | "all_workers_idle" | "overlay_promote_pending" | "worker_decision_needed" | "worker_failed" | "scan_done" | "http_ready" | "port_ready" | "timer" | "file_change" | "git_ref";
+            kind: components["schemas"]["WatchConditionKind"];
             process_id?: string;
             /** Format: int64 */
             cursor?: number;
@@ -11571,8 +11576,7 @@ export interface components {
             ref?: string;
         };
         WatchGate: {
-            /** @enum {string} */
-            kind: "git_ref" | "file_change";
+            kind: components["schemas"]["WatchGateKind"];
             root_id?: string;
             path?: string;
             glob?: string;
@@ -16538,6 +16542,11 @@ export interface components {
             sha256?: string;
             changed: boolean;
         };
+        /**
+         * @description File briefing sections in presentation order.
+         * @enum {string}
+         */
+        FileBriefingSectionKind: "purpose" | "structure" | "key_behavior";
         /** @description A file whose latest look is still current, with the effects that look covered. */
         SourceSeenFile: {
             /** Format: uuid */
@@ -17433,6 +17442,11 @@ export interface components {
             seed_available?: boolean;
             available_models?: components["schemas"]["LocalModelTier"][];
         };
+        /**
+         * @description Where instances of a provider kind sit in provider and model pickers. Each kind in provider-kinds.yaml declares one.
+         * @enum {string}
+         */
+        ProviderPickerGroup: "local" | "cloud" | "custom";
         ProviderListResponse: {
             providers: components["schemas"]["ProviderMeta"][];
         };
@@ -17457,6 +17471,13 @@ export interface components {
             ambient_auth?: string;
             /** @description Product host platforms this kind supports (macos, windows, linux). Empty or omitted means all platforms. Ship providers.yaml is SSOT. */
             platforms?: ("macos" | "windows" | "linux")[];
+            picker_group?: components["schemas"]["ProviderPickerGroup"];
+            /** @description True when this kind's model ids are the person's deployment names, so a new instance needs at least one. Omitted means false. */
+            requires_deployments?: boolean;
+            /** @description True when this kind's endpoint names the person's account. Omitted means false. */
+            requires_account_id?: boolean;
+            /** @description True when the person chooses whether this kind's endpoint needs an API key. Omitted means false. */
+            api_key_optional?: boolean;
         };
         ProviderKindListResponse: {
             kinds: components["schemas"]["ProviderKindTemplate"][];
@@ -25025,6 +25046,7 @@ export interface operations {
                     "image/svg+xml": string;
                     "image/bmp": string;
                     "image/x-icon": string;
+                    "image/vnd.microsoft.icon": string;
                     "image/avif": string;
                 };
             };
@@ -34174,6 +34196,8 @@ export type ReadOutlineResponse = components["schemas"]["ReadOutlineResponse"];
 export type Error = components["schemas"]["Error"];
 export type NoticeCopy = components["schemas"]["NoticeCopy"];
 export type WakeState = components["schemas"]["WakeState"];
+export type WatchConditionKind = components["schemas"]["WatchConditionKind"];
+export type WatchGateKind = components["schemas"]["WatchGateKind"];
 export type WakeReason = components["schemas"]["WakeReason"];
 export type TurnOutcomeKind = components["schemas"]["TurnOutcomeKind"];
 export type TurnCancellationSource = components["schemas"]["TurnCancellationSource"];
@@ -35078,6 +35102,7 @@ export type SourceVersionRestoreRequest = components["schemas"]["SourceVersionRe
 export type SourceVersionRestoreResponse = components["schemas"]["SourceVersionRestoreResponse"];
 export type SourceCommitRestoreRequest = components["schemas"]["SourceCommitRestoreRequest"];
 export type SourceCommitRestoreResponse = components["schemas"]["SourceCommitRestoreResponse"];
+export type FileBriefingSectionKind = components["schemas"]["FileBriefingSectionKind"];
 export type SourceSeenFile = components["schemas"]["SourceSeenFile"];
 export type SourceSeenList = components["schemas"]["SourceSeenList"];
 export type SourcePresentationCompletion = components["schemas"]["SourcePresentationCompletion"];
@@ -35175,6 +35200,7 @@ export type LocalRuntimeState = components["schemas"]["LocalRuntimeState"];
 export type LocalModelSelectionState = components["schemas"]["LocalModelSelectionState"];
 export type LocalModelTier = components["schemas"]["LocalModelTier"];
 export type LocalGenerationStatus = components["schemas"]["LocalGenerationStatus"];
+export type ProviderPickerGroup = components["schemas"]["ProviderPickerGroup"];
 export type ProviderListResponse = components["schemas"]["ProviderListResponse"];
 export type ProviderModelConfig = components["schemas"]["ProviderModelConfig"];
 export type ProviderKindTemplate = components["schemas"]["ProviderKindTemplate"];

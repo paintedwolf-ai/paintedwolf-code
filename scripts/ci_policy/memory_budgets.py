@@ -7,6 +7,7 @@ import re
 from change_report import Finding
 from ci_policy import budget_snapshot, resources
 from ci_policy.budget_snapshot import LANES
+from ci_policy.budget_review import Review
 from verification_plan import catalog
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -235,17 +236,17 @@ def tracking_artifacts_from_measured(repo_root, measured, reviews_dir=REVIEWS_DI
             except ValueError:
                 state = None
             if state is not None:
-                row["review"] = {
-                    "kind": "test_suite",
-                    "workstream": review["workstream"],
-                    "disposition": review["disposition"],
-                    "reason": review["reason"],
-                    "reviewed_commit": review["reviewed_commit"],
-                    "ceiling": review["ceiling_bytes"],
-                    "boundaries": dict(review["boundaries"]),
-                    "state": state,
-                    "reviewed_shape": "",
-                }
+                row["review"] = Review(
+                    kind="test_suite",
+                    workstream=review["workstream"],
+                    disposition=review["disposition"],
+                    reason=review["reason"],
+                    reviewed_commit=review["reviewed_commit"],
+                    ceiling=review["ceiling_bytes"],
+                    boundaries=dict(review["boundaries"]),
+                    state=state,
+                    reviewed_shape="",
+                )
         rows.append(row)
     return rows
 

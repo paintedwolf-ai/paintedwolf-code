@@ -223,8 +223,10 @@ if bash "${ROOT}/scripts/release-r2-immutable-put.sh" \
   >"${WORKDIR}/collision.out" 2>&1; then
   echo "error: immutable object accepted changed bytes" >&2
   exit 1
+else
+  refusal=$?
+  [[ "${refusal}" -eq 65 ]] || { cat "${WORKDIR}/collision.out" >&2; exit 1; }
 fi
-grep -Fq "already exists with different bytes" "${WORKDIR}/collision.out"
 public_equals "immutable/retry.txt" "${WORKDIR}/immutable-one" "${WORKDIR}/public-immutable"
 public_headers "immutable/retry.txt" "${WORKDIR}/immutable-headers"
 require_header_tokens "${WORKDIR}/immutable-headers" Cache-Control \
@@ -348,8 +350,10 @@ if bash "${ROOT}/scripts/release-r2-publish-pointer.sh" \
   >"${WORKDIR}/regression.out" 2>&1; then
   echo "error: ordinary updater activation accepted a SemVer regression" >&2
   exit 1
+else
+  refusal=$?
+  [[ "${refusal}" -eq 65 ]] || { cat "${WORKDIR}/regression.out" >&2; exit 1; }
 fi
-grep -Fq "updater pointer may only advance" "${WORKDIR}/regression.out"
 
 if bash "${ROOT}/scripts/release-r2-publish-pointer.sh" \
   --file "${WORKDIR}/manifest-${VERSIONS[0]}.json" \
@@ -357,8 +361,10 @@ if bash "${ROOT}/scripts/release-r2-publish-pointer.sh" \
   --from-version "${VERSIONS[2]}" >"${WORKDIR}/cas.out" 2>&1; then
   echo "error: halt compare-and-swap accepted the wrong active version" >&2
   exit 1
+else
+  refusal=$?
+  [[ "${refusal}" -eq 65 ]] || { cat "${WORKDIR}/cas.out" >&2; exit 1; }
 fi
-grep -Fq "expected ${VERSIONS[2]}" "${WORKDIR}/cas.out"
 echo "release-live-test: pointer regression and compare-and-swap rejected" >&2
 
 bash "${ROOT}/scripts/release-halt.sh" \
@@ -376,8 +382,10 @@ if bash "${ROOT}/scripts/release-halt.sh" \
   --storage-prefix "${STORAGE_PREFIX}" >"${WORKDIR}/stale-halt.out" 2>&1; then
   echo "error: stale halt replaced a newer recovery pointer" >&2
   exit 1
+else
+  refusal=$?
+  [[ "${refusal}" -eq 65 ]] || { cat "${WORKDIR}/stale-halt.out" >&2; exit 1; }
 fi
-grep -Fq "active updater version is ${VERSIONS[2]}" "${WORKDIR}/stale-halt.out"
 echo "release-live-test: halt, idempotent retry, recovery, and stale halt verified" >&2
 
 delete_created_objects

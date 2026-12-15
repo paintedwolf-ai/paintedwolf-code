@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/settings"
 	setupanchor "github.com/lycaon/lycaon/internal/testsetup/anchor"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,8 +39,8 @@ func TestWorkerRoundNoticeAndMessageNeedsReplyWakeWaitingCoordinator(t *testing.
 		RoundProvenance: func(context.Context, string) (string, int64, string, int64, bool, error) {
 			return "fixer", 1, "", 3, true, nil
 		},
-		OnWatchRunning: func(_ context.Context, parentID, jobID, _, kind, _, _, _ string) {
-			watchRunning = append(watchRunning, parentID+":"+jobID+":"+kind)
+		OnWatchRunning: func(_ context.Context, parentID, jobID, _ string, kind watchkind.WorkerEvent, _, _, _ string) {
+			watchRunning = append(watchRunning, parentID+":"+jobID+":"+string(kind))
 		},
 	}
 	loop := rt.CoordinatorLoop()

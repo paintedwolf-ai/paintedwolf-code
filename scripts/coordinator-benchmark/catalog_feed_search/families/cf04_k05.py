@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import json
 import os
 import re
@@ -18,7 +18,7 @@ import uuid
 from ..driver_provenance import collect_run_provenance
 from ..live_controls import wait_catalog_settled
 from ..seeds import BASE_SEED_PRIMARY, ReplaySelector
-from .cf04_common import CF04SidecarClient, finalize_family_evidence, start_sidecar
+from .cf04_common import CF04SidecarClient, finalize_family_evidence, primary_root, start_sidecar
 
 
 def _scale_layout() -> tuple[int, int, tuple[str, ...]]:
@@ -113,7 +113,7 @@ def _run_k05_tree_instance(
     defects: list[dict[str, object]] = []
     t0 = time.monotonic()
 
-    proj = client.create_project([{"path": str(tree_dir.resolve()), "label": name, "is_primary": True}])
+    proj = client.create_project([primary_root(tree_dir, name)])
     project_id = str(proj["id"])
     root_id = str(proj["roots"][0]["id"])  # type: ignore[index]
 
@@ -315,13 +315,7 @@ def _run_k05_tree_instance(
         "work_counters_verdict": "UNKNOWN",
         "foreground_browse_verdict": fg_causal_verdict,
         "other_project_verdict": other_causal_verdict,
-        "tree_shape": {
-            "files": shape.files,
-            "leaf_directories": shape.leaf_directories,
-            "group_directories": shape.group_directories,
-            "total_directories": shape.total_directories,
-            "total_bytes": shape.total_bytes,
-        },
+        "tree_shape": asdict(shape),
         "settled": settled,
         "settled_file_count": settled_file_count,
         "bounded_directories": bounded_dirs,
@@ -395,7 +389,7 @@ def run_k05_suite(
                 if launch_receipt is None:
                     launch_receipt = sidecar.launch_receipt()
                 client = CF04SidecarClient(sidecar.url, sidecar.token)
-                other_proj = client.create_project([{"path": str(other_dir.resolve()), "label": "other", "is_primary": True}])
+                other_proj = client.create_project([primary_root(other_dir, "other")])
                 other_pid = str(other_proj["id"])
                 other_rid = str(other_proj["roots"][0]["id"])  # type: ignore[index]
                 other_ready, _, _ = wait_catalog_settled(client.driver, other_pid, other_rid)

@@ -10,6 +10,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [sandbox_post_invoke]
 message: Git asked its SSH agent for signing identities before the operation failed
 what: Git accepted the server host key and asked its SSH agent for signing identities before the operation failed.
 cause: This invocation received an empty identity list because the host agent socket was withheld.

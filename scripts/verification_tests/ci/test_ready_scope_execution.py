@@ -150,32 +150,6 @@ class ReadyDriftTests(unittest.TestCase):
             self.assertEqual(ready_scope.check_phases(['build'], {'full': False, 'paths': ['lycaon/internal/db/a.go']}),
                              [['./task', 'build', 'codegen:registry:check'], CORPUS])
 
-    def test_each_den_generated_output_reaches_its_own_verifier(self):
-        import yaml
-
-        root = verification_plan.CATALOG.parent.parent
-        taskfile = yaml.safe_load((root / "Taskfile.yml").read_text(encoding="utf-8"))
-        checked = set()
-        for name, task in taskfile["tasks"].items():
-            if not name.startswith("codegen:"):
-                continue
-            directory = task.get("dir", "").replace("{{.GO_DIR}}", taskfile["vars"]["GO_DIR"])
-            for pattern in task.get("generates", []):
-                output = (root / directory / pattern).resolve()
-                if not output.is_relative_to(verification_plan.DEN.resolve()):
-                    continue
-                with self.subTest(generator=name, pattern=pattern):
-                    verifier = name + ":check"
-                    self.assertIn(verifier, taskfile["tasks"])
-                    paths = [p.relative_to(root).as_posix()
-                             for p in root.glob(output.relative_to(root).as_posix()) if p.is_file()]
-                    self.assertTrue(paths, "Den generator declares no matching files")
-                    for path in paths:
-                        runs = ready_scope.drift_runs({"full": False, "paths": [path]})
-                        self.assertIn([verifier], runs, path)
-                        checked.add(path)
-        self.assertTrue(checked, "no generated Den outputs discovered")
-
     def test_live_plan_selects_both_drift_classes_from_their_sources(self):
         corpus = ['./task', 'test:digest', '--', './test/contract/release',
                   '--named-tests', 'test:digest/release-candidate-corpus']

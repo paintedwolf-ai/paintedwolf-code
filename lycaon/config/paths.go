@@ -43,6 +43,7 @@ const (
 
 	// Platform host shells — operator YAML each subsystem reads by a fixed path.
 	Providers           = PlatformHost + "/providers.yaml"
+	ProviderKinds       = PlatformHost + "/provider-kinds.yaml"
 	CredentialStoreRead = PlatformHost + "/credential-store-read.yaml"
 	PricingSources      = PlatformHost + "/pricing-sources.yaml"
 	ModelPolicy         = PlatformHost + "/model-policy.yaml"
@@ -62,6 +63,8 @@ const (
 	UserPath            = PlatformHost + "/user-path.yaml"
 	PromptBudgets       = PlatformHost + "/prompt-budgets.yaml"
 	ReaderFacts         = PlatformHost + "/reader-facts.yaml"
+	PolicyVocabulary    = PlatformHost + "/policy-vocabulary.yaml"
+	RetiredPolicyCodes  = PlatformHost + "/retired-policy-codes.yaml"
 	RenderBudgets       = PlatformHost + "/render-budgets.yaml"
 	SourceParsing       = PlatformHost + "/source-parsing.yaml"
 	SessionLimits       = PlatformHost + "/session.yaml"
@@ -149,6 +152,7 @@ const (
 
 	// Runtime, non-scanner.
 	ModelRoleExclusions  Rel = "runtime/model-role-exclusions.yaml"
+	ModelFeedExclusions  Rel = "runtime/model-feed-exclusions.yaml"
 	SearchGrammar        Rel = "runtime/search/grammar.json"
 	StorageDensity       Rel = "runtime/storage/density.yaml"
 	StorageDebug         Rel = "runtime/storage/debug.yaml"
@@ -185,6 +189,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	EvidenceKinds:       {},
 	PlatformFlows + "/" + WorkflowRegistryFile: {},
 	Providers:                {},
+	ProviderKinds:            {},
 	PricingSources:           {},
 	ModelPolicy:              {},
 	Compaction:               {},
@@ -202,6 +207,8 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	UserPath:                 {},
 	PromptBudgets:            {},
 	ReaderFacts:              {},
+	PolicyVocabulary:         {},
+	RetiredPolicyCodes:       {},
 	RenderBudgets:            {},
 	SourceParsing:            {},
 	SessionLimits:            {},

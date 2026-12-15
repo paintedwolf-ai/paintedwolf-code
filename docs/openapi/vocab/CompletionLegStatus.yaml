@@ -4,6 +4,8 @@ description: How much of its leg a worker's completion report covers.
 go_const_prefix: CompletionLegStatus
 groups:
   unfinished: The leg ended with work left undone.
+tool_schemas:
+  - lycaon/config/packs/painted-wolf/platform/tools/schemas/complete_leg.yaml
 values:
   - id: complete
   - id: partial

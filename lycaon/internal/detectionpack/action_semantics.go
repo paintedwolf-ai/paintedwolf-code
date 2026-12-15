@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -320,15 +321,14 @@ func valuePresent(value any) bool {
 }
 
 func mergePresence(values ...string) string {
-	rank := map[string]int{"": 0, PresenceFalse: 1, PresenceUnknown: 2, PresenceTrue: 3}
-	best := ""
+	best := -1
 	for _, value := range values {
-		value = ProjectPresence(value)
-		if rank[value] > rank[best] {
-			best = value
-		}
+		best = max(best, slices.Index(presenceOrder[:], ProjectPresence(value)))
 	}
-	return best
+	if best < 0 {
+		return ""
+	}
+	return presenceOrder[best]
 }
 
 // MappingIDs returns deterministic diagnostics/test inventory.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterable, Iterator
 import contextlib
+from dataclasses import asdict
 import json
 import os
 from pathlib import Path
@@ -23,7 +24,7 @@ import urllib.request
 
 from ..driver_provenance import collect_run_provenance
 from ..live_controls import wait_catalog_settled
-from .cf04_common import CF04SidecarClient, finalize_family_evidence, free_tcp_port
+from .cf04_common import CF04SidecarClient, finalize_family_evidence, primary_root, free_tcp_port
 from .cf04_k05 import write_scalefixture_tree
 
 # Examples with `strace -f -y`:
@@ -547,7 +548,7 @@ def _run_darwin_fs_usage_controls(
             time.sleep(1.5)  # allow fs_usage ktrace attach before project creation
 
             client = CF04SidecarClient(url, token)
-            proj = client.create_project([{"path": str(sidecar_tree.resolve()), "label": "k05-fsu", "is_primary": True}])
+            proj = client.create_project([primary_root(sidecar_tree, "k05-fsu")])
             pid = str(proj["id"])
             rid = str(proj["roots"][0]["id"])  # type: ignore[index]
             settled, _, summary = wait_catalog_settled(client.driver, pid, rid, max_wait_s=30.0, poll_interval_s=0.1)
@@ -802,7 +803,7 @@ def run_small_fixture_strace_controls(
                 raise RuntimeError("straced D1 sidecar did not become healthy")
 
             client = CF04SidecarClient(url, token)
-            proj = client.create_project([{"path": str(sidecar_tree.resolve()), "label": "k05-trace", "is_primary": True}])
+            proj = client.create_project([primary_root(sidecar_tree, "k05-trace")])
             pid = str(proj["id"])
             rid = str(proj["roots"][0]["id"])  # type: ignore[index]
             settled, _, summary = wait_catalog_settled(client.driver, pid, rid, max_wait_s=20.0, poll_interval_s=0.1)
@@ -991,12 +992,12 @@ def run_linux_straced_scale_suite(
                     raise RuntimeError(f"straced sidecar for {sz} did not become healthy")
 
                 client = CF04SidecarClient(url, token)
-                other_p = client.create_project([{"path": str(other_dir.resolve()), "label": "other", "is_primary": True}])
+                other_p = client.create_project([primary_root(other_dir, "other")])
                 other_pid = str(other_p["id"])
                 other_rid = str(other_p["roots"][0]["id"])  # type: ignore[index]
                 other_ready, _, _ = wait_catalog_settled(client.driver, other_pid, other_rid)
 
-                proj = client.create_project([{"path": str(tree_dir.resolve()), "label": f"scale-{sz}", "is_primary": True}])
+                proj = client.create_project([primary_root(tree_dir, f"scale-{sz}")])
                 pid = str(proj["id"])
                 rid = str(proj["roots"][0]["id"])  # type: ignore[index]
 
@@ -1110,13 +1111,7 @@ def run_linux_straced_scale_suite(
                 {
                     "name": f"K05-strace-{idx:02d}-{sz}",
                     "verdict": "PASS" if (ok_settled and ok_trace and ok_fg and ok_other) else "DEFECT",
-                    "tree_shape": {
-                        "files": shape.files,
-                        "leaf_directories": shape.leaf_directories,
-                        "group_directories": shape.group_directories,
-                        "total_directories": shape.total_directories,
-                        "total_bytes": shape.total_bytes,
-                    },
+                    "tree_shape": asdict(shape),
                     "settled": settled,
                     "settled_file_count": settled_file_count,
                     "bounded_directories": bounded_dirs,

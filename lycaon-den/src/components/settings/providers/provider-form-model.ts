@@ -6,7 +6,6 @@ import {
   providerCatalogStatusHint,
   providerDiscoveryStatusHint,
   providerEndpointIsLoopback,
-  providerKindIsCustom,
   providerKindTemplateGroups,
   providerObservedStatusHints,
   providerToolCallSupport,
@@ -136,13 +135,12 @@ export function parseConfiguredModels(
 /** Resolves key visibility from kind and authentication mode. */
 
 export function formShowsApiKeyField(
-  kind: string,
   tmpl: ProviderKindTemplate | undefined,
   requireApiKey: boolean,
 ): boolean {
   if (kindOffersCredentialChoice(tmpl)) return requireApiKey;
   if (kindIsAmbientOnly(tmpl)) return false;
-  return providerKindIsCustom(kind) || (tmpl?.requires_api_key ?? false);
+  return tmpl?.api_key_optional === true || (tmpl?.requires_api_key ?? false);
 }
 
 /** Copy for a provider whose tool-call support is not `supported`. */

@@ -8,10 +8,14 @@ import (
 // ConditionKind is one condition kind's entry in a schema's
 // x-paintedwolf-condition-kinds map.
 type ConditionKind struct {
-	Arguments    []string `yaml:"arguments,omitempty"`
-	SourceBacked bool     `yaml:"source_backed,omitempty"`
-	OneShot      bool     `yaml:"one_shot,omitempty"`
-	OneShotWith  string   `yaml:"one_shot_with,omitempty"`
+	Arguments           []string `yaml:"arguments,omitempty"`
+	Standing            bool     `yaml:"standing,omitempty"`
+	SourceBacked        bool     `yaml:"source_backed,omitempty"`
+	Scheduled           bool     `yaml:"scheduled,omitempty"`
+	OneShot             bool     `yaml:"one_shot,omitempty"`
+	OneShotWith         string   `yaml:"one_shot_with,omitempty"`
+	CoordinatorSnapshot bool     `yaml:"coordinator_snapshot,omitempty"`
+	WorkerDecision      bool     `yaml:"worker_decision,omitempty"`
 }
 
 // conditionKindArgument names the condition field that selects a kind.
@@ -78,6 +82,12 @@ func validateConditionKinds(entry Entry) error {
 		}
 		if decl.SourceBacked && !slices.Contains(decl.Arguments, sourceRootArgument) {
 			return fmt.Errorf("condition kind %q is source_backed but does not accept %s", kind, sourceRootArgument)
+		}
+		if decl.Scheduled && !decl.Standing {
+			return fmt.Errorf("condition kind %q is scheduled but not standing", kind)
+		}
+		if decl.WorkerDecision && !decl.CoordinatorSnapshot {
+			return fmt.Errorf("condition kind %q is worker_decision but not coordinator_snapshot", kind)
 		}
 	}
 	return nil

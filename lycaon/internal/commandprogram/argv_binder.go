@@ -324,7 +324,7 @@ func (r ArgvReview) Arguments() map[string]any {
 	if r.PathTargets != nil {
 		// Grouped by direction, each target is one captured value, so a command
 		// at the operand limit stays within the input capture's node bound.
-		reads, writes := []any{}, []any{}
+		reads, writes := []string{}, []string{}
 		for _, target := range r.PathTargets {
 			if target.Write {
 				writes = append(writes, target.Path)
@@ -332,7 +332,7 @@ func (r ArgvReview) Arguments() map[string]any {
 				reads = append(reads, target.Path)
 			}
 		}
-		result["path_targets"] = map[string]any{"read": reads, "write": writes}
+		(toolcontract.CommandPaths{Reads: reads, Writes: writes}).Put(result)
 	}
 	return result
 }

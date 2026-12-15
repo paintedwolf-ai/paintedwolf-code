@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	bedrockprovider "github.com/lycaon/lycaon/internal/llm/providers/bedrock"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
@@ -80,9 +81,11 @@ func driverConformanceCoverage() map[string]string {
 
 func TestDriverFactoriesConformanceCoverage(t *testing.T) {
 	covered := driverConformanceCoverage()
-	for kind := range driverConstructors {
+	kinds, err := providerkind.Load()
+	testutil.FailErr(t, "load provider kinds", err)
+	for _, kind := range kinds.Names() {
 		if _, ok := covered[kind]; !ok {
-			t.Errorf("driverFactories[%q] has no conformance entry — add httptest matrix or explicit skip reason", kind)
+			t.Errorf("provider kind %q has no conformance entry — add httptest matrix or explicit skip reason", kind)
 		}
 	}
 }
@@ -221,7 +224,7 @@ func buildConformanceProvider(t *testing.T, kind, baseURL, apiKey string) modelc
 			WithProfile(providerprofile.Vertex()), policy)
 	default:
 		provider, err := driverFactories.Build(context.Background(), kind, providerBuild{
-			entry: entry, apiKey: apiKey, resolved: ResolveProvider(entry, apiKey),
+			entry: entry, apiKey: apiKey,
 		})
 		if err != nil {
 			t.Fatalf("build conformance provider: %v", err)
@@ -283,8 +286,10 @@ func TestHTTPDriversInterruptedAndEmptyConformance(t *testing.T) {
 		Model:    "m",
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "ping"}},
 	}
-	for kind := range driverConstructors {
-		if providerKindSpecs[kind].Protocol == ProtocolNativeGeneration {
+	kinds, err := providerkind.Load()
+	testutil.FailErr(t, "load provider kinds", err)
+	for _, kind := range kinds.Names() {
+		if spec, _ := kinds.Lookup(kind); spec.BundledRuntime() {
 			continue
 		}
 		t.Run(kind, func(t *testing.T) {

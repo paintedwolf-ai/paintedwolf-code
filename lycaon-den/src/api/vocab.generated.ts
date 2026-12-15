@@ -99,6 +99,7 @@ import type {
   ExternalAccessVisibility,
   ExternalAccessVisibilitySummary,
   FeedbackResponseType,
+  FileBriefingSectionKind,
   FileEditSource,
   FindingDisposition,
   FindingExportFormat,
@@ -167,6 +168,7 @@ import type {
   PromptCacheTier,
   PromptReferenceKind,
   ProviderEndpointStyle,
+  ProviderPickerGroup,
   RedactionKind,
   RedactionSource,
   RewindMode,
@@ -246,6 +248,8 @@ import type {
   WaitDeliveryState,
   WakeReason,
   WakeState,
+  WatchConditionKind,
+  WatchGateKind,
   WebResearchCredentialSource,
   WebResearchProviderKind,
   WebResearchProviderRole,
@@ -1433,6 +1437,12 @@ export const FEEDBACK_RESPONSE_TYPE = {
   SECRET: "secret",
 } as const satisfies Record<string, FeedbackResponseType>;
 
+export const FILE_BRIEFING_SECTION_KIND = {
+  PURPOSE: "purpose",
+  STRUCTURE: "structure",
+  KEY_BEHAVIOR: "key_behavior",
+} as const satisfies Record<string, FileBriefingSectionKind>;
+
 export const FILE_EDIT_SOURCE = {
   FILE_EDIT: "file_edit",
   OVERLAY_PROMOTION: "overlay_promotion",
@@ -1971,6 +1981,12 @@ export const PROVIDER_ENDPOINT_STYLE = {
   REGION: "region",
   DERIVED: "derived",
 } as const satisfies Record<string, ProviderEndpointStyle>;
+
+export const PROVIDER_PICKER_GROUP = {
+  LOCAL: "local",
+  CLOUD: "cloud",
+  CUSTOM: "custom",
+} as const satisfies Record<string, ProviderPickerGroup>;
 
 export const REDACTION_KIND = {
   SECRET: "secret",
@@ -2563,6 +2579,27 @@ export const WAKE_STATE = {
   DROPPED: "dropped",
   SUPERSEDED: "superseded",
 } as const satisfies Record<string, WakeState>;
+
+export const WATCH_CONDITION_KIND = {
+  NEXT_WORKER_DONE: "next_worker_done",
+  ALL_WORKERS_IDLE: "all_workers_idle",
+  OVERLAY_PROMOTE_PENDING: "overlay_promote_pending",
+  SCAN_DONE: "scan_done",
+  PROCESS_DONE: "process_done",
+  HTTP_READY: "http_ready",
+  PORT_READY: "port_ready",
+  WORKER_DECISION_NEEDED: "worker_decision_needed",
+  WORKER_FAILED: "worker_failed",
+  PROCESS_OUTPUT: "process_output",
+  FILE_CHANGE: "file_change",
+  GIT_REF: "git_ref",
+  TIMER: "timer",
+} as const satisfies Record<string, WatchConditionKind>;
+
+export const WATCH_GATE_KIND = {
+  FILE_CHANGE: "file_change",
+  GIT_REF: "git_ref",
+} as const satisfies Record<string, WatchGateKind>;
 
 export const WEB_RESEARCH_CREDENTIAL_SOURCE = {
   NONE: "none",
