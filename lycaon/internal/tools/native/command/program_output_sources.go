@@ -356,46 +356,10 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 		viewID = "primary"
 	}
 
-	// Check remaining optional-work budget before reuse lookup or byte copying.
-	// Always record the delivered line span so post-invoke settlement remains intact.
 	nav := &run.tc.Effects.Out.Facts.SourceNav
 	if nav.InvocationID == "" {
 		nav.InvocationID = firstNonEmptyStr(strings.TrimSpace(run.tc.Invocation.ID), strings.TrimSpace(run.tc.Identity.ToolCallID))
 	}
-	parseCtx, parseCancel, ok := optionalNavWorkContext(ctx, nav, 0, 0)
-	if !ok {
-		nav.Reads = append(nav.Reads, guidance.SourceNavReadWindow{
-			RootID:    root.ID,
-			ViewID:    viewID,
-			Path:      rel,
-			Revision:  pin.SHA256,
-			FirstLine: fact.StartLine,
-			LastLine:  fact.EndLine,
-		})
-		return
-	}
-
-	// Phase 1 (Priority 2: SOURCE_READ_CONTEXT): run structural parsing first so
-	// lower-priority directory listing never starves boundary/enclosing notes.
-	parseStart := time.Now()
-	sourceBytes, reusedParsed, cached := nav.LookupReadCache(root.ID, viewID, rel, pin.SHA256)
-	if !cached {
-		buf := make([]byte, len(captured))
-		copy(buf, captured)
-		sourceBytes = buf
-		nav.StoreReadCache(root.ID, viewID, rel, pin.SHA256, sourceBytes, nil)
-	}
-	readIdx := len(nav.Reads)
-	nav.Reads = append(nav.Reads, guidance.SourceNavReadWindow{
-		RootID:      root.ID,
-		ViewID:      viewID,
-		Path:        rel,
-		Revision:    pin.SHA256,
-		FirstLine:   fact.StartLine,
-		LastLine:    fact.EndLine,
-		SourceBytes: sourceBytes,
-		ParsedUnits: reusedParsed,
-	})
 
 	dirRel := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
 	if dirRel == "" {
@@ -414,34 +378,19 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 		revision:          pin.SHA256,
 		firstLine:         fact.StartLine,
 		lastLine:          fact.EndLine,
-		captured:          sourceBytes,
-		reusedParsed:      reusedParsed,
+		captured:          captured,
 		allowDiskMetadata: allowDiskMetadata,
 	}
-	lang, declaredCallables, parsed := parseSourceNavUnits(parseCtx, in)
-	nav.CaptureWorkElapsed += time.Since(parseStart)
-	parseTimedOut := errors.Is(parseCtx.Err(), context.DeadlineExceeded)
-	parseCancel()
-	if parseTimedOut {
-		if nav.CaptureWorkElapsed < sourcenav.DefaultForegroundBudget {
-			nav.CaptureWorkElapsed = sourcenav.DefaultForegroundBudget
-		}
+	result, completed := commandReadParses.record(ctx, nav, in)
+	if !completed {
 		return
-	}
-	if parsed != nil {
-		if nav.Reads[readIdx].ParsedUnits == nil {
-			nav.Reads[readIdx].ParsedUnits = parsed
-		}
-		if reusedParsed == nil {
-			nav.StoreReadCache(root.ID, viewID, rel, pin.SHA256, sourceBytes, parsed)
-		}
 	}
 
 	// Phase 2 (Priority 3: SOURCE_AREA_CONTEXT): always keep area eligibility
 	// intact (including Arm B where SOURCE_READ_CONTEXT is disabled and nested
 	// inner units), spending only a short bounded sub-budget while reserving
 	// headroom before the 25ms cap for post-invoke Prepare.
-	collectOptionalAreaRead(ctx, run, nav, in, lang, declaredCallables)
+	collectOptionalAreaRead(ctx, run, nav, in, result.lang, result.callables)
 }
 
 func collectOptionalAreaRead(
