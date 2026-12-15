@@ -55,24 +55,24 @@ type CommandSpecification struct {
 	Name               string `json:"name"`
 	OperandsEndOptions bool   `json:"operands_end_options,omitempty"`
 	// DefaultFormat is the output format used when no format option is given.
-	DefaultFormat        string              `json:"default_format,omitempty"`
-	Aliases              []string            `json:"aliases"`
-	Family               string              `json:"family"`
-	Owner                string              `json:"owner"`
-	Argv                 string              `json:"argv"`
-	Forms                []OptionForm        `json:"forms"`
-	Operands             string              `json:"operands"`
-	Encoding             string              `json:"encoding"`
-	Statuses             map[string]string   `json:"statuses"`
-	Effects              []EffectRequirement `json:"effects"`
+	DefaultFormat        string                         `json:"default_format,omitempty"`
+	Aliases              []string                       `json:"aliases"`
+	Family               string                         `json:"family"`
+	Owner                string                         `json:"owner"`
+	Argv                 string                         `json:"argv"`
+	Forms                []OptionForm                   `json:"forms"`
+	Operands             string                         `json:"operands"`
+	Encoding             string                         `json:"encoding"`
+	Statuses             map[string]string              `json:"statuses"`
+	Effects              []EffectRequirement            `json:"effects"`
 	PlatformCapabilities []string                       `json:"platform_capabilities"`
 	Activity             []nativemanifest.ActivityEntry `json:"activity,omitempty"`
-	Limits               []string            `json:"limits"`
-	Example              json.RawMessage     `json:"example"`
-	Notes                string              `json:"notes"`
-	Reuse                ReuseReference      `json:"reuse"`
-	Unsupported          RejectionFixture    `json:"unsupported"`
-	FixtureIDs           []string            `json:"fixture_ids"`
+	Limits               []string                       `json:"limits"`
+	Example              json.RawMessage                `json:"example"`
+	Notes                string                         `json:"notes"`
+	Reuse                ReuseReference                 `json:"reuse"`
+	Unsupported          RejectionFixture               `json:"unsupported"`
+	FixtureIDs           []string                       `json:"fixture_ids"`
 }
 
 // RejectionFixture specifies a real refused operand/form, rather than treating all dash words as flags.
