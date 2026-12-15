@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
@@ -109,20 +108,16 @@ func requireBatchWait(t *testing.T, h *wiring.Harness, sess *api.Session, rec *l
 	return jobs
 }
 
-func batchOverCapTaskMock() *llm.MockProvider {
-	cap := spawn.MaxInFlightTaskWorkers
-	calls := make([]llm.MockToolCall, 0, cap+1)
-	agents := []string{"repo-researcher", "path-explorer", "implementer", "code-reviewer", "web-researcher", "security-reviewer"}
-	for i := 0; i < cap+1; i++ {
-		calls = append(calls, llm.MockToolCall{
+func batchOverCapTaskMock() *batchThenWait {
+	calls := make([]api.ToolCall, spawn.MaxInFlightTaskWorkers+1)
+	for i := range calls {
+		calls[i] = api.ToolCall{
 			ID:   fmt.Sprintf("tc%d", i+1),
 			Name: "task",
-			Args: wiring.TaskToolArgs(agents[i%len(agents)], fmt.Sprintf("leg %d", i+1)),
-		})
+			Args: wiring.TaskToolArgs("path-explorer", fmt.Sprintf("Survey package %d", i+1)),
+		}
 	}
-	return llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
-		{Pattern: "^BATCH_OVER_CAP", ToolCalls: calls},
-	}})
+	return &batchThenWait{calls: calls}
 }
 
 func requireDispatches(t *testing.T, msgs []api.Message, jobs []api.WorkerTask, wantRefused int) {
