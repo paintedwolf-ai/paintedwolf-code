@@ -4,11 +4,11 @@
 package textsearch
 
 import (
-	"maps"
-	"iter"
 	"context"
 	"errors"
 	"fmt"
+	"iter"
+	"maps"
 	"regexp"
 	"unicode/utf8"
 

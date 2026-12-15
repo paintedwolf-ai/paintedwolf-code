@@ -313,7 +313,6 @@ const (
 	BlueprintCardPhaseUnknown  BlueprintCardPhase = "unknown"
 )
 
-
 // PromptCacheTier names the stable boundary a prompt-cache breakpoint closes.
 type PromptCacheTier string
 
