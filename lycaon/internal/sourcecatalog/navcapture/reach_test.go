@@ -1210,6 +1210,12 @@ func TestLookupReachProgressiveReservePreservesWarmRows(t *testing.T) {
 }
 
 func TestLateSubscriberReplaysBeforeTailReleasesOnlyIOSlot(t *testing.T) {
+	for _, mode := range []string{"analyzer", "read"} {
+		t.Run(mode, func(t *testing.T) { checkBlockedTail(t, mode == "read") })
+	}
+}
+
+func checkBlockedTail(t *testing.T, read bool) {
 	for _, first := range []string{"A", "B"} {
 		t.Run(first, func(t *testing.T) {
 			root := t.TempDir()
@@ -1219,8 +1225,12 @@ func TestLateSubscriberReplaysBeforeTailReleasesOnlyIOSlot(t *testing.T) {
 			enter, release := make(chan struct{}), make(chan struct{})
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			reserve := 0
+			if read {
+				reserve = 1
+			}
 			broker := backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
-				backgroundwork.ResourceCPU: {Total: 2}, backgroundwork.ResourceIO: {Total: 1},
+				backgroundwork.ResourceCPU: {Total: 2, InteractiveReserve: reserve}, backgroundwork.ResourceIO: {Total: 1},
 			})
 			idx := navcapture.NewCaptureIndex(nil, broker, 16, 1<<20)
 			req := navcapture.ReachRequest{
@@ -1228,7 +1238,7 @@ func TestLateSubscriberReplaysBeforeTailReleasesOnlyIOSlot(t *testing.T) {
 					pinDiskFile(t, "r", root, "a.go"), pinDiskFile(t, "r", root, "b.go"),
 				}}, Language: "go", TargetNames: []string{first},
 				Analyzer: func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
-					if path == "b.go" {
+					if !read && path == "b.go" {
 						close(enter)
 						select {
 						case <-ctx.Done():
@@ -1238,6 +1248,19 @@ func TestLateSubscriberReplaysBeforeTailReleasesOnlyIOSlot(t *testing.T) {
 					}
 					return outlineCaptureAnalyzer(ctx, path, src)
 				},
+			}
+			if read {
+				tail := &req.Manifest.Files[1]
+				original := tail.ReadBytes
+				tail.ReadBytes = func(ctx context.Context) ([]byte, error) {
+					close(enter)
+					select {
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					case <-release:
+						return original(ctx)
+					}
+				}
 			}
 			active := idx.StartPreparation(ctx, req)
 			defer active.Unsubscribe()
@@ -1270,6 +1293,72 @@ func TestLateSubscriberReplaysBeforeTailReleasesOnlyIOSlot(t *testing.T) {
 			<-active.Done()
 			if !active.Snapshot().Coverage.Complete || !late.Snapshot().Coverage.Complete || idx.Stats().Parses != 2 || idx.Stats().BackgroundBuilds != 1 {
 				t.Fatalf("lost rows or repeated work: %+v", idx.Stats())
+			}
+		})
+	}
+}
+
+func TestPreparationDropsReadBytesAcrossAdmissionFence(t *testing.T) {
+	for _, mode := range []string{"cancel", "invalidate", "changed_pin"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			writeTestFile(t, root, "tail.go", "package p\nfunc F(){ A() }\n")
+			broker := backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{backgroundwork.ResourceCPU: {Total: 2, InteractiveReserve: 1}, backgroundwork.ResourceIO: {Total: 1}})
+			idx := navcapture.NewCaptureIndex(nil, broker, 16, 1<<20)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			enter, proceed := make(chan struct{}), make(chan struct{})
+			file := pinDiskFile(t, "r", root, "tail.go")
+			read := file.ReadBytes
+			file.ReadBytes = func(ctx context.Context) ([]byte, error) {
+				close(enter)
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-proceed:
+					return read(ctx)
+				}
+			}
+			prep := idx.StartPreparation(ctx, navcapture.ReachRequest{Manifest: navcapture.CaptureManifest{ScopeID: "fence", ViewID: "v", Revision: 1, Enumerated: true, Files: []navcapture.PinnedFile{file}}, Language: "go", TargetNames: []string{"A"}, Analyzer: outlineCaptureAnalyzer})
+			defer prep.Unsubscribe()
+			select {
+			case <-ctx.Done():
+				t.Fatal("disk read not started")
+			case <-enter:
+			}
+			acquire := func(resources ...backgroundwork.Resource) func() {
+				release, err := broker.Acquire(ctx, backgroundwork.Request{Priority: backgroundwork.PriorityProactive, Resources: resources})
+				testutil.FailErr(t, "acquire unused grants", err)
+				return release
+			}
+			release := acquire(backgroundwork.ResourceCPU)
+			defer release()
+			before := idx.Stats().ActiveBuildBytes
+			close(proceed)
+			testutil.WaitFor(t, "read bytes charged while queued for CPU", func() bool { return idx.Stats().ActiveBuildBytes >= before+file.Size })
+			acquire(backgroundwork.ResourceIO)()
+			switch mode {
+			case "cancel":
+				prep.Unsubscribe()
+			case "invalidate":
+				idx.InvalidateScope("fence")
+			case "changed_pin":
+				writeTestFile(t, root, "tail.go", "package p\n")
+				release()
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("worker still active after fence")
+			case <-prep.Done():
+			}
+			if snap := prep.Snapshot(); snap.DistinctSites != 0 || mode == "changed_pin" && snap.Coverage.SkippedFiles != 1 {
+				t.Fatalf("unverified result: %+v", snap)
+			}
+			prep.Unsubscribe()
+			release()
+			acquire(backgroundwork.ResourceCPU, backgroundwork.ResourceIO)()
+			if st := idx.Stats(); st.ActiveBuildBytes != 0 || st.Parses != 0 || st.Entries != 0 {
+				t.Fatalf("stale capture or retention: %+v", st)
 			}
 		})
 	}

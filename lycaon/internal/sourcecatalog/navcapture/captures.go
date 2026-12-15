@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
+
 	"path/filepath"
 	"strings"
 	"sync"
@@ -361,6 +361,7 @@ func (idx *CaptureIndex) lookupCached(expectedGen uint64, key captureCacheKey) (
 // relative to expectedGen.
 func (idx *CaptureIndex) lookupOrParse(
 	ctx context.Context,
+	permit *preparationPermit,
 	expectedGen uint64,
 	key captureCacheKey,
 	readBytes func(context.Context) ([]byte, error),
@@ -389,10 +390,14 @@ func (idx *CaptureIndex) lookupOrParse(
 		if active := idx.flights[key]; active != nil && active.invalidationGen == expectedGen && !active.invalidated {
 			idx.joins++
 			idx.mu.Unlock()
+			permit.drop()
 			select {
 			case <-ctx.Done():
 				return FileCapture{}, ctx.Err()
 			case <-active.done:
+				if err := permit.acquire(ctx, backgroundwork.ResourceCPU); err != nil {
+					return FileCapture{}, err
+				}
 				idx.mu.Lock()
 				fenced := idx.scopeInvalidationGens[key.scopeID] != expectedGen || active.invalidated
 				idx.mu.Unlock()
@@ -509,7 +514,7 @@ func normalizeDigest(raw string) string {
 // verifiedPinnedReader wraps a PinnedFile's reader to verify actual bytes
 // against the authoritative pin (ContentDigest or FileObservation) and
 // maxFileBytes BEFORE parsing or caching.
-func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64) (func(context.Context) ([]byte, error), bool) {
+func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64, permit *preparationPermit) (func(context.Context) ([]byte, error), bool) {
 	if file.OverlayBytes != nil {
 		if int64(len(file.OverlayBytes)) > maxFileBytes {
 			return func(context.Context) ([]byte, error) { return nil, ErrSizeCapExceeded }, true
@@ -530,7 +535,10 @@ func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64) (func
 	obs := file.Version
 	rootPath := cleanAbs(file.RootPath)
 	return func(ctx context.Context) ([]byte, error) {
-		src, err := file.ReadBytes(ctx)
+		src, err := permit.read(ctx, file.ReadBytes, maxFileBytes)
+		if permit != nil && err == nil {
+			defer permit.build.index.releaseActiveBytes(int64(cap(src)))
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -549,7 +557,10 @@ func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64) (func
 				return nil, ErrStalePin
 			}
 			if rootPath != "" && rel != "" {
-				info, statErr := os.Stat(filepath.Join(rootPath, filepath.FromSlash(rel)))
+				info, statErr := permit.stat(ctx, filepath.Join(rootPath, filepath.FromSlash(rel)))
+				if permit != nil && permit.release == nil {
+					return nil, statErr
+				}
 				if statErr != nil || fspath.ObserveFile(info) != obs {
 					return nil, ErrStalePin
 				}
