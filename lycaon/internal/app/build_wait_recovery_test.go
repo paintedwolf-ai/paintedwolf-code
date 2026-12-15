@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -16,14 +17,14 @@ import (
 )
 
 func TestWireWaitRecoveryOrdersLiveOutputViewsAfterSessionViewsAndBeforeWaitLeases(t *testing.T) {
-	database := testdbfixture.Open(t)
+	database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "recovery.db"))
 	reg := bootrecovery.New()
 	b := &serveBuilder{
 		startup: startupBootstrap{ctx: t.Context(), recovery: reg},
 		storage: persistence.Runtime{
 			Database:  database,
 			Directory: t.TempDir(),
-			Sessions:  sessionstore.NewRepositories(database),
+			Sessions:  sessionstore.NewSQL(database),
 		},
 	}
 	store := &awaitstore.Store{DB: database}
@@ -47,7 +48,7 @@ func TestWireWaitRecoveryOrdersLiveOutputViewsAfterSessionViewsAndBeforeWaitLeas
 
 func TestWireWaitRecoveryLiveOutputViewsFailsClosedOnOperationalErrors(t *testing.T) {
 	t.Run("context_canceled_fails_recovery", func(t *testing.T) {
-		database := testdbfixture.Open(t)
+		database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "recovery.db"))
 		testdbseed.InsertProject(t, database, "proj-cancel")
 		testdbseed.InsertSession(t, database, "sess-cancel", "proj-cancel")
 
@@ -57,30 +58,36 @@ func TestWireWaitRecoveryLiveOutputViewsFailsClosedOnOperationalErrors(t *testin
 			storage: persistence.Runtime{
 				Database:  database,
 				Directory: t.TempDir(),
-				Sessions:  sessionstore.NewRepositories(database),
+				Sessions:  sessionstore.NewSQL(database),
 			},
 		}
 		testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))
 
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		report, err := reg.Run(ctx, bootrecovery.PhaseServe)
-		if err == nil && len(report.Degraded()) == 0 {
-			t.Fatal("expected canceled recovery to fail or degrade live-output-views")
+		report, _ := reg.Run(ctx, bootrecovery.PhaseServe)
+		if report.Err() == nil {
+			t.Fatal("expected canceled recovery to return unsettled error")
 		}
-		var sawLiveFailed bool
+		var viewsCanceled, liveBlocked, leasesBlocked bool
 		for _, outcome := range report.Outcomes {
-			if outcome.Name == "live-output-views" && outcome.Degraded() && errors.Is(outcome.Err, context.Canceled) {
-				sawLiveFailed = true
+			if outcome.Name == "session-output-views" && outcome.Degraded() && errors.Is(outcome.Err, context.Canceled) {
+				viewsCanceled = true
+			}
+			if outcome.Name == "live-output-views" && outcome.Skipped() {
+				liveBlocked = true
+			}
+			if outcome.Name == "agent-wait-leases" && outcome.Skipped() {
+				leasesBlocked = true
 			}
 		}
-		if !sawLiveFailed && !errors.Is(err, context.Canceled) {
-			t.Fatalf("expected context.Canceled on live-output-views, err=%v outcomes=%+v", err, report.Outcomes)
+		if !viewsCanceled || !liveBlocked || !leasesBlocked {
+			t.Fatalf("expected canceled session-output-views to block live-output-views and agent-wait-leases, outcomes=%+v", report.Outcomes)
 		}
 	})
 
 	t.Run("operational_directory_error_fails_recovery_and_blocks_wait_leases", func(t *testing.T) {
-		database := testdbfixture.Open(t)
+		database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "recovery.db"))
 		testdbseed.InsertProject(t, database, "proj-op")
 		testdbseed.InsertSession(t, database, "sess-op", "proj-op")
 
@@ -90,7 +97,7 @@ func TestWireWaitRecoveryLiveOutputViewsFailsClosedOnOperationalErrors(t *testin
 			storage: persistence.Runtime{
 				Database:  database,
 				Directory: t.TempDir(),
-				Sessions:  sessionstore.NewRepositories(database),
+				Sessions:  sessionstore.NewSQL(database),
 			},
 		}
 		testutil.FailErr(t, "wireWaitRecovery", b.wireWaitRecovery(nil, &awaitstore.Store{DB: database}))

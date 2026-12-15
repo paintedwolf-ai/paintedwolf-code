@@ -128,10 +128,16 @@ func (f *askBarrierFixture) setAskMode(ask bool) {
 func (f *askBarrierFixture) pageOutput(t *testing.T, handle string, cursor float64) (string, string, bool) {
 	t.Helper()
 	tool := &command.CommandOutputTool{Registry: f.Background}
-	raw, err := f.Invoke(t, t.Context(), "command_output", map[string]any{
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: f.Session},
+	}
+	if f.Configure != nil {
+		f.Configure(&tc)
+	}
+	raw, err := tool.Run(t.Context(), map[string]any{
 		"handle": handle,
 		"cursor": cursor,
-	}, tool.Run)
+	}, tc)
 	testutil.FailErr(t, "run command output reader", err)
 	var decoded struct {
 		Chunks  []bgprocess.OutputChunk `json:"chunks"`

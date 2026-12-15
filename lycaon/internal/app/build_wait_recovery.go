@@ -36,7 +36,8 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 			})
 		}
 	}
-	if commands := b.execution.Host.Commands; commands != nil {
+	if b.execution.Host != nil && b.execution.Host.Commands != nil {
+		commands := b.execution.Host.Commands
 		commands.SetProgramParking(loopwake.ProgramParking{Subscriptions: subscriptions})
 		commands.SetProgramEffects(b.sessions.Manager.Runner.Transcript)
 		commands.SetProgramPostTool(b.sessions.Manager.ToolPolicy.AfterTool)

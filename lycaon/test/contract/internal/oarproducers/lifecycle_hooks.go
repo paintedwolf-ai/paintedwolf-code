@@ -369,6 +369,32 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+terminalTool, cell, true)
 			}
 		}
+		if cellCanCallTerminalOutput(cell) {
+			for _, refs := range [][]confine.SandboxRefusal{refusalSets[0], refusalSets[3], refusalSets[len(refusalSets)-1]} {
+				_ = h.takeAdvisories()
+				_, _ = h.Policy.AfterTool(cctx, sess, "recall", recallTerminalOutputArgs("term-1"), "ok", 1, guidance.ToolResultFacts{
+					Confine: confine.Observation{
+						Applied: true, Running: true,
+						Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: refs},
+					},
+				})
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/recall.terminal.output", cell, true)
+			}
+		}
+		if cellCanCallRecallQuery(cell) {
+			for _, refs := range [][]confine.SandboxRefusal{refusalSets[3], refusalSets[len(refusalSets)-1]} {
+				_ = h.takeAdvisories()
+				_, _ = h.Policy.AfterTool(cctx, sess, "recall", map[string]any{"query": "x"}, "ok", 1, guidance.ToolResultFacts{
+					Confine: confine.Observation{
+						Applied: true, Running: false,
+						Refusals: confine.SandboxRefusals{Witness: confine.WitnessKernel, Refusals: refs},
+					},
+				})
+				h.EvalCount++
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/recall.query", cell, true)
+			}
+		}
 		if hasCapRunner || cell.IsBoundary {
 			for rIdx, refs := range refusalSets {
 				for _, running := range []bool{true, false} {
@@ -692,11 +718,28 @@ func cellCanCallJobOutput(cell AuthCell) bool {
 	return cell.Reach.Status("recall") == toolreach.Callable && cell.Reach.RecallViewAllowed("job.output")
 }
 
+func cellCanCallTerminalOutput(cell AuthCell) bool {
+	return cell.Reach.Status("recall") == toolreach.Callable && cell.Reach.RecallViewAllowed("terminal.output")
+}
+
+func cellCanCallRecallQuery(cell AuthCell) bool {
+	return cell.Reach.Status("recall") == toolreach.Callable && cell.Reach.AcceptsField("recall", "query")
+}
+
 func recallJobOutputArgs(handle string) map[string]any {
 	return map[string]any{
 		"record": map[string]any{
 			"view":   "job.output",
 			"params": map[string]any{"handle": handle, "cursor": 0},
+		},
+	}
+}
+
+func recallTerminalOutputArgs(id string) map[string]any {
+	return map[string]any{
+		"record": map[string]any{
+			"view":   "terminal.output",
+			"params": map[string]any{"id": id},
 		},
 	}
 }

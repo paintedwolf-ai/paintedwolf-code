@@ -4,12 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -20,7 +26,7 @@ import (
 )
 
 func TestAskBackgroundJobOutputThroughRegisteredRecallAndWithheldViewControl(t *testing.T) {
-	database := testdbfixture.Open(t)
+	database := testdbfixture.Open(t, filepath.Join(t.TempDir(), "ask-recall.db"))
 	rootDir := t.TempDir()
 	const (
 		projectID = "proj-ask-recall"
@@ -29,8 +35,16 @@ func TestAskBackgroundJobOutputThroughRegisteredRecallAndWithheldViewControl(t *
 	testdbseed.InsertProject(t, database, projectID)
 	testdbseed.InsertSession(t, database, sessionID, projectID)
 
-	bg := bgprocess.NewRegistry()
-	done := make(chan struct{})
+	settled := make(chan bgprocess.Completion, 1)
+	var settledOnce sync.Once
+	bg := bgprocess.NewRegistry(bgprocess.Config{}, bgprocess.Hooks{
+		Complete: func(_ context.Context, completion bgprocess.Completion) {
+			settledOnce.Do(func() { settled <- completion })
+		},
+	})
+	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+	t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
+
 	handle, err := bg.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
 		SessionID:   sessionID,
 		ProjectID:   projectID,
@@ -38,26 +52,43 @@ func TestAskBackgroundJobOutputThroughRegisteredRecallAndWithheldViewControl(t *
 		OriginTool:  "command",
 		ToolCallID:  "call-ask-bg",
 		Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
-			defer close(done)
 			_, _ = io.WriteString(stdout, "ask-page-one\n")
 			return bgprocess.ProgramJobResult{ExitCode: 0}, nil
 		},
 	})
 	testutil.FailErr(t, "start program", err)
-	<-done
+
+	waitCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	select {
+	case comp := <-settled:
+		if comp.Handle != handle {
+			t.Fatalf("settled handle = %q, want %q", comp.Handle, handle)
+		}
+	case <-waitCtx.Done():
+		t.Fatalf("timed out waiting for job %q publication and settlement: %v", handle, waitCtx.Err())
+	}
 
 	svc := recall.NewService(database, rootDir)
 	testutil.FailErr(t, "bind job.output", native.BindRecallDomainViews(svc, native.DomainViewBindings{
 		JobOutput: (&command.CommandOutputTool{Registry: bg}).Run,
 	}))
 	svc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	var gateCalls int
+	svc.SetRecordOperationGate(func(_ context.Context, caller recall.Caller, view, op string, params map[string]any) error {
+		gateCalls++
+		if view != "job.output" || op != "command_output" || caller.SessionID != sessionID || params["handle"] != handle {
+			return fmt.Errorf("unexpected recall gate call: session=%q view=%q op=%q handle=%v", caller.SessionID, view, op, params["handle"])
+		}
+		return nil
+	})
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, svc))
 
 	baseCtx := tools.ToolContext{
-		Session: tools.SessionMeta{ID: sessionID, ProjectID: projectID},
-		Source:  tools.SourceAccess{AskMode: true, ReadOnly: true},
-		Turn: tools.TurnMeta{
+		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: projectID},
+		Source:   tools.InvocationSource{AskMode: true, ReadOnly: true},
+		Turn: tools.InvocationTurn{
 			TurnOfferedToolNames: []string{"recall"},
 			TurnRootCount:        1,
 			TurnRootCountKnown:   true,
@@ -86,6 +117,9 @@ func TestAskBackgroundJobOutputThroughRegisteredRecallAndWithheldViewControl(t *
 		testutil.FailErr(t, "marshal record data", err)
 		if !strings.Contains(string(payload), "ask-page-one") {
 			t.Fatalf("record payload missing ask-page-one: %s", payload)
+		}
+		if gateCalls != 1 {
+			t.Fatalf("gate calls = %d, want 1", gateCalls)
 		}
 	})
 
