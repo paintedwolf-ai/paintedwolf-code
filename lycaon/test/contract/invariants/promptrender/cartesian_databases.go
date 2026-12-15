@@ -136,6 +136,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				}
 
 				first := true
+				inline, fallback := false, false
 				for i, row := range projected {
 					claim, shown := row["database"].(prompts.DatabaseClaim)
 					code := claim.PythonOperand
@@ -143,6 +144,9 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 						return fmt.Errorf("database operand mismatch %s axis %d root %d arm %s", label, axis, i, arm)
 					}
 					want := shown && first && worked && py && pk.python
+					example := want && len(roots[i].operand) <= 24
+					inline = inline || example
+					fallback = fallback || want && !example
 					if want {
 						help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts("db", databaseBasename(roots[i])))
 						if err != nil {
@@ -152,15 +156,15 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 						if err != nil {
 							return err
 						}
-						if strings.TrimSpace(connection) == "" || !strings.Contains(help, connection) || !strings.Contains(rendered, connection) {
+						if strings.TrimSpace(connection) == "" || !strings.Contains(help, connection) || strings.Contains(rendered, connection) != example {
 							return fmt.Errorf("Python help disagrees with database projection %s axis %d root %d", label, axis, i)
 						}
 					}
 					expected := prompts.PythonDatabase{}
-					if want {
+					if example {
 						expected = prompts.PythonDatabase{Namespace: `"db"`, Basename: `"` + databaseBasename(roots[i]) + `"`}
 					}
-					if code != expected {
+					if code != expected || claim.PythonHelp != (want && !example) {
 						return fmt.Errorf("database Python route %s axis %d root %d wrong for %s %+v", label, axis, i, arm, route)
 					}
 					if strings.Contains(rendered, "`sqlite3 "+roots[i].operand+" ") != claim.Example {
@@ -176,7 +180,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				if strings.Contains(rendered, `ls "$db"/*.db`) != (taught && pk.list) {
 					return fmt.Errorf("database listing mismatch %s axis %d arm %s", label, axis, arm)
 				}
-				if strings.Contains(rendered, "sqlite3.connect(") != (taught && py && pk.python) || (strings.Contains(rendered, "`sqlite3 ") || strings.Contains(rendered, "`SELECT ")) != ranked {
+				if strings.Contains(rendered, "sqlite3.connect(") != inline || strings.Contains(rendered, `python(module="portablepython.help", args=["sqlite3"])`) != fallback || (strings.Contains(rendered, "`sqlite3 ") || strings.Contains(rendered, "`SELECT ")) != ranked {
 					return fmt.Errorf("database disclosure mismatch %s axis %d arm %s %+v", label, axis, arm, route)
 				}
 				sum.DatabaseCells++

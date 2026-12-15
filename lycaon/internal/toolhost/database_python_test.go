@@ -45,6 +45,11 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 	defer func() { testutil.FailErr(t, "close guest", py.Close(t.Context())) }()
 	// The delivery path must forward the renderer output unchanged. A
 	// generated witness also catches prose injected by a delegated helper.
+	ordinaryHelp, err := py.ExecuteTool(t.Context(), portablepython.ToolRequest{Mode: pythonruntime.ModeModule, Module: "portablepython.help", Args: []string{"sqlite3"}})
+	testutil.FailErr(t, "ordinary targeted help", err)
+	if ordinaryHelp.Stdout == "" {
+		t.Fatal("missing ordinary sqlite3 help")
+	}
 	for _, variable := range []string{"db", "db_2"} {
 		const name = "sibling %25 名.db"
 		witness := t.Name() + ":" + variable
@@ -63,7 +68,7 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 			},
 		})
 		testutil.FailErr(t, "probe help", err)
-		if out.Stdout != witness || renders != 1 || checks != 2 {
+		if out.Stdout != ordinaryHelp.Stdout+"\n"+witness || renders != 1 || checks != 2 {
 			t.Fatalf("help delivery changed: %d renders, %d validations", renders, checks)
 		}
 	}
@@ -115,8 +120,12 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 		verifyCallerGuest(t, reader, pointer, func(args map[string]any) portablepython.ToolResponse { return execute(t, args) })
 	})
 	help := run(map[string]any{"module": "portablepython.help", "args": []string{"sqlite3"}})
-	blocks := databaseBlocks(t, help.Stdout)["python"]
-	if len(blocks) != 1 || databasePythonHeader(t, help.Stdout) != pointer {
+	managed, ok := strings.CutPrefix(help.Stdout, ordinaryHelp.Stdout+"\n")
+	if !ok {
+		t.Fatal("workspace example replaced ordinary sqlite3 help")
+	}
+	blocks := databaseBlocks(t, managed)["python"]
+	if len(blocks) != 1 || databasePythonHeader(t, managed) != pointer {
 		t.Fatal("discovery named another target")
 	}
 	run(map[string]any{"code": blocks[0]})

@@ -27,7 +27,7 @@ ORDER BY c.path, c.line, c.col, c.site_id LIMIT 50;
 .parameter set :symbol 'Callee'
 ```
 {% endif %}
-{% if profile_has_python %}If Portable Python offers workspace queries, use the `sqlite3.connect` example from `portablepython.help sqlite3` with the current database name. With that connection as db and the second query as sql, pass the value separately.
+{% if profile_has_python %}If Portable Python offers workspace queries, use the `sqlite3.connect` example from `python(module="portablepython.help", args=["sqlite3"])` with the current database name. With that connection as db and the second query as sql, pass the value separately.
 
 ```python
 try:

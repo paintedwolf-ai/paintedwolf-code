@@ -41,7 +41,7 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 		profile := sandbox.ToolProfile{ID: prompts.CoordinatorProfileID, Tools: map[string]bool{"command": true, "python": true}, CommandEffects: effects}
 		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}, RootCount: 1, SessionMode: mode}, prompts.TurnProjection{ProfileID: profile.ID, Plan: plan, Offered: plan.ImmediateNames()})
 		testutil.FailErr(t, "reader", err)
-		for _, label := range []string{"src", "long-folder-with-spaces-and-99", "oversized-" + strings.Repeat("x", 100)} {
+		for _, label := range []string{"src", "long-folder-with-spaces-and-99", strings.Repeat("%25", 4) + "!?", strings.Repeat("%25", 11), strings.Repeat("%25", 71) + "~0123456789abcdef01234567"} {
 			refs := []projectroot.RootRef{{ID: "src", Label: label, Variable: "src", Path: "/src", IsPrimary: true}}
 			render := func(arm prompts.DatabaseDiscovery) (string, string) {
 				t.Setenv(prompts.DatabaseTrialEnv, string(arm))
@@ -62,7 +62,7 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 				claim, _ := row["database"].(prompts.DatabaseClaim)
 				teaching := claim.Namespace != ""
 				py := claim.PythonOperand.Basename != ""
-				if visible != (arm != prompts.DatabaseAbsent && arm != prompts.DatabaseUndisclosed) || teaching != (arm == prompts.DatabaseWorked) || py != teaching {
+				if visible != (arm != prompts.DatabaseAbsent && arm != prompts.DatabaseUndisclosed) || teaching != (arm == prompts.DatabaseWorked) || py != (teaching && len(claim.Operand) <= 24) || claim.PythonHelp != (teaching && !py) {
 					t.Fatal("incorrect arm", arm, row)
 				}
 				text, err := engine.Render(ctx, "partials/workspace-roots.md", vars)

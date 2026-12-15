@@ -49,6 +49,7 @@ type CompactHints struct {
 type DatabaseClaim struct {
 	Operand, Namespace                     string
 	PythonOperand                          PythonDatabase
+	PythonHelp                             bool
 	Writable, Purpose, Save, List, Example bool
 	Compact                                CompactHints
 }
@@ -72,7 +73,12 @@ func (c DatabaseCandidate) claim(reader Reader, writable, first bool) DatabaseCl
 		f.Namespace = c.Namespace
 		f.List = reader.CanReachProgram("ls")
 		if c.Python && c.Basename != "" && slices.Contains(reader.Offered(), "python") {
-			f.PythonOperand = pythonDatabase(c.Namespace, c.Basename)
+			// Long encoded names are still available through targeted help.
+			if len(c.Operand) <= 24 {
+				f.PythonOperand = pythonDatabase(c.Namespace, c.Basename)
+			} else {
+				f.PythonHelp = true
+			}
 		}
 	}
 	f.Example = (f.Compact.Ranking || f.Namespace != "") && len(c.Operand) <= 44
