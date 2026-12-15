@@ -197,7 +197,11 @@ func assertBoundaryRotationCase(t *testing.T, fx *boundaryRotationFixture, tc bo
 	// Synchronize on the expected stream and fresh epoch for this specific rotation.
 	eventCh := make(chan struct{}, 1)
 	matchEvent := func(ev repochange.Event, before repochange.Epoch) bool {
-		if filepath.Clean(ev.ProjectDir) != filepath.Clean(fx.root) || ev.WorktreeEpoch.Value <= before.Value {
+		if filepath.Clean(ev.ProjectDir) != filepath.Clean(fx.root) {
+			return false
+		}
+		fresh := (before.BootID != "" && ev.EpochBootID != "" && ev.EpochBootID != before.BootID) || ev.WorktreeEpoch > before.Value
+		if !fresh {
 			return false
 		}
 		if len(ev.Changes) == 0 && len(ev.Paths) == 0 {
