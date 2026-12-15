@@ -40,6 +40,18 @@ func Lookup(kind string) (Kind, bool) {
 	return k, ok
 }
 
+// WatchNames returns the sorted names of all condition kinds accepted by watch.
+func WatchNames() []string {
+	out := make([]string, 0, len(kinds))
+	for name, k := range kinds {
+		if k.Watch {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Accepts reports whether kind accepts the named condition argument.
 func Accepts(kind, argument string) bool {
 	k, ok := Lookup(kind)
