@@ -1065,3 +1065,30 @@ func TestCI03PinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
 		}
 	})
 }
+
+func (a *pinnedRootAnchor) isClosed() bool {
+	if a == nil {
+		return true
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.closed
+}
+
+func (a *pinnedRootAnchor) refCount() int {
+	if a == nil {
+		return 0
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.refs
+}
+
+func (a *pinnedRootAnchor) rawRoot() *os.Root {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.root
+}

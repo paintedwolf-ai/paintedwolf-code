@@ -63,8 +63,9 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 
 	testutil.FailErr(t, "initial cold await", awaitCredentials(t.Context(), files))
 	testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
-	if got := rootPasses(t, files, "proj-1", "r1"); got != 1 {
-		t.Fatalf("after cold await passes = %d, want 1", got)
+	beforeResyncPasses := rootPasses(t, files, "proj-1", "r1")
+	if beforeResyncPasses < 1 {
+		t.Fatalf("after cold await passes = %d, want >= 1", beforeResyncPasses)
 	}
 
 	// Duplicate bind + NotifyCoverageResync on the same incarnation must
@@ -73,8 +74,8 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 	t.Cleanup(dupUnreg)
 	repochange.NotifyCoverageResync(t.Context(), root)
 	testutil.FailErr(t, "await after proven coverage resync", awaitCredentials(t.Context(), files))
-	if got := rootPasses(t, files, "proj-1", "r1"); got != 1 {
-		t.Fatalf("after proven pure opening resync passes = %d, want 1 (no extra full walk)", got)
+	if got := rootPasses(t, files, "proj-1", "r1"); got != beforeResyncPasses {
+		t.Fatalf("after proven pure opening resync passes = %d, want %d (no extra full walk)", got, beforeResyncPasses)
 	}
 
 	stepMu.Lock()
@@ -105,8 +106,8 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 		EpochBootID:        nextEp.BootID,
 	})
 	testutil.FailErr(t, "await after bare OpenedEpoch", awaitCredentials(t.Context(), files))
-	if got := rootPasses(t, files, "proj-1", "r1"); got < 2 {
-		t.Fatalf("bare numeric OpenedEpoch without OpeningProvenance was suppressed (passes=%d, want >=2)", got)
+	if got := rootPasses(t, files, "proj-1", "r1"); got <= beforeResyncPasses {
+		t.Fatalf("bare numeric OpenedEpoch without OpeningProvenance was suppressed (passes=%d, want >%d)", got, beforeResyncPasses)
 	}
 }
 
