@@ -121,16 +121,16 @@ func coversWholeSubtree(frontiers []sourcecatalog.LiveFrontierScope, subtree str
 
 // appendRootVCSFrontier injects a live frontier for .git under catRel when
 // hidden entries are in scope, because sourcecatalog excludes VCS metadata.
-func appendRootVCSFrontier(frontiers []sourcecatalog.LiveFrontierScope, catPath, catRel string) ([]sourcecatalog.LiveFrontierScope, bool) {
+func appendRootVCSFrontier(frontiers []sourcecatalog.LiveFrontierScope, catPath, catRel string) []sourcecatalog.LiveFrontierScope {
 	gitRel := joinCatalogRel(catRel, ".git")
 	for _, f := range frontiers {
 		if f.Path == gitRel || isDescendantRel(gitRel, f.Path) {
-			return frontiers, true
+			return frontiers
 		}
 	}
 	gitAbs := filepath.Join(catPath, filepath.FromSlash(gitRel))
 	if _, err := os.Lstat(gitAbs); err != nil {
-		return frontiers, false
+		return frontiers
 	}
 	out := append(slices.Clone(frontiers), sourcecatalog.LiveFrontierScope{
 		Path:   gitRel,
@@ -143,7 +143,7 @@ func appendRootVCSFrontier(frontiers []sourcecatalog.LiveFrontierScope, catPath,
 		}
 		return strings.Compare(string(a.Reason), string(b.Reason))
 	})
-	return out, true
+	return out
 }
 
 // isRecoveryExcluded mirrors BoundDir.VisibleChild for a root-relative path.
