@@ -1,4 +1,4 @@
-//go:build ics_preflight && (darwin || linux)
+//go:build stress && (darwin || linux)
 
 package toolhost
 
@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 )
 
-func TestIndexedPipeline100kParityAndWork(t *testing.T) {
+func TestStressIndexedPipeline100kParityAndWork(t *testing.T) {
 	var plansMu sync.Mutex
 	var lastPlan commandprogram.TypedPipePlan
 	recordPlan := func(p commandprogram.TypedPipePlan) {
