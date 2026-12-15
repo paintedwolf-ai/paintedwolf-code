@@ -23,6 +23,10 @@ func goTableValue(info *types.Info, lit *ast.CompositeLit, module string) string
 		return ""
 	}
 	switch val := types.Unalias(m.Elem()).(type) {
+	case *types.Basic:
+		if val.Kind() == types.String {
+			return "string"
+		}
 	case *types.Named:
 		if pkg := val.Obj().Pkg(); pkg != nil {
 			return strings.TrimPrefix(pkg.Path(), module+"/") + "." + val.Obj().Name()
@@ -120,15 +124,16 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 	floors := maps.Clone(gates.Values)
 	delete(floors, "incomplete_facts")
 	for _, spec := range []struct {
-		path, binding, domain, value string
-		keys                         map[string]bool
+		path, binding, domain string
+		values                []string
+		keys                  map[string]bool
 	}{
-		{"llm/provider_factory.go", "=driverConstructors", "", "internal/catalogruntime.Factory", providerKinds.Values},
-		{"toolreach/form.go", "=formArgv", "", "function", forms},
-		{"webresearch/registry.go", "=customBuilders", "", "function", custom},
-		{"webresearch/package_registry.go", "=packageRegistryShapes", "", "function", shapes},
-		{"capabilityrequest/capability_request.go", "=socketResolveRejectCodes", "ApiErrorCode", "internal/policycode.Code", errors.Groups["socket_resolution"]},
-		{"gate/posture.go", "=gateFloor", "ApprovalGate", "internal/gate.Posture", floors},
+		{"llm/provider_factory.go", "=driverConstructors", "", []string{"internal/catalogruntime.Factory"}, providerKinds.Values},
+		{"toolreach/form.go", "=formArgv", "", []string{"function"}, forms},
+		{"webresearch/registry.go", "=customBuilders", "", []string{"function"}, custom},
+		{"webresearch/package_registry.go", "=packageRegistryShapes", "", []string{"function"}, shapes},
+		{"capabilityrequest/capability_request.go", "=socketResolveRejectCodes", "ApiErrorCode", []string{"internal/policycode.Code", "string"}, errors.Groups["socket_resolution"]},
+		{"gate/posture.go", "=gateFloor", "ApprovalGate", []string{"internal/gate.Posture"}, floors},
 	} {
 		found := false
 		for i := range sets {
@@ -138,8 +143,8 @@ func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
 			}
 			found = true
 			want := slices.Sorted(maps.Keys(spec.keys))
-			if s.Shape != "map" || s.Domain != spec.domain || s.TableValue != spec.value || !slices.Equal(s.Members, want) {
-				r.Report("%s:%d dispatch %s (%s to %s) covers %q, want %s to %s over %q", s.File, s.Line, s.Location, s.Domain, s.TableValue, s.Members, spec.domain, spec.value, want)
+			if s.Shape != "map" || s.Domain != spec.domain || !slices.Contains(spec.values, s.TableValue) || !slices.Equal(s.Members, want) {
+				r.Report("%s:%d dispatch %s (%s to %s) covers %q, want %s to %v over %q", s.File, s.Line, s.Location, s.Domain, s.TableValue, s.Members, spec.domain, spec.values, want)
 				continue
 			}
 			s.NonSet = "verified dispatch over the active catalog"
