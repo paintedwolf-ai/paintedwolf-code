@@ -105,16 +105,18 @@ func (p *pageTransition) finish(ctx context.Context) (*progress.VerificationDeci
 func (p *pageTransition) currentArtifact(ctx context.Context) progress.VerificationArtifact {
 	loader := documentVersion(ctx, p.entry)
 	switch p.objective.Artifact.Kind {
-	case "deployment":
-		return progress.VerificationArtifact{Kind: "deployment", Identity: p.entry.ID, Version: loader}
-	case "source_tree":
+	case progress.VerificationArtifactDeployment:
+		return progress.VerificationArtifact{Kind: progress.VerificationArtifactDeployment, Identity: p.entry.ID, Version: loader}
+	case progress.VerificationArtifactSourceTree:
 		rev, root, path := p.registry.DocumentSource(p.tc.Identity.SessionID, p.entry.ID, loader)
 		if rev != "" && root != "" {
 			current, identity := sourceledger.VerificationState(ctx, p.tc.Source.Observations, path)
 			if rev == current && root == identity {
-				return progress.VerificationArtifact{Kind: "source_tree", Identity: root, Version: rev}
+				return progress.VerificationArtifact{Kind: progress.VerificationArtifactSourceTree, Identity: root, Version: rev}
 			}
 		}
+	case progress.VerificationArtifactFile:
+		// A page carries no file version to match.
 	}
 	return progress.VerificationArtifact{}
 }
