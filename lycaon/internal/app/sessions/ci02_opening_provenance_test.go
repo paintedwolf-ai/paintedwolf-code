@@ -396,6 +396,7 @@ func TestCI02ConservativeReconciliationOnLossReplacementAliasGapAndUnregistered(
 	t.Run("consumer unable to register fails closed", func(t *testing.T) {
 		files, root, _ := startCI02Fixture(t)
 
+		files.index.register = noNativeCredentialRegistration
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{
 				Root:               root,

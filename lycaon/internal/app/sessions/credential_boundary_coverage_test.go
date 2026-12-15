@@ -724,6 +724,7 @@ func TestCredentialCoverageInitialRegistrationFailureLossDuringScanAndRecovery(t
 	}
 	files.index.register = func(context.Context, string) func() { return func() {} }
 
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 	// 1. Initial registration failure (with a rotation behind the walker during
 	// enumeration): Await must fail closed after bounded retries (zero silent
 	// admission!), Current() stays false, and repeated ordinary waiters observe
@@ -1022,7 +1023,16 @@ func TestCredentialStartupTimeoutFailsClosedAndShutdownUnblocks(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
 	neverReady := make(chan struct{})
-	files.index.startupTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
+	expired := make(chan time.Time)
+	close(expired)
+	files.index.after = func(delay time.Duration) <-chan time.Time {
+		if delay == credentialStartupTimeout {
+			return expired
+		}
+		return nil
+	}
+	files.index.register = noNativeCredentialRegistration
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{
 			Root: root, Watching: true, Registered: true, Starting: true, Ready: neverReady, Incarnation: 1,
@@ -1036,7 +1046,15 @@ func TestCredentialStartupTimeoutFailsClosedAndShutdownUnblocks(t *testing.T) {
 	files2 := credentialFilesFixture(t)
 	root2 := attachCredentialRoot(t, files2)
 	neverReady2 := make(chan struct{})
-	files2.index.startupTimeout = time.Hour
+	armed := make(chan struct{})
+	signal := sync.OnceFunc(func() { close(armed) })
+	files2.index.after = func(delay time.Duration) <-chan time.Time {
+		if delay == credentialStartupTimeout {
+			signal()
+		}
+		return nil
+	}
+	files2.index.register = noNativeCredentialRegistration
 	files2.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{
 			Root: root2, Watching: true, Registered: true, Starting: true, Ready: neverReady2, Incarnation: 1,
@@ -1046,20 +1064,9 @@ func TestCredentialStartupTimeoutFailsClosedAndShutdownUnblocks(t *testing.T) {
 	go func() {
 		awaitDone <- awaitCredentials(t.Context(), files2)
 	}()
-	testutil.WaitFor(t, "runner started waiting on Ready", func() bool {
-		files2.index.mu.Lock()
-		defer files2.index.mu.Unlock()
-		r := files2.index.roots[credentialRootKey("proj-1", "r1")]
-		return r != nil && r.running && r.applying
-	})
-	closeCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	testutil.FailErr(t, "close index unblocks startup wait", files2.closeCredentialIndex(closeCtx))
-	select {
-	case <-awaitDone:
-	case <-time.After(2 * time.Second):
-		t.Fatal("await did not unblock after index shutdown during startup wait")
-	}
+	testutil.AwaitClosed(t, "runner armed startup timeout", armed)
+	testutil.FailErr(t, "close index unblocks startup wait", files2.closeCredentialIndex(context.Background()))
+	testutil.Receive(t, "admission returned after shutdown", awaitDone)
 }
 
 func TestCredentialDeltaRetiresKnownDescendantsOnSymlinkReplacementAndFailsOnPermissionDenied(t *testing.T) {
