@@ -28,7 +28,6 @@ type bindingView struct {
 	cache      *graph.Cache
 	parser     *sourceparse.Parser
 	inputBytes int64
-	partial    bool
 }
 
 type bindingContextKey struct{}
@@ -67,9 +66,6 @@ func (v *bindingView) Identity() graph.Identity { return v.id }
 func (v *bindingView) Files(ctx context.Context) ([]graph.File, error) {
 	if err := v.Validate(ctx); err != nil {
 		return nil, err
-	}
-	if v.partial {
-		return v.files, graph.ErrInventoryPartial
 	}
 	return v.files, nil
 }
@@ -161,7 +157,6 @@ func (v *bindingView) prepare(ctx context.Context, b *snapshotBuild, eligible, e
 	if len(v.inputs) != eligible || eligible == 0 || v.Validate(ctx) != nil || !b.manifest.Authorize(ctx) {
 		return
 	}
-	v.partial = excluded != 0
 	v.source = graph.NewSourceWithBudget(v.cache, v, v, v)
 	if v.source.PrepareCalls(ctx) != nil || v.source.ValidateCalls(ctx, v.id) != nil || !b.manifest.Authorize(ctx) {
 		return
@@ -171,7 +166,7 @@ func (v *bindingView) prepare(ctx context.Context, b *snapshotBuild, eligible, e
 		return
 	}
 	m := b.manifest
-	ready := &callSnapshot{calls: calls, id: v.id, scopeID: v.scopeID, session: m.BindingSession, rootPath: cleanAbs(m.RootPath), gen: v.gen, version: v.version}
+	ready := &callSnapshot{mixed: excluded != 0, calls: calls, id: v.id, scopeID: v.scopeID, session: m.BindingSession, rootPath: cleanAbs(m.RootPath), gen: v.gen, version: v.version}
 	if v.Validate(ctx) != nil || !m.Authorize(ctx) || !v.index.keepPrepared(b, ready) {
 		_ = calls.Close()
 	}

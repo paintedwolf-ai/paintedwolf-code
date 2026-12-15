@@ -16,7 +16,7 @@ import (
 func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 	const decl = "def helper(): return 1\n"
 	const use = "from a import helper as h\ndef run(): return h()\n"
-	for _, mode := range []string{"clear", "root", "scope", "budget"} {
+	for _, mode := range []string{"clear", "root", "scope", "budget", "mixed", "incomplete"} {
 		t.Run(mode, func(t *testing.T) {
 			idx := NewCaptureIndex(nil, nil, 0, 0)
 			root := t.TempDir()
@@ -24,6 +24,10 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 			m := CaptureManifest{RootPath: root, RootID: "r", ViewID: "v", ScopeID: "p", BindingSession: "s", Visibility: "p:s:v", Revision: 4, Enumerated: true,
 				Authorize: func(context.Context) bool { return !revoked.Load() }, BindingCurrent: func() bool { return !stale.Load() },
 				Files: []PinnedFile{{RootID: "r", RootPath: root, Path: "a.py", OverlayBytes: []byte(decl)}, {RootID: "r", RootPath: root, Path: "use.py", OverlayBytes: []byte(use)}}}
+			if mode == "mixed" || mode == "incomplete" {
+				m.Files = append(m.Files, PinnedFile{RootID: "r", RootPath: root, Path: "other.go", OverlayBytes: []byte("package other")}, PinnedFile{RootID: "r", RootPath: root, Path: "README.md", OverlayBytes: []byte("# doc")})
+				m.Enumerated = mode != "incomplete"
+			}
 			target := graph.CallTarget{Path: "a.py", Language: "python", Name: "helper", Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(decl)))}
 			req := ReachRequest{Manifest: m, BindCalls: true, Language: "python", TargetNames: []string{"helper"}, Analyzer: func(ctx context.Context, path string, src []byte) (FileCapture, error) {
 				out, used, err := CaptureNavigation(ctx, path, "python", src)
@@ -55,6 +59,12 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 			}
 			completed := sub.Snapshot()
 			sub.Unsubscribe()
+			if mode == "incomplete" {
+				if completed.Coverage.Complete || idx.PreparedCalls(ctx, req) != nil {
+					t.Fatal("incomplete manifest published bindings")
+				}
+				return
+			}
 			before := idx.Stats()
 			if before.ActiveBuildBytes != 0 || before.Parses != 2 || !completed.Coverage.Complete {
 				t.Fatalf("incomplete build %+v %+v", before, completed)
@@ -71,7 +81,7 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 			}
 			for range 2 {
 				r := got.LookupCalls(ctx, target, 2)
-				if !r.Complete || len(r.Resolved) != 1 || r.Resolved[0].Path != "use.py" {
+				if r.Complete != (mode != "mixed") || mode == "mixed" && r.Reason != "partial_analysis" || len(r.Resolved) != 1 || r.Resolved[0].Path != "use.py" {
 					t.Fatalf("wrong alias %+v", r)
 				}
 			}
@@ -113,7 +123,7 @@ func TestPreparedCallsRevalidateAndReleaseWithoutReparsing(t *testing.T) {
 			case <-held:
 			}
 			switch mode {
-			case "clear":
+			case "clear", "mixed":
 				idx.ClearBindings("s")
 			case "root":
 				idx.InvalidateRoot(root)
