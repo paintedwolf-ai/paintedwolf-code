@@ -17,6 +17,9 @@ func TestIsTerminalClassifiesEveryWorkflowRunStatus(t *testing.T) {
 		"canceled":        true,
 		"interrupted":     true,
 	}
+	if api.WorkflowRunStatus("unknown").IsTerminal() {
+		t.Fatal("unknown workflow run status must not release the run")
+	}
 	declared := api.AllWorkflowRunStatusValues()
 	if len(declared) != len(terminal) {
 		t.Fatalf("declared statuses = %v; classify each one here", declared)
@@ -26,7 +29,7 @@ func TestIsTerminalClassifiesEveryWorkflowRunStatus(t *testing.T) {
 		if !ok {
 			t.Fatalf("status %q has no expected classification", status)
 		}
-		if got := runstate.IsTerminal(status); got != want {
+		if got := status.IsTerminal(); got != want {
 			t.Errorf("IsTerminal(%q) = %v want %v", status, got, want)
 		}
 	}

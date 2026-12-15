@@ -8939,7 +8939,7 @@ type SecretInputMeta struct {
 	Name    string `json:"name"`
 	Purpose string `json:"purpose,omitempty"`
 	// Chat scope lets only this chat and its workers use the reference; project scope lets later chats use it too.
-	Scope string `json:"scope"`
+	Scope ManagedSecretScope `json:"scope"`
 	// Optional lifetime before the agent can no longer substitute the capability. Authenticated human reveal remains available for recovery, and this does not alter an external credential.
 	AgentUseTTLMs int64 `json:"agent_use_ttl_ms,omitempty"`
 }

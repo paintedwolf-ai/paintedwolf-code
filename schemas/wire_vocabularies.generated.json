@@ -563,6 +563,12 @@
         ]
       }
     },
+    "ApprovalChannel": {
+      "values": [
+        "api",
+        "chat"
+      ]
+    },
     "ApprovalGate": {
       "values": [
         "secret_outbound",
@@ -583,6 +589,45 @@
         "first_host",
         "mcp_unleased",
         "incomplete_facts"
+      ]
+    },
+    "ApprovalOperationStatus": {
+      "values": [
+        "prepared",
+        "committed",
+        "rolled_back"
+      ],
+      "groups": {
+        "purgeable": [
+          "committed",
+          "rolled_back"
+        ]
+      }
+    },
+    "ArtifactRetentionClass": {
+      "values": [
+        "artifact",
+        "recording"
+      ]
+    },
+    "AuthorityFormat": {
+      "values": [
+        "",
+        "native_approval_authority_v1"
+      ]
+    },
+    "BlueprintApprovalStatus": {
+      "values": [
+        "approved",
+        "superseded",
+        "revoked"
+      ]
+    },
+    "BlueprintGrantCause": {
+      "values": [
+        "content_changed",
+        "session_deleted",
+        "blueprint_deleted"
       ]
     },
     "BriefingAttemptStatus": {
@@ -617,6 +662,64 @@
         "generation",
         "parse"
       ]
+    },
+    "BriefingInvocationClass": {
+      "values": [
+        "",
+        "overlay",
+        "requested"
+      ]
+    },
+    "BriefingMethod": {
+      "values": [
+        "model",
+        "deterministic",
+        "mixed"
+      ]
+    },
+    "BriefingPresentation": {
+      "values": [
+        "current",
+        "document",
+        "version"
+      ]
+    },
+    "BriefingSource": {
+      "values": [
+        "summarizer",
+        "fallback",
+        "deterministic"
+      ],
+      "groups": {
+        "replaceable": [
+          "fallback"
+        ],
+        "replaces_placeholder": [
+          "summarizer"
+        ]
+      }
+    },
+    "BriefingTargetAttemptStatus": {
+      "values": [
+        "idle",
+        "pending",
+        "complete",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "BriefingTrigger": {
+      "values": [
+        "",
+        "automatic",
+        "manual"
+      ],
+      "groups": {
+        "fired": [
+          "automatic",
+          "manual"
+        ]
+      }
     },
     "BrowserButton": {
       "values": [
@@ -674,6 +777,56 @@
           "wait"
         ]
       }
+    },
+    "CaptureQuality": {
+      "values": [
+        "exact",
+        "observed",
+        "reconciled"
+      ],
+      "groups": {
+        "snapshot": [
+          "exact",
+          "observed"
+        ]
+      }
+    },
+    "CaptureState": {
+      "values": [
+        "stored",
+        "metadata_only",
+        "not_applicable"
+      ]
+    },
+    "ChangeState": {
+      "values": [
+        "",
+        "landed",
+        "rejected",
+        "shelved"
+      ],
+      "groups": {
+        "settled": [
+          "landed",
+          "rejected"
+        ],
+        "unsettled": [
+          "",
+          "shelved"
+        ]
+      }
+    },
+    "CheckoutUsageRelation": {
+      "values": [
+        "created",
+        "used"
+      ]
+    },
+    "CheckpointKind": {
+      "values": [
+        "tool_approval",
+        "content_apply"
+      ]
     },
     "CheckpointStatus": {
       "values": [
@@ -853,6 +1006,14 @@
         "large"
       ]
     },
+    "CompletionReportDefectCode": {
+      "values": [
+        "REPORT_CLAIM_UNREPORTED",
+        "REPORT_DOCUMENT_INVALID",
+        "REPORT_FENCE_UNREADABLE",
+        "REPORT_INVENTORY_UNACCOUNTED"
+      ]
+    },
     "CompletionReportFindingDisposition": {
       "values": [
         "act",
@@ -984,6 +1145,24 @@
         ]
       }
     },
+    "Disposition": {
+      "values": [
+        "observation",
+        "retry",
+        "human_decision",
+        "control_plane"
+      ],
+      "groups": {
+        "recorded": [
+          "retry",
+          "human_decision",
+          "control_plane"
+        ],
+        "retryable": [
+          "retry"
+        ]
+      }
+    },
     "DraftStatus": {
       "values": [
         "live",
@@ -1010,6 +1189,78 @@
         "edit_file",
         "edit_sibling",
         "fix_finding"
+      ]
+    },
+    "EditorActorKind": {
+      "values": [
+        "user",
+        "agent",
+        "external",
+        "restore"
+      ],
+      "groups": {
+        "document_actor": [
+          "user",
+          "agent",
+          "restore"
+        ],
+        "person_actor": [
+          "user",
+          "restore"
+        ],
+        "requests_mutation": [
+          "user",
+          "agent"
+        ],
+        "revertible": [
+          "agent",
+          "restore"
+        ]
+      }
+    },
+    "EditorMutationStatus": {
+      "values": [
+        "prepared",
+        "file_applied",
+        "complete",
+        "conflict",
+        "failed"
+      ],
+      "groups": {
+        "holds_document": [
+          "prepared",
+          "file_applied",
+          "conflict"
+        ],
+        "in_flight": [
+          "prepared",
+          "file_applied"
+        ],
+        "settled": [
+          "complete",
+          "conflict",
+          "failed"
+        ]
+      }
+    },
+    "EditorReplicaRole": {
+      "values": [
+        "person",
+        "agent",
+        "host",
+        "filesystem"
+      ]
+    },
+    "EffectLocation": {
+      "values": [
+        "local_machine",
+        "external_system"
+      ]
+    },
+    "EffectRecovery": {
+      "values": [
+        "unknown",
+        "unrecoverable"
       ]
     },
     "ElevatedAccessEffect": {
@@ -1076,6 +1327,18 @@
         ]
       }
     },
+    "ExtensionOperationStatus": {
+      "values": [
+        "prepared",
+        "files_applied"
+      ],
+      "groups": {
+        "pending": [
+          "prepared",
+          "files_applied"
+        ]
+      }
+    },
     "ExtensionPackageChangeKind": {
       "values": [
         "added",
@@ -1118,6 +1381,12 @@
         "defer",
         "accepted_risk",
         "human"
+      ]
+    },
+    "FindingEvent": {
+      "values": [
+        "introduced",
+        "fixed"
       ]
     },
     "FindingIgnoreJustification": {
@@ -1169,6 +1438,10 @@
           "open",
           "reopened"
         ],
+        "present": [
+          "open",
+          "reopened"
+        ],
         "recorded": [
           "open",
           "reopened",
@@ -1213,6 +1486,37 @@
         "checkstyle"
       ]
     },
+    "HomeStartDisposition": {
+      "values": [
+        "active",
+        "stopped",
+        "retired"
+      ],
+      "groups": {
+        "admits_work": [
+          "active"
+        ]
+      }
+    },
+    "HomeStartOperationState": {
+      "values": [
+        "current",
+        "retired"
+      ]
+    },
+    "HomeStartProgress": {
+      "values": [
+        "reserved",
+        "project_created",
+        "session_bound"
+      ],
+      "groups": {
+        "resumable": [
+          "reserved",
+          "project_created"
+        ]
+      }
+    },
     "HostCapability": {
       "values": [
         "shared_device"
@@ -1223,6 +1527,23 @@
         "host_lookup_failed",
         "host_invariant_failed"
       ]
+    },
+    "InventoryPhase": {
+      "values": [
+        "uninitialized",
+        "queued",
+        "scanning",
+        "ready",
+        "error"
+      ],
+      "groups": {
+        "recorded": [
+          "queued",
+          "scanning",
+          "ready",
+          "error"
+        ]
+      }
     },
     "InvocationEffectCertainty": {
       "values": [
@@ -1240,6 +1561,71 @@
         "uncertain": [
           "attempted",
           "unknown"
+        ]
+      }
+    },
+    "InvocationEvidencePolicy": {
+      "values": [
+        "result",
+        "commit",
+        "journal",
+        "job",
+        "attempt",
+        "control"
+      ]
+    },
+    "InvocationExecutionState": {
+      "values": [
+        "prepared",
+        "waiting",
+        "running",
+        "completed",
+        "refused",
+        "failed",
+        "interrupted"
+      ],
+      "groups": {
+        "active": [
+          "prepared",
+          "waiting",
+          "running"
+        ],
+        "exited": [
+          "completed",
+          "failed"
+        ],
+        "proceeding": [
+          "prepared",
+          "running"
+        ],
+        "startable": [
+          "prepared",
+          "waiting"
+        ],
+        "stopped": [
+          "refused",
+          "failed",
+          "interrupted"
+        ],
+        "unadmitted": [
+          "prepared",
+          "refused"
+        ]
+      }
+    },
+    "InvocationLifecycle": {
+      "values": [
+        "read_only",
+        "db_transaction",
+        "journaled_mutation",
+        "durable_job",
+        "effect_attempt",
+        "ephemeral_control"
+      ],
+      "groups": {
+        "no_effect": [
+          "read_only",
+          "ephemeral_control"
         ]
       }
     },
@@ -1263,6 +1649,29 @@
         ]
       }
     },
+    "InvocationProgramNodeState": {
+      "values": [
+        "not_started",
+        "reached",
+        "untaken"
+      ]
+    },
+    "InvocationProgramState": {
+      "values": [
+        "running",
+        "waiting",
+        "completed",
+        "rejected",
+        "failed",
+        "interrupted"
+      ],
+      "groups": {
+        "active": [
+          "running",
+          "waiting"
+        ]
+      }
+    },
     "InvocationProgressRecordState": {
       "values": [
         "running",
@@ -1270,6 +1679,30 @@
         "committed",
         "rejected",
         "unknown"
+      ]
+    },
+    "InvocationProgressState": {
+      "values": [
+        "unchanged",
+        "committed",
+        "rejected",
+        "unknown"
+      ]
+    },
+    "InvocationRecoveryPolicy": {
+      "values": [
+        "none",
+        "owner",
+        "journal",
+        "resume",
+        "abandon"
+      ]
+    },
+    "InvocationReversibility": {
+      "values": [
+        "reversible",
+        "recoverable",
+        "irreversible"
       ]
     },
     "InvocationStatus": {
@@ -1281,11 +1714,46 @@
         "interrupted"
       ],
       "groups": {
+        "settled_by_failure": [
+          "error",
+          "interrupted"
+        ],
         "terminal": [
           "completed",
           "rejected",
           "error",
           "interrupted"
+        ],
+        "unsuccessful": [
+          "rejected",
+          "error",
+          "interrupted"
+        ]
+      }
+    },
+    "LLMCallStatus": {
+      "values": [
+        "started",
+        "reported",
+        "unknown"
+      ],
+      "groups": {
+        "settled": [
+          "reported",
+          "unknown"
+        ]
+      }
+    },
+    "LLMCaller": {
+      "values": [
+        "coordinator",
+        "worker",
+        "summarizer"
+      ],
+      "groups": {
+        "conversation": [
+          "coordinator",
+          "worker"
         ]
       }
     },
@@ -1350,6 +1818,15 @@
         "retained"
       ]
     },
+    "ManagedSecretDelivery": {
+      "values": [
+        "pending",
+        "not_dispatched",
+        "withheld",
+        "handed_off",
+        "redacted"
+      ]
+    },
     "ManagedSecretFormat": {
       "values": [
         "base64url",
@@ -1385,10 +1862,25 @@
         ]
       }
     },
+    "ManagedSecretRevoker": {
+      "values": [
+        "person",
+        "agent"
+      ]
+    },
     "ManagedSecretScope": {
       "values": [
         "chat",
         "project"
+      ]
+    },
+    "ManagedSecretUseOutcome": {
+      "values": [
+        "resolved",
+        "revoked",
+        "agent_use_expired",
+        "unavailable",
+        "out_of_scope"
       ]
     },
     "McpCheckRowStatus": {
@@ -1480,7 +1972,12 @@
       "values": [
         "transcript",
         "internal"
-      ]
+      ],
+      "groups": {
+        "searchable": [
+          "transcript"
+        ]
+      }
     },
     "NavigationEntryKind": {
       "values": [
@@ -1510,10 +2007,31 @@
         "non_catastrophic"
       ]
     },
+    "OutlineKind": {
+      "values": [
+        "symbols",
+        "log_digest"
+      ]
+    },
     "PersonRole": {
       "values": [
         "owner"
       ]
+    },
+    "PresenceAuthenticator": {
+      "values": [
+        "macos_user_presence",
+        "windows_user_presence",
+        "linux_user_presence",
+        "linux_app_password"
+      ],
+      "groups": {
+        "accepted": [
+          "macos_user_presence",
+          "windows_user_presence",
+          "linux_user_presence"
+        ]
+      }
     },
     "ProcessSignalName": {
       "values": [
@@ -1526,6 +2044,19 @@
         "USR1",
         "USR2"
       ]
+    },
+    "ProgramPublicationState": {
+      "values": [
+        "preparing",
+        "staged",
+        "committed"
+      ],
+      "groups": {
+        "written": [
+          "staged",
+          "committed"
+        ]
+      }
     },
     "ProgressItemState": {
       "values": [
@@ -1560,12 +2091,107 @@
         "unknown"
       ]
     },
+    "PromptSubmissionStatus": {
+      "values": [
+        "queued",
+        "running",
+        "complete",
+        "failed",
+        "interrupted",
+        "canceled"
+      ],
+      "groups": {
+        "pending": [
+          "queued",
+          "running"
+        ],
+        "terminal": [
+          "complete",
+          "failed",
+          "interrupted",
+          "canceled"
+        ]
+      }
+    },
     "ProviderPickerGroup": {
       "values": [
         "local",
         "cloud",
         "custom"
       ]
+    },
+    "RecoveryStorageState": {
+      "values": [
+        "compact",
+        "complete"
+      ]
+    },
+    "ResolvedBy": {
+      "values": [
+        "human",
+        "expiry",
+        "system_deny",
+        "user_stop",
+        "host_stop",
+        "policy"
+      ],
+      "groups": {
+        "nobody": [
+          "expiry",
+          "host_stop",
+          "policy"
+        ],
+        "person": [
+          "human",
+          "user_stop"
+        ],
+        "resolves_checkpoint": [
+          "human",
+          "expiry",
+          "user_stop",
+          "host_stop",
+          "policy"
+        ]
+      }
+    },
+    "ReviewedArgumentsRepresentation": {
+      "values": [
+        "",
+        "operation_arguments_v1"
+      ]
+    },
+    "RevisionPinEncoding": {
+      "values": [
+        "gzip-json-v1"
+      ]
+    },
+    "RewindStatus": {
+      "values": [
+        "prepared",
+        "applying",
+        "files_applied",
+        "committed",
+        "rolled_back",
+        "diverged"
+      ],
+      "groups": {
+        "holds_project": [
+          "prepared",
+          "applying",
+          "files_applied",
+          "diverged"
+        ],
+        "purgeable": [
+          "committed",
+          "rolled_back",
+          "diverged"
+        ],
+        "recoverable": [
+          "prepared",
+          "applying",
+          "files_applied"
+        ]
+      }
     },
     "ScanCategory": {
       "values": [
@@ -1592,11 +2218,34 @@
         ]
       }
     },
+    "ScanCoverageStatus": {
+      "values": [
+        "complete",
+        "bounded",
+        "partial",
+        "unavailable"
+      ],
+      "groups": {
+        "establishes_absence": [
+          "complete",
+          "bounded"
+        ],
+        "incomplete_observation": [
+          "bounded",
+          "partial"
+        ]
+      }
+    },
     "ScanGuidanceSeverity": {
       "values": [
         "error",
         "warning",
         "info"
+      ]
+    },
+    "ScanSourceSnapshot": {
+      "values": [
+        "warming"
       ]
     },
     "SearchHitKind": {
@@ -1629,6 +2278,14 @@
         "protected",
         "untrusted",
         "invalid"
+      ]
+    },
+    "SessionIdleDisposition": {
+      "values": [
+        "completed",
+        "user_stopped",
+        "turn_error",
+        "interrupted"
       ]
     },
     "SessionMode": {
@@ -1708,6 +2365,14 @@
         "external"
       ]
     },
+    "SourceCheckpointKind": {
+      "values": [
+        "tracking",
+        "session",
+        "turn",
+        "named"
+      ]
+    },
     "SourceCommandWindowState": {
       "values": [
         "running",
@@ -1763,6 +2428,45 @@
         "utf-16be-bom"
       ]
     },
+    "SourceEntryKind": {
+      "values": [
+        "file",
+        "directory",
+        "link"
+      ]
+    },
+    "SourceFileRequestState": {
+      "values": [
+        "queued",
+        "running",
+        "completed",
+        "failed",
+        "canceled",
+        "interrupted"
+      ],
+      "groups": {
+        "active": [
+          "queued",
+          "running"
+        ],
+        "purgeable": [
+          "completed",
+          "canceled"
+        ],
+        "recoverable": [
+          "queued",
+          "running",
+          "failed",
+          "interrupted"
+        ],
+        "terminal": [
+          "completed",
+          "failed",
+          "canceled",
+          "interrupted"
+        ]
+      }
+    },
     "SourceGitChangeKind": {
       "values": [
         "checkout",
@@ -1798,6 +2502,75 @@
         "absent",
         "unknown"
       ]
+    },
+    "SourceHistoryAvailability": {
+      "values": [
+        "available",
+        "unavailable"
+      ]
+    },
+    "SourceHistoryKind": {
+      "values": [
+        "create",
+        "rename",
+        "move",
+        "copy",
+        "trash",
+        "delete"
+      ]
+    },
+    "SourceHistoryState": {
+      "values": [
+        "applied",
+        "undone"
+      ]
+    },
+    "SourceMutationKind": {
+      "values": [
+        "write",
+        "batch_write",
+        "create",
+        "rename",
+        "copy",
+        "delete",
+        "restore"
+      ]
+    },
+    "SourceMutationStatus": {
+      "values": [
+        "prepared",
+        "file_applied",
+        "committed",
+        "failed",
+        "diverged"
+      ],
+      "groups": {
+        "holds_project": [
+          "prepared",
+          "file_applied",
+          "diverged"
+        ],
+        "holds_retarget": [
+          "prepared",
+          "file_applied",
+          "committed"
+        ],
+        "in_flight": [
+          "prepared",
+          "file_applied"
+        ],
+        "purgeable": [
+          "committed",
+          "failed",
+          "diverged"
+        ],
+        "recovery_claim": [
+          "prepared",
+          "file_applied",
+          "failed",
+          "diverged"
+        ]
+      }
     },
     "SourceOperationState": {
       "values": [
@@ -1845,6 +2618,12 @@
         "heading"
       ]
     },
+    "SourceTextIdentityKind": {
+      "values": [
+        "inserted",
+        "deleted"
+      ]
+    },
     "SourceTipState": {
       "values": [
         "content",
@@ -1858,6 +2637,12 @@
         "unverifiable"
       ]
     },
+    "SourceVersionLanding": {
+      "values": [
+        "working_file",
+        "editor_document"
+      ]
+    },
     "SourceVersionState": {
       "values": [
         "content",
@@ -1865,7 +2650,17 @@
         "link",
         "absent",
         "unresolved"
-      ]
+      ],
+      "groups": {
+        "content_bearing": [
+          "content",
+          "link"
+        ],
+        "contentless": [
+          "directory",
+          "absent"
+        ]
+      }
     },
     "SourceViewKind": {
       "values": [
@@ -1920,6 +2715,18 @@
         "worker"
       ]
     },
+    "SourceWorktreeState": {
+      "values": [
+        "active",
+        "retired"
+      ]
+    },
+    "StorageTier": {
+      "values": [
+        "hot",
+        "cold"
+      ]
+    },
     "TaskScopeMode": {
       "values": [
         "read",
@@ -1953,6 +2760,21 @@
         "shutdown"
       ]
     },
+    "TurnOrigin": {
+      "values": [
+        "user",
+        "loop_wake",
+        "worker",
+        "worker_closeout",
+        "grounding_retry"
+      ],
+      "groups": {
+        "resumable": [
+          "user",
+          "worker"
+        ]
+      }
+    },
     "TurnOutcomeKind": {
       "values": [
         "completed",
@@ -1960,6 +2782,56 @@
         "canceled",
         "refused"
       ]
+    },
+    "TurnStatus": {
+      "values": [
+        "running",
+        "recovering",
+        "complete",
+        "failed",
+        "interrupted"
+      ],
+      "groups": {
+        "attempt": [
+          "running",
+          "complete",
+          "failed",
+          "interrupted"
+        ],
+        "resumable": [
+          "recovering",
+          "failed",
+          "interrupted"
+        ],
+        "stoppable_attempt": [
+          "running",
+          "interrupted"
+        ],
+        "unpublished": [
+          "running",
+          "recovering"
+        ]
+      }
+    },
+    "WaitLeaseStatus": {
+      "values": [
+        "armed",
+        "resolved",
+        "timed_out",
+        "interrupted",
+        "canceled"
+      ],
+      "groups": {
+        "resume_candidate": [
+          "resolved",
+          "timed_out",
+          "interrupted"
+        ],
+        "woken": [
+          "resolved",
+          "timed_out"
+        ]
+      }
     },
     "WakeReason": {
       "values": [
@@ -2009,6 +2881,60 @@
         "superseded"
       ]
     },
+    "WatchDeliveryState": {
+      "values": [
+        "reserved",
+        "committed",
+        "released"
+      ]
+    },
+    "WatchDestinationKind": {
+      "values": [
+        "request",
+        "lease",
+        "final_receipt",
+        "ambient_wake"
+      ],
+      "groups": {
+        "conversation": [
+          "request",
+          "ambient_wake"
+        ]
+      }
+    },
+    "WatchOwnerKind": {
+      "values": [
+        "session",
+        "job",
+        "person"
+      ],
+      "groups": {
+        "agent": [
+          "session",
+          "job"
+        ]
+      }
+    },
+    "WatchPresentationState": {
+      "values": [
+        "queued",
+        "admitted"
+      ]
+    },
+    "WatchReservationState": {
+      "values": [
+        "pending",
+        "reserved",
+        "delivered",
+        "canceled"
+      ],
+      "groups": {
+        "outstanding": [
+          "pending",
+          "reserved"
+        ]
+      }
+    },
     "WatchRunStatus": {
       "values": [
         "pending",
@@ -2052,11 +2978,56 @@
         ]
       }
     },
+    "WatchState": {
+      "values": [
+        "live",
+        "terminal",
+        "enabled",
+        "paused",
+        "disabled",
+        "completed"
+      ],
+      "groups": {
+        "open": [
+          "enabled",
+          "paused"
+        ],
+        "person_owned": [
+          "enabled",
+          "paused",
+          "disabled",
+          "completed"
+        ],
+        "watching": [
+          "live",
+          "enabled"
+        ]
+      }
+    },
+    "WatchStateReason": {
+      "values": [
+        "person",
+        "consecutive_failures",
+        "target_unavailable",
+        "owner_access_revoked"
+      ]
+    },
     "WebResearchCredentialSource": {
       "values": [
         "none",
         "stored",
         "environment"
+      ]
+    },
+    "WorkerAttemptStatus": {
+      "values": [
+        "running",
+        "succeeded",
+        "suspended",
+        "retryable_failed",
+        "terminal_failed",
+        "interrupted",
+        "canceled"
       ]
     },
     "WorkerDependencyState": {
@@ -2184,6 +3155,10 @@
           "open",
           "needs_decision"
         ],
+        "satisfies_dependents": [
+          "complete",
+          "open"
+        ],
         "succeeded": [
           "complete",
           "open"
@@ -2232,6 +3207,45 @@
           "running",
           "paused",
           "paused_on_child"
+        ],
+        "controllable": [
+          "running",
+          "paused"
+        ],
+        "purgeable": [
+          "complete",
+          "canceled",
+          "interrupted"
+        ],
+        "terminal": [
+          "complete",
+          "failed",
+          "canceled",
+          "interrupted"
+        ]
+      }
+    },
+    "WorkflowTeardownStatus": {
+      "values": [
+        "pending",
+        "complete"
+      ]
+    },
+    "WorkflowVerdictOperationStatus": {
+      "values": [
+        "prepared",
+        "evidence_applied",
+        "committed",
+        "diverged"
+      ],
+      "groups": {
+        "in_flight": [
+          "prepared",
+          "evidence_applied"
+        ],
+        "purgeable": [
+          "committed",
+          "diverged"
         ]
       }
     }

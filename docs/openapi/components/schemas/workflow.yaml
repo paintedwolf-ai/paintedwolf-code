@@ -428,8 +428,7 @@ components:
         purpose:
           type: string
         scope:
-          type: string
-          enum: [chat, project]
+          $ref: managed-secret-scope.generated.yaml#/components/schemas/ManagedSecretScope
           description: Chat scope lets only this chat and its workers use the reference; project scope lets later chats use it too.
         agent_use_ttl_ms:
           x-go-name: "AgentUseTTLMs"

@@ -29595,10 +29595,7 @@ components:
         purpose:
           type: string
         scope:
-          type: string
-          enum:
-            - chat
-            - project
+          $ref: '#/components/schemas/ManagedSecretScope'
           description: Chat scope lets only this chat and its workers use the reference; project scope lets later chats use it too.
         agent_use_ttl_ms:
           x-go-name: AgentUseTTLMs
@@ -32632,6 +32629,12 @@ components:
         - single_choice
         - multi_choice
         - secret
+    ManagedSecretScope:
+      type: string
+      description: Where a managed secret may be used.
+      enum:
+        - chat
+        - project
     WorkflowFeedbackMeta:
       x-go-generate: true
       type: object
@@ -36281,12 +36284,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PreviewAttachment'
-    ManagedSecretScope:
-      type: string
-      description: Where a managed secret may be used.
-      enum:
-        - chat
-        - project
     ManagedSecretOrigin:
       type: string
       description: How a managed secret came to be held.
