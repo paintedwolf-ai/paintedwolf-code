@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	guidancetestsetup "github.com/lycaon/lycaon/internal/testsetup/guidance"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	ts "github.com/odvcencio/gotreesitter"
 )
@@ -69,6 +70,14 @@ func (p *stubPublisher) PublishReach(_ context.Context, req sourcenav.ReachPubli
 	}}
 }
 
+// Foreground admission is held open for functional and interleaving tests.
+// Exercise the actual expiry policy separately under controlled time.
+func functionalService(captures *navcapture.CaptureIndex, manifests sourcenav.ManifestProvider, publisher sourcenav.ReachPublisher) *sourcenav.Service {
+	return sourcenav.NewServiceWithForegroundDeadline(captures, manifests, publisher, func(ctx context.Context, _ time.Time) (context.Context, context.CancelFunc) {
+		return context.WithCancel(ctx)
+	})
+}
+
 func evalAndCommit(t *testing.T, svc *sourcenav.Service, in sourcenav.EvaluateInput) (sourcenav.Note, bool) {
 	t.Helper()
 	p, ok := svc.Prepare(t.Context(), in)
@@ -92,7 +101,7 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 		"}",
 	}, "\n") + "\n"
 
-	svc := sourcenav.NewService(nil, nil, nil)
+	svc := functionalService(nil, nil, nil)
 
 	// Mid-body slice missing name line -> missing_name variant within 25 ms default cap.
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
@@ -193,7 +202,7 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 func TestSuppressedDeliveryReleasesReservationForNextEligibleCall(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n}\n"
-	svc := sourcenav.NewService(nil, nil, nil)
+	svc := functionalService(nil, nil, nil)
 	in := sourcenav.EvaluateInput{
 		SessionID: "s-rel",
 		TurnID:    "turn-1",
@@ -240,7 +249,7 @@ func TestReadContextMarkdownSectionExtent(t *testing.T) {
 	lines = append(lines, "peer body")
 	mdSrc := strings.Join(lines, "\n") + "\n"
 
-	svc := sourcenav.NewService(nil, nil, nil)
+	svc := functionalService(nil, nil, nil)
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 		SessionID: "s-md",
 		TurnID:    "t1",
@@ -320,7 +329,7 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 	prep.Unsubscribe()
 
 	pub := &stubPublisher{pointer: "@output/reach/r-123.txt", ok: true}
-	svc := sourcenav.NewService(captures, stubManifests{manifest: manifest, ok: true}, pub)
+	svc := functionalService(captures, stubManifests{manifest: manifest, ok: true}, pub)
 
 	// Comment-only edit produces 0 net changes -> suppressed.
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
@@ -399,7 +408,7 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 		},
 	}
 	captures := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
-	svc := sourcenav.NewService(captures, stubManifests{manifest: manifest, ok: true}, nil)
+	svc := functionalService(captures, stubManifests{manifest: manifest, ok: true}, nil)
 
 	// 1. Discontinuous revision gap (rev1->rev2 then rev-external->rev3) must be suppressed.
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
@@ -488,6 +497,10 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 
 func TestForeground25msCapAndCancellationAcrossAllPolicies(t *testing.T) {
 	warmGoGrammar(t)
+	synctest.Test(t, checkForegroundExpiry)
+}
+
+func checkForegroundExpiry(t *testing.T) {
 	v1 := "package pkg\nfunc Work(x int) int { return x + 1 }\n"
 	v2 := "package pkg\nfunc Work(x int) int { return x + 2 }\n"
 	caller := "package use\nfunc Run() { Work(1) }\n"
@@ -515,11 +528,11 @@ func TestForeground25msCapAndCancellationAcrossAllPolicies(t *testing.T) {
 				missingDeadlines.Add(1)
 				return
 			}
-			if time.Until(dl) > sourcenav.DefaultForegroundBudget {
+			if !dl.Equal(time.Now().Add(sourcenav.DefaultForegroundBudget)) {
 				deadlineViolations.Add(1)
 			}
 			<-ctx.Done()
-			if ctx.Err() != nil {
+			if ctx.Err() == context.DeadlineExceeded {
 				observedCancels.Add(1)
 			}
 		},
@@ -641,7 +654,7 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 		},
 	}
 	captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
-	svc := sourcenav.NewService(captures, manifests, nil)
+	svc := functionalService(captures, manifests, nil)
 
 	in := sourcenav.EvaluateInput{
 		SessionID: "s-par",
@@ -695,7 +708,7 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n\tz := x + y\n\t_ = z\n}\n"
-	svc := sourcenav.NewService(nil, nil, nil)
+	svc := functionalService(nil, nil, nil)
 
 	// 1. Prepare turn A (read + area), do not settle yet.
 	readA := sourcenav.EvaluateInput{
@@ -810,7 +823,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n}\n" // lines 3-6
-	svc := sourcenav.NewService(nil, nil, nil)
+	svc := functionalService(nil, nil, nil)
 
 	firstHalf := sourcenav.EvaluateInput{
 		SessionID: "s-dist",
@@ -902,7 +915,7 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 
 	captures := navcapture.NewCaptureIndex(nil, nil, 64, 4<<20)
 	pub := progressiveStub{&stubPublisher{ok: true, pointer: "@output/reach/test.txt"}}
-	svc := sourcenav.NewService(captures, manifests, pub)
+	svc := functionalService(captures, manifests, pub)
 
 	writeIn := sourcenav.EvaluateInput{
 		SessionID: "s-bg",
@@ -976,21 +989,16 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 		}
 		svc.Settle(ap, true, true)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if st := captures.Stats(); st.BackgroundBuilds >= 1 && st.ActiveBuildBytes == 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if st := captures.Stats(); st.BackgroundBuilds < 1 || st.ActiveBuildBytes != 0 {
-		t.Fatalf("positive control did not admit & finish background build: stats=%+v", st)
-	}
+	testutil.WaitFor(t, "positive control background selection", func() bool {
+		st := captures.Stats()
+		return st.BackgroundBuilds >= 1 && st.ActiveBuildBytes == 0 && st.Entries > 0
+	})
+
 	svc.ClearSession("s-bg")
 }
 
 func TestAreaContextAggregationDeduplicatesOverlappingWindowsAndTruncatedCounts(t *testing.T) {
-	svc := sourcenav.NewService(nil, nil, nil)
+	svc := functionalService(nil, nil, nil)
 
 	// pkgA has two overlapping reads (1..20 and 10..25 => 25 distinct lines, NOT 36).
 	// pkgB has one read (1..30 => 30 distinct lines) with CountsTruncated=true.

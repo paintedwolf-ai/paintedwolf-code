@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/outputviews"
@@ -203,12 +202,11 @@ func TestDualReachDeliveryAndRecall(t *testing.T) {
 		SessionID: sess.ID, ProjectID: proj.ID, TurnID: "turn-dual", CallerID: sess.ID, OccurrenceKey: "dual", SessionOutputDir: f.OutputDir,
 		Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
 	})
-	start := time.Now()
 	delivered, facts := svc.AfterTool(ctx, sess, "command", map[string]any{"command": "cat pkg/target.go"}, raw, 1, last().Facts)
 	path := reachPointerPattern.FindString(delivered)
 	query := reachQueryPattern.FindString(delivered)
 	if !facts.HasCode(sourcenav.PolicyAreaContext) || len(delivered)-len(raw) > sourcenav.MaxNoteBytes || path == "" || query == "" || !strings.Contains(path, strings.TrimPrefix(query, "handle:reach#")) {
-		t.Fatalf("dual delivery missing or over budget: capture=%v evaluation=%v areaReads=%d codes=%v result=%q", last().Facts.SourceNav.CaptureWorkElapsed, time.Since(start), len(last().Facts.SourceNav.AreaReads), facts.Codes, delivered)
+		t.Fatalf("dual delivery missing or over budget: areaReads=%d codes=%v result=%q", len(last().Facts.SourceNav.AreaReads), facts.Codes, delivered)
 	}
 	registry := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register", native.RegisterRecallTool(registry, recall.NewService(f.Database, t.TempDir())))

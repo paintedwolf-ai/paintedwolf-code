@@ -327,7 +327,6 @@ func TestCollectBoundedAreaReadTruncationAbove256Siblings(t *testing.T) {
 		testutil.FailErr(t, "write sibling", os.WriteFile(filepath.Join(sub, name), goSrc, 0o644))
 	}
 
-	start := time.Now()
 	area, _ := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID:            "r1",
 		viewRoot:          root,
@@ -340,7 +339,6 @@ func TestCollectBoundedAreaReadTruncationAbove256Siblings(t *testing.T) {
 		captured:          goSrc,
 		allowDiskMetadata: true,
 	})
-	t.Logf("collectBoundedAreaRead (>256 siblings) elapsed=%v", time.Since(start))
 	if !area.CountsTruncated {
 		t.Fatalf("expected CountsTruncated=true for >256 siblings, got %+v", area)
 	}
@@ -492,10 +490,13 @@ func assertOverlayUnknownCountsPreserveReach(t *testing.T, ctx context.Context, 
 }
 
 func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *testing.T) {
+	synctest.Test(t, checkProducerToRenderedNoteAndReadableReachOutputWithExternalCallers)
+}
+
+func checkProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *testing.T) {
 	ctx := context.Background()
 	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc w() {}\n"))
 
-	start := time.Now()
 	fx := seedProducerReachFixture(t, ctx)
 
 	cand, ok := fx.svc.Prepare(ctx, sourcenav.EvaluateInput{
@@ -511,7 +512,6 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 			AreaReads:    []guidance.SourceNavAreaRead{fx.ar1, fx.ar2, fx.ar3},
 		},
 	})
-	t.Logf("producer + Prepare (area reach) elapsed=%v", time.Since(start))
 	if !ok || cand.Note.Policy != sourcenav.PolicyAreaContext {
 		t.Fatalf("expected SOURCE_AREA_CONTEXT candidate, got ok=%v policy=%q", ok, cand.Note.Policy)
 	}
@@ -593,6 +593,10 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 }
 
 func TestRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
+	synctest.Test(t, checkRecordSourceNavReadDeliveryPassesPolicyContext)
+}
+
+func checkRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
 	ctx := context.Background()
 	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc w() {}\n"))
 
@@ -808,6 +812,10 @@ func TestRecordSourceNavReadDeliveryReusesParseAndSkipsWhenDisabled(t *testing.T
 
 func TestRecordSourceNavReadDeliveryExhaustedBudgetAndNoUnits(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, checkRecordSourceNavReadDeliveryExhaustedBudgetAndNoUnits)
+}
+
+func checkRecordSourceNavReadDeliveryExhaustedBudgetAndNoUnits(t *testing.T) {
 
 	ctx := t.Context()
 	root := t.TempDir()
@@ -910,6 +918,10 @@ func collectBoundedAreaRead(ctx context.Context, in areaReadInput) (guidance.Sou
 
 func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, checkRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan)
+}
+
+func checkRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t *testing.T) {
 
 	ctx := t.Context()
 	root := t.TempDir()
@@ -949,17 +961,15 @@ func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t 
 	slowPolicyCtx := tools.WithAgentPolicy(ctx, func(pCtx context.Context, _ []agentpolicy.Target) error {
 		policyCalls++
 		dl, hasDL := pCtx.Deadline()
-		if !hasDL || time.Until(dl) > maxAreaCaptureBudget {
-			deadlineErr = fmt.Errorf("area policy context missing bounded sub-budget: hasDL=%v remaining=%v", hasDL, time.Until(dl))
+		if !hasDL || !dl.Equal(time.Now().Add(maxAreaCaptureBudget)) {
+			deadlineErr = fmt.Errorf("area policy context missing bounded sub-budget: hasDL=%v deadline=%v", hasDL, dl)
 			return deadlineErr
 		}
-		select {
-		case <-pCtx.Done():
-			return pCtx.Err()
-		case <-time.After(2 * time.Second):
-			deadlineErr = errors.New("area policy context deadline did not fire within 2s fallback")
-			return deadlineErr
+		<-pCtx.Done()
+		if pCtx.Err() != context.DeadlineExceeded {
+			deadlineErr = fmt.Errorf("unexpected area cancellation: %w", pCtx.Err())
 		}
+		return pCtx.Err()
 	})
 
 	out := &tools.ToolInvocationOut{}
@@ -1001,6 +1011,10 @@ func TestRecordSourceNavReadDeliveryPrioritizesStructuralParseOverSlowDirScan(t 
 
 func TestRecordSourceNavReadDeliveryPreservesAreaContextForSmallDirArmBAndNestedUnit(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, checkRecordSourceNavReadDeliveryPreservesAreaContextForSmallDirArmBAndNestedUnit)
+}
+
+func checkRecordSourceNavReadDeliveryPreservesAreaContextForSmallDirArmBAndNestedUnit(t *testing.T) {
 
 	ctx := t.Context()
 	root := t.TempDir()
@@ -1087,6 +1101,10 @@ func TestRecordSourceNavReadDeliveryPreservesAreaContextForSmallDirArmBAndNested
 
 func TestRecordSourceNavReadDeliverySetsInvocationIDAndPreventsDoubleMerge(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, checkRecordSourceNavReadDeliverySetsInvocationIDAndPreventsDoubleMerge)
+}
+
+func checkRecordSourceNavReadDeliverySetsInvocationIDAndPreventsDoubleMerge(t *testing.T) {
 
 	ctx := t.Context()
 	root := t.TempDir()
