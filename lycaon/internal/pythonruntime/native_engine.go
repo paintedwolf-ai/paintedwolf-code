@@ -192,7 +192,7 @@ func newNativeEngineRuntime(_ context.Context, cfg RuntimeConfig, verified *veri
 		scratchRoot:         cfg.ScratchRoot,
 		workspaceMount:      wsMount,
 		useTrustedBootstrap: cfg.UseTrustedBootstrap,
-		sqliteModule:        assembleSQLite(verified),
+		sqliteModule:        assembleSQLite(verified, bundled.Image),
 		audit:               audit,
 		clock:               clk,
 		entropy:             ent,
@@ -591,9 +591,10 @@ func (r *NativeEngineRuntime) buildPreopens(
 	out = append(out, nativePreopen{guestPath: "/dev", fs: NullDeviceFS{}})
 	if r.imageDir != "" && r.manifest != nil {
 		if stdlibAbs, err := resolveInsideDir(r.imageDir, r.manifest.Interpreter.StdlibPath); err == nil {
-			lib := nativePreopen{guestPath: "/usr/local/lib", fs: newHostDirSysFS(stdlibAbs, true)}
+			base := newHostDirSysFS(stdlibAbs, true)
+			lib := nativePreopen{guestPath: "/usr/local/lib", fs: base}
 			if r.useTrustedBootstrap && len(r.sqliteModule) != 0 {
-				lib.fs = sqliteStdlib{newHostDirSysFS(stdlibAbs, true), r.sqliteModule}
+				lib.fs = sqliteStdlib{base, r.sqliteModule}
 			}
 			out = append(out, lib)
 		}

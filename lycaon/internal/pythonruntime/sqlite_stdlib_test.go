@@ -27,7 +27,13 @@ func TestSQLiteVerifiedStdlib(t *testing.T) {
 		t.Fatal("expected packaged image")
 	}
 	image := &verifiedImage{imageDir: root, manifest: &ImageManifest{ImageID: bundle.Image.ImageID, Interpreter: InterpreterSpec{StdlibPath: "."}}}
-	if assembleSQLite(image) != nil {
+	manifestPath := filepath.Join(root, "image-manifest.json")
+	testutil.FailErr(t, "write manifest", os.WriteFile(manifestPath, []byte("{}"), 0600))
+	digest, err := HashFile(manifestPath)
+	testutil.FailErr(t, "digest fixture", err)
+	pin := *bundle.Image
+	pin.ManifestSHA256 = digest
+	if assembleSQLite(image, &pin) != nil {
 		t.Fatal("unsupported module bytes admitted")
 	}
 	mount := sqliteStdlib{newHostDirSysFS(root, true), installed}
