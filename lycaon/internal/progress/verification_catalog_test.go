@@ -1,12 +1,12 @@
 package progress
 
 import (
-	"os"
 	"slices"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -14,35 +14,28 @@ import (
 // offers the model.
 func objectiveSchemaEnums(t *testing.T) (artifacts, predicates []string) {
 	t.Helper()
-	raw, err := os.ReadFile("../../config/packs/painted-wolf/platform/tools/schemas/update_progress.yaml")
-	testutil.FailErr(t, "read file", err)
+	raw, err := config.Read(config.ToolSchemasDir.Join("update_progress.yaml"))
+	testutil.FailErr(t, "read update_progress schema", err)
+	type subject struct {
+		Properties struct {
+			Kind struct {
+				Enum []string `yaml:"enum"`
+			} `yaml:"kind"`
+		} `yaml:"properties"`
+	}
 	var doc struct {
 		Schema struct {
 			Properties struct {
 				Objective struct {
 					Properties struct {
-						Artifact struct {
-							Properties struct {
-								Kind struct {
-									Enum []string `yaml:"enum"`
-								} `yaml:"kind"`
-							} `yaml:"properties"`
-						} `yaml:"artifact"`
-						Predicate struct {
-							Properties struct {
-								Kind struct {
-									Enum []string `yaml:"enum"`
-								} `yaml:"kind"`
-							} `yaml:"properties"`
-						} `yaml:"predicate"`
+						Artifact  subject `yaml:"artifact"`
+						Predicate subject `yaml:"predicate"`
 					} `yaml:"properties"`
 				} `yaml:"objective"`
 			} `yaml:"properties"`
 		} `yaml:"schema"`
 	}
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		testutil.FailErr(t, "unmarshal YAML document", err)
-	}
+	testutil.FailErr(t, "decode update_progress schema", yaml.Unmarshal(raw, &doc))
 	o := doc.Schema.Properties.Objective.Properties
 	return o.Artifact.Properties.Kind.Enum, o.Predicate.Properties.Kind.Enum
 }
@@ -50,6 +43,9 @@ func objectiveSchemaEnums(t *testing.T) (artifacts, predicates []string) {
 // The tool offers exactly the kinds the host declares how to decide.
 func TestObjectiveSchemaOffersDeclaredKinds(t *testing.T) {
 	artifacts, predicates := objectiveSchemaEnums(t)
+	if len(artifacts) == 0 || len(predicates) == 0 || len(verificationArtifactKinds) == 0 || len(verificationPredicates) == 0 {
+		t.Fatal("schema and host must offer artifact and predicate kinds")
+	}
 	var declaredArtifacts, declaredPredicates []string
 	for _, kind := range verificationArtifactKinds {
 		declaredArtifacts = append(declaredArtifacts, string(kind))
@@ -72,19 +68,28 @@ func TestObjectiveSchemaOffersDeclaredKinds(t *testing.T) {
 // For every declared predicate × every observation method, only the declared
 // method with a measurement decides the objective.
 func TestOnlyTheDeclaredMethodDecidesEachPredicate(t *testing.T) {
-	methods := []VerificationMethod{
-		VerificationMethodManualInspection, VerificationMethodStructuralPDF, VerificationMethodBrowserTransition,
-		VerificationMethodTestSuite, VerificationMethodChildExit,
+	if len(verificationPredicates) == 0 {
+		t.Fatal("no registered verification predicates")
+	}
+	nondeciding := []VerificationMethod{MethodManualInspection, "undeclared"}
+	methods := slices.Clone(nondeciding)
+	for kind, rule := range verificationPredicates {
+		if rule.method == "" || rule.unobserved == "" || slices.Contains(nondeciding, rule.method) {
+			t.Fatalf("predicate %q lacks a deciding adapter or measurement contract", kind)
+		}
+		if !slices.Contains(methods, rule.method) {
+			methods = append(methods, rule.method)
+		}
 	}
 	for kind, predicate := range verificationPredicates {
 		o := VerificationObjective{SessionID: "session", TurnID: "turn", ItemID: "p1",
-			Artifact:  VerificationArtifact{Kind: VerificationArtifactSourceTree, Identity: "root", Version: "rev"},
+			Artifact:  VerificationArtifact{Kind: ArtifactSourceTree, Identity: "root", Version: "rev"},
 			Predicate: VerificationPredicate{Kind: kind, Selector: "check", Expected: "0"}}
-		if predicate.pageRange {
-			o.Artifact.Kind = predicate.artifact
+		if kind == PredicatePageCount {
+			o.Artifact.Kind = ArtifactFile
 			o.Predicate = VerificationPredicate{Kind: kind, Minimum: 1, Maximum: 3}
 		}
-		if kind == VerificationPredicateSuite {
+		if kind == PredicateSuite {
 			o.Predicate.Expected = "pass"
 		}
 		if err := o.Validate(); err != nil {
@@ -93,31 +98,31 @@ func TestOnlyTheDeclaredMethodDecidesEachPredicate(t *testing.T) {
 		for _, method := range methods {
 			observed := VerificationObservation{ReceiptID: "r", Objective: o, Method: method, Selector: o.Predicate.Selector,
 				Executed: true, Count: 2, Observed: o.Predicate.Expected}
-			if method == VerificationMethodChildExit && predicate.method != VerificationMethodChildExit {
+			if method == MethodChildExit && predicate.method != MethodChildExit {
 				observed.Observed = "0"
 			}
-			got := string(o.Evaluate(o.Artifact, observed).Status)
-			want := "unverified"
+			got := o.Evaluate(o.Artifact, observed).Status
+			want := VerificationUnverified
 			if method == predicate.method {
-				want = "verified"
+				want = VerificationVerified
 			}
 			if got != want {
 				t.Errorf("%s observed by %s: %s, want %s", kind, method, got, want)
 			}
 			observed.Count, observed.Observed = 0, ""
 			if method == predicate.method {
-				if d := o.Evaluate(o.Artifact, observed); string(d.Status) != "unverified" || d.Reason != predicate.unmeasured {
+				if d := o.Evaluate(o.Artifact, observed); d.Status != VerificationUnverified || d.Reason != predicate.unobserved {
 					t.Errorf("%s without a measurement: %+v", kind, d)
 				}
 			}
 		}
 	}
 	unknown := VerificationObjective{SessionID: "s", TurnID: "t", ItemID: "p1",
-		Artifact: VerificationArtifact{Kind: VerificationArtifactFile, Identity: "a", Version: "v"}, Predicate: VerificationPredicate{Kind: "undeclared", Selector: "x", Expected: "y"}}
+		Artifact: VerificationArtifact{Kind: ArtifactFile, Identity: "a", Version: "v"}, Predicate: VerificationPredicate{Kind: "undeclared", Selector: "x", Expected: "y"}}
 	if unknown.Validate() == nil {
 		t.Error("an undeclared predicate kind must be refused")
 	}
-	unknown.Predicate.Kind, unknown.Artifact.Kind = VerificationPredicateTransition, "undeclared"
+	unknown.Predicate.Kind, unknown.Artifact.Kind = PredicateTransition, "undeclared"
 	if unknown.Validate() == nil {
 		t.Error("an undeclared artifact kind must be refused")
 	}
