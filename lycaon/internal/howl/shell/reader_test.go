@@ -54,7 +54,16 @@ func TestReader(t *testing.T) {
 	if err = c.Close(); err != nil {
 		testutil.FailErr(t, "close", err)
 	}
-	for _, q := range []string{"ATTACH '/db/peer.db' AS p", ".tables", "CREATE TABLE t(n)", "SELECT ?", "SELECT :missing", "SELECT 1; SELECT 2", "DELETE FROM calls", "INSERT INTO rename_requests VALUES('s','i','a')"} {
+	for _, suffix := range []string{"", ";", ";\n", "; \t\n\f\r", "\r\n"} {
+		c := query("SELECT :value"+suffix, Parameters{Named: map[string]any{"value": "text; \n"}})
+		got, err := c.Next()
+		testutil.FailErr(t, "fetch formatted single statement", err)
+		if !reflect.DeepEqual(got, []any{"text; \n"}) {
+			t.Fatalf("changed bound data with suffix %q: %v", suffix, got)
+		}
+		testutil.FailErr(t, "close formatted statement", c.Close())
+	}
+	for _, q := range []string{"SELECT 1;\n SELECT 2;\n", "SELECT 1;\tDELETE FROM local", "SELECT 1;\x00SELECT 2", "ATTACH '/db/peer.db' AS p", ".tables", "CREATE TABLE t(n)", "SELECT ?", "SELECT :missing", "SELECT 1; SELECT 2", "DELETE FROM calls", "INSERT INTO rename_requests VALUES('s','i','a')"} {
 		if _, err = r.Execute(q, Parameters{}); err == nil {
 			t.Errorf("admitted %s", q)
 		}

@@ -99,7 +99,8 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 		}
 		return ""
 	}
-	run := func(args map[string]any) portablepython.ToolResponse {
+	execute := func(t *testing.T, args map[string]any) portablepython.ToolResponse {
+		t.Helper()
 		raw, err := f.Invoke(t, ctx, "python", args, runner.Run)
 		testutil.FailErr(t, "direct guest", err)
 		var out portablepython.ToolResponse
@@ -109,7 +110,10 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 		}
 		return out
 	}
-	t.Run("reference-guest", func(t *testing.T) { verifyCallerGuest(t, reader, run) })
+	run := func(args map[string]any) portablepython.ToolResponse { return execute(t, args) }
+	t.Run("reference-guest", func(t *testing.T) {
+		verifyCallerGuest(t, reader, func(args map[string]any) portablepython.ToolResponse { return execute(t, args) })
+	})
 	pointer := prompt()
 	if pointer == "" {
 		t.Fatal("no verified Python pointer")
