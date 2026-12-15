@@ -1224,6 +1224,25 @@
         "host_invariant_failed"
       ]
     },
+    "InvocationEffectCertainty": {
+      "values": [
+        "none",
+        "completed",
+        "attempted",
+        "unknown"
+      ],
+      "groups": {
+        "possible": [
+          "completed",
+          "attempted",
+          "unknown"
+        ],
+        "uncertain": [
+          "attempted",
+          "unknown"
+        ]
+      }
+    },
     "InvocationOutputStream": {
       "values": [
         "stdout",
@@ -1243,6 +1262,15 @@
           "stderr"
         ]
       }
+    },
+    "InvocationProgressRecordState": {
+      "values": [
+        "running",
+        "unchanged",
+        "committed",
+        "rejected",
+        "unknown"
+      ]
     },
     "InvocationStatus": {
       "values": [
@@ -1980,6 +2008,49 @@
         "dropped",
         "superseded"
       ]
+    },
+    "WatchRunStatus": {
+      "values": [
+        "pending",
+        "queued",
+        "running",
+        "waiting_for_owner",
+        "completed",
+        "failed",
+        "fenced",
+        "canceled",
+        "skipped_overlap",
+        "skipped_unchanged",
+        "skipped_daily_cap",
+        "skipped_busy",
+        "missed"
+      ],
+      "groups": {
+        "active": [
+          "queued",
+          "running",
+          "waiting_for_owner"
+        ],
+        "busies_project": [
+          "pending",
+          "queued",
+          "running"
+        ],
+        "in_session": [
+          "running",
+          "waiting_for_owner"
+        ],
+        "not_started": [
+          "pending",
+          "queued"
+        ],
+        "unsettled": [
+          "pending",
+          "queued",
+          "running",
+          "waiting_for_owner"
+        ]
+      }
     },
     "WebResearchCredentialSource": {
       "values": [
