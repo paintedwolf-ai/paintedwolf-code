@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/filekind"
 )
 
@@ -267,21 +266,11 @@ func (idx *CaptureIndex) runLateSubscriberCatchup(
 // prior is a private copy of the metadata taken when the subscriber joined.
 // Reuse it for evicted files instead of retaining another list or file bytes.
 func (idx *CaptureIndex) replayCaptures(ctx context.Context, build *snapshotBuild, sub *ReachPreparation, prior []completedBuildFile, allowIO bool) (missing []completedBuildFile, fenced, canceled bool) {
-	lane := build.scopeID
-	if lane == "" {
-		lane = "navigation"
-	}
-	resources := []backgroundwork.Resource{backgroundwork.ResourceCPU}
-	if allowIO {
-		resources = append(resources, backgroundwork.ResourceIO)
-	}
-	release, err := idx.broker.Acquire(ctx, backgroundwork.Request{
-		Key: "nav-catchup:" + build.key, Lane: lane, Priority: backgroundwork.PriorityProactive, Resources: resources,
-	})
+	permit, err := build.admit(ctx, "nav-catchup:")
 	if err != nil {
 		return nil, false, true
 	}
-	defer release()
+	defer permit.drop()
 	missing = prior[:0]
 	for _, cf := range prior {
 		fenced = idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen
@@ -290,7 +279,7 @@ func (idx *CaptureIndex) replayCaptures(ctx context.Context, build *snapshotBuil
 		}
 		outcome := snapshotFileOutcome{file: cf.file, rel: cf.rel, lang: cf.lang, contentID: cf.contentID, skipped: cf.skipped, skipWhy: cf.skipWhy}
 		if allowIO {
-			outcome, fenced, canceled = idx.analyzeSnapshotItem(ctx, build, cf.file, cf.rel, cf.lang, build.maxFileBytes, build.analyzer)
+			outcome, fenced, canceled = idx.analyzeSnapshotItem(ctx, permit, build, cf.file, cf.rel, cf.lang, build.maxFileBytes, build.analyzer)
 			if fenced || canceled {
 				return nil, fenced, canceled
 			}
@@ -368,21 +357,12 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 	defer close(build.done)
 	defer build.cancel()
 
-	lane := build.scopeID
-	if lane == "" {
-		lane = "navigation"
-	}
-	release, err := idx.broker.Acquire(ctx, backgroundwork.Request{
-		Key:       "nav:" + build.key,
-		Lane:      lane,
-		Priority:  backgroundwork.PriorityProactive,
-		Resources: []backgroundwork.Resource{backgroundwork.ResourceCPU, backgroundwork.ResourceIO},
-	})
+	permit, err := build.admit(ctx, "nav:")
 	if err != nil {
 		finishBuildCanceled(build, false)
 		return
 	}
-	defer release()
+	defer permit.drop()
 
 	type workItem struct {
 		file PinnedFile
@@ -422,7 +402,7 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 			finishBuildCanceled(build, idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen)
 			return
 		}
-		outcome, fenced, canceled := idx.analyzeSnapshotItem(ctx, build, item.file, item.rel, item.lang, build.maxFileBytes, build.analyzer)
+		outcome, fenced, canceled := idx.analyzeSnapshotItem(ctx, permit, build, item.file, item.rel, item.lang, build.maxFileBytes, build.analyzer)
 		if fenced || canceled {
 			finishBuildCanceled(build, fenced)
 			return
@@ -505,6 +485,7 @@ func finishBuildCanceled(build *snapshotBuild, fenced bool) {
 
 func (idx *CaptureIndex) analyzeSnapshotItem(
 	ctx context.Context,
+	permit *preparationPermit,
 	build *snapshotBuild,
 	file PinnedFile,
 	rel, lang string,
@@ -537,7 +518,7 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		outcome.skipWhy = "analyzer_unavailable"
 		return outcome, false, false
 	}
-	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes)
+	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes, permit)
 	if !ok {
 		outcome.skipped = true
 		outcome.skipWhy = "missing_pin"
@@ -549,16 +530,18 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		relPath:   rel,
 		contentID: outcome.contentID,
 	}
-	captured, parseErr := idx.lookupOrParse(ctx, build.invalidationGen, key, reader, analyzer)
+	captured, parseErr := idx.lookupOrParse(ctx, permit, build.invalidationGen, key, reader, analyzer)
 	if parseErr != nil {
 		if errors.Is(parseErr, ErrScopeInvalidated) || idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen {
 			return outcome, true, false
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || permit.release == nil {
 			return outcome, false, true
 		}
 		outcome.skipped = true
 		switch {
+		case errors.Is(parseErr, errReadQuota):
+			outcome.skipWhy = "quota_cap"
 		case errors.Is(parseErr, ErrStalePin):
 			outcome.skipWhy = "stale_pin"
 		case errors.Is(parseErr, ErrSizeCapExceeded):

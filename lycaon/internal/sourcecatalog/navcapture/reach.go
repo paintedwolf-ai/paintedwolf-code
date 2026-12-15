@@ -501,7 +501,7 @@ func (idx *CaptureIndex) fetchReachFileCapture(
 	if req.Analyzer == nil {
 		return FileCapture{}, "analyzer_unavailable", nil
 	}
-	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes)
+	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes, nil)
 	if !ok {
 		return FileCapture{}, "missing_pin", nil
 	}
@@ -516,7 +516,7 @@ func (idx *CaptureIndex) fetchReachFileCapture(
 		err      error
 	)
 	if idx != nil {
-		captured, err = idx.lookupOrParse(ctx, expectedGen, key, reader, req.Analyzer)
+		captured, err = idx.lookupOrParse(ctx, nil, expectedGen, key, reader, req.Analyzer)
 	} else {
 		var src []byte
 		src, err = reader(ctx)
