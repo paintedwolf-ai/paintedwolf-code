@@ -1184,7 +1184,7 @@ func assertCI04JoinedWaitAndUnrelatedStall(
 	waitEnteredCh <-chan ci04WaitEnteredEvent,
 	fakeClock *ci04FakeClock,
 	stalledCh <-chan observability.PrepStallSnapshot,
-) ci04WaitEnteredEvent {
+) (ci04WaitEnteredEvent, *credentialRoot) {
 	t.Helper()
 	var waitEv ci04WaitEnteredEvent
 	select {
@@ -1208,7 +1208,7 @@ func assertCI04JoinedWaitAndUnrelatedStall(
 	if firstSnap.Phase != "credential_wait" || firstSnap.JoinedJobID != waitEv.joinedJobID || firstSnap.OwnerJobSeq != waitEv.owner.jobSeq || firstSnap.OwnerRole != string(observability.CallRoleBackground) || firstSnap.Cancel == nil {
 		t.Fatalf("stalled snapshot = %+v, want credential_wait joined=%q owner=%+v", firstSnap, waitEv.joinedJobID, waitEv.owner)
 	}
-	return waitEv
+	return waitEv, rootEntry
 }
 
 func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
@@ -1301,7 +1301,7 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		turnDone <- err
 	}()
 
-	waitEv := assertCI04JoinedWaitAndUnrelatedStall(t, files, waitEnteredCh, fakeClock, stalledCh)
+	waitEv, rootEntry := assertCI04JoinedWaitAndUnrelatedStall(t, files, waitEnteredCh, fakeClock, stalledCh)
 
 	// Release initial scan hold so the real background scanner processes
 	// successive nonempty directory batches and fires production reportWorkUnit
