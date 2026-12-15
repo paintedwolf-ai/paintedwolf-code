@@ -42,9 +42,10 @@ type fixture struct {
 	svc      *workerops.Service
 	coord    workerrecords.Actor
 	workerID string
-	enqueued []workerops.RoundJob
-	woken    []string
-	released []string
+	enqueued       []workerops.RoundJob
+	woken          []string
+	released       []string
+	observedRounds map[string]int64
 }
 
 func now() string { return timelayout.Format(time.Now().UTC()) }
@@ -155,9 +156,13 @@ func (f *fixture) state(t *testing.T) workerstate.View {
 func (f *fixture) instruct(t *testing.T, opID string, in workerops.Instruction, enqueue workerops.Enqueuer) (workerops.Receipt, error) {
 	t.Helper()
 	if in.RoundCheck == workerops.RoundCheckUnreadable {
-		aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
-		testutil.FailErr(t, "observe worker roster", err)
-		if expected, ok := aff.ObservedRounds[in.Worker]; ok {
+		rounds := f.observedRounds
+		if rounds == nil {
+			aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
+			testutil.FailErr(t, "observe worker roster", err)
+			rounds = aff.ObservedRounds
+		}
+		if expected, ok := rounds[in.Worker]; ok {
 			in.RoundCheck = workerops.RoundCheckExact
 			in.ExpectedRound = expected
 		} else {

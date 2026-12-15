@@ -170,7 +170,10 @@ func stateMatrixCells() []stateCell {
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-1", "complete", "cp-1")
-				_, err := f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, f.workerID)
+				aff, err := f.svc.Reader.SessionAffordances(t.Context(), f.coord, workerops.AffordanceScope{})
+				testutil.FailErr(t, "observe roster before close", err)
+				f.observedRounds = aff.ObservedRounds
+				_, err = f.db.ExecContext(t.Context(), `UPDATE workers SET child_session_id = NULL WHERE id = ?`, f.workerID)
 				testutil.FailErr(t, "clear child session", err)
 				return f, "result-job-1"
 			},
@@ -284,20 +287,9 @@ func verifyInstructCell(t *testing.T, cell stateCell, view workerstate.View) {
 	f, _ := cell.setup(t)
 	w, err := f.records.Worker(t.Context(), f.coord, f.workerID)
 	testutil.FailErr(t, "worker", err)
-	in := workerops.Instruction{
+	receipt, err := f.instruct(t, "instruct-matrix", workerops.Instruction{
 		Worker: w.Name, Instructions: "inspect caller",
-	}
-	if view.State == workerstate.Closed {
-		// Simulate a turn compiled before the worker closed so the matrix cell
-		// exercises OpInstruct refusal on Closed rather than RoundCheckAbsent.
-		rounds, rErr := f.records.Rounds(t.Context(), f.coord, f.workerID)
-		testutil.FailErr(t, "closed cell rounds", rErr)
-		in.RoundCheck = workerops.RoundCheckExact
-		if len(rounds) > 0 {
-			in.ExpectedRound = rounds[len(rounds)-1].Ordinal
-		}
-	}
-	receipt, err := f.instruct(t, "instruct-matrix", in, f.enqueue("job-next"))
+	}, f.enqueue("job-next"))
 	if view.Admits(workerstate.OpInstruct) {
 		testutil.FailErr(t, "instruct admitted", err)
 		wantOutcome := workerops.OutcomeStarted
