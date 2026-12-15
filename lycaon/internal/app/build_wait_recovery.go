@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/scratch"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 )
 
@@ -81,7 +82,7 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 						return err
 					}
 					dir, err := b.programOutputDirectory(ctx, id)
-					if errors.Is(err, sessionstore.ErrSessionNotFound) {
+					if errors.Is(err, sessionstore.ErrSessionNotFound) || errors.Is(err, scratch.ErrNameUnavailable) {
 						continue
 					}
 					if err != nil {
