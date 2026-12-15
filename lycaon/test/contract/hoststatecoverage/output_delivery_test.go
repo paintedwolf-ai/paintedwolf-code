@@ -158,7 +158,17 @@ func checkProviderDelivery(t *testing.T, seed hoststate.OutputSeed, wire string,
 		audience = transcript.AudiencePrivate
 	}
 	messages := transcript.ProjectFor(audience, []api.Message{msg})
+	if len(messages) == 0 || strings.TrimSpace(messages[len(messages)-1].Content) == "" {
+		t.Fatalf("seed %+v lost the tool result during projection", seed)
+	}
 	provider := messages[len(messages)-1].Content
+	details := facts.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details
+	for _, field := range []string{"advisory_output_path", "advisory_evidence_handle"} {
+		pointer, _ := details[field].(string)
+		if pointer != "" && strings.Contains(wire, pointer) && !strings.Contains(provider, pointer) {
+			t.Fatalf("seed %+v lost authorized %s %q during projection", seed, field, pointer)
+		}
+	}
 	for _, token := range []string{"@output/", "advisory#", "file_with_a_long_name_29.go"} {
 		if strings.Count(provider, token) > strings.Count(wire, token) {
 			t.Fatalf("seed %+v restored withheld %q through provider metadata", seed, token)
