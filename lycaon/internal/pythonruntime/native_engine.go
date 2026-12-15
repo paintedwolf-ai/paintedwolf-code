@@ -588,7 +588,8 @@ func (r *NativeEngineRuntime) buildPreopens(
 	out = append(out, nativePreopen{guestPath: "/dev", fs: NullDeviceFS{}})
 	if r.imageDir != "" && r.manifest != nil {
 		if stdlibAbs, err := resolveInsideDir(r.imageDir, r.manifest.Interpreter.StdlibPath); err == nil {
-			out = append(out, nativePreopen{guestPath: "/usr/local/lib", fs: newHostDirSysFS(stdlibAbs, true)})
+			out = append(out, nativePreopen{guestPath: stdlibMount, fs: newHostDirSysFS(stdlibAbs, true)})
+			out = append(out, nativePreopen{guestPath: extensionMount, fs: extensionDirectory()})
 		}
 		if r.manifest.PackagesRoot != "" {
 			if pkgAbs, err := resolveInsideDir(r.imageDir, r.manifest.PackagesRoot); err == nil {

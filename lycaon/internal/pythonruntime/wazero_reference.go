@@ -401,7 +401,10 @@ func (r *WazeroRuntime) buildModuleConfig(
 	}
 	if r.imageDir != "" && r.manifest != nil {
 		if stdlibAbs, err := resolveInsideDir(r.imageDir, r.manifest.Interpreter.StdlibPath); err == nil {
-			fsCfg = fsCfg.WithReadOnlyDirMount(stdlibAbs, "/usr/local/lib")
+			fsCfg = fsCfg.WithReadOnlyDirMount(stdlibAbs, stdlibMount)
+			if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
+				fsCfg = sysCfg.WithSysFSMount(extensionDirectory(), extensionMount)
+			}
 		}
 		if r.manifest.PackagesRoot != "" {
 			if pkgAbs, err := resolveInsideDir(r.imageDir, r.manifest.PackagesRoot); err == nil {
