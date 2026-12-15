@@ -34,8 +34,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// gitRepoDir creates a directory gitrepo.Discover recognizes as a repository:
-// Discover only needs a .git entry somewhere on the walked path.
+// Discovery only requires a .git entry.
 func gitRepoDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -45,11 +44,7 @@ func gitRepoDir(t *testing.T) string {
 	return dir
 }
 
-// newWiredSkillHost builds a native runtime and a bare session host wired by
-// the build tool-source wiring, with the stock pack catalog installed as the
-// device catalog so profile skill loads resolve shipped pack skills. It also
-// creates a root session, whose default coordinator agent gives the skill
-// selector its shipped all-skills policy.
+// The stock catalog and default session select the shipped skill policy.
 func newWiredSkillHost(t *testing.T) (*toolhost.Runtime, string) {
 	t.Helper()
 	cat := extpackstest.StockCatalog(t)
@@ -69,9 +64,6 @@ func newWiredSkillHost(t *testing.T) (*toolhost.Runtime, string) {
 	return rt, sess.ID
 }
 
-// The wired skills catalog serves the stock pack skills a reader can reach:
-// the coordinator surface reader reads a skill whose tools the surface
-// addresses, while a reader holding only recall cannot reach it.
 func TestWiredSkillsCatalogFiltersStockSkillsByReaderReach(t *testing.T) {
 	rt, sessionID := newWiredSkillHost(t)
 	coordinator := withRequestReader(t, tools.ToolContext{
@@ -92,8 +84,7 @@ func TestWiredSkillsCatalogFiltersStockSkillsByReaderReach(t *testing.T) {
 	}
 	reachableBody := out
 
-	// The skill needs web_search or fetch_url, so a reader offered only recall
-	// gets SKILL_UNKNOWN or a discovery page, never the body.
+	// This skill requires web_search or fetch_url.
 	restricted := coordinator
 	restricted.Identity.Agent = "mystery-agent"
 	restricted.Turn.TurnSurfaceID = ""
@@ -112,9 +103,6 @@ func TestWiredSkillsCatalogFiltersStockSkillsByReaderReach(t *testing.T) {
 	}
 }
 
-// The wired skill template vars render the caller shape (coordinator, worker
-// branch, git, root count) on coordinator surfaces and the host's spawn caps
-// elsewhere.
 func TestWiredSkillTemplateVarsRenderCallerShapeAndCaps(t *testing.T) {
 	rt, sessionID := newWiredSkillHost(t)
 	coordinator := withRequestReader(t, tools.ToolContext{
@@ -140,8 +128,7 @@ func TestWiredSkillTemplateVarsRenderCallerShapeAndCaps(t *testing.T) {
 		t.Fatalf("coordinator surface render = %q, want %q", out, want)
 	}
 
-	// An unregistered reader has no tool surface, so the vars fall back to the
-	// spawn policy caps.
+	// Unregistered readers use spawn policy caps.
 	unknown := withRequestReader(t, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "mystery-agent", SessionID: sessionID}})
 	out, err = rt.Skills.RenderSkillBody(t.Context(), unknown, skills.Skill{Name: "caps-probe", Body: "in_flight:{{ max_in_flight }}"})
 	testutil.FailErr(t, "render fallback skill body", err)
@@ -150,7 +137,7 @@ func TestWiredSkillTemplateVarsRenderCallerShapeAndCaps(t *testing.T) {
 	}
 }
 
-// Both projections keep the secret object; only response_type.enum narrows in the second.
+// Only response_type.enum narrows in the second projection.
 func TestSkillReadUseSecretsDistinguishesResponseTypeEnumNarrowing(t *testing.T) {
 	rt, sessionID := newWiredSkillHost(t)
 	makeAskSchema := func(responseEnum []any) map[string]any {
@@ -217,7 +204,7 @@ func TestSkillReadUseSecretsDistinguishesResponseTypeEnumNarrowing(t *testing.T)
 	}
 }
 
-// Exercises wired admission and delivery across wide->narrow and narrow->wide with identical offered names.
+// Schema narrowing must survive either order with identical offered names.
 func TestWiredSkillAdmissionAndDeliveryDistinguishProjectedSchemasBothOrders(t *testing.T) {
 	t.Setenv("LYCAON_TEST_VERCEL_CLI", "1")
 	configtest.Overlay(t, map[config.Rel]string{
@@ -374,7 +361,6 @@ resources:
 	}
 }
 
-// Positive and negative field-level and root-allOf ask_user projections through can_ask_user_secret.
 func TestCanAskUserSecretRespectsFieldAndRootAllOfIntersections(t *testing.T) {
 	rt, sessionID := newWiredSkillHost(t)
 	repoDir := gitRepoDir(t)
@@ -487,7 +473,7 @@ func TestCanAskUserSecretRespectsFieldAndRootAllOfIntersections(t *testing.T) {
 	}
 }
 
-// withRequestReader projects the offered tools onto the caller’s surface.
+// withRequestReader projects offered tools onto the caller surface.
 func withRequestReader(t *testing.T, tctx tools.ToolContext) tools.ToolContext {
 	t.Helper()
 	toolstest.OfferNative(t, &tctx.Turn, tctx.Turn.TurnOfferedToolNames...)

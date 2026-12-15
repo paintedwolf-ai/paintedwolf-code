@@ -130,7 +130,7 @@ func TestBR09BatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 	}
 	calls := []api.ToolCall{
 		{ID: "c1", Name: "update_progress", Args: map[string]any{}},
-		{ID: "c2", Name: "write", Args: map[string]any{"path": "Books/ch1.md", "content": "hi"}},
+		{ID: "c2", Name: "write", Args: map[string]any{"path": "notes.md", "content": "hi"}},
 	}
 	out, execErr := loop.Batch.executeToolCallsInTurn(t.Context(), sess, sess.ID, calls, baseTC, nil, "go", "", surface.SurfaceImplementOverlayReview, st)
 	testutil.FailErr(t, "executeToolCallsInTurn", execErr)
