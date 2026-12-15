@@ -126,43 +126,45 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	// Registry callbacks serialize access. A captured frame may lose a
 	// physical checkout but never regain it or follow a different directory.
 	roots := make(map[string]os.FileInfo)
-	reg := r.DatabaseRegistry(scope, func(ctx context.Context, p *project.Project, root project.Root) (string, bool, bool, error) {
+	reg := r.DatabaseRegistry(scope, func(ctx context.Context, p *project.Project) (project.DatabaseRootView, error) {
 		current, err := m.store.Get(ctx, actor)
 		if err != nil || current == nil || current.ProjectID != p.ID {
-			return "", false, false, workspace.ErrUnavailable
+			return nil, workspace.ErrUnavailable
 		}
 		active, found := m.databaseAssignment(ctx, current)
 		if !found || active != assignment || current.ParentSessionID != parent {
-			return "", false, false, workspace.ErrStale
+			return nil, workspace.ErrStale
 		}
 		if caller := sandbox.ScopeTokensFromContext(ctx); sandbox.SessionIDFromContext(ctx) == actor && caller != (sandbox.ScopeTokens{}) && (caller.Self != profile || caller.Job != active.id) {
-			return "", false, false, workspace.ErrStale
+			return nil, workspace.ErrStale
 		}
 		ctx = active.bind(ctx, actor, profile)
 		now, ok, err := m.Binding(ctx, current)
 		if err != nil || ok != bound || now != b {
-			return "", false, false, workspace.ErrStale
+			return nil, workspace.ErrStale
 		}
-		path := root.Path
-		if bound {
-			path = checkout[root.ID]
-		}
-		var info os.FileInfo
-		if path != "" && root.Kind != project.RootKindOutside && !confine.PathObservationRestricted(root.Path) && !confine.PathObservationRestricted(path) {
-			if found, err := os.Lstat(path); err == nil && found.IsDir() {
-				info = found
-			}
-		}
-		if prior, seen := roots[root.ID]; seen && (prior == nil || info == nil || !os.SameFile(prior, info)) {
-			info = nil
-		}
-		roots[root.ID] = info
-		visible := info != nil
 		live, allowed, permit := m.databaseViews.boundary.DatabaseAuthority(ctx, actor, profile)
 		if !allowed || permit != writable || live != policy || current.Mode != mode || current.OwnerPersonID != person || current.AgentType != agent {
-			return "", false, false, workspace.ErrStale
+			return nil, workspace.ErrStale
 		}
-		return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, current.Mode, current.Posture), visible, !writable || current.Mode == api.SessionModeAsk, nil
+		return func(root project.Root) (string, bool, bool) {
+			path := root.Path
+			if bound {
+				path = checkout[root.ID]
+			}
+			var info os.FileInfo
+			if path != "" && root.Kind != project.RootKindOutside && !confine.PathObservationRestricted(root.Path) && !confine.PathObservationRestricted(path) {
+				if found, err := os.Lstat(path); err == nil && found.IsDir() {
+					info = found
+				}
+			}
+			if prior, seen := roots[root.ID]; seen && (prior == nil || info == nil || !os.SameFile(prior, info)) {
+				info = nil
+			}
+			roots[root.ID] = info
+			visible := info != nil
+			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, current.Mode, current.Posture), visible, !writable || current.Mode == api.SessionModeAsk
+		}, nil
 	})
 	d := m.databaseViews.get(owner, name, dir, m.databases)
 	if d == nil {
