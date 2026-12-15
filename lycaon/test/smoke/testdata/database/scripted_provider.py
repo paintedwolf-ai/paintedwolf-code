@@ -26,6 +26,8 @@ def local_endpoint(script):
             pass
 
         def do_GET(self):
+            if self.headers.get("Authorization"):
+                return self.send_error(403)
             if self.path == prefix + BASE + "/models":
                 value = dict(data=[dict(id=MODEL, object="model")])
             elif self.path == prefix + BASE + "/model/info":
@@ -42,7 +44,7 @@ def local_endpoint(script):
             self.connection.settimeout(15)
             n = int(self.headers.get("Content-Length", "0"))
             if (self.path != prefix + BASE + "/chat/completions" or
-                    self.headers.get("Authorization") or not 0 < n <= 1048576 or len(events) >= 64):
+                    self.headers.get("Authorization") or not 0 < n <= 1048576 or not script.admit_exchange()):
                 return self.send_error(403)
             raw = self.rfile.read(n)
             events.append(len(raw))

@@ -7,6 +7,7 @@ import sqlite3
 import json
 import os
 from pathlib import Path
+from threading import Lock
 import secrets
 import signal
 import subprocess
@@ -45,6 +46,15 @@ class Script:
         self.content = None
         self.args = None
         self.tool = "command"
+        self.lock = Lock()
+        self.remaining = 0
+
+    def admit_exchange(self):
+        with self.lock:
+            if not self.remaining:
+                return False
+            self.remaining -= 1
+            return True
 
     def __call__(self, raw):
         request = json.loads(raw)
@@ -72,6 +82,11 @@ class Script:
         self.content = None
         self.call = dict(id=self.id, index=0, type="function",
                          function=dict(name=tool, arguments=json.dumps(self.args)))
+        # One request delivers the scripted call and one reports its result.
+        # Bound retries per invocation, independent of journey length.
+        with self.lock:
+            require(self.remaining == 0, "previous exchange unfinished")
+            self.remaining = 2
         submission = client.send_prompt(session, f"Run the requested analysis using the {tool} tool, then report.")
         # Completion belongs to this submission, never to a polling deadline.
         # The invoking harness owns cancellation and its deadlock guard.
@@ -85,6 +100,8 @@ class Script:
             if terminal[0] == "complete" and state["status"] == "idle":
                 break
             time.sleep(.15)
+        with self.lock:
+            require(self.remaining == 0, "missing provider exchange")
         require(self.content is not None and state["status"] == "idle", f"undelivered call offered={self.call is None} status={state['status']}")
         with closing(sqlite3.connect(client.store.as_uri() + "?mode=ro", uri=True)) as db:
             terminal = db.execute("SELECT status FROM prompt_submissions WHERE session_id=? AND id=?",
