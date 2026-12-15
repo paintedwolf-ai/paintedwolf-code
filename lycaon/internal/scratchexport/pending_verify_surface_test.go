@@ -52,6 +52,7 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 	}
 
 	t.Run("coordinator bound writable surface succeeds on resume", func(t *testing.T) {
+		t.Parallel()
 		coord, scratchDir, metaDir := newCoord(t, func(authCtx context.Context, _ string) error {
 			if surfaceFrom(authCtx) != "implement_investigate" {
 				return ErrWriteNotAuthorized
@@ -79,6 +80,7 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 	})
 
 	t.Run("worker empty surface succeeds without inheriting ambient coordinator surface", func(t *testing.T) {
+		t.Parallel()
 		coord, scratchDir, metaDir := newCoord(t, func(authCtx context.Context, _ string) error {
 			if surfaceFrom(authCtx) != "" {
 				return ErrWriteNotAuthorized
@@ -104,6 +106,7 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 	})
 
 	t.Run("tampered or stripped surface rejects with zero publication", func(t *testing.T) {
+		t.Parallel()
 		for _, tc := range []struct {
 			name        string
 			tamperTo    string
@@ -113,6 +116,7 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 			{name: "stripped surface", initialSurf: "implement_routing", tamperTo: ""},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
 				coord, scratchDir, metaDir := newCoord(t, func(authCtx context.Context, _ string) error {
 					if surfaceFrom(authCtx) == "implement_investigate" {
 						return nil

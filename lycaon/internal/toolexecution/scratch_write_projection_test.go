@@ -84,6 +84,7 @@ func TestMetadataProfileScratchWriteAllowed(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			if got := exec.Metadata.ProfileScratchWriteAllowed(ctx, tc.filter); got != tc.want {
 				t.Fatalf("ProfileScratchWriteAllowed(%+v) = %t, want %t", tc.filter, got, tc.want)
 			}
