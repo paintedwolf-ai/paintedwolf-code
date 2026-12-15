@@ -426,39 +426,6 @@ class WaitWatchDriver:
         self.app.request("/harness/llm/respond", {"id": pending_req["id"], "content": text})
 
 
-def _confirm_process_persisted_before_wait(
-    db_path: pathlib.Path,
-    session_id: str,
-    handle: str,
-    timeout_s: float,
-    dump_state: Callable[[], dict[str, Any]],
-) -> dict[str, Any]:
-    """Wait until the barrier command has exited and its report/program row is persisted in SQLite."""
-    guard = TimerGuard(
-        timeout_s,
-        phase="c01.confirm_exited_before_wait",
-        verdict="incomplete",
-        dump_state=dump_state,
-    )
-
-    def check_db() -> dict[str, Any] | None:
-        snap = StorageObserver(db_path).snapshot(session_id)
-        progs = snap.get("tables", {}).get("invocation_programs") or []
-        for p in progs:
-            state = p.get("state") or ""
-            status_code = p.get("status_code")
-            if state in {"completed", "failed", "exited"} or status_code == 17:
-                return {"program": p, "storage_counts": snap.get("counts", {})}
-        # Fallback: check if invocation_receipts has a completed/failed receipt for the command.
-        receipts = snap.get("tables", {}).get("invocation_receipts") or []
-        for r in receipts:
-            if r.get("tool_name") == "command" and r.get("status") in {"completed", "failed"}:
-                return {"receipt": r, "storage_counts": snap.get("counts", {})}
-        return None
-
-    return guard.poll(check_db, detail=f"process {handle} exit not persisted before wait")
-
-
 def _confirm_parked_lease(
     db_path: pathlib.Path,
     sse_path: pathlib.Path,
