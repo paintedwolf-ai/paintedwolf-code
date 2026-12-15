@@ -156,13 +156,6 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 	excludePath := filepath.ToSlash(strings.TrimSpace(req.ExcludePath))
 	excludeSubtree := strings.TrimSuffix(filepath.ToSlash(strings.TrimSpace(req.ExcludeSubtree)), "/")
 
-	type queuedReachMiss struct {
-		file      PinnedFile
-		rel       string
-		lang      string
-		contentID string
-	}
-
 	var queuedMisses []queuedReachMiss
 	if req.MaxParseFiles > 0 {
 		capHint := req.MaxParseFiles
@@ -288,42 +281,10 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		acc.foldCapture(file.RootID, rel, contentID, firstNonEmpty(captured.Language, lang), captured)
 	}
 
-	for j, miss := range queuedMisses {
-		if ctx.Err() != nil {
-			if req.Manifest.Enumerated {
-				res.Coverage.PendingFiles += len(queuedMisses) - j
-			}
-			partialReason = firstNonEmpty(partialReason, "canceled")
-			break
-		}
-		if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
-			return invalidatedReachResult(res)
-		}
-
-		captured, skipReason, err := idx.fetchReachFileCapture(ctx, startGen, req, miss.file, miss.rel, miss.contentID, maxFileBytes)
-		if err != nil {
-			if errors.Is(err, ErrScopeInvalidated) {
-				return invalidatedReachResult(res)
-			}
-			if ctx.Err() != nil {
-				if req.Manifest.Enumerated {
-					res.Coverage.PendingFiles += len(queuedMisses) - j
-				}
-				partialReason = firstNonEmpty(partialReason, "canceled")
-				break
-			}
-			res.Coverage.SkippedFiles++
-			partialReason = firstNonEmpty(partialReason, classifyCaptureError(err))
-			continue
-		}
-		if skipReason != "" {
-			res.Coverage.SkippedFiles++
-			partialReason = firstNonEmpty(partialReason, skipReason)
-			continue
-		}
-
-		res.Coverage.AnalyzedFiles++
-		acc.foldCapture(miss.file.RootID, miss.rel, miss.contentID, firstNonEmpty(captured.Language, miss.lang), captured)
+	var invalidated bool
+	partialReason, invalidated = idx.foldQueuedReachMisses(ctx, startGen, req, maxFileBytes, queuedMisses, &res, acc, partialReason)
+	if invalidated {
+		return invalidatedReachResult(res)
 	}
 
 	if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
@@ -346,6 +307,61 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		res.Coverage.PartialReason = defaultPartialReason(partialReason, "indexing")
 	}
 	return res
+}
+
+type queuedReachMiss struct {
+	file      PinnedFile
+	rel       string
+	lang      string
+	contentID string
+}
+
+func (idx *CaptureIndex) foldQueuedReachMisses(
+	ctx context.Context,
+	startGen uint64,
+	req ReachRequest,
+	maxFileBytes int64,
+	queued []queuedReachMiss,
+	res *ReachResult,
+	acc *reachAccumulator,
+	partialReason string,
+) (string, bool) {
+	for j, miss := range queued {
+		if ctx.Err() != nil {
+			if req.Manifest.Enumerated {
+				res.Coverage.PendingFiles += len(queued) - j
+			}
+			return firstNonEmpty(partialReason, "canceled"), false
+		}
+		if idx.isScopeFenced(req.Manifest.ScopeID, startGen) {
+			return partialReason, true
+		}
+
+		captured, skipReason, err := idx.fetchReachFileCapture(ctx, startGen, req, miss.file, miss.rel, miss.contentID, maxFileBytes)
+		if err != nil {
+			if errors.Is(err, ErrScopeInvalidated) {
+				return partialReason, true
+			}
+			if ctx.Err() != nil {
+				if req.Manifest.Enumerated {
+					res.Coverage.PendingFiles += len(queued) - j
+				}
+				return firstNonEmpty(partialReason, "canceled"), false
+			}
+			res.Coverage.SkippedFiles++
+			partialReason = firstNonEmpty(partialReason, classifyCaptureError(err))
+			continue
+		}
+		if skipReason != "" {
+			res.Coverage.SkippedFiles++
+			partialReason = firstNonEmpty(partialReason, skipReason)
+			continue
+		}
+
+		res.Coverage.AnalyzedFiles++
+		acc.foldCapture(miss.file.RootID, miss.rel, miss.contentID, firstNonEmpty(captured.Language, miss.lang), captured)
+	}
+	return partialReason, false
 }
 
 func newInitialReachResult(manifest CaptureManifest, family string, role ReachRole) ReachResult {
