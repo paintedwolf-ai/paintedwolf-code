@@ -4,6 +4,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/turnclass"
 )
 
 func (p *Provider) resolveRequestControls(req modelcall.CompletionRequest, model string) (out Request) {
@@ -54,7 +55,7 @@ func (p *Provider) resolveRequestControlsWith(rules *providerprofile.CatalogRule
 			}
 		}
 	case modelinfo.ThinkStyleAdaptive:
-		if entry.ReasoningEffort == "" && req.Composition == modelcall.CompositionConversation && req.ToolsCallable() && modelcall.ClassifyTurn(req) == modelcall.TurnClassOrchestration {
+		if entry.ReasoningEffort == "" && req.Composition == modelcall.CompositionConversation && req.ToolsCallable() && modelcall.ClassifyTurn(req) == turnclass.Orchestration {
 			level = modelcall.ResolveThinkLevel(req, p.adaptiveOrchestrationEffort, strict)
 		}
 		if level == modelcall.ThinkOff && mt.AlwaysOn && strict {

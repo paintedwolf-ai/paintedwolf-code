@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/turnclass"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -98,6 +99,7 @@ type CompletionRequest struct {
 	ToolProtocol          ToolCallProtocol                      `json:"-" yaml:"-"`
 	ReasoningRecovery     bool                                  `json:"-" yaml:"-"`
 	AttemptBudget         *CompletionBudget                     `json:"-" yaml:"-"`
+	TurnClass             turnclass.Class                       `json:"-" yaml:"-"`
 	ThinkingOverride      *ThinkingOverride                     `json:"-" yaml:"-"`
 	ThinkingOverrideStyle modelinfo.ThinkStyle                  `json:"-" yaml:"-"`
 	CatalogRules          *providerprofile.CatalogRules         `json:"-" yaml:"-"`

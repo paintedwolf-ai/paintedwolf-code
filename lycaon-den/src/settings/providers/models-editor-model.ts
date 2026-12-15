@@ -1,4 +1,5 @@
 import { localGenerationView, localModelDisplayName } from "./local-generation-model.ts";
+import { PROVIDER_PICKER_GROUP } from "../../api/vocab.generated.ts";
 import type {
   ModelPolicy,
   ModelPolicyPatch,
@@ -6,6 +7,7 @@ import type {
   ProviderKindTemplate,
   ProviderMeta,
   ProviderModelMeta,
+  ProviderPickerGroup as DeclaredProviderPickerGroup,
 } from "../../api/types.ts";
 import { formatModelTokenRates } from "../../cost/cost-format.ts";
 import {
@@ -232,10 +234,21 @@ export type ModelAssignmentOption = {
   unverified?: boolean;
 };
 
-/** Local, cloud, or custom placement in provider/model pickers, in picker order. */
-const PROVIDER_PICKER_GROUP_ORDER = ["local", "cloud", "custom", "other"] as const;
+export type ProviderPickerGroup = DeclaredProviderPickerGroup | "other";
 
-export type ProviderPickerGroup = (typeof PROVIDER_PICKER_GROUP_ORDER)[number];
+/** Deliberate picker display order, compile-time exhaustive over generated ProviderPickerGroup members. */
+const PROVIDER_PICKER_GROUP_RANK: Record<DeclaredProviderPickerGroup, number> = {
+  [PROVIDER_PICKER_GROUP.LOCAL]: 0,
+  [PROVIDER_PICKER_GROUP.CLOUD]: 1,
+  [PROVIDER_PICKER_GROUP.CUSTOM]: 2,
+};
+
+const PROVIDER_PICKER_GROUP_ORDER: readonly ProviderPickerGroup[] = [
+  ...(Object.keys(PROVIDER_PICKER_GROUP_RANK) as DeclaredProviderPickerGroup[]).sort(
+    (a, b) => PROVIDER_PICKER_GROUP_RANK[a] - PROVIDER_PICKER_GROUP_RANK[b],
+  ),
+  "other",
+];
 
 export function isIncludedProvider(
   provider: Pick<ProviderMeta, "bundled_runtime">,
@@ -254,16 +267,20 @@ export function providerPlatformsSupported(
 }
 
 export function providerPickerGroup(provider: Pick<ProviderMeta, "picker_group">): ProviderPickerGroup {
-  return provider.picker_group ?? "other";
+  const group = provider.picker_group;
+  if (group !== undefined && Object.prototype.hasOwnProperty.call(PROVIDER_PICKER_GROUP_RANK, group)) {
+    return group;
+  }
+  return "other";
 }
 
 function providerPickerGroupLabel(group: ProviderPickerGroup): string {
   switch (group) {
-    case "local":
+    case PROVIDER_PICKER_GROUP.LOCAL:
       return MODELS_SETTINGS_COPY.providerGroupLocal;
-    case "cloud":
+    case PROVIDER_PICKER_GROUP.CLOUD:
       return MODELS_SETTINGS_COPY.providerGroupCloud;
-    case "custom":
+    case PROVIDER_PICKER_GROUP.CUSTOM:
       return MODELS_SETTINGS_COPY.providerGroupCustom;
     case "other":
       return MODELS_SETTINGS_COPY.providerGroupOther;
