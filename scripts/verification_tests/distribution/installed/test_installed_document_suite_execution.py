@@ -167,27 +167,43 @@ class TurnTests(unittest.TestCase):
 
 
 class SessionTests(unittest.TestCase):
-    def exercise(self, fail=False, diagnostic=None):
+    def exercise(self, fail=False, diagnostic=None, reuse=False):
         app=MagicMock()
         app.observations={"capture_complete":True}
         app.streams.return_value={"stdout":b"stream"}
         app.request.return_value={"status":200}
         provider=MagicMock()
         provider.__enter__.return_value.errors=[]
+        provider.__enter__.return_value.observations = []
+        provider.__enter__.return_value.observations.extend([{}] * 32)
+        setup = MagicMock()
+        setup.__enter__.return_value.session_id = "formats"
+        setup.open_project.return_value.session_id = "formats" if reuse else "raster"
         def formats_ok(_, __, *, binding, cases):
             if fail:
                 raise ValueError("format unavailable")
             cases.extend([{"passed":True}]*16)
         def raster_ok(_, __, *, binding, combined, decode, cases):
+            self.assertEqual(provider.__enter__.return_value.observations, [])
             cases.extend([{"passed":True}]*24)
         with patch.object(session,"InstalledApp",return_value=app), \
                 patch.object(session.DocumentProvider,"gui",return_value=provider), \
-                patch.object(session,"GuiToolTurn"), patch.object(recovery,"verify",side_effect=formats_ok), \
+                patch.object(session,"GuiToolTurn",return_value=setup) as turns, patch.object(recovery,"verify",side_effect=formats_ok), \
                 patch.object(raster,"verify",side_effect=raster_ok):
             result, streams=session.qualify({}, f"(languages: {PROFILE})".encode() if diagnostic is None else diagnostic, None)
         self.assertEqual(streams,{"document-stdout":b"stream"})
-        self.assertEqual(result["raster_and_recovery"]["passed"], diagnostic is None)
+        self.assertEqual(result["raster_and_recovery"]["passed"], diagnostic is None and not reuse)
+        setup.__enter__.assert_called_once()
+        if diagnostic is None:
+            setup.open_project.assert_called_once()
+            self.assertNotEqual(turns.call_args_list[0].args[2], turns.call_args_list[1].args[2])
         return result
+
+    def test_reused_session_cannot_qualify_the_raster_project(self):
+        result = self.exercise(reuse=True)
+        self.assertFalse(result["passed"])
+        self.assertTrue(result["formats_and_recovery"]["passed"])
+        self.assertEqual(result["raster_and_recovery"]["cases"], [])
 
     def test_actual_count_health_and_later_family_survive_a_failure(self):
         self.assertTrue(self.exercise()["passed"])
