@@ -200,7 +200,11 @@ func (i *credentialIndex) admit(ctx context.Context, projectID string) ([]*crede
 		if !confine.PathObservationRestricted(row.Path) {
 			admitted = append(admitted, row)
 			// Register credential consumer before any baseline cut reads epochs.
-			regs[credentialRootKey(row.ProjectID, row.ID)] = repochange.RegisterCredentialRoot(ctx, row.Path)
+			register := i.register
+			if register == nil {
+				register = repochange.RegisterCredentialRoot
+			}
+			regs[credentialRootKey(row.ProjectID, row.ID)] = register(ctx, row.Path)
 		}
 	}
 	i.revalidateBlocked(admitted)

@@ -1401,17 +1401,10 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 			testutil.FailErr(t, "attach programtest root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
 				ID: "r1", ProjectID: "proj-1", Path: rootDir, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
 			}))
-			files.index.coverage = func(p string) repochange.CredentialWatchCoverage {
-				cov := repochange.CredentialCoverage(p)
-				cov.Watching = true
-				cov.Registered = true
-				cov.Complete = true
-				cov.Starting = false
-				if cov.Incarnation == 0 {
-					cov.Incarnation = 62
-				}
-				return cov
+			files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+				return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 62}
 			}
+			files.index.register = func(context.Context, string) func() { return func() {} }
 			files.startCredentialIndex()
 			t.Cleanup(func() {
 				cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1696,6 +1689,7 @@ func TestCI03TargetedSpellingAndWideParentCaching(t *testing.T) {
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 71}
 		}
+		files.index.register = func(context.Context, string) func() { return func() {} }
 		files.startCredentialIndex()
 		t.Cleanup(func() {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1779,6 +1773,7 @@ func TestCI03TargetedSpellingAndWideParentCaching(t *testing.T) {
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 72}
 		}
+		files.index.register = func(context.Context, string) func() { return func() {} }
 		files.startCredentialIndex()
 		t.Cleanup(func() {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1850,6 +1845,7 @@ func TestCI03TargetedSpellingAndWideParentCaching(t *testing.T) {
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 73}
 		}
+		files.index.register = func(context.Context, string) func() { return func() {} }
 		files.index.transientBackoff = time.Millisecond
 		files.startCredentialIndex()
 		t.Cleanup(func() {
@@ -1944,6 +1940,7 @@ func TestCI03TargetedSpellingAndWideParentCaching(t *testing.T) {
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 74}
 		}
+		files.index.register = func(context.Context, string) func() { return func() {} }
 		files.startCredentialIndex()
 		t.Cleanup(func() {
 			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
