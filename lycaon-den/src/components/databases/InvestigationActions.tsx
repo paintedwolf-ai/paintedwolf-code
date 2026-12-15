@@ -179,7 +179,7 @@ export function InvestigationActions(props: Props) {
           </>
         )}
       </Show>
-      <Show when={status()}><div role="status">{status()}</div></Show>
+      <div role="status">{status()}</div>
     </div>
   );
 }

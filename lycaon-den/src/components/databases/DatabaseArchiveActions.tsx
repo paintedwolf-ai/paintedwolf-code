@@ -146,7 +146,7 @@ export function DatabaseArchiveActions(props: Props) {
         </DenButton>
         <DenButton variant="ghost" disabled={busy()} onClick={reset}>Dismiss review</DenButton>
       </>}</Show>
-      <Show when={status()}><p role="status">{status()}</p></Show>
+      <p role="status">{status()}</p>
     </Show>
   </>;
 }
