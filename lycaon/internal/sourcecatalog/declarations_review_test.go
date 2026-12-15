@@ -721,6 +721,11 @@ func TestDeclarationsWarmSelective100kWork(t *testing.T) {
 		t.Fatalf("seed reused %d scanned %d incomplete %v", verified.FilesReused, verified.FilesScanned, verified.Incomplete)
 	}
 
+	checkWarmDeclarationQueries(t, ctx, cat, root, ext)
+}
+
+func checkWarmDeclarationQueries(t *testing.T, ctx context.Context, cat *Catalog, root Root, ext *stubDeclExtractor) {
+	t.Helper()
 	// Repeated reads must reuse the same complete generation without opening files.
 	for i := range 35 {
 		res, qErr := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
