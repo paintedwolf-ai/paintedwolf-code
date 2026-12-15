@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/outputviews"
@@ -763,8 +764,18 @@ func TestWorkspaceManifestDeclinesUnpinnedColdGenerations(t *testing.T) {
 				},
 				currentSnapshot: func(ctx context.Context, projectID string, roots []sourcecatalog.Root) sourcecatalog.Snapshot {
 					if mode == "late_external_write" {
-						time.Sleep(5 * time.Millisecond)
-						testutil.FailErr(t, "simulate unwatched write", os.WriteFile(filepath.Join(root, "later.go"), []byte("package later\nfunc Changed(){NewCaller()}\n"), 0o600))
+						afterClaim := time.Now().UnixNano()
+						path := filepath.Join(root, "later.go")
+						testutil.WaitFor(t, "observe unwatched write newer than the cold claim", func() bool {
+							testutil.FailErr(t, "simulate unwatched write", os.WriteFile(path, []byte("package later\nfunc Changed(){NewCaller()}\n"), 0o600))
+							info, err := os.Stat(path)
+							testutil.FailErr(t, "stat unwatched file", err)
+							version := fspath.ObserveFile(info)
+							if !version.Known {
+								t.Fatal("missing change time for unwatched file")
+							}
+							return version.Changed > afterClaim
+						})
 					}
 					return cat.Current(ctx, projectID, roots)
 				},
