@@ -330,7 +330,7 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 		OutputDir: jobDir,
 		Files: []bgprocess.LiveEndedFile{
 			{
-				Leaf:           "stdout.log",
+				Leaf:           "output.txt",
 				Representation: "text",
 				Content:        []byte(retainedBody),
 				Complete:       true,
@@ -345,7 +345,7 @@ func TestWireWaitRecoveryLiveOutputSinkAndProgramOutputDirectory(t *testing.T) {
 		gotRetainedBytes                                                         int64
 		gotComplete, gotMaterialized                                             int
 	)
-	wantOccKey := "live:" + scratch.JobOutputsSubdir + ":job-retain:stdout.log"
+	wantOccKey := "live:" + scratch.JobOutputsSubdir + ":job-retain:output.txt"
 	err = database.QueryRowContext(t.Context(), `
 		SELECT session_id, project_id, tool_name, tool_call_id, rel_path, blob_sha256, retained_bytes, complete, materialized
 		FROM session_output_views
