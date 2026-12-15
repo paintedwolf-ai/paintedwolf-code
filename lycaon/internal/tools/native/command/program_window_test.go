@@ -549,21 +549,25 @@ const waitForRelease = `touch started; until test -e release; do sleep 0.01; don
 // Every way a program can keep an external process live holds the window: drift
 // while it runs is the program's, and drift after it ends is not.
 func TestProgramWindowIsActiveWhileAnyLaunchIsLive(t *testing.T) {
-	for name, source := range map[string]string{
-		"job":        `external -- /bin/sh -c '` + waitForRelease + `' & external -- /bin/sh -c 'true'; wait`,
-		"pipeline":   `external -- /bin/sh -c '` + waitForRelease + `' | external -- /bin/sh -c 'cat >/dev/null'`,
-		"xargs":      `echo go | xargs -n1 /bin/sh -c '` + waitForRelease + `'`,
-		"env":        `env MARK=1 /bin/sh -c '` + waitForRelease + `'`,
-		"timeout":    `timeout 60 /bin/sh -c '` + waitForRelease + `'`,
-		"nohup":      `nohup /bin/sh -c '` + waitForRelease + `'`,
-		"substitute": `echo "$(/bin/sh -c '` + waitForRelease + `')"`,
-	} {
+	cases := map[string]struct {
+		source   string
+		launches int
+	}{
+		"job":        {source: `external -- /bin/sh -c '` + waitForRelease + `' & external -- /bin/sh -c 'true'; wait`, launches: 2},
+		"pipeline":   {source: `external -- /bin/sh -c '` + waitForRelease + `' | external -- /bin/sh -c 'cat >/dev/null'`, launches: 2},
+		"xargs":      {source: `echo go | xargs -n1 /bin/sh -c '` + waitForRelease + `'`, launches: 2},
+		"env":        {source: `env MARK=1 /bin/sh -c '` + waitForRelease + `'`, launches: 1},
+		"timeout":    {source: `timeout 60 /bin/sh -c '` + waitForRelease + `'`, launches: 1},
+		"nohup":      {source: `nohup /bin/sh -c '` + waitForRelease + `'`, launches: 1},
+		"substitute": {source: `out="$(/bin/sh -c '` + waitForRelease + `')"`, launches: 1},
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			gate := make(chan time.Time)
 			endSettlePeriod := sync.OnceFunc(func() { close(gate) })
 			defer endSettlePeriod()
 			f := newWindowFixture(t, sourceledger.Timing{After: func(time.Duration) <-chan time.Time { return gate }})
-			done := f.StartCall(t, source+`; touch finished; until [ -e end ]; do sleep 0.01; done`)
+			done := f.StartCall(t, tc.source+`; until [ -e end ]; do sleep 0.01; done`)
 			done.AwaitFile(t, filepath.Join(f.Dir, "started"))
 			endSettlePeriod()
 			testutil.FailErr(t, "drift during the launch", os.WriteFile(filepath.Join(f.Dir, "during.txt"), []byte("live"), 0o600))
@@ -579,12 +583,19 @@ func TestProgramWindowIsActiveWhileAnyLaunchIsLive(t *testing.T) {
 			testutil.FailErr(t, "drift after the launch", os.WriteFile(filepath.Join(f.Dir, "after.txt"), []byte("gap"), 0o600))
 			f.forcePass(t, "after.txt")
 			after, ok := f.newestEffect(t, "after.txt")
-			if !ok || after.CommandWindowID != "" || after.SessionID != "" {
+			if !ok || after.CommandWindowID != "" || after.SessionID != "" || after.Cause != sourceledger.CauseFilesystemReconcile {
 				t.Fatalf("drift after the last launch = %+v, want a plain outside change", after)
+			}
+			idle := f.ledger.Commands.OpenSessionWindows(testdbseed.DefaultProjectID, f.Session)
+			if len(idle) != 1 || idle[0].Active || idle[0].Closing {
+				t.Fatalf("open windows after idle drift = %+v, want one idle non-closing window", idle)
 			}
 			testutil.FailErr(t, "end the program", os.WriteFile(filepath.Join(f.Dir, "end"), nil, 0o600))
 			_, err := done.Result(t)
 			testutil.FailErr(t, "run program", err)
+			if got, want := f.Executions(t)["command"], strings.Repeat("completed;", tc.launches); got != want {
+				t.Fatalf("external launch executions = %q, want %q", got, want)
+			}
 		})
 	}
 }
