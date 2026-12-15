@@ -77,6 +77,9 @@ func checkAgentVocabulary(release releaseSource, current releaseSource) error {
 	if err := checkVocabulary("rejection code", oldCodes, newCodes, retired.Vocabularies["rejection_codes"], nil); err != nil {
 		return err
 	}
+	if err := checkPolicyReceipts(release, current, oldCodes, newCodes); err != nil {
+		return err
+	}
 	beforePublic, err := publicVocabularies(release)
 	if err != nil {
 		return err
