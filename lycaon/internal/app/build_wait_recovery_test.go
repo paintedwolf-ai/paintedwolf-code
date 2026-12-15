@@ -875,12 +875,12 @@ func assertPendingVerifyAmbientSurfaceIsolation(t *testing.T, ctx context.Contex
 			var env map[string]any
 			testutil.FailErr(t, "unmarshal settled", json.Unmarshal([]byte(out), &env))
 			if tcCase.wantSaved {
-				if env["save_as_result"] == nil {
-					t.Fatalf("expected save_as_result, got %s", out)
+				if saved, _ := env["saved"].(map[string]any); saved == nil || saved["path"] != "@scratch/amb.json" {
+					t.Fatalf("expected saved receipt, got %s", out)
 				}
 			} else {
-				if env["export_error"] == nil || env["save_as_result"] != nil {
-					t.Fatalf("expected export_error without save_as_result, got %s", out)
+				if env["export_error"] == nil || env["saved"] != nil {
+					t.Fatalf("expected export_error without saved receipt, got %s", out)
 				}
 				if _, statErr := os.Stat(filepath.Join(sDir, "amb.json")); !errors.Is(statErr, fs.ErrNotExist) {
 					t.Fatalf("expected no published file, stat err = %v", statErr)

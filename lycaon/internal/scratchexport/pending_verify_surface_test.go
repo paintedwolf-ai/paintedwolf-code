@@ -71,8 +71,8 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("unmarshal settled output: %v", err)
 		}
-		if env["save_as_result"] == nil {
-			t.Fatalf("expected save_as_result on valid coordinator resume, got %s", out)
+		if saved, _ := env["saved"].(map[string]any); saved == nil || saved["path"] != "@scratch/coord_resumed.json" {
+			t.Fatalf("expected saved receipt on valid coordinator resume, got %s", out)
 		}
 		if _, err := os.Stat(filepath.Join(scratchDir, "coord_resumed.json")); err != nil {
 			t.Fatalf("expected published file: %v", err)
@@ -100,8 +100,8 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("unmarshal settled output: %v", err)
 		}
-		if env["save_as_result"] == nil {
-			t.Fatalf("expected save_as_result on valid worker resume, got %s", out)
+		if saved, _ := env["saved"].(map[string]any); saved == nil || saved["path"] != "@scratch/worker_resumed.json" {
+			t.Fatalf("expected saved receipt on valid worker resume, got %s", out)
 		}
 	})
 
@@ -143,8 +143,8 @@ func TestPendingVerifyResumedSurfaceBinding(t *testing.T) {
 				if err := json.Unmarshal([]byte(out), &env); err != nil {
 					t.Fatalf("unmarshal settled output: %v", err)
 				}
-				if env["export_error"] == nil || env["save_as_result"] != nil {
-					t.Fatalf("expected export_error without save_as_result, got %s", out)
+				if env["export_error"] == nil || env["saved"] != nil {
+					t.Fatalf("expected export_error without saved receipt, got %s", out)
 				}
 				if _, statErr := os.Stat(filepath.Join(scratchDir, "tampered.json")); !errors.Is(statErr, fs.ErrNotExist) {
 					t.Fatalf("tampered surface must not publish file, stat err = %v", statErr)
