@@ -332,7 +332,7 @@ func (m *Host) WaitForEngineShutdown(ctx context.Context) error {
 		return nil
 	}
 	var errs []error
-	errs = append(errs, m.Workspace.CloseDatabases(), m.ContextPreparation.Wait(ctx))
+	errs = append(errs, m.ContextPreparation.Wait(ctx))
 	errs = append(errs, m.Coordinator.Runtime.WaitSleepTimers(ctx))
 	if m.Runner.Curation != nil {
 		m.Runner.Curation.Wait(ctx)
@@ -340,6 +340,6 @@ func (m *Host) WaitForEngineShutdown(ctx context.Context) error {
 	if m.Runner.History != nil && m.Runner.History.Runner != nil {
 		errs = append(errs, m.Runner.History.Runner.WaitContext(ctx))
 	}
-	errs = append(errs, m.Catalog.Wait(ctx))
+	errs = append(errs, m.Catalog.Wait(ctx), m.Workspace.CloseDatabases())
 	return errors.Join(errs...)
 }

@@ -88,6 +88,7 @@ type Directory struct {
 	syntax       *graph.Cache
 	holds        int
 	closed       bool
+	releaseErr   error
 }
 
 func NewDirectory(dir string, create func() error) *Directory {
@@ -266,7 +267,7 @@ func (d *Directory) pin(ctx context.Context, write bool) (func(), error) {
 		defer d.mu.Unlock()
 		d.holds--
 		if d.closed && d.holds == 0 {
-			_ = d.releaseLocked()
+			d.releaseLocked()
 		}
 	}, nil
 }
@@ -280,7 +281,8 @@ func (d *Directory) Close() error {
 		return ErrBusy
 	}
 	d.closed = true
-	return d.releaseLocked()
+	d.releaseLocked()
+	return d.releaseErr
 }
 
 // Retire rejects further work immediately. Existing leases keep their resources
@@ -292,20 +294,22 @@ func (d *Directory) Retire() error {
 	if d.holds != 0 {
 		return nil
 	}
-	return d.releaseLocked()
+	d.releaseLocked()
+	return d.releaseErr
 }
 
-func (d *Directory) releaseLocked() error {
-	var err error
+// sql.DB.Close consumes the pool even when a driver reports failure. Keep
+// that result for later retirement and clear barriers, including release
+// triggered asynchronously by the final holder.
+func (d *Directory) releaseLocked() {
 	if d.syntax != nil {
-		err = d.syntax.Close()
+		d.releaseErr = d.syntax.Close()
 		d.syntax = nil
 	}
 	if d.ledger != nil {
-		err = errors.Join(err, d.ledger.db.Close())
+		d.releaseErr = errors.Join(d.releaseErr, d.ledger.db.Close())
 		d.ledger = nil
 	}
-	return err
 }
 
 // A missing ledger is only a fresh session if the private area is empty.

@@ -2,7 +2,10 @@ package workspace
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -72,5 +75,46 @@ func TestDirectoryRetirement(t *testing.T) {
 			}
 			testutil.FailErr(t, "repeat retirement", d.Retire())
 		})
+	}
+}
+
+type failedReleaseConnector struct {
+	failure error
+}
+type failedReleaseConn struct {
+	driver.Conn
+	failure error
+}
+
+func (c failedReleaseConnector) Driver() driver.Driver { return nil }
+func (c failedReleaseConnector) Connect(context.Context) (driver.Conn, error) {
+	return failedReleaseConn{failure: c.failure}, nil
+}
+func (c failedReleaseConn) Close() error { return c.failure }
+
+func TestDirectoryRetirementFailureIsSticky(t *testing.T) {
+	for _, deferred := range []bool{false, true} {
+		failure := errors.New("pool close failed")
+		db := sql.OpenDB(failedReleaseConnector{failure: failure})
+		testutil.FailErr(t, "open test pool", db.PingContext(t.Context()))
+		d := NewDirectory(filepath.Join(t.TempDir(), "unused"), nil)
+		d.ledger = &Ledger{db: db}
+		if deferred {
+			unpin, err := d.pin(t.Context(), false)
+			testutil.FailErr(t, "pin", err)
+			testutil.FailErr(t, "defer retirement", d.Retire())
+			if err := d.Close(); !errors.Is(err, ErrBusy) {
+				t.Fatal("removed held ledger", err)
+			}
+			unpin()
+		}
+		for _, closePool := range []func() error{d.Retire, d.Close, d.Retire, d.Close} {
+			if err := closePool(); !errors.Is(err, failure) {
+				t.Fatalf("lost release failure (deferred=%v): %v", deferred, err)
+			}
+		}
+		if _, err := d.pin(t.Context(), false); !errors.Is(err, ErrUnavailable) {
+			t.Fatal("reopened failed store", err)
+		}
 	}
 }

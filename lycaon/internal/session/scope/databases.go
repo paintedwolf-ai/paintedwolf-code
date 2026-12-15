@@ -153,8 +153,6 @@ type databaseViews struct {
 	mu       sync.Mutex
 	views    map[string]databaseView
 	closed   bool
-	shutdown sync.Once
-	closeErr error
 	blocked  sync.Map
 }
 
@@ -171,17 +169,31 @@ func (m *Service) CloseDatabases() error {
 		return nil
 	}
 	v := &m.databaseViews
-	v.shutdown.Do(func() {
-		v.mu.Lock()
-		v.closed = true
-		views := v.views
-		v.views = nil
-		v.mu.Unlock()
-		for _, entry := range views {
-			v.closeErr = errors.Join(v.closeErr, entry.directory.Retire())
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.closed = true
+	var errs []error
+	for name, entry := range v.views {
+		if err := v.retire(name, entry); err != nil {
+			errs = append(errs, err)
 		}
-	})
-	return v.closeErr
+	}
+	return errors.Join(errs...)
+}
+
+func (v *databaseViews) retire(name string, entry databaseView) error {
+	// Do not discard the old namespace until final SQL pool release was
+	// confirmed. Reaping a tombstone must also check delayed driver failures.
+	entry.retiring = true
+	v.views[name] = entry
+	if err := entry.directory.Retire(); err != nil {
+		return err
+	}
+	if err := entry.directory.Close(); err != nil {
+		return err
+	}
+	delete(v.views, name)
+	return nil
 }
 
 // DisposeDatabases follows root chat disposal. A worker shares this directory
@@ -194,18 +206,8 @@ func (m *Service) DisposeDatabases(_ context.Context, session string) error {
 		if entry.owner != session {
 			continue
 		}
-		// An already pinned producer must release before another directory
-		// may claim the same private store. Its last release closes the ledger.
-		if err := entry.directory.Retire(); err != nil {
+		if err := v.retire(name, entry); err != nil && !errors.Is(err, workspace.ErrBusy) {
 			return err
-		}
-		if err := entry.directory.Close(); errors.Is(err, workspace.ErrBusy) {
-			entry.retiring = true
-			v.views[name] = entry
-		} else if err != nil {
-			return err
-		} else {
-			delete(v.views, name)
 		}
 	}
 	return nil
