@@ -171,3 +171,65 @@ func TestCapturedGapsAreNotCompleteZero(t *testing.T) {
 		})
 	}
 }
+
+func TestCallEvidenceAndRowDemandAreIndependent(t *testing.T) {
+	for _, order := range []string{"rows-first", "evidence-first"} {
+		t.Run(order, func(t *testing.T) {
+			w := workspace{"one.py": "def g(): return 0\ndef f(): return g()\n"}
+			target := targetFromCapture(t, w, "one.py", "g")
+			c, p := graph.NewCacheWithBudget(nil), New()
+			s := graph.NewSourceWithBudget(c, w, p, nil)
+			defer c.Close()
+			defer s.Close()
+			load := func() [][]any {
+				r, err := s.Load(t.Context(), []string{"calls"})
+				testutil.FailErr(t, "load graph rows", err)
+				return r.Tables["calls"]
+			}
+			if order == "rows-first" {
+				if len(load()) != 1 {
+					t.Fatal("missing direct call")
+				}
+				before, err := s.LookupCalls(t.Context(), w.Identity(), target, 1)
+				testutil.FailErr(t, "unprepared lookup", err)
+				if before.Reason != "unprepared" {
+					t.Fatal("row-only demand also retained call projection")
+				}
+			}
+			testutil.FailErr(t, "prepare graph calls", s.PrepareCalls(t.Context()))
+			rows := load()
+			baseline := c.Stats()
+			testutil.FailErr(t, "repeat preparation", s.PrepareCalls(t.Context()))
+			got, err := s.LookupCalls(t.Context(), w.Identity(), target, 1)
+			testutil.FailErr(t, "lookup graph calls", err)
+			if !got.Complete || len(got.Resolved) != 1 || len(rows) != 1 || rows[0][5] != got.Resolved[0].ID || rows[0][7] != got.TargetID {
+				t.Fatalf("different projections %+v %+v", rows, got)
+			}
+			if baseline != c.Stats() || p.ParseCount() != 1 {
+				t.Fatal("repeated source work")
+			}
+		})
+	}
+}
+
+func TestCanceledCallPreparationCannotPublish(t *testing.T) {
+	w := workspace{"one.py": "def g(): return 0\n"}
+	target := targetFromCapture(t, w, "one.py", "g")
+	c := graph.NewCacheWithBudget(nil)
+	s := graph.NewSourceWithBudget(c, w, New(), nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.PrepareCalls(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("wanted cancellation: %v", err)
+	}
+	r, err := s.LookupCalls(t.Context(), w.Identity(), target, 1)
+	testutil.FailErr(t, "read canceled evidence", err)
+	if r.Complete || r.Reason != "unprepared" {
+		t.Fatal(r)
+	}
+	testutil.FailErr(t, "release source", s.Close())
+	testutil.FailErr(t, "release cache", c.Close())
+	if c.Stats().Bytes != 0 {
+		t.Fatal("preparation reservation leaked")
+	}
+}
