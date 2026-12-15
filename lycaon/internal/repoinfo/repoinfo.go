@@ -52,11 +52,18 @@ type Brief struct {
 	catalogInstance     uint64
 	restored            bool
 	omissions           bool
+	statusUnavailable   bool // transient projection only, never cached
+}
+
+// Settled also accepts recorded omissions and terminal failures, but a busy
+// catalog cannot establish that discovery has finished.
+func Settled(b *Brief) bool {
+	return b != nil && b.Materialized && !b.Refreshing && !b.statusUnavailable
 }
 
 // Current reports whether the brief describes a whole tree.
 func Current(b *Brief) bool {
-	return b != nil && b.Materialized && !b.Partial && !b.Refreshing
+	return Settled(b) && !b.Partial
 }
 
 // Provider returns a Brief for projectDir, caching by directory.
@@ -156,11 +163,18 @@ func (p *fileProvider) Brief(ctx context.Context, projectDir string) (*Brief, er
 		// measurement visible, but revoke complete claims until it can be verified.
 		project, root := p.catalogRoot(ctx, key)
 		status, ok := p.catalog.PeekIndexStatus(ctx, project, root)
+		if !ok {
+			// Contention alone establishes neither progress nor failure.
+			shown := cloneBrief(cached)
+			shown.statusUnavailable, shown.Partial = true, true
+			shown.Refreshing = p.scheduleAnalysis(key, nil)
+			return shown, nil
+		}
 		files = generationOf(status)
 		switch {
-		case ok && (status.Instance == 0 || status.Instance != cached.catalogInstance):
+		case status.Instance == 0 || status.Instance != cached.catalogInstance:
 			p.scheduleAnalysis(key, cached)
-		case !ok || files.pending || briefStale(cached, files, time.Now()):
+		case files.pending || briefStale(cached, files, time.Now()):
 			p.ensureAnalyze(key)
 		}
 	}
@@ -253,22 +267,24 @@ func (p *fileProvider) ensureAnalyze(projectDir string) {
 
 // Admission is paced per measurement. A retired store's measurement cannot
 // suppress its replacement, but a newer measurement still gets its full pace.
-func (p *fileProvider) scheduleAnalysis(projectDir string, replaced *Brief) {
+func (p *fileProvider) scheduleAnalysis(projectDir string, replaced *Brief) bool {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return
+		return false
+	}
+	// A replacement can already be running while the retired measurement
+	// is still inside its pacing interval.
+	if _, ok := p.warming[projectDir]; ok {
+		p.mu.Unlock()
+		return true
 	}
 	if brief := p.cache[projectDir]; brief != nil && brief != replaced && !brief.restored && brief.Materialized && time.Since(brief.GeneratedAt) < max(briefRevalidateAfter, 10*brief.measurementDuration) {
 		p.mu.Unlock()
-		return
+		return false
 	}
 	if p.warming == nil {
 		p.warming = make(map[string]struct{})
-	}
-	if _, ok := p.warming[projectDir]; ok {
-		p.mu.Unlock()
-		return
 	}
 	if len(p.warming) == 0 {
 		p.idle = make(chan struct{})
@@ -329,6 +345,7 @@ func (p *fileProvider) scheduleAnalysis(projectDir string, replaced *Brief) {
 			delay = next
 		}
 	}()
+	return true
 }
 
 // awaitRefinement observes settlement without bypassing measurement pacing.
