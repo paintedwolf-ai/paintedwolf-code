@@ -31,10 +31,6 @@ func extractPythonSets(r *invariants.Run) []LiteralSet {
 	return out
 }
 
-func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, out *[]LiteralSet) {
-	walkPyNodeWithBindings(node, lang, src, rel, scanPyPolicyBindings(node, lang, src), out)
-}
-
 func walkPyNodeWithBindings(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, bindings pyPolicyBindings, out *[]LiteralSet) {
 	if node == nil {
 		return
