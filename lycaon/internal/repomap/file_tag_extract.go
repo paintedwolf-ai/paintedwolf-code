@@ -173,12 +173,6 @@ func extractTagFromMatch(m gotreesitter.QueryMatch, source []byte) gotreesitter.
 
 func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry grammars.LangEntry, scope FactScope, retainTree bool) (FileTagOutcome, *gotreesitter.Tree) {
 	parsed := defaultTaggerCache.tagWithOptions(ctx, entry, src, scope, retainTree)
-	if parsed.noTagger {
-		return FileTagOutcome{
-			Language: entry.Name,
-			Skip:     SkipStats{NoTagger: 1},
-		}, nil
-	}
 	if parsed.failure != nil {
 		skip := SkipStats{ParseFailed: 1}
 		if parsed.failure.Incomplete() {
@@ -186,17 +180,25 @@ func tagSourceWithGrammarTree(ctx context.Context, rel string, src []byte, entry
 		}
 		return FileTagOutcome{Language: entry.Name, Skip: skip, Failure: parsed.failure}, nil
 	}
-	f := parsed.facts
+	return parsed.facts.FileTags(rel, entry.Name, src), parsed.tree
+}
+
+// FileTags projects successful extraction into the same file-relative
+// navigation result used by TagsFromBytes. Pass the original source bytes.
+func (f TreeFacts) FileTags(rel, language string, src []byte) FileTagOutcome {
+	if !f.HasTagger {
+		return FileTagOutcome{Language: language, Skip: SkipStats{NoTagger: 1}}
+	}
 	out := FileTagOutcome{
-		Tags:        definitionTags(rel, entry.Name, f.Tags, src),
+		Tags:        definitionTags(rel, language, f.Tags, src),
 		Definitions: f.Definitions,
 		Calls:       f.Calls,
 		Units:       f.Units,
 		Callables:   f.Callables,
-		Language:    entry.Name,
+		Language:    language,
 	}
 	if len(out.Tags) == 0 {
 		out.Skip.NoTags = 1
 	}
-	return out, parsed.tree
+	return out
 }
