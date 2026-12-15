@@ -124,7 +124,7 @@ func runCI06GenuineLossControl(t *testing.T) {
 	repochangetest.Acquire(t)
 	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
 
-	files := credentialFilesFixture(t)
+	files, rt := ci06CredentialRuntime(t)
 	attachedRoot := attachCredentialRoot(t, files)
 	root := gitrepo.CanonicalDir(attachedRoot)
 	buildEightDirFixture(t, root)
@@ -150,7 +150,7 @@ func runCI06GenuineLossControl(t *testing.T) {
 		bodies = append(bodies, body)
 		bodyMu.Unlock()
 	})
-	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, files, nil, true)
+	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, rt, nil, true)
 
 	// Deliver >=75 genuine loss notifications, each advancing LossEpoch, into
 	// one controlled admission episode, then inject 2 distinct in-repair
@@ -243,7 +243,7 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	})
 	t.Cleanup(unregCred)
 
-	files := credentialFilesFixture(t)
+	files, rt := ci06CredentialRuntime(t)
 	attachedRoot := attachCredentialRoot(t, files)
 	root := gitrepo.CanonicalDir(attachedRoot)
 	buildEightDirFixture(t, root)
@@ -381,7 +381,7 @@ func assertCI06DelayedSendRedactsRotatedSecret(
 		bodies = append(bodies, body)
 		bodyMu.Unlock()
 	})
-	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, files, nil, true)
+	coordProvider := buildCI06ScreenedAnthropicProvider(t, coordSrv.URL, rt, nil, true)
 	sendCtx, sendCancel := context.WithCancel(t.Context())
 	sendDone := make(chan error, 1)
 	sendFinished := make(chan struct{})

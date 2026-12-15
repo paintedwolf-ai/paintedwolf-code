@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -24,10 +25,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func ci06ControlledCoverage(t *testing.T) (*credentialFiles, string) {
+func ci06ControlledCoverage(t *testing.T) (*credentialFiles, string, *security.Runtime) {
 	t.Helper()
 	repochangetest.Acquire(t)
-	files := credentialFilesFixture(t)
+	files, rt := ci06CredentialRuntime(t)
 	root := attachCredentialRoot(t, files)
 	files.index.register = func(context.Context, string) func() { return func() {} }
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
@@ -36,13 +37,13 @@ func ci06ControlledCoverage(t *testing.T) (*credentialFiles, string) {
 	t.Cleanup(func() {
 		testutil.FailErr(t, "close credential index", files.closeCredentialIndex(context.Background()))
 	})
-	return files, root
+	return files, root, rt
 }
 
 func TestCI06A6StableFailuresAndSharedRecovery(t *testing.T) {
 	for _, reason := range []string{projectroot.CoverageReasonOversizedFile, projectroot.CoverageReasonPermissionDenied} {
 		t.Run(reason, func(t *testing.T) {
-			files, root := ci06ControlledCoverage(t)
+			files, root, rt := ci06ControlledCoverage(t)
 			// The parent is always processed before its only child, independent of
 			// filesystem enumeration order. Exercise the undecodable-byte fallback.
 			raw := []byte("# invalid \xff\x00\nTOKEN=ci06-raw-retained-3042\n")
@@ -88,7 +89,7 @@ func TestCI06A6StableFailuresAndSharedRecovery(t *testing.T) {
 			if !activeCredentialSecrets(files, "proj-1")["ci06-raw-retained-3042"] {
 				t.Fatal("read binding was lost on later failure")
 			}
-			ci06CheckBlockedRecipients(t, files, reason)
+			ci06CheckBlockedRecipients(t, files, rt, reason)
 			if scans.Load() != 1 {
 				t.Fatalf("persistent failure started %d scans", scans.Load())
 			}
@@ -146,10 +147,10 @@ func ci06CheckCoverageError(t *testing.T, err error, reason string) {
 	}
 }
 
-func ci06CheckBlockedRecipients(t *testing.T, files *credentialFiles, reason string) {
+func ci06CheckBlockedRecipients(t *testing.T, files *credentialFiles, rt *security.Runtime, reason string) {
 	t.Helper()
 	rec := startCI06A10AnthropicRecorder(t, nil)
-	reg := buildCI06A10ScreenedRegistry(t, map[string]string{"anthropic-blocked": rec.srv.URL}, files, nil)
+	reg := buildCI06A10ScreenedRegistry(t, map[string]string{"anthropic-blocked": rec.srv.URL}, rt, nil)
 	provider, err := reg.Get("anthropic-blocked")
 	testutil.FailErr(t, "get blocked provider", err)
 	var entries atomic.Int64

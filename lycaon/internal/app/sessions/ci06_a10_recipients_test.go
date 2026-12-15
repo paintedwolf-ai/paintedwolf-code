@@ -91,39 +91,13 @@ func (r *ci06A10BodyRecorder) snapshot() []string {
 func buildCI06A10ScreenedRegistry(
 	t *testing.T,
 	endpoints map[string]string,
-	files *credentialFiles,
+	rt *security.Runtime,
 	ask secretmatch.AskFunc,
 ) *llm.Registry {
 	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "0")
 	t.Setenv("LYCAON_LLM_MANUAL", "0")
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
-	testutil.FailErr(t, "build matcher", err)
-	rt := &security.Runtime{CredentialFiles: files}
-	_, err = rt.LoadMatcher(t.Context(), matcher)
-	testutil.FailErr(t, "load matcher", err)
-	t.Cleanup(rt.ReleaseRedactors)
-	matcher.SetFingerprinter(files.fp)
-	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
-		var values []secretmatch.HarvestedValue
-		for _, value := range files.harvest.FileValues("proj-1") {
-			values = append(values, secretmatch.HarvestedValue{
-				Secret: value.Secret(), Name: value.Name, RuleID: value.RuleID, Source: value.Source,
-			})
-		}
-		return values
-	})
-	if ask == nil {
-		ask = func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
-			return secretmatch.Resolution{Decision: secretmatch.SendRedacted}, nil
-		}
-	}
-	screen := llm.NewModelSecretScreen(matcher, ask)
-	screen.SetManagedSecretEvidence(func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error) {
-		return rt.ModelScreeningValuesForWait(ctx, tools.CredentialWait{
-			ProjectID: projectID, SessionID: rootSessionID, ObserveRootWait: llm.CredentialRootWaitRecorder(ctx),
-		})
-	})
+	screen := ci06ModelScreen(rt, ask)
 	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.json"))
 	testutil.FailErr(t, "open catalog", err)
 	reg, err := llm.NewRegistry(t.Context(), catalog, nil, nil)
@@ -208,7 +182,7 @@ func (c *ci06OverflowClient) Stream(ctx context.Context, req modelcall.Completio
 
 func runCI06A10OverflowRetryControl(
 	t *testing.T,
-	files *credentialFiles,
+	rt *security.Runtime,
 	root string,
 	sess *api.Session,
 	scanCalls *atomic.Int64,
@@ -232,7 +206,7 @@ func runCI06A10OverflowRetryControl(
 			})
 		}
 	})
-	reg := buildCI06A10ScreenedRegistry(t, map[string]string{"anthropic-overflow": overflowRec.srv.URL}, files, nil)
+	reg := buildCI06A10ScreenedRegistry(t, map[string]string{"anthropic-overflow": overflowRec.srv.URL}, rt, nil)
 	prov, err := reg.Get("anthropic-overflow")
 	testutil.FailErr(t, "get overflow provider", err)
 
@@ -330,7 +304,7 @@ func runCI06A10OverflowRetryControl(
 
 func runCI06A10FallbackWorkerAndTitleControls(
 	t *testing.T,
-	files *credentialFiles,
+	rt *security.Runtime,
 	root string,
 	sess *api.Session,
 	scanCalls *atomic.Int64,
@@ -344,9 +318,9 @@ func runCI06A10FallbackWorkerAndTitleControls(
 		"anthropic-fallback": fallbackRec.srv.URL,
 		"anthropic-title":    titleRec.srv.URL,
 	}
-	reg := buildCI06A10ScreenedRegistry(t, endpoints, files, nil)
+	reg := buildCI06A10ScreenedRegistry(t, endpoints, rt, nil)
 	var denials atomic.Int64
-	withholdReg := buildCI06A10ScreenedRegistry(t, endpoints, files, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
+	withholdReg := buildCI06A10ScreenedRegistry(t, endpoints, rt, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
 		denials.Add(1)
 		return secretmatch.Resolution{Decision: secretmatch.Withhold}, nil
 	})
@@ -593,7 +567,7 @@ func assertCI06A10NoLeakage(t *testing.T, logs *ci01LogCapture, steps []credenti
 func TestCI06A10RetryFallbackWorkerTitleAndTerminalConsumers(t *testing.T) {
 	repochangetest.Acquire(t)
 	logs := captureRedactedLogs(t)
-	files := credentialFilesFixture(t)
+	files, rt := ci06CredentialRuntime(t)
 	files.index.register = func(context.Context, string) func() { return func() {} }
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 	buildEightDirFixture(t, root)
@@ -633,7 +607,7 @@ func TestCI06A10RetryFallbackWorkerTitleAndTerminalConsumers(t *testing.T) {
 		ID: "sess-a10-main", ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild,
 	}
 
-	runCI06A10OverflowRetryControl(t, files, root, sess, &scanCalls)
+	runCI06A10OverflowRetryControl(t, rt, root, sess, &scanCalls)
 
 	// Start diagnostic capture after the intentionally visible pre-rotation
 	// request. Every value below is protected by the time it is sent again.
@@ -642,7 +616,7 @@ func TestCI06A10RetryFallbackWorkerTitleAndTerminalConsumers(t *testing.T) {
 	t.Setenv("LYCAON_LLM_DEBUG_FILE", filepath.Join(captureDir, "requests.jsonl"))
 	observability.CloseLLMDebug()
 	t.Cleanup(observability.CloseLLMDebug)
-	runCI06A10FallbackWorkerAndTitleControls(t, files, root, sess, &scanCalls)
+	runCI06A10FallbackWorkerAndTitleControls(t, rt, root, sess, &scanCalls)
 	runCI06A10CommandAndTerminalControls(t, files, root, &scanCalls, setCoverage)
 
 	stepMu.Lock()
