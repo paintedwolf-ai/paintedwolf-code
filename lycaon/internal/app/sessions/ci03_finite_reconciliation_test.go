@@ -1783,7 +1783,13 @@ func TestCI03TargetedSpellingAndWideParentCaching(t *testing.T) {
 			defer cancel()
 			testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
 		})
+		var lastRetained atomic.Int64
+		lastRetained.Store(-1)
+		files.index.onSpellingRetained = func(retained int) { lastRetained.Store(int64(retained)) }
 		testutil.FailErr(t, "initial admit", files.awaitCredentials(t.Context(), "proj-1"))
+		if got := lastRetained.Load(); got != 0 {
+			t.Fatalf("ordinary-heavy full walk retained %d spelling entries, want 0", got)
+		}
 
 		before := rootCounters(files, "proj-1", "r1")
 		var workCallbacks atomic.Int32
@@ -1810,6 +1816,10 @@ func TestCI03TargetedSpellingAndWideParentCaching(t *testing.T) {
 		if dirDelta != 2 {
 			t.Fatalf("directory enumerations for 4 targeted candidates in wide/ = %d, want 2 (1 root + 1 cached wide)", dirDelta)
 		}
+		// Bounded spelling retention: only requested segments ("wide" + 4 targets = 5), never the 300 ordinary names.
+		if got := lastRetained.Load(); got <= 0 || got > int64(len(targets)+1) {
+			t.Fatalf("targeted wide-parent batch retained %d spelling entries, want in [1, %d]", got, len(targets)+1)
+		}
 		if workCallbacks.Load() < 3 {
 			t.Fatalf("expected progress callbacks for wide ReadDir chunks + candidates, got %d", workCallbacks.Load())
 		}
@@ -1824,6 +1834,143 @@ func TestCI03TargetedSpellingAndWideParentCaching(t *testing.T) {
 			if !active[want] {
 				t.Fatalf("missing rotated candidate %q in active bindings: %v", want, active)
 			}
+		}
+	})
+
+	t.Run("unresolved-successful-lookup-fails-closed-and-reconciles", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		rootDir := attachCredentialRoot(t, files)
+		subDir := filepath.Join(rootDir, "sub")
+		testutil.FailErr(t, "mkdir sub", os.MkdirAll(subDir, 0o700))
+		envPath := filepath.Join(subDir, ".env")
+		testutil.FailErr(t, "seed sub/.env", os.WriteFile(envPath, []byte("TOKEN=unresolved-init-1111\n"), 0o600))
+
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 73}
+		}
+		files.index.transientBackoff = time.Millisecond
+		files.startCredentialIndex()
+		t.Cleanup(func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+		})
+		testutil.FailErr(t, "initial admit", files.awaitCredentials(t.Context(), "proj-1"))
+
+		// Deterministic unresolved successful lookup: after openAnchoredTarget succeeds
+		// on sub/.env, remove it before canonical resolution so resolveCanonicalTargetedPath
+		// cannot find it. It must fail closed (triggering repair, never silently retiring
+		// or admitting stale state). On the repair scan, restore a rotated value.
+		var hookFired atomic.Bool
+		var repairTriggered atomic.Bool
+		var hookErr atomic.Value
+		files.index.onAnchoredHook = func(stage, rel string) {
+			if stage == "before_canonical_resolve" && rel == "sub/.env" && hookFired.CompareAndSwap(false, true) {
+				if err := os.Remove(envPath); err != nil {
+					hookErr.Store(err)
+				}
+			}
+		}
+		files.index.onScan = func(_, scope string) {
+			if hookFired.Load() && scope == "." && repairTriggered.CompareAndSwap(false, true) {
+				if err := os.WriteFile(envPath, []byte("TOKEN=unresolved-rot-2222\n"), 0o600); err != nil {
+					hookErr.Store(err)
+				}
+			}
+		}
+
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: "sub/.env", Kind: repochange.WorktreeChangeContent}},
+		})
+		testutil.FailErr(t, "await repair after unresolved lookup", files.awaitCredentials(t.Context(), "proj-1"))
+		if raw := hookErr.Load(); raw != nil {
+			t.Fatalf("hook error: %v", raw)
+		}
+		if !hookFired.Load() || !repairTriggered.Load() {
+			t.Fatalf("expected unresolved lookup to trigger full repair: hookFired=%v repairTriggered=%v", hookFired.Load(), repairTriggered.Load())
+		}
+		var sawNew bool
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "unresolved-rot-2222" && !v.Retired {
+				sawNew = true
+			}
+		}
+		if !sawNew {
+			t.Fatalf("expected rotated secret after repair, got %+v", files.harvest.FileValues("proj-1"))
+		}
+
+		// Preserve normal deletion handling when genuinely absent at openAnchoredTarget.
+		files.index.onAnchoredHook = nil
+		files.index.onScan = nil
+		testutil.FailErr(t, "remove sub/.env", os.Remove(envPath))
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: "sub/.env", Kind: repochange.WorktreeChangeStructural}},
+		})
+		testutil.FailErr(t, "await genuine deletion", files.awaitCredentials(t.Context(), "proj-1"))
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if !v.Retired {
+				t.Fatalf("expected all values retired after genuine deletion, still active: %+v", v)
+			}
+		}
+	})
+
+	t.Run("unicode-nfc-nfd-alias-resolves-by-identity", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		rootDir := attachCredentialRoot(t, files)
+		// Probe whether temp volume is Unicode normalization-insensitive (e.g. APFS).
+		nfdName := "cafe\u0301"
+		nfcName := "caf\u00e9"
+		probeNFD := filepath.Join(rootDir, nfdName+"-probe")
+		testutil.FailErr(t, "write nfd probe", os.WriteFile(probeNFD, []byte("1"), 0o600))
+		_, nfcErr := os.Lstat(filepath.Join(rootDir, nfcName+"-probe"))
+		_ = os.Remove(probeNFD)
+		if nfcErr != nil {
+			t.Skip("filesystem is Unicode normalization-sensitive")
+		}
+
+		nfdDir := filepath.Join(rootDir, nfdName)
+		testutil.FailErr(t, "mkdir nfd dir", os.MkdirAll(nfdDir, 0o700))
+		envPath := filepath.Join(nfdDir, ".env")
+		testutil.FailErr(t, "seed nfd .env", os.WriteFile(envPath, []byte("TOKEN=unicode-init-1111\n"), 0o600))
+
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 74}
+		}
+		files.startCredentialIndex()
+		t.Cleanup(func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+		})
+		testutil.FailErr(t, "initial admit", files.awaitCredentials(t.Context(), "proj-1"))
+
+		// Rotate file and deliver ONLY the composed NFC spelling (which EqualFold does not match against NFD).
+		testutil.FailErr(t, "rotate nfd .env", os.WriteFile(envPath, []byte("TOKEN=unicode-rot-2222\n"), 0o600))
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: nfcName + "/.env", Kind: repochange.WorktreeChangeContent}},
+		})
+		testutil.FailErr(t, "await nfc alias delivery", files.awaitCredentials(t.Context(), "proj-1"))
+
+		var sawOldRetired, sawNewActive bool
+		for _, v := range files.harvest.FileValues("proj-1") {
+			if v.Secret() == "unicode-init-1111" && v.Retired {
+				sawOldRetired = true
+			}
+			if v.Secret() == "unicode-rot-2222" && !v.Retired {
+				sawNewActive = true
+			}
+		}
+		if !sawOldRetired || !sawNewActive {
+			t.Fatalf("unicode NFC->NFD delivery missed rotated value or retirement: %+v", files.harvest.FileValues("proj-1"))
 		}
 	})
 }

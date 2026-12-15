@@ -12,7 +12,102 @@ import (
 	"github.com/lycaon/lycaon/internal/secretharvest"
 )
 
-func (i *credentialIndex) retireUnseenInScope(ctx context.Context, root *credentialRoot, rootHandle *os.Root, scope string, seen, walkedDirs map[string]bool, dirCache map[string]map[string]struct{}, stats *credentialStepStats, batch *credentialBatch) error {
+// targetedSpellingCache retains only the exact or case-folded entry names that
+// match requested targeted paths (and overlapping known paths) in one batch.
+// Full and recursive walks pass a nil cache and retain zero ordinary filenames.
+type targetedSpellingCache struct {
+	requested       map[string]map[string]struct{}
+	resolved        map[string]map[string]struct{}
+	enumerated      map[string]bool
+	retainedEntries int
+}
+
+func newTargetedSpellingCache(paths []string, known map[string]bool) *targetedSpellingCache {
+	hasTargeted := false
+	cleaned := make([]string, 0, len(paths))
+	for _, p := range paths {
+		c := filepath.ToSlash(filepath.Clean(p))
+		cleaned = append(cleaned, c)
+		if c != "." && c != "" {
+			hasTargeted = true
+		}
+	}
+	if !hasTargeted {
+		return nil
+	}
+	cache := &targetedSpellingCache{
+		requested:  map[string]map[string]struct{}{},
+		resolved:   map[string]map[string]struct{}{},
+		enumerated: map[string]bool{},
+	}
+	lowerTargets := make([]string, 0, len(cleaned))
+	for _, c := range cleaned {
+		if c == "." || c == "" {
+			continue
+		}
+		cache.addPath(c)
+		lowerTargets = append(lowerTargets, strings.ToLower(c))
+	}
+	for k := range known {
+		lk := strings.ToLower(k)
+		for _, lt := range lowerTargets {
+			if lk == lt || strings.HasPrefix(lk, lt+"/") || strings.HasPrefix(lt, lk+"/") {
+				cache.addPath(k)
+				break
+			}
+		}
+	}
+	return cache
+}
+
+func (c *targetedSpellingCache) addPath(rel string) {
+	rel = filepath.ToSlash(filepath.Clean(rel))
+	if rel == "." || rel == "" {
+		return
+	}
+	segments := strings.Split(rel, "/")
+	parentRel := "."
+	for _, seg := range segments {
+		c.addRequested(parentRel, seg)
+		if parentRel == "." {
+			parentRel = seg
+		} else {
+			parentRel = parentRel + "/" + seg
+		}
+	}
+}
+
+func (c *targetedSpellingCache) addRequested(parentRel, seg string) {
+	key := strings.ToLower(parentRel)
+	set := c.requested[key]
+	if set == nil {
+		set = map[string]struct{}{}
+		c.requested[key] = set
+	}
+	set[strings.ToLower(seg)] = struct{}{}
+}
+
+func (c *targetedSpellingCache) wantsName(parentRel, name string) bool {
+	set := c.requested[strings.ToLower(parentRel)]
+	if len(set) == 0 {
+		return false
+	}
+	_, ok := set[strings.ToLower(name)]
+	return ok
+}
+
+func (c *targetedSpellingCache) invalidate(parentRel string) {
+	if c == nil {
+		return
+	}
+	if prev, ok := c.resolved[parentRel]; ok {
+		c.retainedEntries -= len(prev)
+		delete(c.resolved, parentRel)
+	}
+	delete(c.enumerated, parentRel)
+}
+
+func (i *credentialIndex) retireUnseenInScope(ctx context.Context, root *credentialRoot, rootHandle *os.Root, scope string, seen, walkedDirs map[string]bool, spellingCache *targetedSpellingCache, stats *credentialStepStats, batch *credentialBatch) error {
 	// Snapshot known paths before staging deletions so failures retain uncommitted
 	// entries for the next full reconciliation.
 	lowerScope := strings.ToLower(scope)
@@ -30,7 +125,7 @@ func (i *credentialIndex) retireUnseenInScope(ctx context.Context, root *credent
 		// while renamed aliases on case-insensitive volumes are retired cleanly.
 		lowerKnown := strings.ToLower(known)
 		if lowerKnown == lowerScope || strings.HasPrefix(lowerKnown, lowerScope+"/") {
-			retire, err := i.shouldRetireCaseAlias(ctx, root, rootHandle, known, seen, walkedDirs, dirCache, stats)
+			retire, err := i.shouldRetireCaseAlias(ctx, root, rootHandle, known, seen, walkedDirs, spellingCache, stats)
 			if err != nil {
 				return err
 			}
@@ -52,7 +147,7 @@ func (i *credentialIndex) retireUnseenInScope(ctx context.Context, root *credent
 // same file in seen. Any non-ErrNotExist lookup or ReadDir error is propagated
 // so uncertain reconciliation blocks readiness rather than silently retiring or
 // leaving stale membership.
-func (i *credentialIndex) shouldRetireCaseAlias(ctx context.Context, root *credentialRoot, rootHandle *os.Root, known string, seen, walkedDirs map[string]bool, dirCache map[string]map[string]struct{}, stats *credentialStepStats) (bool, error) {
+func (i *credentialIndex) shouldRetireCaseAlias(ctx context.Context, root *credentialRoot, rootHandle *os.Root, known string, seen, walkedDirs map[string]bool, spellingCache *targetedSpellingCache, stats *credentialStepStats) (bool, error) {
 	if i.onAnchoredHook != nil {
 		i.onAnchoredHook("before_alias_lookup", known)
 	}
@@ -87,7 +182,7 @@ func (i *credentialIndex) shouldRetireCaseAlias(ctx context.Context, root *crede
 		if walkedDirs[parentRel] {
 			return true, nil
 		}
-		exists, existsErr := i.exactSpellingExistsInRoot(ctx, root, rootHandle, known, dirCache, stats)
+		exists, existsErr := i.exactSpellingExistsInRoot(ctx, root, rootHandle, known, spellingCache, stats)
 		if existsErr != nil {
 			return false, existsErr
 		}
@@ -143,7 +238,7 @@ func anchoredLstatByComponents(rootHandle *os.Root, rel string) (fs.FileInfo, er
 	return nil, fs.ErrNotExist
 }
 
-func (i *credentialIndex) exactSpellingExistsInRoot(ctx context.Context, root *credentialRoot, rootHandle *os.Root, rel string, dirCache map[string]map[string]struct{}, stats *credentialStepStats) (bool, error) {
+func (i *credentialIndex) exactSpellingExistsInRoot(ctx context.Context, root *credentialRoot, rootHandle *os.Root, rel string, spellingCache *targetedSpellingCache, stats *credentialStepStats) (bool, error) {
 	segments := strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/")
 	cur := rootHandle
 	ownCur := false
@@ -154,7 +249,7 @@ func (i *credentialIndex) exactSpellingExistsInRoot(ctx context.Context, root *c
 	}()
 	curRel := "."
 	for idx, seg := range segments {
-		names, err := i.listAnchoredDirNames(ctx, root, cur, curRel, stats, dirCache)
+		names, err := i.listTargetedDirMatches(ctx, root, cur, curRel, seg, stats, spellingCache)
 		if err != nil {
 			return false, qualifyAnchoredPathError(curRel, err)
 		}
@@ -185,22 +280,22 @@ func (i *credentialIndex) exactSpellingExistsInRoot(ctx context.Context, root *c
 	return true, nil
 }
 
-// listAnchoredDirNames returns the exact entry names in dirRoot, reusing
-// dirCache across multiple targeted candidates in the same batch so a wide
-// parent directory is enumerated at most once per batch. Every real directory
-// enumeration is counted, respects ctx cancellation, and reports nonempty
-// ReadDir batches via reportWorkUnit.
-func (i *credentialIndex) listAnchoredDirNames(
+// listTargetedDirMatches returns only the on-disk entry names in dirRoot that
+// match requested targeted segments for dirRel. Ordinary filenames are discarded
+// as each ReadDir batch streams so wide directories do not retain unrelated
+// names, while repeated targeted lookups in the same batch share one listing.
+func (i *credentialIndex) listTargetedDirMatches(
 	ctx context.Context,
 	root *credentialRoot,
 	dirRoot *os.Root,
-	dirRel string,
+	dirRel, wantSeg string,
 	stats *credentialStepStats,
-	dirCache map[string]map[string]struct{},
+	cache *targetedSpellingCache,
 ) (map[string]struct{}, error) {
-	if dirCache != nil {
-		if cached, ok := dirCache[dirRel]; ok {
-			return cached, nil
+	if cache != nil {
+		cache.addRequested(dirRel, wantSeg)
+		if cache.enumerated[dirRel] {
+			return cache.resolved[dirRel], nil
 		}
 	}
 	if ctx.Err() != nil {
@@ -216,23 +311,33 @@ func (i *credentialIndex) listAnchoredDirNames(
 	if stats != nil {
 		stats.directories.Add(1)
 	}
-	names := map[string]struct{}{}
+	wantLower := strings.ToLower(wantSeg)
+	matched := map[string]struct{}{}
 	for {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		entries, readErr := dirFile.ReadDir(credentialDirReadBatch)
 		for _, entry := range entries {
-			names[entry.Name()] = struct{}{}
+			name := entry.Name()
+			if cache != nil {
+				if cache.wantsName(dirRel, name) {
+					matched[name] = struct{}{}
+				}
+			} else if strings.ToLower(name) == wantLower {
+				matched[name] = struct{}{}
+			}
 		}
 		if len(entries) > 0 {
 			i.reportWorkUnit(root, uint64(len(entries)))
 		}
 		if errors.Is(readErr, io.EOF) {
-			if dirCache != nil {
-				dirCache[dirRel] = names
+			if cache != nil {
+				cache.resolved[dirRel] = matched
+				cache.enumerated[dirRel] = true
+				cache.retainedEntries += len(matched)
 			}
-			return names, nil
+			return matched, nil
 		}
 		if readErr != nil {
 			return nil, readErr
@@ -240,21 +345,116 @@ func (i *credentialIndex) listAnchoredDirNames(
 	}
 }
 
+// resolveSegmentByIdentity handles a segment whose anchored lookup succeeded
+// but did not match the cached exact/case-folded listing (for example a
+// Unicode normalization alias such as NFC vs NFD, or a stale cached listing).
+// It invalidates any cached parent listing, streams the directory freshly, and
+// matches by verified file identity (os.SameFile). Unresolved or ambiguous
+// lookups fail closed with errCredentialIdentityMismatch.
+func (i *credentialIndex) resolveSegmentByIdentity(
+	ctx context.Context,
+	root *credentialRoot,
+	dirRoot *os.Root,
+	dirRel, seg string,
+	stats *credentialStepStats,
+	cache *targetedSpellingCache,
+) (string, error) {
+	cache.invalidate(dirRel)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	expectedInfo, err := dirRoot.Lstat(seg)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", errCredentialIdentityMismatch
+		}
+		return "", qualifyAnchoredPathError(dirRel, err)
+	}
+	if expectedInfo.Mode()&os.ModeSymlink != 0 {
+		return "", errCredentialIdentityMismatch
+	}
+	dirFile, err := dirRoot.Open(".")
+	if err != nil {
+		return "", qualifyAnchoredPathError(dirRel, err)
+	}
+	defer func() { _ = dirFile.Close() }()
+	root.directories.Add(1)
+	root.counts.totalDirectories.Add(1)
+	if stats != nil {
+		stats.directories.Add(1)
+	}
+	var matches []string
+	for {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		entries, readErr := dirFile.ReadDir(credentialDirReadBatch)
+		for _, entry := range entries {
+			if entry.Type()&os.ModeSymlink != 0 {
+				continue
+			}
+			if entry.Type() != 0 && entry.IsDir() != expectedInfo.IsDir() {
+				continue
+			}
+			info, statErr := dirRoot.Lstat(entry.Name())
+			if statErr != nil {
+				if errors.Is(statErr, fs.ErrNotExist) {
+					continue
+				}
+				return "", qualifyAnchoredPathError(dirRel, statErr)
+			}
+			if info.Mode()&os.ModeSymlink == 0 && os.SameFile(expectedInfo, info) {
+				matches = append(matches, entry.Name())
+			}
+		}
+		if len(entries) > 0 {
+			i.reportWorkUnit(root, uint64(len(entries)))
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return "", qualifyAnchoredPathError(dirRel, readErr)
+		}
+	}
+	if len(matches) == 0 {
+		return "", errCredentialIdentityMismatch
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	// Multiple entries share the same inode (hard links); accept only an exact
+	// or unique case-folded match, otherwise fail closed.
+	var folded []string
+	for _, m := range matches {
+		if m == seg {
+			return m, nil
+		}
+		if strings.EqualFold(m, seg) {
+			folded = append(folded, m)
+		}
+	}
+	if len(folded) == 1 {
+		return folded[0], nil
+	}
+	return "", errCredentialIdentityMismatch
+}
+
 // resolveCanonicalTargetedPath resolves the actual on-disk spelling of a
-// targeted path (both ancestor directories and final segment) using cached
-// anchored parent listings. Exact matches return immediately; a unique
-// case-folded match resolves to the on-disk spelling so old-spelling-only
-// deliveries still harvest the renamed file or directory and retire stale
-// keys; ambiguous multi-match spellings fail closed with
-// errCredentialIdentityMismatch.
+// targeted path (both ancestor directories and final segment) after
+// openAnchoredTarget has already succeeded. Exact or unique case-folded matches
+// resolve from the bounded targeted cache; misses (such as Unicode NFC/NFD
+// aliases or stale cached listings) fall back to verified identity resolution.
+// Unresolved or ambiguous paths always fail closed with
+// errCredentialIdentityMismatch rather than silently retiring.
 func (i *credentialIndex) resolveCanonicalTargetedPath(
 	ctx context.Context,
 	root *credentialRoot,
 	rootHandle *os.Root,
 	rel string,
-	dirCache map[string]map[string]struct{},
+	spellingCache *targetedSpellingCache,
 	stats *credentialStepStats,
-) (canonicalRel, canonicalLeaf string, found bool, err error) {
+) (canonicalRel, canonicalLeaf string, err error) {
 	segments := strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/")
 	cur := rootHandle
 	ownCur := false
@@ -266,9 +466,9 @@ func (i *credentialIndex) resolveCanonicalTargetedPath(
 	curRel := "."
 	resolved := make([]string, 0, len(segments))
 	for idx, seg := range segments {
-		names, listErr := i.listAnchoredDirNames(ctx, root, cur, curRel, stats, dirCache)
+		names, listErr := i.listTargetedDirMatches(ctx, root, cur, curRel, seg, stats, spellingCache)
 		if listErr != nil {
-			return "", "", false, qualifyAnchoredPathError(curRel, listErr)
+			return "", "", qualifyAnchoredPathError(curRel, listErr)
 		}
 		chosen := ""
 		if _, exact := names[seg]; exact {
@@ -280,17 +480,22 @@ func (i *credentialIndex) resolveCanonicalTargetedPath(
 					matches = append(matches, name)
 				}
 			}
-			if len(matches) == 0 {
-				return "", "", false, nil
+			switch len(matches) {
+			case 1:
+				chosen = matches[0]
+			case 0:
+				idName, idErr := i.resolveSegmentByIdentity(ctx, root, cur, curRel, seg, stats, spellingCache)
+				if idErr != nil {
+					return "", "", idErr
+				}
+				chosen = idName
+			default:
+				return "", "", errCredentialIdentityMismatch
 			}
-			if len(matches) > 1 {
-				return "", "", false, errCredentialIdentityMismatch
-			}
-			chosen = matches[0]
 		}
 		resolved = append(resolved, chosen)
 		if idx == len(segments)-1 {
-			return strings.Join(resolved, "/"), chosen, true, nil
+			return strings.Join(resolved, "/"), chosen, nil
 		}
 		if curRel == "." {
 			curRel = chosen
@@ -300,9 +505,9 @@ func (i *credentialIndex) resolveCanonicalTargetedPath(
 		nextRoot, _, childErr := openVerifiedChildDir(cur, chosen)
 		if childErr != nil {
 			if errors.Is(childErr, fs.ErrNotExist) {
-				return "", "", false, nil
+				return "", "", errCredentialIdentityMismatch
 			}
-			return "", "", false, qualifyAnchoredPathError(curRel, childErr)
+			return "", "", qualifyAnchoredPathError(curRel, childErr)
 		}
 		if ownCur {
 			_ = cur.Close()
@@ -310,5 +515,5 @@ func (i *credentialIndex) resolveCanonicalTargetedPath(
 		cur = nextRoot
 		ownCur = true
 	}
-	return "", "", false, nil
+	return "", "", errCredentialIdentityMismatch
 }
