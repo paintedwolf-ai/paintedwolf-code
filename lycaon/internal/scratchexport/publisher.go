@@ -197,6 +197,33 @@ func lockOccurrence(hostMetaRoot, sessionID, invocationID string) func() {
 // before readable publication, installs the file via atomic no-replace rename,
 // settles quota once, and preserves the durable intent until outcome recording
 // succeeds.
+func (p *Publisher) framePublishPayload(ctx context.Context, req PublishRequest) (FramedPayload, int64, error) {
+	availQuota := int64(-1)
+	if p.Quota != nil {
+		var err error
+		availQuota, err = p.Quota.Available(ctx, req.SessionID)
+		if err != nil {
+			return FramedPayload{}, 0, err
+		}
+	}
+	ceiling := EffectiveCeiling(req.ConfiguredSpillCeiling, availQuota, req.ProducerLimit)
+	if ceiling <= 0 {
+		return FramedPayload{}, 0, fmt.Errorf("%w: effective export ceiling is 0 bytes", ErrQuotaExceeded)
+	}
+	framed, err := req.Frame(ceiling)
+	if err != nil {
+		return FramedPayload{}, 0, err
+	}
+	if !framed.Format.Valid() {
+		return FramedPayload{}, 0, fmt.Errorf("%w: %q", ErrInvalidFormat, framed.Format)
+	}
+	payloadBytes := int64(len(framed.Bytes))
+	if payloadBytes > ceiling {
+		return FramedPayload{}, 0, fmt.Errorf("%w: framed payload (%d bytes) exceeds ceiling (%d bytes)", ErrQuotaExceeded, payloadBytes, ceiling)
+	}
+	return framed, payloadBytes, nil
+}
+
 func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, error) {
 	req.SessionID = strings.TrimSpace(req.SessionID)
 	req.InvocationID = strings.TrimSpace(req.InvocationID)
@@ -233,30 +260,10 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return p.failBeforeStaging(ctx, req, req.Destination, err)
 	}
 
-	// 2. Compute effective byte ceiling = min(configured spill ceiling, available quota, producer limit).
-	availQuota := int64(-1)
-	if p.Quota != nil {
-		availQuota, err = p.Quota.Available(ctx, req.SessionID)
-		if err != nil {
-			return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
-		}
-	}
-	ceiling := EffectiveCeiling(req.ConfiguredSpillCeiling, availQuota, req.ProducerLimit)
-	if ceiling <= 0 {
-		return p.failBeforeStaging(ctx, req, dest.DisplayPath, fmt.Errorf("%w: effective export ceiling is 0 bytes", ErrQuotaExceeded))
-	}
-
-	// 3. Frame the export payload within the effective byte ceiling.
-	framed, err := req.Frame(ceiling)
+	// 2-3. Compute effective byte ceiling and frame the export payload within it.
+	framed, payloadBytes, err := p.framePublishPayload(ctx, req)
 	if err != nil {
 		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
-	}
-	if !framed.Format.Valid() {
-		return p.failBeforeStaging(ctx, req, dest.DisplayPath, fmt.Errorf("%w: %q", ErrInvalidFormat, framed.Format))
-	}
-	payloadBytes := int64(len(framed.Bytes))
-	if payloadBytes > ceiling {
-		return p.failBeforeStaging(ctx, req, dest.DisplayPath, fmt.Errorf("%w: framed payload (%d bytes) exceeds ceiling (%d bytes)", ErrQuotaExceeded, payloadBytes, ceiling))
 	}
 
 	// 4. Reserve scratch quota keyed by this invocation occurrence.

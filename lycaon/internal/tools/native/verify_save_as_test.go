@@ -910,7 +910,6 @@ func (p *refusingParking) ParkProgram(context.Context, tools.ToolContext, tools.
 	return nil, tools.ErrParkUnavailable
 }
 
-//nolint:funlen // Exercises both failed-persist and transient-fail-then-succeed refused-park fallbacks deterministically.
 func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError(t *testing.T) {
 	ctx := t.Context()
 	runCase := func(t *testing.T, name string, permanentBlock bool, dest string) {
