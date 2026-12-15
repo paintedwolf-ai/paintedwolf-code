@@ -467,6 +467,24 @@ func isReadtagsOrdinaryParseErr(err error) bool {
 	return true
 }
 
+// Bind the cache key and both predicates to one immutable read scope.
+// An unkeyed scope cannot certify a restricted inventory for reuse.
+func resolveReadtagsAdmits(inv *invocation, rootPath string) (admits, admitsDir func(string) bool, cacheKey string, err error) {
+	scope, err := inv.owners.Revisions.Boundary.CompileReadScope(inv.ctx, rootPath, inv.tc.ProfileID())
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if scope.Key != "" {
+		cacheKey = "credential-only|" + scope.Key
+	}
+	allowed := func(rel string, dir bool) bool {
+		return !protectedpath.IsCredentialFile(rel) && (scope.Filter == nil || scope.Filter(rel, dir))
+	}
+	admits = func(rel string) bool { return allowed(rel, false) }
+	admitsDir = func(rel string) bool { return allowed(rel, true) }
+	return admits, admitsDir, cacheKey, nil
+}
+
 func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedger) (*parsedTagFile, error) {
 	cwd := inv.paths.Cwd()
 	if cwd.External || cwd.Root.Path == "" || cwd.Root.External {
@@ -492,38 +510,9 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 		return nil, err
 	}
 
-	// Intersect project-source visibility with command read authority.
-	var readFilter func(rel string, isDir bool) bool
-	admitsCacheKey := "credential-only|unrestricted"
-	if boundary := inv.owners.Revisions.Boundary; boundary != nil {
-		rs, rfErr := boundary.CompileReadScope(inv.ctx, root.Path, inv.tc.ProfileID())
-		if rfErr != nil {
-			return nil, rfErr
-		}
-		readFilter = rs.Filter
-		if rs.Key != "" {
-			admitsCacheKey = "credential-only|" + rs.Key
-		} else {
-			admitsCacheKey = ""
-		}
-	}
-	admitsDir := func(relPath string) bool {
-		if protectedpath.IsCredentialFile(relPath) {
-			return false
-		}
-		if readFilter != nil && !readFilter(relPath, true) {
-			return false
-		}
-		return true
-	}
-	admits := func(relPath string) bool {
-		if protectedpath.IsCredentialFile(relPath) {
-			return false
-		}
-		if readFilter != nil && !readFilter(relPath, false) {
-			return false
-		}
-		return true
+	admits, admitsDir, admitsCacheKey, err := resolveReadtagsAdmits(inv, root.Path)
+	if err != nil {
+		return nil, err
 	}
 
 	query := sourcecatalog.DeclarationQuery{
