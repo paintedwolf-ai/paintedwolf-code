@@ -159,6 +159,9 @@ func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
 		declared[d.name] = d
 	}
 	for profileName, def := range profiles {
+		if len(def.Facts) == 0 {
+			t.Fatalf("standard profile %q declares no facts", profileName)
+		}
 		for factName, wantType := range def.Facts {
 			got, ok := declared[factName]
 			if !ok {
