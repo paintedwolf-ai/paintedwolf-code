@@ -89,6 +89,13 @@ func TestOnlyTheDeclaredMethodDecidesEachPredicate(t *testing.T) {
 			o.Artifact.Kind = predicate.artifact
 			o.Predicate = VerificationPredicate{Kind: kind, Minimum: 1, Maximum: 3}
 		}
+		if kind == VerificationPredicateTransition {
+			o.Artifact.Kind = VerificationArtifactDeployment
+			o.Predicate.Expected = "won"
+		}
+		if kind == VerificationPredicateExitStatus {
+			o.Predicate.Expected = "1"
+		}
 		if kind == VerificationPredicateSuite {
 			o.Predicate.Expected = "pass"
 		}
@@ -109,8 +116,9 @@ func TestOnlyTheDeclaredMethodDecidesEachPredicate(t *testing.T) {
 			if got != want {
 				t.Errorf("%s observed by %s: %s, want %s", kind, method, got, want)
 			}
-			observed.Count, observed.Observed = 0, ""
 			if method == predicate.method {
+				checkReceiptScopeAndContradictions(t, o, observed)
+				observed.Count, observed.Observed = 0, ""
 				if d := o.Evaluate(o.Artifact, observed); d.Status != VerificationUnverified || d.Reason != predicate.unmeasured {
 					t.Errorf("%s without a measurement: %+v", kind, d)
 				}
