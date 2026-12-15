@@ -271,8 +271,19 @@ func TestDatabaseInventoryRevalidatesBeforeDelivery(t *testing.T) {
 				} else {
 					initial, err := source.Load(t.Context(), []string{"definitions"})
 					testutil.FailErr(t, "initial delivery", err)
-					if len(initial.Tables["definitions"]) != len(docs.drafts)+1 {
-						t.Fatalf("missing initial definitions %+v", initial)
+					wantFunctions := []string{"disk.py:published"}
+					if len(docs.drafts) != 0 {
+						wantFunctions = append(wantFunctions, "open.py:live")
+					}
+					var functions []string
+					for _, row := range initial.Tables["definitions"] {
+						if row[3] == "function" {
+							functions = append(functions, row[4].(string)+":"+row[1].(string))
+						}
+					}
+					slices.Sort(functions)
+					if !slices.Equal(functions, wantFunctions) {
+						t.Fatalf("initial functions %v, want %v", functions, wantFunctions)
 					}
 					change()
 				}
