@@ -62,7 +62,8 @@ func setupWorkerSourceFixture(t *testing.T) (*hostapi.Server, *wire.Project, wir
 		SnapshotComplete: true,
 	}))
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
-		Prompt: "fixture", Brief: "fixture", ProjectID: p.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		Prompt:    "fixture", Brief: "fixture", ProjectID: p.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: branchRoot,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})

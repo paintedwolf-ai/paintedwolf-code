@@ -52,7 +52,7 @@ func (counts WorkerOutcomeCounts) Labels() []string {
 
 // FormatNamedWorkerLineWithSummary renders one orientation row for a named worker
 // using its stored changed-path summary when available.
-func FormatNamedWorkerLineWithSummary(w api.BoardWorker, summary *workercompletion.ChangedPathSummary, includeDetail bool) string {
+func FormatNamedWorkerLineWithSummary(w api.BoardWorker, summary *api.ChangedPathSummary, includeDetail bool) string {
 	name := strings.TrimSpace(w.Name)
 	if name == "" {
 		return ""
@@ -84,11 +84,6 @@ func FormatNamedWorkerLineWithSummary(w api.BoardWorker, summary *workercompleti
 			if seg := workercompletion.FormatChangedPathSummaryInline(*summary); seg != "" {
 				parts = append(parts, seg)
 			}
-		} else if len(w.ChangedPaths) > 0 || w.ChangedOmitted > 0 {
-			fallback := workercompletion.SummarizePartialChangedPaths(w.ChangedPaths, w.ChangedOmitted)
-			if seg := workercompletion.FormatChangedPathSummaryInline(fallback); seg != "" {
-				parts = append(parts, seg)
-			}
 		}
 		if about := strings.TrimSpace(w.About); about != "" {
 			parts = append(parts, about)
@@ -109,7 +104,7 @@ func workerStateLinesWithDetail(snapshot api.BoardSnapshot, now time.Time, inclu
 			shown = shown[:MaxOrientationWorkers]
 		}
 		for _, w := range shown {
-			var s *workercompletion.ChangedPathSummary
+			var s *api.ChangedPathSummary
 			if summaries != nil && w.LatestJobID != "" {
 				if found, ok := summaries[w.LatestJobID]; ok {
 					s = &found

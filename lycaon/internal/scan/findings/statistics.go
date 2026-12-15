@@ -16,7 +16,7 @@ func CountFindingsByLevel(findings []api.SecurityFinding) map[string]int {
 	for _, f := range findings {
 		level := f.Level
 		if level == "" {
-			level = api.FindingLevelInfo
+			level = api.FindingLevelUnknown
 		}
 		out[string(level)]++
 	}
@@ -31,7 +31,7 @@ func BuildSarifStatistics(findings []api.SecurityFinding) map[string]any {
 	for _, f := range findings {
 		level := string(f.Level)
 		if level == "" {
-			level = string(api.FindingLevelInfo)
+			level = string(api.FindingLevelUnknown)
 		}
 		byLevel[level]++
 		kind := string(FindingKind(f))

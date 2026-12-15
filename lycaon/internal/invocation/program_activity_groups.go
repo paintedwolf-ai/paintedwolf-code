@@ -117,8 +117,10 @@ func activityStateOutcome(state string) string {
 		return "Interrupted"
 	case "failed":
 		return "Failed"
-	default:
+	case "completed":
 		return "Finished"
+	default:
+		return "Unknown"
 	}
 }
 

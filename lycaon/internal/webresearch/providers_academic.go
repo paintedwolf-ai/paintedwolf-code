@@ -235,7 +235,7 @@ func parseOpenLibraryHits(body []byte, s Settings) ([]WebHit, error) {
 	}
 	base := strings.TrimSuffix(keylessEndpoint(s, "openlibrary"), "/")
 	if base == "" {
-		base = "https://openlibrary.org"
+		return nil, fmt.Errorf("webresearch: missing catalog endpoint for openlibrary")
 	}
 	hits := make([]WebHit, 0, len(data.Docs))
 	for _, it := range data.Docs {

@@ -55,8 +55,7 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 
 	enqueue := func(id string) {
 		t.Helper()
-		_, err := q.Enqueue(t.Context(), api.WorkerTask{
-			ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		_, err := q.Enqueue(t.Context(), api.WorkerTask{ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
 			WorkspacePath: dir, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
 			AgentType: "implementer", Prompt: "fix main.go", Brief: "fix main.go",
 		})
@@ -253,8 +252,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 
 	enqueueAndClaim := func(id string, admit func()) *api.WorkerTask {
 		t.Helper()
-		_, err := q.Enqueue(t.Context(), api.WorkerTask{
-			ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
+		_, err := q.Enqueue(t.Context(), api.WorkerTask{ID: id, ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "coord", ChildSessionID: "child",
 			WorkspacePath: dir, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
 			AgentType: "implementer", Prompt: "round " + id, Brief: "round " + id,
 		})

@@ -1,11 +1,12 @@
 package llm
 
 import (
-	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 )
 
 // ContextLengthLookup returns a model's usable context window from a merged
@@ -103,22 +104,25 @@ func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup
 	sizingWindow := trueWindow
 
 	src := strings.TrimSpace(cfg.WindowSource)
-	if src == "" {
-		src = compaction.WindowSourceAuto
-	}
-	if src == compaction.WindowSourceExplicit && cfg.ModelContextWindow > 0 {
+	switch src {
+	case compaction.WindowSourceExplicit:
+		if cfg.ModelContextWindow <= 0 {
+			return compaction.CompactionConfig{}, SessionLimitFields{}, fmt.Errorf("compaction config: explicit window_source requires positive model_context_window")
+		}
 		cfg.ModelContextWindow = trueWindow
-	} else {
+	case compaction.WindowSourceAuto:
 		pct := cfg.LiveBudgetPct
-		if pct <= 0 {
-			pct = compaction.DefaultLiveBudgetPct
+		if pct <= 0 || pct > 100 {
+			return compaction.CompactionConfig{}, SessionLimitFields{}, fmt.Errorf("compaction config: live_budget_pct must be between 1 and 100")
 		}
 		maxLive := cfg.MaxLiveBudgetTokens
 		if maxLive <= 0 {
-			maxLive = compaction.DefaultMaxLiveBudgetTokens
+			return compaction.CompactionConfig{}, SessionLimitFields{}, fmt.Errorf("compaction config: max_live_budget_tokens must be positive")
 		}
 		cfg.ModelContextWindow = min(trueWindow*pct/100, maxLive)
 		sizingWindow = min(trueWindow, maxLive*100/pct)
+	default:
+		return compaction.CompactionConfig{}, SessionLimitFields{}, fmt.Errorf("compaction config: window_source must be %q or %q", compaction.WindowSourceAuto, compaction.WindowSourceExplicit)
 	}
 	cfg.HardCeilingTokens = 0
 	cfg.TargetTokens = 0

@@ -347,7 +347,7 @@ func EnrichWorkerCompletionReport(report WorkerCompletionReport, proof WorkerCom
 }
 
 func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligation {
-	if len(proof.ChangedPaths) == 0 && (proof.Changed == nil || proof.Changed.Empty()) {
+	if proof.Changed == nil || proof.Changed.Empty() {
 		return nil
 	}
 	obligation := EvidenceObligation{
