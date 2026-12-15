@@ -157,18 +157,21 @@ func denBindingScope(n *gotreesitter.Node, lang *gotreesitter.Language) (*gotree
 	functionScoped := false
 	switch n.Type(lang) {
 	case "arrow_function", "catch_clause":
-		return n.ChildByFieldName("parameter", lang), n
+		param := n.ChildByFieldName("parameter", lang)
+		return param, n
 	case "for_in_statement":
 		kind := n.ChildByFieldName("kind", lang)
 		if kind == nil {
 			return nil, nil
 		}
 		if kind.Type(lang) != "var" {
-			return n.ChildByFieldName("left", lang), n
+			left := n.ChildByFieldName("left", lang)
+			return left, n
 		}
 		field, functionScoped = "left", true
 	case "function_expression", "generator_function", "class":
-		return n.ChildByFieldName("name", lang), n
+		name := n.ChildByFieldName("name", lang)
+		return name, n
 	case "required_parameter", "optional_parameter":
 		return n.ChildByFieldName("pattern", lang), n.Parent().Parent()
 	case "variable_declarator":
