@@ -28,13 +28,12 @@ type NudgesDeps struct {
 	QueueInform             func(ctx context.Context, sessionID string, inform anchor.ID, env anchor.Envelope)
 }
 type Nudges struct {
-	lifetimes               wakeLifetimes
-	outcomes                *actionoutcome.Sessions
-	depsMu                  sync.RWMutex
-	deps                    NudgesDeps
-	pendingDrain            sync.Map
-	pendingQueues           sync.Map
-	settlementContinuations sync.Map // sessionID -> *settlementContinuationState
+	lifetimes     wakeLifetimes
+	outcomes      *actionoutcome.Sessions
+	depsMu        sync.RWMutex
+	deps          NudgesDeps
+	pendingDrain  sync.Map
+	pendingQueues sync.Map
 
 	kickDedup            sync.Map
 	retryBaseDelay       time.Duration
@@ -352,7 +351,6 @@ func (l *Nudges) ClearPending(sessionID string, reason api.WakeReason) {
 	if l == nil {
 		return
 	}
-	l.resetSettlementContinuations(sessionID)
 	if value, ok := l.pendingQueues.LoadAndDelete(sessionID); ok {
 		value.(*sessionNudgeQueue).close(reason)
 	}
@@ -611,16 +609,21 @@ type settlementContinuationKey struct {
 }
 
 type settlementContinuationState struct {
-	mu    sync.Mutex
-	key   settlementContinuationKey
-	count int
+	key      settlementContinuationKey
+	count    int
+	reported bool
 }
 
 func (l *Nudges) resetSettlementContinuations(sessionID string) {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	l.settlementContinuations.Delete(strings.TrimSpace(sessionID))
+	if value, ok := l.pendingQueues.Load(sessionID); ok {
+		q := value.(*sessionNudgeQueue)
+		q.mu.Lock()
+		q.continuation = settlementContinuationState{}
+		q.mu.Unlock()
+	}
 }
 
 // No successor owns settlement until its prompt begins.
@@ -637,12 +640,20 @@ func (l *Nudges) scheduleSettlementContinuation(
 		return UserTurnSettled
 	}
 	pending := newSettlementWake(strings.TrimSpace(facts.RunID))
-	pending.queue = l.sessionPendingQueue(sessionID)
+	q := l.sessionPendingQueue(sessionID)
+	pending.queue = q
 	state, reason, err := l.Admission.decision(ctx, sessionID, planContinuation)
 	if reason == api.WakeReasonLookupFailed {
 		return l.retrySettlementRead(ctx, sessionID, pending, err)
 	}
+	pending.raisedAt = l.Waits.nowUTC()
+	q.mu.Lock()
+	if q.closed != "" {
+		q.mu.Unlock()
+		return UserTurnContinues
+	}
 	if state != "" {
+		q.mu.Unlock()
 		return UserTurnSettled
 	}
 	key := settlementContinuationKey{
@@ -656,16 +667,18 @@ func (l *Nudges) scheduleSettlementContinuation(
 		askingDecisions:      elig.Obligations.HasAskingDecisions,
 		actionablePrereqs:    elig.Obligations.HasActionablePrerequisites,
 	}
-	val, _ := l.settlementContinuations.LoadOrStore(sessionID, &settlementContinuationState{})
-	st := val.(*settlementContinuationState)
-	st.mu.Lock()
+	st := &q.continuation
 	if st.key != key {
-		st.key = key
-		st.count = 0
+		*st = settlementContinuationState{key: key}
 	}
 	if st.count >= defaultMaxUnchangedContinuations {
-		st.mu.Unlock()
-		slog.WarnContext(ctx, "settlement continuation allowance exhausted; surfacing honest blockage",
+		reported := st.reported
+		st.reported = true
+		q.mu.Unlock()
+		if reported {
+			return UserTurnSettled
+		}
+		slog.WarnContext(ctx, "settlement continuation allowance exhausted",
 			"component", loopLogComponent,
 			"session_id", sessionID,
 			"run_id", key.runID,
@@ -678,14 +691,12 @@ func (l *Nudges) scheduleSettlementContinuation(
 		return UserTurnSettled
 	}
 	st.count++
-	st.mu.Unlock()
-
 	pending.seq = l.nextSequence()
-	pending.raisedAt = l.Waits.nowUTC()
 	if l.outcomes != nil {
 		pending.ticket = l.outcomes.For(sessionID).Receive(ctx, sessionID, pending.seq, string(pending.wake))
 	}
-	l.enqueuePending(sessionID, pending)
+	q.pushLocked(pending)
+	q.mu.Unlock()
 	l.schedulePendingDrain(context.WithoutCancel(ctx), sessionID, true)
 	return UserTurnSettleOnQuiescence
 }
