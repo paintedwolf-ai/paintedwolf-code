@@ -11,6 +11,9 @@ import (
 
 const maxStructuralUnits = 4096
 
+// A single host document must not start an unbounded number of parsers.
+const maxEmbeddedElements = 64
+
 // genericFileRoots are top-level parser roots that wrap an entire file rather
 // than a specific syntactic construct.
 var genericFileRoots = map[string]bool{
@@ -53,6 +56,7 @@ var parserWrapperKinds = map[string]bool{
 }
 
 type embeddedAnalysis struct {
+	exhausted bool
 	units     []StructuralUnit
 	calls     []CallReference
 	callables []CallableFact
@@ -86,6 +90,7 @@ func extractStructuralUnits(
 
 	var units []StructuralUnit
 	var embedded embeddedAnalysis
+	remaining := maxEmbeddedElements
 	root := tree.RootNode()
 
 	var walk func(node *gotreesitter.Node, keyPrefix string)
@@ -93,7 +98,7 @@ func extractStructuralUnits(
 		if node == nil || !node.IsNamed() || node.HasError() && node.IsError() || node.IsMissing() {
 			return
 		}
-		if len(units) >= maxStructuralUnits {
+		if ctx.Err() != nil || embedded.exhausted || len(units) >= maxStructuralUnits {
 			return
 		}
 		kind := node.Type(lang)
@@ -105,6 +110,11 @@ func extractStructuralUnits(
 
 		// Handle embedded <script>/<style> in HTML and Vue with exact host-line mapping.
 		if (langName == "html" || langName == "vue") && (kind == "script_element" || kind == "style_element") {
+			if remaining == 0 {
+				embedded.exhausted = true
+				return
+			}
+			remaining--
 			emb := analyzeEmbeddedElement(ctx, lang, node, src, kind)
 			embedded.units = append(embedded.units, emb.units...)
 			embedded.calls = append(embedded.calls, emb.calls...)
@@ -333,14 +343,13 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 	baseRow := int(rawNode.StartPoint().Row)
 	baseCol := int(rawNode.StartPoint().Column)
 
-	var cache taggerCache
-	parsed := cache.tag(ctx, *entry, embSrc)
+	parsed := defaultTaggerCache.tagWithOptions(ctx, *entry, embSrc, NavigationFacts, false)
 	if parsed.failure != nil || parsed.noTagger {
 		return embeddedAnalysis{}
 	}
 
 	var out embeddedAnalysis
-	for _, u := range parsed.units {
+	for _, u := range parsed.facts.Units {
 		mapped := u
 		mapped.FirstLine += baseRow
 		mapped.LastLine += baseRow
@@ -351,7 +360,7 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 		mapped.EndByte += baseStartByte
 		out.units = append(out.units, mapped)
 	}
-	for _, c := range parsed.calls {
+	for _, c := range parsed.facts.Calls {
 		mapped := c
 		mapped.Line += baseRow
 		if mapped.StartRow == 0 {
@@ -366,7 +375,7 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 		mapped.EndByte += baseStartByte
 		out.calls = append(out.calls, mapped)
 	}
-	for _, f := range parsed.callables {
+	for _, f := range parsed.facts.Callables {
 		mapped := f
 		mapped.FirstLine += baseRow
 		mapped.LastLine += baseRow

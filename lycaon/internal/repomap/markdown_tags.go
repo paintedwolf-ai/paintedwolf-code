@@ -24,7 +24,7 @@ type mdHeading struct {
 }
 
 // Markdown headings use the same block grammar as rendered documents.
-func markdownTags(src []byte) tagParseResult {
+func markdownTags(src []byte, scope FactScope) tagParseResult {
 	lines := []int{0}
 	for i, b := range src {
 		if b == '\n' {
@@ -70,10 +70,13 @@ func markdownTags(src []byte) tagParseResult {
 			out.failure = &tsparse.Failure{Reason: "source_range", Language: "markdown", SourceBytes: len(src), Detail: "heading range lies outside the source"}
 			return ast.WalkStop, nil
 		}
-		out.tags = append(out.tags, gotreesitter.Tag{
+		out.facts.Tags = append(out.facts.Tags, gotreesitter.Tag{
 			Kind: "definition.section", Name: name,
 			Range: span, NameRange: nameRange,
 		})
+		if scope == DefinitionFacts {
+			return ast.WalkSkipChildren, nil
+		}
 		firstLine, headingEnd := InclusiveLineSpan(start, end, int(span.StartPoint.Row), int(span.EndPoint.Row), int(span.EndPoint.Column))
 		headings = append(headings, mdHeading{
 			parent:     heading.Parent(),
@@ -85,7 +88,12 @@ func markdownTags(src []byte) tagParseResult {
 		})
 		return ast.WalkSkipChildren, nil
 	})
-	if out.failure != nil || len(headings) == 0 {
+	if out.failure != nil {
+		return tagParseResult{failure: out.failure}
+	}
+	out.facts.Definitions = definitionSpans(out.facts.Tags)
+	out.facts.HasTagger = true
+	if len(headings) == 0 {
 		return out
 	}
 
@@ -121,7 +129,7 @@ func markdownTags(src []byte) tagParseResult {
 			if secEnd < len(lines) {
 				endByte = lines[secEnd]
 			}
-			out.units = append(out.units, StructuralUnit{
+			out.facts.Units = append(out.facts.Units, StructuralUnit{
 				Kind:      "section",
 				Name:      h.name,
 				NameLine:  h.firstLine,
@@ -133,7 +141,7 @@ func markdownTags(src []byte) tagParseResult {
 			})
 		}
 	}
-	out.units = normalizeStructuralUnits(out.units)
+	out.facts.Units = normalizeStructuralUnits(out.facts.Units)
 	return out
 }
 
