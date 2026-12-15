@@ -100,7 +100,7 @@ func TestEvaluateCoordinatorCloseoutGrounding_validatesSuppliedReferencesOnExemp
 	sess := &api.Session{ID: "parent-1", WorkspacePath: root}
 	history := []api.Message{{Role: api.MessageRoleUser, Content: "who wins?"}}
 	for _, tc := range []struct{ name, content, code string }{
-		{"absent path", "Observed [unseen.go:7].", guidance.InvestHandleNotObservedCode},
+		{"absent path", "Observed [src/unseen.go:7].", guidance.InvestHandleNotObservedCode},
 		{"fabricated handle", "No preference [read#9:1].", guidance.InvestHandleNotObservedCode},
 		{"fabricated path", `No preference [phantom.go:1 "x"].`, guidance.InvestHandleNotObservedCode},
 		{"unobserved link", "No preference, per [a page](https://example.test/x).", guidance.InvestURLNotObservedCode},

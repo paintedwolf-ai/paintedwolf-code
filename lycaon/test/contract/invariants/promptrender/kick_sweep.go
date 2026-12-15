@@ -389,7 +389,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 			Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "a.go", SourceTool: "command",
 		})
 		fresh["fixture_command_read"] = true
-		out = append(out, repair("unseen.go:7"), fresh)
+		out = append(out, repair("src/unseen.go:7"), fresh)
 		// An invalid report field can be the only rejected occurrence.
 		out = append(out, map[string]any{"document_citation_targets": []string{"Risks: a.go:9"}})
 	}
