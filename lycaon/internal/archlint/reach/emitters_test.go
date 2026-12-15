@@ -158,7 +158,7 @@ func TestCompatibilityOnlyFactsReachability(t *testing.T) {
     type: int
   - name: paintedwolf.discarded
     type: int
-  - name: paintedwolf.unused
+  - name: paintedwolf.unused_recovery_output
     type: int
   - name: paintedwolf.generated_only_active
     type: string
@@ -201,13 +201,14 @@ var (
 	NilCompute = NewFactKey[int]("paintedwolf.nil_compute")
 	NilReader = NewFactKey[int]("paintedwolf.nil_reader")
 	Discarded = NewFactKey[int]("paintedwolf.discarded")
-	Unused = NewFactKey[int]("paintedwolf.unused")
+	Unused = NewFactKey[int]("paintedwolf.unused_recovery_output")
 )
 `)
 	write("mod/facts/providers.go", `package facts
 
 type binding struct { name string; read func() int }
 func bindScalar[T ~int](k FactKey[T], read func() T) binding {
+	if read == nil { return binding{} }
 	return binding{k.Name, func() int { return int(read()) }}
 }
 func bindOptionalScalar[T ~int](k FactKey[T], read func() (T, bool)) binding {
@@ -231,7 +232,9 @@ type observer struct{}
 func (observer) PublishFact(k FactKey[int], n int) { println(k.Name, n) }
 func Run(out map[string]int) {
 	observer{}.PublishFact(Method, 0)
-	for _, b := range hostTypedDomainBindings { out[b.name] = b.read() }
+	for _, b := range hostTypedDomainBindings {
+		if b.read != nil { out[b.name] = b.read() }
+	}
 }
 func build(n int) []binding {
 	bindScalar(Discarded, func() int { return n })
@@ -313,7 +316,7 @@ func main() {
 		"unproduced-fact paintedwolf.nil_compute",
 		"unproduced-fact paintedwolf.nil_reader",
 		"unproduced-fact paintedwolf.truncated",
-		"unproduced-fact paintedwolf.unused",
+		"unproduced-fact paintedwolf.unused_recovery_output",
 	}
 	if len(keys) != len(want) {
 		t.Fatalf("findings = %q, want %q", keys, want)
