@@ -1788,8 +1788,13 @@ func TestDeclarationDirectoryAdmissionOrderingAndSiblingRevocation(t *testing.T)
 // Declaration summary warm-query and watcher-settlement tests.
 func waitCatalogComplete(t *testing.T, cat *Catalog, projectID string, root Root) {
 	t.Helper()
+	var last TreeStatus
 	testutil.WaitFor(t, "ready and complete declaration catalog", func() bool {
 		reader, status, err := cat.Trees.OpenIndex(t.Context(), projectID, root, 0)
+		if status != last {
+			t.Logf("warm catalog state: %+v", status)
+			last = status
+		}
 		testutil.FailErr(t, "open warm catalog", err)
 		if reader != nil {
 			testutil.FailErr(t, "close warm reader", reader.Close())
