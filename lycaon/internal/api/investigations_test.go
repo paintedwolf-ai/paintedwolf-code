@@ -364,7 +364,7 @@ func TestDatabaseWorkerRechecksParentAndAttemptBeforePublication(t *testing.T) {
 		}
 		entry := f.Entries()[0]
 		_, _, ro := f.Operand(entry.RootID(), entry.Label)
-		_, err := f.ReviewOperand(entry, projectpaths.DatabaseBudget{Memory: memory}, true)
+		_, err = f.ReviewOperand(entry, projectpaths.DatabaseBudget{Memory: memory}, true)
 		if ro == write || (err == nil) != write {
 			t.Fatalf("want write %v, read-only=%v, admission=%v", write, ro, err)
 		}
