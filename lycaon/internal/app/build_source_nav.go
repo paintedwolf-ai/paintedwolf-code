@@ -163,7 +163,7 @@ type workspaceManifestProvider struct {
 // A publication timeout has no usable binding to perform this check for us.
 func (p workspaceManifestProvider) AllowReachSummary(ctx context.Context, manifest navcapture.CaptureManifest) bool {
 	meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
-	if ctx.Err() != nil || meta.SessionID == "" || meta.ProjectID == "" || manifest.ScopeID != meta.ProjectID || manifest.ViewID != "primary" || manifest.RootID == "" || manifest.RootPath == "" {
+	if ctx.Err() != nil || meta.SessionID == "" || manifest.BindingSession != meta.SessionID || meta.ProjectID == "" || manifest.ScopeID != meta.ProjectID || manifest.ViewID != "primary" || manifest.RootID == "" || manifest.RootPath == "" {
 		return false
 	}
 	ok, err := p.authorizeReach(ctx, outputviews.View{SessionID: meta.SessionID, ProjectID: meta.ProjectID, OccurrenceKey: reachAuthority(manifest.RootID, manifest.RootPath)})
@@ -188,7 +188,7 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 		return navcapture.CaptureManifest{}, false
 	}
 	// Enforce strict session/project binding and reject worker child sessions.
-	if sess.IsWorkerChild() || strings.TrimSpace(sess.ProjectID) != meta.ProjectID {
+	if sess.ID != meta.SessionID || sess.IsWorkerChild() || strings.TrimSpace(sess.ProjectID) != meta.ProjectID {
 		return navcapture.CaptureManifest{}, false
 	}
 	// Never represent an overlay/branch view with unrelated live workspace bytes.
@@ -225,9 +225,16 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 		return navcapture.CaptureManifest{}, false
 	}
 
-	manifest := reachManifest(ctx, meta.ProjectID, targetRoot, snap)
+	// Pin the requesting session on both the initial snapshot and its
+	// awaited generation. A waiter can have a different delivery context.
+	sessionID, projectID := meta.SessionID, meta.ProjectID
+	bind := func(ctx context.Context, snapshot sourcecatalog.Snapshot) navcapture.CaptureManifest {
+		m := reachManifest(ctx, projectID, targetRoot, snapshot)
+		m.BindingSession = sessionID
+		return m
+	}
+	manifest := bind(ctx, snap)
 	if snap.State == sourcecatalog.StateWarming {
-		projectID := meta.ProjectID
 		manifest.AwaitFirst = func(wait context.Context) (navcapture.CaptureManifest, bool) {
 			ready, ok := snap.AwaitFirst(wait)
 			if !ok || ready.Epochs[targetRoot.ID] != epoch || !repochange.EpochCurrent(targetRoot.Path, epoch) {
@@ -240,7 +247,7 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID,
 					return navcapture.CaptureManifest{}, false
 				}
 			}
-			return reachManifest(wait, projectID, targetRoot, ready), wait.Err() == nil
+			return bind(wait, ready), wait.Err() == nil
 		}
 	}
 	return manifest, ctx.Err() == nil
