@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 )
@@ -56,7 +57,7 @@ var parserWrapperKinds = map[string]bool{
 }
 
 type embeddedAnalysis struct {
-	exhausted bool
+	failure   *tsparse.Failure
 	units     []StructuralUnit
 	calls     []CallReference
 	callables []CallableFact
@@ -98,7 +99,7 @@ func extractStructuralUnits(
 		if node == nil || !node.IsNamed() || node.HasError() && node.IsError() || node.IsMissing() {
 			return
 		}
-		if ctx.Err() != nil || embedded.exhausted || len(units) >= maxStructuralUnits {
+		if ctx.Err() != nil || embedded.failure != nil || len(units) >= maxStructuralUnits {
 			return
 		}
 		kind := node.Type(lang)
@@ -110,12 +111,11 @@ func extractStructuralUnits(
 
 		// Handle embedded <script>/<style> in HTML and Vue with exact host-line mapping.
 		if (langName == "html" || langName == "vue") && (kind == "script_element" || kind == "style_element") {
-			if remaining == 0 {
-				embedded.exhausted = true
+			emb := analyzeEmbeddedElement(ctx, lang, node, src, kind, &remaining)
+			if emb.failure != nil {
+				embedded.failure = emb.failure
 				return
 			}
-			remaining--
-			emb := analyzeEmbeddedElement(ctx, lang, node, src, kind)
 			embedded.units = append(embedded.units, emb.units...)
 			embedded.calls = append(embedded.calls, emb.calls...)
 			embedded.callables = append(embedded.callables, emb.callables...)
@@ -302,7 +302,7 @@ func normalizeStructuralUnits(units []StructuralUnit) []StructuralUnit {
 	return out
 }
 
-func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language, elem *gotreesitter.Node, src []byte, elemKind string) embeddedAnalysis {
+func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language, elem *gotreesitter.Node, src []byte, elemKind string, remaining *int) embeddedAnalysis {
 	var rawNode *gotreesitter.Node
 	embLangName := "javascript"
 	if elemKind == "style_element" {
@@ -337,15 +337,22 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 		return embeddedAnalysis{}
 	}
 	entry := grammars.DetectLanguageByName(embLangName)
+	if *remaining == 0 {
+		return embeddedAnalysis{failure: &tsparse.Failure{Reason: string(gotreesitter.ParseStopIterationLimit), Language: hostLang.Name, SourceBytes: len(src), Detail: "embedded analysis limit", ResourceLimit: maxEmbeddedElements, ResourceUnit: "embedded regions"}}
+	}
+	*remaining--
 	if entry == nil || entry.Language() == nil {
-		return embeddedAnalysis{}
+		return unavailableRegion(embLangName, len(embSrc))
 	}
 	baseRow := int(rawNode.StartPoint().Row)
 	baseCol := int(rawNode.StartPoint().Column)
 
 	parsed := defaultTaggerCache.tagWithOptions(ctx, *entry, embSrc, NavigationFacts, false)
-	if parsed.failure != nil || parsed.noTagger {
-		return embeddedAnalysis{}
+	if parsed.failure != nil {
+		return embeddedAnalysis{failure: parsed.failure}
+	}
+	if parsed.noTagger {
+		return unavailableRegion(embLangName, len(embSrc))
 	}
 
 	var out embeddedAnalysis
@@ -387,4 +394,8 @@ func analyzeEmbeddedElement(ctx context.Context, hostLang *gotreesitter.Language
 		out.callables = append(out.callables, mapped)
 	}
 	return out
+}
+
+func unavailableRegion(lang string, size int) embeddedAnalysis {
+	return embeddedAnalysis{failure: &tsparse.Failure{Reason: "tagger_configuration", Language: lang, SourceBytes: size, Detail: "embedded language analysis unavailable"}}
 }
