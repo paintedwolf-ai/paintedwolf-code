@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostfact"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -90,16 +91,11 @@ type ReaderFactSource struct {
 	Description string
 }
 
-// Reader role vocabulary for conditional Reader applicability.
+// Reader role vocabulary shared with OAR bindings.
 const (
-	ReaderRoleCoordinator = "coordinator"
-	ReaderRoleWorker      = "worker"
+	ReaderRoleCoordinator = hostfact.RoleCoordinator
+	ReaderRoleWorker      = hostfact.RoleWorker
 )
-
-var validReaderRoles = map[string]bool{
-	ReaderRoleCoordinator: true,
-	ReaderRoleWorker:      true,
-}
 
 // ReaderApplicability specifies which Reader roles a binding applies to.
 type ReaderApplicability struct {
@@ -120,20 +116,11 @@ var validReaderCapturePoints = map[ReaderCapturePoint]bool{
 	ReaderCaptureCatalogProjection: true,
 }
 
-// ReaderAbsenceSemantics specifies how an absent Reader observation behaves.
-type ReaderAbsenceSemantics string
-
 const (
-	ReaderAbsenceZeroDefault          ReaderAbsenceSemantics = "zero_default"
-	ReaderAbsenceExplicitZeroDistinct ReaderAbsenceSemantics = "explicit_zero_distinct"
-	ReaderAbsenceRequired             ReaderAbsenceSemantics = "required"
+	ReaderAbsenceZeroDefault          = hostfact.AbsenceZeroDefault
+	ReaderAbsenceExplicitZeroDistinct = hostfact.AbsenceExplicitZeroDistinct
+	ReaderAbsenceRequired             = hostfact.AbsenceRequired
 )
-
-var validReaderAbsenceSemantics = map[ReaderAbsenceSemantics]bool{
-	ReaderAbsenceZeroDefault:          true,
-	ReaderAbsenceExplicitZeroDistinct: true,
-	ReaderAbsenceRequired:             true,
-}
 
 // ReaderFactAuthority ranks write precedence for Reader bindings.
 type ReaderFactAuthority int
@@ -179,7 +166,7 @@ type ReaderBindingRegistration struct {
 	Source        ReaderFactSource
 	Applicability ReaderApplicability
 	Capture       ReaderCapturePoint
-	Absence       ReaderAbsenceSemantics
+	Absence       hostfact.AbsenceSemantics
 	Authority     ReaderFactAuthority
 }
 
@@ -189,7 +176,7 @@ func NewReaderScalarBinding[T any](
 	source ReaderFactSource,
 	applicability ReaderApplicability,
 	capture ReaderCapturePoint,
-	absence ReaderAbsenceSemantics,
+	absence hostfact.AbsenceSemantics,
 	authority ReaderFactAuthority,
 ) ReaderBindingRegistration {
 	return ReaderBindingRegistration{
@@ -210,7 +197,7 @@ func NewReaderFamilyBinding[T any](
 	source ReaderFactSource,
 	applicability ReaderApplicability,
 	capture ReaderCapturePoint,
-	absence ReaderAbsenceSemantics,
+	absence hostfact.AbsenceSemantics,
 	authority ReaderFactAuthority,
 ) ReaderBindingRegistration {
 	return ReaderBindingRegistration{
@@ -320,7 +307,7 @@ func (s *ReaderBindingSet) validateRegistration(raw ReaderBindingRegistration) (
 	if !validReaderCapturePoints[reg.Capture] {
 		return ReaderBindingRegistration{}, fmt.Errorf("reader binding %s: invalid capture point %q", reg.Name, reg.Capture)
 	}
-	if !validReaderAbsenceSemantics[reg.Absence] {
+	if !reg.Absence.Valid() {
 		return ReaderBindingRegistration{}, fmt.Errorf("reader binding %s: invalid absence semantics %q", reg.Name, reg.Absence)
 	}
 	if !reg.Authority.valid() {
@@ -372,7 +359,7 @@ func normalizeReaderRoles(name string, app ReaderApplicability) ([]string, error
 	out := make([]string, 0, len(app.Roles))
 	for _, raw := range app.Roles {
 		role := strings.TrimSpace(raw)
-		if !validReaderRoles[role] {
+		if !hostfact.ValidRole(role) {
 			return nil, fmt.Errorf("reader binding %s: invalid reader role %q", name, raw)
 		}
 		if !seen[role] {
@@ -462,7 +449,7 @@ func checkReaderRolesCovered(kind ReaderBindingKind, name string, regs []ReaderB
 			covered[role] = true
 		}
 	}
-	for _, role := range []string{ReaderRoleCoordinator, ReaderRoleWorker} {
+	for _, role := range hostfact.AllRoles() {
 		if !covered[role] {
 			return fmt.Errorf("reader binding assembly: %s %q has uncovered role %q", kind, name, role)
 		}
@@ -504,7 +491,7 @@ func (s *ReaderBindingSet) NewPublisher(role string) (*ReaderPublisher, error) {
 		return nil, fmt.Errorf("reader publisher: nil binding set")
 	}
 	role = strings.TrimSpace(role)
-	if !validReaderRoles[role] {
+	if !hostfact.ValidRole(role) {
 		return nil, fmt.Errorf("reader publisher: invalid role %q", role)
 	}
 	return &ReaderPublisher{
@@ -579,7 +566,7 @@ func (p *ReaderPublisher) publishScalarValue(name string, value any, sourceSymbo
 			return fmt.Errorf("reader binding %s: conflicting %s writes from %s and %s", name, reg.Authority, p.scalarSource[name], reg.Source.Symbol)
 		}
 	}
-	p.scalars[name] = cloneReaderValue(value)
+	p.scalars[name] = hostfact.CloneValue(value)
 	p.scalarPresent[name] = true
 	p.scalarAuth[name] = reg.Authority
 	p.scalarSource[name] = reg.Source.Symbol
@@ -619,7 +606,7 @@ func (p *ReaderPublisher) publishFamilyMemberValue(pattern, member string, value
 				pattern, member, reg.Authority, p.familySource[pattern][member], reg.Source.Symbol)
 		}
 	}
-	p.families[pattern][member] = cloneReaderValue(value)
+	p.families[pattern][member] = hostfact.CloneValue(value)
 	p.familyAuth[pattern][member] = reg.Authority
 	p.familySource[pattern][member] = reg.Source.Symbol
 	return nil
@@ -685,11 +672,11 @@ func (p *ReaderPublisher) ApplyTo(out map[string]any) {
 			existing, _ := out[root].(map[string]any)
 			nested := make(map[string]any, len(existing)+1)
 			maps.Copy(nested, existing)
-			nested[sub] = cloneReaderValue(val)
+			nested[sub] = hostfact.CloneValue(val)
 			out[root] = nested
 			continue
 		}
-		out[name] = cloneReaderValue(val)
+		out[name] = hostfact.CloneValue(val)
 	}
 	for pat, members := range p.families {
 		spec := p.set.familyByPat[pat]
@@ -698,7 +685,7 @@ func (p *ReaderPublisher) ApplyTo(out map[string]any) {
 			continue
 		}
 		for k, v := range members {
-			out[spec.Prefix+k] = cloneReaderValue(v)
+			out[spec.Prefix+k] = hostfact.CloneValue(v)
 		}
 	}
 }
@@ -720,7 +707,7 @@ func projectNestedFamilyMap(typ string, members map[string]any) any {
 	default:
 		nested := make(map[string]any, len(members))
 		for k, v := range members {
-			nested[k] = cloneReaderValue(v)
+			nested[k] = hostfact.CloneValue(v)
 		}
 		return nested
 	}
@@ -752,28 +739,5 @@ func matchesReaderType(typ string, value any) bool {
 		return ok
 	default:
 		return false
-	}
-}
-
-func cloneReaderValue(value any) any {
-	switch v := value.(type) {
-	case []string:
-		if v == nil {
-			return []string(nil)
-		}
-		out := make([]string, len(v))
-		copy(out, v)
-		return out
-	case []map[string]any:
-		if v == nil {
-			return []map[string]any(nil)
-		}
-		out := make([]map[string]any, len(v))
-		for i, item := range v {
-			out[i] = maps.Clone(item)
-		}
-		return out
-	default:
-		return value
 	}
 }

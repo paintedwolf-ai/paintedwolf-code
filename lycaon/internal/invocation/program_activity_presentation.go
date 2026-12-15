@@ -34,10 +34,7 @@ func ruleOf(entry nativemanifest.ActivityEntry) activityRule {
 	}
 }
 
-const (
-	backgroundOperation    = "program &"
-	programConstructPrefix = "program "
-)
+var backgroundOperation = toolcontract.ProgramConstructOperation(toolcontract.ConstructBackground)
 
 // activityDeclarations are the activity entries the command language catalog
 // declares per command and native-operations.yaml per operation, with the
@@ -101,7 +98,7 @@ func activityPresentationWith(declared activityDeclarations, input activityInput
 	switch {
 	case input.operation == backgroundOperation:
 		return ruleOf(defaults[nativemanifest.ActivityDefaultBackgroundJob])
-	case strings.HasPrefix(input.operation, programConstructPrefix):
+	case toolcontract.IsProgramConstructOperation(input.operation):
 		return ruleOf(defaults[nativemanifest.ActivityDefaultConstruct])
 	}
 	receipt := input.receipt
