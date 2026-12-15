@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -122,80 +121,23 @@ func (f *askBarrierFixture) setAskMode(ask bool) {
 	f.mu.Unlock()
 }
 
+// pageOutput exercises the lower-level CommandOutputTool reader directly inside
+// package command_test (which cannot import internal/tools/native); equivalent
+// production recall(job.output) registry, cursor: 0, and withheld-view controls
+// live in test/wiring/commands/ask_background_recall_wiring_test.go.
 func (f *askBarrierFixture) pageOutput(t *testing.T, handle string, cursor float64) (string, string, bool) {
 	t.Helper()
-	svc := recall.NewService(f.Database, f.Dir)
-	reader := (&command.CommandOutputTool{Registry: f.Background}).Run
-	var activeCtx tools.ToolContext
-	testutil.FailErr(t, "bind job.output", svc.RecordRegistry().BindHandler("job.output", func(ctx context.Context, _ recall.Caller, params map[string]any) (*recall.RecordResult, error) {
-		raw, err := reader(ctx, params, activeCtx)
-		if err != nil {
-			return nil, err
-		}
-		var data any
-		if err := json.Unmarshal([]byte(raw), &data); err != nil {
-			data = map[string]any{"raw": raw}
-		}
-		return &recall.RecordResult{View: "job.output", Status: "ok", Data: data}, nil
-	}))
-	svc.SetRecordAuthorizer(func(_ context.Context, caller recall.Caller, view string) error {
-		if view != "job.output" || caller.SessionID != f.Session {
-			return &recall.ErrRecordForbidden{View: view, Reason: "not authorized for ask fixture"}
-		}
-		return nil
-	})
-	svc.SetRecordOperationGate(func(_ context.Context, caller recall.Caller, view, op string, _ map[string]any) error {
-		if view != "job.output" || op != "command_output" || caller.SessionID != f.Session {
-			return fmt.Errorf("unexpected recall gate call: session=%q view=%q op=%q", caller.SessionID, view, op)
-		}
-		return nil
-	})
-
-	args := map[string]any{
-		"record": map[string]any{
-			"view": "job.output",
-			"params": map[string]any{
-				"handle": handle,
-				"cursor": int64(cursor),
-			},
-		},
-	}
-	raw, err := f.Invoke(t, t.Context(), "recall", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
-		tc.Turn.TurnOfferedToolNames = []string{"recall"}
-		tc.Turn.RecallViewGrants = map[string]bool{"job.output": true}
-		tc.Turn.TurnRootCount = 1
-		tc.Turn.TurnRootCountKnown = true
-		activeCtx = tc
-		recReq, err := recall.ParseAndValidateRecordArgs(callArgs)
-		if err != nil {
-			return "", err
-		}
-		res, err := svc.Answer(ctx, recall.Request{
-			Record: recReq,
-			Caller: recall.Caller{SessionID: tc.Session.ID, ProjectID: tc.Session.ProjectID},
-		})
-		if err != nil {
-			return "", err
-		}
-		encoded, err := json.Marshal(res)
-		if err != nil {
-			return "", err
-		}
-		return string(encoded), nil
-	})
-	testutil.FailErr(t, "run recall job.output", err)
-	var env recall.Result
-	testutil.FailErr(t, "decode recall envelope", json.Unmarshal([]byte(raw), &env))
-	if env.Record == nil || env.Record.View != "job.output" {
-		t.Fatalf("recall record = %+v, want view job.output", env.Record)
-	}
-	payloadBytes, err := json.Marshal(env.Record.Data)
-	testutil.FailErr(t, "marshal record data", err)
+	tool := &command.CommandOutputTool{Registry: f.Background}
+	raw, err := f.Invoke(t, t.Context(), "command_output", map[string]any{
+		"handle": handle,
+		"cursor": cursor,
+	}, tool.Run)
+	testutil.FailErr(t, "run command output reader", err)
 	var decoded struct {
 		Chunks  []bgprocess.OutputChunk `json:"chunks"`
 		Running bool                    `json:"running"`
 	}
-	testutil.FailErr(t, "decode job.output record data", json.Unmarshal(payloadBytes, &decoded))
+	testutil.FailErr(t, "decode command output", json.Unmarshal([]byte(raw), &decoded))
 	var stdout, stderr strings.Builder
 	for _, chunk := range decoded.Chunks {
 		if chunk.Stream == "stderr" {

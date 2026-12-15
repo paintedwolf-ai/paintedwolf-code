@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -9,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 )
 
 func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscriptions, store *awaitstore.Store) error {
@@ -74,9 +76,18 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 					return err
 				}
 				for _, id := range sessionIDs {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
 					dir, err := b.programOutputDirectory(ctx, id)
-					if err != nil || dir == "" {
+					if errors.Is(err, sessionstore.ErrSessionNotFound) {
 						continue
+					}
+					if err != nil {
+						return fmt.Errorf("live output views recovery for session %q: %w", id, err)
+					}
+					if dir == "" {
+						return fmt.Errorf("live output views recovery for session %q: empty output directory", id)
 					}
 					if err := outputViews.RecoverInterruptedLiveViews(ctx, id, dir); err != nil {
 						return err
@@ -147,12 +158,18 @@ func (b *serveBuilder) listSessionIDs(ctx context.Context) ([]string, error) {
 }
 
 func (b *serveBuilder) programOutputDirectory(ctx context.Context, sessionID string) (string, error) {
+	if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
+		return "", fmt.Errorf("session store unavailable")
+	}
 	sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
 	if err != nil {
 		return "", err
 	}
 	if sess == nil || sess.ID != sessionID {
-		return "", fmt.Errorf("command output session %q is unavailable", sessionID)
+		return "", fmt.Errorf("command output session %q: %w", sessionID, sessionstore.ErrSessionNotFound)
+	}
+	if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Runner == nil || b.sessions.Manager.Runner.Execution == nil {
+		return "", fmt.Errorf("session execution manager unavailable")
 	}
 	directories, err := b.sessions.Manager.Runner.Execution.SessionDirectories(ctx, sess)
 	if err != nil {
