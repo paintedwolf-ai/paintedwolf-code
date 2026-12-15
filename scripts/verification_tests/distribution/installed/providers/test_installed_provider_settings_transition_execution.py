@@ -59,7 +59,9 @@ class ProviderSettingsTransitionTests(unittest.TestCase):
         def partial():
             yield back
             raise adapter.CaseUnavailable('incomplete')
-        for scans in ((partial(),), ([back, back, rename],), ([back], [rename])):
+        add = button('Add AI provider')
+        for scans in ((partial(),), ([back, back, rename],), ([back], [rename]),
+                      ([back, rename], [add]), ([back, rename, add],)):
             ui.windows.return_value = [({}, object()) for _ in scans]
             ui.descendants.side_effect = scans
             self.assertEqual(adapter._visible_controls(ui, 1, provider_route=True), ({}, {}))
@@ -67,6 +69,19 @@ class ProviderSettingsTransitionTests(unittest.TestCase):
         ui.descendants.side_effect = [[back, rename]]
         self.assertEqual(adapter._visible_controls(ui, 1, provider_route=True)[0],
                          {'AI providers':back, 'Rename display name':rename})
+
+    def test_incomplete_navigation_cannot_fall_through_to_an_unrelated_add_button(self):
+        ui = object.__new__(adapter.DesktopUI)
+        ui.app = SimpleNamespace(process=MagicMock(), observations={})
+        ui.app.process.poll.side_effect = [None, 1]
+        ui.api = SimpleNamespace()
+        ui.click = MagicMock()
+        with patch.object(adapter, 'dismiss_first_run_gate', return_value=[]), \
+                patch.object(adapter, '_visible_controls', side_effect=[({}, {}), ({'Add AI provider': 1}, {})]), \
+                patch.object(adapter.time, 'sleep'):
+            with self.assertRaises(adapter.CaseUnavailable):
+                adapter._open_provider_form(ui)
+        ui.click.assert_not_called()
 
     def test_an_expanded_fold_is_not_closed_while_the_section_is_rendering(self):
         screens = [['Settings'], ['Settings'], ['Settings', 'AI providers'], ['Add AI provider']]
