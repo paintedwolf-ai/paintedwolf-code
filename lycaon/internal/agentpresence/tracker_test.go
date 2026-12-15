@@ -201,6 +201,28 @@ func deliver(t *testing.T, tracker *Tracker, topic api.EventTopic, payload any) 
 }
 
 func TestWorkerDraftsProgressAndSettle(t *testing.T) {
+	selected := 0
+	for _, landing := range api.WorkerMergeStatusInFlightValues() {
+		// Pending is the ready edge before the first attempt.
+		if landing == api.WorkerMergeStatusPending {
+			continue
+		}
+		for _, end := range api.AllWorkerMergeStatusValues() {
+			if end.IsInFlight() {
+				continue
+			}
+			selected++
+			t.Run(string(landing)+"/"+string(end), func(t *testing.T) {
+				verifyWorkerDraftLifecycle(t, landing, end)
+			})
+		}
+	}
+	if selected == 0 {
+		t.Fatal("no landing and settlement transitions selected")
+	}
+}
+
+func verifyWorkerDraftLifecycle(t *testing.T, landing, end api.WorkerMergeStatus) {
 	tracker, _, rec := newFixture()
 	ctx := t.Context()
 	a := Target{RootID: "root", Path: "a.go"}
@@ -239,14 +261,26 @@ func TestWorkerDraftsProgressAndSettle(t *testing.T) {
 	if len(draft) != 1 || draft[0].State != api.AgentWorkerDraftStateReady || draft[0].Extent != api.AgentPresenceExtentRange || *draft[0].Insertions != 4 || draft[0].DocumentID != "doc-a" {
 		t.Fatalf("ready draft = %+v", draft)
 	}
-	deliver(t, tracker, api.EventTopicWorker, api.WorkerEvent{WorkerID: "job-1", ParentSessionID: "chat", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusApplying})
-	if got := state(); got != api.AgentWorkerDraftStateLanding {
-		t.Fatalf("while applying state = %s", got)
+	advance := func(phase api.WorkerMergeStatus) {
+		t.Helper()
+		deliver(t, tracker, api.EventTopicWorker, api.WorkerEvent{WorkerID: "job-1", ParentSessionID: "chat", Status: api.WorkerStatusComplete, MergeStatus: phase})
 	}
-	deliver(t, tracker, api.EventTopicWorker, api.WorkerEvent{WorkerID: "job-1", ParentSessionID: "chat", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusMerged})
+	advance("future")
+	if got := state(); got != api.AgentWorkerDraftStateReady {
+		t.Fatalf("unknown phase changed ready draft to %s", got)
+	}
+	advance(landing)
+	if got := state(); got != api.AgentWorkerDraftStateLanding {
+		t.Fatalf("while %s state = %s", landing, got)
+	}
+	advance("future")
+	if got := state(); got != api.AgentWorkerDraftStateLanding {
+		t.Fatalf("unknown phase changed landing draft to %s", got)
+	}
+	advance(end)
 	tracker.Settle()
 	if len(snapshot(tracker).Sessions) != 0 {
-		t.Fatal("merged job left presence")
+		t.Fatalf("job settled as %s left presence", end)
 	}
 }
 

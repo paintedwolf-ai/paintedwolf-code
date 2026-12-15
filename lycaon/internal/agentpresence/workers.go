@@ -103,14 +103,16 @@ func (t *Tracker) workerEvent(ctx context.Context, ev api.WorkerEvent) {
 			return
 		}
 		t.workerReady(ctx, chat, job, files)
-	case api.WorkerMergeStatusApplying:
+	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
 		t.workerLanding(ctx, chat, job)
 	case api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted, api.WorkerMergeStatusOrphaned:
 		t.workerSettled(ctx, chat, job)
-	default:
-		if ev.MergeStatus == "" && (ev.Status == api.WorkerStatusFailed || ev.Status == api.WorkerStatusCanceled) {
+	case "":
+		if ev.Status == api.WorkerStatusFailed || ev.Status == api.WorkerStatusCanceled {
 			t.workerSettled(ctx, chat, job)
 		}
+	default:
+		return
 	}
 }
 
