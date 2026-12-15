@@ -89,7 +89,7 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 	testutil.FailErr(t, "reader", err)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
-	prompt := func() string {
+	renderPrompt := func() string {
 		rows, _, _, _ := svc.PromptRootRows(ctx, sess)
 		rows = svc.ProjectDatabases(ctx, sess.ID, "fixture", rows)
 		projected := prompts.DatabaseClaims(reader, rows)
@@ -98,8 +98,9 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 		}
 		text, err := engine.Render(ctx, "partials/workspace-roots.md", map[string]any{"root_count": len(rows), "workspace_roots": projected})
 		testutil.FailErr(t, "workspace prompt", err)
-		return databasePythonHeader(t, text)
+		return text
 	}
+	prompt := func() string { return databasePythonHeader(t, renderPrompt()) }
 	execute := func(t *testing.T, args map[string]any) portablepython.ToolResponse {
 		t.Helper()
 		raw, err := f.Invoke(t, ctx, "python", args, runner.Run)
@@ -115,6 +116,14 @@ func pythonRegistryProbe(t *testing.T, f *programtest.Fixture, svc *sessionscope
 	pointer := prompt()
 	if pointer == "" {
 		t.Fatal("no verified Python pointer")
+	}
+	lesson := databaseBlocks(t, renderPrompt())["python"]
+	if len(lesson) != 1 {
+		t.Fatal("expected one managed Python lesson")
+	}
+	demonstrated := run(map[string]any{"code": lesson[0]})
+	if demonstrated.Workspace.Rows != 1 || demonstrated.Workspace.Partial != 0 || demonstrated.Workspace.Refused != 0 || demonstrated.Stdout != "(1,)\n" {
+		t.Fatalf("standing example did not count exactly the fixture source: %+v", demonstrated)
 	}
 	t.Run("reference-guest", func(t *testing.T) {
 		verifyCallerGuest(t, reader, pointer, func(args map[string]any) portablepython.ToolResponse { return execute(t, args) })
