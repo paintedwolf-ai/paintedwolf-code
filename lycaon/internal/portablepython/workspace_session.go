@@ -115,8 +115,7 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 
 func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
 	var out workspaceReply
-	switch q.Action {
-	case "connect":
+	if q.Action == "connect" {
 		if s.reader != nil {
 			return out, nil, errWorkspace
 		}
