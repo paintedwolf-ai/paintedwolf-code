@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -226,11 +227,18 @@ func TestPrepProgressMonitorIntermittentProgressAndShorterDeadline(t *testing.T)
 		t.Fatalf("progressing attempt was canceled: %v", context.Cause(monCtx))
 	}
 
-	// Shorter existing parent deadline must be respected.
-	shortCtx, shortCancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer shortCancel()
-	monShortCtx, monShort := BeginPrepProgressMonitorWithClock(shortCtx, "turn_preparation", PhaseClock{})
+	// Shorter existing parent deadline must be respected without real-time waits.
+	shortClock := newFakePrepClock(time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC))
+	shortCtx := newControllableDeadlineContext(t.Context(), shortClock.now.Add(20*time.Millisecond))
+	monShortCtx, monShort := BeginPrepProgressMonitorWithClock(shortCtx, "turn_preparation", shortClock.PhaseClock())
 	defer monShort.Stop()
+	shortClock.waitArmed(t)
+	select {
+	case <-monShortCtx.Done():
+		t.Fatalf("monitor canceled before parent deadline expired: %v", monShortCtx.Err())
+	default:
+	}
+	shortCtx.expire()
 	select {
 	case <-monShortCtx.Done():
 	case <-time.After(2 * time.Second):
@@ -239,6 +247,38 @@ func TestPrepProgressMonitorIntermittentProgressAndShorterDeadline(t *testing.T)
 	if !errors.Is(monShortCtx.Err(), context.DeadlineExceeded) {
 		t.Fatalf("got err %v, want DeadlineExceeded", monShortCtx.Err())
 	}
+}
+
+type controllableDeadlineContext struct {
+	context.Context
+	deadline time.Time
+	done     chan struct{}
+	once     sync.Once
+	err      atomic.Value
+}
+
+func newControllableDeadlineContext(parent context.Context, deadline time.Time) *controllableDeadlineContext {
+	return &controllableDeadlineContext{
+		Context:  parent,
+		deadline: deadline,
+		done:     make(chan struct{}),
+	}
+}
+
+func (c *controllableDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c *controllableDeadlineContext) Done() <-chan struct{}       { return c.done }
+func (c *controllableDeadlineContext) Err() error {
+	if v := c.err.Load(); v != nil {
+		return v.(error)
+	}
+	return c.Context.Err()
+}
+
+func (c *controllableDeadlineContext) expire() {
+	c.once.Do(func() {
+		c.err.Store(context.DeadlineExceeded)
+		close(c.done)
+	})
 }
 
 func TestPrepProgressMonitorNestedStackUtilityIsolationAndSlowObserver(t *testing.T) {
