@@ -823,12 +823,7 @@ func (w *worktreeWatcher) handleCredentialBoundaryEvent(ctx context.Context, ev 
 		w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, changes, SourceWatcher)
 		return
 	}
-	changes := []WorktreeChange{{Path: relSlash, Kind: classifyWatcherChange(ev.Op, isDir, statErr)}}
-	if w.cred.debounce == processWatchers().credDebounce {
-		NotifyCredentialChangesDebouncedWithCause(ctx, w.root, changes, SourceWatcher, CauseWatcherEvent)
-		return
-	}
-	w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, changes, SourceWatcher)
+	w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: relSlash, Kind: classifyWatcherChange(ev.Op, isDir, statErr)}}, SourceWatcher)
 }
 
 // adoptCredentialTree installs credential-consumer watches on a newly created

@@ -242,11 +242,6 @@ func NotifyWorktreeChangesDebouncedWithCause(ctx context.Context, dir string, ch
 	return processWatchers().debounce.NotifyWorktreeChangesWithCause(ctx, dir, changes, source, cause)
 }
 
-// NotifyCredentialChangesDebouncedWithCause merges structured credential-stream path changes with an explicit diagnostic cause.
-func NotifyCredentialChangesDebouncedWithCause(ctx context.Context, dir string, changes []WorktreeChange, source Source, cause ProducerCause) <-chan struct{} {
-	return processWatchers().credDebounce.NotifyWorktreeChangesWithCause(ctx, dir, changes, source, cause)
-}
-
 // NotifyWorktree schedules a coalesced WorktreeChanged for dir.
 func (d *debouncer) NotifyWorktree(ctx context.Context, dir string, paths []string, source Source) {
 	changes := make([]WorktreeChange, 0, len(paths))
