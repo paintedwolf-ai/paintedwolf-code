@@ -1,0 +1,347 @@
+package graph
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+)
+
+type lease struct {
+	id         Identity
+	data       map[string]string
+	revoked    atomic.Bool
+	reads      atomic.Int64
+	incomplete bool
+}
+
+func fixture(files map[string]string) *lease {
+	return &lease{id: Identity{RootID: "root", SnapshotID: "one", Label: "Draft", Visibility: "owner"}, data: files}
+}
+func (l *lease) Identity() Identity { return l.id }
+func (l *lease) Files(context.Context) ([]File, error) {
+	var files []File
+	for path, src := range l.data {
+		files = append(files, File{Path: path, Lang: "python", Size: int64(len(src)), Digest: fmt.Sprintf("%x", sha256.Sum256([]byte(src)))})
+	}
+	if l.incomplete {
+		return files, ErrInventoryPartial
+	}
+	return files, nil
+}
+func (l *lease) Read(ctx context.Context, f File) ([]byte, error) {
+	l.reads.Add(1)
+	return []byte(l.data[f.Path]), l.Validate(ctx)
+}
+func (l *lease) Validate(context.Context) error {
+	if l.revoked.Load() {
+		return ErrRevoked
+	}
+	return nil
+}
+
+type countedParser struct {
+	gate  chan struct{}
+	calls atomic.Int64
+}
+
+func (*countedParser) Version() string { return "test" }
+func (p *countedParser) Parse(ctx context.Context, _ File, b []byte) (Syntax, error) {
+	p.calls.Add(1)
+	if p.gate != nil {
+		select {
+		case <-ctx.Done():
+			return Syntax{}, ctx.Err()
+		case <-p.gate:
+		}
+	}
+	return Syntax{Nodes: []Node{{Kind: "module", Line: 1, Column: 1, End: len(b), Parent: -1}}}, nil
+}
+
+func TestScopeCacheReusesBytesAcrossRevisionsOnlyWithinAuthority(t *testing.T) {
+	c := NewCacheWithBudget(nil)
+	p := &countedParser{}
+	v := fixture(map[string]string{"a.py": "one"})
+	load := func() {
+		t.Helper()
+		files, _ := v.Files(t.Context())
+		k := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
+		got, err := c.get(t.Context(), k, p, v, c.memory.external)
+		if got != nil {
+			defer c.unpin(got)
+		}
+		if err != nil || got.data.text != v.data["a.py"] {
+			t.Fatalf("wrong source: %v, %+v", err, got)
+		}
+	}
+	load()
+	v.id.SnapshotID = "two"
+	load()
+	if v.reads.Load() != 1 || p.calls.Load() != 1 {
+		t.Fatalf("warm parse: %+v", c.Stats())
+	}
+	v.data["a.py"] = "two"
+	load()
+	v.id.Visibility = "worker"
+	load()
+	v.id.RootID = "other"
+	load()
+	c.Revoke("other")
+	v.id.RootID = "another"
+	load()
+	if p.calls.Load() != 5 || c.Stats().Evicted != 1 {
+		t.Fatalf("wrong invalidation: %+v", c.Stats())
+	}
+}
+
+func TestConcurrentParseHasIndependentCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := NewCacheWithBudget(nil)
+		p := &countedParser{gate: make(chan struct{})}
+		v := fixture(map[string]string{"a.py": "one"})
+		files, _ := v.Files(t.Context())
+		k := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var first, second error
+		go func() { _, first = c.get(ctx, k, p, v, c.memory.external) }()
+		synctest.Wait()
+		go func() {
+			var got *entry
+			got, second = c.get(t.Context(), k, p, v, c.memory.external)
+			if got != nil {
+				c.unpin(got)
+			}
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		close(p.gate)
+		synctest.Wait()
+		if !errors.Is(first, context.Canceled) || second != nil || p.calls.Load() != 1 || c.Stats().Joined != 1 {
+			t.Fatalf("bad coalescing %v %v %+v", first, second, c.Stats())
+		}
+	})
+}
+
+func TestChangedBytesWithoutInventoryAdvanceAbort(t *testing.T) {
+	v := fixture(map[string]string{"a.py": "one"})
+	files, _ := v.Files(t.Context())
+	v.data["a.py"] = "two"
+	p := &countedParser{}
+	_, err := NewCacheWithBudget(nil).get(t.Context(), key{file: files[0]}, p, v, nil)
+	if !errors.Is(err, ErrRevoked) || p.calls.Load() != 0 {
+		t.Fatalf("parsed stale bytes: %v", err)
+	}
+}
+
+type heldRead struct {
+	*lease
+	gate chan struct{}
+}
+
+func (v *heldRead) Read(ctx context.Context, f File) ([]byte, error) {
+	if v.gate != nil {
+		<-v.gate
+	}
+	return v.lease.Read(ctx, f)
+}
+
+type heldBudget struct {
+	gate         chan struct{}
+	calls, bytes atomic.Int64
+}
+
+func (b *heldBudget) Reserve(ctx context.Context, root string, n int64) (func(), error) {
+	if b.calls.Add(1) == 2 && b.gate != nil {
+		<-b.gate
+	}
+	b.bytes.Add(n)
+	return func() { b.bytes.Add(-n) }, nil
+}
+
+func TestRevocationBeforeAndAfterParseDoesNotRepopulate(t *testing.T) {
+	for _, phase := range []string{"read", "parse", "publish"} {
+		t.Run(phase, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				gate := make(chan struct{})
+				v := &heldRead{lease: fixture(map[string]string{"a.py": "src"})}
+				p := &countedParser{}
+				b := &heldBudget{}
+				switch phase {
+				case "read":
+					v.gate = gate
+				case "parse":
+					p.gate = gate
+				case "publish":
+					b.gate = gate
+				}
+				c := NewCacheWithBudget(b)
+				files, _ := v.Files(t.Context())
+				k := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
+				var got *entry
+				var err error
+				go func() { got, err = c.get(t.Context(), k, p, v, c.memory.external) }()
+				synctest.Wait()
+				c.Revoke(k.root)
+				close(gate)
+				synctest.Wait()
+				if got != nil || !errors.Is(err, ErrRevoked) {
+					t.Fatalf("revoked read delivered: %v %v", got, err)
+				}
+				if _, err = c.get(t.Context(), k, p, v, c.memory.external); !errors.Is(err, ErrRevoked) || b.bytes.Load() != 0 || c.Stats().Bytes != 0 {
+					t.Fatalf("reopened or leaked: %v %+v", err, c.Stats())
+				}
+			})
+		})
+	}
+}
+
+func TestPinnedUnitChargeOutlivesEviction(t *testing.T) {
+	b := &heldBudget{}
+	c := NewCacheWithBudget(b)
+	p := &countedParser{}
+	v := fixture(map[string]string{"a.py": "src"})
+	files, _ := v.Files(t.Context())
+	k := key{v.id.RootID, v.id.Visibility, p.Version(), files[0]}
+	e, err := c.get(t.Context(), k, p, v, c.memory.external)
+	if err != nil {
+		t.Fatalf("acquire: %v", err)
+	}
+	v.revoked.Store(true)
+	if got, err := c.get(t.Context(), k, p, v, c.memory.external); got != nil || !errors.Is(err, ErrRevoked) {
+		t.Fatalf("cache ignored lease: %v", err)
+	}
+	c.Revoke(k.root)
+	if b.bytes.Load() != e.data.bytes() {
+		t.Fatalf("pinned charge %d want %d", b.bytes.Load(), e.data.bytes())
+	}
+	c.unpin(e)
+	if b.bytes.Load() != 0 || c.Stats().Bytes != 0 {
+		t.Fatalf("leaked charge %+v", c.Stats())
+	}
+}
+
+func TestSourceBudgetEndsBeforeSharedSyntax(t *testing.T) {
+	retained := &heldBudget{}
+	cache := NewCacheWithBudget(retained)
+	v := fixture(map[string]string{"a.py": "pass"})
+	p := &countedParser{}
+	for i := 0; i < 2; i++ {
+		transient := &heldBudget{}
+		src := NewSourceWithBudget(cache, v, p, transient)
+		if _, err := src.Load(t.Context(), []string{"calls"}); err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		if transient.bytes.Load() <= 0 || retained.bytes.Load() <= 0 || cache.Stats().Bytes != retained.bytes.Load()+transient.bytes.Load() {
+			t.Fatal("incorrect shared accounting")
+		}
+		src.Close()
+		if transient.bytes.Load() != 0 || retained.bytes.Load() == 0 || cache.Stats().Bytes != retained.bytes.Load() {
+			t.Fatal("invocation leaked into session")
+		}
+	}
+	cache.Revoke(v.id.RootID)
+	if p.calls.Load() != 1 || retained.bytes.Load() != 0 || cache.Stats().Bytes != 0 {
+		t.Fatalf("wrong cache lifetime: %+v", cache.Stats())
+	}
+}
+
+func TestCloseRetiresEveryRootAndChargesOutstandingPins(t *testing.T) {
+	retained := &heldBudget{}
+	c := NewCacheWithBudget(retained)
+	p := &countedParser{}
+	var leases []*Source
+	for _, root := range []string{"a", "b"} {
+		v := fixture(map[string]string{"a.py": "pass"})
+		v.id.RootID = root
+		src := NewSourceWithBudget(c, v, p, &heldBudget{})
+		if _, err := src.Load(t.Context(), []string{"calls"}); err != nil {
+			t.Fatalf("load: %v", err)
+		}
+		leases = append(leases, src)
+	}
+	c.Close()
+	c.Close()
+	if retained.bytes.Load() == 0 || c.Stats().Evicted != 2 {
+		t.Fatal("released active pins or failed to drop resident entries")
+	}
+	leases = append(leases, NewSourceWithBudget(c, fixture(nil), p, c.memory.external))
+	for _, src := range leases {
+		if _, err := src.Load(t.Context(), []string{"snapshot"}); !errors.Is(err, ErrRevoked) {
+			t.Fatalf("accepted closed cache: %v", err)
+		}
+		src.Close()
+	}
+	if retained.bytes.Load() != 0 || c.Stats().Bytes != 0 {
+		t.Fatal("closed cache retained charges")
+	}
+}
+
+func TestFinalWaiterReturnsOnlyAfterCancellationCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		host := &heldBudget{}
+		c := NewCacheWithBudget(host)
+		p := &countedParser{gate: make(chan struct{})}
+		v := fixture(map[string]string{"a.py": "pass"})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		finished := make(chan int64, 1)
+		go func() {
+			s := NewSourceWithBudget(c, v, p, c.memory.external)
+			_, err := s.Load(ctx, []string{"calls"})
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("cancellation: %v", err)
+			}
+			s.Close()
+			finished <- host.bytes.Load()
+		}()
+		synctest.Wait()
+		cancel()
+		if n := <-finished; n != 0 || p.calls.Load() != 1 {
+			t.Fatalf("unreleased parser charge: %d stats=%+v", n, c.Stats())
+		}
+	})
+}
+
+type refusedParser struct{ calls atomic.Int64 }
+
+func (*refusedParser) Version() string { return "failed" }
+func (p *refusedParser) Parse(context.Context, File, []byte) (Syntax, error) {
+	p.calls.Add(1)
+	return Syntax{}, ErrSyntax
+}
+
+func TestRepeatedFailedParsesConsumeCumulativeAllowance(t *testing.T) {
+	files := map[string]string{"a.py": strings.Repeat(" ", MaxFileBytes+1)}
+	for i := range 64 {
+		files[fmt.Sprintf("bad%d.py", i)] = "!"
+	}
+	budget := &heldBudget{}
+	cache := NewCacheWithBudget(budget)
+	p := &refusedParser{}
+	src := NewSourceWithBudget(cache, fixture(files), p, cache.memory.external)
+	for range 2 {
+		snap, err := src.LoadCallee(t.Context(), []string{"calls"}, "lib.f")
+		if err != nil {
+			t.Fatalf("partial scan: %v", err)
+		}
+		gaps := map[any]int{}
+		for _, row := range snap.Tables["diagnostics"] {
+			gaps[row[0]]++
+		}
+		cap := maxSummarySyntax / MaxNodes
+		if gaps["oversized"] != 1 || gaps["parse_error"] != cap || gaps["summary_limit"] != 64-cap || p.calls.Load() != int64(cap) {
+			t.Fatalf("attempts=%d gaps=%v", p.calls.Load(), gaps)
+		}
+	}
+	src.Close()
+	cache.Close()
+	if budget.bytes.Load() != 0 {
+		t.Fatalf("retained after refusal: %d", budget.bytes.Load())
+	}
+}
