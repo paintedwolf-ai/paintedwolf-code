@@ -80,6 +80,7 @@ type ProgramRuntime struct {
 	Effects               tools.ProgramEffectSink
 	PostTool              func(ctx context.Context, sess *api.Session, tool string, args map[string]any, output string, doomCount int, raised guidance.ToolResultFacts) (string, guidance.ToolResultFacts)
 	ScratchExport         *scratchexport.Service
+	VerifyOrigin          scratchexport.VerifyOriginLookup
 	ScratchExportDirs     func(ctx context.Context, sessionID string) (scratchDir, metaDir string, exists bool, err error)
 	AuthorizeScratchWrite func(ctx context.Context, sessionID string, dest scratchexport.Destination) error
 	PathRefusals   PathRefusalReviewer

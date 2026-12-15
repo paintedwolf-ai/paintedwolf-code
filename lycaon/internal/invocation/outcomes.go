@@ -181,6 +181,46 @@ func (s *OutcomeStore) SetBeforeCommitHook(fn func()) {
 	}
 }
 
+// ReceiptOriginReader is a narrow read-side owner for authoritative invocation
+// receipt origin lookup without coupling callers to the write-side SQLRecorder.
+type ReceiptOriginReader struct {
+	database db.ReadHandle
+}
+
+// NewReceiptOriginReader returns a read-side receipt origin reader backed by database.
+func NewReceiptOriginReader(database db.ReadHandle) ReceiptOriginReader {
+	return ReceiptOriginReader{database: database}
+}
+
+// VerifyReceiptOrigin returns the recorded tool_name and tamper-proof
+// args_digest for one invocation receipt scoped to sessionID.
+func (r ReceiptOriginReader) VerifyReceiptOrigin(ctx context.Context, sessionID, receiptID string) (toolName, argsDigest string, ok bool, err error) {
+	if r.database == nil {
+		return "", "", false, fmt.Errorf("invocation receipt reader database is not configured")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	receiptID = strings.TrimSpace(receiptID)
+	if sessionID == "" || receiptID == "" {
+		return "", "", false, nil
+	}
+	err = r.database.QueryRowContext(ctx, `SELECT tool_name, args_digest FROM invocation_receipts WHERE id = ? AND session_id = ?`, receiptID, sessionID).Scan(&toolName, &argsDigest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	return toolName, argsDigest, true, nil
+}
+
+// VerifyReceiptOrigin delegates to the read-side receipt origin query on s.database.
+func (s *OutcomeStore) VerifyReceiptOrigin(ctx context.Context, sessionID, receiptID string) (toolName, argsDigest string, ok bool, err error) {
+	if s == nil {
+		return "", "", false, fmt.Errorf("invocation outcome store is not configured")
+	}
+	return ReceiptOriginReader{database: s.database}.VerifyReceiptOrigin(ctx, sessionID, receiptID)
+}
+
 // NewOutcomeStore constructs a bounded private outcome store.
 func NewOutcomeStore(database db.Handle, dataDir string) *OutcomeStore {
 	if database == nil {

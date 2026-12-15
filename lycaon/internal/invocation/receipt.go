@@ -383,27 +383,6 @@ func (r *SQLRecorder) InterruptRunningSession(ctx context.Context, sessionID str
 	return r.interruptModelAndPrograms(ctx, strings.TrimSpace(sessionID))
 }
 
-// ReceiptVerifyOrigin returns the recorded tool_name and tamper-proof
-// args_digest for one invocation receipt scoped to sessionID.
-func ReceiptVerifyOrigin(ctx context.Context, r *SQLRecorder, sessionID, receiptID string) (toolName, argsDigest string, ok bool, err error) {
-	if r == nil || r.database == nil {
-		return "", "", false, fmt.Errorf("invocation recorder database is not configured")
-	}
-	sessionID = strings.TrimSpace(sessionID)
-	receiptID = strings.TrimSpace(receiptID)
-	if sessionID == "" || receiptID == "" {
-		return "", "", false, nil
-	}
-	err = r.database.QueryRowContext(ctx, `SELECT tool_name, args_digest FROM invocation_receipts WHERE id = ? AND session_id = ?`, receiptID, sessionID).Scan(&toolName, &argsDigest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", false, nil
-	}
-	if err != nil {
-		return "", "", false, err
-	}
-	return toolName, argsDigest, true, nil
-}
-
 // ArgsDigest identifies the exact structured argument object.
 func ArgsDigest(args map[string]any) (string, error) {
 	digest, err := jsonvalue.CanonicalDigest(args)

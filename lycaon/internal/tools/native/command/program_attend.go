@@ -211,7 +211,7 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	pendingDest := strings.TrimSpace(run.tc.Execution.PendingSaveAs)
 	var pendingPersistErr error
 	if pendingDest != "" {
-		if err := (verifySaveAsSettler{rt: r}).persistPending(run); err != nil {
+		if err := persistPendingVerify(r, run); err != nil {
 			pendingPersistErr = err
 			run.tc.Execution.PendingSaveAs = ""
 		}
@@ -386,7 +386,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	}
 	result := string(content)
 	if projection.ParentTool == "verify" && projection.Program.State == "completed" {
-		result = (verifySaveAsSettler{rt: r}).settleByProgramID(ctx, sessionID, programID, projection.Program.ParentReceiptID, result)
+		result = pendingVerifyCoordinator(r).SettleByProgramID(ctx, sessionID, programID, projection.Program.ParentReceiptID, result)
 	}
 	return result, nil
 }

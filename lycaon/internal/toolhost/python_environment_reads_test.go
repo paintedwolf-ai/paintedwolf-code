@@ -693,22 +693,21 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 		})
 	}
 
-	// 2. Denied cp under Ask/read-only mode: assert exact write-policy refusal
-	// (never accept arbitrary/malformed errors) and confirm destination file is absent.
+	// 2. Denied cp under Ask/read-only mode: assert exact observed policy code
+	// (COMMAND_EFFECT_NOT_ALLOWED) and zero CompletedEffects (no substring guesses),
+	// and confirm destination file is absent.
 	deniedRaw, deniedErr := runCopy(true)
 	if rej := toolrejection.AsToolReject(deniedErr); rej != nil {
-		if rej.Code != "COMMAND_EFFECT_NOT_ALLOWED" && rej.Code != "TOOL_READ_ONLY_DENIED" && rej.Code != "ASK_MODE_WRITE_DENIED" && !strings.Contains(rej.Code, "ASK") && !strings.Contains(rej.Code, "READ_ONLY") && !strings.Contains(rej.Code, "MUTAT") {
-			t.Fatalf("unexpected non-write-policy rejection code on Ask-mode cp: %+v", rej)
+		if rej.Code != "COMMAND_EFFECT_NOT_ALLOWED" {
+			t.Fatalf("Ask-mode cp rejection code = %q, want COMMAND_EFFECT_NOT_ALLOWED", rej.Code)
 		}
 	} else {
 		testutil.FailErr(t, "unexpected non-reject error on Ask-mode cp", deniedErr)
 		var deniedOut command.ProgramOutcome
 		testutil.FailErr(t, "decode Ask-mode cp outcome", json.Unmarshal([]byte(deniedRaw), &deniedOut))
-		if deniedOut.State == "completed" && deniedOut.Status == 0 {
-			t.Fatalf("Ask mode unexpectedly allowed cp to @scratch: %s", deniedRaw)
-		}
-		if deniedOut.StopCode != "COMMAND_EFFECT_NOT_ALLOWED" && !strings.Contains(deniedOut.StopCode, "ASK") && !strings.Contains(deniedOut.StopCode, "READ_ONLY") && !strings.Contains(deniedOut.StopCode, "MUTAT") && !strings.Contains(deniedOut.StopCode, "EFFECT") {
-			t.Fatalf("Ask-mode cp did not report an expected write-policy stop code: %+v", deniedOut)
+		if deniedOut.StopCode != "COMMAND_EFFECT_NOT_ALLOWED" || deniedOut.CompletedEffects != 0 {
+			t.Fatalf("Ask-mode cp outcome = {StopCode:%q CompletedEffects:%d State:%q Status:%d}, want StopCode=COMMAND_EFFECT_NOT_ALLOWED CompletedEffects=0",
+				deniedOut.StopCode, deniedOut.CompletedEffects, deniedOut.State, deniedOut.Status)
 		}
 	}
 	if _, statErr := os.Lstat(filepath.Join(scratchDir, "retained-copy.txt")); !errors.Is(statErr, fs.ErrNotExist) {
@@ -716,8 +715,9 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	}
 
 	// 3. Allowed cp in writable Agent posture: copies real CT05 @output artifact
-	// to @scratch with exact bytes, size/quota accounting, SHA-256 digest, and
-	// automatic external custody propagation!
+	// to @scratch with exact bytes, SHA-256 digest, and automatic external custody
+	// propagation (normal cp uses ReserveProgramState + bounded staging, not
+	// scratchexport.SessionQuota).
 	allowedRaw, err := runCopy(false)
 	testutil.FailErr(t, "allowed cp from @output to @scratch", err)
 	var allowedOut command.ProgramOutcome
@@ -726,11 +726,6 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 		t.Fatalf("allowed cp failed: %+v", allowedOut)
 	}
 	copiedPath := filepath.Join(scratchDir, "retained-copy.txt")
-	copiedInfo, err := os.Stat(copiedPath)
-	testutil.FailErr(t, "stat @scratch/retained-copy.txt", err)
-	if copiedInfo.Size() != int64(len(largePayload)) {
-		t.Fatalf("copied scratch size = %d, want %d", copiedInfo.Size(), len(largePayload))
-	}
 	copiedBytes, err := os.ReadFile(copiedPath)
 	testutil.FailErr(t, "read @scratch/retained-copy.txt", err)
 	wantSum := sha256.Sum256([]byte(largePayload))
@@ -742,5 +737,67 @@ func TestA8RetainedCT05OutputCopyViaCommandAuthorizationAndCustody(t *testing.T)
 	testutil.FailErr(t, "ExternalCustodyURLsForPaths on @scratch/retained-copy.txt", err)
 	if !slices.Contains(custodyURLs, wantURL) {
 		t.Fatalf("real cp from CT05 @output lost external custody URL %q on @scratch/retained-copy.txt: got %v", wantURL, custodyURLs)
+	}
+
+	// 4. URL-less external input + mixed external/local stream in the same program (784):
+	// an external @scratch file with NO SourceURLs still commits conservative
+	// untrusted custody ("scratch-export:fetch_url:external") on spill + cp, and
+	// mixing a local file in the same program never mints verified SourceDeliveries
+	// carrying unrelated external URLs.
+	testutil.FailErr(t, "write local.txt", os.WriteFile(filepath.Join(f.Dir, "local.txt"), []byte("local clean line\n"), 0o600))
+	urlLessPayload := strings.Repeat("urlless-external-line-0123456789abcdef\n", 800)
+	_, err = svc.Publish(ctx, scratchexport.ServiceRequest{
+		SessionID:              f.Session,
+		InvocationID:           "inv-ct05-urlless",
+		ScratchRoot:            scratchDir,
+		HostMetaRoot:           metaDir,
+		Destination:            "urlless-ext.txt",
+		ConfiguredSpillCeiling: 1 << 20,
+		Origin: scratchexport.OriginInput{
+			Custody:           scratchexport.CustodyExternal,
+			ExternalUntrusted: true,
+			SourceTool:        "fetch_url",
+			SourceURLs:        nil,
+			ExactMappingValid: false,
+		},
+		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
+		Frame: func(int64) (scratchexport.FramedPayload, error) {
+			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte(urlLessPayload), Complete: true}, nil
+		},
+	})
+	testutil.FailErr(t, "publish urlless-ext.txt", err)
+	var mixedEffects *tools.ToolInvocationOut
+	mixedRaw, err := f.Invoke(t, ctx, "command", map[string]any{
+		"command": `cat local.txt && cat "$SCRATCH_DIR/urlless-ext.txt"`,
+	}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		tc.Host.SessionScratchDir = scratchDir
+		tc.Host.SessionOutputDir = outputDir
+		tc.Host.SessionOutputViews = views
+		tc.Host.SessionScratchExportMetaDir = metaDir
+		tc.Host.ScratchExport = svc
+		if tc.Effects.Out == nil {
+			tc.Effects.Out = &tools.ToolInvocationOut{}
+		}
+		mixedEffects = tc.Effects.Out
+		return f.Runtime.Executor.Invoke(runCtx, "command", args, tc)
+	})
+	testutil.FailErr(t, "mixed local + URL-less external spill", err)
+	var mixedOut command.ProgramOutcome
+	testutil.FailErr(t, "decode mixed outcome", json.Unmarshal([]byte(mixedRaw), &mixedOut))
+	if mixedOut.State != "completed" || mixedOut.Status != 0 || len(mixedOut.Outputs) == 0 {
+		t.Fatalf("expected spilled mixed CT05 @output, got: %+v", mixedOut)
+	}
+	mixedOutputPath := mixedOut.Outputs[0].OutputPath
+	mixedCustody, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{mixedOutputPath})
+	testutil.FailErr(t, "ExternalCustodyURLsForPaths on URL-less "+mixedOutputPath, err)
+	if !slices.Contains(mixedCustody, "scratch-export:fetch_url:external") {
+		t.Fatalf("URL-less external spill lost conservative custody marker on %s: got %v", mixedOutputPath, mixedCustody)
+	}
+	if mixedEffects != nil {
+		for _, del := range mixedEffects.SourceDeliveries {
+			if strings.Contains(del.Coverage, "urlless-ext.txt") || strings.Contains(del.Coverage, wantURL) {
+				t.Fatalf("mixed stream falsely attributed external/URL-less content as verified source: %+v", del)
+			}
+		}
 	}
 }
