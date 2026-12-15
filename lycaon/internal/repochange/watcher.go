@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
-var nextWatchRegistration atomic.Uint64
+var nextWatchContinuity atomic.Uint64
 
 type worktreeWatcher struct {
 	root    string
@@ -83,7 +83,7 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 	w := &worktreeWatcher{
 		scope:     sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
 		root:      root,
-		stream:    nextWatchRegistration.Add(1),
+		stream:    nextWatchContinuity.Add(1),
 		watcher:   fw,
 		budget:    budget,
 		maxDirs:   maxDirs,
@@ -226,6 +226,11 @@ func (w *worktreeWatcher) forgetRemovedTree(path string) {
 // Zero truncation clears the shortfall and re-arms its warning.
 func (w *worktreeWatcher) setTruncated(missing int) {
 	w.mu.Lock()
+	// A newly covered directory may have changed during truncation. Even
+	// clients that missed the entire interruption must discard their proof.
+	if missing == 0 && w.truncated != 0 {
+		w.stream = nextWatchContinuity.Add(1)
+	}
 	w.truncated = missing
 	if missing == 0 {
 		w.reported = false

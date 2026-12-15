@@ -15,7 +15,7 @@ func TestWatcherLifetimeKeepsStreamsUntilFinalLease(t *testing.T) {
 	t.Cleanup(func() { _ = current(context.Background()) })
 	lifetime.registry().Ensure(t.Context(), root)
 	first := lifetime.registry().Coverage(root)
-	if !first.Watching || !first.SameStream(first) {
+	if !first.Watching || !first.SameContinuity(first) {
 		t.Fatal("fixture did not start physical stream")
 	}
 	if err := old(t.Context()); err != nil {
@@ -24,7 +24,7 @@ func TestWatcherLifetimeKeepsStreamsUntilFinalLease(t *testing.T) {
 	if err := old(t.Context()); err != nil {
 		t.Fatalf("release old watcher lease: %v", err)
 	}
-	if currentStream := lifetime.registry().Coverage(root); !currentStream.Watching || !first.SameStream(currentStream) {
+	if currentStream := lifetime.registry().Coverage(root); !currentStream.Watching || !first.SameContinuity(currentStream) {
 		t.Fatal("old engine stopped current engine stream")
 	}
 	if err := current(t.Context()); err != nil {
@@ -33,7 +33,7 @@ func TestWatcherLifetimeKeepsStreamsUntilFinalLease(t *testing.T) {
 	if err := current(t.Context()); err != nil {
 		t.Fatalf("release current watcher lease: %v", err)
 	}
-	if retired := lifetime.registry().Coverage(root); retired.Watching || retired.SameStream(first) || retired.SameStream(retired) {
+	if retired := lifetime.registry().Coverage(root); retired.Watching || retired.SameContinuity(first) || retired.SameContinuity(retired) {
 		t.Fatal("final engine left physical stream alive")
 	}
 	lifetime.registry().Ensure(t.Context(), root)
@@ -43,7 +43,7 @@ func TestWatcherLifetimeKeepsStreamsUntilFinalLease(t *testing.T) {
 	renewed := lifetime.acquire()
 	t.Cleanup(func() { _ = renewed(context.Background()) })
 	lifetime.registry().Ensure(t.Context(), root)
-	if replacement := lifetime.registry().Coverage(root); !replacement.Watching || first.SameStream(replacement) {
+	if replacement := lifetime.registry().Coverage(root); !replacement.Watching || first.SameContinuity(replacement) {
 		t.Fatal("new engine did not reopen stream admission")
 	}
 }
@@ -110,4 +110,32 @@ func TestWatcherRetirementCanRetryCanceledJoin(t *testing.T) {
 			t.Fatalf("retry watcher retirement: %v", err)
 		}
 	})
+}
+
+func TestWatchContinuityChangesOnlyOnTruncationRecovery(t *testing.T) {
+	w := &worktreeWatcher{stream: nextWatchContinuity.Add(1)}
+	read := func() WatchCoverage {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.coverageLocked()
+	}
+	original := read()
+	w.setTruncated(0)
+	if !read().SameContinuity(original) {
+		t.Fatal("healthy reseed replaced coverage")
+	}
+	w.noteUnwatchedDir()
+	w.setTruncated(2)
+	if gap := read(); gap.Complete || gap.Truncated != 2 {
+		t.Fatalf("uncovered=%+v", gap)
+	}
+	w.setTruncated(0)
+	recovered := read()
+	if !recovered.Complete || recovered.Continuity() == 0 || recovered.SameContinuity(original) {
+		t.Fatalf("coverage gap invisible: %+v -> %+v", original, recovered)
+	}
+	w.setTruncated(0)
+	if !read().SameContinuity(recovered) {
+		t.Fatal("stable recovery replaced coverage")
+	}
 }
