@@ -17,6 +17,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 type preparedStandingInput struct {
@@ -77,7 +78,7 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 		if cErr != nil {
 			return preparedStandingInput{}, cErr
 		}
-		if nc.Kind != "timer" {
+		if !watchkind.Is(nc.Kind, watchkind.IsScheduled) {
 			allTimers = false
 		}
 		normConds[i] = nc

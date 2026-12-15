@@ -1,11 +1,9 @@
 package toolrejection
 
-import (
-	"github.com/lycaon/lycaon/internal/policycode"
-)
+import "github.com/lycaon/lycaon/internal/policycode"
 
-// RejectObservationCitationsRequired is the observation token emitted when a
-// closeout rejection requires citations.
+// RejectObservationCitationsRequired is the rejection observation token shared
+// by Invest and Synth citation-required rejections and closeout grounding checks.
 const RejectObservationCitationsRequired = "citations_required"
 
 // rejectCodeObservation maps rejection codes to validation tokens.
