@@ -117,6 +117,33 @@ class CachePublicationTests(unittest.TestCase):
             self.publish()
         self.factory.assert_not_called()
 
+    def test_closed_construction_records_fail_before_transport(self):
+        verified_report(self.cache, self.report)
+        for record in (self.report, self.report["request"], self.report["closure"][OUTPUT], *self.report["objects"]):
+            for field in tuple(record):
+                with self.subTest(missing=field):
+                    value = record.pop(field)
+                    with self.assertRaises(ValueError):
+                        self.publish()
+                    record[field] = value
+            record["undeclared"] = True
+            with self.assertRaises(ValueError):
+                self.publish()
+            del record["undeclared"]
+        self.factory.assert_not_called()
+        verified_report(self.cache, self.report)
+
+    def test_copy_keeps_nar_identity_without_a_local_deriver(self):
+        with patch("scripts.nix_cache.publication.path_info") as info:
+            row = {"narHash": SRI, "narSize": 37, "references": []}
+            info.return_value = {OUTPUT: row}
+            verified_report(self.cache, self.report)
+            for field, changed in (("narHash", "changed"), ("narSize", 38), ("references", [OUTPUT])):
+                with self.subTest(changed=field):
+                    info.return_value = {OUTPUT: {**row, field: changed}}
+                    with self.assertRaises(ValueError):
+                        verified_report(self.cache, self.report)
+
     def test_report_cannot_relabel_the_actual_cache_nar_identity(self):
         report = copy.deepcopy(self.report)
         report["closure"][OUTPUT]["nar_hash"] = "sha256-" + base64.b64encode(b"x" * 32).decode()

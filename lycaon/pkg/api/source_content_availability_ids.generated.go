@@ -30,3 +30,18 @@ var allSourceContentAvailabilityValues = []SourceContentAvailability{
 func AllSourceContentAvailabilityValues() []SourceContentAvailability {
 	return append([]SourceContentAvailability(nil), allSourceContentAvailabilityValues...)
 }
+
+// IsRestorable reports whether the value is in the restorable group: The
+// endpoint state is exact enough to restore or revert.
+func (v SourceContentAvailability) IsRestorable() bool {
+	switch v {
+	case SourceContentAvailabilityAvailable, SourceContentAvailabilityAbsent:
+		return true
+	}
+	return false
+}
+
+// SourceContentAvailabilityRestorableValues returns the restorable group in vocab order.
+func SourceContentAvailabilityRestorableValues() []SourceContentAvailability {
+	return []SourceContentAvailability{SourceContentAvailabilityAvailable, SourceContentAvailabilityAbsent}
+}

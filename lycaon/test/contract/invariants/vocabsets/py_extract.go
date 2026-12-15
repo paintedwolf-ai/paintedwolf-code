@@ -23,7 +23,8 @@ func extractPythonSets(r *invariants.Run) []LiteralSet {
 		if err != nil {
 			r.Fatalf("parse %s: %v", rel, err)
 		}
-		walkPyNode(tree.RootNode(), lang, src, rel, &out)
+		bindings := scanPyPolicyBindings(tree.RootNode(), lang, src)
+		walkPyNodeWithBindings(tree.RootNode(), lang, src, rel, bindings, &out)
 		tree.Release()
 	}
 	r.Expect(scanned, "production Python files under scripts/")
@@ -31,21 +32,42 @@ func extractPythonSets(r *invariants.Run) []LiteralSet {
 }
 
 func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, out *[]LiteralSet) {
+	walkPyNodeWithBindings(node, lang, src, rel, scanPyPolicyBindings(node, lang, src), out)
+}
+
+func walkPyNodeWithBindings(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, bindings pyPolicyBindings, out *[]LiteralSet) {
 	if node == nil {
 		return
 	}
 	switch node.Type(lang) {
 	case "list", "tuple", "set":
+		validated := isStockLivePolicyCodeValidation(node, lang, src, bindings)
 		if members, ok := pySequenceStringMembers(node, lang, src); ok {
 			*out = append(*out, LiteralSet{
-				File:     rel,
-				Location: pyUse(node, lang, src),
-				NonSet:   pyNonSet(node, lang, src, members, rel),
-				Line:     int(node.StartPoint().Row) + 1,
-				Lang:     "py",
-				Shape:    node.Type(lang),
-				Members:  members,
+				File:                 rel,
+				Location:             pyUse(node, lang, src),
+				NonSet:               pyNonSet(node, lang, src, members, rel),
+				ValidatedPolicyCodes: validated,
+				Line:                 int(node.StartPoint().Row) + 1,
+				Lang:                 "py",
+				Shape:                node.Type(lang),
+				Members:              members,
 			})
+		} else if validated {
+			// Single-element validated policy code calls still must reject bogus or retired codes.
+			if node.NamedChildCount() == 1 {
+				if single, ok := pyStringLiteral(node.NamedChild(0), lang, src); ok && single != "" {
+					*out = append(*out, LiteralSet{
+						File:                 rel,
+						Location:             pyUse(node, lang, src),
+						ValidatedPolicyCodes: true,
+						Line:                 int(node.StartPoint().Row) + 1,
+						Lang:                 "py",
+						Shape:                node.Type(lang),
+						Members:              []string{single},
+					})
+				}
+			}
 		}
 	case "dictionary":
 		if members, ok := pyDictStringKeyMembers(node, lang, src); ok {
@@ -63,7 +85,7 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 	}
 	count := node.NamedChildCount()
 	for i := 0; i < count; i++ {
-		walkPyNode(node.NamedChild(i), lang, src, rel, out)
+		walkPyNodeWithBindings(node.NamedChild(i), lang, src, rel, bindings, out)
 	}
 }
 

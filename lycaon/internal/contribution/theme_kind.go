@@ -2,6 +2,8 @@ package contribution
 
 import (
 	"fmt"
+	"reflect"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -59,9 +61,18 @@ type SyntaxEntry struct {
 }
 
 // syntaxEntryFields keeps custom decoding strict.
-var syntaxEntryFields = map[string]bool{
-	"color": true, "italic": true, "bold": true, "underline": true,
-}
+var syntaxEntryFields = func() map[string]bool {
+	t := reflect.TypeFor[SyntaxEntry]()
+	fields := make(map[string]bool, t.NumField())
+	for i := range t.NumField() {
+		field := t.Field(i)
+		name, _, _ := strings.Cut(field.Tag.Get("yaml"), ",")
+		if field.IsExported() && name != "" && name != "-" {
+			fields[name] = true
+		}
+	}
+	return fields
+}()
 
 // UnmarshalYAML accepts scalar and styled syntax entries.
 func (e *SyntaxEntry) UnmarshalYAML(node *yaml.Node) error {

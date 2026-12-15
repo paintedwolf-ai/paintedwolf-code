@@ -3,7 +3,7 @@ id: CAPTURE_STATIC_ENTRY_MISSING
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.entry, paintedwolf.missing, paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.entry, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "CAPTURE_STATIC_ENTRY_MISSING"
 effect: block
 x-paintedwolf-category: recoverable

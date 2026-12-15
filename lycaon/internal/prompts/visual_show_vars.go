@@ -3,13 +3,14 @@ package prompts
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 )
 
 var (
-	visualShowPageTools         = []string{"capture_page", "page_open"}
+	visualShowPageTools         = toolcontract.ClassMembers(toolcontract.ClassPageView)
 	visualShowTerminalTools     = []string{"command", "terminal_open", "terminal_snapshot"}
-	visualShowHeldTerminalTools = []string{"terminal_open", "terminal_snapshot"}
+	visualShowHeldTerminalTools = toolcontract.ClassMembers(toolcontract.ClassHeldTerminalView)
 )
 
 // fillVisualShowFacts sets visual capture availability and requestable flags

@@ -4,8 +4,13 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
+	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
 
@@ -185,13 +190,57 @@ func BuildOARRecoveryFacts(surface ReachableSurface, ctx RecoveryStopContext) OA
 }
 
 func directPythonForm() *DirectPythonCallForm {
-	return &DirectPythonCallForm{
-		Tool:         "python",
-		ModeArgs:     []string{"code", "script", "module"},
-		OptionalArgs: []string{"cwd", "args"},
-		CallableForm: `python(code=...|script=...|module=..., cwd=..., args=[...])`,
-	}
+	form := pythonCallForm()
+	form.ModeArgs = slices.Clone(form.ModeArgs)
+	form.OptionalArgs = slices.Clone(form.OptionalArgs)
+	return &form
 }
+
+var pythonCallForm = sync.OnceValue(func() DirectPythonCallForm {
+	form := DirectPythonCallForm{Tool: "python"}
+	data, err := config.Read(config.ToolSchemasDir.Join(form.Tool + ".yaml"))
+	if err != nil {
+		return form
+	}
+	var doc struct {
+		Schema struct {
+			Properties yaml.Node `yaml:"properties"`
+			OneOf      []struct {
+				Required []string `yaml:"required"`
+			} `yaml:"oneOf"`
+		} `yaml:"schema"`
+	}
+	if yaml.Unmarshal(data, &doc) != nil {
+		return form
+	}
+	for _, branch := range doc.Schema.OneOf {
+		form.ModeArgs = append(form.ModeArgs, branch.Required...)
+	}
+	neutral := toolcontract.GrantIdentityNeutralArgs(form.Tool)
+	var modes, optional []string
+	for _, mode := range form.ModeArgs {
+		modes = append(modes, mode+"=...")
+	}
+	properties := doc.Schema.Properties.Content
+	for i := 0; i+1 < len(properties); i += 2 {
+		name := properties[i].Value
+		if slices.Contains(form.ModeArgs, name) || slices.Contains(neutral, name) {
+			continue
+		}
+		var property struct {
+			Type string `yaml:"type"`
+		}
+		_ = properties[i+1].Decode(&property)
+		form.OptionalArgs = append(form.OptionalArgs, name)
+		if property.Type == "array" {
+			optional = append(optional, name+"=[...]")
+		} else {
+			optional = append(optional, name+"=...")
+		}
+	}
+	form.CallableForm = form.Tool + "(" + strings.Join(append([]string{strings.Join(modes, "|")}, optional...), ", ") + ")"
+	return form
+})
 
 func requestPythonNeedForm() *RequestToolsCallForm {
 	return &RequestToolsCallForm{

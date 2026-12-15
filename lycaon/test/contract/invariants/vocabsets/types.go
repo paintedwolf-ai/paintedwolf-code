@@ -27,6 +27,9 @@ type LiteralSet struct {
 	// NonSet records why the parsed use requires positional or record data.
 	// Ambiguous collections stay in the selection.
 	NonSet string
+	// ValidatedPolicyCodes records that a Python literal collection is passed
+	// directly to an unshadowed stock vocab_catalog.require_live_policy_codes call.
+	ValidatedPolicyCodes bool
 }
 
 // isGeneratedPath reports whether a repo-relative path is a generated file

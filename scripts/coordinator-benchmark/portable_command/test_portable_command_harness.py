@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+from capture_storage import ledger_path
 from portable_command import cli, harness, observe
 from portable_command.contracts import load_suite
 
@@ -45,7 +46,7 @@ class FakeApp:
     """In-process fake matching smoke.Application for deterministic unit & defect-control coverage."""
     def __init__(self, directory, mode='publish'):
         self.directory = pathlib.Path(directory)
-        self.directory.mkdir(parents=True, exist_ok=True)
+        ledger_path(self.directory).parent.mkdir(parents=True, exist_ok=True)
         self.url = 'http://127.0.0.1:1'
         self.token = 'tok'
         self.mode = mode
@@ -69,7 +70,7 @@ class FakeApp:
             if mode == 'external-launch':
                 log_line += 'level=INFO msg="process boundary selected" tool=command session_id=sess1234…\n'
             (self.directory / 'sidecar.log').write_text(log_line)
-        create_audit_db(self.directory / 'store.db')
+        create_audit_db(ledger_path(self.directory))
 
     def ready(self):
         return None
@@ -111,7 +112,7 @@ class FakeApp:
         return {}
 
     def _handle_tool_calls(self, calls):
-        db = sqlite3.connect(self.directory / 'store.db')
+        db = sqlite3.connect(ledger_path(self.directory))
         for idx, tc in enumerate(calls, start=1):
             cid, name = tc['id'], tc['name']
             if name == 'update_progress':
@@ -340,7 +341,7 @@ class PortableCommandHarnessTests(unittest.TestCase):
                     res['tools'] = ['command', 'update_progress', 'wait', 'command_output']
                 return res
             def _handle_tool_calls(self, calls):
-                db = sqlite3.connect(self.directory / 'store.db')
+                db = sqlite3.connect(ledger_path(self.directory))
                 for idx, tc in enumerate(calls, start=1):
                     cid, name = tc['id'], tc['name']
                     if name == 'command':

@@ -434,7 +434,7 @@ func verifyToolsForCheck(enabled map[string]bool, commandRuns bool) []string {
 
 func scanDrilldownToolsForCheck(enabled map[string]bool) []string {
 	var out []string
-	for _, name := range []string{"scan_list", "scan_summary", "scan_query"} {
+	for _, name := range toolcontract.ClassMembers(toolcontract.ClassScanDrilldown) {
 		if enabled[name] {
 			out = append(out, name)
 		}

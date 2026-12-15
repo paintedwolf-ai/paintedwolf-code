@@ -32,3 +32,18 @@ var allWorkflowRunStatusValues = []WorkflowRunStatus{
 func AllWorkflowRunStatusValues() []WorkflowRunStatus {
 	return append([]WorkflowRunStatus(nil), allWorkflowRunStatusValues...)
 }
+
+// IsActive reports whether the value is in the active group: The run holds its
+// session's one active-run slot and keeps its project busy.
+func (v WorkflowRunStatus) IsActive() bool {
+	switch v {
+	case WorkflowRunStatusRunning, WorkflowRunStatusPaused, WorkflowRunStatusPausedOnChild:
+		return true
+	}
+	return false
+}
+
+// WorkflowRunStatusActiveValues returns the active group in vocab order.
+func WorkflowRunStatusActiveValues() []WorkflowRunStatus {
+	return []WorkflowRunStatus{WorkflowRunStatusRunning, WorkflowRunStatusPaused, WorkflowRunStatusPausedOnChild}
+}

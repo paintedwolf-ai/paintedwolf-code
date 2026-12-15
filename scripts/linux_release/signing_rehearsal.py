@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
+from .rpm_build import prepare_tree
 from .openpgp import ephemeral, selection
 from .signing import CATALOG, digest, sign, verify
 
@@ -24,8 +25,7 @@ def rejected(action):
 
 def fixture_rpm(work):
     top = work / "rpmbuild"
-    for name in ["BUILD", "RPMS", "SOURCES", "SPECS", "SRPMS", "BUILDROOT"]:
-        (top / name).mkdir(parents=True, exist_ok=True)
+    prepare_tree(top, exist_ok=True)
     spec = top / "SPECS/fixture.spec"
     spec.write_text("""Name: paintedwolf-signing-fixture
 Version: 0.0.1

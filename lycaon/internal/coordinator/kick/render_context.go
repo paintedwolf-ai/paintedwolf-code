@@ -26,17 +26,8 @@ type CoordinatorKickRenderContext struct {
 	PromotedPaths      []string
 	AdvanceWhenGateMet string
 	FailedLeaves       []string
-	GateObligations    []GateObligation
+	GateObligations    []prompts.GateObligation
 	// Progress fields keep guidance behind the checklist latch.
 	ProgressOpenItems    int
 	ProgressClosureArmed bool
-}
-
-// GateObligation is a compact gate-feedback projection for kick templates.
-type GateObligation struct {
-	ID       string
-	Purpose  string
-	Satisfy  []string
-	Missing  []string
-	Required []string
 }

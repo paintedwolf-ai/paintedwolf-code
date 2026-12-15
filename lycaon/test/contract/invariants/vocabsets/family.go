@@ -33,6 +33,17 @@ var Family = invariants.Family{
 			Check:  literalSetsDoNotCopyDeclaredVocabularies,
 		},
 		{
+			Name: "literal-sets-do-not-pad-declared-vocabularies",
+			Anchors: []invariants.Anchor{
+				invariants.Dir("docs/openapi/vocab"),
+				invariants.Dir("lycaon/config/packs/painted-wolf"),
+				invariants.Dir("lycaon-den/src"),
+				invariants.Dir("scripts"),
+			},
+			Exempt: paddedVocabExemptions,
+			Check:  literalSetsDoNotPadDeclaredVocabularies,
+		},
+		{
 			Name: "literal-sets-do-not-duplicate-across-files",
 			Anchors: []invariants.Anchor{
 				invariants.Dir("lycaon/config"),
@@ -78,10 +89,6 @@ var duplicateSetExemptions = []invariants.Exemption{
 		participant("lycaon/cmd/codegen-dependency-inventory/manifests.go", "targetLabel", "map"),
 		participant("lycaon/internal/hostos/conventions.go", "=conventions", "map"),
 	), Reason: "Cargo target labels fall back to the supplied OS for any unknown target. They do not declare which hosts the product supports."},
-	{Key: duplicateIdentity([]string{"limit_id", "maximum", "observed"},
-		participant("lycaon/config/packs/painted-wolf/platform/host/user-notices/approval_capacity_exceeded.yaml", "/context_schema/optional", "sequence"),
-		participant("lycaon/internal/tools/native/search/invocation.go", "patternRejection=data", "map"),
-	), Reason: "The approval-capacity notice carries optional limits independently of rejected search pattern diagnostics."},
 	{Key: duplicateIdentity([]string{"all_proxy", "ftp_proxy", "http_proxy", "https_proxy", "no_proxy", "output", "scratch"},
 		participant("lycaon/internal/db/migrations/folder_variables.go", "=folderVarReserved", "map"),
 		participant("lycaon/internal/project/labels.go", "=reservedVarKeys", "map"),
@@ -232,6 +239,9 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 	r.Expect(len(vocabs.All()), "declared vocabularies")
 	sets := slices.Clone(allLiteralSets(r))
 	checkCatalogTables(r, sets)
+	for _, issue := range checkPythonPolicyCodeValidations(vocabs, sets) {
+		r.Report("%s", issue)
+	}
 	r.Expect(len(sets), "extracted literal string sets")
 
 	// Account for every occurrence, including branches that have identical
@@ -269,6 +279,7 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 	vocabs := r.Vocabularies()
 	sets := slices.Clone(allLiteralSets(r))
 	checkCatalogTables(r, sets)
+	checkPythonPolicyCodeValidations(vocabs, sets)
 	verifySchemaConsumers(r, sets)
 	verifyRequestFields(r, sets)
 	workflowMirrors(r, sets)

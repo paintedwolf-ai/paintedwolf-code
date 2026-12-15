@@ -1,7 +1,10 @@
 // Package oarcore implements Open Agent Rules 1.0 core evaluation.
 package oarcore
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // This file transcribes the vendored schemas/oar/vocabulary.yaml;
 // TestVocabularyMatchesPublished fails when the two drift.
@@ -42,18 +45,31 @@ type FunctionSig struct {
 	Ret FactType
 }
 
-// coreAnchors are the eight lifecycle moments the standard fixes, in
-// specification order ([OAR-PROF-1]). A host MUST NOT redefine them.
+// Core anchor ids, frozen by the specification in spec order.
+const (
+	CoreAnchorToolPreInvoke   = "tool.pre_invoke"
+	CoreAnchorToolHandler     = "tool.handler"
+	CoreAnchorToolPostInvoke  = "tool.post_invoke"
+	CoreAnchorAgentPostTurn   = "agent.post_turn"
+	CoreAnchorAgentFinalize   = "agent.finalize"
+	CoreAnchorModelInput      = "model.input"
+	CoreAnchorModelOutput     = "model.output"
+	CoreAnchorModelToolResult = "model.tool_result"
+)
+
 var coreAnchors = []string{
-	"tool.pre_invoke",
-	"tool.handler",
-	"tool.post_invoke",
-	"agent.post_turn",
-	"agent.finalize",
-	"model.input",
-	"model.output",
-	"model.tool_result",
+	CoreAnchorToolPreInvoke,
+	CoreAnchorToolHandler,
+	CoreAnchorToolPostInvoke,
+	CoreAnchorAgentPostTurn,
+	CoreAnchorAgentFinalize,
+	CoreAnchorModelInput,
+	CoreAnchorModelOutput,
+	CoreAnchorModelToolResult,
 }
+
+// CoreAnchors returns the specification's anchor IDs in declaration order.
+func CoreAnchors() []string { return slices.Clone(coreAnchors) }
 
 // IsCoreAnchor reports whether name is one of the eight core anchors.
 func IsCoreAnchor(name string) bool {
@@ -206,7 +222,21 @@ var reservedDetectors = []string{
 	"detector://fixture",
 }
 
-var kinds = []string{"schema", "policy", "invariant", "detector"}
+// ReservedDetectors returns the offline fixture detectors defined by OAR-CONF-18.
+func ReservedDetectors() []string { return slices.Clone(reservedDetectors) }
+
+const (
+	KindSchema    = "schema"
+	KindPolicy    = "policy"
+	KindInvariant = "invariant"
+	KindDetector  = "detector"
+)
+
+// kinds is in Emit precedence order ([OAR-EVAL-1]).
+var kinds = []string{KindSchema, KindPolicy, KindInvariant, KindDetector}
+
+// RuleKinds returns each rule kind in Emit precedence order.
+func RuleKinds() []string { return slices.Clone(kinds) }
 
 // Effect is a rule's effect ([OAR-DOC-8]). This is the one definition of the
 // effect vocabulary; the engine and its callers use these values.

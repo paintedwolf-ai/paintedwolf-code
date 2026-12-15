@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
-
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/config"
@@ -464,7 +462,7 @@ const (
 )
 
 func selectedLocalRef(ref ModelRef, model string) ModelRef {
-	if model != "" && ref.ProviderID == IncludedProviderID && nativegen.KnownModel(ref.Model) {
+	if model != "" && isBundledLocalModel(ref.ProviderID, ref.Model) {
 		ref.Model = model
 	}
 	return ref

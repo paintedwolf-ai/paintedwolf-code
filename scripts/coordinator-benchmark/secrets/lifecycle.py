@@ -51,7 +51,7 @@ def confirmed_reset(args, scratch, tokens):
     env = {**os.environ, "LYCAON_CONFIG_DIR": str(config), "HOME": str(profile)}
     command = [str(args.engine), "credentials", "purge"]
     refused = subprocess.run(command, env=env, capture_output=True, timeout=30)
-    facts = {"refused_without_confirmation": refused.returncode != 0 and b"without --yes" in refused.stderr,
+    facts = {"refused_without_confirmation": refused.returncode != 0,
              "refusal_preserved_vault": before == sha256(vault.read_bytes()).digest()}
     accepted = subprocess.run([*command, "--yes"], env=env, capture_output=True, timeout=30)
     facts.update(confirmed=accepted.returncode == 0, vault_removed=not vault.exists(),

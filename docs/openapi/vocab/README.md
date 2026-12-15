@@ -11,7 +11,7 @@ unknown keys; its schema is the reference for every field.
    `deprecated` / `successor`.
 2. Run `./task codegen:wire-enums`, then `./task openapi:bundle`, then
    `./task codegen:den-types`.
-3. A new `EventTopic` value declares its payload component. The generator emits
+3. Each `EventTopic` value declares a payload component and a `den_dispatch` route. The generator emits
    the event envelope, the Den payload map and the JSON Schema refs; Den's
    event dispatch in `lycaon-den/src/api/events.ts` still needs the new topic.
 4. `./task codegen:wire-enums:check` stays green; the gate runs it.
@@ -47,9 +47,17 @@ state_machine:
   transitions:
     preparing: [idle, error]
     idle: [busy, error]
-sql_check:
-  path: lycaon/internal/db/schema.sql
-  column: status
+```
+
+In `lycaon/internal/db/schema.sql`, keep the column expression outside the
+generated region. Only the values between the markers come from the declaration.
+
+```sql
+status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN (
+    -- codegen:SessionStatus:start
+    'preparing', 'idle', 'busy', 'error'
+    -- codegen:SessionStatus:end
+)),
 ```
 
 The Den projection is narrower on purpose. The store validates creation and

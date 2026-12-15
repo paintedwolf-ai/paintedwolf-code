@@ -1,11 +1,17 @@
 import type {
   SourceChangeOp,
+  SourceChangeOrigin,
   SourceHeadMatch,
   SourceSeenFile,
   SourceTip,
   SourceWalkEffect,
   SourceWalkFile,
 } from "../../api/types.ts";
+import {
+  SOURCE_CHANGE_OP,
+  SOURCE_CHANGE_ORIGIN,
+  SOURCE_TIP_STATE,
+} from "../../api/vocab.generated.ts";
 import type {
   DenReviewLensProjectState,
   DenReviewLensState,
@@ -23,7 +29,7 @@ export function oldestEffect(
 }
 
 export function tipSha(tip: SourceTip): string | null {
-  return tip.state === "content" ? (tip.sha256?.trim() || null) : null;
+  return tip.state === SOURCE_TIP_STATE.CONTENT ? (tip.sha256?.trim() || null) : null;
 }
 
 export type FilesStagePaneMode = "files" | "review";
@@ -250,7 +256,7 @@ export function lensPickerLabel(
 }
 
 export type ReviewContributor = {
-  kind: "user" | "agent" | "command" | "external";
+  kind: SourceChangeOrigin | "command";
   sessionId: string;
   /** Person behind a user contribution; empty otherwise. */
   personId: string;
@@ -259,7 +265,7 @@ export type ReviewContributor = {
 
 export function effectContributors(effect: SourceWalkEffect): ReviewContributor[] {
   return effect.contributors.map((author) => ({
-    kind: author.origin === "external" && effectObservedInCommand(effect) ? "command" : author.origin,
+    kind: author.origin === SOURCE_CHANGE_ORIGIN.EXTERNAL && effectObservedInCommand(effect) ? "command" : author.origin,
     sessionId: author.session_id ?? "",
     personId: author.person_id ?? "",
     label: author.actor_label.trim(),
@@ -312,28 +318,37 @@ export function countLabel(count: number, singular: string): string {
 
 export function opGlyph(op: SourceChangeOp): string {
   switch (op) {
-    case "create":
+    case SOURCE_CHANGE_OP.CREATE:
       return "+";
-    case "delete":
+    case SOURCE_CHANGE_OP.DELETE:
       return "−";
-    case "rename":
+    case SOURCE_CHANGE_OP.RENAME:
       return "→";
-    case "write":
+    case SOURCE_CHANGE_OP.WRITE:
     default:
       return "±";
   }
 }
 
 function dominantOp(effects: SourceWalkEffect[]): SourceChangeOp {
-  if (effects.some((effect) => effect.op === "delete")) return "delete";
+  if (effects.some((effect) => effect.op === SOURCE_CHANGE_OP.DELETE)) return "delete";
   // New to this range whenever the introducing effect was a create,
   // regardless of later writes.
-  if (oldestEffect(effects)?.op === "create") return "create";
-  if (effects.some((effect) => effect.op === "rename")) return "rename";
+  if (oldestEffect(effects)?.op === SOURCE_CHANGE_OP.CREATE) return "create";
+  if (effects.some((effect) => effect.op === SOURCE_CHANGE_OP.RENAME)) return "rename";
   return "write";
 }
 
-const CONTRIBUTOR_ORDER = ["user", "agent", "command", "external"] as const;
+const ORIGIN_CONTRIBUTOR_RANK: Readonly<Record<SourceChangeOrigin, number>> = {
+  user: 0,
+  agent: 1,
+  external: 3,
+};
+
+const CONTRIBUTOR_RANK: Readonly<Record<ReviewContributor["kind"], number>> = {
+  ...ORIGIN_CONTRIBUTOR_RANK,
+  command: 2,
+};
 
 function contributorsOf(effects: SourceWalkEffect[]): ReviewContributor[] {
   const authors = new Map<string, ReviewContributor>();
@@ -342,7 +357,7 @@ function contributorsOf(effects: SourceWalkEffect[]): ReviewContributor[] {
       authors.set(`${author.kind}:${author.sessionId}:${author.personId}`, author);
     }
   }
-  return [...authors.values()].sort((a, b) => CONTRIBUTOR_ORDER.indexOf(a.kind) - CONTRIBUTOR_ORDER.indexOf(b.kind)
+  return [...authors.values()].sort((a, b) => CONTRIBUTOR_RANK[a.kind] - CONTRIBUTOR_RANK[b.kind]
     || contributorLabel(a).localeCompare(contributorLabel(b)) || a.sessionId.localeCompare(b.sessionId));
 }
 
@@ -506,7 +521,9 @@ export function liveRowsInScope<Row extends ReviewLiveRow>(
         row.chatId === view.subject?.sessionId && row.turn === view.turn);
     case "session":
       return rows.filter((row) => row.chatId === view.subject?.sessionId);
-    default:
+    case "new":
+    case "commit":
+    case "pin":
       return [...rows];
   }
 }
