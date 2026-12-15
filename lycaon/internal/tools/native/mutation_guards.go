@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -323,20 +324,18 @@ func assertCopySourcePath(
 	ctx context.Context,
 	boundary *sandbox.Boundary,
 	tctx tools.ToolContext,
-	relPath, _ string,
+	relPath, profileID string,
 ) (projectpaths.Resolved, error) {
 	if sandbox.HasParentTraversal(relPath) {
 		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: "COPY_PATH_DENIED", Data: map[string]any{"path": filepath.ToSlash(relPath)}}
 	}
-	resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, relPath)
-	if err != nil {
-		var structured *toolrejection.ToolReject
-		if errors.As(err, &structured) || toolrejection.HostRefusal(err) != nil {
-			return projectpaths.Resolved{}, err
-		}
-		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: "COPY_PATH_DENIED", Data: map[string]any{"path": filepath.ToSlash(relPath)}}
+	// Session @output ($output/...) is read-only by design: allow copying from
+	// it via ResolveRead while preserving assertCopyWritePath (including .git
+	// internals refusal) for all workspace and scratch sources.
+	if resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, relPath); err == nil && resolved.Root.ID == projectroot.VirtualOutputLabel {
+		return resolved, nil
 	}
-	return resolved, nil
+	return assertCopyWritePath(ctx, boundary, tctx, relPath, profileID)
 }
 
 func assertCopyWritePath(
