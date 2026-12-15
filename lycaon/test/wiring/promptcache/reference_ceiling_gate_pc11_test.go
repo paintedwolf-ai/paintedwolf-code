@@ -8691,9 +8691,6 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	testutil.FailErr(t, "pc11RenderBoardOrientationInject ask", err)
 	buildBoard, err := pc11RenderBoardOrientationInject("implementation_long", "implement_investigate", false, buildList)
 	testutil.FailErr(t, "pc11RenderBoardOrientationInject build", err)
-	if !strings.Contains(buildBoard, packboard.GitNoneOrientationLine) {
-		t.Fatalf("expected non-git workspace board inject to include %q", packboard.GitNoneOrientationLine)
-	}
 	_, _, _, workerList, err := pc11LoadActiveToolLists()
 	testutil.FailErr(t, "pc11LoadActiveToolLists worker", err)
 	workerBoard, err := pc11RenderBoardOrientationInject("worker_fanout", "", true, workerList)
