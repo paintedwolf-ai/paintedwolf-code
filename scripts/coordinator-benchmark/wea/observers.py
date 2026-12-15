@@ -36,6 +36,52 @@ def blocked_native_den(
     }
 
 
+def project_webkit_focus(state: Any) -> dict[str, str]:
+    """Keep the element category, never its label, identifier or comparison key."""
+    return {"tagName": state["tagName"]} if isinstance(state, dict) and isinstance(state.get("tagName"), str) else {}
+
+
+def project_atspi_probe(probe: dict[str, Any]) -> dict[str, Any]:
+    """Return the allowlisted structural AT-SPI probe projection (role and geometry only)."""
+    projected: dict[str, Any] = {
+        "available": bool(probe.get("available")),
+        "observed": bool(probe.get("observed")),
+    }
+    if probe.get("reason") in ("pid_not_in_atspi_desktop", "atspi_unavailable"):
+        projected["reason"] = probe["reason"]
+    if "child_count" in probe:
+        projected["child_count"] = int(probe["child_count"])
+    if "focused_role" in probe:
+        projected["focused_role"] = str(probe["focused_role"])
+    if "focused_center" in probe:
+        raw_center = probe.get("focused_center")
+        projected["focused_center"] = (
+            [int(raw_center[0]), int(raw_center[1])]
+            if isinstance(raw_center, list) and len(raw_center) == 2
+            else None
+        )
+    return projected
+
+
+def project_atspi_nodes(nodes: list[dict[str, Any]], *, limit: int) -> list[dict[str, Any]]:
+    """Return a bounded, allowlisted structural projection (role and center geometry only)."""
+    projected: list[dict[str, Any]] = []
+    for node in nodes[:limit]:
+        if not isinstance(node, dict):
+            continue
+        raw_center = node.get("center")
+        center = (
+            [int(raw_center[0]), int(raw_center[1])]
+            if isinstance(raw_center, list) and len(raw_center) == 2
+            else None
+        )
+        projected.append({
+            "role": str(node.get("role") or ""),
+            "center": center,
+        })
+    return projected
+
+
 def wait_child_session(app: Any, db_path: pathlib.Path, job_id: str, parent_sid: str) -> str:
     """Wait for a child identity without accepting an unsuccessful job's stale one."""
     if not job_id:
