@@ -229,14 +229,17 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	// Ordinary unaffected project file control.
 	testutil.FailErr(t, "write control notes.txt", os.WriteFile(filepath.Join(f.Dir, "notes.txt"), []byte("local project note\n"), 0o600))
 
-	// Publish external scratch export and verify the model-facing SavedSummary
-	// gives directly usable paths for both command ($SCRATCH_DIR/...) and Python (/workspace/@scratch/...).
+	// Publish external scratch export with a legal filename containing whitespace
+	// and a dollar sign ("my $price note.txt") and verify SavedSummary carries
+	// pure literal path data (distinct from executable shell syntax) usable by
+	// both command (via "$SCRATCH_DIR"/'<literal rel>') and Portable Python!
+	const literalRel = "my $price note.txt"
 	extReceipt, err := svc.Publish(ctx, scratchexport.ServiceRequest{
 		SessionID:              f.Session,
 		InvocationID:           "inv-cmd-ext-1",
 		ScratchRoot:            scratchDir,
 		HostMetaRoot:           metaDir,
-		Destination:            "ext.txt",
+		Destination:            literalRel,
 		ConfiguredSpillCeiling: 1024,
 		Origin: scratchexport.OriginInput{
 			Custody:           scratchexport.CustodyExternal,
@@ -250,10 +253,29 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 			return scratchexport.FramedPayload{Format: scratchexport.FormatText, Bytes: []byte("untrusted web body\n"), Complete: true}, nil
 		},
 	})
-	testutil.FailErr(t, "publish @scratch/ext.txt", err)
+	testutil.FailErr(t, "publish @scratch/"+literalRel, err)
 	savedSummary := scratchexport.SummaryFromReceipt(extReceipt)
-	if savedSummary.Path != "@scratch/ext.txt" || savedSummary.CommandPath != "$SCRATCH_DIR/ext.txt" || savedSummary.PythonPath != "/workspace/@scratch/ext.txt" {
-		t.Fatalf("saved receipt missing reader-usable paths: %+v", savedSummary)
+	if savedSummary.Path != "@scratch/"+literalRel || savedSummary.RelPath != literalRel || savedSummary.PythonPath != "/workspace/@scratch/"+literalRel {
+		t.Fatalf("saved receipt missing literal reader paths: %+v", savedSummary)
+	}
+	// Verify bounded envelope formatting with a long nested legal path stays valid JSON.
+	longRel := strings.Repeat("segment/", 16) + "long-export-file-name.jsonl"
+	longEnv, err := scratchexport.FormatSavedEnvelope(scratchexport.Receipt{
+		RelPath:   longRel,
+		SavedPath: "@scratch/" + longRel,
+		Format:    scratchexport.FormatJSONL,
+		Bytes:     128,
+		Complete:  true,
+	}, nil)
+	testutil.FailErr(t, "FormatSavedEnvelope long path", err)
+	if !json.Valid([]byte(longEnv)) || !strings.Contains(longEnv, longRel) {
+		t.Fatalf("long-path envelope invalid or truncated: %s", longEnv)
+	}
+
+	// Quote a literal relative path safely for command-language-v1 using
+	// "$SCRATCH_DIR"/'<single-quoted literal>' (never expanding $price or splitting whitespace).
+	shellScratchArg := func(rel string) string {
+		return `"$SCRATCH_DIR"/'` + strings.ReplaceAll(rel, `'`, `'\''`) + `'`
 	}
 
 	cmdTool := &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Programs: f.Runtime}
@@ -288,84 +310,89 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 		t.Fatal("ordinary unaffected project read unexpectedly marked session untrusted")
 	}
 
-	// 2. Real command exact copy using the ACTUAL CommandPath from the saved receipt!
-	runCmd(`cp "` + savedSummary.CommandPath + `" "$SCRATCH_DIR/ext-copy.txt"`)
-	copiedAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, "ext-copy.txt", true)
-	testutil.FailErr(t, "Inspect $SCRATCH_DIR/ext-copy.txt", err)
+	// 2. Real command exact copy using literal savedSummary.RelPath (whitespace + $ sign)!
+	const copyRel = "ext copy $1.txt"
+	runCmd("cp " + shellScratchArg(savedSummary.RelPath) + " " + shellScratchArg(copyRel))
+	copiedAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, copyRel, true)
+	testutil.FailErr(t, "Inspect "+copyRel, err)
 	if !copiedAssess.Found || copiedAssess.Mutated || !copiedAssess.ExactMappingValid || !copiedAssess.ExternalUntrusted {
-		t.Fatalf("real cp %s -> ext-copy.txt did not preserve origin: %+v", savedSummary.CommandPath, copiedAssess)
+		t.Fatalf("real cp %q -> %q did not preserve origin: %+v", savedSummary.RelPath, copyRel, copiedAssess)
 	}
 
-	// 3. Separate invocation reads the copy (`cat "$SCRATCH_DIR/ext-copy.txt"`) ->
-	// marks session untrusted AND records external custody URL in evidence ledger!
-	copyReadOut, _ := runCmd(`cat "$SCRATCH_DIR/ext-copy.txt"`)
+	// 3. Separate invocation reads the copy -> marks session untrusted AND
+	// records external custody URL in evidence ledger!
+	copyReadOut, _ := runCmd("cat " + shellScratchArg(copyRel))
 	if !strings.Contains(copyReadOut.Stdout, "untrusted web body") {
-		t.Fatalf("cat $SCRATCH_DIR/ext-copy.txt stdout = %q", copyReadOut.Stdout)
+		t.Fatalf("cat %q stdout = %q", copyRel, copyReadOut.Stdout)
 	}
 	if !evidenceStore.SessionUntrustedContent(f.Session) {
 		t.Fatal("reading copied external scratch file in separate invocation must mark session untrusted")
 	}
-	copyCustodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{filepath.Join(scratchDir, "ext-copy.txt")})
-	testutil.FailErr(t, "ExternalCustodyURLsForPaths on ext-copy.txt", err)
+	copyCustodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{filepath.Join(scratchDir, copyRel)})
+	testutil.FailErr(t, "ExternalCustodyURLsForPaths on "+copyRel, err)
 	if len(copyCustodyURLs) == 0 {
-		t.Fatalf("expected external custody URL recorded for ext-copy.txt")
+		t.Fatalf("expected external custody URL recorded for %q", copyRel)
 	}
 
-	// 4. Real command transformed derivative (`sed 's/web/edited/' "<CommandPath>" > "$SCRATCH_DIR/transformed.txt"`)
-	// + separate invocation `cat "$SCRATCH_DIR/transformed.txt"`: retains external custody
-	// on redirect/readback AND cannot acquire verified source evidence attribution!
-	runCmd(`sed 's/web/edited/' "` + savedSummary.CommandPath + `" > "$SCRATCH_DIR/transformed.txt"`)
-	transAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, "transformed.txt", true)
-	testutil.FailErr(t, "Inspect $SCRATCH_DIR/transformed.txt", err)
+	// 4. Real command transformed derivative + separate invocation readback:
+	// retains external custody on redirect/readback AND cannot acquire verified
+	// source evidence attribution!
+	const transRel = "transformed.txt"
+	runCmd("sed 's/web/edited/' " + shellScratchArg(savedSummary.RelPath) + " > " + shellScratchArg(transRel))
+	transAssess, err := svc.Inspect(metaDir, scratchDir, f.Session, transRel, true)
+	testutil.FailErr(t, "Inspect "+transRel, err)
 	if transAssess.ExactMappingValid {
 		t.Fatalf("transformed derivative must not have ExactMappingValid: %+v", transAssess)
 	}
-	transCustodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{filepath.Join(scratchDir, "transformed.txt")})
-	testutil.FailErr(t, "ExternalCustodyURLsForPaths on transformed.txt", err)
+	transCustodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{filepath.Join(scratchDir, transRel)})
+	testutil.FailErr(t, "ExternalCustodyURLsForPaths on "+transRel, err)
 	if len(transCustodyURLs) == 0 {
 		t.Fatalf("transformed derivative lost external custody classification in evidence ledger")
 	}
-	transOut, transEffects := runCmd(`cat "$SCRATCH_DIR/transformed.txt"`)
+	transOut, transEffects := runCmd("cat " + shellScratchArg(transRel))
 	if !strings.Contains(transOut.Stdout, "untrusted edited body") {
-		t.Fatalf("cat $SCRATCH_DIR/transformed.txt stdout = %q", transOut.Stdout)
+		t.Fatalf("cat %q stdout = %q", transRel, transOut.Stdout)
 	}
 	if transEffects != nil {
 		for _, del := range transEffects.SourceDeliveries {
-			if strings.Contains(del.Coverage, "transformed.txt") {
+			if strings.Contains(del.Coverage, transRel) {
 				t.Fatalf("transformed scratch derivative acquired false source evidence: %+v", del)
 			}
 		}
 	}
 
-	// 5. Real portable Python reader (when staged image is present) reading the ACTUAL
-	// PythonPath from the saved receipt sets RetrievedFrom to the external source URL!
-	if image, imgErr := portablepython.DiscoverImageDir(); imgErr == nil {
-		pySvc, pyErr := portablepython.NewService(ctx, portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
-		testutil.FailErr(t, "create portable Python service", pyErr)
-		t.Cleanup(func() { testutil.FailErr(t, "close Python service", pySvc.Close(context.WithoutCancel(ctx))) })
-		runner := &portablePythonRunner{boundary: f.Boundary}
-		services := CommandServices{pythonRunner: runner, commandTool: cmdTool}
-		services.SetPortablePython(pySvc)
-		var pyEffects *tools.ToolInvocationOut
-		rawPy, pyRunErr := f.Invoke(t, ctx, "python", map[string]any{
-			"code": "print(open(" + strconv.Quote(savedSummary.PythonPath) + ").read().strip())",
-		}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-			tc.Host.SessionScratchDir = scratchDir
-			tc.Host.SessionScratchExportMetaDir = metaDir
-			tc.Host.ScratchExport = svc
-			pyEffects = tc.Effects.Out
-			return runner.Run(runCtx, args, tc)
-		})
-		testutil.FailErr(t, "run real Python reader on "+savedSummary.PythonPath, pyRunErr)
-		var pyResp portablepython.ToolResponse
-		testutil.FailErr(t, "decode Python response", json.Unmarshal([]byte(rawPy), &pyResp))
-		if pyResp.ExitCode != 0 || !strings.Contains(pyResp.Stdout, "untrusted web body") {
-			t.Fatalf("real Python read of %s failed: exit=%d stdout=%q stderr=%q", savedSummary.PythonPath, pyResp.ExitCode, pyResp.Stdout, pyResp.Stderr)
+	// 5. Real portable Python reader reading the literal savedSummary.PythonPath
+	// (whitespace + $ sign) sets RetrievedFrom to the external source URL!
+	image, imgErr := portablepython.DiscoverImageDir()
+	if imgErr != nil {
+		if os.Getenv("PW_REQUIRE_NATIVE_QUAL") == "1" || os.Getenv(portablepython.EnvImageDir) != "" {
+			t.Fatalf("staged portable Python required but unavailable: %v", imgErr)
 		}
-		if pyEffects == nil || pyEffects.RetrievedFrom != "https://untrusted.example.test/spec" {
-			t.Fatalf("real Python readback lost external custody RetrievedFrom: %+v", pyEffects)
-		}
-	} else {
-		t.Logf("bundled portable Python image unavailable (%v); real Python subprocess leg skipped (HostDocumentStore leg verified separately)", imgErr)
+		t.Skipf("bundled portable Python image unavailable (%v); stage portable Python to exercise subprocess leg", imgErr)
+	}
+	pySvc, pyErr := portablepython.NewService(ctx, portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+	testutil.FailErr(t, "create portable Python service", pyErr)
+	t.Cleanup(func() { testutil.FailErr(t, "close Python service", pySvc.Close(context.WithoutCancel(ctx))) })
+	runner := &portablePythonRunner{boundary: f.Boundary}
+	services := CommandServices{pythonRunner: runner, commandTool: cmdTool}
+	services.SetPortablePython(pySvc)
+	var pyEffects *tools.ToolInvocationOut
+	rawPy, pyRunErr := f.Invoke(t, ctx, "python", map[string]any{
+		"code": "print(open(" + strconv.Quote(savedSummary.PythonPath) + ").read().strip())",
+	}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		tc.Host.SessionScratchDir = scratchDir
+		tc.Host.SessionScratchExportMetaDir = metaDir
+		tc.Host.ScratchExport = svc
+		pyEffects = tc.Effects.Out
+		return runner.Run(runCtx, args, tc)
+	})
+	testutil.FailErr(t, "run real Python reader on "+savedSummary.PythonPath, pyRunErr)
+	var pyResp portablepython.ToolResponse
+	testutil.FailErr(t, "decode Python response", json.Unmarshal([]byte(rawPy), &pyResp))
+	if pyResp.ExitCode != 0 || !strings.Contains(pyResp.Stdout, "untrusted web body") {
+		t.Fatalf("real Python read of %s failed: exit=%d stdout=%q stderr=%q", savedSummary.PythonPath, pyResp.ExitCode, pyResp.Stdout, pyResp.Stderr)
+	}
+	if pyEffects == nil || pyEffects.RetrievedFrom != "https://untrusted.example.test/spec" {
+		t.Fatalf("real Python readback lost external custody RetrievedFrom: %+v", pyEffects)
 	}
 }

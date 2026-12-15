@@ -144,7 +144,7 @@ func HasEffectiveReader(callableNames []string) bool {
 // successful save_as exports (with no data body inline).
 type SavedSummary struct {
 	Path              string `json:"path"`
-	CommandPath       string `json:"command_path,omitempty"`
+	RelPath           string `json:"rel_path,omitempty"`
 	PythonPath        string `json:"python_path,omitempty"`
 	Format            Format `json:"format"`
 	Bytes             int64  `json:"bytes"`
@@ -157,22 +157,23 @@ type SavedSummary struct {
 	Continuation      any    `json:"continuation,omitempty"`
 }
 
-// SummaryFromReceipt projects Receipt into the compact model-facing SavedSummary,
-// including directly usable path spellings for both offered readers (command's
-// $SCRATCH_DIR/... and Portable Python's /workspace/@scratch/...).
+// SummaryFromReceipt projects Receipt into the compact model-facing SavedSummary.
+// Path fields carry pure literal path data (never executable shell syntax):
+// Path is the virtual @scratch/<rel> address, RelPath is the literal relative
+// path under $SCRATCH_DIR, and PythonPath is the literal /workspace/@scratch/<rel>
+// mount path for Portable Python.
 func SummaryFromReceipt(r Receipt) SavedSummary {
 	rel := strings.TrimSpace(r.RelPath)
 	if rel == "" && strings.HasPrefix(r.SavedPath, scratchVirtualPrefix) {
 		rel = strings.TrimPrefix(r.SavedPath, scratchVirtualPrefix)
 	}
-	var cmdPath, pyPath string
+	var pyPath string
 	if rel != "" {
-		cmdPath = "$SCRATCH_DIR/" + rel
 		pyPath = "/workspace/@scratch/" + rel
 	}
 	return SavedSummary{
 		Path:              r.SavedPath,
-		CommandPath:       cmdPath,
+		RelPath:           rel,
 		PythonPath:        pyPath,
 		Format:            r.Format,
 		Bytes:             r.Bytes,
