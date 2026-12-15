@@ -547,24 +547,30 @@ func (s stubAppWritePolicy) IsOperationVisible(_ context.Context, _ *api.Session
 
 func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *testing.T) {
 	ctx := t.Context()
-	database := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "authz.db"))
+	stateRoot := t.TempDir()
+	database := testdbfixture.OpenPath(t, filepath.Join(stateRoot, "authz.db"))
 	testdbseed.InsertProject(t, database, "proj-auth")
 	testdbseed.InsertSession(t, database, "sess-agent", "proj-auth")
 	testdbseed.InsertSession(t, database, "sess-ask", "proj-auth")
+	testdbseed.InsertSession(t, database, "sess-worker-under-ask", "proj-auth")
 	testdbseed.InsertSession(t, database, "sess-worker-ro", "proj-auth")
 	_, err := database.ExecContext(ctx, `UPDATE sessions SET mode = 'ask' WHERE id = 'sess-ask'`)
 	testutil.FailErr(t, "set ask mode", err)
-	_, err = database.ExecContext(ctx, `UPDATE sessions SET parent_session_id = 'sess-agent' WHERE id = 'sess-worker-ro'`)
-	testutil.FailErr(t, "set worker parent", err)
+	// Worker row says Agent, write is visible, BUT its effective root is Ask!
+	_, err = database.ExecContext(ctx, `UPDATE sessions SET mode = 'agent', parent_session_id = 'sess-ask' WHERE id = 'sess-worker-under-ask'`)
+	testutil.FailErr(t, "set worker under ask root", err)
+	_, err = database.ExecContext(ctx, `UPDATE sessions SET mode = 'agent', parent_session_id = 'sess-agent' WHERE id = 'sess-worker-ro'`)
+	testutil.FailErr(t, "set worker under agent root", err)
 
-	policy := &stubAppWritePolicy{writeVisible: false}
-	loop := promptloop.NewPromptLoopForTest(promptloop.PromptLoopDeps{
+	policy := &stubAppWritePolicy{writeVisible: true}
+	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{Policy: policy},
 	})
 	b := &serveBuilder{
 		storage: persistence.Runtime{
-			Database: database,
-			Sessions: sessionstore.NewSQL(database),
+			Database:  database,
+			Directory: stateRoot,
+			Sessions:  sessionstore.NewSQL(database),
 		},
 		sessions: &sessions.Runtime{
 			Manager: &session.Manager{
@@ -580,21 +586,35 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	if err := b.authorizeScratchWrite(ctx, "sess-agent", scratchexport.Destination{RelPath: "../escape.json"}); err == nil {
 		t.Fatal("expected invalid destination rejection")
 	}
-	// 2. Ask-mode session denied.
+	// 2. Ask-mode root session denied.
 	if err := b.authorizeScratchWrite(ctx, "sess-ask", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
 		t.Fatalf("ask-mode err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 3. Agent-mode worker with write denied by policy -> denied!
-	if err := b.authorizeScratchWrite(ctx, "sess-worker-ro", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
-		t.Fatalf("restricted worker err = %v, want ErrWriteNotAuthorized", err)
+	// 3. Worker whose own row says Agent AND write is visible, BUT effective root
+	// is Ask -> MUST BE DENIED via ResolveEffectiveMode!
+	if err := b.authorizeScratchWrite(ctx, "sess-worker-under-ask", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("worker under ask root err = %v, want ErrWriteNotAuthorized", err)
 	}
-	// 4. Writable Agent-mode coordinator session -> allowed!
+	// 4. Read-only worker under Agent root (write denied by policy) -> DENIED!
+	policy.writeVisible = false
+	if err := b.authorizeScratchWrite(ctx, "sess-worker-ro", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("read-only worker under agent err = %v, want ErrWriteNotAuthorized", err)
+	}
+	// 5. Writable Agent-mode coordinator session -> allowed!
 	if err := b.authorizeScratchWrite(ctx, "sess-agent", validDest); err != nil {
 		t.Fatalf("writable agent session denied: %v", err)
 	}
-	// 5. Writable Agent-mode worker -> allowed!
+	// 6. Writable Agent-mode worker -> allowed!
 	policy.writeVisible = true
 	if err := b.authorizeScratchWrite(ctx, "sess-worker-ro", validDest); err != nil {
 		t.Fatalf("writable worker session denied: %v", err)
+	}
+	// 7. Unavailable authority (missing session) fails closed AND creates ZERO
+	// scratch directories under stateRoot!
+	if err := b.authorizeScratchWrite(ctx, "sess-nonexistent", validDest); !errors.Is(err, scratchexport.ErrWriteNotAuthorized) {
+		t.Fatalf("missing session err = %v, want ErrWriteNotAuthorized", err)
+	}
+	if _, statErr := os.Stat(enginepaths.ScratchSessionsDir(stateRoot)); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("authorizeScratchWrite must not provision scratch directories: %v", statErr)
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
@@ -544,8 +543,9 @@ func (a derivedCommandWatchAdapter) ReconcileShellJoin(ctx context.Context, tc t
 	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
 }
 
-// authorizeScratchWrite enforces live session, destination, effective root
-// mode, and worker write authority for background/restart verify settlement.
+// authorizeScratchWrite enforces verified root authority (via
+// ResolveEffectiveMode), destination validity, and worker write restrictions
+// without calling ToolContext.Build or provisioning session directories.
 func (b *serveBuilder) authorizeScratchWrite(ctx context.Context, sessionID string, dest scratchexport.Destination) error {
 	if _, err := scratchexport.NormalizeDestination(dest.RelPath); err != nil {
 		return err
@@ -553,23 +553,29 @@ func (b *serveBuilder) authorizeScratchWrite(ctx context.Context, sessionID stri
 	if b == nil || b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
 		return scratchexport.ErrWriteNotAuthorized
 	}
+	rootAuth, err := b.storage.Sessions.ResolveEffectiveMode(ctx, sessionID)
+	if err != nil || rootAuth.RootSessionID == "" || rootAuth.Mode != wire.SessionModeAgent {
+		return scratchexport.ErrWriteNotAuthorized
+	}
 	sess, err := b.storage.Sessions.Sessions.Get(ctx, sessionID)
-	if err != nil || sess == nil || sess.Mode != wire.SessionModeAgent {
+	if err != nil || sess == nil {
 		return scratchexport.ErrWriteNotAuthorized
 	}
-	if b.sessions == nil || b.sessions.Manager == nil {
-		return scratchexport.ErrWriteNotAuthorized
-	}
-	if b.sessions.Manager.ToolContext != nil {
-		tctx, buildErr := b.sessions.Manager.ToolContext.Build(ctx, sess, sess.AgentType, inject.Machine{})
-		if buildErr != nil || tctx.Source.AskMode || tctx.Source.ReadOnly {
-			return scratchexport.ErrWriteNotAuthorized
-		}
-	}
-	if sess.ParentSessionID != "" {
-		if b.sessions.Manager.Coordinator == nil || b.sessions.Manager.Coordinator.Context == nil ||
+	if sess.IsWorkerChild() {
+		if b.sessions == nil || b.sessions.Manager == nil || b.sessions.Manager.Coordinator == nil ||
+			b.sessions.Manager.Coordinator.Context == nil ||
 			!toolpolicy.IsOperationVisible(ctx, b.sessions.Manager.Coordinator.Context.Deps.Policy, sess, "write") {
 			return scratchexport.ErrWriteNotAuthorized
+		}
+		if b.workerRuntime.Queue != nil && b.storage.Database != nil {
+			var jobID string
+			rowErr := b.storage.Database.QueryRowContext(ctx, `SELECT id FROM worker_tasks WHERE child_session_id = ? ORDER BY created_at DESC LIMIT 1`, sessionID).Scan(&jobID)
+			if rowErr == nil && jobID != "" {
+				task, found, taskErr := b.workerRuntime.Queue.ReadTask(ctx, jobID)
+				if taskErr != nil || !found || task == nil || !task.EffectiveScope().IsWrite() {
+					return scratchexport.ErrWriteNotAuthorized
+				}
+			}
 		}
 	}
 	return nil
