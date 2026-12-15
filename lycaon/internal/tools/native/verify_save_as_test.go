@@ -607,7 +607,7 @@ func TestVerifyBackgroundRecallJobOutputDelivery(t *testing.T) {
 	bgCh := make(chan bgStartRes, 1)
 	go func() {
 		raw, runErr := f.Invoke(t, ctx, "verify", map[string]any{
-			"command": "touch verify-bg.started && while [ ! -f verify-bg.gate ]; do sleep 0.02; done && echo verify-bg-ok",
+			"command": "sh -c 'touch verify-bg.started; while [ ! -f verify-bg.gate ]; do sleep 0.02; done; echo verify-bg-ok'",
 			"save_as": "verify-bg.json",
 		}, func(runCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 			tc.Host.SessionScratchDir = scratchDir

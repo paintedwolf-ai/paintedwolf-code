@@ -405,6 +405,9 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 		tc.Host.SessionScratchDir = scratchDir
 		tc.Host.SessionScratchExportMetaDir = metaDir
 		tc.Host.ScratchExport = svc
+		if tc.Effects.Out == nil {
+			tc.Effects.Out = &tools.ToolInvocationOut{}
+		}
 		pyEffects = tc.Effects.Out
 		return runner.Run(runCtx, args, tc)
 	})

@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -424,10 +425,33 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 	fileVersion, payloadSHA, _, err := scratchexport.InspectFileVersionAndDigest(scratchA, "interrupted.txt")
 	testutil.FailErr(t, "inspect interrupted.txt version", err)
 
+	// Seed the real tool invocation receipt for sess-a so SQLite invocation_outcomes
+	// settlement succeeds cleanly during PhaseServe boot recovery.
+	fetchContract, ok := toolcontract.Lookup("fetch_url")
+	if !ok {
+		t.Fatal("fetch_url contract missing")
+	}
+	fetchArgs := map[string]any{"url": "https://untrusted.example.test/doc", "save_as": "interrupted.txt"}
+	testutil.FailErr(t, "append assistant tool call", sessionstore.NewSQL(database).Transcript.AppendMessages(ctx, "sess-a", api.Message{
+		ID:        "asst-interrupted-a",
+		Role:      api.MessageRoleAssistant,
+		ToolCalls: []api.ToolCall{{ID: "call-interrupted-a", Name: "fetch_url", Args: fetchArgs}},
+	}))
+	invRec, err := invocation.NewSQLRecorder(database).Begin(ctx, invocation.Start{
+		ProjectID:          "proj-rec",
+		SessionID:          "sess-a",
+		AssistantMessageID: "asst-interrupted-a",
+		ToolCallID:         "call-interrupted-a",
+		ToolName:           "fetch_url",
+		Contract:           fetchContract,
+		Args:               fetchArgs,
+	})
+	testutil.FailErr(t, "begin interrupted receipt", err)
+
 	intentDoc := scratchexport.PublicationIntent{
 		IntentID:       "interrupted-a",
 		SessionID:      "sess-a",
-		InvocationID:   "inv-interrupted-a",
+		InvocationID:   invRec.ID,
 		DestRel:        "interrupted.txt",
 		DisplayPath:    "@scratch/interrupted.txt",
 		StagedRel:      scratchexport.InternalDirName + "/stage/interrupted-a.tmp",
@@ -563,8 +587,8 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	insertChildSession := func(id, parentID string) {
 		t.Helper()
 		_, qErr := database.ExecContext(ctx, `
-			INSERT INTO sessions (id, project_id, mode, posture, parent_session_id, root_session_id, owner_person_id, agent_type, created_at, updated_at, activity_at)
-			SELECT ?, 'proj-auth', 'agent', posture, ?, ?, owner_person_id, 'implementer', created_at, updated_at, activity_at
+			INSERT INTO sessions (id, project_id, mode, started, posture, parent_session_id, root_session_id, owner_person_id, agent_type, created_at, updated_at, activity_at)
+			SELECT ?, 'proj-auth', NULL, 0, posture, ?, ?, owner_person_id, 'implementer', created_at, updated_at, activity_at
 			FROM sessions WHERE id = ?
 		`, id, parentID, parentID, parentID)
 		testutil.FailErr(t, "insert child session "+id, qErr)
