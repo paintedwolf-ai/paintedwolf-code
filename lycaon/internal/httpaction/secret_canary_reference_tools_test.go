@@ -216,7 +216,7 @@ func TestSecretCanaryNeverEchoedByAnyReferenceTool(t *testing.T) {
 	recallSvc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
 	recallSvc.SetRecordOperationGate(func(_ context.Context, caller recall.Caller, view, op string, _ map[string]any) error {
 		if view != "job.output" || op != "command_output" || caller.SessionID != program.Session {
-			return toolrejection.New("RECALL_RECORD_FORBIDDEN", "record view denied")
+			return &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN"}
 		}
 		return nil
 	})
