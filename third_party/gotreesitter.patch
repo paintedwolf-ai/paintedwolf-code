@@ -9,6 +9,39 @@
  				// Bracket this header's condition, then follow any `else if`
  				// continuation (#131): the chained `if` keyword is swallowed into
  				// an ERROR node, so it never surfaces as its own `if` token for the
+@@ -142,6 +142,13 @@
+ 				swiftCollectIfChainParens(source, n.endByte, add)
+ 			}
+ 		case typ == "if_statement":
++			// Recovery can retain a complete nested if statement as the
++			// first child of an ERROR where the enclosing body was lost.
++			if parentType == "ERROR" && resultChildAt(parent, 0) == n && resultChildCount(n) > 0 {
++				if keyword := resultChildAt(n, 0); keyword.Type(lang) == "if" {
++					swiftCollectIfChainParens(source, keyword.endByte, add)
++				}
++			}
+ 			if keywordEnd, ok := swiftIfStatementSwallowedThenBlockKeywordEnd(n, lang); ok {
+ 				// The condition's last operand absorbed the then-block as a
+ 				// trailing closure (#560), so the real `else` that follows could
+@@ -218,6 +225,18 @@
+ 		if !found {
+ 			return
+ 		}
++		// A comma separates conditions, including mixed Boolean and binding
++		// clauses. Only the final expression can absorb the body brace.
++		for {
++			end := swiftFindOptionalBindingRHSEnd(source, condStart, bodyOpen)
++			if end == bodyOpen {
++				break
++			}
++			condStart = swiftSkipSpaceAndComments(source, end+1)
++			if condStart >= bodyOpen {
++				return
++			}
++		}
+ 		// An optional-binding condition (`if let a = a {`, `if var a = a {`)
+ 		// cannot be bracketed as a whole: real Swift forbids parenthesizing the
+ 		// entire `let PATTERN = EXPR` clause. Bracket only the right-hand-side
 --- a/parser_result_compat.go
 +++ b/parser_result_compat.go
 @@ -169,6 +169,7 @@
@@ -92,3 +125,121 @@
  	if !parseTypeScriptLazyResultCompatibilityEnabled() {
  		return false
  	}
+--- a/parser.go
++++ b/parser.go
+@@ -1665,7 +1665,9 @@
+ 		p.sharedAnonymousTokenSymbol = derived.sharedAnonymousTokenSymbol
+ 		p.reduceHasFields = buildReduceFieldPresence(lang)
+ 		p.reduceFieldPlans = buildReduceFieldPlans(lang)
+-		p.recoverByState, p.hasRecoverState, p.hasRecoverSymbol = buildRecoverActionsByState(lang)
++		p.recoverByState = derived.recoverByState
++		p.hasRecoverState = derived.hasRecoverState
++		p.hasRecoverSymbol = derived.hasRecoverSymbol
+ 		p.hasKeywordState = buildKeywordStates(lang)
+ 		p.spanExtendingInvisibleSymbols, p.nonSpanExtendingInvisibleSymbols = buildInvisibleSpanSymbolTables(lang.SymbolNames)
+ 		p.aliasPreservedWrapperSymbols = buildAliasPreservedWrapperSymbols(lang)
+--- a/parser_derived_tables_internal_test.go
++++ b/parser_derived_tables_internal_test.go
+@@ -47,6 +47,7 @@
+ 	lang := derivedTablesTestLanguage(t)
+ 	derived := lang.acquireParserDerivedTables()
+ 
++	checkRecoveryTables(t, lang, derived)
+ 	freshSmallTokenLookup := buildSmallTokenLookup(lang)
+ 	if !reflect.DeepEqual(derived.smallTokenLookup, freshSmallTokenLookup) {
+ 		t.Fatal("memoized smallTokenLookup differs from a fresh build")
+@@ -216,6 +217,7 @@
+ 	lang.ExternalScanner = nil
+ 
+ 	rebuilt := buildParserDerivedTables(lang)
++	checkRecoveryTables(t, lang, derived)
+ 	if !reflect.DeepEqual(derived.classifiedActions, rebuilt.classifiedActions) {
+ 		t.Fatal("classifiedActions changed after a post-load mutation")
+ 	}
+@@ -258,6 +260,11 @@
+ 	derived := lang.acquireParserDerivedTables()
+ 
+ 	var retained uintptr
++	retained += uintptr(cap(derived.hasRecoverState) + cap(derived.hasRecoverSymbol))
++	retained += uintptr(cap(derived.recoverByState)) * unsafe.Sizeof([]recoverSymbolAction{})
++	for _, row := range derived.recoverByState {
++		retained += uintptr(cap(row)) * unsafe.Sizeof(recoverSymbolAction{})
++	}
+ 	for _, row := range derived.smallTokenLookup {
+ 		retained += unsafe.Sizeof(row) + uintptr(len(row))*unsafe.Sizeof(uint16(0))
+ 	}
+@@ -282,3 +289,43 @@
+ 		t.Fatalf("derived tables retain %d bytes per Language, ceiling %d", retained, ceiling)
+ 	}
+ }
++
++func checkRecoveryTables(t *testing.T, lang *Language, derived *parserDerivedTables) {
++	t.Helper()
++	rows, states, symbols := buildRecoverActionsByState(lang)
++	if !reflect.DeepEqual(derived.recoverByState, rows) || !reflect.DeepEqual(derived.hasRecoverState, states) || !reflect.DeepEqual(derived.hasRecoverSymbol, symbols) {
++		t.Fatal("memoized recovery tables differ from an independent build")
++	}
++}
++
++func TestParserDerivedTablesRecoveryIsolation(t *testing.T) {
++	lang := buildArithmeticRecoverLanguage()
++	other := buildArithmeticLanguage()
++	parsers := make([]*Parser, 8)
++	var workers sync.WaitGroup
++	for i := range parsers {
++		workers.Add(1)
++		go func() {
++			defer workers.Done()
++			parsers[i] = NewParser(lang)
++		}()
++	}
++	workers.Wait()
++	first := parsers[0]
++	for _, p := range parsers {
++		if &p.recoverByState[2][0] != &first.recoverByState[2][0] ||
++			&p.hasRecoverState[0] != &first.hasRecoverState[0] ||
++			&p.hasRecoverSymbol[0] != &first.hasRecoverSymbol[0] {
++			t.Fatal("recovery backing arrays rebuilt per parser")
++		}
++		if _, ok := p.recoverActionForState(2, 3); !ok {
++			t.Fatal("lost symbol-specific recovery action")
++		}
++	}
++	lang.CompactRecoverEOFCertified = !lang.CompactRecoverEOFCertified
++	checkRecoveryTables(t, lang, lang.acquireParserDerivedTables())
++	checkRecoveryTables(t, other, other.acquireParserDerivedTables())
++	if _, ok := NewParser(other).recoverActionForState(2, 3); ok {
++		t.Fatal("borrowed recovery action from another grammar")
++	}
++}
+--- a/parser_tables.go
++++ b/parser_tables.go
+@@ -567,6 +567,9 @@
+ // them on every call; they are now built once per *Language and shared,
+ // read-only, by every Parser of that Language.
+ type parserDerivedTables struct {
++	recoverByState               [][]recoverSymbolAction
++	hasRecoverState              []bool
++	hasRecoverSymbol             []bool
+ 	smallTokenLookup             [][]uint16
+ 	smallLookup                  [][]smallActionPair
+ 	classifiedActions            []classifiedParseAction
+@@ -584,6 +587,10 @@
+ //	GeneratedByGrammargen, LargeStateCount, LexModes, Name, ParseActions,
+ //	ParseTable, SmallParseTable, SmallParseTableMap, StateCount, SymbolCount,
+ //	SymbolMetadata, SymbolNames, TokenCount
++//
++// Recovery lookup scans only the dense and small parse tables, parse
++// actions, and their state and symbol counts, all in the same read set.
++// It never consults scanner attachment or runtime recovery switches.
+ //
+ // Every write to one of those fields runs before the Language reaches a
+ // caller: inside LoadLanguage, inside decodeLanguageBlobData's repair passes,
+@@ -638,6 +645,7 @@
+ // keep this function to the builders and the view above.
+ func buildParserDerivedTables(l *Language) *parserDerivedTables {
+ 	t := &parserDerivedTables{}
++	t.recoverByState, t.hasRecoverState, t.hasRecoverSymbol = buildRecoverActionsByState(l)
+ 	if len(l.SmallParseTableMap) > 0 && len(l.SmallParseTable) > 0 {
+ 		t.smallTokenLookup = buildSmallTokenLookup(l)
+ 		t.smallLookup = buildSmallLookup(l, t.smallTokenLookup)

@@ -567,6 +567,9 @@ func languageDenseLimit(l *Language) int {
 // them on every call; they are now built once per *Language and shared,
 // read-only, by every Parser of that Language.
 type parserDerivedTables struct {
+	recoverByState               [][]recoverSymbolAction
+	hasRecoverState              []bool
+	hasRecoverSymbol             []bool
 	smallTokenLookup             [][]uint16
 	smallLookup                  [][]smallActionPair
 	classifiedActions            []classifiedParseAction
@@ -584,6 +587,10 @@ type parserDerivedTables struct {
 //	GeneratedByGrammargen, LargeStateCount, LexModes, Name, ParseActions,
 //	ParseTable, SmallParseTable, SmallParseTableMap, StateCount, SymbolCount,
 //	SymbolMetadata, SymbolNames, TokenCount
+//
+// Recovery lookup scans only the dense and small parse tables, parse
+// actions, and their state and symbol counts, all in the same read set.
+// It never consults scanner attachment or runtime recovery switches.
 //
 // Every write to one of those fields runs before the Language reaches a
 // caller: inside LoadLanguage, inside decodeLanguageBlobData's repair passes,
@@ -638,6 +645,7 @@ func (l *Language) acquireParserDerivedTables() *parserDerivedTables {
 // keep this function to the builders and the view above.
 func buildParserDerivedTables(l *Language) *parserDerivedTables {
 	t := &parserDerivedTables{}
+	t.recoverByState, t.hasRecoverState, t.hasRecoverSymbol = buildRecoverActionsByState(l)
 	if len(l.SmallParseTableMap) > 0 && len(l.SmallParseTable) > 0 {
 		t.smallTokenLookup = buildSmallTokenLookup(l)
 		t.smallLookup = buildSmallLookup(l, t.smallTokenLookup)
