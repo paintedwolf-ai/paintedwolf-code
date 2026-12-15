@@ -1,0 +1,110 @@
+package survey
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+)
+
+func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
+	for _, state := range []string{"unwatched", "outdated", "indexed"} {
+		t.Run(state, func(t *testing.T) {
+			root := t.TempDir()
+			ctx := t.Context()
+			write := func(path, text string) {
+				t.Helper()
+				full := filepath.Join(root, path)
+				testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(full), 0700))
+				testutil.FailErr(t, "write", os.WriteFile(full, []byte(text), 0600))
+			}
+			write(".gitignore", "ignored/\n")
+			write("pkg/.gitignore", "local*.py\n")
+			for _, name := range []string{"pkg/dirty.py", "ignored/hidden.py", "pkg/private/hidden.py", "pkg/local.py", "pkg/off.py", "pkg/.secret.py"} {
+				write(name, "disk")
+			}
+			tc := testfixture.Context(root)
+			tc.Identity.ProjectID = "p"
+			docs := &databaseDrafts{drafts: map[string]tools.EditorDocumentText{}}
+			tc.Source.EditorDocuments = docs
+			for _, name := range []string{"pkg/dirty.py", "pkg/new.py", "ignored/new.py", "pkg/local-new.py", "pkg/private/new.py", "pkg/.secret.py"} {
+				docs.drafts[name] = tools.EditorDocumentText{ID: name, Path: name, RootID: "r1", Revision: 2, Text: "draft", Dirty: true, Absent: name != "pkg/dirty.py" && name != "pkg/.secret.py"}
+			}
+			v, _, _ := scopedSource(t, root, tc)
+			catalog := sourcecatalog.New()
+			v.Catalog = catalog
+			roots := []sourcecatalog.Root{{ID: v.Root.ID, Path: root}}
+			if state == "outdated" {
+				write("removed.py", "obsolete")
+				_, err := catalog.Snapshot(ctx, "p", roots)
+				testutil.FailErr(t, "prior snapshot", err)
+				testutil.FailErr(t, "remove obsolete", os.Remove(filepath.Join(root, "removed.py")))
+			}
+			write("pkg/current.py", "current")
+			if state == "indexed" {
+				repochangetest.Watch(t, root)
+				_, err := catalog.Snapshot(ctx, "p", roots)
+				testutil.FailErr(t, "indexed snapshot", err)
+			}
+			v.Scope.Filter = func(path string, dir bool) bool {
+				if dir {
+					return path != "pkg/private"
+				}
+				return path != "pkg/off.py"
+			}
+			var disk []string
+			capture := v.Capture
+			v.Capture = func(ctx context.Context, path string) (string, func(), error) {
+				disk = append(disk, filepath.Base(path))
+				return capture(ctx, path)
+			}
+			// The public catalog uses live/merged fallback when a watch is
+			// absent and the snapshot directly only with complete coverage.
+			if covered := repochange.Coverage(root).Complete; covered != (state == "indexed") {
+				t.Fatalf("origin %s has coverage %v", state, covered)
+			}
+			// A selected path can arrive without an earlier full walk.
+			// Excluded parents must prevent both editor opens and disk
+			// captures, even when the filename itself passes the filter.
+			for _, denied := range []string{"pkg/private/hidden.py", "pkg/private/new.py", "ignored/new.py", "pkg/local-new.py", "pkg/.secret.py", "pkg/off.py"} {
+				probe, _, _ := scopedSource(t, root, tc)
+				probe.Scope.Filter, probe.Catalog, probe.Capture = v.Scope.Filter, catalog, v.Capture
+				selected, err := probe.FilesAt(ctx, denied)
+				testutil.FailErr(t, "check excluded selection", err)
+				if len(selected) != 0 || len(disk) != 0 || len(docs.opened) != 0 {
+					t.Fatalf("excluded selection %s reached a source owner: files=%v disk=%v editor=%v", denied, selected, disk, docs.opened)
+				}
+			}
+			for range 2 {
+				files, err := v.Files(ctx)
+				testutil.FailErr(t, "authorized inventory", err)
+				var paths []string
+				for _, f := range files {
+					paths = append(paths, f.Path)
+					text, err := v.Read(ctx, f)
+					testutil.FailErr(t, "pin", err)
+					want := "draft"
+					if f.Path == "pkg/current.py" {
+						want = "current"
+					}
+					if string(text) != want {
+						t.Fatalf("wrong origin %s=%q", f.Path, text)
+					}
+				}
+				slices.Sort(paths)
+				slices.Sort(docs.opened)
+				if !slices.Equal(paths, []string{"pkg/current.py", "pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(docs.opened, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(disk, []string{"current.py"}) {
+					t.Fatalf("paths=%v editor=%v disk=%v", paths, docs.opened, disk)
+				}
+			}
+		})
+	}
+}
