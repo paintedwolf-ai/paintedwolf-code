@@ -29,6 +29,19 @@ class VocabCatalogTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             vc.load_wire_enum("NoSuchWireEnumForTest")
 
+        self.assertEqual(
+            vc.load_wire_enum_group("InvocationEffectCertainty", "uncertain"),
+            frozenset({"attempted", "unknown"}),
+        )
+        self.assertEqual(
+            vc.require_declared_members("InvocationProgressRecordState", ("committed", "rejected", "unknown")),
+            frozenset({"committed", "rejected", "unknown"}),
+        )
+        self.assertEqual(
+            vc.require_declared_members("WatchRunStatus", ("queued", "running", "completed")),
+            frozenset({"queued", "running", "completed"}),
+        )
+
     def test_session_and_checkpoint_statuses(self) -> None:
         self.assertEqual(vc.session_settled_statuses(), frozenset({"idle", "error"}))
         self.assertEqual(vc.session_active_statuses(), frozenset({"preparing", "busy"}))
