@@ -36,7 +36,6 @@ func (b *batchThenWait) Complete(context.Context, modelcall.CompletionRequest) (
 		return &modelcall.Completion{ToolCalls: b.calls}, nil
 	case 2:
 		return &modelcall.Completion{
-			Content: "The workers are dispatched.",
 			ToolCalls: []api.ToolCall{{
 				ID: "await-workers", Name: "wait",
 				Args: map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}},
@@ -73,20 +72,42 @@ func batchTaskAndReadMock() *batchThenWait {
 	}}
 }
 
-func requireBatchWait(t *testing.T, h *wiring.Harness, sess *api.Session, rec *llmtest.RecordingClient, msgs []api.Message, roles ...string) []api.WorkerTask {
+func submitBatch(t *testing.T, h *wiring.Harness, sess *api.Session, rec *llmtest.RecordingClient, text string) []api.Message {
 	t.Helper()
-	if got := len(rec.AllRequests()); got != 2 {
-		t.Fatalf("coordinator requests = %d, want batch then wait", got)
+	_, promptErr := h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, text)
+	msgs, err := h.Sessions.Manager.Runner.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "batch transcript", err)
+	requests := rec.AllRequests()
+	for i, req := range requests {
+		d := req.Debug
+		t.Logf("request %d session=%s profile=%s purpose=%s iteration=%d", i, d.SessionID, d.ProfileID, d.Purpose, d.Iteration)
+		if d.SessionID != sess.ID || req.Composition != modelcall.CompositionConversation {
+			t.Errorf("request %d outside coordinator session %s", i, sess.ID)
+		}
+	}
+	for _, msg := range msgs {
+		if r := msg.ToolResult; r != nil {
+			t.Logf("tool=%s call=%s outcome=%s codes=%v completion=%+v", r.Tool, r.ToolCallID, r.Outcome, r.Codes, r.Completion)
+		}
 	}
 	lease, ok, err := (&await.Store{DB: h.DB}).ForSession(t.Context(), sess.ID)
 	testutil.FailErr(t, "wait lease", err)
+	sleep, armed := h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Waits.ActiveSleepRecord(sess.ID)
+	if promptErr != nil || len(requests) != 2 {
+		jobs, jobErr := h.Workers.Queue.ListBySession(t.Context(), sess.ProjectID, sess.ID, api.WorkerStatusPending)
+		t.Fatalf("want batch then wait, got %d requests, err=%v, lease=%+v sleep=%+v pending=%d jobErr=%v", len(requests), promptErr, lease, sleep, len(jobs), jobErr)
+	}
 	if !ok || lease.SessionID != sess.ID || lease.ToolCallID != "await-workers" || len(lease.Conditions) != 1 || lease.Conditions[0].Kind != "all_workers_idle" {
 		t.Fatalf("coordinator wait = %+v", lease)
 	}
-	sleep, armed := h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Waits.ActiveSleepRecord(sess.ID)
 	if !armed || sleep.LeaseID != lease.ID || sleep.ToolCallID != lease.ToolCallID {
 		t.Fatalf("coordinator sleep = %+v, want armed lease %s", sleep, lease.ID)
 	}
+	return msgs
+}
+
+func requireBatchJobs(t *testing.T, h *wiring.Harness, sess *api.Session, msgs []api.Message, roles ...string) []api.WorkerTask {
+	t.Helper()
 	jobs, err := h.Workers.Queue.ListBySession(t.Context(), sess.ProjectID, sess.ID, api.WorkerStatusPending)
 	testutil.FailErr(t, "pending jobs", err)
 	if len(jobs) != len(roles) {
@@ -95,7 +116,7 @@ func requireBatchWait(t *testing.T, h *wiring.Harness, sess *api.Session, rec *l
 	requireDispatches(t, msgs, jobs, 0)
 	byCall := map[string]string{}
 	for _, job := range jobs {
-		if job.ParentSessionID != lease.SessionID || job.ID == "" {
+		if job.ParentSessionID != sess.ID || job.ID == "" {
 			t.Fatalf("job outside wait scope: %+v", job)
 		}
 		byCall[job.SourceToolCallID] = job.AgentType
@@ -181,13 +202,8 @@ func TestCoordinatorBatchThreeTasksAndFollowUpE2E(t *testing.T) {
 		return rows, omitted, err
 	})
 
-	if _, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, batchConcurrencyUserPrompt); err != nil {
-		testutil.FailErr(t, "Prompt", err)
-	}
-
-	msgs, err := h.Sessions.Manager.Runner.Transcript.GetMessages(ctx, sess.ID)
-	testutil.FailErr(t, "GetMessages", err)
-	jobs := requireBatchWait(t, h, sess, rec, msgs, "repo-researcher", "path-explorer", "implementer")
+	msgs := submitBatch(t, h, sess, rec, batchConcurrencyUserPrompt)
+	jobs := requireBatchJobs(t, h, sess, msgs, "repo-researcher", "path-explorer", "implementer")
 	names, _ := roster.Load().(map[string]string)
 	if len(names) != len(jobs) {
 		t.Fatalf("follow-up roster = %v, want %d distinct workers", names, len(jobs))
@@ -213,12 +229,7 @@ func TestCoordinatorBatchTaskAndReadFollowUpE2E(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	h.SeedProgress(t, ctx, sess.ID)
 
-	if _, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "BATCH_TASK_AND_READ"); err != nil {
-		testutil.FailErr(t, "Prompt", err)
-	}
-
-	msgs, err := h.Sessions.Manager.Runner.Transcript.GetMessages(ctx, sess.ID)
-	testutil.FailErr(t, "GetMessages", err)
+	msgs := submitBatch(t, h, sess, rec, "BATCH_TASK_AND_READ")
 	readCompleted := false
 	for _, msg := range msgs {
 		if msg.ToolResult == nil || msg.ToolResult.Tool != "command" || msg.ToolResult.ToolCallID != "tc2" {
@@ -234,11 +245,12 @@ func TestCoordinatorBatchTaskAndReadFollowUpE2E(t *testing.T) {
 		t.Fatal("expected completed command read in the batch")
 	}
 
-	requireBatchWait(t, h, sess, rec, msgs, "path-explorer")
+	requireBatchJobs(t, h, sess, msgs, "path-explorer")
 }
 
 func TestCoordinatorBatchOverCapRejectedInSameTurnE2E(t *testing.T) {
-	h := wiring.BuildForTest(t, wiring.WithLLMClient(batchOverCapTaskMock()))
+	rec := llmtest.NewRecordingClient(batchOverCapTaskMock())
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(rec))
 	ctx := context.Background()
 	dir := t.TempDir()
 	testutil.FailErr(t, "write README", writeReadme(t, dir))
@@ -247,12 +259,7 @@ func TestCoordinatorBatchOverCapRejectedInSameTurnE2E(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	h.SeedProgress(t, ctx, sess.ID)
 
-	if _, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "BATCH_OVER_CAP"); err != nil {
-		testutil.FailErr(t, "Prompt", err)
-	}
-
-	msgs, err := h.Sessions.Manager.Runner.Transcript.GetMessages(ctx, sess.ID)
-	testutil.FailErr(t, "GetMessages", err)
+	msgs := submitBatch(t, h, sess, rec, "BATCH_OVER_CAP")
 	inFlight, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending, api.WorkerStatusRunning)
 	testutil.FailErr(t, "ListBySession", err)
 	if len(inFlight) != spawn.MaxInFlightTaskWorkers {
@@ -262,7 +269,8 @@ func TestCoordinatorBatchOverCapRejectedInSameTurnE2E(t *testing.T) {
 }
 
 func TestCoordinatorPackBoardShowsInFlightRosterE2E(t *testing.T) {
-	h := wiring.BuildForTest(t, wiring.WithLLMClient(batchThreeTaskMock()))
+	rec := llmtest.NewRecordingClient(batchThreeTaskMock())
+	h := wiring.BuildForTest(t, wiring.WithLLMClient(rec))
 	ctx := context.Background()
 	dir := t.TempDir()
 	testutil.FailErr(t, "write README", writeReadme(t, dir))
@@ -271,9 +279,7 @@ func TestCoordinatorPackBoardShowsInFlightRosterE2E(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	h.SeedProgress(t, ctx, sess.ID)
 
-	if _, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, batchConcurrencyUserPrompt); err != nil {
-		testutil.FailErr(t, "Prompt", err)
-	}
+	submitBatch(t, h, sess, rec, batchConcurrencyUserPrompt)
 
 	raw, err := h.ToolRegistry.Run(ctx, "pack_board", map[string]any{"detail_level": "compact"}, tools.ToolContext{
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}},
