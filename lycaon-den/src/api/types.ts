@@ -12894,7 +12894,7 @@ export interface components {
             /** @description Author's allowed-tools frontmatter. Shown so a skill that declares tool limits reads honestly; this host never honors it as a permission. */
             allowed_tools?: string;
         };
-        /** @description A background handle the tool returned instead of an exit: a command job, or a read-only call that outlived its foreground wait and keeps running. The calling agent polls a command with command_output and a held call with held_result, and can sleep on either with wait(conditions=[{"kind":"process_done"}]); Den binds its chicklet to the session process mirror through the handle. */
+        /** @description A command job or read-only call that outlived its foreground wait. The caller uses the job.output record view of recall with handle and cursor for a command, or held.call with handle for a held call. Both support the process_done condition of wait. Den uses the handle to connect the tool card to the session process mirror. */
         ToolProcessHandle: {
             /** @description Live background handle, a command job or a held call, to poll, wait on, or stop. */
             handle: string;

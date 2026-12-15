@@ -88,13 +88,15 @@ Calls in one response run together only as their `batch_policy` allows: `serial`
 
 No one can predict how long a program or repository walk takes, and neither may hold the coordinator. Each gets a bounded foreground wait, then a handle.
 
-- **Command jobs.** A program that has not settled after its foreground wait returns `running` with a handle and keeps running in order; nothing starts early or is replayed. `command_output` reads retained output and `command_stop` stops the program and its jobs. A stop is a request, not proof: `stop_requested` is reported apart from `running`. The host stops only processes it launched.
-- **Held calls.** Read-only tools listed under `detach_after_budget` return `{"running": true, "handle": "held-1", "tool": "<tool>", "waited_ms": 30000}` when they outlive the wait. `held_result` reads the outcome and `held_stop` cancels. Only read-only tools may be held, because an effect must settle in the turn that recorded it; a restart ends a held call.
+- **Command jobs.** A program that has not settled after its foreground wait returns `running` with a handle and keeps running in order; nothing starts early or is replayed. Use the `job.output` record view of `recall` with the handle and cursor. The first cursor is zero. When the host returns `next_request`, pass that object unchanged as the next `recall` arguments. `command_stop` asks the program and its jobs to stop. A stop is a request, not proof: `stop_requested` is reported apart from `running`. The host stops only processes it launched.
+- **Held calls.** Read-only tools listed under `detach_after_budget` return `{"running": true, "handle": "held-1", "tool": "<tool>", "waited_ms": 30000}` when they outlive the wait. Read the outcome with `recall` using `{"record":{"view":"held.call","params":{"handle":"held-1"}}}`. `held_stop` cancels the call. Only read-only tools may be held, because an effect must settle in the turn that recorded it; a restart ends a held call.
 - **Waits and watches.** `wait` parks the agent without holding a worker slot until a named handle, worker, watch match, HTTP status or port settles it, or its backstop expires. A program blocked only on `sleep` or `wait` parks on the same durable lease, delivered idempotently; after a restart the program settles as interrupted, never replayed. `watch` registers alternatives while work continues; each delivered match mints a citable `watch_match#N` receipt.
 
 ### Interactive exec (PTY)
 
 `command` with `terminal_capture` runs one process in a sealed PTY and returns its settled screen, so the approval and the evidence describe the same action. Terminal tools hold a PTY when input or several states matter. Authority is frozen when the process starts; a later need opens a new process.
+
+Read a terminal through the `terminal.output` record view of `recall` with the `id` from `terminal_open`. The host tracks its cursor. For both jobs and terminals, a published `output_path` names a virtual directory. When the result includes `shell_output_path`, its value is a quoted file operand for `command`. Reading the file leaves the structured cursor unchanged.
 
 ## Evidence and provenance
 
@@ -104,7 +106,7 @@ A file open in the editor has one text, the one the person sees. Agent reads and
 
 ### Source provenance
 
-The source ledger records every project change with its actor, read through one closed vocabulary: `you`, `agent`, `user`, `external`, `mixed`, `unknown`. Turn briefs, read receipts, edit rejects and `source_history` all state ledger facts. **Absence is unknown, never safe:** a failed lookup or an untracked path is stated as no record, never as unchanged. `restore_version` reverts a file to any retained version as a forward write.
+The source ledger records every project change with its actor, read through one closed vocabulary: `you`, `agent`, `user`, `external`, `mixed`, `unknown`. Turn briefs, read receipts, edit rejects and the `source.history` record view of `recall` all state ledger facts. **Absence is unknown, never safe:** a failed lookup or an untracked path is stated as no record, never as unchanged. `restore_version` reverts a file to any retained version as a forward write.
 
 ### Recall
 
