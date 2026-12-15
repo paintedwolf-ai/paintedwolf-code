@@ -229,7 +229,9 @@ func classifyTurnAdoption(history []api.Message, turnTools []string) turnAdoptio
 		switch classifyToolResultAdoption(msg.ToolResult) {
 		case turnAdoptionAdopted:
 			return turnAdoptionAdopted
-		case turnAdoptionUnknown:
+		case turnAdoptionNone:
+			continue
+		default:
 			unknown = true
 		}
 	}

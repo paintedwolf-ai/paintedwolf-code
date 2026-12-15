@@ -29,8 +29,19 @@ func TestAcceptedReviewReportRetainsItsSubject(t *testing.T) {
 	testutil.FailErr(t, "read reconciliation subject", err)
 	raw, err := json.Marshal(api.CoverageReview{Revision: facts.Revision, Assessments: []api.CoverageAssessment{}})
 	testutil.FailErr(t, "encode review", err)
+	var accounted []string
+	mgr.Verdicts.OnVerdictWorkersAccounted = func(_ context.Context, sessionID, _ string, jobs []string) error {
+		if sessionID != run.SessionID {
+			t.Fatalf("verdict accounted in session %q, want %q", sessionID, run.SessionID)
+		}
+		accounted = append(accounted, jobs...)
+		return nil
+	}
 	out, err := mgr.Verdicts.RecordReviewLoopVerdict(t.Context(), run.SessionID, map[string]string{"verdict": "SELECTED", "coverage": string(raw)}, nil, nil)
 	testutil.FailErr(t, "accept final review", err)
+	if len(accounted) != 1 || accounted[0] != task.ID {
+		t.Fatalf("accounted jobs = %v, want only %q", accounted, task.ID)
+	}
 	if !out.Terminal {
 		t.Fatalf("review did not settle: %+v", out)
 	}

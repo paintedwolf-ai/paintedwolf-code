@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -16,6 +17,9 @@ import (
 func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 	ctx := t.Context()
 	db := testdbfixture.Open(t, "verification.db")
+	testdbseed.InsertSession(t, db, "sess-1", "project")
+	testdbseed.InsertSession(t, db, "sess-other", "project")
+	testdbseed.InsertChildSession(t, db, "sess-child-1", "sess-1")
 	rec := invocation.NewSQLRecorder(db).VerificationBindings()
 
 	now := time.Now().UTC()
