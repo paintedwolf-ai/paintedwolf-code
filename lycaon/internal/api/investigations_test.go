@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -231,6 +232,9 @@ func TestInvestigationRoute(t *testing.T) {
 }
 
 func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
+	t.Setenv(configdir.EnvDev, "1")
+	t.Setenv(configdir.EnvHarness, "1")
+	t.Setenv(prompts.DatabaseTrialEnv, string(prompts.DatabaseWorked))
 	ctx := t.Context()
 	e, _, _, id := activeInvestigation(t)
 	host := e.srv.Admin.SessionAdmin.Lifecycle.Sessions

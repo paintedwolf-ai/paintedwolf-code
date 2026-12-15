@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -24,15 +25,31 @@ func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
 }
 
 type databaseAssignment struct {
-	id        string
-	attempt   int64
-	status    api.WorkerStatus
-	parentAsk bool
+	id      string
+	attempt int64
+	status  api.WorkerStatus
+	owner   string
+	mode    api.SessionMode
 }
 
 func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, bool) {
+	resolver, ok := m.store.(interface {
+		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
+	})
+	if !ok {
+		return databaseAssignment{}, false
+	}
+	root, err := resolver.ResolveEffectiveMode(ctx, sess.ID)
+	if err != nil {
+		return databaseAssignment{}, false
+	}
+	mode, err := root.WithModeIntent(nil)
+	if err != nil {
+		return databaseAssignment{}, false
+	}
+	assignment := databaseAssignment{owner: root.RootSessionID, mode: mode}
 	if !sess.IsWorkerChild() {
-		return databaseAssignment{}, true
+		return assignment, root.RootSessionID == sess.ID && mode == sess.Mode
 	}
 	if m.databaseViews.workers == nil {
 		return databaseAssignment{}, false
@@ -44,11 +61,12 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (da
 	if job := workercontext.Job(ctx); job != "" && job != id {
 		return databaseAssignment{}, false
 	}
-	parent, err := m.store.Get(ctx, sess.ParentSessionID)
-	if err != nil || parent == nil || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
+	parent, err := m.store.Get(ctx, root.RootSessionID)
+	if err != nil || parent == nil || parent.IsWorkerChild() || parent.Mode != mode || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
 		return databaseAssignment{}, false
 	}
-	return databaseAssignment{id: id, attempt: attempt, status: status, parentAsk: parent.Mode == api.SessionModeAsk}, true
+	assignment.id, assignment.attempt, assignment.status = id, attempt, status
+	return assignment, true
 }
 
 func (a databaseAssignment) bind(ctx context.Context, session, profile string) context.Context {

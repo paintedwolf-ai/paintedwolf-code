@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
-	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -84,7 +83,7 @@ func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile 
 		return nil, ctx
 	}
 	if task != nil {
-		if task.ID == "" || task.ID != assignment.id || int64(task.Attempt) != assignment.attempt || task.Status != assignment.status || assignment.parentAsk {
+		if task.ID == "" || task.ID != assignment.id || int64(task.Attempt) != assignment.attempt || task.Status != assignment.status || assignment.mode == api.SessionModeAsk {
 			return nil, ctx
 		}
 	} else if assignment.status == api.WorkerStatusComplete {
@@ -99,15 +98,12 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	if !ok || r == nil {
 		return nil
 	}
-	actor, owner := sess.ID, sess.ID
+	actor, owner := sess.ID, assignment.owner
 	policy, visible, writable := m.databaseViews.boundary.DatabaseAuthority(ctx, actor, profile)
 	if !visible {
 		return nil
 	}
 	mode, person, agent, parent := sess.Mode, sess.OwnerPersonID, sess.AgentType, sess.ParentSessionID
-	if sess.IsWorkerChild() {
-		owner = sessiontree.RootID(ctx, m.store, actor)
-	}
 	name, err := m.databases.SessionName(ctx, owner)
 	if err != nil {
 		return nil
@@ -116,7 +112,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 	if err != nil {
 		return nil
 	}
-	b, bound, err := m.Binding(ctx, sess)
+	b, bound, err := m.bindingFor(ctx, owner)
 	if err != nil {
 		return nil
 	}
@@ -153,7 +149,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 			return nil, workspace.ErrStale
 		}
 		ctx = active.bind(ctx, actor, profile)
-		now, ok, err := m.Binding(ctx, current)
+		now, ok, err := m.bindingFor(ctx, owner)
 		if err != nil || ok != bound || now != b {
 			return nil, workspace.ErrStale
 		}
@@ -177,7 +173,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 			}
 			roots[root.ID] = info
 			visible := info != nil
-			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, current.Mode, current.Posture), visible, !writable || current.Mode == api.SessionModeAsk || assignment.parentAsk || assignment.status == api.WorkerStatusComplete
+			return fmt.Sprintf("%q/%q/%q/%q", now.ID, path, current.Mode, current.Posture), visible, !writable || current.Mode == api.SessionModeAsk || assignment.mode == api.SessionModeAsk || assignment.status == api.WorkerStatusComplete
 		}, nil
 	})
 	d := m.databaseViews.get(owner, name, dir, m.databases)
