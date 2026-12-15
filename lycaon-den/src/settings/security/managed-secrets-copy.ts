@@ -2,9 +2,11 @@ import { MANAGED_SECRET_SCOPE } from "../../api/vocab.generated.ts";
 import { SECRET_COPY_LIFETIME_MS } from "../../utils/secret-clipboard.ts";
 import type {
   ManagedSecret,
+  ManagedSecretDelivery,
   ManagedSecretOrigin,
   ManagedSecretScope,
   ManagedSecretUse,
+  ManagedSecretUseOutcome,
 } from "../../api/types.ts";
 import type {
   AgentUseDeadlineChoice,
@@ -227,7 +229,7 @@ const STATE_FILTER_LABEL: Record<SecretStateFilter, string> = {
 
 export const SECRET_STATE_FILTERS = Object.entries(STATE_FILTER_LABEL).map(([value, label]) => ({ value, label }));
 
-const USE_OUTCOME_LABEL: Record<ManagedSecretUse["outcome"], string> = {
+const USE_OUTCOME_LABEL: Record<ManagedSecretUseOutcome, string> = {
   resolved: "Substituted",
   revoked: "Refused — revoked",
   agent_use_expired: "Refused — agent use expired",
@@ -267,7 +269,7 @@ export function secretStateLabel(secret: ManagedSecret): string {
   return STATE_LABEL[secret.state];
 }
 
-const DELIVERY_LABEL: Record<ManagedSecretUse["delivery"], string> = {
+const DELIVERY_LABEL: Record<ManagedSecretDelivery, string> = {
   pending: "Resolved — handoff unconfirmed",
   not_dispatched: "Resolved — not handed off",
   withheld: "Resolved — delivery withheld",

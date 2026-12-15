@@ -562,7 +562,7 @@ def swapped_decisions(application, spec, operation):
         invoke(application,session,'answer_decision',{'worker':wname,'answer':choice})
     invoke(application,session,'wait',{'timeout_ms':30000,'conditions':[{'kind':'all_workers_idle'}]})
     for job in jobs:
-        row = settled(application,session,job,{'complete','failed'})
+        row = settled(application,session,job,vocab_catalog.require_declared_members('WorkerStatus', ('complete','failed')))
         if row['merge_status'] == 'pending':
             invoke(application,session,'reject_overlay',{'overlay_id':result_handle_for_job(application, job)})
     reconcile_progress(application, session, {d['label']: 'na' for d in dispatches})
