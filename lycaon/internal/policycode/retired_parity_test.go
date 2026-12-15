@@ -1,7 +1,6 @@
 package policycode
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
@@ -26,9 +25,8 @@ func TestGeneratedStockMatchesRetiredPolicyCatalog(t *testing.T) {
 		t.Fatal("retired policy catalog declared no retired codes")
 	}
 
-	declaredVisibilities := api.AllToolResultUiVisibilityValues()
 	for id, entry := range doc.RetiredCodes {
-		if !slices.Contains(declaredVisibilities, entry.UIVisibility) {
+		if entry.UIVisibility != api.ToolResultUiVisibilityNormal && entry.UIVisibility != api.ToolResultUiVisibilityBenign {
 			t.Errorf("retired %s declares invalid ui_visibility %q", id, entry.UIVisibility)
 			continue
 		}
