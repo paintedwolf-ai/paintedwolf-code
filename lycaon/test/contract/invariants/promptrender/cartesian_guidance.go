@@ -341,6 +341,8 @@ func renderStructuralGuidanceVariants(
 		{"source-nav/read", map[string]any{"path": "demo.go", "name": "Build", "kind": "func", "read_first": 3, "read_last": 4, "first": 2, "last": 5, "name_line": 2, "missing_name": true, "named": true}},
 		{"source-nav/read", map[string]any{"path": "demo.go", "name": "Build", "kind": "func", "read_first": 2, "read_last": 4, "first": 2, "last": 5, "named": true}},
 		{"source-nav/read", map[string]any{"path": "demo.md", "kind": "section", "read_first": 2, "read_last": 4, "first": 1, "last": 5}},
+		// A bound alias can be external even without a name hit.
+		{"source-nav/write", map[string]any{"options": []map[string]any{{"full": true, "alternate": "other"}, {"small": true}}, "name": "Build", "sites": 0, "bound_sites": true, "pointer": "selected"}},
 		// Indexing and settled counts can both lack a reader. With both
 		// readers, the fallback layouts still retain the primary selector.
 		{"source-nav/write", map[string]any{"options": []map[string]any{{"full": true}, {"small": true}}, "name": "Build", "indexing": true}},
