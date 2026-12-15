@@ -3,6 +3,7 @@ package guidance
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -60,4 +61,36 @@ func ApplyTaskDispatchMetadata(toolName string, tr *api.ToolResult, dispatch *ap
 	tr.Dispatch = &copy
 	// Worker dispatches remain visible in parent chat.
 	tr.UiVisibility = api.ToolResultUiVisibilityNormal
+}
+
+// UiVisibilityForCode classifies a raised code for quiet mode.
+func UiVisibilityForCode(hints *HintConfig, code string) api.ToolResultUiVisibility {
+	if code == "" || approvaloutcome.IsCode(code) {
+		return api.ToolResultUiVisibilityNormal
+	}
+	if hints != nil {
+		if entry, ok := hints.HintCodes[code]; ok {
+			return uiVisibilityForEntry(entry)
+		}
+	}
+	// A structured code with no registry row defaults to benign.
+	return api.ToolResultUiVisibilityBenign
+}
+
+func uiVisibilityForEntry(entry HintEntry) api.ToolResultUiVisibility {
+	category := strings.ToLower(strings.TrimSpace(entry.Category))
+	severity := strings.ToLower(strings.TrimSpace(entry.Severity))
+	emit := strings.ToLower(strings.TrimSpace(entry.Emit))
+
+	switch {
+	case category == "informational" || category == "advisory" || category == "expected_behavior":
+		return api.ToolResultUiVisibilityBenign
+	case severity == "info" || severity == "warning":
+		return api.ToolResultUiVisibilityBenign
+	case strings.HasPrefix(emit, "guard:"):
+		// Quiet chrome regardless of category/severity.
+		return api.ToolResultUiVisibilityBenign
+	default:
+		return api.ToolResultUiVisibilityNormal
+	}
 }

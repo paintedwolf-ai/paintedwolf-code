@@ -3,6 +3,7 @@ package approvaloutcome
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -21,6 +22,11 @@ const (
 // requiredCodes are the outcomes the host raises; an overlay catalog must keep
 // their rendered copy.
 var requiredCodes = []string{policycode.ApprovalDenied.String(), policycode.ApprovalExpired.String(), policycode.ApprovalCanceled.String()}
+
+// IsCode reports whether code is one of the declared approval-outcome codes.
+func IsCode(code string) bool {
+	return slices.Contains(policycode.Strings(policycode.ApprovalOutcomes()), code)
+}
 
 // Config is the on-disk approval-outcome-codes.yaml shape.
 type Config struct {

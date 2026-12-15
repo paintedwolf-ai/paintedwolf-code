@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -81,7 +80,7 @@ func TestToolRejectCodesRegisteredInHintRegistry(t *testing.T) {
 	for _, s := range scanToolRejectEmission(t).Sites {
 		for _, code := range s.Codes {
 			if _, ok := cfg.HintCodes[code]; !ok {
-				missing[code] = append(missing[code], s.Rel+":"+strconv.Itoa(s.Line))
+				missing[code] = append(missing[code], s.Location())
 			}
 		}
 	}

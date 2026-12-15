@@ -164,8 +164,10 @@ func generatedOutputs(tree *workingTree) (map[string]bool, error) {
 	for _, file := range vocabulary {
 		var entry struct {
 			Name         string
-			GoFile       string `yaml:"go_file"`
-			GoPackage    string `yaml:"go_package"`
+			GoFile       string            `yaml:"go_file"`
+			GoPackage    string            `yaml:"go_package"`
+			OpenAPI      bool              `yaml:"openapi"`
+			Groups       map[string]string `yaml:"groups"`
 			StateMachine *struct {
 				TSFile string `yaml:"ts_file"`
 			} `yaml:"state_machine"`
@@ -206,15 +208,16 @@ func generatedOutputs(tree *workingTree) (map[string]bool, error) {
 		if entry.TSGroups != nil {
 			out[entry.TSGroups.Path] = true
 		}
+		if len(entry.Groups) > 0 && (entry.GoPackage == "" || entry.OpenAPI) {
+			out["lycaon-den/src/api/vocab-groups.generated.ts"] = true
+		}
+		if entry.Name == "ApiErrorCode" {
+			out["lycaon-den/src/api/api-error-recovery.generated.ts"] = true
+		}
 		if entry.Name == "EventTopic" {
 			out["lycaon-den/src/api/event-topics.generated.ts"] = true
 			out["lycaon-den/src/api/event-payloads.generated.ts"] = true
 		}
-	}
-	if predicates, err := glob(tree, "docs/openapi/vocab/predicates/*.yaml"); err != nil {
-		return nil, err
-	} else if len(predicates) > 0 {
-		out["lycaon/pkg/api/predicates.generated.go"] = true
 	}
 	return out, nil
 }

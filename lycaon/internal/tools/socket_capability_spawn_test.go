@@ -161,23 +161,24 @@ func (r *memorySocketRuntime) AppliedGrants(string) []confine.SocketGrant {
 	return append([]confine.SocketGrant(nil), r.task...)
 }
 
-func socketPermitTestKey(identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) string {
+func socketPermitTestKey(identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) (string, error) {
 	idKey, err := identity.Key()
 	if err != nil {
-		panic(err)
+		return "", err
 	}
-	return idKey.String() + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
+	return idKey.String() + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key(), nil
 }
 
 func (r *memorySocketRuntime) AuthorizedGrants(_ string, identity hitl.EffectPermitIdentity, actionDigest string, requested []confine.SocketGrant) []confine.SocketGrant {
 	out := make([]confine.SocketGrant, 0, len(requested))
 	for _, g := range requested {
-		key := socketPermitTestKey(identity, actionDigest, g)
-		if r.used[key] {
-			continue
-		}
-		if _, ok := r.permits[key]; ok {
-			out = append(out, g)
+		if key, err := socketPermitTestKey(identity, actionDigest, g); err == nil {
+			if r.used[key] {
+				continue
+			}
+			if _, ok := r.permits[key]; ok {
+				out = append(out, g)
+			}
 		}
 		for _, tg := range r.task {
 			if tg.ApprovedPath == g.ApprovedPath && tg.ResolvedPath == g.ResolvedPath && tg.Binding.Key() == g.Binding.Key() {
@@ -194,15 +195,21 @@ func (r *memorySocketRuntime) GrantChat(_ string, g confine.SocketGrant, _, _, _
 }
 
 func (r *memorySocketRuntime) IssuePermit(_ string, identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) {
+	key, err := socketPermitTestKey(identity, actionDigest, g)
+	if err != nil {
+		return
+	}
 	if r.permits == nil {
 		r.permits = map[string]confine.SocketGrant{}
 	}
-	key := socketPermitTestKey(identity, actionDigest, g)
 	r.permits[key] = g
 }
 
 func (r *memorySocketRuntime) ConsumePermit(identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) (bool, error) {
-	key := socketPermitTestKey(identity, actionDigest, g)
+	key, err := socketPermitTestKey(identity, actionDigest, g)
+	if err != nil {
+		return false, err
+	}
 	if r.used == nil {
 		r.used = map[string]bool{}
 	}
