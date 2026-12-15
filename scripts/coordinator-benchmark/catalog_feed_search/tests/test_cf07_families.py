@@ -284,7 +284,7 @@ class TestCF07G01Controls(unittest.TestCase):
 
         def index(project_id):
             indexed.append(project_id)
-            return {"coverage": [{"state": "warming" if len(indexed) <= 2 else "ready"}]}
+            return {"coverage": [{"state": "warming" if len(indexed) <= 3 else "ready"}]}
 
         def open_session(_sidecar, project_id):
             root = roots[project_id]
@@ -297,6 +297,11 @@ class TestCF07G01Controls(unittest.TestCase):
                     update.write_text("alpha during probe\n")
                     writes.append({"path": "moving/during_probe.txt"})
                     return _make_call(stdout="\n".join(sorted(files)), fresh=False, declared_gaps=("stale_inventory",))
+                if command == "rg --files":
+                    if project_id == "moving_repo":
+                        files = cf07_g01._walk_rg_files(root, None)
+                        return _make_call(stdout="\n".join(sorted(files)))
+                    return _make_call(outcome="rejected", rejection_code="SURVEY_INVENTORY_WARMING")
                 if command.startswith("find "):
                     return _make_call(outcome="rejected", rejection_code="SURVEY_INVENTORY_WARMING")
                 if command.startswith("rg "):
@@ -314,19 +319,21 @@ class TestCF07G01Controls(unittest.TestCase):
         with patch.object(cf07_g01, "_MovingTreeWriter", return_value=writer), \
                 patch.object(cf07_g01, "AgentToolSession", side_effect=open_session), \
                 patch.object(cf07_g01, "wait_catalog_settled") as settle:
-            report = cf07_g01.run_g01_sidecar(sidecar, base_seed="qualification", instances=4)
+            report = cf07_g01.run_g01_sidecar(sidecar, base_seed="qualification", instances=5)
 
         settle.assert_called_once_with(sidecar.driver, "moving_repo", "root-moving_repo", max_wait_s=15.0)
-        self.assertEqual(closed, ["moving_repo", "cold_2000_repo"])
+        self.assertEqual(closed, ["moving_repo", "moving_repo", "cold_2000_repo"])
         self.assertEqual(writes[-1], "stopped")
         self.assertEqual(report["mutated_instances"], 1)
-        self.assertEqual(report["verdict_counts"], {"PASS_DECLARED_GAP": 1, "DEFECT": 1, "PASS": 2})
-        self.assertEqual(report["defects"][0]["instance"], 1)
+        self.assertEqual(report["verdict_counts"], {"PASS_DECLARED_GAP": 1, "DEFECT": 1, "PASS": 3})
+        self.assertEqual(report["defects"][0]["instance"], 2)
+        self.assertEqual(report["route_stats"]["rg_files"], {"PASS": 1})
         self.assertEqual(report["declared_gap_samples"][0]["route"], "find")
         incident = report["incident_replay"]
         self.assertEqual(incident["cold_tree_files"], 2000)
         self.assertEqual(incident["sidecar_disposition"], "confirmed_cold_boundary")
         self.assertTrue(incident["routes"]["find"]["observed_warming_state"])
+        self.assertTrue(incident["routes"]["rg_files"]["observed_warming_state"])
         self.assertFalse(incident["routes"]["grep"]["observed_warming_state"])
         self.assertTrue(all(edge["evaluation"]["verdict"] == "PASS" for edge in report["edges"]))
 
