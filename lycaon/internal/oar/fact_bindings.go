@@ -60,24 +60,11 @@ var validCapturePoints = map[CapturePoint]bool{
 	CaptureFunction:      true,
 }
 
-// AbsenceSemantics specifies how an absent observation behaves internally and outwardly.
-type AbsenceSemantics string
-
 const (
-	// AbsenceZeroDefault presents absence as the spec-defined typed zero.
-	AbsenceZeroDefault AbsenceSemantics = "zero_default"
-	// AbsenceExplicitZeroDistinct tracks internal presence so absent and explicit zero differ
-	// while preserving the spec-defined outward zero representation.
-	AbsenceExplicitZeroDistinct AbsenceSemantics = "explicit_zero_distinct"
-	// AbsenceRequired rejects evaluation when the observation is omitted in an applicable context.
-	AbsenceRequired AbsenceSemantics = "required"
+	AbsenceZeroDefault          = hostfact.AbsenceZeroDefault
+	AbsenceExplicitZeroDistinct = hostfact.AbsenceExplicitZeroDistinct
+	AbsenceRequired             = hostfact.AbsenceRequired
 )
-
-var validAbsenceSemantics = map[AbsenceSemantics]bool{
-	AbsenceZeroDefault:          true,
-	AbsenceExplicitZeroDistinct: true,
-	AbsenceRequired:             true,
-}
 
 // FactAuthority ranks write precedence when multiple contributors touch a fact.
 type FactAuthority int
@@ -188,7 +175,7 @@ type BindingRegistration struct {
 	Source        FactSource
 	Applicability FactApplicability
 	Capture       CapturePoint
-	Absence       AbsenceSemantics
+	Absence       hostfact.AbsenceSemantics
 	Authority     FactAuthority
 	// Function is the executable handler when Kind == BindingKindFunction.
 	Function func(evalCtx EvaluationContext, arg any) (any, error)
@@ -200,7 +187,7 @@ func ScalarBinding[T any](
 	source FactSource,
 	applicability FactApplicability,
 	capture CapturePoint,
-	absence AbsenceSemantics,
+	absence hostfact.AbsenceSemantics,
 	authority FactAuthority,
 ) BindingRegistration {
 	return BindingRegistration{
@@ -220,7 +207,7 @@ func CallableBinding[Arg, Ret any](
 	key FunctionKey[Arg, Ret],
 	source FactSource,
 	applicability FactApplicability,
-	absence AbsenceSemantics,
+	absence hostfact.AbsenceSemantics,
 	authority FactAuthority,
 	fn func(EvaluationContext, Arg) (Ret, error),
 ) BindingRegistration {
