@@ -310,10 +310,14 @@ func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
 		ProjectID: "proj-1", SessionID: "sess-native-seam", CallID: "call-native-1", Role: string(observability.CallRoleCoordinator),
 	}))
 
-	credBefore := repochange.CurrentCredentialEpoch(root).Value
+	credBefore := repochange.CurrentCredentialEpoch(root)
 	credEventCh := make(chan repochange.Event, 1)
 	unregCredObs := repochange.RegisterCredentialObserver(func(_ context.Context, ev repochange.Event) {
-		if filepath.Clean(ev.ProjectDir) != filepath.Clean(root) || ev.WorktreeEpoch.Value <= credBefore {
+		if filepath.Clean(ev.ProjectDir) != filepath.Clean(root) {
+			return
+		}
+		fresh := (credBefore.BootID != "" && ev.EpochBootID != "" && ev.EpochBootID != credBefore.BootID) || ev.WorktreeEpoch > credBefore.Value
+		if !fresh {
 			return
 		}
 		matched := len(ev.Changes) == 0 && len(ev.Paths) == 0
@@ -343,10 +347,10 @@ func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
 	select {
 	case <-credEventCh:
 	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for fresh native boundary rotation event on build/.env (credBefore=%d)", credBefore)
+		t.Fatalf("timed out waiting for fresh native boundary rotation event on build/.env (credBefore=%d)", credBefore.Value)
 	}
-	if repochange.CurrentCredentialEpoch(root).Value <= credBefore {
-		t.Fatalf("native boundary rotation did not advance credential epoch (remained %d)", credBefore)
+	if repochange.CurrentCredentialEpoch(root).Value <= credBefore.Value {
+		t.Fatalf("native boundary rotation did not advance credential epoch (remained %d)", credBefore.Value)
 	}
 
 	testutil.FailErr(t, "await native rotation", files.Await(ctx, tools.CredentialWait{
