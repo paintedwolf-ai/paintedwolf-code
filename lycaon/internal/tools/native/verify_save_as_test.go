@@ -745,6 +745,7 @@ func TestVerifyBackgroundRecallJobOutputDelivery(t *testing.T) {
 	var rawSettled1 string
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
+		bgClock.Advance(50 * time.Millisecond)
 		rawOut, outErr := recallReg.Run(recallCtx, recall.ToolName, jobOutputArgs, recallTC)
 		testutil.FailErr(t, "recall job.output poll", outErr)
 		data := decodeJobOutputRecord(rawOut)

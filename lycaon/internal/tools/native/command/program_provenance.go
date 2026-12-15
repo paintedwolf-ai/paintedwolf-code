@@ -122,10 +122,16 @@ func (r *programRun) normalizeProvenancePath(root, path string) string {
 	}
 	display := path
 	if root == projectroot.VirtualScratchLabel {
-		if scratchDir := strings.TrimSpace(r.tc.Host.SessionScratchDir); scratchDir != "" {
-			return filepath.ToSlash(filepath.Clean(filepath.Join(scratchDir, filepath.FromSlash(path))))
+		cleanRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(path)), "./")
+		if cleanRel != "" && cleanRel != "." {
+			return "@" + projectroot.VirtualScratchLabel + "/" + cleanRel
 		}
-		return projectroot.VirtualScratchLabel + "/" + filepath.ToSlash(filepath.Clean(path))
+		return "@" + projectroot.VirtualScratchLabel
+	}
+	if root == "" {
+		if rel, ok := r.scratchRelPath(path); ok {
+			return "@" + projectroot.VirtualScratchLabel + "/" + rel
+		}
 	}
 	if root != "" {
 		for _, attached := range r.tc.Source.Roots {

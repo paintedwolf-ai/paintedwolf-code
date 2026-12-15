@@ -281,6 +281,26 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	cmdTool := &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Programs: f.Runtime}
 	testutil.FailErr(t, "register command", f.Runtime.Registry.Register("command", cmdTool.Run))
 	evidenceStore := sessionstore.NewSQL(f.Database).Evidence
+	type untrustedReader interface {
+		SessionUntrustedContentResult(context.Context, string) (bool, error)
+	}
+	liveEvidence, ok := f.Runtime.Provenance.(untrustedReader)
+	if !ok {
+		t.Fatalf("f.Runtime.Provenance (%T) does not expose SessionUntrustedContentResult", f.Runtime.Provenance)
+	}
+	assertUntrusted := func(label string, want bool) {
+		t.Helper()
+		liveGot, liveErr := liveEvidence.SessionUntrustedContentResult(ctx, f.Session)
+		testutil.FailErr(t, label+" live SessionUntrustedContentResult", liveErr)
+		if liveGot != want {
+			t.Fatalf("%s: live SessionUntrustedContentResult = %v, want %v", label, liveGot, want)
+		}
+		freshGot, freshErr := sessionstore.NewSQL(f.Database).Evidence.SessionUntrustedContentResult(ctx, f.Session)
+		testutil.FailErr(t, label+" fresh SessionUntrustedContentResult", freshErr)
+		if freshGot != want {
+			t.Fatalf("%s: fresh SessionUntrustedContentResult = %v, want %v", label, freshGot, want)
+		}
+	}
 
 	runCmd := func(cmd string) (command.ProgramOutcome, *tools.ToolInvocationOut) {
 		t.Helper()
@@ -306,9 +326,7 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	if !strings.Contains(ctrlOut.Stdout, "local project note") {
 		t.Fatalf("control cat notes.txt stdout = %q", ctrlOut.Stdout)
 	}
-	if sessionstore.NewSQL(f.Database).Evidence.SessionUntrustedContent(f.Session) {
-		t.Fatal("ordinary unaffected project read unexpectedly marked session untrusted")
-	}
+	assertUntrusted("ordinary unaffected project read", false)
 
 	// 2. Real command exact copy using literal savedSummary.RelPath (whitespace + $ sign)!
 	const copyRel = "ext copy $1.txt"
@@ -319,16 +337,15 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 		t.Fatalf("real cp %q -> %q did not preserve origin: %+v", savedSummary.RelPath, copyRel, copiedAssess)
 	}
 
-	// 3. Separate invocation reads the copy -> marks session untrusted AND
-	// records external custody URL in evidence ledger!
+	// 3. Separate invocation reads the copy -> marks session untrusted on BOTH
+	// the live ProgramRuntime.Provenance store (cache-updated) AND a fresh SQL
+	// reader (durable), and records external custody URL in evidence ledger!
 	copyReadOut, _ := runCmd("cat " + shellScratchArg(copyRel))
 	if !strings.Contains(copyReadOut.Stdout, "untrusted web body") {
 		t.Fatalf("cat %q stdout = %q", copyRel, copyReadOut.Stdout)
 	}
-	if !sessionstore.NewSQL(f.Database).Evidence.SessionUntrustedContent(f.Session) {
-		t.Fatal("reading copied external scratch file in separate invocation must mark session untrusted")
-	}
-	copyCustodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{filepath.Join(scratchDir, copyRel)})
+	assertUntrusted("reading copied external scratch file in separate invocation", true)
+	copyCustodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{"@scratch/" + copyRel})
 	testutil.FailErr(t, "ExternalCustodyURLsForPaths on "+copyRel, err)
 	if len(copyCustodyURLs) == 0 {
 		t.Fatalf("expected external custody URL recorded for %q", copyRel)
@@ -344,7 +361,7 @@ func TestCommandAndPythonRealReadbackCustodyCopyDerivativeAndControl(t *testing.
 	if transAssess.ExactMappingValid {
 		t.Fatalf("transformed derivative must not have ExactMappingValid: %+v", transAssess)
 	}
-	transCustodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{filepath.Join(scratchDir, transRel)})
+	transCustodyURLs, err := evidenceStore.ExternalCustodyURLsForPaths(ctx, f.Session, f.Dir, []string{"@scratch/" + transRel})
 	testutil.FailErr(t, "ExternalCustodyURLsForPaths on "+transRel, err)
 	if len(transCustodyURLs) == 0 {
 		t.Fatalf("transformed derivative lost external custody classification in evidence ledger")

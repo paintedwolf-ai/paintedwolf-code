@@ -456,12 +456,12 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 	outcomeStore := invocation.NewOutcomeStore(database, stateRoot)
 	exportSvc := scratchexport.NewService(quota, invocation.NewScratchExportOutcomeAdapter(outcomeStore))
 
-	// Before boot recovery runs, Inspect must report conservative external custody
-	// with PendingIntent=true and ExactMappingValid=false!
+	// Before boot recovery runs, Inspect must enforce the pending-intent custody
+	// boundary at first visibility with PendingIntent=true and ExternalUntrusted=true!
 	before, err := exportSvc.Inspect(metaA, scratchA, "sess-a", "interrupted.txt", true)
 	testutil.FailErr(t, "Inspect before boot recovery", err)
-	if !before.PendingIntent || !before.ExternalUntrusted || before.ExactMappingValid {
-		t.Fatalf("expected conservative pending custody before recovery, got %+v", before)
+	if !before.PendingIntent || !before.ExternalUntrusted || before.Mutated {
+		t.Fatalf("expected pending external custody before recovery, got %+v", before)
 	}
 
 	execMgr := &execution.Lifetime{}
@@ -563,8 +563,8 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	insertChildSession := func(id, parentID string) {
 		t.Helper()
 		_, qErr := database.ExecContext(ctx, `
-			INSERT INTO sessions (id, project_id, mode, posture, parent_session_id, root_session_id, owner_person_id, agent_type, created_at, updated_at)
-			SELECT ?, 'proj-auth', 'agent', posture, ?, ?, owner_person_id, 'implementer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+			INSERT INTO sessions (id, project_id, mode, posture, parent_session_id, root_session_id, owner_person_id, agent_type, created_at, updated_at, activity_at)
+			SELECT ?, 'proj-auth', 'agent', posture, ?, ?, owner_person_id, 'implementer', created_at, updated_at, activity_at
 			FROM sessions WHERE id = ?
 		`, id, parentID, parentID, parentID)
 		testutil.FailErr(t, "insert child session "+id, qErr)
