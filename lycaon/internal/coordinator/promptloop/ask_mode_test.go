@@ -26,12 +26,13 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 	metas := []tools.ToolMeta{
 		{Name: "command"}, {Name: "command_output"}, {Name: "command_stop"}, {Name: "request_tools"},
 		{Name: "verify"}, {Name: "code_rewrite"}, {Name: "promote_overlay"},
-		{Name: "mcp_doc_lookup", Source: tools.ToolSourceMCP, ReadOnlyHint: true},
-		{Name: "mcp_doc_update", Source: tools.ToolSourceMCP},
+		{Name: "mcp_doc_lookup", Source: tools.ToolSourceMCP, SourceID: "docs", ReadOnlyHint: true},
+		{Name: "mcp_doc_update", Source: tools.ToolSourceMCP, SourceID: "docs"},
 		{Name: "workflow_advance"}, {Name: "unknown_dynamic"},
 	}
 	loop := NewPromptLoopForTest(PromptLoopDeps{Context: ContextDeps{
-		Policy: registryTestPolicy{metas: metas},
+		Policy:             registryTestPolicy{metas: metas},
+		ContextSurfaceDeps: ContextSurfaceDeps{MCPAlwaysLoad: func(context.Context, *api.Session) map[string]bool { return map[string]bool{"docs": false} }},
 		LoadedTools: func(string) map[string]bool {
 			return map[string]bool{
 				"verify": true, "code_rewrite": true, "promote_overlay": true,

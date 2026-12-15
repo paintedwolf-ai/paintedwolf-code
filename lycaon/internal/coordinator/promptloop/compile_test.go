@@ -78,7 +78,7 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_park"}, 1)
 	testutil.FailErr(t, "compile tool plan", err)
 	active := loop.Context.activeDeferredTools(sess)
-	permitted := []tools.ToolMeta{{Name: "mcp_github_create_pr"}}
+	permitted := []tools.ToolMeta{{Name: "mcp_github_create_pr", SourceID: "github"}}
 	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), plan, "implement_park", api.CoordinatorRunContext{}, permitted, active, tools.MCPToolPlan{}, false, sess)
 	if !plan.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass surface: %v", plan.ImmediateNames())
@@ -328,8 +328,8 @@ func TestCoordinatorToolsForTurnDefersAutomaticMCPSet(t *testing.T) {
 		Context: ContextDeps{
 			Policy: registryTestPolicy{metas: []tools.ToolMeta{
 				{Name: "request_tools"},
-				{Name: "mcp_alpha_read", Source: tools.ToolSourceMCP},
-				{Name: "mcp_beta_read", Source: tools.ToolSourceMCP},
+				{Name: "mcp_alpha_read", Source: tools.ToolSourceMCP, SourceID: "alpha"},
+				{Name: "mcp_beta_read", Source: tools.ToolSourceMCP, SourceID: "beta"},
 			}},
 		},
 	})

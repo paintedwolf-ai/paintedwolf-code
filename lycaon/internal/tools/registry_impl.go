@@ -313,6 +313,9 @@ func (r *DefaultRegistry) Run(ctx context.Context, name string, args map[string]
 	if !ok {
 		return "", fmt.Errorf("unknown tool: %s", name)
 	}
+	if reject := tctx.Turn.RejectBinding(def.Meta); reject != nil {
+		return "", reject
+	}
 	if tctx.Source.AskMode && !AllowedInAsk(def.Meta) {
 		return "", AskModeReject(name)
 	}

@@ -72,18 +72,6 @@ type Decision struct {
 	opening    turnload.TurnOpening
 }
 
-// ToolIdentity returns the catalog binding identity for a tool. Native tools
-// use an empty identity; MCP tools bind to their provider source ID.
-func ToolIdentity(meta tools.ToolMeta) string {
-	if !meta.IsMCP() {
-		return ""
-	}
-	if id := strings.TrimSpace(meta.SourceID); id != "" {
-		return tools.ToolSourceMCP + ":" + id
-	}
-	return tools.ToolSourceMCP
-}
-
 // turnToolSets lists what a turn offers on every call and what it could load,
 // with policy-filtered authorized names, catalog identities, and cards for the
 // loadable part.
@@ -108,9 +96,13 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 		if !webEnabled && (meta.Name == webresearch.SearchToolName || meta.Name == webresearch.FetchURLToolName) {
 			continue
 		}
+		id, known := meta.BindingIdentity()
+		if !known {
+			continue
+		}
 		byName[meta.Name] = meta
 		authorized = append(authorized, meta.Name)
-		if id := ToolIdentity(meta); id != "" {
+		if id != "" {
 			identities[meta.Name] = id
 		}
 	}

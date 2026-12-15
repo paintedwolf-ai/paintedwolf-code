@@ -153,7 +153,7 @@ func TestValidateCallArgumentsPreservesTypedRejectThroughBlockPlane(t *testing.T
 	brokenContract := toolcontract.External("mcp:broken")
 	testutil.FailErr(t, "register broken schema tool", reg.RegisterDefinition(tools.Definition{
 		Meta: tools.ToolMeta{
-			Name:       "mcp_broken_schema",
+			Name: "mcp_broken_schema", SourceID: "broken",
 			ArgsSchema: map[string]any{"type": "object"},
 		},
 		Contract: brokenContract,
@@ -182,12 +182,15 @@ func TestValidateCallArgumentsPreservesTypedRejectThroughBlockPlane(t *testing.T
 			"command": map[string]any{"type": "string"},
 		},
 	}
+	state := &promptLoopTurnState{}
+	state.stampOfferedToolNames(reg.List())
 	baseToolCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: sess.ProjectID, Agent: "coordinator"},
 		Turn: tools.InvocationTurn{
-			TurnSurfaceID:        "implement_investigate",
-			TurnOfferedToolNames: offered,
-			TurnToolPlan:         toolsurface.Compile(offered, nil),
+			TurnSurfaceID:           "implement_investigate",
+			TurnOfferedToolNames:    offered,
+			TurnOfferedToolBindings: state.offeredToolBindings,
+			TurnToolPlan:            toolsurface.Compile(offered, nil),
 			TurnOfferedToolSchemas: map[string]map[string]any{
 				"command":           prunedAskCommandSchema,
 				"mcp_broken_schema": {"type": "object", "$ref": "#/$defs/missing_schema_def"},

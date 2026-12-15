@@ -67,8 +67,12 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	}
 	tc.Identity.Agent = profileID
 	contract := tc.Invocation.Contract
-	if contract.Owner == "" {
-		if definition, ok := e.definitionFor(qualifiedName); ok {
+	definition, registered := e.definitionFor(qualifiedName)
+	if registered {
+		if reject := tc.Turn.RejectBinding(definition.Meta); reject != nil {
+			return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)
+		}
+		if contract.Owner == "" {
 			contract = definition.Contract
 		}
 	}
@@ -77,8 +81,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	ctx = invocationContext(ctx, tc)
 	if tc.Source.AskMode {
 		tc.Source.ReadOnly = true
-		definition, ok := e.definitionFor(qualifiedName)
-		if !ok || !tools.AllowedInAsk(definition.Meta) {
+		if !registered || !tools.AllowedInAsk(definition.Meta) {
 			reject := tools.AskModeReject(qualifiedName)
 			stampAskModeRejectState(ctx, tc, reject)
 			return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, reject)

@@ -56,7 +56,7 @@ func TestDispatchRecordsWithdrawalsAndRouteChanges(t *testing.T) {
 	opening := turnload.TurnOpening{
 		OpeningMessageID: "opening",
 		Loadable:         []string{"edit", "git_diff", "web_search", "mcp_alpha", "mcp_gone"},
-		Identities:       map[string]string{"mcp_alpha": ToolIdentity(alpha.Meta), "mcp_gone": "mcp:gone"},
+		Identities:       map[string]string{"mcp_alpha": "mcp:alpha", "mcp_gone": "mcp:gone"},
 	}
 	ledger.BeginTurn(sess.ID, opening, turnload.Decision{Tools: map[string]float64{"edit": .9, "mcp_gone": .9}})
 	ledger.Activate(sess.ID, []string{"mcp_alpha", "git_diff"}, "inspect")
