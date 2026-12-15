@@ -281,33 +281,18 @@ func advance(root string) Epoch {
 
 // CurrentEpoch returns the current generation, initializing a clean root at one.
 func CurrentEpoch(root string) Epoch {
-	epoch, _ := CaptureEpoch(root)
-	return epoch
+	return CurrentEpochByKey(physicalDir(root))
 }
 
-// EpochProbe binds a previously resolved root to its in-memory epoch counter.
-// Capturing a probe resolves the physical path. Trying it never resolves paths
-// or waits on a publisher. It cannot authorize reads or establish watch health.
-type EpochProbe struct{ physical string }
-
-// CaptureEpoch records the identity used by CurrentEpoch for a background open.
-func CaptureEpoch(root string) (Epoch, EpochProbe) {
-	root = physicalDir(root)
+// CurrentEpochByKey returns the current generation for a pre-resolved physical
+// key without performing filesystem canonicalization.
+func CurrentEpochByKey(key string) Epoch {
 	epochMu.Lock()
 	defer epochMu.Unlock()
-	if epochByDir[root] == 0 {
-		epochByDir[root] = 1
+	if epochByDir[key] == 0 {
+		epochByDir[key] = 1
 	}
-	return Epoch{BootID: epochBoot, Value: epochByDir[root]}, EpochProbe{physical: root}
-}
-
-// TryCurrent conservatively rejects missing, invalidated and busy generations.
-func (p EpochProbe) TryCurrent(epoch Epoch) bool {
-	if p.physical == "" || !epochMu.TryLock() {
-		return false
-	}
-	defer epochMu.Unlock()
-	return epoch.Value != 0 && epoch.BootID == epochBoot && epoch.Value == epochByDir[p.physical]
+	return Epoch{BootID: epochBoot, Value: epochByDir[key]}
 }
 
 // EpochCurrent reports whether root still has the supplied generation.

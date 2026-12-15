@@ -6,6 +6,26 @@ import (
 	"strings"
 )
 
+// EpochProbe binds a previously resolved root to its in-memory epoch counter.
+// Capturing a probe resolves the physical path. Trying it never resolves paths
+// or waits on a publisher. It cannot authorize reads or establish watch health.
+type EpochProbe struct{ physical string }
+
+// CaptureEpoch records the identity used by CurrentEpoch for a background open.
+func CaptureEpoch(root string) (Epoch, EpochProbe) {
+	key := physicalDir(root)
+	return CurrentEpochByKey(key), EpochProbe{physical: key}
+}
+
+// TryCurrent conservatively rejects missing, invalidated and busy generations.
+func (p EpochProbe) TryCurrent(epoch Epoch) bool {
+	if p.physical == "" || !epochMu.TryLock() {
+		return false
+	}
+	defer epochMu.Unlock()
+	return epoch.Value != 0 && epoch.BootID == epochBoot && epoch.Value == epochByDir[p.physical]
+}
+
 // ContiguousAfter reports whether ev covers every generation after prior without a gap.
 func (ev Event) ContiguousAfter(prior Epoch) bool {
 	if prior.BootID == "" || ev.EpochBootID != prior.BootID || ev.WorktreeEpoch <= prior.Value {
