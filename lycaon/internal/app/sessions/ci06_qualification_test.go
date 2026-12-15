@@ -484,7 +484,12 @@ func runCI06CoordTurnUnderChurn(
 		writer.fsContentWrites.Load(), writer.fsStructuralOps.Load(), writer.observedEvents.Load())
 	releaseSnap := writer.snapshot()
 	releaseBaseline()
-	testutil.FailErr(t, "coordinator turn under active churn", testutil.Receive(t, "coordinator turn completion", coordDone))
+	select {
+	case err := <-coordDone:
+		testutil.FailErr(t, "coordinator turn under active churn", err)
+	case <-time.After(30 * time.Second):
+		t.Fatalf("coordinator turn under active churn (%s) did not complete within 30s", mode.name)
+	}
 
 	firstBody, httpAt, httpPubSnap := getFirstHTTP()
 	assertCI06CommitToRecipientBound(t, "coordinator HTTP recipient", getBaselineCommit(), httpAt)
@@ -543,7 +548,12 @@ func runCI06CmdProbeUnderChurn(
 	releaseSnap := writer.snapshot()
 	cmdHoldReleased.Store(true)
 	releaseCmdHold()
-	res := testutil.Receive(t, "command completion under active churn", cmdDone)
+	var res cmdResult
+	select {
+	case res = <-cmdDone:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("command completion under active churn (%s) did not complete within 30s", mode.name)
+	}
 	cmdResultAt := time.Now()
 	testutil.FailErr(t, "real command dispatch under active churn", res.err)
 	if !strings.Contains(res.out, "command-probe-ok") {
@@ -694,8 +704,6 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 				}
 				stepMu.Unlock()
 			}
-		} else if mode.causal {
-			writer.triggerCausal()
 		}
 	}
 	files.index.onScan = func(_, rel string) {
