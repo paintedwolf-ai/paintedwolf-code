@@ -40,9 +40,6 @@ func (o *databaseOutput) closure(err error) error {
 		return nil
 	}
 	for err != nil {
-		if marker, ok := err.(*databaseStopMarker); ok && marker == o.marker && marker.owner == o {
-			return o.witness
-		}
 		if joined, ok := err.(interface{ Unwrap() []error }); ok {
 			causes := joined.Unwrap()
 			if len(causes) != 1 {
@@ -50,7 +47,15 @@ func (o *databaseOutput) closure(err error) error {
 			}
 			err = causes[0]
 		} else {
-			err = errors.Unwrap(err)
+			if next := errors.Unwrap(err); next != nil {
+				err = next
+				continue
+			}
+			var marker *databaseStopMarker
+			if errors.As(err, &marker) && marker == o.marker && marker.owner == o {
+				return o.witness
+			}
+			return nil
 		}
 	}
 	return nil

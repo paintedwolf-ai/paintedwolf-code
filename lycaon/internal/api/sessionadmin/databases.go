@@ -139,6 +139,29 @@ func (s *Lifecycle) HandleReviewSessionDatabase(w http.ResponseWriter, r *http.R
 	httpio.WriteJSON(w, http.StatusOK, out)
 }
 
+func decideDatabaseWrite(ctx context.Context, f *workspace.Frame, entry workspace.Entry, budget projectpaths.DatabaseBudget, req wire.DatabaseReviewRequest) (wire.DatabaseReviewResult, error) {
+	var out wire.DatabaseReviewResult
+	in, err := f.ReviewOperand(entry, budget, false)
+	if err != nil {
+		return out, err
+	}
+	meta, err := shell.Inspect(ctx, in)
+	if err != nil {
+		return out, err
+	}
+	allow := req.Action == "authorize"
+	challenge, err := f.DecideWrite(ctx, entry, meta.Generation, req.ProposalID, req.Digest, allow, budget)
+	if err != nil {
+		return out, err
+	}
+	state := "Declined"
+	if allow {
+		state = "Authorized one matching retry"
+	}
+	out.Plan = writePlan(challenge, state)
+	return out, nil
+}
+
 func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Session, profile string, req wire.DatabaseReviewRequest) (wire.DatabaseReviewResult, error) {
 	var out wire.DatabaseReviewResult
 	if sess.Mode == wire.SessionModeAsk || sess.ParentSessionID != "" {
@@ -167,25 +190,7 @@ func (s *Lifecycle) reviewSessionDatabase(ctx context.Context, sess *wire.Sessio
 		return out, err
 	}
 	if req.Action == "authorize" || req.Action == "decline" {
-		in, err := f.ReviewOperand(entry, budget, false)
-		if err != nil {
-			return out, err
-		}
-		meta, err := shell.Inspect(ctx, in)
-		if err != nil {
-			return out, err
-		}
-		allow := req.Action == "authorize"
-		challenge, err := f.DecideWrite(ctx, entry, meta.Generation, req.ProposalID, req.Digest, allow, budget)
-		if err != nil {
-			return out, err
-		}
-		state := "Declined"
-		if allow {
-			state = "Authorized one matching retry"
-		}
-		out.Plan = writePlan(challenge, state)
-		return out, nil
+		return decideDatabaseWrite(ctx, f, entry, budget, req)
 	}
 	if profile == toolcontract.CoordinatorProfileID && (req.Action == "inspect" || req.Action == "apply") {
 		runner := s.Sessions.Runner
