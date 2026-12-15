@@ -92,6 +92,27 @@ class WorkerEdit:
             raise AssertionError(f"worker edit of {self.path} did not make the expected single change")
 
 
+# Mirrors hostmarker.EvidenceHandlePattern and EvidenceCoveragePattern: the host-issued tag
+# that leads a delivered tool result.
+_EVIDENCE_TAG = re.compile(
+    r'\[(?:[a-zA-Z0-9_-]+:)*([a-z_]+)#[1-9][0-9]*(?: (?:"[^"\n\]]*"|[^\s\],"]+):[0-9]+(?:-[0-9]+)?)?\]\n?'
+)
+
+
+def recall_record(result: dict[str, Any]) -> dict[str, Any]:
+    """The record a completed recall delivered under its own evidence tag, or {}."""
+    content = str(result.get("content") or "")
+    tag = _EVIDENCE_TAG.match(content)
+    if result.get("outcome") != "completed" or not tag or tag.group(1) != "recall":
+        return {}
+    try:
+        body = json.loads(content[tag.end():])
+    except ValueError:
+        return {}
+    record = body.get("record") if isinstance(body, dict) else None
+    return record if isinstance(record, dict) else {}
+
+
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
