@@ -3,10 +3,11 @@ package textsearch
 import (
 	"strconv"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"unicode/utf8"
 
 	"github.com/dlclark/regexp2/v2"
-	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // posixPattern is one BRE or ERE translated to the standard Go grammar
