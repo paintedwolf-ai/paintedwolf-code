@@ -478,6 +478,22 @@ type pc11RawToolProfile struct {
 	Tools map[string]any `yaml:"tools"`
 }
 
+func pc11LoadSynthesisTools() ([]string, error) {
+	surfRaw, err := config.Read(config.Rel("packs/painted-wolf/platform/host/coordinator-surfaces.yaml"))
+	if err != nil {
+		return nil, fmt.Errorf("read coordinator-surfaces.yaml: %w", err)
+	}
+	var surfaces map[string]pc11RawSurfaceDef
+	if err := yaml.Unmarshal(surfRaw, &surfaces); err != nil {
+		return nil, fmt.Errorf("decode coordinator-surfaces.yaml: %w", err)
+	}
+	synthTools := surfaces["implement_synthesis"].Floor
+	if len(synthTools) == 0 {
+		return nil, fmt.Errorf("coordinator-surfaces.yaml missing implement_synthesis floor list")
+	}
+	return synthTools, nil
+}
+
 func pc11LoadActiveToolLists() (askTools, buildTools, parkTools, workerTools []string, err error) {
 	surfRaw, err := config.Read(config.Rel("packs/painted-wolf/platform/host/coordinator-surfaces.yaml"))
 	if err != nil {
@@ -1487,6 +1503,10 @@ func pc11RenderAgentsMDIndex() (string, error) {
 // done on subsequent turns; suppressed on the update_progress response turn
 // itself by progress_receipt.go:14-45).
 func pc11RenderProgressTurnState(state string) (string, error) {
+	return pc11RenderProgressTurnStateWithUnaccounted(state, nil)
+}
+
+func pc11RenderProgressTurnStateWithUnaccounted(state string, unaccounted []progress.UnaccountedResult) (string, error) {
 	const (
 		synthSessionID = "00000000-0000-4000-8000-000000000040"
 		synthScopeID   = "00000000-0000-4000-8000-000000000041"
@@ -1515,10 +1535,11 @@ func pc11RenderProgressTurnState(state string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("new prompt reader implement_investigate: %w", err)
 	}
-	snap := progress.ForRequest(
-		synthScopeID,
-		progress.NewSnapshot("", progress.Row{ID: "p1", State: state, Label: "wiring test plan"}),
-	)
+	baseSnap := progress.NewSnapshot("", progress.Row{ID: "p1", State: state, Label: "wiring test plan"})
+	if len(unaccounted) > 0 {
+		baseSnap.Reconciliation = &progress.Reconciliation{Unaccounted: unaccounted}
+	}
+	snap := progress.ForRequest(synthScopeID, baseSnap)
 	snapJSON, err := literaljson.Marshal(snap)
 	if err != nil {
 		return "", fmt.Errorf("marshal progress snapshot (%s): %w", state, err)
@@ -2454,6 +2475,44 @@ func measurePC11ScriptedOccurrences(
 	waitArgs := `{"conditions":[{"kind":"all_workers_idle"}]}`
 	waitWakeParts := append([]string(nil), waitBlocks...)
 	waitWakeBodyBytes := len(waitRaw)
+	// When wait() is called with empty assistant prose after dispatching workers,
+	// mid_turn_note.go:61-62,130-143,182 renders coordinator-mid-turn-host-progress.md
+	// and commits an api.MessageKindAgentNote row into the transcript.
+	if root := configlayout.FindModuleRoot(); root != "" {
+		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+		midTurnBody, mErr := engine.Render(context.Background(), "packs/painted-wolf/platform/guidance/coordinator-mid-turn-host-progress.md", map[string]any{
+			"workers": []map[string]any{
+				{"agent_type": orchestration.ProfileRepoResearcher, "status": "pending"},
+				{"agent_type": orchestration.ProfileRepoResearcher, "status": "pending"},
+				{"agent_type": orchestration.ProfileRepoResearcher, "status": "pending"},
+			},
+		})
+		if mErr != nil {
+			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render mid-turn host progress: %w", mErr)
+		}
+		midTurnBody = strings.TrimSpace(midTurnBody)
+		if midTurnBody != "" {
+			const midTurnMsgID = "00000000-0000-4000-8000-000000000080"
+			projNote := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{{
+				ID:         midTurnMsgID,
+				Role:       api.MessageRoleAssistant,
+				Kind:       api.MessageKindAgentNote,
+				Origin:     api.MessageOriginHost,
+				Authority:  api.ContentAuthorityNone,
+				TrustTier:  api.ContentTrustTierTrusted,
+				Visibility: api.MessageVisibilityTranscript,
+				Content:    midTurnBody,
+			}})
+			for _, pm := range projNote {
+				if pm.ID == midTurnMsgID && pm.Content != "" {
+					waitWakeParts = append(waitWakeParts, pm.Content)
+					waitWakeBodyBytes += len(midTurnBody)
+					break
+				}
+			}
+		}
+	}
+	var lastWorkerDigest string
 	for _, spec := range []struct {
 		workerName string
 		filePath   string
@@ -2467,14 +2526,19 @@ func measurePC11ScriptedOccurrences(
 		{"worker-c", "worker_c.go", "WorkerAnchorC", "00000000-0000-4000-8000-000000000063", "00000000-0000-4000-8000-000000000073", "00000000-0000-4000-8000-000000000083"},
 	} {
 		brief := fmt.Sprintf("Inspected %s and verified %s.", spec.filePath, spec.anchor)
-		report := workercompletion.WorkerCompletionReport{
+		proof := workercompletion.WorkerCompletionProof{
+			SurveyTools:  []string{"command"},
+			ReceiptCount: 1,
+		}
+		report := workercompletion.EnrichWorkerCompletionReport(workercompletion.WorkerCompletionReport{
 			LegStatus:     "complete",
 			Brief:         brief,
 			ObjectivesMet: []string{"inspect " + spec.filePath},
-		}
+		}, proof, string(api.WorkerSummaryStatusComplete))
 		digest := workercompletion.FormatWorkerDigest(
-			orchestration.ProfileRepoResearcher, spec.workerName, string(api.WorkerSummaryStatusComplete), brief, workercompletion.WorkerCompletionProof{}, report,
+			orchestration.ProfileRepoResearcher, spec.workerName, string(api.WorkerSummaryStatusComplete), brief, proof, report,
 		)
+		lastWorkerDigest = digest
 		envText := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 			Worker:         spec.workerName,
 			JobID:          spec.jobID,
@@ -2483,6 +2547,7 @@ func measurePC11ScriptedOccurrences(
 			State:          string(api.WorkerSummaryStatusComplete),
 			Summary:        brief,
 			Digest:         digest,
+			Proof:          proof,
 			Report:         report,
 		})
 		projSummary := transcript.ProjectFor(transcript.AudiencePublisher, []api.Message{{
@@ -2512,6 +2577,35 @@ func measurePC11ScriptedOccurrences(
 		}
 		waitWakeParts = append(waitWakeParts, matchedSummary)
 		waitWakeBodyBytes += len(envText)
+	}
+	// outcome_delivery.go:147 -> kick/render.go:68-111 renders the WorkerTaskFinished
+	// host kick with progress_closure_armed=true and the settled worker digest.
+	if root := configlayout.FindModuleRoot(); root != "" {
+		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+		kickBody, kErr := engine.Render(context.Background(), "packs/painted-wolf/security/guidance/coordinator-worker-task-finished.md", map[string]any{
+			"progress_closure_armed":      true,
+			"progress_open_items":         1,
+			"profile_has_update_progress": true,
+			"profile_has_wait":            true,
+			"profile_has_task":            true,
+			"siblings_in_flight":          0,
+			"results_pending":             0,
+			"worker_digest":               lastWorkerDigest,
+			"worker_result": map[string]any{
+				"worker":        "worker-c",
+				"leg_status":    "complete",
+				"result_handle": "00000000-0000-4000-8000-000000000093",
+				"acknowledged":  false,
+			},
+		})
+		if kErr != nil {
+			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick: %w", kErr)
+		}
+		kickBody = strings.TrimSpace(kickBody)
+		if kickBody != "" {
+			waitWakeParts = append(waitWakeParts, kickBody)
+			waitWakeBodyBytes += len(kickBody)
+		}
 	}
 	wakeText := loopwake.WaitEndedText(awaitstore.Condition{
 		Kind:    "all_workers_idle",
@@ -2713,19 +2807,24 @@ type pc11ExecutableSourceCounts struct {
 	fitVolatileTailWorkers   int // host tokenest.EstimateDefault worker-phase volatile tail
 	fitFanoutPhase2Driver    int // host tokenest.EstimateDefault fanout phase 2 frame
 	fitFanoutPhase3Driver    int // host tokenest.EstimateDefault fanout phase 3 frame
+	fitFanoutPhase5Driver    int // host tokenest.EstimateDefault fanout phase 5 (implement_synthesis) frame
 	openaiToolsWrapperDelta  int // wire_openai.go:88 {"type":"function","function":...} delta for active tools
 	preHistoryAgentsMDTokens int // root AGENTS.md (in projection.frame on BOTH routes, billing counter)
 	fanoutPhase2Driver       int
 	fanoutPhase3Driver       int
 	fanoutPhase3Min          int
+	fanoutPhase5Driver       int
+	fanoutPhase5Min          int
 	workerStandingMin        int
 	occ                      pc11ScriptedOccurrenceSizes
 	volatileTailBase         int
 	volatileTailFanoutP2     int // worker_fanout step 2 volatile tail (implement-spawn when task offered)
 	volatileTailWorkers      int
 	turnStatePending         int // SeedProgress pending turn-state inject (billing counter)
+	turnStateFanoutAck       int // SeedProgress pending + 3 unaccounted worker results (worker_fanout step 4)
 	turnStateDone            int // SeedProgress done turn-state inject (billing counter)
 	fitTurnStatePending      int // host tokenest.EstimateDefault pending turn-state inject
+	fitTurnStateFanoutAck    int // host tokenest.EstimateDefault pending + 3 unaccounted worker results
 	fitTurnStateDone         int // host tokenest.EstimateDefault done turn-state inject
 	workerVolatileTail       int
 	hostEstOcc               pc11ScriptedOccurrenceSizes // host tokenest.EstimateDefault fallback sizes (never wire/provider)
@@ -3440,6 +3539,13 @@ func measurePC11ExecutableScriptedSources(
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
+	synthPromptTokens, err := pc11RenderCoordinatorStandingPrompt(
+		counter, "implement_synthesis", "agents/coordinator-surface-synthesis.md",
+		[]string{"agents/coordinator-mode-implement-synthesis.md", "agents/coordinator-mode-running.md"},
+	)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
 	workerPromptTokens, err := pc11CountShippedFiles(counter,
 		"packs/painted-wolf/recon-pack/agents/prompts/repo-researcher.md",
 		"packs/painted-wolf/platform/agents/prompts/_shell.md",
@@ -3473,6 +3579,14 @@ func measurePC11ExecutableScriptedSources(
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
+	synthTools, err := pc11LoadSynthesisTools()
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	synthToolTok, _, _, err := pc11CountProjectedToolSchemas(catalog, counter, synthTools, false)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
 	workerToolTok, _, _, err := pc11CountProjectedToolSchemasForProfile(catalog, counter, "explore_readonly", workerTools, false)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
@@ -3491,6 +3605,7 @@ func measurePC11ExecutableScriptedSources(
 		}
 	}
 	renderedTurnStatePending := ""
+	renderedTurnStateFanoutAck := ""
 	renderedTurnStateDone := ""
 	if workload == "implementation_long" || workload == "worker_fanout" {
 		renderedTurnStatePending, err = pc11RenderProgressTurnState(progress.ProgressStatePending)
@@ -3500,6 +3615,16 @@ func measurePC11ExecutableScriptedSources(
 		renderedTurnStateDone, err = pc11RenderProgressTurnState(progress.ProgressStateDone)
 		if err != nil {
 			return pc11ExecutableSourceCounts{}, err
+		}
+		if workload == "worker_fanout" {
+			renderedTurnStateFanoutAck, err = pc11RenderProgressTurnStateWithUnaccounted(progress.ProgressStatePending, []progress.UnaccountedResult{
+				{Handle: "00000000-0000-4000-8000-000000000091", Worker: "worker-a", Summary: "Inspected worker_a.go and verified WorkerAnchorA."},
+				{Handle: "00000000-0000-4000-8000-000000000092", Worker: "worker-b", Summary: "Inspected worker_b.go and verified WorkerAnchorB."},
+				{Handle: "00000000-0000-4000-8000-000000000093", Worker: "worker-c", Summary: "Inspected worker_c.go and verified WorkerAnchorC."},
+			})
+			if err != nil {
+				return pc11ExecutableSourceCounts{}, err
+			}
 		}
 	}
 
@@ -3534,6 +3659,13 @@ func measurePC11ExecutableScriptedSources(
 	turnStatePendingTokens := 0
 	if renderedTurnStatePending != "" {
 		turnStatePendingTokens, err = counter.Count(renderedTurnStatePending)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+	}
+	turnStateFanoutAckTokens := 0
+	if renderedTurnStateFanoutAck != "" {
+		turnStateFanoutAckTokens, err = counter.Count(renderedTurnStateFanoutAck)
 		if err != nil {
 			return pc11ExecutableSourceCounts{}, err
 		}
@@ -3670,6 +3802,13 @@ func measurePC11ExecutableScriptedSources(
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
+	fitSynthPrompt, err := pc11RenderCoordinatorStandingPrompt(
+		hostEst, "implement_synthesis", "agents/coordinator-surface-synthesis.md",
+		[]string{"agents/coordinator-mode-implement-synthesis.md", "agents/coordinator-mode-running.md"},
+	)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
 	fitPreHistoryAgentsMD := 0
 	if renderedRootAgentsMD != "" {
 		fitPreHistoryAgentsMD = tokenest.EstimateDefault(renderedRootAgentsMD)
@@ -3681,6 +3820,10 @@ func measurePC11ExecutableScriptedSources(
 	fitTurnStatePending := 0
 	if renderedTurnStatePending != "" {
 		fitTurnStatePending = tokenest.EstimateDefault(renderedTurnStatePending)
+	}
+	fitTurnStateFanoutAck := 0
+	if renderedTurnStateFanoutAck != "" {
+		fitTurnStateFanoutAck = tokenest.EstimateDefault(renderedTurnStateFanoutAck)
 	}
 	fitTurnStateDone := 0
 	if renderedTurnStateDone != "" {
@@ -3708,6 +3851,10 @@ func measurePC11ExecutableScriptedSources(
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
+	_, fitSynthToolTok, _, err := pc11CountProjectedToolSchemas(catalog, hostEst, synthTools, false)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
 	fitStandingPrompt := fitAskPrompt + fitAgentsMDIndex
 	fitVolatileBase := fitCoordBoard + fitActiveWorkflow
 	if isBuild {
@@ -3730,14 +3877,18 @@ func measurePC11ExecutableScriptedSources(
 		fitVolatileTailFanoutP2:  fitVolatileBase + fitSpawnInject,
 		fitVolatileTailWorkers:   fitVolatileBase + fitSpawnInject + fitThreeWorkerRows,
 		fitTurnStatePending:      fitTurnStatePending,
+		fitTurnStateFanoutAck:    fitTurnStateFanoutAck,
 		fitTurnStateDone:         fitTurnStateDone,
 		fitFanoutPhase2Driver:    fitBuildPrompt + fitPreHistoryAgentsMD + fitBuildPlusTaskTok,
 		fitFanoutPhase3Driver:    fitParkPrompt + fitPreHistoryAgentsMD + fitParkToolTok,
+		fitFanoutPhase5Driver:    fitSynthPrompt + fitPreHistoryAgentsMD + fitSynthToolTok,
 		openaiToolsWrapperDelta:  oaiToolsDelta,
 		preHistoryAgentsMDTokens: preHistoryAgentsMDTokens,
 		fanoutPhase2Driver:       buildPromptTokens + standingAgentsMDTokens + buildPlusTaskTok,
 		fanoutPhase3Driver:       parkPromptTokens + standingAgentsMDTokens + parkToolTok,
 		fanoutPhase3Min:          max(minEligible, parkPromptTokens+standingAgentsMDTokens),
+		fanoutPhase5Driver:       synthPromptTokens + standingAgentsMDTokens + synthToolTok,
+		fanoutPhase5Min:          max(minEligible, synthPromptTokens+standingAgentsMDTokens),
 		workerStandingMin:        workerMin,
 		occ:                      occ,
 		hostEstOcc:               hostEstOcc,
@@ -3745,6 +3896,7 @@ func measurePC11ExecutableScriptedSources(
 		volatileTailFanoutP2:     volatileBase + spawnInjectTok,
 		volatileTailWorkers:      volatileBase + spawnInjectTok + threeWorkerRowsTok,
 		turnStatePending:         turnStatePendingTokens,
+		turnStateFanoutAck:       turnStateFanoutAckTokens,
 		turnStateDone:            turnStateDoneTokens,
 		workerVolatileTail:       workerRoundTok + workerLegTok + workerBoardTok,
 	}, nil
@@ -5503,7 +5655,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		providerStepVolatile := providerSrc.volatileTailBase + provStepTurnState
 		if workload == "worker_fanout" {
 			switch step {
-			case 2, 4, 5:
+			case 2, 4:
 				stepVolatile = src.volatileTailFanoutP2 + stepTurnState
 				fitStepVolatile = src.fitVolatileTailFanoutP2 + fitStepTurnState
 				providerStandingDriver = min(providerSrc.fanoutPhase2Driver, maxForeground)
@@ -5514,11 +5666,21 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				fitStepVolatile = src.fitVolatileTailWorkers + fitStepTurnState
 				providerStandingDriver = min(providerSrc.fanoutPhase3Driver, maxForeground)
 				providerStepVolatile = providerSrc.volatileTailWorkers + provStepTurnState
+			case 5:
+				// coordinator-flow.yaml:89-93 + batch_facts.go:13-18: after step 4's
+				// update_progress(p1=done, acknowledge_results=[...]), BatchReadyForSynthesis
+				// becomes true and host policy requires transitioning to implement_synthesis
+				// (which omits `task`, so turn_orientation.go:80-88 omits spawnInjectTok).
+				stepStandingMin = min(src.fanoutPhase5Min, coordStandingCap)
+				stepVolatile = src.volatileTailBase + stepTurnState
+				fitStepVolatile = src.fitVolatileTailBase + fitStepTurnState
+				providerStandingDriver = min(providerSrc.fanoutPhase5Driver, maxForeground)
+				providerStepVolatile = providerSrc.volatileTailBase + provStepTurnState
 			default:
 			}
 		}
 
-		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3 || step == 4)
+		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3 || step == 4 || step == 5)
 		// Foreground fit measures projection.frame (standing prompt + pre-history
 		// AGENTS.md + volatile tail + modelcall/request_budget.go:61-65 fit tool estimate)
 		// using host tokenest.EstimateDefault (strictly independent of billing counter)
@@ -5526,10 +5688,12 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		fitFrameInput := min(src.fitStandingPromptOnly+src.fitPreHistoryAgentsMD+src.coordFitToolsOnly, maxForeground) + fitStepVolatile
 		if workload == "worker_fanout" {
 			switch step {
-			case 2, 4, 5:
+			case 2, 4:
 				fitFrameInput = min(src.fitFanoutPhase2Driver, maxForeground) + fitStepVolatile
 			case 3:
 				fitFrameInput = min(src.fitFanoutPhase3Driver, maxForeground) + fitStepVolatile
+			case 5:
+				fitFrameInput = min(src.fitFanoutPhase5Driver, maxForeground) + fitStepVolatile
 			default:
 			}
 		}
@@ -9570,10 +9734,14 @@ func pc11StepTurnStateTokens(workload string, step, totalCoord int, src, provide
 			return src.turnStateDone, src.fitTurnStateDone, providerSrc.turnStateDone
 		}
 	case "worker_fanout":
-		if step < totalCoord {
+		switch {
+		case step <= 3:
 			return src.turnStatePending, src.fitTurnStatePending, providerSrc.turnStatePending
+		case step == 4:
+			return src.turnStateFanoutAck, src.fitTurnStateFanoutAck, providerSrc.turnStateFanoutAck
+		default:
+			return 0, 0, 0
 		}
-		return 0, 0, 0
 	default:
 		return 0, 0, 0
 	}
