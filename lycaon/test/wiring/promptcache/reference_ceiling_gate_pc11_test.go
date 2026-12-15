@@ -1750,10 +1750,10 @@ func pc11ProjectRecallBlocks(
 	expectRecorded bool,
 	expectedSource string,
 	expectedToolName string,
-) ([]string, error) {
+) ([]string, string, error) {
 	raw, err := literaljson.Marshal(res)
 	if err != nil {
-		return nil, fmt.Errorf("marshal recall result (%s): %w", callID, err)
+		return nil, "", fmt.Errorf("marshal recall result (%s): %w", callID, err)
 	}
 	body := string(raw)
 	var msgHandles []string
@@ -1794,25 +1794,25 @@ func pc11ProjectRecallBlocks(
 			continue
 		}
 		if !m.ModelProjected || m.Content == "" || !strings.Contains(m.Content, invID) {
-			return nil, fmt.Errorf("transcript.ProjectFor recall projection missing invocation (%s)", callID)
+			return nil, "", fmt.Errorf("transcript.ProjectFor recall projection missing invocation (%s)", callID)
 		}
 		for _, h := range expectedHandles {
 			if !strings.Contains(m.Content, h) {
-				return nil, fmt.Errorf("transcript.ProjectFor recall projection missing handle %q (%s)", h, callID)
+				return nil, "", fmt.Errorf("transcript.ProjectFor recall projection missing handle %q (%s)", h, callID)
 			}
 		}
 		if expectRecorded {
 			wantTool := fmt.Sprintf(`"tool":%q`, expectedToolName)
 			if !strings.Contains(m.Content, `"body_part":1`) || expectedSource == "" ||
 				!strings.Contains(m.Content, expectedSource) || !strings.Contains(m.Content, wantTool) {
-				return nil, fmt.Errorf("transcript.ProjectFor recall record did not separate recall_metadata and recorded source (%s)", callID)
+				return nil, "", fmt.Errorf("transcript.ProjectFor recall record did not separate recall_metadata and recorded source (%s)", callID)
 			}
 		} else if !strings.Contains(m.Content, `"record_request"`) {
-			return nil, fmt.Errorf("transcript.ProjectFor recall index missing record_request (%s)", callID)
+			return nil, "", fmt.Errorf("transcript.ProjectFor recall index missing record_request (%s)", callID)
 		}
-		return []string{m.Content}, nil
+		return []string{m.Content}, body, nil
 	}
-	return nil, fmt.Errorf("transcript.ProjectFor produced no projected recall message (%s)", callID)
+	return nil, "", fmt.Errorf("transcript.ProjectFor produced no projected recall message (%s)", callID)
 }
 
 // pc11VerifyRecallIndexFixtureOrder verifies that scripted recall index matches
@@ -1940,7 +1940,7 @@ func pc11MeasureRecallIndexTurn(
 		NextAction:  strings.TrimSpace(nextAction),
 		Receipt:     recall.Receipt{Tool: recall.ToolName, PathsTouched: len(idxEntries), BytesReturned: idxBytes},
 	}
-	idxBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_idx", idxInvID, idxResMsgID, "recall#1", mod001Handles, idxRes, false, "", "")
+	idxBlocks, idxRawBody, err := pc11ProjectRecallBlocks("call_h48_rec_idx", idxInvID, idxResMsgID, "recall#1", mod001Handles, idxRes, false, "", "")
 	if err != nil {
 		return 0, 0, recall.Result{}, err
 	}
@@ -1952,7 +1952,7 @@ func pc11MeasureRecallIndexTurn(
 	if err != nil {
 		return 0, 0, recall.Result{}, err
 	}
-	return idxUseTok + min(chunkThreshold, idxResTok), max(1, len(idxBlocks[0])), idxRes, nil
+	return idxUseTok + min(chunkThreshold, idxResTok), max(1, len(idxRawBody)), idxRes, nil
 }
 
 // pc11MeasureRecallRecordTurn models step 2 of two-step recall
@@ -2054,7 +2054,7 @@ func pc11MeasureRecallRecordTurn(
 		}
 		bodyRes.NextAction = strings.TrimSpace(contAction)
 	}
-	bodyBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_body", bodyInvID, bodyResMsgID, "recall#2", selected.Handles, bodyRes, true, pageContent, "command")
+	bodyBlocks, bodyRawBody, err := pc11ProjectRecallBlocks("call_h48_rec_body", bodyInvID, bodyResMsgID, "recall#2", selected.Handles, bodyRes, true, pageContent, "command")
 	if err != nil {
 		return 0, 0, err
 	}
@@ -2066,7 +2066,7 @@ func pc11MeasureRecallRecordTurn(
 	if err != nil {
 		return 0, 0, err
 	}
-	return bodyUseTok + min(chunkThreshold, bodyResTok), max(1, len(bodyBlocks[0])), nil
+	return bodyUseTok + min(chunkThreshold, bodyResTok), max(1, len(bodyRawBody)), nil
 }
 
 func pc11MeasureRecallTurns(
@@ -2459,14 +2459,10 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	writeCmd := fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode)
-	// Use encoding/json.Marshal (matching anthropic_wire.go, openai.go, and
-	// compaction/tokens.go:154), which HTML-escapes '>' as '\u003e' (+5 bytes).
-	writeArgsRaw, err := json.Marshal(map[string]any{"command": writeCmd})
+	writeArgs, err := pc11ScriptedWriteImplArgsJSON(windowMode)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	writeArgs := string(writeArgsRaw)
 	writeBlocks, writeRaw, err := pc11ProjectCommandResultBlocksWithEffects("call_h48_write_296", "", "", 296, 1)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
@@ -3925,6 +3921,18 @@ func pc11ScriptedCoordinatorTurnOAIToolExtra(workload string, step, totalCoord i
 // modelcall.EstimateRequestInput (request_budget.go:44-60) marshaled ToolCalls
 // JSON overhead over compaction.EstimateMessagesTokens for each scripted
 // coordinator turn's actual tool call(s) and wire call-ID shape.
+// pc11ScriptedWriteImplArgsJSON marshals the scripted implementation_long write
+// command arguments through encoding/json.Marshal (matching anthropic_wire.go,
+// openai.go, and compaction/tokens.go:154), which HTML-escapes '>' as '\u003e'.
+func pc11ScriptedWriteImplArgsJSON(windowMode string) (string, error) {
+	writeCmd := fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode)
+	raw, err := json.Marshal(map[string]any{"command": writeCmd})
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
 func pc11ScriptedCoordinatorTurnToolCalls(workload, windowMode string, step, totalCoord, modIdx int) []api.ToolCall {
 	if step <= 1 || (workload == "restart_mid_session" && step == 151) {
 		return nil
@@ -5138,6 +5146,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	})
 
 	var histTurns []pc11HistTurn
+	var canonTurns []pc11HistTurn // uncompacted durable transcript (compaction.go:322 originals)
 	curHistDriver := 0
 	curHistCap := 0
 	curHistMin := 0
@@ -5155,6 +5164,8 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		workflowBoundaryChromeRows = 2
 	}
 	wsStart := 0
+	heldWorkOrd := 0 // cutoffTracker.heldWorkingSet (stable_cutoff.go:271-272,286)
+	wsStartOrd := 0
 	cutCount := 0
 	firstCutStep := 0
 	var cutSteps []PC11AuthorizedCutStep
@@ -5220,12 +5231,40 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				}
 			}
 			wsStart = len(histTurns)
+			heldWorkOrd = 0
+			wsStartOrd = 0
 			heldFitStart = 0
 			attemptSuppressedOrd = 0
 			prevReportedPrompt = 0
 			prevTranscriptEst = 0
-		} else if len(histTurns) > 1 {
-			wsStart = pc11AdvanceWorkingSetStartWithPending(histTurns, wsStart, stepRows, stepNewBinding, stepBindingBytes, wsAllocRows, wsAllocTokens)
+		} else if len(canonTurns) > 1 {
+			// compaction.go:322 + working_set.go:211-220 + stable_cutoff.go:271-272:
+			// activeWorkingSetStart runs on uncompacted originals (canonTurns) using
+			// cutoffTracker.heldWorkingSet (which resets to 0 on cutoffViewChanged).
+			canonWsStart := 1
+			if heldWorkOrd > 0 {
+				canonWsStart = len(canonTurns)
+				for i, ct := range canonTurns {
+					if !ct.isProtectedIntent && ct.startOrd >= heldWorkOrd {
+						canonWsStart = i
+						break
+					}
+				}
+			}
+			nextCanonWs := pc11AdvanceWorkingSetStartWithPending(canonTurns, canonWsStart, stepRows, stepNewBinding, stepBindingBytes, wsAllocRows, wsAllocTokens)
+			if nextCanonWs < len(canonTurns) {
+				wsStartOrd = canonTurns[nextCanonWs].startOrd
+			} else {
+				wsStartOrd = nextOrd
+			}
+			heldWorkOrd = wsStartOrd
+			wsStart = len(histTurns)
+			for i, ht := range histTurns {
+				if !ht.isSummary && !ht.isProtectedIntent && ht.startOrd >= wsStartOrd {
+					wsStart = i
+					break
+				}
+			}
 		}
 		stepStandingMin := coordStandingMin
 		stepTurnState, fitStepTurnState, provStepTurnState := pc11StepTurnStateTokens(workload, step, wSpec.coordCalls, src, providerSrc)
@@ -5372,8 +5411,18 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				// and retires prior foreground omission notices.
 				workflowBoundaryChromeRows = 0
 				heldFitStart = 0
+				// stable_cutoff.go:271-272: publishing a new view generation triggers
+				// cutoffViewChanged, clearing st.work so the next BG_PAGE recomputes
+				// activeWorkingSetStart on uncompacted originals from UserIntentBoundary.
+				heldWorkOrd = 0
 				viewCoveredThroughOrd = coveredThroughOrd
-				wsStart = max(1, wsStart-dropCount+1)
+				wsStart = len(histTurns)
+				for i, ht := range histTurns {
+					if !ht.isSummary && !ht.isProtectedIntent && ht.startOrd >= wsStartOrd {
+						wsStart = i
+						break
+					}
+				}
 				curHistDriver += repBindTok
 				curHistCap += repWireTok
 				curRows += pc11CompactionReplacementRows
@@ -5557,12 +5606,12 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			boot2Prov := providerSrc.occ.restartBoot2PromptTok
 			ckptBind := src.hostEstOcc.restartCkptTok
 			boot2Bind := src.hostEstOcc.restartBoot2PromptTok
-			histTurns = append(histTurns,
-				pc11HistTurn{capTokens: ckptCap, minTokens: ckptCap, providerUsageCap: ckptProv, bindingTokens: ckptBind, bindingBytes: max(1, src.occ.restartCkptBytes), fitBindingTokens: ckptBind, oaiToolExtra: 0, startOrd: nextOrd, rows: 1, isProtectedIntent: false},
-				pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Cap, providerUsageCap: boot2Prov, bindingTokens: boot2Bind, bindingBytes: max(1, src.occ.restartBoot2PromptBytes), fitBindingTokens: boot2Bind, oaiToolExtra: 0, startOrd: nextOrd + 1, rows: 1, isProtectedIntent: true},
-			)
+			ckptTurn := pc11HistTurn{capTokens: ckptCap, minTokens: ckptCap, providerUsageCap: ckptProv, bindingTokens: ckptBind, bindingBytes: max(1, src.occ.restartCkptBytes), fitBindingTokens: ckptBind, oaiToolExtra: 0, startOrd: nextOrd, rows: 1, isProtectedIntent: false}
+			boot2Turn := pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Cap, providerUsageCap: boot2Prov, bindingTokens: boot2Bind, bindingBytes: max(1, src.occ.restartBoot2PromptBytes), fitBindingTokens: boot2Bind, oaiToolExtra: 0, startOrd: nextOrd + 1, rows: 1, isProtectedIntent: true}
+			histTurns = append(histTurns, ckptTurn, boot2Turn)
+			canonTurns = append(canonTurns, ckptTurn, boot2Turn)
 		} else {
-			histTurns = append(histTurns, pc11HistTurn{
+			newTurn := pc11HistTurn{
 				capTokens:         stepNewCap,
 				minTokens:         stepNewMin,
 				providerUsageCap:  stepNewProviderCap,
@@ -5576,7 +5625,9 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				readIdx:           stepReadIdx,
 				rows:              stepRows,
 				isProtectedIntent: step == 1,
-			})
+			}
+			histTurns = append(histTurns, newTurn)
+			canonTurns = append(canonTurns, newTurn)
 		}
 		nextOrd += stepRows
 		curHistDriver += stepNewBinding
@@ -8666,15 +8717,32 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 		t.Fatalf("non-empty-stdout command receipt must include outputs")
 	}
 	// Tool-call argument serialization control (anthropic_wire.go, openai.go,
-	// compaction/tokens.go:154): json.Marshal HTML-escapes '>' as '\u003e' (+5 bytes
-	// over unescaped %q), and pc11ScriptedCoordinatorTurnBindingBytes computes
-	// len(json.Marshal(calls)) + len(rawBody) directly without tokenest*4 rounding.
-	writeCmdSample := "printf 'package h48pkg\\n// applied 32k_explicit\\n' > pkg/impl_applied.go"
-	marshaledWriteArgs, err := json.Marshal(map[string]any{"command": writeCmdSample})
-	testutil.FailErr(t, "marshal write command args", err)
-	unescapedWriteArgs := fmt.Sprintf(`{"command":%q}`, writeCmdSample)
-	if len(marshaledWriteArgs) != len(unescapedWriteArgs)+5 || !strings.Contains(string(marshaledWriteArgs), `\u003e`) {
-		t.Fatalf("expected json.Marshal to escape '>' as \\u003e (+5 bytes), got marshaled=%d unescaped=%d", len(marshaledWriteArgs), len(unescapedWriteArgs))
+	// compaction/tokens.go:154): exercise the actual shared write-args helper and
+	// occurrence measurement (measurePC11ScriptedOccurrences) against independently
+	// marshaled scripted args to verify '>' is HTML-escaped to '\u003e' (+5 bytes),
+	// and verify pc11ScriptedCoordinatorTurnBindingBytes computes len(rawTC)+len(body).
+	actualWriteArgs, err := pc11ScriptedWriteImplArgsJSON("32k_explicit")
+	testutil.FailErr(t, "pc11ScriptedWriteImplArgsJSON", err)
+	expectedWriteCall := pc11ScriptedCoordinatorTurnToolCalls("implementation_long", "32k_explicit", 297, 300, 0)
+	if len(expectedWriteCall) != 1 {
+		t.Fatalf("expected 1 scripted write tool call, got %d", len(expectedWriteCall))
+	}
+	expectedWriteArgs, err := json.Marshal(expectedWriteCall[0].Args)
+	testutil.FailErr(t, "marshal scripted write call args", err)
+	if actualWriteArgs != string(expectedWriteArgs) || !strings.Contains(actualWriteArgs, `\u003e`) {
+		t.Fatalf("pc11ScriptedWriteImplArgsJSON = %q, want json.Marshal(%q) with \\u003e", actualWriteArgs, string(expectedWriteArgs))
+	}
+	implOcc, err := measurePC11ScriptedOccurrences("implementation_long", "32k_explicit", "direct_claude", "", 1800, counter)
+	testutil.FailErr(t, "measurePC11ScriptedOccurrences write_296 control", err)
+	writeUseTok, err := counter.Count("command:" + string(expectedWriteArgs))
+	testutil.FailErr(t, "count expected write tool_use", err)
+	writeResBlocks, _, err := pc11ProjectCommandResultBlocksWithEffects("call_h48_write_296", "", "", 296, 1)
+	testutil.FailErr(t, "project write_296 blocks", err)
+	writeResTok, err := counter.Count(writeResBlocks[0])
+	testutil.FailErr(t, "count write_296 result", err)
+	if implOcc.writeImplTurn != writeUseTok+writeResTok {
+		t.Fatalf("occ.writeImplTurn = %d, want json.Marshal tool_use (%d) + empty-stdout receipt (%d) = %d",
+			implOcc.writeImplTurn, writeUseTok, writeResTok, writeUseTok+writeResTok)
 	}
 	sampleCalls := pc11ScriptedCoordinatorTurnToolCalls("restart_mid_session", "32k_auto", 2, 300, 1)
 	rawSampleCalls, err := json.Marshal(sampleCalls)
@@ -8683,6 +8751,23 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	gotBindingBytes := pc11ScriptedCoordinatorTurnBindingBytes("restart_mid_session", "32k_auto", 2, 300, 1, sampleBodyBytes, pc11ScriptedOccurrenceSizes{})
 	if wantBindingBytes := len(rawSampleCalls) + sampleBodyBytes; gotBindingBytes != wantBindingBytes {
 		t.Fatalf("pc11ScriptedCoordinatorTurnBindingBytes = %d, want exact len(rawTC)+len(body)=%d", gotBindingBytes, wantBindingBytes)
+	}
+	// View-generation reset control (compaction.go:322 + stable_cutoff.go:271-272):
+	// on uncompacted Boot 2 canonical turns (ord 302 protected opener + 82 exchanges
+	// ord 303..466 = 164 rows > allocRows=128), holding wsStart at ord=359 (108 rows
+	// <= 128) keeps ord=359, whereas clearing heldWorkOrd on cutoffViewChanged
+	// recomputes from minStart (ord=303) and advances onto the 32-row grid at ord=385.
+	boot2Canon := make([]pc11HistTurn, 0, 83)
+	boot2Canon = append(boot2Canon, pc11HistTurn{startOrd: 302, rows: 1, bindingTokens: 20, bindingBytes: 80, isProtectedIntent: true})
+	for i := 0; i < 81; i++ {
+		boot2Canon = append(boot2Canon, pc11HistTurn{startOrd: 303 + i*2, rows: 2, bindingTokens: 226, bindingBytes: 940})
+	}
+	heldIdx359 := 1 + (359-303)/2 // ord=359
+	if gotHeld := pc11AdvanceWorkingSetStartWithPending(boot2Canon, heldIdx359, 2, 226, 940, 128, 14745); boot2Canon[gotHeld].startOrd != 359 {
+		t.Fatalf("held working set (108 rows <= 128) must hold ord=359, got ord=%d", boot2Canon[gotHeld].startOrd)
+	}
+	if gotReset := pc11AdvanceWorkingSetStartWithPending(boot2Canon, 1, 2, 226, 940, 128, 14745); boot2Canon[gotReset].startOrd != 385 {
+		t.Fatalf("cutoffViewChanged reset on uncompacted Boot 2 originals (164 rows > 128) must advance to ord=385, got ord=%d", boot2Canon[gotReset].startOrd)
 	}
 
 	// Working-set post-append + 32-row grid anchor control (stable_cutoff.go:88-113):
