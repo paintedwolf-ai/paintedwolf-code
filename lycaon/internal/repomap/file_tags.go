@@ -25,14 +25,15 @@ func TagsFromBytes(ctx context.Context, relHint string, src []byte) FileTagOutco
 }
 
 // TagsFromBytesWithGrammar returns bounded definition tags for source bytes
-// using a pre-detected grammar, plus the parsed tree when available.
+// using a pre-detected grammar and the requested scope. Markdown uses
+// Goldmark and never transfers a tree.
 // Callers own any non-nil returned tree and must call Release on it.
-func TagsFromBytesWithGrammar(ctx context.Context, relHint string, src []byte, entry *grammars.LangEntry) (FileTagOutcome, *gotreesitter.Tree) {
+func TagsFromBytesWithGrammar(ctx context.Context, relHint string, src []byte, entry *grammars.LangEntry, scope FactScope) (FileTagOutcome, *gotreesitter.Tree) {
 	if len(src) > DefaultWalkMaxFileBytes {
 		return FileTagOutcome{Skip: SkipStats{Oversized: 1}}, nil
 	}
 	if entry == nil {
 		return FileTagOutcome{Skip: SkipStats{NoGrammar: 1}}, nil
 	}
-	return tagSourceWithGrammarTree(ctx, relHint, src, *entry, NavigationFacts, true)
+	return tagSourceWithGrammarTree(ctx, relHint, src, *entry, scope, true)
 }
