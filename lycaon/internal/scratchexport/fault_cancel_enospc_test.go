@@ -187,7 +187,7 @@ func TestPublisherStagingENOSPCWriteFailureCleansUpReleasesQuotaOmitsHostPathAnd
 		stageReplace: func(req fseffect.ReplaceRequest) (fseffect.Result, error) {
 			return fseffect.Result{}, &os.PathError{
 				Op:   "write",
-				Path: filepath.Join(req.Location.Root, privateSentinel, req.Location.Rel),
+				Path: filepath.Join(req.Root, privateSentinel, req.Rel),
 				Err:  syscall.ENOSPC,
 			}
 		},
