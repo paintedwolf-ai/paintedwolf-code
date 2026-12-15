@@ -26,9 +26,13 @@ type Props = {
   client?: LycaonClient | null;
 };
 
+function watchRoleForTool(tool: string) {
+  return catalogOwn(TOOL_WATCH_ROLES, presentedToolName(tool));
+}
+
 function parseWatchHandlesFromPart(part: ToolPartView): string[] {
   const handles: string[] = [];
-  const watchRole = catalogOwn(TOOL_WATCH_ROLES, presentedToolName(part.tool));
+  const watchRole = watchRoleForTool(part.tool);
   if (watchRole === TOOL_WATCH_ROLE.CONTROL && typeof part.args?.handle === "string") {
     const h = part.args.handle.trim();
     if (h) handles.push(h);
@@ -81,15 +85,9 @@ export function ActionWatchControls(props: Props) {
   >(new Map());
 
   const explicitHandles = createMemo(() => parseWatchHandlesFromPart(props.part));
-  const isRelevantTool = createMemo(() => {
-    const tool = props.part.tool.trim().toLowerCase();
-    return (
-      tool === "watch" ||
-      tool === "watch_control" ||
-      tool === "command" ||
-      Boolean(props.processId)
-    );
-  });
+  const isRelevantTool = createMemo(() =>
+    Boolean(watchRoleForTool(props.part.tool) || props.processId),
+  );
 
   createEffect(
     () => {
