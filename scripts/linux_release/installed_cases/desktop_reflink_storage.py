@@ -218,6 +218,9 @@ def _observe_opened_fixture_in_ui(app: InstalledApp, filename: str, *, timeout: 
             except Exception as error:
                 # An AT-SPI application can disappear between enumeration and
                 # dereference. Rescan only while our original launcher is live.
+                domain = getattr(error, "domain", None)
+                if domain is not None and (domain != "atspi_error" or getattr(error, "code", None) != 0):
+                    raise CaseFailed("storage-fixture-native-inventory-error") from error
                 if not retry_inventory(app, error):
                     raise
             if time.monotonic() >= deadline:

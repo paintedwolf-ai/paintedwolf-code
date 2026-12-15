@@ -219,7 +219,7 @@ class InstalledDesktopA11yContrastTests(unittest.TestCase):
                 patch.object(a11y, "graphical_session", return_value={"Type": "x11"}),
                 patch.object(a11y, "_gsettings_get", side_effect=["false", restored]),
                 patch.object(a11y, "_gsettings_set", side_effect=lambda *a, **kw: events.append(a[-1])),
-                patch.object(a11y, "_portal_read", side_effect=["(<true>,)", "(<false>,)"]),
+                patch.object(a11y, "_portal_read", side_effect=["(<true>,)", "(<false>,)", "(<false>,)"]),
                 patch.object(a11y, "InstalledApp", side_effect=[app_on, app_off]),
                 patch.object(a11y, "interactive_window", side_effect=lambda _: events.append("surface")),
                 patch.object(a11y, "_capture_frame_diffs",

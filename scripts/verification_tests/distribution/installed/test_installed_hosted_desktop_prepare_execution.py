@@ -209,7 +209,10 @@ class PrepareTests(unittest.TestCase):
             self.assertEqual(result['shared_parent_preparation'], {'path': str(desktop.SHARED_PARENT)})
             self.assertEqual(result['desktop_parent_preparation'], [{'path': '/usr/share/applications'}])
             self.assertIs(result['application_qualified'], False)
-            self.assertEqual(host.mocks[9].call_count, 2)
+            self.assertEqual(host.mocks[9].call_count, 7)
+            host.mocks[9].assert_any_call(dropin, 1001, 1001)
+            for parent in list(dropin.parents)[:4]:
+                host.mocks[9].assert_any_call(parent, 1001, 1001)
             host.mocks[10].assert_called_once_with(host.home / '.Xauthority', 1001, 1001)
             apt_install = [args for args, _, _ in host.calls if args[:2] == ['apt-get', 'install']]
             self.assertTrue(apt_install and 'libxres1' in apt_install[0])
@@ -217,7 +220,7 @@ class PrepareTests(unittest.TestCase):
 
     def test_existing_account_settings_are_never_replaced(self):
         with Host() as host:
-            (host.home / '.config').mkdir()
+            (host.home / '.config').symlink_to(host.checkout)
             with self.assertRaises(FileExistsError):
                 host.prepare()
             self.assertNotIn('systemctl', host.commands())

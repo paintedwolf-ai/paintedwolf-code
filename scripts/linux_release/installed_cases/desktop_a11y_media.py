@@ -353,6 +353,10 @@ def _run_reduced_motion(binding: dict) -> tuple[dict, dict[str, bytes]]:
             set_animations(original_anim)
             if a11y._gsettings_get(session, "org.gnome.desktop.interface", "enable-animations") != original_anim:
                 raise CaseFailed("animation-preference-not-restored")
+            wait_for_portal_boolean(
+                session, "org.gnome.desktop.interface", "enable-animations", original_anim == "true",
+                "portal-animation-preference-not-restored",
+            )
         except CaseUnavailable as error:
             raise CaseFailed("animation-preference-not-restored") from error
 

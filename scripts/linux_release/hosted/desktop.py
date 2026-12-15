@@ -174,11 +174,23 @@ def prepare_software_motion(home: Path, account) -> None:
     # enables them. Its X11 launch option removes that inhibition while
     # St.Settings still honors the real enable-animations preference.
     config = home / '.config'
+    # useradd may copy an existing .config from /etc/skel. Never follow a
+    # link or reuse a writable tree, or replace an existing launch override.
     unit = config / 'systemd/user/org.gnome.Shell@x11.service.d'
-    config.mkdir(mode=0o700)
-    fresh(unit / 'paintedwolf-motion.conf',
+    for directory in (config, unit.parent.parent, unit.parent, unit):
+        try:
+            directory.mkdir(mode=0o700)
+        except FileExistsError:
+            info = directory.lstat()
+            if (directory == unit or not stat.S_ISDIR(info.st_mode)
+                    or info.st_uid != account.pw_uid or info.st_mode & 0o022):
+                raise
+        else:
+            os.chown(directory, account.pw_uid, account.pw_gid)
+    dropin = unit / 'paintedwolf-motion.conf'
+    fresh(dropin,
           '[Service]\nExecStart=\nExecStart=/usr/bin/gnome-shell --force-animations\n')
-    os.chown(config, account.pw_uid, account.pw_gid)
+    os.chown(dropin, account.pw_uid, account.pw_gid)
     # Seed only this new account, before GDM starts. Never inherit the
     # runner's D-Bus, dconf or XDG paths.
     run(['runuser', '-u', USER, '--', 'env', '-i', 'PATH=/usr/bin:/bin', 'HOME=' + str(home),
