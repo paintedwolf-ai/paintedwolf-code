@@ -49,7 +49,8 @@ type CompactHints struct {
 type DatabaseClaim struct {
 	Operand, Namespace                     string
 	PythonOperand                          PythonDatabase
-	PythonHelp                             bool
+	PythonHelp, Index                      bool
+	PythonFolder                           string
 	Writable, Purpose, Save, List, Example bool
 	Compact                                CompactHints
 }
@@ -62,6 +63,11 @@ func (c DatabaseCandidate) claim(reader Reader, writable, first bool) DatabaseCl
 	switch c.Discovery {
 	case DatabaseAbsent, DatabaseUndisclosed, DatabaseNames:
 		return f
+	case DatabaseIndex:
+		f.Index = true
+		if c.Python && slices.Contains(reader.Offered(), "python") {
+			f.PythonFolder = strconv.Quote(c.Variable)
+		}
 	case DatabasePurpose:
 		f.Purpose = true
 	case DatabaseCompact, DatabaseNoPurpose, DatabaseNoDiscovery, DatabaseNoCoverage, DatabaseWithExample, DatabaseWithScope, DatabaseDirect:
@@ -108,8 +114,8 @@ func DatabaseClaims(reader Reader, rows []map[string]any) []map[string]any {
 	return projectRoots(reader, rows, true)
 }
 
-// Only the standing workspace block may teach. A change notice carries the
-// authorized operand and its permission even when the first root changes.
+// Changes repeat the current inventory and the default discovery command.
+// Experimental lessons are confined to the standing workspace block.
 func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[string]any {
 	query, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	save, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
@@ -127,7 +133,7 @@ func projectRoots(reader Reader, rows []map[string]any, standing bool) []map[str
 		if !visible || !ok || c.Discovery == DatabaseAbsent || c.Discovery == DatabaseUndisclosed || c.Profile != reader.ProfileID() || c.RootID == "" || c.RootID != row["id"] || c.Variable == "" || c.Variable != row["variable"] || c.RootGeneration != src["database_root_generation"] || c.Label != row["label"] || c.Operand == "" || c.Namespace == "" || row["requires_exact_approval"] == true {
 			continue
 		}
-		claim := c.claim(reader, writable, standing && first < 0)
+		claim := c.claim(reader, writable, first < 0 && (standing || c.Discovery == DatabaseIndex))
 		row["database"] = claim
 		visibleDatabases++
 		if first < 0 {

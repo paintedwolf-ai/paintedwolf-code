@@ -87,7 +87,7 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 		return
 	}
 	discovery := prompts.DatabaseDiscoveryFor(sess.ProviderID, sess.Model)
-	python := discovery == prompts.DatabaseWorked && m.databaseViews.python != nil && m.databaseViews.boundary.DatabasePythonAllowed(ctx, sess.ID, profile) && m.databaseViews.python(ctx, sess, refs, profile, m.databaseViews.boundary)
+	python := (discovery == prompts.DatabaseWorked || discovery == prompts.DatabaseIndex) && m.databaseViews.python != nil && m.databaseViews.boundary.DatabasePythonAllowed(ctx, sess.ID, profile) && m.databaseViews.python(ctx, sess, refs, profile, m.databaseViews.boundary)
 	byID := make(map[string]projectroot.RootRef, len(refs))
 	for _, ref := range refs {
 		byID[ref.ID] = ref
@@ -103,7 +103,7 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 			continue
 		}
 		row["database_root_generation"] = f.Epoch()
-		row["database_candidate"] = prompts.DatabaseCandidate{Discovery: discovery, Profile: profile, Python: python, Basename: basename, Variable: ref.Variable, RootID: ref.ID, Label: ref.Label, Namespace: f.Namespace(), Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
+		row["database_candidate"] = prompts.DatabaseCandidate{Discovery: discovery, Profile: profile, Python: python && !ref.Outside, Basename: basename, Variable: ref.Variable, RootID: ref.ID, Label: ref.Label, Namespace: f.Namespace(), Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
 	}
 }
 

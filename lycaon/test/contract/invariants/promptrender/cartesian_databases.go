@@ -51,7 +51,7 @@ func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save b
 		wantCompact := prompts.CompactHints{}
 		if eligible {
 			switch arm {
-			case prompts.DatabaseAbsent, prompts.DatabaseUndisclosed, prompts.DatabaseNames, prompts.DatabasePurpose, prompts.DatabaseWorked:
+			case prompts.DatabaseIndex, prompts.DatabaseAbsent, prompts.DatabaseUndisclosed, prompts.DatabaseNames, prompts.DatabasePurpose, prompts.DatabaseWorked:
 				// These arms do not use compact teaching.
 			case prompts.DatabaseCompact:
 				wantCompact = prompts.CompactHints{Callers: true, Schema: true, Coverage: true}
@@ -86,7 +86,7 @@ type databaseProjection struct {
 	command, query, save, list, python bool
 }
 
-var databaseArms = prompts.DatabaseTrials()
+var databaseArms = append(prompts.DatabaseTrials(), prompts.DatabaseIndex)
 
 type pythonRoute struct{ runtime, collision bool }
 
@@ -122,7 +122,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					row["database_root_generation"] = int64(axis)
 					row["database_candidate"] = prompts.DatabaseCandidate{Discovery: arm, Profile: auth.Reader.ProfileID(), RootID: refs[i].ID, Variable: refs[i].Variable, Python: py, Basename: root.basename, Label: root.label, RootGeneration: int64(axis), Namespace: root.namespace, Operand: root.operand, Writable: root.save}
 				}
-				if auth.Reader.ProfileID() == prompts.CoordinatorProfileID && arm == prompts.DatabaseNames && route == (pythonRoute{}) && len(rows) > 0 {
+				if auth.Reader.ProfileID() == prompts.CoordinatorProfileID && (arm == prompts.DatabaseNames || arm == prompts.DatabaseIndex) && len(rows) > 0 {
 					if err := databaseChangeNotice(ctx, engine, auth, refs, rows, roots, disclose); err != nil {
 						return fmt.Errorf("database kick %s topology %d: %w", label, axis, err)
 					}
@@ -182,7 +182,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				}
 				taught := !first && worked
 				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample || arm == prompts.DatabaseWithScope)
-				if err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list && visibleDatabases > 1, query); err != nil {
+				if err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list && visibleDatabases > 1, query, !first && arm == prompts.DatabaseIndex); err != nil {
 					return fmt.Errorf("database commands %s axis %d arm %s: %w", label, axis, arm, err)
 				}
 				if strings.Contains(rendered, "sqlite3.connect(") != inline || strings.Contains(rendered, `python(module="portablepython.help", args=["sqlite3"])`) != fallback || (query || strings.Contains(rendered, "`SELECT ")) != ranked {

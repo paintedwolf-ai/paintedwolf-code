@@ -15,7 +15,7 @@ import (
 // Resolve the rendered Bash examples against a virtual inventory. A space
 // forces the shell to distinguish a quoted directory from field splitting.
 // An extra non-database entry distinguishes the db glob from a broad listing.
-func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, list, query bool) error {
+func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, list, query, index bool) error {
 	const dir = "managed files"
 	entries := fstest.MapFS{dir + "/sidecar.db-wal": {}}
 	var wantPaths []string
@@ -63,13 +63,16 @@ func checkDatabasePrograms(rendered string, roots []databaseAxis, visible, list,
 			}
 			listed = true
 		case "sqlite3":
-			if queried || !query || first == "" || len(args) != 2 || args[0] != first || strings.TrimSpace(args[1]) == "" {
+			if queried || !(query || index) || first == "" || len(args) != 2 || args[0] != first || strings.TrimSpace(args[1]) == "" {
 				return fmt.Errorf("query reached %q, authorized %q", args, first)
+			}
+			if index != (args[1] == ".tables") {
+				return fmt.Errorf("unexpected discovery operation %q", args[1])
 			}
 			queried = true
 		}
 	}
-	if listed != list || queried != query {
+	if listed != list || queried != (query || index) {
 		return fmt.Errorf("programs list=%t query=%t, want %t %t", listed, queried, list, query)
 	}
 	return nil
