@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -188,18 +190,80 @@ func setup63FileSourceNavFixture(t *testing.T) (string, *api.Session, []projectr
 	return rootDir, sess, roots, writeIn
 }
 
+type gatedManifest struct {
+	workspaceManifestProvider
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (g *gatedManifest) SnapshotManifest(ctx context.Context, root, view string) (navcapture.CaptureManifest, bool) {
+	m, ok := g.workspaceManifestProvider.SnapshotManifest(ctx, root, view)
+	for i, f := range m.Files {
+		if f.Path == "callers/f63.go" {
+			m.Files[i].ReadBytes = func(ctx context.Context) ([]byte, error) {
+				g.once.Do(func() { close(g.entered) })
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-g.release:
+					return f.ReadBytes(ctx)
+				}
+			}
+		}
+	}
+	return m, ok
+}
+
+// readGeneration goes through the same authorized native reader as a tool.
+// Each reopen must observe one whole generation including all matching rows.
+func readGeneration(t *testing.T, tc tools.ToolContext, pointer string, matches int, complete bool) string {
+	t.Helper()
+	var data string
+	for until := time.Now().Add(8 * time.Second); time.Now().Before(until); {
+		resolved, err := projectpaths.ResolveRead(t.Context(), nil, tc, pointer)
+		testutil.FailErr(t, "resolve reach", err)
+		body, err := resolved.ReadBounded(1 << 20)
+		testutil.FailErr(t, "read generation", err)
+		data = string(body)
+		count := strings.Count(data, "callers/f")
+		if !strings.HasPrefix(data, "state: ") || !strings.HasSuffix(data, "\n") || !strings.Contains(data, fmt.Sprintf("matches: files=%d sites=%d\n", count, count)) {
+			t.Fatalf("torn generation at %s: %q", pointer, data)
+		}
+		if count == matches && strings.HasPrefix(data, "state: complete\n") == complete {
+			return data
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("missing generation at %s, want matches=%d complete=%t: %s", pointer, matches, complete, data)
+	return ""
+}
+
 func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	rootDir, sess, roots, writeIn := setup63FileSourceNavFixture(t)
 
 	cat := sourcecatalog.New()
 	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
-
+	f, _, proj := documentProgram(t)
+	sess.ID, sess.ProjectID = f.Session, proj.ID
+	writeIn.SessionID, writeIn.ProjectID, writeIn.CallerID, writeIn.SessionOutputDir = sess.ID, proj.ID, sess.ID, f.OutputDir
+	dataDir := t.TempDir()
+	views := outputviews.New(f.Database, dataDir, 0)
+	var reattached atomic.Bool
 	provider := workspaceManifestProvider{
-		getSession:      func(context.Context, string) (*api.Session, error) { return sess, nil },
-		getRoots:        func(context.Context, *api.Session) ([]projectroot.RootRef, error) { return roots, nil },
+		getSession: func(context.Context, string) (*api.Session, error) { return sess, nil },
+		getRoots: func(context.Context, *api.Session) ([]projectroot.RootRef, error) {
+			if reattached.Load() {
+				return []projectroot.RootRef{{ID: "reattached", Path: rootDir}}, nil
+			}
+			return roots, nil
+		},
 		currentSnapshot: cat.Current,
 	}
-	svc := sourcenav.NewService(cat.Captures, provider, nil)
+	views.SetReachAuthorizer(provider.authorizeReach)
+	publisher := outputReachPublisher{dataDir: dataDir, outputViews: views, screenText: func(_ context.Context, _, text string) (string, error) { return text, nil }}
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: sess.ProjectID}, Host: tools.InvocationHost{SessionOutputDir: f.OutputDir, SessionOutputViews: views}}
+	svc := sourcenav.NewService(cat.Captures, provider, publisher)
 
 	ctx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
 		SessionID: sess.ID,
@@ -227,7 +291,12 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	if !coldOK || !coldPending.HasNote() || coldPending.Note.CoverageComplete {
 		t.Fatalf("cold write must emit partial indexing note, got ok=%v note=%+v", coldOK, coldPending.Note)
 	}
+	if coldPending.Note.Pointer == "" {
+		t.Fatal("cold catalog had no pointer")
+	}
+	readGeneration(t, tc, coldPending.Note.Pointer, 0, false)
 	svc.Settle(coldPending, true, true)
+	readGeneration(t, tc, coldPending.Note.Pointer, 63, true)
 	svc.ClearSession(sess.ID)
 
 	// 2. Warm the real sourcecatalog background snapshot -> entries carry real FileObservation pins.
@@ -252,7 +321,10 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	// so any possible prior background warming cannot leak into step 3.
 	captures := navcapture.NewCaptureIndex(cat.Literals, backgroundwork.Process(), 0, 0)
 	t.Cleanup(func() { captures.InvalidateScope(sess.ProjectID) })
-	readySvc := sourcenav.NewService(captures, provider, nil)
+	gated := &gatedManifest{workspaceManifestProvider: provider, entered: make(chan struct{}), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(gated.release) })
+	defer release()
+	readySvc := sourcenav.NewService(captures, gated, publisher)
 	t.Cleanup(func() { readySvc.ClearSession(sess.ID) })
 
 	writeIn.TurnID = "turn-2"
@@ -267,7 +339,35 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 	if readyColdPending.Note.DistinctFiles > 8 {
 		t.Fatalf("foreground cold parse must stay bounded <=8 files, got %d", readyColdPending.Note.DistinctFiles)
 	}
+	ptr := readyColdPending.Note.Pointer
+	if ptr == "" {
+		t.Fatal("cold capture had no pointer")
+	}
+	readGeneration(t, tc, ptr, readyColdPending.Note.DistinctSites, false)
+	area := writeIn
+	area.Observation = guidance.SourceNavObservation{InvocationID: "area", AreaReads: []guidance.SourceNavAreaRead{{RootID: "r1", ViewID: "primary", Path: "pkg/compute.go", Dir: "pkg", Language: "go", FirstLine: 2, LastLine: 4, Revision: "rev-2", DeclaredCallables: []string{"Compute"}}}}
+	other, ok := readySvc.Prepare(ctx, area)
+	if !ok || other.Note.Pointer == "" || other.Note.Pointer == ptr || other.Note.Policy != sourcenav.PolicyAreaContext {
+		t.Fatalf("independent area selection: %+v", other.Note)
+	}
 	readySvc.Settle(readyColdPending, true, true)
+	readySvc.Settle(other, true, true)
+	select {
+	case <-gated.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("build did not reach controlled tail")
+	}
+	for _, path := range []string{ptr, other.Note.Pointer} {
+		readGeneration(t, tc, path, 62, false)
+	}
+	if st := captures.Stats(); st.BackgroundBuilds != 1 {
+		t.Fatalf("expected one shared build: %+v", st)
+	}
+	release()
+	final := readGeneration(t, tc, ptr, 63, true)
+	if areaFinal := readGeneration(t, tc, other.Note.Pointer, 63, true); !strings.Contains(areaFinal, "area: pkg") || areaFinal == final {
+		t.Fatalf("lost distinct area projection: %q", areaFinal)
+	}
 
 	// Wait deterministically for the production-started background build to finish
 	// (BackgroundBuilds >= 1 and ActiveBuildBytes == 0 confirms build completion).
@@ -340,6 +440,22 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		t.Fatalf("InvalidateScope(%q) must drop cached entries, got %d", sess.ProjectID, captures.Stats().Entries)
 	}
 	readySvc.ClearSession(sess.ID)
+	// A fresh manager must recover the last generation only while the
+	// original root grant survives. Reattaching the path issues a new UUID.
+	recovered := outputviews.New(f.Database, dataDir, 0)
+	recovered.SetReachAuthorizer(provider.authorizeReach)
+	tc.Host.SessionOutputViews = recovered
+	if got := readGeneration(t, tc, ptr, 63, true); got != final {
+		t.Fatal("restart changed the pinned generation")
+	}
+	reattached.Store(true)
+	testutil.FailErr(t, "prelaunch revalidation", recovered.EnsureSessionViews(t.Context(), sess.ID, f.OutputDir))
+	if _, err := projectpaths.ResolveRead(t.Context(), nil, tc, ptr); err == nil {
+		t.Fatal("reattached root inherited old grant")
+	}
+	if _, err := os.Lstat(filepath.Join(f.OutputDir, strings.TrimPrefix(ptr, "@output/"))); !os.IsNotExist(err) {
+		t.Fatalf("revoked file survived handoff check: %v", err)
+	}
 }
 
 var reachPointerPattern = regexp.MustCompile(`@output/reach/[A-Za-z0-9._-]+\.txt`)
