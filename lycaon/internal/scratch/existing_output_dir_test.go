@@ -149,3 +149,71 @@ func TestExistingOutputDirNonCreatingAndFailClosed(t *testing.T) {
 		}
 	})
 }
+
+func TestExistingScratchExportDirsRecoveryRequiresOwnedPair(t *testing.T) {
+	const session, name = "session-id", "work-area"
+	f := New(t.TempDir())
+	dirs, err := f.Ensure(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := stubNames{bySession: map[string]string{session: name}, byName: map[string]string{name: session}}
+	f.BindNames(names)
+	scratch, meta, ok, err := f.ExistingScratchExportDirs(t.Context(), session)
+	if err != nil || !ok || scratch != dirs.Scratch || meta != dirs.ExportMeta || scratch == meta {
+		t.Fatalf("recovery returned %q, %q, %t, %v for %+v", scratch, meta, ok, err, dirs)
+	}
+	checkDenied := func(ctx context.Context, target error) {
+		t.Helper()
+		s, m, exists, err := f.ExistingScratchExportDirs(ctx, session)
+		if s != "" || m != "" || exists || err == nil || (target != nil && !errors.Is(err, target)) {
+			t.Fatalf("unexpected recovery after authority loss: %q %q %t %v", s, m, exists, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	checkDenied(ctx, context.Canceled)
+	names.byName[name] = "other"
+	checkDenied(t.Context(), nil)
+	names.byName[name] = session
+	if _, err := f.Ensure(session); err != nil {
+		t.Fatal(err)
+	}
+	checkDenied(t.Context(), ErrMigrationPending)
+	f.BindNames(nil)
+	checkDenied(t.Context(), ErrNameUnavailable)
+}
+
+func TestExistingScratchExportDirsNeverRecreatesOrFollowsReplacements(t *testing.T) {
+	for _, part := range []string{"scratch", "export-meta"} {
+		t.Run(part, func(t *testing.T) {
+			f := New(t.TempDir())
+			f.BindNames(stubNames{bySession: map[string]string{"s": "work"}, byName: map[string]string{"work": "s"}})
+			dirs, err := f.Ensure("work")
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := dirs.Scratch
+			if part == "export-meta" {
+				path = dirs.ExportMeta
+			}
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+			s, m, ok, err := f.ExistingScratchExportDirs(t.Context(), "s")
+			if err != nil || ok || s != "" || m != "" {
+				t.Fatalf("reclaimed pair returned %q %q %t %v", s, m, ok, err)
+			}
+			if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("missing folder was recreated: %v", err)
+			}
+			if err := os.Symlink(t.TempDir(), path); err != nil {
+				t.Fatal(err)
+			}
+			s, m, ok, err = f.ExistingScratchExportDirs(t.Context(), "s")
+			if err == nil || ok || s != "" || m != "" {
+				t.Fatalf("substituted pair returned %q %q %t %v", s, m, ok, err)
+			}
+		})
+	}
+}
