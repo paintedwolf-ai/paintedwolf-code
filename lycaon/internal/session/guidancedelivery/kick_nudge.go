@@ -173,6 +173,7 @@ func (m *Service) DeliverPending(ctx context.Context, sessionID string) error {
 			subject := strings.TrimSpace(kicks.StagedSubject(sessionID))
 			if subject != "" && subject == observedSubject {
 				itemRenderCtx.DecisionPending = observed.Facts.DecisionPending
+				itemRenderCtx.ObservedWorker = &kick.WorkerObservation{Attempt: observed.Attempt, Decision: observed.Decision}
 				if observed.HasNotice {
 					itemRenderCtx.CompletedResult = observed.Notice
 				}

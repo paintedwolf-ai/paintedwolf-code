@@ -43,6 +43,7 @@ type kickMeta struct {
 	subject               string
 	completedAt           *time.Time
 	workerDigest          string
+	workerAttempt         int
 	evidenceDigest        string
 	commandCompletion     string
 	commandRefusal        string
@@ -157,6 +158,11 @@ func WithMaxFanoutLegs(n int) KickOption {
 	return func(m *kickMeta) {
 		m.maxFanoutLegs = n
 	}
+}
+
+// WithWorkerAttempt identifies the job claim that produced this result.
+func WithWorkerAttempt(attempt int) KickOption {
+	return func(m *kickMeta) { m.workerAttempt = attempt }
 }
 
 // WithWorkerDigest passes host-compiled worker proof into coordinator kicks.
@@ -344,6 +350,7 @@ func cloneKickMeta(m kickMeta) kickMeta {
 	out := kickMeta{
 		subject:           m.subject,
 		workerDigest:      m.workerDigest,
+		workerAttempt:     m.workerAttempt,
 		evidenceDigest:    m.evidenceDigest,
 		commandCompletion: m.commandCompletion,
 		commandRefusal:    m.commandRefusal,

@@ -39,6 +39,8 @@ type CompletionObservation struct {
 	Facts     ResultFacts
 	Notice    map[string]any
 	HasNotice bool
+	Attempt   int
+	Decision  api.WorkerDecisionRequest
 }
 
 // ProgressClosureReader inspects the session's progress closure latch.
@@ -72,11 +74,11 @@ func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (
 			facts.Acknowledged = ack
 		}
 	} else if m.resultNotices != nil {
-		notice, ok, err := m.resultNotices(ctx, jobID)
+		notice, _, err := m.resultNotices(ctx, jobID)
 		if err != nil {
 			return true, ResultFacts{}, fmt.Errorf("read worker result notice for %s: %w", jobID, err)
 		}
-		if ok && notice != nil {
+		if notice != nil {
 			factsLoaded = true
 			if disp, ok := notice["disposition"].(string); ok && strings.TrimSpace(disp) != "" {
 				facts.Disposition = normalizeResultDisposition(disp)
@@ -114,14 +116,40 @@ func (m *Results) ObserveCompletion(ctx context.Context, sessionID, jobID string
 	if m == nil || jobID == "" {
 		return CompletionObservation{Owed: true, Facts: facts}, nil
 	}
+	reader := taskGenerationReader(m.tasks)
+	for range maxConsistentReadAttempts {
+		before, err := readParentGeneration(ctx, reader, sessionID)
+		if err != nil {
+			return CompletionObservation{}, err
+		}
+		obs, err := m.observeCompletionOnce(ctx, sessionID, jobID)
+		if err != nil {
+			return CompletionObservation{}, err
+		}
+		after, err := readParentGeneration(ctx, reader, sessionID)
+		if err != nil {
+			return CompletionObservation{}, err
+		}
+		if before == after {
+			return obs, nil
+		}
+	}
+	return CompletionObservation{}, ErrTornWorkerRead
+}
+
+func (m *Results) observeCompletionOnce(ctx context.Context, sessionID, jobID string) (CompletionObservation, error) {
+	facts := ResultFacts{Disposition: "none"}
+	var attempt int
+	var decision api.WorkerDecisionRequest
 	var notice map[string]any
 	var hasNotice bool
 	if m.resultNotices != nil {
-		raw, ok, err := m.resultNotices(ctx, jobID)
+		raw, ordinal, err := m.resultNotices(ctx, jobID)
 		if err != nil {
 			return CompletionObservation{}, fmt.Errorf("read worker result notice for %s: %w", jobID, err)
 		}
-		if ok && raw != nil {
+		if raw != nil {
+			attempt = ordinal
 			hasNotice = true
 			notice = maps.Clone(raw)
 			if disp, ok := notice["disposition"].(string); ok && strings.TrimSpace(disp) != "" {
@@ -154,17 +182,22 @@ func (m *Results) ObserveCompletion(ctx context.Context, sessionID, jobID string
 		}
 	}
 	if m.decisions != nil {
-		_, pending, err := m.decisions.GetByJob(ctx, jobID)
+		req, pending, err := m.decisions.GetByJob(ctx, jobID)
 		if err != nil {
 			return CompletionObservation{}, fmt.Errorf("read worker decision for %s: %w", jobID, err)
 		}
 		facts.DecisionPending = pending
+		if pending {
+			decision = req
+		}
 	}
 	return CompletionObservation{
 		Owed:      facts.Owed(),
 		Facts:     facts,
 		Notice:    notice,
 		HasNotice: hasNotice,
+		Attempt:   attempt,
+		Decision:  decision,
 	}, nil
 }
 

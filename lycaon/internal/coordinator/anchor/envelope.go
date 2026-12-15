@@ -22,6 +22,7 @@ type Envelope struct {
 	Subject                 string
 	CompletedAt             *time.Time
 	WorkerDigest            string
+	WorkerAttempt           int
 	EvidenceDigest          string
 	CommandCompletionDigest string
 	CommandExitObservation  kick.DeliveryObservation
@@ -54,6 +55,9 @@ func (e Envelope) KickOptions() []kick.KickOption {
 	}
 	if e.CompletedAt != nil && !e.CompletedAt.IsZero() {
 		opts = append(opts, kick.WithLegCompletedAt(*e.CompletedAt))
+	}
+	if e.WorkerAttempt > 0 {
+		opts = append(opts, kick.WithWorkerAttempt(e.WorkerAttempt))
 	}
 	if d := strings.TrimSpace(e.WorkerDigest); d != "" {
 		opts = append(opts, kick.WithWorkerDigest(d))
