@@ -421,8 +421,8 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 	payload := []byte("external fetched payload\n")
 	destAbs := filepath.Join(scratchA, "interrupted.txt")
 	testutil.FailErr(t, "write interrupted.txt", os.WriteFile(destAbs, payload, 0o600))
-	sum := sha256.Sum256(payload)
-	payloadSHA := hex.EncodeToString(sum[:])
+	fileVersion, payloadSHA, _, err := scratchexport.InspectFileVersionAndDigest(scratchA, "interrupted.txt")
+	testutil.FailErr(t, "inspect interrupted.txt version", err)
 
 	intentDoc := map[string]any{
 		"intent_id":     "interrupted-a",
@@ -431,6 +431,7 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 		"dest_rel":      "interrupted.txt",
 		"display_path":  "@scratch/interrupted.txt",
 		"staged_rel":    ".pw-export-stage/deadbeef.tmp",
+		"staged_stat":   fileVersion,
 		"format":        "text",
 		"bytes":         len(payload),
 		"sha256":        payloadSHA,
@@ -557,9 +558,10 @@ func TestServeBuilderAuthorizeScratchWriteChecksModeWorkerAndDestination(t *test
 	insertChildSession := func(id, parentID string) {
 		t.Helper()
 		_, qErr := database.ExecContext(ctx, `
-			INSERT INTO sessions (id, project_id, mode, parent_session_id, root_session_id, agent_type, created_at, updated_at)
-			VALUES (?, 'proj-auth', 'agent', ?, ?, 'implementer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
-		`, id, parentID, parentID)
+			INSERT INTO sessions (id, project_id, mode, parent_session_id, root_session_id, owner_person_id, agent_type, created_at, updated_at)
+			SELECT ?, 'proj-auth', 'agent', ?, ?, owner_person_id, 'implementer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
+			FROM sessions WHERE id = ?
+		`, id, parentID, parentID, parentID)
 		testutil.FailErr(t, "insert child session "+id, qErr)
 	}
 	insertChildSession("sess-worker-under-ask", "sess-ask")
