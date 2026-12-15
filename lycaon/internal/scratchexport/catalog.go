@@ -196,7 +196,7 @@ func FormatSavedEnvelope(receipt Receipt, metadata map[string]any) (string, erro
 // operation, never leaks raw host paths from exportErr.Error(), and reports a
 // safe diagnostic message plus an actionable export correction hint.
 func AttachExportFailure(originalResult, dest string, exportErr error) string {
-	safeDest := safeScratchDestDisplay(dest)
+	safeDest := SafeScratchDestDisplay(dest)
 	code := ErrorCode(exportErr)
 	action, detail := safeExportFailureGuidance(exportErr)
 	failure := map[string]any{
@@ -228,15 +228,40 @@ func AttachExportFailure(originalResult, dest string, exportErr error) string {
 	return string(encoded)
 }
 
-func safeScratchDestDisplay(raw string) string {
+// SafeScratchDestDisplay returns the normalized @scratch/<rel> destination when
+// valid, or a static placeholder without reflecting invalid raw input or host paths.
+func SafeScratchDestDisplay(raw string) string {
 	if norm, err := NormalizeDestination(raw); err == nil && norm.DisplayPath != "" {
 		return norm.DisplayPath
 	}
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || strings.HasPrefix(trimmed, "/") || strings.Contains(trimmed, ":\\") {
-		return "@scratch/<invalid>"
+	return "@scratch/<invalid>"
+}
+
+// SafeRejectDetail returns a static, provider-safe diagnostic message for a
+// pre-execution save_as rejection without leaking raw host paths or err.Error().
+func SafeRejectDetail(err error) string {
+	switch {
+	case errors.Is(err, ErrDestinationExists):
+		return "destination already exists in @scratch; choose a new path before retrying"
+	case errors.Is(err, ErrParentMissing):
+		return "parent directory does not exist in @scratch; create it or choose an existing directory"
+	case errors.Is(err, ErrParentNotDirectory):
+		return "parent path in @scratch is not a directory"
+	case errors.Is(err, ErrInvalidDestination), errors.Is(err, ErrReservedPath), errors.Is(err, ErrSymlinkComponent), errors.Is(err, ErrNonRegularTarget), errors.Is(err, ErrHardLinkTarget):
+		return "save_as must name a new regular file at a valid relative path inside @scratch"
+	case errors.Is(err, ErrWriteNotAuthorized):
+		return "save_as is not authorized under the current session or turn posture"
+	case errors.Is(err, ErrScratchUnavailable), errors.Is(err, ErrHostMetaUnavailable):
+		return "session scratch is unavailable for save_as"
+	case errors.Is(err, ErrQuotaExceeded):
+		return "export exceeds available @scratch quota or spill ceiling"
+	case errors.Is(err, ErrRecordTooLarge):
+		return "single mandatory export record exceeds the effective byte ceiling"
+	case errors.Is(err, ErrRecordedExportFailed):
+		return "recorded scratch export for this invocation failed"
+	default:
+		return "scratch export request was rejected"
 	}
-	return trimmed
 }
 
 func safeExportFailureGuidance(err error) (action, detail string) {

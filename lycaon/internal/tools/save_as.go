@@ -61,8 +61,9 @@ func TrustedSaveAsInvocationID(tc ToolContext) (string, error) {
 func PreflightSaveAs(ctx context.Context, tc ToolContext, toolName, rawDest string) (scratchexport.DestinationEffect, *scratchexport.ExportOutcome, error) {
 	if tc.Host.ScratchExport == nil || strings.TrimSpace(tc.Host.SessionScratchDir) == "" {
 		return scratchexport.DestinationEffect{}, nil, &toolrejection.ToolReject{
-			Code: SessionScratchUnavailableCode,
-			Data: map[string]any{"path": rawDest},
+			Code:         SessionScratchUnavailableCode,
+			BeforeEffect: true,
+			Data:         map[string]any{"path": scratchexport.SafeScratchDestDisplay(rawDest)},
 		}
 	}
 	if tc.Source.AskMode || tc.Source.ReadOnly {
@@ -244,7 +245,9 @@ func PublishSingleJSONResponse(
 	return out, nil
 }
 
-// MapSaveAsReject translates a scratchexport error into a structured ToolReject.
+// MapSaveAsReject translates a scratchexport error into a structured,
+// provider-safe pre-execution ToolReject without exposing raw host paths or
+// raw err.Error() strings.
 func MapSaveAsReject(rawDest string, err error) error {
 	if err == nil {
 		return nil
@@ -254,11 +257,12 @@ func MapSaveAsReject(rawDest string, err error) error {
 		return err
 	}
 	return &toolrejection.ToolReject{
-		Code:      scratchexport.ErrorCode(err),
-		Retryable: errors.Is(err, scratchexport.ErrInvalidDestination) || errors.Is(err, scratchexport.ErrParentMissing) || errors.Is(err, scratchexport.ErrDestinationExists),
+		Code:         scratchexport.ErrorCode(err),
+		BeforeEffect: true,
+		Retryable:    errors.Is(err, scratchexport.ErrInvalidDestination) || errors.Is(err, scratchexport.ErrParentMissing) || errors.Is(err, scratchexport.ErrDestinationExists),
 		Data: map[string]any{
-			"path":   rawDest,
-			"detail": err.Error(),
+			"path":   scratchexport.SafeScratchDestDisplay(rawDest),
+			"detail": scratchexport.SafeRejectDetail(err),
 		},
 	}
 }
