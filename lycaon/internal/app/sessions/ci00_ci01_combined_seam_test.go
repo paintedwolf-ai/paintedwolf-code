@@ -376,7 +376,7 @@ func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
 	defer mu.Unlock()
 	var sawCredRecord bool
 	for _, rec := range records {
-		if rec.Stream == "credential" && rec.TriggerStream == "credential" && rec.EndEpoch > credBefore {
+		if rec.Stream == "credential" && rec.TriggerStream == "credential" && rec.EndEpoch > credBefore.Value {
 			if rec.JobSeq == 0 || rec.StepNumber == 0 || rec.ProducerReason == "" {
 				t.Fatalf("native credential record missing metadata: %+v", rec)
 			}
