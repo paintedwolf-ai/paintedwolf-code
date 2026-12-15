@@ -118,7 +118,7 @@ class TestLinuxNativeWindowControls(unittest.TestCase):
             self.assertNotIn("focused_key", focused)
             self.assertEqual(focused["focused_role"], "push button")
             self.assertEqual(focused["focused_center"], [60, 50])
-            self.assertEqual(focused["app_name"], "Owned Den")
+            self.assertNotIn("app_name", focused)
             self.assertEqual(den._probe_atspi(901), focused)
             button.get_name.return_value = "Cancel approvals"
             focused_changed, focus_id_changed = den._probe_atspi_focus(901)
@@ -264,10 +264,13 @@ class TestLinuxNativeWindowControls(unittest.TestCase):
                            "title": "fixture window", "webkit_version": "4.1"}
                 loaded = "terminated fixture" if fault == "terminated" else "loaded"
                 setup = {"ok": fault != "rejected setup", "sessionId": "session"}
-                after = "input" if fault == "no focus change" else "button"
+                def focus_frame(label):
+                    return "ready " + json.dumps({"tagName": "INPUT", "ariaLabel": label, "key": "INPUT|" + label})
+
+                before = focus_frame("sensitive-first")
+                after = before if fault == "no focus change" else focus_frame("sensitive-second")
                 frames = ["log that is not a protocol frame", "window " + json.dumps(startup), loaded,
-                          "ready " + json.dumps(setup), 'ready {"key":"input"}', 'ready {"key":"input"}',
-                          "ready " + json.dumps({"key": after}), 'ready {"active":true}']
+                          "ready " + json.dumps(setup), before, before, after, 'ready {"active":true}']
                 page = Mock(pid=764, stdin=io.StringIO(), stdout=io.StringIO("\n".join(frames)), poll=Mock(return_value=None))
                 def capture(xid, dest):
                     self.assertEqual(xid, 487)
@@ -286,6 +289,9 @@ class TestLinuxNativeWindowControls(unittest.TestCase):
                 self.assertEqual(receipt["passed"], fault is None)
                 if fault in (None, "no focus change"):
                     self.assertEqual(send.call_count, 2)
+                    self.assertNotIn("sensitive-", json.dumps(receipt))
+                    for field in ("focus_before", "focus_after"):
+                        self.assertEqual(receipt[field], {"tagName": "INPUT"})
                     self.assertEqual(page.stdin.getvalue().splitlines(), ["setup", "focus_state", "focus_state", "focus_state", "api_state", "quit"])
                     self.assertEqual(readback.call_args.args, ("http://127.0.0.1:4445", "fixture", "/v1/sessions/session"))
                 else:
@@ -425,7 +431,7 @@ class TestLinuxNativeWindowControls(unittest.TestCase):
             node(f"Saved approvals {markers[8]}", role="tab", x=140, y=150),
             node(f"Transcript entry {markers[9]}", role="paragraph", x=150, y=160),
         )
-        app_node = node("Owned Den", role="application", children=children, x=0, y=0)
+        app_node = node(markers[9], role="application", children=children, x=0, y=0)
         desktop = node("desktop", role="desktop frame", children=(app_node,))
         atspi = SimpleNamespace(
             get_desktop=lambda _: desktop,

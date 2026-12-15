@@ -247,16 +247,19 @@ def _serve_seeded_profile(engine: pathlib.Path, config: pathlib.Path, engine_roo
             _stop_owned_process(proc)
 
 
+def _project_webkit_focus(state: Any) -> dict[str, str]:
+    """Keep the element category, never its label, identifier or comparison key."""
+    return {"tagName": state["tagName"]} if isinstance(state, dict) and isinstance(state.get("tagName"), str) else {}
+
+
 def _project_atspi_probe(probe: dict[str, Any]) -> dict[str, Any]:
     """Return the allowlisted structural AT-SPI probe projection (role and geometry only)."""
     projected: dict[str, Any] = {
         "available": bool(probe.get("available")),
         "observed": bool(probe.get("observed")),
     }
-    if "reason" in probe:
-        projected["reason"] = str(probe["reason"])
-    if "app_name" in probe:
-        projected["app_name"] = str(probe["app_name"])
+    if probe.get("reason") in ("pid_not_in_atspi_desktop", "atspi_unavailable"):
+        projected["reason"] = probe["reason"]
     if "child_count" in probe:
         projected["child_count"] = int(probe["child_count"])
     if "focused_role" in probe:
@@ -324,19 +327,18 @@ def _probe_atspi_focus(target_pid: int) -> tuple[dict[str, Any], str]:
         return {
             "available": True,
             "observed": True,
-            "app_name": app_node.get_name() or "",
             "child_count": int(app_node.get_child_count()),
             "focused_role": focused_role,
             "focused_center": focused_center,
         }, transient_focus_id
-    except Exception as exc:  # noqa: BLE001
-        return {"available": False, "observed": False, "reason": str(exc)}, ""
+    except Exception:  # noqa: BLE001
+        return {"available": False, "observed": False, "reason": "atspi_unavailable"}, ""
 
 
 def _probe_atspi(target_pid: int) -> dict[str, Any]:
     """Observe the owned PID's AT-SPI accessibility application and focused object if bus is available."""
     probe, _ = _probe_atspi_focus(target_pid)
-    return probe
+    return _project_atspi_probe(probe)
 
 
 def _get_x11_window_size(wid: int) -> tuple[int, int]:
@@ -558,9 +560,9 @@ def _activate_atspi_match(target_pid: int, hints: list[str], *, invoke: bool = T
                             stack.append((c, depth + 1))
             except Exception:  # noqa: BLE001
                 continue
-        return {"found": False, "invoked": False, "reason": f"match_not_found:{low_hints}"}
-    except Exception as exc:  # noqa: BLE001
-        return {"found": False, "invoked": False, "reason": str(exc)}
+        return {"found": False, "invoked": False, "reason": "match_not_found"}
+    except Exception:  # noqa: BLE001
+        return {"found": False, "invoked": False, "reason": "atspi_unavailable"}
 
 
 def _activate_atspi_button(target_pid: int, label: str, *, invoke: bool = True) -> dict[str, Any]:
@@ -624,9 +626,9 @@ def _activate_atspi_button(target_pid: int, label: str, *, invoke: bool = True) 
                             stack.append((c, depth + 1))
             except Exception:  # noqa: BLE001
                 continue
-        return {"found": False, "invoked": False, "reason": f"label_not_found:{label}"}
-    except Exception as exc:  # noqa: BLE001
-        return {"found": False, "invoked": False, "reason": str(exc)}
+        return {"found": False, "invoked": False, "reason": "label_not_found"}
+    except Exception:  # noqa: BLE001
+        return {"found": False, "invoked": False, "reason": "atspi_unavailable"}
 
 
 def _is_viewable_x11_window(wid: int) -> bool:
@@ -953,8 +955,8 @@ def run_linux_native_den(
             "window_title": win_meta.get("title", WINDOW_TITLE),
             "webkit_version": win_meta.get("webkit_version", ""),
             "session_id": session_id,
-            "focus_before": focus_before,
-            "focus_after": focus_after,
+            "focus_before": _project_webkit_focus(focus_before),
+            "focus_after": _project_webkit_focus(focus_after),
             "focus_changed": focus_changed,
             "keyboard_event": key_ev,
             "atspi_observed": atspi,
