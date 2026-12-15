@@ -1503,10 +1503,10 @@ func pc11RenderAgentsMDIndex() (string, error) {
 // done on subsequent turns; suppressed on the update_progress response turn
 // itself by progress_receipt.go:14-45).
 func pc11RenderProgressTurnState(state string) (string, error) {
-	return pc11RenderProgressTurnStateWithUnaccounted(state, nil)
+	return pc11RenderTurnStateForSurface("implement_investigate", state, nil, nil)
 }
 
-func pc11RenderProgressTurnStateWithUnaccounted(state string, unaccounted []progress.UnaccountedResult) (string, error) {
+func pc11RenderTurnStateForSurface(surfaceID, state string, unaccounted []progress.UnaccountedResult, workers []map[string]any) (string, error) {
 	const (
 		synthSessionID = "00000000-0000-4000-8000-000000000040"
 		synthScopeID   = "00000000-0000-4000-8000-000000000041"
@@ -1519,39 +1519,44 @@ func pc11RenderProgressTurnStateWithUnaccounted(state string, unaccounted []prog
 	if err != nil {
 		return "", fmt.Errorf("load tool profiles: %w", err)
 	}
-	plan, err := prompts.CompileSurfacePlan("implement_investigate", 1)
+	plan, err := prompts.CompileSurfacePlan(surfaceID, 1)
 	if err != nil {
-		return "", fmt.Errorf("compile surface plan implement_investigate: %w", err)
+		return "", fmt.Errorf("compile surface plan %s: %w", surfaceID, err)
 	}
 	reader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  toolProfiles,
 		RootCount: 1,
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
-		SurfaceID: "implement_investigate",
+		SurfaceID: surfaceID,
 		Plan:      plan,
 		Offered:   plan.ImmediateNames(),
 	})
 	if err != nil {
-		return "", fmt.Errorf("new prompt reader implement_investigate: %w", err)
+		return "", fmt.Errorf("new prompt reader %s: %w", surfaceID, err)
 	}
-	baseSnap := progress.NewSnapshot("", progress.Row{ID: "p1", State: state, Label: "wiring test plan"})
-	if len(unaccounted) > 0 {
-		baseSnap.Reconciliation = &progress.Reconciliation{Unaccounted: unaccounted}
-	}
-	snap := progress.ForRequest(synthScopeID, baseSnap)
-	snapJSON, err := literaljson.Marshal(snap)
-	if err != nil {
-		return "", fmt.Errorf("marshal progress snapshot (%s): %w", state, err)
+	snapStr := ""
+	if state != "" {
+		baseSnap := progress.NewSnapshot("", progress.Row{ID: "p1", State: state, Label: "wiring test plan"})
+		if len(unaccounted) > 0 {
+			baseSnap.Reconciliation = &progress.Reconciliation{Unaccounted: unaccounted}
+		}
+		snap := progress.ForRequest(synthScopeID, baseSnap)
+		snapJSON, mErr := literaljson.Marshal(snap)
+		if mErr != nil {
+			return "", fmt.Errorf("marshal progress snapshot (%s): %w", state, mErr)
+		}
+		snapStr = string(snapJSON)
 	}
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	renderer := prompts.NewInjectRenderer(engine)
 	block, err := inject.RenderTurnStateBlock(context.Background(), renderer, synthSessionID, inject.TurnStateInjectInput{
 		Reader:           reader,
-		ProgressSnapshot: string(snapJSON),
+		ProgressSnapshot: snapStr,
+		Workers:          workers,
 	})
 	if err != nil {
-		return "", fmt.Errorf("render progress turn state (%s): %w", state, err)
+		return "", fmt.Errorf("render progress turn state (%s/%s): %w", surfaceID, state, err)
 	}
 	if strings.TrimSpace(block) == "" {
 		return "", fmt.Errorf("rendered progress turn state (%s) returned empty", state)
@@ -2520,7 +2525,11 @@ func measurePC11ScriptedOccurrences(
 	}
 	waitWakeParts = append(waitWakeParts, matchedMidTurn)
 	waitWakeBodyBytes += len(midTurnBody)
-	var lastWorkerDigest string
+	var workerDigests []struct {
+		worker string
+		handle string
+		digest string
+	}
 	for _, spec := range []struct {
 		workerName string
 		filePath   string
@@ -2528,10 +2537,11 @@ func measurePC11ScriptedOccurrences(
 		jobID      string
 		childID    string
 		msgID      string
+		handle     string
 	}{
-		{"worker-a", "worker_a.go", "WorkerAnchorA", "00000000-0000-4000-8000-000000000061", "00000000-0000-4000-8000-000000000071", "00000000-0000-4000-8000-000000000081"},
-		{"worker-b", "worker_b.go", "WorkerAnchorB", "00000000-0000-4000-8000-000000000062", "00000000-0000-4000-8000-000000000072", "00000000-0000-4000-8000-000000000082"},
-		{"worker-c", "worker_c.go", "WorkerAnchorC", "00000000-0000-4000-8000-000000000063", "00000000-0000-4000-8000-000000000073", "00000000-0000-4000-8000-000000000083"},
+		{"worker-a", "worker_a.go", "WorkerAnchorA", "00000000-0000-4000-8000-000000000061", "00000000-0000-4000-8000-000000000071", "00000000-0000-4000-8000-000000000081", "00000000-0000-4000-8000-000000000091"},
+		{"worker-b", "worker_b.go", "WorkerAnchorB", "00000000-0000-4000-8000-000000000062", "00000000-0000-4000-8000-000000000072", "00000000-0000-4000-8000-000000000082", "00000000-0000-4000-8000-000000000092"},
+		{"worker-c", "worker_c.go", "WorkerAnchorC", "00000000-0000-4000-8000-000000000063", "00000000-0000-4000-8000-000000000073", "00000000-0000-4000-8000-000000000083", "00000000-0000-4000-8000-000000000093"},
 	} {
 		brief := fmt.Sprintf("Inspected %s and verified %s.", spec.filePath, spec.anchor)
 		proof := workercompletion.WorkerCompletionProof{
@@ -2546,7 +2556,11 @@ func measurePC11ScriptedOccurrences(
 		digest := workercompletion.FormatWorkerDigest(
 			orchestration.ProfileRepoResearcher, spec.workerName, string(api.WorkerSummaryStatusComplete), brief, proof, report,
 		)
-		lastWorkerDigest = digest
+		workerDigests = append(workerDigests, struct {
+			worker string
+			handle string
+			digest string
+		}{worker: spec.workerName, handle: spec.handle, digest: digest})
 		envText := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 			Worker:         spec.workerName,
 			JobID:          spec.jobID,
@@ -2586,33 +2600,37 @@ func measurePC11ScriptedOccurrences(
 		waitWakeParts = append(waitWakeParts, matchedSummary)
 		waitWakeBodyBytes += len(envText)
 	}
-	// outcome_delivery.go:147 -> kick/render.go:68-111 renders the WorkerTaskFinished
-	// host kick with progress_closure_armed=true and the settled worker digest.
-	kickBody, kErr := templateEngine.Render(context.Background(), "guidance/coordinator-worker-task-finished", map[string]any{
-		"progress_closure_armed":      true,
-		"progress_open_items":         1,
-		"profile_has_update_progress": true,
-		"profile_has_wait":            true,
-		"profile_has_task":            true,
-		"siblings_in_flight":          0,
-		"results_pending":             0,
-		"worker_digest":               lastWorkerDigest,
-		"worker_result": map[string]any{
-			"worker":        "worker-c",
-			"leg_status":    "complete",
-			"result_handle": "00000000-0000-4000-8000-000000000093",
-			"acknowledged":  false,
-		},
-	})
-	if kErr != nil {
-		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick: %w", kErr)
+	// outcome_delivery.go:147 -> nudges.go:201-221 ("A per-subject fact queues
+	// beside the same kick for other subjects") -> kick/render.go:68-111: each of
+	// the 3 distinct completingJobID subjects can queue its own WorkerTaskFinished
+	// host kick with progress_closure_armed=true and its settled worker digest.
+	for _, wd := range workerDigests {
+		kickBody, kErr := templateEngine.Render(context.Background(), "guidance/coordinator-worker-task-finished", map[string]any{
+			"progress_closure_armed":      true,
+			"progress_open_items":         1,
+			"profile_has_update_progress": true,
+			"profile_has_wait":            true,
+			"profile_has_task":            true,
+			"siblings_in_flight":          0,
+			"results_pending":             0,
+			"worker_digest":               wd.digest,
+			"worker_result": map[string]any{
+				"worker":        wd.worker,
+				"leg_status":    "complete",
+				"result_handle": wd.handle,
+				"acknowledged":  false,
+			},
+		})
+		if kErr != nil {
+			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick (%s): %w", wd.worker, kErr)
+		}
+		kickBody = strings.TrimSpace(kickBody)
+		if kickBody == "" {
+			return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick (%s) returned empty", wd.worker)
+		}
+		waitWakeParts = append(waitWakeParts, kickBody)
+		waitWakeBodyBytes += len(kickBody)
 	}
-	kickBody = strings.TrimSpace(kickBody)
-	if kickBody == "" {
-		return pc11ScriptedOccurrenceSizes{}, fmt.Errorf("render worker_task_finished kick returned empty")
-	}
-	waitWakeParts = append(waitWakeParts, kickBody)
-	waitWakeBodyBytes += len(kickBody)
 	wakeText := loopwake.WaitEndedText(awaitstore.Condition{
 		Kind:    "all_workers_idle",
 		Outcome: "satisfied",
@@ -2834,10 +2852,12 @@ type pc11ExecutableSourceCounts struct {
 	volatileTailFanoutP4     int // worker_fanout step 4 (implement_overlay_promote) volatile tail
 	volatileTailFanoutP5     int // worker_fanout step 5 (implement_synthesis) volatile tail
 	turnStatePending         int // SeedProgress pending turn-state inject (billing counter)
-	turnStateFanoutAck       int // SeedProgress pending + 3 unaccounted worker results (worker_fanout step 4)
+	turnStateFanoutAck       int // SeedProgress pending + 3 unaccounted worker results + delivered roster (worker_fanout step 4)
+	turnStateFanoutSynth     int // idle worker roster turn-state inject on implement_synthesis (worker_fanout step 5)
 	turnStateDone            int // SeedProgress done turn-state inject (billing counter)
 	fitTurnStatePending      int // host tokenest.EstimateDefault pending turn-state inject
-	fitTurnStateFanoutAck    int // host tokenest.EstimateDefault pending + 3 unaccounted worker results
+	fitTurnStateFanoutAck    int // host tokenest.EstimateDefault pending + 3 unaccounted worker results + delivered roster
+	fitTurnStateFanoutSynth  int // host tokenest.EstimateDefault idle worker roster on implement_synthesis
 	fitTurnStateDone         int // host tokenest.EstimateDefault done turn-state inject
 	workerVolatileTail       int
 	hostEstOcc               pc11ScriptedOccurrenceSizes // host tokenest.EstimateDefault fallback sizes (never wire/provider)
@@ -3634,6 +3654,7 @@ func measurePC11ExecutableScriptedSources(
 	}
 	renderedTurnStatePending := ""
 	renderedTurnStateFanoutAck := ""
+	renderedTurnStateFanoutSynth := ""
 	renderedTurnStateDone := ""
 	if workload == "implementation_long" || workload == "worker_fanout" {
 		renderedTurnStatePending, err = pc11RenderProgressTurnState(progress.ProgressStatePending)
@@ -3645,11 +3666,28 @@ func measurePC11ExecutableScriptedSources(
 			return pc11ExecutableSourceCounts{}, err
 		}
 		if workload == "worker_fanout" {
-			renderedTurnStateFanoutAck, err = pc11RenderProgressTurnStateWithUnaccounted(progress.ProgressStatePending, []progress.UnaccountedResult{
+			deliveredWorkers := []map[string]any{
+				{"name": "worker-a", "agent": orchestration.ProfileRepoResearcher, "state": "delivered", "about": "Inspect worker_a.go and report WorkerAnchorA.", "result_handle": "00000000-0000-4000-8000-000000000091", "result_disposition": "complete", "read": []string{"worker_a.go"}},
+				{"name": "worker-b", "agent": orchestration.ProfileRepoResearcher, "state": "delivered", "about": "Inspect worker_b.go and report WorkerAnchorB.", "result_handle": "00000000-0000-4000-8000-000000000092", "result_disposition": "complete", "read": []string{"worker_b.go"}},
+				{"name": "worker-c", "agent": orchestration.ProfileRepoResearcher, "state": "delivered", "about": "Inspect worker_c.go and report WorkerAnchorC.", "result_handle": "00000000-0000-4000-8000-000000000093", "result_disposition": "complete", "read": []string{"worker_c.go"}},
+			}
+			renderedTurnStateFanoutAck, err = pc11RenderTurnStateForSurface("implement_overlay_promote", progress.ProgressStatePending, []progress.UnaccountedResult{
 				{Handle: "00000000-0000-4000-8000-000000000091", Worker: "worker-a", Summary: "Inspected worker_a.go and verified WorkerAnchorA."},
 				{Handle: "00000000-0000-4000-8000-000000000092", Worker: "worker-b", Summary: "Inspected worker_b.go and verified WorkerAnchorB."},
 				{Handle: "00000000-0000-4000-8000-000000000093", Worker: "worker-c", Summary: "Inspected worker_c.go and verified WorkerAnchorC."},
-			})
+			}, deliveredWorkers)
+			if err != nil {
+				return pc11ExecutableSourceCounts{}, err
+			}
+			idleWorkers := []map[string]any{
+				{"name": "worker-a", "agent": orchestration.ProfileRepoResearcher, "state": "idle", "about": "Inspect worker_a.go and report WorkerAnchorA.", "read": []string{"worker_a.go"}},
+				{"name": "worker-b", "agent": orchestration.ProfileRepoResearcher, "state": "idle", "about": "Inspect worker_b.go and report WorkerAnchorB.", "read": []string{"worker_b.go"}},
+				{"name": "worker-c", "agent": orchestration.ProfileRepoResearcher, "state": "idle", "about": "Inspect worker_c.go and report WorkerAnchorC.", "read": []string{"worker_c.go"}},
+			}
+			// On step 5 (implement_synthesis), progress_receipt.go:44 suppresses the
+			// progress snapshot after update_progress, while turn-state.md still
+			// renders the 3 idle workers in the host roster.
+			renderedTurnStateFanoutSynth, err = pc11RenderTurnStateForSurface("implement_synthesis", "", nil, idleWorkers)
 			if err != nil {
 				return pc11ExecutableSourceCounts{}, err
 			}
@@ -3694,6 +3732,13 @@ func measurePC11ExecutableScriptedSources(
 	turnStateFanoutAckTokens := 0
 	if renderedTurnStateFanoutAck != "" {
 		turnStateFanoutAckTokens, err = counter.Count(renderedTurnStateFanoutAck)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+	}
+	turnStateFanoutSynthTokens := 0
+	if renderedTurnStateFanoutSynth != "" {
+		turnStateFanoutSynthTokens, err = counter.Count(renderedTurnStateFanoutSynth)
 		if err != nil {
 			return pc11ExecutableSourceCounts{}, err
 		}
@@ -3904,6 +3949,10 @@ func measurePC11ExecutableScriptedSources(
 	if renderedTurnStateFanoutAck != "" {
 		fitTurnStateFanoutAck = tokenest.EstimateDefault(renderedTurnStateFanoutAck)
 	}
+	fitTurnStateFanoutSynth := 0
+	if renderedTurnStateFanoutSynth != "" {
+		fitTurnStateFanoutSynth = tokenest.EstimateDefault(renderedTurnStateFanoutSynth)
+	}
 	fitTurnStateDone := 0
 	if renderedTurnStateDone != "" {
 		fitTurnStateDone = tokenest.EstimateDefault(renderedTurnStateDone)
@@ -3965,6 +4014,7 @@ func measurePC11ExecutableScriptedSources(
 		fitVolatileTailFanoutP5:  fitVolatileFanoutP5,
 		fitTurnStatePending:      fitTurnStatePending,
 		fitTurnStateFanoutAck:    fitTurnStateFanoutAck,
+		fitTurnStateFanoutSynth:  fitTurnStateFanoutSynth,
 		fitTurnStateDone:         fitTurnStateDone,
 		fitFanoutPhase2Driver:    fitBuildPrompt + fitPreHistoryAgentsMD + fitBuildPlusTaskTok,
 		fitFanoutPhase3Driver:    fitParkPrompt + fitPreHistoryAgentsMD + fitParkToolTok,
@@ -3989,6 +4039,7 @@ func measurePC11ExecutableScriptedSources(
 		volatileTailFanoutP5:     volatileFanoutP5,
 		turnStatePending:         turnStatePendingTokens,
 		turnStateFanoutAck:       turnStateFanoutAckTokens,
+		turnStateFanoutSynth:     turnStateFanoutSynthTokens,
 		turnStateDone:            turnStateDoneTokens,
 		workerVolatileTail:       workerRoundTok + workerLegTok + workerBoardTok,
 	}, nil
@@ -10008,7 +10059,7 @@ func pc11StepTurnStateTokens(workload string, step, totalCoord int, src, provide
 		case step == 4:
 			return src.turnStateFanoutAck, src.fitTurnStateFanoutAck, providerSrc.turnStateFanoutAck
 		default:
-			return 0, 0, 0
+			return src.turnStateFanoutSynth, src.fitTurnStateFanoutSynth, providerSrc.turnStateFanoutSynth
 		}
 	default:
 		return 0, 0, 0

@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"sync/atomic"
 	"testing"
@@ -211,6 +212,8 @@ func TestWaitResumePostAckPreservesActionableDeferredWake(t *testing.T) {
 func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 	f := newQueuedWaitFixture(t)
 	var attempts atomic.Int32
+	var retryScheduledDuringSecond atomic.Bool
+	var winnerRef atomic.Pointer[waitWinner]
 	retrySucceeded := make(chan struct{})
 	f.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
 		return true, nil
@@ -218,6 +221,9 @@ func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 	f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 		if attempts.Add(1) == 1 {
 			return nil, errors.New("transient admission failure")
+		}
+		if w := winnerRef.Load(); w != nil {
+			retryScheduledDuringSecond.Store(w.retryScheduled.Load())
 		}
 		if err := delivery.Admitted(); err != nil {
 			return nil, err
@@ -228,6 +234,7 @@ func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 	f.loop.SetDeps(f.deps)
 
 	deadline := time.Now().Add(time.Hour)
+	cond := awaitstore.Condition{Kind: string(WaitTriggerAllWorkersIdle), Outcome: "satisfied"}
 	lease, err := f.store.Arm(t.Context(), awaitstore.Lease{
 		SessionID:  "session",
 		ProjectID:  testdbseed.DefaultProjectID,
@@ -237,13 +244,17 @@ func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 		Conditions: []awaitstore.Condition{{Kind: string(WaitTriggerAllWorkersIdle)}},
 	})
 	testutil.FailErr(t, "arm retry wait", err)
+	settled, err := f.store.SettleLease(t.Context(), lease.ID, "resolved", cond)
+	testutil.FailErr(t, "settle retry wait lease", err)
+	if !settled {
+		t.Fatal("expected SettleLease to mark armed lease resolved")
+	}
 	f.lease = lease
 
 	winner := f.loop.Deliveries.rememberWaitDelivery(
-		t.Context(), "session", lease.ID,
-		awaitstore.Condition{Kind: string(WaitTriggerAllWorkersIdle), Outcome: "satisfied"},
-		WaitLease{},
+		t.Context(), "session", lease.ID, cond, WaitLease{},
 	)
+	winnerRef.Store(winner)
 	f.loop.Deliveries.runWaitResume(t.Context(), "session", winner)
 	if f.loop.Turns.Active("session") {
 		t.Fatal("expected promptActive to be released after failed RunWaitResume")
@@ -267,6 +278,9 @@ func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 		t.Fatal("timed out waiting for scheduled retry to succeed")
 	}
 	f.loop.Turns.WaitForAsyncTurns(t.Context())
+	if retryScheduledDuringSecond.Load() {
+		t.Fatal("expected retryScheduled to be cleared before second RunWaitResume invocation")
+	}
 	if got := attempts.Load(); got != 2 {
 		t.Fatalf("expected exactly 2 bounded attempts (initial + scheduled retry), got %d", got)
 	}
@@ -275,6 +289,13 @@ func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 	}
 	if f.loop.Turns.Active("session") {
 		t.Fatal("expected promptActive to be released after scheduled retry")
+	}
+	var status string
+	var deliveredAt sql.NullString
+	testutil.FailErr(t, "read durable retry lease",
+		f.store.DB.QueryRowContext(t.Context(), "SELECT status, resume_delivered_at FROM wait_leases WHERE id = ?", lease.ID).Scan(&status, &deliveredAt))
+	if status != "resolved" || !deliveredAt.Valid || deliveredAt.String == "" {
+		t.Fatalf("expected durable lease resolved with resume_delivered_at set, got status=%q delivered=%+v", status, deliveredAt)
 	}
 }
 
