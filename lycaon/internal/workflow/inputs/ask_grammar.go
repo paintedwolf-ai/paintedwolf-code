@@ -1,6 +1,7 @@
 package inputs
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func askUserInputDigest(norm normalizedAskUser) (string, error) {
@@ -112,7 +114,7 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 			secret.Purpose = strings.TrimSpace(secret.Purpose)
 			secret.Scope = strings.TrimSpace(secret.Scope)
 			if secret.Scope == "" {
-				secret.Scope = string(workflowdef.SecretScopeChat)
+				secret.Scope = string(api.ManagedSecretScopeChat)
 			}
 			if secret.Variable != "" {
 				if reason, holder, ok := secretmatch.ValidateSecretVariable(secret.Variable); !ok {
@@ -126,7 +128,7 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 			if field := invalidSecretMetadataField(secret); field != "" {
 				return normalizedAskUser{}, askUserReject(policycode.AskUserSecretMetadataInvalid, map[string]any{"field": field})
 			}
-			if secret.Scope == "project" && secret.Purpose == "" {
+			if secret.Scope == string(api.ManagedSecretScopeProject) && secret.Purpose == "" {
 				return normalizedAskUser{}, askUserReject(policycode.AskUserSecretMetadataRequired, map[string]any{
 					"field": "secret.purpose",
 				})
@@ -277,7 +279,7 @@ func invalidSecretMetadataField(secret workflowdef.SecretInputSpec) string {
 		return "secret.name"
 	case utf8.RuneCountInString(secret.Purpose) > 240:
 		return "secret.purpose"
-	case !workflowdef.SecretScope(secret.Scope).Known():
+	case !slices.Contains(api.AllManagedSecretScopeValues(), api.ManagedSecretScope(secret.Scope)):
 		return "secret.scope"
 	case secret.AgentUseTTLSeconds < 0 || secret.AgentUseTTLSeconds > maxAskSecretAgentUseLifetimeSeconds:
 		return "secret.agent_use_ttl_seconds"

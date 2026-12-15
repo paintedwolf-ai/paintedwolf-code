@@ -11419,11 +11419,8 @@ export interface components {
         SecretInputMeta: {
             name: string;
             purpose?: string;
-            /**
-             * @description Chat scope lets only this chat and its workers use the reference; project scope lets later chats use it too.
-             * @enum {string}
-             */
-            scope: "chat" | "project";
+            /** @description Chat scope lets only this chat and its workers use the reference; project scope lets later chats use it too. */
+            scope: components["schemas"]["ManagedSecretScope"];
             /**
              * Format: int64
              * @description Optional lifetime before the agent can no longer substitute the capability. Authenticated human reveal remains available for recovery, and this does not alter an external credential.
@@ -12469,6 +12466,11 @@ export interface components {
          * @enum {string}
          */
         FeedbackResponseType: "text" | "single_choice" | "multi_choice" | "secret";
+        /**
+         * @description Where a managed secret may be used.
+         * @enum {string}
+         */
+        ManagedSecretScope: "chat" | "project";
         WorkflowFeedbackMeta: {
             /** @description The workflow phase that asked; absent for a worker's decision */
             phase_id?: string;
@@ -14148,11 +14150,6 @@ export interface components {
         PreviewListResponse: {
             previews: components["schemas"]["PreviewAttachment"][];
         };
-        /**
-         * @description Where a managed secret may be used.
-         * @enum {string}
-         */
-        ManagedSecretScope: "chat" | "project";
         /**
          * @description How a managed secret came to be held.
          * @enum {string}
@@ -34977,6 +34974,7 @@ export type ProgressChange = components["schemas"]["ProgressChange"];
 export type ProgressUpdateSummary = components["schemas"]["ProgressUpdateSummary"];
 export type ProgressUpdateMeta = components["schemas"]["ProgressUpdateMeta"];
 export type FeedbackResponseType = components["schemas"]["FeedbackResponseType"];
+export type ManagedSecretScope = components["schemas"]["ManagedSecretScope"];
 export type WorkflowFeedbackMeta = components["schemas"]["WorkflowFeedbackMeta"];
 export type WorkflowExplainFullPass = components["schemas"]["WorkflowExplainFullPass"];
 export type WorkflowExplainTopology = components["schemas"]["WorkflowExplainTopology"];
@@ -35146,7 +35144,6 @@ export type RewindSessionRequest = components["schemas"]["RewindSessionRequest"]
 export type RewindSessionResponse = components["schemas"]["RewindSessionResponse"];
 export type BackgroundProcessListResponse = components["schemas"]["BackgroundProcessListResponse"];
 export type PreviewListResponse = components["schemas"]["PreviewListResponse"];
-export type ManagedSecretScope = components["schemas"]["ManagedSecretScope"];
 export type ManagedSecretOrigin = components["schemas"]["ManagedSecretOrigin"];
 export type ManagedSecretFormat = components["schemas"]["ManagedSecretFormat"];
 export type ManagedSecret = components["schemas"]["ManagedSecret"];
