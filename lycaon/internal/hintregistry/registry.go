@@ -73,7 +73,7 @@ func (c *policyRegistryCache) lookup(key string) ([]Entry, bool) {
 	if !ok {
 		return nil, false
 	}
-	return slices.Clone(entries), true
+	return cloneEntries(entries), true
 }
 
 func (c *policyRegistryCache) store(key string, entries []Entry) {
@@ -86,8 +86,18 @@ func (c *policyRegistryCache) store(key string, entries []Entry) {
 		delete(c.entries, c.order[0])
 		c.order = c.order[1:]
 	}
-	c.entries[key] = slices.Clone(entries)
+	c.entries[key] = cloneEntries(entries)
 	c.order = append(c.order, key)
+}
+
+func cloneEntries(entries []Entry) []Entry {
+	out := make([]Entry, len(entries))
+	for i, e := range entries {
+		e.Body = slices.Clone(e.Body)
+		e.NextSteps = slices.Clone(e.NextSteps)
+		out[i] = e
+	}
+	return out
 }
 
 // EffectivePolicyKey digests everything the registry reads: each policy
