@@ -14,7 +14,8 @@ func TestWatcherLifetimeKeepsStreamsUntilFinalLease(t *testing.T) {
 	t.Cleanup(func() { _ = old(context.Background()) })
 	t.Cleanup(func() { _ = current(context.Background()) })
 	lifetime.registry().Ensure(t.Context(), root)
-	if !lifetime.registry().Coverage(root).Watching {
+	first := lifetime.registry().Coverage(root)
+	if !first.Watching || !first.SameStream(first) {
 		t.Fatal("fixture did not start physical stream")
 	}
 	if err := old(t.Context()); err != nil {
@@ -23,7 +24,7 @@ func TestWatcherLifetimeKeepsStreamsUntilFinalLease(t *testing.T) {
 	if err := old(t.Context()); err != nil {
 		t.Fatalf("release old watcher lease: %v", err)
 	}
-	if !lifetime.registry().Coverage(root).Watching {
+	if currentStream := lifetime.registry().Coverage(root); !currentStream.Watching || !first.SameStream(currentStream) {
 		t.Fatal("old engine stopped current engine stream")
 	}
 	if err := current(t.Context()); err != nil {
@@ -32,7 +33,7 @@ func TestWatcherLifetimeKeepsStreamsUntilFinalLease(t *testing.T) {
 	if err := current(t.Context()); err != nil {
 		t.Fatalf("release current watcher lease: %v", err)
 	}
-	if lifetime.registry().Coverage(root).Watching {
+	if retired := lifetime.registry().Coverage(root); retired.Watching || retired.SameStream(first) || retired.SameStream(retired) {
 		t.Fatal("final engine left physical stream alive")
 	}
 	lifetime.registry().Ensure(t.Context(), root)
@@ -42,7 +43,7 @@ func TestWatcherLifetimeKeepsStreamsUntilFinalLease(t *testing.T) {
 	renewed := lifetime.acquire()
 	t.Cleanup(func() { _ = renewed(context.Background()) })
 	lifetime.registry().Ensure(t.Context(), root)
-	if !lifetime.registry().Coverage(root).Watching {
+	if replacement := lifetime.registry().Coverage(root); !replacement.Watching || first.SameStream(replacement) {
 		t.Fatal("new engine did not reopen stream admission")
 	}
 }

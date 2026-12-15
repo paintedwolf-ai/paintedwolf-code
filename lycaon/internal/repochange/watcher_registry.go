@@ -98,6 +98,17 @@ type WatchCoverage struct {
 	// Opened is the generation of the watch's opening resync; every later
 	// change reaches observers as an event.
 	Opened Epoch
+	stream uint64
+}
+
+// Registration identifies one binding in this process, or zero if unknown.
+// A saved registration is meaningful only with the corresponding boot epoch.
+func (c WatchCoverage) Registration() uint64 { return c.stream }
+
+// SameStream reports whether two snapshots came from the same registration.
+// Check Complete separately. An alias can move between equal numeric epochs.
+func (c WatchCoverage) SameStream(other WatchCoverage) bool {
+	return c.stream != 0 && c.stream == other.stream
 }
 
 // Coverage reports one root's watch registration state.
