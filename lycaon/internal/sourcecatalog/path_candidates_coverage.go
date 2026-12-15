@@ -97,7 +97,7 @@ func (r *IndexReader) ValidateScopeCoverage(ctx context.Context, subtree string)
 		return ScopeCoverageProof{}, nil, err
 	}
 	if examined > 0 {
-		r.RowsRead += int(examined)
+		r.rowsRead.Add(examined)
 		if r.store != nil {
 			r.store.work.rowsRead.Add(examined)
 			r.store.work.queryRowsExamined.Add(examined)

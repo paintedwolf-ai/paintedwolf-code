@@ -286,13 +286,17 @@ func admitStore[S any](ctx context.Context, c *TreeStores, admit func(createdDir
 
 // IndexReader pins one read transaction over a published file index generation.
 type IndexReader struct {
-	db     *sql.DB
-	tx     *sql.Tx
-	Status TreeStatus
-	// RowsRead counts rows this reader returned across its queries.
-	RowsRead int
+	db       *sql.DB
+	tx       *sql.Tx
+	Status   TreeStatus
+	rowsRead atomic.Int64
 	cleanup  func() error
 	store    *indexStore
+}
+
+// RowsRead counts rows read across all queries sharing this pinned generation.
+func (r *IndexReader) RowsRead() int {
+	return int(r.rowsRead.Load())
 }
 
 // Close releases the pinned generation.
@@ -526,7 +530,7 @@ func (r *IndexReader) FilePage(ctx context.Context, scope FileScope, after strin
 	rowsRead := 0
 	defer func() {
 		if rowsRead > 0 {
-			r.RowsRead += rowsRead
+			r.rowsRead.Add(int64(rowsRead))
 			if r.store != nil {
 				r.store.work.rowsRead.Add(int64(rowsRead))
 			}
@@ -662,7 +666,7 @@ func (r *IndexReader) filePaths(ctx context.Context, scope FileScope, index, cla
 	rowsRead := 0
 	defer func() {
 		if rowsRead > 0 {
-			r.RowsRead += rowsRead
+			r.rowsRead.Add(int64(rowsRead))
 			if r.store != nil {
 				r.store.work.rowsRead.Add(int64(rowsRead))
 			}
@@ -684,7 +688,7 @@ func (r *IndexReader) filePaths(ctx context.Context, scope FileScope, index, cla
 func (r *IndexReader) FileCount(ctx context.Context, scope FileScope) (int, error) {
 	var count int
 	err := r.tx.QueryRowContext(ctx, "SELECT "+scope.countColumn()+" FROM totals WHERE id=1").Scan(&count)
-	r.RowsRead++
+	r.rowsRead.Add(1)
 	if r.store != nil {
 		r.store.work.rowsRead.Add(1)
 	}
