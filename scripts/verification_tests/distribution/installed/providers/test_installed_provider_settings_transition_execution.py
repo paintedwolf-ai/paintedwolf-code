@@ -30,6 +30,44 @@ class ProviderSettingsTransitionTests(unittest.TestCase):
         self.assertEqual(nav, clicks)
         return clicks
 
+    def test_detail_back_is_distinct_from_the_fold_and_accepted_only_once(self):
+        ui = object.__new__(adapter.DesktopUI)
+        ui.app = SimpleNamespace(process=SimpleNamespace(poll=lambda:None), observations={})
+        ui.api = SimpleNamespace(ROLE_PUSH_BUTTON=43)
+        link, back, rename, add = (MagicMock() for _ in range(4))
+        section = {'AI providers': link}
+        stale = {**section, 'Rename display name': rename}
+        detail = {'AI providers': back, 'Rename display name': rename}
+        screens = [(row, {}) for row in (section, stale, detail, detail, {'Add AI provider': add})]
+        actions = []
+        with patch.object(adapter, '_visible_controls', side_effect=screens), \
+                patch.object(adapter, '_activate_control', side_effect=lambda n: actions.append(n) or True), \
+                patch.object(adapter.time, 'sleep'):
+            adapter.open_ai_providers_settings(ui)
+        self.assertEqual(actions, [link, back])
+
+    def test_partial_or_ambiguous_provider_views_offer_no_actions(self):
+        ui = MagicMock()
+        ui.api.ROLE_PUSH_BUTTON = 43
+        ui.visible.return_value = True
+        def button(name):
+            node = MagicMock()
+            node.name = name
+            node.getRole.return_value = 43
+            return node
+        back, rename = button('AI providers'), button('Rename display name')
+        def partial():
+            yield back
+            raise adapter.CaseUnavailable('incomplete')
+        for scans in ((partial(),), ([back, back, rename],), ([back], [rename])):
+            ui.windows.return_value = [({}, object()) for _ in scans]
+            ui.descendants.side_effect = scans
+            self.assertEqual(adapter._visible_controls(ui, 1, provider_route=True), ({}, {}))
+        ui.windows.return_value = [({}, object())]
+        ui.descendants.side_effect = [[back, rename]]
+        self.assertEqual(adapter._visible_controls(ui, 1, provider_route=True)[0],
+                         {'AI providers':back, 'Rename display name':rename})
+
     def test_an_expanded_fold_is_not_closed_while_the_section_is_rendering(self):
         screens = [['Settings'], ['Settings'], ['Settings', 'AI providers'], ['Add AI provider']]
         self.assertEqual(self.navigation(screens, expanded=True), ['AI providers'])

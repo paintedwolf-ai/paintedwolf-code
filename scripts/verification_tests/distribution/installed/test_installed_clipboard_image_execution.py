@@ -506,6 +506,30 @@ class InstalledImageClipboardTests(unittest.TestCase):
                 img_clip.verify_image_clipboard_paste(ui_sticky, {}, "/usr/bin/xclip", _paste_step)
         self.assertIn("did not clear after Remove click", str(ctx.exception))
 
+    def test_only_complete_settled_shell_without_composer_may_trigger_setup(self):
+        settings = _FakeNode("Settings")
+        first = _FakeNode("Message", role=79)
+        second = _FakeNode("Message composer", role=79)
+        def probe(ui):
+            with mock.patch.object(desktop_clipboard, "_is_editable_text_node",
+                                   side_effect=lambda ui, node: node is not settings):
+                return desktop_clipboard._find_installed_composer(
+                    ui, allow_settings_nav=False, probe_shell=True, require_unique=True)
+        scan = mock.Mock(side_effect=[[settings]])
+        with self.assertRaisesRegex(CaseUnavailable, "installed-app-composer-control-not-found"):
+            probe(_FakeDesktopUI(scan))
+        scan.assert_called_once_with()
+        def partial():
+            yield settings
+            raise CaseUnavailable("partial-inventory")
+        ui = _FakeDesktopUI(lambda: [])
+        ui.descendants = lambda *_: partial()
+        with self.assertRaisesRegex(CaseUnavailable, "partial-inventory"):
+            probe(ui)
+        with self.assertRaises(CaseFailed):
+            probe(_FakeDesktopUI(lambda: [settings, first, second]))
+        self.assertIs(probe(_FakeDesktopUI(lambda: [settings, first]))[1], first)
+
     def test_find_installed_composer_rejects_filter_providers_and_never_clicks_settings(self):
         class _StatefulNode(_FakeNode):
             def __init__(self, name: str, role: int = 43, *, editable: bool = False, action=None):
