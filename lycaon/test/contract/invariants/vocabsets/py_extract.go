@@ -23,7 +23,8 @@ func extractPythonSets(r *invariants.Run) []LiteralSet {
 		if err != nil {
 			r.Fatalf("parse %s: %v", rel, err)
 		}
-		walkPyNode(tree.RootNode(), lang, src, rel, &out)
+		bindings := scanPyPolicyBindings(tree.RootNode(), lang, src)
+		walkPyNodeWithBindings(tree.RootNode(), lang, src, rel, bindings, &out)
 		tree.Release()
 	}
 	r.Expect(scanned, "production Python files under scripts/")
@@ -31,59 +32,89 @@ func extractPythonSets(r *invariants.Run) []LiteralSet {
 }
 
 func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, out *[]LiteralSet) {
+	walkPyNodeWithBindings(node, lang, src, rel, scanPyPolicyBindings(node, lang, src), out)
+}
+
+func walkPyNodeWithBindings(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, bindings pyPolicyBindings, out *[]LiteralSet) {
 	if node == nil {
 		return
 	}
 	switch node.Type(lang) {
 	case "list", "tuple", "set":
-		if node.Type(lang) == "list" && isPyCommandArgv(node, lang, src) {
-			break
-		}
+		validated := isStockLivePolicyCodeValidation(node, lang, src, bindings)
 		if members, ok := pySequenceStringMembers(node, lang, src); ok {
 			*out = append(*out, LiteralSet{
-				File:    rel,
-				Line:    int(node.StartPoint().Row) + 1,
-				Lang:    "py",
-				Shape:   node.Type(lang),
-				Members: members,
+				File:                 rel,
+				Location:             pyUse(node, lang, src),
+				NonSet:               pyNonSet(node, lang, src, members, rel),
+				ValidatedPolicyCodes: validated,
+				Line:                 int(node.StartPoint().Row) + 1,
+				Lang:                 "py",
+				Shape:                node.Type(lang),
+				Members:              members,
 			})
+		} else if validated {
+			// Single-element validated policy code calls still must reject bogus or retired codes.
+			if node.NamedChildCount() == 1 {
+				if single, ok := pyStringLiteral(node.NamedChild(0), lang, src); ok && single != "" {
+					*out = append(*out, LiteralSet{
+						File:                 rel,
+						Location:             pyUse(node, lang, src),
+						ValidatedPolicyCodes: true,
+						Line:                 int(node.StartPoint().Row) + 1,
+						Lang:                 "py",
+						Shape:                node.Type(lang),
+						Members:              []string{single},
+					})
+				}
+			}
 		}
 	case "dictionary":
 		if members, ok := pyDictStringKeyMembers(node, lang, src); ok {
 			*out = append(*out, LiteralSet{
-				File:    rel,
-				Line:    int(node.StartPoint().Row) + 1,
-				Lang:    "py",
-				Shape:   "dict",
-				Members: members,
+				File:     rel,
+				Location: pyUse(node, lang, src),
+				NonSet:   pyNonSet(node, lang, src, members, rel),
+				Line:     int(node.StartPoint().Row) + 1,
+				Lang:     "py",
+				Shape:    "dict",
+				Request:  pySource{lang, src}.requestDestination(node, len(members)),
+				Members:  members,
 			})
 		}
 	}
 	count := node.NamedChildCount()
 	for i := 0; i < count; i++ {
-		walkPyNode(node.NamedChild(i), lang, src, rel, out)
+		walkPyNodeWithBindings(node.NamedChild(i), lang, src, rel, bindings, out)
 	}
 }
 
-func isPyCommandArgv(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+// A command's directly supplied argument vector is positional, whereas
+// membership checks on a stored list or tuple remain in the selection.
+func pyNonSet(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, members []string, rel string) string {
+	if node.Type(lang) == "dictionary" {
+		return pyRecordUse(node, lang, src, members, rel)
+	}
 	parent := node.Parent()
-	if parent == nil || parent.Type(lang) != "argument_list" {
-		return false
+	if parent == nil || parent.Type(lang) != "argument_list" || parent.NamedChildCount() == 0 || parent.NamedChild(0).StartByte() != node.StartByte() {
+		return ""
 	}
 	call := parent.Parent()
 	if call == nil || call.Type(lang) != "call" {
-		return false
+		return ""
 	}
 	fn := call.ChildByFieldName("function", lang)
 	if fn == nil {
-		return false
+		return ""
 	}
-	name := fn.Text(src)
-	return strings.HasPrefix(name, "subprocess.") ||
-		strings.HasSuffix(name, ".run") ||
-		strings.HasSuffix(name, ".check_output") ||
-		strings.HasSuffix(name, ".check_call") ||
-		strings.HasSuffix(name, ".Popen")
+	switch node.Type(lang) {
+	case "list", "tuple":
+		switch fn.Text(src) {
+		case "subprocess.run", "subprocess.Popen", "subprocess.check_output", "subprocess.check_call", "subprocess.call":
+			return "process argv"
+		}
+	}
+	return ""
 }
 
 func pySequenceStringMembers(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) ([]string, bool) {

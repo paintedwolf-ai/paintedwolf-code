@@ -13,7 +13,7 @@ import vocab_catalog
 
 WORKER_TERMINAL_STATUSES = vocab_catalog.worker_terminal_statuses()
 WRITE_CHANGE_OPS = vocab_catalog.source_write_change_ops()
-RESOLVED_MERGE_STATUSES = frozenset({'', 'merged', 'rejected', 'aborted'})
+RESOLVED_MERGE_STATUSES = ledger.DISCHARGED_OVERLAYS | {''}
 
 
 def dependency_check_id(prerequisite, dependent):

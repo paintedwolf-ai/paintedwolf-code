@@ -777,6 +777,10 @@ components:
       $ref: components/schemas/common.yaml#/components/schemas/NoticeCopy
     WakeState:
       $ref: components/schemas/wake-state.generated.yaml#/components/schemas/WakeState
+    WatchConditionKind:
+      $ref: components/schemas/watch-condition-kind.generated.yaml#/components/schemas/WatchConditionKind
+    WatchGateKind:
+      $ref: components/schemas/watch-condition-kind.generated.yaml#/components/schemas/WatchGateKind
     WakeReason:
       $ref: components/schemas/wake-reason.generated.yaml#/components/schemas/WakeReason
     TurnOutcomeKind:

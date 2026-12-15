@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/pkg/testcorpus"
+	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
 )
 
 // Corpus is everything the invariants read. Each part loads on first use, once.
@@ -194,6 +195,13 @@ func (c *Corpus) Bytes(rel string) []byte {
 
 // Text returns a repository file as a string.
 func (c *Corpus) Text(rel string) string { return string(c.Bytes(rel)) }
+
+// OpenAPI returns the published wire contract shared by all rule families.
+func (c *Corpus) OpenAPI() *wirespec.Spec {
+	return Part(c, "openapi", func() (*wirespec.Spec, error) {
+		return wirespec.ParseSpec(c.Bytes("docs/openapi.yaml"))
+	})
+}
 
 // Tree returns the files below a repository-relative directory with one of
 // exts, in path order. An empty selection ends the check.

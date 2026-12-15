@@ -111,6 +111,120 @@ class VocabCatalogTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 vc.worker_terminal_statuses(catalog_path=broken_path)
 
+    def test_live_policy_codes_load_guidance_and_approval_outcomes(self) -> None:
+        guidance = vc.load_guidance_hint_codes()
+        outcomes = vc.load_approval_outcome_codes()
+        retired = vc.load_retired_policy_codes()
+        live = vc.load_live_policy_codes()
+
+        self.assertEqual(outcomes, frozenset({"approval_denied", "approval_expired", "approval_canceled"}))
+        self.assertEqual(live, guidance | outcomes)
+        self.assertFalse(live & retired)
+        self.assertIn("SANDBOX_EXECUTION_CAPABILITY_DENIED", live)
+        self.assertIn("approval_denied", live)
+        self.assertIn("USE_NATIVE_TOOL", retired)
+        self.assertNotIn("USE_NATIVE_TOOL", live)
+
+    def test_require_live_policy_codes_preserves_shape_order_and_multiplicity(self) -> None:
+        ordered_tuple = (
+            "SANDBOX_TRY_HOST_EXECUTION",
+            "SANDBOX_EXECUTION_CAPABILITY_DENIED",
+            "SANDBOX_TRY_HOST_EXECUTION",
+        )
+        got_tuple = vc.require_live_policy_codes(ordered_tuple)
+        self.assertIs(type(got_tuple), tuple)
+        self.assertEqual(got_tuple, ordered_tuple)
+
+        singleton_tuple = ("SANDBOX_TERMINAL_PATH_REFUSED",)
+        got_singleton = vc.require_live_policy_codes(singleton_tuple)
+        self.assertIs(type(got_singleton), tuple)
+        self.assertEqual(got_singleton, singleton_tuple)
+
+        ordered_list = ["approval_denied", "SURVEY_PATH_ESCAPE", "approval_denied"]
+        got_list = vc.require_live_policy_codes(ordered_list)
+        self.assertIs(type(got_list), list)
+        self.assertEqual(got_list, ordered_list)
+
+        code_set = {"SANDBOX_WRITE_ROOT_DENIED", "SURVEY_PATH_ESCAPE", "approval_denied"}
+        got_set = vc.require_live_policy_codes(code_set)
+        self.assertIs(type(got_set), set)
+        self.assertEqual(got_set, code_set)
+
+        code_frozenset = frozenset({"SURVEY_PATH_ESCAPE", "TOOL_ARGS_INVALID", "approval_denied"})
+        got_frozenset = vc.require_live_policy_codes(code_frozenset)
+        self.assertIs(type(got_frozenset), frozenset)
+        self.assertEqual(got_frozenset, code_frozenset)
+
+    def test_require_live_policy_codes_fails_closed_on_missing_retired_and_invalid(self) -> None:
+        with self.assertRaisesRegex(ValueError, "undeclared policy code"):
+            vc.require_live_policy_codes(("SANDBOX_EXECUTION_CAPABILITY_DENIED", "NO_SUCH_POLICY_CODE_XYZ"))
+
+        with self.assertRaisesRegex(ValueError, "retired policy code"):
+            vc.require_live_policy_codes(("SANDBOX_EXECUTION_CAPABILITY_DENIED", "USE_NATIVE_TOOL"))
+
+        with self.assertRaisesRegex(ValueError, "retired policy code.*undeclared policy code"):
+            vc.require_live_policy_codes(("USE_NATIVE_TOOL", "NO_SUCH_POLICY_CODE_XYZ"))
+
+        for empty in ((), [], set(), frozenset()):
+            with self.assertRaises(ValueError):
+                vc.require_live_policy_codes(empty)  # type: ignore[arg-type]
+
+        for bad_container in ("approval_denied", {"approval_denied": True}, 123):
+            with self.assertRaises(TypeError):
+                vc.require_live_policy_codes(bad_container)  # type: ignore[arg-type]
+
+        for bad_member in (("",), (" approval_denied",), (123,)):
+            with self.assertRaises(ValueError):
+                vc.require_live_policy_codes(bad_member)  # type: ignore[arg-type]
+
+    def test_live_policy_codes_catalog_mutations_and_overlap_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = pathlib.Path(tmp)
+            reg_path = tmp_dir / "guidance_registry.json"
+            out_path = tmp_dir / "approval-outcome-codes.yaml"
+            ret_path = tmp_dir / "retired-policy-codes.yaml"
+
+            reg_path.write_text(json.dumps({"hint_codes": {"CUSTOM_LIVE_CODE": {"emit": "guard:test"}}}), encoding="utf-8")
+            out_path.write_text("approval_outcomes:\n  custom_approval_outcome:\n    ui_visibility: normal\n", encoding="utf-8")
+            ret_path.write_text("retired_codes:\n  CUSTOM_RETIRED_CODE: {ui_visibility: benign}\n", encoding="utf-8")
+
+            got = vc._validate_live_policy_codes(
+                ("CUSTOM_LIVE_CODE", "custom_approval_outcome"),
+                registry_path=reg_path,
+                outcomes_path=out_path,
+                retired_path=ret_path,
+            )
+            self.assertEqual(got, ("CUSTOM_LIVE_CODE", "custom_approval_outcome"))
+
+            # Public require_live_policy_codes must not accept catalog-path overrides.
+            with self.assertRaises(TypeError):
+                vc.require_live_policy_codes(("CUSTOM_LIVE_CODE",), registry_path=reg_path)  # type: ignore[call-arg]
+
+            with self.assertRaisesRegex(ValueError, "retired policy code"):
+                vc._validate_live_policy_codes(
+                    ("CUSTOM_RETIRED_CODE",),
+                    registry_path=reg_path,
+                    outcomes_path=out_path,
+                    retired_path=ret_path,
+                )
+
+            # Overlap between active and retired catalogs must fail closed.
+            overlap_ret = tmp_dir / "retired-overlap.yaml"
+            overlap_ret.write_text("retired_codes:\n  CUSTOM_LIVE_CODE: {ui_visibility: benign}\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "also declared active"):
+                vc.load_live_policy_codes(
+                    registry_path=reg_path,
+                    outcomes_path=out_path,
+                    retired_path=overlap_ret,
+                )
+
+            with self.assertRaises(FileNotFoundError):
+                vc.load_live_policy_codes(
+                    registry_path=tmp_dir / "missing.json",
+                    outcomes_path=out_path,
+                    retired_path=ret_path,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

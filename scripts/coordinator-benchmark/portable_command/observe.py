@@ -1,6 +1,7 @@
 """Independent observation and audit builder for native Portable Command runs."""
 import json
 import pathlib
+from vocab_catalog import require_declared_members
 from portable_command.artifacts import project_hashes
 from portable_command.contracts import ProgramResult, bytes_value
 from portable_command.case_oracles import extra_case_facts
@@ -64,10 +65,11 @@ def build_observation(case, *, session_id, identity, project_dir, db_path, sidec
     msgs_by_call = {m['tool_result_call_id']: parse_tool_result(m) for m in audit['tool_result_messages']}
     progs_by_receipt = {p['parent_receipt_id']: p for p in audit['invocation_programs']}
     top_progress = [r for r in audit['invocation_receipts'] if r['tool_name'] == 'update_progress' and r['owner'] == 'progress']
+    progress_events = require_declared_members('InvocationProgressRecordState', ('committed', 'rejected', 'unknown'))
     env_progress = [
         {'id': pp['execution_id'], 'status': 'completed' if pp['state'] == 'committed' else pp['state']}
         for pp in audit.get('invocation_program_progress', [])
-        if pp.get('state') in {'committed', 'rejected', 'unknown'}
+        if pp.get('state') in progress_events
     ]
     progress_receipts = top_progress + env_progress
     cmd_receipts = [r for r in audit['invocation_receipts'] if r['tool_name'] == 'command']

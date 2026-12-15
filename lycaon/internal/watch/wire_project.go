@@ -12,6 +12,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -118,7 +119,7 @@ func ConditionToWire(c awaitstore.Condition) wire.WatchCondition {
 		}
 	}
 	return wire.WatchCondition{
-		Kind:         c.Kind,
+		Kind:         wire.WatchConditionKind(c.Kind),
 		ProcessID:    procID,
 		Cursor:       cursorVal,
 		URL:          c.URL,
@@ -143,7 +144,7 @@ func ConditionFromWire(c wire.WatchCondition) awaitstore.Condition {
 		handles = []string{strings.TrimSpace(c.ProcessID)}
 	}
 	var cursorPtr *int64
-	if c.Kind == "process_output" || c.Cursor > 0 {
+	if watchkind.Accepts(string(c.Kind), "cursor") || c.Cursor > 0 {
 		v := c.Cursor
 		cursorPtr = &v
 	}
@@ -159,7 +160,7 @@ func ConditionFromWire(c wire.WatchCondition) awaitstore.Condition {
 		port = uint16(c.Port)
 	}
 	return awaitstore.Condition{
-		Kind:         strings.TrimSpace(c.Kind),
+		Kind:         strings.TrimSpace(string(c.Kind)),
 		Handles:      handles,
 		Handle:       strings.TrimSpace(c.ProcessID),
 		Cursor:       cursorPtr,
@@ -184,7 +185,7 @@ func GateToWire(g *awaitstore.Condition) *wire.WatchGate {
 		return nil
 	}
 	return &wire.WatchGate{
-		Kind:   g.Kind,
+		Kind:   wire.WatchGateKind(g.Kind),
 		RootID: g.Root,
 		Path:   g.Path,
 		Glob:   g.Glob,
@@ -198,7 +199,7 @@ func GateFromWire(g *wire.WatchGate) *awaitstore.Condition {
 		return nil
 	}
 	return &awaitstore.Condition{
-		Kind: strings.TrimSpace(g.Kind),
+		Kind: strings.TrimSpace(string(g.Kind)),
 		Root: strings.TrimSpace(g.RootID),
 		Path: strings.TrimSpace(g.Path),
 		Glob: strings.TrimSpace(g.Glob),
