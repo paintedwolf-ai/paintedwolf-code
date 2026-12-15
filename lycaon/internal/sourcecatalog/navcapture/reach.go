@@ -203,7 +203,7 @@ func (idx *CaptureIndex) scanReachManifest(
 	req ReachRequest,
 	family string,
 	maxFileBytes int64,
-	prefilterReq prefilterRequirement,
+	prefilterReq litprefilter.Requirement,
 	res *ReachResult,
 	acc *reachAccumulator,
 	partialReason string,
