@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -152,6 +153,19 @@ func configureCI03TrackedCommandFixture(t *testing.T, f *programtest.Fixture, fi
 	return cmdEnteredAwait, &cmdInvoked
 }
 
+func awaitCI03RootSettled(t *testing.T, files *credentialFiles, rootID string, check func(*credentialRoot) bool) {
+	t.Helper()
+	testutil.WaitFor(t, "root "+rootID+" settled cleanly", func() bool {
+		files.index.mu.Lock()
+		defer files.index.mu.Unlock()
+		root := files.index.roots[credentialRootKey("proj-1", rootID)]
+		if root == nil || root.applying || root.err != nil {
+			return false
+		}
+		return check(root)
+	})
+}
+
 func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 	for _, stream := range []struct {
 		name       string
@@ -203,11 +217,20 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 					bothJoinedOnce.Do(func() { close(bothJoinedB) })
 				}
 			}
-			bSettled := make(chan struct{})
-			var bSettledOnce sync.Once
+			bStepOK := make(chan struct{})
+			var bStepOnce sync.Once
 			files.index.onStep = func(rec credentialStepRecord) {
-				if rec.RootID == "r2" && rec.SelectedScope == scopeDelta {
-					bSettledOnce.Do(func() { close(bSettled) })
+				if rec.RootID == "r2" && rec.SelectedScope == scopeDelta && rec.Result == observability.PhaseResultOK {
+					bStepOnce.Do(func() { close(bStepOK) })
+				}
+			}
+			var postBRechecks atomic.Int64
+			bothRecheckedAfterB := make(chan struct{})
+			var bothRecheckedOnce sync.Once
+			var bReleased atomic.Bool
+			files.index.onSampleCurrent = func(rootID string) {
+				if bReleased.Load() && rootID == "r1" && postBRechecks.Add(1) >= 2 {
+					bothRecheckedOnce.Do(func() { close(bothRecheckedAfterB) })
 				}
 			}
 
@@ -241,15 +264,19 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 			publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent, stream.credStream)
 			testutil.AwaitClosed(t, "A rotated delta held in onScan", atADelta)
 
-			// Release B and deterministically await B's settlement before asserting zero dispatch.
+			// Release B, wait for B's step to succeed AND actually settle on root r2,
+			// and confirm both callers rechecked projectCurrent on r1 without dispatching.
+			bReleased.Store(true)
 			releaseBOnce()
-			testutil.AwaitClosed(t, "B delta settled", bSettled)
+			testutil.AwaitClosed(t, "B delta step completed OK", bStepOK)
+			awaitCI03RootSettled(t, files, "r2", func(r *credentialRoot) bool { return r.counts.scopeSteps >= 1 })
+			testutil.AwaitClosed(t, "both callers rechecked projectCurrent after B settled", bothRecheckedAfterB)
 			select {
 			case err := <-provDone:
 				t.Fatalf("provider dispatched stale success while A rotation held: err=%v sent=%d", err, sent.Load())
 			case err := <-cmdDone:
 				t.Fatalf("command dispatched stale success while A rotation held: err=%v invoked=%d", err, cmdInvoked.Load())
-			case <-time.After(80 * time.Millisecond):
+			default:
 			}
 			if sent.Load() != 0 || cmdInvoked.Load() != 0 {
 				t.Fatalf("premature recipient dispatch while A rotation held: http=%d cmd=%d", sent.Load(), cmdInvoked.Load())
@@ -297,11 +324,18 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 			holdObsOnce.Do(func() { close(atAfterObserve); <-releaseAfterObserve })
 		}
 	}
-	baseSettled := make(chan struct{})
-	var baseSettledOnce sync.Once
+	baseStepOK := make(chan struct{})
+	var baseStepOnce sync.Once
 	files.index.onStep = func(rec credentialStepRecord) {
-		if rec.SelectedScope == scopeWholeWalk {
-			baseSettledOnce.Do(func() { close(baseSettled) })
+		if rec.SelectedScope == scopeWholeWalk && rec.Result == observability.PhaseResultOK {
+			baseStepOnce.Do(func() { close(baseStepOK) })
+		}
+	}
+	pubWaitEntered := make(chan struct{})
+	var pubWaitOnce sync.Once
+	files.index.onPubWait = func(stream string) {
+		if stream == "shared" {
+			pubWaitOnce.Do(func() { close(pubWaitEntered) })
 		}
 	}
 
@@ -331,15 +365,18 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 	testutil.FailErr(t, "rotate deep/.env v2", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=single-new-v2-8822\n"), 0o600))
 	publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent, false)
 
-	// Release baseline and deterministically wait for baseline settlement before checking zero dispatch.
+	// Release baseline, wait for it to succeed AND actually settle on root r1,
+	// and confirm the runner advanced into publication_wait for the undelivered rotation.
 	releaseObsOnce()
-	testutil.AwaitClosed(t, "prior baseline settled", baseSettled)
+	testutil.AwaitClosed(t, "prior baseline step completed OK", baseStepOK)
+	awaitCI03RootSettled(t, files, "r1", func(r *credentialRoot) bool { return r.ready && r.counts.baselinePasses == 1 })
+	testutil.AwaitClosed(t, "runner entered publication_wait for undelivered rotation", pubWaitEntered)
 	select {
 	case err := <-provDone:
 		t.Fatalf("provider dispatched stale success with undelivered post-cut rotation: err=%v", err)
 	case err := <-cmdDone:
 		t.Fatalf("command dispatched stale success with undelivered post-cut rotation: err=%v", err)
-	case <-time.After(80 * time.Millisecond):
+	default:
 	}
 	if sent.Load() != 0 || cmdInvoked.Load() != 0 {
 		t.Fatalf("premature dispatch before post-cut rotation flushed: http=%d cmd=%d", sent.Load(), cmdInvoked.Load())
