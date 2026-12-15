@@ -166,6 +166,43 @@ func awaitCI03RootSettled(t *testing.T, files *credentialFiles, rootID string, c
 	})
 }
 
+func awaitCI03BothRenewedWaits(
+	t *testing.T,
+	label string,
+	provDone, cmdDone <-chan error,
+	provRenewed, cmdRenewed <-chan struct{},
+	sent, cmdInvoked *atomic.Int64,
+) {
+	t.Helper()
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	var gotProv, gotCmd bool
+	for !gotProv || !gotCmd {
+		var pCh, cCh <-chan struct{}
+		if !gotProv {
+			pCh = provRenewed
+		}
+		if !gotCmd {
+			cCh = cmdRenewed
+		}
+		select {
+		case err := <-provDone:
+			t.Fatalf("%s: premature provider return while A rotation held: err=%v http=%d cmd=%d", label, err, sent.Load(), cmdInvoked.Load())
+		case err := <-cmdDone:
+			t.Fatalf("%s: premature command return while A rotation held: err=%v http=%d cmd=%d", label, err, sent.Load(), cmdInvoked.Load())
+		case <-pCh:
+			gotProv = true
+		case <-cCh:
+			gotCmd = true
+		case <-deadline.C:
+			t.Fatalf("%s: setup timeout waiting for renewed wait on r1 (provRenewed=%v cmdRenewed=%v http=%d cmd=%d)", label, gotProv, gotCmd, sent.Load(), cmdInvoked.Load())
+		}
+	}
+	if sent.Load() != 0 || cmdInvoked.Load() != 0 {
+		t.Fatalf("%s: premature recipient dispatch while A rotation held: http=%d cmd=%d", label, sent.Load(), cmdInvoked.Load())
+	}
+}
+
 func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 	for _, stream := range []struct {
 		name       string
@@ -208,13 +245,27 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 				}
 			}
 
-			// Prove both requests actually joined B (r2) after observing A (r1).
-			var bWaiters atomic.Int64
-			bothJoinedB := make(chan struct{})
-			var bothJoinedOnce sync.Once
-			files.index.onWait = func(rootID, _ string) {
-				if rootID == "r2" && bWaiters.Add(1) >= 2 {
-					bothJoinedOnce.Do(func() { close(bothJoinedB) })
+			// Prove both callers joined B (r2) after observing A (r1), and then
+			// synchronize each caller individually on reaching a renewed wait on r1
+			// after B settles.
+			provJoinedB, cmdJoinedB := make(chan struct{}), make(chan struct{})
+			provRenewedR1, cmdRenewedR1 := make(chan struct{}), make(chan struct{})
+			var provJoinOnce, cmdJoinOnce, provRenewOnce, cmdRenewOnce sync.Once
+			var bReleased atomic.Bool
+			files.index.onAwaitWait = func(rootID, callID string) {
+				if rootID == "r2" {
+					if callID == "prov-caller" {
+						provJoinOnce.Do(func() { close(provJoinedB) })
+					} else if callID == "cmd-caller" {
+						cmdJoinOnce.Do(func() { close(cmdJoinedB) })
+					}
+				}
+				if rootID == "r1" && bReleased.Load() {
+					if callID == "prov-caller" {
+						provRenewOnce.Do(func() { close(provRenewedR1) })
+					} else if callID == "cmd-caller" {
+						cmdRenewOnce.Do(func() { close(cmdRenewedR1) })
+					}
 				}
 			}
 			bStepOK := make(chan struct{})
@@ -224,63 +275,47 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 					bStepOnce.Do(func() { close(bStepOK) })
 				}
 			}
-			var postBRechecks atomic.Int64
-			bothRecheckedAfterB := make(chan struct{})
-			var bothRecheckedOnce sync.Once
-			var bReleased atomic.Bool
-			files.index.onSampleCurrent = func(rootID string) {
-				if bReleased.Load() && rootID == "r1" && postBRechecks.Add(1) >= 2 {
-					bothRecheckedOnce.Do(func() { close(bothRecheckedAfterB) })
-				}
-			}
 
 			testutil.FailErr(t, "write B/trigger.txt", os.WriteFile(filepath.Join(rootB, "trigger.txt"), []byte("x\n"), 0o600))
 			publishCI03StreamChange(t.Context(), rootB, "trigger.txt", repochange.WorktreeChangeStructural, false)
 			testutil.AwaitClosed(t, "B delta held in onScan", atBScan)
 
+			provCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{CallID: "prov-caller", Role: observability.CallRoleCoordinator})
 			provDone := make(chan error, 1)
 			go func() {
-				_, err := provider.Complete(t.Context(), modelcall.CompletionRequest{
+				_, err := provider.Complete(provCtx, modelcall.CompletionRequest{
 					Model: "claude-opus-4-7",
-					Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "s-ci03-ab", RootSessionID: "s-ci03-ab"},
+					Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "s-ci03-ab", RootSessionID: "s-ci03-ab", CallID: "prov-caller"},
 					Messages: []api.Message{{
 						Role: api.MessageRoleUser, Content: "Check rotated secret rotated-new-v2-9922 payload-ok",
 					}},
 				})
 				provDone <- err
 			}()
+			cmdCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{CallID: "cmd-caller", Role: observability.CallRoleTool})
 			cmdDone := make(chan error, 1)
 			go func() {
-				_, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": `printf "ab-ok\n"`}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+				_, err := f.Invoke(t, cmdCtx, "command", map[string]any{"command": `printf "ab-ok\n"`}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 					return f.Runtime.Executor.Invoke(ctx, "command", args, tc)
 				})
 				cmdDone <- err
 			}()
 			testutil.AwaitClosed(t, "command entered Await", cmdEnteredAwait)
-			testutil.AwaitClosed(t, "both provider and command joined B after A", bothJoinedB)
+			testutil.AwaitClosed(t, "provider joined B after A", provJoinedB)
+			testutil.AwaitClosed(t, "command joined B after A", cmdJoinedB)
 
 			// Rotate A/deep/.env while both callers are waiting on B; hold A's refresh.
 			testutil.FailErr(t, "rotate A/deep/.env v2", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=rotated-new-v2-9922\n"), 0o600))
 			publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent, stream.credStream)
 			testutil.AwaitClosed(t, "A rotated delta held in onScan", atADelta)
 
-			// Release B, wait for B's step to succeed AND actually settle on root r2,
-			// and confirm both callers rechecked projectCurrent on r1 without dispatching.
+			// Release B, wait for B's step to settle, and synchronize EACH caller on
+			// either premature return (immediate fail) or renewed wait on r1.
 			bReleased.Store(true)
 			releaseBOnce()
 			testutil.AwaitClosed(t, "B delta step completed OK", bStepOK)
 			awaitCI03RootSettled(t, files, "r2", func(r *credentialRoot) bool { return r.counts.scopeSteps >= 1 })
-			testutil.AwaitClosed(t, "both callers rechecked projectCurrent after B settled", bothRecheckedAfterB)
-			select {
-			case err := <-provDone:
-				t.Fatalf("provider dispatched stale success while A rotation held: err=%v sent=%d", err, sent.Load())
-			case err := <-cmdDone:
-				t.Fatalf("command dispatched stale success while A rotation held: err=%v invoked=%d", err, cmdInvoked.Load())
-			default:
-			}
-			if sent.Load() != 0 || cmdInvoked.Load() != 0 {
-				t.Fatalf("premature recipient dispatch while A rotation held: http=%d cmd=%d", sent.Load(), cmdInvoked.Load())
-			}
+			awaitCI03BothRenewedWaits(t, "multi-root("+stream.name+")", provDone, cmdDone, provRenewedR1, cmdRenewedR1, sent, cmdInvoked)
 
 			releaseAOnce()
 			testutil.FailErr(t, "provider completion after A rotation", testutil.Receive(t, "provider done", provDone))
@@ -324,6 +359,28 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 			holdObsOnce.Do(func() { close(atAfterObserve); <-releaseAfterObserve })
 		}
 	}
+	provInitialWait, cmdInitialWait := make(chan struct{}), make(chan struct{})
+	provRenewedWait, cmdRenewedWait := make(chan struct{}), make(chan struct{})
+	var provInitOnce, cmdInitOnce, provRenewOnce, cmdRenewOnce sync.Once
+	var baseReleased atomic.Bool
+	files.index.onAwaitWait = func(rootID, callID string) {
+		if rootID != "r1" {
+			return
+		}
+		if !baseReleased.Load() {
+			if callID == "prov-caller" {
+				provInitOnce.Do(func() { close(provInitialWait) })
+			} else if callID == "cmd-caller" {
+				cmdInitOnce.Do(func() { close(cmdInitialWait) })
+			}
+			return
+		}
+		if callID == "prov-caller" {
+			provRenewOnce.Do(func() { close(provRenewedWait) })
+		} else if callID == "cmd-caller" {
+			cmdRenewOnce.Do(func() { close(cmdRenewedWait) })
+		}
+	}
 	baseStepOK := make(chan struct{})
 	var baseStepOnce sync.Once
 	files.index.onStep = func(rec credentialStepRecord) {
@@ -331,19 +388,13 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 			baseStepOnce.Do(func() { close(baseStepOK) })
 		}
 	}
-	pubWaitEntered := make(chan struct{})
-	var pubWaitOnce sync.Once
-	files.index.onPubWait = func(stream string) {
-		if stream == "shared" {
-			pubWaitOnce.Do(func() { close(pubWaitEntered) })
-		}
-	}
 
+	provCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{CallID: "prov-caller", Role: observability.CallRoleCoordinator})
 	provDone := make(chan error, 1)
 	go func() {
-		_, err := provider.Complete(t.Context(), modelcall.CompletionRequest{
+		_, err := provider.Complete(provCtx, modelcall.CompletionRequest{
 			Model: "claude-opus-4-7",
-			Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "s-ci03-single", RootSessionID: "s-ci03-single"},
+			Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "s-ci03-single", RootSessionID: "s-ci03-single", CallID: "prov-caller"},
 			Messages: []api.Message{{
 				Role: api.MessageRoleUser, Content: "Check rotated single-new-v2-8822 single-payload-ok",
 			}},
@@ -352,35 +403,29 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 	}()
 	testutil.AwaitClosed(t, "baseline read deep/.env v1 (after_observe)", atAfterObserve)
 
+	cmdCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{CallID: "cmd-caller", Role: observability.CallRoleTool})
 	cmdDone := make(chan error, 1)
 	go func() {
-		_, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": `printf "single-ok\n"`}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		_, err := f.Invoke(t, cmdCtx, "command", map[string]any{"command": `printf "single-ok\n"`}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 			return f.Runtime.Executor.Invoke(ctx, "command", args, tc)
 		})
 		cmdDone <- err
 	}()
 	testutil.AwaitClosed(t, "command entered Await", cmdEnteredAwait)
+	testutil.AwaitClosed(t, "provider entered initial baseline wait", provInitialWait)
+	testutil.AwaitClosed(t, "command entered initial baseline wait", cmdInitialWait)
 
 	// Rotate deep/.env AFTER it was already observed by baseline, while debouncer holds delivery.
 	testutil.FailErr(t, "rotate deep/.env v2", os.WriteFile(filepath.Join(rootA, "deep", ".env"), []byte("API_SECRET=single-new-v2-8822\n"), 0o600))
 	publishCI03StreamChange(t.Context(), rootA, "deep/.env", repochange.WorktreeChangeContent, false)
 
-	// Release baseline, wait for it to succeed AND actually settle on root r1,
-	// and confirm the runner advanced into publication_wait for the undelivered rotation.
+	// Release baseline, wait for baseline to settle, and synchronize EACH caller
+	// on either premature return (immediate fail) or renewed wait on r1.
+	baseReleased.Store(true)
 	releaseObsOnce()
 	testutil.AwaitClosed(t, "prior baseline step completed OK", baseStepOK)
 	awaitCI03RootSettled(t, files, "r1", func(r *credentialRoot) bool { return r.ready && r.counts.baselinePasses == 1 })
-	testutil.AwaitClosed(t, "runner entered publication_wait for undelivered rotation", pubWaitEntered)
-	select {
-	case err := <-provDone:
-		t.Fatalf("provider dispatched stale success with undelivered post-cut rotation: err=%v", err)
-	case err := <-cmdDone:
-		t.Fatalf("command dispatched stale success with undelivered post-cut rotation: err=%v", err)
-	default:
-	}
-	if sent.Load() != 0 || cmdInvoked.Load() != 0 {
-		t.Fatalf("premature dispatch before post-cut rotation flushed: http=%d cmd=%d", sent.Load(), cmdInvoked.Load())
-	}
+	awaitCI03BothRenewedWaits(t, "single-root-post-cut", provDone, cmdDone, provRenewedWait, cmdRenewedWait, sent, cmdInvoked)
 
 	restoreDebounce()
 	testutil.FailErr(t, "provider completion after flush", testutil.Receive(t, "provider done", provDone))
