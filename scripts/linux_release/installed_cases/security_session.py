@@ -9,7 +9,7 @@ import subprocess
 from ..campaign.environment import graphical_session
 from .app import InstalledApp
 from .logind_context import execution_session
-from .records import CaseUnavailable
+from .records import CaseFailed, CaseUnavailable
 
 
 def _bus_property(service: str, path: str, interface: str, prop: str) -> object | None:
@@ -91,6 +91,19 @@ def _parse_step_away_facts(stderr_bytes: bytes) -> dict | None:
     return None
 
 
+def _session_capture(binding: dict) -> tuple[dict, dict]:
+    # A short stderr record can remain in the reader until EOF. Stop and
+    # join both capture threads before taking the immutable stream snapshot.
+    with InstalledApp(binding) as app:
+        health = app.request('GET', '/health')
+    streams = app.streams()
+    if app.observations.get('capture_complete') is not True or app.observations.get('output_limit'):
+        failure = CaseFailed('session-capture-incomplete')
+        failure.streams = streams
+        raise failure
+    return health, streams
+
+
 def initial_lock_state(binding: dict) -> tuple[str, dict, dict]:
     """Verify the installed app observes the real logind initial LockedHint state."""
     context = _resolve_graphical_session()
@@ -105,9 +118,7 @@ def initial_lock_state(binding: dict) -> tuple[str, dict, dict]:
     expected_locked = _bus_property('org.freedesktop.login1', session_obj, 'org.freedesktop.login1.Session', 'LockedHint')
     if type(expected_locked) is not bool:
         raise CaseUnavailable('logind-locked-hint-unavailable')
-    with InstalledApp(binding) as app:
-        health = app.request('GET', '/health')
-        streams = app.streams()
+    health, streams = _session_capture(binding)
     if health.get('status') != 200:
         return 'failed', {
             'reason': 'installed-app-health-failed',
@@ -134,13 +145,12 @@ def initial_lock_state(binding: dict) -> tuple[str, dict, dict]:
     session_facts = facts.get('session') or {}
     locked_observed = session_facts.get('locked')
     mode = facts.get('mode')
-    capture_ok = app.observations.get('capture_complete') is True and not app.observations.get('output_limit')
     passed = (
         type(locked_observed) is bool
         and locked_observed == expected_locked
         and isinstance(mode, str) and bool(mode)
         and facts.get('system_connected') is True
-        and capture_ok
+        and session_facts.get('path') == session_obj
     )
     return ('passed' if passed else 'failed', {
         'execution_session': context,
@@ -154,9 +164,7 @@ def initial_lock_state(binding: dict) -> tuple[str, dict, dict]:
 def lock_during_presence(binding: dict) -> tuple[str, dict, dict]:
     """Check real logind session lock capability; fail closed if lock trigger unavailable."""
     context = _resolve_graphical_session()
-    with InstalledApp(binding) as app:
-        health = app.request('GET', '/health')
-        streams = app.streams()
+    health, streams = _session_capture(binding)
     if health.get('status') != 200:
         return 'failed', {
             'reason': 'installed-app-health-failed',
@@ -164,9 +172,14 @@ def lock_during_presence(binding: dict) -> tuple[str, dict, dict]:
             'health_status': health.get('status'),
         }, streams
     facts = _parse_step_away_facts(streams.get('app-stderr', b''))
-    can_lock = bool((facts or {}).get('session', {}).get('can_lock'))
-    if not can_lock:
-        raise CaseUnavailable('session-lock-trigger-unavailable-on-host')
+    session = (facts or {}).get('session')
+    if not isinstance(session, dict) or session.get('can_lock') is not True:
+        reason = ('session-lock-trigger-unavailable-on-host' if facts is not None
+                  else 'step-away-capability-facts-not-emitted')
+        unavailable = CaseUnavailable(reason)
+        unavailable.observations = {'reason': reason, 'execution_session': context, 'step_away_facts': facts}
+        unavailable.streams = streams
+        raise unavailable
     return 'unverified', {
         'reason': 'interactive-presence-lock-trigger-requires-vm-seat',
         'execution_session': context,
@@ -196,9 +209,7 @@ def suspend_and_resume(binding: dict) -> tuple[str, dict, dict]:
 def provider_loss_and_reconnect(binding: dict) -> tuple[str, dict, dict]:
     """Verify logind/session-bus connectivity in InstalledApp; require disposable provider fixture."""
     context = _resolve_graphical_session()
-    with InstalledApp(binding) as app:
-        health = app.request('GET', '/health')
-        streams = app.streams()
+    health, streams = _session_capture(binding)
     if health.get('status') != 200:
         return 'failed', {
             'reason': 'installed-app-health-failed',
