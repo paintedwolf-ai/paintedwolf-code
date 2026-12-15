@@ -2,9 +2,12 @@ package watch
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -512,6 +515,10 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 
 	t.Run("simultaneous_two_handle_selection_immediate_and_parked", func(t *testing.T) {
 		mDB, mStore, mOwner, mExp := newWholeSetReplayFixture(t, "select_simultaneous")
+		var nextReceipt atomic.Int64
+		mStore.SetMatchReceiptMint(func(_ context.Context, _ *sql.Tx, _, _, _ string) (string, error) {
+			return fmt.Sprintf("watch_match#%d", nextReceipt.Add(1)), nil
+		})
 		mCtx := t.Context()
 		gen0 := bumpWatchParentGen(t, mDB, mOwner.SessionID)
 		mStore.SetCoordinatorStateLookup(func(context.Context, string) (WorkerWatchStateSnapshot, error) {
@@ -562,12 +569,19 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 		if len(selImm.Matches) != 2 || len(selImm.Winner.Handles) != 2 {
 			t.Fatalf("simultaneous immediate = (matches=%d, handles=%v), want (2, 2)", len(selImm.Matches), selImm.Winner.Handles)
 		}
+		if selImm.Matches[0].ReceiptHandle == "" || selImm.Matches[1].ReceiptHandle == "" || selImm.Matches[0].ReceiptHandle == selImm.Matches[1].ReceiptHandle {
+			t.Fatalf("expected distinct per-watch durable receipts, got %q and %q", selImm.Matches[0].ReceiptHandle, selImm.Matches[1].ReceiptHandle)
+		}
 		var repImm watchWinnerReport
 		testutil.FailErr(t, "unmarshal immediate winner report", json.Unmarshal([]byte(selImm.Winner.Report), &repImm))
 		if len(repImm.Matches) != 1 || repImm.Matches[0].OccurrenceID != occ1 || repImm.Matches[0].Outcome != "needs_decision" || repImm.Matches[0].ReceiptHandle == "" {
 			t.Fatalf("immediate winner report matches = %+v, want single match with receipt for %q", repImm.Matches, occ1)
 		}
-		// Replay under revoked authority redacts the winner report cleanly.
+		immHandles := WinnerMatchReceiptHandles(selImm.Winner.Report)
+		if len(immHandles) != 1 || immHandles[0] != repImm.Matches[0].ReceiptHandle {
+			t.Fatalf("immediate visible receipt handles = %v, want [%q]", immHandles, repImm.Matches[0].ReceiptHandle)
+		}
+		// Replay under revoked authority redacts the winner report and strips all receipt handles.
 		mStore.SetAuthorityChecker(func(context.Context, Registration) (bool, string, error) { return false, "revoked", nil })
 		selReplay, err := mStore.SelectOrPark(mCtx, SelectRequest{
 			Owner:     mOwner,
@@ -578,8 +592,16 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 		testutil.FailErr(t, "SelectOrPark simultaneous replay under revoked authority", err)
 		var repReplay watchWinnerReport
 		testutil.FailErr(t, "unmarshal replay winner report", json.Unmarshal([]byte(selReplay.Winner.Report), &repReplay))
-		if len(repReplay.Matches) != 1 || !repReplay.Matches[0].Restricted {
-			t.Fatalf("replay winner report under revoked authority = %+v, want 1 restricted match", repReplay.Matches)
+		if len(repReplay.Matches) == 0 {
+			t.Fatal("expected redacted replay matches")
+		}
+		for _, rm := range repReplay.Matches {
+			if !rm.Restricted || rm.ReceiptHandle != "" {
+				t.Fatalf("revoked replay match leaked unredacted data or receipt: %+v", rm)
+			}
+		}
+		if got := WinnerMatchReceiptHandles(selReplay.Winner.Report); len(got) != 0 {
+			t.Fatalf("revoked replay visible receipt handles = %v, want empty", got)
 		}
 		mStore.SetAuthorityChecker(nil)
 
@@ -605,6 +627,9 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 		testutil.FailErr(t, "unmarshal idle winner report", json.Unmarshal([]byte(selIdle.Winner.Report), &repIdle))
 		if len(repIdle.Matches) != 2 {
 			t.Fatalf("simultaneous idle winner report matches = %d, want 2 independent matches", len(repIdle.Matches))
+		}
+		if idleHandles := WinnerMatchReceiptHandles(selIdle.Winner.Report); len(idleHandles) != 2 {
+			t.Fatalf("simultaneous idle visible receipt handles = %v, want 2 distinct handles", idleHandles)
 		}
 
 		// Parked simultaneous two-handle selection wakes with a distinct later decision presented once.
@@ -633,8 +658,11 @@ func TestWholeSetPresentationScopeBoundary(t *testing.T) {
 		}
 		var repParked watchWinnerReport
 		testutil.FailErr(t, "unmarshal parked winner report", json.Unmarshal([]byte(wokeCond.Report), &repParked))
-		if len(repParked.Matches) != 1 || repParked.Matches[0].OccurrenceID != occ2 || repParked.Matches[0].Outcome != "needs_decision" {
-			t.Fatalf("parked winner report matches = %+v, want single distinct match %q", repParked.Matches, occ2)
+		if len(repParked.Matches) != 1 || repParked.Matches[0].OccurrenceID != occ2 || repParked.Matches[0].Outcome != "needs_decision" || repParked.Matches[0].ReceiptHandle == "" {
+			t.Fatalf("parked winner report matches = %+v, want single distinct match with receipt for %q", repParked.Matches, occ2)
+		}
+		if parkedHandles := WinnerMatchReceiptHandles(wokeCond.Report); len(parkedHandles) != 1 || parkedHandles[0] != repParked.Matches[0].ReceiptHandle {
+			t.Fatalf("parked visible receipt handles = %v, want [%q]", parkedHandles, repParked.Matches[0].ReceiptHandle)
 		}
 		selParkedExhausted, err := mStore.SelectOrPark(mCtx, SelectRequest{Owner: mOwner, Handles: []string{d1.Handle, d2.Handle}, AllowPark: false})
 		testutil.FailErr(t, "SelectOrPark parked exhaustion", err)
