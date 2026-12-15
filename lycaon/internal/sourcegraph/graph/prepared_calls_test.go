@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestDetachedIndexLimitsAndOmittedEvidence(t *testing.T) {
@@ -14,9 +16,7 @@ func TestDetachedIndexLimitsAndOmittedEvidence(t *testing.T) {
 	x := &callIndex{byDeclaration: map[CallTarget]string{target: "helper"}, byID: map[string]*CallResult{"helper": {TargetID: "helper", Ambiguous: true, Candidates: []CallSite{{Path: "use.py", ID: "candidate"}}}}, admit: func() error { t.Fatal("retained live charge callback"); return nil }}
 	ctx := t.Context()
 	small, err := x.detachedBytes(ctx, id)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "x.detachedBytes failed", err)
 	d, err := x.detach(ctx)
 	if err != nil || d.admit != nil {
 		t.Fatal("retained source charge closure")
