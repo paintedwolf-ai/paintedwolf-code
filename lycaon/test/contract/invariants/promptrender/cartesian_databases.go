@@ -58,6 +58,8 @@ func databaseCellError(rows []map[string]any, roots []databaseAxis, read, save b
 				wantCompact = prompts.CompactHints{Callers: true, Coverage: true}
 			case prompts.DatabaseNoCoverage:
 				wantCompact = prompts.CompactHints{Callers: true, Schema: true}
+			case prompts.DatabaseWithScope:
+				wantCompact = prompts.CompactHints{Callers: true, Schema: true, Coverage: true, Ranking: true, Scope: true}
 			case prompts.DatabaseWithExample:
 				wantCompact = prompts.CompactHints{Callers: true, Schema: true, Coverage: true, Ranking: true}
 			case prompts.DatabaseDirect:
@@ -174,7 +176,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					first = first && !shown
 				}
 				taught := !first && worked
-				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample)
+				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample || arm == prompts.DatabaseWithScope)
 				if len(roots) > 0 && strings.Contains(rendered, `ls "$`+roots[0].namespace+`"/*.db`) != (taught && pk.list) {
 					return fmt.Errorf("database listing mismatch %s axis %d arm %s", label, axis, arm)
 				}

@@ -107,6 +107,23 @@ func TestDatabaseTeachingArmsAndTokenBudget(t *testing.T) {
 				}
 				seen[text], lessons[arm] = arm, text
 			}
+			// The scope intervention may add prose to the ranked example only.
+			// Every other byte, including root rows and executable SQL, must survive.
+			before, after := lessons[prompts.DatabaseWithExample], lessons[prompts.DatabaseWithScope]
+			prefix, suffix := 0, 0
+			for prefix < len(before) && prefix < len(after) && before[prefix] == after[prefix] {
+				prefix++
+			}
+			for suffix < len(before)-prefix && suffix < len(after)-prefix && before[len(before)-1-suffix] == after[len(after)-1-suffix] {
+				suffix++
+			}
+			if prefix+suffix != len(before) || len(after) <= len(before) {
+				t.Fatal("ranking scope changed existing teaching")
+			}
+			added := after[prefix : len(after)-suffix]
+			if strings.TrimSpace(added) == "" || strings.Contains(added, "`") {
+				t.Fatal("ranking scope must add prose only")
+			}
 			for _, codec := range []string{"cl100k_base", "o200k_base"} {
 				counter, err := tokenest.NewCounter(codec)
 				testutil.FailErr(t, "tokenizer", err)

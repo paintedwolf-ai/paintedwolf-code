@@ -208,10 +208,10 @@ func (j *databaseJourney) routes(t *testing.T, ctx context.Context, configure fu
 		j.lastRows, j.lastExample = rows, example
 		j.executeRoute(t, ctx, current, rows, claim, example, route, i > 0)
 		if route == "ask" {
-			for _, variant := range []prompts.DatabaseDiscovery{prompts.DatabaseWithExample, prompts.DatabaseDirect} {
+			for _, variant := range []prompts.DatabaseDiscovery{prompts.DatabaseWithExample, prompts.DatabaseWithScope, prompts.DatabaseDirect} {
 				t.Setenv(prompts.DatabaseTrialEnv, string(variant))
 				_, binding, commandLine := j.render(t, ctx, current, engine, route, variant, &effective)
-				if !binding.Compact.Ranking || binding.Writable || binding.Operand != claim.Operand {
+				if !binding.Compact.Ranking || binding.Writable || binding.Operand != claim.Operand || commandLine != example {
 					t.Fatalf("unreachable compact example %s: %+v", variant, binding)
 				}
 				out := callComposedProgram(t, f, commandLine)
