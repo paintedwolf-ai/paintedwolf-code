@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
 // maxAdoptedChanges bounds total inspected entries when a new directory tree
@@ -66,10 +68,17 @@ func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]Wor
 				}
 				name := entry.Name()
 				childAbs := filepath.Join(cur.abs, name)
+				childRel := cur.rel + "/" + name
 				if IsPrivatePath(childAbs) {
+					// Keep the catalog exclusion. A moved-in recovery-only
+					// container still needs a credential watch for later siblings.
+					if name == settingsoverlay.DirName() && entry.IsDir() && w.isCredentialRegistered() &&
+						!privateCredentialWatch(w.root, childRel) && !isGitMetadataPath(childRel) &&
+						(w.scope == nil || !w.scope.InControlPlane(childRel)) {
+						boundaries = append(boundaries, adoptedBoundaryDir{abs: childAbs, rel: childRel})
+					}
 					continue
 				}
-				childRel := cur.rel + "/" + name
 				if w.scope != nil && w.scope.BoundaryPath(childRel, false) != "" {
 					continue
 				}

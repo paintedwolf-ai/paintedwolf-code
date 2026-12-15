@@ -26,7 +26,7 @@ func TestCI03OverlayRecoveryExclusionAndMixedSibling(t *testing.T) {
 	testutil.FailErr(t, "create recovery tree", os.MkdirAll(recovery, 0o700))
 	testutil.FailErr(t, "seed private candidate", os.WriteFile(filepath.Join(recovery, ".env"), []byte("KEY=private-recovery-4121\n"), 0o600))
 	testutil.FailErr(t, "baseline with recovery only", awaitCredentials(t.Context(), files))
-	if got := rootCounters(files, "proj-1", "r1"); got.TotalDirectories != 1 || got.TotalCandidateOpens != 0 {
+	if got := rootCounters(files, "proj-1", "r1"); got.TotalDirectories != 2 || got.TotalCandidateOpens != 0 {
 		t.Fatalf("recovery-only discovery visited %d dirs and opened %d candidates", got.TotalDirectories, got.TotalCandidateOpens)
 	}
 	testutil.FailErr(t, "add ordinary sibling", os.WriteFile(filepath.Join(overlay, ".env"), []byte("KEY=mixed-overlay-8131\n"), 0o600))
