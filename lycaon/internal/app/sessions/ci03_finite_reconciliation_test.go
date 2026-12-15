@@ -1526,6 +1526,28 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 	}
 }
 
+func configureCI03A4CommandFixture(t *testing.T, f *programtest.Fixture, files *credentialFiles) <-chan struct{} {
+	t.Helper()
+	testutil.FailErr(t, "register command on executor registry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		return f.Runtime.Run(ctx, "command", args, tc)
+	}))
+	cmdEnteredAwait := make(chan struct{})
+	var cmdAwaitOnce sync.Once
+	cmdFiles := &awaitingSignalCredentialFiles{
+		credentialFiles: files,
+		onAwait:         func() { cmdAwaitOnce.Do(func() { close(cmdEnteredAwait) }) },
+	}
+	prevConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		if prevConfigure != nil {
+			prevConfigure(tc)
+		}
+		tc.Identity.ProjectID = "proj-1"
+		tc.Effects.CredentialFiles = cmdFiles
+	}
+	return cmdEnteredAwait
+}
+
 func runCI03A4ChurnMode(t *testing.T, mode string) {
 	repochangetest.Acquire(t)
 	t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
@@ -1549,24 +1571,7 @@ func runCI03A4ChurnMode(t *testing.T, mode string) {
 		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
 	})
 
-	testutil.FailErr(t, "register command on executor registry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-		return f.Runtime.Run(ctx, "command", args, tc)
-	}))
-
-	cmdEnteredAwait := make(chan struct{})
-	var cmdAwaitOnce sync.Once
-	cmdFiles := &awaitingSignalCredentialFiles{
-		credentialFiles: files,
-		onAwait:         func() { cmdAwaitOnce.Do(func() { close(cmdEnteredAwait) }) },
-	}
-	prevConfigure := f.Configure
-	f.Configure = func(tc *tools.ToolContext) {
-		if prevConfigure != nil {
-			prevConfigure(tc)
-		}
-		tc.Identity.ProjectID = "proj-1"
-		tc.Effects.CredentialFiles = cmdFiles
-	}
+	cmdEnteredAwait := configureCI03A4CommandFixture(t, f, files)
 
 	writer := startCI03A4ChurnWriter(t, mode, rootDir)
 

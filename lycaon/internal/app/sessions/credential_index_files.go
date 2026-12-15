@@ -631,7 +631,7 @@ func (i *credentialIndex) reportWorkUnit(root *credentialRoot, delta uint64) {
 	jobSeq := root.trace.owner.jobSeq
 	i.mu.Unlock()
 	if jobSeq != 0 {
-		root.notifyWorkUnit(jobSeq, int64(cumulative))
+		root.notifyWorkUnit(jobSeq, clampUint64ToInt64(cumulative))
 	}
 	if i.onWorkUnit != nil {
 		i.onWorkUnit(root.projectID, root.id, root.joinedJobID(jobSeq), cumulative)
