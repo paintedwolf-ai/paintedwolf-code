@@ -35,12 +35,12 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 		if !ok || !prompts.DatabaseRootMatches(row, ref, kick) {
 			continue
 		}
-		operand, ro := f.Operand(ref.ID, ref.Label)
+		operand, basename, ro := f.Operand(ref.ID, ref.Label)
 		if operand == "" {
 			continue
 		}
 		row["database_root_generation"] = f.Epoch()
-		row["database_candidate"] = prompts.DatabaseCandidate{Discovery: discovery, Profile: profile, Python: python, Variable: ref.Variable, RootID: ref.ID, Label: ref.Label, Namespace: f.Namespace(), Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
+		row["database_candidate"] = prompts.DatabaseCandidate{Discovery: discovery, Profile: profile, Python: python, Basename: basename, Variable: ref.Variable, RootID: ref.ID, Label: ref.Label, Namespace: f.Namespace(), Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
 	}
 }
 

@@ -354,3 +354,23 @@ func TestMetadataProfileScratchWriteAllowed(t *testing.T) {
 		t.Fatal("policy without FreezeCommandProfile must fail closed")
 	}
 }
+
+func TestNativeAdmissionRequiresUnambiguousBeforeEffectProof(t *testing.T) {
+	denied := &toolrejection.ToolReject{Code: "TOOL_PROFILE_DENIED", BeforeEffect: true}
+	unproven := &toolrejection.ToolReject{Code: denied.Code}
+	for _, tc := range []struct {
+		err  error
+		want toolcontract.EffectCertainty
+	}{
+		{denied, toolcontract.NoEffect},
+		{unproven, toolcontract.EffectUnknown},
+		{context.Canceled, toolcontract.EffectUnknown},
+		{errors.Join(denied, context.DeadlineExceeded), toolcontract.EffectUnknown},
+		{errors.Join(unproven, denied), toolcontract.EffectUnknown},
+	} {
+		got := nativeAdmissionFailure(tc.err, toolcontract.EffectUnknown)
+		if got.EffectCertainty != tc.want {
+			t.Errorf("admission %v certainty=%v want=%v", tc.err, got.EffectCertainty, tc.want)
+		}
+	}
+}

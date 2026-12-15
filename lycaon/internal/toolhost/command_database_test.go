@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -112,42 +111,51 @@ SQL
 			t.Fatalf("%q: %+v", tc.script, outcome)
 		}
 	}
-	for _, source := range []string{
-		`sqlite3 -readonly "file:$db/root.db?mode=ro" 'select 5'`,
-		`sqlite3 -readonly "file:%2F%40db%2Froot.db?mode=ro" 'select 5'`,
-		`sqlite3 -readonly "file://localhost/@db/root.db" 'select 5'`,
-		`sqlite3 --unknown "$db/root.db"`,
-		`sqlite3 -readonly "$db/../root.db" 'select 5'`,
-		`sqlite3 -readonly "$db/root.db-wal" 'select 5'`,
-		`cat "$db/root.db"`,
-		`printf fail > "$db/root.db"`,
-		`sqlite3 -readonly "$db/root.db" 'select 3' >> "$db/root.db"`,
-		`cat "$db/root.db-journal"`,
-		`cp "$db/root.db" copied.db`,
-		`cp ./root.db "$db/root.db"`,
-		`mv "$db" renamed`,
-		`mv ./root.db "$db/root.db"`,
-		`ln ./root.db "$db/hardlink"`,
-		`ln -s ./root.db "$db/symlink"`,
-		`rm "$db/root.db"`,
-		`mkdir "$db/unknown"`,
-		`touch "$db/root.db-shm"`,
-		`printf content > "$db/unknown.db"`,
-		`sed -i 's/a/b/g' "$db/root.db"`,
-		`sqlite3 -readonly "` + filepath.Join(private, "bindings.sqlite") + `" '.tables'`,
-		`sqlite3 -readonly "` + filepath.Join(filepath.Dir(private), "other", "private.db") + `" '.schema'`,
+	for _, group := range []struct {
+		code    string
+		scripts []string
+	}{
+		{"COMMAND_DATABASE_STOPPED", []string{
+			`sqlite3 -readonly "file:$db/root.db?mode=ro" 'select 5'`,
+			`sqlite3 -readonly "file:%2F%40db%2Froot.db?mode=ro" 'select 5'`,
+			`sqlite3 -readonly "file://localhost/@db/root.db" 'select 5'`,
+			`sqlite3 -readonly "$db/../root.db" 'select 5'`,
+			`sqlite3 -readonly "$db/root.db-wal" 'select 5'`,
+			`sqlite3 -readonly "` + filepath.Join(private, "bindings.sqlite") + `" '.tables'`,
+			`sqlite3 -readonly "` + filepath.Join(filepath.Dir(private), "other", "private.db") + `" '.schema'`,
+		}},
+		{"COMMAND_OPTION_UNSUPPORTED", []string{
+			`sqlite3 --unknown "$db/root.db"`,
+		}},
+		{"COMMAND_OPERAND_INVALID", []string{
+			`cat "$db/root.db"`,
+			`printf fail > "$db/root.db"`,
+			`sqlite3 -readonly "$db/root.db" 'select 3' >> "$db/root.db"`,
+			`cat "$db/root.db-journal"`,
+			`cp "$db/root.db" copied.db`,
+			`cp ./root.db "$db/root.db"`,
+			`mv "$db" renamed`,
+			`mv ./root.db "$db/root.db"`,
+			`ln -s ./root.db "$db/symlink"`,
+			`rm "$db/root.db"`,
+			`mkdir "$db/unknown"`,
+			`touch "$db/root.db-shm"`,
+			`printf content > "$db/unknown.db"`,
+			`sed -i 's/a/b/g' "$db/root.db"`,
+		}},
+		{"COMMAND_NATIVE_FORM_UNSUPPORTED", []string{
+			`ln ./root.db "$db/hardlink"`,
+		}},
 	} {
-		raw, err := f.Call(t, ctx, source)
-		want := "COMMAND_OPERAND_INVALID"
-		if strings.HasPrefix(source, "sqlite3 ") && !strings.Contains(source, ">") {
-			want = "COMMAND_DATABASE_STOPPED"
-		}
-		requireDatabasePathRefusal(t, source, raw, err, want)
-		if spawned.Load() != 0 {
-			t.Fatal("protected operand launched a process")
-		}
-		if seen := f.Executions(t)["command"]; seen != "" {
-			t.Fatalf("protected path reached external dispatch %s %s", source, seen)
+		for _, source := range group.scripts {
+			raw, err := f.Call(t, ctx, source)
+			requireDatabasePathRefusal(t, source, raw, err, group.code)
+			if spawned.Load() != 0 {
+				t.Fatal("protected operand launched a process")
+			}
+			if seen := f.Executions(t)["command"]; seen != "" {
+				t.Fatalf("protected path reached external dispatch %s %s", source, seen)
+			}
 		}
 	}
 	entries, err := os.ReadDir(private)

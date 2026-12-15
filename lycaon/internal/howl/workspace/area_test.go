@@ -136,13 +136,20 @@ func TestGuardIsAtomicAndDependencySpecific(t *testing.T) {
 
 func TestPortableNames(t *testing.T) {
 	r := roots()
-	for _, label := range []string{"100%", "a/b", "a\\b", "CON", "X.db", "你好", strings.Repeat("z", 400), "A", "a", "trail."} {
+	for _, label := range []string{"$src dir", "100%", "a/b", "a\\b", "CON", "X.db", "你好", strings.Repeat("z", 400), "A", "a", "trail."} {
 		r.Roots = append(r.Roots, root(label, label))
 	}
 	f := capture(t, ":memory:", r)
 	seen := map[string]bool{}
 	for _, e := range f.Entries() {
 		n := strings.ToLower(e.Name)
+		shell, basename, readOnly := f.Operand(e.RootID(), e.Label)
+		if basename != e.Name || readOnly || shell != `"$`+f.Namespace()+"/"+strings.ReplaceAll(e.Name, "$", `\$`)+`"` {
+			t.Fatalf("operand mismatch for %q: shell=%q basename=%q readOnly=%v", e.Label, shell, basename, readOnly)
+		}
+		if stale, leaked, _ := f.Operand(e.RootID(), e.Label+"-moved"); stale != "" || leaked != "" {
+			t.Fatal("stale label rebound")
+		}
 		if len(n) > 255 || seen[n] || !strings.HasSuffix(n, ".db") || !filepath.IsLocal(n) || strings.ContainsAny(n, "/\\") || n == "con.db" {
 			t.Fatal(n)
 		}

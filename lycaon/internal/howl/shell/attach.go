@@ -32,6 +32,9 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		return fail(Admission, "invalid attachment alias")
 	}
 	if !add {
+		if s.reader != nil && (len(s.params.Positional)+len(s.params.Named) != 0) {
+			return fail(Syntax, "unexpected detach parameters")
+		}
 		if len(tokens) != 1 || s.store.leases[alias] == nil {
 			return fail(Missing, "unknown peer")
 		}
@@ -51,7 +54,16 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 	}
 	value := tokens[0]
 	var operand string
-	if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
+	if s.reader != nil {
+		// A guest can only provide a bound operand. Its broker resolves it
+		// against the original invocation frame, never a host path.
+		switch {
+		case value == "?" && len(s.params.Positional) == 1 && len(s.params.Named) == 0:
+			operand, _ = s.params.Positional[0].(string)
+		case len(value) > 1 && strings.ContainsAny(value[:1], ":@$") && len(s.params.Named) == 1 && len(s.params.Positional) == 0:
+			operand, _ = s.params.Named[value[1:]].(string)
+		}
+	} else if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
 		operand = strings.ReplaceAll(value[1:len(value)-1], "''", "'")
 	} else if strings.ContainsAny(value[:1], ":@$") {
 		operand, _ = s.bindings[value].(string)

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -29,12 +30,12 @@ type workspaceSession struct {
 }
 
 func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {
-	if d.Validate == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
+	if !workspace.NamespaceName(d.Namespace) || d.Validate == nil || d.Budget == nil || d.Broker == nil || len(d.Order) == 0 || len(d.Order) != len(d.Roots) || len(d.Order) > 512 {
 		return nil
 	}
 	seen := map[string]bool{}
 	for _, v := range d.Order {
-		if v == "" || len(v) > 256 || d.Roots[v] == "" || seen[v] {
+		if !strings.HasSuffix(v, ".db") || strings.ContainsAny(v, "/\\\x00") || len(v) > 256 || d.Roots[v] == "" || seen[v] {
 			return nil
 		}
 		seen[v] = true
@@ -115,15 +116,11 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor) {
 func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *shell.Cursor, error) {
 	var out workspaceReply
 	switch q.Action {
-	case "roots":
-		out.Roots = s.access.Order
-		return out, nil, nil
 	case "connect":
-		operand := s.access.Roots[q.Root]
-		if operand == "" || s.reader != nil {
+		if s.reader != nil {
 			return out, nil, errWorkspace
 		}
-		r, err := shell.OpenReader(s.ctx, shell.Invocation{Args: []string{operand}, Broker: s.access.Broker, Budget: s.access.Budget})
+		r, err := shell.OpenReader(s.ctx, shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{s.access.Broker, s.access}, Budget: s.access.Budget})
 		if err != nil {
 			return out, nil, err
 		}
@@ -135,25 +132,17 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 	if s.reader == nil || s.connectionID != q.Connection {
 		return out, nil, errWorkspace
 	}
-	switch q.Action {
-	case "execute", "attach", "detach":
+	if q.Action == "execute" || q.Action == "rollback" {
 		s.usage.Statements++
 		if s.cursor != nil || s.usage.Statements > shell.MaxStatements {
 			return out, nil, errWorkspace
 		}
-
 	}
 	switch q.Action {
-	case "detach":
-		return out, nil, s.reader.Detach(q.Alias)
+	case "rollback":
+		return out, nil, s.reader.Rollback()
 	case "close":
 		return out, nil, s.closeReader()
-	case "attach":
-		path := s.access.Roots[q.Root]
-		if path == "" {
-			return out, nil, errWorkspace
-		}
-		return out, nil, s.reader.Attach(path, q.Alias)
 	case "execute":
 		p, err := q.parameters()
 		if err != nil {

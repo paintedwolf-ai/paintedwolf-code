@@ -424,8 +424,8 @@ func preparePythonOutputDir(ctx context.Context, tc *tools.ToolContext) bool {
 	return true
 }
 
-func renderWorkspaceHelp(ctx context.Context, variable string) (string, error) {
-	return guidance.RenderGuidanceWithReach(ctx, toolreach.FromContext(ctx), "enrich/workspace-python", prompts.WorkspacePythonFacts(variable))
+func renderWorkspaceHelp(ctx context.Context, namespace, basename string) (string, error) {
+	return guidance.RenderGuidanceWithReach(ctx, toolreach.FromContext(ctx), "enrich/workspace-python", prompts.WorkspacePythonFacts(namespace, basename))
 }
 
 func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmission.PolicyEvaluator {

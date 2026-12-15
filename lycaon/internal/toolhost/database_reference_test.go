@@ -37,8 +37,30 @@ func callerBlocks(t *testing.T, reader prompts.Reader) map[string][]string {
 	if output.Skill == nil {
 		t.Fatal("missing activation")
 	}
+	blocks := databaseBlocks(t, output.Skill.Instructions)
+	if len(blocks["sql"]) != 2 {
+		t.Fatalf("expected two progressive queries, got %d", len(blocks["sql"]))
+	}
+	return blocks
+}
+
+func databasePythonHeader(t *testing.T, text string) string {
+	t.Helper()
+	blocks := databaseBlocks(t, text)["python"]
+	if len(blocks) == 0 {
+		return ""
+	}
+	header, _, ok := strings.Cut(blocks[0], "\n    ")
+	if !ok || len(blocks) != 1 {
+		t.Fatal("expected one executable Python connection")
+	}
+	return header
+}
+
+func databaseBlocks(t *testing.T, text string) map[string][]string {
+	t.Helper()
 	blocks := map[string][]string{}
-	for i, body := range strings.Split(output.Skill.Instructions, "```") {
+	for i, body := range strings.Split(text, "```") {
 		if i%2 == 0 {
 			continue
 		}
@@ -47,9 +69,6 @@ func callerBlocks(t *testing.T, reader prompts.Reader) map[string][]string {
 			t.Fatal("empty code block")
 		}
 		blocks[lang] = append(blocks[lang], code)
-	}
-	if len(blocks["sql"]) != 2 {
-		t.Fatalf("expected two progressive queries, got %d", len(blocks["sql"]))
 	}
 	return blocks
 }
@@ -82,13 +101,13 @@ func verifyCallerCLI(t *testing.T, f *programtest.Fixture, reader prompts.Reader
 	callerRows(t, out.Stdout)
 }
 
-func verifyCallerGuest(t *testing.T, reader prompts.Reader, run func(map[string]any) portablepython.ToolResponse) {
+func verifyCallerGuest(t *testing.T, reader prompts.Reader, header string, run func(map[string]any) portablepython.ToolResponse) {
 	t.Helper()
 	blocks := callerBlocks(t, reader)
 	if len(blocks["python"]) != 1 {
 		t.Fatal("missing guest binding")
 	}
-	code := fmt.Sprintf("import workspace\nwith workspace.connect(workspace.roots()[0]) as db:\n    for row in db.execute(%q):\n        print(*row,sep='|')\n    sql=%q\n    %s\n", blocks["sql"][0], blocks["sql"][1], strings.ReplaceAll(strings.TrimSpace(blocks["python"][0]), "\n", "\n    "))
+	code := fmt.Sprintf("%s\n    for row in db.execute(%q):\n        print(*row,sep='|')\n    sql=%q\n    %s\n", header, blocks["sql"][0], blocks["sql"][1], strings.ReplaceAll(strings.TrimSpace(blocks["python"][0]), "\n", "\n    "))
 	out := run(map[string]any{"code": code})
 	if out.Workspace.Rows != 2 || out.Workspace.Refused != 0 {
 		t.Fatalf("guest workspace evidence: %+v", out.Workspace)

@@ -257,7 +257,7 @@ func (j *databaseJourney) render(t *testing.T, ctx context.Context, sess *api.Se
 	testutil.FailErr(t, "render", err)
 	cold, err := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()}).Render(ctx, "partials/workspace-roots.md", vars)
 	testutil.FailErr(t, "fresh render", err)
-	if claim.PythonVariable != "" || strings.Contains(rendered, "workspace.connect(") {
+	if claim.PythonHelp || claim.PythonOperand.Basename != "" || strings.Contains(rendered, "sqlite3.connect(") {
 		t.Fatal("workspace guest advertised without a verified runtime")
 	}
 	if rendered != cold {

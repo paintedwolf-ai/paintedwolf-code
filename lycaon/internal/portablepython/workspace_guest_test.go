@@ -87,7 +87,7 @@ func runAuthorizedGuest(t *testing.T, dir, code string, h *guestAuthority) *port
 		ReadOnly: true, CallID: "workspace", Actor: "coordinator", View: "primary", Surface: "agent",
 		Roots: []pythondocuments.HostRootConfig{{ID: "visible", Dir: dir}},
 		Databases: func(ctx context.Context, id string) (portablepython.Databases, error) {
-			return portablepython.Databases{Order: []string{"src", "other"}, Roots: map[string]string{"src": "private-a", "other": "private-b"}, Broker: h, Budget: h, Validate: func(ctx context.Context) error {
+			return portablepython.Databases{Namespace: "db", Order: []string{"src.db", "other.db"}, Roots: map[string]string{"src.db": "private-a", "other.db": "private-b"}, Broker: h, Budget: h, Validate: func(ctx context.Context) error {
 				if h.revokeAfterLoad && h.loaded.Load() {
 					return errors.New("private-a")
 				}
@@ -103,11 +103,12 @@ func runAuthorizedGuest(t *testing.T, dir, code string, h *guestAuthority) *port
 }
 func TestWorkspaceGuest(t *testing.T) {
 	resp := runWorkspaceGuest(t, t.TempDir(), `
-import workspace, sqlite3
+import sqlite3, os
 assert sqlite3.connect(":memory:").execute("select 3").fetchone() == (3,)
-assert workspace.roots() == ("src", "other")
-with workspace.connect("src") as db:
-    db.attach("other", "peer")
+from pathlib import Path
+assert os.environ["db"] == "@db"
+with sqlite3.connect(Path(os.environ["db"]) / "src.db") as db:
+    db.execute("ATTACH DATABASE ? AS peer", ("@db/other.db",))
     db.execute("create temp table wanted(name)")
     db.execute("insert into wanted values (:name)", {"name":"parse"})
     with db.execute("SELECT c.path,p.line FROM calls c JOIN peer.calls p ON c.callee=p.callee JOIN wanted w ON w.name=c.callee WHERE p.line=?", (7,)) as cur:
@@ -120,13 +121,13 @@ with workspace.connect("src") as db:
     try:
         db.execute("select count(*) from refs where 0")
         raise AssertionError("uncertain count")
-    except workspace.PartialResultError:
+    except sqlite3.PartialResultError:
         pass
     for sql in ["CREATE TABLE bad(x)", "SELECT 1; SELECT 2", "ATTACH ':memory:' AS other", "SELECT ?"]:
         try:
             db.execute(sql)
             raise AssertionError(sql)
-        except workspace.Error:
+        except sqlite3.Error:
             pass
     for row in db.execute("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n) SELECT x FROM n"):
         assert row == (1,)
@@ -140,13 +141,14 @@ print("ok")
 
 func TestWorkspaceFrameAuthority(t *testing.T) {
 	resp := runWorkspaceGuest(t, t.TempDir(), `
-import json, workspace
+import json, sqlite3
+from sqlite3 import dbapi2 as _workspace
 for payload in (b"{}", b"\xff", b'{"Action":"roots"}', b'{"action":"roots","sql":""}', b'{"action":"connect","action":"roots"}', b'{"action":"roots","authorized":true}', b'{"action":"roots"} {}', b'{"action":"connect","root":"private-a"}'):
-    with open(workspace._device,"r+b",buffering=0) as f:
+    with open("/.pw_workspace/query","r+b",buffering=0) as f:
         f.write(payload)
         f.seek(0)
         assert set(json.loads(f.read())) == {"error"}
-with workspace.connect("src") as db:
+with sqlite3.connect("$db/src.db") as db:
     assert db.execute("select 9").fetchone() == (9,)
     a = db.execute("values (1),(2)")
     key = a._id
@@ -155,21 +157,21 @@ with workspace.connect("src") as db:
     try:
         a.fetchone()
         raise AssertionError("old cursor")
-    except workspace.Error:
+    except sqlite3.Error:
         pass
     try:
-        workspace._request("fetch",connection=db._id,cursor=key,count=1)
+        _workspace._request("fetch",connection=db._id,cursor=key,count=1)
         raise AssertionError("old handle")
-    except workspace.Error:
+    except sqlite3.Error:
         pass
     assert b.fetchall() == [(3,), (4,)]
-    db.attach("other","p")
-    db.detach("p")
+    db.execute("ATTACH DATABASE :operand AS p", {"operand":"$db/other.db"})
+    db.execute("DETACH DATABASE p")
     for sql,params in [("select ?",{}),("select ?",{"v":3}),("select :v", (3,)), ("select :v",{"v":3,"unused":3})]:
         try:
             db.execute(sql,params)
             raise AssertionError(sql)
-        except workspace.Error:
+        except sqlite3.Error:
             pass
     assert db.execute("select :v", {"v":2}).fetchall() == [(2,)]
     c = db.execute("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x < 65) SELECT x FROM n")
@@ -189,9 +191,9 @@ func TestWorkspaceGuestCleanup(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := runWorkspaceGuest(t, t.TempDir(), `
-import workspace
-db = workspace.connect("src")
-db.attach("other","p")
+import sqlite3
+db = sqlite3.connect("$db/src.db")
+db.execute("ATTACH DATABASE :operand AS p", {"operand":"$db/other.db"})
 cur = db.execute("select caller from p.calls")
 assert next(cur) == ("main",)
 `+tc.suffix)
@@ -203,12 +205,13 @@ assert next(cur) == ("main",)
 }
 func TestWorkspaceGuestImportPriority(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "workspace.py"), []byte("marker = 17\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "sqlite3.py"), []byte("marker = 17\n"), 0600); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
 	resp := runWorkspaceGuest(t, dir, `
-import workspace
-assert workspace.marker == 17
+import sqlite3
+import os
+assert sqlite3.marker == 17 and "db" not in os.environ
 `)
 	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Requests != 0 {
 		t.Fatalf("exit=%d stderr=%q stop=%+v usage=%+v", resp.ExitCode, resp.Stderr, resp.Stop, resp.Workspace)
@@ -218,7 +221,7 @@ assert workspace.marker == 17
 func TestWorkspaceImporterCoverage(t *testing.T) {
 	resp := runWorkspaceGuest(t, t.TempDir(), `
 import importlib.machinery as m, json
-print(json.dumps(["workspace"] + ["workspace" + suffix for suffix in m.all_suffixes()]))
+print(json.dumps([name+suffix for name in ("sqlite3","os","pathlib") for suffix in [""]+m.all_suffixes()]))
 `)
 	var actual []string
 	if !resp.CleanCompletion || resp.ExitCode != 0 || json.Unmarshal([]byte(resp.Stdout), &actual) != nil {
@@ -260,14 +263,14 @@ func TestWorkspaceRuntimeInventory(t *testing.T) {
 
 func TestWorkspaceGuestRedaction(t *testing.T) {
 	resp := runWorkspaceGuest(t, t.TempDir(), `
-import workspace
-with workspace.connect("src") as db:
+import sqlite3
+with sqlite3.connect("$db/src.db") as db:
     for sql,args in [("select secret_column_123", ()),("select ?",("secret_payload_456"*10000,))]:
         try:
             db.execute(sql,args)
             raise AssertionError()
-        except workspace.Error as e:
-            assert all(token not in str(e) for token in ("secret_", "private-a",workspace._device))
+        except sqlite3.Error as e:
+            assert all(token not in str(e) for token in ("secret_", "private-a","/.pw_workspace/query"))
     assert db.execute("select 42").fetchall()==[(42,)]
 `)
 	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Rows != 1 {
@@ -280,17 +283,65 @@ func TestWorkspaceGuestRevocation(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			h := &guestAuthority{revokeAfterLoad: failure == "query", failClose: failure == "settlement"}
 			resp := runAuthorizedGuest(t, t.TempDir(), `
-import workspace
-db=workspace.connect("src")
+import sqlite3
+db=sqlite3.connect("$db/src.db")
 try:
     print(db.execute("SELECT path FROM calls").fetchall())
-except workspace.Error as e:
-    assert "private-a" not in str(e) and workspace._device not in str(e)
+except sqlite3.Error as e:
+    assert "private-a" not in str(e) and "/.pw_workspace/query" not in str(e)
     print("denied")
 `, h)
 			if !h.loaded.Load() || resp.CleanCompletion || resp.ExitCode != 0 || (failure == "query" && resp.Stdout != "denied\n") || (failure == "settlement" && resp.Workspace.Rows != 1) {
 				t.Fatalf("loaded=%v clean=%v exit=%d usage=%+v out=%q stderr=%q", h.loaded.Load(), resp.CleanCompletion, resp.ExitCode, resp.Workspace, resp.Stdout, resp.Stderr)
 			}
 		})
+	}
+}
+
+func TestWorkspaceGuestBindings(t *testing.T) {
+	resp := runWorkspaceGuest(t, t.TempDir(), `
+import sqlite3, os
+from pathlib import Path
+for path in ("$db/src.db", "@db/src.db", os.path.join(os.environ["db"], "src.db"), os.path.expandvars("$db/src.db"), os.path.expandvars("${db}/src.db"), Path(os.environ["db"]) / "src.db"):
+    with sqlite3.connect(path) as db:
+        db.row_factory=sqlite3.Row
+        cursor=db.cursor()
+        row=cursor.execute("select caller as A,callee as a,? AS extra from calls;  ", ("a;b",)).fetchone()
+        assert row.keys()==["A","a","extra"] and row["a"]==row[0]=="main"
+        assert tuple(row)==("main","parse","a;b") and row["EXTRA"]==row[-1]
+        assert cursor.fetchone() is None
+os.environ["db"]="@db_2"
+for path in ("$db", "@db/../src.db", "@db/src.db-wal", "@db/hidden.db", "file:%40db/src.db", Path(os.environ["db"])/"src.db"):
+    try:
+        sqlite3.connect(path)
+    except sqlite3.Error:
+        continue
+    raise AssertionError(path)
+`)
+	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Rows != 6 {
+		t.Fatalf("exit=%d stop=%+v stderr=%q usage=%+v", resp.ExitCode, resp.Stop, resp.Stderr, resp.Workspace)
+	}
+}
+
+func TestWorkspaceGuestPandas(t *testing.T) {
+	resp := runWorkspaceGuest(t, t.TempDir(), `
+import sqlite3, os, pandas as pd
+from pathlib import Path
+with sqlite3.connect(Path(os.environ["db"]) / "src.db") as db:
+    df=pd.read_sql_query("SELECT caller FROM calls WHERE callee=?",db,params=("parse",))
+    assert list(df.caller)==["main"]
+    chunks=pd.read_sql_query("SELECT 1 AS n UNION ALL SELECT 2",db,chunksize=1)
+    assert list(next(chunks).n)==[1]
+    chunks.close()
+    try:
+        pd.read_sql_query("SELECT count(*) FROM refs WHERE 0",db)
+        raise AssertionError("uncertain count")
+    except sqlite3.PartialResultError:
+        pass
+    except pd.errors.DatabaseError as e:
+        assert isinstance(e.__cause__,sqlite3.PartialResultError)
+`)
+	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Rows != 2 || resp.Workspace.Partial != 1 {
+		t.Fatalf("exit=%d stop=%+v stderr=%q usage=%+v", resp.ExitCode, resp.Stop, resp.Stderr, resp.Workspace)
 	}
 }

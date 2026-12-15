@@ -36,18 +36,18 @@ func OwnsEnvironmentName(name string) bool {
 // zero unclosed workspace write descriptors) — no guest-visible completion
 // nonce or marker is used.
 type BootstrapConfig struct {
-	WorkspaceEnabled bool
-	Mode             ExecutionMode
-	Code             string
-	Script           string
-	Module           string
-	CLI              string
-	ConsoleEntry     string
-	CWD              string
-	Args             []string
-	PackagesMount    string
-	ScratchMount     string
-	HTTPBridgePath   string
+	DatabaseNamespace string
+	Mode              ExecutionMode
+	Code              string
+	Script            string
+	Module            string
+	CLI               string
+	ConsoleEntry      string
+	CWD               string
+	Args              []string
+	PackagesMount     string
+	ScratchMount      string
+	HTTPBridgePath    string
 }
 
 // BuildBootstrapArgv returns the isolated CPython argv (`python3 -I -B -c <bootstrap>`)
@@ -93,31 +93,33 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	}
 
 	payload := struct {
-		MaxBodyBytes   int      `json:"max_body_bytes"`
-		Mode           string   `json:"mode"`
-		Code           string   `json:"code"`
-		Script         string   `json:"script"`
-		Module         string   `json:"module"`
-		CLI            string   `json:"cli"`
-		ConsoleEntry   string   `json:"console_entry,omitempty"`
-		CWD            string   `json:"cwd"`
-		Args           []string `json:"args"`
-		PackagesMount  string   `json:"packages_mount"`
-		ScratchMount   string   `json:"scratch_mount"`
-		HTTPBridgePath string   `json:"http_bridge_path,omitempty"`
+		MaxBodyBytes      int      `json:"max_body_bytes"`
+		Mode              string   `json:"mode"`
+		Code              string   `json:"code"`
+		Script            string   `json:"script"`
+		Module            string   `json:"module"`
+		CLI               string   `json:"cli"`
+		ConsoleEntry      string   `json:"console_entry,omitempty"`
+		CWD               string   `json:"cwd"`
+		Args              []string `json:"args"`
+		PackagesMount     string   `json:"packages_mount"`
+		ScratchMount      string   `json:"scratch_mount"`
+		DatabaseNamespace string   `json:"database_namespace,omitempty"`
+		HTTPBridgePath    string   `json:"http_bridge_path,omitempty"`
 	}{
-		MaxBodyBytes:   limits.HTTPRequestBodyBytes,
-		Mode:           string(cfg.Mode),
-		Code:           cfg.Code,
-		Script:         cfg.Script,
-		Module:         cfg.Module,
-		CLI:            cfg.CLI,
-		ConsoleEntry:   cfg.ConsoleEntry,
-		CWD:            cwd,
-		Args:           cfg.Args,
-		PackagesMount:  pkgMount,
-		ScratchMount:   scratch,
-		HTTPBridgePath: inv.HTTPBridgePath,
+		MaxBodyBytes:      limits.HTTPRequestBodyBytes,
+		Mode:              string(cfg.Mode),
+		Code:              cfg.Code,
+		Script:            cfg.Script,
+		Module:            cfg.Module,
+		CLI:               cfg.CLI,
+		ConsoleEntry:      cfg.ConsoleEntry,
+		CWD:               cwd,
+		Args:              cfg.Args,
+		PackagesMount:     pkgMount,
+		ScratchMount:      scratch,
+		DatabaseNamespace: cfg.DatabaseNamespace,
+		HTTPBridgePath:    inv.HTTPBridgePath,
 	}
 	if payload.Args == nil {
 		payload.Args = []string{}
@@ -128,9 +130,6 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	}
 
 	bootstrap := fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), secretmatch.ReferenceTokenPattern, strings.Join(removedNames[:], `", "`), strings.Join(scratchNames[:], `", "`), bytecodeName)
-	if cfg.WorkspaceEnabled {
-		bootstrap = workspaceBootstrap() + bootstrap
-	}
 	return bootstrap, nil
 }
 
@@ -394,6 +393,8 @@ def _pw_bootstrap():
     cfg = json.loads(%[1]q)
     for _k in ("%[3]s",):
         os.environ.pop(_k, None)
+    if cfg.get("database_namespace"):
+        os.environ[cfg["database_namespace"]] = "@" + cfg["database_namespace"]
     scratch = cfg["scratch_mount"]
     for _k in ("%[4]s",):
         os.environ[_k] = scratch

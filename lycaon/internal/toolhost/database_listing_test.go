@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -123,7 +124,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 				t.Fatalf("stale listing reached a different boundary: %+v", out)
 			}
 		} else {
-			requireDatabasePathRefusal(t, script, raw, err, "COMMAND_OPERAND_INVALID")
+			requireDatabasePathRefusal(t, script, raw, err, toolrejection.ToolOwnerFailedCode)
 		}
 		if launches.Load() != 0 {
 			t.Fatal("listing launched a process")
@@ -145,7 +146,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 			outsideGate = true
 		}
 	}
-	requireDatabasePathRefusal(t, direct, raw, err, isolation.CodeApprovalUnavailable)
+	requireListingBlockedAtApproval(t, raw, err, isolation.CodeApprovalUnavailable)
 	if !outsideGate || strings.Contains(raw, "not-visible") || launches.Load() != 0 {
 		t.Fatalf("outside review=%+v launches=%d result=%s", reviews, launches.Load(), raw)
 	}
@@ -168,7 +169,7 @@ func TestDatabaseListingAuthority(t *testing.T) {
 		if effect == settings.ApprovalEffectDeny {
 			want = hitl.CodeApprovalRuleDenied
 		}
-		requireDatabasePathRefusal(t, glob, raw, err, want)
+		requireListingBlockedAtApproval(t, raw, err, want)
 	}
 }
 
@@ -255,4 +256,22 @@ func requireDatabasePathRefusal(t *testing.T, script, raw string, err error, exp
 		t.Errorf("protected operand %s wanted %s, received status=%d stop=%s completed=%d uncertain=%d gaps=%d", script, expected, out.Status, out.StopCode, out.CompletedEffects, out.UncertainEffects, out.NativeGaps)
 	}
 	t.Logf("operand %s status=%d stop=%s children=%d", strings.Fields(script)[0], out.Status, out.StopCode, out.ExecutedChildren)
+}
+
+// Verify the policy decision (in the caller) and the
+// absence of any invocation, publication, or completed operation.
+func requireListingBlockedAtApproval(t *testing.T, raw string, err error, code string) {
+	t.Helper()
+	testutil.FailErr(t, "settle listing policy", err)
+	var out command.ProgramOutcome
+	testutil.FailErr(t, "decode listing policy", json.Unmarshal([]byte(raw), &out))
+	if out.ProgramID == "" || out.Status == 0 || out.StopCode != code || out.Stdout != "" ||
+		out.ExecutedChildren != 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.NativeGaps != 0 {
+		t.Fatalf("unexpected policy receipt: %+v", out)
+	}
+	for _, execution := range out.NonzeroExecutions {
+		if execution.OwnerInvoked || execution.OutputPublishable {
+			t.Fatalf("approval let the owner run: %+v", execution)
+		}
+	}
 }

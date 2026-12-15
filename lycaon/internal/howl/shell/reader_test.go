@@ -11,6 +11,20 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func executePeer(r *Reader, operand string) error {
+	text := "DETACH DATABASE peer"
+	var args Parameters
+	if operand != "" {
+		text = "ATTACH DATABASE ? AS peer"
+		args.Positional = []any{operand}
+	}
+	c, err := r.Execute(text, args)
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}
+
 func TestReader(t *testing.T) {
 	h := graphHost(t)
 	ctx := t.Context()
@@ -29,7 +43,7 @@ func TestReader(t *testing.T) {
 		}
 		return c
 	}
-	if err := r.Attach("/db/peer.db", "peer"); err != nil {
+	if err := executePeer(r, "/db/peer.db"); err != nil {
 		testutil.FailErr(t, "attach", err)
 	}
 	query("CREATE TEMP TABLE local(value)", Parameters{}).Close()
@@ -54,7 +68,16 @@ func TestReader(t *testing.T) {
 	if err = c.Close(); err != nil {
 		testutil.FailErr(t, "close", err)
 	}
-	for _, q := range []string{"ATTACH '/db/peer.db' AS p", ".tables", "CREATE TABLE t(n)", "SELECT ?", "SELECT :missing", "SELECT 1; SELECT 2", "DELETE FROM calls", "INSERT INTO rename_requests VALUES('s','i','a')"} {
+	for _, suffix := range []string{"", ";", ";\n", "; \t\n\f\r", "\r\n"} {
+		c := query("SELECT :value"+suffix, Parameters{Named: map[string]any{"value": "text; \n"}})
+		got, err := c.Next()
+		testutil.FailErr(t, "fetch formatted single statement", err)
+		if !reflect.DeepEqual(got, []any{"text; \n"}) {
+			t.Fatalf("changed bound data with suffix %q: %v", suffix, got)
+		}
+		testutil.FailErr(t, "close formatted statement", c.Close())
+	}
+	for _, q := range []string{"SELECT 1;\n SELECT 2;\n", "SELECT 1;\tDELETE FROM local", "SELECT 1;\x00SELECT 2", "ATTACH '/db/peer.db' AS p", ".tables", "CREATE TABLE t(n)", "SELECT ?", "SELECT :missing", "SELECT 1; SELECT 2", "DELETE FROM calls", "INSERT INTO rename_requests VALUES('s','i','a')"} {
 		if _, err = r.Execute(q, Parameters{}); err == nil {
 			t.Errorf("admitted %s", q)
 		}
@@ -136,10 +159,10 @@ func TestReaderRevokeAcrossDelivery(t *testing.T) {
 			r, err := OpenReader(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
 			testutil.FailErr(t, "open reader", err)
 			defer r.Close()
-			if r.Attach(mainPath, "peer") == nil || h.holds != 1 {
+			if executePeer(r, mainPath) == nil || h.holds != 1 {
 				t.Fatalf("duplicate root leaked leases %d", h.holds)
 			}
-			if err := r.Attach("/db/peer.db", "peer"); err != nil {
+			if err := executePeer(r, "/db/peer.db"); err != nil {
 				testutil.FailErr(t, "attach", err)
 			}
 			c, err := r.Execute("SELECT caller FROM peer.calls", Parameters{})
@@ -174,10 +197,10 @@ func TestReaderStatementAccounting(t *testing.T) {
 	r, err := OpenReader(t.Context(), Invocation{Args: []string{mainPath}, Broker: h, Budget: h})
 	testutil.FailErr(t, "open reader", err)
 	defer r.Close()
-	if err := r.Attach("/db/peer.db", "peer"); err != nil {
+	if err := executePeer(r, "/db/peer.db"); err != nil {
 		testutil.FailErr(t, "attach", err)
 	}
-	if err := r.Detach("peer"); err != nil {
+	if err := executePeer(r, ""); err != nil {
 		testutil.FailErr(t, "detach", err)
 	}
 	for i := 2; i < MaxStatements; i++ {
@@ -359,8 +382,8 @@ func TestReaderViewObservations(t *testing.T) {
 	read(query, false)
 	check("unevaluated")
 	for _, change := range []func() error{
-		func() error { return r.Attach("/db/peer.db", "peer") },
-		func() error { return r.Detach("peer") },
+		func() error { return executePeer(r, "/db/peer.db") },
+		func() error { return executePeer(r, "") },
 		func() error { read("CREATE TEMP TABLE local(n)", true); return nil },
 		func() error { read("BEGIN", true); return nil },
 		func() error { read("ROLLBACK", true); return nil },
