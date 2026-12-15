@@ -37,6 +37,22 @@ func (s stubResolverStore) ResolveEffectiveMode(context.Context, string) (sessio
 	return s.auth, s.err
 }
 
+type stubScratchNames struct{}
+
+func (stubScratchNames) NameFor(_ context.Context, sessionID string) (string, bool, error) {
+	if sessionID == "" {
+		return "", false, nil
+	}
+	return sessionID, true, nil
+}
+
+func (stubScratchNames) SessionFor(_ context.Context, name string) (string, bool, error) {
+	if name == "" {
+		return "", false, nil
+	}
+	return name, true, nil
+}
+
 func TestServiceScratchExportAccessorAndAuthorizeScratchWrite(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -47,6 +63,7 @@ func TestServiceScratchExportAccessorAndAuthorizeScratchWrite(t *testing.T) {
 	}
 
 	folders := scratch.New(t.TempDir())
+	folders.BindNames(stubScratchNames{})
 	execMgr := &execution.Lifetime{}
 	execMgr.SetScratch(folders)
 	limSvc := &limits.Service{}
