@@ -2,14 +2,15 @@ package scan
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -171,27 +172,27 @@ func TestCompareRejectsIncompatibleAuthorities(t *testing.T) {
 		wantCode  string
 	}{
 		{
-			name: "scanner", wantCode: CompareRejectScannerMismatch,
+			name: "scanner", wantCode: policycode.ScanCompareScannerMismatch.String(),
 			mutateNew: func(scan *api.CodeScan) {
 				scan.ScannerID = "secrets"
 				scan.ExecutionManifest.ScannerID = "secrets"
 			},
 		},
 		{
-			name: "fingerprint scheme", wantCode: CompareRejectFingerprintScheme,
+			name: "fingerprint scheme", wantCode: policycode.ScanCompareFingerprintSchemeMismatch.String(),
 			mutateNew: func(scan *api.CodeScan) {
 				scan.FingerprintScheme = "other-scheme"
 				scan.ExecutionManifest.FingerprintScheme = "other-scheme"
 			},
 		},
 		{
-			name: "definition", wantCode: CompareRejectDefinitionMismatch,
+			name: "definition", wantCode: policycode.ScanCompareDefinitionMismatch.String(),
 			mutateNew: func(scan *api.CodeScan) {
 				scan.ExecutionFingerprint = strings.Repeat("c", 64)
 			},
 		},
 		{
-			name: "coverage", wantCode: CompareRejectCoverageIncomplete,
+			name: "coverage", wantCode: policycode.ScanCompareCoverageIncomplete.String(),
 			mutateNew: func(scan *api.CodeScan) {
 				scan.SourceCaptureQuality = "observed"
 			},
@@ -215,8 +216,49 @@ func TestCompareRejectsIncompatibleAuthorities(t *testing.T) {
 
 			_, err := (&CoordinatorImpl{reads: store.Reads, runs: store.Runs, findings: store.Findings}).Compare(t.Context(), oldScan.ID, newScan.ID)
 			var reject *CompareReject
-			if !errors.As(err, &reject) || reject.Code != tc.wantCode {
+			if !errors.As(err, &reject) || reject.Code.String() != tc.wantCode {
 				t.Fatalf("compare error = %v, want %s", err, tc.wantCode)
+			}
+		})
+	}
+}
+
+// TestCompareAndQueryRefuseMissingOrIncompleteScans reads one complete and one
+// pending scan through compare, baseline resolution and query, checking the
+// code each refusal carries.
+func TestCompareAndQueryRefuseMissingOrIncompleteScans(t *testing.T) {
+	root := t.TempDir()
+	store := authorityTestStore(t)
+	testutil.FailErr(t, "insert complete", store.Runs.Insert(t.Context(), authorityScan("done", "assessment-done", root, "snapshot-done", "sast", api.ScanTargetFull, nil), nil, ""))
+	completeNextScan(t, store)
+	testutil.FailErr(t, "insert pending", store.Runs.Insert(t.Context(), authorityScan("pending", "assessment-pending", root, "snapshot-pending", "sast", api.ScanTargetFull, nil), nil, ""))
+	coord := &CoordinatorImpl{reads: store.Reads, runs: store.Runs, findings: store.Findings}
+
+	for _, tc := range []struct {
+		name string
+		call func() error
+		want policycode.Code
+	}{
+		{"compare unknown old", func() error { _, err := coord.Compare(t.Context(), "absent", "done"); return err }, policycode.ScanCompareOldNotFound},
+		{"compare unknown new", func() error { _, err := coord.Compare(t.Context(), "done", "absent"); return err }, policycode.ScanCompareNewNotFound},
+		{"compare pending", func() error { _, err := coord.Compare(t.Context(), "done", "pending"); return err }, policycode.ScanCompareNotComplete},
+		{"baseline of unknown scan", func() error { _, err := ResolveCompareBaseline(t.Context(), coord, "", "absent"); return err }, policycode.ScanCompareNewNotFound},
+		{"baseline of first scan", func() error { _, err := ResolveCompareBaseline(t.Context(), coord, "", "done"); return err }, policycode.ScanCompareOldNotFound},
+		{"query pending", func() error { _, err := coord.Query(t.Context(), QueryRequest{ScanID: "pending"}); return err }, policycode.ScanNotComplete},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.call()
+			var compare *CompareReject
+			var drilldown *DrilldownReject
+			var got policycode.Code
+			switch {
+			case errors.As(err, &compare):
+				got = compare.Code
+			case errors.As(err, &drilldown):
+				got = drilldown.Code
+			}
+			if got != tc.want || err.Error() != tc.want.String() {
+				t.Fatalf("err = %v, want %s", err, tc.want)
 			}
 		})
 	}

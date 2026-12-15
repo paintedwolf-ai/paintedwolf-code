@@ -2,7 +2,6 @@ package contract
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -122,10 +122,10 @@ func toolRejectCode(err error) string {
 	}
 	var reject *toolrejection.ToolReject
 	if errors.As(err, &reject) && reject != nil {
-		return reject.Code
+		return reject.Code.String()
 	}
 	if refusal, ok := guidance.RefusalFromError(err); ok {
-		return refusal.Code()
+		return refusal.Code().String()
 	}
 	return ""
 }

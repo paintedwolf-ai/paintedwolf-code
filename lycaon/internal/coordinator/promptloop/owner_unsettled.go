@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -33,12 +33,12 @@ func resultHasOwnerFailed(tr *api.ToolResult) bool {
 		return false
 	}
 	for _, code := range tr.Codes {
-		if strings.TrimSpace(code) == toolrejection.ToolOwnerFailedCode {
+		if strings.TrimSpace(code) == policycode.ToolOwnerFailed.String() {
 			return true
 		}
 	}
 	if tr.Invocation != nil && tr.Invocation.Failure != nil {
-		return strings.TrimSpace(tr.Invocation.Failure.Code) == toolrejection.ToolOwnerFailedCode &&
+		return strings.TrimSpace(tr.Invocation.Failure.Code) == policycode.ToolOwnerFailed.String() &&
 			strings.TrimSpace(tr.Invocation.Failure.Class) == "owner_error"
 	}
 	return false

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -15,8 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-const progressOpenBeforeCloseoutCode = "PROGRESS_OPEN_BEFORE_CLOSEOUT"
 
 const synthesisDelayMaxPerPrompt = 2
 
@@ -59,7 +58,7 @@ func (m *Service) openProgressWithWaiver(ctx context.Context, sess *api.Session,
 		gc.Workflow.BatchReadyIgnoringProgress = batchReady
 		gc.Workflow.SynthesisDelayCount = int64(delayCount)
 		if delayed {
-			gc.PutRejectData(progressOpenBeforeCloseoutCode, map[string]any{"pending": pending})
+			gc.PutRejectData(policycode.ProgressOpenBeforeCloseout.String(), map[string]any{"pending": pending})
 		}
 		return nil
 	})

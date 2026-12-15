@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 const (
@@ -541,7 +542,7 @@ func probeHTTPReady(ctx context.Context, grp *probeGroup) probeOutcome {
 		},
 	})
 	if _, denied := egressgate.Denied(reqCtx); denied {
-		return probeOutcome{Denied: true, Code: "HTTP_REQUEST_HOST_DENIED"}
+		return probeOutcome{Denied: true, Code: policycode.HttpRequestHostDenied.String()}
 	}
 	if err != nil {
 		// On loopback, connection refusal is an observed not-ready state; DNS/context errors stay unknown.

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, watchID string) (WatchRun, error) {
@@ -29,7 +30,7 @@ func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, w
 		return WatchRun{}, &NotOwnerError{WatchID: watchID}
 	}
 	if sw.State != StateEnabled && sw.State != StatePaused {
-		return WatchRun{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "state", Message: "run now requires an enabled or paused standing watch"}
+		return WatchRun{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "state", Message: "run now requires an enabled or paused standing watch"}
 	}
 
 	now := e.store.clock.Now()
@@ -609,7 +610,7 @@ func initStandingBaselines(ctx context.Context, e *StandingEngine, in preparedSt
 		return nil, "", err
 	}
 	if sourceLost {
-		return nil, "", &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "conditions", Message: "watch root or repository is unavailable"}
+		return nil, "", &ValidationError{Code: policycode.WatchConditionInvalid, Field: "conditions", Message: "watch root or repository is unavailable"}
 	}
 	var gateBaseline string
 	if in.Gate != nil {
@@ -629,27 +630,27 @@ func initStandingBaselines(ctx context.Context, e *StandingEngine, in preparedSt
 func captureStandingGateBaseline(ctx context.Context, s *Store, projectID string, auth Authority, gate awaitstore.Condition) (persistedGateBaseline, error) {
 	grant, ok := resolveWatchRootGrant(auth, gate.Root)
 	if !ok || grant.Path == "" {
-		return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.root", Message: "gate root is unavailable"}
+		return persistedGateBaseline{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.root", Message: "gate root is unavailable"}
 	}
 	switch gate.Kind {
 	case "git_ref":
 		oid, exists, err := git.ResolveFullRef(grant.Path, gate.Ref)
 		if err != nil {
-			return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.ref", Message: err.Error()}
+			return persistedGateBaseline{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.ref", Message: err.Error()}
 		}
 		return persistedGateBaseline{Kind: "git_ref", GitState: formatGitRefState(oid, exists)}, nil
 	case "file_change":
 		snap, exceeded, reason, err := scanBoundedManifest(grant.Path, gate.Path, gate.Glob)
 		if err != nil {
-			return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.path", Message: err.Error()}
+			return persistedGateBaseline{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.path", Message: err.Error()}
 		}
 		if exceeded {
-			return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.path", Message: "gate scope exceeded manifest budget: " + reason}
+			return persistedGateBaseline{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.path", Message: "gate scope exceeded manifest budget: " + reason}
 		}
 		ord, _ := currentProjectLedgerOrdinal(s, ctx, projectID)
 		return persistedGateBaseline{Kind: "file_change", Manifest: snap, LedgerOrd: ord}, nil
 	default:
-		return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.kind", Message: "unsupported gate kind"}
+		return persistedGateBaseline{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "gate.kind", Message: "unsupported gate kind"}
 	}
 }
 

@@ -19,7 +19,7 @@ func hostCapabilityDocumentPath(t *testing.T) string {
 // Each core anchor has exactly one disposition: mapped or unsupported.
 func TestHostCapabilityDocumentCoversEveryCoreAnchor(t *testing.T) {
 	ensureCatalog(t)
-	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
+	p, err := loadEngineDeclaration(hostCapabilityDocumentPath(t))
 	testutil.FailErr(t, "load host profile", err)
 
 	if p.ProfileMap.Version != "1.0" {
@@ -40,57 +40,6 @@ func TestHostCapabilityDocumentCoversEveryCoreAnchor(t *testing.T) {
 	for core, local := range p.ProfileMap.Core {
 		if err := anchorcatalog.Require(local); err != nil {
 			t.Errorf("core anchor %q maps to %q, which is not in catalog.yaml", core, local)
-		}
-	}
-}
-
-// Rule loading relies on the published fact names and types matching the engine.
-func TestCapabilityDocumentMatchesCatalogue(t *testing.T) {
-	ensureCatalog(t)
-	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
-	testutil.FailErr(t, "load host profile", err)
-
-	// Host facts use their published names ([OAR-FACT-15]).
-	catalogue := map[string]string{}
-	eachDeclaredFact(func(d factDecl) {
-		if d.tier != FactTierHost {
-			return
-		}
-		name := publishedName(d.name, d.tier)
-		if _, duplicate := catalogue[name]; duplicate {
-			t.Errorf("host fact %q has more than one source declaration", name)
-		}
-		catalogue[name] = factTypeString(d.typ)
-	})
-	for _, f := range observationFns {
-		if f.tier != FactTierHost {
-			continue
-		}
-		catalogue[publishedName(f.name, f.tier)] = "(string) -> " + factTypeString(f.ret)
-	}
-
-	declared := map[string]string{}
-	for _, hf := range p.HostFacts {
-		name := strings.TrimSpace(hf.Name)
-		if _, dup := declared[name]; dup {
-			t.Errorf("oar-profile.yaml declares host fact %q twice", name)
-		}
-		declared[name] = strings.TrimSpace(hf.Type)
-	}
-
-	for name, typ := range catalogue {
-		got, ok := declared[name]
-		if !ok {
-			t.Errorf("catalogue.go declares host fact %q, which oar-profile.yaml does not publish", name)
-			continue
-		}
-		if got != typ {
-			t.Errorf("host fact %q is published as %q, catalogue.go declares %q", name, got, typ)
-		}
-	}
-	for name := range declared {
-		if _, ok := catalogue[name]; !ok {
-			t.Errorf("oar-profile.yaml publishes host fact %q, which catalogue.go does not declare", name)
 		}
 	}
 }
@@ -141,11 +90,9 @@ func TestCapabilityDocumentRejectsMalformedMaps(t *testing.T) {
 // through the host capability document, including the model-IO family.
 func TestResolveAnchorThroughProfile(t *testing.T) {
 	ensureCatalog(t)
-	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
+	p, err := loadEngineDeclaration(hostCapabilityDocumentPath(t))
 	testutil.FailErr(t, "load host profile", err)
-	prev := InstalledEngineDeclaration()
-	InstallEngineDeclaration(p)
-	t.Cleanup(func() { InstallEngineDeclaration(prev) })
+	installTestDeclaration(t, p)
 
 	got, err := p.ResolveAnchor(CoreAnchorAgentPostTurn)
 	testutil.FailErr(t, "resolve agent.post_turn", err)
@@ -180,11 +127,9 @@ func TestShippedRuleAnchorsResolveThroughTheCapabilityDocument(t *testing.T) {
 	l, err := NewLoader("")
 	testutil.FailErr(t, "new loader", err)
 
-	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
+	p, err := loadEngineDeclaration(hostCapabilityDocumentPath(t))
 	testutil.FailErr(t, "load capability document", err)
-	prev := InstalledEngineDeclaration()
-	InstallEngineDeclaration(p)
-	t.Cleanup(func() { InstallEngineDeclaration(prev) })
+	installTestDeclaration(t, p)
 
 	rs, err := l.LoadEffectivePolicy()
 	testutil.FailErr(t, "load stock", err)

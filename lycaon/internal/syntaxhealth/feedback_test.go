@@ -1,6 +1,8 @@
 package syntaxhealth
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -41,5 +43,20 @@ func assertPortableFact(t *testing.T, value any) {
 		}
 	default:
 		t.Fatalf("non-portable feedback value %T", value)
+	}
+}
+
+func TestPythonIndentationUsesDistinctDiagnosedSourceRows(t *testing.T) {
+	for _, indent := range []string{"", " ", "\t", " \t\f", strings.Repeat(" ", syntaxSnippetMaxLen+1)} {
+		source := "unchanged\n" + indent + "value\n"
+		r := Report{Diagnostics: []Diagnostic{{Row: 0}, {Row: 2}, {Row: 2}, {Row: 4}}}
+		if got := r.PythonIndentLines(source); len(got) != 0 {
+			t.Fatalf("non-Python source reported indentation: %v", got)
+		}
+		r.Language = "python"
+		preview := strconv.Quote(indent[:min(len(indent), syntaxSnippetMaxLen)])
+		if got := r.PythonIndentLines(source); len(got) != 1 || !strings.Contains(got[0], preview) || !strings.Contains(got[0], strconv.Itoa(len(indent))) {
+			t.Fatalf("indentation %q projected as %v", indent, got)
+		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -110,9 +111,9 @@ func resolvePythonGuestPath(tc tools.ToolContext, raw string, forScript bool) (s
 	if matched {
 		if err != nil {
 			if forScript {
-				return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
+				return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": err.Error(), "tool": "python"})
 			}
-			return "", &toolrejection.ToolReject{Code: "CWD_OUT_OF_SCOPE", Data: map[string]any{"cwd": raw}}
+			return "", &toolrejection.ToolReject{Code: policycode.CwdOutOfScope, Data: map[string]any{"cwd": raw}}
 		}
 		trimmed = expanded
 	}
@@ -153,9 +154,9 @@ func resolvePythonGuestPath(tc tools.ToolContext, raw string, forScript bool) (s
 			}
 		}
 		if forScript {
-			return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "unknown root label: " + label, "tool": "python"})
+			return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "unknown root label: " + label, "tool": "python"})
 		}
-		return "", &toolrejection.ToolReject{Code: "CWD_OUT_OF_SCOPE", Data: map[string]any{"cwd": raw}}
+		return "", &toolrejection.ToolReject{Code: policycode.CwdOutOfScope, Data: map[string]any{"cwd": raw}}
 	}
 	if filepath.IsAbs(trimmed) {
 		if scratchDir := strings.TrimSpace(tc.Host.SessionScratchDir); scratchDir != "" {
@@ -185,7 +186,7 @@ func resolvePythonGuestPath(tc tools.ToolContext, raw string, forScript bool) (s
 			}
 		}
 		if !forScript {
-			return "", &toolrejection.ToolReject{Code: "CWD_OUT_OF_SCOPE", Data: map[string]any{"cwd": raw}}
+			return "", &toolrejection.ToolReject{Code: policycode.CwdOutOfScope, Data: map[string]any{"cwd": raw}}
 		}
 	}
 	return trimmed, nil

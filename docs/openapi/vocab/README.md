@@ -18,7 +18,15 @@ unknown keys; its schema is the reference for every field.
 
 Never hand-edit the generated outputs (`*.generated.yaml`, the Go files under
 `lycaon/pkg/api/`, the generated Den files and event schemas). Hint codes and
-agent ids do not belong here.
+agent ids do not belong here: an enum of policy codes declares `policy_family`
+instead.
+
+## Policy code enums (`policy_family`)
+
+An enum that declares `policy_family: <family>` lists no `values`. The
+generator reads the stock policy registry and emits every code that declares
+the family, sorted, with the policy's `message` as the Go constant's comment.
+The policy units stay the one definition of those codes.
 
 ## One HTTP status per code
 

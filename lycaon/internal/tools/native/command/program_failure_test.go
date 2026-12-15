@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -34,7 +35,7 @@ func TestProgramFailureLoopBlocksFourthIdenticalFailureAndResetsOnSuccess(t *tes
 	testutil.FailErr(t, "remove side effect before blocked retry", os.Remove(filepath.Join(f.Dir, "side.txt")))
 	_, err := f.call(t, t.Context(), failing)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "COMMAND_FAILURE_LOOP" || reject.Data["command"] != failing || reject.Data["count"] != 3 {
+	if reject == nil || reject.Code != policycode.CommandFailureLoop || reject.Data["command"] != failing || reject.Data["count"] != 3 {
 		t.Fatalf("fourth attempt reject = %+v (err=%v)", reject, err)
 	}
 	if _, statErr := os.Stat(filepath.Join(f.Dir, "side.txt")); !os.IsNotExist(statErr) {
@@ -64,7 +65,7 @@ func TestProgramFailureLoopBlocksFourthIdenticalFailureAndResetsOnSuccess(t *tes
 		}
 	}
 	_, err = f.call(t, t.Context(), "false")
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "COMMAND_FAILURE_LOOP" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.CommandFailureLoop {
 		t.Fatalf("expected failure loop after three post-reset failures, got %v", err)
 	}
 }
@@ -127,7 +128,7 @@ func TestProgramFailureLoopAdmitsObservedWorkspaceSourceChange(t *testing.T) {
 	repochange.Advance(f.Dir)
 	_, err := f.call(t, t.Context(), "test -f ready.txt")
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "COMMAND_FAILURE_LOOP" || reject.Data["failure_source_unchanged"] != true {
+	if reject == nil || reject.Code != policycode.CommandFailureLoop || reject.Data["failure_source_unchanged"] != true {
 		t.Fatalf("watcher noise without content change bypassed loop: %+v (err=%v)", reject, err)
 	}
 
@@ -179,7 +180,7 @@ func TestProgramFailureLoopInterruptedProgramDoesNotAdvanceStreak(t *testing.T) 
 		t.Fatalf("expected non-zero status on third completed run: %+v", outcome)
 	}
 	_, err = f.call(t, t.Context(), prog)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "COMMAND_FAILURE_LOOP" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.CommandFailureLoop {
 		t.Fatalf("expected fourth completed attempt to block, got %v", err)
 	}
 }
@@ -207,7 +208,7 @@ func TestCommandToolPropagatesFailureTrackerToProgramRuntime(t *testing.T) {
 		testutil.FailErr(t, "run failing command through CommandTool", runTool(i))
 	}
 	err = runTool(3)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "COMMAND_FAILURE_LOOP" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.CommandFailureLoop {
 		t.Fatalf("expected CommandTool program path to enforce COMMAND_FAILURE_LOOP, got %v", err)
 	}
 }

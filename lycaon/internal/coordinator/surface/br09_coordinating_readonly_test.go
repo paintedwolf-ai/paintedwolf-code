@@ -23,8 +23,8 @@ func TestBR09OverlayAdjudicationHelperAndLimits(t *testing.T) {
 	if surface.IsOverlayAdjudication(surface.SurfaceImplementPark) {
 		t.Fatal("implement_park must not be overlay adjudication")
 	}
-	if got := surface.ExecutionModeFamily(surface.SurfaceImplementOverlayReview); got != surface.ExecutionModeFamilyOrchestrate {
-		t.Fatalf("ExecutionModeFamily(implement_overlay_review) = %q, want %q", got, surface.ExecutionModeFamilyOrchestrate)
+	if got := surfacecatalog.ExecutionMode(surface.SurfaceImplementOverlayReview); got != surfacecatalog.ExecutionModeOrchestrate {
+		t.Fatalf("surfacecatalog.ExecutionMode(implement_overlay_review) = %q, want %q", got, surfacecatalog.ExecutionModeOrchestrate)
 	}
 	lim := settings.SessionLimits{MaxIterations: 10, OverlayPromoteMaxIterations: 25}
 	if got := surface.EffectivePromptLoopIterations(lim, surface.SurfaceImplementOverlayReview); got != 25 {
@@ -220,7 +220,7 @@ func TestBR09DirectWorkReturnsPropertyAndLifecycle(t *testing.T) {
 		},
 		{
 			name:    "declared_orchestrate_workflow_never_returns_direct_writes",
-			runCtx:  api.CoordinatorRunContext{WorkflowID: "wf-1", WorkflowDefaultExecutionMode: surface.ExecutionModeFamilyOrchestrate},
+			runCtx:  api.CoordinatorRunContext{WorkflowID: "wf-1", WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeOrchestrate},
 			sess:    &api.Session{Posture: api.SessionPostureBuild, Mode: api.SessionModeAgent},
 			history: []api.Message{userMsg},
 			state:   surface.ImplementSessionState{WorkersInFlight: 2},
@@ -252,7 +252,7 @@ func TestBR09DirectWorkReturnsPropertyAndLifecycle(t *testing.T) {
 		},
 		{
 			name:    "declared_investigate_workflow_returns_direct_writes",
-			runCtx:  api.CoordinatorRunContext{WorkflowID: "wf-1", WorkflowDefaultExecutionMode: surface.ExecutionModeFamilyInvestigate},
+			runCtx:  api.CoordinatorRunContext{WorkflowID: "wf-1", WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeInvestigate},
 			sess:    &api.Session{Posture: api.SessionPostureBuild, Mode: api.SessionModeAgent},
 			history: []api.Message{userMsg},
 			state:   surface.ImplementSessionState{WorkersInFlight: 1, PendingOverlayIDs: []string{"ov-1"}},

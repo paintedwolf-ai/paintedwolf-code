@@ -19,7 +19,7 @@ func TestMeasureProbeRefusalsRetainObservedSelectorAndCount(t *testing.T) {
 		t.Run(tc.code, func(t *testing.T) {
 			result, err := measuredProbeNodes([]string{"#literal-🚀"}, []probeNode{tc.node})
 			var reject *browserengine.RejectError
-			if !errors.As(err, &reject) || reject.Code != tc.code || len(result) != 0 {
+			if !errors.As(err, &reject) || reject.Code.String() != tc.code || len(result) != 0 {
 				t.Fatalf("probe fabricated geometry or lost refusal: %+v %v", result, err)
 			}
 			if reject.Data["measure_selector"] != "#literal-🚀" {

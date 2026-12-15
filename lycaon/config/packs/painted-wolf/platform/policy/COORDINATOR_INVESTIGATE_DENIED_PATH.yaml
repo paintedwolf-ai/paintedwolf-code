@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "COORDINATOR_INVESTIGATE_DENIED_PATH"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-families: [host_block]
 message: Coordinator write denied on investigate surface
 what: Coordinator {{ tool }} on {{ paintedwolf.path }} is outside investigate write scope.
 cause: Path is in a denied class — VCS metadata or dependency trees.

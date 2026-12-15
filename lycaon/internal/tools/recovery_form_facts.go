@@ -16,11 +16,9 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 	cmdLoaderOnly := cmdLoadable && !hasCmdSchema
 
 	put := func(bare string, compute func() any) {
-		gc.RegisterProvider("paintedwolf."+bare, func(target *oar.GuardContext) error {
-			if target.ObservationData == nil {
-				target.ObservationData = map[string]any{}
-			}
-			target.ObservationData[bare] = compute()
+		published := "paintedwolf." + bare
+		gc.RegisterProvider(published, func(target *oar.GuardContext) error {
+			target.RecoveryFacts().Publish(published, compute())
 			return nil
 		})
 	}

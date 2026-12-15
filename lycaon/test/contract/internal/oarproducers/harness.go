@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,9 +17,11 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -29,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -234,7 +238,11 @@ func NewHarness(eff *extpacks.EffectiveCatalog, schemas *toolschema.Config, engi
 		return nil, fmt.Errorf("install OAR engine declaration: %w", err)
 	}
 	declPath := filepath.Join(moduleRoot, "config", "packs", "painted-wolf", "platform", "host", "anchors", "oar-profile.yaml")
-	decl, err := oar.LoadEngineDeclaration(declPath)
+	raw, err := os.ReadFile(declPath) // #nosec G304 — contract test path under module root.
+	if err != nil {
+		return nil, fmt.Errorf("read OAR engine declaration: %w", err)
+	}
+	decl, err := oar.ParseEngineDeclaration(raw)
 	if err != nil {
 		return nil, fmt.Errorf("load OAR engine declaration: %w", err)
 	}
@@ -438,7 +446,7 @@ func selectCellsForRejectedRule(rule *oar.Rule, rIdx int, cells []AuthCell) []Au
 		}
 		facts := cell.Auth.Reader.Facts()
 		surfPart, profPart := "", ""
-		if refs["paintedwolf.surface"] {
+		if dependsOnSurface(refs) {
 			surfPart = cell.SurfaceID
 		}
 		if refs["paintedwolf.tool_profile"] {
@@ -509,9 +517,8 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 	slices.Sort(sortedNeg)
 	for _, t := range sortedNeg {
 		cctx := negCell.Context(ctx, "neg-rej-"+t)
-		_ = h.BlockPlane.RejectObservation(cctx, t, "coordinator", nil, &toolrejection.ToolReject{
-			Code: "UNMATCHED_NEGATIVE_WITNESS_CODE",
-		})
+		// A reject that carries no code matches no code-selected rule.
+		_ = h.BlockPlane.RejectObservation(cctx, t, "coordinator", nil, &toolrejection.ToolReject{})
 		h.EvalCount++
 	}
 
@@ -559,8 +566,10 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 				}
 				_ = h.takeAdvisories()
 				h.resetExercisedEdges()
+				// The harness compiles the stock catalog, so the code a rule keys on is a stock code.
+				code, _ := policycode.Resolve(codes[0])
 				rErr := RejectObservation(cctx, h.BlockPlane, invokedTool, cell.ProfileID, sessID, args, &toolrejection.ToolReject{
-					Code: codes[0],
+					Code: code,
 					Data: data,
 				})
 				h.EvalCount++
@@ -573,8 +582,54 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 		}
 	}
 
+	if err := h.observeFindingBreaker(ctx, cells, &outcomes); err != nil {
+		return nil, err
+	}
 	outcomes = append(outcomes, h.runDoomLoopRejectedProducers(ctx, cells)...)
 	return outcomes, nil
+}
+
+// A diagnostic sample cannot stand in for a finding breaker's state. Use
+// the real audit and the same frozen request for all points in the sequence.
+func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, outcomes *[]FiredOutcome) error {
+	for _, cell := range cells {
+		if cell.Role != RecipientWorker || !slices.Contains(cell.Auth.Offered, "record_finding") || !slices.Contains(cell.Auth.Offered, "recall") {
+			continue
+		}
+		service := toolhost.GroundingService{
+			State:  grounding.NewStateStore(),
+			Ledger: evidenceStoreStub{},
+			Config: grounding.GroundingConfig{
+				Write: grounding.GroundingModeConfig{Mode: "block"},
+				CircuitBreaker: grounding.CircuitBreakerConfig{
+					MaxUngroundedWarnings:    2,
+					MaxConsecutiveUngrounded: 2,
+					EscalateMode:             "block",
+				},
+			},
+		}
+		const session = "finding-breaker"
+		h.bindSession(session, cell)
+		cctx := cell.Context(ctx, session)
+		tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: session}}
+		for attempt := 1; attempt <= 3; attempt++ {
+			auditErr := service.AuditFinding(cctx, "", "grep#99", tc)
+			tr := toolrejection.AsToolReject(auditErr)
+			if tr == nil {
+				return fmt.Errorf("finding audit attempt %d: expected tool rejection, got %w", attempt, auditErr)
+			}
+			h.resetExercisedEdges()
+			err := RejectObservation(cctx, h.BlockPlane, "record_finding", cell.ProfileID, session, map[string]any{"ref": "grep#99"}, tr)
+			h.EvalCount++
+			ref, ok := guidance.RefusalFromError(err)
+			if !ok || ref == nil {
+				return fmt.Errorf("finding audit attempt %d: expected refusal, got %w", attempt, err)
+			}
+			h.recordRefusal(outcomes, oar.AnchorToolRejected, fmt.Sprintf("finding-breaker/%d", attempt), cell, ref, true)
+		}
+		return nil
+	}
+	return nil
 }
 
 type rejectVariant struct {

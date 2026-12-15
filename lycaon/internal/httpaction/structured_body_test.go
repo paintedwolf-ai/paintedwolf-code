@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -39,7 +40,7 @@ func TestPerformSerializesStructuredBodiesAndPreservesPreparedBytes(t *testing.T
 			testutil.FailErr(t, "send prepared body", err)
 			if tc.prepared == nil {
 				_, err = Perform(t.Context(), Deps{}, args, sessionContext(t.TempDir(), "conflict"), ExchangeOptions{PreparedBody: []byte{}})
-				if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+				if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ToolArgsInvalid {
 					t.Fatal("combined prepared and structured body was not refused")
 				}
 			}

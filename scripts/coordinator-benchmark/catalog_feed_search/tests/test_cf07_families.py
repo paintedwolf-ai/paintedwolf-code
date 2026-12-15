@@ -298,7 +298,7 @@ class TestCF07G01Controls(unittest.TestCase):
                     writes.append({"path": "moving/during_probe.txt"})
                     return _make_call(stdout="\n".join(sorted(files)), fresh=False, declared_gaps=("stale_inventory",))
                 if command.startswith("find "):
-                    return _make_call(outcome="rejected", rejection_code="SURVEY_INVENTORY_WARMING")
+                    return _make_call(stdout="\n".join(sorted(cf07_g01._walk_visible_files(root, None))))
                 if command.startswith("rg "):
                     return _make_call(stdout="" if project_id == "moving_repo" else "pkg_00/file_000.txt:1:alpha")
                 if command.startswith("wc "):
@@ -330,15 +330,18 @@ class TestCF07G01Controls(unittest.TestCase):
         self.assertFalse(incident["routes"]["grep"]["observed_warming_state"])
         self.assertTrue(all(edge["evaluation"]["verdict"] == "PASS" for edge in report["edges"]))
 
-    def test_g01_cold_warming_flags_f_cf01_01_when_code_absent(self) -> None:
+    def test_g01_cold_call_answers_from_the_live_tree(self) -> None:
+        ref = {"pkg/a.txt"}
         call = _make_call(outcome="completed", stdout="pkg/a.txt\n")
-        ev = evaluate_g01_observation("find", call, cold_no_complete_gen=True, tree_mutated_during_call=False)
-        self.assertEqual(ev["verdict"], "DEFECT")
-        self.assertIn("F-CF01-01", str(ev["reason"]))
+        ev = evaluate_g01_observation(
+            "find", call, cold_no_complete_gen=True, tree_mutated_during_call=False, ref_files_before=ref, ref_files_after=ref,
+        )
+        self.assertEqual(ev["verdict"], "PASS")
+        self.assertTrue(ev["cold_no_complete_gen"])
 
-        refused = _make_call(outcome="rejected", rejection_code="SURVEY_INVENTORY_WARMING")
+        refused = _make_call(outcome="rejected", rejection_code="SURVEY_GLOB_INVALID")
         ev2 = evaluate_g01_observation("find", refused, cold_no_complete_gen=True, tree_mutated_during_call=False)
-        self.assertEqual(ev2["verdict"], "PASS")
+        self.assertEqual(ev2["verdict"], "DEFECT")
 
     def test_g01_flags_wrong_answer_and_wrong_freshness(self) -> None:
         # Wrong answer: hallucinated extra file not in reference window -> DEFECT

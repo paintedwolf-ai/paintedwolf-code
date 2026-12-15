@@ -8,6 +8,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -134,7 +135,7 @@ func TestValidationRejectionsAndRestrictedEvidence(t *testing.T) {
 		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-1"}}},
 	})
 	var valErr *ValidationError
-	if !errors.As(err, &valErr) || valErr.Code != "WATCH_REPEAT_UNSUPPORTED" {
+	if !errors.As(err, &valErr) || valErr.Code != policycode.WatchRepeatUnsupported {
 		t.Fatalf("expected WATCH_REPEAT_UNSUPPORTED, got %v", err)
 	}
 
@@ -144,7 +145,7 @@ func TestValidationRejectionsAndRestrictedEvidence(t *testing.T) {
 		ExpiresAt:  clock.Now().Add(10 * time.Second),
 		Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"cmd-1"}}},
 	})
-	if !errors.As(err, &valErr) || valErr.Code != "WATCH_EXPIRY_INVALID" {
+	if !errors.As(err, &valErr) || valErr.Code != policycode.WatchExpiryInvalid {
 		t.Fatalf("expected WATCH_EXPIRY_INVALID, got %v", err)
 	}
 
@@ -155,7 +156,7 @@ func TestValidationRejectionsAndRestrictedEvidence(t *testing.T) {
 		Delivery:   DeliveryWake,
 		Conditions: []awaitstore.Condition{{Kind: "port_ready", Port: 3000}},
 	})
-	if !errors.As(err, &valErr) || valErr.Code != "WATCH_WAKE_NOT_ALLOWED" {
+	if !errors.As(err, &valErr) || valErr.Code != policycode.WatchWakeNotAllowed {
 		t.Fatalf("expected WATCH_WAKE_NOT_ALLOWED, got %v", err)
 	}
 

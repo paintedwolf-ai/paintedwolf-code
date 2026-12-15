@@ -146,36 +146,64 @@ const (
 	CapabilityHostExecution
 )
 
-// capabilityRequestFieldTable defines the ordered request keys and their owners.
-var capabilityRequestFieldTable = [...]struct {
-	field      string
-	capability Capability
-}{
-	{"host_resources", CapabilityHostResource},
-	{"socket_paths", CapabilitySocket},
-	{"process_control", CapabilityProcessControl},
-	{"credential_store", CapabilityCredentialStore},
-	{"host_execution", CapabilityHostExecution},
-	{"direct_ip", CapabilityDirectIP},
-	{"local_listen", CapabilityLocalListen},
-	{"loopback_connect", CapabilityLoopbackConnect},
-	{"write_root", CapabilityWriteRoot},
-	{"read_path", CapabilityReadPath},
+// CapabilityRequestParser parses capability_request field values. Refusal is
+// the caller's refusal type: a parse step returns nil when it recorded its
+// field's capability, or the refusal. Every field table entry names its method,
+// so a field cannot be declared without a parse step.
+type CapabilityRequestParser[Refusal any] interface {
+	HostResources(raw any) Refusal
+	SocketPaths(raw any) Refusal
+	ProcessControl(raw any) Refusal
+	CredentialStore(raw any) Refusal
+	HostExecution(raw any) Refusal
+	DirectIP(raw any) Refusal
+	LocalListen(raw any) Refusal
+	LoopbackConnect(raw any) Refusal
+	WriteRoot(raw any) Refusal
+	ReadPath(raw any) Refusal
 }
+
+// CapabilityRequestField is one capability_request key, the capability it
+// requests and its parse step.
+type CapabilityRequestField[Refusal any] struct {
+	Field      string
+	Capability Capability
+	Parse      func(CapabilityRequestParser[Refusal], any) Refusal
+}
+
+// CapabilityRequestFieldTable defines the ordered capability_request keys;
+// every other list of request fields derives from it.
+func CapabilityRequestFieldTable[Refusal any]() []CapabilityRequestField[Refusal] {
+	return []CapabilityRequestField[Refusal]{
+		{"host_resources", CapabilityHostResource, CapabilityRequestParser[Refusal].HostResources},
+		{"socket_paths", CapabilitySocket, CapabilityRequestParser[Refusal].SocketPaths},
+		{"process_control", CapabilityProcessControl, CapabilityRequestParser[Refusal].ProcessControl},
+		{"credential_store", CapabilityCredentialStore, CapabilityRequestParser[Refusal].CredentialStore},
+		{"host_execution", CapabilityHostExecution, CapabilityRequestParser[Refusal].HostExecution},
+		{"direct_ip", CapabilityDirectIP, CapabilityRequestParser[Refusal].DirectIP},
+		{"local_listen", CapabilityLocalListen, CapabilityRequestParser[Refusal].LocalListen},
+		{"loopback_connect", CapabilityLoopbackConnect, CapabilityRequestParser[Refusal].LoopbackConnect},
+		{"write_root", CapabilityWriteRoot, CapabilityRequestParser[Refusal].WriteRoot},
+		{"read_path", CapabilityReadPath, CapabilityRequestParser[Refusal].ReadPath},
+	}
+}
+
+// capabilityRequestFieldIndex serves name and capability lookups.
+var capabilityRequestFieldIndex = CapabilityRequestFieldTable[any]()
 
 // CapabilityRequestFields returns the structured capability_request keys.
 func CapabilityRequestFields() []string {
-	fields := make([]string, 0, len(capabilityRequestFieldTable))
-	for _, entry := range capabilityRequestFieldTable {
-		fields = append(fields, entry.field)
+	fields := make([]string, 0, len(capabilityRequestFieldIndex))
+	for _, entry := range capabilityRequestFieldIndex {
+		fields = append(fields, entry.Field)
 	}
 	return fields
 }
 
 // IsCapabilityRequestField reports whether name is a capability_request key.
 func IsCapabilityRequestField(name string) bool {
-	for _, entry := range capabilityRequestFieldTable {
-		if entry.field == name {
+	for _, entry := range capabilityRequestFieldIndex {
+		if entry.Field == name {
 			return true
 		}
 	}
@@ -254,9 +282,9 @@ func (c Contract) Supports(capability Capability) bool {
 // CapabilityRequestFields returns only the request fields this execution contract supports.
 func (c Contract) CapabilityRequestFields() []string {
 	var fields []string
-	for _, entry := range capabilityRequestFieldTable {
-		if c.Supports(entry.capability) {
-			fields = append(fields, entry.field)
+	for _, entry := range capabilityRequestFieldIndex {
+		if c.Supports(entry.Capability) {
+			fields = append(fields, entry.Field)
 		}
 	}
 	return fields

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -86,11 +87,11 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		if !errors.As(err, &reject) || reject == nil {
 			t.Fatalf("%s: expected *toolrejection.ToolReject, got %v", name, err)
 		}
-		if reject.Code != wantCode {
+		if reject.Code.String() != wantCode {
 			t.Fatalf("%s: reject code = %q, want %q", name, reject.Code, wantCode)
 		}
 		witnesses = append(witnesses, rejectinventory.Witness{
-			Code:     reject.Code,
+			Code:     reject.Code.String(),
 			Decision: decision,
 		})
 	}
@@ -125,7 +126,7 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"terminal_send package execution requires fresh boundary",
 		err,
-		isolation.CodeRemotePackageRequiresFreshBoundary,
+		policycode.RemotePackageExecutionRequiresFreshBoundary.String(),
 		"(*github.com/lycaon/lycaon/internal/packageexec.Service).ClassifyTerminalInput",
 	)
 
@@ -139,7 +140,7 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"package execution refuses widening with socks_proxy",
 		err,
-		isolation.CodeRemotePackageCapabilityDenied,
+		policycode.RemotePackageExecutionCapabilityDenied.String(),
 		"field github.com/lycaon/lycaon/internal/tools.InvocationFiles.PackageExecution",
 	)
 
@@ -156,7 +157,7 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"local_listen without approval gate",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.Capabilities.localListenGate",
 	)
 
@@ -172,7 +173,7 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"local_listen denied by user",
 		err,
-		isolation.CodeLocalListenDenied,
+		policycode.SandboxLocalListenDenied.String(),
 		"field github.com/lycaon/lycaon/internal/tools.LocalListenResult.Denied",
 	)
 
@@ -185,7 +186,7 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"local_listen unauthorized/expired",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/tools.LocalListenResult.Authorized",
 	)
 
@@ -202,7 +203,7 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"loopback_connect without approval gate",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.Capabilities.loopbackConnectGate",
 	)
 
@@ -218,7 +219,7 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"loopback_connect denied by user",
 		err,
-		isolation.CodeLoopbackConnectDenied,
+		policycode.SandboxLoopbackConnectDenied.String(),
 		"field github.com/lycaon/lycaon/internal/tools.LoopbackConnectResult.Denied",
 	)
 
@@ -231,7 +232,7 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"loopback_connect unauthorized/expired",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/tools.LoopbackConnectResult.Authorized",
 	)
 
@@ -255,7 +256,7 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"combined local_network denied by user",
 		err,
-		isolation.CodeLocalNetworkDenied,
+		policycode.SandboxLocalNetworkDenied.String(),
 		"field github.com/lycaon/lycaon/internal/tools.LocalNetworkResult.Denied",
 	)
 
@@ -268,7 +269,7 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"combined local_network unauthorized/expired",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/tools.LocalNetworkResult.Authorized",
 	)
 
@@ -316,13 +317,13 @@ func TestBatch5EffectAndLocalNetworkRefusalWitnessGateDetectsUnwitnessedSite(t *
 	}{
 		{
 			name:     "drop package_execution_boundary ClassifyTerminalInput witness",
-			code:     isolation.CodeRemotePackageRequiresFreshBoundary,
+			code:     policycode.RemotePackageExecutionRequiresFreshBoundary.String(),
 			decision: "(*github.com/lycaon/lycaon/internal/packageexec.Service).ClassifyTerminalInput",
 			wantFile: "internal/toolexecution/package_execution_boundary.go",
 		},
 		{
 			name:     "drop local_network_capability Denied witness",
-			code:     isolation.CodeLocalNetworkDenied,
+			code:     policycode.SandboxLocalNetworkDenied.String(),
 			decision: "field github.com/lycaon/lycaon/internal/tools.LocalNetworkResult.Denied",
 			wantFile: "internal/toolexecution/local_network_capability.go",
 		},

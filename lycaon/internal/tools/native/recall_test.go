@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/search"
@@ -77,13 +78,18 @@ func TestRecallHistoryAndCoordinateReject(t *testing.T) {
 		"history": map[string]any{"through_ord": 0},
 	}, tctx)
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != recallHistoryInvalid {
-		t.Fatalf("expected %s, got %v", recallHistoryInvalid, err)
+	if !errors.As(err, &rej) || rej.Code != policycode.RecallHistoryInvalid {
+		t.Fatalf("expected %s, got %v", policycode.RecallHistoryInvalid, err)
 	}
 
 	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{}, tctx)
-	if !errors.As(err, &rej) || rej.Code != recallQueryInvalid {
-		t.Fatalf("expected %s, got %v", recallQueryInvalid, err)
+	if !errors.As(err, &rej) || rej.Code != policycode.RecallQueryInvalid {
+		t.Fatalf("expected %s, got %v", policycode.RecallQueryInvalid, err)
+	}
+
+	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{"query": "needle", "widen": "galaxy"}, tctx)
+	if !errors.As(err, &rej) || rej.Code != policycode.RecallScopeNotPermitted {
+		t.Fatalf("expected %s, got %v", policycode.RecallScopeNotPermitted, err)
 	}
 }
 

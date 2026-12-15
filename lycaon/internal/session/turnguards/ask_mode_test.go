@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -79,7 +80,7 @@ func TestBeforeToolChecksWorkerScopeInAskMode(t *testing.T) {
 			_, skipped, err := svc.BeforeTool(t.Context(), sess, nil, tc.tool, tc.args)
 			if tc.reject {
 				refusal, ok := guidance.RefusalFromError(err)
-				if skipped || !ok || refusal.Code() != tools.AskModeActiveCode {
+				if skipped || !ok || refusal.Code().String() != policycode.SessionAskModeActive.String() {
 					t.Fatalf("worker call skipped = %v, error = %v, want Ask refusal", skipped, err)
 				}
 			} else if skipped || !errors.Is(err, tc.wantErr) {

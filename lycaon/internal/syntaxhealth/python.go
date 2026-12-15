@@ -1,6 +1,7 @@
 package syntaxhealth
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/odvcencio/gotreesitter"
@@ -92,4 +93,26 @@ func pythonUnescapedLineBreak(text string) bool {
 		}
 	}
 	return false
+}
+
+// PythonIndentLines reports the leading whitespace of each diagnosed Python line.
+// Quoting makes tabs and spaces distinguishable in the rendered policy feedback.
+func (r Report) PythonIndentLines(source string) []string {
+	if r.Language != "python" || len(r.Diagnostics) == 0 {
+		return nil
+	}
+	lines := strings.Split(source, "\n")
+	seen := make(map[int]bool)
+	var out []string
+	for _, d := range r.Diagnostics {
+		if d.Row < 1 || d.Row > len(lines) || seen[d.Row] {
+			continue
+		}
+		seen[d.Row] = true
+		line := lines[d.Row-1]
+		width := len(line) - len(strings.TrimLeft(line, " \t\f"))
+		preview := line[:min(width, syntaxSnippetMaxLen)]
+		out = append(out, fmt.Sprintf("line %d (%d leading bytes): %q", d.Row, width, preview))
+	}
+	return out
 }

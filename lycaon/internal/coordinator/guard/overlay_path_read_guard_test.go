@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,11 +20,11 @@ func TestObserveCoordinatorWorkerBranchPathBlocksSandboxPath(t *testing.T) {
 		map[string]any{"path": testSandboxReadPath},
 		gc)
 
-	if !observeHasCode(t, gc, guard.CoordinatorOverlayPathReadForbiddenCode) {
-		t.Fatalf("want %s in %v", guard.CoordinatorOverlayPathReadForbiddenCode, gc.Invocation.ArgValidationErrors)
+	if !observeHasCode(t, gc, policycode.CoordinatorOverlayPathReadForbidden.String()) {
+		t.Fatalf("want %s in %v", policycode.CoordinatorOverlayPathReadForbidden, gc.Invocation.ArgValidationErrors)
 	}
-	if gc.RejectData[guard.CoordinatorOverlayPathReadForbiddenCode]["path"] != "shellsim/builtins.py" {
-		t.Fatalf("reject path = %#v want repo-relative", gc.RejectData[guard.CoordinatorOverlayPathReadForbiddenCode])
+	if gc.RejectData[policycode.CoordinatorOverlayPathReadForbidden.String()]["path"] != "shellsim/builtins.py" {
+		t.Fatalf("reject path = %#v want repo-relative", gc.RejectData[policycode.CoordinatorOverlayPathReadForbidden.String()])
 	}
 	if !gc.Workers.PathIsWorkerBranch {
 		t.Fatal("path_is_worker_branch fact is unset")
@@ -38,11 +39,11 @@ func TestObserveCoordinatorWorkerBranchPathBlocksCommandCwd(t *testing.T) {
 		"command",
 		map[string]any{"cwd": "/Users/me/.config/paintedwolf/worker-branches/deadbeef/job-a"},
 		gc)
-	if !observeHasCode(t, gc, guard.CoordinatorOverlayPathReadForbiddenCode) {
-		t.Fatalf("want %s for command cwd", guard.CoordinatorOverlayPathReadForbiddenCode)
+	if !observeHasCode(t, gc, policycode.CoordinatorOverlayPathReadForbidden.String()) {
+		t.Fatalf("want %s for command cwd", policycode.CoordinatorOverlayPathReadForbidden)
 	}
-	if gc.RejectData[guard.CoordinatorOverlayPathReadForbiddenCode]["path"] != "." {
-		t.Fatalf("reject path = %#v want '.'", gc.RejectData[guard.CoordinatorOverlayPathReadForbiddenCode])
+	if gc.RejectData[policycode.CoordinatorOverlayPathReadForbidden.String()]["path"] != "." {
+		t.Fatalf("reject path = %#v want '.'", gc.RejectData[policycode.CoordinatorOverlayPathReadForbidden.String()])
 	}
 }
 
@@ -54,8 +55,8 @@ func TestObserveCoordinatorWorkerBranchPathBlocksReplaceLines(t *testing.T) {
 		"replace_lines",
 		map[string]any{"path": testSandboxReadPath},
 		gc)
-	if !observeHasCode(t, gc, guard.CoordinatorOverlayPathReadForbiddenCode) {
-		t.Fatalf("want %s for replace_lines", guard.CoordinatorOverlayPathReadForbiddenCode)
+	if !observeHasCode(t, gc, policycode.CoordinatorOverlayPathReadForbidden.String()) {
+		t.Fatalf("want %s for replace_lines", policycode.CoordinatorOverlayPathReadForbidden)
 	}
 }
 
@@ -68,7 +69,7 @@ func TestObserveCoordinatorWorkerBranchPathAllowsPrimaryPath(t *testing.T) {
 		map[string]any{"path": "shellsim/builtins.py"},
 		gc)
 
-	if observeHasCode(t, gc, guard.CoordinatorOverlayPathReadForbiddenCode) {
+	if observeHasCode(t, gc, policycode.CoordinatorOverlayPathReadForbidden.String()) {
 		t.Fatal("primary read should pass")
 	}
 }
@@ -82,7 +83,7 @@ func TestObserveCoordinatorWorkerBranchPathSkipsWorkerChild(t *testing.T) {
 		map[string]any{"path": testSandboxReadPath},
 		gc)
 
-	if observeHasCode(t, gc, guard.CoordinatorOverlayPathReadForbiddenCode) {
+	if observeHasCode(t, gc, policycode.CoordinatorOverlayPathReadForbidden.String()) {
 		t.Fatal("worker child should pass")
 	}
 }
@@ -96,7 +97,7 @@ func TestObserveCoordinatorWorkerBranchPathChecksEveryCandidate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			gc := oar.NewGuardContext()
 			guard.ObserveCoordinatorWorkerBranchPath(&api.Session{ID: "parent", AgentType: "coordinator"}, "read", args, gc)
-			if !gc.Workers.PathIsWorkerBranch || gc.RejectData[guard.CoordinatorOverlayPathReadForbiddenCode]["path"] != "shellsim/builtins.py" {
+			if !gc.Workers.PathIsWorkerBranch || gc.RejectData[policycode.CoordinatorOverlayPathReadForbidden.String()]["path"] != "shellsim/builtins.py" {
 				t.Fatalf("worker path hidden by earlier primary path: %+v", gc.RejectData)
 			}
 		})

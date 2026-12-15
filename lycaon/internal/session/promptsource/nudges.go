@@ -52,7 +52,7 @@ func (m *Nudges) Build() promptloop.NudgesDeps {
 			return m.Policy.FormatDoomLoopReject(ctx, sessionID, tool, args, count, repeatedCode)
 		},
 		EscalateRepeatedCode: func(ctx context.Context, sessionID, tool string, original *guidance.Refusal) *guidance.Refusal {
-			total := m.Policy.CodeRejectResponses(sessionID, tool, original.Code())
+			total := m.Policy.CodeRejectResponses(sessionID, tool, original.Code().String())
 			if total < loopguard.DoomLoopMaxCodeRepeats {
 				return nil
 			}

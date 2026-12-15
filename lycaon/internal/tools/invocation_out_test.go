@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -89,7 +90,7 @@ func filledOut(t *testing.T) *tools.ToolInvocationOut {
 	}
 	out.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{sourceTarget("a.go")}}
 	out.SourceDeliveries = []tools.SourceDeliveryTag{{Handle: "delivery-1"}}
-	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback("STAGE_NOTE", nil, nil)
+	out.Facts = guidance.ToolResultFacts{ProviderErrorCode: "provider"}.WithFeedback(policycode.ToolOutputTruncated, nil, nil)
 	out.Facts.Confine.Applied = true
 	return out
 }
@@ -226,7 +227,7 @@ func TestConcurrentMergeWriteAndTakeLoseNothing(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			program.WithLock(func(out *tools.ToolInvocationOut) {
-				out.Facts = out.Facts.WithFeedback(fmt.Sprintf("NOTE_%d", i), nil, nil)
+				out.Facts = out.Facts.WithFeedback(policycode.ToolOutputTruncated, map[string]any{"stage": i}, nil)
 			})
 			program.AddSourceDelivery(tools.SourceDeliveryTag{Handle: fmt.Sprintf("delivery-%d", i)})
 		}()
