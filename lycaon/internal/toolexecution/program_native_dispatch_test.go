@@ -513,6 +513,7 @@ func TestNativeOwnerFailuresSettleWithTheirOwnResultOrACode(t *testing.T) {
 		{"confinement", fmt.Errorf("document core confinement: %w", confine.RequireApplied(false)), failed, toolrejection.ConfinementUnavailableCode, toolrejection.ConfinementUnavailableCode},
 		{"typed refusal", typed, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: typed.Code, EffectCertainty: toolcontract.NoEffect}, typed.Code, typed.Code},
 		{"domain failure", domainOwnerFailure{domain}, domain, "", ""},
+		{"consumer closed", fmt.Errorf("write stdout: %w", commandprogram.ErrConsumerClosed), toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectAttempted}, "", ""},
 		{"interrupted", context.Canceled, toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, "", ""},
 	}
 	for _, operation := range []struct {
