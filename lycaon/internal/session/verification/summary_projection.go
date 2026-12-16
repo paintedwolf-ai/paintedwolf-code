@@ -38,10 +38,13 @@ type SummaryInput struct {
 	ConfiguredVerifyCommand string
 	CurrentRevision         string
 	CurrentRootDigest       string
-	IntentBoundary          time.Time
-	CurrentTurnID           string
-	Screen                  func(string) string
-	Freshness               func(checkID string) (stale bool, reason string)
+	// SourceUnread means live source was not read, so observed invalidations
+	// also apply to unknown matches.
+	SourceUnread   bool
+	IntentBoundary time.Time
+	CurrentTurnID  string
+	Screen         func(string) string
+	Freshness      func(checkID string) (stale bool, reason string)
 }
 
 type summaryCandidate struct {
@@ -218,6 +221,17 @@ func selectBoundedAttempts(objectives []progress.Row, candidates []summaryCandid
 
 // VerificationSummary builds the host-authored verification summary for a session.
 func (m *Service) VerificationSummary(ctx context.Context, sess *api.Session, history []api.Message) *api.CompletionReportVerificationSummary {
+	return m.verificationSummary(ctx, sess, history, m.Revision)
+}
+
+// AssemblyVerificationSummary preserves recorded verdicts and observed
+// invalidations without reading live source. A published manifest alone cannot
+// exclude pending watcher delivery.
+func (m *Service) AssemblyVerificationSummary(ctx context.Context, sess *api.Session, history []api.Message) *api.CompletionReportVerificationSummary {
+	return m.verificationSummary(ctx, sess, history, nil)
+}
+
+func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, history []api.Message, readRevision func(context.Context, string) (string, string)) *api.CompletionReportVerificationSummary {
 	if m == nil || sess == nil {
 		return nil
 	}
@@ -261,7 +275,10 @@ func (m *Service) VerificationSummary(ctx context.Context, sess *api.Session, hi
 	if m.verifyConfig != nil && m.workspace != nil {
 		configured = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(m.workspace.SettingsPath(ctx, sess)))
 	}
-	rev, rootDigest := m.Revision(ctx, m.SourceEvidenceRoot(ctx, sess))
+	var rev, rootDigest string
+	if readRevision != nil {
+		rev, rootDigest = readRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
+	}
 	currentTurnID := ""
 	if msg, ok := api.LastUserIntentMessage(history); ok {
 		currentTurnID = msg.ID
@@ -286,6 +303,7 @@ func (m *Service) VerificationSummary(ctx context.Context, sess *api.Session, hi
 		ConfiguredVerifyCommand: configured,
 		CurrentRevision:         rev,
 		CurrentRootDigest:       rootDigest,
+		SourceUnread:            readRevision == nil,
 		IntentBoundary:          boundaryTime(history),
 		CurrentTurnID:           currentTurnID,
 		Screen:                  screen,

@@ -38,8 +38,18 @@ func (w *fseventsPlatformWatcher) drainStream(stream *fsevents.EventStream) bool
 }
 
 func (w *fseventsPlatformWatcher) enqueueBatch(batch []fsevents.Event) {
+	sawResync := false
 	for _, event := range batch {
-		if translated := w.translate(event); translated.resync || translated.event.Op != 0 {
+		// Loss applies to the whole stream. Queue one invalidation at the
+		// first loss in the batch.
+		if event.Flags&(fsevents.MustScanSubDirs|fsevents.KernelDropped|fsevents.UserDropped|fsevents.EventIDsWrapped|fsevents.RootChanged) != 0 {
+			if !sawResync {
+				w.enqueue(fseventsDelivery{resync: true})
+				sawResync = true
+			}
+			continue
+		}
+		if translated := w.translate(event); translated.event.Op != 0 {
 			w.enqueue(translated)
 		}
 	}

@@ -2345,7 +2345,8 @@
           "internal/fseffect/ownership_windows_test.go:TestWindowsOwnershipIsAnExplicitUnavailableCapability",
           "internal/fseffect/remove_link_windows_test.go:TestWindowsConditionalLinkRemoveMatchesReadlinkAndPreservesStaleReplacement",
           "internal/pagedview/storage_windows_test.go:TestStorageFullWindowsErrors",
-          "internal/confine/package_cache_roots_windows_test.go:TestStandardCacheDataRootsWindows"
+          "internal/confine/package_cache_roots_windows_test.go:TestStandardCacheDataRootsWindows",
+          "internal/app/sessions/credential_index_anchor_windows_test.go:TestCredentialWindowsPinnedRootAnchorAllowsRenameAndDetectsReplacement"
         ],
         "rust": [
           "lycaon-den/src-tauri/src/protected_launch/none.rs:non_unix_targets_are_never_protected",

@@ -934,7 +934,7 @@ describe("workflow-spans", () => {
 
     observeCommandActivity({
       session_id: "s-plain", tool_call_id: "call-plain", tool_name: "command",
-      activity_id: "approval", kind: "running_tool", status: "active", started_at: "t",
+      activity_id: "approval", kind: "running_tool", status: "active", role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "t",
       progress: {
         phase: "executing", files_searched: 0, files_skipped: 0, matches: 0,
         command_program: {

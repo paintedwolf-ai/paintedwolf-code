@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -138,12 +139,14 @@ func (p *secretScreenedProvider) currentPolicyRevision(ctx context.Context, proj
 
 func (p *secretScreenedProvider) screenOnce(ctx context.Context, baseReq modelcall.CompletionRequest, reprepared bool) (modelcall.CompletionRequest, screenBasis, error) {
 	started := time.Now()
+	ctx, span := observability.BeginBlockingPhase(ctx, observability.PhaseOutboundScreen, observability.PhaseOwner{}, nil, "reprepared", reprepared)
 	dest := p.currentDestination()
 	prepared := baseReq
 	if reprepared && p.registry != nil {
 		var err error
 		prepared, err = (&thinkingPolicyProvider{Provider: p.inner, registry: p.registry}).prepare(ctx, cloneCompletionRequest(baseReq), nil)
 		if err != nil {
+			span.End(err)
 			lifecycleFromContext(ctx).record(ctx, "screened", "screen_ms", time.Since(started).Milliseconds(), "failed", true)
 			return modelcall.CompletionRequest{}, screenBasis{}, err
 		}
@@ -160,6 +163,10 @@ func (p *secretScreenedProvider) screenOnce(ctx context.Context, baseReq modelca
 	} else {
 		screened, err = p.screen.Screen(ctx, dest, prepared)
 	}
+	if err == nil && ctx.Err() != nil {
+		err = context.Cause(ctx)
+	}
+	span.End(err)
 	lifecycleFromContext(ctx).record(ctx, "screened", "screen_ms", time.Since(started).Milliseconds(), "failed", err != nil)
 	return screened, basis, err
 }
@@ -384,9 +391,11 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 	}
 
 	queueStart := time.Now()
+	admitCtx, admitSpan := observability.BeginBlockingPhase(waitCtx, observability.PhaseDispatchAdmission, observability.PhaseOwner{}, nil, "foreground", adm.foreground)
 	release, waited, rescreened, admitErr := adm.plane.lanes.admitWithRevalidate(
-		waitCtx, adm.capacityKey, adm.singleFlight, laneRequest{foreground: adm.foreground, preempt: preemptCancel, waitForIdle: adm.preemptable && adm.class != UtilityClassOverlay}, checkFresh, rescreen,
+		admitCtx, adm.capacityKey, adm.singleFlight, laneRequest{foreground: adm.foreground, preempt: preemptCancel, waitForIdle: adm.preemptable && adm.class != UtilityClassOverlay}, checkFresh, rescreen,
 	)
+	admitSpan.End(admitErr, "contended", waited, "rescreened", rescreened)
 	if admitErr != nil {
 		if rawCancel != nil {
 			rawCancel()
@@ -413,6 +422,10 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 	lease.rawCancel = rawCancel
 	lease.preemptCancel = preemptCancel
 	lease.laneRelease = release
+	if err := admittedCtx.Err(); err != nil {
+		lease.Release()
+		return nil, nil, nil, context.Cause(admittedCtx)
+	}
 	return providerretry.WithDispatchLease(admittedCtx, lease), lease, adm, nil
 }
 

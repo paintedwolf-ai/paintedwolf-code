@@ -1,7 +1,83 @@
+import type { ActivityEvent } from "../api/types.ts";
 import { observeCommandActivity, clearCommandActivities } from "../chat/tool/command-activity-live.ts";
 import type { StoreSetter } from "solid-js";
 import type { LLMCallEvent } from "../api/types.ts";
 import type { AppState, AppStoreActions, LlmTurnActivity, PromptSubmissionHold, SessionActivity } from "./app-state-model.ts";
+
+const MAX_CLOSED_ACTIVITIES_PER_SESSION = 256;
+
+export type SessionActivityTracker = {
+  applyEvent: (
+    sessionId: string,
+    existing: Record<string, ActivityEvent> | undefined,
+    event: ActivityEvent,
+  ) => Record<string, ActivityEvent> | undefined;
+  reconcileBootstrap: (
+    sessionId: string,
+    existing: Record<string, ActivityEvent> | undefined,
+    bootstrapActivities: readonly ActivityEvent[] | undefined,
+  ) => Record<string, ActivityEvent> | undefined;
+  clearSession: (sessionId: string) => void;
+};
+
+/** True when held already reflects incoming: the host orders edges by (epoch, seq). */
+function isNotNewer(held: ActivityEvent | undefined, incoming: ActivityEvent): boolean {
+  return !!held && held.epoch === incoming.epoch && incoming.seq <= held.seq;
+}
+
+/**
+ * Applies host-ordered lease edges. The host already rejects stale progress;
+ * the client drops only deliveries it has already superseded and keeps closed
+ * leases closed against a delayed bootstrap snapshot.
+ */
+export function createSessionActivityTracker(): SessionActivityTracker {
+  const closedBySession = new Map<string, Set<string>>();
+
+  const close = (sessionId: string, activityId: string) => {
+    let closed = closedBySession.get(sessionId);
+    if (!closed) {
+      closed = new Set();
+      closedBySession.set(sessionId, closed);
+    }
+    if (closed.has(activityId)) return;
+    if (closed.size >= MAX_CLOSED_ACTIVITIES_PER_SESSION) {
+      const oldest = closed.values().next().value;
+      if (oldest !== undefined) closed.delete(oldest);
+    }
+    closed.add(activityId);
+  };
+
+  return {
+    applyEvent(sessionId, existing, event) {
+      const activityId = event.activity_id?.trim();
+      if (!activityId) return existing;
+      const activities = { ...(existing ?? {}) };
+      if (event.status === "active") {
+        if (!closedBySession.get(sessionId)?.has(activityId) && !isNotNewer(activities[activityId], event)) {
+          activities[activityId] = event;
+        }
+      } else {
+        close(sessionId, activityId);
+        delete activities[activityId];
+      }
+      return Object.keys(activities).length > 0 ? activities : undefined;
+    },
+    reconcileBootstrap(sessionId, existing, bootstrapActivities) {
+      const closed = closedBySession.get(sessionId);
+      const next: Record<string, ActivityEvent> = {};
+      for (const activity of bootstrapActivities ?? []) {
+        const id = activity.activity_id?.trim();
+        if (!id || activity.status !== "active" || closed?.has(id)) continue;
+        const live = existing?.[id];
+        next[id] = live && isNotNewer(live, activity) ? live : activity;
+      }
+      return Object.keys(next).length > 0 ? next : undefined;
+    },
+    clearSession(sessionId) {
+      closedBySession.delete(sessionId);
+    },
+  };
+}
 
 function heldSubmissions(state: AppState, sessionId: string): readonly PromptSubmissionHold[] {
   return state.sessionActivity[sessionId]?.promptSubmissions ?? [];
@@ -260,6 +336,7 @@ export function createSessionActivityActions(
   state: AppState,
   setState: StoreSetter<AppState>,
   llmCallOrder: LlmCallOrderTracker = createLlmCallOrderTracker(),
+  tracker: SessionActivityTracker = createSessionActivityTracker(),
 ): Pick<AppStoreActions,
   "clearLlmTurn" | "holdPromptSubmission" | "admitPromptSubmission" | "releasePromptSubmissionsThrough" | "releasePromptSubmission" | "setSessionStopping" | "clearSessionActivity" | "addPendingSend" | "patchPendingSend" | "removePendingSends" | "setLLMCallStatus" | "setActivity"> {
   return {
@@ -352,6 +429,7 @@ export function createSessionActivityActions(
       clearCommandActivities(sessionId);
       const id = sessionId.trim();
       if (!id) return;
+      tracker.clearSession(id);
       setState((draft) => {
         delete draft.sessionActivity[id];
       });
@@ -395,14 +473,7 @@ export function createSessionActivityActions(
       if (!sessionId || !activityId) return;
       setState((draft) => {
         mutateSessionActivity(draft, sessionId, (entry) => {
-          const activities = { ...(entry.activities ?? {}) };
-          if (event.status === "active") {
-            activities[activityId] = event;
-          } else {
-            delete activities[activityId];
-          }
-          entry.activities =
-            Object.keys(activities).length > 0 ? activities : undefined;
+          entry.activities = tracker.applyEvent(sessionId, entry.activities, event);
         });
       });
     },

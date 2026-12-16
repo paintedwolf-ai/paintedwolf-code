@@ -28,8 +28,10 @@ import {
 } from "../transcript/projection/message-transcript.ts";
 import { isWorkerTaskActive } from "./session-activity.ts";
 import {
+  filterForegroundCandidateActivities,
   formatDecidingActivity,
   formatIndexingCredentialsActivity,
+  formatPreparingContextActivity,
   isWaitResultSettled,
   terminalWaitDeliveryLabel,
 } from "./wait-target-activity.ts";
@@ -73,6 +75,8 @@ export const ACTIVITY_LABEL_WEIGHTS = {
   deciding: 105,
   boundWait: 102,
   runningTool: 100,
+  indexingCredentials: 94,
+  preparingContextStalled: 92,
   preparingContext: 90,
   startingWorkflow: 90,
   pendingWait: 85,
@@ -356,26 +360,22 @@ function toolPartForActivity(
   return undefined;
 }
 
-function compareActivityRecency(a: ActivityEvent, b: ActivityEvent): number {
-  const aTime = Date.parse(a.started_at);
-  const bTime = Date.parse(b.started_at);
-  const safeA = Number.isNaN(aTime) ? 0 : aTime;
-  const safeB = Number.isNaN(bTime) ? 0 : bTime;
-  if (safeA !== safeB) return safeB - safeA;
-  return a.activity_id.localeCompare(b.activity_id);
-}
-
 function singleHostActivityCandidate(
   activity: ActivityEvent,
   messages: readonly Message[],
   getResults: () => ToolResultIndex,
+  extraIndexingRoots: number,
 ): ActivityLabelCandidate | undefined {
   if (activity.kind === "preparing_context") {
-    return { label: "Preparing context", weight: ACTIVITY_LABEL_WEIGHTS.preparingContext, source: "host_activity" };
+    return {
+      label: formatPreparingContextActivity(activity),
+      weight: activity.stalled === true ? ACTIVITY_LABEL_WEIGHTS.preparingContextStalled : ACTIVITY_LABEL_WEIGHTS.preparingContext,
+      source: "host_activity",
+    };
   }
-  const indexingLabel = formatIndexingCredentialsActivity(activity);
+  const indexingLabel = formatIndexingCredentialsActivity(activity, extraIndexingRoots);
   if (indexingLabel) {
-    return { label: indexingLabel, weight: ACTIVITY_LABEL_WEIGHTS.preparingContext, source: "host_activity" };
+    return { label: indexingLabel, weight: ACTIVITY_LABEL_WEIGHTS.indexingCredentials, source: "host_activity" };
   }
   if (activity.kind === "deciding") {
     return { label: formatDecidingActivity(activity), weight: ACTIVITY_LABEL_WEIGHTS.deciding, source: "host_activity" };
@@ -429,25 +429,28 @@ function singleHostActivityCandidate(
   return undefined;
 }
 
-/** Collects active host leases in recency order so blocking phases beat pending waits. */
+/** Select the highest-priority current lease per kind for the status label. */
 function hostActivityCandidates(
   activities: readonly ActivityEvent[] | undefined,
   messages: readonly Message[],
   getResults: () => ToolResultIndex,
   sessionId?: string,
 ): ActivityLabelCandidate[] {
-  const sid = sessionId?.trim();
-  const active = (activities ?? []).filter(
-    (c) => c.status === "active" && (!sid || !c.session_id?.trim() || c.session_id.trim() === sid),
+  const pool = filterForegroundCandidateActivities(activities, sessionId);
+  if (!pool.length) return [];
+  const indexingRoots = new Set(
+    pool
+      .filter((a) => a.kind === "indexing_credentials" && !!a.indexing)
+      .map((a) => a.indexing?.root_id ?? a.activity_id),
   );
-  if (!active.length) return [];
-  active.sort(compareActivityRecency);
+
   const seenKinds = new Set<string>();
   const out: ActivityLabelCandidate[] = [];
-  for (const item of active) {
+  for (const item of pool) {
     const key = item.kind === "running_tool" && item.tool_name?.trim().toLowerCase() === "wait" ? "running_wait" : item.kind;
     if (seenKinds.has(key)) continue;
-    const candidate = singleHostActivityCandidate(item, messages, getResults);
+    const extraIndexingRoots = item.kind === "indexing_credentials" ? Math.max(0, indexingRoots.size - 1) : 0;
+    const candidate = singleHostActivityCandidate(item, messages, getResults, extraIndexingRoots);
     if (candidate) {
       seenKinds.add(key);
       out.push(candidate);

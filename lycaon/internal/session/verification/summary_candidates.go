@@ -72,7 +72,10 @@ func refuseCandidate(key string, field string, value any) {
 }
 
 func (c *candidateCollector) applyFreshness(att *api.CompletionReportVerificationAttempt, checkID string) {
-	if c.in.Freshness == nil || checkID == "" || att.SourceMatch != string(SourceCurrent) {
+	if c.in.Freshness == nil || checkID == "" {
+		return
+	}
+	if att.SourceMatch != string(SourceCurrent) && (!c.in.SourceUnread || att.SourceMatch != string(SourceUnknown)) {
 		return
 	}
 	if stale, reason := c.in.Freshness(checkID); stale {

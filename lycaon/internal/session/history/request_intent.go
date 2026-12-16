@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -18,8 +19,10 @@ func prepareRequestHistory(ctx context.Context, service *Service, sess *api.Sess
 	recall := toolreach.FromContext(ctx).Status("recall") == toolreach.Callable
 	var view *store.CompactionView
 	if service != nil && (service.sessionStore != nil && service.transcriptStore != nil && service.compactionStore != nil) && sess != nil {
+		readCtx, readSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryRead, observability.PhaseOwner{}, nil)
 		var err error
-		history, err = withCurrentRequest(ctx, service.sessionStore, service.transcriptStore, sess, history)
+		history, err = withCurrentRequest(readCtx, service.sessionStore, service.transcriptStore, sess, history)
+		readSpan.End(err)
 		if err != nil {
 			return nil, req, err
 		}

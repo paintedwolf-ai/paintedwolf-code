@@ -26,7 +26,7 @@ func TestDebouncerOverflowBecomesStructuralResync(t *testing.T) {
 		mu.Unlock()
 	}))
 	d := newDebouncer(time.Hour)
-	for i := range maxDebouncePaths + 1 {
+	for i := range MaxDebouncePaths + 1 {
 		d.NotifyWorktreeChanges(context.Background(), dir, []WorktreeChange{{Path: fmt.Sprintf("p-%05d/file", i), Kind: WorktreeChangeContent}}, SourceWatcher)
 	}
 	d.FlushForTest(t.Context())
@@ -96,7 +96,7 @@ func TestUseDebounceDeliversPendingBurstsAcrossTheSwap(t *testing.T) {
 	}
 }
 
-func TestDebouncerDoesNotCoverAnUnpublishedEpochBetweenChanges(t *testing.T) {
+func TestDebouncerDoesNotCoverAnInterleavedPublicationBetweenChanges(t *testing.T) {
 	dir := t.TempDir()
 	wantDir := canonicalDir(dir)
 	prior := CurrentEpoch(dir)
@@ -113,18 +113,25 @@ func TestDebouncerDoesNotCoverAnUnpublishedEpochBetweenChanges(t *testing.T) {
 	}))
 
 	d.NotifyWorktree(t.Context(), dir, []string{"first.txt"}, SourceWatcher)
-	done := PublicationAfter(dir, prior)
+	done := PublicationAfterByKey(PhysicalKey(dir), prior)
 	if done == nil {
 		t.Fatal("accepted burst has no publication")
 	}
-	missed := Advance(dir)
+	first := CurrentEpoch(dir)
+	Notify(t.Context(), Event{ProjectDir: dir, Kind: WorktreeChanged, Paths: []string{"interleaved.txt"}})
+	mu.Lock()
+	interleaved := delivered.WorktreeEpoch
+	mu.Unlock()
+	if interleaved != first.Value+1 {
+		t.Fatalf("interleaved epoch = %d, want %d", interleaved, first.Value+1)
+	}
 	d.NotifyWorktree(t.Context(), dir, []string{"later.txt"}, SourceWatcher)
 	d.FlushForTest(t.Context())
 	mu.Lock()
 	event := delivered
 	mu.Unlock()
-	if event.WorktreeEpoch != missed.Value+1 || event.ContiguousAfter(prior) {
-		t.Fatalf("burst %+v claimed the unobserved generation %d", event, missed.Value)
+	if event.WorktreeEpoch != interleaved+1 || event.ContiguousAfter(prior) {
+		t.Fatalf("burst %+v claimed the interleaved generation %d", event, interleaved)
 	}
 	select {
 	case <-done:

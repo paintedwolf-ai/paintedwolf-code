@@ -243,7 +243,7 @@ export function waitRunningActivity(callId: string, sessionId = INCIDENT_SESSION
     session_id: sessionId,
     kind: "running_tool",
     status: "active",
-    started_at: "2026-11-23T17:01:24Z",
+    role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "2026-11-23T17:01:24Z",
     tool_name: "wait",
     tool_call_id: callId,
   };

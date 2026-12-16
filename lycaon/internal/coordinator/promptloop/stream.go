@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -291,6 +293,22 @@ func currentModelIteration(st *promptLoopTurnState, iterIndex int) int {
 	return iterIndex + 1
 }
 
+func withTurnCallIdentity(ctx context.Context, sessionID string, callRole observability.CallRole, st *promptLoopTurnState) (context.Context, string, string, string) {
+	llmCallID := uuid.NewString()
+	turnID, attemptID := "", ""
+	if st != nil {
+		turnID, attemptID = st.turnID, st.attemptID
+	}
+	ctx = observability.WithCallIdentity(ctx, observability.CallIdentity{
+		SessionID: sessionID,
+		TurnID:    turnID,
+		AttemptID: attemptID,
+		CallID:    llmCallID,
+		Role:      callRole,
+	})
+	return ctx, llmCallID, turnID, attemptID
+}
+
 func (l *modelTurn) completeStream(
 	ctx context.Context,
 	sess *api.Session,
@@ -306,6 +324,49 @@ func (l *modelTurn) completeStream(
 	return l.completeStreamWithOverflowRetry(
 		ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st, onProgress, false,
 	)
+}
+
+// withPrepStateObserver projects the preparation monitor's phase and stall
+// state onto the turn's preparing-context lease.
+func withPrepStateObserver(ctx context.Context, prepLease *activityLease) context.Context {
+	return observability.WithPrepStateObserver(ctx, func(st observability.PrepProgressState) {
+		prepLease.reportLocalPhase(st.MonitorID, st.StateSeq, st.Phase.Local(), st.Stalled)
+	})
+}
+
+func contextCauseOrErr(ctx context.Context) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	return ctx.Err()
+}
+
+func (l *modelTurn) prepareTurnWithMonitor(
+	ctx, prepBaseCtx context.Context,
+	prepLease *activityLease,
+	sess *api.Session,
+	sessionID, turnID, attemptID, llmCallID string,
+	callRole observability.CallRole,
+	history []api.Message,
+	profileID string,
+	iterIndex, maxIter int,
+	hostTurn bool,
+	st *promptLoopTurnState,
+) (coordinatorTurnRequest, error) {
+	preparationStarted := time.Now()
+	prepCtx, prepMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, observability.PhaseTurnPreparation, l.Deps.PrepClock)
+	prepLease.advanceMonitor(prepMon.ID(), api.ActivityLocalPhaseTurnPreparation)
+	prepCtx, prepSpan := observability.BeginBlockingPhase(prepCtx, observability.PhaseTurnPreparation, observability.PhaseOwner{}, nil)
+	prepSpan.MarkInfoTerminal()
+	turn, err := l.buildTurnRequest(prepCtx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
+	prepMon.Stop()
+	if prepCtx.Err() != nil {
+		err = contextCauseOrErr(prepCtx)
+	}
+	prepSpan.End(err)
+	_, prepStalled := observability.AsLocalPreparationStalled(err)
+	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "turn_id", turnID, "attempt_id", attemptID, "role", string(callRole), "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil, "local_preparation_stalled", prepStalled)
+	return turn, err
 }
 
 func (l *modelTurn) completeStreamWithOverflowRetry(
@@ -332,17 +393,18 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		defer st.clearSecretStorageOverlays()
 	}
 	client := l.sessionRoutingClient(sess)
-	isCoordinatorTurn := strings.TrimSpace(sess.ParentSessionID) == ""
-	finishPreparing := func() {}
+	callRole := observability.SessionCallRole(sess.ParentSessionID)
+	isCoordinatorTurn := callRole == observability.CallRoleCoordinator
+	ctx, llmCallID, turnID, attemptID := withTurnCallIdentity(ctx, sessionID, callRole, st)
+	prepLease := &activityLease{}
 	if isCoordinatorTurn {
-		finishPreparing = l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindPreparingContext, "", "").finish
+		prepLease = l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindPreparingContext, "", "")
 	}
+	finishPreparing := prepLease.finish
 	defer finishPreparing()
-	llmCallID := uuid.NewString()
 	callProvider, callModel := l.resolveAndTrackTurnRoute(ctx, sess, st)
-	preparationStarted := time.Now()
-	turn, err := l.buildTurnRequest(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
-	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil)
+	prepBaseCtx := withPrepStateObserver(ctx, prepLease)
+	turn, err := l.prepareTurnWithMonitor(ctx, prepBaseCtx, prepLease, sess, sessionID, turnID, attemptID, llmCallID, callRole, history, profileID, iterIndex, maxIter, hostTurn, st)
 	if err != nil {
 		if !overflowRecovered {
 			if tooSmall, ok := failure.AsProviderContextTooSmall(err); ok && tooSmall != nil {
@@ -354,6 +416,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 			}
 		}
 		return nil, nil, err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, nil, context.Cause(ctx)
 	}
 	l.bindTurnRequest(ctx, sessionID, profileID, st, turn)
 	req, surfaceID, transcriptEstimate := turn.Req, turn.SurfaceID, turn.TranscriptEstimate
@@ -369,9 +434,19 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	loopProgress := func() *api.CoordinatorLoopProgress {
 		return coordinatorLLMLoopProgress(profileID, surfaceID, l.Context.coordinatorSurfaceActivityLabel(surfaceID), hostTurn, progressIterIndex, maxIter, proseFinish)
 	}
-	ctx = providerretry.WithDeliveryBudget(ctx)
+	// Measure the coordinator's outbound gate separately from local assembly
+	// and stop the local no-progress monitor as soon as transport dispatch begins.
+	gateCtx, gateMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, observability.PhaseOutboundGate, l.Deps.PrepClock)
+	prepLease.advanceMonitor(gateMon.ID(), api.ActivityLocalPhaseOutboundGate)
+	defer gateMon.Stop()
+	var dispatched atomic.Bool
+	finishGateAndPreparing := func() {
+		dispatched.Store(true)
+		gateMon.Stop()
+		finishPreparing()
+	}
 	callStartedAt := time.Now().UTC()
-	ctx = attachStreamObservers(ctx, l, sess, sessionID, llmCallID, callProvider, callModel, callStartedAt, isCoordinatorTurn, finishPreparing, loopProgress)
+	ctx = attachStreamObservers(providerretry.WithDeliveryBudget(gateCtx), l, sess, sessionID, llmCallID, callProvider, callModel, callStartedAt, isCoordinatorTurn, finishGateAndPreparing, loopProgress)
 	var terminalErr error
 	callFailed := l.streamCallFailedFunc(ctx, sess, sessionID, llmCallID, callProvider, callModel, callStartedAt, isCoordinatorTurn, loopProgress, func() error {
 		if terminalErr != nil {
@@ -402,8 +477,17 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 			st.coordinatorFrame.BatchWakeCount, st.coordinatorFrame.WorkerClaims = l.Context.Deps.BatchSnapshot(sessionID, lease)
 		}
 	}
+	if gateCtx.Err() != nil {
+		suppressCallFailed = true
+		return nil, nil, context.Cause(gateCtx)
+	}
 	initialProvider, initialModel := callProvider, callModel
 	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
+	gateMon.Stop()
+	if !dispatched.Load() && gateCtx.Err() != nil {
+		suppressCallFailed = true
+		return nil, nil, contextCauseOrErr(gateCtx)
+	}
 	callProvider, callModel = collected.providerID, collected.model
 	l.observeStreamRouteFailover(ctx, sess, st, initialProvider, initialModel, callProvider, callModel)
 	trainingcapture.Observe(ctx, collected.completion, collectErr != nil, callProvider, callModel)

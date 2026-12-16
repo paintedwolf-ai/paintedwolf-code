@@ -46,6 +46,11 @@ type TurnAssemblyScratch struct {
 	SourceBriefsLoaded bool
 	// SourceBriefsKey is the reader capability signature those blocks were rendered with.
 	SourceBriefsKey string
+	// agentsMDIndex is the published AGENTS.md index pinned at first use.
+	agentsMDIndex *AgentsMDIndex
+	// projection marks an idle prefix projection, which reads published state
+	// without scheduling background work.
+	projection bool
 }
 
 // sessionStableEntry caches compiled stable blocks across turns.
