@@ -76,12 +76,13 @@ func (p askProgram) readOnly(t *testing.T, source string) bool {
 // ordinary file and every list inside the substitution are each admitted
 // read-only on their own. Writes and output substitutions stay reviewed.
 func TestInputProcessSubstitutionComposesReadOnlyAdmission(t *testing.T) {
-	// Consumers take the stream as a file operand or a path-valued option and
-	// read it to the end, so admission is the only stop under test.
+	// Consumers take the stream as a file operand or a path-valued option;
+	// the last two stop reading early.
 	consumers := []string{
 		"cat %s", "wc -l %s", "cut -d: -f1 %s", "sort %s", "paste %s in.txt",
 		"comm %s in.txt", "grep t %s", "grep -f %s in.txt", "awk -F: '{print $1}' %s",
 		"awk 'NR==FNR{seen[$1]; next} FNR in seen' %s in.txt", "sed -n p %s", "diff %s in.txt",
+		"head -n 1 %s", "awk 'NR==1{print; exit}' %s",
 	}
 	// Lists read in.txt themselves; some also write.
 	lists := []string{
