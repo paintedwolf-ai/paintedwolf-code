@@ -36,7 +36,6 @@ from wea.observers import (
     WorkerEdit,
     WorkersObserver,
     diff_tree_hashes,
-    hash_file,
     hash_tree,
     outside_diff_dirs,
     recall_record,
@@ -819,15 +818,14 @@ def _slot_w05_04_worker_history_recovery(ctx: SlotContext) -> dict[str, Any]:
         )
         request = {"record": {"view": "worker.history", "params": {"worker": run["worker_name"]}}}
         _, hist_res, hist_code = _call_tool(ctx.app, sid, "recall", request)
-        content = str(hist_res.get("content") or "")
         _check(checks, "worker_history_succeeded", hist_code == "" and hist_res.get("outcome") == "completed", {"code": hist_code, "outcome": hist_res.get("outcome")})
         record = recall_record(hist_res)
         history = record.get("data") or {}
-        _check(checks, "returned_worker", record.get("view") == "worker.history" and record.get("status") == "ok" and history.get("worker") == run["worker_name"], content[:300])
-        _check(checks, "settled_result", any(r.get("settled") and r.get("changed") and r.get("overlay_id") == run["result_handle"] for r in history.get("rounds") or []), content[:300])
+        _check(checks, "returned_worker", record.get("view") == "worker.history" and record.get("status") == "ok" and history.get("worker") == run["worker_name"], record)
+        _check(checks, "settled_result", any(r.get("settled") and r.get("changed") and r.get("overlay_id") == run["result_handle"] for r in history.get("rounds") or []), record)
         return {
             "typed_result": {"worker": run["worker_name"], "handle": run["result_handle"], "history_outcome": hist_res.get("outcome")},
-            "independent_observation": {"history_excerpt": content[:300]},
+            "independent_observation": {"history_excerpt": str(hist_res.get("content") or "")[:300]},
             "checks": checks,
         }
     finally:
