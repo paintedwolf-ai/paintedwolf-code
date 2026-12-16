@@ -22,8 +22,8 @@ func TestIndexFilePagesKeepTheirGenerationAndBoundRows(t *testing.T) {
 	r := readyIndex(t, c, root)
 	first, err := r.FilePage(t.Context(), FileScope{Audience: HumanAudience, IncludeHidden: true}, "", TreeFilePageLimit)
 	testutil.FailErr(t, "first page", err)
-	if len(first) != TreeFilePageLimit || r.RowsRead != TreeFilePageLimit {
-		t.Fatalf("page=%d rows=%d", len(first), r.RowsRead)
+	if len(first) != TreeFilePageLimit || r.RowsRead() != TreeFilePageLimit {
+		t.Fatalf("page=%d rows=%d", len(first), r.RowsRead())
 	}
 	writeTreeTestFile(t, root.Path, "dir/9999.go", "added")
 	c.InvalidateRoot(root.Path, "dir/9999.go")
@@ -187,5 +187,66 @@ func TestIndexScopesKeepHumanSearchSeparateFromAgentMetadata(t *testing.T) {
 		if !slices.Equal(got, tc.want) || count != len(tc.want) {
 			t.Fatalf("scope %+v: paths=%v count=%d want %v", tc.scope, got, count, tc.want)
 		}
+	}
+}
+
+// A pinned snapshot lends one reader to independent queries. Its row count
+// must include every iterator's coverage probe and candidate scan exactly once.
+func TestIndexReaderCountsConcurrentPathQueries(t *testing.T) {
+	c, root, watch := newTestCatalogWithWatch(t, "shared-reader")
+	for _, rel := range []string{"a/b.go", "a-c.go", "other.txt"} {
+		writeIndexFile(t, root.Path, rel, "x")
+	}
+	watch()
+	r := waitIndex(t, c, root)
+	defer func() { testutil.FailErr(t, "close shared reader", r.Close()) }()
+	const readers = 8
+	before := r.RowsRead()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var counts [readers]int64
+	want := []string{".", "a", "a/b.go", "a-c.go", "other.txt"}
+	for i := range readers {
+		wg.Go(func() {
+			<-start
+			it, err := r.OpenPathCandidates(t.Context(), PathCandidateQuery{Scope: FileScope{Audience: AgentAudience}, PageSize: 2})
+			if err != nil {
+				t.Errorf("open %d: %v", i, err)
+				return
+			}
+			defer func() {
+				if err := it.Close(); err != nil {
+					t.Errorf("close %d: %v", i, err)
+				}
+			}()
+			var got []string
+			for {
+				page, err := it.NextPage(t.Context())
+				if err != nil {
+					t.Errorf("next %d: %v", i, err)
+					return
+				}
+				if len(page) == 0 {
+					break
+				}
+				got = append(got, candidatePaths(page)...)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("paths %d: %v, want %v", i, got, want)
+			}
+			counts[i] = it.Stats().QueryRowsExamined
+		})
+	}
+	close(start)
+	wg.Wait()
+	var total int64
+	for i, count := range counts {
+		if count < int64(len(want)) {
+			t.Fatalf("iterator %d examined only %d rows", i, count)
+		}
+		total += count
+	}
+	if got := int64(r.RowsRead() - before); got != total {
+		t.Fatalf("shared reader counted %d rows, iterators examined %d", got, total)
 	}
 }
