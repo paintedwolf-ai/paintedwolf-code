@@ -31,7 +31,7 @@ Each coordinator turn receives one revisioned frame: workflow run, phase, gates,
 
 ## Prompt cache tiers
 
-Assembly marks two reusable boundaries. The standing prefix contains the system prompt, pre-history context and offered tool procedures. Its key covers prompt revision, turn profile, roots, effective agents, loaded tools, execution mode and the declared verify command. [Guidance](decision-engine.md) follows offered tools and typed host facts. The second boundary closes fitted history before the changing tail.
+Assembly marks two reusable boundaries. The standing prefix contains the system prompt, pre-history context and offered tool procedures. Its key covers prompt revision, turn profile, roots, effective agents, loaded tools, execution mode and the declared verify command. [Guidance](decision-engine.md) follows offered tools and typed host facts. The second boundary closes fitted history before the changing tail. A change to a keyed input invalidates the prefix with a typed cause; a cosmetic transcript change does not.
 
 Only the turn opening predicts tools. Replay reconciles visibility without another prediction. Explicit `request_tools` grants apply on the next send. Unavailable, rebound or revoked tools lose standing immediately. Provider and model changes record a `model_changed` boundary without delaying failover or granting tools.
 

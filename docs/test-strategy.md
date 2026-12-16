@@ -24,9 +24,14 @@ and the scripts it names; this page explains why they are shaped that way.
 | Performance | `cmd/lycaon-perf`, Go benchmarks | Resource stability, recovery and bounded work at scale; latency is reported, not gated |
 | Coordinator benchmark | `scripts/coordinator-benchmark/` | Opt-in paid runs of candidate models, graded on environment outcomes ([coordinator benchmark](coordinator-benchmark.md)) |
 
-A test belongs in the cheapest layer that can prove its promise. Do not use a repository scan in place of behavior or an end-to-end journey for a parser branch.
+A test belongs in the cheapest layer that can prove its promise. A repository
+scan passes while behavior is broken; an end-to-end journey proving a parser
+branch makes every edit wait on a slow tier and fails far from the cause.
 
-The OpenAPI tree under `docs/openapi/**` is the hand-edited wire source. Contract tests verify bidirectional tri-sync between spec schemas, generated Go `pkg/api` structs and `types.ts` (or a reasoned exemption), and require every spec definition to be reachable from `root.yaml` so unreferenced sources cannot hide drift.
+The OpenAPI tree under `docs/openapi/**` is the hand-edited wire source,
+checked against generated Go and TypeScript in both directions as drawn below.
+Every spec definition must be reachable from `root.yaml`: unreferenced source
+never enters the bundle, so every generated-output check would be blind to it.
 
 ```mermaid
 flowchart LR
@@ -74,13 +79,18 @@ flowchart LR
 
 ### Prompt-cache qualification
 
-Prompt-cache contracts are qualified offline on deterministic serialized wire captures and a sourced provider cache simulator (`lycaon/test/promptcachesim`, `lycaon/test/wiring/promptcache`), never by live-model spend gates. Contract tests hold every catalog route to legal marker placement under the volatile-tail rule, and hold the prior-boundary bridge to the documented slot, lookback and eligibility limits. Host tests drive the real host through each workload, window and route and check budget fit, recall and marker placement from durable state and wire, without predicted sizes. `./task test:prompt-cache:qualify -- -base <dir> -candidate <dir> [-negative <dir>]` qualifies a candidate's captures against frozen base captures: each step must read every token a constraint-aware ideal could reuse, each cell may cost at most 5% more than base, the suite may not cost more than base, and every negative capture must be rejected. Missing rates stay unpriced rather than zeroed, and modeled input cost is reported separately from observed billed usage and output cost.
+Host workloads check budget fit, recall and marker placement against durable
+state and serialized provider requests. The offline simulator compares reuse
+and modeled input cost against frozen captures. Missing rates stay unpriced.
+Run `./task test:prompt-cache:qualify -- -base DIR -candidate DIR -negative DIR`
+to check each step's reusable tokens, the 5% per-cell cost limit, the suite
+cost ceiling and rejection of each negative control.
 
 ### Engine work counts
 
-Performance cases judge countable work, not elapsed time or rates. The engine counts started work in named monotonic families (process launches, store statements, source change batches, scans, catalog walks, API requests, waited admissions, startup tasks, model discovery) at `GET /v1/diagnostics/work` and, when `diagnostics.work_snapshot: true`, writes `engine-work.json` per batch. Fixed-period loops declare their period and statements per wake so idle store work equals wakes times declared statements.
+Performance cases judge countable work, not elapsed time or rates. The engine counts started work in named monotonic [families](../lycaon/internal/workcount/) at `GET /v1/diagnostics/work`; with `diagnostics.work_snapshot: true` it also writes an owner-only `engine-work.json` per batch. Fixed-period loops declare their period and statements per wake, so idle store work equals wakes times declared statements and nothing else counts.
 
-Blocking waits (`blocking_waits`) and polls (`poll_iterations`) count against the waiting API operation, startup or turn; detached catalog refreshes and model discovery count their own work. `declared_waits` bounds designed waits per operation, and performance cases require zero polls.
+`blocking_waits` (anything that blocked the caller) and `poll_iterations` (each recheck after a sleep) count against the operation, startup or turn that waits; detached refreshes and model discovery count their own. `declared_waits` bounds designed waits per operation, and performance cases require zero polls.
 
 ## Shared test infrastructure
 
@@ -283,8 +293,10 @@ Each hosted tier proves something the others cannot. Lanes, change areas and
 capacity are declared once in the plan, and
 [`hosted_plan.py`](../scripts/ci_policy/hosted_plan.py) maps changed paths to
 lanes. The plan's `impact` section declares area inputs and qualification tooling.
-Admission lanes declare early checks and their input globs in `admission_checks`,
-and `provisions` declares the setup each selected target needs.
+Admission lanes declare early checks in `admission_checks`: each runs when a
+change matches its input globs or, for a check that names a Go `package`, when
+the change reaches that package through Go's resolved imports. `provisions`
+declares the setup each selected target needs.
 
 - **Ready pull request (`fast`)** judges the change against its base: rules,
   budgets, changed coverage and affected tests. It also runs every `ready_drift`

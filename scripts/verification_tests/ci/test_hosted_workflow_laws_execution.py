@@ -5,7 +5,7 @@ import unittest
 
 import yaml
 
-from verification_tests.ci.workflows import (PINNED, ROOT, action, actions, evaluate, invocation, render,
+from verification_tests.ci.workflows import (PINNED, ROOT, action, actions, evaluate, invocation, load, render,
                                              taskfile, truthy, workflow, workflows)
 
 
@@ -182,24 +182,28 @@ class CacheAndActionLaws(unittest.TestCase):
         self.assertTrue(writes)
 
     def test_release_and_qualification_consumers_disable_setup_caches_and_prefix_fallback(self):
-        exact_actions = {"./.github/actions/cache-decide", "./.github/actions/cache-document-core",
-                         "./.github/actions/cache-generation", "./.github/actions/cache-go",
-                         "./.github/actions/cache-release-build"}
-        strict_workflows = ("release", "release-prepare", "release-rehearsal", "release-halt",
-                            "release-linux-delivery", "release-secrets-check", "qualification",
-                            "nightly-verification", "linux-installed-desktop-rehearsal")
-        for name in strict_workflows:
-            for job in workflow(name).jobs.values():
+        # Workflows that qualify a bound source or reach a deployment environment restore only exact keys.
+        strict = [spec for spec in workflows()
+                  if any(job.environment for job in spec.jobs.values())
+                  or any("ci_policy.qualification_source" in step.modules()
+                         for job in spec.jobs.values() for step in job.steps)]
+        exact = [name for name in actions()
+                 if "exact-key" in (load(f".github/actions/{name}/action.yml").get("inputs") or {})]
+        self.assertTrue(strict)
+        self.assertTrue(exact)
+        exact_actions = {f"./.github/actions/{name}" for name in exact}
+        for spec in strict:
+            for job in spec.jobs.values():
                 for step in job.steps:
                     if step.action() == "actions/setup-go":
-                        self.assertEqual(str(step.inputs.get("cache")).lower(), "false", f"{name}.{job.name}")
+                        self.assertEqual(str(step.inputs.get("cache")).lower(), "false", f"{spec.path}.{job.name}")
                     elif step.action() == "oven-sh/setup-bun":
-                        self.assertEqual(str(step.inputs.get("no-cache")).lower(), "true", f"{name}.{job.name}")
+                        self.assertEqual(str(step.inputs.get("no-cache")).lower(), "true", f"{spec.path}.{job.name}")
                     elif step.action() in exact_actions:
                         self.assertEqual(str(step.inputs.get("exact-key")).lower(), "true",
-                                         f"{name}.{job.name}: {step.action()}")
+                                         f"{spec.path}.{job.name}: {step.action()}")
         # Ordinary development consumers keep prefix fallback; exact-key disables it.
-        for name in ("cache-decide", "cache-document-core", "cache-generation", "cache-go", "cache-release-build"):
+        for name in exact:
             restore = next(step for step in action(name) if step.action() == "actions/cache/restore")
             expr = restore.inputs["restore-keys"]
             outputs = {"paths": {"outputs": {"prefix": "p-", "key_prefix": "p-", "build_key": "p-"}}}
