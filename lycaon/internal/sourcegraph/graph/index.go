@@ -52,12 +52,16 @@ type symbol struct {
 }
 
 func moduleName(f File) string {
-	name := strings.TrimSuffix(f.Path, path.Ext(f.Path))
+	return dotted(f, f.Path)
+}
+
+func dotted(f File, p string) string {
+	name := strings.TrimSuffix(p, path.Ext(p))
 	switch f.Lang {
 	case "python":
 		name = strings.TrimSuffix(name, "/__init__")
 	case "go":
-		name = path.Dir(f.Path)
+		name = path.Dir(p)
 		if name == "." {
 			return ""
 		}
@@ -65,13 +69,53 @@ func moduleName(f File) string {
 	return strings.ReplaceAll(name, "/", ".")
 }
 
+// pythonPackages holds the inventory directories that contain __init__.py.
+type pythonPackages map[string]bool
+
+func packagesOf(files []File) pythonPackages {
+	pk := pythonPackages{}
+	for _, f := range files {
+		if f.Lang == "python" && path.Base(f.Path) == "__init__.py" {
+			pk[path.Dir(f.Path)] = true
+		}
+	}
+	return pk
+}
+
+// moduleNames lists the names a file is importable under, the name it is
+// imported under first. A Python module beneath a regular package is named
+// from the parent of its highest enclosing package, its import root;
+// directories without __init__.py below that package are namespace
+// portions. The path from the attached root stays importable.
+func (pk pythonPackages) moduleNames(f File) []string {
+	whole := moduleName(f)
+	if f.Lang != "python" {
+		return []string{whole}
+	}
+	top := ""
+	for dir := path.Dir(f.Path); dir != "."; dir = path.Dir(dir) {
+		if pk[dir] {
+			top = dir
+		}
+	}
+	root := path.Dir(top)
+	if top == "" || root == "." {
+		return []string{whole}
+	}
+	return []string{dotted(f, strings.TrimPrefix(f.Path, root+"/")), whole}
+}
+
 func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	n := len(u.nodes)
-	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], module: moduleName(u.file), ids: make([]string, n), owner: make([]int, n),
+	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n),
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
-	key := moduleKey(u.file.Lang, d.module)
-	a.modules[key] = append(a.modules[key], d)
+	names := a.pythonPackages.moduleNames(u.file)
+	d.module = names[0]
+	for _, name := range names {
+		key := moduleKey(u.file.Lang, name)
+		a.modules[key] = append(a.modules[key], d)
+	}
 	for _, rel := range semantic {
 		if !a.request[rel] {
 			continue

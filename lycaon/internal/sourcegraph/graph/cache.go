@@ -16,6 +16,13 @@ type key struct {
 	file                     File
 }
 
+// summaryKey names a module summary: its syntax and the module name its
+// qualified names were built under.
+type summaryKey struct {
+	key
+	module string
+}
+
 type entry struct {
 	module  *moduleSummary
 	summary *declarationSummary
@@ -37,7 +44,7 @@ type work struct {
 // evidence coverage are derived independently for each pinned inventory.
 type Cache struct {
 	residentSyntax int64
-	modules        map[key]*list.Element
+	modules        map[summaryKey]*list.Element
 	compact        list.List
 	mu             sync.Mutex
 	lru            list.List
@@ -58,7 +65,7 @@ type Stats struct {
 }
 
 func NewCacheWithBudget(b relation.Budget) *Cache {
-	return &Cache{modules: make(map[key]*list.Element),
+	return &Cache{modules: make(map[summaryKey]*list.Element),
 		byKey: make(map[key]*list.Element), pending: make(map[key]*work),
 		retired: make(map[string]bool), memory: budget{external: b, roots: make(map[string]int64)}, slots: make(chan struct{}, MaxWorkers),
 	}

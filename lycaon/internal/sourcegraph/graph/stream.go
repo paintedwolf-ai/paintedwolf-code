@@ -78,7 +78,7 @@ func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
 		job := pendingSummary{f, cost, make(chan acquired, 1)}
 		pending = append(pending, job)
 		go func() {
-			e, err := s.readSummary(ctx, key{s.id.RootID, s.id.Visibility, s.version, f})
+			e, err := s.readSummary(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.packages)
 			job.result <- acquired{e, err}
 		}()
 	}
@@ -100,10 +100,13 @@ func (s *Source) includeModule(ctx context.Context, v *moduleView, e *entry) err
 	s.releases = append(s.releases, func() { s.cache.unpin(e) })
 	v.visited += cost
 	v.docs = append(v.docs, m)
-	if _, exists := v.modules[m.module]; exists || m.recovered {
-		v.modules[m.module] = nil
-	} else {
-		v.modules[m.module] = m
+	names := v.packages.moduleNames(m.file)
+	for _, name := range names {
+		if _, exists := v.modules[name]; exists || m.recovered {
+			v.modules[name] = nil
+		} else {
+			v.modules[name] = m
+		}
 	}
 	if err := s.charge(ctx, int64(128*(len(m.defs)+len(m.modified)))); err != nil {
 		return err
@@ -113,11 +116,13 @@ func (s *Source) includeModule(ctx context.Context, v *moduleView, e *entry) err
 		if !d.top {
 			continue
 		}
-		k := externalName{m.module, d.name}
-		if _, exists := v.exports[k]; exists {
-			v.exports[k] = nil
-		} else {
-			v.exports[k] = &m.defs[i]
+		for _, name := range names {
+			k := externalName{name, d.name}
+			if _, exists := v.exports[k]; exists {
+				v.exports[k] = nil
+			} else {
+				v.exports[k] = &m.defs[i]
+			}
 		}
 	}
 	return nil

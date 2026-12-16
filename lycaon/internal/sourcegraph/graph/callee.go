@@ -23,6 +23,7 @@ type moduleView struct {
 	modules     map[string]*moduleSummary
 	omissions   []omission
 	visited     int
+	packages    pythonPackages
 }
 
 func (s *Source) moduleInventory(ctx context.Context) error {
@@ -38,12 +39,14 @@ func (s *Source) moduleInventory(ctx context.Context) error {
 	if err := s.charge(ctx, int64(1024*len(s.inventory))); err != nil {
 		return err
 	}
-	v := &moduleView{projections: map[string]rows{}, exports: map[externalName]*namedPoint{}, modules: map[string]*moduleSummary{}}
+	v := &moduleView{projections: map[string]rows{}, exports: map[externalName]*namedPoint{}, modules: map[string]*moduleSummary{}, packages: packagesOf(s.inventory)}
 	if err := s.streamModules(ctx, v); err != nil {
 		return err
 	}
 	for _, gap := range v.omissions {
-		v.modules[moduleName(gap.file)] = nil
+		for _, name := range v.packages.moduleNames(gap.file) {
+			v.modules[name] = nil
+		}
 	}
 	visited := v.visited
 	if visited < 0 {

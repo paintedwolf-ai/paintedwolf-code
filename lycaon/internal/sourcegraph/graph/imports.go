@@ -136,14 +136,21 @@ func (d *document) relative(m string) string {
 	if !strings.HasPrefix(m, ".") {
 		return m
 	}
-	prefix := strings.Split(strings.ReplaceAll(path.Dir(d.unit.file.Path), "/", "."), ".")
+	pkg := d.module
+	if path.Base(d.unit.file.Path) != "__init__.py" {
+		pkg = ""
+		if i := strings.LastIndex(d.module, "."); i >= 0 {
+			pkg = d.module[:i]
+		}
+	}
 	rest := strings.TrimLeft(m, ".")
-	count := len(m) - len(rest) - 1
-	if path.Dir(d.unit.file.Path) == "." || count >= len(prefix) {
-		// A relative import cannot cross the attached package boundary.
+	up := len(m) - len(rest) - 1
+	parts := strings.Split(pkg, ".")
+	if pkg == "" || up >= len(parts) {
+		// A relative import cannot leave its top-level package.
 		return ""
 	}
-	return strings.Trim(strings.Join(prefix[:len(prefix)-count], ".")+"."+rest, ".")
+	return strings.Trim(strings.Join(parts[:len(parts)-up], ".")+"."+rest, ".")
 }
 
 func (d *document) bind(i int, module, name, alias string) {

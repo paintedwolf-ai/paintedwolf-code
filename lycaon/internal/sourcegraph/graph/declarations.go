@@ -21,7 +21,9 @@ func (s *Source) declarationReader() DeclarationReader {
 
 type declarationSummary struct {
 	directProof bool
-	items       []declaration
+	// module is the module name the qualified names were built under.
+	module string
+	items  []declaration
 }
 
 type declaration struct {
@@ -29,16 +31,17 @@ type declaration struct {
 	name, qualified, kind string
 }
 
-func (r DeclarationReader) declarations(e *entry, file File) *declarationSummary {
+func (r DeclarationReader) declarations(e *entry, file File, module string) *declarationSummary {
 	if e.key != (key{r.root, r.visibility, r.version, file}) {
 		return nil
 	}
 	c := r.cache
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e.summary != nil {
-		c.stats.DeclarationHits++
+	if e.summary == nil || e.summary.module != module {
+		return nil
 	}
+	c.stats.DeclarationHits++
 	return e.summary
 }
 
@@ -75,7 +78,7 @@ func (c *Cache) remember(ctx context.Context, e *entry, d *document) {
 	}
 	free := e.release
 	e.release = func() { release(); free() }
-	e.summary = &declarationSummary{d.directProof, items}
+	e.summary = &declarationSummary{d.directProof, d.module, items}
 }
 
 // The digest and preorder ordinals identify a node and its enclosing node
