@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -39,29 +38,9 @@ func newTestCatalogWithWatch(t *testing.T, rootID string) (*Catalog, Root, func(
 			cov := repochange.Coverage(rootPath)
 			return cov.Watching && cov.Complete && !cov.Faulted
 		})
-		settleWatchedChanges(t, rootPath)
+		repochangetest.SettleWatch(t, rootPath)
 	}
 	return c, Root{ID: rootID, Path: rootPath}, startWatch
-}
-
-// testDeadlineWait leaves deadlock protection to the test harness. A
-// successful wait still requires actual delivery or readiness. With
-// -timeout=0 the test's context controls cancellation.
-func testDeadlineWait(t *testing.T) time.Duration {
-	if deadline, ok := t.Deadline(); ok {
-		return time.Until(deadline)
-	}
-	return time.Duration(math.MaxInt64)
-}
-
-// settleWatchedChanges waits until the watcher has delivered every change made
-// under rootPath so far. A later delivery would correctly invalidate a read the
-// test expects to complete. The harness deadline bounds the wait.
-func settleWatchedChanges(t *testing.T, rootPath string) {
-	t.Helper()
-	if status := repochange.SettleRootStatus(t.Context(), rootPath, testDeadlineWait(t)); status != repochange.SettleQuiet {
-		t.Fatalf("settle watcher delivery for %s: %v", rootPath, status)
-	}
 }
 
 func collectAllCandidates(t *testing.T, ctx context.Context, it *PathCandidateIterator) []PathCandidate {
@@ -679,10 +658,15 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 	setup := func(t *testing.T, id string) (*Catalog, Root, *PathCandidateIterator, []orderedEntry) {
 		t.Helper()
 		c, root, startWatch := newTestCatalogWithWatch(t, id)
-		for _, rel := range []string{"a/01.go", "a/02.go", "b/01.go", "b/02.go", "c/01.go"} {
-			writeIndexFile(t, root.Path, rel, "package p\n")
-		}
+		// Files written after the watch opens are all delivered before the
+		// iterator opens, so no late event invalidates the read under test.
+		deliveries := repochangetest.RecordDeliveries(t, root.Path)
 		startWatch()
+		fixture := deliveries.Begin()
+		for _, rel := range []string{"a/01.go", "a/02.go", "b/01.go", "b/02.go", "c/01.go"} {
+			fixture.Write(t, rel, []byte("package p\n"))
+		}
+		fixture.Await(t)
 		waitIndex(t, c, root)
 		it, _, err := c.Trees.OpenPathCandidates(t.Context(), "p", root, 5*time.Second, PathCandidateQuery{
 			Scope:    FileScope{Audience: HumanAudience, IncludeHidden: true},
@@ -792,14 +776,19 @@ func TestPathCandidatesMidIterationRevalidationBarrier(t *testing.T) {
 func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 	c, root, startWatch := newTestCatalogWithWatch(t, "union-root")
 	rootPath := root.Path
-	writeIndexFile(t, rootPath, "src/main.go", "package main\n")
-	writeIndexFile(t, rootPath, "src/delete_me.go", "package main\n")
-	writeIndexFile(t, rootPath, "src/sub/util.go", "package sub\n")
-	writeIndexFile(t, rootPath, ".hidden/cfg.toml", "k=1\n")
-	writeIndexFile(t, rootPath, ".paintedwolf/rules.yaml", "rules: []\n")
-	testutil.FailErr(t, "symlink file", os.Symlink("main.go", filepath.Join(rootPath, "src", "link_main.go")))
-	testutil.FailErr(t, "symlink dir", os.Symlink("sub", filepath.Join(rootPath, "src", "link_sub")))
+	// Every stage changes the tree under the watch and waits for its delivery,
+	// so no late event invalidates the reads the stage expects to complete.
+	deliveries := repochangetest.RecordDeliveries(t, rootPath)
 	startWatch()
+	setup := deliveries.Begin()
+	setup.Write(t, "src/main.go", []byte("package main\n"))
+	setup.Write(t, "src/delete_me.go", []byte("package main\n"))
+	setup.Write(t, "src/sub/util.go", []byte("package sub\n"))
+	setup.Write(t, ".hidden/cfg.toml", []byte("k=1\n"))
+	setup.Write(t, ".paintedwolf/rules.yaml", []byte("rules: []\n"))
+	setup.Symlink(t, "main.go", "src/link_main.go")
+	setup.Symlink(t, "sub", "src/link_sub")
+	setup.Await(t)
 
 	verifyExactOrderedDisjoint := func(stage string, scope FileScope, followSymlinks bool) {
 		t.Helper()
@@ -868,10 +857,11 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 	verifyExactOrderedDisjoint("initial-follow-symlinks-disjoint", humanAll, true)
 
 	// Stage 2: create + rename + delete.
-	writeIndexFile(t, rootPath, "src/created.go", "package src\n")
-	testutil.FailErr(t, "rename", os.Rename(filepath.Join(rootPath, "src/sub/util.go"), filepath.Join(rootPath, "src/sub/renamed.go")))
-	testutil.FailErr(t, "delete", os.Remove(filepath.Join(rootPath, "src/delete_me.go")))
-	settleWatchedChanges(t, rootPath)
+	mutations := deliveries.Begin()
+	mutations.Write(t, "src/created.go", []byte("package src\n"))
+	mutations.Rename(t, "src/sub/util.go", "src/sub/renamed.go")
+	mutations.Remove(t, "src/delete_me.go")
+	mutations.Await(t)
 	c.InvalidateRoot(rootPath, "src", "src/sub")
 	waitIndex(t, c, root)
 	verifyExactOrderedDisjoint("mutated-human", humanAll, false)
@@ -879,10 +869,11 @@ func TestPathCandidatesDisjointOrderedSequenceAcrossMutations(t *testing.T) {
 	// Stage 3: unreadable directory (fault) on unix when not root.
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		refusedDir := filepath.Join(rootPath, "locked")
-		writeIndexFile(t, rootPath, "locked/inner.txt", "secret")
-		testutil.FailErr(t, "chmod locked", os.Chmod(refusedDir, 0o000))
+		locking := deliveries.Begin()
+		locking.Write(t, "locked/inner.txt", []byte("secret"))
+		locking.Chmod(t, "locked", 0o000)
 		t.Cleanup(func() { _ = os.Chmod(refusedDir, 0o755) })
-		settleWatchedChanges(t, rootPath)
+		locking.Await(t)
 		c.InvalidateRoot(rootPath, ".", "locked")
 		waitIndex(t, c, root)
 
@@ -1021,14 +1012,19 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	c, root := indexFixture(t)
 	// Walk counters are process-wide; an ID per fixture keeps repeated runs separate.
 	root.ID = "cand-telemetry-" + filepath.Base(filepath.Dir(root.Path))
-	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
-	writeIndexFile(t, root.Path, "src/b.go", "package src\n")
+	// The files are delivered before the catalog first opens the root, so its
+	// first walk sees every epoch they advanced and nothing arrives later.
+	deliveries := repochangetest.RecordDeliveries(t, root.Path)
 	repochangetest.Watch(t, root.Path)
 	testutil.WaitFor(t, "watcher coverage complete", func() bool {
 		cov := repochange.Coverage(root.Path)
 		return cov.Watching && cov.Complete && !cov.Faulted
 	})
-	settleWatchedChanges(t, root.Path)
+	repochangetest.SettleWatch(t, root.Path)
+	setup := deliveries.Begin()
+	setup.Write(t, "src/a.go", []byte("package src\n"))
+	setup.Write(t, "src/b.go", []byte("package src\n"))
+	setup.Await(t)
 	waitIndex(t, c, root)
 
 	walks := func() (started, full, completed int64) {
