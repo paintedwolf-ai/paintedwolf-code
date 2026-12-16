@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	area "github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
@@ -142,59 +143,80 @@ func fileCost(t *testing.T, seen map[int64]int, files int) int64 {
 
 // The same statement over the same snapshot and account gives the same rows
 // and status whatever the session asked before, in the same invocation or
-// in earlier ones that left syntax cached.
-func TestCallsIndependentOfEarlierStatements(t *testing.T) {
-	const files = 24
-	before := [][]string{
-		nil,
-		{"SELECT count(*) FROM definitions;"},
-		{"SELECT count(*) FROM diagnostics;"},
-		{"SELECT count(*) FROM definitions;", "SELECT count(*) FROM unresolved_calls;"},
-	}
+// in earlier ones that left syntax cached. This holds for every relation a
+// path prefix can scope, over the whole tree and under a prefix.
+func TestRelationsIndependentOfEarlierStatements(t *testing.T) {
+	const files, inside = 24, 12
+	tables := prefixTables(t)
+	scopes := []string{"", " WHERE path LIKE 'in/%'"}
 	var partials int
 	for _, s := range grammar.Samples {
 		t.Run(s.Lang, func(t *testing.T) {
-			w := project(s.Lang, s.Path, s.Text, files, 1)
-			probe := openSession(t, w)
-			full := probe.run(1<<40, callRows)
-			probe.close()
-			if full.kind != "" || len(full.rows) == 0 {
-				return // this grammar's sample publishes no call rows
-			}
-			cost := fileCost(t, full.analysis, files)
-			for _, keep := range []int64{files, files / 2, 1, 0} {
-				limit := full.peak - (files-keep)*cost
-				var want *statement
-				for _, earlier := range before {
-					// Fresh: a new cache answers the earlier statements and
-					// the last one in a single invocation.
-					fresh := openSession(t, w)
-					together := fresh.run(limit, append(slices.Clone(earlier), callRows)...)
-					fresh.close()
-					// Warm: earlier invocations leave syntax cached first.
-					warm := openSession(t, w)
-					stopped := false
-					for _, sql := range earlier {
-						stopped = stopped || warm.run(limit, sql).kind != ""
-					}
-					alone := warm.run(limit, callRows)
-					warm.close()
-					if want == nil {
-						want = &alone
-					}
-					// Status covers the whole invocation, so it is compared
-					// only where the statement ran alone.
-					if !slices.Equal(alone.rows, want.rows) || alone.kind != want.kind || alone.status != want.status {
-						t.Fatalf("keep %d after earlier invocations %q: rows %d status %d %s, first answer rows %d status %d %s", keep, earlier, len(alone.rows), alone.status, alone.kind, len(want.rows), want.status, want.kind)
-					}
-					// An earlier statement that stops by itself ends the
-					// invocation before the last statement runs.
-					if !stopped && (!slices.Equal(together.rows, want.rows) || together.kind != want.kind) {
-						t.Fatalf("keep %d after %q in one invocation: rows %d %s, alone rows %d %s", keep, earlier, len(together.rows), together.kind, len(want.rows), want.kind)
-					}
+			w := workspace{}
+			for i := range files {
+				dir := "out"
+				if i < inside {
+					dir = "In"
 				}
-				if want.status == 3 && len(want.rows) > 0 {
-					partials++
+				w[fmt.Sprintf("%s/m%02d/%s", dir, i, s.Path)] = s.Text
+			}
+			for _, table := range tables {
+				for _, where := range scopes {
+					query := "SELECT * FROM " + table + where + ";"
+					// Every other relation, in both scopes, asked first.
+					var others []string
+					for _, other := range tables {
+						for _, scope := range scopes {
+							if other != table || scope != where {
+								others = append(others, "SELECT count(*) FROM "+other+scope+";")
+							}
+						}
+					}
+					probe := openSession(t, w)
+					full := probe.run(1<<40, query)
+					probe.close()
+					if full.kind != "" || len(full.rows) == 0 {
+						continue // this sample publishes no rows here
+					}
+					analyzed := files
+					if where != "" {
+						analyzed = inside
+					}
+					cost := fileCost(t, full.analysis, analyzed)
+					for _, keep := range []int64{int64(analyzed) / 2, 1} {
+						limit := full.peak - (int64(analyzed)-keep)*cost
+						var want *statement
+						for _, earlier := range [][]string{nil, others} {
+							fresh := openSession(t, w)
+							together := fresh.run(limit, append(slices.Clone(earlier), query)...)
+							fresh.close()
+							warm := openSession(t, w)
+							stopped := false
+							for _, sql := range earlier {
+								stopped = stopped || warm.run(limit, sql).kind != ""
+							}
+							alone := warm.run(limit, query)
+							warm.close()
+							slices.Sort(together.rows)
+							slices.Sort(alone.rows)
+							if want == nil {
+								want = &alone
+							}
+							// Status covers the whole invocation, so it is
+							// compared only where the statement ran alone.
+							if !slices.Equal(alone.rows, want.rows) || alone.kind != want.kind || alone.status != want.status {
+								t.Fatalf("%s keep %d after %d earlier invocations: rows %d status %d %s, first answer rows %d status %d %s", query, keep, len(earlier), len(alone.rows), alone.status, alone.kind, len(want.rows), want.status, want.kind)
+							}
+							// An earlier statement that stops by itself ends
+							// the invocation before the last one runs.
+							if !stopped && (!slices.Equal(together.rows, want.rows) || together.kind != want.kind) {
+								t.Fatalf("%s keep %d after %d statements in one invocation: rows %d %s, alone rows %d %s", query, keep, len(earlier), len(together.rows), together.kind, len(want.rows), want.kind)
+							}
+						}
+						if want.status == 3 && len(want.rows) > 0 {
+							partials++
+						}
+					}
 				}
 			}
 		})
@@ -202,6 +224,22 @@ func TestCallsIndependentOfEarlierStatements(t *testing.T) {
 	if partials == 0 {
 		t.Error("no limit produced a partial answer with rows")
 	}
+}
+
+// prefixTables lists the graph relations a path prefix can scope.
+func prefixTables(t *testing.T) []string {
+	t.Helper()
+	objects, err := schema.Objects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tables []string
+	for _, o := range objects {
+		if o.Kind == schema.Graph && relation.PrefixLocal(o.Name) {
+			tables = append(tables, o.Name)
+		}
+	}
+	return tables
 }
 
 // Projects with as many files as a mid-sized repository answer calls

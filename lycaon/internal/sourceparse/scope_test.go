@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/schema"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 )
 
@@ -18,16 +16,7 @@ import (
 // files, and answers the same within the room it needed.
 func TestPathPrefixAnalyzesOnlyMatchingFiles(t *testing.T) {
 	const files, inside = 24, 6
-	objects, err := schema.Objects()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var tables []string
-	for _, o := range objects {
-		if o.Kind == schema.Graph && relation.PrefixLocal(o.Name) {
-			tables = append(tables, o.Name)
-		}
-	}
+	tables := prefixTables(t)
 	checked := map[string]int{}
 	for _, s := range grammar.Samples {
 		t.Run(s.Lang, func(t *testing.T) {
