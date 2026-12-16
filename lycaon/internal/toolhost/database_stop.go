@@ -30,7 +30,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 		data["database_stale"] = true
 	case shell.Recovery:
 		data["database_recovery"] = true
-	case shell.ReviewDenied, shell.Admission, shell.Execution, shell.Interrupted, shell.BudgetExceeded:
+	case shell.BudgetExceeded:
+		data["database_limit"] = true
+	case shell.ReviewDenied, shell.Admission, shell.Execution, shell.Interrupted:
 		// These outcomes carry only the typed cause and operation facts.
 	}
 	return &toolrejection.ToolReject{Code: "COMMAND_DATABASE_STOPPED", Data: data, NoFallback: true}

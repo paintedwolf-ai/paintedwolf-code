@@ -571,6 +571,8 @@ host_facts:
    type: bool
  - name: paintedwolf.database_kind
    type: string
+ - name: paintedwolf.database_limit
+   type: bool
  - name: paintedwolf.database_partial
    type: bool
  - name: paintedwolf.database_readonly
@@ -589,6 +591,12 @@ host_facts:
    type: int
  - name: paintedwolf.database_uncertain
    type: bool
+ - name: paintedwolf.program_effects_final
+   type: bool
+ - name: paintedwolf.program_completed_effects
+   type: int
+ - name: paintedwolf.program_uncertain_effects
+   type: int
  - name: paintedwolf.native_command
    type: string
  - name: paintedwolf.source_line
