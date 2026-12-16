@@ -648,7 +648,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	anthropicSrv := newScriptedAnthropicServer(t, scriptedTurns)
 
 	storeDir := t.TempDir()
-	capturePath := filepath.Join(t.TempDir(), "an07-llm-requests.jsonl")
+	capturePath := filepath.Join(t.TempDir(), "llm-requests.jsonl")
 	observability.CloseLLMDebug()
 	t.Cleanup(observability.CloseLLMDebug)
 
@@ -773,7 +773,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 
 	// 2a. Controlled reply with a `pending` array is refused and deterministic baseline is published.
 	pendingSummarizer := &controlledQualSummarizer{
-		revision: "an07-pending-refuse",
+		revision: "summarizer-pending-refuse",
 		replyFn: func(int, string) (string, error) {
 			return `{"facts":["Inventory checked."],"completed":["Read README.md"],"pending":["Re-verify payload.json"],"reacquire":[]}`, nil
 		},
@@ -804,7 +804,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		acceptedReacquire = "payload.json output via recall when exact JSON fields are needed."
 	)
 	acceptedSummarizer := &controlledQualSummarizer{
-		revision: "an07-valid-3-array",
+		revision: "summarizer-valid-3-array",
 		replyFn: func(callIdx int, _ string) (string, error) {
 			fact := fmt.Sprintf("Page %d observed inventory command outputs.", callIdx+1)
 			if callIdx == 0 {
@@ -1165,7 +1165,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	var evictPageInputs []string
 	var evictCallCount atomic.Int32
 	evictSummarizer := &controlledQualSummarizer{
-		revision: "an07-eviction",
+		revision: "summarizer-eviction",
 		replyFn: func(callIdx int, input string) (string, error) {
 			evictCallCount.Add(1)
 			facts := make([]string, 8)
@@ -1580,7 +1580,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		t.Fatalf("previous ContinuationFormat view was not rejected on reopen: ok=%v err=%v", ok, err)
 	}
 	rebuildSummarizer := &controlledQualSummarizer{
-		revision: "an07-format-rebuild",
+		revision: "summarizer-format-rebuild",
 		replyFn: func(int, string) (string, error) {
 			return `{"facts":["Rebuilt continuation in current format."],"completed":[],"reacquire":[]}`, nil
 		},
