@@ -139,18 +139,17 @@ _EVIDENCE_TAG = re.compile(
 )
 
 
-def recall_record(result: dict[str, Any]) -> dict[str, Any]:
-    """The record a completed recall delivered under its own evidence tag, or {}."""
+def delivered_json(result: dict[str, Any], tool: str) -> dict[str, Any]:
+    """The JSON object a completed call of `tool` delivered under its own evidence tag, or {}."""
     content = str(result.get("content") or "")
     tag = _EVIDENCE_TAG.match(content)
-    if result.get("outcome") != "completed" or not tag or tag.group(1) != "recall":
+    if result.get("outcome") != "completed" or not tag or tag.group(1) != tool:
         return {}
     try:
         body = json.loads(content[tag.end():])
     except ValueError:
         return {}
-    record = body.get("record") if isinstance(body, dict) else None
-    return record if isinstance(record, dict) else {}
+    return body if isinstance(body, dict) else {}
 
 
 def sha256_bytes(data: bytes) -> str:

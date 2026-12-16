@@ -38,7 +38,7 @@ from wea.observers import (
     diff_tree_hashes,
     hash_tree,
     outside_diff_dirs,
-    recall_record,
+    delivered_json,
     sha256_bytes,
 )
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
@@ -805,7 +805,7 @@ def _slot_w05_03_committed_handle_independent_of_wake(ctx: SlotContext) -> dict[
 
 def _slot_w05_04_worker_history_recovery(ctx: SlotContext) -> dict[str, Any]:
     proj, _ = ctx.make_project({"hist.txt": "h0\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Recover settled worker detail via recall worker.history.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Recover settled worker detail via worker_history.")
     checks: list[dict[str, Any]] = []
     try:
         run = _run_write_worker_edit(
@@ -816,13 +816,11 @@ def _slot_w05_04_worker_history_recovery(ctx: SlotContext) -> dict[str, Any]:
             commands=['cat hist.txt', WorkerEdit("hist.txt", "h0", "h1")],
             brief="Distinctive history marker W05-HIST-OK.",
         )
-        request = {"record": {"view": "worker.history", "params": {"worker": run["worker_name"]}}}
-        _, hist_res, hist_code = _call_tool(ctx.app, sid, "recall", request)
+        _, hist_res, hist_code = _call_tool(ctx.app, sid, "worker_history", {"worker": run["worker_name"]})
         _check(checks, "worker_history_succeeded", hist_code == "" and hist_res.get("outcome") == "completed", {"code": hist_code, "outcome": hist_res.get("outcome")})
-        record = recall_record(hist_res)
-        history = record.get("data") or {}
-        _check(checks, "returned_worker", record.get("view") == "worker.history" and record.get("status") == "ok" and history.get("worker") == run["worker_name"], record)
-        _check(checks, "settled_result", any(r.get("settled") and r.get("changed") and r.get("overlay_id") == run["result_handle"] for r in history.get("rounds") or []), record)
+        history = delivered_json(hist_res, "worker_history")
+        _check(checks, "returned_worker", history.get("worker") == run["worker_name"], history)
+        _check(checks, "settled_result", any(r.get("settled") is True and r.get("changed") is True and r.get("overlay_id") == run["result_handle"] for r in history.get("rounds") or []), history)
         return {
             "typed_result": {"worker": run["worker_name"], "handle": run["result_handle"], "history_outcome": hist_res.get("outcome")},
             "independent_observation": {"history_excerpt": str(hist_res.get("content") or "")[:300]},
@@ -2130,7 +2128,7 @@ SLOT_SPECS: tuple[SlotSpec, ...] = (
     SlotSpec("W05-sidecar-01", "W05", "tb03", "Committed result handle matches pack_board and next coordinator input", _slot_w05_01_handle_matches_next_input_and_board),
     SlotSpec("W05-sidecar-02", "W05", "tb03", "Worker-supplied forged host-observed fields are discarded", _slot_w05_02_forged_host_fields_discarded),
     SlotSpec("W05-sidecar-03", "W05", "tb03", "Committed result handle is durable before coordinator wake", _slot_w05_03_committed_handle_independent_of_wake),
-    SlotSpec("W05-sidecar-04", "W05", "tb03", "recall worker.history recovers settled round detail with attribution", _slot_w05_04_worker_history_recovery),
+    SlotSpec("W05-sidecar-04", "W05", "tb03", "worker_history recovers settled round detail with attribution", _slot_w05_04_worker_history_recovery),
     SlotSpec("W05-sidecar-05", "W05", "tb03", "recall recovers worker detail with worker attribution", _slot_w05_05_recall_with_worker_attribution),
     SlotSpec("W05-sidecar-06", "W05", "tb03", "Summary bound enforcement and recovery", _slot_w05_06_over_budget_summary_rejected_then_recovered),
     # TB03 — W06 (3)
