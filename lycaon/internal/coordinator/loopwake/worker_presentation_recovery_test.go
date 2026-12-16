@@ -3,6 +3,7 @@ package loopwake
 import (
 	"context"
 	"maps"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
@@ -18,7 +19,8 @@ import (
 
 func TestWorkerClaimsRecoverAcrossAdmissionAndSettlement(t *testing.T) {
 	ctx := t.Context()
-	database := testdbfixture.Open(t, "restart.db")
+	path := filepath.Join(t.TempDir(), "restart.db")
+	database := testdbfixture.OpenPath(t, path)
 	const session = "parent"
 	const project = testdbseed.DefaultProjectID
 	testdbseed.InsertSession(t, database, session, project)
@@ -48,6 +50,9 @@ func TestWorkerClaimsRecoverAcrossAdmissionAndSettlement(t *testing.T) {
 		t.Fatalf("lease winner %v %v", won, err)
 	}
 	boot := func() (*LoopEngine, awaitstore.BatchClaims) {
+		testutil.FailErr(t, "close at durable boundary", database.Close())
+		database = testdbfixture.OpenPath(t, path)
+		wait = &awaitstore.Store{DB: database}
 		loop := NewLoopEngine()
 		loop.Subscriptions.SetWaitStore(wait)
 		projection := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Presentation: store.NewSQL(database).WorkerPresentation})
@@ -106,9 +111,16 @@ func TestWorkerClaimsRecoverAcrossAdmissionAndSettlement(t *testing.T) {
 		notices = append(notices, msg.ID)
 		delete(want, awaitstore.WorkerClaim{JobID: ref.JobID, Attempt: ref.Attempt})
 	}
-	_, err = repository.Turns.SettleModelOutput(ctx, store.ModelOutput{ID: uuid.NewString(), TurnAttemptID: turn.Attempt.ID, SessionID: session, Iteration: 1, MessageID: uuid.NewString(), Content: "done", WorkerNotices: notices})
+	committed, err := repository.Turns.SettleModelOutput(ctx, store.ModelOutput{ID: uuid.NewString(), TurnAttemptID: turn.Attempt.ID, SessionID: session, Iteration: 1, MessageID: uuid.NewString(), Content: "done", WorkerNotices: notices})
 	testutil.FailErr(t, "settle subset", err)
 	_, remaining := boot()
+	restored := store.NewSQL(database)
+	_, err = restored.Turns.SettleModelOutput(ctx, committed)
+	testutil.FailErr(t, "replay exact output after restart", err)
+	committed.WorkerNotices = nil
+	if _, err = restored.Turns.SettleModelOutput(ctx, committed); err == nil {
+		t.Fatal("replay lost retained claims")
+	}
 	if !maps.Equal(want, remaining) {
 		t.Fatalf("restart after output reissued %v, want %v", remaining, want)
 	}
