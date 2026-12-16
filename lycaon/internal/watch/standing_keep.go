@@ -353,7 +353,7 @@ func loadAgentWatchForKeep(ctx context.Context, s *Store, sessionID, handle stri
 		return Registration{}, &KeepUnavailableError{Handle: handle, Reason: "watch has already ended"}
 	}
 	for _, c := range reg.Conditions {
-		if c.Kind != "timer" && c.Kind != "git_ref" && c.Kind != "file_change" {
+		if !conditionStandingEligible(c.Kind) {
 			return Registration{}, &KeepUnavailableError{Handle: handle, Reason: fmt.Sprintf("condition %s cannot be kept as a standing watch", c.Kind)}
 		}
 	}

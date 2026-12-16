@@ -693,7 +693,7 @@ func isAtOnlyStandingWatch(conds []awaitstore.Condition) bool {
 
 func hasStandingSourceCondition(conds []awaitstore.Condition) bool {
 	for _, c := range conds {
-		if c.Kind == "file_change" || c.Kind == "git_ref" {
+		if conditionNeedsRootGrant(c.Kind) {
 			return true
 		}
 	}
