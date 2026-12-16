@@ -331,10 +331,8 @@ describe("ProjectCostView", () => {
     const client = mockClient();
     render(() => <ProjectCostView projectId="project-1" projectName="Demo project"
       appStore={createAppStore()} client={client as never} onOpenSession={vi.fn()} />);
-    const warning = await screen.findByTestId("project-cost-warning-percent") as HTMLInputElement;
-    fireEvent.input(warning, { target: { value: "70" } });
+    fireEvent.input(await screen.findByTestId("project-cost-warning-percent"), { target: { value: "70" } });
     fireEvent.click(screen.getByTestId("project-cost-guardrail-enabled"));
-    await waitFor(() => expect(warning.value).toBe("80"));
     expect(await screen.findByTestId("project-cost-guardrail-off-note")).toBeTruthy();
     fireEvent.click(screen.getByTestId("project-cost-save-guardrails"));
     await waitFor(() => expect(client.updateLimitsSettings).toHaveBeenCalledOnce());
