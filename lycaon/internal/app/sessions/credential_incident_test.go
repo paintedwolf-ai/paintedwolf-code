@@ -762,10 +762,18 @@ func TestCredentialCoordinatorDependencyHolds(t *testing.T) {
 func publishAheadOfPendingChange(t *testing.T, ev repochange.Event) {
 	t.Helper()
 	restore := repochange.UseDebounce(t.Context(), time.Hour)
+	key := repochange.PhysicalKey(ev.ProjectDir)
+	prior := repochange.CurrentEpochByKey(key)
 	done := repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), ev.ProjectDir, []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher, repochange.CauseWatcherEvent)
 	func() {
 		defer restore()
-		repochangetest.Publish(t, ev)
+		if done == nil || repochange.PublicationAfterByKey(key, prior) != done {
+			t.Fatal("watcher did not reserve the next generation")
+		}
+		delivered := repochangetest.Publish(t, ev)
+		if delivered.WorktreeEpoch != prior.Value+2 || repochange.PublicationAfterByKey(key, prior) != done {
+			t.Fatal("publication did not overtake the pending watcher change")
+		}
 	}()
 	testutil.AwaitClosed(t, "pending change delivered", done)
 }
