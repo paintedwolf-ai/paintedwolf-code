@@ -128,12 +128,42 @@ func nextActionTaskScores(ctx context.Context, rr decide.Reranker, task string, 
 			{Text: a.Pattern, Weight: 1.25},
 		}
 	}
-	scores := taskFieldScores(task, docs)
+	scores := rerank(ctx, rr, decide.SiteSummarizeNextActions, task, taskFieldScores(task, docs), func() []string {
+		texts := make([]string, len(actions))
+		for i, a := range actions {
+			texts[i] = nextActionText(a)
+		}
+		return texts
+	})
 	out := make(map[string]float64, len(actions))
 	for i, a := range actions {
 		out[nextActionKey(a)] = scores[i]
 	}
 	return out
+}
+
+// nextActionText is what the engine reads for one follow-up call.
+func nextActionText(a NextAction) string {
+	var b strings.Builder
+	b.WriteString("Next: ")
+	b.WriteString(a.Tool)
+	if paths := strings.Join(append([]string{a.Path}, a.Paths...), " "); strings.TrimSpace(paths) != "" {
+		b.WriteString(" ")
+		b.WriteString(strings.TrimSpace(paths))
+	}
+	if a.Pattern != "" {
+		b.WriteString(" pattern=")
+		b.WriteString(a.Pattern)
+	}
+	if a.Lines != "" {
+		b.WriteString(" lines=")
+		b.WriteString(a.Lines)
+	}
+	if a.Why != "" {
+		b.WriteString("\n")
+		b.WriteString(boundRunes(a.Why, rerankExcerptRunes))
+	}
+	return b.String()
 }
 
 // nextActionsFromRollupSkeleton turns undrilled directory_rollup skeleton rows

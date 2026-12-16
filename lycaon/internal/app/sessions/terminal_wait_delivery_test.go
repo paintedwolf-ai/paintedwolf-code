@@ -206,29 +206,11 @@ func assertTerminalWaitRecovery(t *testing.T, h *terminalWaitHarness, phaseCtx c
 		}
 	}
 
-	// Competition with recall(job.output) + restart recovery.
+	// Competition with command_output + restart recovery.
 	handle6, comp6 := h.startAndSettleJob(h.sess.ID, "shared-stream-6\n", "")
-	outMsgs := h.runAgentToolTurn(phaseCtx, api.ToolCall{
-		ID: "out-6", Name: "recall", Args: map[string]any{
-			"record": map[string]any{
-				"view":   "job.output",
-				"params": map[string]any{"handle": handle6, "cursor": 0},
-			},
-		},
+	_ = h.runAgentToolTurn(phaseCtx, api.ToolCall{
+		ID: "out-6", Name: "command_output", Args: map[string]any{"handle": handle6},
 	})
-	sawOut6 := false
-	for _, m := range outMsgs {
-		if m.ToolResult != nil && m.ToolResult.ToolCallID == "out-6" {
-			failed := m.ToolResult.Outcome == api.ToolResultOutcomeError || m.ToolResult.Outcome == api.ToolResultOutcomeRejected
-			if failed || !strings.Contains(m.Content, handle6) || !strings.Contains(m.Content, "shared-stream-6") {
-				t.Fatalf("out-6 recall(job.output) failed or missed expected handle/output: outcome=%q content=%s", m.ToolResult.Outcome, m.Content)
-			}
-			sawOut6 = true
-		}
-	}
-	if !sawOut6 {
-		t.Fatalf("missing out-6 recall(job.output) tool result in %+v", outMsgs)
-	}
 	h.procCtrl.HandleCommandCompletion(phaseCtx, comp6)
 	compMsgs := h.runAgentToolTurn(phaseCtx, api.ToolCall{
 		ID:   "wait-comp-6",

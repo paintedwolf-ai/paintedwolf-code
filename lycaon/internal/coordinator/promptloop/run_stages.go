@@ -72,7 +72,6 @@ type turnStreamState struct {
 	turnsRanThisRun    int
 	// offeredToolNames distinguishes unstamped requests from an empty tool set.
 	offeredToolNames      []string
-	turnRecallViews       []string
 	offeredToolSchemas    map[string]map[string]any
 	coordinatorFrameReady bool
 	// reader projects the last request; it is invalid when its host facts
@@ -94,12 +93,6 @@ type turnBatchState struct {
 	statusCursorGroupDepth int
 	turnToolPlan           toolsurface.Plan
 	turnPrograms           *toolreach.ProgramTable
-	recallViewGrants       map[string]bool
-	recallViewDenies       map[string]bool
-	recallRecordOnly       bool
-	recallExplicitlyDenied bool
-	turnRootCount          int
-	turnRootCountKnown     bool
 	roundReadOnly          bool
 	deliveryCoverage       map[string]string
 }

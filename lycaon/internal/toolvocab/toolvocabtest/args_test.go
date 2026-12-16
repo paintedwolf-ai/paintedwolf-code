@@ -20,10 +20,10 @@ import (
 func TestUnacceptedArgsChecksArgumentsAttributedToATool(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, argProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "catalog", err)
-	// restore_version's schema as it stands once a timeout_ms parameter is
+	// source_history's schema as it stands once a timeout_ms parameter is
 	// dropped; recall reports none.
 	schemas := map[string]map[string]any{
-		"restore_version": {"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "mode": map[string]any{"type": "string"}}},
+		"source_history": {"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "mode": map[string]any{"type": "string"}}},
 	}
 	schema := func(tool string) (map[string]any, bool) {
 		s, ok := schemas[tool]
@@ -34,22 +34,22 @@ func TestUnacceptedArgsChecksArgumentsAttributedToATool(t *testing.T) {
 		want []toolvocabtest.ArgClaim
 	}{
 		"call with an unknown argument": {
-			text: "Call `restore_version(path=\"a.go\", wait_ms=500)` first.",
-			want: []toolvocabtest.ArgClaim{{Tool: "restore_version", Arg: "wait_ms"}},
+			text: "Call `source_history(path=\"a.go\", wait_ms=500)` first.",
+			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "wait_ms"}},
 		},
 		"colon form and dotted path": {
-			text: "Pass `restore_version(depth: 2)`; `restore_version.since` is ignored.",
-			want: []toolvocabtest.ArgClaim{{Tool: "restore_version", Arg: "depth"}, {Tool: "restore_version", Arg: "since"}},
+			text: "Pass `source_history(depth: 2)`; `source_history.since` is ignored.",
+			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "depth"}, {Tool: "source_history", Arg: "since"}},
 		},
-		"accepted arguments":             {text: "Use `restore_version(path=\"a=b\", mode=diff)` or `restore_version.path`."},
+		"accepted arguments":             {text: "Use `source_history(path=\"a=b\", mode=diff)` or `source_history.path`."},
 		"unknown tool is not attributed": {text: "Call `frobnicate(wait_ms=1)`."},
 		"dropped argument": {
-			text: "Call `restore_version(path=\"a.go\", timeout_ms=500)`; raise `restore_version.timeout_ms` when slow.",
-			want: []toolvocabtest.ArgClaim{{Tool: "restore_version", Arg: "timeout_ms"}},
+			text: "Call `source_history(path=\"a.go\", timeout_ms=500)`; raise `source_history.timeout_ms` when slow.",
+			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "timeout_ms"}},
 		},
-		"own argument":                   {text: "Call `restore_version(mode=diff)`."},
+		"own argument":                   {text: "Call `source_history(mode=diff)`."},
 		"tool without a reported schema": {text: "Call `recall(wait_ms=1)`."},
-		"prose parentheses":              {text: "The restore (see restore_version) has no arguments here."},
+		"prose parentheses":              {text: "The history (see source_history) has no arguments here."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := toolvocabtest.UnacceptedArgs(catalog, tc.text, schema); !reflect.DeepEqual(got, tc.want) {
@@ -90,11 +90,11 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 		"complete_leg": baseSchema("complete_leg"),
 		"verify":       baseSchema("verify"),
 		"page_open":    baseSchema("page_open"),
-		"recall":       baseSchema("recall"),
+		"survey_repo":  baseSchema("survey_repo"),
 	}
 	offered := map[string]bool{
 		"command": true, "ask_user": true, "wait": true,
-		"complete_leg": true, "verify": true, "page_open": true, "recall": true,
+		"complete_leg": true, "verify": true, "page_open": true, "survey_repo": true,
 	}
 	lookup := func(tool string) (map[string]any, bool) {
 		s, ok := projected[tool]
@@ -130,7 +130,7 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 			text: "Open with `page_open(url=\"http://127.0.0.1:3000\", capability_request={\"local_listen\":{\"ports\":[3000]}})`.",
 		},
 		{
-			name: "cross-tool path argument on ask_user not excused by source_history or page_open",
+			name: "cross-tool path argument on ask_user not excused by survey_repo or page_open",
 			text: "Ask via `ask_user(prompt=\"Check\", path=\"src/main.go\")`.",
 		},
 		{
@@ -191,7 +191,7 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 
 func argProfiles() []sandbox.ToolProfile {
 	return []sandbox.ToolProfile{
-		{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "restore_version": true}},
+		{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "source_history": true}},
 		{ID: "acme_narrow", Tools: map[string]bool{"recall": true}},
 	}
 }

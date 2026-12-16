@@ -485,8 +485,8 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 	testutil.FailErr(t, "write intentReady", os.WriteFile(filepath.Join(metaA, "intents", "interrupted-a.json"), rawIntent, 0o600))
 
 	quota := scratchexport.NewSessionQuota(1024)
-	outcomeStore := invocation.NewOutcomeStore(database, stateRoot)
-	exportSvc := scratchexport.NewService(quota, invocation.NewScratchExportOutcomeAdapter(outcomeStore))
+	outcomeAdapter := scratchexport.FileOutcomes{MetaRoot: func(context.Context, string) (string, error) { return metaA, nil }}
+	exportSvc := scratchexport.NewService(quota, outcomeAdapter)
 
 	// Before boot recovery runs, Inspect must enforce the pending-intent custody
 	// boundary at first visibility with PendingIntent=true and ExternalUntrusted=true!
@@ -547,7 +547,6 @@ func TestWireWaitRecoveryReconcilesScratchExportIntentsAcrossSessions(t *testing
 		t.Fatalf("quota available = %d, want %d", availAfterFirst, 1024-int64(len(payload)))
 	}
 
-	outcomeAdapter := invocation.NewScratchExportOutcomeAdapter(outcomeStore)
 	outcome1, found1, err := outcomeAdapter.LookupExportOutcome(ctx, "sess-a", invRec.ID)
 	testutil.FailErr(t, "lookup durable outcome after first boot", err)
 	if !found1 || !outcome1.Succeeded || outcome1.Receipt == nil ||
@@ -766,7 +765,7 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 			},
 		},
 	}
-	_, _, okPreErr := tools.PreflightSaveAs(investigateCtx, coordTC, "recall", "coord_ok.json")
+	_, _, okPreErr := tools.PreflightSaveAs(investigateCtx, coordTC, "command_output", "coord_ok.json")
 	testutil.FailErr(t, "coordinator implement_investigate PreflightSaveAs", okPreErr)
 	pubRes, pubErr := coordSvc.Publish(investigateCtx, scratchexport.ServiceRequest{
 		SessionID:      "sess-coord",
@@ -820,7 +819,7 @@ func TestServeBuilderAuthorizeScratchWriteEnforcesProfileAndCoordinatorSurface(t
 					},
 				},
 			}
-			_, _, preErr := tools.PreflightSaveAs(tcCase.callCtx, tctx, "recall", "stale.json")
+			_, _, preErr := tools.PreflightSaveAs(tcCase.callCtx, tctx, "command_output", "stale.json")
 			var rej *toolrejection.ToolReject
 			if !errors.As(preErr, &rej) || rej.Code != "SCRATCH_EXPORT_WRITE_DENIED" {
 				t.Fatalf("stale PreflightSaveAs err = %v, want SCRATCH_EXPORT_WRITE_DENIED", preErr)

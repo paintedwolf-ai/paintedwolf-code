@@ -27,7 +27,7 @@ func credentialCommandOutput(t *testing.T, files *credentialFiles, root string) 
 	f := programtest.New(t, programtest.Options{})
 	f.Dir = root
 	f.Configure = func(tc *tools.ToolContext) { tc.Effects.CredentialFiles = files }
-	owners, err := literal.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary}, f.Recorder)
+	owners, err := literal.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary}, f.Recorder, literal.DomainOwners{})
 	testutil.FailErr(t, "bind credential reader", err)
 	f.Runtime.Owners = func(_ tools.ToolContext, _ *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, _ tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		bound := owners.ForProgram(memory)

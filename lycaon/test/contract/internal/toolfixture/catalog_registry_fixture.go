@@ -160,6 +160,9 @@ func registerCatalogToolsOnto(t *testing.T, reg *tools.DefaultRegistry, sqlDB *d
 	if err := workflowreview.RegisterSubmitVerdictTool(reg, workflowMgr.Verdicts); err != nil {
 		contractcheck.FailErr(t, "workflowreview.RegisterSubmitVerdictTool failed", err)
 	}
+	if err := workflowreview.RegisterReadReviewTool(reg, workflowMgr.Assignments.View); err != nil {
+		contractcheck.FailErr(t, "workflowreview.RegisterReadReviewTool failed", err)
+	}
 	c := workflowfixture.ContractWorkflowComposer(t)
 	c.Templates = templates
 	if err := workflow.RegisterComposeTool(reg, c); err != nil {

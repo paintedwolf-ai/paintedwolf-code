@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector: {}
 requires_facts: [paintedwolf.cap, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.resource_limit]
-when: paintedwolf.operation in ["jq", "command"] && paintedwolf.rejection_code == "JQ_EDIT_STREAM_CAP"
+when: paintedwolf.operation == "jq_edit" && paintedwolf.rejection_code == "JQ_EDIT_STREAM_CAP"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq_edit
@@ -20,4 +20,4 @@ x-paintedwolf-scenarios:
       cap: '20000'
       path: events.jsonl
       profile: implement
-      tool: jq
+      tool: jq_edit

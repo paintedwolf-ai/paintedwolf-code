@@ -23,15 +23,15 @@ func TestProcessOperationsAreNotCallableTools(t *testing.T) {
 	var output *command.CommandOutputTool
 	var stop *command.CommandStopTool
 	testutil.FailErr(t, "register command tools", registerCommandTools(reg, nil, sandbox.NewBoundary(sandbox.Config{}, nil), &cmd, &verify, &output, &stop))
-	for _, name := range []string{"process_list", "process_signal", "command_output"} {
+	for _, name := range []string{"process_list", "process_signal"} {
 		if _, found := reg.Definition(name); found {
-			t.Fatalf("retired or non-callable command tool %s is callable", name)
+			t.Fatalf("command operation %s is callable", name)
 		}
 	}
 }
 
 func TestCommandRegistrationRefusesUndeclaredToolAtCatalogBoundary(t *testing.T) {
-	names := []string{"command", "python", "verify", "command_stop"}
+	names := []string{"command", "python", "verify", "command_output", "command_stop"}
 	for missing, name := range names {
 		t.Run(name, func(t *testing.T) {
 			entries := map[string]toolschema.Entry{}

@@ -4,7 +4,7 @@ kind: policy
 on: tool.rejected
 selector:
   tools: [command, verify]
-requires_facts: [paintedwolf.can_recall, paintedwolf.handles_text, paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.handles_text, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DUPLICATE_RUNNING"
 effect: block
 x-paintedwolf-category: recoverable

@@ -206,29 +206,26 @@ func ClassifyStoreFailure(err error) error {
 	if err == nil || errors.Is(err, ErrStoreIncompatible) {
 		return err
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return err
-	}
 	var space *InsufficientSpaceError
 	if errors.As(err, &space) {
-		return &StoreIncompatibleError{Reason: RecoveryReasonInsufficientSpace, Detail: space.Error(), Space: space, Cause: err}
+		return &StoreIncompatibleError{Reason: RecoveryReasonInsufficientSpace, Detail: space.Error(), Space: space}
 	}
 	var se *sqlite.Error
 	if errors.As(err, &se) {
 		switch se.Code() & 0xff {
 		case sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
-			return storeIncompatibleWithCause(RecoveryReasonIntegrityFailed, 0, err)
+			return storeIncompatible(RecoveryReasonIntegrityFailed, 0, err.Error())
 		case sqlite3.SQLITE_FULL:
-			return storeIncompatibleWithCause(RecoveryReasonInsufficientSpace, 0, err)
+			return storeIncompatible(RecoveryReasonInsufficientSpace, 0, err.Error())
 		case sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_PERM, sqlite3.SQLITE_READONLY:
-			return storeIncompatibleWithCause(RecoveryReasonStorageUnavailable, 0, err)
+			return storeIncompatible(RecoveryReasonStorageUnavailable, 0, err.Error())
 		}
 	}
 	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
-		return storeIncompatibleWithCause(RecoveryReasonInsufficientSpace, 0, err)
+		return storeIncompatible(RecoveryReasonInsufficientSpace, 0, err.Error())
 	}
 	if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EIO) || errors.Is(err, syscall.EROFS) || errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.ENOSYS) || errors.Is(err, fseffect.ErrUnsupported) {
-		return storeIncompatibleWithCause(RecoveryReasonStorageUnavailable, 0, err)
+		return storeIncompatible(RecoveryReasonStorageUnavailable, 0, err.Error())
 	}
 	return err
 }

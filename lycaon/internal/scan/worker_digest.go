@@ -59,12 +59,12 @@ func WorkerScanDigest(ctx context.Context, list ScanLister, projectDir string, n
 		packboard.FormatScansLine(summary, nil, "", now),
 	}
 	if s.Status != api.CodeScanStatusComplete {
-		lines = append(lines, "Start with recall (record.view=scan.summary) when the scan completes — do not repo-wide grep for findings.")
+		lines = append(lines, "Start with scan_summary when the scan completes — do not repo-wide grep for findings.")
 		return capLines(lines, workerScanDigestMaxLines)
 	}
 	lines = append(lines,
 		fmt.Sprintf("scan_id: %s", strings.TrimSpace(s.ID)),
-		"Drill down with recall (scan.summary and scan.findings) — not manual repo-wide audit.",
+		"Drill down with scan_summary and scan_query — not manual repo-wide audit.",
 	)
 	paths := uniqueScanPaths(s.TopLocations, workerScanDigestMaxPaths)
 	if len(paths) > 0 {
@@ -118,9 +118,9 @@ func WorkflowWorkerScanDigest(ctx context.Context, list WorkflowRunScanLister, w
 	}
 	lines = append(lines, "scan_ids: "+string(rawIDs))
 	if allTerminal {
-		lines = append(lines, "Use this exact scan_ids array with recall (scan.summary or scan.findings); do not call scan.list to rediscover it.")
+		lines = append(lines, "Use this exact scan_ids array with scan_summary or scan_query; do not call scan_list to rediscover it.")
 	} else {
-		lines = append(lines, "The bound set is not terminal; do not chase a different scan from scan.list.")
+		lines = append(lines, "The bound set is not terminal; do not chase a different scan from scan_list.")
 	}
 	return capLines(lines, workerScanDigestMaxLines), nil
 }

@@ -2,6 +2,7 @@ id: coordinator
 description: Coordinator tools without worker dispatch, waiting, progress rows or mutating commands
 command_effects: [read_only, external_exec, network_egress]
 tools:
+  code_rewrite: true
   survey_repo: sticky
   inspect_source: sticky
   read_review: sticky
@@ -45,9 +46,8 @@ tools:
   page_snapshot: sticky
   terminal_open: sticky
   terminal_send: sticky
+  terminal_read: sticky
   terminal_close: sticky
 deny_tools:
 read_scope: coordinator_product_read
 write_scope: coordinator_orchestration
-recall_views:
-  - terminal.output

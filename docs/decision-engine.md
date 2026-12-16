@@ -19,7 +19,7 @@ we train:
 - **turn-load** chooses which loadable tools join a request's first model call.
 - **unit-rank** ranks skills, for the turn-start preload, `skills_read` and the
   first loadable tool call, and ranks tools for plain-words `request_tools` needs.
-- **code-rank** reranks code for the repository map and project search.
+- **code-rank** reranks code for `summarize` and the repository map.
 
 The heads share one resident encoder. A head names the backbone it was trained over, and the engine
 refuses any other. The native runtime derives from

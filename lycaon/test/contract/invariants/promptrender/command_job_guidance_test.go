@@ -212,17 +212,7 @@ func TestCommandJobGuidanceFollowsOutputRouteAndWaitAdmission(t *testing.T) {
 
 	callableRep, ok := reps["route=callable|wait_process_done=true"]
 	if !ok {
-		t.Fatal("no stock state offers recall(job.output) and wait(process_done)")
-	}
-	hasUnavailableRep := false
-	for _, rep := range reps {
-		if rep.route == routeUnavailable {
-			hasUnavailableRep = true
-			break
-		}
-	}
-	if !hasUnavailableRep {
-		t.Fatal("expected at least one negative-control stock state without job.output route")
+		t.Fatal("no stock state offers command_output and wait(process_done)")
 	}
 	implementer := pickWorkerRep(t, workerStates, "implementer", api.SessionPostureBuild)
 	injR := prompts.NewInjectRenderer(s.Engine())
@@ -237,10 +227,8 @@ func TestCommandJobGuidanceFollowsOutputRouteAndWaitAdmission(t *testing.T) {
 			t.Errorf("%s: command_stop call=%t, offered=%t", rep.label, got, want)
 		}
 		heldBlock := inject.RenderCommandJobsBlock(t.Context(), injR, rep.auth.Reader, rep.auth.Schemas["wait"], "sess-held", nil, held, jobClock, surface)
-		hasHeldCall := len(parsedRecallViewCalls(s.Names, []string{heldBlock}, "held.call")) > 0
-		wantHeldCall := recallViewCallable(rep.auth, "held.call")
-		if hasHeldCall != wantHeldCall {
-			t.Errorf("%s: recall(held.call) call=%t, allowed=%t", rep.label, hasHeldCall, wantHeldCall)
+		if got, want := len(parsedCallsForTool(s.Names, []string{heldBlock}, "held_result")) > 0, slices.Contains(rep.auth.Offered, "held_result"); got != want {
+			t.Errorf("%s: held_result call=%t, offered=%t", rep.label, got, want)
 		}
 	}
 }

@@ -12,7 +12,7 @@ import (
 const SaveAsArgName = "save_as"
 
 // ProducerSpec declares the format, selector path, and default custody for one
-// save_as-capable tool or recall record view.
+// save_as-capable tool.
 type ProducerSpec struct {
 	Name              string
 	DefaultFormat     Format
@@ -22,38 +22,18 @@ type ProducerSpec struct {
 
 // eligibleTools is the complete table of top-level tools that may project save_as.
 var eligibleTools = map[string]ProducerSpec{
-	"recall":            {Name: "recall", DefaultFormat: FormatJSON, DedicatedSelector: true, DefaultCustody: CustodyMixed},
 	"fetch_url":         {Name: "fetch_url", DefaultFormat: FormatText, DedicatedSelector: true, DefaultCustody: CustodyExternal},
 	"web_search":        {Name: "web_search", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyExternal},
 	"terminal_snapshot": {Name: "terminal_snapshot", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyMixed},
 	"page_snapshot":     {Name: "page_snapshot", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyExternal},
 	"verify":            {Name: "verify", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyMixed},
-}
-
-// recordViewSpecs declares producer semantics for recall.record views.
-var recordViewSpecs = map[string]ProducerSpec{
-	"scan.findings":   {Name: "scan.findings", DefaultFormat: FormatJSONL, DedicatedSelector: true, DefaultCustody: CustodyLocal},
-	"scan.list":       {Name: "scan.list", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"scan.summary":    {Name: "scan.summary", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"scan.compare":    {Name: "scan.compare", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"source.history":  {Name: "source.history", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"worker.history":  {Name: "worker.history", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"shared.findings": {Name: "shared.findings", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"workflow.review": {Name: "workflow.review", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"held.call":       {Name: "held.call", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"job.output":      {Name: "job.output", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
-	"terminal.output": {Name: "terminal.output", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyLocal},
+	"command_output":    {Name: "command_output", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyMixed},
+	"terminal_read":     {Name: "terminal_read", DefaultFormat: FormatJSON, DedicatedSelector: false, DefaultCustody: CustodyMixed},
 }
 
 // ToolSupportsSaveAs reports whether toolName belongs to the save_as family.
 func ToolSupportsSaveAs(toolName string) (ProducerSpec, bool) {
 	spec, ok := eligibleTools[strings.TrimSpace(toolName)]
-	return spec, ok
-}
-
-// RecordViewSpec returns the producer specification for a recall.record view.
-func RecordViewSpec(view string) (ProducerSpec, bool) {
-	spec, ok := recordViewSpecs[strings.TrimSpace(view)]
 	return spec, ok
 }
 

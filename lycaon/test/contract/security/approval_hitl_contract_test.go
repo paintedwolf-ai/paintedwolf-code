@@ -225,18 +225,17 @@ func TestStrictAsksOnMCPUntilLeased(t *testing.T) {
 
 func TestClassifyTierNativeScanDrillDownReversible(t *testing.T) {
 	t.Parallel()
-	for _, view := range []string{"scan.list", "scan.summary", "scan.findings", "scan.compare"} {
+	for _, tool := range []string{"scan_list", "scan_summary", "scan_query", "scan_compare"} {
 		tier := settings.ClassifyTier(hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
-				Tool: "recall",
-				Args: map[string]any{"record": map[string]any{"view": view}},
+				Tool: tool,
 			},
 			Scope: hitl.ActionScope{
 				ProjectDir: "/proj",
 			},
 		})
 		if tier != settings.TierReversible {
-			t.Fatalf("recall(%s): got tier %v want reversible", view, tier)
+			t.Fatalf("%s: got tier %v want reversible", tool, tier)
 		}
 	}
 }
@@ -244,18 +243,17 @@ func TestClassifyTierNativeScanDrillDownReversible(t *testing.T) {
 func TestBundledStandardRunsNativeScanDrillDownSilently(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	for _, view := range []string{"scan.list", "scan.summary", "scan.findings", "scan.compare"} {
+	for _, tool := range []string{"scan_list", "scan_summary", "scan_query", "scan_compare"} {
 		res := evalBundled(t, hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
-				Tool: "recall",
-				Args: map[string]any{"record": map[string]any{"view": view}},
+				Tool: tool,
 			},
 			Scope: hitl.ActionScope{
 				ProjectDir: dir,
 			},
 		})
 		if !res.AutoApproved() || res.Required() {
-			t.Fatalf("native scan drill-down recall(%q) must auto-approve under Standard: %+v", view, res)
+			t.Fatalf("native scan drill-down %q must auto-approve under Standard: %+v", tool, res)
 		}
 	}
 }

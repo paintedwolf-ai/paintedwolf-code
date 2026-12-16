@@ -60,16 +60,3 @@ func (b *Boundary) CommandOperationAllowed(ctx context.Context, profileID, ident
 	}
 	return true, nil
 }
-
-// ExplicitToolDenied reports whether the active profile explicitly denies
-// toolName (independent of allowlist omissions for retired schemas).
-func (b *Boundary) ExplicitToolDenied(ctx context.Context, profileID, toolName string) (bool, error) {
-	if b == nil || profileID == "" {
-		return false, fmt.Errorf("explicit command profile required")
-	}
-	profile, ok := b.lookupProfile(ctx, profileID)
-	if !ok {
-		return false, fmt.Errorf("unknown tool profile %q", profileID)
-	}
-	return profile.ToolDenied(toolName), nil
-}

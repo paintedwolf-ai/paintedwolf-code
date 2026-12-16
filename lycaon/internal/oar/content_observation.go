@@ -21,9 +21,6 @@ type ToolRoute struct {
 // RouteTool classifies name against the request a reader acts on.
 func RouteTool(reach toolreach.Request, name string) ToolRoute {
 	forms, retired := toolcontract.RetiredCommandForms(name)
-	if !retired && toolcontract.RetiredToCommand(name) {
-		retired = true
-	}
 	return ToolRoute{Status: reach.Status(name), Retired: retired, Forms: forms}
 }
 

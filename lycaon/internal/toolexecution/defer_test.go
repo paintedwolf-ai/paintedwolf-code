@@ -186,19 +186,19 @@ func TestRequestToolsLoadsSurfaceDeferred(t *testing.T) {
 	}
 }
 
-// The live command job controls can be requested together by exact name.
+// The three command job controls can be requested together by exact name.
 func TestRequestToolsLoadsExplicitControlFamily(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
-	registerRequestFixtureTools(t, reg, "command", "command_stop", "wait")
+	registerRequestFixtureTools(t, reg, "command", "command_output", "command_stop")
 	store := tools.NewMemoryActivation()
 	testutil.FailErr(t, "RegisterRequestTools", tools.RegisterRequestTools(reg, tools.RequestToolsDeps{
 		Activation: store,
 		Boundary:   fakeRequestBoundary{allowed: map[string]bool{"command": true}},
 	}))
 
-	family := []string{"command", "command_stop", "wait"}
+	family := []string{"command", "command_output", "command_stop"}
 	out, err := reg.Run(context.Background(), "request_tools",
-		map[string]any{"need": "command command_stop wait"},
+		map[string]any{"need": "command command_output command_stop"},
 		tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "s1",
 				Agent: "coordinator"},

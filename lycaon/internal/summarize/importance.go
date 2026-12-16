@@ -42,6 +42,67 @@ func childContaining(parent *SubtreeNode, targetPath string) *SubtreeNode {
 	return nil
 }
 
+// AccrueDocLinks increments DocLinks for children that contain each link target.
+// Stops after maxTargets resolved mappings (maxTargets ≤ 0 → no-op).
+func AccrueDocLinks(parent *SubtreeNode, linkTargets []string, maxTargets int, into SubtreeImportance) SubtreeImportance {
+	if into == nil {
+		into = SubtreeImportance{}
+	}
+	if parent == nil || maxTargets <= 0 {
+		return into
+	}
+	n := 0
+	for _, target := range linkTargets {
+		if n >= maxTargets {
+			break
+		}
+		target = strings.TrimSpace(target)
+		if target == "" {
+			continue
+		}
+		child := childContaining(parent, target)
+		if child == nil || child.Rollup {
+			continue
+		}
+		cur := into[child.Path]
+		cur.DocLinks++
+		into[child.Path] = cur
+		n++
+	}
+	return into
+}
+
+// AccrueFanIn increments FanIn for children that contain each inbound edge
+// target path (the imported module's file/dir under the child). Stops after
+// maxEdges mappings (maxEdges ≤ 0 → no-op).
+func AccrueFanIn(parent *SubtreeNode, inboundTargets []string, maxEdges int, into SubtreeImportance) SubtreeImportance {
+	if into == nil {
+		into = SubtreeImportance{}
+	}
+	if parent == nil || maxEdges <= 0 {
+		return into
+	}
+	n := 0
+	for _, target := range inboundTargets {
+		if n >= maxEdges {
+			break
+		}
+		target = strings.TrimSpace(target)
+		if target == "" {
+			continue
+		}
+		child := childContaining(parent, target)
+		if child == nil || child.Rollup {
+			continue
+		}
+		cur := into[child.Path]
+		cur.FanIn++
+		into[child.Path] = cur
+		n++
+	}
+	return into
+}
+
 // RepresentativeFilePath returns one source file path under n (first file leaf).
 func RepresentativeFilePath(n *SubtreeNode) string {
 	if n == nil {
@@ -59,6 +120,32 @@ func RepresentativeFilePath(n *SubtreeNode) string {
 		}
 	}
 	return ""
+}
+
+// ContentionBandChildren returns direct children that share a comparable-material
+// band with at least one sibling — the only cases where a depth tiebreak can
+// change drill vs rollup.
+func ContentionBandChildren(node *SubtreeNode) []*SubtreeNode {
+	if node == nil || len(node.Children) == 0 {
+		return nil
+	}
+	byMaterial := map[int][]*SubtreeNode{}
+	for _, c := range node.Children {
+		if c == nil || c.Rollup {
+			continue
+		}
+		m := material(c)
+		byMaterial[m] = append(byMaterial[m], c)
+	}
+	var out []*SubtreeNode
+	for _, group := range byMaterial {
+		if len(group) < 2 {
+			continue
+		}
+		out = append(out, group...)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
 }
 
 // rankChildrenImportance adds reference and task tie-breaks.

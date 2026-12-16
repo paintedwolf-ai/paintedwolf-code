@@ -138,13 +138,13 @@ func TestFormatDecisionRejectMissingHintStillStructured(t *testing.T) {
 	}
 }
 
-func TestFormatDecisionRejectSurveyPathEscape(t *testing.T) {
+func TestFormatDecisionRejectSummarizeNoInput(t *testing.T) {
 	t.Parallel()
-	err := toolrejection.FormatDecisionReject("SURVEY_PATH_ESCAPE", map[string]any{"path": "../outside", "tool": "find"}, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
+	err := toolrejection.FormatDecisionReject("SUMMARIZE_NO_INPUT", nil, guidance.NewStaticRejectFormatter(moduleHintConfig(t)))
 	if err == nil {
 		t.Fatal("expected formatted error")
 	}
-	if !strings.Contains(err.Error(), "SURVEY_PATH_ESCAPE") {
+	if !strings.Contains(err.Error(), "SUMMARIZE_NO_INPUT") {
 		t.Fatalf("msg = %q", err.Error())
 	}
 }

@@ -65,7 +65,7 @@ func TestProjectSchemaEligibilityMatrix(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			pre := baseSchema()
 			pre["properties"].(map[string]any)[SaveAsArgName] = SaveAsPropertySchema()
-			got := ProjectSchema("recall", pre, tc.elig)
+			got := ProjectSchema("command_output", pre, tc.elig)
 			props := got["properties"].(map[string]any)
 			if _, ok := props[SaveAsArgName]; ok {
 				t.Fatalf("%s: save_as must be withheld", tc.name)
@@ -142,7 +142,7 @@ func TestServicePreflightFailClosedNilAuthorizerAndDestinationEffect(t *testing.
 	}
 
 	// DestinationEffect includes normalized path in preview, grant, conflict key, and audit.
-	eff, err := BuildDestinationEffect("recall", "@scratch/reports/findings.jsonl")
+	eff, err := BuildDestinationEffect("command_output", "@scratch/reports/findings.jsonl")
 	testutil.FailErr(t, "BuildDestinationEffect", err)
 	if eff.NormalizedPath != "@scratch/reports/findings.jsonl" ||
 		eff.BatchConflictKey != "scratch_write:@scratch/reports/findings.jsonl" ||

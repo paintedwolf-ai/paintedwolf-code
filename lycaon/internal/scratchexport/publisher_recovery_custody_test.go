@@ -115,7 +115,7 @@ func TestPublisherEndToEndHostMetaAuthorityAndPreflight(t *testing.T) {
 		Origin: OriginInput{
 			Custody:           CustodyMixed,
 			SourceHandle:      "recall#4",
-			SourceTool:        "recall",
+			SourceTool:        "command_output",
 			ExactMappingValid: true,
 			Ranges: []RangeProvenance{
 				{RecordIndex: &rowIdx0, SourceHandle: "read#1", SourcePath: "main.go", Custody: CustodyLocal, ExactMapping: true},
@@ -1127,7 +1127,7 @@ func TestPublisherFormatErrorAfterRenameTruncatedRecoveryAndFailBeforeStagingPer
 			HostMetaRoot:           hostMetaRoot,
 			Destination:            "fmt-fail.json",
 			ConfiguredSpillCeiling: 1024,
-			Origin:                 OriginInput{Custody: CustodyLocal, SourceTool: "recall"},
+			Origin:                 OriginInput{Custody: CustodyLocal, SourceTool: "command_output"},
 			Frame: func(int64) (FramedPayload, error) {
 				return FramedPayload{Format: FormatJSON, Bytes: []byte(`{"ok":1}`), Complete: true}, nil
 			},
@@ -1168,7 +1168,7 @@ func TestPublisherFormatErrorAfterRenameTruncatedRecoveryAndFailBeforeStagingPer
 			HostMetaRoot:           hostMetaRoot,
 			Destination:            "trunc.jsonl",
 			ConfiguredSpillCeiling: 1024,
-			Origin:                 OriginInput{Custody: CustodyLocal, SourceTool: "recall"},
+			Origin:                 OriginInput{Custody: CustodyLocal, SourceTool: "command_output"},
 			Frame: func(int64) (FramedPayload, error) {
 				frameCalls.Add(1)
 				rows := int64(2)
@@ -1221,7 +1221,7 @@ func TestPublisherFormatErrorAfterRenameTruncatedRecoveryAndFailBeforeStagingPer
 			HostMetaRoot:           hostMetaRoot,
 			Destination:            "too-big.json",
 			ConfiguredSpillCeiling: 16,
-			Origin:                 OriginInput{Custody: CustodyLocal, SourceTool: "recall"},
+			Origin:                 OriginInput{Custody: CustodyLocal, SourceTool: "command_output"},
 			Frame: func(int64) (FramedPayload, error) {
 				return FramedPayload{}, ErrRecordTooLarge
 			},

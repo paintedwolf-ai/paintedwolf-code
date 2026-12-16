@@ -121,9 +121,9 @@ func TestCommandWorktreeCreationUsageAndUnauthorizedRefusal(t *testing.T) {
 
 	fixture.Session = "worker-sess-b"
 	activeHandoffAgent = "worker-b"
-	useOutcome := callComposedProgram(t, fixture, "cd "+externalWT+" && sed -i 's/v1/v2/' readme.txt")
+	useOutcome := callComposedProgram(t, fixture, "cd "+externalWT+" && edit --path readme.txt --old-string v1 --new-string v2")
 	if useOutcome.Status != 0 || useOutcome.Refusal != nil {
-		t.Fatalf("worker-b cd + sed in external worktree failed: %+v refusal=%+v", useOutcome, useOutcome.Refusal)
+		t.Fatalf("worker-b cd + edit in external worktree failed: %+v refusal=%+v", useOutcome, useOutcome.Refusal)
 	}
 
 	usagesAfter, err := inv.SummarizeChatRepoUsages(t.Context(), testdbseed.DefaultProjectID, repoID, rootSession)

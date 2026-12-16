@@ -46,7 +46,7 @@ x-paintedwolf-scenarios:
       path: ntp_check.py
       profile: implement
       suggested_tool: write
-      tool: write
+      tool: edit
       argument_schema_tool: edit
       reason: missing old_string
   - id: misplaced-field

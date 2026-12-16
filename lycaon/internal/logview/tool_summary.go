@@ -64,16 +64,6 @@ func toolSummary(name string, args json.RawMessage, result string) (summary stri
 		return scanSummary(r), false
 	case "pack_board":
 		return "board", false
-	case "recall":
-		if rec, ok := r["record"].(map[string]any); ok {
-			if view, _ := rec["view"].(string); strings.HasPrefix(view, "scan.") {
-				if data, ok := rec["data"].(map[string]any); ok {
-					return scanSummary(data), false
-				}
-				return "scan", false
-			}
-		}
-		fallthrough
 	default:
 		if p := receiptStr(r, "path"); p != "" {
 			return p, false

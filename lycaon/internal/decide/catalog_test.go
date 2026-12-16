@@ -35,7 +35,7 @@ func TestParseCatalogRejectsUnknownAndMissingSites(t *testing.T) {
 	if !strings.Contains(err.Error(), "rerank.nowhere is not a reranking site") {
 		t.Fatalf("unknown site fault missing: %v", err)
 	}
-	if !strings.Contains(err.Error(), "rerank.repomap_tags is not declared") {
+	if !strings.Contains(err.Error(), "rerank.summarize_definitions is not declared") {
 		t.Fatalf("missing site fault missing: %v", err)
 	}
 }

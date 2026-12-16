@@ -33,11 +33,15 @@ type ToolDeps struct {
 	ChangedSummary     ChangedSummaryLookup
 }
 
-// RegisterBoardTools registers pack_board on the tool registry.
-// Shared findings are read via recall record view "shared.findings".
+// RegisterBoardTools registers pack_board and read_findings on the tool registry.
 func RegisterBoardTools(reg *tools.DefaultRegistry, deps ToolDeps) error {
 	if reg == nil || deps.Builder == nil {
 		return fmt.Errorf("registry and snapshot builder required")
+	}
+	if err := reg.Register("read_findings", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+		return readFindings(ctx, args, tctx, deps)
+	}); err != nil {
+		return err
 	}
 	if err := reg.Register("pack_board", func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		offset, err := parseBoardWorkerCursor(args["cursor"])

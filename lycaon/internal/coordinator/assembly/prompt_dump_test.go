@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -26,7 +27,27 @@ func TestRenderPromptDumpInvestigateFixture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenderPromptDump: %v", err)
 	}
-	for _, want := range []string{"# Coordinator prompt dump", "surface_id: `implement_investigate`", "## core"} {
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	plans, err := surface.CompileToolPlans(1)
+	testutil.FailErr(t, "CompileToolPlans", err)
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: "implement_investigate",
+		Plan:      plans["implement_investigate"],
+		Offered:   (plans["implement_investigate"]).ImmediateNames(),
+	})
+	testutil.FailErr(t, "new reader", err)
+	summaryGuidance, err := engine.Render(context.Background(), "units/native-summarize-tool.md", reader.Facts())
+	testutil.FailErr(t, "render summarize guidance", err)
+	if strings.TrimSpace(summaryGuidance) == "" {
+		t.Fatal("summarize guidance is empty")
+	}
+	for _, want := range []string{"# Coordinator prompt dump", "surface_id: `implement_investigate`", "## core", "Workspace folders:", "  • $fixture — Fixture (session folder)", "load through `request_tools`", strings.TrimSpace(summaryGuidance), "excludes device/project skills"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in dump:\n%s", want, out)
 		}

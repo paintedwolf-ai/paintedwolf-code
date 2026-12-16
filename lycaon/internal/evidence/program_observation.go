@@ -111,7 +111,7 @@ const (
 )
 
 func isProgramObservationTool(tool string) bool {
-	return tool == "command_output" || tool == "command_stop" || tool == "recall" || toolcontract.ProgramResultTool(tool)
+	return tool == "command_output" || tool == "command_stop" || toolcontract.ProgramResultTool(tool)
 }
 
 func formatProgramObservation(receipt *api.CommandProgramReceipt, content string) string {

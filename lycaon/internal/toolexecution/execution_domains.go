@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/projectignore"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -66,7 +65,6 @@ type Metadata struct {
 	toolSchemas     *toolschema.Config
 	schemaSource    func(ctx context.Context, sessionID string) *toolschema.Config
 	listingProfile  func(context.Context, string) context.Context
-	recallRegistry  *recall.RecordRegistry
 	// externalHidden withdraws the command schema's external selector copy.
 	externalHidden bool
 }

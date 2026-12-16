@@ -4,9 +4,12 @@ operations:
   filesystem:
     - read
     - write
+    - edit
+    - replace_lines
     - grep
     - find
     - jq
+    - jq_edit
     - stat
     - wc
     - list_dir
@@ -41,11 +44,16 @@ operations:
 
 grant_target_scope:
   write: path
+  edit: path
+  replace_lines: path
+  jq_edit: path
 
 multi_root:
   path:
     - read
     - write
+    - edit
+    - replace_lines
     - stat
     - wc
     - delete
@@ -57,6 +65,7 @@ multi_root:
     - extract_archive
     - diff
     - jq
+    - jq_edit
     - git_status
     - git_diff
     - git_log
@@ -82,6 +91,9 @@ multi_root:
 
 requires_worker_branch:
   - write
+  - edit
+  - replace_lines
+  - jq_edit
   - delete
   - mkdir
   - copy
@@ -97,9 +109,15 @@ requires_worker_branch:
 
 mutates_content:
   - write
+  - edit
+  - replace_lines
+  - jq_edit
 
 mutates_path:
   - write
+  - edit
+  - replace_lines
+  - jq_edit
   - delete
   - copy
   - move
@@ -120,12 +138,27 @@ socket_arg:
 secret_reference_surface:
   http_request: http_request
   write: file
+  edit: file
+  replace_lines: file
+  jq_edit: file
 
 secret_reference_args:
   write:
     - content
+  edit:
+    - old_string
+    - new_string
+  replace_lines:
+    - new_content
+    - "operations.[].new_content"
+  jq_edit:
+    - vars
+
 execution_capabilities:
   write: [file_change]
+  edit: [file_change]
+  replace_lines: [file_change]
+  jq_edit: [file_change]
   copy: [file_change]
   move: [file_change]
   delete: [file_change]
@@ -160,13 +193,17 @@ grant_identity_neutral_args:
 
 chunkable_payload:
   - write
+  - replace_lines
 
 bounded_in_process:
   - read
   - write
+  - edit
+  - replace_lines
   - grep
   - find
   - jq
+  - jq_edit
   - stat
   - wc
   - list_dir
@@ -222,6 +259,7 @@ approval_reversibility:
   copy: recoverable
   delete: recoverable
   diff: reversible
+  edit: reversible
   extract_archive: recoverable
   http_request: recoverable
   find: reversible
@@ -241,10 +279,12 @@ approval_reversibility:
   git_status: reversible
   grep: reversible
   jq: reversible
+  jq_edit: reversible
   list_dir: reversible
   mkdir: recoverable
   move: recoverable
   read: reversible
+  replace_lines: reversible
   stat: reversible
   wc: reversible
   write: reversible
@@ -257,6 +297,7 @@ owner:
   copy: filesystem
   delete: filesystem
   diff: filesystem
+  edit: filesystem
   extract_archive: filesystem
   http_request: outbound_http
   find: filesystem
@@ -276,10 +317,12 @@ owner:
   git_status: git
   grep: filesystem
   jq: filesystem
+  jq_edit: filesystem
   list_dir: filesystem
   mkdir: filesystem
   move: filesystem
   read: filesystem
+  replace_lines: filesystem
   stat: filesystem
   wc: filesystem
   write: filesystem
@@ -292,6 +335,7 @@ batch_policy:
   copy: serial
   delete: serial
   diff: shared
+  edit: serial
   extract_archive: serial
   http_request: serial
   find: shared
@@ -311,10 +355,12 @@ batch_policy:
   git_status: shared
   grep: shared
   jq: shared
+  jq_edit: serial
   list_dir: shared
   mkdir: serial
   move: serial
   read: shared
+  replace_lines: serial
   stat: shared
   wc: shared
   write: serial
@@ -327,6 +373,7 @@ lifecycle:
   copy: effect_attempt
   delete: effect_attempt
   diff: read_only
+  edit: effect_attempt
   extract_archive: effect_attempt
   http_request: effect_attempt
   find: read_only
@@ -346,10 +393,12 @@ lifecycle:
   git_status: read_only
   grep: read_only
   jq: read_only
+  jq_edit: effect_attempt
   list_dir: read_only
   mkdir: effect_attempt
   move: effect_attempt
   read: read_only
+  replace_lines: effect_attempt
   stat: read_only
   wc: read_only
   write: effect_attempt

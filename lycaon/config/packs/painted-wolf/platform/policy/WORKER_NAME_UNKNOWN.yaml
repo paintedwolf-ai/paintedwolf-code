@@ -9,7 +9,7 @@ selector:
     - task
     - wait
     - worker_cancel
-    - recall
+    - worker_history
 requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "WORKER_NAME_UNKNOWN"
 effect: block

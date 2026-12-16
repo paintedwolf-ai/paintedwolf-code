@@ -16,19 +16,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/programtest"
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -334,9 +330,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	metaDir := t.TempDir()
 	dataDir := t.TempDir()
 
-	outcomeStore := invocation.NewOutcomeStore(f.Database, dataDir)
-	adapter := invocation.NewScratchExportOutcomeAdapter(outcomeStore)
-	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), adapter)
+	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), fixedMetaOutcomes(dataDir))
 
 	var authAllowed atomic.Bool
 	authAllowed.Store(true)
@@ -445,7 +439,7 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	authAllowed.Store(true)
 
 	// Restart replay via fresh OutcomeStore returns the exact settled response.
-	freshSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), invocation.NewScratchExportOutcomeAdapter(invocation.NewOutcomeStore(f.Database, dataDir)))
+	freshSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), fixedMetaOutcomes(dataDir))
 	_, replayed1, found1, err := freshSvc.LookupReplay(ctx, f.Session, invID1, scratchDir, metaDir, "verify-parked.json", func(context.Context, scratchexport.Destination) error { return nil })
 	testutil.FailErr(t, "restart LookupReplay parked verify", err)
 	if !found1 || !replayed1.Succeeded || replayed1.ResponseBody != settled1 {
@@ -574,8 +568,8 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	}
 }
 
-//nolint:funlen // End-to-end background verify job.output delivery via registered recall.
-func TestVerifyBackgroundRecallJobOutputDelivery(t *testing.T) {
+//nolint:funlen // End-to-end background verify delivery through command_output.
+func TestVerifyBackgroundSaveAsReachesCommandOutput(t *testing.T) {
 	ctx := t.Context()
 	f := programtest.New(t, programtest.Options{})
 	bgClock := programtest.NewManualClock()
@@ -585,8 +579,7 @@ func TestVerifyBackgroundRecallJobOutputDelivery(t *testing.T) {
 
 	scratchDir := t.TempDir()
 	metaDir := t.TempDir()
-	outcomeStore := invocation.NewOutcomeStore(f.Database, t.TempDir())
-	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), invocation.NewScratchExportOutcomeAdapter(outcomeStore))
+	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), fixedMetaOutcomes(t.TempDir()))
 	f.Runtime.ScratchExport = exportSvc
 	f.Runtime.ScratchExportDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
 		if sessionID == f.Session {
@@ -658,53 +651,12 @@ func TestVerifyBackgroundRecallJobOutputDelivery(t *testing.T) {
 		t.Fatalf("expected save_as_pending on backgrounded verify start receipt, got: %s", bgStart.raw)
 	}
 
-	// Wire registered recall tool with real job.output view binding and turn reach
-	// (confirming retired standalone command_output is NOT registered).
-	recallReg := tools.NewDefaultRegistry()
-	recallSvc := recall.NewService(f.Database, "")
-	recallSvc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
-	recallSvc.SetRecordOperationGate(func(context.Context, recall.Caller, string, string, map[string]any) error {
-		return nil
-	})
-	testutil.FailErr(t, "BindRecallDomainViews", native.BindRecallDomainViews(recallSvc, native.DomainViewBindings{
-		JobOutput: (&command.CommandOutputTool{Registry: f.Runtime.Supervisor.Background}).Run,
-	}))
-	testutil.FailErr(t, "RegisterRecallTool", native.RegisterRecallTool(recallReg, recallSvc))
-	if _, ok := recallReg.Definition("command_output"); ok {
-		t.Fatal("retired standalone command_output must not be registered")
+	outputTool := &command.CommandOutputTool{Registry: f.Runtime.Supervisor.Background}
+	outputTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
-
-	offered := []string{"recall"}
-	plan := toolsurface.Compile(offered, nil)
-	makeRecallCtx := func(grants map[string]bool) (context.Context, tools.ToolContext) {
-		tc := tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID},
-			Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: f.Dir, IsPrimary: true}}},
-			Turn: tools.InvocationTurn{
-				TurnOfferedToolNames: offered,
-				TurnToolPlan:         plan,
-				RecallViewGrants:     grants,
-				TurnRootCount:        1,
-				TurnRootCountKnown:   true,
-			},
-		}
-		return toolreach.WithRequest(ctx, tools.TurnReach(tc)), tc
-	}
-	recallCtx, recallTC := makeRecallCtx(map[string]bool{"job.output": true})
-	deniedCtx, deniedTC := makeRecallCtx(nil)
-
-	jobOutputArgs := map[string]any{
-		"record": map[string]any{
-			"view":   "job.output",
-			"params": map[string]any{"handle": bgDoc.Handle, "cursor": "0"},
-		},
-	}
-
-	// View-reach negative control: without job.output grant, recall refuses.
-	if _, denyErr := recallReg.Run(deniedCtx, recall.ToolName, jobOutputArgs, deniedTC); toolrejection.AsToolReject(denyErr) == nil {
-		t.Fatalf("expected structured refusal when job.output view is not granted, got %v", denyErr)
-	}
+	jobOutputArgs := map[string]any{"handle": bgDoc.Handle, "cursor": "0"}
 
 	type nestedSavedEnvelope struct {
 		Saved *scratchexport.SavedSummary `json:"saved"`
@@ -716,23 +668,14 @@ func TestVerifyBackgroundRecallJobOutputDelivery(t *testing.T) {
 	}
 	decodeJobOutputRecord := func(raw string) jobOutputData {
 		t.Helper()
-		var wrap struct {
-			Record *struct {
-				View   string        `json:"view"`
-				Status string        `json:"status"`
-				Data   jobOutputData `json:"data"`
-			} `json:"record"`
-		}
-		testutil.FailErr(t, "unmarshal structured recall job.output", json.Unmarshal([]byte(raw), &wrap))
-		if wrap.Record == nil || wrap.Record.View != "job.output" || wrap.Record.Status != "ok" {
-			t.Fatalf("unexpected recall record envelope: %s", raw)
-		}
-		return wrap.Record.Data
+		var data jobOutputData
+		testutil.FailErr(t, "unmarshal command_output", json.Unmarshal([]byte(raw), &data))
+		return data
 	}
 
-	// While gate is closed, recall job.output reports running=true with no save_as_result.
-	rawRunning, err := recallReg.Run(recallCtx, recall.ToolName, jobOutputArgs, recallTC)
-	testutil.FailErr(t, "recall job.output while running", err)
+	// While the gate is closed, command_output reports running=true with no save_as_result.
+	rawRunning, err := outputTool.Run(ctx, jobOutputArgs, outputTC)
+	testutil.FailErr(t, "command_output while running", err)
 	runningData := decodeJobOutputRecord(rawRunning)
 	if !runningData.Running {
 		t.Fatalf("expected running=true before releasing gate, got: %s", rawRunning)
@@ -742,15 +685,15 @@ func TestVerifyBackgroundRecallJobOutputDelivery(t *testing.T) {
 	}
 
 	// Release gate so the background verify job completes deterministically, then
-	// observe structured save_as_result in the nested recall record (first AND duplicate read).
+	// observe the structured save_as_result on the first and a duplicate read.
 	testutil.FailErr(t, "write release gate", os.WriteFile(gatePath, []byte("go\n"), 0o600))
 	var settled1 *jobOutputData
 	var rawSettled1 string
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		bgClock.Advance(50 * time.Millisecond)
-		rawOut, outErr := recallReg.Run(recallCtx, recall.ToolName, jobOutputArgs, recallTC)
-		testutil.FailErr(t, "recall job.output poll", outErr)
+		rawOut, outErr := outputTool.Run(ctx, jobOutputArgs, outputTC)
+		testutil.FailErr(t, "command_output poll", outErr)
 		data := decodeJobOutputRecord(rawOut)
 		if !data.Running {
 			settled1 = &data
@@ -766,13 +709,13 @@ func TestVerifyBackgroundRecallJobOutputDelivery(t *testing.T) {
 		settled1.SaveAsResult.Saved.Path != "@scratch/verify-bg.json" ||
 		settled1.SaveAsResult.Saved.RelPath != "verify-bg.json" ||
 		!settled1.SaveAsResult.Saved.Complete {
-		t.Fatalf("settled recall job.output nested save_as_result invalid: %s", rawSettled1)
+		t.Fatalf("settled command_output save_as_result invalid: %s", rawSettled1)
 	}
-	rawSettled2, err := recallReg.Run(recallCtx, recall.ToolName, jobOutputArgs, recallTC)
-	testutil.FailErr(t, "duplicate recall job.output read", err)
+	rawSettled2, err := outputTool.Run(ctx, jobOutputArgs, outputTC)
+	testutil.FailErr(t, "duplicate command_output read", err)
 	settled2 := decodeJobOutputRecord(rawSettled2)
 	if !reflect.DeepEqual(settled2.SaveAsResult, settled1.SaveAsResult) {
-		t.Fatalf("duplicate recall job.output save_as_result diverged:\nfirst:  %+v\nsecond: %+v", settled1.SaveAsResult, settled2.SaveAsResult)
+		t.Fatalf("duplicate command_output save_as_result diverged:\nfirst:  %+v\nsecond: %+v", settled1.SaveAsResult, settled2.SaveAsResult)
 	}
 	savedBGBytes, err := os.ReadFile(filepath.Join(scratchDir, "verify-bg.json"))
 	testutil.FailErr(t, "read settled verify-bg.json", err)
@@ -786,8 +729,7 @@ func TestVerifyPendingRestartPreservesConfiguredSpillCeiling(t *testing.T) {
 	f := programtest.New(t, programtest.Options{})
 	scratchDir := t.TempDir()
 	metaDir := t.TempDir()
-	outcomeStore := invocation.NewOutcomeStore(f.Database, t.TempDir())
-	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), invocation.NewScratchExportOutcomeAdapter(outcomeStore))
+	exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), fixedMetaOutcomes(t.TempDir()))
 	f.Runtime.ScratchExport = exportSvc
 	f.Runtime.ScratchExportDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
 		if sessionID == f.Session {
@@ -932,8 +874,7 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 		f.Runtime.Clock = bgClock
 		f.Runtime.Parking = parker
 
-		outcomeStore := invocation.NewOutcomeStore(f.Database, t.TempDir())
-		exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), invocation.NewScratchExportOutcomeAdapter(outcomeStore))
+		exportSvc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), fixedMetaOutcomes(t.TempDir()))
 		f.Runtime.ScratchExport = exportSvc
 		f.Runtime.ScratchExportDirs = func(_ context.Context, sessionID string) (string, string, bool, error) {
 			if sessionID == f.Session {
@@ -1053,4 +994,8 @@ func TestVerifyRefusedParkWithFailedPersistFallsBackToContinueProgramExportError
 
 	runCase(t, "failed-persist", true, "verify-refused-park-fail.json")
 	runCase(t, "fallback-settle", false, "verify-refused-park-ok.json")
+}
+
+func fixedMetaOutcomes(dir string) scratchexport.FileOutcomes {
+	return scratchexport.FileOutcomes{MetaRoot: func(context.Context, string) (string, error) { return dir, nil }}
 }

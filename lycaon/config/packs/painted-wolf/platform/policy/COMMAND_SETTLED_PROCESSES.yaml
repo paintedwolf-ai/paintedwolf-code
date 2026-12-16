@@ -6,7 +6,7 @@ selector:
   tools:
     - command
     - verify
-    - recall
+    - command_output
 requires_facts: [paintedwolf.confine_applied, paintedwolf.settled_processes]
 when: paintedwolf.confine_applied && paintedwolf.settled_processes > 0
 effect: warn
@@ -28,6 +28,6 @@ x-paintedwolf-scenarios:
       settled_processes: 2
   - id: command_output_stopped
     vars:
-      tool: recall
+      tool: command_output
       confine_applied: true
       settled_processes: 1

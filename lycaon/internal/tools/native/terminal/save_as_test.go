@@ -31,46 +31,45 @@ func (m *termMemOutcomes) LookupExportOutcome(_ context.Context, sessionID, invo
 	return rec, ok, nil
 }
 
-func TestTerminalSnapshotSaveAsPreflightAndReplayBeforeCapture(t *testing.T) {
+func TestTerminalSaveAsPreflightAndReplayPrecedeTheRead(t *testing.T) {
 	t.Parallel()
 	bg := bgprocess.NewRegistry(bgprocess.Config{}, bgprocess.Hooks{})
-	handler := SnapshotHandler(bg)
-
-	scratchDir := t.TempDir()
-	hostMetaDir := t.TempDir()
-	outcomes := &termMemOutcomes{records: make(map[string]scratchexport.ExportOutcome)}
-	svc := scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes)
-
-	tc := tools.ToolContext{
-		Invocation: tools.Invocation{ID: "inv-term-1"},
-		Identity:   tools.InvocationIdentity{SessionID: "sess-term", MessageID: "m1", ToolCallID: "c1"},
-		Host: tools.InvocationHost{
-			SessionScratchDir:           scratchDir,
-			SessionScratchExportMetaDir: hostMetaDir,
-			ScratchExport:               svc,
-			MaxToolSpillBytes:           64 << 20,
-			AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
-		},
-		Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-	}
-
-	// 1. Invalid save_as fails BEFORE LookupPTY/capture.
-	_, err := handler(context.Background(), map[string]any{"id": "missing-term", "save_as": "../escape.json"}, tc)
-	rej := toolrejection.AsToolReject(err)
-	if rej == nil || rej.Code != "SCRATCH_EXPORT_INVALID_DESTINATION" {
-		t.Fatalf("invalid save_as err = %v, want SCRATCH_EXPORT_INVALID_DESTINATION", err)
-	}
-
-	// 2. Recorded same-occurrence outcome replays BEFORE LookupPTY/capture!
-	recorded := `{"id":"t1","observe":"screen","saved":{"path":"@scratch/term.json","format":"json","bytes":64,"complete":true}}`
-	testutil.FailErr(t, "seed recorded outcome", outcomes.RecordExportOutcome(context.Background(), "sess-term", "inv-term-1", scratchexport.ExportOutcome{
-		Destination:  "@scratch/term.json",
-		Succeeded:    true,
-		ResponseBody: recorded,
-	}))
-	out, err := handler(context.Background(), map[string]any{"id": "missing-term", "save_as": "term.json"}, tc)
-	testutil.FailErr(t, "terminal_snapshot replay before capture", err)
-	if out != recorded {
-		t.Fatalf("replayed terminal_snapshot = %q, want %q", out, recorded)
+	for name, handler := range map[string]tools.ToolHandler{
+		SnapshotToolName: SnapshotHandler(bg),
+		ReadToolName:     ReadHandler(bg),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			outcomes := &termMemOutcomes{records: make(map[string]scratchexport.ExportOutcome)}
+			tc := tools.ToolContext{
+				Invocation: tools.Invocation{ID: "inv-" + name},
+				Identity:   tools.InvocationIdentity{SessionID: "sess-term", MessageID: "m1", ToolCallID: "c1"},
+				Host: tools.InvocationHost{
+					SessionScratchDir:           t.TempDir(),
+					SessionScratchExportMetaDir: t.TempDir(),
+					ScratchExport:               scratchexport.NewService(scratchexport.NewSessionQuota(1<<20), outcomes),
+					MaxToolSpillBytes:           64 << 20,
+					AuthorizeScratchWrite:       func(context.Context, scratchexport.Destination) error { return nil },
+				},
+				Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+			}
+			// The terminal does not exist, so any read attempt would be refused
+			// as missing; both outcomes below prove the read never started.
+			_, err := handler(context.Background(), map[string]any{"id": "missing-term", "save_as": "../escape.json"}, tc)
+			if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "SCRATCH_EXPORT_INVALID_DESTINATION" {
+				t.Fatalf("invalid save_as err = %v, want SCRATCH_EXPORT_INVALID_DESTINATION", err)
+			}
+			recorded := `{"id":"t1","saved":{"path":"@scratch/term.json","format":"json","bytes":64,"complete":true}}`
+			testutil.FailErr(t, "seed recorded outcome", outcomes.RecordExportOutcome(context.Background(), "sess-term", tc.Invocation.ID, scratchexport.ExportOutcome{
+				Destination:  "@scratch/term.json",
+				Succeeded:    true,
+				ResponseBody: recorded,
+			}))
+			out, err := handler(context.Background(), map[string]any{"id": "missing-term", "save_as": "term.json"}, tc)
+			testutil.FailErr(t, "replay before read", err)
+			if out != recorded {
+				t.Fatalf("replayed %s = %q, want %q", name, out, recorded)
+			}
+		})
 	}
 }

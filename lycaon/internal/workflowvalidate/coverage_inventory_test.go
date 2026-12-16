@@ -234,7 +234,7 @@ phases:
 			Probe: func(t *testing.T) {
 				// Emitter: checkSurfaceProgress. Predicate authority:
 				// progress.SurfaceMissingUpdateProgress / IsProgressGatedTool.
-				if !progress.SurfaceMissingUpdateProgress([]string{"write", "read"}) {
+				if !progress.SurfaceMissingUpdateProgress([]string{"edit", "read"}) {
 					t.Fatal("predicate must flag gated tools without update_progress")
 				}
 				diags, err := workflowvalidate.ValidateCatalog(t.Context(), workflowvalidate.CatalogValidateOptions{

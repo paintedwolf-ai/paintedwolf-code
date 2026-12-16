@@ -20,8 +20,8 @@ func TestRequestToolsLoadsPermittedFamilies(t *testing.T) {
 		{"search exact", "web_search", "", []string{"web_search", "fetch_url"}, []string{"fetch_url", "web_search"}},
 		{"fetch exact", "fetch_url", "", []string{"web_search", "fetch_url"}, []string{"fetch_url", "web_search"}},
 		{"ranked", "research the project", "web_search", []string{"web_search", "fetch_url"}, []string{"fetch_url", "web_search"}},
-		{"terminal launcher", "terminal_open", "", []string{"terminal_open", "terminal_send"}, []string{"terminal_open"}},
-		{"terminal controls", "terminal_send", "", []string{"terminal_open", "terminal_send"}, []string{"terminal_send"}},
+		{"terminal launcher", "terminal_open", "", []string{"terminal_open", "terminal_read"}, []string{"terminal_open"}},
+		{"terminal controls", "terminal_read", "", []string{"terminal_open", "terminal_read"}, []string{"terminal_read"}},
 		{"page launcher", "page_open", "", []string{"page_open", "page_snapshot"}, []string{"page_open"}},
 		{"restricted", "web_search", "", []string{"web_search"}, []string{"web_search"}},
 	}
@@ -29,7 +29,7 @@ func TestRequestToolsLoadsPermittedFamilies(t *testing.T) {
 		for _, compiled := range []bool{false, true} {
 			t.Run(tc.name+map[bool]string{false: "/profile", true: "/compiled"}[compiled], func(t *testing.T) {
 				reg := tools.NewDefaultRegistry()
-				registerRequestFixtureTools(t, reg, "web_search", "fetch_url", "page_open", "page_snapshot", "terminal_open", "terminal_send")
+				registerRequestFixtureTools(t, reg, "web_search", "fetch_url", "page_open", "page_snapshot", "terminal_open", "terminal_read")
 				ledger := turnload.NewLedger()
 				boundary := fakeRequestBoundary{deferred: map[string]bool{}}
 				for _, name := range tc.available {

@@ -101,24 +101,3 @@ func TestUnreachableNamesAcceptsHostLedgerSourceChangeAndRejectsUnmintableToolKi
 		t.Fatalf("nearby invalid unmintable tool handle %s# was not rejected: %v", toolKind, got)
 	}
 }
-
-func TestUnreachableNamesDistinguishesScopedWorkerDigestFromLiveReadAuthority(t *testing.T) {
-	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
-	testutil.FailErr(t, "catalog", err)
-	restricted := map[string]bool{"recall": true}
-
-	// Previously issued worker evidence carried in an evidence_digest is valid
-	// even when the restricted consumer cannot mint read# itself.
-	workerDigest := "## scout citations\n- [scout-1:read#1] main.go:1"
-	if got := toolvocab.UnreachableNames(catalog, workerDigest, restricted); len(got) != 0 {
-		t.Fatalf("scoped worker digest flagged for restricted consumer: %v", got)
-	}
-
-	// Negative control: unscoped read# or instructing a restricted consumer to
-	// run an unreachable live command-backed operation remains rejected.
-	liveInstruction := "Run `grep` and cite `[read#1]` main.go:1."
-	got := toolvocab.UnreachableNames(catalog, liveInstruction, restricted)
-	if !slices.Contains(got, "grep") || !slices.Contains(got, "read#") {
-		t.Fatalf("unsupported live authority not rejected: got %v, want grep and read#", got)
-	}
-}

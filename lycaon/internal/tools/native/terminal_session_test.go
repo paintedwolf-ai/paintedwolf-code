@@ -58,8 +58,7 @@ func TestTerminalSendReadTools(t *testing.T) {
 		_, _ = reg.Run(context.Background(), terminal.CloseToolName, map[string]any{"id": handle}, tctx)
 	}()
 
-	readHandler := terminal.ReadHandler(bg)
-	promptOut, err := readHandler(context.Background(), map[string]any{
+	promptOut, err := reg.Run(context.Background(), terminal.ReadToolName, map[string]any{
 		"id": handle, "idle_ms": 150.0, "timeout_ms": 2000.0,
 	}, tctx)
 	testutil.FailErr(t, "terminal_read prompt", err)
@@ -75,7 +74,7 @@ func TestTerminalSendReadTools(t *testing.T) {
 	}, tctx)
 	testutil.FailErr(t, "terminal_send", err)
 
-	answerOut, err := readHandler(context.Background(), map[string]any{
+	answerOut, err := reg.Run(context.Background(), terminal.ReadToolName, map[string]any{
 		"id": handle, "idle_ms": 150.0, "timeout_ms": 2000.0,
 	}, tctx)
 	testutil.FailErr(t, "terminal_read answer", err)

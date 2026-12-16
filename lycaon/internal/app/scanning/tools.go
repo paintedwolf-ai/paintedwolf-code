@@ -20,18 +20,3 @@ func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, rejections *guidance
 	}
 	return nil
 }
-
-// RecordViewHandlers builds domain-service handlers for recall's scan.* record views.
-func (r *Runtime) RecordViewHandlers(rejections *guidance.StaticRejectFormatter, settingsSvc *settings.Service, accounting scantoolapi.InventoryAccounting) scantoolapi.RecordViewHandlers {
-	var scannerSettings *settings.SecurityScannersStore
-	if settingsSvc != nil {
-		scannerSettings = settingsSvc.SecurityScanners
-	}
-	return scantoolapi.NewRecordViewHandlers(
-		r.Coordinator,
-		scantoolapi.ResultViews{Reads: r.Store.Reads, FullPasses: r.Store.FullPasses},
-		rejections,
-		scannerSettings,
-		accounting,
-	)
-}

@@ -3,6 +3,7 @@ package profiles
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -14,5 +15,5 @@ func (m *Service) RecallAvailable(ctx context.Context, sess *api.Session) bool {
 		return false
 	}
 	profile, ok := m.ToolProfile(ctx, sess, profileID)
-	return ok && profile.RecallGeneralAllowed()
+	return ok && profile.ToolAllowed(recall.ToolName)
 }

@@ -58,14 +58,6 @@ func (s *Watch) AwaitAttachedRootStructure(ctx context.Context, projectID, rootP
 	return nil
 }
 
-func (s *Watch) projectGenerationCurrent(ctx context.Context, p *project.Project) bool {
-	if s == nil || p == nil || s.ProjectRegistry == nil {
-		return false
-	}
-	current, err := s.ProjectRegistry.Get(ctx, p.ID)
-	return err == nil && current != nil && current.RootsGeneration == p.RootsGeneration
-}
-
 func (s *Watch) scheduleWorkspaceInventory(parent context.Context, p *project.Project) {
 	if p == nil || s.background == nil {
 		return
@@ -73,9 +65,6 @@ func (s *Watch) scheduleWorkspaceInventory(parent context.Context, p *project.Pr
 	inventory := s.SourceInventory
 	req := sourceInventoryRequest(p)
 	s.background.Go(parent, func(ctx context.Context) {
-		if !s.projectGenerationCurrent(ctx, p) {
-			return
-		}
 		for _, root := range req.Roots {
 			if err := sourcecatalog.Process().Directories.WarmNavigation(ctx, p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path}); err != nil {
 				s.responses.Logger.WarnContext(ctx, "source structure", "project_id", p.ID, "root", root.ID, "err", err)
@@ -90,15 +79,9 @@ func (s *Watch) scheduleWorkspaceInventory(parent context.Context, p *project.Pr
 				return
 			}
 		}
-		if !s.projectGenerationCurrent(ctx, p) {
-			return
-		}
 		if err := inventory.EnsureInventory(ctx, req); err != nil {
 			s.responses.Logger.WarnContext(ctx, "source inventory", "project_id", req.ProjectID,
 				"roots_generation", req.RootsGeneration, "err", err)
-			return
-		}
-		if !s.projectGenerationCurrent(ctx, p) {
 			return
 		}
 		s.noteScanCadenceInventory(ctx, p)

@@ -56,7 +56,7 @@ func TestPublisherCancelDuringProductionCleansUpReleasesQuotaAndReplaysFailure(t
 		ScratchRoot:  scratchRoot,
 		HostMetaRoot: hostMetaRoot,
 		Destination:  "cancelled.txt",
-		Origin:       OriginInput{Custody: CustodyLocal, SourceTool: "recall"},
+		Origin:       OriginInput{Custody: CustodyLocal, SourceTool: "command_output"},
 		Frame: func(int64) (FramedPayload, error) {
 			frameCalls.Add(1)
 			return FramedPayload{Format: FormatText, Bytes: []byte(strings.Repeat("x", 64)), Complete: true}, nil
@@ -125,7 +125,7 @@ func TestPublisherCancelInsideFrameCleansUpReleasesQuotaAndReplaysWithoutRerun(t
 		ScratchRoot:  scratchRoot,
 		HostMetaRoot: hostMetaRoot,
 		Destination:  "cancelled-in-frame.txt",
-		Origin:       OriginInput{Custody: CustodyLocal, SourceTool: "recall"},
+		Origin:       OriginInput{Custody: CustodyLocal, SourceTool: "command_output"},
 		Frame: func(int64) (FramedPayload, error) {
 			frameCalls.Add(1)
 			cancel()
@@ -199,7 +199,7 @@ func TestPublisherStagingENOSPCWriteFailureCleansUpReleasesQuotaOmitsHostPathAnd
 		ScratchRoot:  scratchRoot,
 		HostMetaRoot: hostMetaRoot,
 		Destination:  "enospc.txt",
-		Origin:       OriginInput{Custody: CustodyLocal, SourceTool: "recall"},
+		Origin:       OriginInput{Custody: CustodyLocal, SourceTool: "command_output"},
 		Frame: func(int64) (FramedPayload, error) {
 			frameCalls.Add(1)
 			return FramedPayload{Format: FormatText, Bytes: []byte(strings.Repeat("z", 64)), Complete: true}, nil

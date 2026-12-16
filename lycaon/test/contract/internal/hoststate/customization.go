@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -110,7 +109,6 @@ type CustomizationSeed struct {
 	Loading   LoadingMode
 	Loaded    []string
 	Vision    bool
-	Resources toolcontract.ResourcePresence
 	Binding   *PhaseBinding
 }
 

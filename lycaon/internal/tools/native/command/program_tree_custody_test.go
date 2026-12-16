@@ -114,7 +114,7 @@ func TestScratchExportReadbackCustodyCopyMutationAndOpaque(t *testing.T) {
 		Origin: scratchexport.OriginInput{
 			Custody:           scratchexport.CustodyMixed,
 			ExternalUntrusted: true,
-			SourceTool:        "recall",
+			SourceTool:        "command_output",
 			ExactMappingValid: false,
 		},
 		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },

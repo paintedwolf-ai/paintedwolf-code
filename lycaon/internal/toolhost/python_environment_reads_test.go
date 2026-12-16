@@ -167,7 +167,7 @@ func TestPythonScratchReadbackPreservesExternalAndMixedCustody(t *testing.T) {
 		Origin: scratchexport.OriginInput{
 			Custody:           scratchexport.CustodyMixed,
 			ExternalUntrusted: true,
-			SourceTool:        "recall",
+			SourceTool:        "command_output",
 		},
 		AuthorizeWrite: func(context.Context, scratchexport.Destination) error { return nil },
 		Frame: func(int64) (scratchexport.FramedPayload, error) {

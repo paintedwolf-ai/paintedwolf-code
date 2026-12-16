@@ -8,6 +8,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
+// OutlineBanner distinguishes an outline from literal content.
+func OutlineBanner(summary string) string {
+	if summary == "" {
+		return ""
+	}
+	return fmt.Sprintf("--- OUTLINE: %s ---\n", summary)
+}
+
 // MarshalResponse attaches truncation metadata to a survey response.
 func MarshalResponse(v any, banner string) (string, error) {
 	raw, err := literaljson.Marshal(v)

@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - terminal_send
-requires_facts: [paintedwolf.can_recall, paintedwolf.id, paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.id, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "TERMINAL_NOT_RUNNING"
 effect: block
 x-paintedwolf-category: recoverable

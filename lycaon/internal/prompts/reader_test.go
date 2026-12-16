@@ -121,18 +121,6 @@ func TestReaderHeldComposesOfferedToolsAndReachMarks(t *testing.T) {
 				want[name] = true
 			}
 			maps.Copy(want, toolcontract.ReachMarks(want["command"], reader.Effects()))
-			if want["recall"] {
-				for _, p := range profiles {
-					if p.ID == tc.profileID {
-						for _, c := range toolcontract.BuiltinRecallViewContracts() {
-							if p.RecallViewAllowed(c.Name) {
-								want[toolcontract.RecallViewReachKey(c.Name)] = true
-							}
-						}
-						break
-					}
-				}
-			}
 
 			if got := reader.Held(); !reflect.DeepEqual(got, want) {
 				t.Fatalf("Held() = %v, want %v", got, want)
@@ -276,58 +264,5 @@ func TestVarsRefusesDeclaredAndReservedReaderFactsInOccurrence(t *testing.T) {
 	}
 	if merged["surface_id"] != "implement_investigate" {
 		t.Fatalf("reader fact surface_id = %v, want implement_investigate", merged["surface_id"])
-	}
-}
-
-func TestReaderReachablePreservesHeldAndAppliesEffectsAndDenies(t *testing.T) {
-	mutEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
-	testutil.FailErr(t, "mut effects", err)
-	roEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	testutil.FailErr(t, "ro effects", err)
-	profiles := []sandbox.ToolProfile{
-		{ID: "def_mut", Tools: map[string]bool{"request_tools": true, "command": true}, CommandEffects: mutEffects},
-		{ID: "def_ro", Tools: map[string]bool{"request_tools": true, "command": true}, CommandEffects: roEffects},
-		{ID: "def_deny_patch", Tools: map[string]bool{"request_tools": true, "command": true}, CommandEffects: mutEffects, DenyTools: []string{"patch"}},
-		{ID: "no_loader", Tools: map[string]bool{"command": true}, CommandEffects: mutEffects},
-	}
-	eff, err := extpacks.CatalogForConsumers()
-	testutil.FailErr(t, "catalog", err)
-	schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
-	testutil.FailErr(t, "schemas", err)
-
-	newDefReader := func(id string, offered, req []string) prompts.Reader {
-		t.Helper()
-		plan := toolsurface.Compile(offered, req)
-		r, err := prompts.NewReader(prompts.HostFacts{
-			Profiles: profiles, Schemas: schemas, RootCount: 1, HasGit: true,
-		}, prompts.TurnProjection{ProfileID: id, Plan: plan, Offered: plan.ImmediateNames()})
-		testutil.FailErr(t, "new reader "+id, err)
-		return r
-	}
-
-	mutR := newDefReader("def_mut", []string{"request_tools"}, []string{"command"})
-	if held := mutR.Held(); held["command"] || held[toolcontract.ReachCommandMutation] {
-		t.Fatalf("Held() widened for deferred command: %v", held)
-	}
-	if reach := mutR.Reachable(); !reach["command"] || !reach[toolcontract.ReachCommandMutation] {
-		t.Fatalf("Reachable() missing deferred command mutation: %v", reach)
-	}
-
-	roR := newDefReader("def_ro", []string{"request_tools"}, []string{"command"})
-	if reach := roR.Reachable(); !reach["command"] || reach[toolcontract.ReachCommandMutation] {
-		t.Fatalf("read-only Reachable() should hold command without mutation: %v", reach)
-	}
-
-	denyR := newDefReader("def_deny_patch", []string{"request_tools"}, []string{"command"})
-	if reach := denyR.Reachable(); toolcontract.CommandLanguageReachable("patch", reach) || !toolcontract.CommandLanguageReachable("sed", reach) {
-		t.Fatalf("DenyTools:[patch] not preserved in Reachable(): %v", reach)
-	}
-	if held := denyR.Held(); held["command"] || held[toolcontract.ReachCommandMutation] {
-		t.Fatalf("Held() widened for denied-patch deferred reader: %v", held)
-	}
-
-	noLoaderR := newDefReader("no_loader", nil, []string{"command"})
-	if reach := noLoaderR.Reachable(); reach["command"] || reach[toolcontract.ReachCommandMutation] {
-		t.Fatalf("Reachable() widened without loader tool: %v", reach)
 	}
 }

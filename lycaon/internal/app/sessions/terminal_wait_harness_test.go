@@ -2,7 +2,6 @@ package sessions
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -22,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -32,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -100,14 +97,7 @@ func (c *scriptedWaitLLM) Stream(ctx context.Context, req modelcall.CompletionRe
 type noopTurnPolicy struct{ metas []tools.ToolMeta }
 
 func (p noopTurnPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	out := make([]tools.ToolMeta, len(p.metas))
-	copy(out, p.metas)
-	for i := range out {
-		if out[i].Name == recall.ToolName {
-			out[i].RecallViews = []string{"job.output"}
-		}
-	}
-	return out
+	return p.metas
 }
 func (noopTurnPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
 	return nil
@@ -185,18 +175,7 @@ func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 		WorkerKnown: func(context.Context, string, string) bool { return true },
 	}))
 	outTool := &command.CommandOutputTool{Registry: h.bg}
-	recallSvc := recall.NewService(database, "")
-	testutil.FailErr(t, "bind job.output", native.BindRecallDomainViews(recallSvc, native.DomainViewBindings{
-		JobOutput: outTool.Run,
-	}))
-	recallSvc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
-	recallSvc.SetRecordOperationGate(func(_ context.Context, _ recall.Caller, view, op string, _ map[string]any) error {
-		if view != "job.output" || op != "command_output" {
-			return fmt.Errorf("unexpected recall gate call: view=%q op=%q", view, op)
-		}
-		return nil
-	})
-	testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, recallSvc))
+	testutil.FailErr(t, "register command_output", reg.Register("command_output", outTool.Run))
 
 	h.executor = toolexecution.NewExecutor(nil, reg, "coordinator")
 	h.execReg = tools.NewExecutorRegistry(h.executor, reg)
@@ -263,7 +242,7 @@ func (h *terminalWaitHarness) runAgentToolTurn(ctx context.Context, call api.Too
 			Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 			Tools:                h.execReg,
 			Policy:               &noopTurnPolicy{metas: h.execReg.List()},
-			LoadedTools:          func(string) map[string]bool { return map[string]bool{"wait": true, "recall": true} },
+			LoadedTools:          func(string) map[string]bool { return map[string]bool{"wait": true, "command_output": true} },
 			ResolveEffectiveMode: h.storage.ResolveEffectiveMode,
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil

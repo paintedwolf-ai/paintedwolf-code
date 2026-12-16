@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolvocab"
@@ -300,6 +301,7 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 		reflect.TypeFor[api.Message](), reflect.TypeFor[api.ToolResult](),
 		reflect.TypeFor[api.WorkerResult](), reflect.TypeFor[api.ArtifactListResponse](),
 		reflect.TypeFor[api.CoordinatorRunContext](), reflect.TypeFor[surveyreceipt.Receipt](),
+		reflect.TypeFor[survey.SummarizeResponse](),
 	)
 	for _, m := range hostmarker.All() {
 		v.catalogIDs[strings.TrimSpace(m.Value)] = true
@@ -311,18 +313,6 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 				v.catalogIDs[def.ID] = true
 				for _, real := range def.Realizations {
 					collectHostResourceExecutables(real.Discover, v.hostResources)
-				}
-			}
-		}
-	}
-	for _, spec := range toolcontract.BuiltinRecallViewContracts() {
-		if name := strings.TrimSpace(spec.Name); name != "" {
-			v.catalogIDs[name] = true
-		}
-		if props, ok := spec.ParamsSchema["properties"].(map[string]any); ok {
-			for prop := range props {
-				if p := strings.TrimSpace(prop); p != "" {
-					v.catalogIDs[p] = true
 				}
 			}
 		}

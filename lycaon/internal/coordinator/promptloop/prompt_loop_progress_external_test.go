@@ -63,7 +63,7 @@ func TestStreamProgressBuffersAllToolCalls(t *testing.T) {
 	var sawCommand bool
 	deps.Projection.Streams = &observedMessageStreams{MessageStreams: deps.Projection.Streams, project: func(ctx context.Context, sessionID string, msg api.Message) error {
 		for _, call := range msg.ToolCalls {
-			if call.Name == "command" && strings.TrimSpace(call.ID) != "" {
+			if call.Name == "summarize" && strings.TrimSpace(call.ID) != "" {
 				sawCommand = true
 			}
 			if call.Name == "read" {
@@ -73,11 +73,11 @@ func TestStreamProgressBuffersAllToolCalls(t *testing.T) {
 		return st.Transcript.PatchLiveProjection(ctx, sessionID, msg.ID, msg.Content, msg.ToolCalls)
 	}}
 	deps.Model.LLM = &toolStreamingLLM{calls: []api.ToolCall{
-		{ID: "tc-cmd", Name: "command", Args: map[string]any{"command": "ls"}},
+		{ID: "tc-sum", Name: "summarize", Args: map[string]any{"path": "pkg"}},
 		{ID: "tc-read", Name: "read", Args: map[string]any{"path": "a.go"}},
 	}}
 	reg := toolstest.NewRegistry()
-	_ = reg.Register("command", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	_ = reg.Register("summarize", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		return "ok", nil
 	})
 	_ = reg.Register("read", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {

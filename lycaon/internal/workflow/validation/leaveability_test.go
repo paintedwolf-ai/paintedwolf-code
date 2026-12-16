@@ -122,10 +122,10 @@ func TestValidateBlueprintWritePhasesRequiresDeclaredWriter(t *testing.T) {
 }
 
 func TestSurfaceMissingUpdateProgressUsesHostSSOT(t *testing.T) {
-	if !progress.SurfaceMissingUpdateProgress([]string{"write", "read"}) {
-		t.Fatal("write is progress-gated; missing update_progress should fail")
+	if !progress.SurfaceMissingUpdateProgress([]string{"edit", "read"}) {
+		t.Fatal("edit is progress-gated; missing update_progress should fail")
 	}
-	if progress.SurfaceMissingUpdateProgress([]string{"write", progress.AuthoringToolID}) {
+	if progress.SurfaceMissingUpdateProgress([]string{"edit", progress.AuthoringToolID}) {
 		t.Fatal("update_progress present should pass")
 	}
 	if progress.SurfaceMissingUpdateProgress([]string{"read", "wait"}) {

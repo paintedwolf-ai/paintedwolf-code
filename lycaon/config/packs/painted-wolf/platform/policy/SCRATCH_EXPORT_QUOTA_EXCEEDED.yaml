@@ -4,12 +4,13 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - recall
     - fetch_url
     - web_search
     - terminal_snapshot
     - page_snapshot
     - verify
+    - command_output
+    - terminal_read
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCRATCH_EXPORT_QUOTA_EXCEEDED"
 effect: block
@@ -25,4 +26,4 @@ x-paintedwolf-scenarios:
   - id: default
     vars:
       profile: coordinator
-      tool: recall
+      tool: fetch_url

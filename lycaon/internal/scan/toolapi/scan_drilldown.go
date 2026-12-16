@@ -2,7 +2,6 @@ package toolapi
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
@@ -19,8 +18,14 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// ScanProjectDirHostBoundCode rejects caller-supplied project_dir on host-bound scan tools.
-const ScanProjectDirHostBoundCode = "SCAN_PROJECT_DIR_HOST"
+const (
+	toolScanList    = "scan_list"
+	toolScanSummary = "scan_summary"
+	toolScanQuery   = "scan_query"
+
+	// ScanProjectDirHostBoundCode rejects caller-supplied project_dir on host-bound scan tools.
+	ScanProjectDirHostBoundCode = "SCAN_PROJECT_DIR_HOST"
+)
 
 func rejectSuppliedProjectDir(args map[string]any, sessionProjectDir string) error {
 	sessionProjectDir = strings.TrimSpace(sessionProjectDir)
@@ -142,10 +147,10 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 		return "", fmt.Errorf("scan_ids is required")
 	}
 	if _, present := args["selector"]; present {
-		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "recall", "field": "selector", "reason": "requires_accounting_view"}}
+		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "scan_query", "field": "selector", "reason": "requires_accounting_view"}}
 	}
 	if _, present := args["inventory_revision"]; present && drilldownStringArg(args, "view") != "groups" {
-		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "recall", "field": "inventory_revision", "reason": "requires_inventory_view"}}
+		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "scan_query", "field": "inventory_revision", "reason": "requires_inventory_view"}}
 	}
 	if drilldownStringArg(args, "view") == "coverage" {
 		out, err := queryCoverage(ctx, coord, scanIDs, args)
@@ -187,12 +192,6 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 		return out, scanbase.MapDrilldownReject(err, rejectFmt)
 	} else if view != "" && view != "findings" {
 		return "", fmt.Errorf("view must be findings, groups, or coverage")
-	}
-	if saveDest, ok := tools.SaveAsFromContext(ctx); ok {
-		_, hasOffset := args["offset"]
-		_, hasLimit := args["limit"]
-		_, hasCursor := args["cursor"]
-		return v.exportScanFindingsJSONL(ctx, tctx, saveDest, scanIDs, req, hasOffset || hasLimit || hasCursor, coord, rejectFmt)
 	}
 	var resp *api.ScanQueryResponse
 	var err error
@@ -323,11 +322,6 @@ func drilldownIntArg(args map[string]any, key string, def int) int {
 		return int(n)
 	case float64:
 		return int(n)
-	case json.Number:
-		if i, err := n.Int64(); err == nil {
-			return int(i)
-		}
-		return def
 	default:
 		return def
 	}

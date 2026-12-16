@@ -44,6 +44,12 @@ type agentLoadedCase struct {
 }
 
 var agentLoadedCases = []agentLoadedCase{
+	// security_scan_survey and security-scan-targeted-context guard on the
+	// three scan tools together and scan_compare alone.
+	{agent: "security-reviewer", loaded: []string{"scan_list", "scan_query", "scan_summary"}},
+	{agent: "security-reviewer", loaded: []string{"scan_query", "scan_summary"}},
+	{agent: "security-reviewer", loaded: []string{"scan_list", "scan_summary"}},
+	{agent: "security-reviewer", loaded: []string{"scan_list", "scan_query"}},
 	// tool-turn-batch guards on web_search or fetch_url.
 	{agent: "implementer", loaded: []string{"fetch_url"}},
 	{agent: "implementer", loaded: []string{"web_search"}},

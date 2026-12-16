@@ -17,30 +17,8 @@ import (
 
 func sourceChangesTestReader(t *testing.T, withSourceHistory, mutating bool) prompts.Reader {
 	t.Helper()
-	return sourceChangesTestReaderWithViewDeny(t, withSourceHistory, false, mutating)
-}
-
-func sourceChangesTestReaderWithViewDeny(t *testing.T, withRecall, denySourceHistory, mutating bool) prompts.Reader {
-	t.Helper()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "LoadToolProfiles", err)
-	if denySourceHistory {
-		cloned := make([]sandbox.ToolProfile, len(profiles))
-		copy(cloned, profiles)
-		for i := range cloned {
-			if cloned[i].ID == prompts.CoordinatorProfileID {
-				p := cloned[i]
-				denies := map[string]bool{}
-				for k, v := range p.RecallViewDenies {
-					denies[k] = v
-				}
-				denies["source.history"] = true
-				p.RecallViewDenies = denies
-				cloned[i] = p
-			}
-		}
-		profiles = cloned
-	}
 	plans, err := surface.CompileToolPlans(1)
 	testutil.FailErr(t, "CompileToolPlans", err)
 	surfaceID := "observe_investigate"
@@ -48,10 +26,10 @@ func sourceChangesTestReaderWithViewDeny(t *testing.T, withRecall, denySourceHis
 		surfaceID = "implement_investigate"
 	}
 	plan := plans[surfaceID]
-	if withRecall {
-		plan = plan.Promote("recall")
+	if withSourceHistory {
+		plan = plan.Promote("source_history")
 	} else {
-		plan = plan.Without("recall")
+		plan = plan.Without("source_history")
 	}
 	r, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
@@ -206,28 +184,10 @@ func TestRenderSourceChangesBlockEmptyBriefRendersNothing(t *testing.T) {
 func TestTruncatedLineAndMutationWarningFollowReaderState(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
 
-	offeredReader := sourceChangesTestReader(t, true, true)
-	viewDeniedReader := sourceChangesTestReaderWithViewDeny(t, true, true, true)
-	withheldReader := sourceChangesTestReader(t, false, false)
-	if offeredReader.Facts()["profile_has_recall_source_history"] != true ||
-		viewDeniedReader.Facts()["profile_has_recall_source_history"] == true ||
-		withheldReader.Facts()["profile_has_recall_source_history"] == true {
-		t.Fatalf("unexpected reader source.history reach: offered=%v viewDenied=%v withheld=%v",
-			offeredReader.Facts()["profile_has_recall_source_history"],
-			viewDeniedReader.Facts()["profile_has_recall_source_history"],
-			withheldReader.Facts()["profile_has_recall_source_history"])
-	}
-	offered := inject.RenderSourceChangesBlock(context.Background(), renderer, offeredReader, "sess-brief-test", inject.SourceChangeBrief{Truncated: true})
-	viewDenied := inject.RenderSourceChangesBlock(context.Background(), renderer, viewDeniedReader, "sess-brief-test", inject.SourceChangeBrief{Truncated: true})
-	withheld := inject.RenderSourceChangesBlock(context.Background(), renderer, withheldReader, "sess-brief-test", inject.SourceChangeBrief{Truncated: true})
-	if !strings.Contains(offered, "source.history") || strings.Contains(offered, "source_history") {
-		t.Fatalf("offered source.history block unexpected:\n%s", offered)
-	}
-	if strings.Contains(viewDenied, "source.history") || strings.Contains(viewDenied, "source_history") {
-		t.Fatalf("generic recall with source.history denied leaked source.history advice:\n%s", viewDenied)
-	}
-	if strings.Contains(withheld, "source.history") || strings.Contains(withheld, "source_history") {
-		t.Fatalf("withheld recall leaked source.history advice:\n%s", withheld)
+	offered := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, true, true), "sess-brief-test", inject.SourceChangeBrief{Truncated: true})
+	withheld := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReader(t, false, false), "sess-brief-test", inject.SourceChangeBrief{Truncated: true})
+	if !strings.Contains(offered, "source_history()") || strings.Contains(withheld, "source_history") {
+		t.Fatalf("source_history offered/withheld mismatch:\noffered: %s\nwithheld: %s", offered, withheld)
 	}
 
 	briefWithFile := inject.SourceChangeBrief{Files: []inject.SourceChangeFile{{Path: "a.go", Actor: "user", Op: "write", At: "14:02 UTC", Effects: 1}}}
@@ -275,19 +235,7 @@ func TestTruncatedLineStatesEachClass(t *testing.T) {
 	if stored := render(`{"truncated":true}`, true); stored == "" {
 		t.Fatal("a stored brief with only truncated stopped rendering")
 	}
-	if !strings.Contains(ownOnly, "source.history") {
-		t.Fatalf("own-truncated block with source.history permitted omitted source.history:\n%s", ownOnly)
-	}
-	withheld := render(`{`+row+`,"own_truncated":true}`, false)
-	if withheld == complete || withheld == ownOnly || strings.Contains(withheld, "source.history") || strings.Contains(withheld, "source_history") {
-		t.Fatalf("own-truncated block without recall must preserve truncation without source.history advice:\n%s", withheld)
-	}
-	var ownBrief inject.SourceChangeBrief
-	if err := json.Unmarshal([]byte(`{`+row+`,"own_truncated":true}`), &ownBrief); err != nil {
-		t.Fatalf("unmarshal own brief: %v", err)
-	}
-	viewDenied := inject.RenderSourceChangesBlock(context.Background(), renderer, sourceChangesTestReaderWithViewDeny(t, true, true, true), "sess-brief-test", ownBrief)
-	if viewDenied == complete || viewDenied == ownOnly || strings.Contains(viewDenied, "source.history") || strings.Contains(viewDenied, "source_history") {
-		t.Fatalf("own-truncated block with generic recall and source.history denied must omit source.history advice:\n%s", viewDenied)
+	if withheld := render(`{`+row+`,"own_truncated":true}`, false); len(withheld) >= len(ownOnly) || withheld == complete {
+		t.Fatalf("own line without the tool:\n%s", withheld)
 	}
 }

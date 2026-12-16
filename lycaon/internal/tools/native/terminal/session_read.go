@@ -2,14 +2,13 @@ package terminal
 
 import (
 	"context"
-	"encoding/json"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"math"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -47,6 +46,20 @@ func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
+		saveAs, hasSaveAs, err := tools.SaveAsArg(args)
+		if err != nil {
+			return "", err
+		}
+		if hasSaveAs {
+			effect, replayed, preErr := tools.PreflightSaveAs(ctx, tctx, ReadToolName, saveAs)
+			if preErr != nil {
+				return "", preErr
+			}
+			if replayed != nil {
+				return tools.FormatReplayedSaveAs(replayed)
+			}
+			saveAs = effect.RelPath
+		}
 		if err := bg.Terminal.LookupPTY(tctx.Identity.SessionID, in.ID); err != nil {
 			return "", mapTerminalLifecycleReject(err, in.ID)
 		}
@@ -57,6 +70,11 @@ func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			return "", err
 		}
 		out, _ := literaljson.Marshal(payload)
+		if hasSaveAs {
+			origin := scratchexport.OriginInput{Custody: scratchexport.CustodyMixed, ExternalUntrusted: true, SourceTool: ReadToolName}
+			meta := map[string]any{"id": in.ID, "running": payload.Running}
+			return tools.PublishSingleJSONResponse(ctx, tctx, saveAs, string(out), origin, meta)
+		}
 		return string(out), nil
 	}
 }
@@ -115,39 +133,17 @@ func parseTerminalReadArgs(args map[string]any) (terminalReadArgs, error) {
 		return terminalReadArgs{}, toolrejection.RejectInvalidArguments("TERMINAL_ID_REQUIRED", map[string]any{"reason": "missing_id"})
 	}
 	out := terminalReadArgs{ID: id}
-	if v, ok := intArg(args["idle_ms"]); ok && v > 0 {
-		out.IdleMS = v
+	if v, ok := args["idle_ms"].(float64); ok && v > 0 {
+		out.IdleMS = int(v)
 	}
-	if v, ok := intArg(args["timeout_ms"]); ok && v > 0 {
-		out.TimeoutMS = v
+	if v, ok := args["timeout_ms"].(float64); ok && v > 0 {
+		out.TimeoutMS = int(v)
 	}
-	if v, ok := intArg(args["max_bytes"]); ok {
-		out.MaxBytes = v
+	if v, ok := args["max_bytes"].(float64); ok {
+		out.MaxBytes = int(v)
 		if out.MaxBytes < 1024 || out.MaxBytes > maxTerminalReadBytes {
 			return terminalReadArgs{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "max_bytes_out_of_range"})
 		}
 	}
 	return out, nil
-}
-
-func intArg(raw any) (int, bool) {
-	switch v := raw.(type) {
-	case int:
-		return v, true
-	case int64:
-		return int(v), true
-	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v {
-			return 0, false
-		}
-		return int(v), true
-	case json.Number:
-		n, err := v.Int64()
-		if err != nil {
-			return 0, false
-		}
-		return int(n), true
-	default:
-		return 0, false
-	}
 }

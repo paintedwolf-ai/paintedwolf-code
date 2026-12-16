@@ -3,14 +3,86 @@ package summarize
 import (
 	"context"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/textrank"
 )
 
+// Candidate text the engine reads is bounded so one call stays inside its
+// deadline; the lexical score still sees the whole field.
+const (
+	rerankHeadRunes    = 300
+	rerankExcerptRunes = 200
+	// SignatureRunes bounds a definition's signature line.
+	SignatureRunes = 160
+)
+
+// SignatureLine returns the trimmed, bounded source line at a 1-based line
+// number, or "" when the line is out of range.
+func SignatureLine(lines []string, line int) string {
+	if line < 1 || line > len(lines) {
+		return ""
+	}
+	return boundRunes(lines[line-1], SignatureRunes)
+}
+
+// DocRunes bounds the comment carried with a definition.
+const DocRunes = 240
+
+// docMarkers are line-comment prefixes across the languages the host parses.
+var docMarkers = []string{"///", "//!", "//", "/**", "/*", "*/", "*", "#", "--", "\"\"\""}
+
+// LeadingComment returns the comment lines directly above a 1-based line,
+// joined and bounded. Attributes and decorators between the comment and the
+// definition are skipped; a blank line ends the comment.
+func LeadingComment(lines []string, line int) string {
+	var parts []string
+	for i := line - 2; i >= 0 && len(parts) < 6; i-- {
+		text := strings.TrimSpace(lines[i])
+		if text == "" {
+			break
+		}
+		if strings.HasPrefix(text, "#[") || strings.HasPrefix(text, "@") {
+			continue
+		}
+		marker := ""
+		for _, m := range docMarkers {
+			if strings.HasPrefix(text, m) {
+				marker = m
+				break
+			}
+		}
+		if marker == "" {
+			break
+		}
+		text = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, marker), "*/"))
+		parts = append([]string{text}, parts...)
+	}
+	return boundRunes(strings.Join(parts, " "), DocRunes)
+}
+
 func pathClean(rel string) string {
 	return strings.TrimPrefix(strings.ReplaceAll(rel, "\\", "/"), "./")
+}
+
+// rerank blends engine relevance into lexical scores when the site is active.
+// texts is built only when the engine will read it.
+func rerank(ctx context.Context, rr decide.Reranker, site decide.Site, task string, lexical []float64, texts func() []string) []float64 {
+	if !rr.Active(site) {
+		return lexical
+	}
+	blended, _ := rr.Rerank(ctx, site, task, lexical, texts())
+	return blended
+}
+
+func boundRunes(text string, limit int) string {
+	runes := []rune(strings.TrimSpace(text))
+	if len(runes) <= limit {
+		return string(runes)
+	}
+	return string(runes[:limit])
 }
 
 // rankStructureCandidates orders files by task and observed structure.
@@ -60,7 +132,31 @@ func structureAffinityScores(ctx context.Context, rr decide.Reranker, task strin
 	for i, s := range files {
 		docs[i] = []textrank.Field{{Text: s.RelPath, Weight: 3}, {Text: structureRankBody(s), Weight: 1}}
 	}
-	return taskFieldScores(task, docs)
+	return rerank(ctx, rr, decide.SiteSummarizeStructure, task, taskFieldScores(task, docs), func() []string {
+		texts := make([]string, len(files))
+		for i, s := range files {
+			texts[i] = structureCandidateText(s)
+		}
+		return texts
+	})
+}
+
+// structureCandidateText is what the engine reads for one file: its path and
+// the head the structure tier already observed.
+func structureCandidateText(s StructureCandidate) string {
+	var b strings.Builder
+	b.WriteString("File: ")
+	b.WriteString(s.RelPath)
+	if s.Language != "" {
+		b.WriteString(" (")
+		b.WriteString(s.Language)
+		b.WriteString(")")
+	}
+	if body := boundRunes(structureRankBody(s), rerankHeadRunes); body != "" {
+		b.WriteString("\n")
+		b.WriteString(body)
+	}
+	return b.String()
 }
 
 func structureSalience(c StructureCandidate, taskAffinity float64) float64 {
@@ -169,7 +265,48 @@ func definitionScores(ctx context.Context, rr decide.Reranker, task string, defs
 	for i, d := range defs {
 		lex[i] += definitionSalience(d)
 	}
-	return lex
+	return rerank(ctx, rr, decide.SiteSummarizeDefinitions, task, lex, func() []string {
+		texts := make([]string, len(defs))
+		for i, d := range defs {
+			texts[i] = DefinitionText(d)
+		}
+		return texts
+	})
+}
+
+// DefinitionText is what the engine reads for one definition: where it is,
+// what it is, its signature line, and the comment above it. The file head
+// the skeleton tier holds is the same for every symbol of a file, so it is
+// left out.
+func DefinitionText(d DefinitionItem) string {
+	return symbolText(d.RelPath, d.Language, d.Name, d.Kind, d.Signature, d.Doc)
+}
+
+func symbolText(relPath, language, name, kind, signature, doc string) string {
+	var b strings.Builder
+	b.WriteString("File: ")
+	b.WriteString(relPath)
+	if language != "" {
+		b.WriteString(" (")
+		b.WriteString(language)
+		b.WriteString(")")
+	}
+	b.WriteString("\nSymbol: ")
+	b.WriteString(name)
+	if kind != "" {
+		b.WriteString(" (")
+		b.WriteString(kind)
+		b.WriteString(")")
+	}
+	if signature = strings.TrimSpace(signature); signature != "" {
+		b.WriteString("\n")
+		b.WriteString(signature)
+	}
+	if doc = strings.TrimSpace(doc); doc != "" {
+		b.WriteString("\nDoc: ")
+		b.WriteString(doc)
+	}
+	return b.String()
 }
 
 func definitionSalience(d DefinitionItem) float64 {
@@ -198,7 +335,13 @@ func rankNeighborStubs(ctx context.Context, rr decide.Reranker, task string, nei
 	for i, n := range neighbors {
 		docs[i] = []textrank.Field{{Text: n.Path, Weight: 3}, {Text: n.Why, Weight: 1}}
 	}
-	scores := taskFieldScores(task, docs)
+	scores := rerank(ctx, rr, decide.SiteSummarizeNeighbors, task, taskFieldScores(task, docs), func() []string {
+		texts := make([]string, len(neighbors))
+		for i, n := range neighbors {
+			texts[i] = "File: " + n.Path + "\n" + boundRunes(n.Why, rerankExcerptRunes)
+		}
+		return texts
+	})
 	out := make([]PackNeighbor, len(neighbors))
 	for i, idx := range textrank.StableOrderByScore(scores) {
 		out[i] = neighbors[idx]
@@ -215,7 +358,13 @@ func rankCallSites(ctx context.Context, rr decide.Reranker, task string, sites [
 	for i, cs := range sites {
 		docs[i] = []textrank.Field{{Text: cs.Path, Weight: 3}, {Text: cs.Excerpt, Weight: 2}}
 	}
-	scores := taskFieldScores(task, docs)
+	scores := rerank(ctx, rr, decide.SiteSummarizeCallSites, task, taskFieldScores(task, docs), func() []string {
+		texts := make([]string, len(sites))
+		for i, cs := range sites {
+			texts[i] = "File: " + cs.Path + "\nLine " + strconv.Itoa(cs.Line) + ": " + boundRunes(cs.Excerpt, rerankExcerptRunes)
+		}
+		return texts
+	})
 	out := make([]PackCallSite, len(sites))
 	for i, idx := range textrank.StableOrderByScore(scores) {
 		out[i] = sites[idx]
@@ -239,6 +388,13 @@ func rankImportEdges(ctx context.Context, rr decide.Reranker, task string, edges
 			scores[i] += 1 // prefer known outbound when task has no overlap
 		}
 	}
+	scores = rerank(ctx, rr, decide.SiteSummarizeImports, task, scores, func() []string {
+		texts := make([]string, len(edges))
+		for i, e := range edges {
+			texts[i] = "Import (" + e.Kind + "): " + e.From + " -> " + e.To
+		}
+		return texts
+	})
 	out := make([]PackImportEdge, len(edges))
 	for i, idx := range textrank.StableOrderByScore(scores) {
 		out[i] = edges[idx]
