@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
@@ -30,8 +31,7 @@ func TestSymbolExecutorFiltersBeforeRetainingBoundedResults(t *testing.T) {
 	source.WriteString("func TargetWanted() {}\n")
 	root := p.Roots[0]
 	testutil.FailErr(t, "write filtered declarations", os.WriteFile(filepath.Join(root.Path, "f000.go"), []byte(source.String()), 0600))
-	repochange.Advance(root.Path)
-	sourcecatalog.Process().InvalidateRootChange(root.Path, []string{"f000.go"}, repochange.StructuralPathSet{})
+	repochangetest.Publish(t, repochange.Event{ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "f000.go", Kind: repochange.WorktreeChangeContent}}})
 	leg.Flags.WholeWord = false
 	leg.Query = search.AndExpr{Exprs: []search.Node{
 		search.TextExpr{Text: "Target"},
@@ -55,8 +55,7 @@ func TestSymbolExecutorExcludedExactNameDoesNotStopAbbreviations(t *testing.T) {
 	} {
 		testutil.FailErr(t, "write abbreviation fixture", os.WriteFile(filepath.Join(root.Path, name), []byte(content), 0600))
 	}
-	repochange.Advance(root.Path)
-	sourcecatalog.Process().InvalidateRootChange(root.Path, []string{"f000.go", "f001.go"}, repochange.StructuralPathSet{})
+	repochangetest.Publish(t, repochange.Event{ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "f000.go", Kind: repochange.WorktreeChangeContent}, {Path: "f001.go", Kind: repochange.WorktreeChangeContent}}})
 	leg.Name = "pc"
 	leg.Flags.WholeWord = false
 	leg.Query = search.AndExpr{Exprs: []search.Node{
@@ -133,8 +132,7 @@ func TestSymbolExecutorAdvancesThenInvalidatesContent(t *testing.T) {
 	testutil.FailErr(t, "initial stamp", err)
 	root := p.Roots[0].Path
 	testutil.FailErr(t, "change source bytes", os.WriteFile(filepath.Join(root, "f000.go"), []byte("package p\nfunc Others() {}\n"), 0600))
-	repochange.Advance(root)
-	sourcecatalog.Process().InvalidateRootChange(root, []string{"f000.go"}, repochange.StructuralPathSet{})
+	repochangetest.Publish(t, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "f000.go", Kind: repochange.WorktreeChangeContent}}})
 	after, err := symbolStamp(t.Context(), p, nil)
 	testutil.FailErr(t, "changed stamp", err)
 	var oldStamp, newStamp []symbolSourceStamp

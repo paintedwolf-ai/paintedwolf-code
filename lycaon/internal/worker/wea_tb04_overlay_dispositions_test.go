@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -653,7 +654,7 @@ func TestWEATB04_W09_VerificationReceiptsInvalidateOnSourceChange(t *testing.T) 
 	tb04WriteFiles(t, branch, map[string][]byte{
 		"calc.go": []byte("package calc\n// edited after verify\nfunc Add(a, b int) int { return a + b + 1 }\n"),
 	})
-	repochange.Advance(branch)
+	repochangetest.Publish(t, repochange.Event{ProjectDir: branch, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "calc.go", Kind: repochange.WorktreeChangeContent}}})
 	newRev, newDigest := invocation.SourceRevisionForRoot(branch)
 	if newRev == origRev {
 		t.Fatal("expected source revision epoch to advance after edit")

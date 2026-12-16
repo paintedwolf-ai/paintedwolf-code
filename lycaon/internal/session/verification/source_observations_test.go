@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -65,7 +66,7 @@ func TestSourceObservationsTrackExactContentAcrossTime(t *testing.T) {
 	path := filepath.Join(sess.WorkspacePath, "source.txt")
 	write := func(content string) {
 		testutil.FailErr(t, "write source", os.WriteFile(path, []byte(content), 0o600))
-		repochange.Advance(sess.WorkspacePath)
+		repochangetest.Publish(t, repochange.Event{ProjectDir: sess.WorkspacePath, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "source.txt", Kind: repochange.WorktreeChangeContent}}})
 	}
 	write("initial")
 	revision, root := m.Revision(ctx, sess.WorkspacePath)
@@ -85,7 +86,7 @@ func TestSourceObservationsTrackExactContentAcrossTime(t *testing.T) {
 		}
 	}
 	assert(SourceCurrent, false)
-	repochange.Advance(sess.WorkspacePath)
+	repochangetest.Touch(t, sess.WorkspacePath)
 	assert(SourceCurrent, false)
 	write("edited")
 	assert(SourceChanged, false)

@@ -11,7 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/decide"
-	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -82,7 +82,7 @@ func TestDeclarationCandidatesDetectContentEpochChange(t *testing.T) {
 			_, err := e.Run(t.Context(), PlanLeg{Code: leg})
 			testutil.FailErr(t, "initial candidates", err)
 			before := *leg.Progress
-			repochange.Advance(leg.PathRoots[0].Path)
+			repochangetest.Touch(t, leg.PathRoots[0].Path)
 			report, err := e.Run(t.Context(), PlanLeg{Code: leg})
 			testutil.FailErr(t, "changed candidates", err)
 			if len(report.Hits) != 0 || len(report.Issues) != 1 || report.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {

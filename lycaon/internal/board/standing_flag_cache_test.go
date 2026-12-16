@@ -47,7 +47,7 @@ func TestStandingFlagCacheKeysByEpochAndRules(t *testing.T) {
 		t.Fatalf("loads = %d, want 1 for a stable epoch", got)
 	}
 
-	repochange.Advance(dir)
+	repochangetest.Touch(t, dir)
 	if got := cache.peekOrWarm(t.Context(), dir, rules); len(got) != 0 {
 		t.Fatalf("read after a change = %+v, want absence until revalidated", got)
 	}
@@ -88,7 +88,7 @@ func TestStandingFlagCacheServesLastLoadUnderIncompleteCoverage(t *testing.T) {
 	}
 	cache.settle()
 	for range 10 {
-		repochange.Advance(dir)
+		repochangetest.Touch(t, dir)
 		got := cache.peekOrWarm(t.Context(), dir, rules)
 		if len(got) != 1 || got[0].Count != 1 {
 			t.Fatalf("read under incomplete coverage = %+v, want the last load", got)

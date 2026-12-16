@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
@@ -94,8 +95,7 @@ func TestSymbolCancellationPreservesProgressAndContentChangeInvalidatesIt(t *tes
 func replaceSymbolInput(t *testing.T, root, name, body string) {
 	t.Helper()
 	testutil.FailErr(t, "replace declaration input", os.WriteFile(filepath.Join(root, name), []byte(body), 0600))
-	repochange.Advance(root)
-	sourcecatalog.Process().InvalidateRootChange(root, []string{name}, repochange.StructuralPathSet{})
+	repochangetest.Publish(t, repochange.Event{ProjectDir: root, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: name, Kind: repochange.WorktreeChangeContent}}})
 }
 
 func symbolHitNames(result search.ExecutorReport) []string {
