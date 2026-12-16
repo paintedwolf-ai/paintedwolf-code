@@ -175,21 +175,26 @@ func (d *ProgramDispatcher) recordRejection(operation toolcontract.BoundOperatio
 	d.shared.rejected = append(d.shared.rejected, nativeRejection{operation: operation, cause: cause})
 }
 
-// programRejection is the refusal of the execution that stopped the program.
-// Concurrent children can refuse in any order; the evaluator's stop decides
-// which one the program reports. Without a matching stop the first refusal
+// programRejection is the recorded refusal of the execution that stopped the
+// program, or of its direct child when a prefix utility ran the refused
+// command. Concurrent children can refuse in any order, so arrival never
+// decides. When the stop has no recorded refusal and the evaluation carries
+// its own, that one is reported instead. Without a stop the first refusal
 // stands, since admission closes behind it.
-func (d *ProgramDispatcher) programRejection(stop *commandprogram.HostStop) *nativeRejection {
+func (d *ProgramDispatcher) programRejection(stop *commandprogram.HostStop, evaluationRefused bool) *nativeRejection {
 	d.shared.mu.Lock()
 	defer d.shared.mu.Unlock()
 	if len(d.shared.rejected) == 0 {
 		return nil
 	}
 	if stop != nil {
-		for i := range d.shared.rejected {
-			if rejection := d.shared.rejected[i]; rejection.operation.Invocation().Identity.ExecutionID == stop.ExecutionID {
+		for _, rejection := range d.shared.rejected {
+			if identity := rejection.operation.Invocation().Identity; identity.ExecutionID == stop.ExecutionID || identity.ParentExecutionID == stop.ExecutionID {
 				return &rejection
 			}
+		}
+		if evaluationRefused {
+			return nil
 		}
 	}
 	first := d.shared.rejected[0]

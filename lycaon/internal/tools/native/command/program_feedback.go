@@ -26,7 +26,8 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 			release = func() {}
 		}
 	}()
-	rejection := dispatcher.programRejection(stop)
+	var stopped *commandprogram.EvaluationRefusal
+	rejection := dispatcher.programRejection(stop, errors.As(evalErr, &stopped) || toolrejection.AsToolReject(evalErr) != nil)
 
 	if rejection == nil {
 		var rejection *toolrejection.ToolReject
