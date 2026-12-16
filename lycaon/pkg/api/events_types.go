@@ -141,7 +141,6 @@ type LLMRetryReason string
 const (
 	LLMRetryReasonStatus   LLMRetryReason = "status"
 	LLMRetryReasonCapacity LLMRetryReason = "capacity"
-	LLMRetryReasonHold     LLMRetryReason = "hold"
 	LLMRetryReasonCooldown LLMRetryReason = "cooldown"
 	// LLMRetryReasonUnreachable is a request that never reached the provider.
 	LLMRetryReasonUnreachable LLMRetryReason = "unreachable"
@@ -149,6 +148,8 @@ const (
 	LLMRetryReasonSilent LLMRetryReason = "silent"
 	// LLMRetryReasonEmptyCompletion is a completed response with no assistant payload.
 	LLMRetryReasonEmptyCompletion LLMRetryReason = "empty_completion"
+	// LLMRetryReasonInterrupted is a response that failed after headers arrived.
+	LLMRetryReasonInterrupted LLMRetryReason = "interrupted"
 )
 
 // PreviewEventOp names a live preview stream message.
