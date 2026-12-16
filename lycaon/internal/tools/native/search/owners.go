@@ -171,35 +171,13 @@ func (o *Owners) SelectMode(argv commandprogram.Fields) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	if bound.Command == "fzf" {
-		return commandmode.FzfModeFromBound(bound)
-	}
-	return EffectMode(bound), true
-}
-
-// EffectMode names the catalog effect mode a bound form selects.
-// Unresolved fzf invocations conservatively select effect mode rather than
-// falling back to read-only.
-func EffectMode(argv commandprogram.BoundArgv) string {
-	switch argv.Command {
-	case "find":
-		mode, _ := commandmode.FindMode(argv)
-		return mode
-	case "fzf":
-		if mode, ok := commandmode.FzfModeFromBound(argv); ok {
-			return mode
-		}
-		return string(commandmode.FzfModeEffect)
-	default:
-		return "always"
-	}
+	return commandmode.SelectMode(spec, bound)
 }
 
 // Prepared is one bound utility invocation. InvokeOwner matches
 // toolexecution.PreparedNativeEffect: streams reach it only after admission.
 type Prepared struct {
 	Operation string
-	Mode      string
 	Argv      commandprogram.BoundArgv
 	Review    commandprogram.ArgvReview
 	owners    *Owners
@@ -210,7 +188,11 @@ type Prepared struct {
 	run       utility
 	bindErr   *commandprogram.ArgvError
 	fzfPlan   *fzfPreparedPlan
+	mode      string
 }
+
+// Mode names the catalog effect mode the invocation runs under.
+func (p Prepared) Mode() string { return p.mode }
 
 // Prepare binds a reached command through the catalog option grammar using ctx
 // for any option-file revision capture required to freeze the plan.
@@ -234,7 +216,12 @@ func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, 
 	}
 	review := bound.Review(o.ops[spec.Name])
 	review.PathTargets = searchPathTargets(bound)
-	mode := EffectMode(bound)
+	mode, ok := commandmode.SelectMode(spec, bound)
+	if !ok {
+		if mode, ok = commandmode.UnresolvedMode(spec); !ok {
+			return Prepared{}, fmt.Errorf("%s selects no declared effect mode", spec.Name)
+		}
+	}
 	var fzfPlan *fzfPreparedPlan
 	if spec.Name == "fzf" && bindErr == nil {
 		plan, planMode, planErr := o.prepareFzf(ctx, paths, request, &review)
@@ -250,7 +237,7 @@ func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, 
 			mode = planMode
 		}
 	}
-	return Prepared{Operation: o.ops[spec.Name], Mode: mode, Argv: bound, Review: review, owners: o, paths: paths, dispatch: dispatch, request: request, spec: spec, run: utilities[spec.Name], bindErr: bindErr, fzfPlan: fzfPlan}, nil
+	return Prepared{Operation: o.ops[spec.Name], Argv: bound, Review: review, owners: o, paths: paths, dispatch: dispatch, request: request, spec: spec, run: utilities[spec.Name], bindErr: bindErr, fzfPlan: fzfPlan, mode: mode}, nil
 }
 
 // searchPathTargets mirrors each owner's typed operand grammar. Patterns,

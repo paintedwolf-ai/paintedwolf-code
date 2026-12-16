@@ -15,6 +15,25 @@ type BoundInvocation struct {
 	ReadOnlyMode string
 }
 
+// SelectMode returns the effect mode a bound command selects: its one declared
+// mode, or the mode its multi-mode resolver selects.
+func SelectMode(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) (string, bool) {
+	if len(spec.Effects) == 1 {
+		return spec.Effects[0].Mode, true
+	}
+	return SelectMultiMode(spec, bound)
+}
+
+// UnresolvedMode returns the mode a command takes while SelectMode cannot
+// settle its invocation. fzf options read from the environment may launch
+// children, so an unsettled fzf takes its effect mode until planning.
+func UnresolvedMode(spec toolcontract.CommandSpecification) (string, bool) {
+	if spec.Name == "fzf" {
+		return string(FzfModeEffect), true
+	}
+	return "", false
+}
+
 // SelectMultiMode returns the effect mode a bound multi-mode command selects, or false when unknown.
 func SelectMultiMode(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) (string, bool) {
 	if len(spec.Effects) < 2 {
