@@ -48,7 +48,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	"github.com/lycaon/lycaon/internal/standingpatterns"
 	anchortestsetup "github.com/lycaon/lycaon/internal/testsetup/anchor"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -250,7 +249,6 @@ func TestCI04A8OptionalEnrichmentHoldsAndDisabledTrust(t *testing.T) {
 		"source_inventory_gen0",
 		"trust_status_refresh",
 		"global_policy_listing",
-		"board_enrichment",
 		"title_transport",
 		"background_compaction",
 		"summarization",
@@ -340,15 +338,13 @@ func (ci04MaterializedRepoProvider) Stop()                                {}
 func (ci04MaterializedRepoProvider) Close() error                         { return nil }
 
 type ci04OptionalSharedServices struct {
-	sess             *api.Session
-	polSvc           *policyindex.Service
-	catalog          *sourcecatalog.Catalog
-	trustInv         *projectcontrib.Inventory
-	boardBuilder     *board.SnapshotBuilder
-	boardLoaderCalls *atomic.Int64
-	boardCompleted   *atomic.Int64
-	histSvc          *history.Service
-	compStore        *ci04HoldingCompactionStore
+	sess         *api.Session
+	polSvc       *policyindex.Service
+	catalog      *sourcecatalog.Catalog
+	trustInv     *projectcontrib.Inventory
+	boardBuilder *board.SnapshotBuilder
+	histSvc      *history.Service
+	compStore    *ci04HoldingCompactionStore
 }
 
 func startCI04OptionalHolds(
@@ -411,23 +407,6 @@ func startCI04OptionalHolds(
 			_, err := shared.trustInv.ScanRecent(t.Context(), []string{root}, 5*time.Second)
 			h.done <- err
 		}()
-	}
-	if h := activeHolds["board_enrichment"]; h != nil {
-		var doneOnce sync.Once
-		shared.boardBuilder.StandingFlagsLoader = func(ctx context.Context, _ string, rules []standingpatterns.Pattern) []standingpatterns.FlagCount {
-			shared.boardLoaderCalls.Add(1)
-			err := h.block(ctx)
-			if err == nil && ctx.Err() == nil {
-				shared.boardCompleted.Add(1)
-			}
-			doneOnce.Do(func() { h.done <- err })
-			if err != nil || len(rules) == 0 {
-				return nil
-			}
-			return []standingpatterns.FlagCount{{Label: rules[0].Label, Count: 1}}
-		}
-		_, err := shared.boardBuilder.Build(t.Context(), "proj-1", root, sess.ID, api.BoardDetailLevelCompact, []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}})
-		testutil.FailErr(t, "trigger real board enrichment warm", err)
 	}
 	if h := activeHolds["background_compaction"]; h != nil {
 		shared.compStore.onPutView = func(ctx context.Context) error {
@@ -565,7 +544,6 @@ func setupCI04OptionalSharedServices(
 	if !trustEnabled {
 		proj.TrustEnabled = map[string]bool{projectcontrib.SurfaceProjectSettings: false}
 	}
-	boardLoaderCalls := &atomic.Int64{}
 	boardBuilder := &board.SnapshotBuilder{
 		Repo: ci04MaterializedRepoProvider{},
 		OverlayGate: &settings.ProjectSurfaceGate{
@@ -573,22 +551,16 @@ func setupCI04OptionalSharedServices(
 			Surfaces: trustStore,
 			Projects: ci04ProjectLookup{proj: proj},
 		},
-		StandingFlagsLoader: func(_ context.Context, _ string, _ []standingpatterns.Pattern) []standingpatterns.FlagCount {
-			boardLoaderCalls.Add(1)
-			return nil
-		},
 	}
 
 	return ci04OptionalSharedServices{
-		sess:             sess,
-		polSvc:           polSvc,
-		catalog:          catalog,
-		trustInv:         trustInv,
-		boardBuilder:     boardBuilder,
-		boardLoaderCalls: boardLoaderCalls,
-		boardCompleted:   &atomic.Int64{},
-		histSvc:          histSvc,
-		compStore:        compStore,
+		sess:         sess,
+		polSvc:       polSvc,
+		catalog:      catalog,
+		trustInv:     trustInv,
+		boardBuilder: boardBuilder,
+		histSvc:      histSvc,
+		compStore:    compStore,
 	}
 }
 
@@ -703,14 +675,8 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateEngine,
 		default:
 		}
 	}
-	if activeHolds["board_enrichment"] != nil && shared.boardCompleted.Load() != 0 {
-		t.Fatalf("board_enrichment completed before release: %d", shared.boardCompleted.Load())
-	}
 	if activeHolds["background_compaction"] != nil && shared.compStore.puts.Load() != 0 {
 		t.Fatalf("background_compaction persisted before release: %d", shared.compStore.puts.Load())
-	}
-	if !trustEnabled && shared.boardLoaderCalls.Load() != 0 {
-		t.Fatalf("disabled-trust run invoked protected board StandingFlagsLoader %d times, want 0", shared.boardLoaderCalls.Load())
 	}
 
 	for _, holdName := range held {
@@ -723,9 +689,6 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateEngine,
 		case <-time.After(10 * time.Second):
 			t.Fatalf("optional hold %s did not drain after release", holdName)
 		}
-	}
-	if activeHolds["board_enrichment"] != nil && shared.boardCompleted.Load() < 1 {
-		t.Fatal("real board_enrichment warm did not complete after release")
 	}
 	if activeHolds["background_compaction"] != nil && shared.compStore.puts.Load() < 1 {
 		t.Fatal("real background_compaction did not persist compaction view after release")

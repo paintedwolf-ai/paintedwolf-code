@@ -6,9 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
-
-	"golang.org/x/sync/singleflight"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/standingpatterns"
@@ -18,73 +18,116 @@ type standingFlagCacheRow struct {
 	epoch     repochange.Epoch
 	rulesHash string
 	flags     []standingpatterns.FlagCount
+	// verified records that the load ran under complete watch coverage and
+	// no change arrived before it finished.
+	verified bool
+	loadedAt time.Time
 }
 
+// standingFlagCache publishes the latest standing-pattern counts per project
+// without holding board assembly on the walk that produces them.
 type standingFlagCache struct {
-	mu    sync.Mutex
-	rows  map[string]standingFlagCacheRow
-	order []string
-	load  func(context.Context, string, []standingpatterns.Pattern) []standingpatterns.FlagCount
-	work  singleflight.Group
+	mu      sync.Mutex
+	rows    map[string]standingFlagCacheRow
+	order   []string
+	warming map[string]struct{}
+	load    func(context.Context, string, []standingpatterns.Pattern) []standingpatterns.FlagCount
+	now     func() time.Time
+	ctx     context.Context
+	cancel  context.CancelFunc
+	warms   sync.WaitGroup
 }
 
 const standingFlagProjectCap = 32
 
 func newStandingFlagCache(load func(context.Context, string, []standingpatterns.Pattern) []standingpatterns.FlagCount) *standingFlagCache {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &standingFlagCache{
-		rows: make(map[string]standingFlagCacheRow),
-		load: load,
+		rows:    make(map[string]standingFlagCacheRow),
+		warming: make(map[string]struct{}),
+		load:    load,
+		now:     time.Now,
+		ctx:     ctx,
+		cancel:  cancel,
 	}
 }
 
-// peekOrWarm returns already-published standing flags without blocking
-// foreground assembly; when cold it starts a deduplicated background warm.
+// peekOrWarm returns the published flags without blocking. Under complete
+// coverage only a load verified at the current epoch is served. Without
+// complete coverage the epoch cannot prove freshness, so the last load is
+// served and revalidated on the same interval as other incomplete roots.
 func (c *standingFlagCache) peekOrWarm(ctx context.Context, projectDir string, rules []standingpatterns.Pattern) []standingpatterns.FlagCount {
 	epoch := repochange.CurrentEpoch(projectDir)
+	complete := repochange.Coverage(projectDir).Complete
 	rulesHash := standingRulesHash(rules)
-	if flags, ok := c.lookup(projectDir, epoch, rulesHash); ok {
-		return flags
-	}
-	if ctx.Err() != nil {
-		return nil
-	}
-	key := fmt.Sprintf("%s\x00%s\x00%d\x00%s", projectDir, epoch.BootID, epoch.Value, rulesHash)
-	bgCtx := context.WithoutCancel(ctx)
-	c.work.DoChan(key, func() (any, error) {
-		if flags, ok := c.lookup(projectDir, epoch, rulesHash); ok {
-			return flags, nil
-		}
-		flags := c.load(bgCtx, projectDir, rules)
-		if repochange.Coverage(projectDir).Complete && repochange.EpochCurrent(projectDir, epoch) {
-			c.store(projectDir, standingFlagCacheRow{
-				epoch: epoch, rulesHash: rulesHash, flags: append([]standingpatterns.FlagCount(nil), flags...),
-			})
-		}
-		return flags, nil
-	})
-	return nil
-}
-
-func (c *standingFlagCache) lookup(projectDir string, epoch repochange.Epoch, rulesHash string) ([]standingpatterns.FlagCount, bool) {
-	if !repochange.Coverage(projectDir).Complete || !repochange.EpochCurrent(projectDir, epoch) {
-		return nil, false
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	row, ok := c.rows[projectDir]
-	if !ok || row.epoch != epoch || row.rulesHash != rulesHash {
-		return nil, false
+	ok = ok && row.rulesHash == rulesHash
+	var serve []standingpatterns.FlagCount
+	warm := !ok
+	switch {
+	case !ok:
+	case complete:
+		if row.verified && row.epoch == epoch && repochange.EpochCurrent(projectDir, epoch) {
+			serve = row.flags
+		} else {
+			warm = true
+		}
+	default:
+		serve = row.flags
+		warm = c.now().Sub(row.loadedAt) >= repochange.CoverageRevalidationInterval
 	}
-	if !repochange.EpochCurrent(projectDir, epoch) {
-		return nil, false
+	if ok {
+		c.touchLocked(projectDir)
 	}
-	c.touchLocked(projectDir)
-	return append([]standingpatterns.FlagCount(nil), row.flags...), true
+	if warm && ctx.Err() == nil {
+		c.warmLocked(projectDir, rules, rulesHash, epoch, complete)
+	}
+	return slices.Clone(serve)
 }
 
-func (c *standingFlagCache) store(projectDir string, row standingFlagCacheRow) {
+// warmLocked starts at most one load per project and rules.
+func (c *standingFlagCache) warmLocked(projectDir string, rules []standingpatterns.Pattern, rulesHash string, epoch repochange.Epoch, complete bool) {
+	key := projectDir + "\x00" + rulesHash
+	if _, busy := c.warming[key]; busy || c.ctx.Err() != nil {
+		return
+	}
+	c.warming[key] = struct{}{}
+	c.warms.Go(func() {
+		flags := c.load(c.ctx, projectDir, rules)
+		verified := complete && repochange.Coverage(projectDir).Complete && repochange.EpochCurrent(projectDir, epoch)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.warming, key)
+		if c.ctx.Err() != nil {
+			return
+		}
+		c.storeLocked(projectDir, standingFlagCacheRow{
+			epoch: epoch, rulesHash: rulesHash, flags: slices.Clone(flags), verified: verified, loadedAt: c.now(),
+		})
+	})
+}
+
+// drain stops new loads, cancels running ones and waits for them to return.
+func (c *standingFlagCache) drain(ctx context.Context) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.cancel()
+	c.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		c.warms.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (c *standingFlagCache) storeLocked(projectDir string, row standingFlagCacheRow) {
 	c.rows[projectDir] = row
 	c.touchLocked(projectDir)
 	for len(c.order) > standingFlagProjectCap {
@@ -113,5 +156,3 @@ func standingRulesHash(rules []standingpatterns.Pattern) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
-
-var processStandingFlags = newStandingFlagCache(standingpatterns.CountFlags)

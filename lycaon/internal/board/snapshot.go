@@ -83,11 +83,23 @@ type SnapshotBuilder struct {
 	Worktree func(ctx context.Context, sessionID string) *api.BoardGitWorktree
 	// NamedWorkers lists the session's open workers; nil leaves them out.
 	NamedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
-	// StandingFlagsLoader overrides standingpatterns.CountFlags on this builder when set.
-	StandingFlagsLoader func(context.Context, string, []standingpatterns.Pattern) []standingpatterns.FlagCount
 
-	flagsOnce  sync.Once
-	flagsCache *standingFlagCache
+	flagsOnce sync.Once
+	flags     *standingFlagCache
+}
+
+func (b *SnapshotBuilder) standingFlagCache() *standingFlagCache {
+	b.flagsOnce.Do(func() {
+		if b.flags == nil {
+			b.flags = newStandingFlagCache(standingpatterns.CountFlags)
+		}
+	})
+	return b.flags
+}
+
+// Close stops standing-flag loads and waits for running ones to return.
+func (b *SnapshotBuilder) Close(ctx context.Context) error {
+	return b.standingFlagCache().drain(ctx)
 }
 
 // Build scopes workers and workflows to the session, and repository facts to the workspace.
@@ -208,12 +220,7 @@ func (b *SnapshotBuilder) standingFlags(ctx context.Context, projectDir string) 
 	if err != nil || len(cfg.Rules) == 0 {
 		return nil
 	}
-	cache := processStandingFlags
-	if b.StandingFlagsLoader != nil {
-		b.flagsOnce.Do(func() { b.flagsCache = newStandingFlagCache(b.StandingFlagsLoader) })
-		cache = b.flagsCache
-	}
-	return cache.peekOrWarm(ctx, projectDir, cfg.Rules)
+	return b.standingFlagCache().peekOrWarm(ctx, projectDir, cfg.Rules)
 }
 
 func (b *SnapshotBuilder) loadScans(ctx context.Context, canonicalPaths []string) *api.BoardScansSlice {
