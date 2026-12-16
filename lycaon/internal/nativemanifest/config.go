@@ -368,25 +368,19 @@ func (c Config) ValidateFamilies() error {
 		}
 	}
 	for fact, tools := range c.ResourceImplied {
-		fact = strings.TrimSpace(fact)
 		if !validResourceFact(fact) {
 			faults = append(faults, "resource_implied unknown fact "+fact)
 		}
 		if len(tools) == 0 {
 			faults = append(faults, "resource_implied "+fact+" has no tools")
 		}
-		for _, tool := range tools {
-			tool = strings.TrimSpace(tool)
-			if tool == "" {
-				faults = append(faults, "resource_implied "+fact+" has an empty tool")
-				continue
-			}
-			if !known(tool) {
-				faults = append(faults, "resource_implied "+fact+" unknown tool "+tool)
-			}
+		if err := validateToolList("resource_implied."+fact, tools, known); err != nil {
+			faults = append(faults, err.Error())
 		}
 	}
-	faults = append(faults, resourceControlFaults(c.ResourceImplied, memberFamily, c.Families)...)
+	if len(faults) == 0 {
+		faults = resourceControlFaults(c.ResourceImplied, memberFamily, c.Families)
+	}
 	if len(faults) > 0 {
 		sort.Strings(faults)
 		return fmt.Errorf("invalid families: %s", strings.Join(faults, "; "))
@@ -398,7 +392,13 @@ func (c Config) ValidateFamilies() error {
 // one family, so loading any control loads them all and never the launcher.
 func resourceControlFaults(implied map[string][]string, memberFamily map[string]string, families map[string][]string) []string {
 	var faults []string
-	for fact, controls := range ExclusiveImplied(implied) {
+	exclusive := ExclusiveImplied(implied)
+	for fact := range implied {
+		controls := exclusive[fact]
+		if len(controls) == 0 {
+			faults = append(faults, "resource_implied "+fact+" has no exclusive controls")
+			continue
+		}
 		owner := memberFamily[controls[0]]
 		if owner == "" || len(families[owner]) != len(controls) {
 			faults = append(faults, "resource_implied "+fact+" controls "+strings.Join(controls, ",")+" are not exactly one family")
@@ -432,11 +432,6 @@ func ExclusiveImplied(implied map[string][]string) map[string][]string {
 			}
 		}
 		sort.Strings(out[fact])
-	}
-	for fact, tools := range out {
-		if len(tools) == 0 {
-			delete(out, fact)
-		}
 	}
 	return out
 }
