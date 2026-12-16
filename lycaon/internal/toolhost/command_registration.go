@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
-	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
@@ -91,9 +90,9 @@ func (p *portablePythonRunner) Service() *portablepython.Service {
 }
 
 func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-	validated, err := pythoncatalog.ValidateDirectToolArgs(args)
+	validated, err := projectpaths.ValidatePythonToolArgs(args)
 	if err != nil {
-		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
+		return "", err
 	}
 	svc, boundary, http, secrets := p.snapshot()
 	if svc == nil {
@@ -107,11 +106,9 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		resolvedArgs[k] = v
 	}
 
-	isHelpOrPip := validated.Mode == pythoncatalog.ModeModule &&
-		(strings.TrimSpace(validated.Module) == "pip" || strings.TrimSpace(validated.Module) == "portablepython.help")
 	priorBound, _ := tc.Host.BoundPython.(*projectpaths.PythonBoundInvocation)
 	var boundCwd projectpaths.PythonBoundTarget
-	needsCWD := projectpaths.PythonRequiresCWDBinding(validated.Cwd, validated.Script, isHelpOrPip)
+	needsCWD := projectpaths.PythonRequiresCWDBinding(validated)
 	if (priorBound != nil && priorBound.HasCWD) || needsCWD {
 		if priorBound != nil {
 			if !priorBound.HasCWD || priorBound.CWD.Submitted != validated.Cwd {

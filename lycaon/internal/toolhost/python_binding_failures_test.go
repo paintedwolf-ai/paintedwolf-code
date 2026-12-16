@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -214,9 +215,6 @@ func TestPythonRootlessAndSoleRootRemovalAfterApproval(t *testing.T) {
 		},
 	}
 	layoutWithRoot := projectpaths.BuildPythonLayout(tcWithRoot, false)
-	if !projectpaths.PythonRequiresCWDBinding("", "", false) {
-		t.Fatal("expected PythonRequiresCWDBinding=true for ordinary code invocation")
-	}
 	boundCWD, err := projectpaths.BindPythonCWD(ctx, tcWithRoot, layoutWithRoot, "")
 	testutil.FailErr(t, "bind default cwd before approval", err)
 
@@ -234,17 +232,8 @@ func TestPythonRootlessAndSoleRootRemovalAfterApproval(t *testing.T) {
 	}
 
 	// 2. Detached-root context (no admitted folders) refuses ordinary code, explicit cwd,
-	//    and script runs with CWD_OUT_OF_SCOPE; only omitted-cwd help/pip skips cwd binding.
+	//    and script runs with CWD_OUT_OF_SCOPE.
 	tcDetached := tools.ToolContext{}
-	if projectpaths.PythonRequiresCWDBinding("", "", true) {
-		t.Fatal("expected PythonRequiresCWDBinding=false for omitted-cwd help/pip")
-	}
-	if !projectpaths.PythonRequiresCWDBinding(".", "", true) {
-		t.Fatal("expected PythonRequiresCWDBinding=true for explicit cwd on help/pip")
-	}
-	if !projectpaths.PythonRequiresCWDBinding("", "run.py", false) {
-		t.Fatal("expected PythonRequiresCWDBinding=true for script")
-	}
 	for _, call := range []struct {
 		name string
 		args map[string]any
@@ -257,5 +246,54 @@ func TestPythonRootlessAndSoleRootRemovalAfterApproval(t *testing.T) {
 		if r := toolrejection.AsToolReject(err); r == nil || r.Code != "CWD_OUT_OF_SCOPE" {
 			t.Fatalf("%s: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", call.name, err, r)
 		}
+	}
+}
+
+func TestPythonApprovalAndExecutionAgreeOnWorkingDirectory(t *testing.T) {
+	ctx := toolexecution.WithSecretBindingLoader(t.Context(), func() (map[string]string, error) { return nil, nil })
+	// This service cannot execute a guest; reaching it means execution needed no working directory.
+	runner := &portablePythonRunner{service: &portablepython.Service{}}
+	var detached tools.ToolContext
+	type call struct {
+		name string
+		args map[string]any
+	}
+	var calls []call
+	for _, module := range pythoncatalog.ManifestModules() {
+		calls = append(calls,
+			call{module, map[string]any{"module": module}},
+			call{module + " with cwd", map[string]any{"module": module, "cwd": "."}},
+		)
+	}
+	calls = append(calls,
+		call{"project module", map[string]any{"module": "json.tool"}},
+		call{"code", map[string]any{"code": "print(1)"}},
+		call{"script", map[string]any{"script": "run.py"}},
+	)
+	needsCWD := func(err error) bool {
+		r := toolrejection.AsToolReject(err)
+		return r != nil && r.Code == "CWD_OUT_OF_SCOPE"
+	}
+	for _, c := range calls {
+		t.Run(c.name, func(t *testing.T) {
+			validated, err := projectpaths.ValidatePythonToolArgs(c.args)
+			testutil.FailErr(t, "validate python args", err)
+			want := c.args["cwd"] != nil || !validated.RunsFromManifest()
+			bound, approvalErr := projectpaths.BindPythonApproval(ctx, detached, validated)
+			if needsCWD(approvalErr) != want {
+				t.Fatalf("approval needed cwd = %t (err=%v), want %t", needsCWD(approvalErr), approvalErr, want)
+			}
+			_, execErr := runner.Run(ctx, c.args, detached)
+			if needsCWD(execErr) != want {
+				t.Fatalf("execution needed cwd = %t (err=%v), want %t", needsCWD(execErr), execErr, want)
+			}
+			if approvalErr == nil {
+				approved := detached
+				approved.Host.BoundPython = &bound
+				if _, err := runner.Run(ctx, c.args, approved); needsCWD(err) || toolrejection.AsToolReject(err) != nil {
+					t.Fatalf("execution refused the approved binding: %v", err)
+				}
+			}
+		})
 	}
 }
