@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -877,35 +880,53 @@ func (s stubUnsupportedWorkerPolicy) EvaluateInvoke(_ context.Context, _ *api.Se
 	return nil
 }
 
+// surfaceRecordingLister answers scratch-write admission only for one surface
+// and records every surface the policy engine asked about.
+type surfaceRecordingLister struct {
+	allow string
+	asked *[]string
+}
+
+func (l surfaceRecordingLister) List(context.Context, platform.ToolFilter) ([]tools.ToolMeta, error) {
+	return []tools.ToolMeta{{Name: "write"}}, nil
+}
+
+func (l surfaceRecordingLister) ProfileScratchWriteAllowed(_ context.Context, filter platform.ToolFilter) bool {
+	*l.asked = append(*l.asked, filter.SurfaceID)
+	return filter.SurfaceID == l.allow
+}
+
+// The wrapped authorizer judges every write by the turn's captured surface,
+// replacing whatever surface the calling context carries, for every catalog
+// surface and for a turn without one.
 func TestWrapTurnScratchWriteAuthorizerPreservesCoordinatorSurface(t *testing.T) {
-	coordSess := &api.Session{ID: "coord-surface-preserve", Mode: api.SessionModeAgent}
-	pol := stubScratchWritePolicy{
-		stubWorkerPolicy: stubWorkerPolicy{writeVisible: true},
-		allowProfile:     map[string]bool{"coordinator": true},
-	}
-	var observedSurface string
-	tctx := tools.ToolContext{
-		Turn: tools.InvocationTurn{TurnSurfaceID: "implement_investigate"},
-		Host: tools.InvocationHost{
-			AuthorizeScratchWrite: func(authCtx context.Context, _ scratchexport.Destination) error {
-				// Verify prevAuth receives the captured surface via checkCtx.
-				if !toolpolicy.IsScratchWriteAllowed(authCtx, pol, coordSess, "coordinator") {
-					return scratchexport.ErrWriteNotAuthorized
-				}
-				observedSurface = "preserved"
-				return nil
-			},
-		},
-	}
-	wrapTurnScratchWriteAuthorizer(pol, coordSess, &tctx)
+	cat, err := surfacecatalog.Load()
+	testutil.FailErr(t, "surfacecatalog.Load", err)
 	dest, err := scratchexport.NormalizeDestination("coord.json")
-	if err != nil {
-		t.Fatalf("NormalizeDestination: %v", err)
-	}
-	if err := tctx.Host.AuthorizeScratchWrite(context.Background(), dest); err != nil {
-		t.Fatalf("AuthorizeScratchWrite with captured surface: %v", err)
-	}
-	if observedSurface != "preserved" {
-		t.Fatalf("expected prevAuth to run with preserved surface context")
+	testutil.FailErr(t, "NormalizeDestination", err)
+	coordSess := &api.Session{ID: "coord-surface-preserve", Mode: api.SessionModeAgent}
+	const ambient = "ambient_surface_from_caller"
+	for _, turnSurface := range append(cat.SurfaceIDs(), "") {
+		for _, allowed := range []string{turnSurface, ambient} {
+			var asked []string
+			pol := toolpolicy.NewEngine(toolpolicy.EngineDeps{ToolLister: surfaceRecordingLister{allow: allowed, asked: &asked}})
+			prevCalls := 0
+			tctx := tools.ToolContext{
+				Turn: tools.InvocationTurn{TurnSurfaceID: turnSurface},
+				Host: tools.InvocationHost{AuthorizeScratchWrite: func(context.Context, scratchexport.Destination) error {
+					prevCalls++
+					return nil
+				}},
+			}
+			wrapTurnScratchWriteAuthorizer(pol, coordSess, &tctx)
+			err := tctx.Host.AuthorizeScratchWrite(toolpolicy.WithCoordinatorSurface(t.Context(), ambient), dest)
+			if len(asked) == 0 || slices.ContainsFunc(asked, func(s string) bool { return s != turnSurface }) {
+				t.Fatalf("turn %q: policy asked about surfaces %q", turnSurface, asked)
+			}
+			wantAllowed := allowed == turnSurface
+			if (err == nil) != wantAllowed || (prevCalls == 1) != wantAllowed {
+				t.Fatalf("turn %q, policy allows %q: err=%v prevCalls=%d", turnSurface, allowed, err, prevCalls)
+			}
+		}
 	}
 }
