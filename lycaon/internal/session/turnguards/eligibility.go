@@ -256,14 +256,7 @@ func classifyTurnAdoption(history []api.Message, turnTools []string) turnAdoptio
 }
 
 func classifyToolResultAdoption(res *api.ToolResult) turnAdoptionState {
-	// Failed calls can still leave durable effects.
-	if res.Dispatch != nil ||
-		res.OverlayPromotion != nil ||
-		res.Verdict != nil ||
-		res.FileEditsOmitted > 0 ||
-		len(res.FileEdits) > 0 ||
-		len(res.FileEditPreviews) > 0 ||
-		len(res.PromotionPreviews) > 0 {
+	if res.HasDurableEffect() {
 		return turnAdoptionAdopted
 	}
 	if res.Outcome == api.ToolResultOutcomeRejected {
