@@ -563,7 +563,7 @@ func buildAdvisoryPointers(reach toolreach.Request, ret advisoryRetentionResult)
 	hasRecall := canRecall && ret.evidenceHandle != ""
 
 	switch {
-	case hasFile && hasRecall:
+	case hasFile && hasRecall && ret.recallComplete:
 		longPtr = fmt.Sprintf("%s: %s (or recall handle:%s).", prefix, ret.outputPath, ret.evidenceHandle)
 		shortPtr = fmt.Sprintf("%s: %s.", prefix, ret.outputPath)
 	case hasFile:
