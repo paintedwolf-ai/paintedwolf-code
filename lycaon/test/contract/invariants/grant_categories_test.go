@@ -1,10 +1,11 @@
 package invariants_test
 
 import (
+	"testing"
+
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/enumclosure"
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
-	"testing"
 )
 
 func TestGrantCategoryClosureUsesTypeAndRegistryIdentity(t *testing.T) {

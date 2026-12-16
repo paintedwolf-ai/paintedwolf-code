@@ -251,7 +251,6 @@ func TestSocketPathDeviceGrantIsCrossProject(t *testing.T) {
 	if len(rows) != 1 || rows[0].ID != grant.ID || rows[0].Category != api.ApprovalGrantCategorySocketPath || !rows[0].Unavailable {
 		t.Fatalf("socket projection after reopen: %+v", rows)
 	}
-
 }
 
 func TestSocketPathProjectGrantStaysInProject(t *testing.T) {

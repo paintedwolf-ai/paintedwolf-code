@@ -201,7 +201,7 @@ func secretRedactLadder(projectID, projectDir string, fingerprints []secretmatch
 		Coverage: "this credential, stripped from every send on this device", ExpiresWhen: hitl.ExpiresIn30DaysOrRevoked,
 		ReaskWhen: "a different secret is involved", Subject: gate.ReusePredicate,
 	}
-	offer.ID = secretGrantID(hitl.ApprovalGrantCategorySecretRedact, set.pattern) + "-redact-device"
+	offer.ID = secretGrantID(string(hitl.ApprovalGrantCategorySecretRedact), set.pattern) + "-redact-device"
 	expires := time.Now().UTC().Add(lifetime)
 	offer.Grant = hitl.ApprovalGrant{
 		ID: offer.ID, Scope: hitl.ApprovalGrantScopeDevice,
