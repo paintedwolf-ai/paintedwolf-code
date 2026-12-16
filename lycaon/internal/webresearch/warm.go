@@ -109,7 +109,7 @@ func (w *Warmer) caps() WarmCaps {
 }
 
 func (w *Warmer) summarizer(projectID, projectDir string) compaction.Summarizer {
-	utilityEnabled := llm.ProviderUtilityCallsEnabled
+	utilityEnabled := llm.UtilityCallsDefault.Enabled
 	if w.UtilityCallsEnabled != nil {
 		utilityEnabled = w.UtilityCallsEnabled
 	}

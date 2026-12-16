@@ -37,9 +37,9 @@ type Config struct {
 	// APIToken is the bearer the desktop delivered over the private startup
 	// pipe; empty resolves it from the environment or generates one.
 	APIToken string
-	// UtilityCalls configures this host's provider utility-call dispatch policy
-	// at startup (UtilityCallsDefault preserves env-driven behavior).
-	UtilityCalls llm.UtilityCallsPolicy
+	// TestUtilityCalls, when set, pins whether utility calls may dispatch
+	// instead of the environment deciding.
+	TestUtilityCalls llm.UtilityCallsPolicy
 	// TestLLMClient, when set, is used as the session LLM client instead of the bundled mock.
 	TestLLMClient modelcall.LLMClient
 	// TestDecider, when set, answers turn decisions instead of the engine the
