@@ -2,21 +2,21 @@ package repomap
 
 import (
 	"context"
-	"path/filepath"
-	"strings"
 
-	"github.com/lycaon/lycaon/internal/filekind"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
+	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// TagsFromBytes returns bounded definition tags for source bytes.
-func TagsFromBytes(ctx context.Context, relHint string, src []byte) FileTagOutcome {
+// TagsFromBytesWithGrammar returns bounded definition tags for source bytes
+// using a pre-detected grammar, plus the parsed tree when available.
+// Callers own any non-nil returned tree and must call Release on it.
+func TagsFromBytesWithGrammar(ctx context.Context, relHint string, src []byte, entry *grammars.LangEntry) (FileTagOutcome, *gotreesitter.Tree) {
 	if len(src) > DefaultWalkMaxFileBytes {
-		return FileTagOutcome{Skip: SkipStats{Oversized: 1}}
+		return FileTagOutcome{Skip: SkipStats{Oversized: 1}}, nil
 	}
-	entry := detectGrammar(ctx, filepath.Base(strings.TrimSpace(relHint)), src, filekind.DepthDeep)
 	if entry == nil {
-		return FileTagOutcome{Skip: SkipStats{NoGrammar: 1}}
+		return FileTagOutcome{Skip: SkipStats{NoGrammar: 1}}, nil
 	}
-	return tagSourceWithGrammar(ctx, relHint, src, *entry, &taggerCache{})
+	return tagSourceWithGrammarTree(ctx, relHint, src, *entry, defaultTaggerCache, true)
 }

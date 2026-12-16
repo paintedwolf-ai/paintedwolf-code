@@ -178,6 +178,10 @@ func hiddenIndexPath(rel string) bool {
 	return false
 }
 
+func indexStoreKey(projectID string, root Root) string {
+	return "index\x00" + rootKey(projectID, root)
+}
+
 func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root) (*indexStore, error) {
 	cleaned, err := cleanRoots([]Root{root})
 	if err != nil {
@@ -188,7 +192,7 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 	if err := policy.scope.Err(); err != nil {
 		return nil, err
 	}
-	key := "index\x00" + rootKey(projectID, root)
+	key := indexStoreKey(projectID, root)
 	if c.watch != nil && !root.OnDemand {
 		if err := c.watchNewIndexRoot(ctx, projectID, root, key); err != nil {
 			return nil, err
@@ -341,6 +345,64 @@ func (c *TreeStores) RootFileCount(ctx context.Context, projectID string, root R
 		return RootFiles{}, err
 	}
 	return RootFiles{Count: count, Measured: coverage.Exhaustive()}, nil
+}
+
+// openReadyIndex passively opens a read transaction on an already-admitted,
+// complete, non-retired indexStore for (projectID, root). It never creates a
+// store, attaches a watch, or starts background discovery.
+func (c *TreeStores) openReadyIndex(ctx context.Context, projectID string, root Root) (*IndexReader, bool) {
+	if c == nil || ctx.Err() != nil {
+		return nil, false
+	}
+	cleaned, err := cleanRoots([]Root{root})
+	if err != nil {
+		return nil, false
+	}
+	root = cleaned[0]
+	if c.isRootFenced(projectID, root.Path) {
+		return nil, false
+	}
+	key := indexStoreKey(projectID, root)
+	workcount.LockCounted(ctx, &c.mu)
+	s, ok := c.trees[key].(*indexStore)
+	if ok && s != nil {
+		s.lastUsed = time.Now()
+	}
+	c.mu.Unlock()
+	if !ok || s == nil {
+		return nil, false
+	}
+
+	workcount.LockCounted(ctx, &s.mu)
+	// The store key omits Within. Never borrow a different attachment's watcher.
+	sameWatch := s.root.watchRoot() == root.watchRoot()
+	retired := s.retired || s.pins.drained
+	status := s.status
+	status.Instance = s.instance
+	status.Refreshing = s.refreshingLocked()
+	s.mu.Unlock()
+	if !sameWatch || retired || status.State != StateReady || !status.Complete || c.isRootFenced(projectID, root.Path) {
+		return nil, false
+	}
+
+	db, tx, status, err := s.readTx(ctx, status)
+	if err != nil {
+		return nil, false
+	}
+	if status.State != StateReady || !status.Complete || c.isRootFenced(projectID, root.Path) {
+		_ = tx.Rollback()
+		_ = db.Close()
+		return nil, false
+	}
+	s.mu.Lock()
+	retired = s.retired || s.pins.drained
+	s.mu.Unlock()
+	if retired {
+		_ = tx.Rollback()
+		_ = db.Close()
+		return nil, false
+	}
+	return &IndexReader{db: db, tx: tx, Status: status, store: s}, true
 }
 
 // OpenIndex returns the latest generation, or nil before the first batch.
