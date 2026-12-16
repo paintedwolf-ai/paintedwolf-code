@@ -5,6 +5,7 @@ import (
 
 	"github.com/go-rod/rod"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 type completedAction struct {
@@ -37,7 +38,7 @@ func runActionBatch(actions []CaptureAction, run func(CaptureAction) (json.RawMe
 		if err != nil || !driverOK(res) {
 			data := actionFailedData(i, act, res, err)
 			data["completed_actions"] = completed
-			return results, browserengine.Reject("CAPTURE_ACTION_FAILED", data)
+			return results, browserengine.Reject(policycode.CaptureActionFailed, data)
 		}
 		results = append(results, res)
 		locators, clipped := truncateUTF8Bytes(locatorSummary(act), 256)

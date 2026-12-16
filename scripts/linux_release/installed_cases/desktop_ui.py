@@ -14,6 +14,23 @@ from .x11 import ownership as _x11_ownership
 
 # Bounded wait for the entry to report focus again while the page settles after a key.
 FOCUS_CONFIRM_SECONDS = 2.0
+COMPOSER_FIELDS = frozenset({'What would you like to work on?', 'Message…', 'Message', 'Ask anything', 'Chat input', 'Ask anything…'})
+ONBOARDING_LAYOUT = ('Files and chat', 'Chat only')
+ONBOARDING_MODEL_DISMISS = ('Continue without a local model', 'Continue without configuring a model')
+ONBOARDING_SKIP = ('Skip', 'Skip for now', *ONBOARDING_MODEL_DISMISS)
+ONBOARDING_STEPS = ('Continue', 'Get started')
+INVENTORY_ERROR_DOMAINS = frozenset({'atspi_error', 'g-dbus-error-quark', 'g-io-error-quark'})
+
+
+def x11_session_environment(session: dict[str, str]) -> dict[str, str]:
+    env = dict(os.environ)
+    for key in ('DISPLAY', 'XAUTHORITY', 'WAYLAND_DISPLAY'):
+        env.pop(key, None)
+    env.update(session)
+    env['LC_ALL'] = 'C'
+    if not env.get('DISPLAY'):
+        raise CaseUnavailable('installed-desktop-x11-display-unavailable')
+    return env
 
 
 class _InventoryChanged(Exception):
@@ -22,7 +39,7 @@ class _InventoryChanged(Exception):
 
 def retry_inventory(app, error) -> bool:
     domain, code = getattr(error, 'domain', None), getattr(error, 'code', None)
-    native = (isinstance(domain, str) and domain in {'atspi_error', 'g-dbus-error-quark', 'g-io-error-quark'}
+    native = (isinstance(domain, str) and domain in INVENTORY_ERROR_DOMAINS
               and type(code) is int and 0 <= code < 1 << 31)
     if not isinstance(error, (IndexError, _InventoryChanged)) and not native:
         return False

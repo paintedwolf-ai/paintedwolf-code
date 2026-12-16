@@ -126,7 +126,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectHostExecution,
 			Title:   firstNonEmpty(title, HostExecutionTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectHostExecution), Label: action.Presentation.Command}},
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindHostExecution, Label: action.Presentation.Command}},
 		}
 		presentation.Impact = HostExecutionWhat
 		presentation.IfWrong = HostExecutionIfWrong
@@ -135,7 +135,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectProcessControl,
 			Title:   firstNonEmpty(title, ProcessControlTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectProcessControl), Label: action.Presentation.Command}},
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindProcessControl, Label: action.Presentation.Command}},
 		}
 		presentation.Impact = ProcessControlWhat
 		presentation.IfWrong = ProcessControlIfWrong
@@ -144,7 +144,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		subject = ApprovalSubject{
 			Kind:    ApprovalSubjectCredentialStore,
 			Title:   firstNonEmpty(title, CredentialStoreTitle),
-			Targets: []ApprovalTarget{{Kind: string(ApprovalSubjectCredentialStore), Label: action.Presentation.Command}},
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindCredentialStore, Label: action.Presentation.Command}},
 		}
 		presentation.Impact = CredentialStoreWhat
 		presentation.IfWrong = CredentialStoreIfWrong
@@ -323,7 +323,7 @@ func packageExecutionSubject(action ProposedAction, title string) (ApprovalSubje
 		if pkg.StatusDetail != "" {
 			details["identity_detail"] = pkg.StatusDetail
 		}
-		targets = append(targets, ApprovalTarget{Kind: "package", Label: label, Details: details})
+		targets = append(targets, ApprovalTarget{Kind: api.ApprovalTargetKindPackage, Label: label, Details: details})
 	}
 	return ApprovalSubject{
 		Kind:    ApprovalSubjectPackageSet,
@@ -341,7 +341,7 @@ func socketApprovalOptions(req CheckpointRequest, action ProposedAction) []Appro
 			ResolvedPath: target.ResolvedPath, Binding: target.Binding,
 		})
 	}
-	permit := SocketOnceGrantDelta(action.ChatSession(), EffectPermitIdentity{SessionID: req.SessionID, ToolCallID: req.ToolCallID}, GrantKey(action), targets)
+	permit := SocketOnceGrantDelta(action.ChatSession(), EffectPermitIdentity{SessionID: req.SessionID, ToolCallID: req.ToolCallID}, GrantKey(action).String(), targets)
 	once := ApprovalOption{
 		ID: "approve_socket_set_once", Kind: ApprovalOptionCurrentAction, Rung: ApprovalRungOnce,
 		Title: TitleAllowOnce, Coverage: "only these local services for this action",
@@ -452,7 +452,7 @@ func genericApprovalSubject(action ProposedAction, title string) (ApprovalSubjec
 	}
 	return ApprovalSubject{
 		Kind: ApprovalSubjectAction, Title: firstNonEmpty(title, "Approve "+action.Invocation.Tool),
-		Targets: []ApprovalTarget{{Kind: "action", Label: label, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
+		Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindAction, Label: label, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
 	}, nil
 }
 
@@ -460,7 +460,7 @@ func socketApprovalSubject(title string, sockets []SocketCapabilityTarget) Appro
 	targets := make([]ApprovalTarget, 0, len(sockets))
 	for _, socket := range sockets {
 		// Subject paths are display; the authority deltas keep the exact bytes.
-		targets = append(targets, ApprovalTarget{Kind: "socket", Label: reviewDisplayText(socket.ApprovedPath), Details: map[string]any{
+		targets = append(targets, ApprovalTarget{Kind: api.ApprovalTargetKindSocket, Label: reviewDisplayText(socket.ApprovedPath), Details: map[string]any{
 			"approved_path": reviewDisplayText(socket.ApprovedPath), "resolved_path": reviewDisplayText(socket.ResolvedPath),
 			"already_chat_granted": socket.AlreadyChatGranted,
 		}})
@@ -474,7 +474,7 @@ func directIPApprovalSubject(title string, direct *DirectIPCapability) ApprovalS
 		label = "Direct outbound networking"
 	}
 	return ApprovalSubject{Kind: ApprovalSubjectDirectIP, Title: firstNonEmpty(title, "Allow direct network access"), Targets: []ApprovalTarget{{
-		Kind: "direct_ip", Label: label, Details: map[string]any{
+		Kind: api.ApprovalTargetKindDirectIP, Label: label, Details: map[string]any{
 			"visibility": direct.Visibility, "af_unix": direct.AFUnix,
 			"declared_destinations": direct.DeclaredDestinations,
 		},
@@ -493,7 +493,7 @@ func secretApprovalSubject(title string, secret *SecretScreen) ApprovalSubject {
 		details["occurrences"] = secret.Occurrences
 	}
 	return ApprovalSubject{Kind: ApprovalSubjectSecret, Title: firstNonEmpty(title, "Review detected credential"), Targets: []ApprovalTarget{{
-		Kind: "secret", Label: secretEvidenceLabel(secret), Details: details,
+		Kind: api.ApprovalTargetKindSecret, Label: secretEvidenceLabel(secret), Details: details,
 	}}}
 }
 

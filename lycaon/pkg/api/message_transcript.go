@@ -46,25 +46,6 @@ func IsBlueprintMessage(msg Message) bool {
 	return msg.Kind == MessageKindBlueprint
 }
 
-// IsUserIntentMessage reports a message the user themselves sent — the rows that
-// open a turn. Host kicks, ambient boundaries, and workflow span bookkeeping are
-// user-role rows that carry no user intent.
-func IsUserIntentMessage(msg Message) bool {
-	return msg.Role == MessageRoleUser &&
-		msg.Kind != MessageKindUserContinuation &&
-		!msg.CompactionCheckpoint &&
-		!IsInternalTranscriptMessage(msg) &&
-		!IsWorkflowBoundaryMessage(msg)
-}
-
-// IsUserInstructionMessage reports visible user-authored direction.
-func IsUserInstructionMessage(msg Message) bool {
-	return msg.Role == MessageRoleUser &&
-		msg.Origin == MessageOriginUser &&
-		!IsInternalTranscriptMessage(msg) &&
-		!IsWorkflowBoundaryMessage(msg)
-}
-
 // UserIntentBoundary returns the history index after the most recent visible user
 // intent message. Internal host rows and workflow span boundaries are skipped.
 // Returns 0 when no visible user intent exists.
@@ -123,7 +104,7 @@ func SpanScrollAnchor(appended []Message, boundary Message) string {
 func IsInternalHostUserNudge(msg Message) bool {
 	msg = NormalizeMessageProvenance(msg)
 	return msg.Role == MessageRoleUser && msg.Visibility == MessageVisibilityInternal &&
-		msg.Origin == MessageOriginHost && msg.Authority == ContentAuthoritySystem
+		msg.Origin == MessageOriginHost && msg.Authority.Effective() == ContentAuthoritySystem
 }
 
 // IsAgentNoteMessage reports a user-visible mid-turn assistant note.
@@ -300,7 +281,7 @@ var rehydrateKeeps = DeclareFields[Message](FieldSet{
 	"Diet":                  "compaction state belongs to the projection",
 	"ContextPinned":         "prompt assembly marks the projection",
 	"PromptCacheBreakpoint": "prompt assembly marks the projection",
-	"ModelProjected":        "prompt assembly marks the projection",
+	"RequestAssembly":       "transient request assembly state",
 	"ModelReasoning":        "restored below only for an unchanged assistant turn",
 })
 

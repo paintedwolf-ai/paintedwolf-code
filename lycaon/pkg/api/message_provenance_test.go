@@ -68,7 +68,7 @@ func TestExternalAuthorshipIsOneAxis(t *testing.T) {
 		MessageOriginUnknown:    false,
 		"":                      false,
 	} {
-		if got := ExternallyAuthored(origin); got != want {
+		if got := origin.IsExternallyAuthored(); got != want {
 			t.Errorf("ExternallyAuthored(%q) = %t, want %t", origin, got, want)
 		}
 	}

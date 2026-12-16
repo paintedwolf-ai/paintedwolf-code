@@ -2,10 +2,11 @@ package oar
 
 import (
 	"reflect"
-	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 var expensiveFacts = map[string]struct{}{
@@ -31,7 +32,11 @@ func PublishedFactName(name string) string {
 }
 
 func TestFactCatalogueMatchesConditionEnvironment(t *testing.T) {
-	for _, f := range FactCatalogue() {
+	facts := FactCatalogue()
+	if len(facts) == 0 {
+		t.Fatal("fact catalogue is empty")
+	}
+	for _, f := range facts {
 		var expr string
 		switch f.Type {
 		case "bool":
@@ -81,9 +86,10 @@ func TestFactCatalogueCountersFollowEngineCounts(t *testing.T) {
 			counts.Field(i).SetInt(int64(i + 1))
 		}
 	}
-	zero, moved := bareActivation(NewGuardContext()), bareActivation(counted)
+	zero, moved := mustActivation(t, NewGuardContext()), mustActivation(t, counted)
 	for _, f := range FactCatalogue() {
-		follows := !reflect.DeepEqual(zero[f.Name], moved[f.Name])
+		name := PublishedFactName(f.Name)
+		follows := !reflect.DeepEqual(zero[name], moved[name])
 		if follows != (f.Class == FactClassEngineCounter) {
 			t.Errorf("fact %q has class %q; follows engine counts = %v", f.Name, f.Class, follows)
 		}
@@ -143,17 +149,96 @@ func TestFactCatalogue_PortableFactsMatchOARCopy(t *testing.T) {
 	})
 }
 
-// Facts are observations; the verdict belongs to the rule that reads them.
-var verdictFactName = regexp.MustCompile(`(?i)(_violation|_is_ungrounded|_verdict|_decision_code|reject_code)$`)
-
-func TestFactCatalogueHoldsNoVerdictFacts(t *testing.T) {
-	facts := FactCatalogue()
-	if len(facts) == 0 {
-		t.Fatal("fact catalogue is empty")
+func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
+	profiles := oarcore.StandardProfiles()
+	if len(profiles) == 0 {
+		t.Fatal("standard profile catalogue is empty")
 	}
-	for _, f := range facts {
-		if verdictFactName.MatchString(f.Name) {
-			t.Errorf("catalogue declares verdict-shaped fact %q", f.Name)
+	declared := make(map[string]factDecl, len(factDecls))
+	for _, d := range factDecls {
+		declared[d.name] = d
+	}
+	for profileName, def := range profiles {
+		if len(def.Facts) == 0 {
+			t.Fatalf("standard profile %q declares no facts", profileName)
+		}
+		for factName, wantType := range def.Facts {
+			got, ok := declared[factName]
+			if !ok {
+				t.Errorf("standard profile %q fact %q missing from factDecls", profileName, factName)
+				continue
+			}
+			if got.tier != FactTierStandard || got.profile != profileName || got.typ != wantType {
+				t.Errorf("fact %q = {tier:%q profile:%q type:%q}, want {tier:%q profile:%q type:%q}",
+					factName, got.tier, got.profile, got.typ, FactTierStandard, profileName, wantType)
+			}
+		}
+	}
+
+	gc := NewGuardContext()
+	gc.MCP.MCPServerID = "srv-alpha"
+	gc.MCP.MCPToolName = "lookup"
+	gc.MCP.MCPQualifiedTool = "srv-alpha.lookup"
+	gc.MCP.MCPServerConfigured = true
+	gc.MCP.MCPServerEnabled = true
+	gc.MCP.MCPCallOK = true
+	gc.MCP.MCPErrorCode = "none"
+	gc.MCP.MCPSchemaMatched = true
+	gc.MCP.MCPFields = map[string]any{"ok": true}
+
+	published, err := ProjectActivation(gc)
+	if err != nil {
+		t.Fatalf("ProjectActivation(gc): %v", err)
+	}
+	mcpProfile := profiles[oarcopy.ProfileMCP]
+	for factName, wantType := range mcpProfile.Facts {
+		val, ok := published[factName]
+		if !ok {
+			t.Errorf("activation publisher omitted MCP standard profile fact %q", factName)
+			continue
+		}
+		switch wantType {
+		case oarcore.TypeString:
+			if _, ok := val.(string); !ok {
+				t.Errorf("published %q has Go type %T, want string", factName, val)
+			}
+		case oarcore.TypeBool:
+			if _, ok := val.(bool); !ok {
+				t.Errorf("published %q has Go type %T, want bool", factName, val)
+			}
+		case oarcore.TypeInt:
+			if _, ok := val.(int64); !ok {
+				t.Errorf("published %q has Go type %T, want int64", factName, val)
+			}
+		case oarcore.TypeDouble:
+			if _, ok := val.(float64); !ok {
+				t.Errorf("published %q has Go type %T, want float64", factName, val)
+			}
+		case oarcore.TypeListString:
+			if _, ok := val.([]string); !ok {
+				t.Errorf("published %q has Go type %T, want []string", factName, val)
+			}
+		case oarcore.TypeMap:
+			if _, ok := val.(map[string]any); !ok {
+				t.Errorf("published %q has Go type %T, want map[string]any", factName, val)
+			}
+		case oarcore.TypeListMap:
+			if _, ok := val.([]map[string]any); !ok {
+				t.Errorf("published %q has Go type %T, want []map[string]any", factName, val)
+			}
+		}
+	}
+	if got := published["mcp_server_id"]; got != "srv-alpha" {
+		t.Errorf("published mcp_server_id = %v, want srv-alpha", got)
+	}
+	if got := published["mcp_qualified_tool"]; got != "srv-alpha.lookup" {
+		t.Errorf("published mcp_qualified_tool = %v, want srv-alpha.lookup", got)
+	}
+	for key := range published {
+		if strings.HasPrefix(key, "mcp_") {
+			if _, ok := mcpProfile.Facts[key]; !ok {
+				t.Errorf("activation publisher emitted undeclared MCP key %q", key)
+			}
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -27,12 +28,26 @@ type ReviewRepairResponse struct {
 }
 
 // ReviewRepair is committed with workflow state; candidate snapshots are screened.
+// ReviewRepairState is where one review repair episode stands.
+type ReviewRepairState string
+
+const (
+	ReviewRepairRepairing ReviewRepairState = "repairing"
+	ReviewRepairBlocked   ReviewRepairState = "blocked"
+	ReviewRepairResolved  ReviewRepairState = "resolved"
+)
+
+// Open reports an episode that has not resolved.
+func (s ReviewRepairState) Open() bool {
+	return s != ReviewRepairResolved
+}
+
 type ReviewRepair struct {
 	Snapshot           *ReviewSnapshot        `json:"snapshot,omitempty"`
 	CoverageFacts      *reviewcoverage.Facts  `json:"coverage_facts,omitempty"`
 	ID                 string                 `json:"id"`
 	Phase              string                 `json:"phase"`
-	State              string                 `json:"state"`
+	State              ReviewRepairState      `json:"state"`
 	Attempts           int                    `json:"attempts"`
 	Repeated           int                    `json:"repeated"`
 	Fingerprint        string                 `json:"fingerprint"`
@@ -113,8 +128,8 @@ func ResolveReviewRepair(vars map[string]any, phase string) (map[string]any, err
 	}
 	changed := false
 	for i := range rows {
-		if rows[i].Phase == phase && (rows[i].State == "repairing" || rows[i].State == "blocked") {
-			rows[i].State = "resolved"
+		if rows[i].Phase == phase && rows[i].State.Open() {
+			rows[i].State = ReviewRepairResolved
 			rows[i].UpdatedAt = time.Now().UTC()
 			changed = true
 		}
@@ -128,13 +143,9 @@ func ResolveReviewRepair(vars map[string]any, phase string) (map[string]any, err
 }
 
 func RepairableVerdictCodes(codes []string) bool {
-	for _, code := range codes {
-		switch code {
-		case "TOOL_ARGS_INVALID", "WORKFLOW_REVIEW_LOOP_VERDICT_INVALID", "SUBMIT_VERDICT_INVENTORY_UNACCOUNTED", "SUBMIT_VERDICT_SCAN_GROUP_UNKNOWN", "SUBMIT_VERDICT_QUESTION_INVALID", "SUBMIT_VERDICT_CITATIONS_REQUIRED", "SUBMIT_VERDICT_CITATION_UNGROUNDED", "SUBMIT_VERDICT_REVIEWER_UNCITED":
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(codes, func(code string) bool {
+		return hintregistry.InFamily(code, hintregistry.FamilyVerdictRepairable)
+	})
 }
 
 func ReviewIssueFingerprint(feedback []api.ToolFeedback) string {
@@ -181,7 +192,7 @@ func ReviewDiagnosticIdentity(code string, details map[string]any) string {
 		if decodeDiagnosticRows(raw, &repairs) {
 			stable := make([]string, 0, len(repairs))
 			for _, repair := range repairs {
-				identity := ReviewDiagnosticIdentity(repair.Code, repair.Details)
+				identity := ReviewDiagnosticIdentity(repair.Code.String(), repair.Details)
 				if identity == "" {
 					return ""
 				}

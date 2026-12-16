@@ -42,8 +42,8 @@ func (fakeLedger) GitTransitionsByIDs(context.Context, []string) (map[string]sou
 
 func (l fakeLedger) CompareEffect(_ context.Context, _, id string) (sourceledger.Comparison, error) {
 	return sourceledger.Comparison{EffectID: id,
-		Before: sourceledger.ComparisonSide{Path: "a.go", Availability: sourceledger.ContentAvailable, Content: "package a\n"},
-		After:  sourceledger.ComparisonSide{Path: "a.go", Availability: sourceledger.ContentAvailable, Content: "package a\n\nfunc Refresh() {}\n"}}, nil
+		Before: sourceledger.ComparisonSide{Path: "a.go", Availability: wire.SourceContentAvailabilityAvailable, Content: "package a\n"},
+		After:  sourceledger.ComparisonSide{Path: "a.go", Availability: wire.SourceContentAvailabilityAvailable, Content: "package a\n\nfunc Refresh() {}\n"}}, nil
 }
 
 type fakeCause struct{}

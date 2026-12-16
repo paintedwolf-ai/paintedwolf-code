@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -26,7 +27,7 @@ func (s *sessionOutputResources) ReserveProgramState(ctx context.Context, n int6
 	release, err := s.ProgramMemory.ReserveProgramState(ctx, n)
 	var limit *toolcontract.ProgramMemoryLimitError
 	if errors.As(err, &limit) {
-		return nil, &toolcontract.ProgramMemoryLimitError{Account: "session_output_state", Maximum: limit.Maximum, Observed: limit.Observed}
+		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountSessionState), Maximum: limit.Maximum, Observed: limit.Observed}
 	}
 	return release, err
 }
@@ -38,7 +39,7 @@ func (s *sessionOutputResources) ReserveSpill(ctx context.Context, n int64) (fun
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if n < 0 || n > s.limit-s.spill {
-		return nil, &toolcontract.ProgramMemoryLimitError{Account: "session_spill_bytes", Maximum: s.limit, Observed: s.spill + n}
+		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountSessionSpill), Maximum: s.limit, Observed: s.spill + n}
 	}
 	s.spill += n
 	var once sync.Once
@@ -71,31 +72,26 @@ func (r *ProgramRuntime) sessionResourcesLocked(sessionID string) *sessionOutput
 	return resources
 }
 
+// newSessionOutputResources sizes a session's output account from the
+// catalog's session memory limits. A catalog without them admits nothing.
 func newSessionOutputResources() *sessionOutputResources {
+	resources := &sessionOutputResources{}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
-	if err != nil {
-		limits = toolcontract.ProgramMemoryLimits{Working: 32 << 20, State: 64 << 20}
+	catalog, catalogErr := toolcontract.ReadOnlyLanguageV1()
+	if err != nil || catalogErr != nil {
+		return resources
 	}
+	accounts := toolcontract.MemoryAccountLimits(catalog.Language.Limits)
+	spill, state := accounts[toolcontract.MemoryAccountSessionSpill], accounts[toolcontract.MemoryAccountSessionState]
+	resources.limit = spill.Maximum
 	// A spill read's decoder scratch, its screening window and one program's
 	// working storage can be held at once by the session's output lifetime.
 	limits.Working *= 3
-	// Durable output handles outlive one program. Their own session account can
-	// retain a full child-execution budget and a later command without charging
-	// the settled program's 64 MiB state account.
-	limits.State = 256 << 20
-	spill := int64(1 << 30)
-	if catalog, err := toolcontract.ReadOnlyLanguageV1(); err == nil {
-		for _, limit := range catalog.Language.Limits {
-			switch limit.ID {
-			case "session_spill_bytes":
-				spill = limit.Maximum
-			case "session_output_state_bytes":
-				limits.State = limit.Maximum
-			}
-		}
-	}
-	memory, _ := toolcontract.NewProgramMemory(limits)
-	return &sessionOutputResources{ProgramMemory: memory, limit: spill}
+	// Durable output handles outlive one program, so they charge the session
+	// state account rather than the settled program's.
+	limits.State = state.Maximum
+	resources.ProgramMemory, _ = toolcontract.NewProgramMemory(limits)
+	return resources
 }
 
 // jobBuiltin is a host builtin over the session's job registry.
@@ -129,7 +125,7 @@ func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpec
 	listJobs := jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		bound, err := (commandprogram.CatalogBinder{}).Bind(commands["jobs"], request.Argv)
 		if err != nil {
-			return refusedResult("COMMAND_OPERAND_INVALID"), argvRejection(commands["jobs"], err)
+			return refusedResult(policycode.CommandOperandInvalid), argvRejection(commands["jobs"], err)
 		}
 		statuses, err := jobs.List(ctx)
 		if err != nil {
@@ -204,7 +200,7 @@ func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpec
 				// Only a named job's status is reported; a bare wait is status 0
 				// unless a job's refusal or host failure returned above.
 				if named {
-					last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.NoEffect}
+					last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.EffectNone}
 				}
 			}
 			return last, nil
@@ -220,7 +216,7 @@ func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) Na
 		}
 		targets := bound.Operands().Values()
 		if len(targets) == 0 {
-			return nil, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "kill", "reason": "requires a session job"})
+			return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "kill", "reason": "requires a session job"})
 		}
 		if _, _, err := jobSignal(signal); err != nil {
 			toolrejection.AsToolReject(err).Data["command"] = spec.Name
@@ -241,14 +237,14 @@ func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) Na
 }
 
 func readResult(status int) toolcontract.ProducerResult {
-	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.NoEffect}
+	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectNone}
 }
 
 // readFailure is a read-only builtin whose output could not be written: it
 // changed nothing, so a reader that finished first settles it as a closed pipe.
 func readFailure(err error) toolcontract.ProducerResult {
 	result := ownerFailure(err)
-	result.EffectCertainty = toolcontract.NoEffect
+	result.EffectCertainty = toolcontract.EffectNone
 	return result
 }
 
@@ -266,7 +262,7 @@ func argvRejection(spec toolcontract.CommandSpecification, cause error) error {
 		}
 		return cause
 	}
-	code := "COMMAND_OPERAND_INVALID"
+	code := policycode.CommandOperandInvalid
 	data := map[string]any{"command": spec.Name, "expected_form": spec.Argv}
 	var argvErr *commandprogram.ArgvError
 	if reject := toolrejection.AsToolReject(cause); reject != nil && !errors.As(cause, &argvErr) {

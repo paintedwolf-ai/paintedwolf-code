@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -36,7 +37,7 @@ type spillQuota struct {
 
 func (q *spillQuota) ReserveSpill(_ context.Context, n int64) (func(), error) {
 	if q.used+n > q.maximum {
-		return nil, &toolcontract.ProgramMemoryLimitError{Account: "session_spill_bytes", Maximum: q.maximum, Observed: q.used + n}
+		return nil, &toolcontract.ProgramMemoryLimitError{LimitID: "session_spill_bytes", Maximum: q.maximum, Observed: q.used + n}
 	}
 	q.used += n
 	q.peak = max(q.peak, q.used)
@@ -75,7 +76,7 @@ func (b *batchLog) RunNested(_ context.Context, _ commandprogram.OperationReques
 	b.batches = append(b.batches, values)
 	b.mu.Unlock()
 	if b.stop != "" && values[len(values)-1] == b.stop {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: "PERMISSION_DENIED", EffectCertainty: toolcontract.NoEffect}, errors.New("refused batch")
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.WritePathDenied, EffectCertainty: toolcontract.EffectNone}, errors.New("refused batch")
 	}
 	_, err := io.WriteString(streams.Output, strings.Join(values, "|")+"\n")
 	status := b.status[values[len(values)-1]]
@@ -251,7 +252,7 @@ func asMemoryLimit(err error, target **toolcontract.ProgramMemoryLimitError) boo
 func (r run) expectRefusal(t *testing.T, label, code string) *toolrejection.ToolReject {
 	t.Helper()
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != code || r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != code {
+	if reject == nil || reject.Code.String() != code || r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode.String() != code {
 		t.Fatalf("%s: result=%+v err=%v stdout=%q; want refusal %s", label, r.result, r.err, r.stdout, code)
 	}
 	return reject

@@ -84,6 +84,9 @@ func ParseTopology(data []byte) (*TopologySpec, error) {
 		WorkspaceMode: raw.WorkspaceMode,
 		BudgetUSD:     raw.BudgetUSD,
 	}
+	if spec.WorkspaceMode == "" {
+		spec.WorkspaceMode = DefaultWorkspaceMode
+	}
 	if err := validateWorkspaceMode(spec.WorkspaceMode); err != nil {
 		return nil, fmt.Errorf("topology %q: %w", raw.ID, err)
 	}

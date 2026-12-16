@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 var (
@@ -110,18 +111,11 @@ func SurfaceMissingUpdateProgress(tools []string) bool {
 		if IsProgressGatedTool(tool) {
 			gated = true
 		}
-		if tool == AuthoringToolID {
+		if tool == toolcontract.ToolUpdateProgress {
 			hasAuthoring = true
 		}
 	}
 	return gated && !hasAuthoring
-}
-
-// lifecycleTools settle or inspect worker results, in the order the progress
-// procedure names them.
-var lifecycleTools = []string{
-	"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay",
-	"wait", "answer_decision", "pack_board", "worker_history",
 }
 
 // UngatedLifecycleTools lists the offered lifecycle tools that are not
@@ -132,7 +126,7 @@ func UngatedLifecycleTools(offered map[string]bool) []string {
 
 func ungatedLifecycleTools(offered map[string]bool, gated func(string) bool) []string {
 	var out []string
-	for _, tool := range lifecycleTools {
+	for _, tool := range toolcontract.ClassMembers(toolcontract.ClassWorkerLifecycle) {
 		if offered[tool] && !gated(tool) {
 			out = append(out, tool)
 		}

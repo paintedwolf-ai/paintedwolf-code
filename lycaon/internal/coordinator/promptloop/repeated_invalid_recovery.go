@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -132,8 +133,8 @@ func (t *repeatedInvalidRecoveryTracker) observeBatch(history []api.Message, ass
 func boundedInvalidArgsFingerprint(toolName, code, toolCallID string, args map[string]any, toolArgsDiags map[string]toolcontract.ToolCallArgsDiagnostic) (string, bool) {
 	normTool := normalizeToolName(toolName)
 	var basis string
-	switch code {
-	case "TOOL_ARGS_MALFORMED", "TOOL_ARGS_TRUNCATED":
+	switch {
+	case hintregistry.InFamily(code, hintregistry.FamilyUndecodedArguments):
 		diag, ok := toolArgsDiags[strings.TrimSpace(toolCallID)]
 		if !ok || diag.RawDigest == "" {
 			return "", false
@@ -150,27 +151,20 @@ func invalidRecoveryRejectionCode(res *api.ToolResult) (code string, isInvalidAr
 	if res == nil {
 		return "", false
 	}
-	var repeatCode string
-	for _, raw := range res.Codes {
-		c := strings.TrimSpace(raw)
-		switch c {
-		case "TOOL_ARGS_INVALID", "TOOL_ARGS_MALFORMED", "TOOL_ARGS_TRUNCATED":
-			return c, true
-		case "DOOM_LOOP_REPEAT", "DOOM_LOOP_CODE_REPEAT":
-			if repeatCode == "" {
-				repeatCode = c
-			}
-		}
-	}
+	codes := make([]string, 0, len(res.Codes)+len(res.Feedback))
+	codes = append(codes, res.Codes...)
 	for _, fb := range res.Feedback {
-		c := strings.TrimSpace(fb.Code)
-		switch c {
-		case "TOOL_ARGS_INVALID", "TOOL_ARGS_MALFORMED", "TOOL_ARGS_TRUNCATED":
+		codes = append(codes, fb.Code)
+	}
+	var repeatCode string
+	for _, raw := range codes {
+		c := strings.TrimSpace(raw)
+		props := hintregistry.PropertiesOf(c)
+		switch {
+		case props.Has(hintregistry.FamilyInvalidArguments):
 			return c, true
-		case "DOOM_LOOP_REPEAT", "DOOM_LOOP_CODE_REPEAT":
-			if repeatCode == "" {
-				repeatCode = c
-			}
+		case props.Has(hintregistry.FamilyRepeatedCall) && repeatCode == "":
+			repeatCode = c
 		}
 	}
 	return repeatCode, false

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -36,7 +37,7 @@ func TestCodeRewriteRecursiveSurveyPreservesCaptureAndPublication(t *testing.T) 
 			}
 			effects := toolcontract.EffectCompleted
 			if dryRun {
-				effects = toolcontract.NoEffect
+				effects = toolcontract.EffectNone
 				if !strings.Contains(result.stdout, "-func f() int { return 1 + 2 }") || !strings.Contains(result.stdout, "+func f() int { return 3 }") {
 					t.Fatalf("missing preview: %q", result.stdout)
 				}
@@ -78,14 +79,14 @@ func TestEditIdenticalReplacementSuppliesConflictFactsWithoutEffects(t *testing.
 	h := newHarness(t, map[string]string{"file.txt": "unchanged\n"})
 	result := h.run("", "edit", "--path", "file.txt", "--old-string", "unchanged", "--new-string", "unchanged")
 	reject := toolrejection.AsToolReject(result.err)
-	if reject == nil || reject.Code != "EDIT_ARGS_CONFLICT" {
+	if reject == nil || reject.Code != policycode.EditArgsConflict {
 		t.Fatalf("edit conflict %+v %v", result.result, result.err)
 	}
 	detail, ok := reject.Data["detail"].(string)
 	if !ok || detail == "" || reject.Data["conflict"] != true {
 		t.Fatalf("conflict facts %+v", reject.Data)
 	}
-	if result.result.EffectCertainty != toolcontract.NoEffect || len(h.pins.pins[result.execution]) != 0 || h.read("file.txt") != "unchanged\n" {
+	if result.result.EffectCertainty != toolcontract.EffectNone || len(h.pins.pins[result.execution]) != 0 || h.read("file.txt") != "unchanged\n" {
 		t.Fatalf("conflicting edit reached source capture or publication: %+v", result.result)
 	}
 }

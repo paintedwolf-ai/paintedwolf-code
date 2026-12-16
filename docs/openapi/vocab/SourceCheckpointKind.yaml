@@ -1,0 +1,11 @@
+# SourceCheckpointKind: stored in source_checkpoints.kind.
+name: SourceCheckpointKind
+go_package: lycaon/internal/sourceledger
+go_untyped: true
+go_const_prefix: Checkpoint
+description: What a source checkpoint marks.
+values:
+  - id: tracking
+  - id: session
+  - id: turn
+  - id: named

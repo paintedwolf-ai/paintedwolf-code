@@ -69,9 +69,11 @@
       "codegen:den-fonts:check",
       "codegen:client-notices:check",
       "codegen:host-markers:check",
+      "codegen:credential-names:check",
       "codegen:detection-packs:check",
       "openapi:bundle:check",
       "codegen:tool-command-equivalence:check",
+      "codegen:toolchain-catalog:check",
       "codegen:guidance-registry:check",
       "oar:vendor:check",
       "scan:rules:vendor:check",
@@ -459,6 +461,9 @@
     "codegen:host-markers:check": [
       "codegen:host-markers:check"
     ],
+    "codegen:credential-names:check": [
+      "codegen:credential-names:check"
+    ],
     "codegen:native-tool-contracts:check": [
       "codegen:native-tool-contracts:check"
     ],
@@ -470,6 +475,9 @@
     ],
     "codegen:tool-command-equivalence:check": [
       "codegen:tool-command-equivalence:check"
+    ],
+    "codegen:toolchain-catalog:check": [
+      "codegen:toolchain-catalog:check"
     ],
     "codegen:tool-presentation:check": [
       "codegen:tool-presentation:check"
@@ -903,6 +911,10 @@
       "locks": [],
       "workers": "shared"
     },
+    "codegen:credential-names:check": {
+      "locks": [],
+      "workers": "shared"
+    },
     "codegen:native-tool-contracts:check": {
       "locks": [],
       "workers": "shared"
@@ -916,6 +928,10 @@
       "workers": "shared"
     },
     "codegen:tool-command-equivalence:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:toolchain-catalog:check": {
       "locks": [],
       "workers": "shared"
     },
@@ -1829,6 +1845,17 @@
     }
   },
   "ready_drift": {
+    "codegen:toolchain-catalog:check": {
+      "run": [
+        "codegen:toolchain-catalog:check"
+      ],
+      "generator": "./cmd/codegen-toolchain-catalog",
+      "inputs": [
+        "lycaon/internal/toolchain/catalog.yaml",
+        "lycaon/internal/toolchain/catalog.generated.go",
+        "lycaon/config/packs/painted-wolf/security/host/package-execution-managers.yaml"
+      ]
+    },
     "codegen:wire-enums:check": {
       "run": [
         "codegen:wire-enums:check"
@@ -1862,6 +1889,7 @@
       "generator": "./cmd/codegen-contribution-facts",
       "inputs": [
         "lycaon/internal/contribution/vocabulary.go",
+        "lycaon-den/shared/shell-vocabulary.generated.ts",
         "lycaon-den/src/contributions/contribution-facts.generated.ts",
         "lycaon-den/src/shortcuts/reserved-chords.generated.ts"
       ]
@@ -1927,7 +1955,23 @@
       "inputs": [
         "lycaon/internal/hostmarker/*",
         "lycaon/internal/session/workercompletion/leg_status.go",
+        "lycaon/internal/settingsoverlay/basenames.go",
+        "lycaon/config/runtime/scanners/overlay-dir.generated.yaml",
+        "lycaon/pkg/api/completion_leg_status_ids.generated.go",
+        "docs/openapi/vocab/CompletionLegStatus.yaml",
         "lycaon-den/src/chat/host-markers.generated.ts"
+      ]
+    },
+    "codegen:credential-names:check": {
+      "run": [
+        "codegen:credential-names:check"
+      ],
+      "generator": "./cmd/codegen-credential-names",
+      "inputs": [
+        "lycaon/config/packs/painted-wolf/security/host/credential-names.yaml",
+        "lycaon/internal/credentialname/*",
+        "lycaon/internal/secretmatch/variable.go",
+        "lycaon-den/src/api/secret-variable-names.generated.ts"
       ]
     },
     "codegen:detection-packs:check": {
@@ -2017,7 +2061,11 @@
         "docs/openapi.yaml",
         "lycaon-den/package.json",
         "lycaon-den/src/api/types.ts",
+        "scripts/codegen-den-types.sh",
+        "scripts/codegen-den-wire.sh",
+        "lycaon/pkg/api/types_index.generated_test.go",
         "lycaon-den/src/api/operations.generated.ts",
+        "lycaon-den/src/api/vocab.generated.ts",
         "lycaon/internal/api/operations.generated.go",
         "lycaon/pkg/api/types.generated.go"
       ]
@@ -2326,7 +2374,7 @@
           "internal/exec/pty_test.go:TestStartPTYUnsupportedOnWindows",
           "internal/fseffect/ownership_windows_test.go:TestWindowsOwnershipIsAnExplicitUnavailableCapability",
           "internal/pagedview/storage_windows_test.go:TestStorageFullWindowsErrors",
-          "internal/confine/package_cache_roots_windows_test.go:TestStandardCacheDataRootsWindows"
+          "internal/confine/cache_data_roots_windows_test.go:TestStandardCacheDataRootsWindows"
         ],
         "rust": [
           "lycaon-den/src-tauri/src/protected_launch/none.rs:non_unix_targets_are_never_protected",
@@ -2342,7 +2390,7 @@
       {
         "reason": "builds only for operating systems the product does not ship on",
         "go": [
-          "internal/confine/package_cache_roots_other_test.go:TestStandardCacheDataRootsOther"
+          "internal/confine/cache_data_roots_other_test.go:TestStandardCacheDataRootsOther"
         ]
       }
     ]

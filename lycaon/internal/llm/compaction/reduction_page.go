@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type reductionPage struct {
@@ -54,7 +55,7 @@ func boundedReductionPrefix(rows []ContextMessage, maxRows, maxTokens, maxBytes 
 				next++
 			}
 		}
-		for next < len(rows) && rows[next].Role == "tool" {
+		for next < len(rows) && rows[next].Role == string(api.MessageRoleTool) {
 			next++
 		}
 		batch := rows[end:next]

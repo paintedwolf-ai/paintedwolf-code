@@ -303,10 +303,14 @@ func TestDirectIPPlanAllowedAfterFailure(t *testing.T) {
 		ActionDigest: "action", RequestDigest: "req", ConfinementDigest: "conf",
 		DeclaredDestinations: []string{"docker-01:22"}, CommandSummary: "ssh host true",
 	}
+	leaseKey, err := lease.IdentityKey()
+	if err != nil {
+		t.Fatalf("lease identity: %v", err)
+	}
 	grant := hitl.ApprovalGrant{
 		ID: "grant_task", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1",
 		Predicate: hitl.ApprovalGrantPredicate{
-			Category: hitl.ApprovalGrantCategoryDirectIP, Pattern: lease.IdentityKey(),
+			Category: hitl.ApprovalGrantCategoryDirectIP, Pattern: leaseKey.String(),
 			DirectIP: &hitl.DirectIPSubject{Lease: lease},
 		},
 		Title: hitl.TitleAllowForThisChat, Coverage: "this exact command",
@@ -320,7 +324,7 @@ func TestDirectIPPlanAllowedAfterFailure(t *testing.T) {
 			Kind: hitl.AuthorityGrant, Grant: &grant,
 		}},
 	})
-	_, err := hitl.NewApprovalPlan(
+	_, err = hitl.NewApprovalPlan(
 		hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
 				Tool: "command",

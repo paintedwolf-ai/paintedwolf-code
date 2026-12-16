@@ -1,19 +1,23 @@
 package toolexecution
 
 import (
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"path/filepath"
-	"reflect"
-	"testing"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 func TestPageApprovalUsesMountedDirectory(t *testing.T) {
@@ -104,7 +108,7 @@ func TestPageApprovalRetainsEntryDenials(t *testing.T) {
 					action := proposedActionFromPolicy(platform.PolicyContext{ToolName: tool, ToolArgs: map[string]any{"project_dir": ".", "path": entry}})
 					result, err := gate.Evaluate(t.Context(), action)
 					testutil.FailErr(t, "evaluate static entry policy", err)
-					if !result.Denied || result.DenyCode != "APPROVAL_RULE_DENIED" {
+					if !result.Denied || result.DenyCode != policycode.ApprovalRuleDenied {
 						t.Fatalf("%s entry %q bypassed path deny: %+v", tool, entry, result)
 					}
 				}
@@ -113,6 +117,30 @@ func TestPageApprovalRetainsEntryDenials(t *testing.T) {
 	}
 }
 
+// Approval path review reads each bundled tool's declared path arguments, and
+// treats every string of a tool without a bundled schema as a file.
+func TestApprovalFilesFollowSchemaPathArguments(t *testing.T) {
+	schemas, err := toolschema.LoadBundled()
+	if err != nil {
+		t.Fatalf("LoadBundled: %v", err)
+	}
+	for name, entry := range schemas.Tools {
+		if toolPathEntry(name) == nil {
+			t.Errorf("%s: bundled schema not found for approval review", name)
+			continue
+		}
+		args := map[string]any{"undefined_argument": "undefined"}
+		got := toolschema.PathArgumentValues(&entry, args)
+		if !slices.Equal(got, []string{"undefined"}) {
+			t.Errorf("%s: undefined argument = %q", name, got)
+		}
+	}
+	got := filesFromArgs("tool_without_a_bundled_schema", map[string]any{"query": "text", "nested": []any{"value"}})
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"text", "value"}) {
+		t.Errorf("unknown tool files = %q", got)
+	}
+}
 func TestCaptureApprovalWritesOnlyTheDownloadDirectory(t *testing.T) {
 	read := nativePathTargetsFromArgs("capture_page", map[string]any{"project_dir": "site", "path": "index.html"})
 	want := []hitl.NativePathTarget{{Path: "site"}, {Path: "site/index.html"}}

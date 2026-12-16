@@ -141,7 +141,7 @@ func TestProviderProjectionPairsDispatchResultsByIdentity(t *testing.T) {
 		}
 	})
 	t.Run("Anthropic", func(t *testing.T) {
-		_, wire := anthropicprovider.ProjectMessages(messages, nil, false, "", "", "")
+		_, wire := anthropicprovider.ProjectMessagesWith(nil, messages, nil, false, "", "", "")
 		if len(wire) != 2 || len(wire[1].Content) != 2 {
 			t.Fatalf("unexpected wire messages: %+v", wire)
 		}

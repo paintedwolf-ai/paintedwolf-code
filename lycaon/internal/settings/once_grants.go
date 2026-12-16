@@ -75,7 +75,13 @@ func (s *sessionGrants) putOnce(grant hitl.ApprovalGrant) (bool, error) {
 					return false, err
 				}
 			}
-			key := hitl.SocketOncePermitKey(identity, actionDigest, sg)
+			key, err := hitl.SocketOncePermitKey(identity, actionDigest, sg)
+			if err != nil {
+				if lease != nil {
+					lease.Close()
+				}
+				return false, err
+			}
 			slotGrant := copySecretGrant(copied)
 			slotGrant.ApprovedPath = sg.ApprovedPath
 			slotGrant.ResolvedPath = sg.ResolvedPath
@@ -83,7 +89,7 @@ func (s *sessionGrants) putOnce(grant hitl.ApprovalGrant) (bool, error) {
 			slotGrant.Predicate.Socket = &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{
 				ApprovedPath: sg.ApprovedPath, ResolvedPath: sg.ResolvedPath, Binding: sg.Binding,
 			}}}
-			for _, evicted := range s.once.Store(key, &onceGrantSlot{
+			for _, evicted := range s.once.Store(key.String(), &onceGrantSlot{
 				grant:         slotGrant,
 				rootSessionID: rootSession,
 				sessionID:     strings.TrimSpace(identity.SessionID),
@@ -100,8 +106,11 @@ func (s *sessionGrants) putOnce(grant hitl.ApprovalGrant) (bool, error) {
 		if reqDigest == "" || confDigest == "" {
 			return false, errors.New("direct-IP once grant requires request and confinement digests")
 		}
-		key := hitl.DirectIPOncePermitKey(identity, actionDigest)
-		for _, evicted := range s.once.Store(key, &onceGrantSlot{
+		key, err := hitl.DirectIPOncePermitKey(identity, actionDigest)
+		if err != nil {
+			return false, err
+		}
+		for _, evicted := range s.once.Store(key.String(), &onceGrantSlot{
 			grant:         copied,
 			rootSessionID: rootSession,
 			sessionID:     strings.TrimSpace(identity.SessionID),
@@ -121,8 +130,11 @@ func (s *sessionGrants) putOnce(grant hitl.ApprovalGrant) (bool, error) {
 			ExecutionID: identity.ExecutionID,
 			NativeRead:  cp.NativeRead,
 		}
-		key := hitl.ControlPlaneOncePermitKey(cpIdentity, actionDigest)
-		if current, ok := s.once.Load(key); ok && current != nil {
+		key, err := hitl.ControlPlaneOncePermitKey(cpIdentity, actionDigest)
+		if err != nil {
+			return false, err
+		}
+		if current, ok := s.once.Load(key.String()); ok && current != nil {
 			if current.grant.OwnerOperationID == copied.OwnerOperationID &&
 				current.grant.Predicate.ControlPlane != nil &&
 				current.grant.Predicate.ControlPlane.Binding == cp.Binding {
@@ -134,7 +146,7 @@ func (s *sessionGrants) putOnce(grant hitl.ApprovalGrant) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		for _, evicted := range s.once.Store(key, &onceGrantSlot{
+		for _, evicted := range s.once.Store(key.String(), &onceGrantSlot{
 			grant:              copied,
 			rootSessionID:      rootSession,
 			sessionID:          strings.TrimSpace(identity.SessionID),
@@ -213,10 +225,13 @@ func (s *sessionGrants) revokeOnceByID(id, operationID string) bool {
 }
 
 func (s *sessionGrants) controlPlanePermit(identity confine.ControlPlaneInvocation, binding confine.ControlPlaneAccessBinding, actionDigest string) *confine.ControlPlanePermit {
-	key := hitl.ControlPlaneOncePermitKey(identity, actionDigest)
+	key, err := hitl.ControlPlaneOncePermitKey(identity, actionDigest)
+	if err != nil {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	slot, ok := s.once.Load(key)
+	slot, ok := s.once.Load(key.String())
 	if !ok || slot == nil || slot.grant.Predicate.ControlPlane == nil {
 		return nil
 	}

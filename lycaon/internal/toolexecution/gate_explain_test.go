@@ -80,22 +80,27 @@ func TestExplainGateRemotePackageExecutionCountsTheSet(t *testing.T) {
 	}
 }
 
-func TestExplainDetectionNamesWhereTheEffectLands(t *testing.T) {
-	decision := func(location string) *gate.Decision {
-		return &gate.Decision{
-			Primary: api.GateAuthorityMisuse,
-			Cited: []gate.Fact{
-				{Key: "detection.rule", Value: "Recursively delete a directory tree", Source: "detection_pack"},
-				{Key: "effect.location", Value: location, Source: "detection_pack"},
-				{Key: "effect.recovery", Value: "unrecoverable", Source: "detection_pack"},
-			},
+// Every declared pair of effect location and recovery the gate cites gets its
+// own copy.
+func TestExplainDetectionFollowsCitedEffect(t *testing.T) {
+	copies := map[string]string{}
+	for _, location := range gate.AllEffectLocationValues() {
+		for _, recovery := range gate.AllEffectRecoveryValues() {
+			got := toolapproval.ExplainGate(toolapproval.ApprovalExplanation{}, &gate.Decision{
+				Primary: api.GateAuthorityMisuse,
+				Cited: []gate.Fact{
+					{Key: "detection.rule", Value: "rule", Source: "detection_pack"},
+					{Key: "effect.location", Value: string(location), Source: "detection_pack"},
+					{Key: "effect.recovery", Value: string(recovery), Source: "detection_pack"},
+				},
+			}).IfWrong
+			pair := string(location) + "/" + string(recovery)
+			if other, shared := copies[got]; shared {
+				t.Errorf("%s shares its copy with %s: %q", pair, other, got)
+			}
+			copies[got] = pair
 		}
 	}
-	local := toolapproval.ExplainGate(toolapproval.ApprovalExplanation{}, decision("local_machine"))
-	if strings.Contains(local.IfWrong, "external") {
-		t.Fatalf("local detection copy = %q", local.IfWrong)
-	}
-	_ = toolapproval.ExplainGate(toolapproval.ApprovalExplanation{}, decision("external_system"))
 }
 
 func TestExplainGateWithoutADecisionIsUnchanged(t *testing.T) {

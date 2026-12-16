@@ -3,16 +3,8 @@ package grounding
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
-)
-
-const (
-	AmbientUngroundedCompletionCode = "AMBIENT_UNGROUNDED_COMPLETION"
-	AmbientGroundingEscalatedCode   = "AMBIENT_GROUNDING_ESCALATED"
-	CoordinatorUngroundedClaimCode  = "COORDINATOR_UNGROUNDED_CLAIM"
-	CoordinatorCriteriaUnmetCode    = "COORDINATOR_CRITERIA_UNMET"
-	CoordinatorEscalatedCode        = "COORDINATOR_GROUNDING_ESCALATED"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // ObserveVerdict records a typed grounding verdict on the OAR guard context.
@@ -26,19 +18,19 @@ func ObserveVerdict(gc *oar.GuardContext, verdict GroundingVerdict) {
 		data["leg_id"] = verdict.LegID
 	}
 	switch code {
-	case CoordinatorEscalatedCode:
+	case policycode.CoordinatorGroundingEscalated.String():
 		gc.Grounding.GroundingEscalated = true
 		gc.Grounding.ClaimsCompletion = true
-	case AmbientGroundingEscalatedCode:
+	case policycode.AmbientGroundingEscalated.String():
 		gc.Grounding.GroundingEscalated = true
 		gc.Grounding.ClaimsCompletion = false
-	case CoordinatorUngroundedClaimCode:
+	case policycode.CoordinatorUngroundedClaim.String():
 		gc.Grounding.ClaimsCompletion = true
 		gc.Grounding.HasMatchingLedgerJob = false
-	case CoordinatorCriteriaUnmetCode:
+	case policycode.CoordinatorCriteriaUnmet.String():
 		gc.Grounding.ClaimsCompletion = true
 		gc.Grounding.HasMatchingLedgerJob = true
-	case AmbientUngroundedCompletionCode:
+	case policycode.AmbientUngroundedCompletion.String():
 		gc.Grounding.LastAuditUngrounded = true
 		gc.Grounding.HasMatchingLedgerJob = false
 		gc.Grounding.ClaimsCompletion = false
@@ -53,11 +45,11 @@ func ObserveVerdict(gc *oar.GuardContext, verdict GroundingVerdict) {
 
 func annotateAmbientAuditSurface(gc *oar.GuardContext, code string) {
 	switch code {
-	case guidance.InvestHandleNotObservedCode, guidance.InvestURLNotObservedCode,
-		guidance.InvestCitationUnverifiableCode, guidance.InvestCitationsRequiredCode:
+	case policycode.InvestHandleNotObserved.String(), policycode.InvestUrlNotObserved.String(),
+		policycode.InvestCitationUnverifiable.String(), policycode.InvestCitationsRequired.String():
 		gc.Session.Surface = "implement_investigate"
-	case guidance.SynthHandleNotInLegsCode, guidance.SynthURLNotObservedCode,
-		guidance.SynthCitationUnverifiableCode, guidance.SynthCitationsRequiredCode:
+	case policycode.SynthHandleNotInLegs.String(), policycode.SynthUrlNotObserved.String(),
+		policycode.SynthCitationUnverifiable.String(), policycode.SynthCitationsRequired.String():
 		if gc.Session.Surface == "" {
 			gc.Session.Surface = "implement_dispatch"
 		}

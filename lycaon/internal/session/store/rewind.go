@@ -12,6 +12,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// RewindStatus is the journal state of one session rewind operation.
+type RewindStatus string
+
+const (
+	RewindPrepared     RewindStatus = "prepared"
+	RewindApplying     RewindStatus = "applying"
+	RewindFilesApplied RewindStatus = "files_applied"
+	RewindRolledBack   RewindStatus = "rolled_back"
+	RewindDiverged     RewindStatus = "diverged"
+	RewindCommitted    RewindStatus = "committed"
+)
+
 type RewindOperation struct {
 	ID              string
 	SessionID       string
@@ -19,7 +31,7 @@ type RewindOperation struct {
 	InputDigest     string
 	ProjectDir      string
 
-	Status       string
+	Status       RewindStatus
 	Error        string
 	ResponseJSON string
 	// CheckpointAnchorIDs retains the committed cleanup worklist across interruptions.
@@ -106,22 +118,22 @@ func (r *sqlRewind) GetRewindOperation(ctx context.Context, id string) (*RewindO
 	return &RewindOperation{
 		ID: row.ID, SessionID: row.SessionID, AnchorMessageID: row.AnchorMessageID,
 		InputDigest: row.InputDigest, ProjectDir: row.ProjectDir,
-		Status: row.Status, Error: row.Error, ResponseJSON: row.ResponseJson,
+		Status: RewindStatus(row.Status), Error: row.Error, ResponseJSON: row.ResponseJson,
 		CheckpointAnchorIDs: anchorIDs,
 	}, nil
 }
 
-func (r *sqlRewind) SetRewindPhase(ctx context.Context, id, status, detail string) error {
+func (r *sqlRewind) SetRewindPhase(ctx context.Context, id string, status RewindStatus, detail string) error {
 	if r == nil || r.core == nil || r.core.db == nil {
 		return fmt.Errorf("rewind store not configured")
 	}
 	switch status {
-	case "applying", "files_applied", "rolled_back", "diverged":
+	case RewindApplying, RewindFilesApplied, RewindRolledBack, RewindDiverged:
 	default:
 		return fmt.Errorf("invalid rewind phase %q", status)
 	}
 	rows, err := r.core.queries.SetRewindOperationPhase(ctx, db.SetRewindOperationPhaseParams{
-		Status: status, Error: strings.TrimSpace(detail),
+		Status: string(status), Error: strings.TrimSpace(detail),
 		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano), ID: id,
 	})
 	if err != nil {
@@ -158,10 +170,10 @@ func commitRewindSQL(ctx context.Context, s *sqlCore, id, sessionID, anchorMessa
 	if err != nil {
 		return 0, err
 	}
-	if status == "committed" {
+	if RewindStatus(status) == RewindCommitted {
 		return 0, nil
 	}
-	if status != "files_applied" {
+	if RewindStatus(status) != RewindFilesApplied {
 		return 0, fmt.Errorf("rewind operation %s is %s", id, status)
 	}
 	removed, sess, spillRefs, err := truncateMessagesTx(ctx, s, tx, sessionID, anchorMessageID)
@@ -227,7 +239,7 @@ func (r *sqlRewind) RewindOperationsForRecovery(ctx context.Context) ([]RewindOp
 		out = append(out, RewindOperation{
 			ID: row.ID, SessionID: row.SessionID, AnchorMessageID: row.AnchorMessageID,
 			InputDigest: row.InputDigest, ProjectDir: row.ProjectDir,
-			Status: row.Status, Error: row.Error, ResponseJSON: row.ResponseJson,
+			Status: RewindStatus(row.Status), Error: row.Error, ResponseJSON: row.ResponseJson,
 			CheckpointAnchorIDs: anchorIDs,
 		})
 	}
@@ -250,7 +262,7 @@ func (r *sqlRewind) RewindOperationsForRecoverySession(ctx context.Context, sess
 		out = append(out, RewindOperation{
 			ID: row.ID, SessionID: row.SessionID, AnchorMessageID: row.AnchorMessageID,
 			InputDigest: row.InputDigest, ProjectDir: row.ProjectDir,
-			Status: row.Status, Error: row.Error, ResponseJSON: row.ResponseJson,
+			Status: RewindStatus(row.Status), Error: row.Error, ResponseJSON: row.ResponseJson,
 			CheckpointAnchorIDs: anchorIDs,
 		})
 	}

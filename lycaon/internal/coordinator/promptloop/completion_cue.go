@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -30,7 +31,7 @@ func canActAndUpdateProgress(callable []tools.ToolMeta) bool {
 		if name == "" {
 			continue
 		}
-		if name == "update_progress" {
+		if name == toolcontract.ToolUpdateProgress {
 			hasUpdateProgress = true
 		} else {
 			hasActionTool = true

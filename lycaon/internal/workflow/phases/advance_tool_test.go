@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/vocabulary"
@@ -82,7 +83,9 @@ func TestWorkflowAdvanceGateUnmet(t *testing.T) {
 	testutil.FailErr(t, "startRun failed", err)
 	_ = run
 
-	out, err := reg.Run(ctx, "workflow_advance", map[string]any{}, toolContext("coordinator", "sess-1", projectDir))
+	tctx := toolContext("coordinator", "sess-1", projectDir)
+	tctx.Effects.Out = &tools.ToolInvocationOut{}
+	out, err := reg.Run(ctx, "workflow_advance", map[string]any{}, tctx)
 	testutil.FailErr(t, "reg.Run failed", err)
 	var result workflowphases.AdvanceToolResult
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
@@ -90,6 +93,9 @@ func TestWorkflowAdvanceGateUnmet(t *testing.T) {
 	}
 	if result.Error != "phase_gate_unmet" {
 		t.Fatalf("error = %q", result.Error)
+	}
+	if got := tctx.Effects.Out.Facts.PrimaryCode().String(); got != policycode.WorkflowGateBlocked.String() {
+		t.Fatalf("feedback code = %q want %s", got, policycode.WorkflowGateBlocked)
 	}
 	if len(result.FailedLeaves) == 0 {
 		t.Fatal("expected failed_leaves")
@@ -204,7 +210,9 @@ func TestWorkflowAdvanceRejectsHostAutoPhase(t *testing.T) {
 	_, err = mgr.Phases.TryAutoAdvance(ctx, run.ID)
 	testutil.FailErr(t, "TryAutoAdvance expand", err)
 
-	out, err := reg.Run(ctx, "workflow_advance", map[string]any{}, toolContext("coordinator", "sess-1", projectDir))
+	tctx := toolContext("coordinator", "sess-1", projectDir)
+	tctx.Effects.Out = &tools.ToolInvocationOut{}
+	out, err := reg.Run(ctx, "workflow_advance", map[string]any{}, tctx)
 	testutil.FailErr(t, "reg.Run failed", err)
 	var result workflowphases.AdvanceToolResult
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
@@ -212,6 +220,9 @@ func TestWorkflowAdvanceRejectsHostAutoPhase(t *testing.T) {
 	}
 	if result.Error != "advance_not_coordinator_mode" {
 		t.Fatalf("error = %q want advance_not_coordinator_mode", result.Error)
+	}
+	if got := tctx.Effects.Out.Facts.PrimaryCode().String(); got != policycode.WorkflowAdvanceNotCoordinatorMode.String() {
+		t.Fatalf("feedback code = %q want %s", got, policycode.WorkflowAdvanceNotCoordinatorMode)
 	}
 }
 

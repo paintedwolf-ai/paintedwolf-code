@@ -1,30 +1,14 @@
 import type { LycaonClient } from "../../api/client.ts";
-import { isApiErrorCode } from "../../api/http.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeFileChanged } from "../../api/vocab-groups.generated.ts";
 import type {
   SourceCommitRestoreResponse,
   SourceEncoding,
   SourceTip,
   SourceVersionRestoreResponse,
 } from "../../api/types.ts";
+import { SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
 import { fileBasename } from "../review/review-model.ts";
-
-/** Refusals that mean the file changed or left since the caller read it. */
-const FILE_CHANGED_CODES = [
-  "source_mutation_diverged",
-  "source_write_conflict",
-  "source_version_changed",
-  "source_history_changed",
-  "source_workspace_mismatch",
-  "source_path_busy",
-  "source_already_exists",
-  "source_not_empty",
-  "editor_revision_conflict",
-  "source_not_found",
-  "source_file_not_found",
-  "source_version_not_found",
-  "source_history_not_found",
-  "path_not_found",
-] as const;
 
 export type FileVersionTarget = {
   versionId: string;
@@ -62,7 +46,7 @@ type FileMutationFailure =
   | { ok: false; conflict: false; error: string };
 
 export type FileMutationOutcome =
-  | { ok: true; undo: FileUndo; label: string }
+  | { ok: true; undo?: FileUndo; label: string }
   | FileMutationFailure;
 
 type FilePutResult =
@@ -152,7 +136,7 @@ export function fileMutationError(
   err: unknown,
   fallback: string,
 ): FileMutationFailure {
-  if (isApiErrorCode(err, FILE_CHANGED_CODES)) return { ok: false, conflict: true };
+  if (err instanceof LycaonApiError && isApiErrorCodeFileChanged(err.code)) return { ok: false, conflict: true };
   return {
     ok: false,
     conflict: false,
@@ -326,12 +310,15 @@ async function applyDelete(
         rootId: member.rootId || undefined,
         sessionId,
       });
+      if (!live.encoding) {
+        return { ok: false, conflict: false, error: "Could not determine the file encoding." };
+      }
       nextUndo = {
         kind: "create",
         rootId: member.rootId,
         path: member.path,
         content: live.content ?? "",
-        encoding: live.encoding ?? "utf-8",
+        encoding: live.encoding,
       };
     } catch (err) {
       return fileMutationError(err, "Could not read the file.");
@@ -424,7 +411,7 @@ export async function applyFileUndo(
             fileId: response.file_id,
             rootId: response.root_id,
             path: response.path,
-            base: response.state === "content"
+            base: response.state === SOURCE_TIP_STATE.CONTENT
               ? { state: "content", sha256: response.sha256 }
               : { state: "absent" },
           }

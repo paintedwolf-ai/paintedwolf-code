@@ -69,7 +69,7 @@ func toolFeedbackParts(msg api.Message) []api.MessageContentPart {
 	return []api.MessageContentPart{{
 		Content: string(body), Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
-		Source: "tool_feedback",
+		Source: api.ContentSourceToolFeedback,
 	}}
 }
 

@@ -12,6 +12,9 @@ import (
 // Verdict reports whether an action proceeds silently or requires review.
 type Verdict string
 
+// ExecutionBoundaryFact is the cited fact key naming the execution boundary.
+const ExecutionBoundaryFact = "boundary.execution"
+
 const (
 	// Silent means no live gate fired. The action proceeds and is recorded.
 	Silent Verdict = "silent"
@@ -68,7 +71,7 @@ func (d *Decision) Reuse() Reuse {
 		if cited.Key == "secret.issuer_unverified" {
 			return Reuse{}
 		}
-		if cited.Key == "boundary.execution" {
+		if cited.Key == ExecutionBoundaryFact {
 			out = Reuse{Shape: ReusePredicate, Scope: ScopeChat, DayCarrier: ScopeChat}
 		}
 	}
@@ -545,7 +548,7 @@ func unobservedChannel(f Facts) (bool, []Fact, string) {
 			if f.Containment.HostExecution {
 				subject = "host_execution"
 			}
-			return true, []Fact{fact("boundary.execution", subject, "host")}, subject
+			return true, []Fact{fact(ExecutionBoundaryFact, subject, "host")}, subject
 		}
 		if f.Containment.HostExecution || f.ProcessAccess != "" {
 			return false, nil, ""
@@ -590,20 +593,12 @@ func authorityMisuse(f Facts) (bool, []Fact, string) {
 	if !reaches && !f.Detection.Local {
 		return false, nil, ""
 	}
-	location := "local_machine"
-	if reaches {
-		location = "external_system"
-	}
-	recovery := "unknown"
-	if f.Detection.Unrecoverable {
-		recovery = "unrecoverable"
-	}
 	return true, []Fact{
 		fact("detection.rule", firstNonEmpty(f.Detection.RuleTitle, f.Detection.RuleID), "detection_pack"),
 		fact("detection.pack", f.Detection.PackID, "detection_pack"),
 		fact("effect.class", detectionEffectClass(*f.Detection, reaches), "detection_pack"),
-		fact("effect.location", location, "detection_pack"),
-		fact("effect.recovery", recovery, "detection_pack"),
+		fact("effect.location", string(EffectLocationOf(reaches)), "detection_pack"),
+		fact("effect.recovery", string(EffectRecoveryOf(f.Detection.Unrecoverable)), "detection_pack"),
 	}, f.Detection.PackID + "/" + f.Detection.RuleID
 }
 

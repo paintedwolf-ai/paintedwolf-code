@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from capture_storage import ledger_path
 from wait_watch import suite_ww05
 
 
@@ -41,7 +42,8 @@ class SidecarFixture:
         }
 
     def write_evidence(self, entries, *, completed=False):
-        with closing(sqlite3.connect(self.app_dir / "store.db")) as db:
+        ledger_path(self.app_dir).parent.mkdir(exist_ok=True)
+        with closing(sqlite3.connect(ledger_path(self.app_dir))) as db:
             db.executescript("""
                 CREATE TABLE watch_registrations (
                     watch_id TEXT, session_id TEXT, state TEXT, terminal_outcome TEXT
@@ -182,7 +184,7 @@ class WW05ReceiptTests(unittest.TestCase):
                     result = fixture.run(suite_ww05.run_c17_timer_sidecar_restart)
                     fixture.application.log.close()
                 self.assertEqual(launch.call_args.args[0], [
-                    "/fixture/engine", "serve", "--db", str(fixture.app_dir / "store.db"),
+                    "/fixture/engine", "serve", "--db", str(ledger_path(fixture.app_dir)),
                 ])
                 self.assertEqual(launch.call_args.kwargs["env"]["LYCAON_API_TOKEN"], "ww05-fixture")
                 self.assertEqual(checkpoint.call_count, 2)
@@ -194,7 +196,7 @@ class WW05ReceiptTests(unittest.TestCase):
     def test_cli_reports_a_retained_defect_through_nonzero_exit(self):
         slot = suite_ww05.WW05_SLOTS[0]
         with tempfile.TemporaryDirectory() as temporary, redirect_stdout(io.StringIO()):
-            out = Path(temporary)
+            out = Path(temporary).resolve(strict=True)
             failure = {"checker_verdict": {"verdict": "fail", "defects": [{"code": "wrong-watch"}]}}
             with patch.dict(suite_ww05.SLOT_RUNNERS, {slot: Mock(return_value=failure)}):
                 self.assertEqual(suite_ww05.main(["--engine", "/fixture/engine", "--out", str(out), "--slot", slot]), 1)

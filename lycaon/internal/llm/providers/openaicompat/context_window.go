@@ -276,11 +276,6 @@ func (p *Provider) ContextLength(_, model string) int {
 	return 0
 }
 
-// IsLocalProvider reports whether this provider is configured for local inference.
-func (p *Provider) IsLocalProvider(_ string) bool {
-	return p != nil && p.profile.Local
-}
-
 func (p *Provider) fetchServingContext(ctx context.Context, model string) (int, string, []modelinfo.Entry) {
 	if p == nil || strings.TrimSpace(p.baseURL) == "" {
 		return 0, "", nil

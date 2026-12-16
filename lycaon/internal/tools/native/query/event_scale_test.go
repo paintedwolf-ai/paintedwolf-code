@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -22,7 +23,7 @@ func TestQueryStreamingPreservesBoundedMemoryAndReadFailures(t *testing.T) {
 	if memory.InUse() != (toolcontract.ProgramMemoryUsage{}) || memory.Peak().Working > 256<<10 {
 		t.Fatalf("query memory %+v peak %+v", memory.InUse(), memory.Peak())
 	}
-	inv := &invocation{ctx: context.Background(), owners: h.owners, input: &queryBytesWithFailure{err: &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED"}}}
+	inv := &invocation{ctx: context.Background(), owners: h.owners, input: &queryBytesWithFailure{err: &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded}}}
 	in := &inputs{inv: inv, operands: commandprogram.Fields{{Value: "-"}}, eventMode: true, limit: 1 << 20}
 	defer in.close()
 	if _, ok := in.Next(); ok || toolrejection.AsToolReject(in.stop) == nil {
@@ -42,7 +43,7 @@ func TestSlurpOwnsRetainedInputsAndRefusesOversizedAggregate(t *testing.T) {
 	h.exec(strings.Repeat("1 ", 100), "jq", "-cs", "length").expect(t, "compact aggregate within value bound", "100\n", 0)
 	result := h.exec(strings.Repeat("1 ", 200), "jq", "-s", ".")
 	reject := toolrejection.AsToolReject(result.err)
-	if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["limit_id"] != "query_value_bytes" {
+	if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "query_value_bytes" {
 		t.Fatalf("aggregate refusal: %v", result.err)
 	}
 	if memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {

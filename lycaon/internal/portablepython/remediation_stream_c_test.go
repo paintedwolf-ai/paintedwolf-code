@@ -3,7 +3,6 @@ package portablepython_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -127,7 +128,7 @@ func checkReadOnlyPythonSurface(t *testing.T, svc *portablepython.Service, stock
 	if resp.CleanCompletion {
 		t.Fatalf("expected non-clean stop on read-only surface, got clean response: %+v", resp)
 	}
-	if resp.Stop == nil || resp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if resp.Stop == nil || resp.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("stop = %+v, want COMMAND_EFFECT_NOT_ALLOWED", resp.Stop)
 	}
 	if _, statErr := os.Stat(filepath.Join(wsDir, "blocked.txt")); !os.IsNotExist(statErr) {
@@ -158,7 +159,7 @@ func checkPythonHTTPPolicyDefaults(t *testing.T, svc *portablepython.Service, st
 		Policy:      nil,
 	})
 	testutil.FailErr(t, "execute http with nil policy", err)
-	if respNilPol.CleanCompletion || respNilPol.Stop == nil || respNilPol.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if respNilPol.CleanCompletion || respNilPol.Stop == nil || respNilPol.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("nil policy http = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respNilPol)
 	}
 
@@ -192,7 +193,7 @@ func checkPythonHTTPPolicyDefaults(t *testing.T, svc *portablepython.Service, st
 	testutil.FailErr(t, "run python http on surface without network_egress", err)
 	var respNoEgress portablepython.ToolResponse
 	testutil.FailErr(t, "decode no-egress response", json.Unmarshal([]byte(raw), &respNoEgress))
-	if respNoEgress.CleanCompletion || respNoEgress.Stop == nil || respNoEgress.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if respNoEgress.CleanCompletion || respNoEgress.Stop == nil || respNoEgress.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("no-egress surface http = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respNoEgress)
 	}
 	if hits.Load() != 0 || tlsHits.Load() != 0 {
@@ -231,7 +232,7 @@ func checkPythonProtectedGitPaths(t *testing.T, svc *portablepython.Service) {
 			MutationDoor: door,
 		})
 		testutil.FailErr(t, "execute protected write "+target, err)
-		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != policycode.CommandEffectNotAllowed {
 			t.Fatalf("protected path %s = %+v, want COMMAND_EFFECT_NOT_ALLOWED", target, resp)
 		}
 	}

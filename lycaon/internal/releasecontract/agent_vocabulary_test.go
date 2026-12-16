@@ -92,10 +92,10 @@ func TestRetirementCatalogIsClosedAndVersioned(t *testing.T) {
 	// The released catalog keeps the format it shipped with.
 	before := treeRelease{"schemas/agent-public-retirements.json": []byte(`{"format_version":1,"vocabularies":{"host_facts":{"paintedwolf.forgotten":["paintedwolf.successor"]},"rejection_codes":{},"tools":{},"workflow_terms":{},"anchors":{},"themes":{}}}`)}
 	after := treeRelease{"schemas/agent-public-retirements.json": []byte(`{"format_version":2,"vocabularies":{"host_facts":{},"rejection_codes":{},"tools":{},"workflow_terms":{},"anchors":{},"themes":{},"theme_keys":{},"virtual_roots":{}}}`)}
-	if err := checkAgentVocabulary(before, after); err == nil || !strings.Contains(err.Error(), "released retirement") {
+	if err := checkAgentVocabulary(t.Context(), before, after); err == nil || !strings.Contains(err.Error(), "released retirement") {
 		t.Fatalf("retirement removal: %v", err)
 	}
-	if err := checkAgentVocabulary(before, before); err == nil || !strings.Contains(err.Error(), "must use format") {
+	if err := checkAgentVocabulary(t.Context(), before, before); err == nil || !strings.Contains(err.Error(), "must use format") {
 		t.Fatalf("candidate kept the released format: %v", err)
 	}
 }

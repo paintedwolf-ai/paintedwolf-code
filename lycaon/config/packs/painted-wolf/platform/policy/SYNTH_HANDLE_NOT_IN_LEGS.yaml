@@ -8,6 +8,7 @@ when: paintedwolf.surface != "implement_investigate" && size(paintedwolf.unobser
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-families: [citation_repair]
 message: Synthesis cited evidence not seen in tool results for this chat
 what: Synthesis cited {{ paintedwolf.offender_count }} evidence item(s) not seen in your tool results or worker results for this chat.
 cause: An evidence handle or path did not match the evidence ledger for this chat
