@@ -10,15 +10,30 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// Codes of the notices a settlement shows when it stops a coordinator. Their
+// copy lives in the catalog entries of the same ID.
 const (
-	ReadFailureCode   = "COORDINATOR_STATE_READ_UNKNOWN"
-	ReadFailureNotice = "Coordinator state recovery failed after bounded retries; retry when storage is available."
+	ReadFailureCode           = "COORDINATOR_STATE_READ_UNKNOWN"
+	ContinuationExhaustedCode = "COORDINATOR_CONTINUATION_EXHAUSTED"
 )
 
-func readFailureSettlement() deferredTurnSettlement {
+// NoticeCodes lists every settlement notice code.
+func NoticeCodes() []string {
+	return []string{ReadFailureCode, ContinuationExhaustedCode}
+}
+
+func (m *Service) blockedNotice(code string) *promptresult.CloseoutBlocked {
+	notice, ok := m.notices.Notice(code)
+	if !ok {
+		notice = code
+	}
+	return &promptresult.CloseoutBlocked{Code: code, Notice: notice}
+}
+
+func (m *Service) readFailureSettlement() deferredTurnSettlement {
 	return deferredTurnSettlement{
 		disposition:     api.SessionIdleDispositionTurnError,
-		closeoutBlocked: &promptresult.CloseoutBlocked{Code: ReadFailureCode, Notice: ReadFailureNotice},
+		closeoutBlocked: m.blockedNotice(ReadFailureCode),
 	}
 }
 
@@ -277,7 +292,7 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		return nil
 	}
 	if continuation == loopwake.UserTurnReadFailed {
-		m.deferredTurnSettlement.putEntry(sessionID, readFailureSettlement())
+		m.deferredTurnSettlement.putEntry(sessionID, m.readFailureSettlement())
 		return nil
 	}
 	if continuation == loopwake.UserTurnSettleOnQuiescence || continuation == loopwake.UserTurnStale || continuation == loopwake.UserTurnReportDelivered {
@@ -312,10 +327,11 @@ func (m *Service) Settle(ctx context.Context, sessionID string, disposition api.
 	return m.settleEntry(ctx, sessionID, deferredTurnSettlement{disposition: disposition})
 }
 
-// SettleBlocked settles a session idle with a visible host notice when bounded
-// continuation or read-recovery exhausts so the session never strands busy.
-// If a newer turn is already active on the session, it leaves that turn intact.
-func (m *Service) SettleBlocked(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition, code, notice string) error {
+// SettleBlocked settles a session idle with the catalog notice for code when
+// bounded continuation or read recovery exhausts, so the session never strands
+// busy. If a newer turn is already active on the session, it leaves that turn
+// intact.
+func (m *Service) SettleBlocked(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition, code string) error {
 	if m == nil || m.store == nil {
 		return nil
 	}
@@ -336,11 +352,8 @@ func (m *Service) SettleBlocked(ctx context.Context, sessionID string, dispositi
 		}
 	}
 	return m.settleEntry(ctx, sessionID, deferredTurnSettlement{
-		disposition: disposition,
-		closeoutBlocked: &promptresult.CloseoutBlocked{
-			Code:   code,
-			Notice: notice,
-		},
+		disposition:     disposition,
+		closeoutBlocked: m.blockedNotice(code),
 	})
 }
 
@@ -475,7 +488,7 @@ func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (er
 			return nil, false
 		case loopwake.UserTurnSettled:
 		case loopwake.UserTurnReadFailed:
-			entry = readFailureSettlement()
+			entry = m.readFailureSettlement()
 		case loopwake.UserTurnStale:
 			// The locked recheck could not establish completion.
 			entry.disposition = m.Disposition(true)

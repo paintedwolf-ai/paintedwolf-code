@@ -79,7 +79,7 @@ func TestPendingWorkContinuationOwnership(t *testing.T) {
 			}
 			deps.OnReadRecoveryExhausted = func(c context.Context, id string, err error) {
 				failures.Add(1)
-				if settleErr := h.svc.SettleBlocked(c, id, api.SessionIdleDispositionTurnError, ReadFailureCode, ReadFailureNotice); settleErr != nil {
+				if settleErr := h.svc.SettleBlocked(c, id, api.SessionIdleDispositionTurnError, ReadFailureCode); settleErr != nil {
 					t.Errorf("settle exhausted retry: %v", settleErr)
 				}
 			}
