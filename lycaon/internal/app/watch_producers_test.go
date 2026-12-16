@@ -58,7 +58,7 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	testutil.FailErr(t, "insert worker job", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps {
 			return loopwake.LoopDeps{
@@ -83,10 +83,10 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	if ok, code, err := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerPerson, ProjectID: testdbseed.DefaultProjectID, OwnerPersonID: testdbseed.OwnerID(t, database)}}); err != nil || !ok || code != "" {
 		t.Fatalf("person authority = (%v, %q), want (true, \"\")", ok, code)
 	}
-	if ok, code, err := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerSession, SessionID: "missing"}}); err != nil || ok || code != "SESSION_UNAVAILABLE" {
+	if ok, code, err := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerSession, SessionID: "missing"}}); err != nil || ok || code != watch.AuthorityReasonSessionUnavailable {
 		t.Fatalf("missing session authority = (%v, %q), want (false, SESSION_UNAVAILABLE)", ok, code)
 	}
-	if ok, code, err := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerSession, SessionID: parent.ID, ProjectID: "other-proj"}}); err != nil || ok || code != "PROJECT_MISMATCH" {
+	if ok, code, err := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerSession, SessionID: parent.ID, ProjectID: "other-proj"}}); err != nil || ok || code != watch.AuthorityReasonProjectMismatch {
 		t.Fatalf("project mismatch authority = (%v, %q), want (false, PROJECT_MISMATCH)", ok, code)
 	}
 	if ok, code, err := checkWatchAuthority(b, t.Context(), watch.Registration{Owner: watch.Owner{Kind: watch.OwnerSession, SessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID}}); err != nil || !ok || code != "" {
@@ -94,7 +94,7 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	}
 
 	b.sessions.Manager.Workspace = scope.New(repos.Sessions)
-	checkSource := func(reg watch.Registration, wantCode string) {
+	checkSource := func(reg watch.Registration, wantCode watch.AuthorityReason) {
 		t.Helper()
 		ok, code, err := checkWatchAuthority(b, t.Context(), reg)
 		if err != nil || ok != (wantCode == "") || code != wantCode {
@@ -110,14 +110,14 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	}
 	checkSource(reg, "")
 	reg.Authority.Roots[0].BranchID = "old-branch"
-	checkSource(reg, "SOURCE_UNAVAILABLE")
+	checkSource(reg, watch.AuthorityReasonSourceUnavailable)
 	reg.Authority.Roots[0] = root
 	reg.Owner.SessionID = "child-prod-1"
-	checkSource(reg, "JOB_MISMATCH")
+	checkSource(reg, watch.AuthorityReasonJobMismatch)
 	b.workerRuntime.Queue = worker.NewSQLServices(database, 1).Queue
 	reg.Owner.Kind = watch.OwnerJob
 	reg.Owner.WorkerJobID = "job-p1"
-	checkSource(reg, "JOB_UNAVAILABLE")
+	checkSource(reg, watch.AuthorityReasonJobUnavailable)
 	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET status='running' WHERE id='job-p1'")
 	testutil.FailErr(t, "activate job", err)
 	checkSource(reg, "")
@@ -134,7 +134,7 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 		}))
 	}
 	setLayout(root.RootID, root.Path)
-	checkSource(reg, "SOURCE_UNAVAILABLE")
+	checkSource(reg, watch.AuthorityReasonSourceUnavailable)
 	reg.Authority, err = auth.WorkerBranch(branch)
 	testutil.FailErr(t, "capture worker root", err)
 	if len(reg.Authority.Roots) != 1 || reg.Authority.Roots[0].Path != branch {
@@ -144,20 +144,20 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	otherPath := t.TempDir()
 	otherID := testdbseed.InsertProjectRoot(t, database, parent.ProjectID, otherPath)
 	setLayout(otherID, otherPath)
-	checkSource(reg, "SOURCE_UNAVAILABLE")
+	checkSource(reg, watch.AuthorityReasonSourceUnavailable)
 	reg.Authority = auth
 	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET status='complete' WHERE id='job-p1'")
 	testutil.FailErr(t, "complete job", err)
-	checkSource(reg, "JOB_UNAVAILABLE")
+	checkSource(reg, watch.AuthorityReasonJobUnavailable)
 	reg.Owner = watch.Owner{Kind: watch.OwnerPerson, ProjectID: parent.ProjectID, OwnerPersonID: "removed"}
-	checkSource(reg, "OWNER_ACCESS_REVOKED")
+	checkSource(reg, watch.AuthorityReasonOwnerAccessRevoked)
 	reg.Owner.OwnerPersonID = testdbseed.OwnerID(t, database)
 	checkSource(reg, "")
 	_, err = database.ExecContext(t.Context(), "UPDATE project_roots SET path=? WHERE id=?", t.TempDir(), root.RootID)
 	testutil.FailErr(t, "move project root", err)
-	checkSource(reg, "SOURCE_UNAVAILABLE")
+	checkSource(reg, watch.AuthorityReasonSourceUnavailable)
 	reg.Owner = watch.Owner{Kind: watch.OwnerSession, SessionID: parent.ID, ProjectID: parent.ProjectID}
-	checkSource(reg, "SOURCE_UNAVAILABLE")
+	checkSource(reg, watch.AuthorityReasonSourceUnavailable)
 
 	snap, err := lookupCoordinatorWatchState(b, t.Context(), parent.ID)
 	testutil.FailErr(t, "lookup coordinator watch state", err)
@@ -209,7 +209,7 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	testdbseed.InsertChildSession(t, database, "child-bridge-1", parent.ID)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 11, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
 	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
 

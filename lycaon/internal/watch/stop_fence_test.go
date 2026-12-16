@@ -261,7 +261,7 @@ func TestHumanCancelSelectedWaitVsIdleWakeAndRestartStopReconcile(t *testing.T) 
 	wg.Wait()
 
 	var postRestartWakes atomic.Int32
-	restarted := NewStore(database, clock)
+	restarted := NewStore(database, clock, ProjectRootAuthority(database))
 	restarted.SetAmbientWakeGate(AmbientWakeGate{
 		DispatchTurn: func(ctx context.Context, _, _, _ string, admission *sessionstore.SubmissionAdmission) error {
 			postRestartWakes.Add(1)

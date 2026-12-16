@@ -78,7 +78,7 @@ func newStandingHarness(t *testing.T, start time.Time) *standingHarness {
 	_, labelErr := sqlDB.ExecContext(t.Context(), `UPDATE project_roots SET label='repo' WHERE id=?`, rootID)
 	testutil.FailErr(t, "label root", labelErr)
 	clock := testutil.NewFakeClock(start)
-	store := watch.NewStore(sqlDB, clock)
+	store := watch.NewStore(sqlDB, clock, watch.ProjectRootAuthority(sqlDB))
 
 	h := &standingHarness{
 		store:         store,

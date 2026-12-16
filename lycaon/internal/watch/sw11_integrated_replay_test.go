@@ -151,7 +151,7 @@ func TestSW11IntegratedBuildFileWorkerAndRestartWalkthrough(t *testing.T) {
 	testutil.FailErr(t, "write trunk v2 during park", os.WriteFile(filepath.Join(trunkDir, "generated.js"), []byte("bundle-v2\n"), 0o644))
 
 	// Simulated restart clears all in-memory hints over the same durable database.
-	restarted := NewStore(database, clock)
+	restarted := NewStore(database, clock, ProjectRootAuthority(database))
 	var restartedLeaseWakes atomic.Int32
 	var restartedWinner awaitstore.Condition
 	restarted.SetLeaseWakeHandler(func(_ context.Context, _ awaitstore.Lease, winner awaitstore.Condition) {

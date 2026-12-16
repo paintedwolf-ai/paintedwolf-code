@@ -186,7 +186,7 @@ func TestAC04StandingWatchAdmissionConcurrentReopenAndDeletion(t *testing.T) {
 	actor := testdbseed.OwnerID(t, database)
 	owner := watch.Owner{ProjectID: project, SessionID: "proposer"}
 	clock := testutil.NewFakeClock(time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	engine := ws.Standing()
 	auth, err := watch.ProjectAuthority(ctx, database, project)
 	testutil.FailErr(t, "root grants", err)
@@ -226,7 +226,7 @@ func TestAC04StandingWatchAdmissionConcurrentReopenAndDeletion(t *testing.T) {
 		chat = run.SessionID
 		// Keep the admitted executor suspended while a new store opens the durable checkpoint.
 		reopened := testdbfixture.OpenPath(t, path)
-		recovered := watch.NewStore(reopened, clock)
+		recovered := watch.NewStore(reopened, clock, watch.ProjectRootAuthority(reopened))
 		recovered.Standing().SetCallbacks(callbacks)
 		testutil.FailErr(t, "recover checkpoint", recovered.Recover(ctx))
 		var status string
@@ -289,7 +289,7 @@ func TestAC04StandingWatchColdRestartAtCheckpoint(t *testing.T) {
 	testdbseed.InsertProjectRoot(t, database, project, t.TempDir())
 	actor := testdbseed.OwnerID(t, database)
 	clock := testutil.NewFakeClock(time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC))
-	engine := watch.NewStore(database, clock).Standing()
+	engine := watch.NewStore(database, clock, watch.ProjectRootAuthority(database)).Standing()
 	q, wg, callbacks := qualificationHost(ctx, database, engine)
 	q.chargeBeforeWait = true
 	q.release = make(chan struct{})
@@ -322,7 +322,7 @@ func TestAC04StandingWatchColdRestartAtCheckpoint(t *testing.T) {
 		if err != nil || len(queued) > 0 {
 			t.Fatalf("queued after restart %v: %v", queued, err)
 		}
-		resumed := watch.NewStore(current, clock)
+		resumed := watch.NewStore(current, clock, watch.ProjectRootAuthority(current))
 		resumed.Standing().SetCallbacks(callbacks)
 		testutil.FailErr(t, "recover standing", resumed.Recover(ctx))
 		var status, submission string

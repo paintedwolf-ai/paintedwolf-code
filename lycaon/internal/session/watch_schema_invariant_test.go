@@ -228,7 +228,7 @@ func TestWatchConditionOfferMatchesRegistrationAcrossProfiles(t *testing.T) {
 		}
 	}
 	database := testdbfixture.Open(t, "watch-schema-registration.db")
-	store := watch.NewStore(database, nil)
+	store := watch.NewStore(database, nil, watch.ProjectRootAuthority(database))
 	testutil.FailErr(t, "register watch", watch.RegisterWatchTools(rt.Registry, watch.ToolDeps{
 		Store: store, ProfileConditions: allowed,
 	}))

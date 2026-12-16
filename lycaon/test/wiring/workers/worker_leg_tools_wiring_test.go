@@ -32,7 +32,7 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	policy := h.Sessions.Manager.Coordinator.Guards.Policy()
 	builder := h.Workers.ContextLoader
-	watches := watch.NewStore(h.Store.DB(), nil)
+	watches := watch.NewStore(h.Store.DB(), nil, watch.ProjectRootAuthority(h.Store.DB()))
 
 	for _, agentType := range implementDefaultAgents {
 		t.Run(agentType, func(t *testing.T) {

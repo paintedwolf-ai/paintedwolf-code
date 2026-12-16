@@ -142,7 +142,7 @@ func newDerivedWatchProgramHarness(t *testing.T) (*programtest.Fixture, *watch.S
 	procSvc = processcontrol.New(f.Database, env, env, env, env)
 	procSvc.Background = registry
 	clock := testutil.NewFakeClock(time.Date(2026, 11, 23, 18, 0, 0, 0, time.UTC))
-	watchStore := watch.NewStore(f.Database, clock)
+	watchStore := watch.NewStore(f.Database, clock, watch.ProjectRootAuthority(f.Database))
 	procSvc.SetWatches(watchStore)
 	watchStore.SetProcessLookup(procSvc.ProcessCompletion)
 	f.Runtime.SetDerivedWatches(testDerivedAdapter{store: watchStore})

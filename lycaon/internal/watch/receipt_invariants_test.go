@@ -59,7 +59,7 @@ func newReceiptTestEnv(t *testing.T) (*watch.Store, *store.Repositories, *testut
 	repos := store.NewSQL(database)
 	repos.SetDataDir(dataDir)
 	clock := testutil.NewFakeClock(time.Date(2026, 12, 6, 17, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	ws.SetMatchReceiptMint(repos.Evidence.MintWatchMatchReceiptTx)
 	return ws, repos, clock, dataDir
 }
@@ -427,7 +427,7 @@ func TestWatchMatchReceiptInvariantI7(t *testing.T) {
 				testutil.FailErr(t, "release", watch.ReleaseCollectBatch(t.Context(), ws, sessID, activeBatch.DeliveryID))
 				hasReserved = false
 			case 3: // restart store against same DB
-				ws = watch.NewStore(ws.Database(), clock)
+				ws = watch.NewStore(ws.Database(), clock, watch.ProjectRootAuthority(ws.Database()))
 				ws.SetMatchReceiptMint(repos.Evidence.MintWatchMatchReceiptTx)
 			case 4: // claim via immediate wait / lease if nothing reserved
 				if hasReserved {

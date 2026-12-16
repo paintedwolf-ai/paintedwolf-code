@@ -30,7 +30,7 @@ type noopSessionReader struct{}
 func (noopSessionReader) Get(context.Context, string) (*wire.Session, error) { return nil, nil }
 
 func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
-	if got := newCoordinatorWatchStore(nil, nil, nil, nil); got != nil {
+	if got := newCoordinatorWatchStore(nil, nil, nil, nil, nil); got != nil {
 		t.Fatalf("nil database returned non-nil store: %v", got)
 	}
 
@@ -43,7 +43,7 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 		Manager: &session.Host{Processes: procs},
 	}
 	loopEngine := loopwake.NewLoopEngine()
-	ws := newCoordinatorWatchStore(database, sessRuntime, loopEngine.Waits.Subscriptions, nil)
+	ws := newCoordinatorWatchStore(database, watch.ProjectRootAuthority(database), sessRuntime, loopEngine.Waits.Subscriptions, nil)
 	if ws == nil {
 		t.Fatal("expected watch store from database")
 	}

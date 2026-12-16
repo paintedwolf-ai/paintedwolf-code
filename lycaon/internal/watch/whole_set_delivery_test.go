@@ -212,7 +212,9 @@ func TestWholeSetPresentationScopeWakeCommitAndRevocation(t *testing.T) {
 		t.Fatalf("wake decision batch = (ok=%v, reserved=%d, presented=%+v), want (true, 2, 1 for %q)", ok, len(wBatch.Matches), PresentedMatches(wBatch), occA)
 	}
 	// Authority revocation between reserve and commit withdraws the wake cleanly.
-	wStore.SetAuthorityChecker(func(context.Context, Registration) (bool, string, error) { return false, "revoked", nil })
+	setTestAuthority(wStore, func(context.Context, Registration) (bool, AuthorityReason, error) {
+		return false, AuthorityReasonOwnerAccessRevoked, nil
+	})
 	txRev, err := wDB.BeginTx(wCtx, nil)
 	testutil.FailErr(t, "BeginTx revoked wake", err)
 	revBatch := wBatch
@@ -222,7 +224,7 @@ func TestWholeSetPresentationScopeWakeCommitAndRevocation(t *testing.T) {
 	if !errors.Is(err, errWakeWithdrawn) {
 		t.Fatalf("commitAmbientWakeTx under revoked authority = %v, want errWakeWithdrawn", err)
 	}
-	wStore.SetAuthorityChecker(nil)
+	setTestAuthority(wStore, ProjectRootAuthority(wStore.db))
 
 	txOK, err := wDB.BeginTx(wCtx, nil)
 	testutil.FailErr(t, "BeginTx commit wake decision", err)
@@ -497,7 +499,9 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 		t.Fatalf("immediate visible receipt handles = %v, want [%q]", immHandles, repImm.Matches[0].ReceiptHandle)
 	}
 	// Replay under revoked authority redacts the winner report and strips all receipt handles.
-	mStore.SetAuthorityChecker(func(context.Context, Registration) (bool, string, error) { return false, "revoked", nil })
+	setTestAuthority(mStore, func(context.Context, Registration) (bool, AuthorityReason, error) {
+		return false, AuthorityReasonOwnerAccessRevoked, nil
+	})
 	selReplay, err := mStore.SelectOrPark(mCtx, SelectRequest{
 		Owner:     mOwner,
 		Handles:   []string{d1.Handle, d2.Handle},
@@ -518,7 +522,7 @@ func TestWholeSetPresentationScopeSimultaneousTwoHandleSelection(t *testing.T) {
 	if got := WinnerMatchReceiptHandles(selReplay.Winner.Report); len(got) != 0 {
 		t.Fatalf("revoked replay visible receipt handles = %v, want empty", got)
 	}
-	mStore.SetAuthorityChecker(nil)
+	setTestAuthority(mStore, ProjectRootAuthority(mStore.db))
 
 	// Exhaustion after simultaneous immediate selection.
 	selExhausted, err := mStore.SelectOrPark(mCtx, SelectRequest{Owner: mOwner, Handles: []string{d1.Handle, d2.Handle}, AllowPark: false})

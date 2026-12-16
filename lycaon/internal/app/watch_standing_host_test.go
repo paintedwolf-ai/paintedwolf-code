@@ -81,7 +81,7 @@ func TestStandingWatchHostChecksAndDefaults(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
 	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
 
@@ -170,7 +170,7 @@ func TestStandingWatchHostEventsAndDispatch(t *testing.T) {
 	testutil.FailErr(t, "create target session", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 13, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	engine := ws.Standing()
 
 	var runOutcome error
@@ -314,7 +314,7 @@ func assertStandingWatchBarrier(t *testing.T, tc standingBarrierCase) {
 	testutil.FailErr(t, "host owner", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 14, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	engine := ws.Standing()
 
 	var (
@@ -460,7 +460,7 @@ func TestObserveStandingWatchEventIgnoresSessionCreatedIdle(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 15, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	engine := ws.Standing()
 	engine.SetCallbacks(watch.StandingCallbacks{
 		RunDispatcher: func(dCtx context.Context, _ watch.StandingWatch, run watch.WatchRun, _ string) (watch.StandingRunDispatchOutcome, error) {
@@ -543,7 +543,7 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 	wfMgr := workflow.NewManager(workflowpersistence.New(database), repos, manifests, nil)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 16, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	engine := ws.Standing()
 
 	var (
@@ -653,7 +653,7 @@ func TestStandingWatchIdleEventDuringFailingTurnDoesNotMisSettleCompleted(t *tes
 	testutil.FailErr(t, "host owner", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 17, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	engine := ws.Standing()
 
 	var b *serveBuilder
@@ -734,7 +734,7 @@ func TestStandingWatchLinkRunSessionFailureAbortsTurnLaunch(t *testing.T) {
 	testutil.FailErr(t, "create link failure trigger", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 18, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	engine := ws.Standing()
 
 	var (
@@ -826,7 +826,7 @@ func checkStandingTargetRace(t *testing.T, permanent bool) {
 	testutil.FailErr(t, "create target session", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 19, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	engine := ws.Standing()
 
 	var (
@@ -962,7 +962,7 @@ func TestStandingWatchExistingChatIdleDuringBusyToPendingTransitionRetriesSameRu
 	testutil.FailErr(t, "create target session", err)
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 20, 0, 0, 0, time.UTC))
-	ws := watch.NewStore(database, clock)
+	ws := watch.NewStore(database, clock, watch.ProjectRootAuthority(database))
 	engine := ws.Standing()
 
 	var (

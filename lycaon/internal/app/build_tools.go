@@ -55,7 +55,10 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 	}
 	waitStore := &awaitstore.Store{DB: b.storage.Database}
 	subscriptions := b.server.Coordinator.CoordinatorLoop().Waits.Subscriptions
-	watchStore := newCoordinatorWatchStore(b.storage.Database, b.sessions, subscriptions, b.workerRuntime)
+	authority := func(ctx context.Context, reg watch.Registration) (bool, watch.AuthorityReason, error) {
+		return checkWatchAuthority(b, ctx, reg)
+	}
+	watchStore := newCoordinatorWatchStore(b.storage.Database, authority, b.sessions, subscriptions, b.workerRuntime)
 	if watchStore != nil {
 		if b.storage.Sessions != nil && b.storage.Sessions.Evidence != nil {
 			watchStore.SetMatchReceiptMint(b.storage.Sessions.Evidence.MintWatchMatchReceiptTx)
@@ -132,6 +135,7 @@ func (b *serveBuilder) wireCoordinatorRuntime() error {
 
 func newCoordinatorWatchStore(
 	database *db.Store,
+	authority watch.AuthorityChecker,
 	sessRuntime *sessions.Runtime,
 	subscriptions *loopwake.WaitSubscriptions,
 	workerRuntime *workerruntime.Runtime,
@@ -139,7 +143,7 @@ func newCoordinatorWatchStore(
 	if database == nil {
 		return nil
 	}
-	watchStore := watch.NewStore(database, nil)
+	watchStore := watch.NewStore(database, nil, authority)
 	if sessRuntime != nil && sessRuntime.Manager != nil && sessRuntime.Manager.Processes != nil {
 		processes := sessRuntime.Manager.Processes
 		processes.SetWatches(watchStore)

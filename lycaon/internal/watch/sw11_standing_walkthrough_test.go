@@ -266,7 +266,7 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 
 func newSW11RestartedStandingStore(t *testing.T, h *standingHarness) (*watch.Store, *watch.StandingEngine) {
 	t.Helper()
-	restartedStore := watch.NewStore(h.db, h.clock)
+	restartedStore := watch.NewStore(h.db, h.clock, watch.ProjectRootAuthority(h.db))
 	restartedEngine := restartedStore.Standing()
 	restartedEngine.SetCallbacks(watch.StandingCallbacks{
 		ModelPriceCheck: func(_ context.Context, _, _ string) (bool, error) { return true, nil },

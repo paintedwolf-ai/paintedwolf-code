@@ -1,14 +1,16 @@
 package watch
 
-// Authority reasons name why a watch owner no longer holds the authority its
+// AuthorityReason names why a watch owner no longer holds the authority its
 // matches need. Redacted match evidence carries the reason to the agent, so
-// these values are agent-visible vocabulary.
+// the set is agent-visible vocabulary.
+type AuthorityReason string
+
 const (
-	AuthorityReasonUnavailable        = "AUTHORITY_UNAVAILABLE"
-	AuthorityReasonOwnerAccessRevoked = "OWNER_ACCESS_REVOKED"
-	AuthorityReasonSourceUnavailable  = "SOURCE_UNAVAILABLE"
-	AuthorityReasonSessionUnavailable = "SESSION_UNAVAILABLE"
-	AuthorityReasonProjectMismatch    = "PROJECT_MISMATCH"
-	AuthorityReasonJobUnavailable     = "JOB_UNAVAILABLE"
-	AuthorityReasonJobMismatch        = "JOB_MISMATCH"
+	AuthorityReasonUnavailable        AuthorityReason = "AUTHORITY_UNAVAILABLE"
+	AuthorityReasonOwnerAccessRevoked AuthorityReason = "OWNER_ACCESS_REVOKED"
+	AuthorityReasonSourceUnavailable  AuthorityReason = "SOURCE_UNAVAILABLE"
+	AuthorityReasonSessionUnavailable AuthorityReason = "SESSION_UNAVAILABLE"
+	AuthorityReasonProjectMismatch    AuthorityReason = "PROJECT_MISMATCH"
+	AuthorityReasonJobUnavailable     AuthorityReason = "JOB_UNAVAILABLE"
+	AuthorityReasonJobMismatch        AuthorityReason = "JOB_MISMATCH"
 )

@@ -65,7 +65,7 @@ func newWatchAPITestEnv(t *testing.T) *watchAPITestEnv {
 	})
 
 	clock := &fixedTestClock{now: time.Date(2026, 11, 24, 16, 0, 0, 0, time.UTC)}
-	watchStore := watch.NewStore(sqlDB, clock)
+	watchStore := watch.NewStore(sqlDB, clock, watch.ProjectRootAuthority(sqlDB))
 	watchStore.SetEventOutbox(outbox)
 
 	unpricedModel := "mock:unpriced-special"

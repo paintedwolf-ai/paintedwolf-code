@@ -42,7 +42,7 @@ type Store struct {
 	processLookup         ProcessLookup
 	processOutputLookup   ProcessOutputLookup
 	coordinatorLookup     CoordinatorStateLookup
-	authorityChecker      AuthorityChecker
+	authority             AuthorityChecker
 	onLeaseWake           LeaseWakeFunc
 	wakeGate              AmbientWakeGate
 	wakes                 wakeWorkers
@@ -53,13 +53,19 @@ type Store struct {
 	diagnostics           diagnosticObserver
 }
 
-func NewStore(database db.Handle, clock Clock) *Store {
+// NewStore requires the authority checker that rechecks each owner's grants
+// before matches are delivered or shown.
+func NewStore(database db.Handle, clock Clock, authority AuthorityChecker) *Store {
+	if authority == nil {
+		panic("watch: NewStore requires an authority checker")
+	}
 	if clock == nil {
 		clock = RealClock{}
 	}
 	s := &Store{
 		db:          database,
 		clock:       clock,
+		authority:   authority,
 		heap:        NewDeadlineHeap(),
 		wakes:       newWakeWorkers(),
 		sampler:     newSampler(),
@@ -120,15 +126,6 @@ func (s *Store) SetCoordinatorStateLookup(fn CoordinatorStateLookup) {
 	s.mu.Unlock()
 }
 
-func (s *Store) SetAuthorityChecker(fn AuthorityChecker) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	s.authorityChecker = fn
-	s.mu.Unlock()
-}
-
 func lookupCoordinatorState(s *Store, ctx context.Context, sessionID string) (WorkerWatchStateSnapshot, bool, error) {
 	s.mu.RLock()
 	fn := s.coordinatorLookup
@@ -140,21 +137,26 @@ func lookupCoordinatorState(s *Store, ctx context.Context, sessionID string) (Wo
 	return snap, true, err
 }
 
-func checkWatchAuthority(s *Store, ctx context.Context, reg Registration) (bool, string, error) {
+func checkWatchAuthority(s *Store, ctx context.Context, reg Registration) (bool, AuthorityReason, error) {
 	s.mu.RLock()
-	fn := s.authorityChecker
+	authority := s.authority
 	s.mu.RUnlock()
-	if fn != nil {
-		return fn(ctx, reg)
-	}
-	if !hasStandingSourceCondition(reg.Conditions) {
+	return authority(ctx, reg)
+}
+
+// ProjectRootAuthority checks only that the project's current roots still
+// cover the registration's root-bound conditions.
+func ProjectRootAuthority(q db.DBTX) AuthorityChecker {
+	return func(ctx context.Context, reg Registration) (bool, AuthorityReason, error) {
+		if !reg.NeedsRootGrant() {
+			return true, "", nil
+		}
+		current, err := ProjectAuthority(ctx, q, reg.Owner.ProjectID)
+		if err != nil || !current.Covers(reg.Authority, reg.Conditions, nil) {
+			return false, AuthorityReasonSourceUnavailable, err
+		}
 		return true, "", nil
 	}
-	current, err := ProjectAuthority(ctx, s.db, reg.Owner.ProjectID)
-	if err != nil || !current.Covers(reg.Authority, reg.Conditions, nil) {
-		return false, AuthorityReasonSourceUnavailable, err
-	}
-	return true, "", nil
 }
 
 func retireWatchRuntime(s *Store, watchID string) {

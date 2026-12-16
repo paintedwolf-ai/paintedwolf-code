@@ -82,7 +82,7 @@ func filterFinalReceipt(ctx context.Context, s *Store, reg Registration, r *Canc
 
 // A replay freezes match membership, never the right to view its contents.
 func filterDeliveryTx(ctx context.Context, s *Store, tx *sql.Tx, owner Owner, matches []RecordedMatch, status map[string]map[string]string) (bool, error) {
-	reasons := map[string]string{}
+	reasons := map[string]AuthorityReason{}
 	for i, m := range matches {
 		reason, seen := reasons[m.WatchID]
 		if !seen {
