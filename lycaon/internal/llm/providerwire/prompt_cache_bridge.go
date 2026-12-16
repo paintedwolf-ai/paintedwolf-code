@@ -51,113 +51,6 @@ func priorBoundaryNow() time.Time {
 	return time.Now().UTC()
 }
 
-type explicitBridgeRules struct {
-	MaxSlots             int
-	LookbackLimit        int
-	CollapseLikeToolRuns bool
-	MinPrefixTokens      int
-	MaxPrefixTokens      int
-}
-
-func explicitProfileBridgeRules(policy providerprofile.PromptCachePolicy, model string) explicitBridgeRules {
-	id := strings.ToLower(strings.TrimSpace(model))
-	switch {
-	case strings.Contains(id, "amazon.nova-"):
-		return explicitBridgeRules{
-			MaxSlots:             BedrockCacheCheckpointLimit,
-			LookbackLimit:        0,
-			CollapseLikeToolRuns: false,
-			MinPrefixTokens:      1000,
-			MaxPrefixTokens:      20000,
-		}
-	case strings.Contains(id, "claude-") || strings.Contains(id, "anthropic.claude-") || policy.Profile == "anthropic":
-		return explicitBridgeRules{
-			MaxSlots:             AnthropicExplicitBreakpointLimit,
-			LookbackLimit:        20,
-			CollapseLikeToolRuns: true,
-			MinPrefixTokens:      claudeMinEligibleTokens(model),
-		}
-	case policy.Profile == "openai" || policy.Marker == providerprofile.PromptCacheMarkerBreakpoint:
-		return explicitBridgeRules{
-			MaxSlots:             OpenAIExplicitBreakpointLimit,
-			LookbackLimit:        0,
-			CollapseLikeToolRuns: false,
-		}
-	default:
-		return explicitBridgeRules{
-			MaxSlots:             AnthropicExplicitBreakpointLimit,
-			LookbackLimit:        0,
-			CollapseLikeToolRuns: false,
-		}
-	}
-}
-
-func normalizeClaudeModelID(model string) string {
-	id := strings.ToLower(strings.TrimSpace(model))
-	if idx := strings.LastIndex(id, "/"); idx >= 0 {
-		id = id[idx+1:]
-	}
-	if idx := strings.LastIndex(id, "anthropic."); idx >= 0 {
-		id = id[idx+len("anthropic."):]
-	}
-	return strings.ReplaceAll(id, ".", "-")
-}
-
-func matchesClaudeVersion(id, base string) bool {
-	if id == base {
-		return true
-	}
-	if !strings.HasPrefix(id, base) {
-		return false
-	}
-	rest := id[len(base):]
-	if rest == "-latest" || strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, "-v") {
-		return true
-	}
-	if len(rest) >= 9 && rest[0] == '-' {
-		allDigits := true
-		for i := 1; i <= 8; i++ {
-			if rest[i] < '0' || rest[i] > '9' {
-				allDigits = false
-				break
-			}
-		}
-		if allDigits && (len(rest) == 9 || rest[9] == '-' || rest[9] == ':') {
-			return true
-		}
-	}
-	return false
-}
-
-// claudeMinEligibleTokens returns Anthropic's published minimum cacheable
-// prefix for a Claude model; versions without a published bound return 0.
-func claudeMinEligibleTokens(model string) int {
-	id := normalizeClaudeModelID(model)
-	if idx := strings.Index(id, "claude-"); idx > 0 {
-		id = id[idx:]
-	}
-	switch {
-	case matchesClaudeVersion(id, "claude-haiku-4-5") ||
-		matchesClaudeVersion(id, "claude-opus-4-5") ||
-		matchesClaudeVersion(id, "claude-opus-4-6"):
-		return 4096
-	case matchesClaudeVersion(id, "claude-sonnet-4-6") ||
-		matchesClaudeVersion(id, "claude-3-5-haiku") ||
-		matchesClaudeVersion(id, "claude-3-haiku"):
-		return 2048
-	case matchesClaudeVersion(id, "claude-sonnet-4-5") ||
-		matchesClaudeVersion(id, "claude-sonnet-4") ||
-		matchesClaudeVersion(id, "claude-opus-4-1") ||
-		matchesClaudeVersion(id, "claude-opus-4") ||
-		matchesClaudeVersion(id, "claude-3-7-sonnet") ||
-		matchesClaudeVersion(id, "claude-3-5-sonnet") ||
-		matchesClaudeVersion(id, "claude-3-opus"):
-		return 1024
-	default:
-		return 0
-	}
-}
-
 func priorBoundaryScopeKey(providerID string, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy) string {
 	sess := strings.TrimSpace(req.Debug.SessionID)
 	if sess == "" {
@@ -406,14 +299,14 @@ type ProjectedWirePosition struct {
 	Markable      bool
 }
 
-// BridgePlanInput captures the resolved profile rules and prior surviving
+// BridgePlanInput captures the resolved bridge facts and prior surviving
 // history boundary needed to decide whether a bridge checkpoint is required.
 type BridgePlanInput struct {
 	Messages             []api.Message
 	ProjectedPositions   []ProjectedWirePosition
 	BaseBreakpoints      []PromptCacheBreakpoint
 	MaxSlots             int
-	LookbackLimit        int // 20 for Direct/Bedrock Claude (0..19 hit, >=20 needs bridge); 0 for exact-only (Nova)
+	LookbackLimit        int // blocks searched including the checkpoint's own; 0 reads only the exact position
 	CollapseLikeToolRuns bool
 	PriorBoundaryID      string
 	PriorPrefixDigest    [sha256.Size]byte
@@ -512,9 +405,9 @@ func prioritizeStandingAndHistory(bps []PromptCacheBreakpoint, maxSlots int) []P
 //  1. Prefer standing and current history checkpoints.
 //  2. Deduplicate coincident positions.
 //  3. When a prior surviving legal history boundary would fall outside the
-//     profile's lookback window (0..LookbackLimit-1 hit; >=LookbackLimit needs
-//     a bridge because the current block counts toward the 20-block search),
-//     spend one available legal slot to mark that prior boundary itself.
+//     lookback window (0..LookbackLimit-1 hit; >=LookbackLimit needs a bridge
+//     because the current block counts toward the search), spend one
+//     available legal slot to mark that prior boundary itself.
 //  4. Report a typed BridgeConstraint when a bridge cannot be placed.
 func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 	base := dedupeBreakpoints(in.BaseBreakpoints)
@@ -618,10 +511,10 @@ func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 		dist = collapsedPositionDistance(in.Messages, priorIdx, curHistIdx, in.CollapseLikeToolRuns)
 	}
 	res.Distance = dist
-	// The provider's lookback counts the current block itself:
-	// distances 0..(LookbackLimit-1) hit without a bridge; distance >= LookbackLimit
-	// (e.g. 20 on Direct Claude) requires an explicit bridge on the prior boundary.
-	// Routes with LookbackLimit == 0 (Nova) always require a bridge when dist > 0.
+	// The provider's lookback counts the current block itself: distances
+	// 0..(LookbackLimit-1) hit without a bridge, and a larger distance needs an
+	// explicit bridge on the prior boundary. An exact-position provider
+	// (LookbackLimit 0) needs a bridge whenever dist > 0.
 	if in.LookbackLimit > 0 && dist < in.LookbackLimit {
 		res.Constraint = BridgeWithinLookback
 		return res
