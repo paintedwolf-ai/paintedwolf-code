@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -36,11 +37,7 @@ func TestAnthropicInnerHTTPRetryTracksOneSerializationTwoPhysicalAttempts(t *tes
 	defer srv.Close()
 
 	p := New("anthropic-test", srv.URL, "sk-ant-secret-key", []modelinfo.Entry{{ID: "claude-sonnet-4-5"}}).
-		WithHTTPRetry(providerretry.ProviderHTTPRetry{
-			MaxRetries: 2,
-			BackoffMs:  []int{1, 2},
-			Statuses:   []int{http.StatusServiceUnavailable},
-		})
+		WithHTTPRetry(hostedAnthropicRetry(t))
 	defer p.CloseIdleConnections()
 
 	capture := &modelcall.RequestControlCapture{Wire: &modelcall.WireCapture{}}
@@ -103,6 +100,22 @@ func TestAnthropicInnerHTTPRetryTracksOneSerializationTwoPhysicalAttempts(t *tes
 	if splitParts != 2 {
 		t.Fatalf("expected 2 split wire blocks for assistant message a1, got %d (%+v)", splitParts, src.Provenance.WireBlocks)
 	}
+}
+
+// hostedAnthropicRetry is the shipped hosted-anthropic retry profile under the
+// host capacity schedule, with its own rate gate and the capacity wait skipped.
+func hostedAnthropicRetry(t *testing.T) providerretry.ProviderHTTPRetry {
+	return providerretry.ProviderHTTPRetry{
+		RateLimit:   &providerretry.ProviderRatePolicy{Scope: "provider", InitialMs: 5000, MaxBackoffMs: 300000, RecoverySuccesses: 4},
+		MaxRetries:  2,
+		MaxWaitMs:   60000,
+		BackoffMs:   []int{1000, 2000},
+		Statuses:    []int{http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusGatewayTimeout},
+		WaitHeaders: []string{"Retry-After"},
+		Capacity:    &providerretry.ProviderCapacityMapping{Statuses: []int{http.StatusServiceUnavailable, 529}, WaitHeaders: []string{"Retry-After"}},
+	}.BindRateGate(providerretry.NewProviderRateGate(t.TempDir()), "").
+		BindCapacitySchedule(providerretry.DefaultCapacityRetrySchedule()).
+		BindClockAndSleep(nil, func(ctx context.Context, _ time.Duration) error { return ctx.Err() }, nil)
 }
 
 func TestAnthropicCanceledBeforeSendRecordsZeroPhysicalAttempts(t *testing.T) {
