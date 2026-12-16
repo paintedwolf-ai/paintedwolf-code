@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -167,8 +168,10 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
 
 	// Keep the workspace and its catalog cache alive until the app drains
-	// the live watcher and its derived source work.
-	root := t.TempDir()
+	// the live watcher and its derived source work. Project roots are stored
+	// resolved, as project registration stores them.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve workspace root", err)
 	cfg := testBuildConfig(t, configlayout.FindModuleRoot())
 	built, err := Build(t.Context(), cfg)
 	testutil.FailErr(t, "Build", err)

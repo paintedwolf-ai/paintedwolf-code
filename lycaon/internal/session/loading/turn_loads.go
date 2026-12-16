@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/transcript"
+	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -173,11 +174,12 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 
 // Begin ranks tools for a new opening and reconciles visibility on replay.
 func (m *Service) Begin(
-	ctx context.Context, sess *api.Session, sessionID string, in promptinput.Input, history []api.Message, surfaceID, profileID, openingMessageID string,
+	ctx context.Context, sess *api.Session, in promptinput.Input, source, history []api.Message, surfaceID, profileID, openingMessageID string,
 ) *Decision {
 	if m == nil || m.Ledger == nil || sess == nil || ctx.Err() != nil {
 		return nil
 	}
+	sessionID := sess.ID
 	rootCount := m.Workspace.RootCount(ctx, sess)
 	surf, cards := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
 	var availability turnload.RankingFailure
@@ -186,18 +188,24 @@ func (m *Service) Begin(
 	}
 	request, err := m.ResolvedRequest(ctx, sess)
 	if err != nil {
-		// The turn still decides for its own instruction or the history's newest one.
 		turnLoadLog.Warn("workflow request unreadable", "session_id", sessionID, "error", err)
+		// Without a run binding, only the newly admitted input can identify its turn.
+		source = nil
+		request = workflowfacts.ResolvedWorkflowRequest{}
 	}
-	openingMessageID, text, ok := m.Request(ctx, in, history, openingMessageID, request)
+	if sess.IsWorkerChild() && in.WorkerJobID == "" && openingMessageID == "" {
+		// A reused child cannot infer its job from the previous assignment.
+		source = nil
+	}
+	openingMessageID, text, ok := m.Request(ctx, in, source, openingMessageID, request)
 	if !ok {
 		m.reconcileVisibility(ctx, sess, openingMessageID, surfaceID, surf, availability)
 		return nil
 	}
 	if sess.IsWorkerChild() {
-		text, ok = m.WorkerRequest(sess, in.WorkerJobID, openingMessageID, history)
+		text, ok = m.WorkerRequest(sess, in.WorkerJobID, openingMessageID, source)
 		if !ok {
-			m.beginUndecidedTurn(ctx, sess, history, surfaceID, profileID, openingMessageID)
+			m.beginUndecidedTurn(ctx, sess, surfaceID, profileID, openingMessageID)
 			m.Ledger.ExposeCatalog(sessionID, availability)
 			return nil
 		}
@@ -245,7 +253,7 @@ func (m *Service) Begin(
 	finishDeciding := m.beginDeciding(ctx, sess, sessionID, api.TurnLoadTriggerTurn, "")
 	m.decideTurn(ctx, sess, profileID, text, decision, candidates)
 	finishDeciding()
-	_, found := m.RecordedStanding(ctx, sessionID)
+	decidedBefore := m.DecidedBefore(ctx, sessionID)
 	decision.opening = turnload.TurnOpening{
 		OpeningMessageID: openingMessageID,
 		Request:          decision.state.User,
@@ -253,7 +261,7 @@ func (m *Service) Begin(
 		Loadable:         surf.Loadable,
 		Authorized:       surf.Authorized,
 		Identities:       surf.Identities,
-		Boundary:         m.Boundary(ctx, sess, found),
+		Boundary:         m.Boundary(ctx, sess, decidedBefore),
 		HistoryEpoch:     epoch,
 	}
 	m.Ledger.BeginTurn(sessionID, decision.opening, decision.decision)
@@ -269,12 +277,6 @@ func (m *Service) decideTurn(ctx context.Context, sess *api.Session, profileID, 
 	defer release()
 	decision.decision = turnload.Decide(ctx, d, decision.catalog.Turn, decision.state, candidates)
 	m.selectSkillPreload(ctx, sess, profileID, text, decision)
-}
-
-// NewestUserMessageID is the id of the last message a person wrote.
-func NewestUserMessageID(history []api.Message) string {
-	msg, _ := NewestUserInstruction(history)
-	return strings.TrimSpace(msg.ID)
 }
 
 func nameSet(names []string) map[string]bool {
@@ -345,6 +347,20 @@ func (m *Service) LatestDecision(ctx context.Context, sessionID string) (store.T
 		return store.TurnLoadReceipt{}, false, nil
 	}
 	return m.turnStore.LatestTurnLoadReceipt(ctx, sessionID)
+}
+
+// DecidedBefore reports whether the chat recorded a turn decision; receipts
+// that only record visibility changes do not count.
+func (m *Service) DecidedBefore(ctx context.Context, sessionID string) bool {
+	if m == nil || (m.sessionStore == nil || m.compactionStore == nil || m.turnStore == nil) {
+		return false
+	}
+	decided, err := m.turnStore.HasTurnDecision(ctx, sessionID)
+	if err != nil {
+		turnLoadLog.Warn("turn decisions unreadable", "session_id", sessionID, "error", err)
+		return false
+	}
+	return decided
 }
 
 // RecordedStanding returns the standing surface the session's latest
