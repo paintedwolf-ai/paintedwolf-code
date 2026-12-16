@@ -219,227 +219,232 @@ func TestPassiveOpenReadyIndexReopenedPersistedRootWarmWithoutTreeIndex(t *testi
 }
 
 func TestPassiveOpenReadyIndexDirtyEditRevokedAuthorityDetachedAndReplacedRoot(t *testing.T) {
+	t.Run("dirty edit invalidates watched warm snapshot", checkPassiveDirtyEdit)
+	t.Run("revoked authority never leaks cached declarations", checkPassiveRevokedAuthority)
+	t.Run("detached and replaced root never leaks or starts background work on replacement", checkPassiveReplacement)
+}
+
+func checkPassiveDirtyEdit(t *testing.T) {
 	ctx := context.Background()
+	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-dirty")
+	writeDeclFile(t, root.Path, "a.go", "DECL function OldName\n")
+	startWatch()
 
-	t.Run("dirty edit invalidates watched warm snapshot", func(t *testing.T) {
-		cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-dirty")
-		writeDeclFile(t, root.Path, "a.go", "DECL function OldName\n")
-		startWatch()
-
-		ext := &stubDeclExtractor{version: "passive-v1"}
-		_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID: "p-dirty",
-			Root:      root,
-			Scope:     FileScope{IncludeHidden: true},
-			Extractor: ext,
-		})
-		testutil.FailErr(t, "initial enumerate", err)
-
-		snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
-			ProjectID: "p-dirty",
-			Root:      root,
-			Scope:     FileScope{IncludeHidden: true},
-			Prefix:    "Old",
-			Extractor: ext,
-		}, false, false)
-		testutil.FailErr(t, "warm summary before edit", err)
-		if !warmOK {
-			t.Fatal("expected warm summary before edit")
-		}
-		defer snap.Close()
-
-		// Mutate file and signal invalidation deterministically.
-		writeDeclFile(t, root.Path, "a.go", "DECL function NewName\n")
-		repochange.Advance(root.Path)
-		cat.InvalidateRoot(root.Path, "a.go")
-
-		if snap.Revalidate(ctx) {
-			t.Fatal("warm summary Revalidate returned true after dirty edit")
-		}
-
-		after, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID: "p-dirty",
-			Root:      root,
-			Scope:     FileScope{IncludeHidden: true},
-			Extractor: ext,
-		})
-		testutil.FailErr(t, "enumerate after dirty edit", err)
-		if len(after.Rows) != 1 || after.Rows[0].Name != "NewName" {
-			t.Fatalf("after dirty edit rows = %+v, want [NewName]", after.Rows)
-		}
-		if got := indexStoreCount(cat); got != 0 {
-			t.Fatalf("dirty edit recovery created %d tree stores, want 0", got)
-		}
-
-		// Subsequent lookup re-enters warm fast path.
-		callsBefore := ext.calls.Load()
-		rewarmed, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID: "p-dirty",
-			Root:      root,
-			Scope:     FileScope{IncludeHidden: true},
-			Name:      "NewName",
-			Extractor: ext,
-		})
-		testutil.FailErr(t, "rewarmed enumerate", err)
-		if rewarmed.TreeWalks != 0 || rewarmed.FilesScanned != 0 || ext.calls.Load() != callsBefore || len(rewarmed.Rows) != 1 {
-			t.Fatalf("rewarmed = walks=%d scanned=%d callsDelta=%d rows=%+v",
-				rewarmed.TreeWalks, rewarmed.FilesScanned, ext.calls.Load()-callsBefore, rewarmed.Rows)
-		}
+	ext := &stubDeclExtractor{version: "passive-v1"}
+	_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-dirty",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Extractor: ext,
 	})
+	testutil.FailErr(t, "initial enumerate", err)
 
-	t.Run("revoked authority never leaks cached declarations", func(t *testing.T) {
-		cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-revoke")
-		writeDeclFile(t, root.Path, "public/a.go", "DECL function PublicSym\n")
-		writeDeclFile(t, root.Path, "secret/b.go", "DECL function SecretSym\n")
-		startWatch()
+	snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
+		ProjectID: "p-dirty",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Prefix:    "Old",
+		Extractor: ext,
+	}, false, false)
+	testutil.FailErr(t, "warm summary before edit", err)
+	if !warmOK {
+		t.Fatal("expected warm summary before edit")
+	}
+	defer snap.Close()
 
-		ext := &stubDeclExtractor{version: "passive-v1"}
-		allowAll := func(string) bool { return true }
-		_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID:      "p-revoke",
-			Root:           root,
-			Scope:          FileScope{IncludeHidden: true},
-			Extractor:      ext,
-			Admits:         allowAll,
-			AdmitsCacheKey: "scope-all",
-		})
-		testutil.FailErr(t, "warm broad enumerate", err)
+	// Mutate file and signal invalidation deterministically.
+	writeDeclFile(t, root.Path, "a.go", "DECL function NewName\n")
+	repochange.Advance(root.Path)
+	cat.InvalidateRoot(root.Path, "a.go")
 
-		// Revoke secret/b.go.
-		allowPublicOnly := func(rel string) bool { return strings.HasPrefix(rel, "public/") }
-		res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID:      "p-revoke",
-			Root:           root,
-			Scope:          FileScope{IncludeHidden: true},
-			Extractor:      ext,
-			Admits:         allowPublicOnly,
-			AdmitsCacheKey: "scope-public",
-		})
-		testutil.FailErr(t, "revoked enumerate", err)
-		if len(res.Rows) != 1 || res.Rows[0].Name != "PublicSym" {
-			t.Fatalf("revoked enumerate leaked rows: %+v", res.Rows)
-		}
+	if snap.Revalidate(ctx) {
+		t.Fatal("warm summary Revalidate returned true after dirty edit")
+	}
 
-		// QueryWarmDeclarationsWithSummary must decline when decl_files contains an unadmitted file.
-		snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
-			ProjectID:      "p-revoke",
-			Root:           root,
-			Scope:          FileScope{IncludeHidden: true},
-			Prefix:         "Secret",
-			Extractor:      ext,
-			Admits:         allowPublicOnly,
-			AdmitsCacheKey: "scope-public",
-		}, false, false)
-		testutil.FailErr(t, "revoked warm summary", err)
-		if warmOK {
-			snap.Close()
-			t.Fatal("QueryWarmDeclarationsWithSummary succeeded despite unadmitted file in store")
-		}
+	after, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-dirty",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Extractor: ext,
 	})
+	testutil.FailErr(t, "enumerate after dirty edit", err)
+	if len(after.Rows) != 1 || after.Rows[0].Name != "NewName" {
+		t.Fatalf("after dirty edit rows = %+v, want [NewName]", after.Rows)
+	}
+	if got := indexStoreCount(cat); got != 0 {
+		t.Fatalf("dirty edit recovery created %d tree stores, want 0", got)
+	}
 
-	t.Run("detached and replaced root never leaks or starts background work on replacement", func(t *testing.T) {
-		cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-detach")
-		writeDeclFile(t, root.Path, "a.go", "DECL function DetachedSym\n")
-		startWatch()
+	// Subsequent lookup re-enters warm fast path.
+	callsBefore := ext.calls.Load()
+	rewarmed, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-dirty",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Name:      "NewName",
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "rewarmed enumerate", err)
+	if rewarmed.TreeWalks != 0 || rewarmed.FilesScanned != 0 || ext.calls.Load() != callsBefore || len(rewarmed.Rows) != 1 {
+		t.Fatalf("rewarmed = walks=%d scanned=%d callsDelta=%d rows=%+v",
+			rewarmed.TreeWalks, rewarmed.FilesScanned, ext.calls.Load()-callsBefore, rewarmed.Rows)
+	}
+}
 
-		// Build a ready tree-index store first.
-		testutil.WaitFor(t, "ready watched index before detach", func() bool {
-			r, _, oErr := cat.Trees.OpenIndex(ctx, "p-detach", root, 2*time.Second)
-			if oErr != nil || r == nil {
-				return false
-			}
-			p, frontier, pErr := r.ValidateScopeCoverage(ctx, ".")
-			_ = r.Close()
-			return pErr == nil && p.Clean() && len(frontier) == 0
-		})
+func checkPassiveRevokedAuthority(t *testing.T) {
+	ctx := context.Background()
+	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-revoke")
+	writeDeclFile(t, root.Path, "public/a.go", "DECL function PublicSym\n")
+	writeDeclFile(t, root.Path, "secret/b.go", "DECL function SecretSym\n")
+	startWatch()
 
-		// Passive openReadyIndex succeeds while store is live and complete.
-		r, ok := cat.Trees.openReadyIndex(ctx, "p-detach", root)
-		if !ok || r == nil {
-			t.Fatal("openReadyIndex failed on ready live store")
+	ext := &stubDeclExtractor{version: "passive-v1"}
+	allowAll := func(string) bool { return true }
+	_, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID:      "p-revoke",
+		Root:           root,
+		Scope:          FileScope{IncludeHidden: true},
+		Extractor:      ext,
+		Admits:         allowAll,
+		AdmitsCacheKey: "scope-all",
+	})
+	testutil.FailErr(t, "warm broad enumerate", err)
+
+	// Revoke secret/b.go.
+	allowPublicOnly := func(rel string) bool { return strings.HasPrefix(rel, "public/") }
+	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID:      "p-revoke",
+		Root:           root,
+		Scope:          FileScope{IncludeHidden: true},
+		Extractor:      ext,
+		Admits:         allowPublicOnly,
+		AdmitsCacheKey: "scope-public",
+	})
+	testutil.FailErr(t, "revoked enumerate", err)
+	if len(res.Rows) != 1 || res.Rows[0].Name != "PublicSym" {
+		t.Fatalf("revoked enumerate leaked rows: %+v", res.Rows)
+	}
+
+	// QueryWarmDeclarationsWithSummary must decline when decl_files contains an unadmitted file.
+	snap, warmOK, err := cat.Trees.QueryWarmDeclarationsWithSummary(ctx, DeclarationQuery{
+		ProjectID:      "p-revoke",
+		Root:           root,
+		Scope:          FileScope{IncludeHidden: true},
+		Prefix:         "Secret",
+		Extractor:      ext,
+		Admits:         allowPublicOnly,
+		AdmitsCacheKey: "scope-public",
+	}, false, false)
+	testutil.FailErr(t, "revoked warm summary", err)
+	if warmOK {
+		snap.Close()
+		t.Fatal("QueryWarmDeclarationsWithSummary succeeded despite unadmitted file in store")
+	}
+}
+
+func checkPassiveReplacement(t *testing.T) {
+	ctx := context.Background()
+	cat, root, startWatch := newTestCatalogWithWatch(t, "r-passive-detach")
+	writeDeclFile(t, root.Path, "a.go", "DECL function DetachedSym\n")
+	startWatch()
+
+	// Build a ready tree-index store first.
+	testutil.WaitFor(t, "ready watched index before detach", func() bool {
+		r, _, oErr := cat.Trees.OpenIndex(ctx, "p-detach", root, 2*time.Second)
+		if oErr != nil || r == nil {
+			return false
 		}
+		p, frontier, pErr := r.ValidateScopeCoverage(ctx, ".")
 		_ = r.Close()
-
-		// Fence the root binding: openReadyIndex must return false and EnumerateDeclarations must fail expired.
-		releaseFence, err := cat.Trees.FenceBindings(ctx, "p-detach", []string{root.Path})
-		testutil.FailErr(t, "fence bindings", err)
-		if r2, ok2 := cat.Trees.openReadyIndex(ctx, "p-detach", root); ok2 || r2 != nil {
-			if r2 != nil {
-				_ = r2.Close()
-			}
-			t.Fatal("openReadyIndex succeeded on fenced root")
-		}
-		ext := &stubDeclExtractor{version: "passive-v1"}
-		if _, enumErr := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID: "p-detach",
-			Root:      root,
-			Extractor: ext,
-		}); !errors.Is(enumErr, pagedview.ErrExpired) {
-			t.Fatalf("EnumerateDeclarations on fenced root err = %v, want ErrExpired", enumErr)
-		}
-		releaseFence()
-
-		// Detach the root completely.
-		testutil.FailErr(t, "release tree root", cat.Trees.ReleaseTreeRoot(ctx, root.Path))
-		if r3, ok3 := cat.Trees.openReadyIndex(ctx, "p-detach", root); ok3 || r3 != nil {
-			if r3 != nil {
-				_ = r3.Close()
-			}
-			t.Fatal("openReadyIndex succeeded after ReleaseTreeRoot")
-		}
-
-		// Install a fresh, unstarted replacement indexStore under the same canonical key.
-		cleaned, err := cleanRoots([]Root{root})
-		testutil.FailErr(t, "clean root", err)
-		key := indexStoreKey("p-detach", cleaned[0])
-		replacement := &indexStore{
-			stores: cat.Trees,
-			storeCore: storeCore{
-				instance:  pageCacheSerial.Add(1),
-				projectID: "p-detach",
-				root:      cleaned[0],
-				full:      true,
-				lastUsed:  time.Now(),
-			},
-		}
-		cat.Trees.mu.Lock()
-		cat.Trees.trees[key] = replacement
-		cat.Trees.mu.Unlock()
-
-		walksBefore := workcount.For("catalog_walks_completed").Count(root.ID)
-		writeAdmitsBefore := workcount.For("catalog_write_admissions").Count("acquired")
-
-		// Passive openReadyIndex and EnumerateDeclarations must NOT start background work on replacement.
-		if r4, ok4 := cat.Trees.openReadyIndex(ctx, "p-detach", root); ok4 || r4 != nil {
-			if r4 != nil {
-				_ = r4.Close()
-			}
-			t.Fatal("openReadyIndex succeeded on unstarted replacement store")
-		}
-		res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-			ProjectID: "p-detach",
-			Root:      root,
-			Scope:     FileScope{IncludeHidden: true},
-			Extractor: ext,
-		})
-		testutil.FailErr(t, "enumerate with unstarted replacement store", err)
-		if res.Incomplete || len(res.Rows) != 1 || res.Rows[0].Name != "DetachedSym" {
-			t.Fatalf("enumerate with replacement store = %+v", res)
-		}
-
-		replacement.mu.Lock()
-		started := replacement.building || replacement.status.State != ""
-		replacement.mu.Unlock()
-		if started {
-			t.Fatal("passive openReadyIndex started background work on replacement indexStore")
-		}
-		if got := workcount.For("catalog_walks_completed").Count(root.ID) - walksBefore; got != 0 {
-			t.Fatalf("replacement store tree-index walks delta = %d, want 0", got)
-		}
-		if got := workcount.For("catalog_write_admissions").Count("acquired") - writeAdmitsBefore; got != 0 {
-			t.Fatalf("replacement store catalog_write_admissions delta = %d, want 0", got)
-		}
+		return pErr == nil && p.Clean() && len(frontier) == 0
 	})
+
+	// Passive openReadyIndex succeeds while store is live and complete.
+	r, ok := cat.Trees.openReadyIndex(ctx, "p-detach", root)
+	if !ok || r == nil {
+		t.Fatal("openReadyIndex failed on ready live store")
+	}
+	_ = r.Close()
+
+	// Fence the root binding: openReadyIndex must return false and EnumerateDeclarations must fail expired.
+	releaseFence, err := cat.Trees.FenceBindings(ctx, "p-detach", []string{root.Path})
+	testutil.FailErr(t, "fence bindings", err)
+	if r2, ok2 := cat.Trees.openReadyIndex(ctx, "p-detach", root); ok2 || r2 != nil {
+		if r2 != nil {
+			_ = r2.Close()
+		}
+		t.Fatal("openReadyIndex succeeded on fenced root")
+	}
+	ext := &stubDeclExtractor{version: "passive-v1"}
+	if _, enumErr := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-detach",
+		Root:      root,
+		Extractor: ext,
+	}); !errors.Is(enumErr, pagedview.ErrExpired) {
+		t.Fatalf("EnumerateDeclarations on fenced root err = %v, want ErrExpired", enumErr)
+	}
+	releaseFence()
+
+	// Detach the root completely.
+	testutil.FailErr(t, "release tree root", cat.Trees.ReleaseTreeRoot(ctx, root.Path))
+	if r3, ok3 := cat.Trees.openReadyIndex(ctx, "p-detach", root); ok3 || r3 != nil {
+		if r3 != nil {
+			_ = r3.Close()
+		}
+		t.Fatal("openReadyIndex succeeded after ReleaseTreeRoot")
+	}
+
+	// Install a fresh, unstarted replacement indexStore under the same canonical key.
+	cleaned, err := cleanRoots([]Root{root})
+	testutil.FailErr(t, "clean root", err)
+	key := indexStoreKey("p-detach", cleaned[0])
+	replacement := &indexStore{
+		stores: cat.Trees,
+		storeCore: storeCore{
+			instance:  pageCacheSerial.Add(1),
+			projectID: "p-detach",
+			root:      cleaned[0],
+			full:      true,
+			lastUsed:  time.Now(),
+		},
+	}
+	cat.Trees.mu.Lock()
+	cat.Trees.trees[key] = replacement
+	cat.Trees.mu.Unlock()
+
+	walksBefore := workcount.For("catalog_walks_completed").Count(root.ID)
+	writeAdmitsBefore := workcount.For("catalog_write_admissions").Count("acquired")
+
+	// Passive openReadyIndex and EnumerateDeclarations must NOT start background work on replacement.
+	if r4, ok4 := cat.Trees.openReadyIndex(ctx, "p-detach", root); ok4 || r4 != nil {
+		if r4 != nil {
+			_ = r4.Close()
+		}
+		t.Fatal("openReadyIndex succeeded on unstarted replacement store")
+	}
+	res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-detach",
+		Root:      root,
+		Scope:     FileScope{IncludeHidden: true},
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "enumerate with unstarted replacement store", err)
+	if res.Incomplete || len(res.Rows) != 1 || res.Rows[0].Name != "DetachedSym" {
+		t.Fatalf("enumerate with replacement store = %+v", res)
+	}
+
+	replacement.mu.Lock()
+	started := replacement.building || replacement.status.State != ""
+	replacement.mu.Unlock()
+	if started {
+		t.Fatal("passive openReadyIndex started background work on replacement indexStore")
+	}
+	if got := workcount.For("catalog_walks_completed").Count(root.ID) - walksBefore; got != 0 {
+		t.Fatalf("replacement store tree-index walks delta = %d, want 0", got)
+	}
+	if got := workcount.For("catalog_write_admissions").Count("acquired") - writeAdmitsBefore; got != 0 {
+		t.Fatalf("replacement store catalog_write_admissions delta = %d, want 0", got)
+	}
 }
 
 func TestPassiveOpenReadyIndexIndependentCatalogDiscoveryBeforeAndAfter(t *testing.T) {

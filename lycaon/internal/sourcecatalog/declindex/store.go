@@ -625,11 +625,11 @@ func (s *Store) noteDBClosedLocked() {
 	}
 }
 
-func (s *Store) tryCloseIdleDB() bool {
+func (s *Store) tryCloseIdleDB() {
 	s.dbMu.Lock()
 	if s.dbUsers > 0 || s.dbSwitching || s.dbClosing || s.db == nil {
 		s.dbMu.Unlock()
-		return false
+		return
 	}
 	toClose := s.db
 	s.db = nil
@@ -642,7 +642,6 @@ func (s *Store) tryCloseIdleDB() bool {
 	s.dbClosing = false
 	s.broadcastIdleLocked()
 	s.dbMu.Unlock()
-	return true
 }
 
 func (s *Store) drainAndCloseDB() {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -33,10 +34,10 @@ func queryWarmSummaryForTest(
 	t *testing.T,
 	cat *Catalog,
 	root Root,
-	ext DeclarationExtractor,
+	ext declindex.DeclarationExtractor,
 	admits func(string) bool,
 	cacheKey string,
-) (WarmDeclarationPrefixResult, bool) {
+) (declindex.WarmDeclarationPrefixResult, bool) {
 	t.Helper()
 	allowAll := func(string) bool { return true }
 	res, ok, err := cat.Trees.QueryWarmDeclarationsWithSummary(context.Background(), DeclarationQuery{

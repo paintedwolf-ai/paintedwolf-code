@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -287,29 +288,27 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 			{RootID: root2.ID, Path: "b.go", Line: 3, Name: "WallHitStaleTwo", Kind: projectsource.SourceSymbolKindFunction, RevisionKey: "rev-b-stale"},
 		}, true, nil
 	}
-	fakeNow := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
-	origNow := nowFunc
-	nowFunc = func() time.Time { return fakeNow }
-	t.Cleanup(func() { nowFunc = origNow })
+	synctest.Test(t, func(t *testing.T) {
+		exhaustRes, err := Run(context.Background(), p2, Request{
+			Query:               "WallHit",
+			OutlineWall:         25 * time.Millisecond,
+			IndexedDeclarations: wallTwoLookup,
+			VerifyIndexedRevision: func(_, rel, _ string) bool {
+				verifyCalls++
+				if rel == "a.go" {
+					time.Sleep(40 * time.Millisecond) // advance virtual time between hits
+					return true
+				}
+				return false
+			},
+		}, testDeclarationSearch)
+		testutil.FailErr(t, "outline wall exhaustion before stale second hit", err)
+		if verifyCalls != 1 || !exhaustRes.Incomplete || len(exhaustRes.Symbols) != 1 || exhaustRes.Symbols[0].Name != "WallHitOne" {
+			t.Fatalf("outline wall exhaustion = incomplete=%v syms=%+v, want incomplete=true with only WallHitOne",
+				exhaustRes.Incomplete, exhaustRes.Symbols)
+		}
 
-	exhaustRes, err := Run(context.Background(), p2, Request{
-		Query:               "WallHit",
-		OutlineWall:         25 * time.Millisecond,
-		IndexedDeclarations: wallTwoLookup,
-		VerifyIndexedRevision: func(_, rel, _ string) bool {
-			verifyCalls++
-			if rel == "a.go" {
-				fakeNow = fakeNow.Add(40 * time.Millisecond) // deterministically exhaust OutlineWall before second hit
-				return true
-			}
-			return false
-		},
-	}, testDeclarationSearch)
-	testutil.FailErr(t, "outline wall exhaustion before stale second hit", err)
-	if !exhaustRes.Incomplete || len(exhaustRes.Symbols) != 1 || exhaustRes.Symbols[0].Name != "WallHitOne" {
-		t.Fatalf("outline wall exhaustion = incomplete=%v syms=%+v, want incomplete=true with only WallHitOne",
-			exhaustRes.Incomplete, exhaustRes.Symbols)
-	}
+	})
 
 	// 7. Cancellation during the last file read must propagate context.Canceled.
 	ctxLast, cancelLast := context.WithCancel(context.Background())

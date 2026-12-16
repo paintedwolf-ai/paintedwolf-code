@@ -136,6 +136,10 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 		return res, nil
 	}
 
+	return m.enumerateStore(ctx, store, req, extractor, parserVersion)
+}
+
+func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, extractor DeclarationExtractor, parserVersion string) (DeclarationResult, error) {
 	subtree := normalizeDir(req.SubtreePrefix)
 	drafts := normalizeDraftOverlay(req.Drafts)
 	draftPaths := make(map[string]struct{}, len(drafts))
@@ -252,7 +256,7 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 	revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, err := m.reconcileStore(
 		ctx, db, store, osRoot, opener, req, extractor, parserVersion, meta.revision,
 		dirty, catalogClean, restrictedCaller, subtree,
-		broadFiles, broadSet, admittedSet, drafts, draftPaths,
+		broadFiles, broadSet, admittedSet, draftPaths,
 		discoveryIncomplete, incompleteReasons,
 	)
 	if err != nil {
@@ -310,7 +314,6 @@ func (m *Manager) reconcileStore(
 	broadFiles []DiscoveredFile,
 	broadSet map[string]struct{},
 	admittedSet map[string]struct{},
-	drafts map[string][]byte,
 	draftPaths map[string]struct{},
 	discoveryIncomplete bool,
 	incompleteReasons []string,
