@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestSamplerCapacityTransfersAtomicallyAcrossKeepEditAndResume(t *testing.T) {
@@ -33,11 +34,11 @@ func TestSamplerCapacityTransfersAtomicallyAcrossKeepEditAndResume(t *testing.T)
 		}
 	}
 	source := registerFile()
-	for slots := watch.MaxSamplerSubscribers - 1; slots > 0; slots -= watch.MaxAlternatives {
+	for slots := watch.MaxSamplerSubscribers - 1; slots > 0; slots -= api.AgentWatchConditionsMaxItems {
 		session := fmt.Sprintf("fill-%d", slots)
 		testdbseed.InsertSession(t, h.db, session, h.projectID)
 		req := watch.RegisterRequest{Owner: watch.Owner{ProjectID: h.projectID, SessionID: session}, Repeat: true, Authority: watch.Authority{LoopbackGranted: true}}
-		for n := range min(slots, watch.MaxAlternatives) {
+		for n := range min(slots, api.AgentWatchConditionsMaxItems) {
 			port := uint16(5000 + n)
 			req.Authority.LoopbackPorts = append(req.Authority.LoopbackPorts, port)
 			req.Conditions = append(req.Conditions, awaitstore.Condition{Kind: "port_ready", Host: "127.0.0.1", Port: port})

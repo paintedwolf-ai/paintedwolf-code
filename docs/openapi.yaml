@@ -30005,7 +30005,7 @@ components:
       const: default
     WatchCalendarSchedule:
       x-go-generate: true
-      x-den-bounds: true
+      x-export-bounds: true
       type: object
       required:
         - days
@@ -30037,7 +30037,7 @@ components:
             pattern: ^\d{2}:\d{2}$
     WatchCondition:
       x-go-generate: true
-      x-den-bounds: true
+      x-export-bounds: true
       type: object
       required:
         - kind
@@ -30162,6 +30162,7 @@ components:
           minLength: 1
     AgentStandingDraft:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       required:
         - name
@@ -30244,6 +30245,7 @@ components:
           format: date-time
     AgentWatch:
       x-go-generate: true
+      x-export-bounds: true
       type: object
       required:
         - watch_id
@@ -30290,6 +30292,8 @@ components:
           type: string
         conditions:
           type: array
+          minItems: 1
+          maxItems: 8
           items:
             $ref: '#/components/schemas/WatchCondition'
         condition_summary:
@@ -30666,7 +30670,7 @@ components:
           type: string
     CreateStandingWatchRequest:
       x-go-generate: true
-      x-den-bounds: true
+      x-export-bounds: true
       type: object
       required:
         - name

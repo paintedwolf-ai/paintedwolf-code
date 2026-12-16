@@ -42,15 +42,15 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "project_id", Message: "project_id is required"}
 	}
 	name := strings.TrimSpace(in.Name)
-	if n := utf8.RuneCountInString(name); n < 1 || n > 80 {
-		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "name", Message: "name must be 1 to 80 characters"}
+	if n := utf8.RuneCountInString(name); n < api.CreateStandingWatchRequestNameMinLength || n > api.CreateStandingWatchRequestNameMaxLength {
+		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "name", Message: fmt.Sprintf("name must be %d to %d characters", api.CreateStandingWatchRequestNameMinLength, api.CreateStandingWatchRequestNameMaxLength)}
 	}
 	prompt := strings.TrimSpace(in.Prompt)
-	if n := utf8.RuneCountInString(prompt); n < 1 || n > 8000 {
-		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "prompt", Message: "prompt must be 1 to 8000 characters"}
+	if n := utf8.RuneCountInString(prompt); n < api.CreateStandingWatchRequestPromptMinLength || n > api.CreateStandingWatchRequestPromptMaxLength {
+		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "prompt", Message: fmt.Sprintf("prompt must be %d to %d characters", api.CreateStandingWatchRequestPromptMinLength, api.CreateStandingWatchRequestPromptMaxLength)}
 	}
-	if len(in.Conditions) < 1 || len(in.Conditions) > MaxAlternatives {
-		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "conditions", Message: "conditions must contain 1 to 8 items"}
+	if len(in.Conditions) < api.CreateStandingWatchRequestConditionsMinItems || len(in.Conditions) > api.CreateStandingWatchRequestConditionsMaxItems {
+		return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "conditions", Message: fmt.Sprintf("conditions must contain %d to %d items", api.CreateStandingWatchRequestConditionsMinItems, api.CreateStandingWatchRequestConditionsMaxItems)}
 	}
 
 	auth, err := ProjectAuthority(ctx, e.store.db, projectID)
@@ -101,8 +101,8 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 	minGap := DefaultMinGapMinutes
 	if in.MinGapMinutes != nil {
 		minGap = *in.MinGapMinutes
-		if minGap < MinStandingGapMinutes || minGap > MaxStandingGapMinutes {
-			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "min_gap_minutes", Message: "min_gap_minutes must be between 15 and 1440"}
+		if minGap < api.CreateStandingWatchRequestMinGapMinutesMin || minGap > api.CreateStandingWatchRequestMinGapMinutesMax {
+			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "min_gap_minutes", Message: fmt.Sprintf("min_gap_minutes must be between %d and %d", api.CreateStandingWatchRequestMinGapMinutesMin, api.CreateStandingWatchRequestMinGapMinutesMax)}
 		}
 	}
 
@@ -152,8 +152,8 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 	spendLimit := DefaultRunSpendLimitUSD
 	if in.RunSpendLimitUSD != nil {
 		spendLimit = *in.RunSpendLimitUSD
-		if math.IsNaN(spendLimit) || spendLimit < MinRunSpendLimitUSD || spendLimit > MaxRunSpendLimitUSD {
-			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "run_spend_limit_usd", Message: "run_spend_limit_usd must be between 0.10 and 100.00"}
+		if math.IsNaN(spendLimit) || spendLimit < minRunSpendLimitUSD || spendLimit > maxRunSpendLimitUSD {
+			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "run_spend_limit_usd", Message: fmt.Sprintf("run_spend_limit_usd must be between %.2f and %.2f", minRunSpendLimitUSD, maxRunSpendLimitUSD)}
 		}
 	}
 	allowUnpriced := false
@@ -167,8 +167,8 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 	dailyCap := DefaultDailyRunCap
 	if in.DailyRunCap != nil {
 		dailyCap = *in.DailyRunCap
-		if dailyCap < MinDailyRunCap || dailyCap > MaxDailyRunCap {
-			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "daily_run_cap", Message: "daily_run_cap must be between 1 and 96"}
+		if dailyCap < api.CreateStandingWatchRequestDailyRunCapMin || dailyCap > api.CreateStandingWatchRequestDailyRunCapMax {
+			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "daily_run_cap", Message: fmt.Sprintf("daily_run_cap must be between %d and %d", api.CreateStandingWatchRequestDailyRunCapMin, api.CreateStandingWatchRequestDailyRunCapMax)}
 		}
 	}
 
@@ -195,8 +195,8 @@ func validateStandingCondition(prefix string, c awaitstore.Condition, auth Autho
 		}
 		out := awaitstore.Condition{Kind: "timer"}
 		if c.EveryMinutes != 0 {
-			if c.EveryMinutes < MinEveryMinutes || c.EveryMinutes > MaxEveryMinutes {
-				return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".every_minutes", Message: "every_minutes must be between 15 and 10080"}
+			if c.EveryMinutes < api.WatchConditionEveryMinutesMin || c.EveryMinutes > api.WatchConditionEveryMinutesMax {
+				return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".every_minutes", Message: fmt.Sprintf("every_minutes must be between %d and %d", api.WatchConditionEveryMinutesMin, api.WatchConditionEveryMinutesMax)}
 			}
 			out.EveryMinutes = c.EveryMinutes
 			return out, nil

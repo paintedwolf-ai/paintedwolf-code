@@ -40,7 +40,7 @@ func TestWireConstantsReachGoAndDenFromOneDeclaration(t *testing.T) {
 		t.Fatalf("Go constants: %v", values)
 	}
 	tsSource, err := renderSchemaBounds([]byte(string(source) + `    Bounded:
-      x-den-bounds: true
+      x-export-bounds: true
       properties:
         size: {minimum: 1}
 `))
