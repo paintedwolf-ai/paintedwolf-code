@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -56,7 +58,13 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		}
 		path, entry, err := projectpaths.DatabaseOperand(paths, opts.Operand)
 		if err != nil {
-			return command.NativePrepared{}, DatabaseStop(shell.Stale, err, shell.Result{})
+			// An operand that names no database in this view is invalid, not
+			// evidence that a bound database went stale.
+			kind := shell.Stale
+			if errors.Is(err, workspace.ErrUnavailable) {
+				kind = shell.UnknownObject
+			}
+			return command.NativePrepared{}, DatabaseStop(kind, err, shell.Result{})
 		}
 		frame := paths.ToolContext().Host.Databases
 		spec, _, err := commandprogram.ResolveCommand(request.Argv)
@@ -88,12 +96,14 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 		}
 		return command.NativePrepared{DatabaseBatch: proof, Mode: mode, Review: bound.Review("sqlite3"), CheckAdmission: check,
 			Invoke: func(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				fail := toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.NoEffect, StopCode: "COMMAND_DATABASE_STOPPED"}
+				fail := func(cause *toolrejection.ToolReject) (toolcontract.ProducerResult, error) {
+					return toolcontract.ProducerResult{Terminal: toolcontract.ProducerRefused, Status: 2, EffectCertainty: toolcontract.NoEffect, StopCode: cause.Code}, cause
+				}
 				if tc.Host.Databases == nil || tc.Host.Databases.Namespace() != frame.Namespace() {
-					return fail, DatabaseStop(shell.Stale, workspace.ErrUnavailable, shell.Result{})
+					return fail(DatabaseStop(shell.Stale, workspace.ErrUnavailable, shell.Result{}))
 				}
 				if err := check(ctx); err != nil {
-					return fail, DatabaseStop(shell.Stale, err, shell.Result{})
+					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
 				budget := projectpaths.DatabaseBudget{Memory: memory}
 				parser := sourceparse.New()
@@ -103,7 +113,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				allow := mode == "session" && !tc.Source.ReadOnly && !tc.Source.AskMode
 				broker, err := databaseBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
 				if err != nil {
-					return fail, DatabaseStop(shell.Stale, err, shell.Result{})
+					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
 				output := &databaseOutput{sink: streams.Output}
 				identity := tc.Identity
@@ -114,7 +124,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution}
 				reviews, err := databaseReviews(tc, entry, broker, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
 				if err != nil {
-					return fail, DatabaseStop(shell.Stale, err, shell.Result{})
+					return fail(DatabaseStop(shell.Stale, err, shell.Result{}))
 				}
 				defer reviews.Close()
 				in.Previews = reviews

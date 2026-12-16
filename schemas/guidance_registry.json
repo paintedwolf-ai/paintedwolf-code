@@ -426,6 +426,11 @@
       "emit": "guard:command_job",
       "summary": "This session's awaited-command capacity is full.{% if paintedwolf.awaited_capacity_known %} Live jobs at admission: {{ paintedwolf.count }}; configured limit: {{ paintedwolf.max_awaited }}.{% endif %}"
     },
+    "COMMAND_DATABASE_STATE_UNVERIFIED": {
+      "category": "recoverable",
+      "emit": "rule:command_database",
+      "summary": "The session database operation stopped{% if paintedwolf.database_statement %} at statement {{ paintedwolf.database_statement }}{% endif %}{% if paintedwolf.database_kind %} ({{ paintedwolf.database_kind }}){% endif %}, and its saved state could not be confirmed."
+    },
     "COMMAND_DATABASE_STOPPED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
