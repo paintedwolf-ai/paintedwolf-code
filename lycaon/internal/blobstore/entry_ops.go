@@ -17,10 +17,6 @@ import (
 
 var errRemoveIneligible = errors.New("blobstore: entry changed or newer than cutoff")
 
-// beforeRemoveAtBeforeCommit is a test hook invoked after the initial stat and
-// before the guarded unlink inside RemoveAtBefore.
-var beforeRemoveAtBeforeCommit func()
-
 // RemoveAtBefore removes a path last written before cutoff.
 func (s Store) RemoveAtBefore(rel string, cutoff time.Time) (bool, error) {
 	if strings.TrimSpace(s.Root) == "" {
@@ -39,31 +35,47 @@ func (s Store) RemoveAtBefore(rel string, cutoff time.Time) (bool, error) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 
+	candidate, done, err := s.observeRemoval(cleanRel, cutoff)
+	if done || err != nil {
+		return done, err
+	}
+	if candidate == nil {
+		return false, nil
+	}
+	return s.commitRemoval(cleanRel, candidate, cutoff)
+}
+
+// observeRemoval reads the entry a removal would unlink. done reports an
+// already absent entry; a nil candidate without done is a newer entry.
+func (s Store) observeRemoval(cleanRel string, cutoff time.Time) (candidate os.FileInfo, done bool, err error) {
 	heldRoot, err := os.OpenRoot(s.Root)
 	if errors.Is(err, os.ErrNotExist) {
-		return true, nil
+		return nil, true, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	defer func() { _ = heldRoot.Close() }()
 
 	info, err := heldRoot.Lstat(cleanRel)
 	if errors.Is(err, os.ErrNotExist) {
-		return true, nil
+		return nil, true, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	if !info.Mode().IsRegular() {
-		return false, fmt.Errorf("blobstore: refusing to remove non-regular entry %q", rel)
+		return nil, false, fmt.Errorf("blobstore: refusing to remove non-regular entry %q", filepath.ToSlash(cleanRel))
 	}
 	if !cutoff.IsZero() && !info.ModTime().Before(cutoff) {
-		return false, nil
+		return nil, false, nil
 	}
-	if hook := beforeRemoveAtBeforeCommit; hook != nil {
-		hook()
-	}
+	return info, false, nil
+}
+
+// commitRemoval unlinks the observed entry only while the live entry is still
+// that file and still older than cutoff.
+func (s Store) commitRemoval(cleanRel string, observed os.FileInfo, cutoff time.Time) (bool, error) {
 	req := fseffect.RemoveRequest{
 		Location: fseffect.Location{Root: s.Root, Rel: cleanRel},
 		BeforeCommit: func(target fseffect.Target) error {
@@ -71,7 +83,7 @@ func (s Store) RemoveAtBefore(rel string, cutoff time.Time) (bool, error) {
 			if statErr != nil {
 				return statErr
 			}
-			if !live.Mode().IsRegular() || !os.SameFile(info, live) {
+			if !live.Mode().IsRegular() || !os.SameFile(observed, live) {
 				return errRemoveIneligible
 			}
 			if !cutoff.IsZero() && !live.ModTime().Before(cutoff) {

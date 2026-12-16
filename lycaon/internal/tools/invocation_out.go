@@ -29,9 +29,8 @@ type ChangedFilesState struct {
 	// callers never advertise an incomplete overflow file as complete.
 	Incomplete bool
 
-	seen      map[string]struct{}
-	spool     *scratch.ByteSpool
-	spoolOpen func() (*scratch.ByteSpool, error)
+	seen  map[string]struct{}
+	spool *scratch.ByteSpool
 }
 
 // ProgramRefusalVisibility records the refusal code and whether it preceded admission.
@@ -176,8 +175,7 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.SourceContext, o.SourceContext = o.SourceContext, nil
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
 	taken.ChangedFiles = o.ChangedFiles
-	taken.ChangedFiles.spoolOpen = nil
-	o.ChangedFiles = ChangedFilesState{spoolOpen: o.ChangedFiles.spoolOpen}
+	o.ChangedFiles = ChangedFilesState{}
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.Listener, o.Listener = o.Listener, nil
@@ -286,11 +284,7 @@ func (o *ToolInvocationOut) spillChangedFile(ctx context.Context, absPath string
 		return
 	}
 	if o.ChangedFiles.spool == nil {
-		openSpool := o.ChangedFiles.spoolOpen
-		if openSpool == nil {
-			openSpool = scratch.NewByteSpool
-		}
-		spool, err := openSpool()
+		spool, err := scratch.NewByteSpool()
 		if err != nil {
 			o.ChangedFiles.Incomplete = true
 			return

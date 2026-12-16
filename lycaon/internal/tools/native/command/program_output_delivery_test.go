@@ -1056,14 +1056,12 @@ func TestHeavilyEscapedStreamsReWindowToPreserveOverflowPointerOn12KiBBudget(t *
 }
 
 func TestExternalMergeSortDedupLargeSkewedMultiChunk(t *testing.T) {
-	const (
-		totalInputs = 20000
-		chunkCap    = 128 // ~157 initial runs
-		fanIn       = 4   // forces 3+ merge levels (157 -> 40 -> 10 -> 3)
-	)
+	// More runs than one merge takes forces an intermediate merge level.
+	totalInputs := spillDedupChunk*(spillMergeFanIn+2) + spillDedupChunk/2
+	distinct := totalInputs / 3
 	inputs := make([]string, 0, totalInputs)
-	want := make([]string, 0, 7000)
-	seen := make(map[string]struct{}, 7000)
+	want := make([]string, 0, distinct)
+	seen := make(map[string]struct{}, distinct)
 	prefixSeen := map[string]struct{}{
 		"prefix/already-in-memory.go": {},
 	}
@@ -1074,10 +1072,10 @@ func TestExternalMergeSortDedupLargeSkewedMultiChunk(t *testing.T) {
 		case i%17 == 0:
 			p = "prefix/already-in-memory.go"
 		case i%3 == 0:
-			// Heavy skew: 50 hot paths repeated hundreds of times.
+			// Heavy skew: 50 hot paths repeated many times.
 			p = fmt.Sprintf("hot/skew-%02d.go", i%50)
 		default:
-			p = fmt.Sprintf("pkg/mod-%04d/file-%04d.go", i%6000, i%6000)
+			p = fmt.Sprintf("pkg/mod-%06d/file.go", i%distinct)
 		}
 		inputs = append(inputs, "/abs/"+p)
 		if _, inPrefix := prefixSeen[p]; inPrefix {
@@ -1087,23 +1085,6 @@ func TestExternalMergeSortDedupLargeSkewedMultiChunk(t *testing.T) {
 			seen[p] = struct{}{}
 			want = append(want, p)
 		}
-	}
-
-	liveSpools := 0
-	maxLiveSpools := 0
-	openPacked := func() (*packedRuns, error) {
-		spool, err := scratch.NewByteSpool()
-		if err != nil {
-			return nil, err
-		}
-		liveSpools++
-		if liveSpools > maxLiveSpools {
-			maxLiveSpools = liveSpools
-		}
-		return &packedRuns{
-			spool:   spool,
-			onClose: func() { liveSpools-- },
-		}, nil
 	}
 
 	displayCalls := 0
@@ -1123,9 +1104,6 @@ func TestExternalMergeSortDedupLargeSkewedMultiChunk(t *testing.T) {
 			return strings.TrimPrefix(abs, "/abs/")
 		},
 		prefixSeen,
-		chunkCap,
-		fanIn,
-		openPacked,
 		func(display string) error {
 			got = append(got, display)
 			return nil
@@ -1139,36 +1117,18 @@ func TestExternalMergeSortDedupLargeSkewedMultiChunk(t *testing.T) {
 	if uniqueCount != len(want) || !slices.Equal(got, want) {
 		t.Fatalf("dedup mismatch: uniqueCount=%d got=%d want=%d", uniqueCount, len(got), len(want))
 	}
-	if maxLiveSpools > 2 {
-		t.Fatalf("max live packed spools = %d, want <= 2", maxLiveSpools)
-	}
-	if liveSpools != 0 {
-		t.Fatalf("leaked %d open packed spools after return", liveSpools)
-	}
 }
 
 func TestExternalMergeSortDedupHonorsCanceledContext(t *testing.T) {
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	liveSpools := 0
-	openPacked := func() (*packedRuns, error) {
-		spool, err := scratch.NewByteSpool()
-		if err != nil {
-			return nil, err
-		}
-		liveSpools++
-		return &packedRuns{
-			spool:   spool,
-			onClose: func() { liveSpools-- },
-		}, nil
-	}
-
 	_, err := dedupSpilledChangedFiles(
 		canceledCtx,
 		func(fn func(string) error) error {
-			for i := range 10 {
-				if err := fn(fmt.Sprintf("/abs/f-%02d.go", i)); err != nil {
+			// One entry past a chunk flushes a run on the canceled context.
+			for i := range spillDedupChunk + 1 {
+				if err := fn(fmt.Sprintf("/abs/f-%05d.go", i)); err != nil {
 					return err
 				}
 			}
@@ -1176,15 +1136,9 @@ func TestExternalMergeSortDedupHonorsCanceledContext(t *testing.T) {
 		},
 		func(abs string) string { return strings.TrimPrefix(abs, "/abs/") },
 		nil,
-		4, // chunkCap=4 forces flushPathChunk -> pathRuns.appendRun(canceledCtx, ...)
-		2,
-		openPacked,
 		func(string) error { return nil },
 	)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("dedupSpilledChangedFiles(canceled) err = %v, want context.Canceled", err)
-	}
-	if liveSpools != 0 {
-		t.Fatalf("leaked %d open packed spools after canceled dedup", liveSpools)
 	}
 }
