@@ -8,7 +8,7 @@ use windows::Win32::System::WinRT::{
 };
 use windows_future::IAsyncOperation;
 
-use super::{ConfirmationChallenge, PresenceCommandError};
+use super::{ConfirmationChallenge, PresenceCommandError, PresenceDenial};
 
 struct MtaGuard;
 
@@ -61,11 +61,15 @@ pub(super) fn verify_user_presence(
         Ok(result) if result == UserConsentVerificationResult::Verified => {
             Ok("windows_user_presence")
         }
-        Ok(_) => Err(PresenceCommandError::denied(
-            "Windows Hello was canceled or did not succeed.",
-        )),
-        Err(_) => Err(PresenceCommandError::denied(
-            "Windows Hello could not confirm you.",
-        )),
+        Ok(result) if result == UserConsentVerificationResult::Canceled => {
+            Err(PresenceCommandError::denied(PresenceDenial::Canceled))
+        }
+        Ok(result) if result == UserConsentVerificationResult::RetriesExhausted => {
+            Err(PresenceCommandError::denied(PresenceDenial::NotRecognized))
+        }
+        Ok(result) if result == UserConsentVerificationResult::DisabledByPolicy => {
+            Err(PresenceCommandError::denied(PresenceDenial::PolicyRefused))
+        }
+        Ok(_) | Err(_) => Err(PresenceCommandError::denied(PresenceDenial::NotConfirmed)),
     }
 }
