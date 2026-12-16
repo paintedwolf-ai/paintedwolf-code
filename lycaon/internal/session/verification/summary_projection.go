@@ -76,7 +76,7 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 			Assertion:   v.Objective.Predicate.Kind,
 			Selector:    runeclamp.ClampBytes(strings.TrimSpace(screen(v.Objective.Predicate.Selector)), 240),
 			Expected:    runeclamp.ClampBytes(strings.TrimSpace(screen(v.Objective.Predicate.Expected)), 240),
-			Decision:    normalizeDecision(v.Decision.Status),
+			Decision:    v.Decision.Status,
 			Reason:      v.Decision.Reason,
 		}
 	}
@@ -120,6 +120,10 @@ func prioritizeObjectives(rows []progress.Row, currentTurnID, currentRev, curren
 		if row.Verification == nil {
 			continue
 		}
+		if !knownDecision(row.Verification.Decision.Status) {
+			refuseCandidate("objective:"+row.ID, "decision", row.Verification.Decision.Status)
+			continue
+		}
 		objectives = append(objectives, row)
 		objByID[row.ID] = row
 	}
@@ -157,7 +161,7 @@ func selectBoundedAttempts(objectives []progress.Row, candidates []summaryCandid
 		bestIdx := -1
 		for i := len(candidates) - 1; i >= 0; i-- {
 			c := candidates[i]
-			if c.attempt.ObjectiveID != row.ID || c.attempt.RunDisposition != "exact" || c.attempt.ExecutionState != "executed" {
+			if c.attempt.ObjectiveID != row.ID || c.attempt.RunDisposition != api.VerificationRunDispositionExact || c.attempt.ExecutionState != api.VerificationExecutionStateExecuted {
 				continue
 			}
 			if c.attempt.PriorUserIntent {

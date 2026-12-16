@@ -2,12 +2,14 @@ package verification
 
 import (
 	"context"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -64,6 +66,11 @@ func collectSummaryCandidates(in SummaryInput, objectives []progress.Row, objByI
 	return c.candidates
 }
 
+// refuse drops a candidate whose host-written value is outside its vocabulary.
+func refuseCandidate(key string, field string, value any) {
+	slog.Warn("verification summary refused a value outside its vocabulary", "candidate", key, "field", field, "value", value)
+}
+
 func (c *candidateCollector) applyFreshness(att *api.CompletionReportVerificationAttempt, checkID string) {
 	if c.in.Freshness == nil || checkID == "" || att.SourceMatch != string(SourceCurrent) {
 		return
@@ -106,13 +113,17 @@ func (c *candidateCollector) addSettlements() {
 		}
 		prior := (!c.in.IntentBoundary.IsZero() && !s.SettledAt.IsZero() && s.SettledAt.Before(c.in.IntentBoundary)) ||
 			(c.in.CurrentTurnID != "" && s.TurnID != "" && s.TurnID != c.in.CurrentTurnID)
-		execState := normalizeExecutionState(s.ExecutionState)
-		observedVerdict := ""
-		if execState == "executed" || execState == "unknown" {
-			observedVerdict = normalizeObservedVerdict(s.ObservedVerdict)
+		if field, value, ok := settlementVocabulary(s); !ok {
+			refuseCandidate(key, field, value)
+			continue
+		}
+		execState := s.ExecutionState
+		var observedVerdict api.VerificationObservedVerdict
+		if execState == api.VerificationExecutionStateExecuted || execState == api.VerificationExecutionStateUnknown {
+			observedVerdict = s.ObservedVerdict
 		}
 		var exitCode *int
-		if execState == "executed" && s.ExitCode != nil {
+		if execState == api.VerificationExecutionStateExecuted && s.ExitCode != nil {
 			v := *s.ExitCode
 			exitCode = &v
 		}
@@ -121,7 +132,7 @@ func (c *candidateCollector) addSettlements() {
 			v := *s.AssertionSatisfied
 			assertionSatisfied = &v
 		}
-		disp := normalizeRunDisposition(s.RunDisposition)
+		disp := s.RunDisposition
 		att := api.CompletionReportVerificationAttempt{
 			CheckRef:           checkRef,
 			ToolCallID:         strings.TrimSpace(s.ToolCallID),
@@ -129,7 +140,7 @@ func (c *candidateCollector) addSettlements() {
 			ObjectiveID:        s.ObjectiveID,
 			Subject:            subject,
 			ObservedVersion:    s.SourceRevision,
-			ObjectiveDecision:  normalizeOptionalDecision(s.ObjectiveDecision),
+			ObjectiveDecision:  s.ObjectiveDecision,
 			RunDisposition:     disp,
 			ExecutionState:     execState,
 			ObservedVerdict:    observedVerdict,
@@ -181,7 +192,11 @@ func (c *candidateCollector) addRunningBindings() {
 		subject := runeclamp.ClampBytes(strings.TrimSpace(c.screen(b.Objective.Artifact.Identity)), 240)
 		prior := (!c.in.IntentBoundary.IsZero() && !b.AdmittedAt.IsZero() && b.AdmittedAt.Before(c.in.IntentBoundary)) ||
 			(c.in.CurrentTurnID != "" && b.Objective.TurnID != "" && b.Objective.TurnID != c.in.CurrentTurnID)
-		disp := normalizeRunDisposition(b.RunDisposition)
+		if !knownRunDisposition(b.RunDisposition) {
+			refuseCandidate(key, "run_disposition", b.RunDisposition)
+			continue
+		}
+		disp := b.RunDisposition
 		c.candidates = append(c.candidates, summaryCandidate{
 			key:       key,
 			timestamp: b.AdmittedAt,
@@ -193,8 +208,7 @@ func (c *candidateCollector) addRunningBindings() {
 				Subject:         subject,
 				ObservedVersion: b.Objective.Artifact.Version,
 				RunDisposition:  disp,
-				ExecutionState:  "running",
-				ObservedVerdict: "",
+				ExecutionState:  api.VerificationExecutionStateRunning,
 				SourceMatch:     string(sourceMatch(b.Objective.Artifact.Version, b.Objective.Artifact.Identity, c.in.CurrentRevision, c.in.CurrentRootDigest)),
 				Coverage:        coverageForDisposition(disp),
 				PriorUserIntent: prior,
@@ -223,18 +237,22 @@ func (c *candidateCollector) addProgressHistory(objectives []progress.Row) {
 			if rid != "" {
 				c.seenReceiptIDs[rid] = true
 			}
+			if !knownDecision(h.Decision.Status) {
+				refuseCandidate(key, "objective_decision", h.Decision.Status)
+				continue
+			}
 			prior := c.in.CurrentTurnID != "" && v.Objective.TurnID != "" && v.Objective.TurnID != c.in.CurrentTurnID
-			execState := "executed"
+			execState := api.VerificationExecutionStateExecuted
 			observedVerdict := verdictFromDecision(h.Decision.Status)
 			if !h.Observation.Executed && h.Observation.RefusalCode != "" {
-				execState = "unstarted"
+				execState = api.VerificationExecutionStateUnstarted
 				observedVerdict = ""
 			} else if !h.Observation.Executed {
-				execState = "unknown"
+				execState = api.VerificationExecutionStateUnknown
 			}
-			satisfied := h.Decision.Status == "verified"
+			satisfied := h.Decision.Status == api.VerificationDecisionVerified
 			var assertionPtr *bool
-			if execState == "executed" {
+			if execState == api.VerificationExecutionStateExecuted {
 				assertionPtr = &satisfied
 			}
 			subject := runeclamp.ClampBytes(strings.TrimSpace(c.screen(v.Objective.Artifact.Identity)), 240)
@@ -266,13 +284,13 @@ func (c *candidateCollector) addProgressHistory(objectives []progress.Row) {
 					ObjectiveID:        row.ID,
 					Subject:            subject,
 					ObservedVersion:    v.Objective.Artifact.Version,
-					ObjectiveDecision:  normalizeOptionalDecision(h.Decision.Status),
-					RunDisposition:     "exact",
+					ObjectiveDecision:  h.Decision.Status,
+					RunDisposition:     api.VerificationRunDispositionExact,
 					ExecutionState:     execState,
 					ObservedVerdict:    observedVerdict,
 					AssertionSatisfied: assertionPtr,
 					SourceMatch:        match,
-					Coverage:           "declared_objective",
+					Coverage:           coverageForDisposition(api.VerificationRunDispositionExact),
 					PriorUserIntent:    prior,
 					RefusalCode:        strings.TrimSpace(h.Observation.RefusalCode),
 				},
@@ -313,11 +331,16 @@ func (c *candidateCollector) addEvidenceRecords() {
 		rev, _ := record.Artifacts["source_revision"].(string)
 		rootDigest, _ := record.Artifacts["source_root_digest"].(string)
 		intentID, _ := record.Artifacts["user_intent_id"].(string)
-		disp := "observation"
+		verdict := api.VerificationObservedVerdict(record.GateVerdict)
+		if verdict != "" && !knownObservedVerdict(verdict) {
+			refuseCandidate(key, "observed_verdict", record.GateVerdict)
+			continue
+		}
+		disp := api.VerificationRunDispositionObservation
 		if strings.TrimSpace(c.in.ConfiguredVerifyCommand) != "" &&
 			commandsurface.SameCommandLine(cmd, c.in.ConfiguredVerifyCommand) &&
 			(strings.TrimSpace(cwd) == "" || strings.TrimSpace(cwd) == ".") {
-			disp = "configured_project_check"
+			disp = api.VerificationRunDispositionConfiguredProjectCheck
 		}
 		prior := (!c.in.IntentBoundary.IsZero() && record.GateAt().Before(c.in.IntentBoundary)) ||
 			(c.in.CurrentTurnID != "" && intentID != "" && intentID != c.in.CurrentTurnID)
@@ -349,8 +372,8 @@ func (c *candidateCollector) addEvidenceRecords() {
 			DisplayName:     display,
 			ObservedVersion: rev,
 			RunDisposition:  disp,
-			ExecutionState:  "executed",
-			ObservedVerdict: normalizeObservedVerdict(record.GateVerdict),
+			ExecutionState:  api.VerificationExecutionStateExecuted,
+			ObservedVerdict: verdict,
 			ExitCode:        exitCode,
 			SourceMatch:     string(sourceMatch(rev, rootDigest, c.in.CurrentRevision, c.in.CurrentRootDigest)),
 			Coverage:        coverageForDisposition(disp),
@@ -371,98 +394,27 @@ func effectiveObjectivePriority(v *progress.VerificationRecord, currentRev, curr
 		return 1
 	}
 	status := v.Decision.Status
-	if status == "verified" && v.Objective.Artifact.Kind == "source_tree" {
+	if status == api.VerificationDecisionVerified && v.Objective.Artifact.Kind == "source_tree" {
 		if sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity, currentRev, currentRoot) != SourceCurrent {
-			return objectivePriority("unverified")
+			return objectivePriority(api.VerificationDecisionUnverified)
 		}
 	}
 	return objectivePriority(status)
 }
 
-func objectivePriority(status string) int {
-	switch status {
-	case "failed":
-		return 0
-	case "unverified":
-		return 1
-	case "verified":
-		return 2
-	case "skipped":
-		return 3
-	default:
-		return 1
+// settlementVocabulary reports the first settlement field outside its vocabulary.
+func settlementVocabulary(s invocation.VerificationSettlement) (string, any, bool) {
+	switch {
+	case !knownRunDisposition(s.RunDisposition):
+		return "run_disposition", s.RunDisposition, false
+	case !knownExecutionState(s.ExecutionState):
+		return "execution_state", s.ExecutionState, false
+	case s.ObservedVerdict != "" && !knownObservedVerdict(s.ObservedVerdict):
+		return "observed_verdict", s.ObservedVerdict, false
+	case s.ObjectiveDecision != "" && !knownDecision(s.ObjectiveDecision):
+		return "objective_decision", s.ObjectiveDecision, false
 	}
-}
-
-func normalizeDecision(status string) string {
-	switch status {
-	case "verified", "failed", "unverified", "skipped":
-		return status
-	default:
-		return "unverified"
-	}
-}
-
-func normalizeOptionalDecision(status string) string {
-	switch status {
-	case "verified", "failed", "unverified", "skipped":
-		return status
-	default:
-		return ""
-	}
-}
-
-func normalizeExecutionState(state string) string {
-	switch state {
-	case "unstarted", "running", "executed", "unknown":
-		return state
-	default:
-		return "unknown"
-	}
-}
-
-func normalizeObservedVerdict(verdict string) string {
-	switch verdict {
-	case "passed", "failed", "unverifiable", "skipped":
-		return verdict
-	default:
-		return ""
-	}
-}
-
-func normalizeRunDisposition(disp string) string {
-	switch disp {
-	case "exact", "related", "configured_project_check", "observation":
-		return disp
-	default:
-		return "observation"
-	}
-}
-
-func coverageForDisposition(disp string) string {
-	switch disp {
-	case "exact":
-		return "declared_objective"
-	case "related":
-		return "related_attempt"
-	case "configured_project_check":
-		return "project_check"
-	default:
-		return "undeclared"
-	}
-}
-
-func verdictFromDecision(status string) string {
-	switch status {
-	case "verified":
-		return "passed"
-	case "failed":
-		return "failed"
-	case "skipped":
-		return "skipped"
-	default:
-		return "unverifiable"
-	}
+	return "", nil, true
 }
 
 func screenedDetailRef(ref string, screen func(string) string) string {

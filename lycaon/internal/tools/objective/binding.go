@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ResolvedObjective is a host-validated progress verification objective bound
@@ -166,11 +167,11 @@ func Resolve(
 // "exact" only when its source matches the declared checker for a source_tree
 // objective. Any variant, subset, or wrapper is "related" and can never certify
 // the objective.
-func ClassifyRunDisposition(o progress.VerificationObjective, source string) string {
+func ClassifyRunDisposition(o progress.VerificationObjective, source string) api.VerificationRunDisposition {
 	if o.Artifact.Kind == "source_tree" && o.Predicate.Checker != "" && textfile.StringSHA256(source) == o.Predicate.Checker {
-		return "exact"
+		return api.VerificationRunDispositionExact
 	}
-	return "related"
+	return api.VerificationRunDispositionRelated
 }
 
 // GoSuiteObservation parses go test -json output for the declared package or
