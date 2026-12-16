@@ -163,11 +163,10 @@ func checkRefTrace(t *testing.T, name string, kind Kind, delivery string, replay
 	}
 	for step, next := range contents {
 		op := fsnotify.Write
-		switch {
-		case next == "":
+		if next == "" {
 			op = fsnotify.Remove
 			testutil.FailErr(t, "remove ref", os.Remove(path))
-		default:
+		} else {
 			if len(previous) == 0 {
 				op = fsnotify.Create
 			}
