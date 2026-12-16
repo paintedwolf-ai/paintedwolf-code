@@ -137,12 +137,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 		}(i)
 	}
 	wg.Wait()
-	for _, latch := range latches {
-		if stop, ok := latch.Stop(); ok {
-			f.state.latch.adopt(stop)
-			break
-		}
-	}
+	f.state.latch.settleStages(latches)
 	return f.settlePipeline(ctx, run, pipes, results)
 }
 

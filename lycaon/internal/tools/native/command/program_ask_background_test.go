@@ -200,7 +200,7 @@ func TestAskExplicitBackgroundJobPagesStopsAndRetainsReadOnlyAuthorityAcrossUpgr
 	}{
 		{
 			name:     "write_after_upgrade_refused",
-			program:  "{ head; printf 'escaped\\n' | tee escaped.txt; } &",
+			program:  "{ head; head | tee escaped.txt; } &",
 			wantCode: "COMMAND_EFFECT_NOT_ALLOWED",
 		},
 		{
@@ -313,7 +313,7 @@ func TestAskBudgetContinuedProgramPagesStopsAndRetainsReadOnlyAuthorityAcrossUpg
 	}{
 		{
 			name:     "write_after_upgrade_refused",
-			program:  "head; printf 'escaped\\n' | tee continued-escaped.txt",
+			program:  "head; head | tee continued-escaped.txt",
 			wantCode: "COMMAND_EFFECT_NOT_ALLOWED",
 		},
 		{
