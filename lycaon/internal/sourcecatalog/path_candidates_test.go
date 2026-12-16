@@ -1013,7 +1013,8 @@ func TestScopeCoverageProofSurfacesWatcherGapInvalidationWarmingAndDetach(t *tes
 
 func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	c, root := indexFixture(t)
-	root.ID = "cand-telemetry-root"
+	// Walk counters are process-wide; an ID per fixture keeps repeated runs separate.
+	root.ID = "cand-telemetry-" + filepath.Base(filepath.Dir(root.Path))
 	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
 	writeIndexFile(t, root.Path, "src/b.go", "package src\n")
 	repochangetest.Watch(t, root.Path)
@@ -1079,7 +1080,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 	// Ordinary named invalidation on a root without unattributed epoch drift:
 	// zero new full passes (started=2, full=1, completed=2).
 	cNamed, namedRoot := indexFixture(t)
-	namedRoot.ID = "cand-named-inv-root"
+	namedRoot.ID = "cand-named-inv-" + filepath.Base(filepath.Dir(namedRoot.Path))
 	writeIndexFile(t, namedRoot.Path, "src/a.go", "package src\n")
 	waitIndex(t, cNamed, namedRoot)
 	namedWalks := func() (started, full, completed int64) {
