@@ -544,7 +544,7 @@ func TestTwoRowAllocationAdvancesEveryTwoRowAppend(t *testing.T) {
 }
 
 // TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices ensures
-// that the omission-notice return branch of loadViewHistoryFromSnapshot preserves
+// that the omission-notice return branch of projectViewTail preserves
 // tailAdvanced || workAdvanced for both held cutoffs and real cutoff advances.
 func TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices(t *testing.T) {
 	ctx := context.Background()
@@ -570,6 +570,10 @@ func TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices(t *t
 			Truncated: true,
 		}
 	}
+	viewTail := func(snap store.HistorySnapshot) ([]api.Message, bool, error) {
+		rows, advanced, _, err := projectViewTail(ctx, &svc.cutoffs, svc.cutoffKey(ctx, sess, cfg, snap.View), svc.recallAvailable, sess, snap, cfg)
+		return rows, advanced, err
+	}
 	hasNotice := func(rows []api.Message) bool {
 		for _, r := range rows {
 			if messageview.IsHistoryCoverageNotice(r) {
@@ -580,15 +584,15 @@ func TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices(t *t
 	}
 
 	// Establish initial truncated view with omission notice (ords 11..20 omitted).
-	rows0, _, err := loadViewHistoryFromSnapshot(ctx, svc, sess, makeSnap(60), cfg, false)
-	testutil.FailErr(t, "initial loadViewHistoryFromSnapshot", err)
+	rows0, _, err := viewTail(makeSnap(60))
+	testutil.FailErr(t, "initial projectViewTail", err)
 	if !hasNotice(rows0) {
 		t.Fatal("initial truncated snapshot expected at least one omission notice")
 	}
 
 	// Held cutoff: appending one small exchange keeps the established cutoff.
-	rowsHeld, heldAdv, err := loadViewHistoryFromSnapshot(ctx, svc, sess, makeSnap(62), cfg, false)
-	testutil.FailErr(t, "held loadViewHistoryFromSnapshot", err)
+	rowsHeld, heldAdv, err := viewTail(makeSnap(62))
+	testutil.FailErr(t, "held projectViewTail", err)
 	if !hasNotice(rowsHeld) {
 		t.Fatal("held truncated snapshot expected at least one omission notice")
 	}
@@ -600,8 +604,8 @@ func TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices(t *t
 	// must advance the cutoff AND preserve advanced=true through the notice branch.
 	sawAdvanceWithNotice := false
 	for endOrd := int64(64); endOrd <= 300; endOrd += 16 {
-		rows, adv, err := loadViewHistoryFromSnapshot(ctx, svc, sess, makeSnap(endOrd), cfg, false)
-		testutil.FailErr(t, fmt.Sprintf("advance loadViewHistoryFromSnapshot(%d)", endOrd), err)
+		rows, adv, err := viewTail(makeSnap(endOrd))
+		testutil.FailErr(t, fmt.Sprintf("advance projectViewTail(%d)", endOrd), err)
 		if !hasNotice(rows) {
 			t.Fatalf("endOrd=%d expected at least one omission notice", endOrd)
 		}
@@ -611,6 +615,6 @@ func TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices(t *t
 		}
 	}
 	if !sawAdvanceWithNotice {
-		t.Fatal("expected notice-producing loadViewHistoryFromSnapshot to report advanced=true on real cutoff advance")
+		t.Fatal("expected notice-producing projectViewTail to report advanced=true on real cutoff advance")
 	}
 }
