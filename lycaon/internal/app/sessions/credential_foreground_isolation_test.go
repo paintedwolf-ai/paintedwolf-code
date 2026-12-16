@@ -928,6 +928,8 @@ func TestCredentialStallDeadlinePreventsDispatchOnDelayedSuccess(t *testing.T) {
 	defer hold.releaseOnce()
 	var returnNilOnCancel atomic.Bool
 	returnNilOnCancel.Store(true)
+	canceled := make(chan struct{})
+	canceledOnce := sync.OnceFunc(func() { close(canceled) })
 
 	deps := promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
@@ -938,7 +940,11 @@ func TestCredentialStallDeadlinePreventsDispatchOnDelayedSuccess(t *testing.T) {
 			},
 			BuildMessages: func(ctx context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				if returnNilOnCancel.Load() {
-					// Simulate a dependency that ignores ctx.Done and returns nil after the stall deadline.
+					// A dependency that ignores cancellation and returns nil once released.
+					go func() {
+						<-ctx.Done()
+						canceledOnce()
+					}()
 					_ = hold.block(context.Background())
 				}
 				return h, nil
@@ -982,6 +988,7 @@ func TestCredentialStallDeadlinePreventsDispatchOnDelayedSuccess(t *testing.T) {
 	// The monitor cancels at its deadline; BuildMessages then returns nil
 	// (delayed success) and the turn must still not dispatch.
 	fakeClock.Advance(60 * time.Second)
+	testutil.AwaitClosed(t, "preparation canceled at the deadline", canceled)
 	hold.releaseOnce()
 	err := testutil.Receive(t, "turn returned after the stall deadline", turnDone)
 	if _, ok := observability.AsLocalPreparationStalled(err); !ok {

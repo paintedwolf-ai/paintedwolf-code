@@ -159,13 +159,17 @@ func TestPrepNoProgressCancelPreventsLateTransport(t *testing.T) {
 		t.Run(phase, func(t *testing.T) {
 			clock := newPrepClock()
 			entered := make(chan struct{})
+			canceled := make(chan struct{})
 			release := make(chan struct{})
 			releaseOnce := sync.OnceFunc(func() { close(release) })
 			defer releaseOnce()
+			// The dependency sees the cancellation but returns only when released.
 			hold := func(ctx context.Context, p observability.PrepPhase) {
 				_, span := observability.BeginBlockingPhase(ctx, p, observability.PhaseOwner{JobSeq: 9, JoinedJob: "held-job"}, nil)
 				defer span.End(nil)
 				close(entered)
+				<-ctx.Done()
+				close(canceled)
 				<-release
 			}
 
@@ -193,6 +197,7 @@ func TestPrepNoProgressCancelPreventsLateTransport(t *testing.T) {
 			clock.Advance(observability.PrepStallThreshold)
 			clock.AwaitTimers(t, observability.PrepNoProgressCancelTimeout-observability.PrepStallThreshold, 1)
 			clock.Advance(observability.PrepNoProgressCancelTimeout - observability.PrepStallThreshold)
+			testutil.AwaitClosed(t, phase+" dependency canceled", canceled)
 			releaseOnce()
 			err := awaitTurn(t, done)
 			if stalled, ok := observability.AsLocalPreparationStalled(err); !ok || stalled.Owner.JobSeq != 9 {
