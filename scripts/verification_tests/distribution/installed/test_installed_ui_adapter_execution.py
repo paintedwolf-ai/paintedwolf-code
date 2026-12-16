@@ -500,7 +500,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
 
     def test_provider_form_failure_retains_only_fixed_route_controls(self):
         ui = Mock(spec=ui_adapter.DesktopUI)
-        ui.app = SimpleNamespace(observations={})
+        ui.app = SimpleNamespace(observations={'provider_route_refusals': ['ambiguous-provider-detail-back']})
         missing = CaseUnavailable('normal-native-control-observation-deadline')
         missing.observations = {'desktop_control': {'inventory_complete': False}}
         ui.click.side_effect = missing
@@ -512,6 +512,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
         self.assertEqual(caught.exception.observations['desktop_control'], {
             'inventory_complete': False, 'onboarding_actions': ['Skip'],
             'settings_navigation': ['Settings'], 'visible_route_controls': ['Files'], 'route_states': [],
+            'route_refusals': ['ambiguous-provider-detail-back'],
         })
 
     def test_single_pass_desktop_ui_onboarding_and_settings_navigation(self):
