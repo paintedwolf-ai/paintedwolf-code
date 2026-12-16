@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/denvocabtest"
 )
 
-// Resolve policy families through the stock catalog just as the generator does.
+// Resolve wire declarations just as the generator does.
 // The bundled document must carry the complete ordered projection.
 func TestBundleCoversAllWireDeclarations(t *testing.T) {
 	t.Parallel()
