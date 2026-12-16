@@ -34,6 +34,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	ts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
 type databaseRegistry struct{ workspace.Inventory }
@@ -283,14 +284,22 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				}
 				var output bytes.Buffer
 				var result shell.Result
-				var sqlErr, tagErr error
+				var sqlErr, tagErr, structureErr, peerErr error
 				var structure repomap.FileTagOutcome
+				goEntry := grammars.DetectLanguageByName("go")
+				// Scoped navigation borrowers: the non-retaining readers that share a parse.
+				borrowTags := func(ctx context.Context, out *repomap.FileTagOutcome) error {
+					return repomap.BorrowFacts(ctx, *goEntry, src, repomap.NavigationFacts, func(_ *ts.Tree, facts repomap.TreeFacts) error {
+						*out = facts.FileTags("sample.go", goEntry.Name, src)
+						return nil
+					})
+				}
 				var defs []repomap.DefinitionSpan
 				jobs := map[string]func(){
 					"sql": func() {
 						result, sqlErr = shell.Run(ctx, shell.Invocation{Args: []string{filepath.Join(dir, entry.Name), "SELECT name FROM definitions WHERE name='Run'"}, Stdout: &output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: "one"})
 					},
-					"structure": func() { structure = repomap.TagsFromBytes(structureContext, "sample.go", src) },
+					"structure": func() { structureErr = borrowTags(structureContext, &structure) },
 					"tags":      func() { defs, _, _, tagErr = repomap.DefinitionSpans(tagContext, "go", "sample.go", src) },
 				}
 				go jobs[leader]()
@@ -303,12 +312,14 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				synctest.Wait()
 				joined := parses.Load()
 				var peer repomap.FileTagOutcome
-				go func() { peer = repomap.TagsFromBytes(peerContext, "sample.go", src) }()
+				go func() { peerErr = borrowTags(peerContext, &peer) }()
 				synctest.Wait()
 				close(release)
 				synctest.Wait()
 				testutil.FailErr(t, "sql", sqlErr)
 				testutil.FailErr(t, "tags", tagErr)
+				testutil.FailErr(t, "structure", structureErr)
+				testutil.FailErr(t, "peer", peerErr)
 				if result.Status != 0 || output.String() != "Run\n" || first != 1 || joined != 1 || parses.Load() != 2 || parser.ParseCount() != 2 || len(peer.Calls) != 1 || len(defs) != 1 || defs[0].Name != "Run" ||
 					len(structure.Calls) != 1 || structure.Calls[0].Name != "next" || len(structure.Units) == 0 || len(structure.Callables) == 0 {
 					t.Fatalf("parses=%d then %d then %d (adapter %d), SQL %d %q defs=%v facts=%+v", first, joined, parses.Load(), parser.ParseCount(), result.Status, &output, defs, structure)

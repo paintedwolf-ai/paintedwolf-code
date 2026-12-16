@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/repomap"
@@ -36,7 +37,12 @@ func TestDeclarationReadersDoNotSatisfySQL(t *testing.T) {
 			for _, path := range paths {
 				src := []byte(w[path])
 				fileoutline.AnalyzeText(t.Context(), path, src)
-				if tags := repomap.TagsFromBytes(t.Context(), path, src); len(tags.Definitions) > 0 {
+				detected := filekind.Detect(t.Context(), filekind.DetectReq{Filename: path, HeadSample: src, Mode: filekind.DepthDeep})
+				tags, tree := repomap.TagsFromBytesWithGrammar(t.Context(), path, src, detected.Grammar, repomap.NavigationFacts)
+				if tree != nil {
+					tree.Release()
+				}
+				if len(tags.Definitions) > 0 {
 					o.declaredReader++
 				}
 				_, _, _, _ = repomap.DefinitionSpans(t.Context(), "", path, src)

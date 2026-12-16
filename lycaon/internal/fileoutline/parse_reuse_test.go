@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/fileoutline"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
@@ -176,7 +177,11 @@ func TestAnalyzeTextParseReuseAndParity(t *testing.T) {
 			}
 
 			// Verify exact parity with independent un-reused repomap + syntaxhealth calls.
-			refTags := repomap.TagsFromBytes(t.Context(), tc.filename, src)
+			detected := filekind.Detect(t.Context(), filekind.DetectReq{Filename: tc.filename, HeadSample: src, Mode: filekind.DepthDeep})
+			refTags, refTree := repomap.TagsFromBytesWithGrammar(t.Context(), tc.filename, src, detected.Grammar, repomap.NavigationFacts)
+			if refTree != nil {
+				refTree.Release()
+			}
 			if got.Language != refTags.Language {
 				t.Fatalf("Language = %q, ref = %q", got.Language, refTags.Language)
 			}
