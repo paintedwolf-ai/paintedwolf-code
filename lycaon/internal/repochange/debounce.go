@@ -211,12 +211,16 @@ func (d *debouncer) NotifyWorktree(ctx context.Context, dir string, paths []stri
 	d.NotifyWorktreeChanges(ctx, dir, changes, source)
 }
 
+// RetiredWatcherRefusal is the reason attribute logged when a worktree change
+// arrives after the watcher lifetime retired.
+const RetiredWatcherRefusal = "watcher_lifetime_retired"
+
 // refuseAfterRetirement reports the first change posted after the watcher
 // lifetime retired. Retirement seals admission: a producer still posting is
 // released after its dependency, which the resource order should prevent.
 func refuseAfterRetirement(ctx context.Context, projectDir string) {
 	slog.WarnContext(ctx, "worktree change refused after watcher retirement",
-		"root", projectDir, "reason", "watcher_lifetime_retired")
+		"root", projectDir, "reason", RetiredWatcherRefusal)
 }
 
 // NotifyWorktreeChanges schedules a coalesced WorktreeChanged with structured path facts.
