@@ -32,13 +32,23 @@ func PhysicalTarget(field commandprogram.Field, write bool) commandprogram.PathT
 	return commandprogram.PathTarget{Path: field.Value, Write: write, Unresolved: MissingDatabaseNamespace(field)}
 }
 
-// AddFileTarget leaves empty and standard stream operands out of device
+// AddFileTarget leaves operands that name no device path out of device
 // review. An unresolved path must still be rejected before any approval.
 func AddFileTarget(targets *[]commandprogram.PathTarget, field commandprogram.Field, write bool) {
 	target := PhysicalTarget(field, write)
-	if target.Unresolved || target.Path != "" && target.Path != "-" {
+	if target.Unresolved || DeviceOperand(field, write) {
 		*targets = append(*targets, target)
 	}
+}
+
+// DeviceOperand excludes empty and standard stream operands, and a <(list)
+// stream its owner only reads: the evaluator holds that descriptor and admits
+// each command inside the list on its own. Writes and >(list) stay reviewed.
+func DeviceOperand(field commandprogram.Field, write bool) bool {
+	if field.Value == "" || field.Value == "-" {
+		return false
+	}
+	return write || !field.ProcessSubstitution().IsInput()
 }
 
 func RequireDevicePath(paths *ProgramPaths, target commandprogram.PathTarget) error {
