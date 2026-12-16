@@ -86,9 +86,9 @@ func TestCoordinatorTrimmedCatalogRootsAreProviderSafe(t *testing.T) {
 		}
 	}
 
-	// Retired code_rewrite is absent from the shipped schema catalog.
-	if _, has := catalogRoots["code_rewrite"]; has {
-		t.Fatalf("retired code_rewrite must not appear in catalog roots: %v", catalogRoots["code_rewrite"])
+	// code_rewrite retains its catalog-level root union.
+	if !contractcheck.ContainsString(catalogRoots["code_rewrite"], "anyOf") {
+		t.Fatalf("catalog code_rewrite must keep root anyOf (path|paths XOR); got %v", catalogRoots["code_rewrite"])
 	}
 
 	command, ok := cfg.ToolMeta("command")

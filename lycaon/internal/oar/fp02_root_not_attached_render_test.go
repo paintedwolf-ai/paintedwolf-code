@@ -37,7 +37,7 @@ func TestFP02RootNotAttachedPolicyBranchesOnAddressInCommand(t *testing.T) {
 		return res.Decision
 	}
 
-	fieldDec := eval("code_rewrite", map[string]any{
+	fieldDec := eval("summarize", map[string]any{
 		"rejection_code":            "ROOT_NOT_ATTACHED",
 		"path":                      "@web/src/main.go",
 		"root_label":                "web",

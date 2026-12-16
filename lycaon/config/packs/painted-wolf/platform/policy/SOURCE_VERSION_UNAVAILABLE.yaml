@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - recall
+    - source_history
     - restore_version
 requires_facts: [paintedwolf.detail, paintedwolf.rejection_code, paintedwolf.side, paintedwolf.state]
 when: paintedwolf.rejection_code == "SOURCE_VERSION_UNAVAILABLE"
@@ -22,11 +22,11 @@ x-paintedwolf-scenarios:
     vars:
       detail: exact content for this version is unavailable
       profile: implement
-      tool: recall
+      tool: source_history
   - id: diff_side
     vars:
       detail: version v1 has no text to diff
       side: base
       state: binary
       profile: implement
-      tool: recall
+      tool: source_history

@@ -10,11 +10,13 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/structrewrite"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
@@ -64,6 +66,14 @@ func TestCleanCandidateDoesNotRequireParsingExhaustedOriginal(t *testing.T) {
 	change := syntaxhealth.Evaluate(context.Background(), "script.sh", []byte(original), true, []byte("echo repaired\n"))
 	if change.Transition != syntaxhealth.TransitionAllowed || change.Before != nil || change.After.Status != syntaxhealth.StatusClean {
 		t.Fatalf("clean candidate required an original parse: %+v", change)
+	}
+}
+
+func TestPatternParserFailureIsNotBadPattern(t *testing.T) {
+	failure := &tsparse.Failure{Reason: "canceled", Language: "swift", TimeoutMS: 5000, SourceBytes: 30}
+	reject := sourceview.ParseReject("Level.swift", "source", &structrewrite.PatternError{Cause: failure})
+	if reject == nil || reject.Code != "SOURCE_PARSE_INCOMPLETE" || reject.Data["parse_phase"] != "pattern" {
+		t.Fatalf("lost pattern parser failure: %+v", reject)
 	}
 }
 

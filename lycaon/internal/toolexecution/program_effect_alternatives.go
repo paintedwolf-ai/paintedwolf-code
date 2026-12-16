@@ -246,6 +246,12 @@ func candidateReadOnlyForm(bound toolcontract.BoundOperation, effect NativeEffec
 		}
 		return stripped, "preview_query"
 
+	case "code-rewrite":
+		if boundMode != "mutation" || len(stageArgv) < 2 || slices.Contains(stageArgv, "--dry-run") {
+			return nil, ""
+		}
+		return append(slices.Clone(stageArgv), "--dry-run"), "dry_run_preview"
+
 	case "patch":
 		if boundMode != "mutation" || len(stageArgv) < 2 || slices.Contains(stageArgv, "--dry-run") {
 			return nil, ""
@@ -281,6 +287,18 @@ func candidateReadOnlyForm(bound toolcontract.BoundOperation, effect NativeEffec
 		}
 		args = append(args, effect.Argv.Operands...)
 		return args, "list_delete_targets"
+
+	case "edit", "replace-lines", "jq-edit":
+		path := extractSingleTargetPath(effect)
+		if path == "" {
+			return nil, ""
+		}
+		args := []string{"cat", "-n"}
+		if strings.HasPrefix(path, "-") {
+			args = append(args, "--")
+		}
+		args = append(args, path)
+		return args, "inspect_target"
 	}
 	return nil, ""
 }
@@ -376,4 +394,18 @@ func insertAfterCommandPrefix(command string, argv []string, flag string) []stri
 	out = append(out, flag)
 	out = append(out, argv[idx:]...)
 	return out
+}
+
+func extractSingleTargetPath(effect NativeEffect) string {
+	if effect.Argv != nil {
+		for _, opt := range effect.Argv.Options {
+			if opt.Option == "--path" && len(opt.Values) == 1 && opt.Values[0] != "" {
+				return opt.Values[0]
+			}
+		}
+	}
+	if path, ok := effect.Arguments["path"].(string); ok && path != "" {
+		return path
+	}
+	return ""
 }

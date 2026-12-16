@@ -1297,6 +1297,471 @@
       ]
     },
     {
+      "name": "edit",
+      "aliases": [],
+      "family": "mutation",
+      "owner": "filesystem",
+      "argv": "edit --path PATH --old-string TEXT --new-string TEXT [--replace-all] [--syntax-override-reason TEXT]",
+      "forms": [
+        {
+          "spellings": [
+            "--path"
+          ],
+          "arity": 1,
+          "value_role": "path",
+          "fixture_id": "edit-option-path",
+          "consumption": "fixed",
+          "sample_values": [
+            "./input"
+          ]
+        },
+        {
+          "spellings": [
+            "--old-string"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "edit-option-oldstring",
+          "consumption": "fixed",
+          "sample_values": [
+            "alpha"
+          ]
+        },
+        {
+          "spellings": [
+            "--new-string"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "edit-option-newstring",
+          "consumption": "fixed",
+          "sample_values": [
+            "alpha"
+          ]
+        },
+        {
+          "spellings": [
+            "--replace-all"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "edit-option-replaceall",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--syntax-override-reason"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "edit-option-syntax-override-reason",
+          "consumption": "fixed",
+          "sample_values": [
+            "intentional intermediate state"
+          ]
+        }
+      ],
+      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. edit --path PATH --old-string TEXT --new-string TEXT [--replace-all]",
+      "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
+      "statuses": {
+        "0": "complete result",
+        "1": "ordinary command failure",
+        "2": "usage or utility error"
+      },
+      "effects": [
+        {
+          "mode": "mutation",
+          "requires": [
+            "read",
+            "write",
+            "review",
+            "revision",
+            "recovery"
+          ]
+        }
+      ],
+      "platform_capabilities": [
+        "macos",
+        "linux",
+        "windows-contract-pending-native-qualification"
+      ],
+      "limits": [
+        "argv_bytes",
+        "argument_bytes",
+        "stream_bytes",
+        "statement_visits",
+        "child_executions"
+      ],
+      "example": {
+        "program": "edit --path ./input --old-string alpha --new-string beta",
+        "stdout": "",
+        "status": 0,
+        "kind": "documented-output-example; setup defined by fixture corpus; metadata/job identities synthetic",
+        "setup": {
+          "input": "alpha\nbeta",
+          "empty": "",
+          "same-a": "same\n",
+          "same-b": "same\n",
+          "script.sh": "printf 'alpha\\n'\n",
+          "settings.json": "{\"enabled\":false}\n",
+          "main.go": "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"a\") }\n",
+          "link": {
+            "symlink": "input"
+          },
+          "empty-dir": {
+            "directory": true
+          }
+        }
+      },
+      "notes": "Same typed native operation as retained loadable structured domain tool; no recursive JSON call. Domain output is explicit structured text, never substituted for ordinary cat/grep output. Command mutation uses execution pins; conversational tool retains delivered-read anchoring.",
+      "reuse": {
+        "implementation": "lycaon/internal/tools/native/mutation/source_edits.go",
+        "tests": [
+          "lycaon/internal/tools/native/edit_health_test.go"
+        ],
+        "extension": "Reuse typed native operation; add complete CLI presentation/operand semantics. Pure new forms use host-controlled standard-library primitives; no copied native algorithm.",
+        "evidence_kind": "existing operation and adjacent regression references; not new-command qualification"
+      },
+      "unsupported": {
+        "code": "COMMAND_OPTION_UNSUPPORTED",
+        "fallback": false,
+        "kind": "option-fragment",
+        "words": [
+          "--not-a-version-1-option"
+        ]
+      },
+      "fixture_ids": [
+        "edit-operands-valid",
+        "edit-rejection",
+        "edit-option-path",
+        "edit-option-oldstring",
+        "edit-option-newstring",
+        "edit-option-replaceall",
+        "edit-option-syntax-override-reason"
+      ]
+    },
+    {
+      "name": "replace-lines",
+      "aliases": [],
+      "family": "mutation",
+      "owner": "filesystem",
+      "argv": "replace-lines --path PATH --start N --end N --content TEXT [--syntax-override-reason TEXT]",
+      "forms": [
+        {
+          "spellings": [
+            "--path"
+          ],
+          "arity": 1,
+          "value_role": "path",
+          "fixture_id": "replace-lines-option-path",
+          "consumption": "fixed",
+          "sample_values": [
+            "./input"
+          ]
+        },
+        {
+          "spellings": [
+            "--start"
+          ],
+          "arity": 1,
+          "value_role": "line",
+          "fixture_id": "replace-lines-option-start",
+          "consumption": "fixed",
+          "sample_values": [
+            "1"
+          ]
+        },
+        {
+          "spellings": [
+            "--end"
+          ],
+          "arity": 1,
+          "value_role": "line",
+          "fixture_id": "replace-lines-option-end",
+          "consumption": "fixed",
+          "sample_values": [
+            "1"
+          ]
+        },
+        {
+          "spellings": [
+            "--content"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "replace-lines-option-content",
+          "consumption": "fixed",
+          "sample_values": [
+            "alpha"
+          ]
+        },
+        {
+          "spellings": [
+            "--syntax-override-reason"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "replace-lines-option-syntax-override-reason",
+          "consumption": "fixed",
+          "sample_values": [
+            "intentional intermediate state"
+          ]
+        }
+      ],
+      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. replace-lines --path PATH --start N --end N --content TEXT",
+      "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
+      "statuses": {
+        "0": "complete result",
+        "1": "ordinary command failure",
+        "2": "usage or utility error"
+      },
+      "effects": [
+        {
+          "mode": "mutation",
+          "requires": [
+            "read",
+            "write",
+            "review",
+            "revision",
+            "recovery"
+          ]
+        }
+      ],
+      "platform_capabilities": [
+        "macos",
+        "linux",
+        "windows-contract-pending-native-qualification"
+      ],
+      "limits": [
+        "argv_bytes",
+        "argument_bytes",
+        "stream_bytes",
+        "statement_visits",
+        "child_executions"
+      ],
+      "example": {
+        "program": "replace-lines --path ./input --start 1 --end 1 --content beta",
+        "stdout": "",
+        "status": 0,
+        "kind": "documented-output-example; setup defined by fixture corpus; metadata/job identities synthetic",
+        "setup": {
+          "input": "alpha\nbeta",
+          "empty": "",
+          "same-a": "same\n",
+          "same-b": "same\n",
+          "script.sh": "printf 'alpha\\n'\n",
+          "settings.json": "{\"enabled\":false}\n",
+          "main.go": "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"a\") }\n",
+          "link": {
+            "symlink": "input"
+          },
+          "empty-dir": {
+            "directory": true
+          }
+        }
+      },
+      "notes": "Same typed native operation as retained loadable structured domain tool; no recursive JSON call. Domain output is explicit structured text, never substituted for ordinary cat/grep output. Command mutation uses execution pins; conversational tool retains delivered-read anchoring.",
+      "reuse": {
+        "implementation": "lycaon/internal/tools/native/replace_lines.go",
+        "tests": [
+          "lycaon/internal/tools/native/replace_lines_test.go"
+        ],
+        "extension": "Reuse typed native operation; add complete CLI presentation/operand semantics. Pure new forms use host-controlled standard-library primitives; no copied native algorithm.",
+        "evidence_kind": "existing operation and adjacent regression references; not new-command qualification"
+      },
+      "unsupported": {
+        "code": "COMMAND_OPTION_UNSUPPORTED",
+        "fallback": false,
+        "kind": "option-fragment",
+        "words": [
+          "--not-a-version-1-option"
+        ]
+      },
+      "fixture_ids": [
+        "replace-lines-operands-valid",
+        "replace-lines-rejection",
+        "replace-lines-option-path",
+        "replace-lines-option-start",
+        "replace-lines-option-end",
+        "replace-lines-option-content",
+        "replace-lines-option-syntax-override-reason"
+      ]
+    },
+    {
+      "name": "code-rewrite",
+      "aliases": [],
+      "family": "mutation",
+      "owner": "filesystem",
+      "argv": "code-rewrite --pattern PATTERN --rewrite TEXT --path PATH ... [--recursive] [--dry-run] [--lang NAME] [--syntax-override-reason TEXT]",
+      "forms": [
+        {
+          "spellings": [
+            "--pattern"
+          ],
+          "arity": 1,
+          "value_role": "pattern",
+          "fixture_id": "code-rewrite-option-pattern",
+          "consumption": "fixed",
+          "sample_values": [
+            "a"
+          ]
+        },
+        {
+          "spellings": [
+            "--rewrite"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "code-rewrite-option-rewrite",
+          "consumption": "fixed",
+          "sample_values": [
+            "alpha"
+          ]
+        },
+        {
+          "spellings": [
+            "--path"
+          ],
+          "arity": 1,
+          "value_role": "path",
+          "fixture_id": "code-rewrite-option-path",
+          "consumption": "fixed",
+          "sample_values": [
+            "./input"
+          ]
+        },
+        {
+          "spellings": [
+            "--recursive"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "code-rewrite-option-recursive",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--dry-run"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "code-rewrite-option-dryrun",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "--lang"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "code-rewrite-option-lang",
+          "consumption": "fixed",
+          "sample_values": [
+            "go"
+          ]
+        },
+        {
+          "spellings": [
+            "--syntax-override-reason"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "code-rewrite-option-syntax-override-reason",
+          "consumption": "fixed",
+          "sample_values": [
+            "intentional intermediate state"
+          ]
+        }
+      ],
+      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. code-rewrite --pattern PATTERN --rewrite TEXT --path PATH ... [--recursive] [--dry-run] [--lang NAME] [--syntax-override-reason TEXT]",
+      "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
+      "statuses": {
+        "0": "complete result",
+        "1": "ordinary command failure",
+        "2": "usage or utility error"
+      },
+      "effects": [
+        {
+          "mode": "mutation",
+          "requires": [
+            "read",
+            "write",
+            "review",
+            "revision",
+            "recovery"
+          ]
+        },
+        {
+          "mode": "dry-run",
+          "requires": [
+            "read"
+          ]
+        }
+      ],
+      "platform_capabilities": [
+        "macos",
+        "linux",
+        "windows-contract-pending-native-qualification"
+      ],
+      "limits": [
+        "argv_bytes",
+        "argument_bytes",
+        "stream_bytes",
+        "statement_visits",
+        "child_executions"
+      ],
+      "example": {
+        "program": "code-rewrite --path ./main.go --pattern 'fmt.Println($A)' --rewrite 'log.Print($A)'",
+        "stdout": "",
+        "status": 0,
+        "kind": "documented-output-example; setup defined by fixture corpus; metadata/job identities synthetic",
+        "setup": {
+          "input": "alpha\nbeta",
+          "empty": "",
+          "same-a": "same\n",
+          "same-b": "same\n",
+          "script.sh": "printf 'alpha\\n'\n",
+          "settings.json": "{\"enabled\":false}\n",
+          "main.go": "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"a\") }\n",
+          "link": {
+            "symlink": "input"
+          },
+          "empty-dir": {
+            "directory": true
+          }
+        }
+      },
+      "notes": "Same typed native operation as retained loadable structured domain tool; no recursive JSON call. Domain output is explicit structured text, never substituted for ordinary cat/grep output. Command mutation uses execution pins; conversational tool retains delivered-read anchoring. Repeat --path for several targets. --lang overrides the grammar chosen from the file name.",
+      "reuse": {
+        "implementation": "lycaon/internal/tools/native/code_rewrite.go",
+        "tests": [
+          "lycaon/internal/tools/native/code_rewrite_test.go"
+        ],
+        "extension": "Reuse typed native operation; add complete CLI presentation/operand semantics. Pure new forms use host-controlled standard-library primitives; no copied native algorithm.",
+        "evidence_kind": "existing operation and adjacent regression references; not new-command qualification"
+      },
+      "unsupported": {
+        "code": "COMMAND_OPTION_UNSUPPORTED",
+        "fallback": false,
+        "kind": "option-fragment",
+        "words": [
+          "--not-a-version-1-option"
+        ]
+      },
+      "fixture_ids": [
+        "code-rewrite-operands-valid",
+        "code-rewrite-rejection",
+        "code-rewrite-option-pattern",
+        "code-rewrite-option-rewrite",
+        "code-rewrite-option-path",
+        "code-rewrite-option-recursive",
+        "code-rewrite-option-dryrun"
+      ]
+    },
+    {
       "name": "patch",
       "aliases": [],
       "family": "mutation",
@@ -1547,6 +2012,141 @@
         "patch-option-E-remove-empty-files",
         "patch-option-no-backup-if-mismatch",
         "patch-option-u-unified"
+      ]
+    },
+    {
+      "name": "jq-edit",
+      "aliases": [],
+      "family": "mutation",
+      "owner": "filesystem",
+      "argv": "jq-edit --path PATH --query QUERY [--format FORMAT] [--arg NAME VALUE ...]",
+      "forms": [
+        {
+          "spellings": [
+            "--path"
+          ],
+          "arity": 1,
+          "value_role": "path",
+          "fixture_id": "jq-edit-option-path",
+          "consumption": "fixed",
+          "sample_values": [
+            "./input"
+          ]
+        },
+        {
+          "spellings": [
+            "--query"
+          ],
+          "arity": 1,
+          "value_role": "query",
+          "fixture_id": "jq-edit-option-query",
+          "consumption": "fixed",
+          "sample_values": [
+            "."
+          ]
+        },
+        {
+          "spellings": [
+            "--format"
+          ],
+          "arity": 1,
+          "value_role": "format",
+          "fixture_id": "jq-edit-option-format",
+          "consumption": "fixed",
+          "sample_values": [
+            "json"
+          ]
+        },
+        {
+          "spellings": [
+            "--arg"
+          ],
+          "arity": 2,
+          "value_role": "name-value-pair",
+          "fixture_id": "jq-edit-option-arg",
+          "consumption": "fixed",
+          "sample_values": [
+            "fixture",
+            "value"
+          ]
+        }
+      ],
+      "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. jq-edit --path PATH --query QUERY [--format FORMAT]",
+      "encoding": "Exact bytes for streams; captured saved-file encoding/BOM/newline representation for native document inputs; UTF-8 LF for generated text unless stated.",
+      "statuses": {
+        "0": "complete result",
+        "1": "ordinary command failure",
+        "2": "usage or utility error"
+      },
+      "effects": [
+        {
+          "mode": "mutation",
+          "requires": [
+            "read",
+            "write",
+            "review",
+            "revision",
+            "recovery"
+          ]
+        }
+      ],
+      "platform_capabilities": [
+        "macos",
+        "linux",
+        "windows-contract-pending-native-qualification"
+      ],
+      "limits": [
+        "argv_bytes",
+        "argument_bytes",
+        "stream_bytes",
+        "statement_visits",
+        "child_executions"
+      ],
+      "example": {
+        "program": "jq-edit --path ./settings.json --query '.enabled = true'",
+        "stdout": "",
+        "status": 0,
+        "kind": "documented-output-example; setup defined by fixture corpus; metadata/job identities synthetic",
+        "setup": {
+          "input": "alpha\nbeta",
+          "empty": "",
+          "same-a": "same\n",
+          "same-b": "same\n",
+          "script.sh": "printf 'alpha\\n'\n",
+          "settings.json": "{\"enabled\":false}\n",
+          "main.go": "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"a\") }\n",
+          "link": {
+            "symlink": "input"
+          },
+          "empty-dir": {
+            "directory": true
+          }
+        }
+      },
+      "notes": "Same typed native operation as retained loadable structured domain tool; no recursive JSON call. Domain output is explicit structured text, never substituted for ordinary cat/grep output. Command mutation uses execution pins; conversational tool retains delivered-read anchoring.",
+      "reuse": {
+        "implementation": "lycaon/internal/tools/native/jq/edit.go",
+        "tests": [
+          "lycaon/internal/tools/native/jq/edit_test.go"
+        ],
+        "extension": "Reuse typed native operation; add complete CLI presentation/operand semantics. Pure new forms use host-controlled standard-library primitives; no copied native algorithm.",
+        "evidence_kind": "existing operation and adjacent regression references; not new-command qualification"
+      },
+      "unsupported": {
+        "code": "COMMAND_OPTION_UNSUPPORTED",
+        "fallback": false,
+        "kind": "option-fragment",
+        "words": [
+          "--not-a-version-1-option"
+        ]
+      },
+      "fixture_ids": [
+        "jq-edit-operands-valid",
+        "jq-edit-rejection",
+        "jq-edit-option-path",
+        "jq-edit-option-query",
+        "jq-edit-option-format",
+        "jq-edit-option-arg"
       ]
     }
   ]

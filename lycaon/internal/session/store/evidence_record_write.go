@@ -49,7 +49,7 @@ func (e *sqlEvidence) MintWatchMatchReceiptTx(ctx context.Context, tx *sql.Tx, s
 }
 
 // CommitAdvisoryDetail persists screened overflow detail for an optional inline
-// post-invoke advisory as a window-readable evidence record bound to sessionID.
+// post-invoke advisory as an evidence record bound to sessionID, read by handle.
 func (e *sqlEvidence) CommitAdvisoryDetail(ctx context.Context, sessionID, projectID, sourceTool, detail string, truncated bool) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err

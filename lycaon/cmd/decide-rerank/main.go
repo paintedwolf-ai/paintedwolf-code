@@ -58,7 +58,7 @@ func usage() {
                      [--json report.json] [--dump rows.jsonl] [--limit N]
                      [--no-engine] [--weight W] [--k N] [--chunk N] [--deadline D]
 
-sites: repomap_tags, project_search`)
+sites: summarize_structure, summarize_definitions, repomap_tags, project_search`)
 }
 
 func newFlags(name string) *flag.FlagSet {

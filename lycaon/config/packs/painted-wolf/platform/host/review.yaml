@@ -4,15 +4,10 @@
 # review before applying; everything else applies directly (writes are already sandbox-confined
 # and git-revertible). Empty = no edit review.
 #
-# Example (review every edit under infra/, plus command publications to a specific file):
+# Example (review every edit under infra/, plus a specific file):
 #   review_paths:
 #     - path: "infra/**"
 #       reason: "infra changes are high-blast-radius"
-#     - tool: write
+#     - tool: edit
 #       path: "src/auth/tokens.go"
-#
-# Migrating retired tool names (edit, replace_lines, code_rewrite, jq_edit):
-# Rules naming a retired tool do not match live writes. Keep the existing path
-# and set `tool: write` to review command file publications, or omit `tool` to
-# review all applicable mutations on that path.
 review_paths: []

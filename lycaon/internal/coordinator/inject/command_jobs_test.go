@@ -51,8 +51,8 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
-		Plan:      plans["implement_investigate"].Promote("command_output", "command_stop", "recall", "held_stop", "wait"),
-		Offered:   (plans["implement_investigate"].Promote("command_output", "command_stop", "recall", "held_stop", "wait")).ImmediateNames(),
+		Plan:      plans["implement_investigate"].Promote("command_output", "command_stop", "held_result", "held_stop", "wait"),
+		Offered:   (plans["implement_investigate"].Promote("command_output", "command_stop", "held_result", "held_stop", "wait")).ImmediateNames(),
 	})
 	testutil.FailErr(t, "fullCoord reader", err)
 	workerReader, err := prompts.NewReader(prompts.HostFacts{
@@ -118,12 +118,7 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 		t.Fatalf("promoted witness must name the job controls directly:\n%s", promotedBlock)
 	}
 
-	// Empty-baseline park omits job controls; active/retained jobs promote them
-	// even when wait cannot observe process completion.
-	if plans["implement_park"].Immediate("command_output") || plans["implement_park"].Immediate("command_stop") {
-		t.Fatalf("empty-baseline park unexpectedly offered job controls: %v", plans["implement_park"].ImmediateNames())
-	}
-	parkPromoted := plans["implement_park"].Promote(toolcontract.Implied(toolcontract.ResourcePresence{CommandJobs: true})...)
+	// The park floor offers command job controls even when wait cannot observe process completion.
 	parkCoord, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  profiles,
 		RootCount: 1,
@@ -131,8 +126,8 @@ func TestRenderCommandJobsBlockUsesSurfaceControls(t *testing.T) {
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_park",
-		Plan:      parkPromoted,
-		Offered:   parkPromoted.ImmediateNames(),
+		Plan:      plans["implement_park"],
+		Offered:   (plans["implement_park"]).ImmediateNames(),
 	})
 	testutil.FailErr(t, "parkCoord reader", err)
 	parkBlock := inject.RenderCommandJobsBlock(
@@ -192,8 +187,8 @@ func TestRenderCommandJobsBlockListsHeldCallsWithTheirControls(t *testing.T) {
 	}, prompts.TurnProjection{
 		ProfileID: prompts.CoordinatorProfileID,
 		SurfaceID: "implement_investigate",
-		Plan:      plans["implement_investigate"].Promote("recall", "held_stop", "wait"),
-		Offered:   (plans["implement_investigate"].Promote("recall", "held_stop", "wait")).ImmediateNames(),
+		Plan:      plans["implement_investigate"].Promote("held_result", "held_stop", "wait"),
+		Offered:   (plans["implement_investigate"].Promote("held_result", "held_stop", "wait")).ImmediateNames(),
 	})
 	testutil.FailErr(t, "withHeld reader", err)
 	withoutHeld, err := prompts.NewReader(prompts.HostFacts{
@@ -207,64 +202,22 @@ func TestRenderCommandJobsBlockListsHeldCallsWithTheirControls(t *testing.T) {
 	})
 	testutil.FailErr(t, "withoutHeld reader", err)
 
-	if withHeld.Facts()["profile_has_recall_held_call"] != true || withoutHeld.Facts()["profile_has_recall_held_call"] == true {
-		t.Fatalf("unexpected held.call reader reach: withHeld=%v withoutHeld=%v",
-			withHeld.Facts()["profile_has_recall_held_call"], withoutHeld.Facts()["profile_has_recall_held_call"])
-	}
-	deniedProfiles := make([]sandbox.ToolProfile, len(profiles))
-	copy(deniedProfiles, profiles)
-	for i := range deniedProfiles {
-		if deniedProfiles[i].ID == prompts.CoordinatorProfileID {
-			p := deniedProfiles[i]
-			denies := map[string]bool{}
-			for k, v := range p.RecallViewDenies {
-				denies[k] = v
-			}
-			denies["held.call"] = true
-			p.RecallViewDenies = denies
-			deniedProfiles[i] = p
-		}
-	}
-	heldViewDenied, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  deniedProfiles,
-		RootCount: 1,
-		WebSearch: true,
-	}, prompts.TurnProjection{
-		ProfileID: prompts.CoordinatorProfileID,
-		SurfaceID: "implement_investigate",
-		Plan:      plans["implement_investigate"].Promote("recall", "held_stop", "wait"),
-		Offered:   (plans["implement_investigate"].Promote("recall", "held_stop", "wait")).ImmediateNames(),
-	})
-	testutil.FailErr(t, "heldViewDenied reader", err)
-	if heldViewDenied.Facts()["profile_has_recall_query"] != true || heldViewDenied.Facts()["profile_has_recall_held_call"] == true {
-		t.Fatalf("expected generic recall without held.call view: query=%v held_call=%v",
-			heldViewDenied.Facts()["profile_has_recall_query"], heldViewDenied.Facts()["profile_has_recall_held_call"])
-	}
-
 	held := []heldcall.Running{{Handle: "held-1", Tool: "find", Elapsed: 14 * time.Minute}}
 
 	processDoneWait := projectedWaitSchemaForTest(t, []string{"process_done"})
 	block := inject.RenderCommandJobsBlock(context.Background(), renderer, withHeld, processDoneWait, "sess-inject-test", nil, held, now, "coordinator")
-	for _, want := range []string{"handle=held-1", "mode=held", "tool=find", "held.call", "held_stop", `"kind":"process_done"`} {
+	for _, want := range []string{"handle=held-1", "mode=held", "tool=find", "held_result", "held_stop", `"kind":"process_done"`} {
 		if !strings.Contains(block, want) {
 			t.Fatalf("held ledger missing %q: %q", want, block)
 		}
-	}
-	if strings.Contains(block, "held_result") {
-		t.Fatalf("held ledger still names retired held_result: %q", block)
 	}
 	if strings.Contains(block, "command_output") || strings.Contains(block, "command=") {
 		t.Fatalf("a held-only ledger names command controls: %q", block)
 	}
 
-	deniedBlock := inject.RenderCommandJobsBlock(context.Background(), renderer, heldViewDenied, processDoneWait, "sess-inject-test", nil, held, now, "coordinator")
-	if !strings.Contains(deniedBlock, "handle=held-1") || strings.Contains(deniedBlock, "held.call") || strings.Contains(deniedBlock, "held_result") {
-		t.Fatalf("generic recall with held.call denied must retain handle row without held.call advice: %q", deniedBlock)
-	}
-
 	neg := inject.RenderCommandJobsBlock(context.Background(), renderer, withoutHeld, nil, "sess-inject-test", nil, held, now, "worker")
-	if !strings.Contains(neg, "handle=held-1") || strings.Contains(neg, "held.call") || strings.Contains(neg, "held_result") || strings.Contains(neg, "held_stop") || strings.Contains(neg, "process_done") {
-		t.Fatalf("held ledger without held.call/held_stop leaked unoffered controls: %q", neg)
+	if strings.Contains(neg, "held_result") || strings.Contains(neg, "held_stop") || strings.Contains(neg, "process_done") {
+		t.Fatalf("held ledger without held_result/held_stop leaked unoffered controls: %q", neg)
 	}
 }
 

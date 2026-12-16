@@ -103,29 +103,12 @@ func planUpgrade(ctx context.Context, database DBTX, registry *migrations.Regist
 	}
 	plan, err := registry.Plan(source)
 	if err != nil {
-		if errors.Is(err, migrations.ErrUnsupported) {
-			return plan, storeIncompatibleWithCause(RecoveryReasonSchemaMismatch, source.Revision, err)
-		}
-		return plan, err
+		return plan, storeIncompatible(RecoveryReasonSchemaMismatch, source.Revision, err.Error())
 	}
 	if err := registry.CheckLedger(ctx, database, source.Revision); err != nil {
-		return plan, classifyLedgerFailure(err, source.Revision)
+		return plan, storeIncompatible(RecoveryReasonSchemaMismatch, source.Revision, err.Error())
 	}
 	return plan, nil
-}
-
-func classifyLedgerFailure(err error, revision int) error {
-	if errors.Is(err, migrations.ErrLedgerMismatch) {
-		return storeIncompatibleWithCause(RecoveryReasonSchemaMismatch, revision, err)
-	}
-	classified := ClassifyStoreFailure(err)
-	var failure *StoreIncompatibleError
-	if errors.As(classified, &failure) && failure.StoreSchemaVersion == 0 {
-		result := *failure
-		result.StoreSchemaVersion = revision
-		return &result
-	}
-	return classified
 }
 
 // UpgradeStaged upgrades only a caller-owned extracted database, before restore publication.
@@ -178,7 +161,7 @@ func upgradeExistingUsing(ctx context.Context, path string, hooks UpgradeHooks, 
 	defer func() { _ = reader.Close() }()
 	plan, err := planUpgrade(ctx, reader, registry)
 	if err != nil {
-		return ClassifyStoreFailure(err)
+		return err
 	}
 	// Recorded damage is refused before any scan, capture, or migration.
 	if err := prepareIntegrity(ctx, reader); err != nil {
@@ -232,10 +215,7 @@ func classifyUpgradeFailure(err error, revision int) error {
 		return err
 	}
 	if errors.Is(err, migrations.ErrIntegrity) {
-		return storeIncompatibleWithCause(RecoveryReasonIntegrityFailed, revision, err)
-	}
-	if errors.Is(err, migrations.ErrLedgerMismatch) || errors.Is(err, migrations.ErrUnsupported) {
-		return storeIncompatibleWithCause(RecoveryReasonSchemaMismatch, revision, err)
+		return storeIncompatible(RecoveryReasonIntegrityFailed, revision, err.Error())
 	}
 	var damaged *StoreIncompatibleError
 	if classified := integrityCheckError(err, "migrate store"); errors.As(classified, &damaged) {

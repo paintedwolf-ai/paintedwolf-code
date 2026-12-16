@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -399,20 +398,11 @@ func runGatedWorkflowSubtest(t *testing.T) {
 		return out
 	}
 
-	recallCall := call
-	recallCall.Turn.TurnOfferedToolNames = []string{"recall"}
-	recallCall.Turn.TurnToolPlan = toolsurface.Compile([]string{"recall"}, nil)
-	recallCall.Turn.RecallViewGrants = map[string]bool{"workflow.review": true}
-	recallCall.Turn.TurnRootCount = 1
-	recallCall.Turn.TurnRootCountKnown = true
-
-	recallCall.Identity.ToolCallID = uuid.NewString()
-	summaryRaw, err := h.ToolRegistry.Run(ctx, "recall", map[string]any{
-		"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "summary"}},
-	}, recallCall)
-	testutil.FailErr(t, "recall workflow.review summary", err)
+	call.Identity.ToolCallID = uuid.NewString()
+	summaryRaw, err := h.ToolRegistry.Run(ctx, "read_review", map[string]any{"view": "summary"}, call)
+	testutil.FailErr(t, "read_review summary", err)
 	if !strings.Contains(summaryRaw, "review/code-reviewer") {
-		t.Fatalf("recall workflow.review summary missing review/code-reviewer: %s", summaryRaw)
+		t.Fatalf("read_review summary missing review/code-reviewer: %s", summaryRaw)
 	}
 	call.Identity.ToolCallID = uuid.NewString()
 	_, err = h.ToolRegistry.Run(ctx, "submit_verdict", map[string]any{
@@ -433,10 +423,8 @@ func runGatedWorkflowSubtest(t *testing.T) {
 		t.Fatalf("expected closeout_blocked while gates remain open, got %+v", blockedResp)
 	}
 
-	recallCall.Identity.ToolCallID = uuid.NewString()
-	_, err = h.ToolRegistry.Run(ctx, "recall", map[string]any{
-		"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "subject", "assignment_id": "any"}},
-	}, recallCall)
+	call.Identity.ToolCallID = uuid.NewString()
+	_, err = h.ToolRegistry.Run(ctx, "read_review", map[string]any{"view": "subject", "assignment_id": "any"}, call)
 	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "READ_REVIEW_INVALID" {
 		t.Fatalf("expected READ_REVIEW_INVALID on coordinator subject read, got %v", err)
 	}
@@ -456,13 +444,11 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	testutil.FailErr(t, "dispatch assigned reviewer", err)
 	testutil.FailErr(t, "drain assigned reviewer", wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, ""))
 
-	recallCall.Identity.ToolCallID = uuid.NewString()
-	assignRaw, err := h.ToolRegistry.Run(ctx, "recall", map[string]any{
-		"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "assignments"}},
-	}, recallCall)
-	testutil.FailErr(t, "recall workflow.review assignments", err)
+	call.Identity.ToolCallID = uuid.NewString()
+	assignRaw, err := h.ToolRegistry.Run(ctx, "read_review", map[string]any{"view": "assignments"}, call)
+	testutil.FailErr(t, "read_review assignments", err)
 	if !strings.Contains(assignRaw, "code-reviewer") {
-		t.Fatalf("recall workflow.review assignments = %s", assignRaw)
+		t.Fatalf("read_review assignments = %s", assignRaw)
 	}
 
 	runTasks, err := h.Workers.Queue.ListByWorkflowRunID(ctx, run.ID)

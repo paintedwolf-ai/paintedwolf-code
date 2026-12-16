@@ -14,10 +14,12 @@ import (
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcescope"
+	"github.com/lycaon/lycaon/internal/summarize"
 )
 
 // Scope sizes keep one site call close to what the tool sees in practice.
 const (
+	summarizeScopeFiles = 80
 	searchHitCap        = 32
 	catalogIndexTimeout = 10 * time.Minute
 )
@@ -36,6 +38,8 @@ type siteDriver interface {
 
 func newSiteDriver(ctx context.Context, site decide.Site, c *corpus) (siteDriver, error) {
 	switch site {
+	case decide.SiteSummarizeStructure, decide.SiteSummarizeDefinitions:
+		return summarizeDriver{}, nil
 	case decide.SiteRepomapTags:
 		return repomapDriver{}, nil
 	case decide.SiteProjectSearch:
@@ -44,6 +48,52 @@ func newSiteDriver(ctx context.Context, site decide.Site, c *corpus) (siteDriver
 		return nil, fmt.Errorf("site %s has no offline corpus; it is measured live", site)
 	}
 }
+
+// summarizeDriver runs the summarize engine over the target's directory with
+// a static gather built from the corpus, so structure and definitions rank
+// exactly as the tool ranks them.
+type summarizeDriver struct{}
+
+type staticGather struct{ result summarize.GatherResult }
+
+func (g staticGather) Gather(context.Context, summarize.Request) (summarize.GatherResult, error) {
+	return g.result, nil
+}
+
+func (summarizeDriver) run(ctx context.Context, rr decide.Reranker, c *corpus, p pair) error {
+	dir := path.Dir(p.File)
+	caps := summarize.DefaultCaps()
+	files := c.filesUnder(dir, p.File, summarizeScopeFiles)
+	structure := make([]summarize.StructureCandidate, 0, len(files))
+	for _, f := range files {
+		src, err := c.read(f)
+		if err != nil {
+			continue
+		}
+		lines := strings.Split(string(src), "\n")
+		sc := summarize.StructureCandidate{
+			RelPath: f, Kind: summarize.StructureKindFile, StartLine: 1, LineCount: len(lines),
+			Head: strings.Join(lines[:min(len(lines), caps.Gather.FileHeadLines)], "\n"),
+		}
+		for _, u := range c.byFile[f] {
+			sc.Language = u.Lang
+			sc.Symbols = append(sc.Symbols, summarize.StructureSymbol{
+				Kind: u.Kind, Name: u.Symbol, Line: u.Line,
+				Signature: summarize.SignatureLine(lines, u.Line), Doc: summarize.LeadingComment(lines, u.Line),
+			})
+		}
+		structure = append(structure, sc)
+	}
+	if len(structure) < 2 {
+		return errSkip("scope holds one file")
+	}
+	engine := summarize.NewEngine(staticGather{summarize.GatherResult{Mode: summarize.ModeRepo, Structure: structure}}, caps)
+	engine.Rerank = rr
+	_, err := engine.Run(ctx, summarize.Request{Task: p.Task, Path: dir})
+	return err
+}
+
+func (summarizeDriver) close(context.Context) error { return nil }
 
 // repomapDriver builds the tags view of the target's directory.
 type repomapDriver struct{}
@@ -164,7 +214,7 @@ func targetIndex(site decide.Site, texts []string, p pair) int {
 			continue
 		}
 		switch site {
-		case decide.SiteProjectSearch:
+		case decide.SiteSummarizeStructure, decide.SiteProjectSearch:
 			// A file-level site is right when the file is right: for search,
 			// the first hit inside the unit's file is the answer a person opens.
 			return i

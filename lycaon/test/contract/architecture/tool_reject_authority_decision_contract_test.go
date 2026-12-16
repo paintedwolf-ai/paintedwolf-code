@@ -86,7 +86,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	}
 	readOp := loadOp("read")
 	writeOp := loadOp("write")
-	deleteOp := loadOp("delete")
+	rewriteOp := loadOp("code_rewrite")
 	inv := toolcontract.OperationInvocation{
 		Kind:          toolcontract.ProgramChildInvocation,
 		Identity:      toolcontract.ExecutionIdentity{ProgramID: "p", NodeID: "n", ExecutionID: "e"},
@@ -100,15 +100,15 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	surface, err := exec.Metadata.FreezeProgramSurface(
 		t.Context(),
 		platform.ToolFilter{ProfileID: "explore_readonly", ProjectRootCount: 1},
-		[]toolcontract.OperationDefinition{readOp, writeOp, deleteOp},
+		[]toolcontract.OperationDefinition{readOp, writeOp, rewriteOp},
 	)
 	contractcheck.FailErr(t, "freeze explore_readonly program surface", err)
 
 	readCmd := readOp.Facts().Commands[0].Name
 	writeCmd := writeOp.Facts().Commands[0].Name
 	writeMode := writeOp.Facts().Commands[0].Effects[0].Mode
-	deleteCmd := deleteOp.Facts().Commands[0].Name
-	deleteMode := deleteOp.Facts().Commands[0].Effects[0].Mode
+	rewriteCmd := rewriteOp.Facts().Commands[0].Name
+	rewriteMode := rewriteOp.Facts().Commands[0].Effects[0].Mode
 
 	recordReject := func(state, wantCode, decision string, err error) {
 		t.Helper()
@@ -157,21 +157,21 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 		rejectinventory.MethodIdentity(toolcontract.CommandEffects(0), "Allows"),
 		readOnlyImplSurface.ValidateOperation(writeBound),
 	)
-	// ValidateBound & ValidateOperation: denied operation (delete on
+	// ValidateBound & ValidateOperation: denied operation (code_rewrite on
 	// explore_readonly) -> COMMAND_OPERATION_NOT_ALLOWED.
 	recordReject(
 		"validate_bound_operation_denied",
 		"COMMAND_OPERATION_NOT_ALLOWED",
 		rejectinventory.MethodIdentity(toolcontract.OperationDefinition{}, "ReadOnlyFacts"),
-		surface.ValidateBound(deleteOp, inv, deleteCmd, deleteMode, nil),
+		surface.ValidateBound(rewriteOp, inv, rewriteCmd, rewriteMode, nil),
 	)
-	deleteBound, err := toolcontract.BindOperation(deleteOp, inv, deleteCmd, deleteMode, nil)
-	contractcheck.FailErr(t, "bind delete operation", err)
+	rewriteBound, err := toolcontract.BindOperation(rewriteOp, inv, rewriteCmd, rewriteMode, nil)
+	contractcheck.FailErr(t, "bind code_rewrite operation", err)
 	recordReject(
 		"validate_operation_denied",
 		"COMMAND_OPERATION_NOT_ALLOWED",
 		rejectinventory.MethodIdentity(toolcontract.OperationDefinition{}, "ReadOnlyFacts"),
-		surface.ValidateOperation(deleteBound),
+		surface.ValidateOperation(rewriteBound),
 	)
 
 	return out

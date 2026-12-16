@@ -222,9 +222,6 @@ func resolveProjectedToolSchemas(
 		if name == "command" && !canPark {
 			out[name] = toolschema.PruneCommandParkSchema(out[name])
 		}
-		if name == "recall" && profile.RecallRecordOnlyProjection() {
-			out[name] = toolschema.ProjectRecallRecordOnlySchema(out[name])
-		}
 	}
 	return out
 }

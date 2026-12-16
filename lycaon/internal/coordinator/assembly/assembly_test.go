@@ -147,8 +147,8 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 		"full_skill_catalog": true,
 		"agent_skills": []map[string]any{
 			{
-				"name":        "adjudicate-verdict",
-				"description": "Record a workflow review verdict with `submit_verdict` once reviewers settle.",
+				"name":        "apply-a-structural-codemod",
+				"description": "Rewrite one repeated code shape across many files with a structural pattern and `code_rewrite`, previewed before it is applied.",
 			},
 			{
 				"name":        "custom-safe-skill",
@@ -163,7 +163,7 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("renderStandingPrompt: %v", err)
 	}
-	if strings.Contains(rendered, "adjudicate-verdict") || strings.Contains(rendered, "submit_verdict") {
+	if strings.Contains(rendered, "apply-a-structural-codemod") || strings.Contains(rendered, "code_rewrite") {
 		t.Fatalf("standing prompt on %s leaked unoffered skill/tool:\n%s", promoteSurface, rendered)
 	}
 	if !strings.Contains(rendered, "custom-safe-skill") {
@@ -172,7 +172,7 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 
 	viewOcc := map[string]any{
 		"agent_skills": []prompts.AgentSkillView{
-			{Name: "adjudicate-verdict", Description: "Record a verdict with `submit_verdict`."},
+			{Name: "apply-a-structural-codemod", Description: "Rewrite with `code_rewrite`."},
 			{Name: "", Description: "Blank."},
 		},
 	}
@@ -182,7 +182,7 @@ func TestStandingPromptFiltersSkillsByTurnSurfaceReader(t *testing.T) {
 	}
 
 	mapOcc := map[string]any{
-		"agent_skills": []map[string]any{{"name": "adjudicate-verdict", "description": "Record a verdict with `submit_verdict`."}},
+		"agent_skills": []map[string]any{{"name": "apply-a-structural-codemod", "description": "Rewrite with `code_rewrite`."}},
 	}
 	filterOccurrenceSkillsForReader(pe, promoteReader, mapOcc)
 	if _, stillPresent := mapOcc["agent_skills"]; stillPresent {

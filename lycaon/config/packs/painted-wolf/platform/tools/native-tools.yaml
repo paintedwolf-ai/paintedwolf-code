@@ -1,13 +1,17 @@
 # Native tool manifest.
 native:
   filesystem:
+    - code_rewrite
     - restore_version
   meta:
+    - summarize
+    - survey_repo
     - request_tools
     - verify
     - skills_read
     - complete_leg
     - recall
+    - source_history
     - secret_generate
     - secret_list
     - secret_revoke
@@ -40,14 +44,17 @@ grant_target_scope:
   verify: command
   terminal_open: command
   restore_version: path
+  code_rewrite: path
 
 # Multi-root modes declare labeled paths, union discovery, command cwd, or no path.
 # Codegen: ./task codegen:native-tool-contracts
 multi_root:
   path:
+    - code_rewrite
     - restore_version
     - scan_pack
     - pack_board
+    - source_history
     - view_image
     - view_video
   command:
@@ -58,6 +65,7 @@ multi_root:
   none:
     - command_output
     - command_stop
+    - held_result
     - held_stop
     - request_tools
     - complete_leg
@@ -85,6 +93,8 @@ multi_root:
     - fanout_plan
     - submit_verdict
     - plan_from_blueprint
+    - read_findings
+    - read_review
     - state_start
     - web_search
     - fetch_url
@@ -98,6 +108,7 @@ multi_root:
     - answer_decision
     - instruct_worker
     - shelve_overlay
+    - worker_history
     - scan_list
     - scan_summary
     - scan_query
@@ -114,6 +125,8 @@ multi_root:
     - terminal_snapshot
     - terminal_close
   discovery:
+    - summarize
+    - survey_repo
 
 # These write tools require the worker's private branch before execution.
 # Codegen: ./task codegen:worker-branch-tools
@@ -123,6 +136,7 @@ requires_worker_branch:
   - python
   - verify
   - terminal_open
+  - code_rewrite
 
 # Tools whose arguments carry file content the model authored. Read by human
 # content review, the coordinator write-surface rejects, and worker completion
@@ -135,6 +149,7 @@ requires_worker_branch:
 # Codegen: ./task codegen:native-tool-contracts
 mutates_content:
   - content_apply
+  - code_rewrite
 
 # Tools that mutate a path named in their own structured arguments. The approval
 # gate reads this to classify a declared file target as a write crossing (so a
@@ -151,6 +166,7 @@ mutates_path:
   - render_view
   # capture_page writes only into a `download_dir` the model supplies.
   - capture_page
+  - code_rewrite
 
 # Tools whose arguments resolve managed-secret references, and the outbound
 # screen that reviews the resolved execution copy. command and terminal screens
@@ -234,6 +250,7 @@ execution_capabilities:
     - package_execution
   terminal_send:
     - held_terminal_input
+  code_rewrite: [file_change]
 
 # Listing one family member on a surface grants the rest. resource_implied
 # names the controls a live resource makes available. A launcher is never in
@@ -246,6 +263,7 @@ families:
     - command_output
     - command_stop
   held_call:
+    - held_result
     - held_stop
   terminal:
     - terminal_send
@@ -265,6 +283,7 @@ resource_implied:
     - command_stop
     - wait
   held_calls:
+    - held_result
     - held_stop
     - wait
   watches:
@@ -286,6 +305,9 @@ resource_implied:
 grant_identity_neutral_args:
   command:
     - terminal_capture
+  source_history:
+    - limit
+    - before_ordinal
   fetch_url:
     - parallel
   web_search:
@@ -314,6 +336,7 @@ survey_neutral:
 # Codegen: ./task codegen:native-tool-contracts
 bounded_in_process:
   - restore_version
+  - code_rewrite
 
 # Session shape a tool belongs to. A profile grants capability and cannot say
 # which shape is running: explore_readonly serves scout legs and editor inspect
@@ -354,6 +377,7 @@ approval_reversibility:
   ask_user: reversible
   command: recoverable
   command_output: reversible
+  held_result: reversible
   held_stop: reversible
   complete_leg: reversible
   command_stop: recoverable
@@ -374,6 +398,8 @@ approval_reversibility:
   plan_from_blueprint: reversible
   promote_overlay: reversible
   python: recoverable
+  read_findings: reversible
+  read_review: reversible
   recall: reversible
   message_coordinator: reversible
   record_finding: reversible
@@ -394,6 +420,7 @@ approval_reversibility:
   state_start: reversible
   submit_verdict: reversible
   skills_read: reversible
+  source_history: reversible
   task: recoverable
   terminal_close: recoverable
   terminal_open: recoverable
@@ -409,12 +436,16 @@ approval_reversibility:
   watch_control: reversible
   web_search: recoverable
   worker_cancel: reversible
+  worker_history: reversible
   workflow_advance: reversible
   workflow_catalog_summaries: reversible
   workflow_compose: reversible
   workflow_compose_from_template: reversible
   workflow_persist: reversible
   workflow_transition: reversible
+  code_rewrite: reversible
+  summarize: reversible
+  survey_repo: reversible
 
 # Subsystem owner for commit and recovery.
 owner:
@@ -422,6 +453,7 @@ owner:
   ask_user: checkpoints
   command: processes
   command_output: processes
+  held_result: held_calls
   held_stop: held_calls
   complete_leg: workers
   command_stop: processes
@@ -442,6 +474,8 @@ owner:
   preview_overlay: worker_merge
   promote_overlay: worker_merge
   python: processes
+  read_findings: findings
+  read_review: board
   recall: sessions
   message_coordinator: workers
   record_finding: findings
@@ -460,6 +494,7 @@ owner:
   scan_summary: scans
   shelve_overlay: worker_merge
   skills_read: skills
+  source_history: source_ledger
   state_start: workflow_state
   submit_verdict: workflow_verdicts
   task: workers
@@ -477,12 +512,16 @@ owner:
   watch_control: watches
   web_search: web_research
   worker_cancel: workers
+  worker_history: workers
   workflow_advance: workflows
   workflow_catalog_summaries: workflows
   workflow_compose: workflows
   workflow_compose_from_template: workflows
   workflow_persist: workflows
   workflow_transition: workflows
+  code_rewrite: filesystem
+  summarize: summarization
+  survey_repo: survey
 
 # Sibling execution policy for each tool.
 batch_policy:
@@ -490,6 +529,7 @@ batch_policy:
   ask_user: serial
   command: serial
   command_output: serial
+  held_result: serial
   held_stop: serial
   complete_leg: serial
   command_stop: serial
@@ -510,6 +550,8 @@ batch_policy:
   plan_from_blueprint: serial
   promote_overlay: serial
   python: serial
+  read_findings: shared
+  read_review: shared
   recall: shared
   message_coordinator: serial
   record_finding: serial
@@ -530,6 +572,7 @@ batch_policy:
   state_start: serial
   submit_verdict: serial
   skills_read: shared
+  source_history: shared
   task: serial
   terminal_close: serial
   terminal_open: serial
@@ -545,12 +588,16 @@ batch_policy:
   watch_control: serial
   web_search: same_tool
   worker_cancel: serial
+  worker_history: shared
   workflow_advance: serial
   workflow_catalog_summaries: shared
   workflow_compose: serial
   workflow_compose_from_template: serial
   workflow_persist: serial
   workflow_transition: serial
+  code_rewrite: serial
+  summarize: same_tool
+  survey_repo: shared
 
 # Boolean schema arguments that explicitly enable otherwise serial same-tool
 # calls in one assistant response. Omission preserves serial execution.
@@ -562,6 +609,7 @@ batch_opt_in_arg:
 batch_concurrency_limit:
   fetch_url: 4
   web_search: 4
+  summarize: 4
 
 # Presence of the named argument keeps that call serial even when opted in.
 batch_serial_when_arg: {}
@@ -571,6 +619,7 @@ turn_order:
   complete_leg: terminal
   request_decision: terminal
   wait: terminal
+  summarize: late
 
 # Durability shape for each tool operation.
 lifecycle:
@@ -578,6 +627,7 @@ lifecycle:
   ask_user: db_transaction
   command: effect_attempt
   command_output: ephemeral_control
+  held_result: ephemeral_control
   held_stop: ephemeral_control
   complete_leg: db_transaction
   command_stop: ephemeral_control
@@ -598,6 +648,8 @@ lifecycle:
   plan_from_blueprint: db_transaction
   promote_overlay: journaled_mutation
   python: effect_attempt
+  read_findings: read_only
+  read_review: read_only
   recall: read_only
   message_coordinator: db_transaction
   record_finding: db_transaction
@@ -618,6 +670,7 @@ lifecycle:
   state_start: db_transaction
   submit_verdict: db_transaction
   skills_read: read_only
+  source_history: read_only
   task: durable_job
   terminal_close: ephemeral_control
   terminal_open: effect_attempt
@@ -633,12 +686,16 @@ lifecycle:
   watch_control: db_transaction
   web_search: effect_attempt
   worker_cancel: effect_attempt
+  worker_history: read_only
   workflow_advance: db_transaction
   workflow_catalog_summaries: read_only
   workflow_compose: db_transaction
   workflow_compose_from_template: db_transaction
   workflow_persist: effect_attempt
   workflow_transition: db_transaction
+  code_rewrite: effect_attempt
+  summarize: read_only
+  survey_repo: read_only
 
 # Calls allowed in Ask. Worker and workflow calls check their resolved targets.
 ask_allowed:
@@ -650,11 +707,14 @@ ask_allowed:
   - complete_leg
   - fanout_plan
   - fetch_url
+  - held_result
   - held_stop
   - instruct_worker
   - message_coordinator
   - pack_board
   - python
+  - read_findings
+  - read_review
   - recall
   - record_finding
   - request_decision
@@ -665,6 +725,9 @@ ask_allowed:
   - scan_summary
   - secret_list
   - skills_read
+  - source_history
+  - summarize
+  - survey_repo
   - task
   - update_progress
   - wait
@@ -672,10 +735,14 @@ ask_allowed:
   - watch_control
   - web_search
   - worker_cancel
+  - worker_history
   - workflow_advance
   - workflow_catalog_summaries
   - workflow_transition
 
 chunkable_payload:
+  - code_rewrite
 
 detach_after_budget:
+  - summarize
+  - survey_repo

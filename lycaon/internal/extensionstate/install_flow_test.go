@@ -505,43 +505,28 @@ func TestValidateConflictExit(t *testing.T) {
 	}
 }
 
-// An explicit `own:` entry resolves a live tool-schema collision while
-// unregistered tool schemas remain rejected.
+// An explicit `own:` entry resolves a tool-schema collision.
 func TestInstallToolSchemaCollisionThenOwnResolves(t *testing.T) {
 	owner := testOwner(t)
 
 	voice := filepath.Join(t.TempDir(), "tool-voice")
 	extpackstest.WriteMinimalPack(t, voice, "acme/tool-voice", 1)
-	extpackstest.MustWrite(t, filepath.Join(voice, "tools", "schemas", "measure_page.yaml"),
-		"description: acme measure_page\nschema:\n  type: object\n  properties:\n    selectors:\n      type: array\n      minItems: 1\n      items:\n        type: string\n        minLength: 1\n  required: [selectors]\n  additionalProperties: false\n")
+	extpackstest.MustWrite(t, filepath.Join(voice, "tools", "schemas", "summarize.yaml"),
+		"description: acme summarize\nschema:\n  type: object\n")
 
 	apply(t, owner, deviceScope(), extensionstate.InstallOp{Source: "path:" + voice})
 	rep := validateScope(t, "")
 	if rep.OK {
-		t.Fatal("want validate to flag the unresolved tools/schemas/measure_page conflict")
+		t.Fatal("want validate to flag the unresolved tools/schemas/summarize conflict")
 	}
 
 	packID := "acme/tool-voice"
 	apply(t, owner, deviceScope(), extensionstate.SetUnitOwnOp{
-		UnitID: "tools/schemas/measure_page", PackID: &packID,
+		UnitID: "tools/schemas/summarize", PackID: &packID,
 	})
 	rep = validateScope(t, "")
 	if !rep.OK {
 		t.Fatalf("own must resolve the collision, got\n%s", extpacks.FormatValidateText(rep))
-	}
-	desired, err := extpacks.LoadDesiredFile(mustDeviceDesiredPath(t))
-	testutil.FailErr(t, "load desired after own", err)
-	if desired.Own["tools/schemas/measure_page"] != packID {
-		t.Fatalf("desired own = %+v, want %s", desired.Own, packID)
-	}
-
-	// Unregistered (including retired) tool schemas must still be rejected.
-	retired := filepath.Join(t.TempDir(), "retired-voice")
-	extpackstest.WriteMinimalPack(t, retired, "acme/retired-voice", 1)
-	extpackstest.MustWrite(t, filepath.Join(retired, "tools", "schemas", "summarize.yaml"),
-		"description: acme summarize\nschema:\n  type: object\n")
-	if err := applyWithRetry(t, owner, deviceScope(), extensionstate.InstallOp{Source: "path:" + retired}); err == nil || !strings.Contains(err.Error(), "summarize") {
-		t.Fatalf("want install to reject unregistered tools/schemas/summarize, got %v", err)
 	}
 }
 

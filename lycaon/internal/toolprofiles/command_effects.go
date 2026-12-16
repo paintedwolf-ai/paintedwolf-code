@@ -68,21 +68,3 @@ func (p *ProfilePolicyEngine) CommandOperationAllowed(ctx context.Context, profi
 	}
 	return boundary.CommandOperationAllowed(ctx, profileID, identity, command)
 }
-
-// ExplicitToolDenied reports whether runtime or profile policy explicitly
-// denies toolName, honoring legacy restrictions during command conversion.
-func (p *ProfilePolicyEngine) ExplicitToolDenied(ctx context.Context, profileID, toolName string) (bool, error) {
-	if p == nil {
-		return false, fmt.Errorf("command profile policy required")
-	}
-	if denied, _ := p.runtimeDenied(toolName); denied {
-		return true, nil
-	}
-	boundary, ok := p.boundary.(interface {
-		ExplicitToolDenied(context.Context, string, string) (bool, error)
-	})
-	if !ok {
-		return false, fmt.Errorf("explicit tool denial boundary required")
-	}
-	return boundary.ExplicitToolDenied(ctx, profileID, toolName)
-}

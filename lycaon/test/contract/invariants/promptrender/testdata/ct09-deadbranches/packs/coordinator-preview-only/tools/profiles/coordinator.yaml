@@ -2,12 +2,14 @@ id: coordinator
 description: Coordinator that runs checks and previews worker results; it never lands, instructs, dispatches or edits
 command_effects: [read_only]
 tools:
+  code_rewrite: true
   survey_repo: sticky
   summarize: sticky
   inspect_source: sticky
   recall: sticky
   pack_board: sticky
   read_findings: sticky
+  read_review: sticky
   plan_from_blueprint: sticky
   update_progress: sticky
   worker_cancel: sticky
@@ -26,6 +28,7 @@ tools:
   fanout_plan: sticky
   submit_verdict: sticky
   state_start: sticky
+  source_history: sticky
   scan_pack: sticky
   scan_list: true
   scan_summary: true

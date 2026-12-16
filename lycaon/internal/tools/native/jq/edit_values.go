@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/big"
 	"sort"
-	"strconv"
 )
 
 // keyOrder records source key order by structural position. Every element of
@@ -31,8 +30,6 @@ const rootPos = ""
 func childPos(pos, key string) string { return pos + "\x1f" + key }
 
 func elemPos(pos string) string { return pos + "\x1f[]" }
-
-func indexPos(pos string, idx int) string { return pos + "\x1f[" + strconv.Itoa(idx) + "]" }
 
 func (o *keyOrder) note(pos, key string) {
 	o.held[childPos(pos, key)] = struct{}{}

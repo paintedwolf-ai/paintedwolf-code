@@ -13,14 +13,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// ReadFindingsHandler returns the domain handler for reading shared findings
-// independent of executable standalone tool registrations.
-func ReadFindingsHandler(deps ToolDeps) tools.ToolHandler {
-	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		return readFindings(ctx, args, tctx, deps)
-	}
-}
-
 func readFindings(ctx context.Context, args map[string]any, tctx tools.ToolContext, deps ToolDeps) (string, error) {
 	if deps.Findings == nil || deps.Findings() == nil || deps.RootSession == nil {
 		return "", fmt.Errorf("findings unavailable")
@@ -84,13 +76,8 @@ func readFindings(ctx context.Context, args map[string]any, tctx tools.ToolConte
 
 func findingIndex(raw any) (int64, error) {
 	switch v := raw.(type) {
-	case json.Number:
-		n, err := v.Int64()
-		if err == nil && n >= 0 {
-			return n, nil
-		}
 	case float64:
-		if v >= 0 && v <= (1<<53)-1 && v == float64(int64(v)) {
+		if v >= 0 && v == float64(int64(v)) {
 			return int64(v), nil
 		}
 	case int:

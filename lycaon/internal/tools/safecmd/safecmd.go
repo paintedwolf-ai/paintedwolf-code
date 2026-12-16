@@ -3,11 +3,16 @@ package safecmd
 
 import (
 	"context"
+	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 )
 
@@ -67,6 +72,24 @@ const SurveyCatalogJoin = 2 * time.Second
 // Confine derives process confinement for an MCP server.
 func Confine(roots []string) (*confine.Confinement, bool) {
 	return confine.DefaultConfinement(confine.Request{Roots: roots})
+}
+
+// ResolvePath rejects parent traversal before resolving a project read path.
+func ResolvePath(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string) (projectpaths.Resolved, error) {
+	if err := RejectPathEscape(modelPath); err != nil {
+		return projectpaths.Resolved{}, err
+	}
+	return projectpaths.ResolveRead(ctx, b, tctx, modelPath)
+}
+
+// RejectPathEscape guards discovery paths that bypass ResolvePath.
+func RejectPathEscape(modelPath string) error {
+	if sandbox.HasParentTraversal(modelPath) {
+		return Reject("SURVEY_PATH_ESCAPE", map[string]any{
+			"path": strings.TrimSpace(modelPath),
+		})
+	}
+	return nil
 }
 
 // Reject constructs a structured tool rejection.

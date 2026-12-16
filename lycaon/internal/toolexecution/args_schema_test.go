@@ -54,15 +54,41 @@ func TestValidateToolArgsAcceptsValid(t *testing.T) {
 	}
 }
 
-func TestRetiredOrientationSchemasAbsentFromCatalog(t *testing.T) {
+func TestValidateToolArgsSummarizeSchema(t *testing.T) {
 	cfg, err := toolschema.LoadSchemaDirWithOperations(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	if err != nil {
 		t.Fatalf("LoadSchemaDir: %v", err)
 	}
-	for _, retired := range []string{"summarize", "survey_repo"} {
-		if _, ok := cfg.ToolMeta(retired); ok {
-			t.Fatalf("retired tool %q still present in compiled schema catalog", retired)
-		}
+	meta, ok := cfg.ToolMeta("summarize")
+	if !ok {
+		t.Fatal("summarize schema missing")
+	}
+	schema := meta.ArgsSchema
+	// The handler owns SUMMARIZE_NO_INPUT; the schema validates supplied fields.
+	cases := []struct {
+		name string
+		args map[string]any
+		ok   bool
+	}{
+		{"path only", map[string]any{"path": "pkg/a.go"}, true},
+		{"path and task", map[string]any{"path": "pkg/a.go", "task": "explain"}, true},
+		{"paths only", map[string]any{"paths": []any{"a.go", "b.go"}}, true},
+		{"content only", map[string]any{"content": strings.Repeat("x", 200)}, true},
+		{"task only (handler rejects, schema ok)", map[string]any{"task": "explain"}, true},
+		{"path pattern", map[string]any{"path": "pkg", "pattern": "func"}, true},
+		{"wrong type path", map[string]any{"path": 42}, false},
+		{"unknown key", map[string]any{"path": "a.go", "nope": "x"}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tools.ValidateToolArgs(schema, tc.args)
+			if tc.ok && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatal("expected validation error")
+			}
+		})
 	}
 }
 
@@ -416,16 +442,21 @@ func TestValidateCallArgumentsIntrospectionConflictKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSchemaDir: %v", err)
 	}
-	meta, ok := cfg.ToolMeta("python")
+	meta, ok := cfg.ToolMeta("replace_lines")
 	if !ok {
-		t.Fatal("python schema missing")
+		t.Fatal("replace_lines schema missing")
 	}
 
 	args := map[string]any{
-		"code":   "print('hi')",
-		"script": "run.py",
+		"path":        "src/main.go",
+		"start_line":  1,
+		"end_line":    2,
+		"new_content": "updated",
+		"operations": []any{
+			map[string]any{"kind": "replace", "start_line": 1, "end_line": 2, "new_content": "updated"},
+		},
 	}
-	reject := tools.ValidateCallArguments("python", args, meta.ArgsSchema, tools.ToolContext{})
+	reject := tools.ValidateCallArguments("replace_lines", args, meta.ArgsSchema, tools.ToolContext{})
 	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
 		t.Fatalf("expected TOOL_ARGS_INVALID, got: %#v", reject)
 	}

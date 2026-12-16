@@ -94,6 +94,7 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		"paintedwolf.command_sed_reachable",
 		"paintedwolf.command_find_reachable",
 		"paintedwolf.command_grep_reachable",
+		"paintedwolf.command_repo_map_reachable",
 	}
 
 	assemble := func(req toolreach.Request) map[string]any {
@@ -104,30 +105,11 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	}
 
 	callableReq := toolreach.Offered([]string{"command"}).
-		WithProgramTable(toolreach.NewProgramTable(
-			map[string]bool{
-				"external": true, "sed": true, "awk": true, "unzip": true, "tar": true,
-				"patch": true, "yq": true, "rg": true, "head": true, "git config": true,
-				"wc": true, "tee": true, "find": true, "grep": true, "cat": true,
-			},
-			map[string]map[string]bool{
-				"external":   {"dispatch": true},
-				"sed":        {"stream-script": true, "-i": true},
-				"awk":        {"always": true},
-				"unzip":      {"listing-or-stream-decode": true},
-				"tar":        {"listing-or-stream-decode": true},
-				"patch":      {"dry-run": true, "mutation": true},
-				"yq":         {"stream": true, "-i": true},
-				"rg":         {"always": true},
-				"head":       {"always": true},
-				"git config": {"read-only": true},
-				"wc":         {"always": true},
-				"tee":        {"each-target": true},
-				"find":       {"read-only": true},
-				"grep":       {"always": true},
-				"cat":        {"always": true},
-			},
-		)).
+		WithPrograms(func(name string) bool {
+			return name == "external" || name == "sed" || name == "awk" || name == "unzip" || name == "tar" ||
+				name == "edit" || name == "jq-edit" || name == "rg" || name == "head" || name == "git config" ||
+				name == "wc" || name == "tee" || name == "find" || name == "grep" || name == "repo-map" || name == "cat"
+		}).
 		WithSchemas(map[string]map[string]any{
 			"command": {
 				"properties": map[string]any{
@@ -148,7 +130,7 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	if !slices.Equal(gotCallable["admitted_stream_edit_forms"].([]string), []string{"sed", "awk"}) {
 		t.Fatalf("admitted_stream_edit_forms = %v", gotCallable["admitted_stream_edit_forms"])
 	}
-	if !slices.Equal(gotCallable["admitted_secret_config_forms"].([]string), []string{"sed -i 's/OLD/KEY=<reference>/' FILE"}) ||
+	if !slices.Equal(gotCallable["admitted_secret_config_forms"].([]string), []string{"edit --path FILE --old-string OLD --new-string 'KEY=<reference>'"}) ||
 		gotCallable["secret_external_command_admitted"] != true {
 		t.Fatalf("secret facts = %v / %v", gotCallable["admitted_secret_config_forms"], gotCallable["secret_external_command_admitted"])
 	}

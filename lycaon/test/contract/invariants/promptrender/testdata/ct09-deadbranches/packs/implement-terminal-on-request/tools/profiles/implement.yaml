@@ -2,6 +2,7 @@ id: implement
 description: Implementer that edits without command and loads the terminal on request
 command_effects: [read_only, mutation, external_exec, network_egress]
 tools:
+  code_rewrite: sticky
   survey_repo: sticky
   summarize: sticky
   restore_version: sticky

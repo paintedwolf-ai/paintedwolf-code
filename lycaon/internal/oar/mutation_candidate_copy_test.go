@@ -15,7 +15,7 @@ func TestMutationCandidateRejectionUsesStructuredFacts(t *testing.T) {
 	testutil.FailErr(t, "load", err)
 	pipeline := NewGuardPipeline(rules, loader, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolRejected)
-	for _, tool := range []string{"write"} {
+	for _, tool := range []string{"write", "edit", "replace_lines", "code_rewrite"} {
 		for _, state := range []string{"new", "existing", "unknown"} {
 			t.Run(tool+"/"+state, func(t *testing.T) {
 				gc := NewGuardContext()
@@ -45,7 +45,7 @@ func TestMutationCandidateRejectionUsesNativeOperation(t *testing.T) {
 	testutil.FailErr(t, "load", err)
 	pipeline := NewGuardPipeline(rules, loader, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolRejected)
-	for _, operation := range []string{"write"} {
+	for _, operation := range []string{"write", "edit", "replace_lines", "code_rewrite"} {
 		t.Run(operation, func(t *testing.T) {
 			gc := NewGuardContext()
 			gc.ObserveToolCall("command", map[string]any{"command": "fixture"})

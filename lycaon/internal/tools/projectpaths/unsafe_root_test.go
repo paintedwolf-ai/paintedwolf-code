@@ -33,6 +33,10 @@ func TestProjectPathBoundariesRefuseUnsafeAttachedRoot(t *testing.T) {
 					_, err := projectpaths.ResolveWrite(context.Background(), nil, tctx, "tmp/file")
 					return err
 				},
+				"union": func() error {
+					_, err := projectpaths.UnionDiscoveryRoots(context.Background(), tctx, ".")
+					return err
+				},
 				"command cwd": func() error {
 					_, _, err := projectpaths.CommandCwd(context.Background(), tctx, "")
 					return err

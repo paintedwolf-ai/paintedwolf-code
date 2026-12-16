@@ -24,11 +24,3 @@ func (p *ApprovalPolicyEngine) CommandOperationAllowed(ctx context.Context, prof
 	}
 	return p.profile.CommandOperationAllowed(ctx, profileID, identity, command)
 }
-
-// ExplicitToolDenied reports whether the profile explicitly denies toolName.
-func (p *ApprovalPolicyEngine) ExplicitToolDenied(ctx context.Context, profileID, toolName string) (bool, error) {
-	if p == nil || p.profile == nil {
-		return false, fmt.Errorf("command profile policy required")
-	}
-	return p.profile.ExplicitToolDenied(ctx, profileID, toolName)
-}

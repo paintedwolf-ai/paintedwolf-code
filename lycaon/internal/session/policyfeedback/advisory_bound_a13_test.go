@@ -103,15 +103,14 @@ func newAdvisoryFixture(t *testing.T, maxSessionBytes int64) *advisoryFixture {
 var fullRecallSchema = map[string]any{
 	"type": "object",
 	"properties": map[string]any{
-		"query":  map[string]any{"type": "string"},
-		"window": map[string]any{"type": "object"},
+		"query": map[string]any{"type": "string"},
 	},
 }
 
-var recordOnlyRecallSchema = map[string]any{
+var recallWithoutQuerySchema = map[string]any{
 	"type": "object",
 	"properties": map[string]any{
-		"record": map[string]any{"type": "object"},
+		"widen": map[string]any{"type": "string"},
 	},
 }
 
@@ -384,8 +383,8 @@ func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
 		{"command_only_with_cat", []string{"command"}, true, nil, false, true, false, true},
 		{"command_without_file_programs", []string{"command"}, false, nil, false, false, false, true},
 		{"python_only", []string{"python"}, false, nil, false, true, false, true},
-		{"recall_only_window_capable", []string{"recall"}, false, fullRecallSchema, false, false, true, false},
-		{"recall_record_only_no_window", []string{"recall"}, false, recordOnlyRecallSchema, false, false, false, false},
+		{"recall_only_with_query", []string{"recall"}, false, fullRecallSchema, false, false, true, false},
+		{"recall_without_query", []string{"recall"}, false, recallWithoutQuerySchema, false, false, false, false},
 		{"no_reader", []string{"wait"}, false, nil, false, false, false, true},
 		{"unknown_reach_fails_closed", nil, false, nil, true, false, false, true},
 	}
@@ -454,14 +453,14 @@ func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
 				if !r.wantFile && r.wantRec {
 					handle, _ := fb.Details["advisory_evidence_handle"].(string)
 					if !strings.HasPrefix(handle, "advisory#") {
-						t.Fatalf("%s/%s missing CT09 advisory evidence handle: %+v", r.name, d.Code, fb.Details)
+						t.Fatalf("%s/%s missing advisory evidence handle: %+v", r.name, d.Code, fb.Details)
 					}
 					if !strings.Contains(warnText, handle) {
 						t.Fatalf("%s/%s recall-only reader missing evidence handle %q:\n%s", r.name, d.Code, handle, warnText)
 					}
 				}
 				if !r.wantRec && strings.Contains(warnText, "recall") {
-					t.Fatalf("%s/%s advertised recall without usable recall window access:\n%s", r.name, d.Code, warnText)
+					t.Fatalf("%s/%s advertised recall without a usable recall query:\n%s", r.name, d.Code, warnText)
 				}
 			}
 		})
@@ -637,25 +636,21 @@ func TestOverflowRetentionProductionScreeningRestartAndSameSessionGrantLoss(t *t
 		t.Fatal("production secretmatch did not redact synthetic secret in sibling @output/ view")
 	}
 
-	startLine := 1
 	winRes, err := f.recallSvc.Answer(t.Context(), recall.Request{
 		Query:  "handle:" + handle,
 		Caller: recall.Caller{SessionID: f.sessionID, ProjectID: f.projectID},
-		Window: &recall.WindowRequest{StartLine: &startLine},
 	})
-	testutil.FailErr(t, "recall advisory window", err)
-	if winRes.Window == nil || winRes.Window.Status != recall.WindowStatusOK || winRes.Window.CaptureComplete {
-		t.Fatalf("unexpected window result (want ok + partial capture): %+v", winRes.Window)
+	testutil.FailErr(t, "recall advisory handle", err)
+	if winRes.Resolution != recall.ResolutionMatched || len(winRes.Hits) != 1 {
+		t.Fatalf("unexpected recall handle result: %+v", winRes)
 	}
 	var joined strings.Builder
-	for _, seg := range winRes.Window.Segments {
-		for _, ln := range seg.Lines {
-			joined.WriteString(ln.Text)
-			joined.WriteByte('\n')
-		}
+	for _, ln := range winRes.Hits[0].Body {
+		joined.WriteString(ln)
+		joined.WriteByte('\n')
 	}
 	if strings.Contains(joined.String(), syntheticTestSecret) {
-		t.Fatalf("production secretmatch did not redact synthetic secret in recall window:\n%s", joined.String())
+		t.Fatalf("production secretmatch did not redact synthetic secret in recall handle body:\n%s", joined.String())
 	}
 
 	// Restart: fresh outputviews.Manager and recall.Service after deleting derived file.
@@ -671,11 +666,10 @@ func TestOverflowRetentionProductionScreeningRestartAndSameSessionGrantLoss(t *t
 	winAfterRestart, err := restartedRecall.Answer(t.Context(), recall.Request{
 		Query:  "handle:" + handle,
 		Caller: recall.Caller{SessionID: f.sessionID, ProjectID: f.projectID},
-		Window: &recall.WindowRequest{StartLine: &startLine},
 	})
 	testutil.FailErr(t, "recall after restart", err)
-	if winAfterRestart.Window == nil || winAfterRestart.Window.Status != recall.WindowStatusOK {
-		t.Fatalf("recall window unavailable after restart: %+v", winAfterRestart.Window)
+	if winAfterRestart.Resolution != recall.ResolutionMatched || len(winAfterRestart.Hits) != 1 {
+		t.Fatalf("recall handle unavailable after restart: %+v", winAfterRestart)
 	}
 
 	verifySameSessionGrantLossAndIsolation(t, f, decision, outPath, rel, handle, restartedViews, restartedRecall)
@@ -690,7 +684,6 @@ func verifySameSessionGrantLossAndIsolation(
 	restartedRecall *recall.Service,
 ) {
 	t.Helper()
-	startLine := 1
 	// Same-session grant loss WHILE the retained record and derived file STILL exist:
 	// change actual reader authorization (output authority removed) and check access
 	// through native ResolveRead (including after restart), keeping @scratch as a
@@ -737,7 +730,7 @@ func verifySameSessionGrantLossAndIsolation(
 	}
 
 	// Same-session eviction + fallback: after evicting the view, VerifyAndRepairView refuses
-	// and a subsequent advisory in the SAME session falls back cleanly to recall window.
+	// and a subsequent advisory in the SAME session falls back cleanly to the recall handle.
 	parsedRel, ok := scratch.ParseResultOutputRel(rel)
 	if !ok {
 		t.Fatalf("unexpected sibling view rel path: %q", rel)
@@ -746,7 +739,7 @@ func verifySameSessionGrantLossAndIsolation(
 	if err := restartedViews.VerifyAndRepairView(t.Context(), f.sessionID, f.outputDir, rel); !errors.Is(err, outputviews.ErrOutputViewNotFound) {
 		t.Fatalf("same-session view after grant loss err = %v, want ErrOutputViewNotFound", err)
 	}
-	// Subsequent advisory in the SAME session with lost file grant falls back cleanly to recall window.
+	// Subsequent advisory in the SAME session with lost file grant falls back cleanly to the recall handle.
 	revokedCtx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"recall"}, false, fullRecallSchema), guidance.AdvisoryDeliveryMeta{
 		SessionID:        f.sessionID,
 		ProjectID:        f.projectID,
@@ -765,15 +758,14 @@ func verifySameSessionGrantLossAndIsolation(
 	if revokedHandle == "" || !strings.Contains(revokedGot, revokedHandle) {
 		t.Fatalf("same-session revoked file grant did not advertise usable recall handle %q:\n%s", revokedHandle, revokedGot)
 	}
-	// Verify the suggested recall window call actually works on the new handle.
+	// Verify the suggested recall handle query works on the new handle.
 	revokedWin, err := restartedRecall.Answer(t.Context(), recall.Request{
 		Query:  "handle:" + revokedHandle,
 		Caller: recall.Caller{SessionID: f.sessionID, ProjectID: f.projectID},
-		Window: &recall.WindowRequest{StartLine: &startLine},
 	})
 	testutil.FailErr(t, "recall suggested handle after same-session grant loss", err)
-	if revokedWin.Window == nil || revokedWin.Window.Status != recall.WindowStatusOK {
-		t.Fatalf("suggested recall window failed: %+v", revokedWin.Window)
+	if revokedWin.Resolution != recall.ResolutionMatched || len(revokedWin.Hits) != 1 {
+		t.Fatalf("suggested recall handle failed: %+v", revokedWin)
 	}
 
 	// Cross-session isolation: another session cannot access either view or handle.
@@ -789,14 +781,13 @@ func verifySameSessionGrantLossAndIsolation(
 	otherWin, err := restartedRecall.Answer(t.Context(), recall.Request{
 		Query:  "handle:" + handle,
 		Caller: recall.Caller{SessionID: otherSess.ID, ProjectID: f.projectID},
-		Window: &recall.WindowRequest{StartLine: &startLine},
 	})
 	testutil.FailErr(t, "other session recall", err)
-	if otherWin.Window != nil && otherWin.Window.Status == recall.WindowStatusOK {
-		t.Fatalf("other session accessed advisory evidence handle: %+v", otherWin.Window)
+	if otherWin.Resolution == recall.ResolutionMatched && len(otherWin.Hits) > 0 {
+		t.Fatalf("other session accessed advisory evidence handle: %+v", otherWin)
 	}
 
-	// Quota exceeded on sibling view falls back cleanly to CT09 recall handle without dangling @output/ path.
+	// Quota exceeded on sibling view falls back cleanly to the recall handle without dangling @output/ path.
 	tight := newAdvisoryFixture(t, 16)
 	tightCtx := guidance.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), guidance.AdvisoryDeliveryMeta{
 		SessionID:        tight.sessionID,
@@ -816,7 +807,7 @@ func verifySameSessionGrantLossAndIsolation(
 		t.Fatalf("quota-exceeded view leaked dangling @output/ path:\n%s", quotaGot)
 	}
 	if !strings.Contains(quotaGot, "advisory#1") {
-		t.Fatalf("quota-exceeded fallback did not reuse CT09 recall handle:\n%s", quotaGot)
+		t.Fatalf("quota-exceeded fallback did not reuse the recall handle:\n%s", quotaGot)
 	}
 }
 

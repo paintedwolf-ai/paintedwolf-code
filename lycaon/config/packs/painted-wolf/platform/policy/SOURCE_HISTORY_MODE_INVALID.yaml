@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - recall
+    - source_history
 requires_facts: [paintedwolf.mode, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SOURCE_HISTORY_MODE_INVALID"
 effect: block
@@ -21,4 +21,4 @@ x-paintedwolf-scenarios:
     vars:
       mode: blame
       profile: implement
-      tool: recall
+      tool: source_history

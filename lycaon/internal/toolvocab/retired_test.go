@@ -29,29 +29,3 @@ func TestRetiredNamesRefusesProfileReferences(t *testing.T) {
 		}
 	}
 }
-
-func TestRetiredNamesAllowsTranslatedLegacyRecallOverlayProfiles(t *testing.T) {
-	// Profiles parsed through sandbox.ParseToolProfile translate legacy recall/scan
-	// reader keys into RecallViewGrants/RecallViewDenies so installed overlays
-	// mentioning held_result, source_history, scan_summary, or scan_query pass
-	// vocabulary checks without creating callable legacy aliases.
-	profileYAML := []byte(`
-id: installed_legacy_overlay
-tools:
-  scan_summary: sticky
-  scan_query: sticky
-  source_history: true
-deny_tools:
-  - scan_query
-`)
-	p, err := sandbox.ParseToolProfile(profileYAML, sandbox.PathScopeRegistry{})
-	if err != nil {
-		t.Fatalf("ParseToolProfile: %v", err)
-	}
-	if err := toolvocab.RetiredNames([]sandbox.ToolProfile{p}, nil, nil); err != nil {
-		t.Fatalf("RetiredNames refused translated overlay profile: %v", err)
-	}
-	if !p.RecallViewAllowed("scan.summary") || !p.RecallViewAllowed("source.history") || p.RecallViewAllowed("scan.findings") {
-		t.Fatalf("unexpected translated view policy: grants=%v denies=%v", p.RecallViewGrants, p.RecallViewDenies)
-	}
-}

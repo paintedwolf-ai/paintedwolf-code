@@ -46,14 +46,14 @@ describe("weighted activity headlines", () => {
       tool(part("r1", "read", "a.go")),
       tool(part("r2", "read", "b.go")),
       tool(part("r3", "grep", "TODO")),
-      tool(part("w1", "write", "a.go", { kind: "write" })),
+      tool(part("w1", "edit", "a.go", { kind: "write" })),
     ]);
     expect(span.label).toBe("editing files");
   });
 
   it("changes the headline when accumulated work overtakes the incumbent", () => {
     const items = [
-      tool(part("w1", "write", "a.go", { kind: "write" })),
+      tool(part("w1", "edit", "a.go", { kind: "write" })),
       tool(part("v1", "verify", "unit")),
     ];
     expect(spanOf(items).label).toBe("editing files");
@@ -63,21 +63,10 @@ describe("weighted activity headlines", () => {
 
   it("keeps the incumbent headline on a tie", () => {
     const span = spanOf([
-      tool(part("w1", "write", "a.go", { kind: "write" })),
+      tool(part("w1", "edit", "a.go", { kind: "write" })),
       tool(part("v1", "verify", "unit")),
     ]);
     expect(span.label).toBe("editing files");
-  });
-
-  it("renders historical retired edit receipts using the uncatalogued tool name", () => {
-    const span = spanOf([
-      tool(part("h1", "edit", "a.go", { kind: "write" })),
-    ]);
-    expect(span.label).toBe("edit");
-    expect(span.entries[0]?.kind).toBe("tool");
-    if (span.entries[0]?.kind === "tool") {
-      expect(span.entries[0].part.status).toBe("completed");
-    }
   });
 
   it("does not let incidental bookkeeping rename substantive work", () => {

@@ -117,8 +117,7 @@ func TestEnrichToolBoundsOverflowingPostInvokeWarnAndPreservesWinningDecision(t 
 			"recall": {
 				"type": "object",
 				"properties": map[string]any{
-					"query":  map[string]any{"type": "string"},
-					"window": map[string]any{"type": "object"},
+					"query": map[string]any{"type": "string"},
 				},
 			},
 		})
@@ -153,16 +152,14 @@ func TestEnrichToolBoundsOverflowingPostInvokeWarnAndPreservesWinningDecision(t 
 		t.Fatalf("expected both sibling @output/ view and advisory#1 handle via EnrichTool, got outPath=%q handle=%q", outPath, handle)
 	}
 
-	// Verify the CT09 recall window resolves the handle minted through EnrichTool.
-	startLine := 1
+	// The recall handle query resolves the handle minted through EnrichTool.
 	winRes, err := recall.NewService(sqlDB, dataDir).Answer(t.Context(), recall.Request{
 		Query:  "handle:" + handle,
 		Caller: recall.Caller{SessionID: sess.ID, ProjectID: projectID},
-		Window: &recall.WindowRequest{StartLine: &startLine},
 	})
-	testutil.FailErr(t, "recall window via EnrichTool", err)
-	if winRes.Window == nil || winRes.Window.Status != recall.WindowStatusOK {
-		t.Fatalf("recall window status = %+v, want ok", winRes.Window)
+	testutil.FailErr(t, "recall handle via EnrichTool", err)
+	if winRes.Resolution != recall.ResolutionMatched || len(winRes.Hits) != 1 {
+		t.Fatalf("recall handle result = %+v, want one match", winRes)
 	}
 
 	// Verify winning decision priority is preserved when two policies match:
@@ -245,7 +242,7 @@ func newEnrichAdvisoryHarness(t *testing.T) *enrichAdvisoryHarness {
 	reach := toolreach.Offered(offered).
 		WithPrograms(func(name string) bool { return name == "cat" }).
 		WithSchemas(map[string]map[string]any{
-			"recall": {"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}, "window": map[string]any{"type": "object"}}},
+			"recall": {"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}},
 		})
 	return &enrichAdvisoryHarness{
 		dataDir: dataDir, sqlDB: sqlDB, sqlStore: sqlStore, projectID: projectID,

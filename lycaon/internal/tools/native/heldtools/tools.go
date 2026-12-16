@@ -119,9 +119,11 @@ func notFound(handle string) error {
 	return &toolrejection.ToolReject{Code: "HELD_CALL_NOT_FOUND", Data: map[string]any{"handle": handle}}
 }
 
-// Register adds the held-call control tool to a registry.
-// Held call results are read via recall record view "held.call".
+// Register adds the held-call tools to a registry.
 func Register(reg *tools.DefaultRegistry, held *heldcall.Registry) error {
+	if err := reg.Register("held_result", (&ResultTool{Registry: held}).Run); err != nil {
+		return err
+	}
 	return reg.Register("held_stop", (&StopTool{Registry: held}).Run)
 }
 

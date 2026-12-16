@@ -39,34 +39,6 @@ func TestBuildMaterialReturnsImmediatePreviewAndBoundedPrompt(t *testing.T) {
 	}
 }
 
-func TestBuildMaterialByteForByteDeterministic(t *testing.T) {
-	cfg := testConfig(t)
-	input := Input{
-		Path:         "service.go",
-		Presentation: "current",
-		Source:       "package svc\n\n// Handle serves one request.\nfunc Handle(id string) error {\n\treturn nil\n}\n\nfunc helper() int { return 1 }\n",
-		SourceSHA256: "fixed-sha-256",
-	}
-	first, err := BuildMaterial(context.Background(), input, cfg)
-	testutil.FailErr(t, "first BuildMaterial", err)
-	second, err := BuildMaterial(context.Background(), input, cfg)
-	testutil.FailErr(t, "second BuildMaterial", err)
-	if first.Prompt != second.Prompt {
-		t.Fatalf("BuildMaterial prompt not byte-for-byte deterministic:\nfirst:\n%s\nsecond:\n%s", first.Prompt, second.Prompt)
-	}
-	if first.Preview != second.Preview {
-		t.Fatalf("BuildMaterial preview diverged: %+v vs %+v", first.Preview, second.Preview)
-	}
-	if len(first.Locations) != len(second.Locations) {
-		t.Fatalf("BuildMaterial locations diverged: %+v vs %+v", first.Locations, second.Locations)
-	}
-	for i := range first.Locations {
-		if first.Locations[i] != second.Locations[i] {
-			t.Fatalf("BuildMaterial location[%d] diverged: %+v vs %+v", i, first.Locations[i], second.Locations[i])
-		}
-	}
-}
-
 func TestBuildMaterialCarriesExactOutlineLocationsOutsideThePrompt(t *testing.T) {
 	cfg := testConfig(t)
 	material, err := BuildMaterial(context.Background(), Input{

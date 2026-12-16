@@ -111,21 +111,7 @@ func offeredToolNames(metas []tools.ToolMeta) []string {
 
 // requestReach is this turn's frozen request.
 func (st *promptLoopTurnState) requestReach() toolreach.Request {
-	allowed := map[string]bool{}
-	if !st.recallExplicitlyDenied {
-		for view, ok := range st.recallViewGrants {
-			if ok && !st.recallViewDenies[view] {
-				if view != "held.call" && (!st.turnRootCountKnown || st.turnRootCount <= 0) {
-					continue
-				}
-				allowed[view] = true
-			}
-		}
-	}
-	return toolreach.Freeze(st.offeredToolNames, st.turnToolPlan).
-		WithProgramTable(st.turnPrograms).
-		WithSchemas(st.offeredToolSchemas).
-		WithRecallViews(allowed)
+	return toolreach.Freeze(st.offeredToolNames, st.turnToolPlan).WithProgramTable(st.turnPrograms).WithSchemas(st.offeredToolSchemas)
 }
 
 // deferredToolNames are the tools the frozen plan can load onto a later request.

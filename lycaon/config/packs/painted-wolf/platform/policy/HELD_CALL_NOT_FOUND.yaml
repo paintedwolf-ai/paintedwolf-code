@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - recall
+    - held_result
     - held_stop
 requires_facts: [paintedwolf.handle, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "HELD_CALL_NOT_FOUND"
@@ -22,4 +22,4 @@ x-paintedwolf-scenarios:
     vars:
       handle: held-1
       profile: coordinator
-      tool: recall
+      tool: held_result

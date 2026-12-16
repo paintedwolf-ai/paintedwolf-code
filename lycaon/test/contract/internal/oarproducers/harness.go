@@ -856,6 +856,7 @@ func defaultOccurrenceSample(rule *oar.Rule) map[string]any {
 		"format":                  "toml",
 		"kind":                    "comment",
 		"line":                    "3",
+		"missing_paths":           []string{"missing.go"},
 		"old_string_chars":        int64(42),
 		"total_lines":             int64(120),
 		"change_count":            int64(2),

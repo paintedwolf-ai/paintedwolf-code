@@ -403,6 +403,12 @@
       "emit": "guard:coordinator_synthesis",
       "summary": "The report has {{ paintedwolf.offender_count }} malformed citation or directive(s): {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}."
     },
+    "CODE_REWRITE_PATTERN_TOO_BROAD": {
+      "branch_instruction": "Branch on Code; narrow the pattern and dry-run before apply",
+      "category": "recoverable",
+      "emit": "guard:structural",
+      "summary": "The structural rewrite on {{ paintedwolf.path }} rejected pattern {{ paintedwolf.pattern }} — a bare {{ paintedwolf.operator }} between two metavariables matches every such operator in the file, not one meaning of it."
+    },
     "COMMAND_ARGV_CONFLICT": {
       "branch_instruction": "Retry with one explicit command form, not both",
       "category": "recoverable",
@@ -886,6 +892,12 @@
       "emit": "guard:editor_document",
       "summary": "Read `{{ paintedwolf.path }}` before editing its shared document."
     },
+    "EDIT_ARGS_CONFLICT": {
+      "branch_instruction": "Retry edit with the corrected arguments.",
+      "category": "recoverable",
+      "emit": "guard:tool",
+      "summary": "edit received conflicting arguments: {{ paintedwolf.detail }}."
+    },
     "EDIT_FILE_TOO_LARGE": {
       "branch_instruction": "{% if paintedwolf.admitted_stream_edit_forms %}Change bounded parts with command, or split the file into smaller files{% else %}Report the size dependency, or split the file into smaller files{% endif %}",
       "category": "recoverable",
@@ -902,7 +914,13 @@
       "branch_instruction": "{{ paintedwolf.next_steps }} Do not replace the whole file to bypass a missing match.",
       "category": "recoverable",
       "emit": "guard:edit",
-      "summary": "No edit was applied to {{ paintedwolf.path }} because the searched text is absent from the edit basis ({{ paintedwolf.total_lines }} lines)."
+      "summary": "{% if paintedwolf.replacement_matches %}No edit was applied to {{ paintedwolf.path }}. The requested replacement is already present {{ paintedwolf.replacement_matches }} time(s), first at line {{ paintedwolf.replacement_line }}.{% else %}No edit was applied to {{ paintedwolf.path }}: The searched text ({{ paintedwolf.old_string_chars }} chars) is absent from the edit basis ({{ paintedwolf.total_lines }} lines).{% endif %}"
+    },
+    "EDIT_TARGET_CHANGED_BY_OTHERS": {
+      "branch_instruction": "{{ paintedwolf.next_steps }} Do not repeat the same edit or replace the whole file merely to bypass a missing match.",
+      "category": "recoverable",
+      "emit": "guard:edit",
+      "summary": "edit on {{ paintedwolf.path }} could not find old_string ({{ paintedwolf.old_string_chars }} chars), and the ledger recorded {{ paintedwolf.change_count }} change(s) to this file by other actors during this session."
     },
     "ENV_KEY_INVALID": {
       "category": "recoverable",
@@ -1177,7 +1195,7 @@
       "branch_instruction": "{% if paintedwolf.grep_pattern_literal %}Search a narrower range of the input.{% else %}Use a fixed-string search (-F) when regular expressions are unnecessary.{% endif %}",
       "category": "recoverable",
       "emit": "guard:grep",
-      "summary": "{% if paintedwolf.grep_input_path %}grep stopped at {{ paintedwolf.grep_input_path }} line {{ paintedwolf.grep_stop_line }}, a {{ paintedwolf.grep_record_bytes }}-byte record.{% else %}{% if paintedwolf.limit_id %}grep: {{ paintedwolf.limit_id }} limit exceeded ({{ paintedwolf.observed }} \u003e {{ paintedwolf.maximum }}).{% else %}{% if paintedwolf.max_len %}grep: pattern exceeds the {{ paintedwolf.max_len }}-byte limit.{% else %}grep: pattern budget exceeded.{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.grep_input_path %}grep stopped at {{ paintedwolf.grep_input_path }} line {{ paintedwolf.grep_stop_line }}, a {{ paintedwolf.grep_record_bytes }}-byte record.{% else %}{% if paintedwolf.limit_id %}grep: {{ paintedwolf.limit_id }} limit exceeded ({{ paintedwolf.observed }} \u003e {{ paintedwolf.maximum }}).{% else %}{% if paintedwolf.grep_nested_repeat %}grep: nested repetition exceeds the pattern budget.{% else %}{% if paintedwolf.max_len %}grep: pattern exceeds the {{ paintedwolf.max_len }}-byte limit.{% else %}grep: pattern budget exceeded.{% endif %}{% endif %}{% endif %}{% endif %}"
     },
     "GREP_PATH_NOT_FOUND": {
       "branch_instruction": "Branch on Code; pick an existing path before retrying grep",
@@ -2136,12 +2154,6 @@
       "emit": "guard:recall",
       "summary": "The recall query was rejected: {{ paintedwolf.rejection_reason }}."
     },
-    "RECALL_RECORD_INVALID": {
-      "branch_instruction": "Correct the rejected record arguments and retry only that call",
-      "category": "recoverable",
-      "emit": "guard:recall",
-      "summary": "The record request was rejected: {{ paintedwolf.rejection_reason }}."
-    },
     "RECALL_SCOPE_NOT_PERMITTED": {
       "branch_instruction": "Preserve permitted recall scope and report missing context",
       "category": "recoverable",
@@ -2153,12 +2165,6 @@
       "category": "recoverable",
       "emit": "guard:recall",
       "summary": "The recorded index could not be read."
-    },
-    "RECALL_WINDOW_INVALID": {
-      "branch_instruction": "Correct the rejected window arguments and retry only that call",
-      "category": "recoverable",
-      "emit": "guard:recall",
-      "summary": "The window request was rejected: {{ paintedwolf.rejection_reason }}."
     },
     "REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED": {
       "branch_instruction": "Separate package acquisition from the later local-tool action that needs the extra capability",
@@ -2260,6 +2266,24 @@
       "category": "recoverable",
       "emit": "guard:render_view",
       "summary": "{{ tool }} could not find old_string in render handle \"{{ paintedwolf.handle }}\"."
+    },
+    "REPLACE_LINES_BEYOND_EOF": {
+      "branch_instruction": "Branch on Code; lower the line range or re-read total_lines",
+      "category": "recoverable",
+      "emit": "guard:replace_lines",
+      "summary": "The line-range replacement on {{ paintedwolf.path }} range {{ paintedwolf.start_line }}–{{ paintedwolf.end_line }} exceeds file length ({{ paintedwolf.total_lines }} lines)."
+    },
+    "REPLACE_LINES_INDENT_MISMATCH": {
+      "branch_instruction": "Branch on Code; read the range and use its exact shared prefix",
+      "category": "recoverable",
+      "emit": "guard:replace_lines",
+      "summary": "The line-range replacement did not change {{ paintedwolf.path }} because line {{ paintedwolf.line }} does not begin with the exact dedent prefix."
+    },
+    "REPLACE_LINES_INVALID_RANGE": {
+      "branch_instruction": "Branch on Code; fix the line range and retry with a valid 1-based range",
+      "category": "recoverable",
+      "emit": "guard:replace_lines",
+      "summary": "The line-range replacement on {{ paintedwolf.path }} rejected range {{ paintedwolf.start_line }}–{{ paintedwolf.end_line }} — {{ paintedwolf.rejection_reason }}."
     },
     "REPORT_CLAIM_UNREPORTED": {
       "branch_instruction": "Do not change the claims, and do not report an open claim as resolved; each title states where its claim stands.",
@@ -3093,6 +3117,24 @@
       "emit": "guard:sandbox",
       "summary": "The remote SSH server rejected public-key authentication{% if paintedwolf.ssh_stage %} in `{{ paintedwolf.ssh_stage }}`{% endif %}{% if paintedwolf.ssh_destination %} at `{{ paintedwolf.ssh_destination }}`{% endif %}."
     },
+    "STRUCTURAL_APPLY_FAILED": {
+      "branch_instruction": "Account for blocked files separately from completed changes",
+      "category": "recoverable",
+      "emit": "guard:code_rewrite",
+      "summary": "The structural rewrite could not prepare a rewrite for {{ paintedwolf.path }}; that file was not changed."
+    },
+    "STRUCTURAL_LANG_UNKNOWN": {
+      "branch_instruction": "Branch on Code; fix the lang name (or omit it) and retry",
+      "category": "recoverable",
+      "emit": "guard:structural",
+      "summary": "structural matching on {{ paintedwolf.path }} could not resolve language — {{ paintedwolf.detail }}."
+    },
+    "STRUCTURAL_PATTERN_INVALID": {
+      "branch_instruction": "Branch on Code; fix the pattern syntax and retry",
+      "category": "recoverable",
+      "emit": "guard:structural",
+      "summary": "structural matching on {{ paintedwolf.path }} rejected the pattern — {{ paintedwolf.rejection_reason }}."
+    },
     "SUBMIT_VERDICT_CITATIONS_REQUIRED": {
       "branch_instruction": "Add citations from retained review evidence and resubmit; do not invent tokens or repeat completed reviews merely to cite them.",
       "category": "recoverable",
@@ -3171,11 +3213,65 @@
       "emit": "guard:workflow",
       "summary": "The active session is not accepting a review verdict."
     },
+    "SUMMARIZE_CONTENT_TOO_LARGE": {
+      "branch_instruction": "Branch on Code; use path/paths or shrink content",
+      "category": "recoverable",
+      "emit": "guard:summarize",
+      "summary": "`summarize` inline content is {{ paintedwolf.bytes }} bytes, above the {{ paintedwolf.cap }}-byte cap."
+    },
+    "SUMMARIZE_CURSOR_STALE": {
+      "branch_instruction": "Remove cursor and retry the same scope once",
+      "category": "recoverable",
+      "emit": "guard:summarize",
+      "summary": "`summarize` received a cursor that is not valid for this scope and source generation."
+    },
+    "SUMMARIZE_NO_INPUT": {
+      "branch_instruction": "{% if paintedwolf.can_summarize %}Branch on Code; call `summarize` with a path (or paths/content) and retry once{% else %}Branch on Code; supply path, paths, or content when summarization is offered{% endif %}",
+      "category": "recoverable",
+      "emit": "guard:summarize",
+      "summary": "`summarize` was called with no material — path, paths, and content were all missing or empty."
+    },
+    "SUMMARIZE_NO_MATERIAL": {
+      "branch_instruction": "Keep this failed gather separate from evidence that the requested material does not exist.",
+      "category": "recoverable",
+      "emit": "guard:summarize",
+      "summary": "`summarize` gathered no usable material{% if paintedwolf.paths %} from {{ paintedwolf.paths }}{% endif %}{% if paintedwolf.pattern %} for pattern {{ paintedwolf.pattern }}{% endif %}."
+    },
+    "SUMMARIZE_PATHS_MISSING": {
+      "branch_instruction": "Branch on Code; fix paths and retry once",
+      "category": "recoverable",
+      "emit": "guard:summarize",
+      "summary": "Some requested summarize inputs do not exist: {{ paintedwolf.missing_paths }}."
+    },
+    "SUMMARIZE_PATTERN_NEEDS_PATH": {
+      "branch_instruction": "Add path (or paths) as a sibling key alongside pattern and retry once",
+      "category": "recoverable",
+      "emit": "guard:summarize",
+      "summary": "`summarize` received pattern but no path or paths — content grep must be scoped."
+    },
     "SURFACE_CLAIM_UNGROUNDED": {
       "branch_instruction": "Return a partial result and name the missing runtime observation in remaining_risk when capture is unavailable. Preserve completed work; do not replay a mutating command merely to add a screenshot.",
       "category": "recoverable",
       "emit": "guard:worker_summary",
       "summary": "A claim about how a running UI or app behaves has no runtime surface snapshot evidence (page capture for DOM; sealed terminal_capture or held terminal_snapshot for terminal screens). Cited instead: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}"
+    },
+    "SURVEY_BUNDLE_REQUIRED": {
+      "branch_instruction": "Branch on Code; retry with a valid bundle id from your Tools section",
+      "category": "recoverable",
+      "emit": "guard:survey",
+      "summary": "{% if paintedwolf.command_form %}{{ paintedwolf.command_form }}{% else %}survey_repo{% endif %} was called without a bundle argument."
+    },
+    "SURVEY_BUNDLE_UNKNOWN": {
+      "branch_instruction": "Choose an intended listed bundle, or an offered scoped search tool for an ad-hoc query",
+      "category": "recoverable",
+      "emit": "guard:survey",
+      "summary": "{% if paintedwolf.command_form %}{{ paintedwolf.command_form }} bundle {{ paintedwolf.bundle }} is not in the catalog.{% else %}survey_repo bundle {{ paintedwolf.bundle }} is not in the catalog.{% endif %}"
+    },
+    "SURVEY_GLOB_INVALID": {
+      "branch_instruction": "Branch on Code; correct the glob and retry",
+      "category": "recoverable",
+      "emit": "guard:grep",
+      "summary": "Invalid discovery glob: {{ paintedwolf.detail }}."
     },
     "SURVEY_INVENTORY_WARMING": {
       "branch_instruction": "Branch on Code; retry later or narrow the path",

@@ -19,7 +19,7 @@ func surveyRegistry(t *testing.T) *toolstest.Registry {
 		return "", nil
 	}
 	// Catalog contracts supply the lifecycles and survey neutrality judged here.
-	for _, name := range []string{"git_diff", "read", "write", "update_progress", "request_tools"} {
+	for _, name := range []string{"git_diff", "read", "edit", "update_progress", "request_tools"} {
 		testutil.FailErr(t, "register "+name, reg.Register(name, handler))
 	}
 	return reg
@@ -35,9 +35,9 @@ func TestJudgeBatchByCompletedCallContracts(t *testing.T) {
 	reg := surveyRegistry(t)
 	history := []api.Message{
 		toolRow("a1", "git_diff", api.ToolResultOutcomeCompleted),
-		toolRow("a1", "write", api.ToolResultOutcomeRejected),
+		toolRow("a1", "edit", api.ToolResultOutcomeRejected),
 		toolRow("a1", "read", api.ToolResultOutcomeCompleted),
-		toolRow("a2", "write", api.ToolResultOutcomeCompleted),
+		toolRow("a2", "edit", api.ToolResultOutcomeCompleted),
 		toolRow("a3", "mcp_thing", api.ToolResultOutcomeCompleted),
 		toolRow("a4", "update_progress", api.ToolResultOutcomeCompleted),
 		toolRow("a5", "request_tools", api.ToolResultOutcomeCompleted),
