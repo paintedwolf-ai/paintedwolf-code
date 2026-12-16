@@ -1757,8 +1757,7 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 // TestPC03StrictTopLevelMarkerRejection proves that a serialized Anthropic
 // request carrying a top-level cache_control over a volatile tail (or
 // duplicating the final block marker) is strictly rejected with ErrWireViolation
-// and writes zero entries into the simulator store — even when the candidate's
-// ProjectPromptCache emits RequestMarker:true.
+// and writes zero entries into the simulator store.
 func TestPC03StrictTopLevelMarkerRejection(t *testing.T) {
 	claudePolicy := providerprofile.PromptCachePolicy{
 		Profile: "anthropic",

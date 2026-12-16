@@ -162,12 +162,13 @@ func serializeFullAnthropicRequest(t *testing.T, req modelcall.CompletionRequest
 			}
 		}
 	}
-	topMarked := wireReq.CacheControl != nil
-
 	sysRaw, err := literaljson.Marshal(wireReq.System)
 	testutil.FailErr(t, "marshal anthropic system", err)
 	fullRaw, err := literaljson.Marshal(wireReq)
 	testutil.FailErr(t, "marshal full anthropic request", err)
+	var topLevel map[string]json.RawMessage
+	testutil.FailErr(t, "decode full anthropic request", json.Unmarshal(fullRaw, &topLevel))
+	_, topMarked := topLevel["cache_control"]
 
 	return serializedAnthropicRequest{
 		FullJSON:           fullRaw,

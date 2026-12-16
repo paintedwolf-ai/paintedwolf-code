@@ -130,9 +130,6 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, strea
 		out.MaxTokens = 0
 		out.Stream = false
 	}
-	if proj.RequestMarker {
-		out.CacheControl = &anthropicCacheControl{Type: "ephemeral", TTL: providerwire.LifetimeToken(proj.RequestLifetime)}
-	}
 	if len(req.Tools) > 0 {
 		out.Tools = ProjectTools(req.Tools)
 		if !req.ToolsCallable() {
