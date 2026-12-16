@@ -107,6 +107,23 @@ describe("BudgetsEditor", () => {
     expect(input).toHaveProperty("value", "500");
   });
 
+  it("chooses the derived limits with 0 and then shows the values in effect", async () => {
+    const effective = { max_tool_result_bytes: 524288, max_coordinator_loop_cycles: 256 };
+    const updateLimitsSettings = vi.fn(async (body: Record<string, number>) => ({
+      ...settingsStore.state.limits!,
+      ...Object.fromEntries(Object.keys(body).map((key) => [key, effective[key as keyof typeof effective]])),
+    }));
+    const settingsStore = createSettingsStore({ providers: [], limits: sampleLimits() });
+    render(() => <BudgetsEditor client={{ updateLimitsSettings } as never} settingsStore={settingsStore} />);
+    for (const [testId, key] of [["max-tool-result-bytes", "max_tool_result_bytes"], ["coordinator-loop-cycles", "max_coordinator_loop_cycles"]] as const) {
+      const input = (await screen.findByTestId(testId)) as HTMLInputElement;
+      fireEvent.input(input, { target: { value: "0" } });
+      expect(input.checkValidity()).toBe(true);
+      await waitFor(() => expect(updateLimitsSettings).toHaveBeenCalledWith({ [key]: 0 }));
+      await waitFor(() => expect(input).toHaveProperty("value", String(effective[key])));
+    }
+  });
+
   it("saves nothing while a field is emptied or holds text that is not a number yet", async () => {
     const updateLimitsSettings = vi.fn(async (body) => ({ ...sampleLimits(), ...body }));
     const settingsStore = createSettingsStore({ providers: [], limits: sampleLimits() });

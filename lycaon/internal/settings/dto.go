@@ -168,7 +168,7 @@ func RejectedRows(rejected []ProjectRejection) []wire.ProjectSettingsRejectedRow
 	}
 	rows := make([]wire.ProjectSettingsRejectedRow, 0, len(rejected))
 	for _, r := range rejected {
-		rows = append(rows, wire.ProjectSettingsRejectedRow{Code: ProjectSettingsUnreadable, Detail: r.Detail})
+		rows = append(rows, wire.ProjectSettingsRejectedRow{Code: r.Code, Detail: r.Detail})
 	}
 	return rows
 }

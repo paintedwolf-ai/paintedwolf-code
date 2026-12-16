@@ -11938,7 +11938,7 @@ paths:
             format: uuid
       responses:
         '200':
-          description: Settings limits
+          description: Effective settings limits
           content:
             application/json:
               schema:
@@ -11973,7 +11973,7 @@ paths:
               $ref: '#/components/schemas/SettingsLimitsPatch'
       responses:
         '200':
-          description: Updated settings limits
+          description: Effective settings limits after the update
           content:
             application/json:
               schema:
@@ -27447,7 +27447,8 @@ components:
           writeOnly: true
     SettingsLimitsPatch:
       x-go-generate: true
-      description: Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope.
+      description: |
+        Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope. At project scope only the spend guardrail fields apply: session_spend_ceiling_nano_usd, spend_ceiling_enabled, spend_warning_ratio and spend_soft_stop. Every other field is a device setting, and a project-scope patch that names one is refused with project_limits_device_only without saving anything. A project can only tighten the device's spend guardrail: a higher or disabled ceiling, or a soft landing the device turned off, is refused with project_spend_looser; any other spend change the project could not hold without its ceiling on is refused with project_spend_ceiling_required. A ceiling equal to the device's leaves the project without its own.
       type: object
       additionalProperties: false
       properties:
@@ -27468,7 +27469,7 @@ components:
             - integer
             - 'null'
           minimum: 0
-          description: Tool results larger than this are truncated before LLM history append.
+          description: Tool results larger than this are truncated before LLM history append. 0 uses the derived ceiling. A larger value is saved, but the ceiling still applies.
         coordinator_loop:
           x-go-pointer: true
           type:
@@ -27480,7 +27481,7 @@ components:
             - integer
             - 'null'
           minimum: 0
-          description: Per workflow run cap on coordinator loop wake cycles.
+          description: Per workflow run cap on coordinator loop wake cycles. 0 uses the value derived from the coordinator model's context window.
         llm_turn_timeout_ms:
           type:
             - integer
@@ -27537,6 +27538,8 @@ components:
           description: When true (default), a coordinator that crosses the ceiling while already running receives one final tool-capable wind-down round. A response without tool calls is final; after tool calls, the host requests one prose-only closeout. New prompts and worker sessions remain blocked at the ceiling.
     SettingsLimitsResponse:
       x-go-generate: true
+      description: |
+        Limits in effect for the scope. GET and PATCH both return effective values: the saved preferences under the ceilings derived from the coordinator model's context window and live budget under the scope's model policy. These are the values a session on that scope without a pinned model runs under. The saved preferences themselves are kept unchanged.
       type: object
       required:
         - scope
@@ -27561,14 +27564,14 @@ components:
           description: Iteration cap for coordinator overlay promote surface.
         max_tool_result_bytes:
           type: integer
-          description: Tool results larger than this are truncated before LLM history append.
+          description: Effective size above which tool results are truncated before LLM history append. The saved preference capped at the scope's derived ceiling; the ceiling itself when the preference is 0 or unset.
         coordinator_loop:
           x-go-pointer: true
           type: boolean
           description: When true (default), host may auto-prompt coordinator after worker legs.
         max_coordinator_loop_cycles:
           type: integer
-          description: Per workflow run cap on coordinator loop wake cycles.
+          description: Effective per workflow run cap on coordinator loop wake cycles. The saved preference, or the value derived for the scope when the preference is 0 or unset.
         llm_turn_timeout_ms:
           type: integer
           minimum: 1000
@@ -27616,7 +27619,7 @@ components:
           items:
             $ref: '#/components/schemas/ProjectSettingsRejectedRow'
           description: |
-            Present on project scope when the project's limits.yaml could not be applied. The limits shown are the device's, and the project's limits cannot be saved until the file is fixed.
+            Present on project scope when the project's limits.yaml was not fully applied: an unreadable file, so the limits shown are the device's, or device-only keys, which are ignored while the file's spend guardrail applies. The project's limits cannot be saved until the file is fixed.
     ContentReviewRule:
       x-go-generate: true
       type: object
@@ -31131,6 +31134,9 @@ components:
         - overlay_format_unsupported
         - overlay_format_invalid
         - project_settings_need_repair
+        - project_limits_device_only
+        - project_spend_looser
+        - project_spend_ceiling_required
         - project_approvals_need_repair
         - root_not_found
         - root_busy
@@ -44464,8 +44470,9 @@ components:
           type: string
           enum:
             - project_unreadable
+            - project_fields_forbidden
           description: |
-            Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. Clients branch on this rather than on detail.
+            Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. project_fields_forbidden means it sets keys a project cannot hold; those were ignored and the rest applied. Clients branch on this rather than on detail.
         detail:
           type: string
           description: What was wrong, naming the file.
