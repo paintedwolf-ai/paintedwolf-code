@@ -74,10 +74,17 @@ func TestPunctuatedCalleeNamesResolve(t *testing.T) {
 			files := workspace{s.Path: s.Text}
 			requireWellFormed(t, files)
 			c := managed(t, files)
+			// The answer is complete unless the grammar's model leaves part
+			// of either relation out.
+			status := 0
+			if strings.TrimSpace(c.query(t, "SELECT count(*) FROM coverage WHERE relation IN ('calls','definitions') AND complete=0", 0)) != "0" {
+				status = 3
+			}
 			q := fmt.Sprintf("SELECT count(*) FROM calls c JOIN definitions d ON d.id=c.callee_id WHERE d.name='%s'", s.Name)
-			if got := strings.TrimSpace(c.query(t, q, 0)); got != "1" {
+			if got := strings.TrimSpace(c.query(t, q, status)); got != "1" {
 				t.Fatalf("calls of %s resolved %s times", s.Name, got)
 			}
 		})
 	}
 }
+
