@@ -40,7 +40,7 @@ func readActivityGroups(ctx context.Context, tx *sql.Tx, program string, display
 			return nil, err
 		}
 		g.key = activityKey{node: receipts[0].NodeID, operation: g.input.operation, scope: g.input.scope}
-		if g.input.operation == "program &" {
+		if g.input.operation == backgroundOperation {
 			g.key = activityKey{launch: receipts[0].ID}
 		}
 		var node, operation, scope string
@@ -50,7 +50,7 @@ func readActivityGroups(ctx context.Context, tx *sql.Tx, program string, display
 		}
 		if err == nil {
 			g.parent = activityKey{node: node, operation: operation, scope: scope}
-			if operation == "program &" {
+			if operation == backgroundOperation {
 				g.parent = activityKey{launch: receipts[0].ParentExecutionID}
 			}
 		}
@@ -62,14 +62,14 @@ func groupActivity(g activityGroup) api.CommandActivity {
 	rule := g.rule
 	state := activityStepState(g.counts)
 	outcome := activityStateOutcome(state)
-	if g.input.operation == "program &" && state == api.CommandActivityStateCompleted {
+	if g.input.operation == backgroundOperation && state == api.CommandActivityStateCompleted {
 		outcome = "Started"
 	}
 	var processTarget string
 	if rule.process {
 		processTarget = activityProcessTarget(g.input)
 	}
-	return api.CommandActivity{ID: g.input.receipt.ID, Group: rule.group, HeadlineTier: rule.headlineTier, Phase: rule.phase, Label: rule.label, Subject: activitySubjectForRule(g.input, g.rule), ProcessTarget: processTarget, Directory: stringArgument(g.input.arguments, "cwd"), JobHandle: g.input.receipt.JobHandle, State: state, Outcome: outcome, StatusCode: activityStatusCode(g, rule, state), ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Repetitions: g.counts.total, Steps: []api.CommandActivityStep{}}
+	return api.CommandActivity{ID: g.input.receipt.ID, Group: rule.group, HeadlineTier: rule.headlineTier, Phase: rule.phase, Label: rule.label, Subject: activitySubjectForRule(g.input, rule), ProcessTarget: processTarget, Directory: stringArgument(g.input.arguments, "cwd"), JobHandle: g.input.receipt.JobHandle, State: state, Outcome: outcome, StatusCode: activityStatusCode(g, rule, state), ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Repetitions: g.counts.total, Steps: []api.CommandActivityStep{}}
 }
 
 // activityStatusCode copies a single external process's exit code when it
@@ -194,7 +194,7 @@ func composeActivityGroupsWith(declared activityDeclarations, groups []activityG
 		launched[i] = launch
 		// The job is named by the first process it runs.
 		if _, named := subjects[launch]; !named && primary[i] && g.rule.phase == api.CommandActivityPhaseExecute {
-			if subject := activitySubjectForRule(g.input, g.rule); subject != "" {
+			if subject := activitySubjectForRule(g.input, rule); subject != "" {
 				subjects[launch] = subject
 			}
 			if target := activityProcessTarget(g.input); target != "" {
@@ -298,7 +298,7 @@ func composeActivityGroupsWith(declared activityDeclarations, groups []activityG
 		}
 	}
 	for i, g := range groups {
-		if !primary[i] || g.input.operation != "program &" {
+		if !primary[i] || g.input.operation != backgroundOperation {
 			continue
 		}
 		// A launch whose job already ran reports the job's outcome, not its start.
@@ -321,7 +321,7 @@ func activityFolds(active, g activityGroup) bool {
 	if ar.group != gr.group || ar.process || gr.process {
 		return false
 	}
-	return active.input.operation != "program &" && g.input.operation != "program &" &&
+	return active.input.operation != backgroundOperation && g.input.operation != backgroundOperation &&
 		active.input.receipt.JobHandle == "" && g.input.receipt.JobHandle == ""
 }
 

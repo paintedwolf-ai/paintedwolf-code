@@ -9,6 +9,7 @@ import type {
   AttachmentKind,
   BriefingTextForm,
   CheckpointStatus,
+  CommandActivityPhase,
   MessageKind,
   ApprovalGrantCategory,
   PackageIdentityStatus,
@@ -133,6 +134,11 @@ export function allBriefingTextForms(): readonly BriefingTextForm[] {
   return wireEnumValues<BriefingTextForm>("BriefingTextForm");
 }
 
+/** Every CommandActivityPhase on the wire. */
+export function allCommandActivityPhases(): readonly CommandActivityPhase[] {
+  return wireEnumValues<CommandActivityPhase>("CommandActivityPhase");
+}
+
 /** Schema names defined by this registry surface (self-updating coverage guard). */
 export const WIRE_ENUM_REGISTRY_NAMES = [
   "CheckpointStatus",
@@ -150,4 +156,5 @@ export const WIRE_ENUM_REGISTRY_NAMES = [
   "PackageIdentityStatus",
   "AttachmentKind",
   "BriefingTextForm",
+  "CommandActivityPhase",
 ] as const;

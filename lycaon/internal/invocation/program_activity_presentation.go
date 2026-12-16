@@ -152,7 +152,7 @@ func activityPresentationWith(declared activityDeclarations, input activityInput
 // Steps read as actions: label with subject when the operation has one.
 func activityStepLabel(g activityGroup) string {
 	rule := g.rule
-	if subject := activitySubjectForRule(g.input, g.rule); subject != "" {
+	if subject := activitySubjectForRule(g.input, rule); subject != "" {
 		return boundedActivityText(rule.label + " · " + subject)
 	}
 	if command := g.input.receipt.Command; command != "" {

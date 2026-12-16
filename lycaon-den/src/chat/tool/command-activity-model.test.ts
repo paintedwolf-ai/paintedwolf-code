@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COMMAND_ACTIVITY_PHASE } from "../../api/vocab.generated.ts";
+import { allCommandActivityPhases } from "../../api/enum-registries.ts";
 import type { CommandActivity, CommandActivityPhase, CommandActivityStep, CommandProgramReceipt } from "../../api/types.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
@@ -207,7 +207,7 @@ it("advances the headline by phase and never downgrades", () => {
 
 it("ranks the span headline by the declared phase, then the declared tier", () => {
  const headline = (...facts: CommandActivity[]) => commandActivityHeadline(createCommandActivityProjection()(facts.map(f => entry(f.id, [f]))), "Working");
- const declaredPhases = Object.values(COMMAND_ACTIVITY_PHASE);
+ const declaredPhases = allCommandActivityPhases();
  const phasePriority: Record<CommandActivityPhase, number> = { inspect: 0, execute: 1, mutate: 2 };
  const phases: readonly (CommandActivityPhase | "future_phase" | undefined)[] = [undefined, ...declaredPhases, "future_phase"];
  const tiers = [0, 1, 2] as const;
