@@ -167,7 +167,6 @@ func TestCredentialOptionalEnrichmentHoldsAndDisabledTrust(t *testing.T) {
 
 	allOptionals := []string{
 		"source_inventory_gen0",
-		"trust_status_refresh",
 		"global_policy_listing",
 		"title_transport",
 		"background_compaction",
@@ -176,7 +175,6 @@ func TestCredentialOptionalEnrichmentHoldsAndDisabledTrust(t *testing.T) {
 	}
 	disabledTrustOptionals := []string{
 		"source_inventory_gen0",
-		"trust_status_refresh",
 		"title_transport",
 		"background_compaction",
 		"summarization",
@@ -277,7 +275,6 @@ type foregroundOptionalSharedServices struct {
 	polSvc       *policyindex.Service
 	listIndex    *atomic.Pointer[foregroundListIndex]
 	catalog      *sourcecatalog.Catalog
-	trustInv     *projectcontrib.Inventory
 	boardBuilder *board.SnapshotBuilder
 	histSvc      *history.Service
 	compStore    *foregroundHoldingCompactionStore
@@ -330,18 +327,6 @@ func startForegroundOptionalHolds(
 		t.Cleanup(func() { _ = releaseScopes(context.Background()) })
 		go func() {
 			_, err := shared.catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
-			h.done <- err
-		}()
-	}
-	if h := activeHolds["trust_status_refresh"]; h != nil {
-		shared.trustInv.SetWalk(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
-			if err := h.block(ctx); err != nil {
-				return nil, err
-			}
-			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}}, nil
-		})
-		go func() {
-			_, err := shared.trustInv.ScanRecent(t.Context(), []string{root}, 5*time.Second)
 			h.done <- err
 		}()
 	}
@@ -471,8 +456,6 @@ func setupForegroundOptionalSharedServices(
 
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { _ = catalog.Drain(context.Background()) })
-	trustInv := projectcontrib.NewInventory()
-	t.Cleanup(trustInv.Close)
 
 	trustStore, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "trust-surfaces.yaml"))
 	testutil.FailErr(t, "NewTrustSurfacesStoreAt", err)
@@ -498,7 +481,6 @@ func setupForegroundOptionalSharedServices(
 		polSvc:       polSvc,
 		listIndex:    listIndex,
 		catalog:      catalog,
-		trustInv:     trustInv,
 		boardBuilder: boardBuilder,
 		histSvc:      histSvc,
 		compStore:    compStore,
@@ -554,7 +536,6 @@ func runForegroundOptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateE
 			},
 			BuildMessages: func(ctx context.Context, s *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				_ = shared.catalog.Current(ctx, "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
-				_, _, _ = shared.trustInv.PublishedSnapshot(ctx, []string{root})
 				if _, err := shared.boardBuilder.Build(ctx, "proj-1", root, s.ID, api.BoardDetailLevelCompact, roots); err != nil {
 					return nil, err
 				}
