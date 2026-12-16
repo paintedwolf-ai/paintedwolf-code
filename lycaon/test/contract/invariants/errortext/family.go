@@ -31,7 +31,7 @@ var Family = invariants.Family{
 var goExemptions = []invariants.Exemption{
 	{
 		Key:    "lycaon/internal/oar/corpus.go:ConformanceRunner.run",
-		Reason: "conformance fixture runner asserts expected diagnostic substring declared by fixture YAML",
+		Reason: "the OAR conformance grammar defines expected.error as a substring of the load diagnostic",
 	},
 	{
 		Key:    "lycaon/internal/toolsecrets/secret_reference_echo.go:ReferenceEchoesInError",

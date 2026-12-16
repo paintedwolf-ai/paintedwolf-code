@@ -13,8 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// independentToolPropertyExpectation derives expected boolean tool properties
-// directly from the native tool manifest without calling toolcontract.InvocationClassesOf.
+// The manifest supplies an expectation independent of the runtime classifier.
 func independentToolPropertyExpectation(cfg *nativemanifest.Config, name string) map[string]bool {
 	declared := cfg.ToolClassesOf(name)
 	var row nativemanifest.ToolContractRow
@@ -38,9 +37,7 @@ func independentToolPropertyExpectation(cfg *nativemanifest.Config, name string)
 	}
 }
 
-// Every compiled contract, and a tool outside the catalog under each name
-// shape a class once matched by prefix, publishes exactly the class facts its
-// catalog rows declare through HF01's typed bindings and real compiled OAR rules.
+// Unregistered names probe whether a tool can acquire facts by spelling alone.
 func TestToolClassFactsFollowCatalogDeclarations(t *testing.T) {
 	t.Parallel()
 	cfg, err := nativemanifest.Load()
@@ -60,7 +57,6 @@ func TestToolClassFactsFollowCatalogDeclarations(t *testing.T) {
 		t.Fatal("installed engine declaration has no tool_property facts")
 	}
 
-	// Build one real compiled OAR pipeline per declared tool_property fact.
 	pipelines := make(map[string]*GuardPipeline, len(propFacts))
 	for _, f := range propFacts {
 		ruleID := "TOOL_PROP_" + strings.ToUpper(f.ToolProperty)
@@ -85,8 +81,7 @@ func TestToolClassFactsFollowCatalogDeclarations(t *testing.T) {
 	}
 	names = append(names, "state_x", "handoff_x", "mcp__srv__state_x", "ext_handoff_x")
 
-	// Track distinguishing pairs across all real catalog tools to prove no two
-	// same-type boolean bindings can be swapped without failing this test.
+	// A distinguishing pair exposes swapped boolean bindings.
 	distinguished := make(map[string]bool)
 	for _, name := range names {
 		want := independentToolPropertyExpectation(&cfg, name)
@@ -141,7 +136,6 @@ func TestToolPropertyBindingsAssembleAndRejectMissing(t *testing.T) {
 	bindings, err := HostBindings(installed)
 	testutil.FailErr(t, "assemble host bindings", err)
 
-	// Every declared tool_property fact must be bound to toolcontract.ToolPropertySourceSymbol.
 	declaredCount := 0
 	for _, f := range installed.HostFacts {
 		if strings.TrimSpace(f.ToolProperty) == "" {
@@ -163,7 +157,7 @@ func TestToolPropertyBindingsAssembleAndRejectMissing(t *testing.T) {
 		t.Fatalf("declared tool_property count = %d, domain bindings = %d", declaredCount, len(toolcontract.ToolPropertyBindings()))
 	}
 
-	// Omitting any tool_property binding from assembly must fail independently via requiredHostTargets.
+	// Omit each binding independently to exercise required targets.
 	env, err := installed.Environment()
 	testutil.FailErr(t, "installed environment", err)
 	allRegs, err := buildHostBindingRegistrations(installed, env)
@@ -181,7 +175,6 @@ func TestToolPropertyBindingsAssembleAndRejectMissing(t *testing.T) {
 		}
 	}
 
-	// Adding an unbound tool_property declaration must fail HostBindings.
 	extra := *installed
 	extra.HostFacts = append(slices.Clone(installed.HostFacts), HostFactDecl{
 		Name:         "paintedwolf.tool_is_unbound_probe",
@@ -192,7 +185,6 @@ func TestToolPropertyBindingsAssembleAndRejectMissing(t *testing.T) {
 		t.Fatalf("unbound tool_property declaration should fail assembly, got: %v", err)
 	}
 
-	// Duplicate tool_property declarations must fail Environment validation.
 	dup := *installed
 	dup.HostFacts = append(slices.Clone(installed.HostFacts), HostFactDecl{
 		Name:         "paintedwolf.tool_is_duplicate_probe",
@@ -211,8 +203,7 @@ func TestToolPropertyBindingsBlockRawPublicationBypasses(t *testing.T) {
 		t.Fatal("installed engine declaration is nil")
 	}
 
-	// Attempt to spoof every declared tool_property fact via ObservationData and Published
-	// on an unknown tool whose catalog properties are all false.
+	// An unknown tool has no catalog facts, so every true value would be a spoof.
 	gc := NewGuardContext()
 	gc.Anchor = AnchorToolPreInvoke
 	gc.Invocation.Tool = "unknown_spoof_tool"
@@ -234,7 +225,6 @@ func TestToolPropertyBindingsBlockRawPublicationBypasses(t *testing.T) {
 		}
 	}
 
-	// Verify fixture type mismatch and undeclared anchor are rejected through the typed publisher.
 	gcBadType := factsToContext(map[string]any{
 		"tool":          "unknown_spoof_tool",
 		"anchor":        AnchorToolPreInvoke,
@@ -267,7 +257,7 @@ func TestToolPropertyDeclarationContractEnforcedAtAssemblyAndRuntime(t *testing.
 		return &d
 	}
 
-	// 1. Same-type swap on existing names (tool_is_task <-> tool_is_python) must fail assembly.
+	// Swapping two booleans preserves types while changing the binding.
 	swapped := cloneWithMutation(func(facts []HostFactDecl) {
 		for i := range facts {
 			switch facts[i].Name {
@@ -282,7 +272,6 @@ func TestToolPropertyDeclarationContractEnforcedAtAssemblyAndRuntime(t *testing.
 		t.Fatalf("swapped tool_property bindings must fail HostBindings, got: %v", err)
 	}
 
-	// 2. Missing tool_property metadata on an existing tool-property fact name must fail assembly.
 	missingMeta := cloneWithMutation(func(facts []HostFactDecl) {
 		for i := range facts {
 			if facts[i].Name == "paintedwolf.tool_is_task" {
@@ -294,7 +283,6 @@ func TestToolPropertyDeclarationContractEnforcedAtAssemblyAndRuntime(t *testing.
 		t.Fatalf("missing tool_property metadata must fail HostBindings, got: %v", err)
 	}
 
-	// 3. Unknown unique tool_property key on an existing name must fail assembly.
 	unknownKey := cloneWithMutation(func(facts []HostFactDecl) {
 		for i := range facts {
 			if facts[i].Name == "paintedwolf.tool_is_task" {
@@ -306,7 +294,6 @@ func TestToolPropertyDeclarationContractEnforcedAtAssemblyAndRuntime(t *testing.
 		t.Fatalf("unknown tool_property key must fail HostBindings, got: %v", err)
 	}
 
-	// 4. Non-bool type on a declared tool_property fact must fail assembly.
 	wrongType := cloneWithMutation(func(facts []HostFactDecl) {
 		for i := range facts {
 			if facts[i].Name == "paintedwolf.tool_is_task" {
@@ -318,8 +305,7 @@ func TestToolPropertyDeclarationContractEnforcedAtAssemblyAndRuntime(t *testing.
 		t.Fatalf("non-bool tool_property fact must fail HostBindings, got: %v", err)
 	}
 
-	// 5. Partial conformance declaration preserves legitimate subsets, isolates bindings
-	// per-catalog, and publishes from the real runtime InvocationClassesOf source.
+	// Partial declarations publish only their own bindings.
 	partial := *installed
 	partial.bindingCache = nil
 	partial.HostFacts = []HostFactDecl{
@@ -369,8 +355,7 @@ func TestToolPropertyBindingsIgnoreConflictingAndAbsentObservationMetadata(t *te
 		t.Fatal("installed engine declaration is nil")
 	}
 
-	// Conflicting ObservationData.tool and raw tool_property keys cannot override
-	// the invocation snapshot for a read-only tool.
+	// Invocation identity wins over conflicting observation metadata.
 	gcConflict := NewGuardContext()
 	gcConflict.Anchor = AnchorToolPreInvoke
 	gcConflict.Invocation.Tool = toolcontract.ToolRead
@@ -391,7 +376,7 @@ func TestToolPropertyBindingsIgnoreConflictingAndAbsentObservationMetadata(t *te
 		}
 	}
 
-	// Absent Invocation.Tool with ObservationData.tool set cannot invent tool properties.
+	// Observation metadata cannot supply a missing invocation.
 	gcAbsent := NewGuardContext()
 	gcAbsent.Anchor = AnchorToolPreInvoke
 	gcAbsent.ObservationData = map[string]any{
@@ -407,8 +392,7 @@ func TestToolPropertyBindingsIgnoreConflictingAndAbsentObservationMetadata(t *te
 		}
 	}
 
-	// Partial declaration omitting paintedwolf.tool_changes_files must not allow
-	// diagnostic metadata to substitute the omitted property.
+	// An omitted property stays absent even when diagnostics supply a value.
 	partial := *installed
 	partial.bindingCache = nil
 	partial.HostFacts = []HostFactDecl{
