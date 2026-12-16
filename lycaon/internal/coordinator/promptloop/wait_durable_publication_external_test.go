@@ -339,7 +339,7 @@ func newWatchPromptHarness(t *testing.T, completions ...*modelcall.Completion) *
 	deps.Context.Policy = &recordingToolPolicy{}
 	deps.Context.BuildMessages = func(ctx context.Context, s *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 		reqSeq++
-		d, err := delivery.PrepareWatches(ctx, s, fmt.Sprintf("req-%d", reqSeq))
+		d, err := delivery.PrepareWatches(ctx, s, inject.WatchDestination{Key: fmt.Sprintf("req-%d", reqSeq)})
 		if err != nil {
 			return nil, err
 		}

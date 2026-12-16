@@ -16,6 +16,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -159,7 +160,7 @@ func TestWatchMatchReceiptInvariantI6(t *testing.T) {
 					if !inserted {
 						t.Fatal("match was not inserted")
 					}
-					batch, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, "req-1")
+					batch, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, inject.WatchDestination{Key: "req-1"})
 					testutil.FailErr(t, "reserve collect batch", err)
 					if !ok || len(batch.Matches) != 1 {
 						t.Fatalf("expected 1 reserved match, got ok=%v matches=%+v", ok, batch.Matches)
@@ -386,7 +387,7 @@ func TestWatchMatchReceiptInvariantI7(t *testing.T) {
 				}
 				reqCounter++
 				reqKey := fmt.Sprintf("req-%d-%d", seed, reqCounter)
-				batch, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, reqKey)
+				batch, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, inject.WatchDestination{Key: reqKey})
 				testutil.FailErr(t, "reserve", err)
 				if ok {
 					activeBatch = batch
@@ -409,7 +410,7 @@ func TestWatchMatchReceiptInvariantI7(t *testing.T) {
 				if !hasReserved {
 					continue
 				}
-				replayed, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, activeBatch.RequestKey)
+				replayed, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, inject.WatchDestination{Key: activeBatch.RequestKey})
 				testutil.FailErr(t, "replay reserve", err)
 				if !ok || len(replayed.Matches) != len(activeBatch.Matches) {
 					t.Fatalf("seed %d step %d: replay mismatch", seed, step)
@@ -459,7 +460,7 @@ func TestWatchMatchReceiptInvariantI7(t *testing.T) {
 			testutil.FailErr(t, "final commit", watch.CommitCollectBatch(t.Context(), ws, sessID, activeBatch.DeliveryID))
 		} else {
 			reqCounter++
-			if batch, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, fmt.Sprintf("req-final-%d", reqCounter)); err != nil {
+			if batch, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, inject.WatchDestination{Key: fmt.Sprintf("req-final-%d", reqCounter)}); err != nil {
 				t.Fatalf("final reserve: %v", err)
 			} else if ok {
 				for _, m := range batch.Matches {
@@ -508,7 +509,7 @@ func TestWatchMatchReceiptRecallAfterBlockLeavesPrompt(t *testing.T) {
 		t.Fatal("match not inserted")
 	}
 
-	batch, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, "req-recall-1")
+	batch, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, inject.WatchDestination{Key: "req-recall-1"})
 	testutil.FailErr(t, "reserve", err)
 	if !ok || len(batch.Matches) != 1 {
 		t.Fatalf("unexpected batch: ok=%v matches=%+v", ok, batch.Matches)
@@ -613,7 +614,7 @@ func TestWatchMatchReceiptMintsInWorkerChildSession(t *testing.T) {
 		t.Fatal("worker match not inserted")
 	}
 
-	batch, ok, err := watch.ReserveCollectBatch(t.Context(), ws, workerOwner, "worker-req-1")
+	batch, ok, err := watch.ReserveCollectBatch(t.Context(), ws, workerOwner, inject.WatchDestination{Key: "worker-req-1"})
 	testutil.FailErr(t, "reserve worker batch", err)
 	if !ok || len(batch.Matches) != 1 {
 		t.Fatalf("unexpected worker batch: ok=%v matches=%+v", ok, batch.Matches)
@@ -662,7 +663,7 @@ func TestWatchMatchReceiptInvariantI8AndTracedCloseout(t *testing.T) {
 		Evidence:     map[string]any{"exit_code": 1},
 	}, nil)
 	testutil.FailErr(t, "record match 1", err)
-	b1, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, "req-before")
+	b1, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, inject.WatchDestination{Key: "req-before"})
 	testutil.FailErr(t, "reserve match 1", err)
 	if !ok {
 		t.Fatal("match 1 not reserved")
@@ -683,7 +684,7 @@ func TestWatchMatchReceiptInvariantI8AndTracedCloseout(t *testing.T) {
 		Evidence:     map[string]any{"exit_code": 130, "termination": "stopped_by_agent"},
 	}, nil)
 	testutil.FailErr(t, "record match 2", err)
-	b2, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, "req-after")
+	b2, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, inject.WatchDestination{Key: "req-after"})
 	testutil.FailErr(t, "reserve match 2", err)
 	if !ok {
 		t.Fatal("match 2 not reserved")
@@ -700,7 +701,7 @@ func TestWatchMatchReceiptInvariantI8AndTracedCloseout(t *testing.T) {
 		Evidence:     map[string]any{"exit_code": 2},
 	}, nil)
 	testutil.FailErr(t, "record match 3", err)
-	b3, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, "req-released")
+	b3, ok, err := watch.ReserveCollectBatch(t.Context(), ws, owner, inject.WatchDestination{Key: "req-released"})
 	testutil.FailErr(t, "reserve match 3", err)
 	if !ok {
 		t.Fatal("match 3 not reserved")
@@ -798,7 +799,7 @@ func TestWatchMatchReceiptMintEmptyHandleAndDamagedCommittedRows(t *testing.T) {
 		Evidence:     map[string]any{"path": "err.go"},
 	}, nil)
 	testutil.FailErr(t, "record match", err)
-	if _, _, err := watch.ReserveCollectBatch(t.Context(), ws, owner, "req-empty-handle"); err == nil {
+	if _, _, err := watch.ReserveCollectBatch(t.Context(), ws, owner, inject.WatchDestination{Key: "req-empty-handle"}); err == nil {
 		t.Fatal("expected error when mint returns empty handle, got nil")
 	}
 

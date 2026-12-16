@@ -14,6 +14,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/debugpaths"
 	"github.com/lycaon/lycaon/internal/debugretention/debugretentiontest"
 	"github.com/lycaon/lycaon/internal/observability/watchdiag"
@@ -45,7 +46,7 @@ func TestWatchDiagProductionHooksCleanCollectAndAmbientWake(t *testing.T) {
 		t.Fatal("expected collect match recorded")
 	}
 
-	batch, hasMatches, err := ReserveCollectBatch(t.Context(), store, owner, "req-clean-1")
+	batch, hasMatches, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req-clean-1"})
 	testutil.FailErr(t, "reserve collect batch", err)
 	if !hasMatches {
 		t.Fatal("expected reserved collect batch")
@@ -158,7 +159,7 @@ func TestWatchDiagProductionHookDuplicateCommittedDeliverySeparateFromClaims(t *
 		t.Fatal("expected match recorded")
 	}
 
-	firstBatch, hasMatches, err := ReserveCollectBatch(t.Context(), store, owner, "req-dup-1")
+	firstBatch, hasMatches, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req-dup-1"})
 	testutil.FailErr(t, "reserve first batch", err)
 	if !hasMatches {
 		t.Fatal("expected first batch")
@@ -336,7 +337,7 @@ func TestWatchDiagEnabledBackpressureDoesNotBlockDeliveryAndReportsOverflow(t *t
 		if !ok {
 			t.Fatalf("expected match %d recorded", i)
 		}
-		batch, hasMatches, err := ReserveCollectBatch(t.Context(), store, owner, fmt.Sprintf("req-bp-%d", i))
+		batch, hasMatches, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: fmt.Sprintf("req-bp-%d", i)})
 		testutil.FailErr(t, "reserve collect batch", err)
 		if !hasMatches {
 			t.Fatalf("expected reserved batch %d", i)
@@ -387,7 +388,7 @@ func TestWatchDiagProductionHooksDisabledZeroOverhead(t *testing.T) {
 	}, nil)
 	testutil.FailErr(t, "record match", err)
 
-	batch, hasMatches, err := ReserveCollectBatch(t.Context(), store, owner, "req-off-1")
+	batch, hasMatches, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req-off-1"})
 	testutil.FailErr(t, "reserve collect batch", err)
 	if !hasMatches {
 		t.Fatal("expected reserved batch")

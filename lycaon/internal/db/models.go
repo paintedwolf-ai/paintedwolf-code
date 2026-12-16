@@ -2489,17 +2489,19 @@ type WatchCallEstimates struct {
 }
 
 type WatchDeliveries struct {
-	DeliveryID      string         `json:"delivery_id"`
-	SessionID       string         `json:"session_id"`
-	WorkerJobID     sql.NullString `json:"worker_job_id"`
-	DestinationKind string         `json:"destination_kind"`
-	DestinationID   string         `json:"destination_id"`
-	MatchIdsJson    string         `json:"match_ids_json"`
-	WatchIdsJson    string         `json:"watch_ids_json"`
-	PayloadJson     string         `json:"payload_json"`
-	State           string         `json:"state"`
-	CreatedAt       string         `json:"created_at"`
-	CommittedAt     sql.NullString `json:"committed_at"`
+	DeliveryID       string         `json:"delivery_id"`
+	SessionID        string         `json:"session_id"`
+	WorkerJobID      sql.NullString `json:"worker_job_id"`
+	DestinationKind  string         `json:"destination_kind"`
+	DestinationID    string         `json:"destination_id"`
+	RequestAttemptID sql.NullString `json:"request_attempt_id"`
+	RequestIteration sql.NullInt64  `json:"request_iteration"`
+	MatchIdsJson     string         `json:"match_ids_json"`
+	WatchIdsJson     string         `json:"watch_ids_json"`
+	PayloadJson      string         `json:"payload_json"`
+	State            string         `json:"state"`
+	CreatedAt        string         `json:"created_at"`
+	CommittedAt      sql.NullString `json:"committed_at"`
 }
 
 type WatchMatches struct {
