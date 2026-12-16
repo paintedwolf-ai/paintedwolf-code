@@ -24,6 +24,7 @@ from catalog_feed_search.families.cf07_g04 import (
     is_async_detached_handle,
     parse_rg_path_lines,
 )
+from catalog_feed_search.driver_adapters import map_agent_tool_result
 from catalog_feed_search.families.cf07_harness import AgentToolSession, CapturedToolCall, parse_captured_tool_call
 from catalog_feed_search.families.cf07_runner import compute_gap_rate, write_sha256sums
 from catalog_feed_search.references import WalkEntry
@@ -129,7 +130,7 @@ class TestCF07HarnessParsing(unittest.TestCase):
             rg_version="test-rg",
         )
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
-            root = Path(tmp)
+            root = Path(tmp).resolve(strict=True)
             metadata = stack.enter_context(patch.object(cf07_harness, "collect_run_provenance", return_value=provenance))
             popen = stack.enter_context(patch.object(cf07_harness.subprocess, "Popen"))
             transport = stack.enter_context(patch.object(cf07_harness, "HTTPTransport"))
@@ -240,11 +241,35 @@ class TestCF07HarnessParsing(unittest.TestCase):
         self.assertIn("catalog_refreshing", parsed.declared_gaps)
         self.assertIn("catalog_bounded", parsed.declared_gaps)
 
-    def test_parse_captured_tool_call_extracts_grep_refusal_code(self) -> None:
-        raw = {"outcome": "rejected", "rejection": {"code": "GREP_MATCH_BUDGET"}, "stderr": "regex_work_steps exceeded"}
-        parsed = parse_captured_tool_call("command", {"command": "rg -P '(a+)+b' f"}, "c2", raw, "GREP_MATCH_BUDGET")
-        self.assertEqual(parsed.rejection_code, "GREP_MATCH_BUDGET")
-        self.assertIn("GREP_MATCH_BUDGET", parsed.declared_gaps)
+    def test_search_gaps_require_host_evidence_even_when_the_output_quotes_a_refusal(self) -> None:
+        for expected in ("SURVEY_INVENTORY_WARMING", "GREP_MATCH_BUDGET", "GREP_REGEX_UNSUPPORTED"):
+            quoted = json.dumps({"code": expected, "stop_code": expected, "rejection": {"code": expected}})
+            for fields in ({"stdout": quoted}, {"content": quoted}, {"codes": expected}, {},
+                           {"feedback": [{"code": [expected]}]}, {"codes": ["OTHER", expected]}):
+                with self.subTest(expected=expected, fields=fields):
+                    raw = {"outcome": "completed", **fields}
+                    parsed = parse_captured_tool_call("command", {}, "c2", raw, quoted)
+                    self.assertNotIn(expected, parsed.declared_gaps)
+                    self.assertIsNone(parsed.stop_code)
+                    result = evaluate_g03_refusal(parsed, expected_code=expected, allow_partial_stdout=True)
+                    self.assertEqual(result["verdict"], "DEFECT")
+            for key in ("rejection_code", "code", "error_code"):
+                for value in (expected, " " + expected, [expected], {"code": expected}):
+                    with self.subTest(key=key, value=value):
+                        raw = {"outcome": "rejected", key: value, "rejection": {"code": expected}}
+                        parsed = parse_captured_tool_call("command", {}, "c2", raw, quoted)
+                        observed = map_agent_tool_result("command", raw)
+                        wanted = expected if value == expected else None
+                        self.assertEqual(parsed.rejection_code, wanted)
+                        self.assertEqual(observed.rejection_code, wanted)
+            for fields in ({"codes": [expected]}, {"rejection": {"code": expected}},
+                           {"feedback": [{"code": expected}]}, {"invocation": {"failure": {"code": expected}}},
+                           {"command_program": {"stop_code": expected}}):
+                with self.subTest(expected=expected, fields=fields):
+                    raw = {"outcome": "rejected", "stderr": "limit reached", **fields}
+                    parsed = parse_captured_tool_call("command", {}, "c2", raw, "request stopped")
+                    self.assertIn(expected, parsed.declared_gaps)
+                    self.assertEqual(evaluate_g03_refusal(parsed, expected_code=expected)["verdict"], "PASS")
 
     def test_parse_captured_tool_call_unwraps_d1_command_envelope(self) -> None:
         inner = json.dumps(
@@ -298,7 +323,7 @@ class TestCF07G01Controls(unittest.TestCase):
                     writes.append({"path": "moving/during_probe.txt"})
                     return _make_call(stdout="\n".join(sorted(files)), fresh=False, declared_gaps=("stale_inventory",))
                 if command.startswith("find "):
-                    return _make_call(outcome="rejected", rejection_code="SURVEY_INVENTORY_WARMING")
+                    return _make_call(stdout="\n".join(sorted(cf07_g01._walk_visible_files(root, None))))
                 if command.startswith("rg "):
                     return _make_call(stdout="" if project_id == "moving_repo" else "pkg_00/file_000.txt:1:alpha")
                 if command.startswith("wc "):
@@ -330,15 +355,87 @@ class TestCF07G01Controls(unittest.TestCase):
         self.assertFalse(incident["routes"]["grep"]["observed_warming_state"])
         self.assertTrue(all(edge["evaluation"]["verdict"] == "PASS" for edge in report["edges"]))
 
-    def test_g01_cold_warming_flags_f_cf01_01_when_code_absent(self) -> None:
-        call = _make_call(outcome="completed", stdout="pkg/a.txt\n")
-        ev = evaluate_g01_observation("find", call, cold_no_complete_gen=True, tree_mutated_during_call=False)
-        self.assertEqual(ev["verdict"], "DEFECT")
-        self.assertIn("F-CF01-01", str(ev["reason"]))
+    def test_g01_cold_and_settled_live_tree_regression_matrix(self) -> None:
+        # Both cold (no complete generation -> live tree walk) and settled calls must answer
+        # accurately against the reference projection, reject unexpected refusals, extra files,
+        # missing stable files, and unmarked stale snapshots under active mutation.
+        for cold in (True, False):
+            with self.subTest(cold_no_complete_gen=cold):
+                ref = {"pkg/a.txt", "pkg/b.txt"}
+                ok_find = _make_call(outcome="completed", stdout="pkg/a.txt\npkg/b.txt\n")
+                ev_ok = evaluate_g01_observation(
+                    "find", ok_find, cold_no_complete_gen=cold, tree_mutated_during_call=False,
+                    ref_files_before=ref, ref_files_after=ref,
+                )
+                self.assertEqual(ev_ok["verdict"], "PASS")
+                self.assertEqual(ev_ok["cold_no_complete_gen"], cold)
 
-        refused = _make_call(outcome="rejected", rejection_code="SURVEY_INVENTORY_WARMING")
-        ev2 = evaluate_g01_observation("find", refused, cold_no_complete_gen=True, tree_mutated_during_call=False)
-        self.assertEqual(ev2["verdict"], "PASS")
+                # Unexpected refusal fails closed on both cold and settled routes.
+                refused = _make_call(outcome="rejected", rejection_code="SURVEY_GLOB_INVALID")
+                ev_refused = evaluate_g01_observation(
+                    "find", refused, cold_no_complete_gen=cold, tree_mutated_during_call=False,
+                    ref_files_before=ref, ref_files_after=ref,
+                )
+                self.assertEqual(ev_refused["verdict"], "DEFECT")
+
+                # Extra hallucinated file fails closed.
+                extra = _make_call(outcome="completed", stdout="pkg/a.txt\npkg/b.txt\npkg/ghost.txt\n")
+                ev_extra = evaluate_g01_observation(
+                    "find", extra, cold_no_complete_gen=cold, tree_mutated_during_call=False,
+                    ref_files_before=ref, ref_files_after=ref,
+                )
+                self.assertEqual(ev_extra["verdict"], "DEFECT")
+
+                # Missing stable file present in both before & after fails closed.
+                missing = _make_call(outcome="completed", stdout="pkg/a.txt\n")
+                ev_missing = evaluate_g01_observation(
+                    "find", missing, cold_no_complete_gen=cold, tree_mutated_during_call=False,
+                    ref_files_before=ref, ref_files_after=ref,
+                )
+                self.assertEqual(ev_missing["verdict"], "DEFECT")
+
+                # Active mutation serving pre-mutation set without gap -> DEFECT; with gap -> PASS_DECLARED_GAP.
+                ref_after = {"pkg/a.txt", "pkg/b.txt", "pkg/c.txt"}
+                ev_stale = evaluate_g01_observation(
+                    "find", ok_find, cold_no_complete_gen=cold, tree_mutated_during_call=True,
+                    ref_files_before=ref, ref_files_after=ref_after,
+                )
+                self.assertEqual(ev_stale["verdict"], "DEFECT")
+                marked_find = _make_call(
+                    outcome="completed", stdout="pkg/a.txt\npkg/b.txt\n",
+                    fresh=False, declared_gaps=("stale_inventory",),
+                )
+                ev_marked = evaluate_g01_observation(
+                    "find", marked_find, cold_no_complete_gen=cold, tree_mutated_during_call=True,
+                    ref_files_before=ref, ref_files_after=ref_after,
+                )
+                self.assertEqual(ev_marked["verdict"], "PASS_DECLARED_GAP")
+
+                # Cold/settled grep and wc routes also enforce reference correctness.
+                ev_grep_ok = evaluate_g01_observation(
+                    "grep", _make_call(stdout="pkg/a.txt:1:alpha\n"),
+                    cold_no_complete_gen=cold, tree_mutated_during_call=False,
+                    ref_files_before={"pkg/a.txt"}, ref_files_after={"pkg/a.txt"},
+                )
+                self.assertEqual(ev_grep_ok["verdict"], "PASS")
+                ev_grep_empty = evaluate_g01_observation(
+                    "grep", _make_call(stdout=""),
+                    cold_no_complete_gen=cold, tree_mutated_during_call=False,
+                    ref_files_before={"pkg/a.txt"}, ref_files_after={"pkg/a.txt"},
+                )
+                self.assertEqual(ev_grep_empty["verdict"], "DEFECT")
+                ev_wc_ok = evaluate_g01_observation(
+                    "wc", _make_call(stdout="3 pkg/a.txt\n"),
+                    cold_no_complete_gen=cold, tree_mutated_during_call=False,
+                    expected_wc_lines={3},
+                )
+                self.assertEqual(ev_wc_ok["verdict"], "PASS")
+                ev_wc_bad = evaluate_g01_observation(
+                    "wc", _make_call(stdout="99 pkg/a.txt\n"),
+                    cold_no_complete_gen=cold, tree_mutated_during_call=False,
+                    expected_wc_lines={3},
+                )
+                self.assertEqual(ev_wc_bad["verdict"], "DEFECT")
 
     def test_g01_flags_wrong_answer_and_wrong_freshness(self) -> None:
         # Wrong answer: hallucinated extra file not in reference window -> DEFECT

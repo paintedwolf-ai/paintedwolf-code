@@ -6,11 +6,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// CodeApprovalRuleDenied is the rejection code for an action a deny rule refused.
-const CodeApprovalRuleDenied = "APPROVAL_RULE_DENIED"
 
 // ApprovalRuleMatch is one policy rule that governed an approval decision.
 type ApprovalRuleMatch struct {
@@ -40,7 +38,7 @@ type DetectionMatch struct {
 type ApprovalResult struct {
 	Denied bool
 	// DenyCode is the machine code for an enforcement block. Empty unless Denied.
-	DenyCode string
+	DenyCode policycode.Code
 	// DenySubject is the path the block names, so the reject can cite it.
 	DenySubject string
 	// Decision names the gates and facts requiring an answer.

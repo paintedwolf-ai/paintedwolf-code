@@ -75,8 +75,9 @@ func policyFactsFromFrame(frame *inject.CoordinatorTurnFrame) policyFacts {
 		Phase: frame.RunContext.CurrentPhase, AllowedAgents: frame.RunContext.AllowedAgents,
 		ManifestRules: frame.ManifestRules, Vars: frame.ScaffoldVars,
 		RunID: frame.RunContext.RunID, WorkflowID: frame.RunContext.WorkflowID,
-		RunStatus:        api.WorkflowRunStatus(frame.RunContext.RunStatus),
-		ReviewLoopActive: frame.Runtime.PhaseExit != nil && frame.Runtime.PhaseExit.ReviewLoopKey != "",
+		RunStatus:          api.WorkflowRunStatus(frame.RunContext.RunStatus),
+		ReviewLoopActive:   frame.Runtime.PhaseExit != nil && frame.Runtime.PhaseExit.ReviewLoopKey != "",
+		PhaseHumanApproval: frame.Runtime.PhaseHumanApproval,
 	}
 	if frame.Roster != nil {
 		state.AllowedAgents = frame.Roster.Effective
@@ -98,6 +99,7 @@ func (f policyFacts) forTool(sess *api.Session, tool string, args map[string]any
 	eval.ManifestRules = slices.Clone(state.ManifestRules)
 	eval.PostureRules = slices.Clone(f.postureRules)
 	eval.ReviewLoopActive = state.ReviewLoopActive
+	eval.PhaseDeclaresHumanApproval = state.PhaseHumanApproval
 	eval.WorkflowRunID = state.RunID
 	eval.WorkflowID = state.WorkflowID
 	eval.RunStatus = state.RunStatus

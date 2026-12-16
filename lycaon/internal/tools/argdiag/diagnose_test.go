@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -72,7 +73,7 @@ func assertMisplaced(t *testing.T, data map[string]any, fields []string, found, 
 func rejectArgs(t *testing.T, schema, args map[string]any) map[string]any {
 	t.Helper()
 	reject := tools.ValidateCallArguments("submit_verdict", args, schema, tools.ToolContext{})
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected TOOL_ARGS_INVALID, got %#v", reject)
 	}
 	if reject.Data["argument_schema_tool"] != "submit_verdict" {

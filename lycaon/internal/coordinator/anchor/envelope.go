@@ -121,20 +121,10 @@ func (e *Envelope) WithWorkerDecision(req api.WorkerDecisionRequest, worker stri
 	if e == nil || strings.TrimSpace(req.Question) == "" {
 		return
 	}
-	e.WorkerDecisionRequest = map[string]any{
-		"worker":           strings.TrimSpace(worker),
-		"job_id":           strings.TrimSpace(req.WorkerID),
-		"child_session_id": strings.TrimSpace(req.ChildSessionID),
-		"question":         strings.TrimSpace(req.Question),
-		"options":          append([]string(nil), req.Options...),
-		"blocker_class":    string(req.BlockerClass),
+	if len(req.Options) == 0 {
+		req.Options = nil
 	}
-	if id := strings.TrimSpace(req.ArtifactID); id != "" {
-		e.WorkerDecisionRequest["artifact_id"] = id
-	}
-	if len(req.ArtifactIDs) > 0 {
-		e.WorkerDecisionRequest["artifact_ids"] = append([]string(nil), req.ArtifactIDs...)
-	}
+	e.WorkerDecisionRequest = kick.WorkerDecisionFacts(req, worker)
 }
 
 func workerDecisionFromMap(m map[string]any) api.WorkerDecisionRequest {

@@ -1,9 +1,12 @@
 package releasecontract
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"gopkg.in/yaml.v3"
@@ -23,7 +26,7 @@ type codeSignature struct {
 	Severity string `json:"severity"`
 }
 
-func checkAgentVocabulary(release releaseSource, current releaseSource) error {
+func checkAgentVocabulary(ctx context.Context, release releaseSource, current releaseSource) error {
 	raw, err := current.show(retirementCatalogPath)
 	if err != nil {
 		return err
@@ -77,6 +80,9 @@ func checkAgentVocabulary(release releaseSource, current releaseSource) error {
 	if err := checkVocabulary("rejection code", oldCodes, newCodes, retired.Vocabularies["rejection_codes"], nil); err != nil {
 		return err
 	}
+	if err := checkPolicyReceipts(ctx, release, current, oldCodes, newCodes); err != nil {
+		return err
+	}
 	beforePublic, err := publicVocabularies(release)
 	if err != nil {
 		return err
@@ -88,7 +94,13 @@ func checkAgentVocabulary(release releaseSource, current releaseSource) error {
 	if err := checkContractIdentities(retired.ContentContracts, beforePublic["tools"], afterPublic["tools"], retired.Vocabularies["tools"]); err != nil {
 		return err
 	}
-	for _, kind := range []string{"tools", "workflow_terms", "anchors", "themes", "theme_keys", "virtual_roots"} {
+	kinds := slices.Sorted(maps.Keys(afterPublic))
+	for kind := range beforePublic {
+		if _, ok := afterPublic[kind]; !ok {
+			kinds = append(kinds, kind)
+		}
+	}
+	for _, kind := range kinds {
 		if err := checkVocabulary(kind, beforePublic[kind], afterPublic[kind], retired.Vocabularies[kind], nil); err != nil {
 			return err
 		}

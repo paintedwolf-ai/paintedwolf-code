@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/citationmd"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func readFresh(content string, reportPhase bool) CloseoutRead {
@@ -59,7 +60,7 @@ func TestReadCloseoutReportRefusesRetiredFenceMembers(t *testing.T) {
 		t.Fatalf("a retired member reached typed state: %+v", read.Draft)
 	}
 	issue, ok := ReportFenceUnreadable(read.Unread)
-	if !ok || issue.Code != ReportFenceUnreadableCode || issue.Count != 5 {
+	if !ok || issue.Code != policycode.ReportFenceUnreadable || issue.Count != 5 {
 		t.Fatalf("issue = %+v ok=%v, want one refusal naming five members", issue, ok)
 	}
 	sample := strings.Join(issue.Offenders, "\n")

@@ -345,7 +345,7 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
-  getProjectSourceRaw: { method: "GET", path: "/v1/projects/{id}/source/raw", query: [
+  getProjectSourceRaw: { method: "GET", path: "/v1/projects/{id}/source/raw", imageMediaTypes: ["image/avif","image/bmp","image/gif","image/jpeg","image/png","image/svg+xml","image/vnd.microsoft.icon","image/webp","image/x-icon"], query: [
     {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"file_id","type":"string"},
     {"name":"path","type":"string","minLength":1},
@@ -412,6 +412,7 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string","required":true},
     {"name":"worker","type":"string","required":true,"minLength":1},
   ] },
+  getWorkerJobWorkspace: { method: "GET", path: "/v1/sessions/{id}/workers/{worker_id}/workspace" },
   getWorkflowRun: { method: "GET", path: "/v1/workflow-runs/{id}" },
   getWorkflowRunReport: { method: "GET", path: "/v1/workflow-runs/{id}/report" },
   holdProjectManagedSecret: { method: "POST", path: "/v1/projects/{id}/secrets/{secret_id}/hold" },
@@ -1053,6 +1054,7 @@ export type OperationPathParameters = {
   getWebResearchSettings: Record<string, never>;
   getWorkerChanges: { id: string | number; };
   getWorkerHistory: Record<string, never>;
+  getWorkerJobWorkspace: { id: string | number; worker_id: string | number; };
   getWorkflowRun: { id: string | number; };
   getWorkflowRunReport: { id: string | number; };
   holdProjectManagedSecret: { id: string | number; secret_id: string | number; };

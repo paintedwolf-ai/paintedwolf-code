@@ -1,6 +1,9 @@
 package feedback
 
-import "strings"
+import (
+	"github.com/lycaon/lycaon/pkg/api"
+	"strings"
+)
 
 // WorkflowEvaluationContext is workflow gate template data.
 type WorkflowEvaluationContext struct {
@@ -19,7 +22,7 @@ func (wf WorkflowEvaluationContext) CoordinatorPhaseExitRequired() bool {
 	if !wf.RunActive || !wf.CurrentGatesKnown || !wf.CurrentGatesPassed {
 		return false
 	}
-	if strings.TrimSpace(wf.AdvanceWhenGateMet) != "coordinator" {
+	if strings.TrimSpace(wf.AdvanceWhenGateMet) != string(api.AdvanceWhenGateMetCoordinator) {
 		return false
 	}
 	switch strings.TrimSpace(wf.PhaseExitKind) {

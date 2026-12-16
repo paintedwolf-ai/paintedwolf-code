@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
@@ -82,7 +83,7 @@ func TestGuardEntryTakesExactlyOneStateReading(t *testing.T) {
 			svc.SetPlanCloseout(stubPlanCloseout{verdict: workerplan.CloseoutVerdict{OK: true}})
 		} else {
 			svc.SetPlanCloseout(stubPlanCloseout{verdict: workerplan.CloseoutVerdict{
-				Code: workerplan.CodeCriteriaUnmet,
+				Code: policycode.CoordinatorCriteriaUnmet.String(),
 				Gap:  workerplan.GapCriteriaUnmet,
 			}})
 		}

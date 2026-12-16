@@ -57,7 +57,7 @@ func (s *Service) Prune(ctx context.Context, request api.HistoryRetentionRequest
 }
 
 func (s *Service) pruneOne(ctx context.Context, item candidate) (bool, error) {
-	if item.Class == "recordings" {
+	if item.Class == ClassRecordings {
 		if s.Artifacts == nil {
 			return false, fmt.Errorf("artifact store unavailable")
 		}
@@ -82,7 +82,7 @@ func (s *Service) pruneOne(ctx context.Context, item candidate) (bool, error) {
 		count, err := s.Artifacts.DeleteGroup(guarded, item.ProjectID, ids, "Pruned by the reviewed recording retention policy")
 		return count > 0, err
 	}
-	if item.Class == "receipt_detail" {
+	if item.Class == ClassReceiptDetail {
 		count, err := db.RollupLLMCallIDs(ctx, s.Database, []string{item.ID})
 		return count > 0, err
 	}
@@ -123,14 +123,14 @@ func (s *Service) pruneOne(ctx context.Context, item candidate) (bool, error) {
 func pruneBody(ctx context.Context, tx *sql.Tx, item candidate, now string) error {
 	var err error
 	switch item.Class {
-	case "checkpoints":
+	case ClassCheckpoints:
 		_, err = tx.ExecContext(ctx, `UPDATE checkpoint_anchors SET pruned_at=?,prune_reason='retention_policy' WHERE session_id=? AND anchor_id=?`, now, item.SessionID, item.AnchorID)
 		if err == nil {
 			_, err = tx.ExecContext(ctx, `DELETE FROM checkpoint_object_refs WHERE session_id=? AND anchor_id=?`, item.SessionID, item.AnchorID)
 		}
-	case "source_revisions":
+	case ClassSourceRevisions:
 		_, err = tx.ExecContext(ctx, `UPDATE source_versions SET capture_state='metadata_only',capture_reason='pruned' WHERE id=?`, item.ID)
-	case "scan_detail":
+	case ClassScanDetail:
 		_, err = tx.ExecContext(ctx, `UPDATE code_scans SET result_json=NULL,ingest_json=NULL,guidance_json=NULL,source_snapshot_id='' WHERE id=?`, item.ID)
 		if err == nil {
 			_, err = tx.ExecContext(ctx, `DELETE FROM scan_finding_sets WHERE scan_id=?`, item.ID)

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -39,7 +40,7 @@ func TestCommandEntryBraceOverTheFieldBoundRefusesBeforeDispatch(t *testing.T) {
 	source := "mkdir ./never; echo x{1..16385}"
 	_, err := f.Call(t, t.Context(), source)
 	rejected := toolrejection.AsToolReject(err)
-	if rejected == nil || rejected.Code != "COMMAND_LIMIT_EXCEEDED" || rejected.Data["limit_id"] != "expanded_fields" {
+	if rejected == nil || rejected.Code != policycode.CommandLimitExceeded || rejected.Data["limit_id"] != "expanded_fields" {
 		t.Fatalf("over-bound brace: %v", err)
 	}
 	start, _ := rejected.Data["source_start_byte"].(int)
@@ -106,7 +107,7 @@ func TestCommandEntryAssigningDefaultAndPositionalRefusal(t *testing.T) {
 		t.Fatalf("positional assignment: %v", err)
 	}
 	start, _ := rejected.Data["source_start_byte"].(int)
-	if rejected.Code != "COMMAND_SYNTAX_UNSUPPORTED" || start != strings.Index(source, "${1") {
+	if rejected.Code != policycode.CommandSyntaxUnsupported || start != strings.Index(source, "${1") {
 		t.Fatalf("positional assignment: %v", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(f.Dir, "never")); !os.IsNotExist(statErr) {
@@ -148,7 +149,7 @@ func TestCatalogGoldenProgramsForBracesHereStringsUntilAndAssignments(t *testing
 			out, err := f.Call(t, t.Context(), golden.Program)
 			if golden.Expected.Diagnostic != nil {
 				rejected := toolrejection.AsToolReject(err)
-				if rejected == nil || rejected.Code != *golden.Expected.Diagnostic || golden.Expected.Span == nil ||
+				if rejected == nil || rejected.Code.String() != *golden.Expected.Diagnostic || golden.Expected.Span == nil ||
 					rejected.Data["source_start_byte"] != golden.Expected.Span.Start || rejected.Data["source_end_byte"] != golden.Expected.Span.End {
 					t.Fatalf("refusal %v, want %s at %+v", err, *golden.Expected.Diagnostic, golden.Expected.Span)
 				}

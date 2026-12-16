@@ -6,9 +6,12 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  AttachmentKind,
+  BriefingTextForm,
   CheckpointStatus,
   MessageKind,
   ApprovalGrantCategory,
+  PackageIdentityStatus,
   WorkerInstructionStatus,
   WorkerMessageSenderRole,
   WorkerResultDisposition,
@@ -115,6 +118,21 @@ export function allApprovalGrantCategories(): readonly ApprovalGrantCategory[] {
   return wireEnumValues<ApprovalGrantCategory>("ApprovalGrantCategory");
 }
 
+/** Every PackageIdentityStatus on the wire. */
+export function allPackageIdentityStatuses(): readonly PackageIdentityStatus[] {
+  return wireEnumValues<PackageIdentityStatus>("PackageIdentityStatus");
+}
+
+/** Every AttachmentKind on the wire. */
+export function allAttachmentKinds(): readonly AttachmentKind[] {
+  return wireEnumValues<AttachmentKind>("AttachmentKind");
+}
+
+/** Every BriefingTextForm on the wire. */
+export function allBriefingTextForms(): readonly BriefingTextForm[] {
+  return wireEnumValues<BriefingTextForm>("BriefingTextForm");
+}
+
 /** Schema names defined by this registry surface (self-updating coverage guard). */
 export const WIRE_ENUM_REGISTRY_NAMES = [
   "CheckpointStatus",
@@ -129,4 +147,7 @@ export const WIRE_ENUM_REGISTRY_NAMES = [
   "WorkerSummaryStatus",
   "WorkflowRunStatus",
   "WorkflowBoundaryKind",
+  "PackageIdentityStatus",
+  "AttachmentKind",
+  "BriefingTextForm",
 ] as const;

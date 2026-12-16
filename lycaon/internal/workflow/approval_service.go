@@ -56,7 +56,7 @@ func (m *Approvals) SyncPlanApproved(ctx context.Context, projectID, blueprintPa
 		return run, err
 	}
 	if m.OnHumanApprovalAdvanced != nil &&
-		!runstate.IsTerminal(run.Status) &&
+		!run.Status.IsTerminal() &&
 		(previousPhase != run.CurrentPhase || previousStatus != run.Status) {
 		m.OnHumanApprovalAdvanced(ctx, run)
 	}
@@ -109,7 +109,7 @@ func (m *Approvals) ApprovePlan(ctx context.Context, projectID, blueprintPath, p
 	if err != nil || run == nil {
 		return run, err
 	}
-	if m.OnHumanApprovalAdvanced != nil && !runstate.IsTerminal(run.Status) &&
+	if m.OnHumanApprovalAdvanced != nil && !run.Status.IsTerminal() &&
 		(previousPhase != run.CurrentPhase || previousStatus != run.Status) {
 		m.OnHumanApprovalAdvanced(ctx, run)
 	}
@@ -288,7 +288,7 @@ func (m *Approvals) currentPhaseHasHumanApproval(ctx context.Context, run *api.W
 }
 
 func (m *Approvals) AutoApproveOnPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, def workflowdef.PhaseDef, vars map[string]any) (map[string]any, error) {
-	if def.ID != "approve" || def.HumanApproval == nil || !runstate.ParameterIsTrue(vars, "auto_approve") {
+	if def.HumanApproval == nil || !runstate.ParameterIsTrue(vars, "auto_approve") {
 		return vars, nil
 	}
 	projectDir := ""

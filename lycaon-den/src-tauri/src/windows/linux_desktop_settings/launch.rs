@@ -260,7 +260,7 @@ mod tests {
     fn a_broker_refusal_starts_nothing() {
         let (client, stand_in) = broker(false, true);
         let error = start_brokered(client, &image(), &[]).err().expect("refused");
-        assert!(error.to_string().contains("not permitted"), "{error}");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
         stand_in.join().unwrap();
         // SAFETY: closes the client end this test created.
         unsafe { libc::close(client) };

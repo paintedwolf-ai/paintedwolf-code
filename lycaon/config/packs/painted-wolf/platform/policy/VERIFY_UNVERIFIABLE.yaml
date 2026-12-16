@@ -11,6 +11,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:verify
+x-paintedwolf-families: [sandbox_post_invoke]
 message: verify reached no verdict because confinement stopped the run
 what: verify settled as unverifiable. Confinement stopped the check, so the host has no verdict about the work.
 cause: The host observed a boundary refusal{% if paintedwolf.denial_subject %} for {{ paintedwolf.denial_subject }}{% endif %}{% if paintedwolf.destination %} at {{ paintedwolf.destination }}{% endif %}. Other failures in the same run may have independent causes; inspect them separately.

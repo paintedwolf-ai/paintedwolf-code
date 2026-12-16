@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -286,11 +287,11 @@ func TestEvaluateCloseoutCitationsUnobservedURLRequiresRepair(t *testing.T) {
 	for _, surface := range []string{"implement_investigate", "implement_synthesis"} {
 		report := guidance.CoordinatorCompletionReport{Synthesis: "See docs", CitedURLs: []string{"https://example.com/docs"}}
 		eval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{}, surface, report, guidance.CloseoutEvidence{})
-		want := guidance.SynthURLNotObservedCode
+		want := policycode.SynthUrlNotObserved
 		if surface == "implement_investigate" {
-			want = guidance.InvestURLNotObservedCode
+			want = policycode.InvestUrlNotObserved
 		}
-		if eval.Code != want || len(eval.UnobservedURLs) != 1 || eval.UnobservedURLs[0] != report.CitedURLs[0] {
+		if eval.Code != want.String() || len(eval.UnobservedURLs) != 1 || eval.UnobservedURLs[0] != report.CitedURLs[0] {
 			t.Fatalf("%s URL evaluation = %+v, want %s", surface, eval, want)
 		}
 	}
@@ -307,12 +308,12 @@ func TestEvaluateCloseoutCitations_ungroundedHandle(t *testing.T) {
 		}},
 	}
 	eval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{ProjectDir: t.TempDir()}, "implement_synthesis", report, ev)
-	if eval.Code != guidance.SynthHandleNotInLegsCode {
-		t.Fatalf("code=%q want %q", eval.Code, guidance.SynthHandleNotInLegsCode)
+	if eval.Code != policycode.SynthHandleNotInLegs.String() {
+		t.Fatalf("code=%q want %q", eval.Code, policycode.SynthHandleNotInLegs)
 	}
 	// Unresolved worker handles remain visible as failed checks.
 	g := guidance.BuildCloseoutCitationGrounding(evidence.CitationRoots{ProjectDir: t.TempDir()}, "implement_synthesis", report, ev, eval)
-	if g == nil || g.Traced || g.HintCode != guidance.SynthHandleNotInLegsCode {
+	if g == nil || g.Traced || g.HintCode != policycode.SynthHandleNotInLegs.String() {
 		t.Fatalf("audit = %+v want untraced failing audit with hint code", g)
 	}
 	if len(g.Checks) == 0 || g.Checks[0].Status != api.CitationGroundingCheckStatusFailed {
@@ -388,7 +389,7 @@ func TestEvaluateCloseoutCitations_barePathCitedEvidenceFlags(t *testing.T) {
 		CitedEvidence: []guidance.CoordinatorCitedEvidence{{Path: "lycaon-den/src/transport/"}},
 	}
 	eval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{ProjectDir: t.TempDir()}, "implement_synthesis", report, ev)
-	if eval.Code != guidance.SynthHandleNotInLegsCode {
+	if eval.Code != policycode.SynthHandleNotInLegs.String() {
 		t.Fatalf("code=%q want bare path in cited_evidence flagged", eval.Code)
 	}
 }
@@ -413,7 +414,7 @@ func TestEvaluateCloseoutCitations_fabricatedTransportPathFlags(t *testing.T) {
 		}},
 	}
 	eval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{ProjectDir: t.TempDir()}, "implement_synthesis", report, ev)
-	if eval.Code != guidance.SynthHandleNotInLegsCode {
+	if eval.Code != policycode.SynthHandleNotInLegs.String() {
 		t.Fatalf("code=%q want fabricated transport path flagged", eval.Code)
 	}
 }

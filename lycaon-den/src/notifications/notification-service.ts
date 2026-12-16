@@ -3,6 +3,7 @@ import type { AttentionRow } from "../api/types.ts";
 import type { DenNotification, EnsureNotificationPermissionResult } from "../platform/desktop/notifications.ts";
 import type { DenNotificationPrefs } from "../../shared/app-state-types.ts";
 import { resolveNotificationPrefs } from "../settings/chat/notification-prefs.ts";
+import { ATTENTION_CLASS, ATTENTION_REASON } from "../api/vocab.generated.ts";
 
 export const MEANINGFUL_RUN_MS = 4000;
 export const NOTIFICATION_PRODUCT_TITLE = "Painted Wolf Code";
@@ -26,9 +27,9 @@ export interface NotificationServiceDeps {
 }
 
 function notificationClass(row: AttentionRow): NotificationClass | undefined {
-  if (row.class === "finished" && row.reason === "turn_finished") return "Finished";
-  if (row.class === "needs_you" && row.reason === "ask") return "NeedsYou";
-  if (row.class === "needs_you" && row.reason === "checkpoint") return "NeedsApproval";
+  if (row.class === ATTENTION_CLASS.FINISHED && row.reason === ATTENTION_REASON.TURN_FINISHED) return "Finished";
+  if (row.class === ATTENTION_CLASS.NEEDS_YOU && row.reason === ATTENTION_REASON.ASK) return "NeedsYou";
+  if (row.class === ATTENTION_CLASS.NEEDS_YOU && row.reason === ATTENTION_REASON.CHECKPOINT) return "NeedsApproval";
   return undefined;
 }
 

@@ -105,7 +105,7 @@ func (f *overlayFile) Write(p []byte) (int, pythonruntime.Errno) {
 	if target.Namespace == pythonruntime.NamespaceWorkspace {
 		f.adapter.mu.Lock()
 		f.node.mutationSeq = f.adapter.allocSeqLocked()
-		f.adapter.recordOverlayEventLocked(f.parentOpID, "write", target, nil, int64(n), f.writeOriginFrame)
+		f.adapter.recordOverlayEventLocked(f.parentOpID, pythonruntime.WorkspaceWrite, target, nil, int64(n), f.writeOriginFrame)
 		f.adapter.mu.Unlock()
 	}
 	return n, pythonruntime.ErrnoSuccess

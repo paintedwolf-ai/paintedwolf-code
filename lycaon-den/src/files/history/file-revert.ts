@@ -5,6 +5,7 @@ import type {
   SourceEncoding,
   SourceTip,
 } from "../../api/types.ts";
+import { SOURCE_TIP_STATE, SOURCE_VERSION_STATE } from "../../api/vocab.generated.ts";
 import {
   applyFileUndo,
   fileMutationError,
@@ -37,12 +38,12 @@ export function isTombstoneDiff(
   endpoints: ComparisonEndpoints,
   tip?: SourceTip | null,
 ): boolean {
-  if (tip?.state === "absent") return true;
-  return endpoints.after.state === "absent";
+  if (tip?.state === SOURCE_TIP_STATE.ABSENT) return true;
+  return endpoints.after.state === SOURCE_VERSION_STATE.ABSENT;
 }
 
 export function isCreateDiff(endpoints: ComparisonEndpoints): boolean {
-  return endpoints.before.state === "absent";
+  return endpoints.before.state === SOURCE_VERSION_STATE.ABSENT;
 }
 
 type FileRevertTarget = {
@@ -86,7 +87,7 @@ export async function planFileRevert(
       error: "No changes to this file in this view.",
     };
   }
-  if (endpoints.before.state === "absent" && endpoints.after.state === "absent") {
+  if (endpoints.before.state === SOURCE_VERSION_STATE.ABSENT && endpoints.after.state === SOURCE_VERSION_STATE.ABSENT) {
     return { ok: false, conflict: false, error: "The working file already matches this baseline." };
   }
   if (
@@ -199,7 +200,10 @@ export async function rejectHunkInFile(
   target: HunkRejectTarget,
 ): Promise<FileMutationOutcome> {
   const name = fileBasename(target.path);
-  if (target.tip?.state === "absent") {
+  if (target.tip?.state === SOURCE_TIP_STATE.ABSENT) {
+    if (!target.encoding) {
+      return { ok: false, conflict: false, error: "File is no longer editable." };
+    }
     return applyFileUndo(
       client,
       projectId,
@@ -209,7 +213,7 @@ export async function rejectHunkInFile(
         path: target.path,
         content: applyHunkReject(target.after, target.before, target.hunk) ||
           target.before,
-        encoding: target.encoding ?? "utf-8",
+        encoding: target.encoding,
       },
       target.sessionId,
       { label: `Rejected hunk in ${name}` },

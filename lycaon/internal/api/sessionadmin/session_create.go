@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -54,7 +55,7 @@ func (s *Lifecycle) HandleCreateSession(w http.ResponseWriter, r *http.Request) 
 	case req.Posture == "":
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "posture is required")
 		return
-	case !validSessionPosture(req.Posture):
+	case !sessionposture.Valid(req.Posture):
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "invalid session posture")
 		return
 	case (req.ProviderID == "") != (req.Model == ""):
@@ -326,17 +327,5 @@ func (s *Lifecycle) WriteSessionCreationError(w http.ResponseWriter, r *http.Req
 		return
 	default:
 		s.responses.InternalError(w, r, err)
-	}
-}
-
-func validSessionPosture(mode wire.SessionPosture) bool {
-	switch mode {
-	case wire.SessionPostureSpec,
-		wire.SessionPostureVet,
-		wire.SessionPostureOrchestrate,
-		wire.SessionPostureBuild:
-		return true
-	default:
-		return false
 	}
 }

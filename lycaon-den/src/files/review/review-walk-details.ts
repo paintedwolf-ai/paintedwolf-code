@@ -4,6 +4,8 @@ import type {
   SourceReaderEndpoint,
   SourceWalkEffect,
 } from "../../api/types.ts";
+import { isSourceContentAvailabilityRestorable } from "../../api/vocab-groups.generated.ts";
+import { SOURCE_CHANGE_OP } from "../../api/vocab.generated.ts";
 import { countLabel } from "./review-model.ts";
 import {
   comparisonEndpoints,
@@ -33,7 +35,7 @@ type ReviewWalkFileProgress = {
 };
 
 function readable(side: SourceReaderEndpoint): boolean {
-  return side.availability === "available" || side.availability === "absent";
+  return isSourceContentAvailabilityRestorable(side.availability);
 }
 
 function areaLocation(start: number, end: number): string {
@@ -50,7 +52,7 @@ function availabilityNote(endpoints: { before: SourceReaderEndpoint; after: Sour
   ];
   if (availability.includes("binary")) return "This step changes a binary file.";
   if (availability.includes("directory")) return "This step changes a directory.";
-  if (availability.some((value) => value !== "available" && value !== "absent")) {
+  if (availability.some((value) => !isSourceContentAvailabilityRestorable(value))) {
     return "Line-level details are unavailable for this step.";
   }
   return null;
@@ -65,20 +67,20 @@ function summary(
   afterLines: number | null,
 ): string {
   switch (effect.op) {
-    case "create":
+    case SOURCE_CHANGE_OP.CREATE:
       return afterLines === null
         ? "Created this file."
         : `Created a file with ${countLabel(afterLines, "line")}.`;
-    case "delete":
+    case SOURCE_CHANGE_OP.DELETE:
       return beforeLines === null
         ? "Deleted this file."
         : `Deleted a file with ${countLabel(beforeLines, "line")}.`;
-    case "rename":
+    case SOURCE_CHANGE_OP.RENAME:
       if (added === 0 && removed === 0) {
         return "Renamed this file without changing its contents.";
       }
       break;
-    case "write":
+    case SOURCE_CHANGE_OP.WRITE:
       break;
   }
   if (added === 0 && removed === 0) {
@@ -94,13 +96,13 @@ function summary(
 
 function basicSummary(effect: SourceWalkEffect): string {
   switch (effect.op) {
-    case "create":
+    case SOURCE_CHANGE_OP.CREATE:
       return "Created this file.";
-    case "delete":
+    case SOURCE_CHANGE_OP.DELETE:
       return "Deleted this file.";
-    case "rename":
+    case SOURCE_CHANGE_OP.RENAME:
       return "Renamed this file.";
-    case "write":
+    case SOURCE_CHANGE_OP.WRITE:
       return "Modified this file.";
   }
 }

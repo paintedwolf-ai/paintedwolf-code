@@ -55,7 +55,7 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	if len(errs) > 0 || !ok || parentID == "" {
 		return errors.Join(errs...)
 	}
-	if status != string(api.WorkerSummaryStatusNeedsDecision) && b.OnJobRetired != nil {
+	if status != "needs_decision" && b.OnJobRetired != nil {
 		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
 	}
 	watchClaimed := false
@@ -131,7 +131,7 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 	if parentID == "" || b.Workers == nil {
 		return
 	}
-	if api.WorkerSummaryLegSucceeded(api.WorkerSummaryStatus(status)) {
+	if api.WorkerSummaryStatus(status).IsSucceeded() {
 		b.Closure.Arm(ctx, parentID, jobID)
 	}
 	if (strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "") && b.Loop != nil {
@@ -238,8 +238,10 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 		if err := p.Outcomes.OnWorkerComplete(ctx, task.ID, result); err != nil {
 			return fmt.Errorf("deliver cancellation for %s: %w", task.ID, err)
 		}
-	default:
+	case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting:
 		return nil
+	default:
+		return fmt.Errorf("deliver outcome for %s: unknown worker status %q", task.ID, task.Status)
 	}
 	if err := p.Queue.MarkOutcomeDelivered(ctx, task.ID); err != nil {
 		return fmt.Errorf("acknowledge outcome for %s: %w", task.ID, err)

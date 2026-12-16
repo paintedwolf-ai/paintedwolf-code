@@ -9,6 +9,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -21,8 +22,8 @@ func validateCompletionWait(ctx context.Context, loop *WaitSubscriptions, tc too
 	}
 	state := loop.loopDeps().ProcessState
 	for index, condition := range conditions {
-		switch condition.Kind {
-		case "process_done":
+		switch WaitTrigger(condition.Kind) {
+		case WaitTriggerProcessDone:
 			if state == nil {
 				return fmt.Errorf("process state is unavailable")
 			}
@@ -98,7 +99,7 @@ func completionHandleError(ctx context.Context, loop *WaitSubscriptions, tc tool
 		}
 		conditions[index] = map[string]any{"kind": suggestion.Kind, "handles": suggestion.Handles}
 		if len(other) > 0 {
-			conditions = append(conditions, map[string]any{"kind": "process_done", "handles": other})
+			conditions = append(conditions, map[string]any{"kind": string(WaitTriggerProcessDone), "handles": other})
 		}
 		repaired := maps.Clone(args)
 		repaired["conditions"] = conditions
@@ -106,5 +107,5 @@ func completionHandleError(ctx context.Context, loop *WaitSubscriptions, tc tool
 			data["replacement_args_json"] = string(body)
 		}
 	}
-	return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: data}
+	return &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: data}
 }

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 // SetToolSchemas wires native tool schema SSOT for normalization and reject detail.
@@ -169,7 +170,7 @@ func pruneWatchSchema(schema map[string]any, allowed []string, profileID string,
 	if filter.Rootless {
 		filtered := make([]string, 0, len(allowed))
 		for _, value := range allowed {
-			if value == "file_change" || value == "git_ref" {
+			if watchkind.Is(value, watchkind.IsSourceBacked) {
 				continue
 			}
 			filtered = append(filtered, value)

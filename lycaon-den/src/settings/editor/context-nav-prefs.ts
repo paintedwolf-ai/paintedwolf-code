@@ -1,14 +1,10 @@
 import { createEditorPreference } from "./editor-preference.ts";
-import {
-  CONTEXT_NAV_CATALOG,
-  DEFAULT_CONTEXT_NAV_VISIBLE,
-  type ContextNavItemId,
-  type DenContextNavPrefs,
-} from "../../../shared/app-state-types.ts";
+import { DEFAULT_CONTEXT_NAV_VISIBLE, type DenContextNavPrefs } from "../../../shared/app-state-types.ts";
 import {
   getAppStateSnapshot,
 } from "../../store/app-state-snapshot.ts";
 import { persistAppStateInBackground } from "../../store/app-state-background-write.ts";
+import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 const CONTEXT_NAV_ID_SET = new Set<string>(CONTEXT_NAV_CATALOG);
 

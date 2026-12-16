@@ -219,10 +219,16 @@ class TestGB07CatalogAndFixtures(unittest.TestCase):
         self.assertTrue(inv[0]["checked"])
         self.assertTrue(inv[0]["invariant"])
 
-        divergent_rows = list(invariant_rows)
-        divergent_rows[2] = dict(divergent_rows[2], passed=False)
-        inv_div = evaluate_wording_invariance(divergent_rows)
-        self.assertFalse(inv_div[0]["invariant"])
+        for change, expected in [
+            (dict(passed=False), False),
+            (dict(observed_codes=["independent-code"]), False),
+            (dict(stored_findings_count=1), True),
+            (dict(worker_report_refusals={"worker_report_refusals": 2, "finally_accepted": False}), False),
+        ]:
+            with self.subTest(change=change):
+                rows = [dict(invariant_rows[0], **change), *invariant_rows[1:]]
+                self.assertEqual(evaluate_wording_invariance(rows)[0]["invariant"], expected)
+                self.assertFalse(evaluate_wording_invariance(rows[:-1])[0]["checked"])
 
     def test_unwrap_closeout_grounding_and_plain_workspace_helpers(self) -> None:
         self.assertEqual(_unwrap_closeout_grounding([]), {})

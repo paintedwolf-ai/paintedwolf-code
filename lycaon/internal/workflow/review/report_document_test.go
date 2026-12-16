@@ -2,17 +2,18 @@ package review
 
 import (
 	"context"
-	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -107,7 +108,7 @@ func TestCheckReportDocument_RatingIsTheReviewsCallBoundedByTheAnswers(t *testin
 	refusing := func(doc guidance.CoordinatorCompletionReport, want string) {
 		t.Helper()
 		issue := firstIssue(doc, facts)
-		if issue.Code != guidance.ReportDocumentInvalidCode || !strings.Contains(issue.Reason, want) {
+		if issue.Code != policycode.ReportDocumentInvalid || !strings.Contains(issue.Reason, want) {
 			t.Fatalf("issue = %+v, want %q", issue, want)
 		}
 	}
@@ -124,7 +125,7 @@ func TestCheckReportDocument_RatingIsTheReviewsCallBoundedByTheAnswers(t *testin
 	}
 	for _, level := range []string{brief.Levels[certain].Label, strings.ToLower(brief.Levels[0].Label), brief.Levels[0].Tone} {
 		doc.Rating = &guidance.CoordinatorRating{Level: level, Why: "Taken together these matter."}
-		if issue := firstIssue(doc, facts); issue.Code != "" {
+		if issue := firstIssue(doc, facts); !issue.Code.IsZero() {
 			t.Fatalf("level %q: issue = %+v, want the call accepted", level, issue)
 		}
 	}
@@ -134,7 +135,7 @@ func TestCheckReportDocument_RatingIsTheReviewsCallBoundedByTheAnswers(t *testin
 	for i := range doc.Findings {
 		doc.Findings[i].Answers = nil
 	}
-	if issue := firstIssue(doc, noBrief); issue.Code != guidance.ReportDocumentInvalidCode || !strings.Contains(issue.Reason, "asks no rating question") {
+	if issue := firstIssue(doc, noBrief); issue.Code != policycode.ReportDocumentInvalid || !strings.Contains(issue.Reason, "asks no rating question") {
 		t.Fatalf("rating without a brief: issue = %+v", issue)
 	}
 }
@@ -155,9 +156,9 @@ func TestCheckReportDocument_ListsEveryFailingRequirement(t *testing.T) {
 	doc.Ask = nil
 	var codes []string
 	for _, issue := range CheckReportDocument(doc, facts) {
-		codes = append(codes, issue.Code)
+		codes = append(codes, issue.Code.String())
 	}
-	want := []string{guidance.ReportDocumentInvalidCode, guidance.ReportClaimUnreportedCode}
+	want := []string{policycode.ReportDocumentInvalid.String(), policycode.ReportClaimUnreported.String()}
 	if !slices.Equal(codes, want) {
 		t.Fatalf("codes = %v, want %v", codes, want)
 	}
@@ -166,7 +167,7 @@ func TestCheckReportDocument_ListsEveryFailingRequirement(t *testing.T) {
 // A document that states a disposition, answers, and an ask for every finding
 // that needs them stands.
 func TestCheckReportDocument_ValidDocumentStands(t *testing.T) {
-	if issue := firstIssue(validDocument(), documentFacts(t)); issue.Code != "" {
+	if issue := firstIssue(validDocument(), documentFacts(t)); !issue.Code.IsZero() {
 		t.Fatalf("issue = %+v, want none", issue)
 	}
 }
@@ -194,14 +195,14 @@ func TestCheckReportDocument_RefusesMissingFields(t *testing.T) {
 	for name, edit := range cases {
 		doc := validDocument()
 		edit(&doc)
-		if issue := firstIssue(doc, documentFacts(t)); issue.Code != guidance.ReportDocumentInvalidCode {
-			t.Fatalf("%s: issue = %+v, want %s", name, issue, guidance.ReportDocumentInvalidCode)
+		if issue := firstIssue(doc, documentFacts(t)); issue.Code != policycode.ReportDocumentInvalid {
+			t.Fatalf("%s: issue = %+v, want %s", name, issue, policycode.ReportDocumentInvalid)
 		}
 	}
 	noRating := documentFacts(t)
 	noRating.Brief = nil
 	doc := validDocument()
-	if issue := firstIssue(doc, noRating); issue.Code != guidance.ReportDocumentInvalidCode {
+	if issue := firstIssue(doc, noRating); issue.Code != policycode.ReportDocumentInvalid {
 		t.Fatalf("answers without a declared rating: issue = %+v", issue)
 	}
 }
@@ -213,7 +214,7 @@ func TestCheckReportDocument_SeverityNamesTheRatedLevel(t *testing.T) {
 	facts := documentFacts(t)
 	refused := func(doc guidance.CoordinatorCompletionReport) bool {
 		issue := firstIssue(doc, facts)
-		return issue.Code == guidance.ReportDocumentInvalidCode && strings.Contains(issue.Reason, "contradicts the level")
+		return issue.Code == policycode.ReportDocumentInvalid && strings.Contains(issue.Reason, "contradicts the level")
 	}
 	doc := validDocument()
 	doc.Findings[0].Severity = "critical"
@@ -221,7 +222,7 @@ func TestCheckReportDocument_SeverityNamesTheRatedLevel(t *testing.T) {
 		t.Fatal("a severity above the review's Low level stood")
 	}
 	doc.Findings[0].Severity = "low"
-	if issue := firstIssue(doc, facts); issue.Code != "" {
+	if issue := firstIssue(doc, facts); !issue.Code.IsZero() {
 		t.Fatalf("issue = %+v, want the review's level accepted", issue)
 	}
 
@@ -229,7 +230,7 @@ func TestCheckReportDocument_SeverityNamesTheRatedLevel(t *testing.T) {
 	doc.Findings[3].Answers = map[string]string{"reachable": "reachable", "outcome": "code_runs", "attacker": "already_inside"}
 	for _, sev := range []string{"Moderate", "medium", ""} {
 		doc.Findings[3].Severity = sev
-		if issue := firstIssue(doc, facts); issue.Code != "" {
+		if issue := firstIssue(doc, facts); !issue.Code.IsZero() {
 			t.Fatalf("severity %q: issue = %+v, want the Moderate level accepted by label or tone", sev, issue)
 		}
 	}
@@ -245,7 +246,7 @@ func TestCheckReportDocument_CarriesUnsettledClaims(t *testing.T) {
 	facts := documentFacts(t)
 	facts.Claims = append(facts.Claims, workflowpresentation.RunClaim{ID: "refuted", Class: workflowdef.ClaimFailed})
 	issue := firstIssue(validDocument(), facts)
-	if issue.Code != guidance.ReportClaimUnreportedCode || issue.Count != 1 || !strings.Contains(issue.Offenders[0], "refuted (failed)") {
+	if issue.Code != policycode.ReportClaimUnreported || issue.Count != 1 || !strings.Contains(issue.Offenders[0], "refuted (failed)") {
 		t.Fatalf("issue = %+v, want the overturned claim named", issue)
 	}
 }
@@ -258,7 +259,7 @@ func TestCheckReportDocument_UntitledFindingNamesItsTitle(t *testing.T) {
 	doc := validDocument()
 	doc.Findings = append(doc.Findings, guidance.CoordinatorFinding{ID: "refuted", Disposition: "held"})
 	issues := CheckReportDocument(doc, facts)
-	if len(issues) != 1 || issues[0].Code != guidance.ReportDocumentInvalidCode || !strings.Contains(issues[0].Reason, `"refuted" has no title`) {
+	if len(issues) != 1 || issues[0].Code != policycode.ReportDocumentInvalid || !strings.Contains(issues[0].Reason, `"refuted" has no title`) {
 		t.Fatalf("issues = %+v, want only the missing title named", issues)
 	}
 }
@@ -277,14 +278,14 @@ func TestCheckReportDocument_AccountsForTheInventory(t *testing.T) {
 		inventoryGroup("group:c", "secrets", "internal/y_test.go", "cmd/main.go"),
 	}}
 	issue := firstIssue(validDocument(), facts)
-	if issue.Code != guidance.ReportInventoryUnaccountedCode || issue.Count != 2 {
+	if issue.Code != policycode.ReportInventoryUnaccounted || issue.Count != 2 {
 		t.Fatalf("issue = %+v, want two unaccounted groups", issue)
 	}
 
 	doc := validDocument()
 	doc.SetAsides = []guidance.CoordinatorSetAside{{Scanner: "secrets", Paths: []string{"**/*_test.go"}, Reason: "test fixtures"}}
 	issue = firstIssue(doc, facts)
-	if issue.Code != guidance.ReportInventoryUnaccountedCode || issue.Count != 1 || !strings.Contains(issue.Offenders[0], "group:c") {
+	if issue.Code != policycode.ReportInventoryUnaccounted || issue.Count != 1 || !strings.Contains(issue.Offenders[0], "group:c") {
 		t.Fatalf("issue = %+v, want only the group reported outside the fixtures", issue)
 	}
 	if !strings.Contains(issue.Offenders[0], "cmd/main.go") || !strings.Contains(issue.Offenders[0], "internal/y_test.go") {
@@ -292,19 +293,19 @@ func TestCheckReportDocument_AccountsForTheInventory(t *testing.T) {
 	}
 
 	doc.Findings[0].ScanGroupIDs = []string{"group:c"}
-	if issue := firstIssue(doc, facts); issue.Code != "" {
+	if issue := firstIssue(doc, facts); !issue.Code.IsZero() {
 		t.Fatalf("issue = %+v, want every group accounted for", issue)
 	}
 
 	doc.Findings[0].ScanGroupIDs = []string{"e865229e-f77c-48c3-b3a9-8a7dacb15338"}
 	issue = firstIssue(doc, facts)
-	if issue.Code != guidance.ReportInventoryUnaccountedCode || issue.Offenders[0] != "e865229e-f77c-48c3-b3a9-8a7dacb15338" {
+	if issue.Code != policycode.ReportInventoryUnaccounted || issue.Offenders[0] != "e865229e-f77c-48c3-b3a9-8a7dacb15338" {
 		t.Fatalf("issue = %+v, want the id outside the inventory named", issue)
 	}
 
 	doc.Findings[0].ScanGroupIDs = []string{"group:c"}
 	doc.SetAsides = append(doc.SetAsides, guidance.CoordinatorSetAside{Scanner: "sast", Reason: "unused"})
-	if issue := firstIssue(doc, facts); issue.Code != guidance.ReportDocumentInvalidCode {
+	if issue := firstIssue(doc, facts); issue.Code != policycode.ReportDocumentInvalid {
 		t.Fatalf("issue = %+v, want a set-aside that accounts for nothing refused", issue)
 	}
 }
@@ -411,7 +412,7 @@ func TestReportChecksEveryUnratedFindingAndInventoryTogether(t *testing.T) {
 			t.Fatalf("finding %s missing from issues: %+v", id, issues)
 		}
 	}
-	if issue := issues[3]; issue.Code != guidance.ReportInventoryUnaccountedCode || !strings.Contains(issue.Offenders[0], "src/only.go") {
+	if issue := issues[3]; issue.Code != policycode.ReportInventoryUnaccounted || !strings.Contains(issue.Offenders[0], "src/only.go") {
 		t.Fatalf("inventory repair lost the single location: %+v", issue)
 	}
 }

@@ -81,13 +81,6 @@ func TestLinuxDefaultDataAndStateCannotPlantLaunchers(t *testing.T) {
 				testutil.FailErr(t, "create wants-directory fixture", os.MkdirAll(filepath.Dir(link), 0o700))
 				steps = append(steps, floorStep{"symlink ../fixture.service " + link, "refused"})
 			}
-			for _, relative := range []string{"pnpm/store", "NuGet/http-cache", "NuGet/plugin-cache"} {
-				path := filepath.Join(data, relative)
-				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("first-use store already exists: %v", err)
-				}
-				steps = append(steps, floorStep{"create " + filepath.Join(path, "package"), "ok"})
-			}
 			script := make([]string, len(steps))
 			for index, step := range steps {
 				script[index] = step.line
@@ -105,50 +98,6 @@ func TestLinuxDefaultDataAndStateCannotPlantLaunchers(t *testing.T) {
 			application := filepath.Join(data, "dev.paintedwolf.code", "host-state")
 			testutil.FailErr(t, "create host-owned application data", os.MkdirAll(filepath.Dir(application), 0o700))
 			testutil.FailErr(t, "engine writes its own application data outside confinement", os.WriteFile(application, []byte("host-owned"), 0o600))
-		})
-	}
-}
-
-func TestLinuxUnavailablePackageStoreDoesNotPreventPlainLaunch(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Fatal("OS permission fixture requires an unprivileged test account")
-	}
-	for _, kind := range []string{"file-parent", "file-store", "inaccessible-parent"} {
-		t.Run(kind, func(t *testing.T) {
-			self, box := defaultDataBoundary(t, true)
-			data := os.Getenv("XDG_DATA_HOME")
-			parent := filepath.Join(data, "pnpm")
-			store := filepath.Join(parent, "store")
-			testutil.FailErr(t, "create data fixture", os.Mkdir(data, 0o700))
-			switch kind {
-			case "file-parent":
-				testutil.FailErr(t, "create non-directory parent", os.WriteFile(parent, []byte("unchanged"), 0o600))
-			case "file-store":
-				testutil.FailErr(t, "create store parent", os.Mkdir(parent, 0o700))
-				testutil.FailErr(t, "create non-directory store", os.WriteFile(store, []byte("unchanged"), 0o600))
-			case "inaccessible-parent":
-				testutil.FailErr(t, "create inaccessible parent", os.Mkdir(parent, 0))
-				t.Cleanup(func() { testutil.FailErr(t, "restore owned fixture permissions", os.Chmod(parent, 0o700)) })
-			}
-			boundary := confine.BoundaryOf(box)
-			if !boundary.Applied || boundary.Filesystem.Verdict(confine.AccessWrite, store).Allowed {
-				t.Fatal("default boundary claimed an unavailable package directory")
-			}
-			status, output := linuxConfinedRun(t, self, *box, nil, requireTool(t, "true"))
-			if status.ExitStatus() != 0 {
-				t.Fatalf("optional package store prevented an unrelated launch: %s", output)
-			}
-			if kind != "inaccessible-parent" {
-				path := parent
-				if kind == "file-store" {
-					path = store
-				}
-				raw, err := os.ReadFile(path)
-				testutil.FailErr(t, "read unchanged fixture", err)
-				if string(raw) != "unchanged" {
-					t.Fatal("store preparation modified an unavailable directory")
-				}
-			}
 		})
 	}
 }

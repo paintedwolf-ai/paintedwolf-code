@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,8 +32,8 @@ func TestEvaluateVerdictGroundingRequiresCitations(t *testing.T) {
 	t.Parallel()
 	out := guidance.EvaluateVerdictGrounding(evidence.CitationRoots{}, verdictUnion(), nil, nil,
 		[]guidance.ReviewerEvidence{{Agent: "skeptic", LegIDs: []string{"leg-1"}}})
-	if out.Code != guidance.VerdictCitationsRequiredCode {
-		t.Fatalf("code = %q want %q", out.Code, guidance.VerdictCitationsRequiredCode)
+	if out.Code.String() != policycode.SubmitVerdictCitationsRequired.String() {
+		t.Fatalf("code = %q want %q", out.Code, policycode.SubmitVerdictCitationsRequired)
 	}
 	if len(out.UncitedReviewers) != 1 || out.UncitedReviewers[0] != "skeptic" {
 		t.Fatalf("uncited = %v", out.UncitedReviewers)
@@ -43,8 +44,8 @@ func TestEvaluateVerdictGroundingRejectsInventedReferences(t *testing.T) {
 	t.Parallel()
 	out := guidance.EvaluateVerdictGrounding(evidence.CitationRoots{}, verdictUnion(),
 		[]api.CitationGroundingCitedEvidence{{Handle: "nope#9"}}, nil, nil)
-	if out.Code != guidance.VerdictCitationUngroundedCode {
-		t.Fatalf("code = %q want %q", out.Code, guidance.VerdictCitationUngroundedCode)
+	if out.Code.String() != policycode.SubmitVerdictCitationUngrounded.String() {
+		t.Fatalf("code = %q want %q", out.Code, policycode.SubmitVerdictCitationUngrounded)
 	}
 	if out.UngroundedCount != 1 || len(out.UngroundedSample) != 1 {
 		t.Fatalf("ungrounded = %d sample=%v", out.UngroundedCount, out.UngroundedSample)
@@ -52,8 +53,8 @@ func TestEvaluateVerdictGroundingRejectsInventedReferences(t *testing.T) {
 
 	out = guidance.EvaluateVerdictGrounding(evidence.CitationRoots{}, verdictUnion(),
 		nil, []string{"https://example.com/never-fetched"}, nil)
-	if out.Code != guidance.VerdictCitationUngroundedCode {
-		t.Fatalf("url code = %q want %q", out.Code, guidance.VerdictCitationUngroundedCode)
+	if out.Code.String() != policycode.SubmitVerdictCitationUngrounded.String() {
+		t.Fatalf("url code = %q want %q", out.Code, policycode.SubmitVerdictCitationUngrounded)
 	}
 }
 
@@ -67,8 +68,8 @@ func TestEvaluateVerdictGroundingReviewerCoverage(t *testing.T) {
 	// Skeptic covered by a leg-qualified handle; researcher uncited.
 	out := guidance.EvaluateVerdictGrounding(evidence.CitationRoots{}, verdictUnion(),
 		[]api.CitationGroundingCitedEvidence{{Handle: "leg-1:read#1", Excerpt: "token check"}}, nil, reviewers)
-	if out.Code != guidance.VerdictReviewerUncitedCode {
-		t.Fatalf("code = %q want %q", out.Code, guidance.VerdictReviewerUncitedCode)
+	if out.Code.String() != policycode.SubmitVerdictReviewerUncited.String() {
+		t.Fatalf("code = %q want %q", out.Code, policycode.SubmitVerdictReviewerUncited)
 	}
 	if len(out.UncitedReviewers) != 1 || out.UncitedReviewers[0] != "web-researcher" {
 		t.Fatalf("uncited = %v", out.UncitedReviewers)
@@ -78,7 +79,7 @@ func TestEvaluateVerdictGroundingReviewerCoverage(t *testing.T) {
 	out = guidance.EvaluateVerdictGrounding(evidence.CitationRoots{}, verdictUnion(),
 		[]api.CitationGroundingCitedEvidence{{Handle: "leg-1:read#1", Excerpt: "token check"}},
 		[]string{"https://example.com/advisory"}, reviewers)
-	if out.Code != "" {
+	if !out.Code.IsZero() {
 		t.Fatalf("code = %q want grounded (sample=%v uncited=%v)", out.Code, out.UngroundedSample, out.UncitedReviewers)
 	}
 	g := out.Grounding
@@ -101,7 +102,7 @@ func TestEvaluateVerdictGroundingVacuousReviewerCoverage(t *testing.T) {
 	// No owed reviewers: citations still required and validated, coverage vacuous.
 	out := guidance.EvaluateVerdictGrounding(evidence.CitationRoots{}, verdictUnion(),
 		[]api.CitationGroundingCitedEvidence{{Handle: "leg-1:read#1", Excerpt: "token check"}}, nil, nil)
-	if out.Code != "" || out.Grounding == nil {
+	if !out.Code.IsZero() || out.Grounding == nil {
 		t.Fatalf("code = %q grounding = %v", out.Code, out.Grounding)
 	}
 }

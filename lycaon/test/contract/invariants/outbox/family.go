@@ -8,7 +8,7 @@ import (
 
 // Family is the outbox-closure rule table: every durable transition that
 // carries an event is enqueued inside the transaction that makes it durable.
-var Family = invariants.Family{Name: "outbox-closure", Invariants: []invariants.Invariant{
+var Family = invariants.Family{Name: "outbox-closure", NeedsTypes: true, Invariants: []invariants.Invariant{
 	{Name: "mutators-announce-their-transition", Anchors: []invariants.Anchor{outboxDoor}, Exempt: silentMutators, Check: mutatorsAnnounceTheirTransition},
 	{Name: "enqueues-take-a-mutation-transaction", Anchors: []invariants.Anchor{outboxDoor}, Check: enqueuesTakeAMutationTransaction},
 	{Name: "outbox-bearing-stores-are-wired", Anchors: []invariants.Anchor{invariants.Package("internal/app")}, Check: everyOutboxBearingStoreIsWired},

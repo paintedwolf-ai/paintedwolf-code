@@ -4,10 +4,10 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/sourceloc"
 )
 
@@ -41,7 +41,7 @@ type SourcePathStyle struct {
 // HostSourcePathStyle describes this host.
 func HostSourcePathStyle() SourcePathStyle {
 	home, _ := os.UserHomeDir()
-	return SourcePathStyle{Windows: runtime.GOOS == "windows", Home: home}
+	return SourcePathStyle{Windows: (hostos.Host{}).Conventions().DriveLetters, Home: home}
 }
 
 // Tracebacks that name the file and line in prose: `File "a.py", line 42`.

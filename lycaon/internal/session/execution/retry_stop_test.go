@@ -3,11 +3,10 @@ package execution
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -24,10 +23,9 @@ func (s storedOutcomeTurns) LatestCompletedTurnOutcome(context.Context, string) 
 
 func TestRetryStoppedAtReadsOnlyStoredFlags(t *testing.T) {
 	completed := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.local.yaml"))
-	testutil.FailErr(t, "load provider catalog", err)
-	for _, tmpl := range catalog.KindTemplates() {
-		provider := tmpl.Kind
+	catalog, err := providerkind.Load()
+	testutil.FailErr(t, "load provider kinds", err)
+	for _, provider := range catalog.Names() {
 		for _, noRetry := range []bool{false, true} {
 			for _, toolCut := range []bool{false, true} {
 				raw, err := json.Marshal(promptresult.Result{Outcome: promptresult.OutcomeOutputTruncated, OutputTruncated: &promptresult.OutputTruncatedOutcome{

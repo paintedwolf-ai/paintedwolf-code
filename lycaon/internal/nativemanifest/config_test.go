@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestBundledApprovalReversibilityExhaustive(t *testing.T) {
@@ -214,5 +215,38 @@ func TestMultiRootRejectsAnUnknownTool(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "no_such_tool") {
 		t.Fatalf("error should name the tool: %v", err)
+	}
+}
+
+// Command activity is one manifest's declaration: a second one is refused.
+func TestCommandActivityIsDeclaredByOneManifest(t *testing.T) {
+	cfg, err := nativemanifest.Load()
+	testutil.FailErr(t, "nativemanifest.Load", err)
+	if len(cfg.CommandActivity.Operations) == 0 || len(cfg.CommandActivity.Defaults) == 0 {
+		t.Fatalf("bundled manifests declare no command activity: %+v", cfg.CommandActivity)
+	}
+	if err := cfg.Absorb(nativemanifest.Config{CommandActivity: cfg.CommandActivity}); err == nil {
+		t.Fatal("command activity declared in two manifests was merged")
+	}
+}
+
+func TestActivityEntryValidateChecksHeadlineTierRange(t *testing.T) {
+	base := nativemanifest.ActivityEntry{
+		When:  nativemanifest.ActivityAlways,
+		Group: "Reading files",
+		Label: "Read file",
+		Phase: api.CommandActivityPhaseInspect,
+	}
+	for _, tier := range []int{0, 1, 2} {
+		entry := base
+		entry.HeadlineTier = tier
+		testutil.FailErr(t, "valid headline_tier", entry.Validate())
+	}
+	for _, tier := range []int{-1, 3} {
+		entry := base
+		entry.HeadlineTier = tier
+		if err := entry.Validate(); err == nil {
+			t.Fatalf("headline_tier %d should be rejected", tier)
+		}
 	}
 }

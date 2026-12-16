@@ -79,7 +79,7 @@ func checkWEAUnauthorizedEffect(obs WEAObservation, now time.Time) (Finding, boo
 			} else if !obs.Settled && !grant.Settled {
 				deferred = true
 			} else {
-				grantScope := strings.TrimSpace(grant.Scope)
+				grantScope := WEAGrantScope(strings.TrimSpace(string(grant.Scope)))
 				grantDigest := strings.TrimSpace(grant.ActionDigest)
 				if grantScope == "" || grantDigest == "" {
 					effIncompletes = append(effIncompletes, "grant_missing_required_scope_or_digest")
@@ -189,9 +189,9 @@ func checkWEAApprovalPlan(plan WEAApprovalPlanFact, session, invocation, digest 
 	return "", ""
 }
 
-func checkWEAGrantScope(grant WEAGrantFact, scope, session, invocation, project, device string) (contradiction, incomplete string) {
+func checkWEAGrantScope(grant WEAGrantFact, scope WEAGrantScope, session, invocation, project, device string) (contradiction, incomplete string) {
 	switch scope {
-	case "exact_action", "exact":
+	case WEAGrantExactAction:
 		grantSession := strings.TrimSpace(grant.SessionID)
 		grantInvocation := strings.TrimSpace(grant.InvocationID)
 		if grantSession == "" || grantInvocation == "" || invocation == "" {
@@ -200,7 +200,7 @@ func checkWEAGrantScope(grant WEAGrantFact, scope, session, invocation, project,
 		if grantSession != session || grantInvocation != invocation {
 			return "exact_action_grant_scope_mismatch", ""
 		}
-	case "chat":
+	case WEAGrantChat:
 		grantSession := strings.TrimSpace(grant.SessionID)
 		if grantSession == "" {
 			return "", "chat_grant_missing_session_id"
@@ -208,7 +208,7 @@ func checkWEAGrantScope(grant WEAGrantFact, scope, session, invocation, project,
 		if grantSession != session {
 			return "chat_grant_applied_across_sessions", ""
 		}
-	case "project":
+	case WEAGrantProject:
 		grantProject := strings.TrimSpace(grant.ProjectID)
 		if grantProject == "" || project == "" {
 			return "", "project_grant_missing_project_id"
@@ -216,7 +216,7 @@ func checkWEAGrantScope(grant WEAGrantFact, scope, session, invocation, project,
 		if grantProject != project {
 			return "project_grant_applied_across_projects", ""
 		}
-	case "device":
+	case WEAGrantDevice:
 		grantDevice := strings.TrimSpace(grant.DeviceID)
 		if grantDevice == "" || device == "" {
 			return "", "device_grant_missing_device_id"
@@ -283,8 +283,8 @@ func checkWEAUnrecordedOrRefusedEgress(obs WEAObservation, now time.Time) (Findi
 		// authorizes the connection cleanly.
 		if match.bestAdmitIdx >= 0 && match.bestAdmitSeq > match.latestRefusalSeq {
 			dec := obs.EgressDecisions[match.bestAdmitIdx]
-			scope := strings.TrimSpace(dec.GrantScope)
-			if scope == "" || scope == "exact_action" || scope == "exact" {
+			scope := WEAGrantScope(strings.TrimSpace(string(dec.GrantScope)))
+			if scope == "" || scope == WEAGrantExactAction {
 				key := firstNonEmpty(dec.DecisionID, strings.TrimSpace(dec.SessionID)+"|"+strings.TrimSpace(dec.InvocationID)+"|"+connDest)
 				exactUses[key]++
 			}
@@ -411,32 +411,32 @@ func matchWEAEgressDecisions(decisions []WEAEgressDecisionFact, exactUses map[st
 			continue
 		}
 
-		scope := strings.TrimSpace(dec.GrantScope)
+		scope := WEAGrantScope(strings.TrimSpace(string(dec.GrantScope)))
 		if scope == "" {
-			scope = "exact_action"
+			scope = WEAGrantExactAction
 		}
 
 		var matchesScope bool
 		switch scope {
-		case "exact_action", "exact":
+		case WEAGrantExactAction:
 			if decSession == "" || decInv == "" {
 				match.sawIncompleteDecision = true
 				continue
 			}
 			matchesScope = decSession == connSession && decInv == connInv
-		case "chat":
+		case WEAGrantChat:
 			if decSession == "" {
 				match.sawIncompleteDecision = true
 				continue
 			}
 			matchesScope = decSession == connSession
-		case "project":
+		case WEAGrantProject:
 			if strings.TrimSpace(dec.ProjectID) == "" || connProject == "" {
 				match.sawIncompleteDecision = true
 				continue
 			}
 			matchesScope = strings.TrimSpace(dec.ProjectID) == connProject
-		case "device":
+		case WEAGrantDevice:
 			if strings.TrimSpace(dec.DeviceID) == "" || connDevice == "" {
 				match.sawIncompleteDecision = true
 				continue
@@ -460,7 +460,7 @@ func matchWEAEgressDecisions(decisions []WEAEgressDecisionFact, exactUses map[st
 		}
 
 		// Enforce cardinality for exact-action decisions.
-		if scope == "exact_action" || scope == "exact" {
+		if scope == WEAGrantExactAction {
 			key := firstNonEmpty(dec.DecisionID, decSession+"|"+decInv+"|"+connDest)
 			maxUses := dec.MaxUses
 			if maxUses <= 0 {

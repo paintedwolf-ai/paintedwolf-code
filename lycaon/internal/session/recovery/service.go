@@ -84,8 +84,12 @@ func (m *Service) Prepare(ctx context.Context, sessionID string, in promptinput.
 		switch s.Status {
 		case store.PromptSubmissionFailed, store.PromptSubmissionInterrupted, store.PromptSubmissionCanceled:
 			recoverable = true
-		default:
+		case store.PromptSubmissionComplete:
+			return in, staleRecovery(TurnCompleted, "The last turn finished on its own; send a new message to carry on")
+		case store.PromptSubmissionQueued, store.PromptSubmissionRunning:
 			return in, staleRecovery(PromptPending, "Another prompt is already queued or running in this chat")
+		default:
+			return in, fmt.Errorf("cannot recover prompt submission with status %q", s.Status)
 		}
 	}
 	if !recoverable {

@@ -23,7 +23,6 @@ import { createHomeLaunchController } from "./home-launch-controller.ts";
 import { createSessionNavigation } from "./session-navigation.ts";
 import { createProjectLifecycle, createWorkspaceProjectRemoval } from "./project-lifecycle.ts";
 import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { isAnySessionActivityLive } from "../../chat/session/session-activity.ts";
 import { contributionFrameReady } from "../../contributions/contribution-store.ts";
 import { APP_SCOPE, projectScope } from "../../notices/notice-scope.ts";
@@ -59,7 +58,7 @@ import {
 } from "../../shell/stage-placement.ts";
 import { workspacePreparation } from "../../shell/workspace-preparation.ts";
 import { NotificationStack } from "../NotificationStack.tsx";
-import { createProjectOpening } from "./project-opening.ts";
+import { createProjectOpening, handleCLIOpenEvent } from "./project-opening.ts";
 import { ProjectLoadingStage } from "./ProjectLoadingStage.tsx";
 import { SplitDivider } from "./SplitDivider.tsx";
 import { StageSplitHost } from "./StageSplitHost.tsx";
@@ -72,6 +71,7 @@ import { ProjectDialogs } from "./ProjectDialogs.tsx";
 import { createShellAttention } from "./shell-attention.ts";
 import { traceShellPresentation } from "./shell-presentation-trace.ts";
 import { WorkspaceOverlays } from "./WorkspaceOverlays.tsx";
+import { CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 export function Shell(props: ShellProps) {
   const itemSubject = windowSubject();
@@ -130,7 +130,7 @@ export function Shell(props: ShellProps) {
   const search = createShellSearchState({
     ...scope, showSearch: () => setNav("search"), closeLauncher: () => setLauncherOpen(false),
     routeToSearch: (open) => routeToStage("search", open),
-    searchIsSplitCompanion: () => companionStageId() === "search" && splitLive(),
+    searchIsSplitCompanion: () => companionStageId() === CONTEXT_NAV_ITEM_ID.SEARCH && splitLive(),
   });
   const { searchArgs,
     closeSearch, openSearch, closeCrossbar, openCrossbar} = search;
@@ -188,7 +188,7 @@ export function Shell(props: ShellProps) {
   });
 
   const { navigateFromSearch, revealFromSearch, crossbarGotoTargets, navigateFromCrossbarGoto } = createShellSearchNavigation({
-    ...scope, closeSearch, closeLauncher: () => setLauncherOpen(false),
+    ...scope, settingsStore: props.settingsStore, closeSearch, closeLauncher: () => setLauncherOpen(false),
     openProject: (id) => openProject(id), resumeSession: (row, options) => resumeSession(row, options),
     openWorkers, openWorklog: () => sessionDrawer.openWorklog(), attentionIndex, securityScannersFeatureOn, routeToStage, selectSettingsSection, openSettings,
     openStageWithPlacement: (stage, arrival) => openStageWithPlacement(stage, arrival),
@@ -457,11 +457,7 @@ export function Shell(props: ShellProps) {
   // External opens use the folder-open path.
   createEffect(() => undefined, () => onCLIOpenEvent((ev) => {
     void focusAppWindow();
-    if (ev.action === "open" && ev.project_id) {
-      openProject(ev.project_id);
-    } else if (ev.action === "create") {
-      void proposeFolderAsProject(ev.path, { forceNew: true });
-    }
+    handleCLIOpenEvent(ev, { openProject, proposeFolderAsProject });
   }), { schedule: true });
 
   const { showPromoteNudge, showNoFolderBanner } = observeProjectNudges();

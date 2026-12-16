@@ -10,21 +10,54 @@ import (
 
 var ErrIdentity = errors.New("inference: unavailable physical device identity")
 
+// DeviceKind names a class of physical compute device the platform adapter
+// reports.
+type DeviceKind string
+
+const (
+	DeviceKindCPU          DeviceKind = "cpu"
+	DeviceKindAppleSilicon DeviceKind = "apple_silicon"
+	DeviceKindPCI          DeviceKind = "pci"
+)
+
+// deviceKindTraits declares how a device kind is identified and what memory
+// its compute draws on.
+type deviceKindTraits struct {
+	// addressed devices are identified by a PCI address; the others are
+	// singular and carry none.
+	addressed bool
+	// hostMemory devices compute in the host's physical memory, so their
+	// budget is bounded by it and they can share a workspace with the host.
+	hostMemory bool
+}
+
+var deviceKinds = map[DeviceKind]deviceKindTraits{
+	DeviceKindCPU:          {},
+	DeviceKindAppleSilicon: {hostMemory: true},
+	DeviceKindPCI:          {addressed: true},
+}
+
+// HostMemory reports whether the device computes in host physical memory.
+// An undeclared kind does not.
+func (k DeviceKind) HostMemory() bool { return deviceKinds[k].hostMemory }
+
 // PhysicalDevice identifies hardware independently of a runtime's device ordinals.
 type PhysicalDevice struct {
-	Kind    string `json:"kind"`
-	Address string `json:"address,omitempty"`
+	Kind    DeviceKind `json:"kind"`
+	Address string     `json:"address,omitempty"`
 }
 
 var pciAddress = regexp.MustCompile(`^([0-9a-fA-F]{4,8}):([0-9a-fA-F]{2}):([0-9a-fA-F]{2})\.([0-7])$`)
 
 func (p PhysicalDevice) key() (string, error) {
-	switch p.Kind {
-	case "cpu", "apple_silicon":
+	traits, ok := deviceKinds[p.Kind]
+	switch {
+	case !ok:
+	case !traits.addressed:
 		if p.Address == "" {
-			return p.Kind, nil
+			return string(p.Kind), nil
 		}
-	case "pci":
+	default:
 		parts := pciAddress.FindStringSubmatch(p.Address)
 		if parts == nil {
 			break

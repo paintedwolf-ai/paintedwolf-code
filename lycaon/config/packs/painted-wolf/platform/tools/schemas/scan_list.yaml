@@ -3,6 +3,7 @@ description: >-
   List recent code scans for the active project (read-only). Returns a slim id
   roster with no guidance bodies — use it to resolve a scan_id for scan_summary,
   scan_query, or scan_compare when the board does not already show one.
+path_arguments: []
 schema:
   type: object
   properties:

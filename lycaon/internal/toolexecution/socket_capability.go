@@ -13,8 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -74,7 +75,7 @@ func (e *Capabilities) preflightSocketCapability(
 	// Held sessions cannot outlive one-action direct-IP review.
 	if capReq.DirectIP != nil && !contract.Supports(toolcontract.CapabilityDirectIP) {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-			Code: isolation.CodeDirectIPRequestInvalid,
+			Code: policycode.SandboxDirectIpRequestInvalid,
 			Data: map[string]any{
 				"reason":                     "a held session cannot hold one-action direct network authority",
 				"successor":                  "command",
@@ -93,8 +94,9 @@ func (e *Capabilities) preflightSocketCapability(
 	if e.socketAdapter != nil {
 		adapter = *e.socketAdapter
 	}
-	if contract.SocketArg != "" && adapter.Native != socketref.RetainedObject {
-		return nil, e.refuseUnsupportedNativeSocket(ctx, tool, args, tc, socketPaths, adapter.Native)
+	if reject := capabilityrequest.ValidateNativeSocketSupport(contract, socketPaths, adapter); reject != nil {
+		e.recordUnsupportedNativeSockets(ctx, tc, tool, socketPaths)
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, reject)
 	}
 	chatSession := tc.ChatSessionID()
 	chatGrants := []confine.SocketGrant{}
@@ -204,7 +206,7 @@ func (e *Capabilities) preflightSocketCapability(
 	for _, grant := range requested {
 		if !capabilitygrants.GrantAuthorized(grant, authorized) {
 			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-				Code: isolation.CodeSocketPathChanged,
+				Code: policycode.SandboxSocketPathChanged,
 				Data: map[string]any{"reason": "approval did not install current-call socket authority"},
 			})
 		}
@@ -363,13 +365,13 @@ func socketObservationFields(
 		state := "existing"
 		switch {
 		case hasSocketPair(durablePairs, key):
-			scope = "durable"
+			scope = detectionpack.SocketScopeDurable
 		case hasSocketPair(chatPairs, key):
-			scope = "chat"
+			scope = detectionpack.SocketScopeChat
 		case hasSocketPair(requestedPairs, key) && hasSocketPair(authorizedPairs, key):
-			scope = "current_action"
+			scope = detectionpack.SocketScopeCurrentAction
 		case hasSocketPair(requestedPairs, key):
-			scope, state = "requested", "new"
+			scope, state = detectionpack.SocketScopeRequested, "new"
 		default:
 			continue
 		}
@@ -384,8 +386,7 @@ func hasSocketPair(pairs map[string]struct{}, key string) bool {
 	return ok
 }
 
-// Native consumers require retained-object realization before requesting approval.
-func (e *Capabilities) refuseUnsupportedNativeSocket(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, socketPaths []string, enforcement socketref.Enforcement) error {
+func (e *Capabilities) recordUnsupportedNativeSockets(ctx context.Context, tc tools.ToolContext, tool string, socketPaths []string) {
 	denied := make([]confine.SocketGrant, 0, len(socketPaths))
 	for _, path := range socketPaths {
 		denied = append(denied, confine.SocketGrant{ApprovedPath: path})
@@ -394,5 +395,4 @@ func (e *Capabilities) refuseUnsupportedNativeSocket(ctx context.Context, tool s
 	for _, grant := range denied {
 		e.recordCapabilityDecision(ctx, tc, tool, grant, false, authzledger.AuthorizationSourcePolicy)
 	}
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: isolation.CodeSocketPathRefused, Data: map[string]any{"path": socketPaths[0], "state": "socket_realization_unavailable", "enforcement": string(enforcement), "recovery": "use_approved_service_endpoint", "reason": socketref.ErrUnsupported.Error()}})
 }

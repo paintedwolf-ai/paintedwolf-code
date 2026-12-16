@@ -190,9 +190,6 @@ func (t *SQLTracker) RecordUsage(ctx context.Context, evt UsageEvent) error {
 		unpriced = 1
 	}
 	source := evt.UsageSource
-	if source == "" {
-		source = UsageFromProvider
-	}
 	_, err := t.db.ExecContext(ledgerCtx(ctx), `
 		INSERT INTO llm_calls (
 			id, session_id, parent_session_id, project_id, provider_id, model, caller,

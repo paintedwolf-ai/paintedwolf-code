@@ -2,6 +2,7 @@ package workerlane
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
@@ -39,8 +40,11 @@ func (s M14State) PromotionUnsettled(_ context.Context, jobID string) (bool, err
 	switch task.MergeStatus {
 	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
 		return true, nil
-	default:
+	case api.WorkerMergeStatusPending, api.WorkerMergeStatusAborted, api.WorkerMergeStatusMerged,
+		api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRejected, "":
 		return false, nil
+	default:
+		return true, fmt.Errorf("unknown worker merge status %q", task.MergeStatus)
 	}
 }
 

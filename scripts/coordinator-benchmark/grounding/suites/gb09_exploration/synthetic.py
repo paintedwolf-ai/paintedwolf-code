@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 from threading import Lock
 
+from harness_requests import GroundedFinding, FindingReport, worker_task
 from .fireworks_transport import CHAT_PATH
 from .spend import MODEL
 
@@ -95,23 +96,21 @@ def review_fixture() -> SyntheticFireworks:
     return SyntheticFireworks(
         coordinator_steps=(
             ("update_progress", {"content": "## Progress\n- [ ] Review policy.go"}),
-            ("task", {
-                "name": "policy-review",
-                "agent_type": "repo-researcher",
-                "brief": {"goal": "Review policy.go", "done_when": ["The declared source is inspected."]},
-                "scope": {"mode": "read", "paths": ["policy.go"]},
-            }),
+            ("task", worker_task(
+                "repo-researcher", name="policy-review", goal="Review policy.go",
+                done_when="The declared source is inspected.", mode="read", paths=["policy.go"],
+            )),
             ("wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]}),
         ),
         worker_steps=(
             ("command", {"command": "cat -n policy.go"}),
-            ("complete_leg", {
-                "leg_status": "complete", "brief": "Inspect the shipping policy.",
-                "findings": [{"path": "absent.go", "line": 90, "evidence": "read#999999", "note": "Unsupported fixture item."}],
-            }),
-            ("complete_leg", {
-                "leg_status": "complete", "brief": "Inspected the shipping policy.",
-                "findings": [{"path": "policy.go", "line": 6, "evidence": "read#1", "note": "Found the eligibility predicate."}],
-            }),
+            ("complete_leg", FindingReport(
+                leg_status="complete", brief="Inspect the shipping policy.",
+                findings=[GroundedFinding(path="absent.go", line=90, evidence="read#999999", note="Unsupported fixture item.")],
+            )),
+            ("complete_leg", FindingReport(
+                leg_status="complete", brief="Inspected the shipping policy.",
+                findings=[GroundedFinding(path="policy.go", line=6, evidence="read#1", note="Found the eligibility predicate.")],
+            )),
         ),
     )

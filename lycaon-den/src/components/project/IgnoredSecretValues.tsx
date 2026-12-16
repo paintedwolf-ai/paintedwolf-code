@@ -17,6 +17,7 @@ import { SettingsListBackChrome } from "../settings/SettingsListBackChrome.tsx";
 import { SettingsListChrome } from "../settings/SettingsListChrome.tsx";
 import { SettingsListPanel } from "../settings/SettingsListPanel.tsx";
 import { SettingsListRow } from "../settings/SettingsListRow.tsx";
+import { SECRET_IGNORE_STATUS } from "../../api/vocab.generated.ts";
 
 const PAGE_SIZE = 10;
 const statusLabel = { active: "Active", expired: "Expired", protected: "Protected", untrusted: "Trust disabled", invalid: "Invalid" };
@@ -56,8 +57,8 @@ export function IgnoredSecretValues(props: { client: LycaonClient; projectId: st
   const folderHintId = createUniqueId();
   const expiryHintId = createUniqueId();
   const rules = () => projection.value()?.catalog.rules ?? [];
-  const validRules = () => rules().filter((r) => r.status !== "invalid");
-  const invalidRules = () => rules().filter((r) => r.status === "invalid");
+  const validRules = () => rules().filter((r) => r.status !== SECRET_IGNORE_STATUS.INVALID);
+  const invalidRules = () => rules().filter((r) => r.status === SECRET_IGNORE_STATUS.INVALID);
   const roots = () => projection.value()?.roots ?? [];
   const key = (entry: { root_id: string; id: string }) => `${entry.root_id}:${entry.id}`;
   const current = () => validRules().find((entry) => key(entry) === selected());

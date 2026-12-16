@@ -251,11 +251,11 @@ func (r *Registry) execute(ctx context.Context, sessionID string, c *call, fn Fu
 func Activity(outcome api.ToolResultOutcome) *api.BackgroundProcessActivity {
 	switch outcome {
 	case api.ToolResultOutcomeCompleted:
-		return &api.BackgroundProcessActivity{State: "completed", Outcome: "Completed"}
+		return &api.BackgroundProcessActivity{State: api.CommandActivityStateCompleted, Outcome: "Completed"}
 	case api.ToolResultOutcomeRejected:
-		return &api.BackgroundProcessActivity{State: "refused", Outcome: "Refused"}
+		return &api.BackgroundProcessActivity{State: api.CommandActivityStateRefused, Outcome: "Refused"}
 	default:
-		return &api.BackgroundProcessActivity{State: "failed", Outcome: "Failed"}
+		return &api.BackgroundProcessActivity{State: api.CommandActivityStateFailed, Outcome: "Failed"}
 	}
 }
 

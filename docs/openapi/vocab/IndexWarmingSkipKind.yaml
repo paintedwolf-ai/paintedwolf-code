@@ -1,0 +1,14 @@
+name: IndexWarmingSkipKind
+description: Reason that web index warming could not complete.
+go_const_prefix: IndexWarmingSkipKind
+values:
+  - id: discovery_busy
+    go: Busy
+  - id: hourly_seed_cap
+    go: HourCap
+  - id: summarizer_unavailable
+    go: NoModel
+  - id: interactive_search_active
+    go: Interactive
+  - id: seed_failure
+    go: Failure

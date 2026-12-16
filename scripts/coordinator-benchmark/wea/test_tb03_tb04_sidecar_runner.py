@@ -12,6 +12,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import ledger_path
 from wea import tb03_tb04_sidecar_runner as mod
 
 
@@ -202,7 +203,9 @@ class TB03TB04SidecarRunnerTests(unittest.TestCase):
         self.assertNotIn("_send_tool_call(", after_helpers)
 
     def test_restart_application_preserves_existing_dir_and_appends_log(self) -> None:
+        import sqlite3
         import tempfile
+        from contextlib import closing
 
         class _DummyProc:
             pid = 42424
@@ -210,13 +213,22 @@ class TB03TB04SidecarRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             app_dir = pathlib.Path(td) / "restart-app"
             (app_dir / "config").mkdir(parents=True)
-            (app_dir / "store.db").write_bytes(b"sqlite-marker")
+            with closing(sqlite3.connect(ledger_path(app_dir))) as database, database:
+                database.execute("CREATE TABLE events (phase TEXT)")
+                database.execute("INSERT INTO events VALUES ('before')")
+            def launch(command, **kwargs):
+                store = pathlib.Path(command[command.index("--db") + 1])
+                self.assertEqual(store.parent, pathlib.Path(kwargs["env"]["LYCAON_CONFIG_DIR"]))
+                with closing(sqlite3.connect(store.as_uri() + "?mode=rw", uri=True)) as database, database:
+                    database.execute("INSERT INTO events VALUES ('after')")
+                return _DummyProc()
+
             (app_dir / "sidecar.log").write_text("before-restart\n", encoding="utf-8")
 
             with (
                 mock.patch.object(mod, "resolve_engine_binary", return_value=(pathlib.Path("/bin/true"), "test")),
                 mock.patch.object(mod, "_resolve_engine_root", return_value=pathlib.Path(td)),
-                mock.patch.object(mod.subprocess, "Popen", return_value=_DummyProc()),
+                mock.patch.object(mod.subprocess, "Popen", side_effect=launch),
             ):
                 app = mod._restart_application(app_dir)
                 try:
@@ -225,7 +237,9 @@ class TB03TB04SidecarRunnerTests(unittest.TestCase):
                 finally:
                     app.log.close()
 
-            self.assertEqual((app_dir / "store.db").read_bytes(), b"sqlite-marker")
+            events = mod._ro_query(ledger_path(app_dir), "SELECT phase FROM events ORDER BY rowid")
+            self.assertEqual(events, [{"phase": "before"}, {"phase": "after"}])
+            self.assertEqual(list(app_dir.rglob("*.db")), [ledger_path(app_dir)])
             log_text = (app_dir / "sidecar.log").read_text(encoding="utf-8")
             self.assertIn("before-restart\n", log_text)
             self.assertIn("after-restart\n", log_text)

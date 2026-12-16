@@ -1,6 +1,7 @@
 package presentation_test
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"slices"
 	"strings"
 	"testing"
@@ -22,12 +23,12 @@ func TestProjectPhaseExit_PlanPhases(t *testing.T) {
 		kind  string
 		auth  string
 	}{
-		{"research", workflowpresentation.PhaseExitKindProof, string(workflowdef.AdvanceWhenGateMetCoordinator)},
-		{"expand", workflowpresentation.PhaseExitKindProof, string(workflowdef.AdvanceWhenGateMetAuto)},
-		{"approve", workflowpresentation.PhaseExitKindHumanApproval, string(workflowdef.AdvanceWhenGateMetAuto)},
-		{"review", workflowpresentation.PhaseExitKindReviewLoop, string(workflowdef.AdvanceWhenGateMetAuto)},
-		{"execute", workflowpresentation.PhaseExitKindInvoke, string(workflowdef.AdvanceWhenGateMetAuto)},
-		{"done", workflowpresentation.PhaseExitKindTerminal, string(workflowdef.AdvanceWhenGateMetAuto)},
+		{"research", workflowpresentation.PhaseExitKindProof, string(api.AdvanceWhenGateMetCoordinator)},
+		{"expand", workflowpresentation.PhaseExitKindProof, string(api.AdvanceWhenGateMetAuto)},
+		{"approve", workflowpresentation.PhaseExitKindHumanApproval, string(api.AdvanceWhenGateMetAuto)},
+		{"review", workflowpresentation.PhaseExitKindReviewLoop, string(api.AdvanceWhenGateMetAuto)},
+		{"execute", workflowpresentation.PhaseExitKindInvoke, string(api.AdvanceWhenGateMetAuto)},
+		{"done", workflowpresentation.PhaseExitKindTerminal, string(api.AdvanceWhenGateMetAuto)},
 	}
 	for _, tc := range cases {
 		def, ok := m.PhaseByID(tc.phase)
@@ -41,7 +42,7 @@ func TestProjectPhaseExit_PlanPhases(t *testing.T) {
 		if got.AdvanceAuthority != tc.auth {
 			t.Fatalf("%s auth = %q want %q", tc.phase, got.AdvanceAuthority, tc.auth)
 		}
-		wantCoordinator := tc.auth == string(workflowdef.AdvanceWhenGateMetCoordinator)
+		wantCoordinator := tc.auth == string(api.AdvanceWhenGateMetCoordinator)
 		if got.CoordinatorAdvances != wantCoordinator {
 			t.Fatalf("%s CoordinatorAdvances = %v want %v", tc.phase, got.CoordinatorAdvances, wantCoordinator)
 		}
@@ -66,7 +67,7 @@ func TestProjectPhaseExit_ProofGateStates(t *testing.T) {
 		ID:                 "work",
 		CompleteWhen:       vocabulary.CompleteWhenGatesSatisfied,
 		Gates:              []string{"worker_cycle_ready"},
-		AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
+		AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 	}
 
 	satisfied := workflowpresentation.ProjectPhaseExit(m, phase, []workflowpresentation.PhaseGateSnapshot{{ID: "worker_cycle_ready", Satisfied: true}}, nil)
@@ -98,7 +99,7 @@ func TestProjectPhaseExit_ProofGateStates(t *testing.T) {
 	}
 
 	coordinatorPhase := phase
-	coordinatorPhase.AdvanceWhenGateMet = workflowdef.AdvanceWhenGateMetCoordinator
+	coordinatorPhase.AdvanceWhenGateMet = api.AdvanceWhenGateMetCoordinator
 	call := workflowpresentation.ProjectPhaseExit(m, coordinatorPhase, []workflowpresentation.PhaseGateSnapshot{{ID: "worker_cycle_ready", Satisfied: true}}, nil)
 	if !call.CoordinatorAdvances {
 		t.Fatalf("coordinator-advance phase should report the advance as the coordinator's: %+v", call)
@@ -109,7 +110,7 @@ func TestProjectPhaseExit_GatelessProofNamesCompleteWhen(t *testing.T) {
 	phase := workflowdef.PhaseDef{
 		ID:                 "done-soon",
 		CompleteWhen:       "orchestration_complete",
-		AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
+		AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 	}
 	exit := workflowpresentation.ProjectPhaseExit(m, phase, nil, nil)
 	if exit.CompleteWhen != "orchestration_complete" {

@@ -30,6 +30,29 @@ func RunMatch(run RunSource, surface, phase string) MatchContext {
 	}
 }
 
+// BindingTier is a Binding's authorship tier, declared by the anchor-binding
+// schema's tier enum.
+type BindingTier string
+
+const (
+	// BindingTierBuiltin is a host catalog Binding, the schema's default.
+	BindingTierBuiltin BindingTier = "builtin"
+	// BindingTierWorkflow is a Binding authored in a workflow manifest.
+	BindingTierWorkflow BindingTier = "workflow"
+)
+
+// ParseBindingTier accepts a declared tier; empty is the schema default.
+func ParseBindingTier(raw string) (BindingTier, error) {
+	switch tier := BindingTier(strings.TrimSpace(raw)); tier {
+	case "":
+		return BindingTierBuiltin, nil
+	case BindingTierBuiltin, BindingTierWorkflow:
+		return tier, nil
+	default:
+		return "", fmt.Errorf("unknown tier %q", raw)
+	}
+}
+
 // Binding is one declarative inform/block/transform attachment on an Anchor.
 type Binding struct {
 	On       ID
@@ -38,7 +61,7 @@ type Binding struct {
 	When     string
 	Render   string
 	HintCode string
-	Tier     string
+	Tier     BindingTier
 	// Invariants define template guarantees.
 	Invariants BindingInvariants
 
@@ -55,7 +78,7 @@ func (b *Binding) WorkflowVersion() string {
 
 // IsWorkflowTier reports whether b is a workflow-tier binding.
 func (b *Binding) IsWorkflowTier() bool {
-	return b != nil && strings.EqualFold(strings.TrimSpace(b.Tier), "workflow")
+	return b != nil && b.Tier == BindingTierWorkflow
 }
 
 // Matches reports whether b matches ctx, enforcing exact workflow version equality for workflow-tier bindings.

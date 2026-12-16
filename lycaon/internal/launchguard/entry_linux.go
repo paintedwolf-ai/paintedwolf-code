@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/launchbroker"
+	"github.com/lycaon/lycaon/internal/launchverify"
 	"github.com/lycaon/lycaon/internal/pkgmanifest"
 	"golang.org/x/sys/unix"
 )
@@ -123,7 +124,7 @@ func enterDesktop(image, frame, origin *os.File, brokerFD int, lifetime, gate *o
 	if err != nil || len(marker) != 1 || marker[0] != 1 {
 		return errors.New("guardian did not admit protected desktop")
 	}
-	args := append([]string{filepath.Join(spec.Generation.LogicalInstallRoot, "bin/painted-wolf-code")}, spec.Arguments...)
+	args := append([]string{filepath.Join(spec.Generation.LogicalInstallRoot, launchverify.RoleRelativePath(launchverify.RoleDesktopApp))}, spec.Arguments...)
 	// #nosec G204 -- fd 3 is the verified generation image; arguments remain separate from the program.
 	return syscall.Exec("/proc/self/fd/3", args, env)
 }
@@ -227,7 +228,7 @@ func decodeEntry(raw []byte) (EntrySpec, error) {
 	if _, err := decodePolicy(policyRaw); err != nil {
 		return spec, err
 	}
-	if spec.Image.Path != filepath.Join(spec.Generation.GenerationRoot, "bin/painted-wolf-code") {
+	if spec.Image.Path != filepath.Join(spec.Generation.GenerationRoot, launchverify.RoleRelativePath(launchverify.RoleDesktopApp)) {
 		return spec, errors.New("entry image differs from selected generation")
 	}
 	for _, group := range spec.Groups {

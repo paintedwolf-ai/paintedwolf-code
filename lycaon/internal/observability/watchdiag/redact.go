@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/credentialname"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 )
@@ -152,7 +153,7 @@ func sanitizeMap(in map[string]any) map[string]any {
 	out := make(map[string]any, len(in))
 	for k, v := range in {
 		cleanKey := RedactReference(k)
-		if observability.IsSecretFieldName(cleanKey) {
+		if credentialname.Bundled().Matches(credentialname.Field, cleanKey) {
 			out[cleanKey] = "[REDACTED]"
 			continue
 		}

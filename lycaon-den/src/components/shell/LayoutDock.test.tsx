@@ -4,9 +4,9 @@ import { render, screen } from "@solidjs/testing-library";
 
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CONTEXT_NAV_CATALOG } from "../../../shared/app-state-types.ts";
 import { stageLabelFor } from "../stage/stage-registry.tsx";
 import { LayoutDockButton, LayoutDockTray } from "./LayoutDock.tsx";
+import { CONTEXT_NAV_CATALOG } from "../../../shared/shell-vocabulary.generated.ts";
 
 const denSrc = join(import.meta.dirname, "../..");
 

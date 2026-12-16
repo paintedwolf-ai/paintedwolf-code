@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonshape"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -80,8 +81,8 @@ func TestEmitAssembledRunReportRecordsItsDefects(t *testing.T) {
 	var committed api.Message
 	var checked guidance.CoordinatorCompletionReport
 	issues := []guidance.ReportDocumentIssue{
-		{Code: guidance.ReportDocumentInvalidCode, Reason: `finding "f1" has disposition "ok" (want act, accept, or held)`},
-		{Code: guidance.ReportClaimUnreportedCode, Reason: "claims need a finding", Offenders: []string{"c1 (failed)"}, Count: 2},
+		{Code: policycode.ReportDocumentInvalid, Reason: `finding "f1" has disposition "ok" (want act, accept, or held)`},
+		{Code: policycode.ReportClaimUnreported, Reason: "claims need a finding", Offenders: []string{"c1 (failed)"}, Count: 2},
 	}
 	l := NewPromptLoopForTest(PromptLoopDeps{
 		Projection: ProjectionDeps{
@@ -110,7 +111,7 @@ func TestEmitAssembledRunReportRecordsItsDefects(t *testing.T) {
 	st.coordinatorFrame.Runtime.ReportDocumentEnabled = true
 	out, err := l.Closeout.emitAssembledCloseout(
 		t.Context(), &api.Session{ID: "s1"}, "s1", "coordinator_security_synthesis", markdownRead("draft", false).Draft,
-		[]string{guidance.ReportClaimUnreportedCode}, st, []api.Message{{ID: "slot-1", Role: api.MessageRoleAssistant}},
+		[]string{policycode.ReportClaimUnreported.String()}, st, []api.Message{{ID: "slot-1", Role: api.MessageRoleAssistant}},
 	)
 	testutil.FailErr(t, "emitAssembledCloseout", err)
 	if !out.committed {
@@ -124,8 +125,8 @@ func TestEmitAssembledRunReportRecordsItsDefects(t *testing.T) {
 		t.Fatalf("meta = %+v, want run scope", meta)
 	}
 	want := guidance.ReportDocumentDefects(issues)
-	if len(meta.Defects) != 2 || meta.Defects[0].Code != api.CompletionReportDefectCodeDocumentInvalid ||
-		meta.Defects[1].Code != api.CompletionReportDefectCodeClaimUnreported || meta.Defects[1].Count != 2 ||
+	if len(meta.Defects) != 2 || meta.Defects[0].Code != api.CompletionReportDefectReportDocumentInvalid ||
+		meta.Defects[1].Code != api.CompletionReportDefectReportClaimUnreported || meta.Defects[1].Count != 2 ||
 		meta.Defects[1].Subjects[0] != want[1].Subjects[0] {
 		t.Fatalf("defects = %+v, want %+v", meta.Defects, want)
 	}
@@ -153,27 +154,27 @@ func TestEmitAssembledRunReportRecordsItsUnreadFence(t *testing.T) {
 		},
 		Closeout: CloseoutDeps{
 			CloseoutStallState: func(context.Context, string) guidance.RetainedCloseout {
-				return guidance.RetainedCloseout{Active: true, DocumentAttempt: 3, Draft: drafted, ForcedBy: []string{guidance.ReportFenceUnreadableCode}, Unread: unread}
+				return guidance.RetainedCloseout{Active: true, DocumentAttempt: 3, Draft: drafted, ForcedBy: []string{policycode.ReportFenceUnreadable.String()}, Unread: unread}
 			},
 			AssembleLedgerCloseout: func(_ context.Context, _, _ string, _ []string, draft guidance.CloseoutDraft, _ int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
 				return draft.Report(), &api.CitationGrounding{HostAssembled: true}
 			},
 			CheckRunReportDocument: func(context.Context, string, guidance.CoordinatorCompletionReport) ([]guidance.ReportDocumentIssue, error) {
-				return []guidance.ReportDocumentIssue{{Code: guidance.ReportDocumentInvalidCode, Reason: "1 finding(s) need action, so the report needs an ask"}}, nil
+				return []guidance.ReportDocumentIssue{{Code: policycode.ReportDocumentInvalid, Reason: "1 finding(s) need action, so the report needs an ask"}}, nil
 			},
 		},
 	})
 	st := &promptLoopTurnState{draftSlotID: "slot-1", draftSlotAppended: true, coordinatorFrame: testReportFrame()}
-	out, err := l.Closeout.emitAssembledCloseout(t.Context(), &api.Session{ID: "s1"}, "s1", "coordinator_security_synthesis", drafted, []string{guidance.ReportFenceUnreadableCode}, st,
+	out, err := l.Closeout.emitAssembledCloseout(t.Context(), &api.Session{ID: "s1"}, "s1", "coordinator_security_synthesis", drafted, []string{policycode.ReportFenceUnreadable.String()}, st,
 		[]api.Message{{ID: "slot-1", Role: api.MessageRoleAssistant}})
 	testutil.FailErr(t, "emitAssembledCloseout", err)
 	meta := committed.CompletionReport
 	if !out.committed || meta == nil || len(meta.Findings) != 1 {
 		t.Fatalf("meta = %+v, want the finding the host read", meta)
 	}
-	if len(meta.Defects) != 2 || meta.Defects[0].Code != api.CompletionReportDefectCodeFenceUnreadable ||
+	if len(meta.Defects) != 2 || meta.Defects[0].Code != api.CompletionReportDefectReportFenceUnreadable ||
 		meta.Defects[0].Count != 1 || !strings.Contains(meta.Defects[0].Subjects[0], "findings[].ask") ||
-		meta.Defects[1].Code != api.CompletionReportDefectCodeDocumentInvalid {
+		meta.Defects[1].Code != api.CompletionReportDefectReportDocumentInvalid {
 		t.Fatalf("defects = %+v, want the unread fence, then the document check", meta.Defects)
 	}
 }
@@ -255,7 +256,7 @@ func TestEarlyCloseoutFinishBlockAssembles(t *testing.T) {
 	reject := "Rejected: open progress\n\nCode: PROGRESS_OPEN_BEFORE_CLOSEOUT\n"
 
 	hist, aid, content, err := l.Closeout.emitEarlyCloseoutAfterFinishBlock(
-		context.Background(), sess, "s1", "implement_investigate", draft, markdownRead(draft, true).Draft, refusalForTest(reject), st, history,
+		context.Background(), sess, "s1", "implement_investigate", draft, markdownRead(draft, true).Draft, guidance.NewRefusal(policycode.ProgressOpenBeforeCloseout, reject), st, history,
 	)
 	testutil.FailErr(t, "emitEarlyCloseoutAfterFinishBlock", err)
 	if aid == "" {
