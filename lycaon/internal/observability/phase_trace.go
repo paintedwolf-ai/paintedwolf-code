@@ -19,6 +19,15 @@ import (
 // CallRole is a fixed enum identifying why a model or preparation call exists.
 type CallRole string
 
+// SessionCallRole is the foreground role of a session's own calls: a session
+// with a parent runs a worker, any other the coordinator.
+func SessionCallRole(parentSessionID string) CallRole {
+	if strings.TrimSpace(parentSessionID) != "" {
+		return CallRoleWorker
+	}
+	return CallRoleCoordinator
+}
+
 const (
 	CallRoleCoordinator CallRole = "coordinator"
 	CallRoleWorker      CallRole = "worker"

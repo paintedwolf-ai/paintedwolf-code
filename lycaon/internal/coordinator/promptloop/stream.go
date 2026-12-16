@@ -284,12 +284,8 @@ func currentModelIteration(st *promptLoopTurnState, iterIndex int) int {
 	return iterIndex + 1
 }
 
-func withTurnCallIdentity(ctx context.Context, sessionID string, isCoordinatorTurn bool, st *promptLoopTurnState) (context.Context, string, observability.CallRole, string, string) {
+func withTurnCallIdentity(ctx context.Context, sessionID string, callRole observability.CallRole, st *promptLoopTurnState) (context.Context, string, string, string) {
 	llmCallID := uuid.NewString()
-	callRole := observability.CallRoleCoordinator
-	if !isCoordinatorTurn {
-		callRole = observability.CallRoleWorker
-	}
 	turnID, attemptID := "", ""
 	if st != nil {
 		turnID, attemptID = st.turnID, st.attemptID
@@ -301,7 +297,7 @@ func withTurnCallIdentity(ctx context.Context, sessionID string, isCoordinatorTu
 		CallID:    llmCallID,
 		Role:      callRole,
 	})
-	return ctx, llmCallID, callRole, turnID, attemptID
+	return ctx, llmCallID, turnID, attemptID
 }
 
 func (l *modelTurn) completeStream(
@@ -398,8 +394,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		defer st.clearSecretStorageOverlays()
 	}
 	client := l.sessionRoutingClient(sess)
-	isCoordinatorTurn := strings.TrimSpace(sess.ParentSessionID) == ""
-	ctx, llmCallID, callRole, turnID, attemptID := withTurnCallIdentity(ctx, sessionID, isCoordinatorTurn, st)
+	callRole := observability.SessionCallRole(sess.ParentSessionID)
+	isCoordinatorTurn := callRole == observability.CallRoleCoordinator
+	ctx, llmCallID, turnID, attemptID := withTurnCallIdentity(ctx, sessionID, callRole, st)
 	prepLease := &activityLease{}
 	if isCoordinatorTurn {
 		prepLease = l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindPreparingContext, "", "")

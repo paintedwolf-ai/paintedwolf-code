@@ -47,7 +47,7 @@ func (l *turnProjection) beginActivity(
 		TurnID:     strings.TrimSpace(id.TurnID),
 		AttemptID:  strings.TrimSpace(id.AttemptID),
 		CallID:     strings.TrimSpace(id.CallID),
-		Role:       id.Role.Activity(),
+		Role:       observability.SessionCallRole(sess.ParentSessionID).Activity(),
 	}
 	if kind == api.ActivityKindPreparingContext {
 		event.LocalPhase = api.ActivityLocalPhaseTurnPreparation

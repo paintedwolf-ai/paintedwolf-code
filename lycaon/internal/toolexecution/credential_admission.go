@@ -6,6 +6,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -39,7 +40,10 @@ func admitCredentialFiles(ctx context.Context, tool string, tc tools.ToolContext
 	if tc.Effects.CredentialFiles == nil {
 		return nil, nil
 	}
-	err := tc.Effects.CredentialFiles.Await(ctx, tools.CredentialWait{ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID})
+	err := tc.Effects.CredentialFiles.Await(ctx, tools.CredentialWait{
+		ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID,
+		Role: string(observability.SessionCallRole(tc.Identity.ParentSessionID)),
+	})
 	if err == nil {
 		return nil, nil
 	}

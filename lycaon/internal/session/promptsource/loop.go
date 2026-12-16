@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
@@ -230,6 +231,7 @@ func (m *Loop) PublishWaitLease(ctx context.Context, sessionID string, lease loo
 		SessionID:    sessionID,
 		Kind:         api.ActivityKindAwaitingWake,
 		Status:       status,
+		Role:         observability.SessionCallRole(sess.ParentSessionID).Activity(),
 		StartedAt:    lease.StartedAt,
 		ToolName:     lease.Tool,
 		ToolCallID:   lease.ToolCallID,
