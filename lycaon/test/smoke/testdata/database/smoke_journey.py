@@ -19,6 +19,7 @@ from uuid import uuid4
 sys.path.insert(0, str(Path.cwd() / "scripts/coordinator-benchmark"))
 from grounding.sidecar_runtime import SidecarSessionClient, probe_free_port
 from scripted_provider import configure, local_endpoint, identities, reply
+from journey_cases import DenFeed, editor_add, promoted_under_write, read_queue, recovered, save_queue
 
 
 def operands(messages):
@@ -48,6 +49,7 @@ class Script:
         self.tool = "command"
         self.lock = Lock()
         self.remaining = 0
+        self.before_call = None
 
     def admit_exchange(self):
         with self.lock:
@@ -65,6 +67,12 @@ class Script:
             if call["function"]["name"] in offered:
                 self.operands = operands(request["messages"])
                 self.call = None
+                if self.before_call is not None:
+                    # Act while the turn is busy, before the call is delivered.
+                    try:
+                        self.before_call()
+                    except Exception as exc:
+                        self.failure = exc
                 delta = {"role": "assistant", "tool_calls": [call]}
                 reason = "tool_calls"
         else:
@@ -74,7 +82,10 @@ class Script:
                     self.content = str(msg.get("content"))
         return reply(request, delta, reason)
 
-    def command(self, client, session, command, evidence, *, tool="command", expected_status=0, exact_row=False):
+    def command(self, client, session, command, evidence, *, tool="command", expected_status=0, exact_row=False,
+                before_call=None):
+        self.before_call = before_call
+        self.failure = None
         self.args = dict(command=command) if tool == "command" else dict(code=command)
         self.tool = tool
         self.operands = set()
@@ -102,6 +113,8 @@ class Script:
             time.sleep(.15)
         with self.lock:
             require(self.remaining == 0, "missing provider exchange")
+        if self.failure is not None:
+            raise self.failure
         require(self.content is not None and state["status"] == "idle", f"undelivered call offered={self.call is None} status={state['status']}")
         with closing(sqlite3.connect(client.store.as_uri() + "?mode=ro", uri=True)) as db:
             terminal = db.execute("SELECT status FROM prompt_submissions WHERE session_id=? AND id=?",
@@ -183,6 +196,7 @@ def serve(root, executable, home, *, installed=False):
     with (home / "service.log").open("ab") as log:
         proc = subprocess.Popen([str(executable), "serve", "--db", str(home / "store.db")],
                                 cwd=executable.parent if installed else home, env=env, stdout=log, stderr=log)
+        client.process = proc
         try:
             while True:
                 if proc.poll() is not None:
@@ -256,7 +270,11 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
                 client.request(url + "/source", dict(**source, operation_id=str(uuid4()), encoding="utf-8",
                                base_sha256=sha256(before.encode()).hexdigest(), content=after), method="PUT")
             edit("", initial)
-            script.command(client, session, """sqlite3 "$db/Draft.db" "CREATE TABLE notes(note TEXT); INSERT INTO notes VALUES('kept'); CREATE VIEW live AS SELECT name FROM definitions WHERE kind='function'; SELECT note||':'||name FROM notes, live;" """, "kept:Before")
+            draft = Path(project["roots"][0]["path"])
+            den = DenFeed(client, project["id"])
+            initial = editor_add(script, client, den, session, url, root_id, draft / "origin.go", initial)
+            script.command(client, session, """sqlite3 "$db/Draft.db" "CREATE TABLE notes(note TEXT); INSERT INTO notes VALUES('kept'); CREATE VIEW live AS SELECT name FROM definitions WHERE kind='function' AND name!='Added'; SELECT note||':'||name FROM notes, live;" """, "kept:Before")
+            save_queue(script, client, session)
             conflict = root / "Collision"
             conflict.mkdir()
             guard = conflict / "owned.txt"
@@ -272,8 +290,9 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
                     and client.request(databases)["entries"] == [saved], "failed promotion changed source or notes")
             moved = root / "Promoted"
             moved.mkdir()
-            client.request(url + "/promotion", {"root_path": str(moved)})
-            require(not client.request(url)["is_draft"], "incomplete promotion")
+            promotion = promoted_under_write(script, client, den, session, url, databases, root_id, moved, draft)
+        with serve(root, exe, home, installed=installed) as client:
+            recovered(script, client, session, url, databases, root_id, moved, draft, promotion)
             edit(initial, initial.replace("Before", "After"))
         if previous is not None:
             saved_images = images(home)
@@ -319,7 +338,10 @@ with sqlite3.connect(Path(os.environ["db"]) / "Draft.db") as db:
             require(images(home) == persisted, "fresh Ask changed existing images")
             require(persisted, "private storage absent")
             script.command(client, session, """sqlite3 -readonly "$db/Promoted.db" "SELECT note||':'||name FROM notes, live;" """, "kept:After")
-            require("$db/Promoted.db" in script.operands, "missing promoted context")
+            require(script.operands == {"$db/Promoted.db"}, f"next cue {sorted(script.operands)}")
+            # Notes persist; the view follows the edit: Before retired, After unqueued.
+            read_queue(script, client, session, "Promoted.db",
+                       "Added:check-added:1,Before:check-before:0,Concurrent:check-concurrent:0", "After")
             script.command(client, session, """sqlite3 "$db/Draft.db" "SELECT note FROM notes;" """, None)
             script.command(client, session, """sqlite3 -readonly "$db/Promoted.db" "INSERT INTO notes VALUES ('blocked');" """, None)
             if installed:
