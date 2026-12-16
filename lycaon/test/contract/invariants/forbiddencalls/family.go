@@ -27,6 +27,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	prose,
 	coordinator,
 	utilityLane,
+	producerConsumers,
 	person,
 	promptReader,
 	runVars,
