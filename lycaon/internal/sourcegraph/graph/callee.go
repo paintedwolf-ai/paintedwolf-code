@@ -159,7 +159,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 		if !requested["calls"] {
 			continue
 		}
-		unknown := m.unknown
+		unresolved := m.unresolved
 		for _, site := range m.calls {
 			var target *namedPoint
 			targetPrefix := prefix
@@ -175,7 +175,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 				}
 			}
 			if target == nil || target.kind != "function" {
-				unknown = true
+				unresolved++
 				continue
 			}
 
@@ -190,7 +190,8 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 			}
 			a.emit("calls", owner.qualified, target.qualified, m.file.Path, int64(n.Line), site.returned, id, nodeID(prefix, owner.index, owner.node), nodeID(targetPrefix, target.index, target.node), int64(n.Column), site.use, m.file.Lang)
 		}
-		if unknown {
+		// One row per site keeps the unresolved count without retaining sites.
+		for range unresolved {
 			a.gap(m.file, "calls", "unbounded_dispatch", "resolution", nil, nil, nil)
 		}
 	}

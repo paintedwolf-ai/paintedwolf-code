@@ -528,12 +528,12 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 	if kind := shell.Kind(limit); kind != shell.BudgetExceeded {
 		t.Fatalf("graph limit kind = %q", kind)
 	}
-	result := shell.Result{OutputTruncated: true, Commits: []shell.Commit{{Generation: 4}, {Generation: 7}}}
+	result := shell.Result{OutputTruncated: true, UnresolvedCalls: 14, Commits: []shell.Commit{{Generation: 4}, {Generation: 7}}}
 	for kind, want := range flags {
 		stop := DatabaseStop(kind, limit, result)
 		if stop.Code != "COMMAND_DATABASE_STOPPED" || !stop.NoFallback || stop.Data["database_kind"] != string(kind) ||
 			stop.Data["database_commits"] != int64(2) || stop.Data["database_generation"] != int64(7) ||
-			stop.Data["database_partial"] != true || stop.Data["database_statement"] != int64(3) {
+			stop.Data["database_partial"] != true || stop.Data["database_statement"] != int64(3) || stop.Data["database_unresolved_calls"] != int64(14) {
 			t.Fatalf("%s: facts %v", kind, stop.Data)
 		}
 		for flag := range classifications {
@@ -543,7 +543,7 @@ func TestDatabaseStopProjectsOneClassificationPerKind(t *testing.T) {
 		}
 	}
 	bare := DatabaseStop(shell.Stale, errors.New("lease lost"), shell.Result{})
-	for _, fact := range []string{"database_statement", "database_generation"} {
+	for _, fact := range []string{"database_statement", "database_generation", "database_unresolved_calls"} {
 		if _, set := bare.Data[fact]; set {
 			t.Fatalf("stop without statement or commit carried %s: %v", fact, bare.Data)
 		}

@@ -34,7 +34,8 @@ type moduleSummary struct {
 	nodes              int
 	defs               []namedPoint
 	calls              []invocation
-	unknown, recovered bool
+	unresolved         int
+	recovered          bool
 }
 
 func (m *moduleSummary) bytes() int64 {
@@ -98,7 +99,7 @@ func summarize(ctx context.Context, u *unit) (*moduleSummary, error) {
 		} else if len(options) == 1 && options[0].kind == "function" && options[0].doc == d {
 			site.target = slots[options[0].index]
 		} else {
-			m.unknown = true
+			m.unresolved++
 			continue
 		}
 		site.returned, site.use = d.result(i)

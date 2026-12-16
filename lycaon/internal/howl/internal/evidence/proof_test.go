@@ -83,3 +83,39 @@ func TestEvidence(t *testing.T) {
 	s.Tables["coverage"] = nil
 	check("a", true)
 }
+
+// The unresolved count is the call sites a calls read in that scope omits:
+// one per resolution diagnostic of an unresolved site, and one per site a
+// compact projection records without its identity.
+func TestUnresolvedCountsSitesInScope(t *testing.T) {
+	site := func(id, caller, path, reason string) []any {
+		return []any{id, caller, "f", path, int64(1), int64(1), reason, int64(0)}
+	}
+	diagnostic := func(reason, path string, entity any) []any {
+		return []any{reason, "resolution", "calls", "python", path, nil, nil, entity, nil}
+	}
+	s := relation.Snapshot{ID: "x", Tables: map[string][][]any{
+		"unresolved_calls": {site("s1", "c1", "a.py", "dynamic_receiver"), site("s2", "c2", "a.py", "shadowed_binding"), site("s3", "c1", "b.py", "unresolved_target")},
+		"diagnostics": {
+			diagnostic("dynamic_receiver", "a.py", "s1"), diagnostic("shadowed_binding", "a.py", "s2"), diagnostic("unresolved_target", "b.py", "s3"),
+			// A gap on a resolved site and a gap on another relation omit no site.
+			diagnostic("unknown_result_use", "a.py", "resolved"),
+			{"dynamic_receiver", "resolution", "refs", "python", "a.py", nil, nil, "s1", nil},
+			diagnostic("unbounded_dispatch", "c.py", nil), diagnostic("unbounded_dispatch", "c.py", nil),
+		},
+	}}
+	for _, tc := range []struct {
+		scope Scope
+		want  int64
+	}{
+		{Scope{}, 5},
+		{Scope{Path: "a.py"}, 2},
+		{Scope{Path: "a.py", CallerID: "c1"}, 1},
+		{Scope{Path: "c.py"}, 2},
+		{Scope{Path: "d.py"}, 0},
+	} {
+		if got := Unresolved(s, tc.scope); got != tc.want {
+			t.Errorf("scope %+v counted %d unresolved sites, want %d", tc.scope, got, tc.want)
+		}
+	}
+}

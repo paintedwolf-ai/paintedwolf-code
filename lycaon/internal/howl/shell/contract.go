@@ -59,8 +59,12 @@ type Result struct {
 	Status             int
 	IncompleteEvidence bool
 	OutputTruncated    bool
-	Commits            []Commit
-	Evidence           []Source
+	// UnresolvedCalls counts call sites that incomplete statements omitted
+	// from calls because no unique callee was proven. They are listed in
+	// unresolved_calls.
+	UnresolvedCalls int64
+	Commits         []Commit
+	Evidence        []Source
 }
 
 // Partial describes delivery completeness independently of exit status. A

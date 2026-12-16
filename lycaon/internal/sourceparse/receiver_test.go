@@ -1,18 +1,21 @@
 package sourceparse
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"unicode"
 
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 )
 
 // A call through a parameter receiver never binds to a same-named
 // declaration. It stays in unresolved_calls under its own spelling as a
-// dynamic receiver.
+// dynamic receiver, and an incomplete calls read reports how many such
+// sites it left out.
 func TestReceiverCallsStayUnresolved(t *testing.T) {
 	sample := grammar.Receivers["python"]
 	registry := managed(t, workspace{sample.Path: sample.Text})
@@ -55,8 +58,13 @@ func TestReceiverCallsStayUnresolved(t *testing.T) {
 			if len(fields) != 3 || lastIdentifier(fields[0]) != s.Method || fields[1] != "dynamic_receiver" || fields[2] != "0" {
 				t.Fatalf("receiver site recorded as %q", fields)
 			}
-			if got := c.query(t, "SELECT callee FROM calls", 3); got != "" {
-				t.Fatalf("receiver call bound to %q", got)
+			sites := strings.TrimSpace(c.query(t, "SELECT count(*) FROM unresolved_calls", status))
+			out, stderr := c.queryStreams(t, "SELECT callee FROM calls", 3)
+			if out != "" {
+				t.Fatalf("receiver call bound to %q", out)
+			}
+			if !strings.Contains(stderr, " unresolved_calls="+sites+"\n") {
+				t.Fatalf("incomplete calls read does not count %s unresolved sites: %q", sites, stderr)
 			}
 		})
 	}
@@ -65,6 +73,17 @@ func TestReceiverCallsStayUnresolved(t *testing.T) {
 			t.Errorf("receiver obligation for %s, which the registry does not offer", lang)
 		}
 	}
+}
+
+func (c *command) queryStreams(t *testing.T, sql string, status int) (string, string) {
+	t.Helper()
+	c.generation++
+	var out, stderr bytes.Buffer
+	res, err := shell.Run(t.Context(), shell.Invocation{Args: []string{"/db/sample.db", sql}, Stdout: &out, Stderr: &stderr, Broker: c.broker, Budget: c, OperationID: fmt.Sprint(c.generation)})
+	if err != nil || res.Status != status {
+		t.Fatalf("SQL %s: status %d, want %d; err=%v stderr=%s", sql, res.Status, status, err, &stderr)
+	}
+	return out.String(), stderr.String()
 }
 
 func lastIdentifier(s string) string {
