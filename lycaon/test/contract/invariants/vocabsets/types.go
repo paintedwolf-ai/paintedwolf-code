@@ -24,6 +24,8 @@ type LiteralSet struct {
 	Request string
 	// Exhaustive is a compiler-checked projection, verified against Domain.
 	Exhaustive bool
+	// Declaration names the typed catalog field that owns this exact sequence.
+	Declaration string
 	// NonSet records why the parsed use requires positional or record data.
 	// Ambiguous collections stay in the selection.
 	NonSet string

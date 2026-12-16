@@ -26,6 +26,7 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 		}
 		first := len(out)
 		walkYAMLNode(&doc, rel, "", "", &out)
+		bindCatalogSelections(r, rel, &doc, out[first:])
 		orderedGateFeedback(rel, &doc, out[first:])
 	}
 	noticeTemplates(r, out)

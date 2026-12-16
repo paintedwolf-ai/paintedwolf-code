@@ -18,6 +18,7 @@ type Vocabulary struct {
 	Values       map[string]bool
 	Retired      map[string]bool
 	GoPackage    string
+	GoUntyped    bool
 	ToolSchemas  []string
 	Groups       map[string]map[string]bool
 	declarations map[string]map[string]bool
@@ -112,6 +113,7 @@ func loadVocabIndex(c *Corpus) (*VocabIndex, error) {
 type wireVocabFile struct {
 	Name        string   `yaml:"name"`
 	GoPackage   string   `yaml:"go_package"`
+	GoUntyped   bool     `yaml:"go_untyped"`
 	ToolSchemas []string `yaml:"tool_schemas"`
 	Values      []struct {
 		ID      string   `yaml:"id"`
@@ -165,6 +167,7 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 			Values:      vals,
 			Retired:     retired,
 			GoPackage:   goPkg,
+			GoUntyped:   doc.GoUntyped,
 			ToolSchemas: doc.ToolSchemas,
 			Groups:      groups,
 		})

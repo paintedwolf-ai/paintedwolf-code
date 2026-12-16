@@ -8,6 +8,14 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
+func awaitOutcomeProjection(domain string) invariants.Exemption {
+	members := []string{"canceled", "completed", "coverage_exceeded", "denied", "dismissed", "error", "expired", "failed", "interrupted", "kept", "matched", "message", "needs_decision", "notice", "redacted", "refused", "rejected", "resync", "revoked", "running", "satisfied", "source_lost", "timed_out", "unavailable", "unpublished"}
+	return invariants.Exemption{
+		Key:    copyIdentity("lycaon/internal/await/outcome.go", "=outcomeFailed", "map", domain, members),
+		Reason: "TestEveryOutcomeDeclaresWhetherItFailed checks the complete await.Outcome table across tool, turn and approval events.",
+	}
+}
+
 // paddedVocabExemptions lists concrete, justified exemptions for literal sets
 // that strictly contain a declared vocabulary alongside additional entries.
 // A stale row fails the contract.
@@ -22,26 +30,9 @@ var paddedVocabExemptions = []invariants.Exemption{
 		),
 		Reason: "Pinned to api.AllScanCategoryValues() plus \"all\" by catalog-load/scan-tool-catalog-enums-match-the-wire.",
 	},
-	{
-		Key: copyIdentity(
-			"lycaon/internal/await/outcome.go",
-			"=outcomeFailed",
-			"map",
-			"TurnOutcomeKind",
-			[]string{"canceled", "completed", "coverage_exceeded", "denied", "dismissed", "error", "expired", "failed", "interrupted", "kept", "matched", "message", "needs_decision", "notice", "redacted", "refused", "rejected", "resync", "revoked", "running", "satisfied", "source_lost", "timed_out", "unavailable", "unpublished"},
-		),
-		Reason: "Multi-domain await outcome failure classification spanning tool, turn, and approval outcome strings.",
-	},
-	{
-		Key: copyIdentity(
-			"lycaon/internal/await/outcome.go",
-			"=outcomeFailed",
-			"map",
-			"InvocationStatus",
-			[]string{"canceled", "completed", "coverage_exceeded", "denied", "dismissed", "error", "expired", "failed", "interrupted", "kept", "matched", "message", "needs_decision", "notice", "redacted", "refused", "rejected", "resync", "revoked", "running", "satisfied", "source_lost", "timed_out", "unavailable", "unpublished"},
-		),
-		Reason: "Multi-domain await outcome failure classification spanning tool, turn, and approval outcome strings.",
-	},
+	awaitOutcomeProjection("TurnOutcomeKind"),
+	awaitOutcomeProjection("InvocationStatus"),
+	awaitOutcomeProjection("ToolResultOutcome"),
 	{
 		Key: copyIdentity(
 			"lycaon/internal/logoutline/template.go",
@@ -119,7 +110,7 @@ func isStrictSuperset(v *invariants.Vocabulary, members []string) (bool, []strin
 //     unrecognized group suffix on a real vocabulary, it must not evade
 //     checks: every declared vocabulary of size |V| >= 3 is checked.
 func strictSupersetDomains(vocabs *invariants.VocabIndex, s LiteralSet) []*invariants.Vocabulary {
-	if s.NonSet != "" || completeProjection(vocabs, s) || isOperatorTokenSet(s.Members) {
+	if s.ownedOrNonSet(vocabs) || isOperatorTokenSet(s.Members) {
 		return nil
 	}
 	if s.Domain != "" {

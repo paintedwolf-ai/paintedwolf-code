@@ -208,6 +208,10 @@ func collectionDomains(vocabs *invariants.VocabIndex, s LiteralSet) []*invariant
 	return vocabs.Matching(s.Members)
 }
 
+func (s LiteralSet) ownedOrNonSet(vocabs *invariants.VocabIndex) bool {
+	return s.NonSet != "" || s.Declaration != "" || completeProjection(vocabs, s)
+}
+
 func completeProjection(vocabs *invariants.VocabIndex, s LiteralSet) bool {
 	name, group, grouped := strings.Cut(s.Domain, ".")
 	v, ok := vocabs.ByName(name)
@@ -258,7 +262,7 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 	var found []match
 	counts := map[string]int{}
 	for _, s := range sets {
-		if s.NonSet != "" || completeProjection(vocabs, s) {
+		if s.ownedOrNonSet(vocabs) {
 			continue
 		}
 		for _, v := range collectionDomains(vocabs, s) {
@@ -296,7 +300,7 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 	byMembers := map[string][]LiteralSet{}
 	members := map[string][]string{}
 	for _, s := range sets {
-		if s.NonSet != "" || completeProjection(vocabs, s) || len(s.Members) < 3 || isOperatorTokenSet(s.Members) {
+		if s.ownedOrNonSet(vocabs) || len(s.Members) < 3 || isOperatorTokenSet(s.Members) {
 			continue
 		}
 		authoritative := false

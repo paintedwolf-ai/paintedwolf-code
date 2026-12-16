@@ -333,13 +333,7 @@ func (c Config) ValidateFamilies() error {
 	if len(c.Families) == 0 {
 		return fmt.Errorf("families map is empty")
 	}
-	known := func(tool string) bool {
-		if c.HasTool(tool) {
-			return true
-		}
-		_, ok := c.Reversibility(tool)
-		return ok
-	}
+	known := c.KnownTool
 	memberFamily := map[string]string{}
 	var faults []string
 	for family, members := range c.Families {

@@ -10,6 +10,9 @@ import (
 func TestEveryOutcomeDeclaresWhetherItFailed(t *testing.T) {
 	outcomes, err := enumvalues.Of[Outcome]()
 	testutil.FailErr(t, "enumerate outcomes", err)
+	if len(outcomeFailed) != len(outcomes) {
+		t.Fatalf("failure table has %d rows for %d outcomes", len(outcomeFailed), len(outcomes))
+	}
 	failures := 0
 	for _, outcome := range outcomes {
 		failed, declared := outcomeFailed[outcome]

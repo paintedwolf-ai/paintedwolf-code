@@ -18,6 +18,7 @@ func extractGoSets(r *invariants.Run) []LiteralSet {
 	var out []LiteralSet
 	prog := r.Types()
 	vocabs := r.Vocabularies()
+	owners := untypedConstantOwners(r, vocabs)
 	for _, f := range files {
 		rel := "lycaon/" + f.Rel
 		file := f.Syntax()
@@ -45,7 +46,7 @@ func extractGoSets(r *invariants.Run) []LiteralSet {
 				File:       rel,
 				Location:   goUse(info, lit, parents),
 				TableValue: goTableValue(info, lit, r.Go().Module),
-				Domain:     goDomain(info, lit, vocabs, r.Go().Module),
+				Domain:     goDomain(info, lit, vocabs, r.Go().Module, owners),
 				Exhaustive: goValueProjection(info, lit),
 				NonSet:     goNonSet(info, lit, parents, r.Go().Module),
 				Line:       fset.Position(lit.Pos()).Line,
@@ -100,7 +101,7 @@ func goUse(info *types.Info, lit *ast.CompositeLit, parents []ast.Node) string {
 	return strings.Join(append([]string{scope + "=" + name}, fields...), "/")
 }
 
-func goDomain(info *types.Info, lit *ast.CompositeLit, vocabs *invariants.VocabIndex, module string) string {
+func goDomain(info *types.Info, lit *ast.CompositeLit, vocabs *invariants.VocabIndex, module string, owners map[*types.Const]string) string {
 	if info == nil || info.TypeOf(lit) == nil {
 		return ""
 	}
@@ -112,6 +113,9 @@ func goDomain(info *types.Info, lit *ast.CompositeLit, vocabs *invariants.VocabI
 		key = t.Elem()
 	case *types.Map:
 		key = t.Key()
+		if types.Identical(key, types.Typ[types.String]) {
+			return generatedKeyDomain(info, lit, owners)
+		}
 	default:
 		return ""
 	}
