@@ -230,8 +230,8 @@ func TestProgramGrepReadsThePersonsDraft(t *testing.T) {
 		program := *searches
 		program.Revisions.Memory, program.Admission = memory, admission
 		tool, _ := program.Operation("grep")
-		owners.Natives["grep"] = command.NativeOperation{Tool: tool, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-			prepared, err := program.Prepare(frame, dispatch, request)
+		owners.Natives["grep"] = command.NativeOperation{Tool: tool, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := program.Prepare(ctx, frame, dispatch, request)
 			if err != nil {
 				return command.NativePrepared{}, err
 			}
