@@ -179,10 +179,10 @@ func suite(t *testing.T, base, cand map[string]cellShape) (string, string) {
 	return bd, cd
 }
 
-func failuresMatching(rep Report, substr string) []string {
-	var out []string
+func failuresMatching(rep Report, check Check) []Failure {
+	var out []Failure
 	for _, f := range rep.Failures {
-		if strings.Contains(f, substr) {
+		if f.Check == check {
 			out = append(out, f)
 		}
 	}
@@ -217,21 +217,13 @@ func TestRunAcceptsWellPlacedCandidateEqualToBase(t *testing.T) {
 // Each mutation breaks one declared property of a well-placed candidate and
 // must fail the check that owns that property.
 func TestRunMutationControlsFailTheirOwnCheck(t *testing.T) {
-	g1 := "reusable tokens"
-	g3 := "cell limit"
-	g4 := "suite cost"
-	p1 := "-token window"
-	p5tail := "marks its volatile tail"
-	p5top := "request-level cache marker"
-	all := []string{g1, g3, g4, p1, p5tail, p5top}
-
 	cases := []struct {
 		name  string
 		base  map[string]cellShape
 		cand  map[string]cellShape
-		wants []string
+		wants []Check
 		// allow lists checks a cost side effect of the mutation may also fail.
-		allow []string
+		allow []Check
 	}{
 		{
 			name: "dropped history marker reads less than its ideal",
@@ -248,8 +240,8 @@ func TestRunMutationControlsFailTheirOwnCheck(t *testing.T) {
 				}
 				return s
 			}()},
-			wants: []string{g1},
-			allow: []string{g3, g4},
+			wants: []Check{checkReuse},
+			allow: []Check{checkCell, checkSuite},
 		},
 		{
 			name: "reordered earlier tool reads less than its ideal",
@@ -263,8 +255,8 @@ func TestRunMutationControlsFailTheirOwnCheck(t *testing.T) {
 				}
 				return s
 			}()},
-			wants: []string{g1},
-			allow: []string{g3, g4},
+			wants: []Check{checkReuse},
+			allow: []Check{checkCell, checkSuite},
 		},
 		{
 			name: "marker on the volatile tail",
@@ -279,8 +271,8 @@ func TestRunMutationControlsFailTheirOwnCheck(t *testing.T) {
 				}
 				return s
 			}()},
-			wants: []string{p5tail},
-			allow: []string{g4},
+			wants: []Check{checkTail},
+			allow: []Check{checkSuite},
 		},
 		{
 			name: "request-level marker",
@@ -293,8 +285,8 @@ func TestRunMutationControlsFailTheirOwnCheck(t *testing.T) {
 				}
 				return s
 			}()},
-			wants: []string{p5top},
-			allow: []string{g3, g4},
+			wants: []Check{checkRequestMarker},
+			allow: []Check{checkCell, checkSuite},
 		},
 		{
 			name: "input beyond the declared window",
@@ -308,7 +300,7 @@ func TestRunMutationControlsFailTheirOwnCheck(t *testing.T) {
 				s.window = 4096
 				return s
 			}()},
-			wants: []string{p1},
+			wants: []Check{checkInput},
 		},
 		{
 			name: "one cell costs more than its limit while the suite saves",
@@ -322,7 +314,7 @@ func TestRunMutationControlsFailTheirOwnCheck(t *testing.T) {
 				s.tailChars = 2400
 				return s
 			}()},
-			wants: []string{g3},
+			wants: []Check{checkCell},
 		},
 		{
 			name: "every cell slightly costlier stays within its limit but loses the suite floor",
@@ -338,7 +330,7 @@ func TestRunMutationControlsFailTheirOwnCheck(t *testing.T) {
 					return s
 				}(),
 			},
-			wants: []string{g4},
+			wants: []Check{checkSuite},
 		},
 	}
 	for _, tc := range cases {
@@ -348,11 +340,14 @@ func TestRunMutationControlsFailTheirOwnCheck(t *testing.T) {
 			if rep.Passed {
 				t.Fatal("mutated candidate passed")
 			}
-			for _, check := range all {
-				got := len(failuresMatching(rep, check)) > 0
-				want := slices.Contains(tc.wants, check)
-				if got != want && !(got && slices.Contains(tc.allow, check)) {
-					t.Fatalf("check %q failed=%v, want %v; failures: %v", check, got, want, rep.Failures)
+			for _, check := range tc.wants {
+				if len(failuresMatching(rep, check)) == 0 {
+					t.Fatalf("missing %s failure: %v", check, rep.Failures)
+				}
+			}
+			for _, f := range rep.Failures {
+				if !slices.Contains(tc.wants, f.Check) && !slices.Contains(tc.allow, f.Check) {
+					t.Fatalf("unexpected %s failure: %s", f.Check, f.Detail)
 				}
 			}
 		})
@@ -369,7 +364,7 @@ func TestRunRequiresNegativesToBeRejected(t *testing.T) {
 	accepted.mutateBody = func(step int, body map[string]any) { body["max_tokens"] = 2048 }
 	writeCapture(t, nd, accepted)
 	rep := mustRun(t, bd, cd, nd)
-	if len(failuresMatching(rep, "negative control accepted")) != 1 {
+	if len(failuresMatching(rep, checkNegative)) != 1 {
 		t.Fatalf("an acceptable negative must fail the run, failures: %v", rep.Failures)
 	}
 
@@ -402,7 +397,7 @@ func TestRunRejectsIncomparableCells(t *testing.T) {
 	cand.mutateSum = func(s map[string]any) { s["completion"] = map[string]any{"files_read": 1} }
 	bd, cd := suite(t, nil, map[string]cellShape{routeAutomatic: cand})
 	rep := mustRun(t, bd, cd, "")
-	if len(failuresMatching(rep, "comparability: completed work")) != 1 {
+	if len(failuresMatching(rep, checkComparable)) != 1 {
 		t.Fatalf("different verified work must be incomparable, failures: %v", rep.Failures)
 	}
 }
@@ -411,10 +406,10 @@ func TestRunRejectsIncomparableCells(t *testing.T) {
 // that does not record its window, cannot qualify a candidate.
 func TestRunRejectsCellsRecordedUnderAnotherWindow(t *testing.T) {
 	mislabeled := defaultShape(routeAutomatic)
-	mislabeled.mutateSum = func(s map[string]any) { s["observed_compaction_windows"] = []int{196608} }
+	mislabeled.mutateSum = func(s map[string]any) { s["observed_compaction_windows"] = []int{mislabeled.window * 2} }
 	bd, cd := suite(t, map[string]cellShape{routeAutomatic: mislabeled}, nil)
 	rep := mustRun(t, bd, cd, "")
-	if len(failuresMatching(rep, "base ran under a 196608-token compaction window")) != 1 {
+	if len(failuresMatching(rep, checkWindowBounds)) != 1 {
 		t.Fatalf("a mislabeled base must be refused, failures: %v", rep.Failures)
 	}
 
@@ -422,7 +417,7 @@ func TestRunRejectsCellsRecordedUnderAnotherWindow(t *testing.T) {
 	unrecorded.mutateSum = func(s map[string]any) { delete(s, "observed_compaction_windows") }
 	bd, cd = suite(t, nil, map[string]cellShape{routeExplicit: unrecorded})
 	rep = mustRun(t, bd, cd, "")
-	if len(failuresMatching(rep, "candidate does not record the compaction window")) != 1 {
+	if len(failuresMatching(rep, checkWindowMissing)) != 1 {
 		t.Fatalf("a capture without its window must be refused, failures: %v", rep.Failures)
 	}
 }
@@ -487,7 +482,7 @@ func TestRunRefusesCapturesWithoutCausalOrder(t *testing.T) {
 			shape.mutateExchange = mutate
 			bd, cd := suite(t, nil, map[string]cellShape{routeAutomatic: shape})
 			rep := mustRun(t, bd, cd, "")
-			if rep.Passed || len(failuresMatching(rep, "candidate integrity")) == 0 {
+			if rep.Passed || len(failuresMatching(rep, checkCandidateIntegrity)) == 0 {
 				t.Fatalf("capture with broken causal order accepted: %v", rep.Failures)
 			}
 		})
