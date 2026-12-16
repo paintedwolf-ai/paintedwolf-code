@@ -25,8 +25,6 @@ func activityOutcome(state api.CommandActivityState, status *int) string {
 	return activityStateOutcome(state)
 }
 
-const preparingActivityOutcome = "Preparing"
-
 func failedActivityOutcome(activity api.CommandActivity) string {
 	if activity.FailedCount == 1 && activity.Repetitions == 1 {
 		for _, step := range activity.Steps {
