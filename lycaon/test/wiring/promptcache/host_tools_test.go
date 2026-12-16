@@ -45,8 +45,18 @@ func toolInventory(layout sentLayout) (map[string]string, []string, error) {
 		if _, dup := inventory[src.ID]; dup || src.ID == "" || src.Digest == "" {
 			return nil, nil, fmt.Errorf("invalid tool source %q", src.ID)
 		}
+		if len(order) >= len(layout.tools) {
+			return nil, nil, fmt.Errorf("unoffered tool %q in host layout", src.ID)
+		}
+		actual := layout.tools[len(order)]
+		if actual.SourceID != src.ID || layout.selection[src.ID].Offered != actual.ContentDigest || hex.EncodeToString(actual.ContentDigest[:]) != src.Digest {
+			return nil, nil, fmt.Errorf("tool %q differs from dispatch", src.ID)
+		}
 		order = append(order, src.ID)
 		inventory[src.ID] = src.Digest
+	}
+	if len(order) != len(layout.tools) {
+		return nil, nil, fmt.Errorf("dispatch has %d tools but layout has %d", len(layout.tools), len(order))
 	}
 	return inventory, order, nil
 }
@@ -61,10 +71,6 @@ func validateToolTransitions(previous, current sentLayout) error {
 	if err != nil {
 		return err
 	}
-	expected := map[string]sentLayoutReceipt{}
-	for _, receipt := range transitionReceipts(previous, current) {
-		expected[receipt.Source] = receipt
-	}
 	receipts := map[string]sentLayoutReceipt{}
 	for _, r := range current.Receipts {
 		if r.Kind != string(modelcall.ReceiptToolSurfaceChange) {
@@ -72,8 +78,16 @@ func validateToolTransitions(previous, current sentLayout) error {
 		}
 		if _, dup := receipts[r.Source]; dup || r.Tier != string(modelcall.PromptSourceTierTools) ||
 			r.Previous != previous.call || r.Current != current.call || r.Reason == "" ||
-			r != expected[r.Source] || r.Before != before[r.Source] || r.After != after[r.Source] || r.Before == r.After {
+			r.Before != before[r.Source] || r.After != after[r.Source] || r.Before == r.After {
 			return fmt.Errorf("invalid transition for %q", r.Source)
+		}
+		old, next := previous.selection[r.Source], current.selection[r.Source]
+		if r.Before == "" || r.After == "" {
+			if r.Reason != string(next.Authority) || old.Authority == "" || old.Authority == next.Authority {
+				return fmt.Errorf("no admission change for %q", r.Source)
+			}
+		} else if r.Reason != string(next.Schema) || old.Schema != next.Schema || old.Binding != next.Binding || old.Input != next.Input || old.Option == next.Option {
+			return fmt.Errorf("no projection change for %q", r.Source)
 		}
 		receipts[r.Source] = r
 	}
@@ -131,12 +145,17 @@ func TestDispatchSelectionOwnership(t *testing.T) {
 			copy := next
 			copy.Sources = slices.Clone(next.Sources)
 			copy.Receipts = slices.Clone(next.Receipts)
+			copy.tools = slices.Clone(next.tools)
 			change(&copy)
 			if validateAppendOnly(prev, copy) == nil {
 				t.Fatalf("%s accepted %s", step.call, name)
 			}
 		}
-		mutate("survivor reorder", func(s *sentLayout) { s.Sources[0], s.Sources[1] = s.Sources[1], s.Sources[0] })
+		mutate("dispatch drift", func(s *sentLayout) { s.tools[0].ContentDigest[0]++ })
+		mutate("survivor reorder", func(s *sentLayout) {
+			s.Sources[0], s.Sources[1] = s.Sources[1], s.Sources[0]
+			s.tools[0], s.tools[1] = s.tools[1], s.tools[0]
+		})
 		for i := range next.Sources {
 			mutate("unrelated edit in "+next.Sources[i].Tier, func(s *sentLayout) { s.Sources[i].Digest += "0" })
 		}

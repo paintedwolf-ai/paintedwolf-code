@@ -72,7 +72,7 @@ func (s ToolSelection) Withhold(name string, why ToolAuthority) {
 func (d ToolDecision) matches(src PromptSourceEntry) bool {
 	if src.SourceID == "" {
 		switch d.Authority {
-		case ToolDeferred, ToolExcluded, ToolCloseout, ToolSpend:
+		case ToolDeferred, ToolExcluded, ToolCloseout, ToolSpend, ToolSpawnScope:
 			return d.Offered == [sha256.Size]byte{}
 		}
 		return false
@@ -106,11 +106,12 @@ func (s ToolSelection) TransitionReceipts(previous ToolSelection, before map[str
 		}
 		reason := next.Authority
 		if prior.SourceID != "" && now.SourceID != "" {
-			switch {
-			case old.Binding != next.Binding:
-				reason = ToolBinding
-			case old.Input == next.Input && old.Schema == next.Schema && old.Option != next.Option &&
-				(next.Schema == ToolSpawnScope || next.Schema == ToolVerdict || next.Schema == ToolProgress):
+			// A new binding cannot justify editing the schema of a surviving source.
+			if old.Binding != next.Binding || old.Input != next.Input || old.Schema != next.Schema || old.Option == next.Option {
+				continue
+			}
+			switch next.Schema {
+			case ToolSpawnScope, ToolVerdict, ToolProgress:
 				reason = next.Schema
 			default:
 				continue

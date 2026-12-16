@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -231,7 +232,38 @@ func TestEveryCoordinatorSurfaceProjectsItsCompiledImmediateSet(t *testing.T) {
 					t.Fatalf("deferred tool %q was offered before activation", name)
 				}
 			}
+			if plan.Addressable("task") {
+				assertSpawnWithdrawal(t, plan, metas)
+			}
 		})
+	}
+}
+
+func assertSpawnWithdrawal(t *testing.T, floor toolsurface.Plan, metas []tools.ToolMeta) {
+	t.Helper()
+	project := func(allowed []string) *modelcall.PromptProvenance {
+		selection := newOfferSelection()
+		plan := selection.promote(floor, modelcall.ToolActivation, "task")
+		selection.withhold(plan, metas)
+		plan = filterToolPlanForPermitted(plan, metas, allowed, selection.decisions)
+		offered := trimCoordinatorToolMetasForPlan(selection, plan, metas, allowed, nil)
+		if containsMeta(offered, "task") != (len(allowed) > 0) || plan.Addressable("task") != (len(allowed) > 0) {
+			t.Fatalf("spawn availability and projection disagree with roster %v", allowed)
+		}
+		prov := modelcall.BuildPromptProvenance(nil, offered, "session", "agent", "same")
+		prov.ToolSelection = selection.decisions
+		return prov
+	}
+	open, closed := project([]string{"observer"}), project([]string{})
+	before := make(map[string]modelcall.PromptSourceEntry)
+	for _, src := range open.Sources {
+		before[src.SourceID] = src
+	}
+	changes := closed.ToolSelection.TransitionReceipts(open.ToolSelection, before, closed.Sources)
+	if !slices.ContainsFunc(changes, func(r modelcall.PromptChangeReceipt) bool {
+		return r.CoversRemoval(before["tool:task"], "same") && r.Reason == string(modelcall.ToolSpawnScope)
+	}) {
+		t.Fatalf("missing spawn withdrawal: %v", changes)
 	}
 }
 

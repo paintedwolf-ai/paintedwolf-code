@@ -73,10 +73,9 @@ func recordSentLayout(routeID, logicalID string, req modelcall.CompletionRequest
 	layout := sentLayout{call: logicalID, Generation: req.Debug.HistoryCut.Generation, Change: req.Debug.HistoryCut.Change}
 	if prov := req.Provenance; prov != nil {
 		layout.selection = prov.ToolSelection
+		// Recompute offers from the dispatched tools independently of the builder's side table.
+		layout.tools = modelcall.BuildPromptProvenance(nil, req.Tools, "", "", "").Sources
 		for _, src := range prov.Sources {
-			if src.Tier == modelcall.PromptSourceTierTools {
-				layout.tools = append(layout.tools, src)
-			}
 			layout.Sources = append(layout.Sources, sentLayoutSource{ID: src.SourceID, Tier: string(src.Tier),
 				From: src.OrdFrom, Through: src.OrdThrough, Digest: hex.EncodeToString(src.ContentDigest[:])})
 		}

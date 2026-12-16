@@ -108,9 +108,9 @@ func eligibleHeadBlocks(counter tokenest.Counter, tokens int, system []ContentBl
 			break
 		}
 		block := &messages[o.MsgIndex].Content[o.BlockIndex]
+		// A partial source cannot establish a checkpoint.
+		delete(targets, o.SourceIndex)
 		if block.Type != "text" {
-			// A partial source is not a checkpoint.
-			delete(targets, o.SourceIndex)
 			break
 		}
 		n, err := counter.Count(block.Text)
@@ -118,11 +118,8 @@ func eligibleHeadBlocks(counter tokenest.Counter, tokens int, system []ContentBl
 			break
 		}
 		tokens += n
-		if wanted[o.SourceIndex] {
-			delete(targets, o.SourceIndex)
-			if fits(tokens) {
-				targets[o.SourceIndex] = block
-			}
+		if wanted[o.SourceIndex] && fits(tokens) {
+			targets[o.SourceIndex] = block
 		}
 	}
 	return targets

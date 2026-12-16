@@ -108,11 +108,14 @@ func TestBreakLedgerToolsChangeDoesNotMaskIllegalHistoryEdit(t *testing.T) {
 	scope := observability.PromptCacheScope{SessionID: "s2", AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
 	t0 := time.Unix(2000, 0)
 
-	request := func(provider, description, history string, seq uint64) modelcall.CompletionRequest {
-		meta := tools.ToolMeta{Name: "read", Source: tools.ToolSourceMCP, SourceID: provider, Description: description}
+	request := func(provider, phase, history string, seq uint64) modelcall.CompletionRequest {
+		input := tools.ToolMeta{Name: "submit_verdict"}
+		lookup := tools.ToolMeta{Name: "mcp_lookup", Source: tools.ToolSourceMCP, SourceID: provider, ArgsSchema: map[string]any{"type": "object", "properties": map[string]any{provider: map[string]any{"type": "string"}}}}
+		meta := input
+		meta.ArgsSchema = map[string]any{"type": "object", "properties": map[string]any{phase: map[string]any{"type": "string"}}}
 		req := modelcall.CompletionRequest{
 			Model: "claude-sonnet",
-			Tools: []tools.ToolMeta{meta},
+			Tools: []tools.ToolMeta{meta, lookup},
 			Messages: []api.Message{
 				{ID: "sys", Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
 				{ID: "m1", Ord: 1, Role: api.MessageRoleUser, Content: history, PromptCacheBreakpoint: api.PromptCacheTierHistory},
@@ -121,16 +124,20 @@ func TestBreakLedgerToolsChangeDoesNotMaskIllegalHistoryEdit(t *testing.T) {
 		req.Provenance = modelcall.BuildPromptProvenance(req.Messages, req.Tools, scope.SessionID, scope.AgentID, "surface")
 		req.Provenance.DispatchSeq = seq
 		req.Provenance.ToolSelection = make(modelcall.ToolSelection)
-		req.Provenance.ToolSelection.Decide(meta, meta, modelcall.ToolBinding, "", nil)
+		req.Provenance.ToolSelection.Decide(input, meta, modelcall.ToolSurface, modelcall.ToolVerdict, meta.ArgsSchema)
+		req.Provenance.ToolSelection.Decide(lookup, lookup, modelcall.ToolBinding, "", nil)
 		return req
 	}
 	req1 := request("first", "initial", "orig", 1)
 	tracker.note(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 1000, CacheCreationInputTokens: 1000}, t0, t0.Add(time.Second), false)
 
-	failed := request("second", "intermediate", "orig", 2)
+	failed := request("second", "replacement", "orig", 2)
 	// A failed dispatch must not advance the selection baseline.
-	tracker.note(scope, failed, policy, modelcall.TokenUsage{}, t0.Add(2*time.Second), t0.Add(3*time.Second), true)
-	req2 := request("second", "replacement", "tampered", 3)
+	attempt := tracker.note(scope, failed, policy, modelcall.TokenUsage{}, t0.Add(2*time.Second), t0.Add(3*time.Second), true)
+	if attempt.UnattributedEdits != 1 {
+		t.Fatalf("binding change excused a schema mutation: %+v", attempt.SemanticChanges)
+	}
+	req2 := request("first", "replacement", "tampered", 3)
 	obs2 := tracker.note(scope, req2, policy, modelcall.TokenUsage{Present: true, PromptTokens: 1000, CacheCreationInputTokens: 1000}, t0.Add(5*time.Second), t0.Add(6*time.Second), false)
 
 	if obs2.FirstDifference != prefixToolsChanged {
@@ -138,7 +145,7 @@ func TestBreakLedgerToolsChangeDoesNotMaskIllegalHistoryEdit(t *testing.T) {
 	}
 	var sawToolChange, sawHistoryEdit bool
 	for _, ch := range obs2.SemanticChanges {
-		if ch.SourceID == "tool:read" && ch.Cause == observability.BreakCauseAuthorizedChange && ch.ReceiptReason == string(modelcall.ToolBinding) {
+		if ch.SourceID == "tool:submit_verdict" && ch.Cause == observability.BreakCauseAuthorizedChange && ch.ReceiptReason == string(modelcall.ToolVerdict) {
 			sawToolChange = true
 		}
 		if ch.SourceID == "history:m1" && ch.Cause == observability.BreakCauseHostEdit && ch.Unattributed {
@@ -155,8 +162,8 @@ func TestBreakLedgerToolsChangeDoesNotMaskIllegalHistoryEdit(t *testing.T) {
 		obs2.PhysicalWrites[0].Tokens != 1000 ||
 		obs2.PhysicalWrites[0].BoundaryTier != "tools" ||
 		obs2.PhysicalWrites[0].AttributionBasis != attributionBasisProviderTotal ||
-		obs2.PhysicalWrites[0].DownstreamUnchangedBlocks != 1 ||
-		obs2.PhysicalWrites[0].ModeledDownstreamBytes != req1.Provenance.Sources[1].ByteLen {
+		obs2.PhysicalWrites[0].DownstreamUnchangedBlocks != 2 ||
+		obs2.PhysicalWrites[0].ModeledDownstreamBytes != req1.Provenance.Sources[1].ByteLen+req1.Provenance.Sources[2].ByteLen {
 		t.Fatalf("unexpected physical writes: %+v", obs2.PhysicalWrites)
 	}
 }
