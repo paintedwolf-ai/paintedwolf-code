@@ -66,7 +66,7 @@ func (u *unit) formSite(i int) bool {
 			return false
 		}
 	case "elixir":
-		if first == 0 || u.quoted(i) || has("def defp defmodule alias quote", u.raw(first)) {
+		if first == 0 || u.quoted(i) || has("def defp defmodule alias import quote", u.raw(first)) {
 			return false
 		}
 		if p := n.Parent; p > 0 && u.nodes[p].Kind == "arguments" && u.first[p] == i {
@@ -203,11 +203,36 @@ func (d *document) formImport(i int) {
 			return
 		}
 		elems := d.unit.children(i)
-		if len(elems) == 3 && d.unit.raw(elems[1]) == ":as" && d.unit.raw(d.unit.first[n.Parent]) == ":require" {
-			d.bind(i, d.unit.name(elems[0]), "", d.unit.name(elems[2]))
+		if len(elems)%2 != 1 || d.unit.raw(d.unit.first[n.Parent]) != ":require" {
+			return
+		}
+		module := d.unit.name(elems[0])
+		for k := 1; k+1 < len(elems); k += 2 {
+			switch v := elems[k+1]; d.unit.raw(elems[k]) {
+			case ":as":
+				d.bind(i, module, "", d.unit.name(v))
+			case ":refer":
+				if d.unit.nodes[v].Kind != "vec_lit" {
+					continue
+				}
+				for _, name := range d.unit.children(v) {
+					d.bind(name, module, d.unit.name(name), d.unit.name(name))
+				}
+			}
 		}
 	case "elixir":
-		if n.Kind != "call" || d.unit.raw(d.unit.first[i]) != "alias" || d.unit.quoted(i) {
+		if n.Kind != "call" || d.unit.quoted(i) {
+			return
+		}
+		if d.unit.raw(d.unit.first[i]) == "import" {
+			mod, pairs := d.unit.elixirOnly(i)
+			for _, p := range pairs {
+				name := strings.TrimSuffix(strings.TrimSpace(d.unit.raw(d.unit.field(p, "key"))), ":")
+				d.bind(p, mod, name, name)
+			}
+			return
+		}
+		if d.unit.raw(d.unit.first[i]) != "alias" {
 			return
 		}
 		args := d.unit.next[d.unit.first[i]]
@@ -223,4 +248,33 @@ func (d *document) formImport(i int) {
 		}
 		d.bind(i, mod, "", alias)
 	}
+}
+
+// elixirOnly returns the module an Elixir import names and the pairs it
+// lists under only:. An import without that list brings every public
+// function and lists none.
+func (u *unit) elixirOnly(i int) (string, []int) {
+	args := u.next[u.first[i]]
+	if args == 0 || u.first[args] == 0 {
+		return "", nil
+	}
+	var pairs []int
+	for j := args + 1; j < len(u.nodes) && u.nodes[j].Start < u.nodes[i].End; j++ {
+		if u.nodes[j].Kind != "pair" || strings.TrimSpace(u.raw(u.field(j, "key"))) != "only:" {
+			continue
+		}
+		list := u.field(j, "value")
+		if list < 0 || u.nodes[list].Kind != "list" {
+			return "", nil
+		}
+		for kw := u.first[list]; kw != 0; kw = u.next[kw] {
+			for p := u.first[kw]; p != 0; p = u.next[p] {
+				if u.nodes[p].Kind == "pair" && u.field(p, "key") >= 0 {
+					pairs = append(pairs, p)
+				}
+			}
+		}
+		break
+	}
+	return u.name(u.first[args]), pairs
 }

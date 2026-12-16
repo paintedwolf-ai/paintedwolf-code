@@ -9,29 +9,32 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceparse/testdata/grammar"
 )
 
-// A call through a bound module resolves to the provider's definition, and
-// a member the provider does not define stays unresolved.
+// A call through a bound module, or through a name imported from it,
+// resolves to the provider's definition, and a member the provider does not
+// define stays unresolved.
 func TestModuleMemberCallsResolveToTheProvider(t *testing.T) {
 	for _, m := range grammar.ModuleImports {
-		t.Run(m.Lang, func(t *testing.T) {
-			w := workspace{m.Provider: m.ProviderText, m.Caller: m.CallerText}
-			r := w.inspect(t, graph.NewCacheWithBudget(nil), New())
-			var defined []any
-			for _, row := range r.Tables["definitions"] {
-				if row[1] == "f" && row[4] == m.Provider {
-					defined = append(defined, row[0])
+		for form, caller := range map[string]string{"module": m.CallerText, "named": m.NamedText} {
+			t.Run(m.Lang+"/"+form, func(t *testing.T) {
+				w := workspace{m.Provider: m.ProviderText, m.Caller: caller}
+				r := w.inspect(t, graph.NewCacheWithBudget(nil), New())
+				var defined []any
+				for _, row := range r.Tables["definitions"] {
+					if row[1] == "f" && row[4] == m.Provider {
+						defined = append(defined, row[0])
+					}
 				}
-			}
-			var resolved []any
-			for _, row := range r.Tables["calls"] {
-				if row[2] == m.Caller {
-					resolved = append(resolved, row[7])
+				var resolved []any
+				for _, row := range r.Tables["calls"] {
+					if row[2] == m.Caller {
+						resolved = append(resolved, row[7])
+					}
 				}
-			}
-			if len(defined) != 1 || len(resolved) != 1 || resolved[0] != defined[0] || len(r.Tables["unresolved_calls"]) != 1 {
-				t.Fatalf("f defined as %v; module calls resolved to %v; unresolved=%v", defined, resolved, r.Tables["unresolved_calls"])
-			}
-		})
+				if len(defined) != 1 || len(resolved) != 1 || resolved[0] != defined[0] || len(r.Tables["unresolved_calls"]) != 1 {
+					t.Fatalf("f defined as %v; calls resolved to %v; unresolved=%v", defined, resolved, r.Tables["unresolved_calls"])
+				}
+			})
+		}
 	}
 }
 
