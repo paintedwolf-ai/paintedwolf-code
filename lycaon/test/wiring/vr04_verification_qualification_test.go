@@ -339,12 +339,6 @@ func TestVR04_A1_MixedOutcomesSurviveProgressRenderAndReload(t *testing.T) {
 			t.Fatalf("A1 closeout missing host VerificationSummary: %+v", closeout)
 		}
 		assertA1ThreeFacts(t, "phase1", closeout.CompletionReport.VerificationSummary)
-
-		if outPath := strings.TrimSpace(os.Getenv("VR04_A1_REPORT_OUT")); outPath != "" {
-			raw, err := json.MarshalIndent(closeout.CompletionReport, "", "  ")
-			testutil.FailErr(t, "marshal A1 report", err)
-			testutil.FailErr(t, "write VR04_A1_REPORT_OUT", os.WriteFile(outPath, raw, 0o644))
-		}
 	})
 
 	t.Run("phase2_reload_after_sqlite_reopen", func(t *testing.T) {
