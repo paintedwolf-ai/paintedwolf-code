@@ -30,7 +30,7 @@ func manualClaim(t *testing.T, h *ww07StandingHarness, sw StandingWatch) WatchRu
 	return run
 }
 
-func TestWW07DualDispatchExcludesWaitingTarget(t *testing.T) {
+func TestStandingDualDispatchExcludesWaitingTarget(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
 	a, b := claimWatch(t, h, "a"), claimWatch(t, h, "b")
@@ -82,7 +82,7 @@ func TestWW07DualDispatchExcludesWaitingTarget(t *testing.T) {
 
 type dispatchBarrier struct{}
 
-func TestWW07ApprovalMustAcquireExecutingSlot(t *testing.T) {
+func TestStandingApprovalMustAcquireExecutingSlot(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
 	var runs []WatchRun
@@ -119,7 +119,7 @@ func TestWW07ApprovalMustAcquireExecutingSlot(t *testing.T) {
 	}
 }
 
-func TestWW07BusyDoesNotChargeOrDisplaceManual(t *testing.T) {
+func TestStandingBusyDoesNotChargeOrDisplaceManual(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
 	sw := claimWatch(t, h, "busy")
@@ -151,7 +151,7 @@ func TestWW07BusyDoesNotChargeOrDisplaceManual(t *testing.T) {
 	}
 }
 
-func TestWW07ExhaustedRunTerminalOutcomes(t *testing.T) {
+func TestStandingExhaustedRunTerminalOutcomes(t *testing.T) {
 	for _, status := range []WatchRunStatus{RunCompleted, RunFailed, RunFenced, RunCanceled, RunSkippedOverlap, RunSkippedUnchanged, RunSkippedDailyCap, RunSkippedBusy, RunMissed} {
 		t.Run(string(status), func(t *testing.T) {
 			ctx := t.Context()
@@ -178,7 +178,7 @@ func TestWW07ExhaustedRunTerminalOutcomes(t *testing.T) {
 	}
 }
 
-func TestWW07EditWithdrawsOnlyUnadmittedSnapshot(t *testing.T) {
+func TestStandingEditWithdrawsOnlyUnadmittedSnapshot(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
 	sw := claimWatch(t, h, "edited")
@@ -211,7 +211,7 @@ func TestWW07EditWithdrawsOnlyUnadmittedSnapshot(t *testing.T) {
 	}
 }
 
-func TestWW07DebounceByAlternativeSurvivesEditAndGap(t *testing.T) {
+func TestStandingDebounceByAlternativeSurvivesEditAndGap(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
 	sw := createProgressWatch(t, h, "two sources", nil, awaitstore.Condition{Kind: "file_change", Root: "repo", Path: "watched.txt"}, awaitstore.Condition{Kind: "git_ref", Root: "repo", Ref: "refs/heads/main"})

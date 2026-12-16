@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestWW07StandingMutationAuthority(t *testing.T) {
+func TestStandingMutationAuthority(t *testing.T) {
 	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
 	ctx := t.Context()
 	sw, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{ProjectID: h.projectID, Name: "Review", Prompt: "Check", Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}}})
@@ -67,7 +67,7 @@ func TestWW07StandingMutationAuthority(t *testing.T) {
 	testutil.FailErr(t, "owner deletes completed", h.engine.Delete(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision))
 }
 
-func TestWW07StandingRootIdentity(t *testing.T) {
+func TestStandingRootIdentity(t *testing.T) {
 	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
 	ctx := t.Context()
 	input := StandingWatchInput{ProjectID: h.projectID, Name: "Review", Prompt: "Check", Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "@repo", Path: "watched.txt"}}}
@@ -114,7 +114,7 @@ func TestWW07StandingRootIdentity(t *testing.T) {
 	}
 }
 
-func TestWW07ReplacementRequiresReviewedDisabledBasis(t *testing.T) {
+func TestStandingReplacementRequiresReviewedDisabledBasis(t *testing.T) {
 	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
 	ctx := t.Context()
 	sw, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{ProjectID: h.projectID, Name: "Review", Prompt: "Check", Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}}})
@@ -149,7 +149,7 @@ func TestWW07ReplacementRequiresReviewedDisabledBasis(t *testing.T) {
 	}
 }
 
-func TestWW07SourceGrantIdentity(t *testing.T) {
+func TestStandingSourceGrantIdentity(t *testing.T) {
 	dir := t.TempDir()
 	selected := WatchRootGrant{RootID: "selected", Label: "docs", Path: dir, BranchID: "branch", PrivateBranch: true}
 	other := WatchRootGrant{RootID: "other", Label: "lib", Path: dir, BranchID: "branch", PrivateBranch: true}
@@ -163,7 +163,7 @@ func TestWW07SourceGrantIdentity(t *testing.T) {
 	}
 }
 
-func TestWW07RevokedDuringCaptureAndWake(t *testing.T) {
+func TestStandingRevokedDuringCaptureAndWake(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
 	conditions := []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "watched.txt"}}

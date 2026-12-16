@@ -13,8 +13,7 @@ import (
 )
 
 // HistoryContinuityState classifies whether a prior projected history prefix
-// can be held across an append-only step or must be canonically reprojected
-// (Decision 002 / PC05).
+// can be held across an append-only step or must be canonically reprojected.
 type HistoryContinuityState string
 
 const (
@@ -174,8 +173,8 @@ func SnapshotFromHistorySnapshot(
 	return snap, nil
 }
 
-// ValidateHistoryContinuityFromSnapshot evaluates Decision 002 against one
-// consistent store read-transaction snapshot (no separate uncoordinated reads).
+// ValidateHistoryContinuityFromSnapshot decides whether a prior projected
+// prefix still holds, from one consistent store read-transaction snapshot.
 func ValidateHistoryContinuityFromSnapshot(
 	prior *PriorHistorySnapshot,
 	snap store.HistorySnapshot,

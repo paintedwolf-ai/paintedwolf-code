@@ -549,17 +549,17 @@ func TestPendingEnrichmentRestartWithDamagedStageAndRevisionErrorPropagation(t *
 }
 
 // TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve
-// exercises PC05's real SQLite single-snapshot path (ReadHistorySnapshot ->
-// projectFromConsistentSnapshot) together with PC06's reserve-qualified cutoff
-// advancement and necessary-cut pending enrichment promotion.
+// exercises the real SQLite single-snapshot projection together with
+// reserve-qualified cutoff advancement and necessary-cut pending enrichment
+// promotion.
 func TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 65536, 40000, 20000
 	svc, sqlStore, sess, canonical := seedEnrichmentFixture(t, cfg)
 
-	// Initial Load establishes both cutoff state and PC05 continuity state via
-	// the single-snapshot path.
+	// Initial Load establishes both cutoff and continuity state from one
+	// snapshot.
 	_, err := svc.Load(ctx, sess)
 	testutil.FailErr(t, "initial consistent-snapshot load", err)
 	if _, hasPrior := svc.continuity.priorSnapshot(sess.ID); !hasPrior {
