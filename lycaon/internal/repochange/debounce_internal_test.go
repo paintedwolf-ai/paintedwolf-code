@@ -96,7 +96,7 @@ func TestUseDebounceDeliversPendingBurstsAcrossTheSwap(t *testing.T) {
 	}
 }
 
-func TestDebouncerDoesNotCoverAnUnpublishedEpochBetweenChanges(t *testing.T) {
+func TestDebouncerDoesNotCoverAnInterleavedPublicationBetweenChanges(t *testing.T) {
 	dir := t.TempDir()
 	wantDir := canonicalDir(dir)
 	prior := CurrentEpoch(dir)
@@ -117,14 +117,21 @@ func TestDebouncerDoesNotCoverAnUnpublishedEpochBetweenChanges(t *testing.T) {
 	if done == nil {
 		t.Fatal("accepted burst has no publication")
 	}
-	missed := Advance(dir)
+	first := CurrentEpoch(dir)
+	Notify(t.Context(), Event{ProjectDir: dir, Kind: WorktreeChanged, Paths: []string{"interleaved.txt"}})
+	mu.Lock()
+	interleaved := delivered.WorktreeEpoch
+	mu.Unlock()
+	if interleaved != first.Value+1 {
+		t.Fatalf("interleaved epoch = %d, want %d", interleaved, first.Value+1)
+	}
 	d.NotifyWorktree(t.Context(), dir, []string{"later.txt"}, SourceWatcher)
 	d.FlushForTest(t.Context())
 	mu.Lock()
 	event := delivered
 	mu.Unlock()
-	if event.WorktreeEpoch != missed.Value+1 || event.ContiguousAfter(prior) {
-		t.Fatalf("burst %+v claimed the unobserved generation %d", event, missed.Value)
+	if event.WorktreeEpoch != interleaved+1 || event.ContiguousAfter(prior) {
+		t.Fatalf("burst %+v claimed the interleaved generation %d", event, interleaved)
 	}
 	select {
 	case <-done:

@@ -252,9 +252,6 @@ func mergeWorktreeChangeKind(left, right WorktreeChangeKind) WorktreeChangeKind 
 	return WorktreeChangeUnknown
 }
 
-// Advance marks root dirty immediately and returns its new generation.
-func Advance(root string) Epoch { return sharedBus.epochs.advance(physicalDir(root)) }
-
 // PhysicalKey resolves dir to its canonical physical directory key outside
 // caller locks so lock-held epoch/debouncer comparisons avoid filesystem I/O.
 func PhysicalKey(dir string) string {

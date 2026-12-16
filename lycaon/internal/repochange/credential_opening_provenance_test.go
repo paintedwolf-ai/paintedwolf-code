@@ -84,9 +84,9 @@ func TestOpeningReservationHoldsConcurrentCallersAndPinsReservedEpoch(t *testing
 	unreg := testutil.Receive(t, "concurrent RegisterCredentialRoot", credDone)
 	t.Cleanup(unreg)
 
-	// Advance the epoch after Ensure returns; Coverage.Opened must stay pinned
-	// to the exact reserved epoch, not a later CurrentEpoch sample.
-	later := Advance(root)
+	// The opening stays pinned across later publications.
+	Notify(t.Context(), Event{ProjectDir: root, Kind: WorktreeChanged, Paths: []string{"later.txt"}})
+	later := CurrentEpoch(root)
 	cov := reg.Coverage(root)
 	if cov.Incarnation == 0 || cov.Opened.Value == 0 || cov.Opened.Value >= later.Value {
 		t.Fatalf("coverage after reservation = %+v (later=%+v), want exact reserved opening before later advance", cov, later)
