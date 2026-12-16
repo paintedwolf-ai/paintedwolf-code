@@ -254,11 +254,9 @@ func (c *ProviderCatalog) Reload() error {
 	if err != nil {
 		return fmt.Errorf("provider kind catalog: %w", err)
 	}
-	if !local.Capacity.IsZero() {
-		capacity, err = local.Capacity.Policy()
-		if err != nil {
-			return fmt.Errorf("local providers: %w", err)
-		}
+	capacity, err = local.Capacity.Over(capacity)
+	if err != nil {
+		return fmt.Errorf("local providers: %w", err)
 	}
 
 	c.mu.Lock()
@@ -383,7 +381,7 @@ func (c *ProviderCatalog) ResolveEntry(p ProviderEntry) (CatalogEntry, error) {
 // CapacityPolicy is the schedule Reload resolved.
 func (c *ProviderCatalog) CapacityPolicy() CapacityPolicy {
 	if c == nil {
-		return DefaultCapacityPolicy()
+		return CapacityPolicy{}
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()

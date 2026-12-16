@@ -172,7 +172,7 @@ func feedOnlyLimits(t *testing.T, model string, feedWindow int) (*Service, *api.
 	}))
 	t.Cleanup(server.Close)
 	shipYAML := "providers:\n  - id: hosted\n    kind: openai\n    base_url: " + server.URL + "/v1\n    api_key_env: \"\"\n    models: []\n    http_retry:\n      max_retries: 1\n      max_wait_ms: 1000\n      backoff_ms: [1]\n      statuses: [429]\n      wait_headers: [Retry-After]\n"
-	configtest.Overlay(t, map[config.Rel]string{config.Providers: shipYAML})
+	configtest.Overlay(t, map[config.Rel]string{config.Providers: configtest.ShipProviders(t, shipYAML)})
 	localPath := filepath.Join(t.TempDir(), "providers.local.yaml")
 	testutil.FailErr(t, "write providers", os.WriteFile(localPath, []byte(shipYAML), 0o600))
 	catalog, err := llm.NewProviderCatalogAt(localPath)
