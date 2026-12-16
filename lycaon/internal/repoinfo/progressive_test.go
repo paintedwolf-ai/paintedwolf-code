@@ -394,6 +394,17 @@ func TestBriefPacingScalesWithMeasurementCost(t *testing.T) {
 type refinementCatalog struct {
 	repositoryIndex
 	status sourcecatalog.TreeStatus
+	gate   *sync.Mutex
+}
+
+func (c refinementCatalog) PeekIndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, bool) {
+	if c.gate != nil {
+		if !c.gate.TryLock() {
+			return sourcecatalog.TreeStatus{}, false
+		}
+		c.gate.Unlock()
+	}
+	return c.status, true
 }
 
 func (c refinementCatalog) IndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, error) {
@@ -431,5 +442,129 @@ func TestWarmCannotBypassMeasurementRefractory(t *testing.T) {
 	testutil.FailErr(t, "close paced provider", p.Close())
 	if calls.Load() != 0 {
 		t.Fatal("warm bypassed measurement pacing")
+	}
+}
+
+func TestBriefRevokesRetiredAndReplacedCatalogInstance(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status sourcecatalog.TreeStatus
+	}{
+		{"retired", sourcecatalog.TreeStatus{}},
+		{"replaced", sourcecatalog.TreeStatus{Instance: 2, Revision: 7, Complete: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, dir := t.Context(), t.TempDir()
+			var measured, resolved atomic.Int32
+			p := newProviderWithAnalyze(func(context.Context, string) (*Brief, error) {
+				measured.Add(1)
+				return &Brief{catalogInstance: 2, Generation: 7, FileCount: 2}, nil
+			})
+			defer func() { _ = p.Close() }()
+			p.resolveCatalogRoot = func(context.Context, string) (CatalogRoot, bool, error) {
+				resolved.Add(1)
+				return CatalogRoot{ProjectID: "p", RootID: "r"}, true, nil
+			}
+			p.catalog = refinementCatalog{status: tc.status}
+			p.store(dir, &Brief{catalogInstance: 1, Generation: 7, Materialized: true, GeneratedAt: time.Now(), measurementDuration: time.Hour})
+			old, err := p.Brief(ctx, dir)
+			testutil.FailErr(t, "old brief", err)
+			if Current(old) || !old.Refreshing || old.FileCount != 0 {
+				t.Fatalf("retired instance became current: %+v", old)
+			}
+			testutil.FailErr(t, "measure replacement", p.Wait(ctx))
+			p.catalog = refinementCatalog{status: sourcecatalog.TreeStatus{Instance: 2, Revision: 7, Complete: true}}
+			fresh, err := p.Brief(ctx, dir)
+			testutil.FailErr(t, "replacement brief", err)
+			testutil.FailErr(t, "finish replacement", p.Wait(ctx))
+			if !Current(fresh) || fresh.FileCount != 2 || measured.Load() != 1 || resolved.Load() != 2 {
+				t.Fatalf("brief=%+v measurements=%d identity lookups=%d", fresh, measured.Load(), resolved.Load())
+			}
+		})
+	}
+}
+
+func TestBriefContendedFailureAndRecovery(t *testing.T) {
+	t.Run("paced replacement", func(t *testing.T) { checkContendedBrief(t, true) })
+	t.Run("expired measurement", func(t *testing.T) { checkContendedBrief(t, false) })
+}
+
+func checkContendedBrief(t *testing.T, replaced bool) {
+	instance := uint64(1)
+	if replaced {
+		instance = 2
+	}
+	ctx, dir := t.Context(), t.TempDir()
+	var gate sync.Mutex
+	var measured atomic.Int32
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	p := newProviderWithAnalyze(func(ctx context.Context, dir string) (*Brief, error) {
+		if measured.Add(1) == 1 {
+			started <- struct{}{}
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return &Brief{catalogInstance: instance, Generation: 8, FileCount: 3}, nil
+	})
+	defer func() { _ = p.Close() }()
+	p.resolveCatalogRoot = func(context.Context, string) (CatalogRoot, bool, error) {
+		return CatalogRoot{ProjectID: "p", RootID: "r"}, true, nil
+	}
+	index := &refinementCatalog{gate: &gate, status: sourcecatalog.TreeStatus{Instance: 1, Revision: 7, Complete: true}}
+	p.catalog = index
+	cached := &Brief{catalogInstance: 1, Generation: 7, FileCount: 2, Languages: []string{"Go"}, Materialized: true, GeneratedAt: time.Now(), measurementDuration: time.Hour}
+	p.store(dir, cached)
+	check := func(label string, partial, refresh, settled bool) {
+		t.Helper()
+		b, err := p.Brief(ctx, dir)
+		testutil.FailErr(t, label, err)
+		if Settled(b) != settled || b.Partial != partial || b.Refreshing != refresh || Current(b) == partial || !b.Materialized || b.Generation != 7 || b.FileCount != 2 || len(b.Languages) != 1 || b.Languages[0] != "Go" {
+			t.Fatalf("%s: %+v", label, b)
+		}
+	}
+	check("complete", false, false, true)
+	index.status = sourcecatalog.TreeStatus{Instance: 1, Revision: 7, Error: "refresh failed"}
+	check("failed", true, false, true)
+	gate.Lock()
+	check("held after failure", true, false, false)
+	testutil.FailErr(t, "join the status check", p.Wait(ctx))
+	check("held and certified as failed", true, false, true)
+	gate.Unlock()
+	check("still failed", true, false, true)
+	index.status = sourcecatalog.TreeStatus{Instance: 1, Revision: 7, Refreshing: true}
+	check("refresh", true, true, false)
+	index.status = sourcecatalog.TreeStatus{Instance: 1, Revision: 7, Complete: true}
+	check("recovered", false, false, true)
+	if measured.Load() != 0 {
+		t.Fatal("paced measurement restarted")
+	}
+	if replaced {
+		index.status = sourcecatalog.TreeStatus{Instance: instance, Revision: 8, Complete: true}
+		check("replacement admitted", true, true, false)
+		gate.Lock()
+	} else {
+		old := *cached
+		old.GeneratedAt = time.Time{}
+		p.store(dir, &old)
+		gate.Lock()
+		check("admitted", true, true, false)
+	}
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("analysis failed to start")
+	}
+	check("in flight", true, true, false)
+	gate.Unlock()
+	index.status = sourcecatalog.TreeStatus{Instance: instance, Revision: 8, Complete: true}
+	close(release)
+	testutil.FailErr(t, "wait for measurement", p.Wait(ctx))
+	b, err := p.Brief(ctx, dir)
+	testutil.FailErr(t, "settled", err)
+	if !Current(b) || b.Generation != 8 || b.FileCount != 3 || measured.Load() != 1 {
+		t.Fatalf("after release: %+v, measurements %d", b, measured.Load())
 	}
 }
