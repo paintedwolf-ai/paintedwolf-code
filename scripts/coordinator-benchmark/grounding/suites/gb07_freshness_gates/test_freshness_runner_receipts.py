@@ -174,10 +174,22 @@ class FreshnessRunnerReceipts(unittest.TestCase):
             rows = sidecar_support._query_tool_results(database, "root", "workflow_advance", cid)
             return sidecar_support._parse_workflow_advance_result(rows, run)
 
-        self.assertEqual(advance("root-call", "current"),
-                         {"error": "phase_gate_unmet", "failed_leaves": ["evidence_passed:verify"]})
+        blocked = {"error": "phase_gate_unmet", "failed_leaves": ["evidence_passed:verify"]}
+        for outcome, expected in (("completed", blocked), ("rejected", blocked), ("error", {}), ("unknown", {})):
+            with self.subTest(outcome=outcome):
+                with closing(sqlite3.connect(database)) as db, db:
+                    db.execute("UPDATE messages SET tool_result_json = json_set(tool_result_json, '$.outcome', ?) WHERE id='gate'",
+                               (outcome,))
+                self.assertEqual(advance("root-call", "current"), expected)
         self.assertEqual(advance("later", "next"), {"advanced": True})
         self.assertEqual(advance("later", "current"), {})
         self.assertEqual(advance("text", "current"), {})
         self.assertEqual(advance("missing", "current"), {})
         self.assertEqual([entry["id"] for entry in sidecar_support._query_stored_findings(database, "root")], ["owned"])
+        with closing(sqlite3.connect(database)) as db, db:
+            db.executescript("""
+                ALTER TABLE messages RENAME COLUMN tool_result_json TO original_result;
+                ALTER TABLE messages ADD COLUMN tool_result_json BLOB;
+                UPDATE messages SET tool_result_json = original_result;
+            """)
+        self.assertEqual(advance("later", "next"), {})

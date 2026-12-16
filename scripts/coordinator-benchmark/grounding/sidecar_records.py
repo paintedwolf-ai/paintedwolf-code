@@ -7,6 +7,8 @@ import pathlib
 import sqlite3
 from typing import Any, Mapping
 
+from harness_requests import TOOL_MESSAGE_COLUMNS, TOOL_RESULT_OUTCOMES
+
 
 def query_stored_findings(db_path: pathlib.Path, session_id: str) -> list[dict[str, Any]]:
     if not db_path.is_file():
@@ -34,7 +36,7 @@ def _receipt(result: Mapping[str, Any], tool_name: str) -> dict[str, Any] | None
     codes = result.get("codes", [])
     feedback = result.get("feedback", [])
     outcome = result.get("outcome")
-    if not isinstance(codes, list) or not isinstance(feedback, list) or not isinstance(outcome, str) or not outcome:
+    if not isinstance(codes, list) or not isinstance(feedback, list) or not isinstance(outcome, str) or outcome not in TOOL_RESULT_OUTCOMES:
         return None
     if any(not isinstance(item, dict) for item in feedback):
         return None
@@ -59,8 +61,8 @@ def query_tool_results(
     if not db_path.is_file() or not all(requested) or len(set(requested)) != len(requested):
         return []
     with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn:
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(messages)")}
-        if not {"session_id", "role", "tool_result_json", "id"} <= cols:
+        cols = {r[1]: r[2] for r in conn.execute("PRAGMA table_info(messages)")}
+        if not TOOL_MESSAGE_COLUMNS.items() <= cols.items():
             return []
         calls = "tool_calls_json" if "tool_calls_json" in cols else "NULL"
         order = "ord, id" if "ord" in cols else "rowid"

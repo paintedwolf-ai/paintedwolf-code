@@ -13,6 +13,7 @@ from typing import Any, Mapping, Sequence
 import uuid
 
 from harness_requests import tool_call, worker_task
+from vocab_catalog import load_wire_enum_group
 from grounding.sidecar_runtime import commit_workspace
 from grounding.sidecar_records import (
     query_stored_findings as _query_stored_findings,
@@ -20,6 +21,7 @@ from grounding.sidecar_records import (
 )
 
 
+_REPORTED_DECISIONS = load_wire_enum_group("ToolResultOutcome", "reported_decision")
 _VERIFY_GATE_WORKFLOW_ID: str = "gb07-verify-gate"
 
 
@@ -109,7 +111,7 @@ def _parse_workflow_advance_result(
                 and completion.get("resource_kind") == "workflow_run" and completion.get("resource_id") == run_id):
             return {"advanced": True}
         return {}
-    if completion.get("state") != "blocked" or len(blocked) != 1 or row["outcome"] not in ("completed", "rejected"):
+    if completion.get("state") != "blocked" or len(blocked) != 1 or row["outcome"] not in _REPORTED_DECISIONS:
         return {}
     details = blocked[0].get("details")
     if not isinstance(details, Mapping) or details.get("phase") != "check":

@@ -13,7 +13,7 @@ import time
 import uuid
 import yaml
 
-from scripts.harness.tool_outcomes import TOOL_RESULT_OUTCOMES
+from scripts.harness.tool_outcomes import TOOL_MESSAGE_COLUMNS, TOOL_RESULT_OUTCOMES
 from scripts.harness.wire_vocabularies import load_wire_enum_set
 
 from .products import require_owned_guest
@@ -25,7 +25,7 @@ COLUMNS = {
     'projects': {'id': 'TEXT'},
     'project_roots': {'id': 'TEXT', 'project_id': 'TEXT', 'path': 'TEXT'},
     'sessions': {'id': 'TEXT', 'project_id': 'TEXT', 'status': 'TEXT', 'provider_id': 'TEXT', 'model': 'TEXT'},
-    'messages': {'id': 'TEXT', 'session_id': 'TEXT', 'role': 'TEXT', 'tool_result_json': 'TEXT'},
+    'messages': TOOL_MESSAGE_COLUMNS,
 }
 
 

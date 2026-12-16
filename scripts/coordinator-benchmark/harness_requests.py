@@ -10,11 +10,11 @@ if str(ROOT) not in sys.path:
 
 from scripts.harness.checkpoint_requests import approve_option, reject_with_guidance
 from scripts.harness.model_policy import routing_policy, select_model
-from scripts.harness.tool_outcomes import TOOL_RESULT_OUTCOMES, failed_tool_outcome
+from scripts.harness.tool_outcomes import TOOL_MESSAGE_COLUMNS, TOOL_RESULT_OUTCOMES, failed_tool_outcome
 from scripts.harness.workflow_requests import done_phase, workflow_request
 
 __all__ = (
-    "TOOL_RESULT_OUTCOMES", "failed_tool_outcome", "routing_policy", "select_model",
+    "TOOL_MESSAGE_COLUMNS", "TOOL_RESULT_OUTCOMES", "failed_tool_outcome", "routing_policy", "select_model",
     "approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc",
     "editor_replace_request", "editor_content_request", "source_write_request", "source_restore_request",
     "source_transfer_request", "project_removal_request", "recording_provider",
