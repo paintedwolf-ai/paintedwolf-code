@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
+	"gopkg.in/yaml.v3"
 )
 
 func TestDeviceConfigFilesUnchangedByOpen(t *testing.T) {
@@ -261,5 +264,253 @@ func TestToolCallRejectionProfilesBelongToTheKindCatalog(t *testing.T) {
 	cfg.ToolCallRejectionProfiles["bad"] = providerprofile.ToolCallRejectionPolicy{}
 	if err := resolveProviderToolCallRejectionProfiles(&cfg); err == nil || !strings.Contains(err.Error(), `"bad"`) {
 		t.Fatalf("invalid profile: %v", err)
+	}
+}
+
+// releasedKeyNode is one key of a document built from released key paths.
+type releasedKeyNode struct {
+	goType    string
+	container string // "[]", "{}" or ""
+	order     []string
+	children  map[string]*releasedKeyNode
+}
+
+func (n *releasedKeyNode) child(name string) *releasedKeyNode {
+	if n.children == nil {
+		n.children = map[string]*releasedKeyNode{}
+	}
+	c, ok := n.children[name]
+	if !ok {
+		c = &releasedKeyNode{}
+		n.children[name] = c
+		n.order = append(n.order, name)
+	}
+	return c
+}
+
+func readReleasedLocalProviderKeys(t *testing.T) (*releasedKeyNode, int) {
+	t.Helper()
+	f, err := os.Open(filepath.Join("testdata", "released-local-providers-keys.tsv"))
+	testutil.FailErr(t, "open released keys", err)
+	defer f.Close()
+	root := &releasedKeyNode{}
+	count := 0
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		path, goType, ok := strings.Cut(line, "\t")
+		if !ok || !strings.HasPrefix(path, ".") {
+			t.Fatalf("malformed released key line %q", line)
+		}
+		node := root
+		segments := strings.Split(strings.TrimPrefix(path, "."), ".")
+		for i, segment := range segments {
+			name, container := segment, ""
+			for _, suffix := range []string{"[]", "{}"} {
+				if strings.HasSuffix(segment, suffix) {
+					name, container = strings.TrimSuffix(segment, suffix), suffix
+				}
+			}
+			node = node.child(name)
+			if container != "" {
+				node.container = container
+			}
+			if i == len(segments)-1 {
+				node.goType = goType
+			}
+		}
+		count++
+	}
+	testutil.FailErr(t, "read released keys", scanner.Err())
+	return root, count
+}
+
+// yaml renders a node with one representative value per key.
+func (n *releasedKeyNode) yaml() *yaml.Node {
+	if len(n.children) == 0 {
+		return releasedLeaf(n.goType)
+	}
+	fields := &yaml.Node{Kind: yaml.MappingNode}
+	for _, name := range n.order {
+		fields.Content = append(fields.Content,
+			&yaml.Node{Kind: yaml.ScalarNode, Value: name}, n.children[name].yaml())
+	}
+	switch n.container {
+	case "[]":
+		return &yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{fields}}
+	case "{}":
+		return &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Value: "released"}, fields,
+		}}
+	}
+	return fields
+}
+
+func releasedLeaf(goType string) *yaml.Node {
+	goType = strings.TrimLeft(goType, "*")
+	switch {
+	case strings.HasPrefix(goType, "[]"):
+		return &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+	case strings.HasPrefix(goType, "map["):
+		return &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle}
+	case goType == "int" || goType == "float64":
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: "0"}
+	case goType == "bool":
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"}
+	case goType == "providerprofile.CacheDuration":
+		return &yaml.Node{Kind: yaml.ScalarNode, Value: "5m"}
+	}
+	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: ""}
+}
+
+// Every key a published release let a local providers file carry still
+// decodes under the strict device decoder, so an upgraded device keeps its
+// providers. Each retired key is removed with exactly one notice.
+func TestReleasedLocalProviderKeysStillDecode(t *testing.T) {
+	root, count := readReleasedLocalProviderKeys(t)
+	if count == 0 {
+		t.Fatal("no released local provider keys recorded")
+	}
+	doc := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{root.yaml()}}
+	notices := stripRetiredKeys(doc, retiredProviderConfigKeys)
+	seen := map[string]int{}
+	for _, notice := range notices {
+		seen[notice.Key.Path]++
+	}
+	for _, key := range retiredProviderConfigKeys {
+		if seen[key.Path] != 1 {
+			t.Fatalf("retired key %s produced %d notices from the released corpus, want 1", key.Path, seen[key.Path])
+		}
+	}
+	stripped, err := yaml.Marshal(doc)
+	testutil.FailErr(t, "render released keys", err)
+	if _, err := strictDecodeProviderConfig(stripped); err != nil {
+		t.Fatalf("a released local providers key is neither decoded nor retired: %v\n%s", err, stripped)
+	}
+}
+
+// releasedLocalProviders is the shape a v1.0.2 device file took: a complete
+// inline http_retry whose capacity block carried its own schedule, and a
+// turn-level hold beside the slot cooldown.
+const releasedLocalProviders = `provider_capacity:
+  hold:
+    max_holds: 2
+    wait_ms: [20000, 20000]
+    max_wait_ms: 45000
+  cooldown:
+    overloaded_ms: 30000
+    silent_ms: 60000
+providers:
+  - id: anthropic-direct
+    kind: anthropic
+    base_url: https://api.anthropic.com
+    api_key_env: ANTHROPIC_API_KEY
+    models:
+      - id: claude-released
+        context_length: 200000
+    http_retry:
+      rate_limit:
+        adaptive: true
+        scope: provider
+        initial_ms: 5000
+        max_backoff_ms: 300000
+        recovery_successes: 4
+      max_retries: 2
+      max_wait_ms: 60000
+      backoff_ms: [1000, 2000]
+      statuses: [429, 500, 502, 504]
+      wait_headers: [Retry-After]
+      capacity:
+        max_retries: 2
+        max_wait_ms: 60000
+        backoff_ms: [2000, 8000]
+        statuses: [503, 529]
+        wait_headers: [Retry-After]
+`
+
+// A released device file loads through the catalog and resolves the same
+// providers and capacity policy as the file without its retired keys.
+func TestReleasedLocalProvidersResolveAsWithoutRetiredKeys(t *testing.T) {
+	without := releasedLocalProviders
+	for _, retired := range []string{
+		"  hold:\n    max_holds: 2\n    wait_ms: [20000, 20000]\n    max_wait_ms: 45000\n",
+		"        max_retries: 2\n        max_wait_ms: 60000\n        backoff_ms: [2000, 8000]\n",
+	} {
+		if !strings.Contains(without, retired) {
+			t.Fatalf("released fixture lacks %q", retired)
+		}
+		without = strings.Replace(without, retired, "", 1)
+	}
+	releasedPath := filepath.Join(t.TempDir(), "providers.local.yaml")
+	load := func(localPath, body string) *ProviderCatalog {
+		t.Helper()
+		writeProvidersLocal(t, localPath, []byte(body))
+		catalog, err := NewProviderCatalogAt(localPath)
+		testutil.FailErr(t, "load local providers", err)
+		return catalog
+	}
+	_, notices, err := decodeDeviceProviderConfig([]byte(releasedLocalProviders))
+	testutil.FailErr(t, "decode released file", err)
+	var locations []string
+	for _, notice := range notices {
+		if notice.Key.Successor != "provider_capacity.retry" {
+			t.Fatalf("notice %+v names successor %q", notice, notice.Key.Successor)
+		}
+		locations = append(locations, notice.Location)
+	}
+	wantLocations := []string{
+		"provider_capacity.hold",
+		"providers[0].http_retry.capacity.max_retries",
+		"providers[0].http_retry.capacity.max_wait_ms",
+		"providers[0].http_retry.capacity.backoff_ms",
+	}
+	if !reflect.DeepEqual(locations, wantLocations) {
+		t.Fatalf("retired key notices = %v, want %v", locations, wantLocations)
+	}
+	if _, none, err := decodeDeviceProviderConfig([]byte(without)); err != nil || len(none) != 0 {
+		t.Fatalf("current file notices = %v, %v", none, err)
+	}
+
+	released := load(releasedPath, releasedLocalProviders)
+	current := load(filepath.Join(t.TempDir(), "providers.local.yaml"), without)
+	if got, want := released.CapacityPolicy(), current.CapacityPolicy(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("capacity policy with retired keys = %+v, without = %+v", got, want)
+	}
+	if got, want := released.List(), current.List(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("providers with retired keys = %+v, without = %+v", got, want)
+	}
+	entry, ok := released.Get("anthropic-direct")
+	if !ok || entry.HTTPRetry.Capacity == nil || !entry.HTTPRetry.Capacity.AllowsStatus(529) {
+		t.Fatalf("released capacity mapping = %+v", entry.HTTPRetry.Capacity)
+	}
+
+	// Storing an instance rewrites the file without the retired keys.
+	stored, _, err := decodeDeviceProviderConfig([]byte(releasedLocalProviders))
+	testutil.FailErr(t, "decode released file", err)
+	testutil.FailErr(t, "store instance", released.Put(stored.Providers[0]))
+	rewritten, err := os.ReadFile(releasedPath)
+	testutil.FailErr(t, "read rewritten file", err)
+	var keys struct {
+		ProviderCapacity map[string]any `yaml:"provider_capacity"`
+		Providers        []struct {
+			HTTPRetry struct {
+				Capacity map[string]any `yaml:"capacity"`
+			} `yaml:"http_retry"`
+		} `yaml:"providers"`
+	}
+	testutil.FailErr(t, "parse rewritten file", yaml.Unmarshal(rewritten, &keys))
+	if _, ok := keys.ProviderCapacity["hold"]; ok || len(keys.ProviderCapacity) == 0 {
+		t.Fatalf("rewritten provider_capacity = %v", keys.ProviderCapacity)
+	}
+	if len(keys.Providers) != 1 {
+		t.Fatalf("rewritten providers = %+v", keys.Providers)
+	}
+	for _, retired := range []string{"max_retries", "max_wait_ms", "backoff_ms"} {
+		if _, ok := keys.Providers[0].HTTPRetry.Capacity[retired]; ok {
+			t.Fatalf("rewritten capacity mapping keeps %s: %v", retired, keys.Providers[0].HTTPRetry.Capacity)
+		}
 	}
 }

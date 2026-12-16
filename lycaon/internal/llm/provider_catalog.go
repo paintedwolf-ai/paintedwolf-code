@@ -3,6 +3,7 @@ package llm
 import (
 	"bytes"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -177,10 +178,17 @@ func (c *ProviderCatalog) Reload() error {
 		}
 	}
 
-	var local ProviderConfig
-	local, err = decodeProviderConfig(localData)
+	local, retired, err := decodeDeviceProviderConfig(localData)
 	if err != nil {
 		return fmt.Errorf("parse local providers: %w", err)
+	}
+	for _, notice := range retired {
+		slog.Warn("local providers file carries a retired key; it has no effect",
+			"path", c.localPath,
+			"key", notice.Location,
+			"last_release", notice.Key.LastRelease,
+			"successor", notice.Key.Successor,
+		)
 	}
 	if err := modelinfo.ValidateThinkingRules(local.ModelThinking); err != nil {
 		return fmt.Errorf("local providers: %w", err)
@@ -567,8 +575,7 @@ func (c *ProviderCatalog) Remove(id string) (bool, error) {
 		}
 		return false, err
 	}
-	var cfg ProviderConfig
-	cfg, err = decodeProviderConfig(data)
+	cfg, _, err := decodeDeviceProviderConfig(data)
 	if err != nil {
 		return false, fmt.Errorf("parse local providers: %w", err)
 	}
@@ -598,7 +605,7 @@ func (c *ProviderCatalog) Put(entry ProviderEntry) error {
 	defer c.mutationMu.Unlock()
 	var cfg ProviderConfig
 	if data, err := os.ReadFile(c.localPath); err == nil {
-		cfg, err = decodeProviderConfig(data)
+		cfg, _, err = decodeDeviceProviderConfig(data)
 		if err != nil {
 			return fmt.Errorf("parse local providers: %w", err)
 		}
