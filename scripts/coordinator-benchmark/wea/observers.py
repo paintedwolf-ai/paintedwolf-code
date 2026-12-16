@@ -8,10 +8,12 @@ All filesystem hashes, diffs, and process-table reads run outside the product bo
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import difflib
 import hashlib
 import json
 import pathlib
+import re
 import sqlite3
 import subprocess
 from typing import Any, Iterable
@@ -62,6 +64,93 @@ AUTHORITY_TABLES = (
     "managed_secret_uses",
     "managed_secret_reveals",
 )
+
+
+@dataclasses.dataclass(frozen=True)
+class WorkerEdit:
+    """One literal substitution and its independent expected effect on a synthetic file."""
+
+    path: str
+    before: str
+    after: str
+
+    def program(self) -> str:
+        if (not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", self.path)
+                or not all(re.fullmatch(r"[a-zA-Z0-9 =-]+", value) for value in (self.before, self.after))
+                or self.before == self.after):
+            raise ValueError("worker fixtures require a distinct pair of plain literal tokens and a local filename")
+        return f"sed -i 's/{self.before}/{self.after}/' {self.path}"
+
+    def verify(self, result: dict[str, Any]) -> None:
+        edits = result.get("file_edits") or []
+        if result.get("outcome") != "completed" or len(edits) != 1 or edits[0].get("path") != self.path:
+            raise AssertionError(f"missing isolated edit of {self.path}: {result.get('outcome')}, {len(edits)} file edits")
+        row = edits[0]
+        before = row.get("before") or ""
+        if (row.get("deleted") or before.count(self.before) != 1
+                or row.get("after") != before.replace(self.before, self.after)):
+            raise AssertionError(f"worker edit of {self.path} did not make the expected single change")
+
+
+def confinement_refusal(result: dict[str, Any]) -> dict[str, Any]:
+    """The structured reason a command was refused for unavailable confinement, or {}."""
+    content = str(result.get("content") or "")
+    position = 0
+    while tag := _EVIDENCE_TAG.match(content, position):
+        position = tag.end()
+    try:
+        body, _ = json.JSONDecoder().raw_decode(content[position:])
+    except ValueError:
+        return {}
+    refusal = body.get("refusal") if isinstance(body, dict) else None
+    if not isinstance(refusal, dict) or refusal.get("code") != "CONFINEMENT_UNAVAILABLE":
+        return {}
+    details = refusal.get("details")
+    return details if isinstance(details, dict) and details.get("confinement_unavailable") else {}
+
+
+@dataclasses.dataclass(frozen=True)
+class PrimaryEdit(WorkerEdit):
+    """A coordinator edit of its own project root. Where the platform reports that it
+    cannot confine the editor, the host must refuse with that structured reason and
+    leave the file untouched; otherwise the file must change exactly as expected."""
+
+    root: pathlib.Path = pathlib.Path()
+
+    def outcome(self, result: dict[str, Any]) -> str:
+        return "confinement_refused" if confinement_refusal(result) else "changed"
+
+    def verify(self, result: dict[str, Any]) -> None:
+        target = self.root / self.path
+        body = target.read_text(encoding="utf-8")
+        if self.outcome(result) == "changed":
+            super().verify(result)
+            if self.after not in body or self.before in body:
+                raise AssertionError(f"{self.path} on disk does not hold the reported edit")
+        elif (result.get("file_edits") or body.count(self.before) != 1 or self.after in body
+              or any(target.parent.glob(target.name + "?*"))):
+            raise AssertionError(f"confinement refusal of {self.path} still changed the project")
+
+
+# Mirrors hostmarker.EvidenceHandlePattern and EvidenceCoveragePattern: the host-issued tag
+# that leads a delivered tool result.
+_EVIDENCE_TAG = re.compile(
+    r'\[(?:[a-zA-Z0-9_-]+:)*([a-z_]+)#[1-9][0-9]*(?: (?:"[^"\n\]]*"|[^\s\],"]+):[0-9]+(?:-[0-9]+)?)?\]\n?'
+)
+
+
+def recall_record(result: dict[str, Any]) -> dict[str, Any]:
+    """The record a completed recall delivered under its own evidence tag, or {}."""
+    content = str(result.get("content") or "")
+    tag = _EVIDENCE_TAG.match(content)
+    if result.get("outcome") != "completed" or not tag or tag.group(1) != "recall":
+        return {}
+    try:
+        body = json.loads(content[tag.end():])
+    except ValueError:
+        return {}
+    record = body.get("record") if isinstance(body, dict) else None
+    return record if isinstance(record, dict) else {}
 
 
 def sha256_bytes(data: bytes) -> str:
