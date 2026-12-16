@@ -376,7 +376,7 @@ func spillHintVars(
 		vars["output_path"] = view.OutputPath
 		vars["shell_output_path"] = toolreach.QuotePath(view.OutputPath, nil)
 		if python, ok := toolreach.PythonPath(view.OutputPath); ok {
-			vars["python_output_path"] = python
+			vars["python_output_path"] = python.String()
 		}
 		vars["output_representation"] = view.Representation
 		vars["output_complete"] = view.Complete

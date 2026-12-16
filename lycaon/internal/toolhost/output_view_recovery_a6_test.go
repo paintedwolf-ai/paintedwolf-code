@@ -79,7 +79,7 @@ func pythonViewPath(t *testing.T, view outputviews.View) string {
 	if !ok {
 		t.Fatalf("output view %q has no Python path", view.OutputPath)
 	}
-	return path
+	return path.String()
 }
 
 func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {

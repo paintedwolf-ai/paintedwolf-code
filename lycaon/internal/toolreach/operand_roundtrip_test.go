@@ -2,8 +2,6 @@ package toolreach
 
 import (
 	"bytes"
-	"encoding/hex"
-	"fmt"
 	"os/exec"
 	"slices"
 	"strings"
@@ -76,34 +74,5 @@ func TestPythonPathRefusesWordsOutsideASessionFolder(t *testing.T) {
 		if rendered, ok := PythonPath(word); ok {
 			t.Errorf("PythonPath(%q) = %q, want refusal", word, rendered)
 		}
-	}
-}
-
-// The host interpreter shares the guest's grammar and surrogateescape
-// filesystem decoding; toolhost repeats this check inside Portable Python.
-func TestPythonPathsEvaluateToTheirFileInARealInterpreter(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not installed on this host")
-	}
-	names := append(operandNames(), "d/\x00x", "\xed\xa0\x80surrogate", "\xf4\x90\x80\x80over", "\U0001d11e", "\x7f\u0085")
-	var code strings.Builder
-	code.WriteString("import os, sys\nran, bad = 0, []\n")
-	for i, name := range names {
-		for _, area := range []string{"output", "scratch"} {
-			expression, ok := PythonPath("@" + area + "/" + name)
-			if !ok {
-				t.Fatalf("no Python path for @%s/%q", area, name)
-			}
-			fmt.Fprintf(&code, "ran += 1\nif %s != os.path.join(os.environ['%s'], bytes.fromhex('%s').decode('utf-8', 'surrogateescape')): bad.append(%d)\n",
-				expression, area, hex.EncodeToString([]byte(name)), i)
-		}
-	}
-	code.WriteString("print(ran, bad)\n")
-	cmd := exec.Command(python, "-I", "-c", code.String())
-	cmd.Env = []string{"output=/session/out", "scratch=/session/scratch", "PYTHONIOENCODING=utf-8"}
-	stdout, err := cmd.CombinedOutput()
-	if want := fmt.Sprintf("%d []\n", 2*len(names)); err != nil || string(stdout) != want {
-		t.Fatalf("interpreter result %q (%v), want %q", stdout, err, want)
 	}
 }

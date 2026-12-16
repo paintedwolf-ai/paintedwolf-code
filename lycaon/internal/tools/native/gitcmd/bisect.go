@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -177,7 +178,7 @@ func (b *bisect) start() (int, error) {
 	b.state = git.BisectState{Active: true, Start: start, New: terms[0], Old: terms[1]}
 	pathspec := ""
 	if len(names) > 0 {
-		pathspec = " " + git.QuoteBisectWords(append([]string{"--"}, names...))
+		pathspec = " " + hostsyntax.GitQuotedWords(append([]string{"--"}, names...)...)
 	}
 	b.state.Names = pathspec
 	files := map[string]string{"BISECT_START": start + "\n", "BISECT_TERMS": terms[0] + "\n" + terms[1] + "\n", "BISECT_NAMES": pathspec + "\n", "BISECT_LOG": ""}
@@ -199,7 +200,7 @@ func (b *bisect) start() (int, error) {
 	}
 	log.WriteString("git bisect start")
 	if len(words) > 0 {
-		log.WriteString(" " + git.QuoteBisectWords(words))
+		log.WriteString(" " + hostsyntax.GitQuotedWords(words...))
 	}
 	log.WriteString("\n")
 	if err := git.WriteBisect(b.ctx, b.root, files, log.String(), refs); err != nil {
@@ -462,7 +463,7 @@ func (b *bisect) run(argv commandprogram.Fields) (toolcontract.ProducerResult, e
 		if err != nil {
 			return b.settle(0, err)
 		}
-		fmt.Fprintf(b.out, "running %s\n", git.QuoteBisectWords(words))
+		fmt.Fprintf(b.out, "running %s\n", hostsyntax.GitQuotedWords(words...))
 		result, err := b.p.nested.RunNested(b.ctx, b.p.request, argv, environment, commandprogram.Streams{Input: commandprogram.NullInput(), Output: b.out, Error: b.stderr})
 		if err == nil {
 			err = b.ctx.Err()
@@ -477,7 +478,7 @@ func (b *bisect) run(argv commandprogram.Fields) (toolcontract.ProducerResult, e
 		case result.Status == 125:
 			term = "skip"
 		case result.Status < 0 || result.Status >= 128:
-			writeLine(b.stderr, fmt.Sprintf("error: bisect run failed: exit code %d from %s is < 0 or >= 128", result.Status, git.QuoteBisectWords(words)))
+			writeLine(b.stderr, fmt.Sprintf("error: bisect run failed: exit code %d from %s is < 0 or >= 128", result.Status, hostsyntax.GitQuotedWords(words...)))
 			return b.settle(1, nil)
 		}
 		if err := b.record(term, head); err != nil {
