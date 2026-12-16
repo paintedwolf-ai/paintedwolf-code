@@ -194,5 +194,11 @@ func TestRouteChangesRecordUnderTheirVisibleTurn(t *testing.T) {
 	svc.workflows = unreadableWorkflow{}
 	noReceipt(wake, history)
 	sess.ParentSessionID = "parent"
-	noReceipt(promptinput.Input{WorkerJobID: "current"}, []api.Message{{ID: "other", Kind: api.MessageKindWorkerAssignment, WorkerID: "previous"}})
+	priorJob := []api.Message{{
+		ID: "other", Role: api.MessageRoleUser, Origin: api.MessageOriginUser,
+		Kind: api.MessageKindWorkerAssignment, WorkerID: "previous", Content: "review",
+	}}
+	noReceipt(promptinput.Input{WorkerJobID: "current"}, priorJob)
+	noReceipt(recoverTurn, priorJob)
+	noReceipt(wake, priorJob)
 }
