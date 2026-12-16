@@ -31,6 +31,10 @@ type workspaceStore struct {
 	leases      map[string]*Lease
 	policy      admit.Policy
 	generations map[string]int64
+	// tempGrowth holds temp pages beyond tempHeadroom; tempKept is its size
+	// between statements.
+	tempGrowth func()
+	tempKept   int64
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.
@@ -98,16 +102,6 @@ func openWorkspace(ctx context.Context, in Invocation, operand string, readonly 
 	return s, err
 }
 
-// A session holds its temp store ceiling and one output batch for the whole
-// invocation, so whether rows reach the caller never depends on what this or
-// an earlier statement loaded. The batch comes out of the temp ceiling: a
-// handoff or export holds two sessions or a session and its image buffers
-// within one evaluation memory account.
-const (
-	sessionBytes = 32 << 20
-	tempBytes    = sessionBytes - deliveryBytes
-)
-
 func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (*session, error) {
 	var err error
 	s := &session{
@@ -123,6 +117,9 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := validLease(ctx, main); err != nil {
 		return nil, err
 	}
+	// The configured SQLite ceilings and one output batch are held for the
+	// whole invocation, so whether rows reach the caller never depends on
+	// what this or an earlier statement loaded.
 	s.release, err = in.Budget.Reserve(ctx, main.RootID, sessionBytes)
 	if err != nil {
 		return nil, err
@@ -197,6 +194,7 @@ func (s *session) closeConnection(ctx context.Context) error {
 		s.module.Close()
 	}
 
+	s.store.releaseTemp()
 	if s.release != nil {
 		s.release()
 	}
@@ -230,7 +228,7 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 			return fail(Recovery, "unsupported workspace journal")
 		}
 	}
-	for name, bytes := range map[string]int{"main": RootBytes, "temp": tempBytes, "howl": 4 << 20} {
+	for name, bytes := range map[string]int{"main": RootBytes, "temp": tempHeadroom, "howl": howlBytes} {
 		var size, limit int
 		if err := s.c.QueryRowContext(ctx, "PRAGMA "+name+".page_size").Scan(&size); err != nil {
 			return err
