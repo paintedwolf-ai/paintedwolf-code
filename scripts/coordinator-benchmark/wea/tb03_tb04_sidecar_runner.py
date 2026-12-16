@@ -1482,7 +1482,7 @@ def _slot_w02_06_binary_nontext(ctx: SlotContext) -> dict[str, Any]:
             ctx.app, ctx.db_path, sid,
             goal="Write binary file blob.bin",
             scope_paths=["."],
-            commands=[r'''python3 -I -S -c 'open("blob.bin", "wb").write(b"\x89PNG\x00\x01\x02\xff")' '''],
+            commands=[r"printf '\x89PNG\x00\x01\x02\xff' > blob.bin"],
         )
         _, prev_res, _ = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": run["result_handle"]})
         prev_content = str(prev_res.get("content") or "")
@@ -1928,7 +1928,7 @@ def _slot_w04_05_opaque_binary_conflict_and_invalid_resolution(ctx: SlotContext)
             goal="Update asset.bin and note.txt",
             scope_paths=["asset.bin", "note.txt"],
             commands=[
-                r'''python3 -I -S -c 'open("asset.bin", "wb").write(b"\x89PNG\x00\x11\x22\xff")' ''',
+                r"printf '\x89PNG\x00\x11\x22\xff' > asset.bin",
                 "cat note.txt",
                 WorkerEdit("note.txt", "n0", "n1"),
             ],
