@@ -2052,7 +2052,7 @@ func TestForcedRefitWithNoticeLikeCanonicalRowIDMatchesOrdinaryControl(t *testin
 	}
 }
 
-// ValidateHistoryContinuity is a test-only helper exercising Decision 002 with
+// ValidateHistoryContinuity is a test-only helper classifying continuity with
 // an explicit compaction repository check (production uses single-transaction
 // ValidateHistoryContinuityFromSnapshot).
 func ValidateHistoryContinuity(

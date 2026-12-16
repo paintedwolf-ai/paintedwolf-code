@@ -15,7 +15,7 @@ import (
 
 // Explicit breakpoints a request may carry. Anthropic and Bedrock Converse
 // allow up to four explicit checkpoints; OpenAI explicit breakpoints allow up
-// to three. Decision 001 omits any top-level request marker that would cover a
+// to three. No top-level request marker is emitted, because it would cover the
 // volatile tail.
 const (
 	AnthropicExplicitBreakpointLimit = 4
@@ -71,9 +71,8 @@ func ProjectPromptCacheForRoute(providerID string, req modelcall.CompletionReque
 	policy = policy.ForModel(req.Model)
 	switch policy.Mode {
 	case providerprofile.PromptCacheExplicitBreakpoints:
-		// Decision 001: place explicit checkpoints only on legal standing and
-		// fitted-history boundaries; never emit a top-level request marker that
-		// would cover a volatile tail.
+		// Explicit checkpoints go only on legal standing and fitted-history
+		// boundaries; a top-level request marker would cover the volatile tail.
 		base := dedupeBreakpoints(promptCacheBreakpoints(req.Messages, policy.Lifetime))
 		proj := PromptCacheProjection{Breakpoints: base, BridgeIndex: -1}
 		if prior, ok := globalPriorBoundaryStore.lookup(priorBoundaryScopeKey(providerID, req, policy), priorBoundaryNow()); ok {

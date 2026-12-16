@@ -253,7 +253,7 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 	t.Run("Bedrock Nova exact-only lookup and minimum token threshold", func(t *testing.T) {
 		verifyBridgeNovaThresholds(t, novaPolicy)
 	})
-	t.Run("PC02-consistent Claude model minimum bounds including Opus 4.5, older Haiku, and unsourced versions", func(t *testing.T) {
+	t.Run("published Claude model minimum bounds including Opus 4.5, older Haiku, and unsourced versions", func(t *testing.T) {
 		verifyBridgeClaudeMinBounds(t)
 	})
 	t.Run("zero cached tokens, standing-only 1h write, or adapter-omitted marker never seed a bridge", func(t *testing.T) {

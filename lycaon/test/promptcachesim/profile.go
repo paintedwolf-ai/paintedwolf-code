@@ -34,8 +34,8 @@ type ResolvedProfile struct {
 	Bounds                 TokenBounds
 	PriceSchedule          PriceSchedule
 	Residency              *ResidencyScenario
-	// AllowTopLevelVolatileTail is false by default (Decision 001): a top-level
-	// marker covering a volatile tail is flagged as a violation.
+	// AllowTopLevelVolatileTail is false by default: a top-level marker covering
+	// a volatile tail is flagged as a violation.
 	AllowTopLevelVolatileTail bool
 }
 

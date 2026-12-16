@@ -85,7 +85,7 @@ const DefaultRefreshHorizon = time.Hour
 // transient memory waiting to transfer into an eligible park lease.
 const DefaultHandoffTTL = 30 * time.Second
 
-// WaitTriggerKind classifies a host wait trigger for Decision 004 eligibility.
+// WaitTriggerKind classifies a host wait trigger for refresh eligibility.
 type WaitTriggerKind string
 
 const (
@@ -93,7 +93,7 @@ const (
 	TriggerLocalProcess     WaitTriggerKind = "local_process"
 	TriggerWorkerCompletion WaitTriggerKind = "worker_completion"
 
-	// Ineligible wait triggers per Decision 004.
+	// Ineligible wait triggers.
 	TriggerGenericTimer      WaitTriggerKind = "generic_timer"
 	TriggerWatch             WaitTriggerKind = "watch"
 	TriggerHTTPPortReadiness WaitTriggerKind = "http_port_readiness"

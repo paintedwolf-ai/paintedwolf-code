@@ -77,7 +77,7 @@ type SimRequest struct {
 }
 
 // SimResult reports disjoint billing bins, exact rational cost, interval
-// attribution, and all provenance metadata required by PC02.
+// attribution, and the provenance metadata that makes each figure traceable.
 type SimResult struct {
 	Namespace           Namespace
 	RouteProfile        string

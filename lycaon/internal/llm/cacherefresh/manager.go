@@ -37,7 +37,7 @@ type parkState struct {
 }
 
 // Manager coordinates transient prefix handoff and bounded proactive
-// prompt-cache refreshes during eligible active host waits (Decision 004).
+// prompt-cache refreshes during eligible active host waits.
 type Manager struct {
 	mu      sync.Mutex
 	clock   Clock

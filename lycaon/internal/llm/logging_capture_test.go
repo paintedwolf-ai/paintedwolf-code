@@ -521,7 +521,7 @@ func TestLLMCaptureRecordsBoundedRouteAndArgDiagnostics(t *testing.T) {
 	}
 }
 
-func pc07DualTTLAnthropicProfile() providerprofile.Profile {
+func dualTTLAnthropicProfile() providerprofile.Profile {
 	prof := providerprofile.Anthropic()
 	prof.PromptCache = providerprofile.PromptCachePolicy{
 		Profile: "anthropic",
@@ -548,7 +548,7 @@ func parsePreparedAnthropicWire(t *testing.T, p *anthropic.Provider, req modelca
 	return parsed
 }
 
-func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
+func TestAnthropicLiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	providerwire.ClearCommittedHistoryBoundaries()
 	t.Cleanup(providerwire.ClearCommittedHistoryBoundaries)
 
@@ -561,7 +561,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		mu.Unlock()
 		w.Header().Set("content-type", "application/json")
 		_, _ = w.Write([]byte(`{
-			"id":"msg_pc07",
+			"id":"msg_live_two_turn",
 			"type":"message",
 			"role":"assistant",
 			"model":"claude-sonnet-4-6",
@@ -572,7 +572,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	anthropicProf := pc07DualTTLAnthropicProfile()
+	anthropicProf := dualTTLAnthropicProfile()
 	p := anthropic.New("anthropic-live", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(anthropicProf.PromptCache)
 	t.Cleanup(p.CloseIdleConnections)
 
@@ -619,7 +619,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	simProf := promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 	probeCounter := promptcachesim.NewFixtureCounter("probe", func(s string) int { return max(1, len(s)/4) })
 
-	verifyPC07PreTurn2Isolation(t, srv.URL, anthropicProf, p, req2, simProf, probeCounter)
+	verifyPreTurn2Isolation(t, srv.URL, anthropicProf, p, req2, simProf, probeCounter)
 	if _, err := captureLLMComplete("anthropic-live", anthropicProf, req2, func() (*modelcall.Completion, error) {
 		return p.Complete(context.Background(), req2)
 	}); err != nil {
@@ -629,7 +629,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		t.Fatalf("replay of req2 after Turn 2 advancement must emit 2 markers, got %d", len(parsedReplay2.Markers))
 	}
 
-	verifyPC07SynctestTTLExpiry(t, anthropicProf, req1, req2, simProf, probeCounter)
+	verifySynctestTTLExpiry(t, anthropicProf, req1, req2, simProf, probeCounter)
 
 	mu.Lock()
 	if len(bodies) < 2 {
@@ -640,17 +640,17 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 	body1, body2 := bodies[0], bodies[1]
 	mu.Unlock()
 
-	parsed1, prof, counter := verifyPC07SimulatedTwoTurnReadWrite(t, anthropicProf, body1, body2)
+	parsed1, prof, counter := verifySimulatedTwoTurnReadWrite(t, anthropicProf, body1, body2)
 
 	t.Run("30 parallel tool calls hit without bridge via collapsed position distance", func(t *testing.T) {
-		verifyPC07ParallelToolsCollapseWithoutBridge(t, anthropicProf, p, req1, standingText, historyText, parsed1, prof, counter)
+		verifyParallelToolsCollapseWithoutBridge(t, anthropicProf, p, req1, standingText, historyText, parsed1, prof, counter)
 	})
 	t.Run("captureLLMStream terminal path seeds boundary on success and skips on error", func(t *testing.T) {
-		verifyPC07StreamBoundarySeeding(t, anthropicProf, req1, req2)
+		verifyStreamBoundarySeeding(t, anthropicProf, req1, req2)
 	})
 }
 
-func verifyPC07PreTurn2Isolation(t *testing.T, srvURL string, anthropicProf providerprofile.Profile, p *anthropic.Provider, req2 modelcall.CompletionRequest, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) {
+func verifyPreTurn2Isolation(t *testing.T, srvURL string, anthropicProf providerprofile.Profile, p *anthropic.Provider, req2 modelcall.CompletionRequest, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) {
 	t.Helper()
 	if parsedSame := parsePreparedAnthropicWire(t, p, req2, simProf, counter); len(parsedSame.Markers) != 3 {
 		t.Fatalf("pre-Turn-2 same-session positive control expected 3 markers (standing+bridge+history), got %d", len(parsedSame.Markers))
@@ -667,7 +667,7 @@ func verifyPC07PreTurn2Isolation(t *testing.T, srvURL string, anthropicProf prov
 	}
 }
 
-func verifyPC07SynctestTTLExpiry(t *testing.T, anthropicProf providerprofile.Profile, req1, req2 modelcall.CompletionRequest, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) {
+func verifySynctestTTLExpiry(t *testing.T, anthropicProf providerprofile.Profile, req1, req2 modelcall.CompletionRequest, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		pExp := anthropic.New("anthropic-synctest-ttl", "https://example.invalid", "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(anthropicProf.PromptCache)
@@ -696,19 +696,19 @@ func verifyPC07SynctestTTLExpiry(t *testing.T, anthropicProf providerprofile.Pro
 	})
 }
 
-func verifyPC07SimulatedTwoTurnReadWrite(t *testing.T, anthropicProf providerprofile.Profile, body1, body2 []byte) (*promptcachesim.ParsedRequest, promptcachesim.ResolvedProfile, promptcachesim.UnitCounter) {
+func verifySimulatedTwoTurnReadWrite(t *testing.T, anthropicProf providerprofile.Profile, body1, body2 []byte) (*promptcachesim.ParsedRequest, promptcachesim.ResolvedProfile, promptcachesim.UnitCounter) {
 	t.Helper()
 	var wire2 map[string]any
 	if err := json.Unmarshal(body2, &wire2); err != nil {
 		t.Fatalf("unmarshal wire2: %v", err)
 	}
 	if _, hasTop := wire2["cache_control"]; hasTop {
-		t.Fatalf("Decision 001 violation: top-level cache_control emitted on Turn 2")
+		t.Fatalf("top-level cache_control emitted on Turn 2 would cover the volatile tail")
 	}
 	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC))
 	sim := promptcachesim.NewSimulator(clk)
 	prof := promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	counter := promptcachesim.NewFixtureCounter("pc07-live", func(s string) int { return max(1, len(s)/4) })
+	counter := promptcachesim.NewFixtureCounter("live-two-turn", func(s string) int { return max(1, len(s)/4) })
 
 	parsed1, err := promptcachesim.ParseAnthropicRequest(body1, prof, counter, promptcachesim.ParseOptions{})
 	if err != nil {
@@ -749,7 +749,7 @@ func verifyPC07SimulatedTwoTurnReadWrite(t *testing.T, anthropicProf providerpro
 	return parsed1, prof, counter
 }
 
-func verifyPC07ParallelToolsCollapseWithoutBridge(t *testing.T, anthropicProf providerprofile.Profile, p *anthropic.Provider, req1 modelcall.CompletionRequest, standingText, historyText string, parsed1 *promptcachesim.ParsedRequest, prof promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) {
+func verifyParallelToolsCollapseWithoutBridge(t *testing.T, anthropicProf providerprofile.Profile, p *anthropic.Provider, req1 modelcall.CompletionRequest, standingText, historyText string, parsed1 *promptcachesim.ParsedRequest, prof promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) {
 	t.Helper()
 	clkP := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 9, 5, 0, 0, time.UTC))
 	simP := promptcachesim.NewSimulator(clkP)
@@ -806,7 +806,7 @@ func verifyPC07ParallelToolsCollapseWithoutBridge(t *testing.T, anthropicProf pr
 	}
 }
 
-func verifyPC07StreamBoundarySeeding(t *testing.T, anthropicProf providerprofile.Profile, req1, req2 modelcall.CompletionRequest) {
+func verifyStreamBoundarySeeding(t *testing.T, anthropicProf providerprofile.Profile, req1, req2 modelcall.CompletionRequest) {
 	t.Helper()
 	reqStream := req1
 	reqStream.Debug.SessionID = "sess-stream-bridge"
@@ -849,17 +849,17 @@ func verifyPC07StreamBoundarySeeding(t *testing.T, anthropicProf providerprofile
 	}
 }
 
-type pc07SimLoopbackCapture struct {
+type simLoopbackCapture struct {
 	mu       sync.Mutex
 	bodies   [][]byte
 	simRes   []*promptcachesim.SimResult
 	parsedRq []*promptcachesim.ParsedRequest
 }
 
-func newPC07SimLoopbackServer(providerID, modelID string, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) (*httptest.Server, *pc07SimLoopbackCapture) {
+func newSimLoopbackServer(providerID, modelID string, simProf promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter) (*httptest.Server, *simLoopbackCapture) {
 	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 11, 0, 0, 0, time.UTC))
 	sim := promptcachesim.NewSimulator(clk)
-	capRec := &pc07SimLoopbackCapture{}
+	capRec := &simLoopbackCapture{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		parsed, err := promptcachesim.ParseAnthropicRequest(body, simProf, counter, promptcachesim.ParseOptions{})
@@ -909,7 +909,7 @@ func newPC07SimLoopbackServer(providerID, modelID string, simProf promptcachesim
 	return srv, capRec
 }
 
-func buildPC07SevenExchangeMessages(standingText, historyText string) []api.Message {
+func buildSevenExchangeMessages(standingText, historyText string) []api.Message {
 	msgs := []api.Message{
 		{ID: "sys", Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
 		{ID: "h-1", Role: api.MessageRoleUser, Content: historyText},
@@ -933,7 +933,7 @@ func buildPC07SevenExchangeMessages(standingText, historyText string) []api.Mess
 	return msgs
 }
 
-func assertPC07SevenExchangeTurn2(t *testing.T, body2 []byte, parsed1, parsed2 *promptcachesim.ParsedRequest, res2 *promptcachesim.SimResult) {
+func assertSevenExchangeTurn2(t *testing.T, body2 []byte, parsed1, parsed2 *promptcachesim.ParsedRequest, res2 *promptcachesim.SimResult) {
 	t.Helper()
 	var wire2 struct {
 		CacheControl any `json:"cache_control"`
@@ -952,7 +952,7 @@ func assertPC07SevenExchangeTurn2(t *testing.T, body2 []byte, parsed1, parsed2 *
 		t.Fatalf("unmarshal wire2: %v", err)
 	}
 	if wire2.CacheControl != nil {
-		t.Fatalf("Decision 001 violation: top-level cache_control emitted on Turn 2")
+		t.Fatalf("top-level cache_control emitted on Turn 2 would cover the volatile tail")
 	}
 	if len(wire2.Messages) == 0 || len(wire2.Messages[0].Content) == 0 || wire2.Messages[0].Content[0].CacheControl == nil || wire2.Messages[0].Content[0].CacheControl.TTL != "5m" {
 		gotTTL := ""
@@ -977,7 +977,7 @@ func assertPC07SevenExchangeTurn2(t *testing.T, body2 []byte, parsed1, parsed2 *
 	}
 }
 
-func TestPC07AnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
+func TestAnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
 	providerwire.ClearCommittedHistoryBoundaries()
 	t.Cleanup(providerwire.ClearCommittedHistoryBoundaries)
 
@@ -985,11 +985,11 @@ func TestPC07AnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
 		providerID = "anthropic-7ex-loopback"
 		modelID    = "claude-sonnet-4-6"
 	)
-	anthropicProf := pc07DualTTLAnthropicProfile()
+	anthropicProf := dualTTLAnthropicProfile()
 	simProf := promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, modelID)
-	counter := promptcachesim.NewFixtureCounter("pc07-7ex", func(s string) int { return max(1, len(s)/4) })
+	counter := promptcachesim.NewFixtureCounter("seven-exchange", func(s string) int { return max(1, len(s)/4) })
 
-	srv, capRec := newPC07SimLoopbackServer(providerID, modelID, simProf, counter)
+	srv, capRec := newSimLoopbackServer(providerID, modelID, simProf, counter)
 	defer srv.Close()
 
 	p := anthropic.New(providerID, srv.URL, "fixture-key", []modelinfo.Entry{{ID: modelID}}).WithPromptCache(anthropicProf.PromptCache)
@@ -1027,7 +1027,7 @@ func TestPC07AnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
 	}
 
 	req2 := req1
-	req2.Messages = buildPC07SevenExchangeMessages(standingText, historyText)
+	req2.Messages = buildSevenExchangeMessages(standingText, historyText)
 	req2.ControlCapture = &modelcall.RequestControlCapture{}
 	if _, err := captureLLMComplete(providerID, anthropicProf, req2, func() (*modelcall.Completion, error) {
 		return p.Complete(context.Background(), req2)
@@ -1043,7 +1043,7 @@ func TestPC07AnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
 	}
 	body2, parsed2, res2 := capRec.bodies[1], capRec.parsedRq[1], capRec.simRes[1]
 	capRec.mu.Unlock()
-	assertPC07SevenExchangeTurn2(t, body2, parsed1, parsed2, res2)
+	assertSevenExchangeTurn2(t, body2, parsed1, parsed2, res2)
 
 	t.Run("disabled policy control emits zero breakpoints", func(t *testing.T) {
 		pDisabled := anthropic.New("anthropic-7ex-disabled", srv.URL, "fixture-key", []modelinfo.Entry{{ID: modelID}})
