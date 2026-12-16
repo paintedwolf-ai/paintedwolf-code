@@ -23,11 +23,18 @@ func setupFSEventsSentinel(rootResolved string) (string, string) {
 		return "", ""
 	}
 	resolved, err := resolveWatchPath(dir)
-	if err != nil || !checkSentinelDevice(rootResolved, resolved, sameFilesystemDevice) {
+	if err != nil || !sentinelSharesVolume(rootResolved, resolved) {
 		_ = os.RemoveAll(dir)
 		return "", ""
 	}
 	return dir, resolved
+}
+
+func sentinelSharesVolume(a, b string) bool {
+	if fn := SentinelDeviceCheckForTest.Load(); fn != nil {
+		return (*fn)(a, b)
+	}
+	return sameFilesystemDevice(a, b)
 }
 
 func sameFilesystemDevice(a, b string) bool {

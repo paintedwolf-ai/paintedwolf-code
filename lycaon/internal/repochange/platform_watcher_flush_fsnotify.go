@@ -57,7 +57,7 @@ func (m *fsnotifyMux) ensureSentinel(w *fsnotifyPlatformWatcher) (string, Settle
 	if w.closed || m.fw == nil {
 		return "", SettleUnsettled
 	}
-	if !checkSentinelDevice(m.sentinelDir, m.sentinelDir, nil) {
+	if deny := SentinelDeviceCheckForTest.Load(); deny != nil && !(*deny)(m.sentinelDir, m.sentinelDir) {
 		return "", SettleUnproven
 	}
 	if m.sentinelDir != "" {

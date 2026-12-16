@@ -10,16 +10,6 @@ import (
 // SentinelDeviceCheckForTest overrides the sentinel same-volume admission check.
 var SentinelDeviceCheckForTest atomic.Pointer[func(a, b string) bool]
 
-func checkSentinelDevice(a, b string, fallback func(a, b string) bool) bool {
-	if fn := SentinelDeviceCheckForTest.Load(); fn != nil {
-		return (*fn)(a, b)
-	}
-	if fallback != nil {
-		return fallback(a, b)
-	}
-	return true
-}
-
 // SettleRootStatus flushes the root's platform watcher barrier, expedites any
 // pending debounced burst, and waits for delivery under one maxWait deadline.
 func SettleRootStatus(ctx context.Context, root string, maxWait time.Duration) SettleStatus {
