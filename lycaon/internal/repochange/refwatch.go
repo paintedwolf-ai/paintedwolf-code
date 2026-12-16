@@ -183,7 +183,7 @@ func (w *refObserver) observe(ctx context.Context, ev fsnotify.Event, register f
 
 func (w *refObserver) seedRefState(repo gitrepo.Repo) {
 	for _, path := range refStateFiles(repo, nil) {
-		w.rememberRefState(path)
+		w.seedUnseenRef(path)
 	}
 }
 
@@ -277,10 +277,15 @@ func refStateFiles(repo gitrepo.Repo, branchDir func(string)) []string {
 	return files
 }
 
-func (w *refObserver) rememberRefState(path string) {
+// A replayed .git create can re-arm an existing watch after a write has
+// reached disk but before its event arrives. Preserve the last observation
+// so the pending event or the next reconciliation can detect the change.
+func (w *refObserver) seedUnseenRef(path string) {
 	state := readRefFileState(path)
 	w.mu.Lock()
-	w.states[path] = state
+	if _, known := w.states[path]; !known {
+		w.states[path] = state
+	}
 	w.mu.Unlock()
 }
 

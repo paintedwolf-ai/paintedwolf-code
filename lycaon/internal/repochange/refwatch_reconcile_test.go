@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/fsnotify/fsnotify"
@@ -106,5 +107,27 @@ func TestRefsAreReconciledAfterADroppedEventWindow(t *testing.T) {
 			t.Fatalf("%s: a head moved in the gap and no HeadMoved was scheduled", gap.name)
 		}
 		testutil.Receive(t, gap.name+": HeadMoved is reported", moved)
+	}
+}
+
+// A recursive stream can deliver a directory creation after the root has
+// already been armed and the next Git operation has reached disk.
+func TestRefWatchReplayedDirectoryPreservesIndexTransition(t *testing.T) {
+	f := newGitWatchFixture(t)
+	var changes atomic.Int32
+	t.Cleanup(RegisterObserver(func(_ context.Context, event Event) {
+		if event.ProjectDir == f.root && event.Kind == IndexChanged {
+			changes.Add(1)
+		}
+	}))
+	index := filepath.Join(f.gitDir, "index")
+	for i, content := range []string{"first", "second", "second"} {
+		testutil.FailErr(t, "write index", os.WriteFile(index, []byte(content), 0o600))
+		f.platform.events <- fsnotify.Event{Name: f.gitDir, Op: fsnotify.Create}
+		f.platform.events <- fsnotify.Event{Name: index, Op: fsnotify.Write}
+		f.settle()
+		if got, want := changes.Load(), int32(min(i+1, 2)); got != want {
+			t.Fatalf("index write %d: got %d notifications, want %d", i+1, got, want)
+		}
 	}
 }
