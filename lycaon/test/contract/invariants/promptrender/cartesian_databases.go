@@ -102,9 +102,18 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 	}
 	if sum.databaseProjections[pk] {
 		sum.DatabaseCells += databaseCellCount()
+		sum.addPython(sum.databasePython[pk])
 		return nil
 	}
 	sum.databaseProjections[pk] = true
+	lessons := databasePython{programs: map[PythonProgram]int{}}
+	defer func() {
+		if sum.databasePython == nil {
+			sum.databasePython = map[databaseProjection]databasePython{}
+		}
+		sum.databasePython[pk] = lessons
+		sum.addPython(lessons)
+	}()
 	// Project only the varying addressing inputs used in the folder sweep.
 	// Each real command recipient must observe both sides of the sibling gate.
 	var addressing [3]string
@@ -185,6 +194,7 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 					inline = inline || example
 					fallback = fallback || want && !example
 					if want {
+						lessons.cells++
 						help, err := prompts.NewGuidanceRenderer(engine).RenderWithReach(ctx, auth.Reach, "enrich/workspace-python", prompts.WorkspacePythonFacts(roots[i].namespace, roots[i].basename))
 						if err != nil {
 							return err
@@ -196,6 +206,17 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 						if strings.TrimSpace(connection) == "" || !strings.Contains(help, connection) || strings.Contains(rendered, connection) != example {
 							return fmt.Errorf("database Python help disagrees with database projection %s axis %d root %d", label, axis, i)
 						}
+						// The cell's taught program is the inline block when shown,
+						// otherwise the one program its help delivers.
+						surface, source := PythonStanding, rendered
+						if !example {
+							surface, source = PythonHelp, help
+						}
+						programs := pythonPrograms(source)
+						if len(programs) != 1 {
+							return fmt.Errorf("database Python %s axis %d root %d taught %d programs", label, axis, i, len(programs))
+						}
+						lessons.programs[PythonProgram{Surface: surface, Code: programs[0], Namespace: roots[i].namespace, Basename: roots[i].basename}]++
 					}
 					expected := prompts.PythonDatabase{}
 					if example {
@@ -217,6 +238,9 @@ func checkDatabaseCartesian(ctx context.Context, engine *prompts.FileTemplateEng
 				ranked := !first && (worked || arm == prompts.DatabaseDirect || arm == prompts.DatabaseWithExample || arm == prompts.DatabaseWithScope)
 				if err := checkDatabasePrograms(rendered, roots, disclose, taught && pk.list && visibleDatabases > 1, query, !first && arm == prompts.DatabaseIndex); err != nil {
 					return fmt.Errorf("database commands %s axis %d arm %s: %w", label, axis, arm, err)
+				}
+				if n := len(pythonPrograms(rendered)); (n == 1) != inline || n > 1 {
+					return fmt.Errorf("database Python %s axis %d arm %s rendered %d programs", label, axis, arm, n)
 				}
 				if strings.Contains(rendered, "sqlite3.connect(") != inline || strings.Contains(rendered, `python(module="portablepython.help", args=["sqlite3"])`) != fallback || (query || strings.Contains(rendered, "`SELECT ")) != ranked {
 					return fmt.Errorf("database disclosure mismatch %s axis %d arm %s %+v", label, axis, arm, route)
@@ -265,4 +289,40 @@ func databaseChangeNotice(ctx context.Context, engine *prompts.FileTemplateEngin
 		}
 	}
 	return checkDatabasePrograms(rendered, roots, disclose, false, false, index && hasOperand)
+}
+
+// PythonProgram is one distinct taught program with the operand facts it
+// must reach. Cells that teach identical programs share one execution.
+type PythonProgram struct {
+	Surface, Code, Namespace, Basename string
+}
+
+const (
+	PythonStanding = "standing"
+	PythonHelp     = "help"
+)
+
+func pythonPrograms(text string) []string {
+	var out []string
+	for _, part := range strings.Split(text, "```python\n")[1:] {
+		if code, _, ok := strings.Cut(part, "```"); ok && strings.Contains(code, "sqlite3.connect(") {
+			out = append(out, code)
+		}
+	}
+	return out
+}
+
+type databasePython struct {
+	cells    int
+	programs map[PythonProgram]int
+}
+
+func (sum *CartesianSummary) addPython(p databasePython) {
+	sum.PythonCells += p.cells
+	for program, n := range p.programs {
+		if sum.PythonPrograms == nil {
+			sum.PythonPrograms = map[PythonProgram]int{}
+		}
+		sum.PythonPrograms[program] += n
+	}
 }
