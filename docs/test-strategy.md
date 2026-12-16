@@ -283,8 +283,10 @@ Each hosted tier proves something the others cannot. Lanes, change areas and
 capacity are declared once in the plan, and
 [`hosted_plan.py`](../scripts/ci_policy/hosted_plan.py) maps changed paths to
 lanes. The plan's `impact` section declares area inputs and qualification tooling.
-Admission lanes declare early checks and their input globs in `admission_checks`,
-and `provisions` declares the setup each selected target needs.
+Admission lanes declare early checks in `admission_checks`: each runs when a
+change matches its input globs or, for a check that names a Go `package`, when
+the change reaches that package through Go's resolved imports. `provisions`
+declares the setup each selected target needs.
 
 - **Ready pull request (`fast`)** judges the change against its base: rules,
   budgets, changed coverage and affected tests. It also runs every `ready_drift`
