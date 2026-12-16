@@ -178,7 +178,7 @@ func reconcileRecoveredWholeSetLease(
 	if strings.TrimSpace(lease.WorkerJobID) != "" || !waitSubscribesAllWorkersIdle(triggers) {
 		return recoveredWholeSetUnchanged, nil
 	}
-	if recoveryLeaseInactive(ctx, loop, lease) || !loop.Cycles.hasWorkerStateSource() {
+	if recoveryLeaseInactive(ctx, loop, lease) {
 		return recoveredWholeSetUnchanged, nil
 	}
 	for attempt := range maxGenerationCommitAttempts {

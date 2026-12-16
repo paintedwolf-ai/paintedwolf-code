@@ -25,7 +25,6 @@ type WaitSubscriptionsDeps struct {
 	ProcessState              func(sessionID, handle string) (known, running bool)
 	ProcessSubject            func(sessionID, handle string) string
 	ScanCycleOpen             func(ctx context.Context, sessionID string) bool
-	WorkerCycleIdle           WorkerCycleIdle
 	WorkerName                func(ctx context.Context, jobID string) string
 	CompletionOwed            func(ctx context.Context, sessionID, jobID string) (bool, error)
 }
@@ -500,22 +499,20 @@ func (l *WaitSubscriptions) resumePendingWait(ctx context.Context, sessionID str
 	return true
 }
 func (l *WaitSubscriptions) CloseCompletedWorkflowWait(ctx context.Context, sessionID string) (bool, error) {
-	if l.Cycles.hasWorkerStateSource() {
-		deps := l.Cycles.loopDeps()
-		if deps.GetSession == nil {
-			return false, fmt.Errorf("session lookup not configured")
-		}
-		sess, err := deps.GetSession(ctx, sessionID)
-		if err != nil {
-			return false, err
-		}
-		if sess == nil {
-			return false, fmt.Errorf("session %q not found", sessionID)
-		}
-		proj, _, err := l.Cycles.WholeSetWait(ctx, sessionID, "")
-		if err != nil || !proj.Known || !proj.Satisfied {
-			return false, err
-		}
+	deps := l.Cycles.loopDeps()
+	if deps.GetSession == nil {
+		return false, fmt.Errorf("session lookup not configured")
+	}
+	sess, err := deps.GetSession(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	if sess == nil {
+		return false, fmt.Errorf("session %q not found", sessionID)
+	}
+	proj, _, err := l.Cycles.WholeSetWait(ctx, sessionID, "")
+	if err != nil || !proj.Known || !proj.Satisfied {
+		return false, err
 	}
 	if l.Facts.sessionHasPendingUserInput(ctx, sessionID) {
 		return false, nil

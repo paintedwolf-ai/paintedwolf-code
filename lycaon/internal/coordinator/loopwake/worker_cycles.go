@@ -13,7 +13,6 @@ import (
 type WorkerCyclesDeps struct {
 	GetSession          func(ctx context.Context, sessionID string) (*api.Session, error)
 	ParentWorkerReading ParentWorkerReading
-	WorkerCycleIdle     WorkerCycleIdle
 }
 type WorkerCycles struct {
 	depsMu        sync.RWMutex
@@ -36,35 +35,16 @@ func (l *WorkerCycles) loopDeps() WorkerCyclesDeps {
 	defer l.depsMu.RUnlock()
 	return l.deps
 }
-func (l *WorkerCycles) hasWorkerStateSource() bool {
-	if l == nil {
-		return false
-	}
-	deps := l.loopDeps()
-	return deps.ParentWorkerReading != nil || deps.WorkerCycleIdle != nil
-}
-func (l *WorkerCycles) hasParentWorkerReading() bool {
-	if l == nil {
-		return false
-	}
-	return l.loopDeps().ParentWorkerReading != nil
-}
 
 // ReadParent returns the parent-scoped worker reading and whether its durable
 // generation is authoritative for transactional checks.
 func (l *WorkerCycles) ReadParent(ctx context.Context, sessionID string) (workeroutcomes.ParentReading, bool, error) {
-	if l == nil {
-		return workeroutcomes.ParentReading{Known: true}, false, nil
-	}
 	deps := l.loopDeps()
-	if deps.ParentWorkerReading == nil {
-		return workeroutcomes.ParentReading{}, false, nil
-	}
-	if deps.GetSession == nil {
+	if deps.ParentWorkerReading == nil || deps.GetSession == nil {
 		unk := &workeroutcomes.ReadUnknownError{
 			Kind:      workeroutcomes.ReadUnknownMissingDependencies,
 			SessionID: sessionID,
-			Detail:    "session lookup not configured",
+			Detail:    "worker reading or session lookup not configured",
 		}
 		return workeroutcomes.ParentReading{Known: false, Unknown: unk}, false, unk
 	}
@@ -91,64 +71,18 @@ func (l *WorkerCycles) ReadParent(ctx context.Context, sessionID string) (worker
 // parent generation tracking, and any typed read error. An error or unknown
 // reading never returns Satisfied=true.
 func (l *WorkerCycles) WholeSetWait(ctx context.Context, sessionID, completingJobID string) (workeroutcomes.WholeSetProjection, bool, error) {
-	if l == nil {
-		return workeroutcomes.WholeSetProjection{Known: true, Satisfied: true}, false, nil
-	}
-	deps := l.loopDeps()
-	if deps.ParentWorkerReading != nil {
-		reading, hasGen, err := l.ReadParent(ctx, sessionID)
-		if err != nil || !reading.Known {
-			unk := unknownReadError(err, reading.Unknown, sessionID, "parent worker reading failed")
-			return workeroutcomes.WholeSetProjection{
-				Known:           false,
-				Unknown:         unk,
-				Generation:      reading.Generation,
-				Satisfied:       false,
-				InterruptReason: workeroutcomes.WaitInterruptUnknown,
-			}, false, unk
-		}
-		return reading.WholeSetWait(completingJobID), hasGen, nil
-	}
-	if deps.WorkerCycleIdle == nil {
-		return workeroutcomes.WholeSetProjection{Known: true, Satisfied: true}, false, nil
-	}
-	if deps.GetSession == nil {
-		unk := &workeroutcomes.ReadUnknownError{
-			Kind:      workeroutcomes.ReadUnknownMissingDependencies,
-			SessionID: sessionID,
-			Detail:    "session lookup not configured",
-		}
+	reading, hasGen, err := l.ReadParent(ctx, sessionID)
+	if err != nil || !reading.Known {
+		unk := unknownReadError(err, reading.Unknown, sessionID, "parent worker reading failed")
 		return workeroutcomes.WholeSetProjection{
 			Known:           false,
 			Unknown:         unk,
+			Generation:      reading.Generation,
 			Satisfied:       false,
 			InterruptReason: workeroutcomes.WaitInterruptUnknown,
 		}, false, unk
 	}
-	sess, err := deps.GetSession(ctx, sessionID)
-	if err != nil {
-		unk := unknownReadError(err, nil, sessionID, "session lookup failed")
-		return workeroutcomes.WholeSetProjection{
-			Known:           false,
-			Unknown:         unk,
-			Satisfied:       false,
-			InterruptReason: workeroutcomes.WaitInterruptUnknown,
-		}, false, unk
-	}
-	if sess == nil {
-		return workeroutcomes.WholeSetProjection{Known: true, Satisfied: true}, false, nil
-	}
-	idle, err := deps.WorkerCycleIdle(ctx, sess, completingJobID)
-	if err != nil {
-		unk := unknownReadError(err, nil, sessionID, "worker cycle read failed")
-		return workeroutcomes.WholeSetProjection{
-			Known:           false,
-			Unknown:         unk,
-			Satisfied:       false,
-			InterruptReason: workeroutcomes.WaitInterruptUnknown,
-		}, false, unk
-	}
-	return workeroutcomes.WholeSetProjection{Known: true, Satisfied: idle}, false, nil
+	return reading.WholeSetWait(completingJobID), hasGen, nil
 }
 
 func unknownReadError(err error, existing *workeroutcomes.ReadUnknownError, sessionID, detail string) *workeroutcomes.ReadUnknownError {

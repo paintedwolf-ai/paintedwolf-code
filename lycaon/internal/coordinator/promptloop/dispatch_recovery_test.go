@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -31,6 +32,11 @@ func taskCallArgs(agentType, goal string) map[string]any {
 // workersLoaded models a chat whose turn ledger already loaded the worker
 // tools, so dispatch tests exercise task on the investigate surface the way a
 // coordinator that predicted or requested delegation would see it.
+// deliveringWorkerReading keeps a worker outcome owed, so the cycle never idles.
+func deliveringWorkerReading(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+	return workeroutcomes.ParentReading{Known: true, PendingDeliveryJobs: []string{"job-owed"}}, nil
+}
+
 func workersLoaded(string) map[string]bool {
 	out := map[string]bool{}
 	for _, name := range []string{"task", "pack_board", "worker_cancel", "answer_decision", "command", "edit", "read"} {
@@ -105,7 +111,7 @@ func TestPartialDispatchRepairsFailedPeerWhileAcceptedWorkerRuns(t *testing.T) {
 		return "queued " + goal, nil
 	}))
 	wakes := loopwake.NewLoopEngine()
-	wakes.SetDeps(loopwake.LoopDeps{GetSession: storage.Sessions.Get, WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) { return false, nil }})
+	wakes.SetDeps(loopwake.LoopDeps{GetSession: storage.Sessions.Get, ParentWorkerReading: deliveringWorkerReading})
 	t.Cleanup(func() { wakes.ForgetSession(context.Background(), sess.ID) })
 	testutil.FailErr(t, "register wait", loopwake.RegisterWaitTool(reg, wakes.Subscriptions, loopwake.WaitToolDeps{WorkerKnown: func(context.Context, string, string) bool { return true }}))
 	backend, ui, repaired := taskCallArgs("implementer", "backend"), taskCallArgs("implementer", "ui"), taskCallArgs("implementer", "ui")
@@ -176,7 +182,7 @@ func TestDispatchContinuesUntilExplicitWait(t *testing.T) {
 			sess, err := storage.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create coordinator", err)
 			wakes := loopwake.NewLoopEngine()
-			wakes.SetDeps(loopwake.LoopDeps{GetSession: storage.Sessions.Get, WorkerCycleIdle: func(context.Context, *api.Session, string) (bool, error) { return false, nil }})
+			wakes.SetDeps(loopwake.LoopDeps{GetSession: storage.Sessions.Get, ParentWorkerReading: deliveringWorkerReading})
 			t.Cleanup(func() { wakes.ForgetSession(context.Background(), sess.ID) })
 			reg := tools.NewDefaultRegistry()
 			for _, name := range []string{"command", "write"} {

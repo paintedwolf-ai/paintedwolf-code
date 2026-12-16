@@ -12,14 +12,13 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestWorkerCompletionAcrossWaitRegistrationResumesOnce(t *testing.T) {
 	for _, boundary := range []string{"before lease", "before sleep", "after sleep"} {
 		t.Run(boundary, func(t *testing.T) {
 			f := newQueuedWaitFixture(t)
-			f.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
+			f.deps.ParentWorkerReading = busyParentReading
 			var resumes atomic.Int32
 			f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 				if delivery.Condition.Kind != "next_worker_done" || delivery.Condition.Outcome != "satisfied" {
@@ -75,7 +74,7 @@ func TestWorkerCompletionAcrossWaitRegistrationResumesOnce(t *testing.T) {
 
 func TestWorkerCompletionObservedDuringDispatchDoesNotStartExtraTurn(t *testing.T) {
 	f := newQueuedWaitFixture(t)
-	f.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
+	f.deps.ParentWorkerReading = busyParentReading
 	f.loop.SetDeps(f.deps)
 	finish := f.loop.Admission.BeginPromptExecution(t.Context(), "session")
 	defer finish()
@@ -92,7 +91,7 @@ func TestWorkerCompletionObservedDuringDispatchDoesNotStartExtraTurn(t *testing.
 
 func TestWorkerWaitDeliveryFollowsHostLaneRelease(t *testing.T) {
 	f := newQueuedWaitFixture(t)
-	f.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, nil }
+	f.deps.ParentWorkerReading = busyParentReading
 	var resumes atomic.Int32
 	f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 		resumes.Add(1)

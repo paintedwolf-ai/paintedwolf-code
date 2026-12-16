@@ -129,7 +129,7 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 }
 
 func recoverOwedWorkerWakesForStore(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store) error {
-	if loop == nil || store == nil || !loop.Cycles.hasParentWorkerReading() {
+	if loop == nil || store == nil {
 		return nil
 	}
 	parents, err := store.ParentSessionsWithWorkerState(ctx)
@@ -195,9 +195,6 @@ func recoverOwedWorkerWakes(ctx context.Context, loop *WaitSubscriptions, sessio
 		if liveBatch.Phase == batch.PhaseClosed {
 			return nil
 		}
-	}
-	if !loop.Cycles.hasParentWorkerReading() {
-		return nil
 	}
 	reading, _, err := loop.Cycles.ReadParent(ctx, sessionID)
 	if err != nil || !reading.Known {

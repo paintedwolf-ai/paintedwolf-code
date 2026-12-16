@@ -1,13 +1,11 @@
 package loopwake
 
 import (
-	"context"
 	"errors"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 	"time"
 )
@@ -64,7 +62,7 @@ func TestCompletedWorkflowPreservesStateOnWorkerLookupFailure(t *testing.T) {
 	rec := newLeaseRecorder()
 	deps := leaseTestDeps(rec)
 	want := errors.New("worker ledger unavailable")
-	deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return false, want }
+	deps.ParentWorkerReading = failingParentReading(func() error { return want })
 	loop.SetDeps(deps)
 	loop.Waits.EnterSleep(t.Context(), "sess", time.Now().Add(time.Hour), "phase held", HostObligationWaitTriggers(false), nil, SleepMoverHost, SleepHoldExplicitWait)
 	ready, err := loop.Subscriptions.CloseCompletedWorkflowWait(t.Context(), "sess")

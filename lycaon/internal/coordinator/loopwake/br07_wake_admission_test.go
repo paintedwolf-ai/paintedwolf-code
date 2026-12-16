@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type br07JobState struct {
@@ -67,16 +66,17 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 		return !ok || st.owed(), nil
 	}
 
-	f.deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, excludingJobID string) (bool, error) {
+	f.deps.ParentWorkerReading = deliveringParentReading(func() []string {
 		mu.Lock()
 		defer mu.Unlock()
+		var owed []string
 		for jobID, running := range inFlight {
-			if running && jobID != excludingJobID {
-				return false, nil
+			if running {
+				owed = append(owed, jobID)
 			}
 		}
-		return true, nil
-	}
+		return owed
+	})
 	f.deps.WorkerName = func(_ context.Context, jobID string) string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -367,16 +367,17 @@ func newBR07PropertyHarness(t *testing.T, reg *anchor.Registry, cov *br07Propert
 		pendingWakesByJob: map[string]bool{},
 		cov:               cov,
 	}
-	h.f.deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, excludingJobID string) (bool, error) {
+	h.f.deps.ParentWorkerReading = deliveringParentReading(func() []string {
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		var owed []string
 		for _, id := range h.jobIDs {
-			if !h.byID[id].finished && id != excludingJobID {
-				return false, nil
+			if !h.byID[id].finished {
+				owed = append(owed, id)
 			}
 		}
-		return true, nil
-	}
+		return owed
+	})
 	h.f.deps.WorkerName = func(_ context.Context, jobID string) string {
 		h.mu.Lock()
 		defer h.mu.Unlock()

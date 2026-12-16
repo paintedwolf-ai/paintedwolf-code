@@ -65,7 +65,9 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 				GetSession:           repos.Sessions.Get,
 				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 				Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-				WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
+				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+					return workeroutcomes.ParentReading{Known: true}, nil
+				},
 			}
 		},
 	})
@@ -210,7 +212,16 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 
 	clock := testutil.NewFakeClock(time.Date(2026, 5, 1, 11, 0, 0, 0, time.UTC))
 	ws := watch.NewStore(database, clock)
-	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps {
+			return loopwake.LoopDeps{
+				GetSession: repos.Sessions.Get,
+				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+					return workeroutcomes.ParentReading{Known: true}, nil
+				},
+			}
+		},
+	})
 	rt.CoordinatorLoop().Waits.Subscriptions.SetWatchStore(ws)
 
 	res := newRuntimeResources()

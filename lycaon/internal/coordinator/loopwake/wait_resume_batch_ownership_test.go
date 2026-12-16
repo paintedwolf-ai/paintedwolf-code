@@ -37,7 +37,7 @@ func newBatchResumeBarrierFixture(t *testing.T) *batchResumeBarrierFixture {
 		releaseCh:         make(chan struct{}),
 	}
 	t.Cleanup(bf.release)
-	bf.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) { return true, nil }
+	bf.deps.ParentWorkerReading = idleParentReading
 	bf.deps.QueueInform = func(_ context.Context, _ string, inform anchor.ID, env anchor.Envelope) {
 		bf.kickMu.Lock()
 		bf.queuedInforms = append(bf.queuedInforms, inform)

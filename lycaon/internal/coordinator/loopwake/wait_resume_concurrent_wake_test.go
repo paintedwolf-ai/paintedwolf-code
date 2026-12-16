@@ -37,9 +37,7 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 		}
 	})
 
-	f.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
-		return true, nil
-	}
+	f.deps.ParentWorkerReading = idleParentReading
 	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason {
 		if settled.Load() {
 			return api.WakeReasonTurnSettled
@@ -136,9 +134,7 @@ func TestWaitResumePostAckPreservesActionableDeferredWake(t *testing.T) {
 		}
 	})
 
-	f.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
-		return true, nil
-	}
+	f.deps.ParentWorkerReading = idleParentReading
 	f.deps.HostWakeActionable = func(context.Context, HostWakeActionableInput) api.WakeReason {
 		return ""
 	}
@@ -219,9 +215,7 @@ func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 	var retryScheduledDuringSecond atomic.Bool
 	var winnerRef atomic.Pointer[waitWinner]
 	retrySucceeded := make(chan struct{})
-	f.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
-		return true, nil
-	}
+	f.deps.ParentWorkerReading = idleParentReading
 	f.deps.RunWaitResume = func(_ context.Context, _ string, delivery WaitDelivery) (*promptresult.Result, error) {
 		if attempts.Add(1) == 1 {
 			return nil, errors.New("transient admission failure")
@@ -318,9 +312,7 @@ func TestWaitResumeStaleWinnerReleasesOwnershipAndRedrains(t *testing.T) {
 			close(releaseResume)
 		}
 	})
-	f.deps.WorkerCycleIdle = func(context.Context, *api.Session, string) (bool, error) {
-		return true, nil
-	}
+	f.deps.ParentWorkerReading = idleParentReading
 	f.deps.RunWaitResume = func(ctx context.Context, _ string, _ WaitDelivery) (*promptresult.Result, error) {
 		close(enteredResume)
 		select {
