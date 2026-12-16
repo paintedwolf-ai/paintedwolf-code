@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
@@ -39,8 +39,6 @@ type credentialWatchState struct {
 	seedFailed        bool
 	debounce          *debouncer
 	watchedInfo       map[string]os.FileInfo
-	// Test-only hook invoked just before releasing watches during unregister.
-	beforeReleaseHook func()
 }
 
 func (s *credentialWatchState) setWatchedInfo(path string, info os.FileInfo) {
@@ -82,9 +80,11 @@ func (s *credentialWatchState) forgetTree(path, prefix string) {
 	}
 }
 
-// maxTrackedCredMissing bounds per-watcher missing-path bookkeeping while
-// preserving exact shortfall counts via credMissingOverflow.
-const maxTrackedCredMissing = 8192
+// maxTrackedCredMissing bounds per-watcher missing-path bookkeeping. No more
+// directories than the watch budget can ever be registered, so naming more
+// missing paths than that would not let coverage recover any sooner; the
+// overflow counters keep the shortfall exact.
+const maxTrackedCredMissing = descriptors.MaxWatchDirectories
 
 // watchStartup tracks whether a bound watcher is still reserving its opening
 // cut or waiting for its opening resync publication to finish.
@@ -116,8 +116,6 @@ func (s *watchStartup) finish() chan struct{} {
 	return ch
 }
 
-var testOnWaitOpeningReservation atomic.Pointer[func(ready <-chan struct{})]
-
 func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) {
 	if w == nil {
 		return
@@ -128,9 +126,6 @@ func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) {
 	w.mu.Unlock()
 	if closed || ready == nil {
 		return
-	}
-	if hook := testOnWaitOpeningReservation.Load(); hook != nil {
-		(*hook)(ready)
 	}
 	select {
 	case <-ready:
@@ -148,16 +143,10 @@ type CredentialWatchCoverage struct {
 	Starting   bool
 	// Ready is non-nil while Starting is true and closes once the watcher
 	// event loop is operational (or the watcher closes).
-	Ready              <-chan struct{}
-	Recursive          bool
-	Watched            int
-	Truncated          int
-	RegistrationFailed bool
-	Complete           bool
-	Faulted            bool
-	Overflowed         bool
-	Overflows          int
-	WatchLimit         bool
+	Ready      <-chan struct{}
+	Complete   bool
+	Faulted    bool
+	Overflowed bool
 	// StableIncomplete is true when coverage is incomplete solely due to a
 	// stable capacity/registration limit on a live, non-faulted stream with no
 	// non-capacity registration failures.
@@ -166,7 +155,6 @@ type CredentialWatchCoverage struct {
 	// root outage, or newly failed live registration).
 	LossEpoch   uint64
 	Incarnation uint64
-	Opened      Epoch
 }
 
 // RegisterCredentialRoot registers a credential consumer on root, binding the
@@ -381,11 +369,7 @@ func (r *watcherRegistry) seedCredentialWatcher(key string, w *worktreeWatcher, 
 		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 			continue
 		}
-		relSlash := filepath.ToSlash(rel)
-		if isGitMetadataPath(relSlash) || privateCredentialWatch(key, relSlash) {
-			continue
-		}
-		if w.scope != nil && w.scope.InControlPlane(relSlash) {
+		if w.credentialExcluded(filepath.ToSlash(rel)) {
 			continue
 		}
 		filtered = append(filtered, WatchDirectory{Path: clean, EntryCount: directory.EntryCount})
@@ -545,7 +529,7 @@ func descendAnchoredParent(rootHandle *os.Root, rootPath, relSlash string) (*os.
 	for idx, seg := range segments {
 		prefix := strings.Join(segments[:idx+1], "/")
 		private, privateErr := IsPrivateCredentialEntry(curRoot, rootPath, prefix)
-		if seg == ".git" || private || privateErr != nil {
+		if layeredfs.IsGitMetadataPath(prefix) || private || privateErr != nil {
 			closeRoots()
 			return nil, "", nil, nil, false
 		}
@@ -621,15 +605,6 @@ func (w *worktreeWatcher) consumersOfLocked(path string) watchConsumers {
 func (w *worktreeWatcher) applyCredentialRegistration(gen uint64, registered bool) {
 	w.cred.lifecycleMu.Lock()
 	defer w.cred.lifecycleMu.Unlock()
-
-	if !registered {
-		w.mu.Lock()
-		hook := w.cred.beforeReleaseHook
-		w.mu.Unlock()
-		if hook != nil {
-			hook()
-		}
-	}
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -728,35 +703,21 @@ func (w *worktreeWatcher) credentialCoverage() CredentialWatchCoverage {
 		failed++
 	}
 	missing := exhausted + failed
-	credWatched := 0
-	for path := range w.watched {
-		owners := w.consumersOfLocked(path)
-		if owners&watchConsumerCredential != 0 || (w.recursive && owners != 0) {
-			credWatched++
-		}
-	}
 	live := healthy && rootWatched && !w.closed && !w.faulted && !w.overflowed && !w.startup.starting && !w.startup.openingPending && w.cred.registered
 	complete := live && missing == 0 && !w.watchLimit
 	stableIncomplete := live && !complete && failed == 0 && (exhausted > 0 || w.watchLimit)
 	return CredentialWatchCoverage{
-		Root:               w.root,
-		Watching:           !w.closed,
-		Registered:         w.cred.registered,
-		Starting:           w.startup.starting,
-		Ready:              w.startup.ready,
-		Recursive:          w.recursive,
-		Watched:            credWatched,
-		Truncated:          missing,
-		RegistrationFailed: failed > 0,
-		Complete:           complete,
-		Faulted:            w.faulted || !healthy,
-		Overflowed:         w.overflowed,
-		Overflows:          w.overflows,
-		WatchLimit:         w.watchLimit,
-		StableIncomplete:   stableIncomplete,
-		LossEpoch:          w.lossEpoch,
-		Incarnation:        w.incarnation,
-		Opened:             w.opened,
+		Root:             w.root,
+		Watching:         !w.closed,
+		Registered:       w.cred.registered,
+		Starting:         w.startup.starting,
+		Ready:            w.startup.ready,
+		Complete:         complete,
+		Faulted:          w.faulted || !healthy,
+		Overflowed:       w.overflowed,
+		StableIncomplete: stableIncomplete,
+		LossEpoch:        w.lossEpoch,
+		Incarnation:      w.incarnation,
 	}
 }
 
@@ -766,51 +727,29 @@ func (w *worktreeWatcher) releaseSubtreeFor(path string, consumer watchConsumers
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	prefix := path + string(os.PathSeparator)
-	for watched, cost := range w.watched {
-		if watched != path && !strings.HasPrefix(watched, prefix) {
-			continue
-		}
-		owners := w.consumersOfLocked(watched) &^ consumer
-		if owners != 0 {
-			if w.watchOwners == nil {
-				w.watchOwners = map[string]watchConsumers{}
-			}
-			w.watchOwners[watched] = owners
-			continue
-		}
-		_ = w.watcher.Remove(watched)
-		delete(w.watched, watched)
-		delete(w.watchOwners, watched)
-		w.cred.deleteWatchedInfo(watched)
-		w.refs.forget(watched)
-		w.spent -= cost
-		w.budget.Give(cost)
-		if watched == w.root {
-			w.rootWatchRemoved = true
-		}
-	}
+	w.releaseLocked(consumer, func(watched string) bool {
+		return watched == path || strings.HasPrefix(watched, prefix)
+	})
 }
 
 func (w *worktreeWatcher) releaseConsumerLocked(consumer watchConsumers) {
+	w.releaseLocked(consumer, func(string) bool { return true })
+}
+
+func (w *worktreeWatcher) releaseLocked(consumer watchConsumers, match func(string) bool) {
 	for watched, cost := range w.watched {
-		owners := w.consumersOfLocked(watched) &^ consumer
-		if owners != 0 {
-			if w.watchOwners == nil {
-				w.watchOwners = map[string]watchConsumers{}
-			}
-			w.watchOwners[watched] = owners
+		if !match(watched) {
 			continue
 		}
-		_ = w.watcher.Remove(watched)
-		delete(w.watched, watched)
-		delete(w.watchOwners, watched)
-		w.cred.deleteWatchedInfo(watched)
-		w.refs.forget(watched)
-		w.spent -= cost
-		w.budget.Give(cost)
-		if watched == w.root {
-			w.rootWatchRemoved = true
+		owners := w.consumersOfLocked(watched) &^ consumer
+		if owners == 0 {
+			w.removeWatchLocked(watched, cost)
+			continue
 		}
+		if w.watchOwners == nil {
+			w.watchOwners = map[string]watchConsumers{}
+		}
+		w.watchOwners[watched] = owners
 	}
 }
 
@@ -818,10 +757,7 @@ func (w *worktreeWatcher) handleCredentialBoundaryEvent(ctx context.Context, ev 
 	if !w.isCredentialRegistered() || w.cred.debounce == nil {
 		return
 	}
-	if isGitMetadataPath(relSlash) || privateCredentialWatch(w.root, relSlash) {
-		return
-	}
-	if w.scope != nil && w.scope.InControlPlane(relSlash) {
+	if w.credentialExcluded(relSlash) {
 		return
 	}
 	info, statErr := os.Lstat(ev.Name)
@@ -856,7 +792,7 @@ func (w *worktreeWatcher) adoptCredentialTree(absDir, relDir string) []WorktreeC
 		cur := queue[0]
 		queue = queue[1:]
 
-		if isGitMetadataPath(cur.rel) || privateCredentialWatch(w.root, cur.rel) || (w.scope != nil && w.scope.InControlPlane(cur.rel)) {
+		if w.credentialExcluded(cur.rel) {
 			continue
 		}
 		dirFile, preRead, outcome := w.openAndAddAnchoredCredentialDir(rootHandle, cur.abs, cur.rel, 0, true)
@@ -886,15 +822,9 @@ func (w *worktreeWatcher) adoptCredentialTree(absDir, relDir string) []WorktreeC
 					break
 				}
 				name := entry.Name()
-				if name == ".git" && entry.IsDir() {
-					continue
-				}
 				childAbs := filepath.Join(cur.abs, name)
 				childRel := cur.rel + "/" + name
-				if privateCredentialWatch(w.root, childRel) {
-					continue
-				}
-				if isGitMetadataPath(childRel) || (w.scope != nil && w.scope.InControlPlane(childRel)) {
+				if w.credentialExcluded(childRel) {
 					continue
 				}
 				changes = append(changes, WorktreeChange{Path: childRel, Kind: WorktreeChangeStructural})
@@ -956,11 +886,9 @@ func firstBoundaryRoot(scope *sourcescope.Scope, rel string) string {
 	return ""
 }
 
-// isGitMetadataPath reports whether rel names or lies inside a .git segment.
-func isGitMetadataPath(rel string) bool {
-	rel = filepath.ToSlash(filepath.Clean(rel))
-	if rel == ".git" || strings.HasPrefix(rel, ".git/") || strings.HasSuffix(rel, "/.git") || strings.Contains(rel, "/.git/") {
-		return true
-	}
-	return false
+// credentialExcluded reports a root-relative path the credential consumer
+// never watches: Git metadata, private credential storage and the host
+// control plane.
+func (w *worktreeWatcher) credentialExcluded(rel string) bool {
+	return layeredfs.IsGitMetadataPath(rel) || privateCredentialWatch(w.root, rel) || (w.scope != nil && w.scope.InControlPlane(rel))
 }

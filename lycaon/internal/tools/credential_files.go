@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 )
@@ -28,13 +29,11 @@ type CredentialFiles interface {
 
 // CredentialWait names the project a caller waits on and the session, when
 // there is one, that is shown the wait.
+// The waiting call's identity comes from its context; Role names the role of
+// a tool call's session, which the context does not carry.
 type CredentialWait struct {
 	ProjectID, SessionID string
-	CallID               string
-	TurnID               string
-	AttemptID            string
-	Role                 string
-	ParentSpanID         string
+	Role                 observability.CallRole
 	ObserveRootWait      func(CredentialRootWait)
 }
 

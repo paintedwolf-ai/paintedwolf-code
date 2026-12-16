@@ -21,10 +21,9 @@ func foldedNormalizedPath(p string) string {
 // match requested targeted paths (and overlapping known paths) in one batch.
 // Full and recursive walks pass a nil cache and retain zero ordinary filenames.
 type targetedSpellingCache struct {
-	requested       map[string]map[string]struct{}
-	resolved        map[string]map[string]struct{}
-	enumerated      map[string]bool
-	retainedEntries int
+	requested  map[string]map[string]struct{}
+	resolved   map[string]map[string]struct{}
+	enumerated map[string]bool
 }
 
 func newTargetedSpellingCache(paths []string, known map[string]bool) *targetedSpellingCache {
@@ -105,10 +104,7 @@ func (c *targetedSpellingCache) invalidate(parentRel string) {
 	if c == nil {
 		return
 	}
-	if prev, ok := c.resolved[parentRel]; ok {
-		c.retainedEntries -= len(prev)
-		delete(c.resolved, parentRel)
-	}
+	delete(c.resolved, parentRel)
 	delete(c.enumerated, parentRel)
 }
 
@@ -154,10 +150,7 @@ func (s credentialScanner) retireUnseenInScope(ctx context.Context, root *creden
 // so uncertain reconciliation blocks readiness rather than silently retiring or
 // leaving stale membership.
 func (s credentialScanner) shouldRetireCaseAlias(ctx context.Context, root *credentialRoot, rootHandle *os.Root, known string, seen, walkedDirs map[string]bool, spellingCache *targetedSpellingCache, stats *credentialStepStats) (bool, error) {
-	if s.onAnchoredHook != nil {
-		s.onAnchoredHook("before_alias_lookup", known)
-	}
-	knownInfo, err := anchoredLstatByComponents(rootHandle, known)
+	knownInfo, err := s.fs.lstat(rootHandle, known)
 	if errors.Is(err, fs.ErrNotExist) {
 		return true, nil
 	}
@@ -173,7 +166,7 @@ func (s credentialScanner) shouldRetireCaseAlias(ctx context.Context, root *cred
 		if seenPath == known || foldedNormalizedPath(seenPath) != normKnown {
 			continue
 		}
-		seenInfo, statErr := anchoredLstatByComponents(rootHandle, seenPath)
+		seenInfo, statErr := s.fs.lstat(rootHandle, seenPath)
 		if errors.Is(statErr, fs.ErrNotExist) {
 			return false, errCredentialIdentityMismatch
 		}
@@ -324,7 +317,7 @@ func (s credentialScanner) listTargetedDirMatches(
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		entries, readErr := dirFile.ReadDir(credentialDirReadBatch)
+		entries, readErr := s.fs.readDir(dirRel, dirFile, credentialDirReadBatch)
 		for _, entry := range entries {
 			name := entry.Name()
 			if cache != nil {
@@ -342,7 +335,6 @@ func (s credentialScanner) listTargetedDirMatches(
 			if cache != nil {
 				cache.resolved[dirRel] = matched
 				cache.enumerated[dirRel] = true
-				cache.retainedEntries += len(matched)
 			}
 			return matched, nil
 		}
@@ -395,7 +387,7 @@ func (s credentialScanner) resolveSegmentByIdentity(
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		entries, readErr := dirFile.ReadDir(credentialDirReadBatch)
+		entries, readErr := s.fs.readDir(dirRel, dirFile, credentialDirReadBatch)
 		for _, entry := range entries {
 			if entry.Type()&os.ModeSymlink != 0 {
 				continue

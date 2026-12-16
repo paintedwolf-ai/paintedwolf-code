@@ -15,16 +15,13 @@ func (p OpeningProvenance) Valid() bool {
 
 // PureOpening returns the event's opening provenance only when the event is a
 // pure watcher opening resync with intact boot, incarnation, and opening-cut
-// provenance. A bare numeric OpenedEpoch without typed Opening provenance
-// never qualifies.
+// provenance. Only a watcher opening attaches provenance, and every merge
+// with other work clears it, so the provenance itself is the decision input.
 func (ev Event) PureOpening() (OpeningProvenance, bool) {
 	if ev.Kind != WorktreeChanged || ev.Source != SourceWatcher || ev.DebounceCollapsed {
 		return OpeningProvenance{}, false
 	}
 	if !ev.Opening.Valid() || ev.EpochBootID == "" || ev.Opening.Epoch.BootID != ev.EpochBootID {
-		return OpeningProvenance{}, false
-	}
-	if ev.ProducerCause != CauseOpeningBind && ev.ProducerCause != CauseCoverageResync {
 		return OpeningProvenance{}, false
 	}
 	if len(ev.Changes) != 1 || ev.Changes[0].Path != "." || ev.Changes[0].Kind != WorktreeChangeResync {

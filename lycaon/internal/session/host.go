@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/cost"
+	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -188,7 +189,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 		}
 		turnCuration.SetModelSources(policy, providers)
 	}
-	m.Coordinator.PolicyIndex = policyindex.New(store.Sessions, m.Workspace)
+	m.Coordinator.PolicyIndex = policyindex.New(store.Sessions, m.Workspace, governance.ListIndex)
 	m.SourceBriefs = sourcebrief.New(store.Transcript, store.Turns, store.Evidence, m.Workspace)
 	m.ViewContexts = viewcontext.New(store.Transcript)
 	m.Limits = sessionlimits.New(cfg, m.Workspace)

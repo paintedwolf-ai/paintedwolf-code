@@ -25,7 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func TestCI03FIFOSubstitutionAtBeforeOpenDoesNotBlockAndRecovers(t *testing.T) {
+func TestCredentialFIFOSubstitutionAtBeforeOpenDoesNotBlockAndRecovers(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
@@ -33,7 +33,6 @@ func TestCI03FIFOSubstitutionAtBeforeOpenDoesNotBlockAndRecovers(t *testing.T) {
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 41}
 	}
-	files.index.transientBackoff = time.Millisecond
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -51,8 +50,8 @@ func TestCI03FIFOSubstitutionAtBeforeOpenDoesNotBlockAndRecovers(t *testing.T) {
 	var swapped atomic.Bool
 	var hookMu sync.Mutex
 	var hookErr error
-	files.index.onAnchoredHook = func(stage, rel string) {
-		if stage == "before_open" && rel == ".env" && swapped.CompareAndSwap(false, true) {
+	walkFSHooks{readFile: func(name string) {
+		if name == ".env" && swapped.CompareAndSwap(false, true) {
 			if err := os.Remove(envPath); err != nil {
 				hookMu.Lock()
 				hookErr = err
@@ -65,7 +64,7 @@ func TestCI03FIFOSubstitutionAtBeforeOpenDoesNotBlockAndRecovers(t *testing.T) {
 				hookMu.Unlock()
 			}
 		}
-	}
+	}}.install(files.index)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -90,7 +89,7 @@ func TestCI03FIFOSubstitutionAtBeforeOpenDoesNotBlockAndRecovers(t *testing.T) {
 	}
 }
 
-func TestCI03NestedDeniedCandidateRetainsFullRelativeProbePath(t *testing.T) {
+func TestCredentialNestedDeniedCandidateRetainsFullRelativeProbePath(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	rootDir := attachCredentialRoot(t, files)
@@ -176,7 +175,7 @@ func TestCI03NestedDeniedCandidateRetainsFullRelativeProbePath(t *testing.T) {
 
 // The harness backstop guards these synchronous calls. There is deliberately
 // no FIFO writer and no elapsed-time assertion.
-func TestCI03DirectoryFIFOSubstitutionAfterLstat(t *testing.T) {
+func TestCredentialDirectoryFIFOSubstitutionAfterLstat(t *testing.T) {
 	base := t.TempDir()
 	path := filepath.Join(base, "child")
 	moved := filepath.Join(base, "original")
@@ -188,17 +187,20 @@ func TestCI03DirectoryFIFOSubstitutionAfterLstat(t *testing.T) {
 	defer func() { _ = parent.Close() }()
 
 	swapped := false
-	opened, _, err := openChildDirForWalk(parent, "child", func(stage, seg string) {
-		if stage != "before_open_directory" || seg != "child" {
+	walkFS := osCredentialWalkFS()
+	openChild := walkFS.openChild
+	walkFS.openChild = func(parent *os.Root, handle *os.File, name string) (*os.Root, *os.File, error) {
+		if name != "child" {
 			t.Fatal("unexpected directory substitution point")
 		}
 		testutil.FailErr(t, "move checked directory", os.Rename(path, moved))
 		testutil.FailErr(t, "replace directory with FIFO", syscall.Mkfifo(path, 0o600))
 		swapped = true
-	})
-	if opened != nil {
-		_ = opened.Close()
+		return openChild(parent, handle, name)
 	}
+	dir, err := credentialScanner{fs: walkFS}.openWalkDirectory(parent, nil, "child")
+	opened := dir.root
+	dir.close()
 	if !swapped || opened != nil || err == nil {
 		t.Fatal("walk accepted a FIFO substituted after directory metadata was captured")
 	}

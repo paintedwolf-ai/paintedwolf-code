@@ -8,33 +8,29 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// AgentsMDPolicyDelivery carries resolved policy messages and active-root layout facts.
+// AgentsMDPolicyDelivery carries resolved policy messages and the active root.
 type AgentsMDPolicyDelivery struct {
-	Messages            []api.Message
-	ActiveRootID        string
-	ActiveRootHasNested bool
+	Messages     []api.Message
+	ActiveRootID string
+}
+
+// agentsMDIndex pins the published index for the turn, so a build that
+// finishes mid-turn cannot shift the standing prefix or overlay placement.
+func (e *turnContextAssembler) agentsMDIndex(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) AgentsMDIndex {
+	if e == nil || sess == nil || turn == nil || e.deps.AgentsMD.Index == nil {
+		return AgentsMDIndex{}
+	}
+	if turn.agentsMDIndex == nil {
+		index := e.deps.AgentsMD.Index(ctx, sess, !turn.projection)
+		turn.agentsMDIndex = &index
+	}
+	return *turn.agentsMDIndex
 }
 
 // agentsMDIndexInject keeps the session index in every standing prompt prefix.
-// When the index is unavailable at turn start, absence is latched for the turn
-// so background index completion never shifts the standing prefix mid-turn.
 func (e *turnContextAssembler) agentsMDIndexInject(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) []api.Message {
-	if e == nil || sess == nil || turn == nil {
-		return nil
-	}
-	if turn.AgentsMDIndexLoaded && !turn.AgentsMDIndexOK {
-		return nil
-	}
-	deps := e.deps
-	if deps.AgentsMD.Index == nil {
-		return nil
-	}
-	block, ok := deps.AgentsMD.Index(ctx, sess)
-	if !turn.AgentsMDIndexLoaded {
-		turn.AgentsMDIndexLoaded = true
-		turn.AgentsMDIndexOK = ok && strings.TrimSpace(block.Content) != ""
-	}
-	if !ok || strings.TrimSpace(block.Content) == "" {
+	block := e.agentsMDIndex(ctx, sess, turn).Message
+	if strings.TrimSpace(block.Content) == "" {
 		return nil
 	}
 	block.ContextPinned = true
@@ -46,13 +42,7 @@ func (e *turnContextAssembler) agentsMDChainInject(ctx context.Context, sess *ap
 	if e == nil || sess == nil || turn == nil || e.deps.AgentsMD.Policies == nil {
 		return AgentsMDPolicyDelivery{}, nil
 	}
-	delivery, err := e.deps.AgentsMD.Policies(ctx, sess, history)
-	if turn.AgentsMDIndexLoaded && !turn.AgentsMDIndexOK {
-		// Keep overlay placement conservative for this assembly if the index
-		// was absent at Index time even when a background build publishes mid-assembly.
-		delivery.ActiveRootHasNested = true
-	}
-	return delivery, err
+	return e.deps.AgentsMD.Policies(ctx, sess, history)
 }
 
 // agentsMDRootInject projects active-root guidance for idle prefix preparation.
@@ -60,16 +50,14 @@ func (e *turnContextAssembler) agentsMDRootInject(ctx context.Context, sess *api
 	if e == nil || sess == nil || turn == nil || e.deps.AgentsMD.RootPolicies == nil {
 		return AgentsMDPolicyDelivery{}
 	}
-	delivery := e.deps.AgentsMD.RootPolicies(ctx, sess)
-	if turn.AgentsMDIndexLoaded && !turn.AgentsMDIndexOK {
-		delivery.ActiveRootHasNested = true
-	}
-	return delivery
+	return e.deps.AgentsMD.RootPolicies(ctx, sess)
 }
 
 // splitPreHistoryAgentsMDPolicies lifts the active root's stable policy blocks
 // before history when doing so preserves jurisdiction and nested/overlay order.
-func splitPreHistoryAgentsMDPolicies(delivery AgentsMDPolicyDelivery) (preHistory, tail []api.Message) {
+// The overlay follows nested policy, so it is lifted only when the index shows
+// the active root has none.
+func splitPreHistoryAgentsMDPolicies(delivery AgentsMDPolicyDelivery, index AgentsMDIndex) (preHistory, tail []api.Message) {
 	activeRootID := delivery.ActiveRootID
 	if activeRootID == "" {
 		return nil, delivery.Messages
@@ -77,7 +65,7 @@ func splitPreHistoryAgentsMDPolicies(delivery AgentsMDPolicyDelivery) (preHistor
 	overlayRel := settingsoverlay.Rel("AGENTS.md")
 	for _, msg := range delivery.Messages {
 		rootID, path, ok := projectPolicyLocation(msg)
-		if ok && rootID == activeRootID && (path == "AGENTS.md" || (path == overlayRel && !delivery.ActiveRootHasNested)) {
+		if ok && rootID == activeRootID && (path == "AGENTS.md" || (path == overlayRel && index.RootOnly)) {
 			preHistory = append(preHistory, msg)
 			continue
 		}

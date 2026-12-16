@@ -5,6 +5,7 @@ package sessions
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -16,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestCI03WalkDirectoryAdmission(t *testing.T) {
+func TestCredentialWalkDirectoryAdmission(t *testing.T) {
 	for _, mode := range []string{"native", "no-lease", "cancel", "replace-before-use"} {
 		t.Run(mode, func(t *testing.T) {
 			files := credentialFilesFixture(t)
@@ -49,19 +50,14 @@ func TestCI03WalkDirectoryAdmission(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			scanner.onAnchoredHook = func(stage, rel string) {
-				if stage != "before_list" || rel != "tree/nested" {
-					return
+			listed := false
+			readDir := scanner.fs.readDir
+			scanner.fs.readDir = func(rel string, dir *os.File, n int) ([]fs.DirEntry, error) {
+				if rel == "tree/nested" && !listed {
+					listed = true
+					listNested(t, mode, cancel, filepath.Join(base, rel))
 				}
-				switch mode {
-				case "cancel":
-					cancel()
-				case "replace-before-use":
-					dir := filepath.Join(base, rel)
-					testutil.FailErr(t, "move listed directory", os.Rename(dir, dir+"-moved"))
-					testutil.FailErr(t, "replace directory", os.Mkdir(dir, 0700))
-					testutil.FailErr(t, "write replacement", os.WriteFile(filepath.Join(dir, ".env"), []byte("TOKEN=replaced-44444\n"), 0600))
-				}
+				return readDir(rel, dir, n)
 			}
 			stats := new(credentialStepStats)
 			err := scanner.refresh(ctx, root, []string{"."}, stats)
@@ -91,7 +87,7 @@ func TestCI03WalkDirectoryAdmission(t *testing.T) {
 	}
 }
 
-func TestCI03WalkChildSubstitution(t *testing.T) {
+func TestCredentialWalkChildSubstitution(t *testing.T) {
 	for _, mode := range []string{"fifo", "symlink", "directory", "leaf"} {
 		t.Run(mode, func(t *testing.T) {
 			base := t.TempDir()
@@ -104,20 +100,13 @@ func TestCI03WalkChildSubstitution(t *testing.T) {
 			parent, _, err := openVerifiedDir(root, nil)
 			testutil.FailErr(t, "open parent", err)
 			defer func() { _ = parent.Close() }()
-			dir, err := openWalkDirectory(root, parent, "leaf", func(_, _ string) {
-				if mode == "leaf" {
-					return
-				}
-				testutil.FailErr(t, "move leaf", os.Rename(path, moved))
-				switch mode {
-				case "fifo":
-					testutil.FailErr(t, "create FIFO without writer", syscall.Mkfifo(path, 0600))
-				case "symlink":
-					testutil.FailErr(t, "link original identity", os.Symlink(moved, path))
-				case "directory":
-					testutil.FailErr(t, "replace directory", os.Mkdir(path, 0700))
-				}
-			})
+			walkFS := osCredentialWalkFS()
+			openChild := walkFS.openChild
+			walkFS.openChild = func(parent *os.Root, handle *os.File, name string) (*os.Root, *os.File, error) {
+				substituteLeaf(t, mode, path, moved)
+				return openChild(parent, handle, name)
+			}
+			dir, err := credentialScanner{fs: walkFS}.openWalkDirectory(root, parent, "leaf")
 			defer dir.close()
 			if mode == "leaf" {
 				testutil.FailErr(t, "open leaf", err)
@@ -130,5 +119,35 @@ func TestCI03WalkChildSubstitution(t *testing.T) {
 				t.Fatal("accepted substituted directory")
 			}
 		})
+	}
+}
+
+// listNested changes tree/nested once its listing is open.
+func listNested(t *testing.T, mode string, cancel context.CancelFunc, dir string) {
+	t.Helper()
+	switch mode {
+	case "cancel":
+		cancel()
+	case "replace-before-use":
+		testutil.FailErr(t, "move listed directory", os.Rename(dir, dir+"-moved"))
+		testutil.FailErr(t, "replace directory", os.Mkdir(dir, 0700))
+		testutil.FailErr(t, "write replacement", os.WriteFile(filepath.Join(dir, ".env"), []byte("TOKEN=replaced-44444\n"), 0600))
+	}
+}
+
+// substituteLeaf replaces the checked leaf directory before it is opened.
+func substituteLeaf(t *testing.T, mode, path, moved string) {
+	t.Helper()
+	if mode == "leaf" {
+		return
+	}
+	testutil.FailErr(t, "move leaf", os.Rename(path, moved))
+	switch mode {
+	case "fifo":
+		testutil.FailErr(t, "create FIFO without writer", syscall.Mkfifo(path, 0600))
+	case "symlink":
+		testutil.FailErr(t, "link original identity", os.Symlink(moved, path))
+	case "directory":
+		testutil.FailErr(t, "replace directory", os.Mkdir(path, 0700))
 	}
 }

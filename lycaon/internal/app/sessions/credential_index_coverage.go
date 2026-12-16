@@ -220,10 +220,7 @@ func (i *credentialIndex) confirmAwaitStructuralProof(root *credentialRoot, preC
 	}
 	rootPath := root.path
 	i.mu.Unlock()
-	verified := verifyStructuralIrrelevant(rootPath, anchor, proof.structuralPaths)
-	if i.onAfterStructuralProbe != nil {
-		i.onAfterStructuralProbe(root.id)
-	}
+	verified := i.walkFS.probe(rootPath, anchor, proof.structuralPaths)
 	postCov = i.sampleCoverage(rootPath)
 	var postInfo fs.FileInfo
 	var statErr error
@@ -334,23 +331,3 @@ func canSuppressOpeningLocked(root *credentialRoot, event repochange.Event, cov 
 	}
 	return opening, true
 }
-
-func (i *credentialIndex) unregisterRoot(root *credentialRoot) {
-	if root == nil {
-		return
-	}
-	i.mu.Lock()
-	unreg := root.unregisterWatch
-	root.unregisterWatch = nil
-	i.mu.Unlock()
-	if unreg != nil {
-		unreg()
-	}
-}
-
-type scanTargetOutcome uint8
-
-const (
-	scanTargetTraverse scanTargetOutcome = iota
-	scanTargetRetireOnly
-)

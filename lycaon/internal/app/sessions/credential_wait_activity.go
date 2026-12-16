@@ -38,22 +38,49 @@ func newCredentialWaitActivity(index *credentialIndex, wait tools.CredentialWait
 }
 
 func stepReasonForActivity(step credentialStep) api.CredentialIndexingStepReason {
-	if step.publication != nil || step.selectedScope == scopePublicationWait || step.producerReason == reasonPublicationWait {
+	switch {
+	case step.publication != nil || step.selectedScope == scopePublicationWait:
 		return api.CredentialIndexingStepReasonPublicationWait
-	}
-	switch step.producerReason {
-	case reasonColdAdmit:
+	case step.producerReason == reasonColdAdmit:
 		return api.CredentialIndexingStepReasonColdAdmit
-	case reasonCoverageExpired, reasonEpochGap, reasonResync, string(repochange.CauseWatcherResync), string(repochange.CauseDebounceCollapse):
+	case step.producerReason.repairsCoverage() || step.coverageCause.repairsCoverage():
 		return api.CredentialIndexingStepReasonCoverageRepair
-	}
-	if step.coverageCause == "root_identity_lost" || step.coverageCause == "transient_repair" || step.coverageCause == "expired" {
-		return api.CredentialIndexingStepReasonCoverageRepair
-	}
-	if step.full || step.selectedScope == scopeWholeWalk {
+	case step.full || step.selectedScope == scopeWholeWalk:
 		return api.CredentialIndexingStepReasonFullRefresh
+	default:
+		return api.CredentialIndexingStepReasonDeltaRefresh
 	}
-	return api.CredentialIndexingStepReasonDeltaRefresh
+}
+
+// repairsCoverage reports whether the producer only exists because coverage
+// was lost, expired or could not be proven.
+func (r credentialProducerReason) repairsCoverage() bool {
+	switch r {
+	case reasonCoverageExpired, reasonEpochGap, reasonResync,
+		credentialProducerReason(repochange.CauseWatcherResync), credentialProducerReason(repochange.CauseDebounceCollapse):
+		return true
+	case reasonNone, reasonColdAdmit, reasonFullRequested, reasonEpochMismatch, reasonWatcherEvent, reasonMutationEvent,
+		reasonGitHostEvent, reasonTTLEvent, reasonIndexOnly, reasonHeadMoved, reasonPublicationWait, reasonPendingOverflow,
+		reasonUnknown, credentialProducerReason(repochange.CauseOpeningBind),
+		credentialProducerReason(repochange.CauseCoverageResync), credentialProducerReason(repochange.CauseMutationResync),
+		credentialProducerReason(repochange.CauseWatcherOverflow), credentialProducerReason(repochange.CauseWatcherDrop),
+		credentialProducerReason(repochange.CauseMixed):
+		return false
+	}
+	panic("unclassified credential producer reason " + string(r))
+}
+
+// repairsCoverage reports whether the cause is a repair of lost or expired
+// coverage rather than ordinary change.
+func (c credentialStepCause) repairsCoverage() bool {
+	switch c {
+	case causeExpired, causeTransientRepair, causeRootIdentityLost:
+		return true
+	case causeNone, causeCold, causeGap, causeOverflow, causeResync, causeFullRequested, causeDeliberateRetry, causeProbeRecovered, causeCredentialDelta,
+		causeWorktreeDelta, causeIndexOnly, causeHeadCovered, causeOpeningSuppressed, causeIrrelevantContent, causePublicationWait:
+		return false
+	}
+	panic("unclassified credential step cause " + string(c))
 }
 
 // show opens the lease, or refreshes it when the counts or step changed. The

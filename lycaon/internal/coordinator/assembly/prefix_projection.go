@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -54,11 +53,10 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	if deps.Prompts == nil {
 		return nil, nil
 	}
-	ctx = agentpolicy.WithReadOnlyProjection(ctx)
 	cache := &SessionPromptCache{}
 	prompt, contextAssembler := newAssemblyDomains(deps, cache)
 	prompt.seedState(frame.SessionState)
-	turn := &TurnAssemblyScratch{}
+	turn := &TurnAssemblyScratch{projection: true}
 	coordinator := surface.IsCoordinatorSession(sess) && !sess.IsWorkerChild()
 	if coordinator {
 		profile, _ := prompt.coordinatorProfile(ctx, sess, frame, history, turn)
@@ -73,7 +71,7 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	out := []api.Message{{Role: api.MessageRoleSystem, Content: rendered, ContextPinned: true}}
 	out, standing := contextAssembler.appendPreHistorySystemInjects(ctx, sess, turn, out, 0)
 	rootDelivery := contextAssembler.agentsMDRootInject(ctx, sess, turn)
-	preHistoryPolicies, _ := splitPreHistoryAgentsMDPolicies(rootDelivery)
+	preHistoryPolicies, _ := splitPreHistoryAgentsMDPolicies(rootDelivery, contextAssembler.agentsMDIndex(ctx, sess, turn))
 	out = append(out, preHistoryPolicies...)
 	messages := api.FilterProviderPromptHistory(history)
 	if deps.EnrichHistory != nil {

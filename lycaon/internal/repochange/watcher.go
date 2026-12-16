@@ -240,17 +240,23 @@ func (w *worktreeWatcher) forgetRemovedTree(path string) {
 		if watched != path && !strings.HasPrefix(watched, prefix) {
 			continue
 		}
-		_ = w.watcher.Remove(watched)
-		delete(w.watched, watched)
-		delete(w.watchOwners, watched)
-		w.refs.forget(watched)
-		w.spent -= cost
-		w.budget.Give(cost)
-		if watched == w.root {
-			w.rootWatchRemoved = true
-		}
+		w.removeWatchLocked(watched, cost)
 	}
 	w.cred.forgetTree(path, prefix)
+}
+
+// removeWatchLocked drops one physical watch and returns its descriptor cost.
+func (w *worktreeWatcher) removeWatchLocked(watched string, cost int) {
+	_ = w.watcher.Remove(watched)
+	delete(w.watched, watched)
+	delete(w.watchOwners, watched)
+	w.cred.deleteWatchedInfo(watched)
+	w.refs.forget(watched)
+	w.spent -= cost
+	w.budget.Give(cost)
+	if watched == w.root {
+		w.rootWatchRemoved = true
+	}
 }
 
 // Zero truncation clears the shortfall and re-arms its warning.
@@ -629,7 +635,7 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 			w.debounce.NotifyWorktreeChanges(ctx, w.root, changes, SourceWatcher)
 			return
 		}
-		if w.scope.BoundaryDir(relSlash) != "" && w.isCredentialRegistered() && !isGitMetadataPath(relSlash) && !privateCredentialWatch(w.root, relSlash) && !w.scope.InControlPlane(relSlash) && !w.isWatchedBy(ev.Name, watchConsumerCredential) {
+		if w.scope.BoundaryDir(relSlash) != "" && w.isCredentialRegistered() && !w.credentialExcluded(relSlash) && !w.isWatchedBy(ev.Name, watchConsumerCredential) {
 			credChanges := w.adoptCredentialTree(ev.Name, relSlash)
 			if len(credChanges) > 0 && credChanges[0].Path == "." && credChanges[0].Kind == WorktreeChangeResync && w.cred.debounce != nil {
 				w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, credChanges, SourceWatcher)

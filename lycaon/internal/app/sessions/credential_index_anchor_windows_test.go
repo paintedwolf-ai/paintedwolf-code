@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestCI03WindowsPinnedRootAnchorAllowsRenameAndDetectsReplacement(t *testing.T) {
+func TestCredentialWindowsPinnedRootAnchorAllowsRenameAndDetectsReplacement(t *testing.T) {
 	parent := t.TempDir()
 	rootDir := filepath.Join(parent, "attached-root")
 	movedDir := filepath.Join(parent, "moved-root")

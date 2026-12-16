@@ -28,7 +28,7 @@ func TestEnsureAgentsMDStateCollapsesConcurrentWarmsForSharedState(t *testing.T)
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	built := []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}}
-	m.listIndex = func(root string) ([]governance.ResolvedAgentsMD, error) {
+	m.listIndex = func(_ context.Context, root string) ([]governance.ResolvedAgentsMD, error) {
 		if root != workspacePath {
 			t.Errorf("listIndex called with root %q, want %q", root, workspacePath)
 		}
@@ -68,8 +68,17 @@ func TestEnsureAgentsMDStateCollapsesConcurrentWarmsForSharedState(t *testing.T)
 func TestEnsureStateAtomicOwnerWaiterJoinAndCancellation(t *testing.T) {
 	var logBuf bytes.Buffer
 	var logMu sync.Mutex
+	keepJoined := make(chan struct{})
+	cancelJoined := make(chan struct{})
+	// Waiters are known to have joined once their wait span is entered.
+	joined := &waitEnteredHandler{
+		Handler: observability.NewRedactingHandler(slog.NewJSONHandler(&lockedLogWriter{mu: &logMu, buf: &logBuf}, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		signals: map[string]chan struct{}{"call-pol-waiter-keep": keepJoined, "call-pol-waiter-cancel": cancelJoined},
+		closed:  map[string]bool{},
+		mu:      &sync.Mutex{},
+	}
 	prev := slog.Default()
-	slog.SetDefault(slog.New(observability.NewRedactingHandler(slog.NewJSONHandler(&lockedLogWriter{mu: &logMu, buf: &logBuf}, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+	slog.SetDefault(slog.New(joined))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
 	const sid = "sess-policy-join"
@@ -81,7 +90,7 @@ func TestEnsureStateAtomicOwnerWaiterJoinAndCancellation(t *testing.T) {
 	releaseOnce := sync.OnceFunc(func() { close(release) })
 	defer releaseOnce()
 	var calls atomic.Int32
-	m.SetListIndex(func(string) ([]governance.ResolvedAgentsMD, error) {
+	m.listIndex = func(context.Context, string) ([]governance.ResolvedAgentsMD, error) {
 		n := calls.Add(1)
 		if n == 1 {
 			close(entered)
@@ -89,21 +98,6 @@ func TestEnsureStateAtomicOwnerWaiterJoinAndCancellation(t *testing.T) {
 			return nil, errors.New("transient index error")
 		}
 		return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}}, nil
-	})
-
-	keepJoined := make(chan struct{})
-	cancelJoined := make(chan struct{})
-	var keepOnce, cancelOnce sync.Once
-	m.onWait = func(callID, waitMode string) {
-		if waitMode != "waiter" {
-			return
-		}
-		if callID == "call-pol-waiter-keep" {
-			keepOnce.Do(func() { close(keepJoined) })
-		}
-		if callID == "call-pol-waiter-cancel" {
-			cancelOnce.Do(func() { close(cancelJoined) })
-		}
 	}
 
 	ownerCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
@@ -187,6 +181,40 @@ func TestEnsureStateAtomicOwnerWaiterJoinAndCancellation(t *testing.T) {
 	}
 }
 
+// waitEnteredHandler signals when a named call enters a policy index wait as
+// a waiter on another call's build.
+type waitEnteredHandler struct {
+	slog.Handler
+	mu      *sync.Mutex
+	signals map[string]chan struct{}
+	closed  map[string]bool
+}
+
+func (h *waitEnteredHandler) Handle(ctx context.Context, rec slog.Record) error {
+	attrs := map[string]string{}
+	rec.Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.String()
+		return true
+	})
+	if attrs["phase"] == observability.PhasePolicyIndexWait.String() && attrs["state"] == string(observability.PhaseStateEntered) && attrs["wait_mode"] == "waiter" {
+		h.mu.Lock()
+		if ch := h.signals[attrs["call_id"]]; ch != nil && !h.closed[attrs["call_id"]] {
+			h.closed[attrs["call_id"]] = true
+			close(ch)
+		}
+		h.mu.Unlock()
+	}
+	return h.Handler.Handle(ctx, rec)
+}
+
+func (h *waitEnteredHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &waitEnteredHandler{Handler: h.Handler.WithAttrs(attrs), mu: h.mu, signals: h.signals, closed: h.closed}
+}
+
+func (h *waitEnteredHandler) WithGroup(name string) slog.Handler {
+	return &waitEnteredHandler{Handler: h.Handler.WithGroup(name), mu: h.mu, signals: h.signals, closed: h.closed}
+}
+
 type lockedLogWriter struct {
 	mu  *sync.Mutex
 	buf *bytes.Buffer
@@ -220,7 +248,7 @@ func TestAgentsMDSessionStateSnapshotSetConcurrentSafe(t *testing.T) {
 func TestAgentsMDIndexCachesEmptyResultAndRetriesFailure(t *testing.T) {
 	m := &Service{}
 	calls := 0
-	m.listIndex = func(string) ([]governance.ResolvedAgentsMD, error) {
+	m.listIndex = func(context.Context, string) ([]governance.ResolvedAgentsMD, error) {
 		calls++
 		if calls == 1 {
 			return nil, errors.New("walk unavailable")

@@ -59,11 +59,11 @@ func (e *CoverageDenied) Message(label, consequence string) string {
 }
 
 const (
-	CoverageReasonPermissionDenied = "permission_denied"
-	CoverageReasonOversizedFile    = "oversized_file"
-	CoverageReasonCoverageLost     = "coverage_lost"
-	CoverageReasonCoverageUnavail  = "coverage_unavailable"
-	CoverageReasonStorageFailed    = "storage_failed"
+	CoverageReasonPermissionDenied    = "permission_denied"
+	CoverageReasonOversizedFile       = "oversized_file"
+	CoverageReasonCoverageLost        = "coverage_lost"
+	CoverageReasonCoverageUnavailable = "coverage_unavailable"
+	CoverageReasonStorageFailed       = "storage_failed"
 )
 
 var (
@@ -83,12 +83,4 @@ type CoverageIssue struct {
 
 func (e *CoverageIssue) Error() string { return e.Message }
 
-func (e *CoverageIssue) Unwrap() error {
-	if e.Cause != nil {
-		return e.Cause
-	}
-	if e.Reason == "" || e.Reason == CoverageReasonPermissionDenied {
-		return fs.ErrPermission
-	}
-	return nil
-}
+func (e *CoverageIssue) Unwrap() error { return e.Cause }

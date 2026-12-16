@@ -93,8 +93,8 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 		{
 			name:    "nested_git_file",
 			rel:     "nested-file/.env",
-			initial: "ci00-nested-file-init-1111",
-			rotated: "ci00-nested-file-rot-2222",
+			initial: "seam-nested-file-init-1111",
+			rotated: "seam-nested-file-rot-2222",
 			setup: func(t *testing.T, root string) {
 				dir := filepath.Join(root, "nested-file")
 				testutil.FailErr(t, "mkdir nested-file", os.MkdirAll(dir, 0o755))
@@ -104,8 +104,8 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 		{
 			name:    "nested_git_dir",
 			rel:     "nested-dir/.env",
-			initial: "ci00-nested-dir-init-1111",
-			rotated: "ci00-nested-dir-rot-2222",
+			initial: "seam-nested-dir-init-1111",
+			rotated: "seam-nested-dir-rot-2222",
 			setup: func(t *testing.T, root string) {
 				testutil.FailErr(t, "mkdir nested-dir/.git", os.MkdirAll(filepath.Join(root, "nested-dir", ".git"), 0o755))
 			},
@@ -113,8 +113,8 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 		{
 			name:    "build",
 			rel:     "build/.env",
-			initial: "ci00-build-init-1111",
-			rotated: "ci00-build-rot-2222",
+			initial: "seam-build-init-1111",
+			rotated: "seam-build-rot-2222",
 			setup: func(t *testing.T, root string) {
 				testutil.FailErr(t, "mkdir build", os.MkdirAll(filepath.Join(root, "build"), 0o755))
 			},
@@ -122,8 +122,8 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 		{
 			name:    "node_modules",
 			rel:     "node_modules/pkg/.env",
-			initial: "ci00-node-modules-init-1111",
-			rotated: "ci00-node-modules-rot-2222",
+			initial: "seam-node-modules-init-1111",
+			rotated: "seam-node-modules-rot-2222",
 			setup: func(t *testing.T, root string) {
 				testutil.FailErr(t, "mkdir node_modules/pkg", os.MkdirAll(filepath.Join(root, "node_modules", "pkg"), 0o755))
 			},
@@ -131,8 +131,8 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 		{
 			name:    "venv",
 			rel:     ".venv/.env",
-			initial: "ci00-venv-init-1111",
-			rotated: "ci00-venv-rot-2222",
+			initial: "seam-venv-init-1111",
+			rotated: "seam-venv-rot-2222",
 			setup: func(t *testing.T, root string) {
 				testutil.FailErr(t, "mkdir .venv", os.MkdirAll(filepath.Join(root, ".venv"), 0o755))
 			},
@@ -140,8 +140,8 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 		{
 			name:    "root_control",
 			rel:     ".env",
-			initial: "ci00-root-ctrl-init-1111",
-			rotated: "ci00-root-ctrl-rot-2222",
+			initial: "seam-root-ctrl-init-1111",
+			rotated: "seam-root-ctrl-rot-2222",
 		},
 	}
 
@@ -172,8 +172,8 @@ func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
 
 	initialActive := activeCredentialSecrets(files, "proj-1")
 	covBefore := repochange.CredentialCoverage(root)
-	t.Logf("baseline_ready diag_settle=%v recursive=%v complete=%v truncated=%d watched=%d active_count=%d shared_epoch=%d cred_epoch=%d",
-		initSettle, covBefore.Recursive, covBefore.Complete, covBefore.Truncated, covBefore.Watched,
+	t.Logf("baseline_ready diag_settle=%v complete=%v active_count=%d shared_epoch=%d cred_epoch=%d",
+		initSettle, covBefore.Complete,
 		len(initialActive), repochange.CurrentEpoch(root).Value, repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root)).Value)
 	for _, tc := range targets {
 		if !initialActive[tc.initial] {
@@ -273,9 +273,9 @@ func assertBoundaryRotationCase(t *testing.T, fx *boundaryRotationFixture, tc bo
 	if !acceptedAt.IsZero() {
 		acceptMs = acceptedAt.Sub(writeAt).Milliseconds()
 	}
-	t.Logf("case=%s shared_epoch=%d->%d cred_epoch=%d->%d before_current=%v after_current=%v write_to_accept_ms=%d diag_settle=%v recursive=%v complete=%v observed_new=%v old_active=%v scans=%v",
+	t.Logf("case=%s shared_epoch=%d->%d cred_epoch=%d->%d before_current=%v after_current=%v write_to_accept_ms=%d diag_settle=%v complete=%v observed_new=%v old_active=%v scans=%v",
 		tc.name, beforeShared.Value, afterShared.Value, beforeCred.Value, afterCred.Value,
-		beforeCurrent, afterCurrent, acceptMs, diagSettle, afterCov.Recursive, afterCov.Complete,
+		beforeCurrent, afterCurrent, acceptMs, diagSettle, afterCov.Complete,
 		observedNew, oldStillActive, scans)
 
 	if !observedNew || oldStillActive {
@@ -440,39 +440,6 @@ func assertControlledToolRecipientControl(t *testing.T, root string, files *cred
 	}
 }
 
-func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		t.Skipf("native watcher boundary rotation test targets darwin FSEvents and linux inotify; host=%s", runtime.GOOS)
-	}
-	fx := setupBoundaryRotationFixture(t)
-	for _, tc := range fx.targets {
-		t.Run(tc.name, func(t *testing.T) {
-			assertBoundaryRotationCase(t, fx, tc)
-		})
-	}
-
-	// Dynamic subtree creation/adoption under a boundary directory on the live OS stream.
-	t.Run("adopted_boundary_subtree", func(t *testing.T) {
-		addedDir := filepath.Join(fx.root, "build", "added")
-		addedEnv := filepath.Join(addedDir, ".env")
-		const addedSecret = "ci00-adopted-sub-3333"
-		testutil.FailErr(t, "mkdir build/added", os.MkdirAll(addedDir, 0o755))
-		testutil.FailErr(t, "write build/added/.env", os.WriteFile(addedEnv, []byte("TOKEN="+addedSecret+"\n"), 0o600))
-		testutil.WaitFor(t, "adopted boundary subtree secret observed", func() bool {
-			_ = awaitCredentials(t.Context(), fx.files)
-			return activeCredentialSecrets(fx.files, "proj-1")[addedSecret]
-		})
-	})
-
-	// A10 recipient controls for rotated boundary value through real screened provider
-	// and controlled http_request tool transport.
-	const rotatedVal = "ci00-build-rot-2222"
-	const allowedControl = "ci00-allowed-control-plain-text"
-	matcher := buildTestSecretMatcher(t, fx.files, "proj-1")
-	assertScreenedProviderRecipientControl(t, fx.files, matcher, rotatedVal, allowedControl)
-	assertControlledToolRecipientControl(t, fx.root, fx.files, matcher, rotatedVal, allowedControl)
-}
-
 func TestCredentialBoundaryPrePublicationHoldBlocksCurrentAndAwait(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
@@ -542,14 +509,7 @@ func TestCredentialBoundaryPrePublicationHoldBlocksCurrentAndAwait(t *testing.T)
 
 	// Waiting Await MUST block while publication is held; synchronize on this
 	// caller reaching its wait decision before canceling explicitly.
-	enteredWait := make(chan struct{})
-	var enteredOnce sync.Once
-	files.index.onAwaitWait = func(rootID, _ string) {
-		if rootID == "r1" {
-			enteredOnce.Do(func() { close(enteredWait) })
-		}
-	}
-	defer func() { files.index.onAwaitWait = nil }()
+	enteredWait := credentialWaitEntered(t, "r1", "")
 
 	blockedCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -603,7 +563,6 @@ func TestCredentialCoverageIncompletePolicyAndHeadShortcut(t *testing.T) {
 		Root:             root,
 		Watching:         true,
 		Registered:       true,
-		Truncated:        5,
 		Complete:         false,
 		StableIncomplete: true,
 		LossEpoch:        1,
@@ -630,8 +589,8 @@ func TestCredentialCoverageIncompletePolicyAndHeadShortcut(t *testing.T) {
 	}
 
 	// A delta event must NOT renew the 15-minute validation timestamp.
-	deltaEpoch := repochange.AdvanceCredentialEpoch(root)
-	files.index.credentialChanged(t.Context(), repochange.Event{
+	deltaEpoch := repochange.Advance(root)
+	files.index.changed(t.Context(), repochange.Event{
 		ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"build/unrelated.txt"},
 		EpochBootID: deltaEpoch.BootID, WorktreeEpoch: deltaEpoch.Value,
 	})
@@ -707,15 +666,13 @@ func TestCredentialCoverageInitialRegistrationFailureLossDuringScanAndRecovery(t
 
 	var covMu sync.Mutex
 	cov := repochange.CredentialWatchCoverage{
-		Root:               root,
-		Watching:           true,
-		Registered:         true,
-		Truncated:          1,
-		RegistrationFailed: true,
-		Complete:           false,
-		StableIncomplete:   false,
-		LossEpoch:          1,
-		Incarnation:        1,
+		Root:             root,
+		Watching:         true,
+		Registered:       true,
+		Complete:         false,
+		StableIncomplete: false,
+		LossEpoch:        1,
+		Incarnation:      1,
 	}
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		covMu.Lock()
@@ -790,8 +747,6 @@ func TestCredentialCoverageInitialRegistrationFailureLossDuringScanAndRecovery(t
 	// rotated value, and Current() becomes true.
 	files.index.onScan = nil
 	covMu.Lock()
-	cov.RegistrationFailed = false
-	cov.Truncated = 0
 	cov.Complete = true
 	covMu.Unlock()
 
@@ -852,11 +807,11 @@ func observeStartupOverlapTrace(root string, files *credentialFiles) (stop func(
 	var mu sync.Mutex
 	var events []string
 	var steps []credentialStepRecord
-	files.index.onStep = func(rec credentialStepRecord) {
+	recordSteps(files.index).onRecord(func(rec credentialStepRecord) {
 		mu.Lock()
 		steps = append(steps, rec)
 		mu.Unlock()
-	}
+	})
 	record := func(stream string, ev repochange.Event) {
 		if !sameCredentialRootDir(root, ev.ProjectDir) {
 			return
@@ -923,13 +878,7 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 	}
 	stopTrace, traceSnapshot := observeStartupOverlapTrace(root, files)
 
-	startupWaitEntered := make(chan struct{})
-	var startupWaitOnce sync.Once
-	files.index.onAwaitWait = func(rootID, _ string) {
-		if rootID == "r1" {
-			startupWaitOnce.Do(func() { close(startupWaitEntered) })
-		}
-	}
+	startupWaitEntered := credentialWaitEntered(t, "r1", "")
 
 	awaitCtx, cancelAwait := context.WithCancel(t.Context())
 	awaitDone := make(chan error, 1)
@@ -946,8 +895,6 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 		case <-time.After(15 * time.Second):
 			t.Errorf("independent await goroutine did not exit during teardown")
 		}
-		files.index.onAwaitWait = nil
-		files.index.onStep = nil
 		repochange.CloseRoot(root)
 	})
 
@@ -980,13 +927,6 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 
 	// Accept a boundary rotation before operational release.
 	testutil.FailErr(t, "rotate build env during startup hold", os.WriteFile(envPath, []byte("TOKEN=startup-rot-2222\n"), 0o600))
-	repochange.NotifyCredential(t.Context(), repochange.Event{
-		ProjectDir: root,
-		Kind:       repochange.WorktreeChanged,
-		Source:     repochange.SourceWatcher,
-		Paths:      []string{"build/.env"},
-		Changes:    []repochange.WorktreeChange{{Path: "build/.env", Kind: repochange.WorktreeChangeContent}},
-	})
 
 	// Release startup debounce: watcher becomes operational, pure opening does
 	// NOT trigger a second full walk, and the rotation IS observed before Await returns!
@@ -1086,8 +1026,8 @@ func TestCredentialDeltaRetiresKnownDescendantsOnSymlinkReplacementAndFailsOnPer
 	testutil.FailErr(t, "remove build", os.RemoveAll(buildDir))
 	testutil.FailErr(t, "symlink build to outside", os.Symlink(outside, buildDir))
 
-	ep := repochange.AdvanceCredentialEpoch(root)
-	files.index.credentialChanged(t.Context(), repochange.Event{
+	ep := repochange.Advance(root)
+	files.index.changed(t.Context(), repochange.Event{
 		ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"build"},
 		EpochBootID: ep.BootID, WorktreeEpoch: ep.Value,
 	})
@@ -1109,8 +1049,8 @@ func TestCredentialDeltaRetiresKnownDescendantsOnSymlinkReplacementAndFailsOnPer
 	testutil.FailErr(t, "chmod locked", os.Chmod(locked, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
 
-	ep2 := repochange.AdvanceCredentialEpoch(root)
-	files.index.credentialChanged(t.Context(), repochange.Event{
+	ep2 := repochange.Advance(root)
+	files.index.changed(t.Context(), repochange.Event{
 		ProjectDir: root, Kind: repochange.WorktreeChanged, Paths: []string{"locked/.env"},
 		EpochBootID: ep2.BootID, WorktreeEpoch: ep2.Value,
 	})

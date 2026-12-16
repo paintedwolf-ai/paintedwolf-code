@@ -60,7 +60,7 @@ func prefixAssemblyEngine(t *testing.T, m *Service) *assembly.AssemblyEngine {
 	return prefixAssemblyEngineWithIndex(t, m, m.Index)
 }
 
-func prefixAssemblyEngineWithIndex(t *testing.T, m *Service, indexFn func(context.Context, *api.Session) (api.Message, bool)) *assembly.AssemblyEngine {
+func prefixAssemblyEngineWithIndex(t *testing.T, m *Service, indexFn func(context.Context, *api.Session, bool) IndexSnapshot) *assembly.AssemblyEngine {
 	t.Helper()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
 	m.SetRenderer(pe)
@@ -72,22 +72,17 @@ func prefixAssemblyEngineWithIndex(t *testing.T, m *Service, indexFn func(contex
 		CoordinatorFrame: prefixCoordCtx{},
 		TurnReader:       turnreadertest.Fixture{Lister: prompttest.CoordinatorTools}.TurnReader,
 		AgentsMD: assembly.AgentsMD{
-			Index: indexFn,
+			Index: func(ctx context.Context, sess *api.Session, warm bool) assembly.AgentsMDIndex {
+				index := indexFn(ctx, sess, warm)
+				return assembly.AgentsMDIndex{Message: index.Message, RootOnly: index.RootOnly}
+			},
 			Policies: func(ctx context.Context, sess *api.Session, history []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 				delivery, err := m.ResolveCurrent(ctx, sess, history)
-				return assembly.AgentsMDPolicyDelivery{
-					Messages:            delivery.Messages,
-					ActiveRootID:        delivery.ActiveRootID,
-					ActiveRootHasNested: delivery.ActiveRootHasNested,
-				}, err
+				return assembly.AgentsMDPolicyDelivery{Messages: delivery.Messages, ActiveRootID: delivery.ActiveRootID}, err
 			},
 			RootPolicies: func(ctx context.Context, sess *api.Session) assembly.AgentsMDPolicyDelivery {
 				delivery := m.ProjectRoot(ctx, sess)
-				return assembly.AgentsMDPolicyDelivery{
-					Messages:            delivery.Messages,
-					ActiveRootID:        delivery.ActiveRootID,
-					ActiveRootHasNested: delivery.ActiveRootHasNested,
-				}
+				return assembly.AgentsMDPolicyDelivery{Messages: delivery.Messages, ActiveRootID: delivery.ActiveRootID}
 			},
 		},
 	})

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
+	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/policyindex"
@@ -25,12 +26,15 @@ func integrationEngine(t *testing.T) *prompts.FileTemplateEngine {
 func TestCoordinatorTurnIncludesChainOnWritePath(t *testing.T) {
 	root := agentsMDFixture(t, "monorepo")
 	engine := integrationEngine(t)
-	policies := policyindex.New(nil, integrationPolicyRoot{root})
+	policies := policyindex.New(nil, integrationPolicyRoot{root}, governance.ListIndex)
 	policies.SetRenderer(engine)
 	deps := assembly.AssemblyDeps{
 		Prompts: engine,
 		AgentsMD: assembly.AgentsMD{
-			Index: policies.Index,
+			Index: func(ctx context.Context, sess *api.Session, warm bool) assembly.AgentsMDIndex {
+				index := policies.Index(ctx, sess, warm)
+				return assembly.AgentsMDIndex{Message: index.Message, RootOnly: index.RootOnly}
+			},
 			Policies: func(ctx context.Context, sess *api.Session, history []api.Message) (assembly.AgentsMDPolicyDelivery, error) {
 				delivery, err := policies.ResolveCurrent(ctx, sess, history)
 				return assembly.AgentsMDPolicyDelivery{Messages: delivery.Messages, ActiveRootID: delivery.ActiveRootID}, err
@@ -69,7 +73,7 @@ func TestCoordinatorTurnIncludesChainOnWritePath(t *testing.T) {
 func TestCoordinatorTurnIncludesRootChainBeforeAnyPathTool(t *testing.T) {
 	root := agentsMDFixture(t, "monorepo")
 	engine := integrationEngine(t)
-	policies := policyindex.New(nil, integrationPolicyRoot{root})
+	policies := policyindex.New(nil, integrationPolicyRoot{root}, governance.ListIndex)
 	policies.SetRenderer(engine)
 	asm := &assembly.AssemblyEngine{}
 	asm.SetDeps(assembly.AssemblyDeps{

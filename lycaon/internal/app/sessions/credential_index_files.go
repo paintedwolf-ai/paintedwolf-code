@@ -13,6 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -80,7 +82,6 @@ func (b *credentialBatch) commit() error {
 	err := capture.Commit()
 	if !started.IsZero() {
 		elapsed := max(int64(0), b.now().Sub(started).Nanoseconds())
-		b.stats.commitNS.Add(elapsed)
 		b.stats.harvestNS.Add(elapsed)
 	}
 	if err != nil {
@@ -105,26 +106,24 @@ func (b *credentialBatch) commit() error {
 // resolution, alias retirement, and streaming credential file reads outside
 // the index mutex.
 type credentialScanner struct {
-	files              *credentialFiles
-	now                func() time.Time
-	onScan             func(rootPath, path string)
-	onAnchoredHook     func(stage, rel string)
-	onSpellingRetained func(retained int)
-	reportWork         func(*credentialRoot, uint64)
-	leaseParent        func() *descriptors.Lease
-	newBatch           func(*credentialRoot, *credentialStepStats) *credentialBatch
+	files       *credentialFiles
+	now         func() time.Time
+	onScan      func(rootPath, path string)
+	fs          credentialWalkFS
+	reportWork  func(*credentialRoot, uint64)
+	leaseParent func() *descriptors.Lease
+	newBatch    func(*credentialRoot, *credentialStepStats) *credentialBatch
 }
 
 func (i *credentialIndex) scanner() credentialScanner {
 	return credentialScanner{
-		files:              i.files,
-		now:                i.now,
-		onScan:             i.onScan,
-		onAnchoredHook:     i.onAnchoredHook,
-		onSpellingRetained: i.onSpellingRetained,
-		reportWork:         i.reportWorkUnit,
-		leaseParent:        leaseWalkParent,
-		newBatch:           i.newCredentialBatch,
+		files:       i.files,
+		now:         i.now,
+		onScan:      i.onScan,
+		fs:          i.walkFS,
+		reportWork:  i.reportWorkUnit,
+		leaseParent: leaseWalkParent,
+		newBatch:    i.newCredentialBatch,
 	}
 }
 
@@ -134,15 +133,6 @@ func (s credentialScanner) refresh(ctx context.Context, root *credentialRoot, pa
 	batch := s.newBatch(root, stats)
 	defer func() { err = errors.Join(err, batch.commit()) }()
 	spellingCache := newTargetedSpellingCache(paths, root.known)
-	defer func() {
-		if s.onSpellingRetained != nil {
-			retained := 0
-			if spellingCache != nil {
-				retained = spellingCache.retainedEntries
-			}
-			s.onSpellingRetained(retained)
-		}
-	}()
 	for _, path := range paths {
 		if err := s.scanWithCache(ctx, root, path, batch, spellingCache); err != nil {
 			return err
@@ -220,9 +210,6 @@ func (s credentialScanner) scanWithCache(ctx context.Context, root *credentialRo
 	retireScope := path
 	switch target.outcome {
 	case scanTargetTraverse:
-		if s.onAnchoredHook != nil && target.rel != "." {
-			s.onAnchoredHook("before_canonical_resolve", target.rel)
-		}
 		if target.isDir {
 			dirRel := target.rel
 			dirAbs := target.abs
@@ -388,7 +375,7 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 			}
 			return anchoredScanTarget{outcome: scanTargetRetireOnly}, nil
 		}
-		if seg == ".git" && info.IsDir() {
+		if layeredfs.IsGitMetadataPath(seg) && info.IsDir() {
 			if ownCur {
 				_ = cur.Close()
 			}
@@ -446,7 +433,11 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 // with non-following Lstat, OpenRoot, and SameFile continuity verification.
 // Symlinks, non-directories, and .git directories are rejected.
 func openVerifiedChildDir(parent *os.Root, seg string) (*os.Root, fs.FileInfo, error) {
-	childRoot, lstatInfo, err := openChildDirForWalk(parent, seg, nil)
+	lstatInfo, err := checkedChildDir(parent, seg)
+	if err != nil {
+		return nil, nil, err
+	}
+	childRoot, err := parent.OpenRoot(fspath.DirectoryRootPath(seg))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -459,20 +450,6 @@ func openVerifiedChildDir(parent *os.Root, seg string) (*os.Root, fs.FileInfo, e
 		return nil, nil, errCredentialIdentityMismatch
 	}
 	return childRoot, childInfo, nil
-}
-
-// Callers must compare the opened directory to the returned Lstat identity
-// before use. A walk can share that check with opening its listing handle.
-func openChildDirForWalk(parent *os.Root, seg string, hook func(stage, segment string)) (*os.Root, fs.FileInfo, error) {
-	lstatInfo, err := checkedChildDir(parent, seg, hook)
-	if err != nil {
-		return nil, nil, err
-	}
-	childRoot, err := parent.OpenRoot(fspath.DirectoryRootPath(seg))
-	if err != nil {
-		return nil, nil, err
-	}
-	return childRoot, lstatInfo, nil
 }
 
 type childDirEntry struct {
@@ -515,14 +492,8 @@ func (s credentialScanner) walkAnchoredDir(
 	if stats != nil {
 		stats.directories.Add(1)
 	}
-	if s.onAnchoredHook != nil {
-		s.onAnchoredHook("before_seed", rel)
-	}
 	if err := s.seedAnchoredDirectory(ctx, root, dir.info, abs, stats, seeds, flushSeeds); err != nil {
 		return err
-	}
-	if s.onAnchoredHook != nil {
-		s.onAnchoredHook("before_list", rel)
 	}
 	subdirs, err := s.streamAnchoredDirEntries(ctx, root, &dir, rel, abs, batch, stats, seen)
 	dir.closeListing()
@@ -568,7 +539,7 @@ func (s credentialScanner) streamAnchoredDirEntries(
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		entries, readErr := dir.listing.ReadDir(credentialDirReadBatch)
+		entries, readErr := s.fs.readDir(rel, dir.listing, credentialDirReadBatch)
 		for _, entry := range entries {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -612,7 +583,7 @@ func (s credentialScanner) processAnchoredEntry(
 	// Type is a regular file. Candidate reads recheck identity before use.
 	mode := entry.Type()
 	if mode.IsDir() {
-		if name == ".git" {
+		if layeredfs.IsGitMetadataPath(name) {
 			return childDirEntry{}, nil
 		}
 	} else if !mode.IsRegular() || !isCredentialCandidatePath(entryRel) {
@@ -646,22 +617,6 @@ func (s credentialScanner) processAnchoredEntry(
 	return childDirEntry{}, nil
 }
 
-func (i *credentialIndex) reportWorkUnit(root *credentialRoot, delta uint64) {
-	if delta == 0 || root == nil {
-		return
-	}
-	cumulative := root.trace.jobWorkUnits.Add(delta)
-	i.mu.Lock()
-	jobSeq := root.trace.owner.jobSeq
-	i.mu.Unlock()
-	if jobSeq != 0 {
-		root.notifyWorkUnit(jobSeq, clampUint64ToInt64(cumulative))
-	}
-	if i.onWorkUnit != nil {
-		i.onWorkUnit(root.projectID, root.id, root.joinedJobID(jobSeq), cumulative)
-	}
-}
-
 func (s credentialScanner) descendAnchoredSubdirs(
 	ctx context.Context,
 	root *credentialRoot,
@@ -692,7 +647,7 @@ func (s credentialScanner) descendAnchoredSubdirs(
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		childDir, err := openWalkDirectory(dir.root, parent, child.name, s.onAnchoredHook)
+		childDir, err := s.openWalkDirectory(dir.root, parent, child.name)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
@@ -719,7 +674,7 @@ func (s credentialScanner) seedAnchoredDirectory(
 	seeds *[]repochange.WatchDirectory,
 	flushSeeds func(),
 ) error {
-	absInfo, err := os.Lstat(abs)
+	absInfo, err := s.fs.lstatPath(abs)
 	if err != nil || !absInfo.IsDir() || absInfo.Mode()&os.ModeSymlink != 0 || !os.SameFile(openInfo, absInfo) {
 		return errCredentialIdentityMismatch
 	}
@@ -732,7 +687,9 @@ func (s credentialScanner) seedAnchoredDirectory(
 		return nil
 	}
 	*seeds = append(*seeds, repochange.WatchDirectory{Path: abs})
-	if len(*seeds) == 128 {
+	// Recursive watchers register a seed batch with one call; flushing at the
+	// read chunk keeps a batch no larger than the entries one read produced.
+	if len(*seeds) == credentialDirReadBatch {
 		flushSeeds()
 	}
 	return nil
@@ -772,33 +729,16 @@ func (s credentialScanner) readAnchoredFile(
 	if lstatInfo.Size() > credentialFileBytes {
 		return false, &credentialOversizeBlocked{rootPath: root.path, rel: rel, limit: credentialFileBytes, info: lstatInfo}
 	}
-	if s.onAnchoredHook != nil {
-		s.onAnchoredHook("before_open", rel)
-	}
-	file, err := openAnchoredRegularFile(parentDir, name)
-	if errors.Is(err, fs.ErrNotExist) {
+	raw, info, err := s.fs.readFile(rel, parentDir, name, lstatInfo)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return false, batch.observe(secretharvest.FileContent{ProjectID: root.projectID, RootID: root.id, Path: rel}, false)
-	}
-	if err != nil {
-		return false, qualifyAnchoredPathError(rel, err)
-	}
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return false, qualifyAnchoredPathError(rel, err)
-	}
-	if !info.Mode().IsRegular() || !os.SameFile(lstatInfo, info) {
-		return false, errCredentialIdentityMismatch
-	}
-	if info.Size() > credentialFileBytes {
+	case errors.Is(err, errCredentialFileOversize):
 		return false, &credentialOversizeBlocked{rootPath: root.path, rel: rel, limit: credentialFileBytes, info: info}
-	}
-	raw, err := io.ReadAll(io.LimitReader(file, credentialFileBytes+1))
-	if err != nil {
+	case errors.Is(err, errCredentialIdentityMismatch):
 		return false, err
-	}
-	if len(raw) > credentialFileBytes {
-		return false, &credentialOversizeBlocked{rootPath: root.path, rel: rel, limit: credentialFileBytes, info: info}
+	case err != nil:
+		return false, qualifyAnchoredPathError(rel, err)
 	}
 	if stats != nil {
 		stats.bytes.Add(int64(len(raw)))
@@ -807,15 +747,10 @@ func (s credentialScanner) readAnchoredFile(
 		raw = []byte(text)
 	}
 	if stats != nil {
-		elapsed := max(int64(0), s.now().Sub(readStarted).Nanoseconds())
-		stats.readNS.Add(elapsed)
-		stats.harvestNS.Add(elapsed)
+		stats.harvestNS.Add(max(int64(0), s.now().Sub(readStarted).Nanoseconds()))
 	}
 	if err := s.observe(ctx, root, rel, raw, batch); err != nil {
 		return false, err
-	}
-	if s.onAnchoredHook != nil {
-		s.onAnchoredHook("after_observe", rel)
 	}
 	return true, nil
 }
@@ -836,7 +771,6 @@ func (s credentialScanner) observe(ctx context.Context, root *credentialRoot, pa
 	}
 	if stats != nil {
 		elapsed := max(int64(0), s.now().Sub(authoredStarted).Nanoseconds())
-		stats.authoredNS.Add(elapsed)
 		stats.harvestNS.Add(elapsed)
 	}
 	return batch.observe(secretharvest.FileContent{ProjectID: root.projectID, RootID: root.id, Path: path, Content: raw, Held: func(fp secretmatch.SecretFingerprint) bool { return held[fp] }}, true)
@@ -862,4 +796,21 @@ func (i *credentialIndex) retire(ctx context.Context, root *credentialRoot) (err
 		}
 	}
 	return nil
+}
+
+type scanTargetOutcome uint8
+
+const (
+	scanTargetTraverse scanTargetOutcome = iota
+	scanTargetRetireOnly
+)
+
+// isCredentialCandidatePath checks both exact and case-folded spellings so
+// case-insensitive volumes never skip a candidate on the fast path.
+func isCredentialCandidatePath(rel string) bool {
+	if protectedpath.IsCredentialFile(rel) {
+		return true
+	}
+	folded := strings.ToLower(rel)
+	return folded != rel && protectedpath.IsCredentialFile(folded)
 }

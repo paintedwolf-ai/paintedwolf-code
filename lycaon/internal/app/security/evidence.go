@@ -3,13 +3,11 @@ package security
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectignore"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -167,40 +165,13 @@ func (b *Runtime) InstallEvidence(ctx context.Context, m *secretmatch.Matcher, f
 
 // ModelScreeningValuesForWait refreshes the evidence for a provider request with its optional wait observer.
 func (b *Runtime) ModelScreeningValuesForWait(ctx context.Context, wait tools.CredentialWait) (values []secretmatch.Remembered, retErr error) {
-	id := observability.CallIdentityFromContext(ctx)
-	if wait.CallID == "" {
-		wait.CallID = id.CallID
-	}
-	if wait.TurnID == "" {
-		wait.TurnID = id.TurnID
-	}
-	if wait.AttemptID == "" {
-		wait.AttemptID = id.AttemptID
-	}
-	if wait.Role == "" {
-		wait.Role = string(id.Role)
-	}
-	if wait.ParentSpanID == "" {
-		wait.ParentSpanID = id.SpanID
-	}
 	ctx, span := observability.BeginBlockingPhase(ctx, observability.PhaseEvidenceWait, observability.PhaseOwner{}, nil, "project_id", wait.ProjectID)
 	defer func() { span.End(retErr) }()
-	wait.ParentSpanID = span.Identity().SpanID
 	if b.CredentialFiles != nil {
+		// The index classifies its own failures as coverage issues; any other
+		// error is an internal fault the screen reports without a retry.
 		if err := b.CredentialFiles.Await(ctx, wait); err != nil {
-			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return nil, err
-			}
-			var issue *projectroot.CoverageIssue
-			if errors.As(err, &issue) {
-				return nil, err
-			}
-			return nil, &projectroot.CoverageIssue{
-				Message:   "Credential screening evidence is temporarily unavailable.",
-				Reason:    projectroot.CoverageReasonStorageFailed,
-				Retryable: true,
-				Cause:     err,
-			}
+			return nil, err
 		}
 	}
 	if b.Capabilities == nil {

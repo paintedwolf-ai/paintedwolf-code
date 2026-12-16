@@ -55,97 +55,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type ci04PolicyRoots struct {
+type foregroundPolicyRoots struct {
 	roots   []projectroot.RootRef
 	applies bool
 }
 
-func (r ci04PolicyRoots) Applies(context.Context, string, *api.Session) bool { return r.applies }
-func (r ci04PolicyRoots) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
+func (r foregroundPolicyRoots) Applies(context.Context, string, *api.Session) bool { return r.applies }
+func (r foregroundPolicyRoots) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {
 	return r.roots, nil
 }
 
-type ci04FakeTimer struct {
-	deadline time.Time
-	ch       chan time.Time
-	fired    bool
-}
-
-type ci04FakeClock struct {
-	mu     sync.Mutex
-	now    time.Time
-	timers []*ci04FakeTimer
-	armed  chan struct{}
-}
-
-func newCI04FakeClock(start time.Time) *ci04FakeClock {
-	return &ci04FakeClock{now: start, armed: make(chan struct{}, 64)}
-}
-
-func (c *ci04FakeClock) PhaseClock() observability.PhaseClock {
-	return observability.PhaseClock{
-		Now: func() time.Time {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			return c.now
-		},
-		After: func(d time.Duration) <-chan time.Time {
-			c.mu.Lock()
-			timer := &ci04FakeTimer{deadline: c.now.Add(d), ch: make(chan time.Time, 1)}
-			if d <= 0 {
-				timer.fired = true
-				timer.ch <- c.now
-			} else {
-				c.timers = append(c.timers, timer)
-			}
-			c.mu.Unlock()
-			select {
-			case c.armed <- struct{}{}:
-			default:
-			}
-			return timer.ch
-		},
-	}
-}
-
-func (c *ci04FakeClock) awaitPendingTimer(t *testing.T, minDuration time.Duration, minCount int) {
-	t.Helper()
-	hangGuard := time.After(3 * time.Second)
-	for {
-		c.mu.Lock()
-		now := c.now
-		matched := 0
-		for _, timer := range c.timers {
-			if !timer.fired && !timer.deadline.Before(now.Add(minDuration)) {
-				matched++
-			}
-		}
-		c.mu.Unlock()
-		if matched >= minCount {
-			return
-		}
-		select {
-		case <-c.armed:
-		case <-hangGuard:
-			t.Fatalf("timed out waiting for %d fake clock timers >= %s", minCount, minDuration)
-		}
-	}
-}
-
-func (c *ci04FakeClock) advance(d time.Duration) {
-	c.mu.Lock()
-	c.now = c.now.Add(d)
-	now := c.now
-	for _, timer := range c.timers {
-		if !timer.fired && !timer.deadline.After(now) {
-			timer.fired = true
-			timer.ch <- now
-		}
-	}
-	c.mu.Unlock()
-}
-
-func startCI04AnthropicBodyRecorder(t *testing.T, onRequest func(body string)) (*httptest.Server, *atomic.Int64) {
+func startForegroundAnthropicBodyRecorder(t *testing.T, onRequest func(body string)) (*httptest.Server, *atomic.Int64) {
 	t.Helper()
 	var count atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -156,9 +76,9 @@ func startCI04AnthropicBodyRecorder(t *testing.T, onRequest func(body string)) (
 		}
 		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") || strings.Contains(string(raw), `"stream":true`) {
 			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_ci04\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-4-7\",\"usage\":{\"input_tokens\":16,\"output_tokens\":2}}}\n\n")
+			_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_foreground\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-4-7\",\"usage\":{\"input_tokens\":16,\"output_tokens\":2}}}\n\n")
 			_, _ = io.WriteString(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
-			_, _ = io.WriteString(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"CI04 ok\"}}\n\n")
+			_, _ = io.WriteString(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"foreground ok\"}}\n\n")
 			_, _ = io.WriteString(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
 			_, _ = io.WriteString(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\n")
 			_, _ = io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
@@ -166,8 +86,8 @@ func startCI04AnthropicBodyRecorder(t *testing.T, onRequest func(body string)) (
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id": "msg_ci04", "type": "message", "role": "assistant", "model": "claude-opus-4-7",
-			"content":     []map[string]any{{"type": "text", "text": "CI04 ok"}},
+			"id": "msg_foreground", "type": "message", "role": "assistant", "model": "claude-opus-4-7",
+			"content":     []map[string]any{{"type": "text", "text": "foreground ok"}},
 			"stop_reason": "end_turn",
 			"usage":       map[string]any{"input_tokens": 16, "output_tokens": 4},
 		})
@@ -209,7 +129,7 @@ func buildScreenedAnthropicService(t *testing.T, baseURL string, files *credenti
 	}
 }
 
-type ci04Hold struct {
+type foregroundHold struct {
 	name    string
 	entered chan struct{}
 	release chan struct{}
@@ -218,8 +138,8 @@ type ci04Hold struct {
 	done    chan error
 }
 
-func newCI04Hold(name string) *ci04Hold {
-	return &ci04Hold{
+func newForegroundHold(name string) *foregroundHold {
+	return &foregroundHold{
 		name:    name,
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
@@ -227,7 +147,7 @@ func newCI04Hold(name string) *ci04Hold {
 	}
 }
 
-func (h *ci04Hold) block(ctx context.Context) error {
+func (h *foregroundHold) block(ctx context.Context) error {
 	h.once.Do(func() { close(h.entered) })
 	select {
 	case <-h.release:
@@ -237,11 +157,11 @@ func (h *ci04Hold) block(ctx context.Context) error {
 	}
 }
 
-func (h *ci04Hold) releaseOnce() {
+func (h *foregroundHold) releaseOnce() {
 	h.relOnce.Do(func() { close(h.release) })
 }
 
-func TestCI04A8OptionalEnrichmentHoldsAndDisabledTrust(t *testing.T) {
+func TestCredentialOptionalEnrichmentHoldsAndDisabledTrust(t *testing.T) {
 	anchortestsetup.Install()
 	repochangetest.Acquire(t)
 
@@ -280,18 +200,18 @@ func TestCI04A8OptionalEnrichmentHoldsAndDisabledTrust(t *testing.T) {
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			runCI04OptionalEnrichmentCase(t, pe, tc.name, tc.held, tc.trustEnabled)
+			runForegroundOptionalEnrichmentCase(t, pe, tc.name, tc.held, tc.trustEnabled)
 		})
 	}
 }
 
-type ci04HoldingCompactionStore struct {
+type foregroundHoldingCompactionStore struct {
 	history.Compaction
 	onPutView func(ctx context.Context) error
 	puts      atomic.Int64
 }
 
-func (s *ci04HoldingCompactionStore) PutCompactionView(ctx context.Context, sessionID string, view store.CompactionView) error {
+func (s *foregroundHoldingCompactionStore) PutCompactionView(ctx context.Context, sessionID string, view store.CompactionView) error {
 	if s.onPutView != nil {
 		if err := s.onPutView(ctx); err != nil {
 			return err
@@ -304,11 +224,11 @@ func (s *ci04HoldingCompactionStore) PutCompactionView(ctx context.Context, sess
 	return nil
 }
 
-type ci04ProjectLookup struct {
+type foregroundProjectLookup struct {
 	proj project.Project
 }
 
-func (l ci04ProjectLookup) Get(_ context.Context, id string) (*project.Project, error) {
+func (l foregroundProjectLookup) Get(_ context.Context, id string) (*project.Project, error) {
 	if id != l.proj.ID {
 		return nil, os.ErrNotExist
 	}
@@ -316,48 +236,64 @@ func (l ci04ProjectLookup) Get(_ context.Context, id string) (*project.Project, 
 	return &p, nil
 }
 
-func (l ci04ProjectLookup) List(context.Context) ([]project.Project, error) {
+func (l foregroundProjectLookup) List(context.Context) ([]project.Project, error) {
 	return []project.Project{l.proj}, nil
 }
 
-type ci04MaterializedRepoProvider struct{}
+type foregroundMaterializedRepoProvider struct{}
 
-func (ci04MaterializedRepoProvider) Brief(context.Context, string) (*repoinfo.Brief, error) {
+func (foregroundMaterializedRepoProvider) Brief(context.Context, string) (*repoinfo.Brief, error) {
 	return &repoinfo.Brief{Materialized: true, FileCount: 8, Languages: []string{"Go"}}, nil
 }
-func (ci04MaterializedRepoProvider) KnownEmpty(context.Context, string) (bool, error) {
+func (foregroundMaterializedRepoProvider) KnownEmpty(context.Context, string) (bool, error) {
 	return false, nil
 }
-func (ci04MaterializedRepoProvider) Warm(string)                          {}
-func (ci04MaterializedRepoProvider) Changed(context.Context, string)      {}
-func (ci04MaterializedRepoProvider) SetOnSettled(func(projectDir string)) {}
-func (ci04MaterializedRepoProvider) Wait(context.Context) error           { return nil }
-func (ci04MaterializedRepoProvider) Epoch() uint64                        { return 1 }
-func (ci04MaterializedRepoProvider) Busy() bool                           { return false }
-func (ci04MaterializedRepoProvider) Stop()                                {}
-func (ci04MaterializedRepoProvider) Close() error                         { return nil }
+func (foregroundMaterializedRepoProvider) Warm(string)                          {}
+func (foregroundMaterializedRepoProvider) Changed(context.Context, string)      {}
+func (foregroundMaterializedRepoProvider) SetOnSettled(func(projectDir string)) {}
+func (foregroundMaterializedRepoProvider) Wait(context.Context) error           { return nil }
+func (foregroundMaterializedRepoProvider) Epoch() uint64                        { return 1 }
+func (foregroundMaterializedRepoProvider) Busy() bool                           { return false }
+func (foregroundMaterializedRepoProvider) Stop()                                {}
+func (foregroundMaterializedRepoProvider) Close() error                         { return nil }
 
-type ci04OptionalSharedServices struct {
+// foregroundListIndex lists policy files; a held case swaps in a blocking lister.
+type foregroundListIndex func(context.Context, string) ([]governance.ResolvedAgentsMD, error)
+
+func foregroundSwappableListIndex() *atomic.Pointer[foregroundListIndex] {
+	var p atomic.Pointer[foregroundListIndex]
+	def := foregroundListIndex(governance.ListIndex)
+	p.Store(&def)
+	return &p
+}
+
+func stopPolicyIndex(svc *policyindex.Service) {
+	svc.Stop()
+	_ = svc.Wait(context.Background())
+}
+
+type foregroundOptionalSharedServices struct {
 	sess         *api.Session
 	polSvc       *policyindex.Service
+	listIndex    *atomic.Pointer[foregroundListIndex]
 	catalog      *sourcecatalog.Catalog
 	trustInv     *projectcontrib.Inventory
 	boardBuilder *board.SnapshotBuilder
 	histSvc      *history.Service
-	compStore    *ci04HoldingCompactionStore
+	compStore    *foregroundHoldingCompactionStore
 }
 
-func startCI04OptionalHolds(
+func startForegroundOptionalHolds(
 	t *testing.T,
 	held []string,
 	root string,
 	files *credentialFiles,
-	shared ci04OptionalSharedServices,
-) map[string]*ci04Hold {
+	shared foregroundOptionalSharedServices,
+) map[string]*foregroundHold {
 	t.Helper()
-	activeHolds := map[string]*ci04Hold{}
+	activeHolds := map[string]*foregroundHold{}
 	for _, name := range held {
-		h := newCI04Hold(name)
+		h := newForegroundHold(name)
 		activeHolds[name] = h
 		t.Cleanup(h.releaseOnce)
 	}
@@ -377,19 +313,20 @@ func startCI04OptionalHolds(
 	sess := shared.sess
 
 	if h := activeHolds["global_policy_listing"]; h != nil {
-		shared.polSvc.SetIndexLister(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
+		hold := foregroundListIndex(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
 			if err := h.block(ctx); err != nil {
 				return nil, err
 			}
 			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}, {Path: "sub/AGENTS.md"}}, nil
 		})
+		shared.listIndex.Store(&hold)
 		go func() {
 			shared.polSvc.Warm(t.Context(), sess)
 			h.done <- nil
 		}()
 	}
 	if h := activeHolds["source_inventory_gen0"]; h != nil {
-		releaseScopes := shared.catalog.SetScopes(ci01HoldingScopeProvider{onCatalog: func() { _ = h.block(t.Context()) }})
+		releaseScopes := shared.catalog.SetScopes(incidentHoldingScopeProvider{onCatalog: func() { _ = h.block(t.Context()) }})
 		t.Cleanup(func() { _ = releaseScopes(context.Background()) })
 		go func() {
 			_, err := shared.catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
@@ -418,7 +355,7 @@ func startCI04OptionalHolds(
 			h.done <- nil
 		}()
 	}
-	startCI04OptionalUtilityHolds(t, activeHolds, sess, titleProvider, summProvider)
+	startForegroundOptionalUtilityHolds(t, activeHolds, sess, titleProvider, summProvider)
 
 	for _, name := range held {
 		h := activeHolds[name]
@@ -433,9 +370,9 @@ func startCI04OptionalHolds(
 	return activeHolds
 }
 
-func startCI04OptionalUtilityHolds(
+func startForegroundOptionalUtilityHolds(
 	t *testing.T,
-	activeHolds map[string]*ci04Hold,
+	activeHolds map[string]*foregroundHold,
 	sess *api.Session,
 	titleProvider, summProvider modelcall.Provider,
 ) {
@@ -481,17 +418,17 @@ func startCI04OptionalUtilityHolds(
 	}
 }
 
-func setupCI04OptionalSharedServices(
+func setupForegroundOptionalSharedServices(
 	t *testing.T,
 	pe *prompts.FileTemplateEngine,
 	root string,
 	trustEnabled bool,
-) ci04OptionalSharedServices {
+) foregroundOptionalSharedServices {
 	t.Helper()
 	testutil.FailErr(t, "mkdir overlay", os.MkdirAll(filepath.Join(root, ".paintedwolf"), 0o700))
 	testutil.FailErr(t, "write standing-patterns.yaml", os.WriteFile(
 		filepath.Join(root, ".paintedwolf", "standing-patterns.yaml"),
-		[]byte("patterns:\n  - id: ci04-flag\n    label: CI04 Flag\n    pattern: ROOT_POLICY_SENTINEL_CI04\n"),
+		[]byte("patterns:\n  - id: foreground-flag\n    label: foreground Flag\n    pattern: ROOT_POLICY_SENTINEL_FOREGROUND\n"),
 		0o600,
 	))
 
@@ -514,7 +451,7 @@ func setupCI04OptionalSharedServices(
 	))
 
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	compStore := &ci04HoldingCompactionStore{Compaction: sessionStore.Compaction}
+	compStore := &foregroundHoldingCompactionStore{Compaction: sessionStore.Compaction}
 	workspace := sessionscope.New(sessionStore.Sessions)
 	lim := sessionlimits.New(settings.DefaultSessionLimits(), workspace)
 	histSvc := history.New(sessionStore.Sessions, sessionStore.Transcript, compStore, lifecycle.New(sessionStore.Sessions), workspace, lim, nil, func(context.Context, *api.Session) bool { return false })
@@ -522,12 +459,15 @@ func setupCI04OptionalSharedServices(
 	histSvc.SetCompactor(compaction.NewSimpleCompactor(compaction.DefaultCompactionConfig(), nil))
 	t.Cleanup(histSvc.Wait)
 
-	polSvc := policyindex.New(nil, ci04PolicyRoots{
+	listIndex := foregroundSwappableListIndex()
+	polSvc := policyindex.New(nil, foregroundPolicyRoots{
 		roots:   []projectroot.RootRef{{ID: "r1", Label: "main", Path: root, IsPrimary: true}},
 		applies: trustEnabled,
+	}, func(ctx context.Context, root string) ([]governance.ResolvedAgentsMD, error) {
+		return (*listIndex.Load())(ctx, root)
 	})
 	polSvc.SetRenderer(pe)
-	t.Cleanup(polSvc.Close)
+	t.Cleanup(func() { stopPolicyIndex(polSvc) })
 
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { _ = catalog.Drain(context.Background()) })
@@ -545,17 +485,18 @@ func setupCI04OptionalSharedServices(
 		proj.TrustEnabled = map[string]bool{projectcontrib.SurfaceProjectSettings: false}
 	}
 	boardBuilder := &board.SnapshotBuilder{
-		Repo: ci04MaterializedRepoProvider{},
+		Repo: foregroundMaterializedRepoProvider{},
 		OverlayGate: &settings.ProjectSurfaceGate{
 			Surface:  projectcontrib.SurfaceProjectSettings,
 			Surfaces: trustStore,
-			Projects: ci04ProjectLookup{proj: proj},
+			Projects: foregroundProjectLookup{proj: proj},
 		},
 	}
 
-	return ci04OptionalSharedServices{
+	return foregroundOptionalSharedServices{
 		sess:         sess,
 		polSvc:       polSvc,
+		listIndex:    listIndex,
 		catalog:      catalog,
 		trustInv:     trustInv,
 		boardBuilder: boardBuilder,
@@ -564,14 +505,14 @@ func setupCI04OptionalSharedServices(
 	}
 }
 
-func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateEngine, name string, held []string, trustEnabled bool) {
+func runForegroundOptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateEngine, name string, held []string, trustEnabled bool) {
 	t.Helper()
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 	buildEightDirFixture(t, root)
-	testutil.FailErr(t, "write root AGENTS.md", os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("ROOT_POLICY_SENTINEL_CI04\n"), 0o600))
+	testutil.FailErr(t, "write root AGENTS.md", os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("ROOT_POLICY_SENTINEL_FOREGROUND\n"), 0o600))
 	testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(root, "sub"), 0o700))
-	testutil.FailErr(t, "write sub AGENTS.md", os.WriteFile(filepath.Join(root, "sub", "AGENTS.md"), []byte("SUB_POLICY_SENTINEL_CI04\n"), 0o600))
+	testutil.FailErr(t, "write sub AGENTS.md", os.WriteFile(filepath.Join(root, "sub", "AGENTS.md"), []byte("SUB_POLICY_SENTINEL_FOREGROUND\n"), 0o600))
 	files.startCredentialIndex()
 	defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
 
@@ -582,7 +523,7 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateEngine,
 	capturedBody := ""
 	coordReached := make(chan struct{})
 	var coordReachedOnce sync.Once
-	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, func(body string) {
+	coordSrv, coordCount := startForegroundAnthropicBodyRecorder(t, func(body string) {
 		capturedBodyMu.Lock()
 		capturedBody = body
 		capturedBodyMu.Unlock()
@@ -590,8 +531,8 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateEngine,
 	})
 	coordSvc := buildScreenedAnthropicService(t, coordSrv.URL, files)
 
-	shared := setupCI04OptionalSharedServices(t, pe, root, trustEnabled)
-	activeHolds := startCI04OptionalHolds(t, held, root, files, shared)
+	shared := setupForegroundOptionalSharedServices(t, pe, root, trustEnabled)
+	activeHolds := startForegroundOptionalHolds(t, held, root, files, shared)
 	sess := shared.sess
 	roots := []projectroot.RootRef{{ID: "r1", Label: "main", Path: root, IsPrimary: true}}
 
@@ -617,7 +558,7 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateEngine,
 				if _, err := shared.boardBuilder.Build(ctx, "proj-1", root, s.ID, api.BoardDetailLevelCompact, roots); err != nil {
 					return nil, err
 				}
-				_, _ = shared.polSvc.Index(ctx, s)
+				_ = shared.polSvc.Index(ctx, s, true)
 				delivery, err := shared.polSvc.ResolveCurrent(ctx, s, h)
 				if err != nil {
 					return nil, err
@@ -634,7 +575,7 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateEngine,
 		Model: promptloop.ModelDeps{
 			LLMService: coordSvc,
 			FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-				return shared.histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
+				return shared.histSvc.FitRequest(ctx, s, h, req, incidentBudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
 					return modelcall.RequestBudget{Window: 200000, Input: 256, Output: 1024, Headroom: 512}
 				}), nil)
 			},
@@ -660,10 +601,10 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateEngine,
 	body := capturedBody
 	capturedBodyMu.Unlock()
 	if trustEnabled {
-		if !strings.Contains(body, "ROOT_POLICY_SENTINEL_CI04") || !strings.Contains(body, "SUB_POLICY_SENTINEL_CI04") {
+		if !strings.Contains(body, "ROOT_POLICY_SENTINEL_FOREGROUND") || !strings.Contains(body, "SUB_POLICY_SENTINEL_FOREGROUND") {
 			t.Fatalf("mandatory scoped policies missing from serialized provider body")
 		}
-	} else if strings.Contains(body, "ROOT_POLICY_SENTINEL_CI04") || strings.Contains(body, "SUB_POLICY_SENTINEL_CI04") {
+	} else if strings.Contains(body, "ROOT_POLICY_SENTINEL_FOREGROUND") || strings.Contains(body, "SUB_POLICY_SENTINEL_FOREGROUND") {
 		t.Fatalf("disabled project trust leaked project policies into serialized provider body")
 	}
 
@@ -695,19 +636,11 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateEngine,
 	}
 }
 
-type ci04WaitEnteredEvent struct {
-	rootID      string
-	callID      string
-	waitMode    string
-	joinedJobID string
-	owner       credentialJobOwner
-}
-
-func buildCI04RequiredChildDeps(
+func buildForegroundRequiredChildDeps(
 	name string,
 	polSvc *policyindex.Service,
 	coordSvc *llm.Service,
-	hold *ci04Hold,
+	hold *foregroundHold,
 	holdEnabled *atomic.Bool,
 ) promptloop.PromptLoopDeps {
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
@@ -720,7 +653,7 @@ func buildCI04RequiredChildDeps(
 			},
 			BuildMessages: func(ctx context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				if name == "history_read" && holdEnabled.Load() {
-					readCtx, readSpan := observability.BeginBlockingPhase(ctx, "history_read", nil)
+					readCtx, readSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryRead, observability.PhaseOwner{}, nil)
 					err := hold.block(readCtx)
 					readSpan.End(err)
 					if err != nil {
@@ -741,7 +674,7 @@ func buildCI04RequiredChildDeps(
 		Model: promptloop.ModelDeps{
 			LLMService: coordSvc,
 			FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-				return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(bctx context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
+				return histSvc.FitRequest(ctx, s, h, req, incidentBudgetFunc(func(bctx context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
 					if name == "budget_calculation" && holdEnabled.Load() {
 						if err := hold.block(bctx); err != nil {
 							return modelcall.RequestBudget{Err: err}
@@ -758,7 +691,7 @@ func buildCI04RequiredChildDeps(
 	}
 }
 
-func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
+func TestCredentialRequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 	repochangetest.Acquire(t)
 
 	requiredCases := []struct {
@@ -773,35 +706,35 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 
 	for _, tc := range requiredCases {
 		t.Run(tc.name, func(t *testing.T) {
-			runCI04RequiredChildCase(t, tc.name, tc.wantPhase)
+			runForegroundRequiredChildCase(t, tc.name, tc.wantPhase)
 		})
 	}
 }
 
-func runCI04RequiredChildCase(t *testing.T, name, wantPhase string) {
+func runForegroundRequiredChildCase(t *testing.T, name, wantPhase string) {
 	t.Helper()
 	logs := captureRedactedLogs(t)
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 	buildEightDirFixture(t, root)
 
-	hold := newCI04Hold(name)
+	hold := newForegroundHold(name)
 	var holdEnabled atomic.Bool
 	holdEnabled.Store(true)
 
-	waitEnteredCh := make(chan ci04WaitEnteredEvent, 4)
+	waitEnteredCh := make(chan phaseOwnerAttrs, 4)
 	if name == "foreground_screen_with_basis" {
 		files.index.onScan = func(_, _ string) {
 			if holdEnabled.Load() {
 				_ = hold.block(t.Context())
 			}
 		}
-		files.index.onWaitEntered = func(rootID, callID, waitMode, joinedJobID string, owner credentialJobOwner) {
+		logs.onPhase(observability.PhaseCredentialWait, observability.PhaseStateEntered, func(rec map[string]any) {
 			select {
-			case waitEnteredCh <- ci04WaitEnteredEvent{rootID: rootID, callID: callID, waitMode: waitMode, joinedJobID: joinedJobID, owner: owner}:
+			case waitEnteredCh <- ownerFromPhaseRecord(rec):
 			default:
 			}
-		}
+		})
 		files.startCredentialIndex()
 		defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
 		defer hold.releaseOnce()
@@ -813,17 +746,17 @@ func runCI04RequiredChildCase(t *testing.T, name, wantPhase string) {
 		testutil.FailErr(t, "warm credential index", warmErr)
 	}
 
-	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, nil)
+	coordSrv, coordCount := startForegroundAnthropicBodyRecorder(t, nil)
 	coordSvc := buildScreenedAnthropicService(t, coordSrv.URL, files)
 	sess := &api.Session{ID: "sess-req-" + name, ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
-	polSvc := policyindex.New(nil, ci04PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, applies: true})
-	defer polSvc.Close()
+	polSvc := policyindex.New(nil, foregroundPolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, applies: true}, governance.ListIndex)
+	defer stopPolicyIndex(polSvc)
 
-	deps := buildCI04RequiredChildDeps(name, polSvc, coordSvc, hold, &holdEnabled)
-	fakeClock := newCI04FakeClock(time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC))
-	deps.Model.PrepClock = fakeClock.PhaseClock()
-	stalledCh := make(chan observability.PrepStallSnapshot, 2)
-	runCtx := observability.WithPrepStallObserver(t.Context(), func(snap observability.PrepStallSnapshot) { stalledCh <- snap })
+	deps := buildForegroundRequiredChildDeps(name, polSvc, coordSvc, hold, &holdEnabled)
+	fakeClock := testutil.NewFakeClock(time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC))
+	deps.Model.PrepClock = phaseClock(fakeClock)
+	stalledCh := make(chan observability.PrepProgressState, 2)
+	runCtx := observability.WithPrepStateObserver(t.Context(), stalledStates(stalledCh))
 
 	turnDone := make(chan error, 1)
 	go func() {
@@ -837,56 +770,43 @@ func runCI04RequiredChildCase(t *testing.T, name, wantPhase string) {
 	}()
 
 	testutil.AwaitClosed(t, "required child hold entered: "+name, hold.entered)
-	var credWaitEv ci04WaitEnteredEvent
+	var credWaitEv phaseOwnerAttrs
 	if name == "foreground_screen_with_basis" {
-		select {
-		case credWaitEv = <-waitEnteredCh:
-		case <-time.After(5 * time.Second):
-			t.Fatal("foreground coordinator did not enter credential_wait via causal barrier")
-		}
-		if credWaitEv.joinedJobID == "" || credWaitEv.owner.jobSeq == 0 || credWaitEv.callID == "" {
+		credWaitEv = testutil.Receive(t, "foreground coordinator entered credential_wait", waitEnteredCh)
+		if credWaitEv.joinedJobID == "" || credWaitEv.ownerJobSeq == 0 || credWaitEv.callID == "" {
 			t.Fatalf("credential_wait causal barrier missing identity/job metadata: %+v", credWaitEv)
 		}
 	}
-	fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
+	fakeClock.AwaitTimers(t, observability.PrepStallThreshold, 1)
 	if got := coordCount.Load(); got != 0 {
 		t.Fatalf("required child %s dispatched %d writes before release, want 0", name, got)
 	}
 
-	fakeClock.advance(5 * time.Second)
+	fakeClock.Advance(5 * time.Second)
 	if got := coordCount.Load(); got != 0 {
 		t.Fatalf("required child %s dispatched at 5s", name)
 	}
 
-	fakeClock.advance(25 * time.Second)
-	var snap observability.PrepStallSnapshot
-	select {
-	case snap = <-stalledCh:
-	case <-time.After(3 * time.Second):
-		t.Fatalf("required child %s did not surface stalled phase at 30s (logs=%d)", name, len(logs.records(t)))
-	}
-	if snap.Phase != wantPhase || snap.Cancel == nil {
-		t.Fatalf("required child %s stalled snapshot = %+v, want phase %q", name, snap, wantPhase)
+	fakeClock.Advance(25 * time.Second)
+	state := testutil.Receive(t, "required child "+name+" stalled at 30s", stalledCh)
+	if state.Phase.String() != wantPhase {
+		t.Fatalf("required child %s stalled state = %+v, want phase %q", name, state, wantPhase)
 	}
 	if name == "foreground_screen_with_basis" {
-		if snap.JoinedJobID != credWaitEv.joinedJobID || snap.OwnerJobSeq != credWaitEv.owner.jobSeq || snap.OwnerCallID != credWaitEv.owner.callID || snap.OwnerRole != credWaitEv.owner.role {
-			t.Fatalf("credential_wait stalled snapshot = %+v, want joined=%q owner=%+v", snap, credWaitEv.joinedJobID, credWaitEv.owner)
+		stalled := ownerFromPhaseRecord(logs.awaitPhase(t, "credential_wait stalled record", observability.PhaseCredentialWait, observability.PhaseStateStalled, nil))
+		if stalled.joinedJobID != credWaitEv.joinedJobID || stalled.ownerJobSeq != credWaitEv.ownerJobSeq || stalled.ownerCallID != credWaitEv.ownerCallID || stalled.ownerRole != credWaitEv.ownerRole {
+			t.Fatalf("credential_wait stalled owner = %+v, want %+v", stalled, credWaitEv)
 		}
 	}
 	if got := coordCount.Load(); got != 0 {
 		t.Fatalf("required child %s dispatched at 30s", name)
 	}
 
-	fakeClock.advance(60 * time.Second)
-	var firstErr error
-	select {
-	case firstErr = <-turnDone:
-	case <-time.After(3 * time.Second):
-		t.Fatalf("required child %s did not cancel at 90s", name)
-	}
+	fakeClock.Advance(60 * time.Second)
+	firstErr := testutil.Receive(t, "required child "+name+" canceled at 90s", turnDone)
 	stalledErr, ok := observability.AsLocalPreparationStalled(firstErr)
-	if !ok || !stalledErr.Retryable() || strings.Contains(strings.ToLower(firstErr.Error()), "anthropic") {
-		t.Fatalf("required child %s err = %v, want retryable LocalPreparationStalledError without provider label", name, firstErr)
+	if !ok || stalledErr.Phase.String() != wantPhase || strings.Contains(strings.ToLower(firstErr.Error()), "anthropic") {
+		t.Fatalf("required child %s err = %v, want LocalPreparationStalledError in %s without provider label", name, firstErr, wantPhase)
 	}
 	if got := coordCount.Load(); got != 0 {
 		t.Fatalf("required child %s called provider after cancellation: %d writes", name, got)
@@ -916,7 +836,7 @@ func runCI04RequiredChildCase(t *testing.T, name, wantPhase string) {
 	}
 }
 
-func TestCI04A10WarmReuseAndLeakageRejection(t *testing.T) {
+func TestCredentialWarmReuseAndLeakageRejection(t *testing.T) {
 	repochangetest.Acquire(t)
 	logs := captureRedactedLogs(t)
 	files := credentialFilesFixture(t)
@@ -930,7 +850,7 @@ func TestCI04A10WarmReuseAndLeakageRejection(t *testing.T) {
 		scanCalls.Add(1)
 	}
 
-	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, nil)
+	coordSrv, coordCount := startForegroundAnthropicBodyRecorder(t, nil)
 	utilSrv, utilCount := startUtilityRecorder(t, nil)
 	coordProvider := buildScreenedAnthropicProvider(t, coordSrv.URL, files)
 	utilProvider := buildScreenedAnthropicProvider(t, utilSrv.URL, files)
@@ -950,9 +870,9 @@ func TestCI04A10WarmReuseAndLeakageRejection(t *testing.T) {
 			},
 		},
 		Model: promptloop.ModelDeps{
-			LLM: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
+			LLM: &incidentRoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
 			FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-				return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
+				return histSvc.FitRequest(ctx, s, h, req, incidentBudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
 					return modelcall.RequestBudget{Window: 200000, Input: 128, Output: 1024, Headroom: 512}
 				}), nil)
 			},
@@ -965,7 +885,7 @@ func TestCI04A10WarmReuseAndLeakageRejection(t *testing.T) {
 
 	// First turn warms the credential index.
 	_, err := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
-		SessionID: sess.ID, Session: sess, TurnID: "turn-a10-1", AttemptID: "att-1",
+		SessionID: sess.ID, Session: sess, TurnID: "turn-recipient-1", AttemptID: "att-1",
 		History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "First warm turn"}},
 		ProfileID: "explore_readonly",
 		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
@@ -975,7 +895,7 @@ func TestCI04A10WarmReuseAndLeakageRejection(t *testing.T) {
 
 	// Warm second turn + independent utility call on unchanged root must add ZERO discovery walks.
 	_, err = promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
-		SessionID: sess.ID, Session: sess, TurnID: "turn-a10-2", AttemptID: "att-2",
+		SessionID: sess.ID, Session: sess, TurnID: "turn-recipient-2", AttemptID: "att-2",
 		History:   []api.Message{{ID: "u2", Role: api.MessageRoleUser, Content: "Second warm turn"}},
 		ProfileID: "explore_readonly",
 		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
@@ -1007,7 +927,7 @@ func TestCI04A10WarmReuseAndLeakageRejection(t *testing.T) {
 	}
 }
 
-func TestCI04A9SnapshotCancelPreventsDispatchOnDelayedSuccessAndIgnoresStaleCallback(t *testing.T) {
+func TestCredentialStallDeadlinePreventsDispatchOnDelayedSuccess(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
@@ -1017,13 +937,13 @@ func TestCI04A9SnapshotCancelPreventsDispatchOnDelayedSuccessAndIgnoresStaleCall
 	_, warmErr := (&security.Runtime{CredentialFiles: files}).ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: "sess-warm-snapcancel"})
 	testutil.FailErr(t, "warm credential index", warmErr)
 
-	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, nil)
+	coordSrv, coordCount := startForegroundAnthropicBodyRecorder(t, nil)
 	coordProvider := buildScreenedAnthropicProvider(t, coordSrv.URL, files)
 	sess := &api.Session{ID: "sess-snap-cancel", ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 	reg := toolstest.NewRegistry()
 
-	hold := newCI04Hold("delayed_success_after_cancel")
+	hold := newForegroundHold("delayed_success_after_cancel")
 	defer hold.releaseOnce()
 	var returnNilOnCancel atomic.Bool
 	returnNilOnCancel.Store(true)
@@ -1037,16 +957,16 @@ func TestCI04A9SnapshotCancelPreventsDispatchOnDelayedSuccessAndIgnoresStaleCall
 			},
 			BuildMessages: func(ctx context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				if returnNilOnCancel.Load() {
-					// Simulate a dependency that ignores ctx.Done and returns nil after Snapshot.Cancel.
+					// Simulate a dependency that ignores ctx.Done and returns nil after the stall deadline.
 					_ = hold.block(context.Background())
 				}
 				return h, nil
 			},
 		},
 		Model: promptloop.ModelDeps{
-			LLM: &ci01RoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
+			LLM: &incidentRoutingClient{provider: coordProvider, model: "claude-opus-4-7"},
 			FitRequest: func(ctx context.Context, s *api.Session, h []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
-				return histSvc.FitRequest(ctx, s, h, req, ci01BudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
+				return histSvc.FitRequest(ctx, s, h, req, incidentBudgetFunc(func(_ context.Context, _ string, _ modelcall.CompletionRequest) modelcall.RequestBudget {
 					return modelcall.RequestBudget{Window: 200000, Input: 128, Output: 1024, Headroom: 512}
 				}), nil)
 			},
@@ -1057,18 +977,16 @@ func TestCI04A9SnapshotCancelPreventsDispatchOnDelayedSuccessAndIgnoresStaleCall
 		},
 	}
 
-	fakeClock := newCI04FakeClock(time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC))
-	deps.Model.PrepClock = fakeClock.PhaseClock()
-	stalledCh := make(chan observability.PrepStallSnapshot, 2)
-	runCtx := observability.WithPrepStallObserver(t.Context(), func(snap observability.PrepStallSnapshot) {
-		stalledCh <- snap
-	})
+	fakeClock := testutil.NewFakeClock(time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC))
+	deps.Model.PrepClock = phaseClock(fakeClock)
+	stalledCh := make(chan observability.PrepProgressState, 2)
+	runCtx := observability.WithPrepStateObserver(t.Context(), stalledStates(stalledCh))
 
 	turnDone := make(chan error, 1)
 	go func() {
 		_, err := promptloop.NewPromptLoop(deps).Run(runCtx, promptloop.PromptRunInput{
-			SessionID: sess.ID, Session: sess, TurnID: "turn-snap-cancel", AttemptID: "att-1",
-			History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Cancel via snapshot"}},
+			SessionID: sess.ID, Session: sess, TurnID: "turn-stall-deadline", AttemptID: "att-1",
+			History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Cancel at the stall deadline"}},
 			ProfileID: "explore_readonly",
 			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
 		})
@@ -1076,48 +994,37 @@ func TestCI04A9SnapshotCancelPreventsDispatchOnDelayedSuccessAndIgnoresStaleCall
 	}()
 
 	testutil.AwaitClosed(t, "delayed_success hold entered", hold.entered)
-	fakeClock.advance(30 * time.Second)
-	var snap observability.PrepStallSnapshot
-	select {
-	case snap = <-stalledCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("expected stalled snapshot at 30s")
-	}
+	fakeClock.AwaitTimers(t, observability.PrepStallThreshold, 1)
+	fakeClock.Advance(30 * time.Second)
+	testutil.Receive(t, "stalled at 30s", stalledCh)
 
-	// Cancel via Snapshot.Cancel, then let BuildMessages return nil (delayed success).
-	snap.Cancel()
+	// The monitor cancels at its deadline; BuildMessages then returns nil
+	// (delayed success) and the turn must still not dispatch.
+	fakeClock.Advance(60 * time.Second)
 	hold.releaseOnce()
-
-	var err error
-	select {
-	case err = <-turnDone:
-	case <-time.After(3 * time.Second):
-		t.Fatal("turn did not return after Snapshot.Cancel")
-	}
-	if err == nil {
-		t.Fatal("delayed success after Snapshot.Cancel unexpectedly succeeded")
+	err := testutil.Receive(t, "turn returned after the stall deadline", turnDone)
+	if _, ok := observability.AsLocalPreparationStalled(err); !ok {
+		t.Fatalf("delayed success after the stall deadline = %v, want LocalPreparationStalledError", err)
 	}
 	if got := coordCount.Load(); got != 0 {
-		t.Fatalf("delayed success after Snapshot.Cancel produced %d provider writes, want 0", got)
+		t.Fatalf("delayed success after the stall deadline produced %d provider writes, want 0", got)
 	}
 
-	// Stale Snapshot.Cancel invoked after completion must be a harmless no-op on subsequent turn.
 	returnNilOnCancel.Store(false)
 	deps.Model.PrepClock = observability.PhaseClock{}
-	snap.Cancel()
 	_, retryErr := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
-		SessionID: sess.ID, Session: sess, TurnID: "turn-snap-cancel", AttemptID: "att-2",
+		SessionID: sess.ID, Session: sess, TurnID: "turn-stall-deadline", AttemptID: "att-2",
 		History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Clean retry"}},
 		ProfileID: "explore_readonly",
 		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
 	})
-	testutil.FailErr(t, "clean retry after stale cancel", retryErr)
+	testutil.FailErr(t, "clean retry after the stall deadline", retryErr)
 	if got := coordCount.Load(); got != 1 {
 		t.Fatalf("clean retry provider writes = %d, want 1", got)
 	}
 }
 
-func setupCI04JoinedProgressBatches(t *testing.T, root string) {
+func setupForegroundJoinedProgressBatches(t *testing.T, root string) {
 	t.Helper()
 	buildEightDirFixture(t, root)
 	// Add 7 nonempty batch directories so the real anchored streaming scanner
@@ -1129,107 +1036,114 @@ func setupCI04JoinedProgressBatches(t *testing.T, root string) {
 	}
 }
 
-func awaitCI04StalledClearedOnCredentialWait(t *testing.T, pub *events.Publisher, sessionID string) {
+func awaitForegroundStalledClearedOnCredentialWait(t *testing.T, pub *events.Publisher, sessionID string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for {
+	testutil.WaitFor(t, "real scan batch cleared the stalled flag on the active lease", func() bool {
 		snap := pub.SessionActivities(sessionID)
-		if len(snap) == 1 && !snap[0].Stalled && snap[0].LocalPhase == api.ActivityLocalPhaseCredentialWait {
+		return len(snap) == 1 && !snap[0].Stalled && snap[0].LocalPhase == api.ActivityLocalPhaseCredentialWait
+	})
+}
+
+// foregroundJoinedScan pauses a background credential scan after each reported
+// work unit: the joined job's progress waiter marks a report, and the scan
+// waits at its next directory read until the test steps it.
+type foregroundJoinedScan struct {
+	logs     *incidentLogCapture
+	entered  chan phaseOwnerAttrs
+	work     chan int64
+	stepGate chan struct{}
+	cleanup  chan struct{}
+	reported atomic.Bool
+}
+
+func (j *foregroundJoinedScan) RecordCumulativeWork(_ string, total int64) bool {
+	select {
+	case <-j.cleanup:
+		return true
+	case j.work <- total:
+	}
+	j.reported.Store(true)
+	return true
+}
+
+func (j *foregroundJoinedScan) install(t *testing.T, files *credentialFiles) {
+	t.Helper()
+	j.logs.onPhase(observability.PhaseCredentialWait, observability.PhaseStateEntered, func(rec map[string]any) {
+		select {
+		case j.entered <- ownerFromPhaseRecord(rec):
+		default:
+		}
+	})
+	walkFSHooks{readDir: func(string) {
+		if !j.reported.Swap(false) {
 			return
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("real scan batch did not clear stalled flag on active lease: %+v", snap)
+		select {
+		case <-j.stepGate:
+		case <-j.cleanup:
+		case <-t.Context().Done():
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	}}.install(files.index)
 }
 
-func assertCI04JoinedWaitAndUnrelatedStall(
+func assertForegroundJoinedWaitAndUnrelatedStall(
 	t *testing.T,
 	files *credentialFiles,
-	waitEnteredCh <-chan ci04WaitEnteredEvent,
-	fakeClock *ci04FakeClock,
-	stalledCh <-chan observability.PrepStallSnapshot,
-) (ci04WaitEnteredEvent, *credentialRoot) {
+	scan *foregroundJoinedScan,
+	fakeClock *testutil.FakeClock,
+	stalledCh <-chan observability.PrepProgressState,
+) (phaseOwnerAttrs, *credentialRoot, func()) {
 	t.Helper()
-	var waitEv ci04WaitEnteredEvent
-	select {
-	case waitEv = <-waitEnteredCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("foreground coordinator did not join background credential_wait via causal barrier")
-	}
-	if waitEv.waitMode != "waiter" || waitEv.owner.role != string(observability.CallRoleBackground) || waitEv.joinedJobID == "" || waitEv.owner.jobSeq == 0 {
+	waitEv := testutil.Receive(t, "foreground coordinator joined the background credential_wait", scan.entered)
+	if waitEv.waitMode != "waiter" || waitEv.ownerRole != string(observability.CallRoleBackground) || waitEv.joinedJobID == "" || waitEv.ownerJobSeq == 0 {
 		t.Fatalf("unexpected background join metadata: %+v", waitEv)
 	}
-	fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
-	rootEntry := findCI04CredentialRoot(t, files, waitEv.rootID)
-	rootEntry.notifyWorkUnit(waitEv.owner.jobSeq+99, 1)
-	fakeClock.advance(30 * time.Second)
-	var firstSnap observability.PrepStallSnapshot
-	select {
-	case firstSnap = <-stalledCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("expected stalled snapshot at 30s despite unrelated jobSeq progress")
+	fakeClock.AwaitTimers(t, observability.PrepStallThreshold, 1)
+	rootEntry := findForegroundCredentialRoot(t, files, waitEv.rootID)
+	detach := rootEntry.addProgressWaiter(waitEv.joinedJobID, scan)
+	rootEntry.notifyWorkUnit(waitEv.ownerJobSeq+99, 1)
+	fakeClock.Advance(30 * time.Second)
+	state := testutil.Receive(t, "stalled at 30s despite unrelated job progress", stalledCh)
+	stalled := ownerFromPhaseRecord(scan.logs.awaitPhaseCount(t, "first credential_wait stall record", observability.PhaseCredentialWait, observability.PhaseStateStalled, 1))
+	if state.Phase != observability.PhaseCredentialWait || stalled.joinedJobID != waitEv.joinedJobID || stalled.ownerJobSeq != waitEv.ownerJobSeq || stalled.ownerRole != string(observability.CallRoleBackground) {
+		t.Fatalf("stalled state = %+v owner %+v, want credential_wait owned by %+v", state, stalled, waitEv)
 	}
-	if firstSnap.Phase != "credential_wait" || firstSnap.JoinedJobID != waitEv.joinedJobID || firstSnap.OwnerJobSeq != waitEv.owner.jobSeq || firstSnap.OwnerRole != string(observability.CallRoleBackground) || firstSnap.Cancel == nil {
-		t.Fatalf("stalled snapshot = %+v, want credential_wait joined=%q owner=%+v", firstSnap, waitEv.joinedJobID, waitEv.owner)
-	}
-	return waitEv, rootEntry
+	return waitEv, rootEntry, detach
 }
 
-func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
+func TestCredentialJoinedProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 	repochangetest.Acquire(t)
 
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
-	setupCI04JoinedProgressBatches(t, root)
+	setupForegroundJoinedProgressBatches(t, root)
 
-	bgHold := newCI04Hold("bg_credential_scan")
+	bgHold := newForegroundHold("bg_credential_scan")
 	var holdEnabled atomic.Bool
 	holdEnabled.Store(true)
-	type workUnitEvent struct {
-		joinedJobID string
-		cumulative  uint64
+	scan := &foregroundJoinedScan{
+		logs:     captureRedactedLogs(t),
+		entered:  make(chan phaseOwnerAttrs, 4),
+		work:     make(chan int64, 32),
+		stepGate: make(chan struct{}),
+		cleanup:  make(chan struct{}),
 	}
-	workCh := make(chan workUnitEvent, 32)
-	stepGate := make(chan struct{})
-	cleanupCh := make(chan struct{})
 	var closeStepGateOnce sync.Once
 	releaseAllWork := func() {
 		closeStepGateOnce.Do(func() {
 			holdEnabled.Store(false)
 			bgHold.releaseOnce()
-			close(cleanupCh)
-			close(stepGate)
+			close(scan.cleanup)
+			close(scan.stepGate)
 		})
 	}
-	waitEnteredCh := make(chan ci04WaitEnteredEvent, 4)
 
 	files.index.onScan = func(_, _ string) {
 		if holdEnabled.Load() {
 			_ = bgHold.block(t.Context())
 		}
 	}
-	files.index.onWorkUnit = func(_, _, joinedJobID string, cumulative uint64) {
-		select {
-		case <-cleanupCh:
-			return
-		case <-t.Context().Done():
-			return
-		case workCh <- workUnitEvent{joinedJobID: joinedJobID, cumulative: cumulative}:
-		}
-		select {
-		case <-stepGate:
-		case <-cleanupCh:
-		case <-t.Context().Done():
-		}
-	}
-	files.index.onWaitEntered = func(rootID, callID, waitMode, joinedJobID string, owner credentialJobOwner) {
-		select {
-		case waitEnteredCh <- ci04WaitEnteredEvent{rootID: rootID, callID: callID, waitMode: waitMode, joinedJobID: joinedJobID, owner: owner}:
-		default:
-		}
-	}
+	scan.install(t, files)
 	files.startCredentialIndex()
 	t.Cleanup(func() {
 		// Release both scan and batch holds before bounded index shutdown so
@@ -1243,18 +1157,18 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 	files.Start("proj-1")
 	testutil.AwaitClosed(t, "background credential scan entered", bgHold.entered)
 
-	coordSrv, coordCount := startCI04AnthropicBodyRecorder(t, nil)
+	coordSrv, coordCount := startForegroundAnthropicBodyRecorder(t, nil)
 	coordSvc := buildScreenedAnthropicService(t, coordSrv.URL, files)
 	sess := &api.Session{ID: "sess-bg-join", ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
-	polSvc := policyindex.New(nil, ci04PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, applies: true})
-	defer polSvc.Close()
+	polSvc := policyindex.New(nil, foregroundPolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, applies: true}, governance.ListIndex)
+	defer stopPolicyIndex(polSvc)
 	pub := &events.Publisher{}
-	deps := buildCI04RequiredChildDeps("bg_join", polSvc, coordSvc, bgHold, &holdEnabled)
+	deps := buildForegroundRequiredChildDeps("bg_join", polSvc, coordSvc, bgHold, &holdEnabled)
 	deps.Projection.Events = pub
-	fakeClock := newCI04FakeClock(time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC))
-	deps.Model.PrepClock = fakeClock.PhaseClock()
-	stalledCh := make(chan observability.PrepStallSnapshot, 4)
-	runCtx := observability.WithPrepStallObserver(t.Context(), func(snap observability.PrepStallSnapshot) { stalledCh <- snap })
+	fakeClock := testutil.NewFakeClock(time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC))
+	deps.Model.PrepClock = phaseClock(fakeClock)
+	stalledCh := make(chan observability.PrepProgressState, 4)
+	runCtx := observability.WithPrepStateObserver(t.Context(), stalledStates(stalledCh))
 
 	turnDone := make(chan error, 1)
 	go func() {
@@ -1267,31 +1181,25 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		turnDone <- err
 	}()
 
-	waitEv, rootEntry := assertCI04JoinedWaitAndUnrelatedStall(t, files, waitEnteredCh, fakeClock, stalledCh)
+	waitEv, rootEntry, detach := assertForegroundJoinedWaitAndUnrelatedStall(t, files, scan, fakeClock, stalledCh)
 
-	// Release initial scan hold so the real background scanner processes
-	// successive nonempty directory batches and fires production reportWorkUnit
-	// calls naturally (zero manual counter mutation!).
+	// Release the initial scan hold so the real background scanner processes
+	// successive nonempty directory batches and reports production work units.
 	holdEnabled.Store(false)
 	bgHold.releaseOnce()
 
-	var lastCumulative uint64
+	var lastCumulative int64
 	for step := 0; step < 6; step++ {
-		var ev workUnitEvent
-		select {
-		case ev = <-workCh:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("timed out waiting for real production work unit batch %d", step+1)
+		cumulative := testutil.Receive(t, fmt.Sprintf("real production work unit batch %d", step+1), scan.work)
+		if cumulative <= lastCumulative {
+			t.Fatalf("work unit at step %d did not advance: %d (prev=%d)", step+1, cumulative, lastCumulative)
 		}
-		if ev.joinedJobID != waitEv.joinedJobID || ev.cumulative <= lastCumulative {
-			t.Fatalf("unexpected real work unit at step %d: %+v (prev=%d wantJob=%q)", step+1, ev, lastCumulative, waitEv.joinedJobID)
-		}
-		lastCumulative = ev.cumulative
+		lastCumulative = cumulative
 		if step == 0 {
-			awaitCI04StalledClearedOnCredentialWait(t, pub, sess.ID)
+			awaitForegroundStalledClearedOnCredentialWait(t, pub, sess.ID)
 		}
-		fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
-		fakeClock.advance(20 * time.Second)
+		fakeClock.AwaitTimers(t, observability.PrepStallThreshold, 1)
+		fakeClock.Advance(20 * time.Second)
 		select {
 		case err := <-turnDone:
 			t.Fatalf("progressing joined scan canceled prematurely at real batch %d: %v", step+1, err)
@@ -1299,10 +1207,8 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		}
 		if step < 5 {
 			select {
-			case stepGate <- struct{}{}:
-			case <-cleanupCh:
-			case <-time.After(5 * time.Second):
-				t.Fatalf("timed out releasing stepGate after real batch %d", step+1)
+			case scan.stepGate <- struct{}{}:
+			case <-scan.cleanup:
 			}
 		}
 	}
@@ -1310,16 +1216,25 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		t.Fatalf("dispatched %d provider writes while credential scan still held, want 0", got)
 	}
 
-	assertCI04DuplicateStallCancelAndRetry(t, rootEntry, waitEv, lastCumulative, fakeClock, stalledCh, turnDone, coordCount, releaseAllWork, deps, sess)
+	assertForegroundDuplicateStallCancelAndRetry(t, rootEntry, waitEv, lastCumulative, foregroundStallDeadline{
+		clock: fakeClock, stalled: stalledCh, logs: scan.logs, detach: detach,
+	}, turnDone, coordCount, releaseAllWork, deps, sess)
 }
 
-func assertCI04DuplicateStallCancelAndRetry(
+// foregroundStallDeadline drives a joined wait to its stall deadline.
+type foregroundStallDeadline struct {
+	clock   *testutil.FakeClock
+	stalled <-chan observability.PrepProgressState
+	logs    *incidentLogCapture
+	detach  func()
+}
+
+func assertForegroundDuplicateStallCancelAndRetry(
 	t *testing.T,
 	rootEntry *credentialRoot,
-	waitEv ci04WaitEnteredEvent,
-	lastCumulative uint64,
-	fakeClock *ci04FakeClock,
-	stalledCh <-chan observability.PrepStallSnapshot,
+	waitEv phaseOwnerAttrs,
+	lastCumulative int64,
+	deadline foregroundStallDeadline,
 	turnDone <-chan error,
 	coordCount *atomic.Int64,
 	releaseAllWork func(),
@@ -1327,36 +1242,28 @@ func assertCI04DuplicateStallCancelAndRetry(
 	sess *api.Session,
 ) {
 	t.Helper()
-	// Real work is now paused on stepGate. Duplicate cumulative progress (same count)
-	// must NOT reset the deadline: advancing 10s more (30s since last real batch)
-	// must surface a fresh stall!
-	dupCount := int64(lastCumulative)
-	rootEntry.notifyWorkUnit(waitEv.owner.jobSeq, dupCount)
-	fakeClock.advance(10 * time.Second)
-	var secondSnap observability.PrepStallSnapshot
-	select {
-	case secondSnap = <-stalledCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("expected stalled snapshot after real work stopped and duplicate report did not reset clock")
-	}
-	if secondSnap.Phase != "credential_wait" || secondSnap.JoinedJobID != waitEv.joinedJobID || secondSnap.Cancel == nil {
-		t.Fatalf("second stalled snapshot = %+v", secondSnap)
+	// Real work is now paused at the step gate. Duplicate cumulative progress
+	// (same count) must not reset the deadline: 10s more (30s since the last
+	// real batch) must surface a fresh stall.
+	rootEntry.notifyWorkUnit(waitEv.ownerJobSeq, lastCumulative)
+	deadline.clock.Advance(10 * time.Second)
+	state := testutil.Receive(t, "stalled after real work stopped and a duplicate report", deadline.stalled)
+	stalled := ownerFromPhaseRecord(deadline.logs.awaitPhaseCount(t, "second credential_wait stall record", observability.PhaseCredentialWait, observability.PhaseStateStalled, 2))
+	if state.Phase != observability.PhaseCredentialWait || stalled.joinedJobID != waitEv.joinedJobID {
+		t.Fatalf("second stalled state = %+v owner %+v", state, stalled)
 	}
 
-	// Cancel the foreground waiter cleanly, verify detach and zero provider writes.
-	secondSnap.Cancel()
-	var cancelErr error
-	select {
-	case cancelErr = <-turnDone:
-	case <-time.After(3 * time.Second):
-		t.Fatal("turn did not return after Cancel on joined credential_wait")
-	}
-	if cancelErr == nil {
-		t.Fatal("expected error after Cancel on joined credential_wait")
+	// The monitor cancels the joined wait at its deadline; the waiter detaches
+	// and nothing is dispatched.
+	deadline.clock.Advance(60 * time.Second)
+	cancelErr := testutil.Receive(t, "turn returned at the joined credential_wait deadline", turnDone)
+	if _, ok := observability.AsLocalPreparationStalled(cancelErr); !ok {
+		t.Fatalf("joined credential_wait deadline err = %v, want LocalPreparationStalledError", cancelErr)
 	}
 	if got := coordCount.Load(); got != 0 {
 		t.Fatalf("provider writes after cancel = %d, want 0", got)
 	}
+	deadline.detach()
 	rootEntry.waiters.mu.Lock()
 	remainingWaiters := len(rootEntry.waiters.entries)
 	rootEntry.waiters.mu.Unlock()
@@ -1379,7 +1286,7 @@ func assertCI04DuplicateStallCancelAndRetry(
 	}
 }
 
-func findCI04CredentialRoot(t *testing.T, files *credentialFiles, rootID string) *credentialRoot {
+func findForegroundCredentialRoot(t *testing.T, files *credentialFiles, rootID string) *credentialRoot {
 	t.Helper()
 	files.index.mu.Lock()
 	defer files.index.mu.Unlock()
