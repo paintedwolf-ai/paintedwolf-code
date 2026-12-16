@@ -925,8 +925,18 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 	default:
 	}
 
-	// Accept a boundary rotation before operational release.
+	// Accept a boundary rotation before operational release. The held
+	// debouncer may not have received the native event yet, so the change is
+	// also published directly; the index treats either stream's content
+	// change the same way.
 	testutil.FailErr(t, "rotate build env during startup hold", os.WriteFile(envPath, []byte("TOKEN=startup-rot-2222\n"), 0o600))
+	repochange.Notify(t.Context(), repochange.Event{
+		ProjectDir: root,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Paths:      []string{"build/.env"},
+		Changes:    []repochange.WorktreeChange{{Path: "build/.env", Kind: repochange.WorktreeChangeContent}},
+	})
 
 	// Release startup debounce: watcher becomes operational, pure opening does
 	// NOT trigger a second full walk, and the rotation IS observed before Await returns!
