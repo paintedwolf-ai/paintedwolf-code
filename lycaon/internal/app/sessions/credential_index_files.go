@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -616,19 +617,6 @@ func (s credentialScanner) processAnchoredEntry(
 	return childDirEntry{}, nil
 }
 
-func (i *credentialIndex) reportWorkUnit(root *credentialRoot, delta uint64) {
-	if delta == 0 || root == nil {
-		return
-	}
-	cumulative := root.trace.jobWorkUnits.Add(delta)
-	i.mu.Lock()
-	jobSeq := root.trace.owner.jobSeq
-	i.mu.Unlock()
-	if jobSeq != 0 {
-		root.notifyWorkUnit(jobSeq, clampUint64ToInt64(cumulative))
-	}
-}
-
 func (s credentialScanner) descendAnchoredSubdirs(
 	ctx context.Context,
 	root *credentialRoot,
@@ -808,4 +796,21 @@ func (i *credentialIndex) retire(ctx context.Context, root *credentialRoot) (err
 		}
 	}
 	return nil
+}
+
+type scanTargetOutcome uint8
+
+const (
+	scanTargetTraverse scanTargetOutcome = iota
+	scanTargetRetireOnly
+)
+
+// isCredentialCandidatePath checks both exact and case-folded spellings so
+// case-insensitive volumes never skip a candidate on the fast path.
+func isCredentialCandidatePath(rel string) bool {
+	if protectedpath.IsCredentialFile(rel) {
+		return true
+	}
+	folded := strings.ToLower(rel)
+	return folded != rel && protectedpath.IsCredentialFile(folded)
 }

@@ -331,23 +331,3 @@ func canSuppressOpeningLocked(root *credentialRoot, event repochange.Event, cov 
 	}
 	return opening, true
 }
-
-func (i *credentialIndex) unregisterRoot(root *credentialRoot) {
-	if root == nil {
-		return
-	}
-	i.mu.Lock()
-	unreg := root.unregisterWatch
-	root.unregisterWatch = nil
-	i.mu.Unlock()
-	if unreg != nil {
-		unreg()
-	}
-}
-
-type scanTargetOutcome uint8
-
-const (
-	scanTargetTraverse scanTargetOutcome = iota
-	scanTargetRetireOnly
-)

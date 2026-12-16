@@ -1,13 +1,13 @@
 package sessions
 
 import (
+	"container/heap"
 	"context"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -174,16 +174,6 @@ func normalizeBatchRelPath(raw string) string {
 		return ""
 	}
 	return clean
-}
-
-// isCredentialCandidatePath checks both exact and case-folded spellings so
-// case-insensitive volumes never skip a candidate on the fast path.
-func isCredentialCandidatePath(rel string) bool {
-	if protectedpath.IsCredentialFile(rel) {
-		return true
-	}
-	folded := strings.ToLower(rel)
-	return folded != rel && protectedpath.IsCredentialFile(folded)
 }
 
 // isProvenIrrelevantContent reports whether ev is strictly a content-only edit
@@ -596,4 +586,80 @@ func (i *credentialIndex) handleChanged(ctx context.Context, event repochange.Ev
 	for _, rec := range syncRecords {
 		i.recordStep(ctx, rec)
 	}
+}
+
+type queuedCredentialEvent struct {
+	event    repochange.Event
+	queuedAt time.Time
+	ageSeq   uint64
+}
+
+type queuedAgeEntry struct {
+	at  time.Time
+	seq uint64
+}
+
+type queuedAgeHeap []queuedAgeEntry
+
+func (h queuedAgeHeap) Len() int { return len(h) }
+
+func (h queuedAgeHeap) Less(a, b int) bool {
+	if h[a].at.Equal(h[b].at) {
+		return h[a].seq < h[b].seq
+	}
+	return h[a].at.Before(h[b].at)
+}
+
+func (h queuedAgeHeap) Swap(a, b int) { h[a], h[b] = h[b], h[a] }
+
+func (h *queuedAgeHeap) Push(x any) { *h = append(*h, x.(queuedAgeEntry)) }
+
+func (h *queuedAgeHeap) Pop() any {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	*h = old[:n-1]
+	return item
+}
+
+// credentialQueueAge tracks the oldest live queued event in O(log n) push and O(1) amortized peek.
+type credentialQueueAge struct {
+	nextSeq uint64
+	entries queuedAgeHeap
+	live    map[uint64]struct{}
+}
+
+func (a *credentialQueueAge) push(at time.Time) uint64 {
+	a.nextSeq++
+	seq := a.nextSeq
+	if a.live == nil {
+		a.live = make(map[uint64]struct{})
+	}
+	a.live[seq] = struct{}{}
+	heap.Push(&a.entries, queuedAgeEntry{at: at, seq: seq})
+	return seq
+}
+
+func (a *credentialQueueAge) remove(seq uint64) {
+	if seq == 0 || a.live == nil {
+		return
+	}
+	delete(a.live, seq)
+	if len(a.live) == 0 {
+		a.entries = a.entries[:0]
+	}
+}
+
+func (a *credentialQueueAge) oldestAgeMS(now time.Time) int64 {
+	for len(a.entries) > 0 {
+		top := a.entries[0]
+		if _, ok := a.live[top.seq]; ok {
+			if top.at.IsZero() {
+				return 0
+			}
+			return max(int64(0), now.Sub(top.at).Milliseconds())
+		}
+		heap.Pop(&a.entries)
+	}
+	return 0
 }

@@ -1,9 +1,7 @@
 package sessions
 
 import (
-	"container/heap"
 	"context"
-	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -12,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/repochange"
-	"github.com/lycaon/lycaon/internal/tools"
 )
 
 const (
@@ -73,152 +70,6 @@ const (
 	causeIrrelevantContent credentialStepCause = "irrelevant_content"
 	causePublicationWait   credentialStepCause = "publication_wait"
 )
-
-type queuedCredentialEvent struct {
-	event    repochange.Event
-	queuedAt time.Time
-	ageSeq   uint64
-}
-
-type queuedAgeEntry struct {
-	at  time.Time
-	seq uint64
-}
-
-type queuedAgeHeap []queuedAgeEntry
-
-func (h queuedAgeHeap) Len() int { return len(h) }
-func (h queuedAgeHeap) Less(a, b int) bool {
-	if h[a].at.Equal(h[b].at) {
-		return h[a].seq < h[b].seq
-	}
-	return h[a].at.Before(h[b].at)
-}
-func (h queuedAgeHeap) Swap(a, b int) { h[a], h[b] = h[b], h[a] }
-func (h *queuedAgeHeap) Push(x any)   { *h = append(*h, x.(queuedAgeEntry)) }
-func (h *queuedAgeHeap) Pop() any {
-	old := *h
-	n := len(old)
-	item := old[n-1]
-	*h = old[:n-1]
-	return item
-}
-
-// credentialQueueAge tracks the oldest live queued event in O(log n) push and O(1) amortized peek.
-type credentialQueueAge struct {
-	nextSeq uint64
-	entries queuedAgeHeap
-	live    map[uint64]struct{}
-}
-
-func (a *credentialQueueAge) push(at time.Time) uint64 {
-	a.nextSeq++
-	seq := a.nextSeq
-	if a.live == nil {
-		a.live = make(map[uint64]struct{})
-	}
-	a.live[seq] = struct{}{}
-	heap.Push(&a.entries, queuedAgeEntry{at: at, seq: seq})
-	return seq
-}
-
-func (a *credentialQueueAge) remove(seq uint64) {
-	if seq == 0 || a.live == nil {
-		return
-	}
-	delete(a.live, seq)
-	if len(a.live) == 0 {
-		a.entries = a.entries[:0]
-	}
-}
-
-func (a *credentialQueueAge) oldestAgeMS(now time.Time) int64 {
-	for len(a.entries) > 0 {
-		top := a.entries[0]
-		if _, ok := a.live[top.seq]; ok {
-			if top.at.IsZero() {
-				return 0
-			}
-			return max(int64(0), now.Sub(top.at).Milliseconds())
-		}
-		heap.Pop(&a.entries)
-	}
-	return 0
-}
-
-type credentialJobOwner struct {
-	jobSeq uint64
-	callID string
-	role   string
-	spanID string
-}
-
-// credentialProgressRecorder receives a joined job's cumulative work; a
-// foreground preparation monitor counts it as progress.
-type credentialProgressRecorder interface {
-	RecordCumulativeWork(jobID string, totalCompleted int64) bool
-}
-
-type credentialProgressWaiter struct {
-	jobID string
-	mon   credentialProgressRecorder
-}
-
-func (r *credentialRoot) joinedJobID(jobSeq uint64) string {
-	if r == nil || jobSeq == 0 {
-		return ""
-	}
-	return fmt.Sprintf("credential:%s:%s:%d:%d", r.projectID, r.id, r.trace.lifetimeID, jobSeq)
-}
-
-func (r *credentialRoot) addProgressWaiter(jobID string, mon credentialProgressRecorder) func() {
-	if r == nil || mon == nil || jobID == "" {
-		return func() {}
-	}
-	r.waiters.mu.Lock()
-	r.waiters.nextID++
-	id := r.waiters.nextID
-	if r.waiters.entries == nil {
-		r.waiters.entries = make(map[uint64]credentialProgressWaiter)
-	}
-	r.waiters.entries[id] = credentialProgressWaiter{jobID: jobID, mon: mon}
-	r.waiters.mu.Unlock()
-	return func() {
-		r.waiters.mu.Lock()
-		delete(r.waiters.entries, id)
-		r.waiters.mu.Unlock()
-	}
-}
-
-func (r *credentialRoot) notifyWorkUnit(jobSeq uint64, totalCompleted int64) {
-	if r == nil || jobSeq == 0 || totalCompleted <= 0 {
-		return
-	}
-	jobID := r.joinedJobID(jobSeq)
-	r.waiters.mu.Lock()
-	if len(r.waiters.entries) == 0 {
-		r.waiters.mu.Unlock()
-		return
-	}
-	targets := make([]credentialProgressWaiter, 0, len(r.waiters.entries))
-	for _, w := range r.waiters.entries {
-		if w.jobID == jobID {
-			targets = append(targets, w)
-		}
-	}
-	r.waiters.mu.Unlock()
-	for _, w := range targets {
-		w.mon.RecordCumulativeWork(jobID, totalCompleted)
-	}
-}
-
-func waitModeForCall(ctx context.Context, kicked bool, owner credentialJobOwner) string {
-	callerID := observability.CallIdentityFromContext(ctx).CallID
-	if kicked || (callerID != "" && owner.callID == callerID) {
-		return "owner"
-	}
-	return "waiter"
-}
 
 // credentialStepStats holds live counters and timing breakdown for one step.
 type credentialStepStats struct {
@@ -417,17 +268,6 @@ func worktreeProducerReason(ev repochange.Event) credentialProducerReason {
 	}
 }
 
-func callIdentityForWait(ctx context.Context, wait tools.CredentialWait) observability.CallIdentity {
-	id := observability.CallIdentityFromContext(ctx)
-	if wait.SessionID != "" && id.SessionID == "" {
-		id.SessionID = wait.SessionID
-	}
-	if wait.Role != "" {
-		id.Role = wait.Role
-	}
-	return id
-}
-
 func (i *credentialIndex) recordStep(ctx context.Context, rec credentialStepRecord) {
 	i.steps(ctx, rec)
 }
@@ -447,126 +287,6 @@ func logCredentialStep(ctx context.Context, rec credentialStepRecord) {
 		"phase", string(rec.Phase), "result", string(rec.Result), "failed", rec.Result != observability.PhaseResultOK,
 		"build_ms", rec.Timings.DurationMS, "directories_visited", rec.DirectoriesVisited, "credential_files_read", rec.CredentialFilesRead,
 	}, rec.slogAttrs()...)...)
-}
-
-func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot, kicked bool, owner credentialJobOwner, stepSeq uint64, joinedJobID string) *observability.PhaseSpan {
-	waitMode := waitModeForCall(ctx, kicked, owner)
-	phaseOwner := observability.PhaseOwner{JobSeq: owner.jobSeq, CallID: owner.callID, Role: observability.CallRole(owner.role), JoinedJob: joinedJobID}
-	_, span := observability.BeginBlockingPhase(ctx, observability.PhaseCredentialWait, phaseOwner, func() []any {
-		i.mu.Lock()
-		curOwner := root.trace.owner
-		curStep := root.trace.stepSeq
-		qSize := root.pending.len() + root.credPending.len()
-		i.mu.Unlock()
-		return []any{
-			"joined_job_id", root.joinedJobID(curOwner.jobSeq),
-			"owner_job_seq", curOwner.jobSeq,
-			"owner_step_seq", curStep,
-			"owner_call_id", curOwner.callID,
-			"owner_role", curOwner.role,
-			"directories", root.directories.Load(),
-			"credential_candidates", root.credentialFiles.Load(),
-			"queue_size", qSize,
-		}
-	},
-		"project_id", root.projectID,
-		"root_id", root.id,
-		"wait_mode", waitMode,
-		"initial_owner_job_seq", owner.jobSeq,
-		"initial_owner_call_id", owner.callID,
-		"initial_owner_role", owner.role,
-		"owner_step_seq", stepSeq,
-	)
-	return span
-}
-
-func endWaitSpan(span *observability.PhaseSpan, withdrawn bool, err error) {
-	if span == nil {
-		return
-	}
-	switch {
-	case withdrawn:
-		span.EndWithResult(observability.PhaseResultWithdrawn, nil)
-	case err != nil:
-		span.End(err)
-	default:
-		span.EndWithResult(observability.PhaseResultOK, nil)
-	}
-}
-
-func (root *credentialRoot) makeStep(epoch repochange.Epoch, full bool, paths []string, pub <-chan struct{}, cov repochange.CredentialWatchCoverage, cause credentialStepCause, reason credentialProducerReason, earliest, opening uint64, qSize int, oldestMS int64, discardedPreCut int) credentialStep {
-	root.trace.stepSeq++
-	scope, count, maxDepth, rootInc := classifySelectedScope(full, paths, pub != nil)
-	return credentialStep{
-		epoch: epoch, full: full, paths: paths, publication: pub,
-		inputEpoch: root.epoch, earliestEpoch: earliest, openingEpoch: opening,
-		coverage: cov, coverageCause: cause, producerReason: reason,
-		selectedScope: scope, scopeCount: count, scopeMaxDepth: maxDepth, rootIncluded: rootInc,
-		queueSize: qSize, oldestAgeMS: oldestMS, discardedPreCut: discardedPreCut,
-		jobSeq: root.trace.owner.jobSeq, stepNumber: root.trace.stepSeq,
-		ownerCallID: root.trace.owner.callID, ownerRole: root.trace.owner.role,
-	}
-}
-
-func (root *credentialRoot) makeCredentialStep(credEpoch repochange.Epoch, paths []string, pub <-chan struct{}, cov repochange.CredentialWatchCoverage, cause credentialStepCause, reason credentialProducerReason, earliest, opening uint64, qSize int, oldestMS int64, discardedPreCut int) credentialStep {
-	root.trace.stepSeq++
-	scope, count, maxDepth, rootInc := classifySelectedScope(false, paths, pub != nil)
-	return credentialStep{
-		credEpoch: credEpoch, credInputEpoch: root.credEpoch, isCredStream: true, triggerStream: "credential", paths: paths, publication: pub,
-		inputEpoch: root.credEpoch, earliestEpoch: earliest, openingEpoch: opening,
-		coverage: cov, coverageCause: cause, producerReason: reason,
-		selectedScope: scope, scopeCount: count, scopeMaxDepth: maxDepth, rootIncluded: rootInc,
-		queueSize: qSize, oldestAgeMS: oldestMS, discardedPreCut: discardedPreCut,
-		jobSeq: root.trace.owner.jobSeq, stepNumber: root.trace.stepSeq,
-		ownerCallID: root.trace.owner.callID, ownerRole: root.trace.owner.role,
-	}
-}
-
-func (step credentialStep) streamName() string {
-	if step.isCredStream {
-		return "credential"
-	}
-	if step.full {
-		return "both"
-	}
-	return "shared"
-}
-
-func (step credentialStep) triggerStreamName() string {
-	if step.triggerStream != "" {
-		return step.triggerStream
-	}
-	if step.isCredStream {
-		return "credential"
-	}
-	return "shared"
-}
-
-func (step credentialStep) endEpoch() repochange.Epoch {
-	if step.isCredStream {
-		return step.credEpoch
-	}
-	return step.epoch
-}
-
-func (i *credentialIndex) awaitPublication(ctx context.Context, root *credentialRoot, step credentialStep) {
-	pubStarted := i.now()
-	_, pubSpan := observability.BeginBlockingPhase(ctx, observability.PhaseCredentialPublicationWait, observability.PhaseOwner{}, nil,
-		"project_id", root.projectID, "root_id", root.id, "stream", step.streamName(),
-		"job_seq", step.jobSeq, "step_number", step.stepNumber,
-		"input_epoch", step.inputEpoch.Value, "producer_reason", string(step.producerReason),
-	)
-	var pubErr error
-	select {
-	case <-step.publication:
-	case <-ctx.Done():
-		pubErr = ctx.Err()
-	}
-	pubMS := max(int64(0), i.now().Sub(pubStarted).Milliseconds())
-	pubSpan.End(pubErr, "publication_wait_ms", pubMS)
-	rec := step.toRecord(root, nil, pubMS, pubErr, pubMS)
-	rec.Phase = credentialPhasePublicationWait
-	i.recordStep(ctx, rec)
 }
 
 func (step credentialStep) toRecord(root *credentialRoot, stats *credentialStepStats, pubMS int64, err error, durMS int64) credentialStepRecord {
@@ -603,16 +323,4 @@ func (step credentialStep) toRecord(root *credentialRoot, stats *credentialStepS
 		rec.Timings.LockWaitMS = stats.lockWaitNS.Load() / int64(time.Millisecond)
 	}
 	return rec
-}
-
-// startBuildSpan opens the step's phase span. The step's attributes are
-// emitted once, by its record when it settles.
-func (i *credentialIndex) startBuildSpan(ctx context.Context, root *credentialRoot, step credentialStep, stats *credentialStepStats) (context.Context, *observability.PhaseSpan) {
-	owner := observability.PhaseOwner{CallID: step.ownerCallID, Role: observability.CallRole(step.ownerRole)}
-	return observability.BeginBlockingPhase(ctx, observability.PhaseCredentialStep, owner, func() []any {
-		return []any{
-			"enumerations", stats.enumerations.Load(), "directories", stats.directories.Load(),
-			"credential_candidates", stats.candidates.Load(), "credential_bytes", stats.bytes.Load(),
-		}
-	}, "project_id", root.projectID, "root_id", root.id, "job_seq", step.jobSeq, "step_number", step.stepNumber)
 }

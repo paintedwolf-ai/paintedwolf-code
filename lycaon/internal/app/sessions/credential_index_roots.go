@@ -520,3 +520,16 @@ func (i *credentialIndex) detach(root *credentialRoot) *pinnedRootAnchor {
 	i.signal(root)
 	return root.anchor
 }
+
+func (i *credentialIndex) unregisterRoot(root *credentialRoot) {
+	if root == nil {
+		return
+	}
+	i.mu.Lock()
+	unreg := root.unregisterWatch
+	root.unregisterWatch = nil
+	i.mu.Unlock()
+	if unreg != nil {
+		unreg()
+	}
+}
