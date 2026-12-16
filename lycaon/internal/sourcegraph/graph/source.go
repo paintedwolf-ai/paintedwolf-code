@@ -140,7 +140,7 @@ func (s *Source) LoadPrefix(ctx context.Context, tables []string, prefix string)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range tables {
-		if !slices.Contains(semantic, r) && r != "coverage" && r != "diagnostics" {
+		if !relation.PrefixLocal(r) {
 			prefix = ""
 		}
 	}

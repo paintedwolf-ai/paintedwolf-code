@@ -58,6 +58,16 @@ type PathSource interface {
 	LoadPath(ctx context.Context, tables []string, path string) (Snapshot, error)
 }
 
+// PrefixLocal reports whether each row's path names the file whose analysis
+// produced the row, so a path prefix selects whole files.
+func PrefixLocal(table string) bool {
+	switch table {
+	case "nodes", "definitions", "refs", "imports", "calls", "unresolved_calls", "coverage", "diagnostics":
+		return true
+	}
+	return false
+}
+
 // PrefixSource may answer a proven case-insensitive ASCII prefix predicate on
 // the path of each row's own file, as SQL LIKE 'prefix%' matches it. Only
 // files that can match are analyzed; the rest stay out of the snapshot's

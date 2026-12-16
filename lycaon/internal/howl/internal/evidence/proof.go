@@ -19,7 +19,7 @@ func Recognize(p *admit.Plan, bindings map[string]any) Scope {
 	table := "calls"
 	if len(p.Reads) == 1 {
 		for o := range p.Reads {
-			if o.DB == "main" && relation.PathLocal(o.Name) {
+			if o.DB == "main" && (relation.PathLocal(o.Name) || relation.PrefixLocal(o.Name)) {
 				table = o.Name
 			}
 		}
