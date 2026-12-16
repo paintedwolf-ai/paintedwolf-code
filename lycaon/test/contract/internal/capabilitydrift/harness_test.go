@@ -37,8 +37,9 @@ type turn struct {
 	calls      []api.ToolCall
 	// extra registers further definitions beside the fixture handler.
 	extra []tools.Definition
-	// decline makes the generic boundary ask for approval, which the person declines.
-	decline bool
+	// boundary is the generic policy decision for every call; nil admits.
+	// A person declines every approval the decision asks for.
+	boundary *platform.PolicyDecision
 }
 
 // turnResult is what the production prompt loop did with the turn.
@@ -46,6 +47,8 @@ type turnResult struct {
 	requests []modelcall.CompletionRequest
 	begun    []invocation.Start
 	receipts []api.InvocationReceipt
+	// approvals counts the approval cards the boundary opened.
+	approvals int
 }
 
 func runTurn(t *testing.T, tr turn) turnResult {
@@ -56,10 +59,13 @@ func runTurn(t *testing.T, tr turn) turnResult {
 			t.Fatalf("register %s: %v", def.Meta.Name, err)
 		}
 	}
-	exec := toolexecution.NewExecutor(boundaryPolicy{ask: tr.decline}, reg, recipientProfile)
-	if tr.decline {
-		exec.Approvals.SetCheckpointManager(t.Context(), decliningCheckpoints{}, nil)
+	decision := tr.boundary
+	if decision == nil {
+		decision = &platform.PolicyDecision{Allowed: true}
 	}
+	exec := toolexecution.NewExecutor(boundaryPolicy{decision: *decision}, reg, recipientProfile)
+	checkpoints := &decliningCheckpoints{}
+	exec.Approvals.SetCheckpointManager(t.Context(), checkpoints, nil)
 	delivery := tr.projection(tr.state)
 	metas := slices.Clone(delivery.Tools)
 	for _, def := range tr.extra {
@@ -110,7 +116,7 @@ func runTurn(t *testing.T, tr turn) turnResult {
 	}); err != nil {
 		t.Fatalf("prompt loop for %s: %v", tr.state.ID, err)
 	}
-	return turnResult{requests: model.captured(), begun: receipts.started(), receipts: receipts.settled()}
+	return turnResult{requests: model.captured(), begun: receipts.started(), receipts: receipts.settled(), approvals: checkpoints.requested()}
 }
 
 // witnessFrom records the settled receipt of the fixture call together with
@@ -136,11 +142,12 @@ func witnessFrom(state fixture.HostState, res turnResult) (rejectinventory.Witne
 	return rejectinventory.Witness{}, false
 }
 
-// boundaryPolicy admits every call, or asks for approval when ask is set.
-type boundaryPolicy struct{ ask bool }
+// boundaryPolicy answers every call with one fixed decision.
+type boundaryPolicy struct{ decision platform.PolicyDecision }
 
 func (p boundaryPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
-	return &platform.PolicyDecision{Allowed: true, RequiresApproval: p.ask}, nil
+	decision := p.decision
+	return &decision, nil
 }
 
 // projectedPolicy lists the tools the projection put on the request.
@@ -266,48 +273,60 @@ func (emptyLedger) WatchMatches(context.Context, string, time.Time) ([]string, e
 }
 
 // decliningCheckpoints is a person who declines every approval card.
-type decliningCheckpoints struct{}
+type decliningCheckpoints struct {
+	mu        sync.Mutex
+	approvals int
+}
 
-func (decliningCheckpoints) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+func (c *decliningCheckpoints) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.approvals++
 	return &hitl.CheckpointResponse{CheckpointID: "chk-decline", Status: hitl.DecisionStatusPending}, nil
 }
 
-func (decliningCheckpoints) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
+func (c *decliningCheckpoints) requested() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.approvals
+}
+
+func (*decliningCheckpoints) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
 	return &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusRejected, Result: &hitl.DecisionResult{Approved: false}}, nil
 }
 
-func (decliningCheckpoints) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
+func (*decliningCheckpoints) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
 
-func (decliningCheckpoints) ListPendingForParent(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
+func (*decliningCheckpoints) ListPendingForParent(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }
 
-func (decliningCheckpoints) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
+func (*decliningCheckpoints) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
 	return nil, nil
 }
 
-func (decliningCheckpoints) OldestPendingCheckpoints(context.Context) (map[string]time.Time, error) {
+func (*decliningCheckpoints) OldestPendingCheckpoints(context.Context) (map[string]time.Time, error) {
 	return nil, nil
 }
 
-func (decliningCheckpoints) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+func (*decliningCheckpoints) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
 	return false, nil
 }
 
-func (decliningCheckpoints) SessionApprovalDenied(context.Context, string) (bool, error) {
+func (*decliningCheckpoints) SessionApprovalDenied(context.Context, string) (bool, error) {
 	return true, nil
 }
 
-func (decliningCheckpoints) PatchPendingToolApprovalAIRationale(context.Context, string, string, string) (bool, error) {
+func (*decliningCheckpoints) PatchPendingToolApprovalAIRationale(context.Context, string, string, string) (bool, error) {
 	return false, nil
 }
 
-func (decliningCheckpoints) ClearPendingToolApprovalAIRationale(context.Context, string) error {
+func (*decliningCheckpoints) ClearPendingToolApprovalAIRationale(context.Context, string) error {
 	return nil
 }
 
-func (decliningCheckpoints) PatchPendingToolApprovalJoined(context.Context, string, int, []string, string, string) error {
+func (*decliningCheckpoints) PatchPendingToolApprovalJoined(context.Context, string, int, []string, string, string) error {
 	return nil
 }
