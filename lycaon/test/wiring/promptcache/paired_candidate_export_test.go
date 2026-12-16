@@ -174,6 +174,38 @@ type candidatePairedRecorder struct {
 	// compactionWindows holds each distinct compaction window the host
 	// resolved for the cell's session.
 	compactionWindows []int
+	// finished counts responses the loopback provider has finished writing.
+	finished int
+}
+
+// causalSlot carries one request's arrival order from Wrap to Record and the
+// index of its recorded exchange back.
+type causalSlot struct {
+	sentAfter int
+	index     int
+}
+
+type causalSlotKey struct{}
+
+// Wrap records, for every request the loopback provider serves, how many
+// responses had finished when it arrived and when its own response finished,
+// so replay orders cache publication causally rather than by wall clock.
+func (rec *candidatePairedRecorder) Wrap(next http.HandlerFunc) http.Handler {
+	if rec == nil || !rec.enabled {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec.mu.Lock()
+		slot := &causalSlot{sentAfter: rec.finished, index: -1}
+		rec.mu.Unlock()
+		next(w, r.WithContext(context.WithValue(r.Context(), causalSlotKey{}, slot)))
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		if slot.index >= 0 {
+			rec.finished++
+			rec.exchanges[slot.index].ResponseRank = rec.finished
+		}
+	})
 }
 
 func newCandidatePairedRecorder(
@@ -335,6 +367,10 @@ func (rec *candidatePairedRecorder) Record(
 	}
 	if json.Valid(raw) {
 		ex.RawBody = append(json.RawMessage(nil), raw...)
+	}
+	if slot, ok := r.Context().Value(causalSlotKey{}).(*causalSlot); ok {
+		ex.SentAfterResponses = slot.sentAfter
+		slot.index = len(rec.exchanges)
 	}
 	rec.exchanges = append(rec.exchanges, ex)
 }
@@ -694,6 +730,11 @@ type PairedCapturedExchange struct {
 	RawBody         json.RawMessage     `json:"raw_body,omitempty"`
 	BodySHA256      string              `json:"body_sha256,omitempty"`
 	StatusCode      int                 `json:"status_code"`
+	// SentAfterResponses is how many responses the loopback provider had
+	// finished when this request arrived; ResponseRank is when its own
+	// response finished, from 1, or zero if it never did.
+	SentAfterResponses int `json:"sent_after_responses"`
+	ResponseRank       int `json:"response_rank"`
 
 	// Optional candidate-side provenance fields; absent on baseline captures.
 	PrimaryCause     string            `json:"primary_cause,omitempty"`

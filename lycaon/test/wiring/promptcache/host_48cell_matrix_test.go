@@ -868,7 +868,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		var finalTurnWire []byte
 		var attempts []ObservedWireAttempt
 
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(pairedRec.Wrap(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
 			lid, prod, stepIdx, gotRouteID, sessIDCorr, ep := extractAnthropicPathCorrelation(r)
 			res, sErr := simulateWire(raw, r.Header, gotRouteID)
@@ -1155,7 +1155,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			workloadCancel()
 		}()
 
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(pairedRec.Wrap(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
 			lid, prod, stepIdx, gotRouteID, workerSessionID, ep := extractAnthropicPathCorrelation(r)
 			res, sErr := simulateWire(raw, r.Header, gotRouteID)
@@ -1658,7 +1658,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		var finalTurnWire []byte
 		var attempts []ObservedWireAttempt
 
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(pairedRec.Wrap(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
 			lid, prod, stepIdx, gotRouteID, sessIDCorr, ep := extractAnthropicPathCorrelation(r)
 			res, sErr := simulateWire(raw, r.Header, gotRouteID)
