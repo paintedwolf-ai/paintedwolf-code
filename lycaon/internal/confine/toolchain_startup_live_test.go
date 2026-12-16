@@ -44,21 +44,30 @@ func TestToolchainStartupUnderConfinement(t *testing.T) {
 		Network:    confine.NetworkDeny,
 	}
 
+	verifiedVersion := false
 	check := func(probe toolchain.Probe, writesHome bool) {
 		t.Helper()
 		name, err := exec.LookPath(probe.Executable)
 		if err != nil {
+			if probe.Pattern == "" {
+				t.Errorf("required command %s: %v", probe.Executable, err)
+			}
 			return
 		}
 		// Warm platform shims and capture the installed version.
 		warm, err := exec.Command(name, probe.Args...).CombinedOutput()
-		if err != nil {
-			t.Errorf("warm %s: %v, output %s", name, err, warm)
-			return
-		}
 		reports, out, runErr := refusalsOfWithConfinement(t, self, c, name, probe.Args...)
 		if !startupReportsMatch(reports, writesHome) {
 			t.Errorf("%s startup_writes_home=%t: reports %+v, output %s", name, writesHome, reports, out)
+		}
+		if err != nil {
+			// A platform launcher can exist without its runtime.
+			if _, exited := err.(*exec.ExitError); exited && probe.Pattern != "" && probe.Version(string(warm)) == "" {
+				t.Logf("unavailable host toolchain %s: %v", name, err)
+				return
+			}
+			t.Errorf("warm %s: %v, output %s", name, err, warm)
+			return
 		}
 		if writesHome {
 			return
@@ -70,6 +79,8 @@ func TestToolchainStartupUnderConfinement(t *testing.T) {
 			want, got := probe.Version(string(warm)), probe.Version(out)
 			if want == "" || got != want {
 				t.Errorf("%s version %q from %q, want %q from %q", name, got, out, want, warm)
+			} else if runErr == nil {
+				verifiedVersion = true
 			}
 		}
 	}
@@ -78,6 +89,9 @@ func TestToolchainStartupUnderConfinement(t *testing.T) {
 	check(toolchain.Probe{Executable: "git", Args: []string{"--version"}}, false)
 	for _, tc := range toolchain.All() {
 		check(tc.VersionProbe, tc.StartupWritesHome)
+	}
+	if !verifiedVersion {
+		t.Fatal("no catalog toolchain version verified under confinement")
 	}
 }
 
