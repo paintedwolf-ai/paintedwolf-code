@@ -45,7 +45,7 @@ func (t *VerifyTool) verifyObjective(ctx context.Context, id string, args map[st
 		return t.verifyChild(ctx, tc, objective, declared, ref)
 	}
 	if source, ok := args["command"].(string); ok && source != "" && objective.Predicate.Checker != "" {
-		return t.runObjectiveChecker(ctx, tc, objective, declared, args, source)
+		return t.runObjectiveChecker(ctx, tc, objective, args, source)
 	}
 	if objective.Predicate.Kind != "page_count" {
 		return "", fmt.Errorf("objective requires a scoped %s observation", objective.Predicate.Kind)

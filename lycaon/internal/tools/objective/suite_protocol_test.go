@@ -1,10 +1,6 @@
-package native
+package objective
 
-import (
-	"testing"
-
-	"github.com/lycaon/lycaon/internal/tools/objective"
-)
+import "testing"
 
 func TestSuiteProtocolRequiresExecutedSelectedTest(t *testing.T) {
 	run := `{"Action":"run","Package":"game","Test":"TestMove"}` + "\n"
@@ -27,7 +23,7 @@ func TestSuiteProtocolRequiresExecutedSelectedTest(t *testing.T) {
 		{"no start", pass + pkg, "game", 0, "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			n, v, skipped := objective.GoSuiteObservation(c.output, c.selector)
+			n, v, skipped := GoSuiteObservation(c.output, c.selector)
 			if n != c.count || v != c.verdict || skipped != c.skipped {
 				t.Fatalf("%d %q %v", n, v, skipped)
 			}
@@ -37,7 +33,7 @@ func TestSuiteProtocolRequiresExecutedSelectedTest(t *testing.T) {
 		cmd string
 		ok  bool
 	}{{"go test -json ./...", true}, {"external -- go test -json ./...", true}, {"cat suite.json", false}, {"go test -json | cat", false}, {"go test -json -exec fake", false}} {
-		if got := objective.GoJSONChecker(c.cmd); got != c.ok {
+		if got := GoJSONChecker(c.cmd); got != c.ok {
 			t.Errorf("checker %q=%t", c.cmd, got)
 		}
 	}

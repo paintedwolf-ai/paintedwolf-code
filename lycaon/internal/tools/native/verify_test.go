@@ -230,7 +230,6 @@ func TestVerifyObjectiveCheckerWithRuntimeProgressStoreInlineAndFallback(t *test
 		Progress:      store,
 		RootSession:   rootFn,
 		ChildReceipt:  receipts.ReadChild,
-		SingleChild:   receipts.SingleChild,
 		MatchingChild: receipts.MatchingChild,
 	}
 	invokeVerify := func(args map[string]any) (string, error) {

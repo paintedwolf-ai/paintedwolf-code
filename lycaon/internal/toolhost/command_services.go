@@ -280,7 +280,6 @@ func (r *CommandServices) SetProgramServices(services ProgramServices) error {
 	if r.verifyTool != nil && services.Recorder != nil {
 		receipts := services.Recorder.VerificationReceipts()
 		r.verifyTool.ChildReceipt = receipts.ReadChild
-		r.verifyTool.SingleChild = receipts.SingleChild
 		r.verifyTool.MatchingChild = receipts.MatchingChild
 	}
 	programs.ExternalHidden = services.ExternalHidden
