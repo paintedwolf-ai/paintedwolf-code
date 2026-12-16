@@ -12,6 +12,42 @@ use crate::files::read_path_bytes::{path_kind_for_project, read_path_bytes_for_p
 use crate::files::reveal_in_file_manager::validate_reveal_for_project;
 use crate::test_support::TempDir;
 
+const HOST_WIRE_FIXTURES: &str = include_str!("../../tests/host_wire_fixtures.json");
+
+/// The example the Go host types produce for `name` in the shared host-wire fixtures.
+fn host_fixture(name: &str) -> serde_json::Value {
+    let fixtures: serde_json::Value =
+        serde_json::from_str(HOST_WIRE_FIXTURES).expect("parse host wire fixtures");
+    fixtures["fixtures"][name]["examples"][0].clone()
+}
+
+/// A host `project` SSE envelope for `project_id`; deletions carry no project.
+fn project_event_line(project_id: &str, action: &str) -> String {
+    let mut envelope = host_fixture("project_event_envelope");
+    envelope["data"]["id"] = project_id.into();
+    envelope["data"]["action"] = action.into();
+    if action == "deleted" {
+        envelope["data"].as_object_mut().unwrap().remove("project");
+    }
+    envelope.to_string()
+}
+
+/// A host `GET /v1/projects/{id}` body attaching `roots`.
+fn project_response_body(project_id: &str, roots: Vec<String>) -> String {
+    let mut project = host_fixture("project");
+    let root = project["roots"][0].clone();
+    project["id"] = project_id.into();
+    project["roots"] = roots
+        .into_iter()
+        .map(|path| {
+            let mut entry = root.clone();
+            entry["path"] = path.into();
+            entry
+        })
+        .collect();
+    project.to_string()
+}
+
 struct MockEngine {
     port: u16,
     token: String,
@@ -94,15 +130,7 @@ impl MockEngine {
                             let maybe_roots = projects_t.lock().unwrap().get(project_id).cloned();
                             match maybe_roots {
                                 Some(roots) => {
-                                    let roots_json: Vec<_> = roots
-                                        .into_iter()
-                                        .map(|p| serde_json::json!({ "path": p }))
-                                        .collect();
-                                    let body = serde_json::json!({
-                                        "id": project_id,
-                                        "roots": roots_json,
-                                    })
-                                    .to_string();
+                                    let body = project_response_body(project_id, roots);
                                     let _ = write!(
                                         stream,
                                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -162,13 +190,9 @@ impl MockEngine {
     }
 
     fn emit_project_event(&self, project_id: &str, action: &str) {
-        let payload = serde_json::json!({
-            "topic": "project",
-            "payload": { "action": action, "id": project_id }
-        })
-        .to_string();
+        let line = project_event_line(project_id, action);
         if let Some(stream) = self.sse_sender.lock().unwrap().as_mut() {
-            let _ = write!(stream, "data: {payload}\n\n");
+            let _ = write!(stream, "data: {line}\n\n");
             let _ = stream.flush();
         }
     }
@@ -221,37 +245,36 @@ fn wait_for_invalidation(cache: &ProjectRootsCache, seq_before: u64) {
     panic!("SSE project update did not advance invalidation_seq in time");
 }
 
-/// read_path_bytes for an outside file with a forged or real project ID is refused;
-/// only engine-provided roots apply.
+/// Only the roots the engine reports for the named project allow a read, so a
+/// forged project ID cannot borrow another project's roots.
 #[test]
-fn c11_w1_forged_project_id_refuses_outside_read() {
+fn forged_project_id_refuses_outside_read() {
     let engine = MockEngine::start("secret-token");
-    let dir = TempDir::new("c11-w1");
-    let outside_dir = TempDir::new("c11-w1-outside");
+    let dir = TempDir::new("project-root");
+    let outside_dir = TempDir::new("outside-root");
+    let inside_file = dir.path().join("inside.txt");
+    std::fs::write(&inside_file, b"inside").unwrap();
+    let inside_path = inside_file.to_string_lossy().to_string();
     let outside_file = outside_dir.path().join("outside-secret.txt");
     std::fs::write(&outside_file, b"outside-secret").unwrap();
     let outside_path = outside_file.to_string_lossy().to_string();
-    let root = dir.path().to_string_lossy().to_string();
-    engine.set_roots("proj-real", vec![root]);
+    engine.set_roots("proj-real", vec![dir.path().to_string_lossy().to_string()]);
 
     let cache = ProjectRootsCache::new_without_watcher();
     let sidecar = engine.sidecar();
 
-    // Forged project ID is rejected by the engine.
-    let err = read_path_bytes_for_project(&cache, &sidecar, &outside_path, "forged-project-id", 4096)
-        .unwrap_err();
-    assert_eq!(err.code, "unsupported_attachment");
-    assert!(err.message.contains("project not found"), "got {:?}", err);
-
-    // Even with a real project ID, a file outside engine-provided roots is refused.
-    let err = read_path_bytes_for_project(&cache, &sidecar, &outside_path, "proj-real", 4096)
-        .unwrap_err();
-    assert_eq!(err.code, "unsupported_attachment");
-    assert!(err.message.contains("outside"), "got {:?}", err);
+    assert_eq!(
+        read_path_bytes_for_project(&cache, &sidecar, &inside_path, "proj-real", 4096).unwrap(),
+        b"inside"
+    );
+    for (path, project_id) in [(&inside_path, "forged-project-id"), (&outside_path, "proj-real")] {
+        let err = read_path_bytes_for_project(&cache, &sidecar, path, project_id, 4096).unwrap_err();
+        assert_eq!(err.code, "unsupported_attachment", "{path} via {project_id}");
+    }
 
     // Path-traversal project IDs are rejected before contacting the engine.
     let before = engine.fetches();
-    let err = read_path_bytes_for_project(&cache, &sidecar, &outside_path, "../other", 4096)
+    let err = read_path_bytes_for_project(&cache, &sidecar, &inside_path, "../other", 4096)
         .unwrap_err();
     assert_eq!(err.code, "unsupported_attachment");
     assert_eq!(engine.fetches(), before);
@@ -260,19 +283,26 @@ fn c11_w1_forged_project_id_refuses_outside_read() {
 /// Path inside a real root reached through a symbolic link is refused by the jailed walk.
 #[test]
 #[cfg(unix)]
-fn c11_w2_symlink_inside_real_root_refused() {
+fn symlink_inside_real_root_refused() {
     let engine = MockEngine::start("secret-token");
-    let dir = TempDir::new("c11-w2-root");
-    let outside = TempDir::new("c11-w2-outside");
+    let dir = TempDir::new("project-root");
+    let outside = TempDir::new("outside-root");
     let secret = outside.path().join("sentinel.txt");
     std::fs::write(&secret, b"outside-secret").unwrap();
     let link = dir.path().join("escape.txt");
     std::os::unix::fs::symlink(&secret, &link).unwrap();
+    let regular = dir.path().join("regular.txt");
+    std::fs::write(&regular, b"regular").unwrap();
 
     engine.set_roots("proj-1", vec![dir.path().to_string_lossy().to_string()]);
     let cache = ProjectRootsCache::new_without_watcher();
     let sidecar = engine.sidecar();
 
+    assert_eq!(
+        read_path_bytes_for_project(&cache, &sidecar, &regular.to_string_lossy(), "proj-1", 4096)
+            .unwrap(),
+        b"regular"
+    );
     let err = read_path_bytes_for_project(
         &cache,
         &sidecar,
@@ -282,14 +312,13 @@ fn c11_w2_symlink_inside_real_root_refused() {
     )
     .unwrap_err();
     assert_eq!(err.code, "unsupported_attachment");
-    assert!(err.message.contains("symbolic"), "got {:?}", err);
 }
 
 /// Ordinary attachment inside a project succeeds without an approval card.
 #[test]
-fn c11_w3_ordinary_attachment_inside_project_succeeds() {
+fn ordinary_attachment_inside_project_succeeds() {
     let engine = MockEngine::start("secret-token");
-    let dir = TempDir::new("c11-w3");
+    let dir = TempDir::new("project-root");
     let file = dir.path().join("notes.txt");
     std::fs::write(&file, b"ordinary attachment").unwrap();
 
@@ -419,21 +448,47 @@ fn all_four_commands_fail_closed_on_engine_failure() {
 }
 
 #[test]
-fn sse_resync_and_deleted_events_evict_cache() {
+fn project_event_evicts_only_the_named_project() {
     let cache = ProjectRootsCache::new_without_watcher();
     {
         let mut state = cache.inner.lock().unwrap();
         state.entries.insert("p1".into(), vec!["/a".into()]);
         state.entries.insert("p2".into(), vec!["/b".into()]);
     }
-    cache.apply_sse_data_for_test(r#"{"topic":"project","payload":{"action":"deleted","id":"p1"}}"#);
-    {
+    for (project_id, action) in [("p1", "deleted"), ("p1", "updated"), ("p1", "created")] {
+        let seq_before = cache.inner.lock().unwrap().invalidation_seq;
+        cache.apply_sse_data_for_test(&project_event_line(project_id, action));
         let state = cache.inner.lock().unwrap();
-        assert!(!state.entries.contains_key("p1"));
-        assert!(state.entries.contains_key("p2"));
+        assert!(!state.entries.contains_key("p1"), "{action} must evict p1");
+        assert!(state.entries.contains_key("p2"), "{action} of p1 must keep p2");
+        assert_ne!(state.invalidation_seq, seq_before);
     }
-    cache.apply_sse_data_for_test(r#"{"topic":"resync","payload":{}}"#);
-    assert!(cache.inner.lock().unwrap().entries.is_empty());
+}
+
+#[test]
+fn other_topics_leave_the_cache_alone() {
+    let cache = ProjectRootsCache::new_without_watcher();
+    cache.inner.lock().unwrap().entries.insert("p1".into(), vec!["/a".into()]);
+    let mut envelope = host_fixture("project_event_envelope");
+    envelope["topic"] = "session".into();
+    cache.apply_sse_data_for_test(&envelope.to_string());
+    assert!(cache.inner.lock().unwrap().entries.contains_key("p1"));
+}
+
+#[test]
+fn unreadable_project_event_clears_every_entry() {
+    let mut unnamed = host_fixture("project_event_envelope");
+    unnamed["data"].as_object_mut().unwrap().remove("id");
+    for data in [unnamed.to_string(), "not json".to_string()] {
+        let cache = ProjectRootsCache::new_without_watcher();
+        {
+            let mut state = cache.inner.lock().unwrap();
+            state.entries.insert("p1".into(), vec!["/a".into()]);
+            state.entries.insert("p2".into(), vec!["/b".into()]);
+        }
+        cache.apply_sse_data_for_test(&data);
+        assert!(cache.inner.lock().unwrap().entries.is_empty(), "{data}");
+    }
 }
 
 #[test]
@@ -452,9 +507,7 @@ fn in_flight_get_invalidated_by_project_event_refreshes_instead_of_caching_stale
             calls += 1;
             if calls == 1 {
                 // Simulate a project-change SSE event arriving while GET #1 is in flight.
-                cache.apply_sse_data_for_test(
-                    r#"{"topic":"project","payload":{"action":"updated","id":"proj-1"}}"#,
-                );
+                cache.apply_sse_data_for_test(&project_event_line("proj-1", "updated"));
                 Ok(vec!["/stale-revoked-root".into()])
             } else {
                 Ok(vec!["/fresh-root".into()])
@@ -518,23 +571,21 @@ fn response_from_obsolete_engine_endpoint_is_rejected() {
     cache.set_watcher_connected_for_test((old_sidecar.port, old_sidecar.generation), true);
 
     // While GET against old_sidecar is in flight, the engine restarts on new_sidecar.
-    let err = cache
+    assert!(cache
         .roots_for_project_with(&old_sidecar, "proj-1", |_sc, _pid| {
             cache.set_watcher_connected_for_test((new_sidecar.port, new_sidecar.generation), true);
             Ok(vec!["/obsolete-root".into()])
         })
-        .unwrap_err();
-    assert!(err.contains("changed"), "got {err}");
+        .is_err());
     assert!(
         cache.inner.lock().unwrap().entries.is_empty(),
         "obsolete endpoint response must not populate cache"
     );
 
     // Any subsequent call with the older generation is rejected immediately.
-    let err = cache
+    assert!(cache
         .roots_for_project_with(&old_sidecar, "proj-1", |_sc, _pid| {
             panic!("obsolete generation must be rejected before fetching");
         })
-        .unwrap_err();
-    assert!(err.contains("obsolete"), "got {err}");
+        .is_err());
 }

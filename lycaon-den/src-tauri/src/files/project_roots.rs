@@ -10,6 +10,8 @@ use std::io::{BufRead, BufReader};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::Deserialize;
+
 use crate::sidecar::daemon::attach_existing_daemon;
 use crate::sidecar::{SidecarInfo, SidecarState};
 
@@ -25,11 +27,38 @@ struct CacheState {
     watcher_endpoint: Option<(u16, u64)>,
     watcher_connected: bool,
     /// Monotonically incremented on every endpoint swap, SSE connection state
-    /// transition, project-change event, resync, or lookup error so an
-    /// in-flight GET can never repopulate the cache with or return stale roots.
+    /// transition, project-change event, or lookup error so an in-flight GET
+    /// can never repopulate the cache with or return stale roots.
     invalidation_seq: u64,
     entries: HashMap<String, Vec<String>>,
 }
+
+/// `GET /v1/projects/{id}` response, reduced to the fields root authority needs.
+#[derive(Deserialize)]
+struct ProjectRootsResponse {
+    id: String,
+    roots: Vec<ProjectRootPath>,
+}
+
+#[derive(Deserialize)]
+struct ProjectRootPath {
+    path: String,
+}
+
+/// One `/v1/events` SSE `data:` line.
+#[derive(Deserialize)]
+struct EventEnvelope {
+    topic: String,
+    data: serde_json::Value,
+}
+
+/// `data` of an envelope whose topic is `project`.
+#[derive(Deserialize)]
+struct ProjectEvent {
+    id: String,
+}
+
+const PROJECT_TOPIC: &str = "project";
 
 /// Per-project cache of engine-verified attached root paths.
 #[derive(Clone, Default)]
@@ -204,28 +233,17 @@ fn fetch_project_roots(sidecar: &SidecarInfo, project_id: &str) -> Result<Vec<St
         .call();
     match response {
         Ok(resp) => {
-            let project: serde_json::Value = serde_json::from_reader(resp.into_reader())
+            let project: ProjectRootsResponse = serde_json::from_reader(resp.into_reader())
                 .map_err(|e| format!("decode project roots from engine: {e}"))?;
-            let returned_id = project
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "engine response missing project id".to_string())?;
-            if returned_id != project_id {
+            if project.id != project_id {
                 return Err("engine returned mismatched project_id".to_string());
             }
-            let roots = project
-                .get("roots")
-                .and_then(|v| v.as_array())
-                .map(|entries| {
-                    entries
-                        .iter()
-                        .filter_map(|entry| entry.get("path").and_then(|p| p.as_str()))
-                        .map(|p| p.trim().to_string())
-                        .filter(|p| !p.is_empty())
-                        .collect()
-                })
-                .unwrap_or_default();
-            Ok(roots)
+            Ok(project
+                .roots
+                .into_iter()
+                .map(|root| root.path.trim().to_string())
+                .filter(|path| !path.is_empty())
+                .collect())
         }
         Err(ureq::Error::Status(404, _)) => Err("project not found".to_string()),
         Err(ureq::Error::Status(status, _)) => {
@@ -244,10 +262,8 @@ fn spawn_sse_watcher(inner: Arc<Mutex<CacheState>>, sidecar: SidecarInfo) {
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(SSE_CONNECT_TIMEOUT)
             .build();
-        let url = format!(
-            "http://127.0.0.1:{}/v1/events?topics=project",
-            sidecar.port
-        );
+        // The device-wide stream carries every project's lifecycle events.
+        let url = format!("http://127.0.0.1:{}/v1/events", sidecar.port);
         let response = agent
             .get(&url)
             .set("Authorization", &format!("Bearer {}", sidecar.api_token))
@@ -290,44 +306,24 @@ fn spawn_sse_watcher(inner: Arc<Mutex<CacheState>>, sidecar: SidecarInfo) {
     });
 }
 
+/// Evicts the project a `project` event names; an envelope or project event
+/// that does not parse clears every entry, so a shape drift fails closed.
 fn handle_sse_data(state: &mut CacheState, data: &str) {
     if data.is_empty() {
         return;
     }
-    let Ok(envelope) = serde_json::from_str::<serde_json::Value>(data) else {
-        state.entries.clear();
-        state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
-        return;
+    let evicted = match serde_json::from_str::<EventEnvelope>(data) {
+        Ok(envelope) if envelope.topic != PROJECT_TOPIC => return,
+        Ok(envelope) => serde_json::from_value::<ProjectEvent>(envelope.data).ok(),
+        Err(_) => None,
     };
-    let topic = envelope
-        .get("topic")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let payload = envelope.get("payload");
-    match topic {
-        "project" => {
-            let project_id = payload
-                .and_then(|p| p.get("id"))
-                .and_then(|v| v.as_str())
-                .or_else(|| {
-                    payload
-                        .and_then(|p| p.get("project"))
-                        .and_then(|p| p.get("id"))
-                        .and_then(|v| v.as_str())
-                });
-            if let Some(id) = project_id {
-                state.entries.remove(id);
-            } else {
-                state.entries.clear();
-            }
-            state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
+    match evicted {
+        Some(event) => {
+            state.entries.remove(&event.id);
         }
-        "resync" => {
-            state.entries.clear();
-            state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
-        }
-        _ => {}
+        None => state.entries.clear(),
     }
+    state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
 }
 
 #[cfg(test)]
