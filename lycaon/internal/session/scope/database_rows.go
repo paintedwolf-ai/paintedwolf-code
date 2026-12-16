@@ -73,14 +73,6 @@ func (a databaseAssignment) bind(ctx context.Context, session, profile string) c
 	return sandbox.WithActorScope(ctx, session, profile, a.id)
 }
 
-type databasePythonCheck func(context.Context, *api.Session, []projectroot.RootRef, string, *sandbox.Boundary) bool
-
-func (m *Service) BindDatabasePython(available func() bool, ready databasePythonCheck) {
-	m.databaseViews.python = func(ctx context.Context, sess *api.Session, refs []projectroot.RootRef, profile string, b *sandbox.Boundary) bool {
-		return available() && ready(ctx, sess, refs, profile, b)
-	}
-}
-
 func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile string, refs []projectroot.RootRef, rows []map[string]any, kick bool) {
 	byID := make(map[string]projectroot.RootRef, len(refs))
 	for _, ref := range refs {
@@ -100,12 +92,10 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 	if m.databases == nil {
 		return
 	}
-	f, ctx := m.databaseFrame(ctx, sess, profile, nil)
+	f, _ := m.databaseFrame(ctx, sess, profile, nil)
 	if f == nil {
 		return
 	}
-	discovery := prompts.DatabaseDiscoveryFor(sess.ProviderID, sess.Model)
-	python := discovery == prompts.DatabaseWorked && m.databaseViews.python != nil && m.databaseViews.boundary.DatabasePythonAllowed(ctx, sess.ID, profile) && m.databaseViews.python(ctx, sess, refs, profile, m.databaseViews.boundary)
 	for _, row := range rows {
 		id, _ := row["id"].(string)
 		ref, ok := byID[id]
@@ -113,12 +103,12 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 		if !ok || !binding.Matches(row, profile, !kick) {
 			continue
 		}
-		operand, basename, ro := f.Operand(ref.ID, ref.Label)
+		operand, _, ro := f.Operand(ref.ID, ref.Label)
 		if operand == "" {
 			continue
 		}
 		row["database_root_generation"] = f.Epoch()
-		row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: binding, Discovery: discovery, Python: python, Basename: basename, Namespace: f.Namespace(), Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
+		row["database_candidate"] = prompts.DatabaseCandidate{FolderBinding: binding, Operand: operand, Writable: !ro, RootGeneration: f.Epoch()}
 	}
 }
 

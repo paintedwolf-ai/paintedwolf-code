@@ -24,18 +24,17 @@ import (
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// One Go file with one resolved call. Each taught surface has an expected
-// result derived from this source, not from the program text.
+// One Go file with one resolved call. The expected help result is derived
+// from this source, not from the program text.
 const pythonFixturePath, pythonFixture = "source.go", "package src\nfunc Caller() { parse() }\nfunc parse() {}\n"
 
-var pythonSurfaceOutput = map[string]string{
-	PythonStanding: "(1,)\n",
-	PythonHelp:     "source.go 2\n",
-}
+const pythonHelpOutput = "source.go 2\n"
 
 // Execute every distinct program taught in an eligible database cell in the
 // staged guest, bound to exactly the namespace and basename the cell names.
+// The guest is opened first so a missing image costs no matrix build.
 func TestDatabasePythonProgramsExecute(t *testing.T) {
+	svc := databaseGuest(t)
 	ctx := t.Context()
 	stock, err := LoadStock(ctx)
 	contractcheck.FailErr(t, "LoadStock failed", err)
@@ -52,10 +51,9 @@ func TestDatabasePythonProgramsExecute(t *testing.T) {
 	for p := range sum.PythonPrograms {
 		surfaces[p.Surface], namespaces[p.Namespace] = true, true
 	}
-	if len(surfaces) != len(pythonSurfaceOutput) || len(namespaces) < 2 {
+	if len(surfaces) != 1 || !surfaces[PythonHelp] || len(namespaces) < 2 {
 		t.Fatalf("programs cover surfaces %v and namespaces %v", surfaces, namespaces)
 	}
-	svc := databaseGuest(t)
 	programs := slices.SortedFunc(maps.Keys(sum.PythonPrograms), func(a, b PythonProgram) int {
 		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Basename, b.Basename), cmp.Compare(a.Surface, b.Surface), cmp.Compare(a.Code, b.Code))
 	})
@@ -63,7 +61,7 @@ func TestDatabasePythonProgramsExecute(t *testing.T) {
 	for _, p := range programs {
 		resp := runDatabaseProgram(t, svc, p)
 		w := resp.Workspace
-		if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Stdout != pythonSurfaceOutput[p.Surface] || w.Rows != 1 || w.Partial != 0 || w.Refused != 0 {
+		if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Stdout != pythonHelpOutput || w.Rows != 1 || w.Partial != 0 || w.Refused != 0 {
 			t.Fatalf("%s %s/%s taught by %d cells: exit=%d clean=%t stdout=%q stderr=%q usage=%+v", p.Surface, p.Namespace, p.Basename, sum.PythonPrograms[p], resp.ExitCode, resp.CleanCompletion, resp.Stdout, resp.Stderr, w)
 		}
 	}

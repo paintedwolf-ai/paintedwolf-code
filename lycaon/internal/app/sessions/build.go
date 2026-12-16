@@ -147,7 +147,6 @@ func Build(ctx context.Context, deps Dependencies) (_ *Runtime, buildErr error) 
 	if err := mgr.Workspace.BindDatabases(ctx, folders, deps.Execution.Host.Boundary); err != nil {
 		return nil, fmt.Errorf("restore session database reservations: %w", err)
 	}
-	mgr.Workspace.BindDatabasePython(func() bool { return deps.Execution.Host.Commands.PortablePython().WorkspaceAvailable() }, mgr.ToolContext.DatabasePythonReady)
 	mgr.SetScratchFolders(folders)
 	if deps.Storage.Sessions != nil {
 		deps.Storage.Sessions.SetDataDir(deps.Storage.Directory)

@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -69,9 +68,6 @@ func (m *Service) InvestigationFrame(ctx context.Context, sess *api.Session, pro
 // frame. The caller may be a parent session or an earlier queued kick.
 func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, context.Context) {
 	if m == nil || m.databases == nil || sess == nil || sess.ID == "" || sess.ProjectID == "" {
-		return nil, ctx
-	}
-	if prompts.DatabaseDiscoveryFor(sess.ProviderID, sess.Model) == prompts.DatabaseAbsent {
 		return nil, ctx
 	}
 	actor := sess.ID
@@ -189,7 +185,6 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 
 type databaseViews struct {
 	workers  DatabaseWorkers
-	python   databasePythonCheck
 	boundary *sandbox.Boundary
 	mu       sync.Mutex
 	views    map[string]databaseView
