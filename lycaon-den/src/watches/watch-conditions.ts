@@ -1,9 +1,9 @@
-import type { WatchCalendarSchedule, WatchCondition } from "../api/types.ts";
-import { isValidTimeZone } from "./watch-format.ts";
+import { SCHEMA_BOUNDS } from "../api/schema-bounds.generated.ts";
+import type { WatchCondition } from "../api/types.ts";
+import { isValidTimeZone, type Day } from "./watch-format.ts";
 import { resolveWatchInstant } from "./watch-instant.ts";
 import { prepareSelector, type FieldProblem, type Folder } from "./watch-selectors.ts";
 
-export type Day = WatchCalendarSchedule["days"][number];
 export type ConditionDraft = Omit<WatchCondition, "every_minutes" | "calendar"> & {
   id: number;
   every_minutes?: string;
@@ -20,6 +20,19 @@ export function draftCondition(condition: WatchCondition, id: number): Condition
   };
 }
 
+const { conditions: CONDITIONS } = SCHEMA_BOUNDS.CreateStandingWatchRequest;
+/** Interval bounds of a timer condition. */
+export const { every_minutes: EVERY_MINUTES } = SCHEMA_BOUNDS.WatchCondition;
+const { days: DAYS, times: TIMES } = SCHEMA_BOUNDS.WatchCalendarSchedule;
+
+/** Most conditions one watch may hold. */
+export const MAX_CONDITIONS = CONDITIONS.maxItems;
+
+/** A count for copy, with thousands separators. */
+export function countText(n: number) {
+  return n.toLocaleString("en-US");
+}
+
 export function wholeNumber(value: string, min: number, max: number) {
   const n = Number(value);
   return /^\d+$/.test(value) && n >= min && n <= max ? n : undefined;
@@ -31,7 +44,9 @@ export function prepareConditions(
   now: number,
   folders: readonly Folder[],
 ): WatchCondition[] | FieldProblem {
-  if (!rows.length || rows.length > 8) return { field: "conditions", reason: "Use one to eight conditions." };
+  if (rows.length < CONDITIONS.minItems || rows.length > CONDITIONS.maxItems) {
+    return { field: "conditions", reason: `Use ${countText(CONDITIONS.minItems)} to ${countText(CONDITIONS.maxItems)} conditions.` };
+  }
   const conditions: WatchCondition[] = [];
   for (const row of rows) {
     const prefix = "condition-" + row.id;
@@ -47,8 +62,13 @@ export function prepareConditions(
       return { field: prefix + "-mode", reason: "Choose exactly one timer schedule." };
     }
     if (every_minutes !== undefined) {
-      const minutes = wholeNumber(every_minutes, 15, 10080);
-      if (!minutes) return { field: prefix + "-minutes", reason: "Enter 15 to 10,080 whole minutes." };
+      const minutes = wholeNumber(every_minutes, EVERY_MINUTES.minimum, EVERY_MINUTES.maximum);
+      if (!minutes) {
+        return {
+          field: prefix + "-minutes",
+          reason: `Enter ${countText(EVERY_MINUTES.minimum)} to ${countText(EVERY_MINUTES.maximum)} whole minutes.`,
+        };
+      }
       conditions.push({ kind: "timer", every_minutes: minutes });
     } else if (at !== undefined) {
       if (!isValidTimeZone(zone)) return { field: "zone", reason: "Enter an IANA time zone." };
@@ -60,13 +80,19 @@ export function prepareConditions(
     } else if (calendar) {
       const days = calendar.days;
       const times = calendar.times.split(",").map(time => time.trim());
-      if (!days.length || days.length > 7 || new Set(days).size !== days.length ||
+      if (days.length < DAYS.minItems || days.length > DAYS.maxItems || new Set(days).size !== days.length ||
           (days.length > 1 && (days.includes("weekdays") || days.includes("every_day")))) {
-        return { field: prefix + "-days", reason: "Choose a preset or one to seven different days." };
+        return {
+          field: prefix + "-days",
+          reason: `Choose a preset or ${countText(DAYS.minItems)} to ${countText(DAYS.maxItems)} different days.`,
+        };
       }
-      if (times.length > 8 || new Set(times).size !== times.length ||
+      if (times.length < TIMES.minItems || times.length > TIMES.maxItems || new Set(times).size !== times.length ||
           times.some(time => !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))) {
-        return { field: prefix + "-times", reason: "Enter one to eight different times in HH:MM format." };
+        return {
+          field: prefix + "-times",
+          reason: `Enter ${countText(TIMES.minItems)} to ${countText(TIMES.maxItems)} different times in HH:MM format.`,
+        };
       }
       conditions.push({ kind: "timer", calendar: { days: [...days], times } });
     }

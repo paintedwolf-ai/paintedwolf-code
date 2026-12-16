@@ -670,96 +670,18 @@ describe("startAppBoot", () => {
     expect(clearPersistedLastSessionSnapshot).not.toHaveBeenCalled();
   });
 
-  it("refuses to paint a boot snapshot whose session project_id disagrees with lastActiveProjectId", async () => {
+  it("restores the persisted snapshot when no session id is saved", async () => {
     const bootState = {
       version: 1 as const,
       recents: [],
       lastActiveProjectId: "proj-1",
-      lastSessionSnapshot: { scope: { projectId: "proj-1", sessionId: "sess-foreign" } },
+      lastSessionSnapshot: { scope: { projectId: "proj-1", sessionId: "sess-saved" } },
     };
     vi.mocked(loadSharedAppState).mockResolvedValueOnce(bootState as never);
     vi.mocked(getAppStateSnapshot).mockReturnValue(bootState as never);
     vi.mocked(parsePersistedSessionSnapshot).mockReturnValueOnce({
-      scope: { projectId: "proj-1", sessionId: "sess-foreign" },
-      session: { id: "sess-foreign", project_id: "proj-other", workspace_path: "/tmp/proj-other" },
-    } as never);
-    const restoreSessionChatSnapshot = vi.fn();
-    const shell = createShellStore("offline");
-
-    await startAppBoot({
-      appStore: {
-        actions: {
-          setSidecarStatus: vi.fn(),
-          restoreSessionChatSnapshot,
-          resetChatForSessionSwitch: vi.fn(),
-        },
-      } as never,
-      projects: {
-        seedFromSnapshot: vi.fn(),
-        byId: (id: string) => (id === "proj-1" ? { id } : undefined),
-        state: { registry: loaded(null), projects: [] },
-      } as never,
-      recents: {
-        load: vi.fn().mockResolvedValue(undefined),
-        state: { recents: [] },
-      } as never,
-      shell,
-    }, new AbortController().signal);
-
-    expect(restoreSessionChatSnapshot).not.toHaveBeenCalled();
-  });
-
-  it("refuses to paint a boot snapshot whose nested session.id disagrees with scope.sessionId", async () => {
-    const bootState = {
-      version: 1 as const,
-      recents: [],
-      lastActiveProjectId: "proj-1",
-      lastSessionSnapshot: { scope: { projectId: "proj-1", sessionId: "sess-a" } },
-    };
-    vi.mocked(loadSharedAppState).mockResolvedValueOnce(bootState as never);
-    vi.mocked(getAppStateSnapshot).mockReturnValue(bootState as never);
-    vi.mocked(parsePersistedSessionSnapshot).mockReturnValueOnce({
-      scope: { projectId: "proj-1", sessionId: "sess-a" },
-      session: { id: "sess-b", project_id: "proj-1", workspace_path: "/tmp/proj-1" },
-    } as never);
-    const restoreSessionChatSnapshot = vi.fn();
-    const shell = createShellStore("offline");
-
-    await startAppBoot({
-      appStore: {
-        actions: {
-          setSidecarStatus: vi.fn(),
-          restoreSessionChatSnapshot,
-          resetChatForSessionSwitch: vi.fn(),
-        },
-      } as never,
-      projects: {
-        seedFromSnapshot: vi.fn(),
-        byId: (id: string) => (id === "proj-1" ? { id } : undefined),
-        state: { registry: loaded(null), projects: [] },
-      } as never,
-      recents: {
-        load: vi.fn().mockResolvedValue(undefined),
-        state: { recents: [] },
-      } as never,
-      shell,
-    }, new AbortController().signal);
-
-    expect(restoreSessionChatSnapshot).not.toHaveBeenCalled();
-  });
-
-  it("keeps valid legacy restoration working when lastActiveSessionId is absent", async () => {
-    const bootState = {
-      version: 1 as const,
-      recents: [],
-      lastActiveProjectId: "proj-1",
-      lastSessionSnapshot: { scope: { projectId: "proj-1", sessionId: "sess-legacy" } },
-    };
-    vi.mocked(loadSharedAppState).mockResolvedValueOnce(bootState as never);
-    vi.mocked(getAppStateSnapshot).mockReturnValue(bootState as never);
-    vi.mocked(parsePersistedSessionSnapshot).mockReturnValueOnce({
-      scope: { projectId: "proj-1", sessionId: "sess-legacy" },
-      session: { id: "sess-legacy", project_id: "proj-1", workspace_path: "/tmp/proj-1" },
+      scope: { projectId: "proj-1", sessionId: "sess-saved" },
+      session: { id: "sess-saved", project_id: "proj-1", workspace_path: "/tmp/proj-1" },
     } as never);
     const restoreSessionChatSnapshot = vi.fn();
     const shell = createShellStore("offline");
@@ -785,7 +707,7 @@ describe("startAppBoot", () => {
     }, new AbortController().signal);
 
     expect(restoreSessionChatSnapshot).toHaveBeenCalledOnce();
-    expect(shell.state.foreground).toEqual({ projectId: "proj-1", sessionId: "sess-legacy" });
+    expect(shell.state.foreground).toEqual({ projectId: "proj-1", sessionId: "sess-saved" });
   });
 
   it("cold boot after retiring A (with stale snapshot B cleared) does not paint B, while retiring B still restores A", async () => {

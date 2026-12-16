@@ -102,7 +102,7 @@ export function locationRowPath(location: SourceChatLocation, outsidePath: strin
   return outsidePath.startsWith(`${location.anchor}/`) ? outsidePath.slice(location.anchor.length + 1) : undefined;
 }
 
-/** Display label for an outside path under a known chat location, e.g. `@scratch/dashboard.json`. */
+/** Display label for an outside path under a known chat location, e.g. `@scratch/notes/plan.md`. */
 export function chatLocationDisplayPath(projectId: string, outsidePath: string): string | undefined {
   const locations = chatLocations(projectId);
   for (const location of locations) {

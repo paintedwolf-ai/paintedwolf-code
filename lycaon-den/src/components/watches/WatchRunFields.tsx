@@ -1,5 +1,8 @@
 import { Show } from "solid-js";
-import { draftLimits, targetProblem, type WatchDraft } from "../../watches/watch-draft.ts";
+import {
+  NANO_USD_PER_CENT, RUN_LIMITS, draftLimits, targetProblem, type WatchDraft,
+} from "../../watches/watch-draft.ts";
+import { SCHEMA_CONSTANTS } from "../../api/schema-bounds.generated.ts";
 import { formatNanoUsdShort } from "../../watches/watch-format.ts";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
@@ -34,7 +37,7 @@ type Props = {
 };
 
 export function hasSettings(draft: WatchDraft) {
-  return Boolean(draft.gate || draft.targetKind !== "new_chat" || draft.workflowId !== "default"
+  return Boolean(draft.gate || draft.targetKind !== "new_chat" || draft.workflowId !== SCHEMA_CONSTANTS.DefaultWorkflowId
     || draft.modelId || draft.allowUnpriced);
 }
 
@@ -44,7 +47,7 @@ export function WatchRunFields(props: Props) {
     if (props.draft.allowUnpriced) return "No daily spend limit";
     const limits = draftLimits(props.draft);
     if ("field" in limits) return "";
-    return "Estimated limit " + formatNanoUsdShort(limits.cap * limits.cents * 10_000_000) + " a day";
+    return "Estimated limit " + formatNanoUsdShort(limits.cap * limits.cents * NANO_USD_PER_CENT) + " a day";
   };
   const timerOnly = () => props.draft.conditions.every(c => c.kind === "timer");
   const gateOptions = () => gates.map(gate => ({ ...gate, disabled: !!gate.value && !timerOnly() }));
@@ -75,17 +78,17 @@ export function WatchRunFields(props: Props) {
         <div class="den-stage-activity-columns">
           <DenField label="Minimum gap (minutes)">
             <DenNumberInput id={id("gap")} aria-describedby={describedBy("gap")}
-              min={15} max={1440} step={1} value={props.draft.minGapMinutes}
+              min={RUN_LIMITS.gap.minimum} max={RUN_LIMITS.gap.maximum} step={1} value={props.draft.minGapMinutes}
               onInput={event => props.change({ minGapMinutes: event.currentTarget.value })} />
           </DenField>
           <DenField label="Spend per run (USD)">
             <DenNumberInput id={id("spend")} aria-describedby={describedBy("spend")}
-              min={0.1} max={100} step={0.01} value={props.draft.spendUsd}
+              min={RUN_LIMITS.spendCents.min / 100} max={RUN_LIMITS.spendCents.max / 100} step={0.01} value={props.draft.spendUsd}
               onInput={event => props.change({ spendUsd: event.currentTarget.value })} />
           </DenField>
           <DenField label="Daily run cap">
             <DenNumberInput id={id("cap")} aria-describedby={describedBy("cap")}
-              min={1} max={96} step={1} value={props.draft.dailyRunCap}
+              min={RUN_LIMITS.cap.minimum} max={RUN_LIMITS.cap.maximum} step={1} value={props.draft.dailyRunCap}
               onInput={event => props.change({ dailyRunCap: event.currentTarget.value })} />
           </DenField>
         </div>

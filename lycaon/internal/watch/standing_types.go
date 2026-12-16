@@ -11,21 +11,20 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// The host accepts USD per run; the wire bound is in nano-USD.
+const (
+	minRunSpendLimitUSD = float64(api.CreateStandingWatchRequestRunSpendLimitNanoUsdMin) / 1e9
+	maxRunSpendLimitUSD = float64(api.CreateStandingWatchRequestRunSpendLimitNanoUsdMax) / 1e9
 )
 
 const (
 	MaxConcurrentProjectRuns    = 4
 	DefaultMinGapMinutes        = 15
-	MinStandingGapMinutes       = 15
-	MaxStandingGapMinutes       = 1440
 	DefaultRunSpendLimitUSD     = 2.00
-	MinRunSpendLimitUSD         = 0.10
-	MaxRunSpendLimitUSD         = 100.00
 	DefaultDailyRunCap          = 8
-	MinDailyRunCap              = 1
-	MaxDailyRunCap              = 96
-	MinEveryMinutes             = 15
-	MaxEveryMinutes             = 10080
 	MaxConsecutiveFailures      = 3
 	CompletedRetentionWindow    = 30 * 24 * time.Hour
 	MaxCatchupWindow            = 24 * time.Hour
@@ -310,7 +309,7 @@ func ConvertAgentTimerForStanding(cond awaitstore.Condition, repeat bool, anchor
 	}
 	out := awaitstore.Condition{Kind: "timer"}
 	if repeat {
-		mins := max(MinEveryMinutes, min(MaxEveryMinutes, (cond.DelayMS+59999)/60000))
+		mins := max(api.WatchConditionEveryMinutesMin, min(api.WatchConditionEveryMinutesMax, (cond.DelayMS+59999)/60000))
 		out.EveryMinutes = mins
 		return out
 	}

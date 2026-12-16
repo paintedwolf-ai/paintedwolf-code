@@ -309,7 +309,7 @@ describe("session selection persistence across switches and lifecycle", () => {
     expect(parsedValid.lastActiveProjectId).toBe("proj-2");
     expect(parsedValid.lastActiveSessionId).toBe("sess-real");
 
-    // Legacy snapshot fallback also rejects SESSION_CREATE_PENDING_ID.
+    // The snapshot parser also rejects SESSION_CREATE_PENDING_ID.
     expect(
       parsePersistedSessionSnapshot({
         scope: { projectId: "proj-2", sessionId: SESSION_CREATE_PENDING_ID },

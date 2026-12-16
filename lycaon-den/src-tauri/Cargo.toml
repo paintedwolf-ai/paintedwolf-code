@@ -187,6 +187,7 @@ windows-future = "0.3.2"
 objc2-local-authentication = { version = "0.3.2", default-features = false, features = [
   "std",
   "LAContext",
+  "LAError",
   "block2",
 ] }
 objc2-user-notifications = { version = "0.3", features = [

@@ -1,7 +1,10 @@
+import { SCHEMA_BOUNDS, SCHEMA_CONSTANTS } from "../api/schema-bounds.generated.ts";
 import type {
   CreateStandingWatchRequest, UpdateStandingWatchRequest, WatchGate,
 } from "../api/types.ts";
-import { draftCondition, prepareConditions, wholeNumber, type ConditionDraft } from "./watch-conditions.ts";
+import {
+  countText, draftCondition, prepareConditions, wholeNumber, type ConditionDraft,
+} from "./watch-conditions.ts";
 import { isValidTimeZone } from "./watch-format.ts";
 import type { StandingWatchEditorSeed } from "./watch-schedule-preview.ts";
 import { scheduleKey, selectorKey } from "./watch-schedule-key.ts";
@@ -36,27 +39,36 @@ export function draftFromSeed(seed: StandingWatchEditorSeed): WatchDraft {
     timeZone: seed.timeZone,
     targetKind: seed.targetKind,
     targetSessionId: seed.targetSessionId,
-    workflowId: seed.targetKind === "existing_chat" ? "default" : seed.workflowId,
+    workflowId: seed.targetKind === "existing_chat" ? SCHEMA_CONSTANTS.DefaultWorkflowId : seed.workflowId,
     modelId: seed.targetKind === "existing_chat" ? "" : seed.modelId,
     allowUnpriced: seed.allowUnpriced,
     enable: seed.mode === "edit" && Boolean(seed.enableDisabledTakeover),
   };
 }
 
+const {
+  name: NAME, prompt: PROMPT, min_gap_minutes: GAP, daily_run_cap: CAP, run_spend_limit_nano_usd: SPEND,
+} = SCHEMA_BOUNDS.CreateStandingWatchRequest;
+export const NANO_USD_PER_CENT = 10_000_000;
+const SPEND_CENTS = { min: Math.ceil(SPEND.minimum / NANO_USD_PER_CENT), max: Math.floor(SPEND.maximum / NANO_USD_PER_CENT) };
+/** Bounds of the run limit fields; spend is in cents. */
+export const RUN_LIMITS = { gap: GAP, cap: CAP, spendCents: SPEND_CENTS } as const;
+const usd = (cents: number) => "$" + (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2 });
+
 function spendCents(value: string) {
   const parts = /^(\d*)(?:\.(\d{1,2}))?$/.exec(value);
   if (!parts) return;
   const cents = Number(parts[1]) * 100 + Number((parts[2] ?? "").padEnd(2, "0"));
-  if (cents >= 10 && cents <= 10000) return cents;
+  if (cents >= SPEND_CENTS.min && cents <= SPEND_CENTS.max) return cents;
 }
 
 export function draftLimits(draft: WatchDraft): { gap: number; cents: number; cap: number } | FieldProblem {
-  const gap = wholeNumber(draft.minGapMinutes, 15, 1440);
+  const gap = wholeNumber(draft.minGapMinutes, GAP.minimum, GAP.maximum);
   const cents = spendCents(draft.spendUsd);
-  const cap = wholeNumber(draft.dailyRunCap, 1, 96);
-  if (!gap) return { field: "gap", reason: "Enter 15 to 1,440 whole minutes." } as const;
-  if (!cents) return { field: "spend", reason: "Enter $0.10 to $100.00 in cents." } as const;
-  if (!cap) return { field: "cap", reason: "Enter 1 to 96 whole runs." } as const;
+  const cap = wholeNumber(draft.dailyRunCap, CAP.minimum, CAP.maximum);
+  if (!gap) return { field: "gap", reason: `Enter ${countText(GAP.minimum)} to ${countText(GAP.maximum)} whole minutes.` } as const;
+  if (!cents) return { field: "spend", reason: `Enter ${usd(SPEND_CENTS.min)} to ${usd(SPEND_CENTS.max)} in cents.` } as const;
+  if (!cap) return { field: "cap", reason: `Enter ${countText(CAP.minimum)} to ${countText(CAP.maximum)} whole runs.` } as const;
   return { gap, cents, cap };
 }
 
@@ -78,9 +90,15 @@ export function normalizeDraft(
   now: number,
 ): CreateStandingWatchRequest | FieldProblem {
   const name = draft.name.trim();
-  if (!name || Array.from(name).length > 80) return { field: "name", reason: "Enter a name of 1 to 80 characters." };
+  const nameLength = Array.from(name).length;
+  if (nameLength < NAME.minLength || nameLength > NAME.maxLength) {
+    return { field: "name", reason: `Enter a name of ${countText(NAME.minLength)} to ${countText(NAME.maxLength)} characters.` };
+  }
   const prompt = draft.prompt.trim();
-  if (!prompt || Array.from(prompt).length > 8000) return { field: "prompt", reason: "Enter a prompt of 1 to 8,000 characters." };
+  const promptLength = Array.from(prompt).length;
+  if (promptLength < PROMPT.minLength || promptLength > PROMPT.maxLength) {
+    return { field: "prompt", reason: `Enter a prompt of ${countText(PROMPT.minLength)} to ${countText(PROMPT.maxLength)} characters.` };
+  }
   const time_zone = draft.timeZone.trim();
   const conditions = prepareConditions(draft.conditions, time_zone, now, folders);
   if ("field" in conditions) return conditions;
@@ -104,7 +122,7 @@ export function normalizeDraft(
     name, prompt, conditions, time_zone,
     ...(gate && { gate }),
     min_gap_minutes: limits.gap,
-    run_spend_limit_nano_usd: limits.cents * 10_000_000,
+    run_spend_limit_nano_usd: limits.cents * NANO_USD_PER_CENT,
     daily_run_cap: limits.cap,
     allow_unpriced: draft.allowUnpriced,
     target: existing ? { kind: "existing_chat", session_id } : { kind: "new_chat" },

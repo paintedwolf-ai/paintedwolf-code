@@ -9,7 +9,7 @@ use std::time::Duration;
 use gtk::glib::prelude::*;
 use gtk::{gio, glib};
 
-use super::{ConfirmationChallenge, PresenceCommandError};
+use super::{ConfirmationChallenge, PresenceCommandError, PresenceDenial};
 
 mod attempt;
 use crate::linux_desktop::bus as linux_bus;
@@ -37,7 +37,9 @@ const BUS_CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
 pub(super) enum PolkitRefusal {
     /// A prerequisite for fresh system authentication is unavailable.
     Unavailable(UnavailableReason, String),
-    Denied(String),
+    /// Polkit answers only "not authorized", so a dismissed prompt and refused
+    /// credentials are both `NotConfirmed`.
+    Denied(PresenceDenial),
     Failed(String),
 }
 
@@ -74,9 +76,7 @@ pub(super) fn outcome(is_authorized: bool, is_challenge: bool) -> Result<(), Pol
             UnavailableReason::AgentMissing,
             "No authentication agent is running in this desktop session.".into(),
         )),
-        (false, false) => Err(PolkitRefusal::Denied(
-            "Authentication was canceled or did not succeed.".into(),
-        )),
+        (false, false) => Err(PolkitRefusal::Denied(PresenceDenial::NotConfirmed)),
     }
 }
 
@@ -90,9 +90,7 @@ pub(super) fn preflight(is_authorized: bool, is_challenge: bool) -> Result<(), P
             "This computer's polkit policy grants the presence check without asking, so it cannot confirm you are here.".into(),
         )),
         (false, true) => Ok(()),
-        (false, false) => Err(PolkitRefusal::Denied(
-            "This computer's polkit policy refuses the presence check.".into(),
-        )),
+        (false, false) => Err(PolkitRefusal::Denied(PresenceDenial::PolicyRefused)),
     }
 }
 
@@ -190,9 +188,7 @@ fn confirm_on(context: &glib::MainContext, action: &str, binding: &ConfirmationC
                 Some(&(cancellation_id,).to_variant()),
                 BUS_CALL_TIMEOUT,
             );
-            Err(PolkitRefusal::Denied(
-                "Authentication did not finish in time.".into(),
-            ))
+            Err(PolkitRefusal::Denied(PresenceDenial::TimedOut))
         }
         Err(error) => Err(PolkitRefusal::Failed(format!(
             "The authority refused the check: {error}"
@@ -347,7 +343,7 @@ pub(super) fn confirmation_result(
 ) -> Result<&'static str, PresenceCommandError> {
     match result {
         Ok(()) => Ok(AUTHENTICATOR_POLKIT),
-        Err(PolkitRefusal::Denied(message)) => Err(PresenceCommandError::denied(message)),
+        Err(PolkitRefusal::Denied(denial)) => Err(PresenceCommandError::denied(denial)),
         Err(PolkitRefusal::Failed(message)) => Err(PresenceCommandError::failed(message)),
         Err(PolkitRefusal::Unavailable(reason, message)) => Err(
             PresenceCommandError::unavailable(message).with_suggested_action(reason.suggested_action()),
@@ -367,7 +363,7 @@ mod tests {
                 PolkitRefusal::Unavailable(UnavailableReason::AgentMissing, "no agent".into()),
                 "presence_unavailable",
             ),
-            (PolkitRefusal::Denied("canceled".into()), "presence_denied"),
+            (PolkitRefusal::Denied(PresenceDenial::NotConfirmed), "presence_denied"),
             (PolkitRefusal::Failed("bus failed".into()), "presence_failed"),
         ] {
             assert_eq!(confirmation_result(Err(refusal)).unwrap_err().code, expected);
@@ -422,7 +418,7 @@ mod tests {
         ));
         assert!(matches!(
             outcome(false, false),
-            Err(PolkitRefusal::Denied(_))
+            Err(PolkitRefusal::Denied(PresenceDenial::NotConfirmed))
         ));
     }
 
@@ -439,7 +435,7 @@ mod tests {
         assert_eq!(preflight(false, true), Ok(()));
         assert!(matches!(
             preflight(false, false),
-            Err(PolkitRefusal::Denied(_))
+            Err(PolkitRefusal::Denied(PresenceDenial::PolicyRefused))
         ));
     }
 

@@ -24,21 +24,24 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use super::{
-    normalized_badge_count, ActivatedPayload, BadgeHost, PresentationOwner, ACTIVATED_EVENT,
+    normalized_badge_count, ActivatedPayload, BadgeHost, NotificationError, PresentationOwner,
+    ACTIVATED_EVENT,
 };
 const SESSION_KEY: &str = "sessionId";
 
 pub(super) struct MacosNotifications;
 
 /// Runs notification work off the main thread.
-async fn await_un<T, F>(work: F) -> Result<T, String>
+async fn await_un<T, F>(work: F) -> Result<T, NotificationError>
 where
     T: Send + 'static,
-    F: FnOnce() -> Result<T, String> + Send + 'static,
+    F: FnOnce() -> Result<T, NotificationError> + Send + 'static,
 {
     tauri::async_runtime::spawn_blocking(work)
         .await
-        .map_err(|e| format!("notification request did not complete: {e}"))?
+        .map_err(|e| {
+            NotificationError::Platform(format!("notification request did not complete: {e}"))
+        })?
 }
 
 impl MacosNotifications {
@@ -48,11 +51,15 @@ impl MacosNotifications {
 
     pub(super) fn shutdown(_app: &AppHandle) {}
 
-    pub(super) async fn permission_state(_host: &impl BadgeHost) -> Result<String, String> {
+    pub(super) async fn permission_state(
+        _host: &impl BadgeHost,
+    ) -> Result<String, NotificationError> {
         await_un(|| authorization_state().map(|s| s.as_str().to_string())).await
     }
 
-    pub(super) async fn request_permission(_host: &impl BadgeHost) -> Result<String, String> {
+    pub(super) async fn request_permission(
+        _host: &impl BadgeHost,
+    ) -> Result<String, NotificationError> {
         await_un(|| request_authorization().map(|s| s.as_str().to_string())).await
     }
 
@@ -61,20 +68,23 @@ impl MacosNotifications {
         title: String,
         body: String,
         session_id: Option<String>,
-    ) -> Result<String, String> {
+    ) -> Result<String, NotificationError> {
         await_un(move || send(&title, &body, session_id.as_deref()))
             .await
             .map(|()| "delivered".to_string())
     }
 
-    pub(super) async fn set_badge_count(host: &impl BadgeHost, count: i64) -> Result<(), String> {
+    pub(super) async fn set_badge_count(
+        host: &impl BadgeHost,
+        count: i64,
+    ) -> Result<(), NotificationError> {
         host.set_main_window_badge_count(normalized_badge_count(count))
     }
 
     pub(super) async fn cancel_sessions(
         _host: &impl BadgeHost,
         session_ids: Vec<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), NotificationError> {
         await_un(move || cancel_sessions(&session_ids)).await
     }
 }
@@ -183,13 +193,15 @@ fn emit_activated(session_id: Option<String>) {
     }
 }
 
-fn ns_error_message(error: *mut NSError) -> String {
-    if error.is_null() {
-        return "unknown UN error".to_string();
+/// The completion handler's error; null means success.
+fn ns_error_result(error: *mut NSError) -> Result<(), NotificationError> {
+    // SAFETY: null or a valid error for the completion handler's duration.
+    match unsafe { error.as_ref() } {
+        None => Ok(()),
+        Some(error) => Err(NotificationError::Platform(
+            error.localizedDescription().to_string(),
+        )),
     }
-    // SAFETY: non-null pointer from UN completion handler.
-    let err = unsafe { &*error };
-    err.localizedDescription().to_string()
 }
 
 /// Reports whether the process has an application bundle for notifications.
@@ -226,7 +238,7 @@ pub fn setup(app: AppHandle) -> Result<(), String> {
 }
 
 /// Prompt once (macOS caches the decision). Returns the resulting state.
-pub fn request_authorization() -> Result<AuthState, String> {
+pub fn request_authorization() -> Result<AuthState, NotificationError> {
     if !process_supports_un() {
         return Ok(AuthState::Unavailable);
     }
@@ -236,28 +248,22 @@ pub fn request_authorization() -> Result<AuthState, String> {
         | UNAuthorizationOptions::Sound
         | UNAuthorizationOptions::Badge;
 
-    let (tx, rx) = mpsc::channel::<Result<(), String>>();
+    let (tx, rx) = mpsc::channel::<Result<(), NotificationError>>();
     let tx_clone = tx.clone();
     let handler = RcBlock::new(move |_granted: Bool, error: *mut NSError| {
-        let result = if error.is_null() {
-            Ok(())
-        } else {
-            Err(ns_error_message(error))
-        };
-        let _ = tx_clone.send(result);
+        let _ = tx_clone.send(ns_error_result(error));
     });
 
     center.requestAuthorizationWithOptions_completionHandler(options, &handler);
     drop(tx);
 
-    rx.recv()
-        .map_err(|e| format!("UN auth completion never fired: {e}"))??;
+    rx.recv().map_err(|_| NotificationError::NoResponse)??;
 
     authorization_state()
 }
 
 /// Query state without prompting.
-pub fn authorization_state() -> Result<AuthState, String> {
+pub fn authorization_state() -> Result<AuthState, NotificationError> {
     if !process_supports_un() {
         return Ok(AuthState::Unavailable);
     }
@@ -275,15 +281,14 @@ pub fn authorization_state() -> Result<AuthState, String> {
     center.getNotificationSettingsWithCompletionHandler(&handler);
     drop(tx);
 
-    rx.recv()
-        .map_err(|e| format!("UN settings completion never fired: {e}"))
+    rx.recv().map_err(|_| NotificationError::NoResponse)
 }
 
 /// Deliver a notification immediately. Optional sessionId is carried in
 /// userInfo for click routing.
-pub fn send(title: &str, body: &str, session_id: Option<&str>) -> Result<(), String> {
+pub fn send(title: &str, body: &str, session_id: Option<&str>) -> Result<(), NotificationError> {
     if !process_supports_un() {
-        return Err("UN unavailable outside .app bundle".to_string());
+        return Err(NotificationError::Unavailable);
     }
 
     let center = UNUserNotificationCenter::currentNotificationCenter();
@@ -310,22 +315,16 @@ pub fn send(title: &str, body: &str, session_id: Option<&str>) -> Result<(), Str
     let request =
         UNNotificationRequest::requestWithIdentifier_content_trigger(&id_ns, &content, None);
 
-    let (tx, rx) = mpsc::channel::<Result<(), String>>();
+    let (tx, rx) = mpsc::channel::<Result<(), NotificationError>>();
     let tx_clone = tx.clone();
     let handler = RcBlock::new(move |error: *mut NSError| {
-        let result = if error.is_null() {
-            Ok(())
-        } else {
-            Err(ns_error_message(error))
-        };
-        let _ = tx_clone.send(result);
+        let _ = tx_clone.send(ns_error_result(error));
     });
 
     center.addNotificationRequest_withCompletionHandler(&request, Some(&handler));
     drop(tx);
 
-    rx.recv()
-        .map_err(|e| format!("UN add completion never fired: {e}"))?
+    rx.recv().map_err(|_| NotificationError::NoResponse)?
 }
 
 fn notification_identifier(session_id: Option<&str>) -> String {
@@ -336,7 +335,7 @@ fn notification_identifier(session_id: Option<&str>) -> String {
 }
 
 /// Cancel delivered and pending banners for these sessions.
-pub fn cancel_sessions(session_ids: &[String]) -> Result<(), String> {
+pub fn cancel_sessions(session_ids: &[String]) -> Result<(), NotificationError> {
     if !process_supports_un() {
         return Ok(());
     }
@@ -376,9 +375,9 @@ mod tests {
     }
 
     impl BadgeHost for FakeBadgeHost {
-        fn set_main_window_badge_count(&self, count: Option<i64>) -> Result<(), String> {
+        fn set_main_window_badge_count(&self, count: Option<i64>) -> Result<(), NotificationError> {
             if self.missing_window {
-                return Err("Main window is unavailable".into());
+                return Err(NotificationError::MainWindowMissing);
             }
             self.counts.lock().unwrap().push(count);
             Ok(())
@@ -398,10 +397,8 @@ mod tests {
             "unavailable"
         );
         assert_eq!(
-            MacosNotifications::send(&host, "Title".into(), "Body".into(), Some("s1".into()))
-                .await
-                .unwrap_err(),
-            "UN unavailable outside .app bundle"
+            MacosNotifications::send(&host, "Title".into(), "Body".into(), Some("s1".into())).await,
+            Err(NotificationError::Unavailable)
         );
         MacosNotifications::cancel_sessions(&host, vec!["s1".into()])
             .await
@@ -418,10 +415,8 @@ mod tests {
             missing_window: true,
         };
         assert_eq!(
-            MacosNotifications::set_badge_count(&missing, 1)
-                .await
-                .unwrap_err(),
-            "Main window is unavailable"
+            MacosNotifications::set_badge_count(&missing, 1).await,
+            Err(NotificationError::MainWindowMissing)
         );
         assert_eq!(notification_identifier(Some("s1")), "den-session-s1");
         assert!(notification_identifier(None).starts_with("den-"));

@@ -3590,18 +3590,19 @@ type CreateSessionRequest struct {
 
 // CreateStandingWatchRequest
 type CreateStandingWatchRequest struct {
-	Name                 string               `json:"name"`
-	Prompt               string               `json:"prompt"`
-	Conditions           []WatchCondition     `json:"conditions"`
-	Gate                 *WatchGate           `json:"gate,omitempty"`
-	MinGapMinutes        *int                 `json:"min_gap_minutes,omitempty"`
-	Target               *StandingWatchTarget `json:"target,omitempty"`
-	WorkflowID           string               `json:"workflow_id,omitempty"`
-	ModelID              *string              `json:"model_id,omitempty"`
-	RunSpendLimitNanoUsd *int64               `json:"run_spend_limit_nano_usd,omitempty"`
-	AllowUnpriced        bool                 `json:"allow_unpriced,omitempty"`
-	DailyRunCap          *int                 `json:"daily_run_cap,omitempty"`
-	TimeZone             string               `json:"time_zone,omitempty"`
+	Name          string               `json:"name"`
+	Prompt        string               `json:"prompt"`
+	Conditions    []WatchCondition     `json:"conditions"`
+	Gate          *WatchGate           `json:"gate,omitempty"`
+	MinGapMinutes *int                 `json:"min_gap_minutes,omitempty"`
+	Target        *StandingWatchTarget `json:"target,omitempty"`
+	// A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
+	WorkflowID           string  `json:"workflow_id,omitempty"`
+	ModelID              *string `json:"model_id,omitempty"`
+	RunSpendLimitNanoUsd *int64  `json:"run_spend_limit_nano_usd,omitempty"`
+	AllowUnpriced        bool    `json:"allow_unpriced,omitempty"`
+	DailyRunCap          *int    `json:"daily_run_cap,omitempty"`
+	TimeZone             string  `json:"time_zone,omitempty"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -5863,16 +5864,17 @@ type KeepWatchRequest struct {
 	Prompt     string           `json:"prompt,omitempty"`
 	Conditions []WatchCondition `json:"conditions,omitempty"`
 	// Clear the replacement gate. Do not send a gate with this option.
-	ClearGate            bool                 `json:"clear_gate,omitempty"`
-	Gate                 *WatchGate           `json:"gate,omitempty"`
-	MinGapMinutes        *int                 `json:"min_gap_minutes,omitempty"`
-	Target               *StandingWatchTarget `json:"target,omitempty"`
-	WorkflowID           string               `json:"workflow_id,omitempty"`
-	ModelID              *string              `json:"model_id,omitempty"`
-	RunSpendLimitNanoUsd *int64               `json:"run_spend_limit_nano_usd,omitempty"`
-	AllowUnpriced        *bool                `json:"allow_unpriced,omitempty"`
-	DailyRunCap          *int                 `json:"daily_run_cap,omitempty"`
-	TimeZone             string               `json:"time_zone,omitempty"`
+	ClearGate     bool                 `json:"clear_gate,omitempty"`
+	Gate          *WatchGate           `json:"gate,omitempty"`
+	MinGapMinutes *int                 `json:"min_gap_minutes,omitempty"`
+	Target        *StandingWatchTarget `json:"target,omitempty"`
+	// A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
+	WorkflowID           string  `json:"workflow_id,omitempty"`
+	ModelID              *string `json:"model_id,omitempty"`
+	RunSpendLimitNanoUsd *int64  `json:"run_spend_limit_nano_usd,omitempty"`
+	AllowUnpriced        *bool   `json:"allow_unpriced,omitempty"`
+	DailyRunCap          *int    `json:"daily_run_cap,omitempty"`
+	TimeZone             string  `json:"time_zone,omitempty"`
 	// Required when replacing a standing watch. Use the revision reviewed by the person.
 	Revision int `json:"revision,omitempty"`
 	// Explicitly enable and take ownership of a disabled replacement. Only valid for a disabled watch.
@@ -11660,7 +11662,8 @@ type StandingWatch struct {
 	Gate             *WatchGate          `json:"gate,omitempty"`
 	MinGapMinutes    int                 `json:"min_gap_minutes"`
 	Target           StandingWatchTarget `json:"target"`
-	WorkflowID       string              `json:"workflow_id"`
+	// A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
+	WorkflowID string `json:"workflow_id"`
 	// Model override. An empty value uses the project model when the watch runs.
 	ModelID              string `json:"model_id"`
 	RunSpendLimitNanoUsd int64  `json:"run_spend_limit_nano_usd"`
@@ -12442,21 +12445,22 @@ type UpdateSourceChatLocationRequest struct {
 
 // UpdateStandingWatchRequest
 type UpdateStandingWatchRequest struct {
-	Revision             int                  `json:"revision"`
-	Name                 *string              `json:"name,omitempty"`
-	Prompt               *string              `json:"prompt,omitempty"`
-	Conditions           []WatchCondition     `json:"conditions,omitempty"`
-	Gate                 *WatchGate           `json:"gate,omitempty"`
-	ClearGate            bool                 `json:"clear_gate,omitempty"`
-	MinGapMinutes        *int                 `json:"min_gap_minutes,omitempty"`
-	Target               *StandingWatchTarget `json:"target,omitempty"`
-	WorkflowID           *string              `json:"workflow_id,omitempty"`
-	ModelID              *string              `json:"model_id,omitempty"`
-	RunSpendLimitNanoUsd *int64               `json:"run_spend_limit_nano_usd,omitempty"`
-	AllowUnpriced        *bool                `json:"allow_unpriced,omitempty"`
-	DailyRunCap          *int                 `json:"daily_run_cap,omitempty"`
-	TimeZone             *string              `json:"time_zone,omitempty"`
-	State                *string              `json:"state,omitempty"`
+	Revision      int                  `json:"revision"`
+	Name          *string              `json:"name,omitempty"`
+	Prompt        *string              `json:"prompt,omitempty"`
+	Conditions    []WatchCondition     `json:"conditions,omitempty"`
+	Gate          *WatchGate           `json:"gate,omitempty"`
+	ClearGate     bool                 `json:"clear_gate,omitempty"`
+	MinGapMinutes *int                 `json:"min_gap_minutes,omitempty"`
+	Target        *StandingWatchTarget `json:"target,omitempty"`
+	// A registered workflow id, optionally pinned as id@version, or the DefaultWorkflowId value for the chat's default workflow.
+	WorkflowID           *string `json:"workflow_id,omitempty"`
+	ModelID              *string `json:"model_id,omitempty"`
+	RunSpendLimitNanoUsd *int64  `json:"run_spend_limit_nano_usd,omitempty"`
+	AllowUnpriced        *bool   `json:"allow_unpriced,omitempty"`
+	DailyRunCap          *int    `json:"daily_run_cap,omitempty"`
+	TimeZone             *string `json:"time_zone,omitempty"`
+	State                *string `json:"state,omitempty"`
 }
 
 // UpdateTrustSettingsRequest
@@ -13685,3 +13689,44 @@ type WorkspacePreparation struct {
 	UnreadableEntries int64                      `json:"unreadable_entries,omitempty"`
 	NotClonableReason WorkspaceNotClonableReason `json:"not_clonable_reason,omitempty"`
 }
+
+// DefaultWorkflowID is the workflow_id that runs a standing watch with the chat's default workflow. A watch that targets an existing chat always uses it.
+const DefaultWorkflowID = "default"
+
+// Bounds declared by the schemas marked x-export-bounds.
+const (
+	WatchCalendarScheduleDaysMinItems                 = 1
+	WatchCalendarScheduleDaysMaxItems                 = 7
+	WatchCalendarScheduleTimesMinItems                = 1
+	WatchCalendarScheduleTimesMaxItems                = 8
+	WatchConditionCursorMin                           = 0
+	WatchConditionURLMinLength                        = 1
+	WatchConditionHostMinLength                       = 1
+	WatchConditionPortMin                             = 1
+	WatchConditionPortMax                             = 65535
+	WatchConditionTimeZoneMinLength                   = 1
+	WatchConditionDelayMsMin                          = 1
+	WatchConditionEveryMinutesMin                     = 15
+	WatchConditionEveryMinutesMax                     = 10080
+	WatchConditionRefMinLength                        = 1
+	AgentStandingDraftNameMinLength                   = 1
+	AgentStandingDraftNameMaxLength                   = 80
+	AgentStandingDraftPromptMinLength                 = 1
+	AgentStandingDraftPromptMaxLength                 = 8000
+	AgentWatchConditionsMinItems                      = 1
+	AgentWatchConditionsMaxItems                      = 8
+	AgentWatchRevisionMin                             = 1
+	CreateStandingWatchRequestNameMinLength           = 1
+	CreateStandingWatchRequestNameMaxLength           = 80
+	CreateStandingWatchRequestPromptMinLength         = 1
+	CreateStandingWatchRequestPromptMaxLength         = 8000
+	CreateStandingWatchRequestConditionsMinItems      = 1
+	CreateStandingWatchRequestConditionsMaxItems      = 8
+	CreateStandingWatchRequestMinGapMinutesMin        = 15
+	CreateStandingWatchRequestMinGapMinutesMax        = 1440
+	CreateStandingWatchRequestRunSpendLimitNanoUsdMin = 100000000
+	CreateStandingWatchRequestRunSpendLimitNanoUsdMax = 100000000000
+	CreateStandingWatchRequestDailyRunCapMin          = 1
+	CreateStandingWatchRequestDailyRunCapMax          = 96
+	CreateStandingWatchRequestTimeZoneMinLength       = 1
+)

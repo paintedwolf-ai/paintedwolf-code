@@ -29,7 +29,7 @@ async function manualSession(page: Parameters<typeof bootstrapActiveProject>[0],
 
 webE2e("home and shared temp redirects reach Files and Review", async ({ page, request }) => {
   const folder = realpathSync(process.env.LYCAON_E2E_DOCKER_STACK === "1"
-    ? e2eTempDir(request, "bugbash-home")
+    ? e2eTempDir(request, "redirect-home")
     : mkdtempSync(path.join(process.env.PW_TEST_HOST_HOME ?? homedir(), "pw-e2e-outside-")));
   const home = path.join(folder, "a.txt");
   const shared = path.join(realpathSync("/tmp"), `pw-e2e-${path.basename(folder)}.txt`);

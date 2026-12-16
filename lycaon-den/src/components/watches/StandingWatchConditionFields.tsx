@@ -1,7 +1,7 @@
 import { For, Show, untrack } from "solid-js";
 import type { WatchGate } from "../../api/types.ts";
-import type { ConditionDraft, Day } from "../../watches/watch-conditions.ts";
-import { isValidTimeZone } from "../../watches/watch-format.ts";
+import { EVERY_MINUTES, MAX_CONDITIONS, type ConditionDraft } from "../../watches/watch-conditions.ts";
+import { DAY_LABELS, WEEKDAYS, isValidTimeZone, type Day } from "../../watches/watch-format.ts";
 import { formatLocalDateTimeInput, resolveWatchInstant } from "../../watches/watch-instant.ts";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
@@ -24,11 +24,10 @@ const modes = [
   { value: "at", label: "One-time date" },
 ];
 const presets = [
-  { value: "every_day", label: "Every day" },
-  { value: "weekdays", label: "Weekdays" },
+  { value: "every_day", label: DAY_LABELS.every_day },
+  { value: "weekdays", label: DAY_LABELS.weekdays },
   { value: "custom", label: "Choose days" },
 ];
-const weekdays: Day[] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
 type Props = {
   fields: WatchFields;
@@ -50,7 +49,7 @@ export function StandingWatchConditionFields(props: Props) {
   const focus = (id: number) => queueMicrotask(() =>
     document.getElementById(props.fields.id("condition-" + id + "-kind"))?.focus());
   const add = () => {
-    if (props.conditions.length >= 8) return;
+    if (props.conditions.length >= MAX_CONDITIONS) return;
     const id = nextId++;
     props.onChange([...props.conditions, { id, kind: "timer", every_minutes: "" }]);
     focus(id);
@@ -67,7 +66,7 @@ export function StandingWatchConditionFields(props: Props) {
       <legend class="den-stage-activity-heading">
         <span>Conditions{props.highlighted ? " (changed)" : ""}</span>
         <DenButton type="button" variant="link" compact class="inline-flex items-center gap-den-1" id={props.fields.id("conditions")}
-          data-testid="standing-watch-add-condition" disabled={props.conditions.length >= 8}
+          data-testid="standing-watch-add-condition" disabled={props.conditions.length >= MAX_CONDITIONS}
           onClick={add}><ThemeIcon slot="plus" size={14} />Add condition</DenButton>
       </legend>
       <Show when={multiple()}><p class="den-stage-activity-hint">Any condition can trigger a run.</p></Show>
@@ -125,7 +124,7 @@ export function StandingWatchConditionFields(props: Props) {
                       <Show when={mode() === "every_minutes"}>
                         <DenField label="Every (minutes)">
                           <DenNumberInput id={field("minutes")} aria-label={label() + " interval minutes"}
-                            aria-describedby={description("minutes")} min={15} max={10080} step={1}
+                            aria-describedby={description("minutes")} min={EVERY_MINUTES.minimum} max={EVERY_MINUTES.maximum} step={1}
                             value={row().every_minutes ?? ""}
                             onInput={event => update({ ...row(), every_minutes: event.currentTarget.value })} />
                         </DenField>
@@ -145,10 +144,10 @@ export function StandingWatchConditionFields(props: Props) {
                         </DenField>
                         <Show when={preset() === "custom"}>
                           <div class="den-stage-activity-wide den-stage-activity-days">
-                            <For each={weekdays}>{day =>
+                            <For each={WEEKDAYS}>{day =>
                               <DenCheckbox checked={days().includes(day)}
                                 onChange={event => setDays(event.currentTarget.checked ? [...days(), day] : days().filter(d => d !== day))}>
-                                {day.charAt(0).toUpperCase() + day.slice(1)}
+                                {DAY_LABELS[day]}
                               </DenCheckbox>
                             }</For>
                           </div>
