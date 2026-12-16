@@ -244,6 +244,8 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				frame, dir, parser, cache, budget, src := cohortFixture(t)
 				entry := frame.Entries()[0]
 				id := graph.Identity{RootID: entry.Key, Label: "sample", SnapshotID: "rev", Visibility: "view"}
+				// Outline caches by basename and source digest across repeated test runs.
+				src = append([]byte("// "+leader+" "+filepath.Base(filepath.Dir(dir))+"\n"), src...)
 				cold, err := sourcenav.AnalyzeSource(ctx, "sample.go", src)
 				testutil.FailErr(t, "independent navigation", err)
 				solo := fileoutline.AnalyzeDeclarations(ctx, "cold.go", src)
@@ -328,6 +330,12 @@ func TestDatabaseAnalysisCohort(t *testing.T) {
 				if stopped == nil || !reflect.DeepEqual(cold, structure) || !reflect.DeepEqual(outline.Definitions, solo.Definitions) || !reflect.DeepEqual(defs, solo.Definitions) || outline.Parses == nil || !*outline.Parses || len(outline.Calls) != 0 {
 					t.Fatalf("shared evidence diverged from isolated projections or canceled sibling completed: %v", stopped)
 				}
+				for range 2 {
+					warm := fileoutline.AnalyzeDeclarations(outlineContext, "sample.go", src)
+					if !reflect.DeepEqual(outline, warm) || parses.Load() != 2 || parser.ParseCount() != 2 {
+						t.Fatalf("warm lookup changed result or parsed again: %d adapter %d", parses.Load(), parser.ParseCount())
+					}
+				}
 				if result.Status != 0 || output.String() != "Run\n" || first != 1 || joined != 1 || parses.Load() != 2 || parser.ParseCount() != 2 || len(peer.Calls) != 1 || len(defs) != 1 || defs[0].Name != "Run" ||
 					len(structure.Calls) != 1 || structure.Calls[0].Name != "next" || len(structure.Units) == 0 || len(structure.Callables) == 0 {
 					t.Fatalf("parses=%d then %d then %d (adapter %d), SQL %d %q defs=%v facts=%+v", first, joined, parses.Load(), parser.ParseCount(), result.Status, &output, defs, structure)
@@ -349,7 +357,12 @@ func cohortFixture(t *testing.T) (*workspace.Frame, string, *sourceparse.Parser,
 
 	parser := sourceparse.New()
 	cache := graph.NewCacheWithBudget(nil)
-	t.Cleanup(func() { testutil.FailErr(t, "cache", cache.Close()) })
+	t.Cleanup(func() {
+		testutil.FailErr(t, "cache", cache.Close())
+		if cache.Stats().Bytes != 0 {
+			t.Fatal("cohort retained reservations after teardown")
+		}
+	})
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	testutil.FailErr(t, "limits", err)
 	memory, err := toolcontract.NewProgramMemory(limits)
