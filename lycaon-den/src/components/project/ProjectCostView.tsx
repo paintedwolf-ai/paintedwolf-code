@@ -201,9 +201,9 @@ export function ProjectCostView(props: Props) {
   // Sync the form only from full loads.
   const loadedLimits = createMemo(() => data()?.limits);
 
-  // The governed fields hold only what is saved while the limit is off, so a
-  // locked edit is never sent.
-  const resetGovernedFields = (limits: SettingsLimitsResponse) => {
+  createEffect(loadedLimits, (limits) => {
+    if (!limits) return;
+    setEnabled(limits.spend_ceiling_enabled === true);
     const ceilingUsd = limits.session_spend_ceiling_nano_usd != null
       ? limits.session_spend_ceiling_nano_usd / NANO_PER_USD
       : DEFAULT_SPEND_LIMIT_USD;
@@ -212,12 +212,6 @@ export function ProjectCostView(props: Props) {
       String(Math.round((limits.spend_warning_ratio ?? SPEND_CEILING_WARN_RATIO) * 100)),
     );
     setSoftStop(limits.spend_soft_stop);
-  };
-
-  createEffect(loadedLimits, (limits) => {
-    if (!limits) return;
-    setEnabled(limits.spend_ceiling_enabled === true);
-    resetGovernedFields(limits);
     setSaveState("idle");
     setSaveError(undefined);
   });
@@ -310,6 +304,8 @@ export function ProjectCostView(props: Props) {
   const guardrailDirty = createMemo(() => {
     const limits = data()?.limits;
     if (!limits) return false;
+    // While the limit is off its fields are locked, and only the switch is saved.
+    if (!enabled()) return limits.spend_ceiling_enabled === true;
     const currentCeilingUsd = limits.session_spend_ceiling_nano_usd != null
       ? limits.session_spend_ceiling_nano_usd / NANO_PER_USD
       : DEFAULT_SPEND_LIMIT_USD;
@@ -336,14 +332,14 @@ export function ProjectCostView(props: Props) {
         ? ceilingNumber()
         : currentCeilingUsd;
       const limits = await c.updateLimitsSettings(
-        changedLimitsFields(current.limits, {
-          spend_ceiling_enabled: enabled(),
+        enabled() ? changedLimitsFields(current.limits, {
+          spend_ceiling_enabled: true,
           session_spend_ceiling_nano_usd: Math.round(targetCeilingUsd * NANO_PER_USD),
           spend_warning_ratio: warnPercentValid()
             ? warningNumber() / 100
             : current.limits.spend_warning_ratio ?? SPEND_CEILING_WARN_RATIO,
           spend_soft_stop: softStop(),
-        }),
+        }) : { spend_ceiling_enabled: false },
         props.projectId,
       );
       target.update((latest) => ({ ...(latest ?? current), limits }));
@@ -550,8 +546,6 @@ export function ProjectCostView(props: Props) {
                             data-testid="project-cost-guardrail-enabled"
                             onChange={(event) => {
                               setEnabled(event.currentTarget.checked);
-                              const limits = data()?.limits;
-                              if (!event.currentTarget.checked && limits) resetGovernedFields(limits);
                               setSaveState("idle");
                             }}
                           >
