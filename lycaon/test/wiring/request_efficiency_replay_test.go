@@ -162,7 +162,7 @@ func serializeFullAnthropicRequest(t *testing.T, req modelcall.CompletionRequest
 			}
 		}
 	}
-	topMarked := wireReq.CacheControl != nil && wireReq.CacheControl.TTL == "5m"
+	topMarked := wireReq.CacheControl != nil
 
 	sysRaw, err := literaljson.Marshal(wireReq.System)
 	testutil.FailErr(t, "marshal anthropic system", err)
@@ -318,9 +318,11 @@ func TestRequestEfficiencyIntegratedReplay(t *testing.T) {
 	// two same-scope appends (reqs[1] vs reqs[2]).
 	ser2 := serializeFullAnthropicRequest(t, reqsTurn1[1], sess.ID)
 	ser3 := serializeFullAnthropicRequest(t, reqsTurn1[2], sess.ID)
-	if !ser2.StandingHasMarker || !ser2.HistoryHasMarker || !ser2.TopLevelHasMarker ||
-		!ser3.StandingHasMarker || !ser3.HistoryHasMarker || !ser3.TopLevelHasMarker {
-		t.Fatalf("expected standing, history, and top-level cache markers on both requests: ser2=(%v,%v,%v) ser3=(%v,%v,%v)",
+	// Explicit breakpoints mark the standing and history boundaries only; the
+	// volatile tail never gets a request-level marker.
+	if !ser2.StandingHasMarker || !ser2.HistoryHasMarker || ser2.TopLevelHasMarker ||
+		!ser3.StandingHasMarker || !ser3.HistoryHasMarker || ser3.TopLevelHasMarker {
+		t.Fatalf("expected standing and history cache markers and no top-level marker on both requests: ser2=(%v,%v,%v) ser3=(%v,%v,%v)",
 			ser2.StandingHasMarker, ser2.HistoryHasMarker, ser2.TopLevelHasMarker,
 			ser3.StandingHasMarker, ser3.HistoryHasMarker, ser3.TopLevelHasMarker)
 	}
@@ -601,8 +603,8 @@ waitPark:
 	// Resumed request retains settled output, policy, bounded continuation, and progress.
 	resumedReq := reqsAfterResume[6]
 	serResumed := serializeFullAnthropicRequest(t, resumedReq, sess.ID)
-	if !serResumed.StandingHasMarker || !serResumed.HistoryHasMarker || !serResumed.TopLevelHasMarker {
-		t.Fatalf("resumed request missing cache markers: standing=%v history=%v top=%v",
+	if !serResumed.StandingHasMarker || !serResumed.HistoryHasMarker || serResumed.TopLevelHasMarker {
+		t.Fatalf("resumed request cache markers: standing=%v history=%v top=%v, want standing and history without top-level",
 			serResumed.StandingHasMarker, serResumed.HistoryHasMarker, serResumed.TopLevelHasMarker)
 	}
 	if bytes.Contains(serResumed.SystemJSON, []byte(rootPolicyNeedle)) {
