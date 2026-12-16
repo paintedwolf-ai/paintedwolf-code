@@ -70,6 +70,55 @@ class ProviderSettingsTransitionTests(unittest.TestCase):
         self.assertEqual(adapter._visible_controls(ui, 1, provider_route=True)[0],
                          {'AI providers':back, 'Rename display name':rename})
 
+    def detail_scan(self, *, back_beside_rename=True):
+        """Settings window whose fold keeps its section link while a provider detail is open."""
+        def node(name, parent):
+            return SimpleNamespace(name=name, parent=parent, path=f'/{name}/{id(parent)}', app='den',
+                                   getRole=lambda: 43)
+        window = node('window', None)
+        fold, panel = node('fold', window), node('panel', window)
+        link = node('AI providers', fold)
+        chrome = node('chrome', panel)
+        back = node('AI providers', chrome if back_beside_rename else window)
+        rename = node('Rename display name', node('detail', panel))
+        ui = MagicMock()
+        ui.api.ROLE_PUSH_BUTTON = 43
+        ui.visible.return_value = True
+        ui._same_accessible = adapter.DesktopUI._same_accessible
+        ui.app = SimpleNamespace(observations={})
+        ui.windows.return_value = [({}, window)]
+        return ui, link, back, rename
+
+    def test_detail_back_beside_the_rename_control_is_resolved_whatever_the_scan_order(self):
+        for order in ((0, 1, 2), (1, 0, 2), (2, 1, 0)):
+            ui, link, back, rename = self.detail_scan()
+            ui.descendants.side_effect = [[(link, back, rename)[i] for i in order]]
+            buttons, _ = adapter._visible_controls(ui, 1, provider_route=True)
+            self.assertIs(buttons['AI providers'], back)
+            self.assertIs(buttons['Rename display name'], rename)
+            self.assertNotIn('provider_route_refusals', ui.app.observations)
+
+    def test_two_back_candidates_equally_distant_from_rename_are_refused_and_recorded(self):
+        ui, link, back, rename = self.detail_scan(back_beside_rename=False)
+        link.parent = back.parent
+        ui.descendants.side_effect = [[link, back, rename]]
+        self.assertEqual(adapter._visible_controls(ui, 1, provider_route=True), ({}, {}))
+        self.assertEqual(ui.app.observations['provider_route_refusals'], ['ambiguous-provider-detail-back'])
+
+    def test_a_restored_provider_detail_is_closed_through_its_back_control_once(self):
+        ui = object.__new__(adapter.DesktopUI)
+        ui.app = SimpleNamespace(process=SimpleNamespace(poll=lambda:None), observations={})
+        ui.api = SimpleNamespace(ROLE_PUSH_BUTTON=43)
+        back, rename, link, add = (MagicMock() for _ in range(4))
+        detail = {'AI providers': back, 'Rename display name': rename}
+        screens = [(row, {}) for row in (detail, detail, {'AI providers': link, 'Add AI provider': add})]
+        actions = []
+        with patch.object(adapter, '_visible_controls', side_effect=screens), \
+                patch.object(adapter, '_activate_control', side_effect=lambda n: actions.append(n) or True), \
+                patch.object(adapter.time, 'sleep'):
+            self.assertEqual(adapter.open_ai_providers_settings(ui), ['AI providers'])
+        self.assertEqual(actions, [back])
+
     def test_incomplete_navigation_cannot_fall_through_to_an_unrelated_add_button(self):
         ui = object.__new__(adapter.DesktopUI)
         ui.app = SimpleNamespace(process=MagicMock(), observations={})
