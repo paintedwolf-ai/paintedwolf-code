@@ -339,7 +339,7 @@ func (c *TreeStores) PeekIndexStatus(ctx context.Context, projectID string, root
 	if s.retired || s.pins.drained || s.root.watchRoot() != root.watchRoot() {
 		return TreeStatus{}, false
 	}
-	return s.storeCore.peekBoardLocked(root)
+	return s.peekBoardLocked(root)
 }
 
 // RootFiles is what a root's index knows about its file population.
