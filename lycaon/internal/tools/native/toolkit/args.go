@@ -2,7 +2,6 @@
 package toolkit
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -34,12 +33,6 @@ func BoundedIntArg(args map[string]any, key string, defaultVal, min, max int) Bo
 		v := int(raw)
 		requested = &v
 		effective = v
-	case json.Number:
-		if n, err := raw.Int64(); err == nil {
-			v := int(n)
-			requested = &v
-			effective = v
-		}
 	}
 	clamped := false
 	if requested != nil {

@@ -222,7 +222,7 @@ func TestVisibilityClassMembership(t *testing.T) {
 		vis  Visibility
 		want []string
 	}{
-		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "update_progress"}},
+		{VisibilityCoordinatorInternal, []string{"git_status", "pack_board", "read_findings", "read_review", "update_progress"}},
 		{VisibilityLongRunning, []string{"command", "instruct_worker", "python", "task", "verify", "wait"}},
 	} {
 		got := cfg.ToolsWithVisibility(tc.vis)

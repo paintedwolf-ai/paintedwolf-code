@@ -1,8 +1,5 @@
 steps:
-  - tool: "recall"
+  - tool: "scan_query"
     args:
-      record:
-        view: "scan.findings"
-        params:
-          view: "groups"
+      view: "groups"
     say: "{% if load %}After {{ load }}, {% endif %}{{ call }} on the run's scan_ids returns the group ids."

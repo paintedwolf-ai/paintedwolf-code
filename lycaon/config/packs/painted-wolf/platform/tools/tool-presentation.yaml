@@ -74,10 +74,6 @@ retired_presented_as:
   edit: command
   jq_edit: command
   replace_lines: command
-  held_result: recall
-  source_history: recall
-  command_output: recall
-  terminal_read: recall
 
 tools:
   instruct_worker:
@@ -128,6 +124,12 @@ tools:
     title_keys: [brief]
     running_label: "Reporting round outcome…"
     activity: {headline: "delegating work", salience: primary, role: coordination}
+  held_result:
+    label: "Read held result"
+    title_keys: []
+    running_label: "Reading a held call…"
+    activity: {headline: "reading files", salience: incidental, role: investigation}
+    title_fallback: "Held tool call"
   held_stop:
     label: "Held call"
     title_keys: []
@@ -198,6 +200,12 @@ tools:
     running_label: "Shelving changes…"
     title_keys: [reason]
     activity: {headline: "managing worker changes", salience: defining, role: coordination}
+  source_history:
+    label: "Session changes"
+    title_keys: [path]
+    title_fallback: "Session changes"
+    running_label: "Loading file history…"
+    activity: {headline: "inspecting Git", salience: supporting, role: investigation}
   git_branches:
     label: "Branches"
     title_keys: []
@@ -342,6 +350,18 @@ tools:
     title_keys: [symbol, path]
     path_entry: file
     activity: {headline: "reading files", salience: supporting, role: investigation}
+  read_findings:
+    label: "Read findings"
+    title_keys: []
+    title_fallback: "Shared findings"
+    visibility: coordinator_internal
+    activity: {headline: "coordinating", salience: incidental, role: coordination}
+  read_review:
+    label: "Read review"
+    title_keys: [assignment_id]
+    title_fallback: "Review status"
+    visibility: coordinator_internal
+    activity: {headline: "recording review", salience: supporting, role: coordination}
   record_finding:
     label: "Record finding"
     title_keys: [summary]
@@ -508,6 +528,11 @@ tools:
     title_keys: [worker, reason]
     activity: {headline: "directing workers", salience: primary, role: coordination}
     title_fallback: "Worker"
+  worker_history:
+    label: "Read worker history"
+    running_label: "Reading worker history…"
+    title_keys: [worker]
+    activity: {headline: "reviewing workers", salience: supporting, role: investigation}
   workflow_advance:
     label: "Workflow step"
     running_label: "Moving to the next phase…"
@@ -550,6 +575,29 @@ tools:
     running_label: "Running scanners…"
     title_keys: [categories]
     activity: {headline: "scanning security", salience: primary, role: security_scan}
+  scan_query:
+    label: "Scan findings"
+    running_label: "Querying findings…"
+    title_keys: [path, rule_id]
+    activity: {headline: "scanning security", salience: primary, role: security_scan}
+    title_fallback: "Scan findings"
+  scan_list:
+    label: "Scan list"
+    running_label: "Listing scans…"
+    title_keys: []
+    activity: {headline: "scanning security", salience: primary, role: security_scan}
+  scan_summary:
+    label: "Scan results"
+    running_label: "Reading the scan…"
+    title_keys: []
+    activity: {headline: "scanning security", salience: primary, role: security_scan}
+    title_fallback: "Scan results"
+  scan_compare:
+    label: "Compare scans"
+    running_label: "Comparing scans…"
+    title_keys: []
+    activity: {headline: "scanning security", salience: primary, role: security_scan}
+    title_fallback: "Baseline → current scan"
   git_compare:
     label: "Compare refs"
     title_keys: [base_ref, head_ref]

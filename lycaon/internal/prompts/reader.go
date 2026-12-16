@@ -127,14 +127,12 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 
 	// A requestable tool is not held until it loads: copy that names it would
 	// name a tool the request does not offer.
+	held := readerProfileHeldSet(profile, toolNameSet(offered), effects, host.CommandExternalHidden)
 	mode := defaultExecutionModeForSurface(surfaceID)
 	facts, effectiveSchemas, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
 	if err != nil {
 		return Reader{}, err
 	}
-	offeredSet := toolNameSet(offered)
-	held := readerProfileHeldSet(profile, offeredSet, effects, host.CommandExternalHidden)
-	addAdmittedRecallViewMarks(held, offeredSet, profile, effectiveSchemas, resolved.ProjectedSchemas != nil, host.RootCount)
 
 	retained := resolved
 	retained.ProjectedSchemas = nil
@@ -369,9 +367,7 @@ func (r Reader) Reachable() map[string]bool {
 			break
 		}
 	}
-	held := readerProfileHeldSet(profile, names, r.effects, r.host.CommandExternalHidden)
-	addAdmittedRecallViewMarks(held, names, profile, r.schemas, r.turn.ProjectedSchemas != nil, r.host.RootCount)
-	return held
+	return readerProfileHeldSet(profile, names, r.effects, r.host.CommandExternalHidden)
 }
 
 // CanReachProgram reports whether r can execute name as a command program.

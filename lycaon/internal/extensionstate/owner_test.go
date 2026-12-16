@@ -323,7 +323,7 @@ func TestDisablingGrantedToolSchemaRejectsCandidate(t *testing.T) {
 	_, err := owner.Apply(t.Context(), extensionstate.Intent{
 		Scope:            extensionstate.Scope{Kind: "device"},
 		ExpectedRevision: before,
-		Op:               extensionstate.SetUnitDisabledOp{UnitID: "tools/schemas/scan_pack", Disabled: true},
+		Op:               extensionstate.SetUnitDisabledOp{UnitID: "tools/schemas/scan_compare", Disabled: true},
 	})
 	if err == nil {
 		t.Fatal("disabling a schema a profile grants must reject")

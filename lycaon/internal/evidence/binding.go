@@ -52,9 +52,8 @@ type producesEvidenceEntry struct {
 }
 
 type evidenceVariantEntry struct {
-	WhenArgPresent string   `yaml:"when_arg_present,omitempty"`
-	WhenRecordView []string `yaml:"when_record_view,omitempty"`
-	Kind           string   `yaml:"kind"`
+	WhenArgPresent string `yaml:"when_arg_present"`
+	Kind           string `yaml:"kind"`
 }
 
 type toolEvidenceEntry struct {
@@ -186,29 +185,16 @@ func validateBinding(raw *evidenceKindsFile) error {
 			return fmt.Errorf("tools.%q: produces_evidence.kind %q not in evidence_kinds", tool, kind)
 		}
 		seenArgs := make(map[string]struct{}, len(entry.ProducesEvidence.Variants))
-		seenViews := make(map[string]struct{})
 		for i, variant := range entry.ProducesEvidence.Variants {
 			arg := strings.TrimSpace(variant.WhenArgPresent)
 			variantKind := strings.TrimSpace(variant.Kind)
-			if arg == "" && len(variant.WhenRecordView) == 0 {
-				return fmt.Errorf("tools.%q: produces_evidence.variants[%d] requires when_arg_present or when_record_view", tool, i)
+			if arg == "" {
+				return fmt.Errorf("tools.%q: produces_evidence.variants[%d].when_arg_present required", tool, i)
 			}
-			if arg != "" {
-				if _, duplicate := seenArgs[arg]; duplicate {
-					return fmt.Errorf("tools.%q: duplicate evidence variant for arg %q", tool, arg)
-				}
-				seenArgs[arg] = struct{}{}
+			if _, duplicate := seenArgs[arg]; duplicate {
+				return fmt.Errorf("tools.%q: duplicate evidence variant for arg %q", tool, arg)
 			}
-			for _, rawView := range variant.WhenRecordView {
-				view := strings.TrimSpace(rawView)
-				if view == "" {
-					return fmt.Errorf("tools.%q: produces_evidence.variants[%d].when_record_view contains empty view", tool, i)
-				}
-				if _, duplicate := seenViews[view]; duplicate {
-					return fmt.Errorf("tools.%q: duplicate evidence variant for record view %q", tool, view)
-				}
-				seenViews[view] = struct{}{}
-			}
+			seenArgs[arg] = struct{}{}
 			if _, ok := raw.EvidenceKinds[variantKind]; !ok {
 				return fmt.Errorf("tools.%q: evidence variant kind %q not in evidence_kinds", tool, variantKind)
 			}
@@ -237,8 +223,7 @@ func (b *Binding) ToolKind(toolName string) string {
 	return ""
 }
 
-// ToolKindForArgs selects an evidence variant by structured argument presence
-// or typed recall record view identity.
+// ToolKindForArgs selects an evidence variant by structured argument presence.
 func (b *Binding) ToolKindForArgs(toolName string, args map[string]any) string {
 	if b == nil {
 		return ""
@@ -248,19 +233,9 @@ func (b *Binding) ToolKindForArgs(toolName string, args map[string]any) string {
 	variants := b.toolVariants[toolName]
 	kind := b.toolKinds[toolName]
 	b.mu.RUnlock()
-	recordView := recordViewFromArgs(args)
 	for _, variant := range variants {
-		if arg := strings.TrimSpace(variant.WhenArgPresent); arg != "" {
-			if _, present := args[arg]; present {
-				return strings.TrimSpace(variant.Kind)
-			}
-		}
-		if recordView != "" && len(variant.WhenRecordView) > 0 {
-			for _, candidate := range variant.WhenRecordView {
-				if strings.TrimSpace(candidate) == recordView {
-					return strings.TrimSpace(variant.Kind)
-				}
-			}
+		if _, present := args[strings.TrimSpace(variant.WhenArgPresent)]; present {
+			return strings.TrimSpace(variant.Kind)
 		}
 	}
 	if kind != "" {
@@ -270,80 +245,6 @@ func (b *Binding) ToolKindForArgs(toolName string, args map[string]any) string {
 		return MCPEvidenceKindFromTool(toolName)
 	}
 	return ""
-}
-
-const maxEvidenceRecordPayloadBytes = 16 * 1024
-
-func unwrapRecordObject(raw any) (map[string]any, bool) {
-	switch rv := raw.(type) {
-	case map[string]any:
-		return rv, rv != nil
-	case interface{ RawJSONObject() (map[string]any, int) }:
-		m, rawBytes := rv.RawJSONObject()
-		if rawBytes > maxEvidenceRecordPayloadBytes {
-			return nil, false
-		}
-		return m, m != nil
-	default:
-		return nil, false
-	}
-}
-
-func recordViewFromArgs(args map[string]any) string {
-	if args == nil {
-		return ""
-	}
-	rawRecord, exists := args["record"]
-	if !exists {
-		return ""
-	}
-	for key := range args {
-		if key != "record" {
-			return ""
-		}
-	}
-	rec, ok := unwrapRecordObject(rawRecord)
-	if !ok {
-		return ""
-	}
-	for key, val := range rec {
-		switch key {
-		case "view":
-		case "params":
-			if val != nil {
-				if _, ok := val.(map[string]any); !ok {
-					return ""
-				}
-			}
-		default:
-			return ""
-		}
-	}
-	view, _ := rec["view"].(string)
-	return strings.TrimSpace(view)
-}
-
-// TranscriptDietForKind returns the diet strategy for an evidence kind.
-func (b *Binding) TranscriptDietForKind(kind string) TranscriptDiet {
-	if b == nil || strings.TrimSpace(kind) == "" {
-		return TranscriptDietAgeDefault
-	}
-	b.mu.RLock()
-	diet, ok := b.kindDiets[strings.TrimSpace(kind)]
-	b.mu.RUnlock()
-	if !ok || diet == "" {
-		return TranscriptDietAgeDefault
-	}
-	return diet
-}
-
-// TranscriptDietForToolArgs returns the diet strategy for a tool call using
-// structured argument variants (such as recall record views).
-func (b *Binding) TranscriptDietForToolArgs(toolName string, args map[string]any) TranscriptDiet {
-	if b == nil {
-		return TranscriptDietAgeDefault
-	}
-	return b.TranscriptDietForKind(b.ToolKindForArgs(toolName, args))
 }
 
 // TranscriptDietForTool returns the diet strategy for a tool via its evidence kind.

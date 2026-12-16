@@ -7,7 +7,7 @@ import (
 )
 
 func TestCompiledBatchContracts(t *testing.T) {
-	for _, name := range []string{"read", "grep", "find", "list_dir", "git_status", "recall"} {
+	for _, name := range []string{"read", "grep", "find", "list_dir", "git_status", "scan_query"} {
 		if !mustContract(t, name).Concurrent() {
 			t.Fatalf("%q should be concurrent", name)
 		}

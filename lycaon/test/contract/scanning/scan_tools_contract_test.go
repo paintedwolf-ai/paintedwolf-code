@@ -1,14 +1,11 @@
 package contract
 
 import (
-	"context"
 	"github.com/lycaon/lycaon/internal/scan"
 	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"path/filepath"
 	"testing"
-
-	"github.com/lycaon/lycaon/internal/recall"
 
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
@@ -27,12 +24,9 @@ func TestScanToolsContractAllowlistAndRegistration(t *testing.T) {
 	for _, name := range cfg.Tools {
 		allowed[name] = true
 	}
-	if !allowed["scan_pack"] {
-		t.Fatalf("scan_pack missing from lycaon-tools.yaml")
-	}
-	for _, retired := range []string{"scan_list", "scan_summary", "scan_query", "scan_compare"} {
-		if allowed[retired] {
-			t.Fatalf("retired scan reader %s must not remain in lycaon-tools.yaml", retired)
+	for _, name := range []string{"scan_pack", "scan_list", "scan_summary", "scan_query", "scan_compare"} {
+		if !allowed[name] {
+			t.Fatalf("%s missing from lycaon-tools.yaml", name)
 		}
 	}
 
@@ -58,27 +52,16 @@ func TestScanToolsContractAllowlistAndRegistration(t *testing.T) {
 	if !enum["security"] || !enum["lint"] {
 		t.Fatalf("schema enum = %v, want catalog categories including security and lint", enum)
 	}
-	recordReg := recall.NewStockRecordRegistry()
-	for _, view := range []string{"scan.list", "scan.summary", "scan.findings", "scan.compare"} {
-		if _, ok := recordReg.OperationForView(view); !ok {
-			t.Fatalf("recall record view %q not registered", view)
+	for _, name := range []string{"scan_list", "scan_summary", "scan_query"} {
+		meta, ok := reg.Meta(name)
+		if !ok {
+			t.Fatalf("%s not registered", name)
+		}
+		if meta.ArgsSchema == nil {
+			t.Fatalf("%s missing args schema", name)
 		}
 	}
-	allowAll := func(context.Context, recall.Caller, string) bool { return true }
-	helpRes, err := recordReg.DispatchWithVisibilityAndGate(
-		context.Background(),
-		recall.Caller{SessionID: "contract"},
-		allowAll,
-		allowAll,
-		func(context.Context, recall.Caller, string, string, map[string]any) error { return nil },
-		recall.RecordRequest{
-			View:   recall.RecordViewHelp,
-			Params: map[string]any{"view": "scan.summary"},
-		},
-	)
-	contractcheck.FailErr(t, "help(scan.summary)", err)
-	summaryDetail, _ := helpRes.Data.(recall.HelpViewDetail)
-	summaryMeta := tools.ToolMeta{ArgsSchema: summaryDetail.Schema}
+	summaryMeta, _ := reg.Meta("scan_summary")
 	t.Run("registered selectors", func(t *testing.T) {
 		assertScanSummarySelectors(t, summaryMeta.ArgsSchema)
 	})

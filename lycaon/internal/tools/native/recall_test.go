@@ -1,7 +1,6 @@
 package native
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -159,102 +158,10 @@ func TestRecallSchemaKeepsBothRecoveryModes(t *testing.T) {
 		{"index", map[string]any{"history": map[string]any{"through_ord": 3, "search": "observations.txt"}}, true},
 		{"empty", map[string]any{"history": map[string]any{}}, false},
 		{"mixed", map[string]any{"query": "tool:read", "history": map[string]any{"message_id": "original"}}, false},
-		{"record help", map[string]any{"record": map[string]any{"view": "help"}}, true},
-		{"record scoped help", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "source.history"}}}, true},
-		{"record missing view", map[string]any{"record": map[string]any{}}, false},
-		{"record unknown key", map[string]any{"record": map[string]any{"view": "help", "extra": true}}, false},
-		{"record mixed query", map[string]any{"query": "handle:read#1", "record": map[string]any{"view": "help"}}, false},
-		{"query with window", map[string]any{"query": "handle:read#1", "window": map[string]any{"start_line": 1, "end_line": 20, "terms": []any{"needle"}, "context": 2}}, true},
-		{"window without query", map[string]any{"window": map[string]any{"start_line": 1}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tools.ValidateToolArgs(meta.ArgsSchema, tc.args); (err == nil) != tc.valid {
 				t.Fatalf("schema validity=%v, want %v: %v", err == nil, tc.valid, err)
-			}
-		})
-	}
-}
-
-func TestRecallToolRecordHelpAndWindowRejects(t *testing.T) {
-	dir := t.TempDir()
-	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
-	sessionID := "coord-recall-record-1"
-	testdbseed.InsertSessionWithRoot(t, sqlDB, sessionID, testdbseed.DefaultProjectID, dir)
-
-	svc := recall.NewService(sqlDB, dir)
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register recall tool", RegisterRecallTool(reg, svc))
-	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
-		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-	}
-
-	// Default (nil authorizer) fails closed: help lists zero views.
-	out, err := reg.Run(t.Context(), recall.ToolName, map[string]any{
-		"record": map[string]any{"view": "help"},
-	}, tctx)
-	testutil.FailErr(t, "run recall record help fail-closed", err)
-	if !strings.Contains(out, `"views":[]`) {
-		t.Fatalf("expected fail-closed empty views list, got: %s", out)
-	}
-
-	// With explicit authorizer, help lists only authorized views.
-	svc.SetRecordAuthorizer(func(_ context.Context, _ recall.Caller, view string) bool {
-		return view == "source.history" || view == "held.call"
-	})
-	out, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
-		"record": map[string]any{"view": "help"},
-	}, tctx)
-	testutil.FailErr(t, "run recall record help authorized", err)
-	if !strings.Contains(out, `"source.history"`) || !strings.Contains(out, `"held.call"`) || strings.Contains(out, `"worker.history"`) {
-		t.Fatalf("unexpected help output: %s", out)
-	}
-
-	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
-		"record": map[string]any{"view": "help"},
-		"widen":  "project",
-	}, tctx)
-	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != recallRecordInvalid {
-		t.Fatalf("expected %s for mixed record+widen, got %v", recallRecordInvalid, err)
-	}
-
-	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
-		"query":  "handle:read#1",
-		"window": map[string]any{"start_line": 1, "start_rune": 5},
-	}, tctx)
-	if !errors.As(err, &rej) || rej.Code != recallWindowInvalid {
-		t.Fatalf("expected %s for nonzero start_rune without body_digest, got %v", recallWindowInvalid, err)
-	}
-}
-
-func TestRecallViewReachMatchesRecordRootAuthority(t *testing.T) {
-	reg := recall.NewStockRecordRegistry()
-	auth := TurnReachRecordAuthorizer(reg)
-	grants := make(map[string]bool)
-	for view := range reg.RegisteredViewOperations() {
-		grants[view] = true
-	}
-	for _, state := range []struct {
-		name           string
-		count          int
-		known, allowed bool
-	}{
-		{"attached", 1, true, true}, {"rootless", 0, true, false}, {"unknown", 1, false, false},
-	} {
-		t.Run(state.name, func(t *testing.T) {
-			tc := tools.ToolContext{Turn: tools.InvocationTurn{
-				TurnOfferedToolNames: []string{"recall"},
-				TurnToolPlan:         toolsurface.Compile([]string{"recall"}, nil),
-				RecallViewGrants:     grants, TurnRootCountKnown: state.known, TurnRootCount: state.count,
-			}}
-			reach := tools.TurnReach(tc)
-			ctx := WithRecallToolContext(toolreach.WithRequest(t.Context(), reach), tc)
-			for view := range grants {
-				suggested, allowed := reach.RecallViewAllowed(view), auth(ctx, recall.Caller{}, view)
-				if allowed != state.allowed || suggested != allowed {
-					t.Errorf("%s suggested=%v allowed=%v, want both %v", view, suggested, allowed, state.allowed)
-				}
 			}
 		})
 	}

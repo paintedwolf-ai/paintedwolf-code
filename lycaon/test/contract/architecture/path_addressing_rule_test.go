@@ -103,6 +103,8 @@ var noneClassifiedPathArgs = map[string]bool{
 	"handoff_reserve/paths":                                        false,
 	"preview_overlay/path":                                         false,
 	"promote_overlay/resolutions.path":                             false,
+	"scan_query/selector.paths":                                    false,
+	"scan_query/path":                                              false,
 	"submit_verdict/cited_evidence.path":                           false,
 	"task/scope.paths":                                             false,
 	"watch/conditions.path":                                        false,

@@ -234,8 +234,6 @@ func buildReaderFacts(
 	}
 	effectiveSchemas := resolveProjectedToolSchemas(turn.ProjectedSchemas, profile, offered, schemas, command.externalExec, sessionMode == "ask")
 	explicitProjected := turn.ProjectedSchemas != nil
-	addAdmittedRecallViewMarks(reachHeld, offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount)
-	addAdmittedRecallViewMarks(loadableHeld, loadableToolSet, profile, effectiveSchemas, explicitProjected, host.RootCount)
 
 	toolViews := make([]AgentToolArgView, 0, len(offered))
 	for _, name := range offered {
@@ -300,6 +298,7 @@ func buildReaderFacts(
 		ProfileHasManagedSecrets:      len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet),
 		ProfileHasPageControls:        hasToolFamily(offeredSet, "page"),
 		ProfileHasRetrieval:           profileHasRetrievalTool(offeredSet),
+		ProfileHasScanDrilldown:       profileHasScanDrilldownTools(offeredSet),
 		ProfileHasTerminalCapture:     command.externalExec,
 		ProfileCanParkCommand:         toolschema.SchemaAcceptsField(effectiveSchemas["command"], "until_complete"),
 		ProfileHasWriteTools:          len(writeTools) > 0 || command.mutation,
@@ -325,6 +324,7 @@ func buildReaderFacts(
 		SessionMode:                   sessionMode,
 		SessionScratchDir:             strings.TrimSpace(host.SessionScratchDir),
 		SurfaceID:                     surfaceID,
+		ToolCheckScanDrilldownTools:   scanDrilldownToolsForCheck(offeredSet),
 		ToolCheckSurveyTools:          surveyTools,
 		ToolCheckVerifyTools:          verifyToolsForCheck(offeredSet, command.externalExec),
 		ToolCheckWriteTools:           writeTools,
@@ -332,7 +332,6 @@ func buildReaderFacts(
 		WebSearchEnabled:              host.WebSearch,
 	}
 
-	populateRecallReaderFacts(offeredSet, rawCanRequest, profile, effectiveSchemas, explicitProjected, host.RootCount, &f)
 	if isCoordinator {
 		if err := fillCoordinatorReaderFacts(host.Profiles, surfaceID, offered, requestable, offeredSet, command.mutation, command.externalExec, schemas, &f); err != nil {
 			return nil, nil, err
@@ -347,102 +346,6 @@ func buildReaderFacts(
 		return nil, nil, err
 	}
 	return f.Map(), effectiveSchemas, nil
-}
-
-func populateRecallReaderFacts(
-	offeredSet map[string]bool,
-	rawCanRequest map[string]bool,
-	profile sandbox.ToolProfile,
-	effectiveSchemas map[string]map[string]any,
-	explicitProjected bool,
-	rootCount int,
-	f *ReaderFacts,
-) {
-	f.ProfileHasRecallQuery = recallQueryAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected)
-	f.ProfileHasRecallHeldCall = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "held.call")
-	f.ProfileHasRecallJobOutput = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "job.output")
-	f.ProfileHasRecallScanList = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "scan.list")
-	f.ProfileHasRecallScanSummary = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "scan.summary")
-	f.ProfileHasRecallScanFindings = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "scan.findings")
-	f.ProfileHasRecallScanCompare = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "scan.compare")
-	f.ProfileCanRequestRecallScanFindings = rawCanRequest["recall"] && rootCount > 0 && profile.RecallViewAllowed("scan.findings")
-	f.ProfileHasRecallSharedFindings = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "shared.findings")
-	f.ProfileHasRecallSourceHistory = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "source.history")
-	f.ProfileHasRecallTerminalOutput = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "terminal.output")
-	f.ProfileHasRecallWorkerHistory = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "worker.history")
-	f.ProfileHasRecallWorkflowReview = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "workflow.review")
-	f.ProfileHasScanDrilldown = f.ProfileHasRecallScanList || f.ProfileHasRecallScanSummary || f.ProfileHasRecallScanFindings || f.ProfileHasRecallScanCompare
-	if f.ProfileHasScanDrilldown {
-		f.ToolCheckScanDrilldownTools = []string{"recall"}
-	}
-}
-
-func recallQueryAdmitted(
-	offeredSet map[string]bool,
-	profile sandbox.ToolProfile,
-	effectiveSchemas map[string]map[string]any,
-	explicitProjected bool,
-) bool {
-	if !offeredSet["recall"] || profile.RecallRecordOnlyProjection() {
-		return false
-	}
-	proj, hasProj := effectiveSchemas["recall"]
-	if explicitProjected {
-		return hasProj && proj != nil && toolschema.SchemaAcceptsField(proj, "query")
-	}
-	if hasProj && proj != nil {
-		return toolschema.SchemaAcceptsField(proj, "query")
-	}
-	return profile.RecallGeneralAllowed()
-}
-
-func addAdmittedRecallViewMarks(
-	held map[string]bool,
-	offeredSet map[string]bool,
-	profile sandbox.ToolProfile,
-	effectiveSchemas map[string]map[string]any,
-	explicitProjected bool,
-	rootCount int,
-) {
-	if !offeredSet["recall"] {
-		return
-	}
-	for _, c := range toolcontract.BuiltinRecallViewContracts() {
-		if recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, c.Name) {
-			held[toolcontract.RecallViewReachKey(c.Name)] = true
-		}
-	}
-}
-
-func recallViewAdmitted(
-	offeredSet map[string]bool,
-	profile sandbox.ToolProfile,
-	effectiveSchemas map[string]map[string]any,
-	explicitProjected bool,
-	rootCount int,
-	view string,
-) bool {
-	if !offeredSet["recall"] || !profile.RecallViewAllowed(view) {
-		return false
-	}
-	if !toolscope.RecallViewRootAllowed(view, rootCount, true) {
-		return false
-	}
-	proj, hasProj := effectiveSchemas["recall"]
-	if explicitProjected {
-		if !hasProj || proj == nil {
-			return false
-		}
-		return toolschema.SchemaAcceptsField(proj, "record") &&
-			toolschema.SchemaAcceptsField(proj, "record.view") &&
-			toolschema.SchemaAdmitsStringValue(proj, "record.view", view)
-	}
-	if hasProj && proj != nil {
-		return toolschema.SchemaAcceptsField(proj, "record") &&
-			toolschema.SchemaAcceptsField(proj, "record.view") &&
-			toolschema.SchemaAdmitsStringValue(proj, "record.view", view)
-	}
-	return true
 }
 
 func secretVariableReaderFacts(

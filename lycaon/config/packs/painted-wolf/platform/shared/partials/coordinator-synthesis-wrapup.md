@@ -30,6 +30,6 @@ Then draft once.
 **Do not narrate fixes.** Do not say "I'll edit…", "I'll dispatch…", or loop searches hoping to fix code — those tools are absent. If tests or code are still broken, stop; the host mis-routed you.
 
 **Survey tools** offered on this request may orient the narrative, and what they return can be cited.
-{% if profile_has_recall_query %}
+{% if profile_has_recall %}
 **Need a detail a worker's report did not carry?** `recall` it now — a finished worker's observations are still reachable, and the handle it prints is citable here. The closing turn has no tools, so get it on this turn or write the report without it.
 {% endif %}

@@ -3,13 +3,18 @@ package toolapi_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"testing"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
+	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
+	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
+
 	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -30,9 +35,10 @@ func TestScanCompareToolDiffsFindings(t *testing.T) {
 		projectDir: projectDir,
 	})
 
-	handlers := scantoolapi.NewRecordViewHandlers(coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, nil, nil, nil)
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "RegisterScanTools", scantoolapi.RegisterScanTools(reg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, scancadence.New(store, coord, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil))
 
-	raw, err := handlers.Compare(context.Background(), map[string]any{
+	raw, err := reg.Run(context.Background(), "scan_compare", map[string]any{
 		"old_scan_id": oldID,
 		"new_scan_id": newID,
 	}, scanToolContext("sess-1", projectDir))
@@ -64,9 +70,10 @@ func TestScanCompareToolAcceptsShortBoardIDs(t *testing.T) {
 		projectDir: projectDir,
 	})
 
-	handlers := scantoolapi.NewRecordViewHandlers(coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, nil, nil, nil)
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "RegisterScanTools", scantoolapi.RegisterScanTools(reg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, scancadence.New(store, coord, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil))
 
-	raw, err := handlers.Compare(context.Background(), map[string]any{
+	raw, err := reg.Run(context.Background(), "scan_compare", map[string]any{
 		"old_scan_id": oldID[:8],
 		"new_scan_id": newID[:8],
 	}, scanToolContext("sess-1", projectDir))
@@ -98,9 +105,10 @@ func TestScanCompareToolAutoBaselineOmitsOldScanID(t *testing.T) {
 		projectDir: projectDir,
 	})
 
-	handlers := scantoolapi.NewRecordViewHandlers(coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, nil, nil, nil)
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "RegisterScanTools", scantoolapi.RegisterScanTools(reg, coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, scancadence.New(store, coord, &scantest.MockRegistry{Scanner: &scantest.MockScanner{}}, nil, scancfg.DefaultGatesConfig(), nil), nil, nil, nil))
 
-	raw, err := handlers.Compare(context.Background(), map[string]any{
+	raw, err := reg.Run(context.Background(), "scan_compare", map[string]any{
 		"new_scan_id": newID,
 	}, scanToolContext("sess-1", projectDir))
 	testutil.FailErr(t, "scan_compare auto baseline", err)

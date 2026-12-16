@@ -8,6 +8,7 @@ native:
     - skills_read
     - complete_leg
     - recall
+    - source_history
     - secret_generate
     - secret_list
     - secret_revoke
@@ -47,6 +48,7 @@ multi_root:
     - restore_version
     - scan_pack
     - pack_board
+    - source_history
     - view_image
     - view_video
   command:
@@ -56,6 +58,7 @@ multi_root:
     - terminal_open
   none:
     - command_stop
+    - held_result
     - held_stop
     - request_tools
     - complete_leg
@@ -83,6 +86,8 @@ multi_root:
     - fanout_plan
     - submit_verdict
     - plan_from_blueprint
+    - read_findings
+    - read_review
     - state_start
     - web_search
     - fetch_url
@@ -96,6 +101,11 @@ multi_root:
     - answer_decision
     - instruct_worker
     - shelve_overlay
+    - worker_history
+    - scan_list
+    - scan_summary
+    - scan_query
+    - scan_compare
     - render_view
     - capture_page
     - measure_page
@@ -238,6 +248,7 @@ families:
   command_job:
     - command_stop
   held_call:
+    - held_result
     - held_stop
   terminal:
     - terminal_send
@@ -255,6 +266,7 @@ resource_implied:
     - command_stop
     - wait
   held_calls:
+    - held_result
     - held_stop
     - wait
   watches:
@@ -275,6 +287,9 @@ resource_implied:
 grant_identity_neutral_args:
   command:
     - terminal_capture
+  source_history:
+    - limit
+    - before_ordinal
   fetch_url:
     - parallel
   web_search:
@@ -342,6 +357,8 @@ approval_reversibility:
   answer_decision: reversible
   ask_user: reversible
   command: recoverable
+  command_output: reversible
+  held_result: reversible
   held_stop: reversible
   complete_leg: reversible
   command_stop: recoverable
@@ -362,6 +379,8 @@ approval_reversibility:
   plan_from_blueprint: reversible
   promote_overlay: reversible
   python: recoverable
+  read_findings: reversible
+  read_review: reversible
   recall: reversible
   message_coordinator: reversible
   record_finding: reversible
@@ -373,11 +392,16 @@ approval_reversibility:
   secret_generate: reversible
   secret_list: reversible
   secret_revoke: irreversible
+  scan_compare: reversible
+  scan_list: reversible
   scan_pack: reversible
+  scan_query: reversible
+  scan_summary: reversible
   shelve_overlay: reversible
   state_start: reversible
   submit_verdict: reversible
   skills_read: reversible
+  source_history: reversible
   task: recoverable
   terminal_close: recoverable
   terminal_open: recoverable
@@ -392,6 +416,7 @@ approval_reversibility:
   watch_control: reversible
   web_search: recoverable
   worker_cancel: reversible
+  worker_history: reversible
   workflow_advance: reversible
   workflow_catalog_summaries: reversible
   workflow_compose: reversible
@@ -404,6 +429,8 @@ owner:
   answer_decision: worker_decisions
   ask_user: checkpoints
   command: processes
+  command_output: processes
+  held_result: held_calls
   held_stop: held_calls
   complete_leg: workers
   command_stop: processes
@@ -424,6 +451,8 @@ owner:
   preview_overlay: worker_merge
   promote_overlay: worker_merge
   python: processes
+  read_findings: findings
+  read_review: board
   recall: sessions
   message_coordinator: workers
   record_finding: findings
@@ -435,9 +464,14 @@ owner:
   secret_generate: secrets
   secret_list: secrets
   secret_revoke: secrets
+  scan_compare: scans
+  scan_list: scans
   scan_pack: scans
+  scan_query: scans
+  scan_summary: scans
   shelve_overlay: worker_merge
   skills_read: skills
+  source_history: source_ledger
   state_start: workflow_state
   submit_verdict: workflow_verdicts
   task: workers
@@ -454,6 +488,7 @@ owner:
   watch_control: watches
   web_search: web_research
   worker_cancel: workers
+  worker_history: workers
   workflow_advance: workflows
   workflow_catalog_summaries: workflows
   workflow_compose: workflows
@@ -466,6 +501,8 @@ batch_policy:
   answer_decision: serial
   ask_user: serial
   command: serial
+  command_output: serial
+  held_result: serial
   held_stop: serial
   complete_leg: serial
   command_stop: serial
@@ -486,6 +523,8 @@ batch_policy:
   plan_from_blueprint: serial
   promote_overlay: serial
   python: serial
+  read_findings: shared
+  read_review: shared
   recall: shared
   message_coordinator: serial
   record_finding: serial
@@ -497,11 +536,16 @@ batch_policy:
   secret_generate: serial
   secret_list: shared
   secret_revoke: serial
+  scan_compare: shared
+  scan_list: shared
   scan_pack: serial
+  scan_query: shared
+  scan_summary: shared
   shelve_overlay: serial
   state_start: serial
   submit_verdict: serial
   skills_read: shared
+  source_history: shared
   task: serial
   terminal_close: serial
   terminal_open: serial
@@ -516,6 +560,7 @@ batch_policy:
   watch_control: serial
   web_search: same_tool
   worker_cancel: serial
+  worker_history: shared
   workflow_advance: serial
   workflow_catalog_summaries: shared
   workflow_compose: serial
@@ -548,6 +593,8 @@ lifecycle:
   answer_decision: db_transaction
   ask_user: db_transaction
   command: effect_attempt
+  command_output: ephemeral_control
+  held_result: ephemeral_control
   held_stop: ephemeral_control
   complete_leg: db_transaction
   command_stop: ephemeral_control
@@ -568,6 +615,8 @@ lifecycle:
   plan_from_blueprint: db_transaction
   promote_overlay: journaled_mutation
   python: effect_attempt
+  read_findings: read_only
+  read_review: read_only
   recall: read_only
   message_coordinator: db_transaction
   record_finding: db_transaction
@@ -579,11 +628,16 @@ lifecycle:
   secret_generate: db_transaction
   secret_list: read_only
   secret_revoke: db_transaction
+  scan_compare: read_only
+  scan_list: read_only
   scan_pack: durable_job
+  scan_query: read_only
+  scan_summary: read_only
   shelve_overlay: db_transaction
   state_start: db_transaction
   submit_verdict: db_transaction
   skills_read: read_only
+  source_history: read_only
   task: durable_job
   terminal_close: ephemeral_control
   terminal_open: effect_attempt
@@ -598,6 +652,7 @@ lifecycle:
   watch_control: db_transaction
   web_search: effect_attempt
   worker_cancel: effect_attempt
+  worker_history: read_only
   workflow_advance: db_transaction
   workflow_catalog_summaries: read_only
   workflow_compose: db_transaction
@@ -614,17 +669,25 @@ ask_allowed:
   - complete_leg
   - fanout_plan
   - fetch_url
+  - held_result
   - held_stop
   - instruct_worker
   - message_coordinator
   - pack_board
   - python
+  - read_findings
+  - read_review
   - recall
   - record_finding
   - request_decision
   - request_tools
+  - scan_compare
+  - scan_list
+  - scan_query
+  - scan_summary
   - secret_list
   - skills_read
+  - source_history
   - task
   - update_progress
   - wait
@@ -632,6 +695,7 @@ ask_allowed:
   - watch_control
   - web_search
   - worker_cancel
+  - worker_history
   - workflow_advance
   - workflow_catalog_summaries
   - workflow_transition

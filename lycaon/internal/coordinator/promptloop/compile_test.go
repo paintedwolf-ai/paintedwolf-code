@@ -216,7 +216,7 @@ func TestCoordinatorToolsForTurnOffersSurfaceStickyProfileDeferredTool(t *testin
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{
 			Policy: registryTestPolicy{metas: []tools.ToolMeta{
-				{Name: "scan_pack", Deferred: true},
+				{Name: "scan_list", Deferred: true},
 				{Name: "request_tools"},
 			}},
 		},
@@ -230,11 +230,11 @@ func TestCoordinatorToolsForTurnOffersSurfaceStickyProfileDeferredTool(t *testin
 		PhaseCoordinatorSurface: "orchestrate_plan",
 	}}
 	got, plan := mustCoordinatorToolsForTurn(t, loop, sess, frame)
-	if !containsMeta(got, "scan_pack") {
-		t.Fatalf("surface-sticky scan_pack missing from provider tools: %v", namesOf(got))
+	if !containsMeta(got, "scan_list") {
+		t.Fatalf("surface-sticky scan_list missing from provider tools: %v", namesOf(got))
 	}
-	if !plan.Immediate("scan_pack") {
-		t.Fatalf("scan_pack plan mode = %v", plan.Availability("scan_pack"))
+	if !plan.Immediate("scan_list") {
+		t.Fatalf("scan_list plan mode = %v", plan.Availability("scan_list"))
 	}
 }
 

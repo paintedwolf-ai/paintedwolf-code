@@ -189,8 +189,7 @@ func TestScanQueryAggregatesPackAcrossEnginesByPackage(t *testing.T) {
 		}))
 	}
 
-	handlers := scantoolapi.NewRecordViewHandlers(coord, scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, nil, nil, nil)
-	out, err := handlers.Findings(t.Context(), map[string]any{
+	out, err := toolReg.Run(t.Context(), "scan_query", map[string]any{
 		"scan_ids": []any{ids[0], ids[1]},
 	}, scanToolContext("session", projectDir))
 	testutil.FailErr(t, "scan_query pack", err)

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	skilltools "github.com/lycaon/lycaon/internal/tools/native/skills"
+	surveytools "github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -86,6 +87,10 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 
 	skillsRead := &skilltools.SkillsReadTool{}
 	if err := register("skills_read", skillsRead.Run); err != nil {
+		return nil, nil, err
+	}
+	sourceHistory := &surveytools.SourceHistoryTool{Boundary: boundary}
+	if err := register("source_history", sourceHistory.Run); err != nil {
 		return nil, nil, err
 	}
 	if len(reg.List()) == 0 {

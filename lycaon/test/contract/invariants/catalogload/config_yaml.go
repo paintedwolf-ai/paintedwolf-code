@@ -52,8 +52,6 @@ var strictConfigRows = []strictCheck{
 				Description     string                            `yaml:"description"`
 				Tools           map[string]sandbox.ToolMode       `yaml:"tools"`
 				DenyTools       []string                          `yaml:"deny_tools"`
-				RecallViews     []string                          `yaml:"recall_views"`
-				DenyRecallViews []string                          `yaml:"deny_recall_views"`
 				MCPDeny         []string                          `yaml:"mcp_deny"`
 				ReadScope       string                            `yaml:"read_scope"`
 				WriteScope      string                            `yaml:"write_scope"`

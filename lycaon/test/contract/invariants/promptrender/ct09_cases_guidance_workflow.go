@@ -519,8 +519,8 @@ func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 				report := guidance.FormatOffenderReport(list(sizes[knobValue[int](knobs, set, part.knob)], part.item))
 				data[part.key+"_count"], data[part.key+"_sample"], data[part.key+"_omitted"] = report.Count, report.Sample, report.Omitted
 			}
-			// The closeout retry sets it from the request's recall reach (requiring recall.query).
-			data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable && cr.auth.Reach.AcceptsField("recall", "query")
+			// The closeout retry sets it from the request's recall reach.
+			data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable
 			if err := prompts.MergeCoordinatorKickVarsForTools(data, cr.auth.Reader); err != nil {
 				return guidanceRender{}, err
 			}

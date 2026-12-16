@@ -3,7 +3,6 @@ package promptloop
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -173,14 +172,7 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.WorkflowRunID = base.Turn.WorkflowRunID
 	refreshed.Turn.TurnToolPlan = base.Turn.TurnToolPlan
 	refreshed.Turn.TurnPrograms = base.Turn.TurnPrograms
-	refreshed.Turn.RecallViewGrants = maps.Clone(base.Turn.RecallViewGrants)
-	refreshed.Turn.RecallViewDenies = maps.Clone(base.Turn.RecallViewDenies)
-	refreshed.Turn.RecallRecordOnly = base.Turn.RecallRecordOnly
-	refreshed.Turn.RecallExplicitlyDenied = base.Turn.RecallExplicitlyDenied
-	refreshed.Turn.TurnRootCount = base.Turn.TurnRootCount
-	refreshed.Turn.TurnRootCountKnown = base.Turn.TurnRootCountKnown
 	refreshed.Turn.TurnOfferedToolNames = slices.Clone(base.Turn.TurnOfferedToolNames)
-	refreshed.Turn.TurnRecallViews = slices.Clone(base.Turn.TurnRecallViews)
 	refreshed.Turn.TurnOfferedToolSchemas = base.Turn.TurnOfferedToolSchemas
 	refreshed.Turn.Reader = base.Turn.Reader
 	refreshed.Source.ModelSourceContext = base.Source.ModelSourceContext
@@ -244,26 +236,6 @@ type toolBatchOutcome struct {
 	planItemCompleted    bool
 }
 
-func applyTurnStateToToolContext(ctx context.Context, toolCtx *tools.ToolContext, st *promptLoopTurnState) context.Context {
-	if st == nil {
-		return ctx
-	}
-	toolCtx.Turn.TurnToolPlan = st.turnToolPlan
-	toolCtx.Turn.TurnPrograms = st.turnPrograms
-	toolCtx.Turn.RecallViewGrants = maps.Clone(st.recallViewGrants)
-	toolCtx.Turn.RecallViewDenies = maps.Clone(st.recallViewDenies)
-	toolCtx.Turn.RecallRecordOnly = st.recallRecordOnly
-	toolCtx.Turn.RecallExplicitlyDenied = st.recallExplicitlyDenied
-	toolCtx.Turn.TurnRootCount = st.turnRootCount
-	toolCtx.Turn.TurnRootCountKnown = st.turnRootCountKnown
-	toolCtx.Turn.TurnOfferedToolNames = slices.Clone(st.offeredToolNames)
-	toolCtx.Turn.TurnRecallViews = slices.Clone(st.turnRecallViews)
-	toolCtx.Turn.TurnOfferedToolSchemas = st.offeredToolSchemas
-	toolCtx.Turn.Reader = st.reader
-	toolCtx.Source.ModelSourceContext = st.output.sourceContext
-	return tools.WithAgentPolicy(ctx, st.output.policyCheck)
-}
-
 func (l *toolBatch) executeToolCallsInTurn(
 	ctx context.Context,
 	sess *api.Session,
@@ -308,7 +280,15 @@ func (l *toolBatch) executeToolCallsInTurn(
 		machine = st.machine
 	}
 	baseToolCtx.Turn.WorkflowRunID = strings.TrimSpace(frame.RunContext.RunID)
-	ctx = applyTurnStateToToolContext(ctx, &baseToolCtx, st)
+	if st != nil {
+		baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan
+		baseToolCtx.Turn.TurnPrograms = st.turnPrograms
+		baseToolCtx.Turn.TurnOfferedToolNames = slices.Clone(st.offeredToolNames)
+		baseToolCtx.Turn.TurnOfferedToolSchemas = st.offeredToolSchemas
+		baseToolCtx.Turn.Reader = st.reader
+		baseToolCtx.Source.ModelSourceContext = st.output.sourceContext
+		ctx = tools.WithAgentPolicy(ctx, st.output.policyCheck)
+	}
 	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	var lastToolTS time.Time
 	assistantCommitted := false

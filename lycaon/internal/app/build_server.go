@@ -39,10 +39,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
-	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
-	"github.com/lycaon/lycaon/internal/tools/native/heldtools"
-	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/viewstate"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -72,17 +68,6 @@ func (b *serveBuilder) wireRuntimeServices() error {
 	b.interactions.OutcomeAuth = b.sessions.OutcomeAuth
 	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.boards.BrowserPool, b.boards.Progress); err != nil {
 		return err
-	}
-	if err := b.boards.BindRecallDomainViews(native.DomainViewBindings{
-		HeldCall: (&heldtools.ResultTool{
-			Registry:    b.interactions.Calls,
-			Outcomes:    b.sessions.Outcomes,
-			OutcomeAuth: b.sessions.OutcomeAuth,
-		}).Run,
-		JobOutput:      (&command.CommandOutputTool{Registry: b.interactions.Processes}).Run,
-		TerminalOutput: terminal.ReadHandler(b.interactions.Processes),
-	}); err != nil {
-		return fmt.Errorf("recall runtime view bindings: %w", err)
 	}
 	return b.wireRuntimeObservers()
 }

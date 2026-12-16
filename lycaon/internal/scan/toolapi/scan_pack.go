@@ -10,7 +10,6 @@ import (
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -107,9 +106,9 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		out.NextRequests = nil
 		if options.waitTimedOut {
 			out.WaitTimedOut = true
-			out.Message = fullPassPendingMessage(ctx, true)
+			out.Message = "scan wait timed out; the full pass continues in the background. Wait with a scan_done condition, then call scan_summary with this pass_id. Do not re-run scan_pack for the same scope."
 		} else {
-			out.Message = fullPassPendingMessage(ctx, false)
+			out.Message = "full pass requested; its scanners start together once each has finished earlier work. Wait with a scan_done condition, then call scan_summary with this pass_id for its scan_ids and cross-engine aggregate. Do not re-run scan_pack for the same scope."
 		}
 	case len(missing) > 0:
 		out.Status = api.CodeScanStatusFailed
@@ -237,117 +236,24 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 		out.Status = api.CodeScanStatusPending
 		if options.waitTimedOut {
 			out.WaitTimedOut = true
-			out.Message = scanPackPendingMessage(ctx, true)
+			out.Message = "scan wait timed out; scans continue in the background. Wait with a scan_done condition, then pass this exact scan_ids array to scan_summary or scan_query. Do not re-run scan_pack for the same scope."
 		} else {
-			out.Message = scanPackPendingMessage(ctx, false)
+			out.Message = "scan enqueued; wait with a scan_done condition parks until it finishes, then pass this exact scan_ids array to scan_summary or scan_query for a cross-engine aggregate. Do not re-run scan_pack for the same scope."
 		}
 	case anyFailed:
 		out.Status = api.CodeScanStatusFailed
 		out.Message = "one or more scanners failed; read per_scan error fields or GET /v1/projects/{id}/scans/{scan_id}?view=full"
 	case packHasIncompleteCoverage(perScan):
 		out.Status = api.CodeScanStatusComplete
-		out.addCoverageRequests(ctx, options.full)
+		out.Message = "scan finished with incomplete coverage; review per_scan coverage_status and warning_summary, and use scan_summary with view=full for diagnostic locations"
 	case totalFindings == 0:
 		out.Status = api.CodeScanStatusComplete
 		out.Message = "scan complete with zero findings"
 	default:
 		out.Status = api.CodeScanStatusComplete
-		out.Message = scanPackCompleteMessage(ctx, totalFindings, out.FindingsStored, len(scanIDs))
+		out.Message = fmt.Sprintf("scan complete with %d raw finding(s) and %d package-aware merged finding(s) across %d engine(s); pass scan_ids to scan_query", totalFindings, out.FindingsStored, len(scanIDs))
 	}
 	return out, nil
-}
-
-func scanViewReachable(ctx context.Context, view string) bool {
-	reach := toolreach.FromContext(ctx)
-	_, ok := reach.Sequence(ctx, toolreach.Call{
-		Tool:    "recall",
-		Partial: true,
-		Args:    map[string]any{"record": map[string]any{"view": view}},
-	})
-	return ok
-}
-
-func fullPassPendingMessage(ctx context.Context, timedOut bool) string {
-	canSummary := scanViewReachable(ctx, "scan.summary")
-	if timedOut {
-		if canSummary {
-			return `scan wait timed out; the full pass continues in the background. Wait with a scan_done condition, then read this pass_id with recall (record.view="scan.summary"). Do not re-run scan_pack for the same scope.`
-		}
-		return "scan wait timed out; the full pass continues in the background. Wait with a scan_done condition and inspect this pass_id once complete. Do not re-run scan_pack for the same scope."
-	}
-	if canSummary {
-		return `full pass requested; its scanners start together once each has finished earlier work. Wait with a scan_done condition, then read this pass_id with recall (record.view="scan.summary") for its scan_ids and cross-engine aggregate. Do not re-run scan_pack for the same scope.`
-	}
-	return "full pass requested; its scanners start together once each has finished earlier work. Wait with a scan_done condition and inspect this pass_id for its scan_ids and cross-engine aggregate once complete. Do not re-run scan_pack for the same scope."
-}
-
-func scanPackPendingMessage(ctx context.Context, timedOut bool) string {
-	canSummary := scanViewReachable(ctx, "scan.summary")
-	canFindings := scanViewReachable(ctx, "scan.findings")
-	var followUp string
-	switch {
-	case canSummary && canFindings:
-		followUp = `then pass this exact scan_ids array to recall (record.view="scan.summary" or "scan.findings")`
-	case canSummary:
-		followUp = `then pass this exact scan_ids array to recall (record.view="scan.summary")`
-	case canFindings:
-		followUp = `then pass this exact scan_ids array to recall (record.view="scan.findings")`
-	}
-	if timedOut {
-		if followUp != "" {
-			return "scan wait timed out; scans continue in the background. Wait with a scan_done condition, " + followUp + ". Do not re-run scan_pack for the same scope."
-		}
-		return "scan wait timed out; scans continue in the background. Wait with a scan_done condition and inspect these exact scan_ids once complete. Do not re-run scan_pack for the same scope."
-	}
-	if followUp != "" {
-		return "scan enqueued; wait with a scan_done condition parks until it finishes, " + followUp + " for a cross-engine aggregate. Do not re-run scan_pack for the same scope."
-	}
-	return "scan enqueued; wait with a scan_done condition parks until it finishes; retain this exact scan_ids array for a cross-engine aggregate. Do not re-run scan_pack for the same scope."
-}
-
-// A completed pack can contain both useful findings and gaps. Its two
-// drill-downs use different schemas. Only diagnostics accept view=full.
-func (out *ScanPackToolResult) addCoverageRequests(ctx context.Context, full bool) {
-	out.Message = "incomplete coverage: per_scan[].coverage_status, per_scan[].warning_summary"
-	reach := toolreach.FromContext(ctx)
-	var load bool
-	offer := func(key, view string, params map[string]any) {
-		call := toolreach.Call{Tool: "recall", Args: map[string]any{"record": map[string]any{"view": view, "params": params}}}
-		steps, ok := reach.Sequence(ctx, call)
-		if !ok || len(steps) == 0 {
-			return
-		}
-		if steps[0].Tool == toolreach.LoaderTool {
-			load = true
-		}
-		if steps[len(steps)-1].Tool != call.Tool {
-			return
-		}
-		if out.NextRequests == nil {
-			out.NextRequests = make(map[string]map[string]any)
-			out.Message += "; recall next_requests: "
-		} else {
-			out.Message += ", "
-		}
-		out.NextRequests[key] = call.Args
-		out.Message += view
-	}
-	if !full {
-		offer("diagnostics", "scan.summary", map[string]any{"scan_ids": out.ScanIDs, "view": "full"})
-	}
-	if out.FindingsCount > 0 {
-		offer("findings", "scan.findings", map[string]any{"scan_ids": out.ScanIDs})
-	}
-	if load {
-		out.Message += "; " + toolreach.Load("recall").Text()
-	}
-}
-
-func scanPackCompleteMessage(ctx context.Context, totalFindings, storedFindings, engineCount int) string {
-	if scanViewReachable(ctx, "scan.findings") {
-		return fmt.Sprintf(`scan complete with %d raw finding(s) and %d package-aware merged finding(s) across %d engine(s); pass scan_ids to recall (record.view="scan.findings")`, totalFindings, storedFindings, engineCount)
-	}
-	return fmt.Sprintf("scan complete with %d raw finding(s) and %d package-aware merged finding(s) across %d engine(s); retain scan_ids for follow-up", totalFindings, storedFindings, engineCount)
 }
 
 func packHasIncompleteCoverage(rows []ScanPackPerScan) bool {

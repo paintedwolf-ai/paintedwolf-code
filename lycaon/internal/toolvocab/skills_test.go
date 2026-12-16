@@ -24,11 +24,8 @@ import (
 func TestSkillProcedureToolsMustBeReachable(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	sk := skills.Skill{Name: "search", Body: "Use `restore_version` to locate the definition."}
-	// explore_readonly holds the live standalone tool, so the skill is offered and validates.
-	if !skillOffered(t, sk, map[string]bool{"recall": true, "restore_version": true}) {
-		t.Fatal("skill naming a held live standalone tool was wrongly hidden by the offered-tools gate")
-	}
+	sk := skills.Skill{Name: "search", Body: "Use `source_history` to locate the definition."}
+	// explore_readonly holds the tool, so the skill is offered and validates.
 	if err := toolvocab.ValidateSkills(catalog, []toolvocab.AgentSurface{{AgentID: "reader", ProfileID: "explore_readonly", Skills: skills.Selector{All: true}}}, []skills.Skill{sk}); err != nil {
 		t.Fatalf("profile=explore_readonly: %v", err)
 	}
@@ -49,7 +46,7 @@ func TestSkillProcedureRejectsRetiredOperationNames(t *testing.T) {
 	for _, op := range []string{"list_dir", "grep", "read", "write"} {
 		t.Run("live_op/"+op, func(t *testing.T) {
 			sk := skills.Skill{Name: "op-" + op, Body: "Run `" + op + "` to inspect or update the tree."}
-			if skillOffered(t, sk, map[string]bool{"recall": true, "web_search": true}) {
+			if skillOffered(t, sk, map[string]bool{"recall": true, "source_history": true}) {
 				t.Fatalf("command operation %q escaped the offered-tools gate", op)
 			}
 			if !skillOffered(t, sk, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}) {
@@ -243,9 +240,9 @@ func TestSkillResourceMentionsMustBeReachable(t *testing.T) {
 func TestSkillDescriptionsNameNoTools(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	body := "Use `restore_version` to locate the definition."
+	body := "Use `source_history` to locate the definition."
 	// The reader holds the tool, yet the roster line reaches surfaces that do not.
-	named := skills.Skill{Name: "search", Description: "Locate a definition with `restore_version`.", Body: body}
+	named := skills.Skill{Name: "search", Description: "Locate a definition with `source_history`.", Body: body}
 	if err := validateWith(t, catalog, "explore_readonly", named); err == nil {
 		t.Fatal("a skill description naming a tool was accepted")
 	}
@@ -270,7 +267,7 @@ func TestSkillGuardedMentionsResolvePerReader(t *testing.T) {
 	// An unguarded mention is a hard requirement, so the skill is not offered
 	// to a reader without the tool at all — validation stays silent because
 	// the runtime never renders it for that reader.
-	if skillOffered(t, unguarded, map[string]bool{"recall": true, "web_search": true}) {
+	if skillOffered(t, unguarded, map[string]bool{"recall": true, "source_history": true}) {
 		t.Fatal("unguarded tool mention escaped the offered-tools gate")
 	}
 	if err := validateWith(t, catalog, "explore_readonly", unguarded); err != nil {
@@ -772,11 +769,11 @@ func TestApplyStructuralCodemodDeferredMutationReaders(t *testing.T) {
 		deny      []string
 		want      bool
 	}{
-		{"loaded_mutating", allEffects, []string{"command", "python", "recall"}, nil, nil, true},
-		{"deferred_mutating", allEffects, []string{"request_tools", "python", "recall"}, []string{"command"}, nil, true},
-		{"deferred_readonly", readOnly, []string{"request_tools", "python", "recall"}, []string{"command"}, nil, false},
-		{"deferred_mutating_deny_patch", allEffects, []string{"request_tools", "python", "recall"}, []string{"command"}, []string{"patch"}, false},
-		{"no_loader_deferred_mutating", allEffects, []string{"python", "recall"}, []string{"command"}, nil, false},
+		{"loaded_mutating", allEffects, []string{"command", "python", "source_history"}, nil, nil, true},
+		{"deferred_mutating", allEffects, []string{"request_tools", "python", "source_history"}, []string{"command"}, nil, true},
+		{"deferred_readonly", readOnly, []string{"request_tools", "python", "source_history"}, []string{"command"}, nil, false},
+		{"deferred_mutating_deny_patch", allEffects, []string{"request_tools", "python", "source_history"}, []string{"command"}, []string{"patch"}, false},
+		{"no_loader_deferred_mutating", allEffects, []string{"python", "source_history"}, []string{"command"}, nil, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -3,7 +3,7 @@ id: SCAN_INVENTORY_STALE
 kind: schema
 on: tool.rejected
 selector:
-  tools: [recall]
+  tools: [scan_query]
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_INVENTORY_STALE"
 effect: block

@@ -13,8 +13,12 @@ tools:
   - handoff_release
   - handoff_release_all
 
-  # scan_pack host security scans (drill-down served via recall record views)
+  # scan_* host security scans and drill-down
   - scan_pack
+  - scan_list
+  - scan_summary
+  - scan_query
+  - scan_compare
 
   # coordinator workflow surface
   - workflow_compose
@@ -29,8 +33,10 @@ tools:
   # plan_from_blueprint blueprint seeding
   - plan_from_blueprint
 
-  # pack_board orientation reader
+  # pack_board, read_findings, and read_review orientation and review readers
   - pack_board
+  - read_findings
+  - read_review
 
   # record_finding agent feed writer (grounded)
   - record_finding
@@ -41,6 +47,7 @@ tools:
   # message_coordinator worker note to its coordinator
   - message_coordinator
 
-  # instruct_worker, shelve_overlay: long-lived worker control
+  # instruct_worker, shelve_overlay, worker_history: long-lived worker control
   - instruct_worker
   - shelve_overlay
+  - worker_history

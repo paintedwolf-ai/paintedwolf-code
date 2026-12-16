@@ -1,9 +1,6 @@
 steps:
-  - tool: "recall"
+  - tool: "source_history"
     args:
-      record:
-        view: "source.history"
-        params:
-          mode: "effects"
+      mode: "effects"
     say: "{% if load %}Call {{ load }}, then check{% else %}Check{% endif %} {{ call }} for valid version IDs recorded for this file."
     otherwise: "Omit version_id to restore the immediate predecessor, or pass a version ID a result in this session named."

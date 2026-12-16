@@ -1287,9 +1287,6 @@
       "handoff_init": [
         "handoff_reserve"
       ],
-      "held_result": [
-        "recall"
-      ],
       "http_request": [
         "command"
       ],
@@ -1345,21 +1342,6 @@
       ],
       "request_budget": [
         "complete_leg"
-      ],
-      "scan_compare": [
-        "recall"
-      ],
-      "scan_list": [
-        "recall"
-      ],
-      "scan_query": [
-        "recall"
-      ],
-      "scan_summary": [
-        "recall"
-      ],
-      "source_history": [
-        "recall"
       ],
       "stat": [
         "command"

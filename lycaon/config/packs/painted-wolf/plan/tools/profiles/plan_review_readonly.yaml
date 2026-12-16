@@ -9,12 +9,16 @@ tools:
   recall: sticky
   record_finding: sticky
   pack_board: sticky
+  read_findings: sticky
+  read_review: sticky
   request_decision: sticky
   message_coordinator: sticky
+  source_history: sticky
   skills_read: sticky
   wait: sticky
   watch: sticky
   watch_control: true
+  held_result: true
   held_stop: true
 deny_tools:
   - write
@@ -32,9 +36,3 @@ deny_tools:
   - handoff_*
 wait_conditions: [process_done, output_idle, watch_match, http_ready, port_ready]
 watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]
-recall_views:
-  - shared.findings
-  - workflow.review
-  - source.history
-  - held.call
-  - job.output

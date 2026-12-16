@@ -1,8 +1,5 @@
 steps:
-  - tool: "recall"
+  - tool: "source_history"
     args:
-      record:
-        view: "source.history"
-        params:
-          path: "{{ paintedwolf.path }}"
+      path: "{{ paintedwolf.path }}"
     say: "Only when attribution is needed, {% if load %}call {{ load }}, then {% endif %}inspect {{ call }}, or the same call without a path for everything changed this session."

@@ -4,14 +4,14 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - recall
+    - scan_compare
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_SAME_SCAN"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:scan_compare
 message: old_scan_id and new_scan_id must differ
-what: recall (scan.compare) received the same id for baseline and new scan.
+what: scan_compare received the same id for baseline and new scan.
 cause: A verify-fix loop needs a pre-fix baseline and a distinct post-fix scan.
 why: Comparing a scan to itself yields empty diff buckets and hides regressions.
 fix: Pass the pre-fix per_scan id as old_scan_id and the post-fix id as new_scan_id.
@@ -22,4 +22,4 @@ x-paintedwolf-scenarios:
       detail: bad args
       path: src/main.go
       profile: coordinator
-      tool: recall
+      tool: scan_compare

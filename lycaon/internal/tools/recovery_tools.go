@@ -42,21 +42,9 @@ func ShellOutputPath(ctx context.Context, tc ToolContext, directory, leaf string
 
 // TurnReach freezes the request a tool context is executing under.
 func TurnReach(tc ToolContext) toolreach.Request {
-	req := toolreach.Freeze(tc.Turn.TurnOfferedToolNames, tc.Turn.TurnToolPlan).
+	return toolreach.Freeze(tc.Turn.TurnOfferedToolNames, tc.Turn.TurnToolPlan).
 		WithProgramTable(tc.Turn.TurnPrograms).
 		WithSchemas(tc.Turn.TurnOfferedToolSchemas)
-	allowed := map[string]bool{}
-	if !tc.Turn.RecallExplicitlyDenied {
-		for view, ok := range tc.Turn.RecallViewGrants {
-			if ok && !tc.Turn.RecallViewDenies[view] {
-				if !toolscope.RecallViewRootAllowed(view, tc.Turn.TurnRootCount, tc.Turn.TurnRootCountKnown) {
-					continue
-				}
-				allowed[view] = true
-			}
-		}
-	}
-	return req.WithRecallViews(allowed).WithProjectRoots(tc.Turn.TurnRootCount, tc.Turn.TurnRootCountKnown)
 }
 
 // RegisterRecoveryFacts publishes the frozen request and its tool facts lazily.

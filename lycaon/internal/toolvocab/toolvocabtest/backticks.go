@@ -315,18 +315,6 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 			}
 		}
 	}
-	for _, spec := range toolcontract.BuiltinRecallViewContracts() {
-		if name := strings.TrimSpace(spec.Name); name != "" {
-			v.catalogIDs[name] = true
-		}
-		if props, ok := spec.ParamsSchema["properties"].(map[string]any); ok {
-			for prop := range props {
-				if p := strings.TrimSpace(prop); p != "" {
-					v.catalogIDs[p] = true
-				}
-			}
-		}
-	}
 	for _, lit := range []string{
 		string(recall.ResolutionScopeEmpty), string(verification.SourceChanged),
 		runstate.ReviewBlockedReason, string(api.WorkerSummaryStatusNeedsDecision),

@@ -16,7 +16,11 @@ import (
 
 // toolsSchemaExempt lists registered tools whose JSON schema is not in tools/schemas.
 var toolsSchemaExempt = map[string]string{
-	"command": "host command handler is constructed by the runtime",
+	"command":      "host command handler is constructed by the runtime",
+	"scan_list":    "native scan drill-down list",
+	"scan_summary": "native scan drill-down summary",
+	"scan_query":   "native scan drill-down query",
+	"scan_compare": "native scan compare — schema registered at serve boot via RegisterScanTools",
 }
 
 func loadToolSchemaNames(t *testing.T, root string) map[string]struct{} {

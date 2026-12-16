@@ -76,12 +76,6 @@ func ForCall(call api.ToolCall, argMarks ...api.RedactedSpan) *api.ActionDescrip
 		label = PythonTitle(call.Args, len(argMarks) > 0)
 	}
 	rowTarget, ran, noun := "", "", nounFor(call.Name)
-	if call.Name == "recall" {
-		if viewLabel, viewNoun, ok := recallScanViewPresentation(call.Args); ok {
-			label = viewLabel
-			noun = viewNoun
-		}
-	}
 	if stated, ok := workerArgParts(call.Name, call.Args, ""); ok {
 		rowTarget, ran, noun = stated.target, stated.ran, stated.noun
 	}
@@ -113,15 +107,6 @@ func ForResult(in ResultInput) *api.ActionDescriptor {
 	if result.Tool == "python" {
 		label = PythonTitle(result.ToolArgs, len(commandMarks) > 0)
 	}
-	recallScanNoun := ""
-	if result.Tool == "recall" {
-		if viewLabel, viewNoun, ok := recallScanViewPresentation(result.ToolArgs); ok {
-			if in.Label == "" {
-				label = viewLabel
-			}
-			recallScanNoun = viewNoun
-		}
-	}
 	var parts Parts
 	if describe, ok := presenters[result.Tool]; ok {
 		parts = describe(in)
@@ -143,7 +128,7 @@ func ForResult(in ResultInput) *api.ActionDescriptor {
 	}
 	opener := cmp.Or(parts.Opener, fileOpener(result.FileEditPreviews), pathOpener(result.ToolArgs))
 	ran := firstNonEmpty(parts.Ran, resultTarget(result), result.Tool)
-	noun := firstNonEmpty(parts.Noun, recallScanNoun, nounFor(result.Tool))
+	noun := firstNonEmpty(parts.Noun, nounFor(result.Tool))
 	ranText := api.ActionRan{Text: ran, Noun: noun}
 	if full, ok := submittedCommand(result); ok && full == ran && len(commandMarks) > 0 {
 		ranText.Redaction = &api.HostSecretRedactionMeta{Spans: retarget(commandMarks, RanTextField)}

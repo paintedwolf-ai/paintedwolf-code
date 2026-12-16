@@ -687,7 +687,6 @@ func buildToolNotOfferedVariants(base map[string]any) []rejectVariant {
 		return rejectVariant{data: m}
 	}
 	return []rejectVariant{
-		mk(map[string]any{"tool_retired_to_recall": true, "tool_recall_view": "scan.findings", "tool_recall_call": `{"record":{"view":"help","params":{"view":"scan.findings"}}}`, "tool_loadable": false}),
 		mk(map[string]any{"tool_retired_to_command": true, "tool_command_forms": []string{"cat"}, "tool_loadable": false}),
 		mk(map[string]any{"tool_retired_to_command": true, "tool_command_forms": []string{}, "tool_loadable": false}),
 		mk(map[string]any{"tool_retired_to_command": false, "tool_retired_to_content": false, "tool_loadable": true}),

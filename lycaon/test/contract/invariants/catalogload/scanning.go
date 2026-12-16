@@ -1,14 +1,12 @@
 package catalogload
 
 import (
-	"context"
 	"path"
 	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/lycaon/lycaon/internal/recall"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/vocabulary"
@@ -21,7 +19,7 @@ const scanSchemaDir = "lycaon/config/packs/painted-wolf/platform/tools/schemas"
 
 // catalogOwnedScanTools take their description and argument schema from
 // the catalog.
-var catalogOwnedScanTools = []string{"scan_pack"}
+var catalogOwnedScanTools = []string{"scan_pack", "scan_list", "scan_summary", "scan_query", "scan_compare"}
 
 func scanSchemaEntry(r *invariants.Run, tool string) toolschema.Entry {
 	var entry toolschema.Entry
@@ -80,19 +78,7 @@ var scanning = []invariants.Invariant{{
 		for _, l := range api.AllFindingLevelValues() {
 			levels = append(levels, string(l))
 		}
-		reg := recall.NewStockRecordRegistry()
-		allowAll := func(_ context.Context, _ recall.Caller, _ string) bool { return true }
-		helpRes, err := reg.DispatchWithVisibilityAndGate(
-			context.Background(),
-			recall.Caller{SessionID: "contract"},
-			allowAll,
-			allowAll,
-			func(context.Context, recall.Caller, string, string, map[string]any) error { return nil },
-			recall.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": "scan.findings"}},
-		)
-		r.Must(err)
-		detail, _ := helpRes.Data.(recall.HelpViewDetail)
-		r.Diff("scan.findings level", levels, schemaEnum(r, detail.Schema, "properties", "level", "enum"))
+		r.Diff("scan_query level", levels, schemaEnum(r, scanSchemaEntry(r, "scan_query").Schema, "properties", "level", "enum"))
 	},
 }, {
 	// Bundled workflows complete on implemented conditions, never a
