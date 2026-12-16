@@ -57,7 +57,7 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 		finish := f.loop.Admission.BeginPromptExecution(ctx, sessionID)
 		resumes.Add(1)
 		f.loop.Observations.ObservePrompt(ctx, sessionID)(inject.CoordinatorTurnFrame{
-			ObservedWorkerJobIDs: []string{"job-a", "job-b"},
+			ObservedWorkerResults: settledBatchResults("job-a", "job-b"), BatchWakeCount: 2,
 		})
 		settled.Store(true)
 		finish()
@@ -88,7 +88,7 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 	// Worker A resolves the wait_lease and enters RunWaitResume.
 	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
 		t.Context(), "session", "job-a",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
+		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
 	)
 	select {
 	case <-admittedCh:
@@ -103,7 +103,7 @@ func TestWaitResumePostAckExcludesConcurrentSiblingWake(t *testing.T) {
 	// Runtime.DrainLoopPending) may admit a duplicate PromptHostTurn.
 	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
 		t.Context(), "session", "job-b",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
+		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
 	)
 	f.loop.Nudges.DrainPending(t.Context(), "session")
 
@@ -177,7 +177,7 @@ func TestWaitResumePostAckPreservesActionableDeferredWake(t *testing.T) {
 
 	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
 		t.Context(), "session", "job-a",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
+		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
 	)
 	select {
 	case <-admittedCh:
@@ -187,7 +187,7 @@ func TestWaitResumePostAckPreservesActionableDeferredWake(t *testing.T) {
 
 	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
 		t.Context(), "session", "job-b",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
+		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
 	)
 	f.loop.Nudges.DrainPending(t.Context(), "session")
 	if f.prompts.Load() != 0 {
@@ -264,7 +264,7 @@ func TestWaitResumeFailurePreservesRetryBackoff(t *testing.T) {
 	// it must NOT bypass the armed retry timer.
 	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
 		t.Context(), "session", "job-during-backoff",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
+		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
 	)
 	if got := attempts.Load(); got != 1 {
 		t.Fatalf("concurrent nudge bypassed retry backoff: attempts=%d (want 1 while retryScheduled)", got)
@@ -343,7 +343,7 @@ func TestWaitResumeStaleWinnerReleasesOwnershipAndRedrains(t *testing.T) {
 	}
 	f.loop.Nudges.NudgeAfterWorkerJobTerminal(
 		t.Context(), "session", "job-queued-while-held",
-		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
+		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1},
 	)
 	if f.prompts.Load() != 0 {
 		t.Fatalf("expected queued notice to wait while superseded RunWaitResume holds ownership, got prompts=%d", f.prompts.Load())

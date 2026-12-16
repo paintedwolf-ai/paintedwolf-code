@@ -53,7 +53,7 @@ func TestAllWorkersIdleBatchResumeAdmissionRetryControls(t *testing.T) {
 		bf.armAllWorkersIdle(t)
 
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "job-a",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		bf.waitEntered(t)
 		if bf.batchResumeActive() {
 			t.Fatal("batchResumes must not activate before delivery.Admitted() succeeds")
@@ -89,7 +89,7 @@ func TestAllWorkersIdleBatchResumeAdmissionRetryControls(t *testing.T) {
 		bf.armAllWorkersIdle(t)
 
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "job-a",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		bf.waitEntered(t)
 		if bf.batchResumeActive() {
 			t.Fatal("batchResumes must not activate before delivery.Admitted()")
@@ -143,7 +143,7 @@ func TestAllWorkersIdleBatchResumeOwnershipAndCleanupControls(t *testing.T) {
 			}
 			finish := bf.loop.Admission.BeginPromptExecution(ctx, sessionID)
 			bf.loop.Observations.ObservePrompt(ctx, sessionID)(inject.CoordinatorTurnFrame{
-				ObservedWorkerJobIDs: []string{"job-a", "job-b"},
+				ObservedWorkerResults: settledBatchResults("job-a", "job-b"), BatchWakeCount: 2,
 			})
 			finish()
 			return &promptresult.Result{}, nil
@@ -152,12 +152,12 @@ func TestAllWorkersIdleBatchResumeOwnershipAndCleanupControls(t *testing.T) {
 		bf.armAllWorkersIdle(t)
 
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "job-a",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		bf.waitEntered(t)
 
 		sibCtx, sibAct := actionoutcome.Capture(t.Context(), api.ContinuationActionFeedback)
 		bf.loop.Nudges.NudgeAfterWorkerJobTerminal(sibCtx, "session", "job-b",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		sibAct.Commit(records, "session", nil)
 
 		bf.loop.Deliveries.rememberWaitDelivery(
@@ -208,10 +208,10 @@ func TestAllWorkersIdleBatchResumeOwnershipAndCleanupControls(t *testing.T) {
 		testutil.FailErr(t, "admit winner2", f.loop.Deliveries.markWaitWinnerDelivered(t.Context(), "session", winner2, entry2))
 
 		f.loop.Nudges.NudgeAfterWorkerJobTerminal(t.Context(), "session", "job-lease2",
-			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
+			anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{WorkerAttempt: 1})
 		staleEntry1 := &activeBatchResume{leaseID: "lease-1", winner: winner1}
 		testutil.FailErr(t, "stale winner1 admit", f.loop.Deliveries.markWaitWinnerDelivered(t.Context(), "session", winner1, staleEntry1))
-		frame := inject.CoordinatorTurnFrame{ObservedWorkerJobIDs: []string{"job-lease2"}}
+		frame := inject.CoordinatorTurnFrame{ObservedWorkerResults: settledBatchResults("job-lease2"), BatchWakeCount: 1}
 		staleObserve(frame)
 		f.loop.Observations.ObservePrompt(t.Context(), "session")(frame)
 
@@ -263,4 +263,46 @@ func TestAllWorkersIdleBatchResumeOwnershipAndCleanupControls(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestBatchSettlementPreservesLateAndUnmatchedClaims(t *testing.T) {
+	f := newQueuedWaitFixture(t)
+	const session = "parent"
+	const lease = "resume"
+	deliveries := f.loop.Deliveries
+	winner := deliveries.rememberWaitDelivery(t.Context(), session, testdbseed.DefaultProjectID, lease, awaitstore.Condition{Kind: awaitstore.AllWorkersIdle}, WaitLease{})
+	entry := &activeBatchResume{leaseID: lease, winner: winner}
+	testutil.FailErr(t, "admit lease", deliveries.markWaitWinnerDelivered(t.Context(), session, winner, entry))
+	ctx := actionoutcome.WithLease(t.Context(), lease, &winner.handoff)
+	observe := f.loop.Observations.ObservePrompt(ctx, session)
+	route := func(seq uint64, job string, attempt int) {
+		ticket := f.loop.Outcomes.For(session).Receive(ctx, session, seq, string(anchor.WorkerTaskFinished))
+		pending := pendingLoopWake{seq: seq, ticket: ticket, wake: anchor.WorkerTaskFinished, completingJobID: job, env: anchor.Envelope{WorkerAttempt: attempt}}
+		if !deliveries.retainBatchCompletion(session, pending) {
+			t.Fatal("active lease refused worker")
+		}
+	}
+	route(1, "current", 1)
+	route(2, "stale", 2)
+	route(3, "unknown", 0)
+	count, active := deliveries.BatchSnapshot(session, lease)
+	if !active || count != 3 {
+		t.Fatalf("snapshot (%d,%v)", count, active)
+	}
+	route(4, "late", 1)
+	observe(inject.CoordinatorTurnFrame{ObservedWorkerResults: settledBatchResults("current", "stale", "unknown", "late"), BatchWakeCount: count})
+	omitted := deliveries.takeRecoveryBatchWakes(session, entry)
+	if len(omitted) != 3 {
+		t.Fatalf("omitted %d tickets", len(omitted))
+	}
+	for index, item := range omitted {
+		if item.seq != uint64(index+2) {
+			t.Fatalf("wrong redelivery order at %d: %d", index, item.seq)
+		}
+		item.ticket.Record(api.WakeStateDelivered, "", "successor", "")
+	}
+	trail := f.loop.Outcomes.Trails()[session]
+	if len(trail.Defects) != 0 || len(trail.Wakes) != 4 || trail.Wakes[0].State != api.WakeStateRoutedToWait || trail.Wakes[0].LeaseID != lease {
+		t.Fatalf("retired wrong claim: %+v", trail)
+	}
 }

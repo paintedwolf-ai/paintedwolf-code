@@ -222,7 +222,16 @@ func recoverOwedWorkerWakes(ctx context.Context, loop *WaitSubscriptions, sessio
 	appendUnique(ob.PendingOverlayJobIDs)
 	appendUnique(ob.ActionableDependentJobIDs)
 	for _, jobID := range jobIDs {
-		owed, owedErr := loop.completionOwed(ctx, sessionID, jobID)
+		var env anchor.Envelope
+		var owed bool
+		var owedErr error
+		if observe := loop.loopDeps().ObserveCompletion; observe != nil {
+			observation, err := observe(ctx, sessionID, jobID)
+			owed, owedErr = observation.Owed, err
+			env.WorkerAttempt = observation.Attempt
+		} else {
+			owed, owedErr = loop.completionOwed(ctx, sessionID, jobID)
+		}
 		if owedErr != nil {
 			return owedErr
 		}
@@ -236,7 +245,7 @@ func recoverOwedWorkerWakes(ctx context.Context, loop *WaitSubscriptions, sessio
 			anchor.WorkerTaskFinished,
 			anchor.WorkerTaskFinished,
 			"",
-			anchor.Envelope{},
+			env,
 		)
 	}
 	return nil

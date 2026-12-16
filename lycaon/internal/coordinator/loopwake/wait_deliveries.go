@@ -360,7 +360,22 @@ func (l *WaitDeliveries) takeRecoveryBatchWakes(sessionID string, entry *activeB
 	}
 	return out
 }
-func (l *WaitDeliveries) observeBatchResumeForLease(sessionID, leaseID string, observedJobIDs []string) {
+
+// BatchSnapshot bounds retirement to tickets already routed before settlement.
+func (l *WaitDeliveries) BatchSnapshot(sessionID, leaseID string) (int, bool) {
+	if l == nil {
+		return 0, false
+	}
+	l.deliveryMu.Lock()
+	defer l.deliveryMu.Unlock()
+	value, _ := l.batchResumes.Load(sessionID)
+	entry, _ := value.(*activeBatchResume)
+	if entry == nil || entry.leaseID != leaseID {
+		return 0, false
+	}
+	return len(entry.routed), true
+}
+func (l *WaitDeliveries) observeBatchResumeForLease(sessionID, leaseID string, results []api.WorkerResultRef, count int) {
 	if l == nil {
 		return
 	}
@@ -369,10 +384,10 @@ func (l *WaitDeliveries) observeBatchResumeForLease(sessionID, leaseID string, o
 	if trimmedSession == "" || trimmedLease == "" {
 		return
 	}
-	observed := make(map[string]struct{}, len(observedJobIDs))
-	for _, id := range observedJobIDs {
-		if trimmed := strings.TrimSpace(id); trimmed != "" {
-			observed[trimmed] = struct{}{}
+	observed := make(map[string]int, len(results))
+	for _, result := range results {
+		if result.JobID != "" && result.Attempt > 0 && result.ResultID != "" {
+			observed[result.JobID] = result.Attempt
 		}
 	}
 	var retired *activeBatchResume
@@ -383,8 +398,8 @@ func (l *WaitDeliveries) observeBatchResumeForLease(sessionID, leaseID string, o
 		if entry, valid := value.(*activeBatchResume); valid && entry != nil && entry.leaseID == trimmedLease {
 			if l.batchResumes.CompareAndDelete(trimmedSession, entry) {
 				retired = entry
-				for _, w := range entry.routed {
-					if _, seen := observed[strings.TrimSpace(w.completingJobID)]; seen {
+				for index, w := range entry.routed {
+					if attempt, seen := observed[strings.TrimSpace(w.completingJobID)]; index < count && seen && attempt == w.env.WorkerAttempt {
 						covered = append(covered, w)
 					} else {
 						entry.omitted = append(entry.omitted, w)

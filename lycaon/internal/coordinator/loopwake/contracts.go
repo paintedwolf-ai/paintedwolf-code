@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -62,8 +63,9 @@ type LoopWakeSignalDeps struct {
 	// a wake or kick at the moment the decision is made. A non-nil error means
 	// live state could not be read authoritatively; the wake must be preserved
 	// for retry rather than discarded. Nil defaults to owed.
-	CompletionOwed func(ctx context.Context, sessionID, jobID string) (bool, error)
-	ScanCycleOpen  func(ctx context.Context, sessionID string) bool
+	CompletionOwed    func(ctx context.Context, sessionID, jobID string) (bool, error)
+	ObserveCompletion func(context.Context, string, string) (workeroutcomes.CompletionObservation, error)
+	ScanCycleOpen     func(ctx context.Context, sessionID string) bool
 	// OnReadRecoveryExhausted is called when bounded infrastructure recovery for
 	// an unknown worker-state read exhausts its retry budget.
 	OnReadRecoveryExhausted func(ctx context.Context, sessionID string, err error)

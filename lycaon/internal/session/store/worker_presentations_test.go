@@ -1,0 +1,160 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func TestWorkerPresentationOwnership(t *testing.T) {
+	for _, batch := range []bool{false, true} {
+		name := "notice"
+		if batch {
+			name = "batch"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			st := openTurnSQLStore(t)
+			exec := func(query string, args ...any) {
+				t.Helper()
+				_, err := st.DB().ExecContext(ctx, query, args...)
+				testutil.FailErr(t, "arrange durable ownership", err)
+			}
+			parent := func() string {
+				sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+				testutil.FailErr(t, "create parent", err)
+				return sess.ID
+			}
+			session := parent()
+			result := func(owner string) api.WorkerResultRef {
+				ref := api.WorkerResultRef{JobID: uuid.NewString(), ResultID: uuid.NewString(), Attempt: 2}
+				exec(`INSERT INTO worker_jobs(id,project_id,parent_session_id,agent_type,status,prompt,brief,created_at)
+ VALUES(?,?,?,'researcher','complete','read','inspect',CURRENT_TIMESTAMP)`, ref.JobID, testdbseed.DefaultProjectID, owner)
+				for i, status := range []string{"suspended", "succeeded"} {
+					id := uuid.NewString()
+					exec(`INSERT INTO worker_attempts(id,worker_job_id,attempt,claim_token,status,started_at)
+ VALUES(?,?,?,?,?,CURRENT_TIMESTAMP)`, id, ref.JobID, i+1, uuid.NewString(), status)
+					if i+1 == ref.Attempt {
+						exec(`INSERT INTO worker_results(id,worker_job_id,worker_attempt_id,status,created_at)
+ VALUES(?,?,?,'complete',CURRENT_TIMESTAMP)`, ref.ResultID, ref.JobID, id)
+					}
+				}
+				return ref
+			}
+			own, omitted, foreign := result(session), result(session), result(parent())
+			stale := omitted
+			stale.Attempt--
+			lease := uuid.NewString()
+			winner, err := json.Marshal(await.Condition{Kind: await.AllWorkersIdle})
+			testutil.FailErr(t, "encode winner", err)
+			exec(`INSERT INTO wait_leases(id,session_id,project_id,tool_call_id,profile_id,status,until_complete,conditions_json,winner_json,created_at,updated_at,resume_delivered_at)
+ VALUES(?,?,?,'wait','profile','resolved',1,'[]',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, lease, session, testdbseed.DefaultProjectID, string(winner))
+			_, _, err = st.Submissions.PutPromptSubmission(ctx, PromptSubmission{ID: lease, SessionID: session, ProjectID: testdbseed.DefaultProjectID, InputDigest: "wake", InputJSON: "{}", Origin: PromptSubmissionOriginLoopWake})
+			testutil.FailErr(t, "admit lease", err)
+			execution, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: session, ProjectID: testdbseed.DefaultProjectID, Origin: TurnOriginLoopWake, InputJSON: "{}", SubmissionIDs: []string{lease}})
+			testutil.FailErr(t, "begin turn", err)
+			stage := func(ref api.WorkerResultRef, want error) string {
+				t.Helper()
+				id := uuid.NewString()
+				err := st.Transcript.AppendMessages(ctx, session, api.Message{ID: id, Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostKick, WorkerNotice: &ref, Content: "notice", ContentParts: []api.MessageContentPart{{Origin: api.MessageOriginHost, Source: api.ContentSourceWorkerResultData, Authority: api.ContentAuthorityNone, Content: "notice"}}})
+				if !errors.Is(err, want) {
+					t.Fatalf("stage: got %v want %v", err, want)
+				}
+				return id
+			}
+			check := func(ref api.WorkerResultRef, attempt int, presented bool) {
+				t.Helper()
+				got, seen, err := NewSQL(st.core.db).WorkerPresentation(ctx, session, ref.JobID)
+				if err != nil || got != attempt || seen != presented {
+					t.Fatalf("durable ownership (%d,%v,%v), want (%d,%v)", got, seen, err, attempt, presented)
+				}
+			}
+			stage(foreign, ErrWorkerNoticeObsolete)
+			stage(stale, ErrWorkerNoticeObsolete)
+			first := stage(own, nil)
+			stage(own, ErrWorkerNoticeObsolete)
+			check(own, 2, false)
+			output := func(iter int) ModelOutput {
+				return ModelOutput{ID: uuid.NewString(), TurnAttemptID: execution.Attempt.ID, SessionID: session, Iteration: iter, MessageID: uuid.NewString(), Content: "response"}
+			}
+			settle := func(out ModelOutput, want error) ModelOutput {
+				t.Helper()
+				committed, err := st.Turns.SettleModelOutput(ctx, out)
+				if !errors.Is(err, want) {
+					t.Fatalf("settle: got %v want %v", err, want)
+				}
+				return committed
+			}
+			empty := output(1)
+			empty.ResumeLease = uuid.NewString()
+			empty.WorkerResults = []api.WorkerResultRef{own}
+			settle(empty, nil)
+			changed := empty
+			changed.WorkerNotices = []string{first}
+			settle(changed, errPresentationConflict)
+			check(own, 2, false)
+			testutil.FailErr(t, "project reply", st.Transcript.AppendMessages(ctx, session, api.Message{ID: empty.MessageID, Role: api.MessageRoleAssistant, Content: empty.Content}))
+			shown := output(2)
+			if batch {
+				shown.WorkerResults = []api.WorkerResultRef{foreign, own, stale, own}
+				shown.ResumeLease = lease
+			} else {
+				next := stage(own, nil)
+				history, err := st.Transcript.GetMessages(ctx, session)
+				testutil.FailErr(t, "reopen transcript", err)
+				shown.WorkerNotices = workercompletion.CurrentWorkerNotices(history)
+				if !slices.Equal(shown.WorkerNotices, []string{next}) {
+					t.Fatalf("restaging retained historical or duplicate kick: %v", shown.WorkerNotices)
+				}
+			}
+			exec(`CREATE TRIGGER fail_presentation BEFORE INSERT ON worker_result_presentations BEGIN SELECT RAISE(ABORT,'fault'); END`)
+			if _, err := st.Turns.SettleModelOutput(ctx, shown); err == nil {
+				t.Fatal("failed presentation committed output")
+			}
+			check(own, 2, false)
+			exec("DROP TRIGGER fail_presentation")
+			iteration, err := st.Turns.SettledModelOutputIteration(ctx, execution.Attempt.ID)
+			if err != nil || iteration != 1 {
+				t.Fatalf("partial commit (%d, %v)", iteration, err)
+			}
+			committed := settle(shown, nil)
+			check(own, 2, true)
+			check(omitted, 2, false)
+			check(foreign, 0, false)
+			if batch && !slices.Equal(committed.WorkerResults, []api.WorkerResultRef{own}) {
+				t.Fatalf("settled batch = %+v", committed.WorkerResults)
+			}
+			settle(committed, nil)
+			removed := committed
+			removed.WorkerResults = nil
+			removed.WorkerNotices = nil
+			settle(removed, errPresentationConflict)
+			stage(own, ErrWorkerNoticeObsolete)
+			repeated := output(3)
+			repeated.ResumeLease = lease
+			repeated.WorkerResults = []api.WorkerResultRef{own}
+			if len(settle(repeated, nil).WorkerResults) != 0 {
+				t.Fatal("history presented twice")
+			}
+			exec("DELETE FROM worker_attempts WHERE worker_job_id=?", own.JobID)
+			exec("DELETE FROM wait_leases WHERE id=?", lease)
+			exec("DELETE FROM messages WHERE session_id=? AND kind=?", session, string(api.MessageKindHostKick))
+			check(own, 0, true)
+			if len(settle(committed, nil).WorkerResults) != 0 {
+				t.Fatal("pruned route retired a new ticket")
+			}
+			exec("DELETE FROM model_outputs WHERE id=?", shown.ID)
+			check(own, 0, true)
+			exec("DELETE FROM worker_jobs WHERE id=?", own.JobID)
+			check(own, 0, false)
+		})
+	}
+}
