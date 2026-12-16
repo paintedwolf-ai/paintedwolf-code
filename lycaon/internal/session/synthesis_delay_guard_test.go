@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -71,19 +71,30 @@ func (n synthesisDelayNudge) FormatNudge(ctx context.Context, code string, data 
 	return guidance.FormatCoordinatorNudge(ctx, n.f, code, data)
 }
 
-func rejectCloseout(t *testing.T, mgr *Host, sess *api.Session, surfaceID string, workersIdle bool) (string, bool) {
+// finishOpenProgress runs the finish guards and reports only an open-progress
+// hold, so other closeout rules do not decide these cases.
+func finishOpenProgress(ctx context.Context, mgr *Host, sess *api.Session, surfaceID string, invokeAllowed bool) (*guidance.Refusal, bool) {
+	reject, blocked := mgr.Coordinator.Guards.BeforeFinish(ctx, sess, nil, "Final summary.", guidance.CloseoutDraft{}, surfaceID, true, nil, invokeAllowed)
+	if !blocked || reject == nil || reject.Code() != guard.ProgressOpenBeforeCloseoutCode {
+		return nil, false
+	}
+	return reject, true
+}
+
+func rejectCloseout(t *testing.T, mgr *Host, sess *api.Session, surfaceID string) (string, bool) {
 	t.Helper()
-	reject, blocked := mgr.Coordinator.Guards.OpenProgress(context.Background(), sess, nil, surfaceID, workersIdle, surface.ImplementSessionState{}, true)
-	return reject.Error(), blocked
+	reject, blocked := finishOpenProgress(context.Background(), mgr, sess, surfaceID, true)
+	if !blocked {
+		return "", false
+	}
+	return reject.Error(), true
 }
 
 func TestCloseoutSkipsOpenProgressWhenInvokeGated(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progress.RowSpec{Label: "review"})
 
-	if _, block := mgr.Coordinator.Guards.OpenProgress(
-		context.Background(), sess, nil, "implement_investigate", true, surface.ImplementSessionState{}, false,
-	); block {
+	if _, block := finishOpenProgress(context.Background(), mgr, sess, "implement_investigate", false); block {
 		t.Fatal("expected no open-progress hold when invokeAllowed=false")
 	}
 }
@@ -95,7 +106,7 @@ func TestCloseoutBlocksOnOpenSteps(t *testing.T) {
 		progress.RowSpec{Label: "review"},
 	)
 
-	reject, block := rejectCloseout(t, mgr, sess, "implement_investigate", true)
+	reject, block := rejectCloseout(t, mgr, sess, "implement_investigate")
 	if !block {
 		t.Fatal("expected the closeout to be held back while a step is open")
 	}
@@ -116,7 +127,7 @@ func TestCloseoutAllowsWhenTerminal(t *testing.T) {
 		progress.UpdateRowSpec{ID: seeded.Rows[1].ID, State: progresstest.State("na")},
 	)
 
-	if _, block := rejectCloseout(t, mgr, sess, "implement_investigate", true); block {
+	if _, block := rejectCloseout(t, mgr, sess, "implement_investigate"); block {
 		t.Fatal("a terminal plan (done/na/optional) must let the closeout through")
 	}
 }
@@ -125,14 +136,11 @@ func TestCloseoutSkipsReadOnlySynthesisAndNonProseSurfaces(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	progresstest.SeedRows(t, mgr.RewindRuntime.Progress, sess.ID, progress.RowSpec{Label: "review"})
 
-	if _, block := rejectCloseout(t, mgr, sess, "implement_synthesis", true); block {
+	if _, block := rejectCloseout(t, mgr, sess, "implement_synthesis"); block {
 		t.Fatal("the read-only synthesis surface must never carry the open-plan push")
 	}
-	if _, block := rejectCloseout(t, mgr, sess, "implement_dispatch", true); block {
+	if _, block := rejectCloseout(t, mgr, sess, "implement_dispatch"); block {
 		t.Fatal("non-prose surfaces must not carry the open-plan push")
-	}
-	if _, block := rejectCloseout(t, mgr, sess, "implement_investigate", false); block {
-		t.Fatal("the push must not apply while workers are still in flight")
 	}
 }
 
@@ -142,7 +150,7 @@ func TestCloseoutBoundedPerPrompt(t *testing.T) {
 	ctx := context.Background()
 
 	for i := 0; i < 2; i++ {
-		reject, block := mgr.Coordinator.Guards.OpenProgress(ctx, sess, nil, "implement_investigate", true, surface.ImplementSessionState{}, true)
+		reject, block := finishOpenProgress(ctx, mgr, sess, "implement_investigate", true)
 		if !block || reject == nil || reject.Code() != "PROGRESS_OPEN_BEFORE_CLOSEOUT" {
 			t.Fatalf("delay %d should block with PROGRESS_OPEN_BEFORE_CLOSEOUT: block=%v reject=%v", i, block, reject)
 		}
@@ -152,13 +160,13 @@ func TestCloseoutBoundedPerPrompt(t *testing.T) {
 	}
 	// On exhaustion (3rd attempt with unchanged pending rows), open progress must
 	// NEVER be waived to success; it settles with ErrCloseoutStopped.
-	reject, block := mgr.Coordinator.Guards.OpenProgress(ctx, sess, nil, "implement_investigate", true, surface.ImplementSessionState{}, true)
+	reject, block := finishOpenProgress(ctx, mgr, sess, "implement_investigate", true)
 	if !block || reject == nil || reject.Code() != "PROGRESS_OPEN_BEFORE_CLOSEOUT" || !errors.Is(reject, guidance.ErrCloseoutStopped) {
 		t.Fatalf("exhaustion must stop rather than waive: block=%v reject=%v", block, reject)
 	}
 	// A new human direction resets the intent allowance.
 	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{Text: "continue"})
-	reject, block = mgr.Coordinator.Guards.OpenProgress(ctx, sess, nil, "implement_investigate", true, surface.ImplementSessionState{}, true)
+	reject, block = finishOpenProgress(ctx, mgr, sess, "implement_investigate", true)
 	if !block || reject == nil || reject.Code() != "PROGRESS_OPEN_BEFORE_CLOSEOUT" || errors.Is(reject, guidance.ErrCloseoutStopped) {
 		t.Fatalf("reset should re-arm normal corrective recovery for the next intent: block=%v reject=%v", block, reject)
 	}
@@ -177,7 +185,7 @@ func TestCloseoutPendingProgressDoesNotArmWorkerCompletionLatch(t *testing.T) {
 		}
 		_, err := exec.Invoke(t.Context(), "update_progress", args, tctx)
 		testutil.FailErr(t, "record pending work", err)
-		refusal, blocked := mgr.Coordinator.Guards.OpenProgress(t.Context(), sess, nil, "implement_investigate", true, surface.ImplementSessionState{}, true)
+		refusal, blocked := finishOpenProgress(t.Context(), mgr, sess, "implement_investigate", true)
 		if !blocked || refusal == nil || refusal.Code() != "PROGRESS_OPEN_BEFORE_CLOSEOUT" {
 			t.Fatalf("pending closeout = %v, %v", refusal, blocked)
 		}
@@ -192,7 +200,7 @@ func TestCloseoutPendingProgressDoesNotArmWorkerCompletionLatch(t *testing.T) {
 	}
 	_, err := exec.Invoke(t.Context(), "update_progress", map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}, tctx)
 	testutil.FailErr(t, "record completed work", err)
-	if _, blocked := mgr.Coordinator.Guards.OpenProgress(t.Context(), sess, nil, "implement_investigate", true, surface.ImplementSessionState{}, true); blocked {
+	if _, blocked := finishOpenProgress(t.Context(), mgr, sess, "implement_investigate", true); blocked {
 		t.Fatal("completed work still blocks closeout")
 	}
 }

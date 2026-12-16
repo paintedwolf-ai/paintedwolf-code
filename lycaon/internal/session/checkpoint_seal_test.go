@@ -354,7 +354,7 @@ func TestCloseoutPushCoversEveryReachableProseSurface(t *testing.T) {
 			progress.RowSpec{Label: "review"},
 		)
 
-		_, block := rejectCloseout(t, mgr, sess, surfaceID, true)
+		_, block := rejectCloseout(t, mgr, sess, surfaceID)
 
 		reachableWhileOpen := guard.SurfaceFinishesWithUserProse(surfaceID) &&
 			surfaceID != spawn.SurfaceImplementSynthesis
