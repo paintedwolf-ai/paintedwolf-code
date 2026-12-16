@@ -55,7 +55,7 @@ type Service struct {
 // configured providers on this host.
 func (s *Service) UtilityCallsEnabled() bool {
 	if s == nil {
-		return ProviderUtilityCallsEnabled()
+		return UtilityCallsDefault.Enabled()
 	}
 	return s.utilityCallsPolicy.Enabled()
 }

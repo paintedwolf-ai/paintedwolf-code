@@ -51,20 +51,20 @@ func TestMockOnlyFromEnv(t *testing.T) {
 	}
 }
 
-func TestProviderUtilityCallsEnabled(t *testing.T) {
+func TestDefaultUtilityCallsFollowTheEnvironment(t *testing.T) {
 	t.Setenv("LYCAON_DEV", "1")
 	t.Setenv("LYCAON_LLM_MOCK", "")
 	t.Setenv("LYCAON_LLM_MANUAL", "")
-	if !ProviderUtilityCallsEnabled() {
+	if !UtilityCallsDefault.Enabled() {
 		t.Fatal("provider utility calls disabled outside test LLM modes")
 	}
 	t.Setenv("LYCAON_LLM_MANUAL", "1")
-	if ProviderUtilityCallsEnabled() {
+	if UtilityCallsDefault.Enabled() {
 		t.Fatal("provider utility calls enabled in manual harness mode")
 	}
 	t.Setenv("LYCAON_LLM_MANUAL", "")
 	t.Setenv("LYCAON_LLM_MOCK", "1")
-	if ProviderUtilityCallsEnabled() {
+	if UtilityCallsDefault.Enabled() {
 		t.Fatal("provider utility calls enabled in mock mode")
 	}
 }
