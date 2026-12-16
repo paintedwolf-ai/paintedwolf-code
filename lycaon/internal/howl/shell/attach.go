@@ -28,7 +28,7 @@ func (s *session) attach(ctx context.Context, tokens []string) (err error) {
 		return fail(Admission, "missing attachment")
 	}
 	alias := admit.Identifier(tokens[len(tokens)-1])
-	if !aliasPattern.MatchString(alias) || alias == "main" || alias == "temp" || alias == "howl" || s.store.policy.Reserved(alias) {
+	if !aliasPattern.MatchString(alias) || alias == "main" || alias == "temp" || alias == schema.CatalogSchema || s.store.policy.Reserved(alias) {
 		return fail(Admission, "invalid attachment alias")
 	}
 	if !add {

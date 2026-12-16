@@ -77,7 +77,7 @@ func (s *workspaceStore) objects(ctx context.Context, db, name string) (proof, e
 }
 
 func (s *workspaceStore) objectEvidence(ctx context.Context, db, name string, expand bool) (proof, error) {
-	if db == "howl" {
+	if db == schema.CatalogSchema {
 		return nil, nil
 	}
 	if !s.policy.Schemas[db] {
@@ -145,11 +145,11 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 		s.tracing.views[admit.Fold(name)] = used
 	}
 	for o := range plan.Reads {
-		if o.DB == "howl" {
+		if o.DB == schema.CatalogSchema {
 			return errors.New("catalog view denied")
 		}
 		for alias := range s.policy.Schemas {
-			if alias == "howl" || o.DB != "" && o.DB != alias {
+			if alias == schema.CatalogSchema || o.DB != "" && o.DB != alias {
 				continue
 			}
 			src, err := s.objectEvidence(ctx, alias, o.Name, false)
@@ -178,7 +178,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 		s.store.tracing = &viewTrace{views: map[string]map[string]bool{}, graph: map[string]Source{}}
 	}
 	for o := range reads {
-		if !metadataOnly && (o.DB == "howl" || o.DB == "") && s.store.policy.Objects["howl."+o.Name].Kind == schema.Catalog {
+		if !metadataOnly && (o.DB == schema.CatalogSchema || o.DB == "") && s.store.policy.Objects[schema.CatalogSchema+"."+o.Name].Kind == schema.Catalog {
 			switch o.Name {
 			case "edit_plans", "edit_hunks":
 				plans = true
@@ -188,7 +188,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 				catalog = true
 			}
 		}
-		if o.DB == "howl" {
+		if o.DB == schema.CatalogSchema {
 			continue
 		}
 		if s.store.policy.Objects[o.Name].Kind == schema.Graph {
@@ -204,7 +204,7 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 			continue
 		}
 		for db := range s.store.policy.Schemas {
-			if db == "howl" || o.DB != "" && o.DB != db {
+			if db == schema.CatalogSchema || o.DB != "" && o.DB != db {
 				continue
 			}
 			src, err := s.store.objects(ctx, db, o.Name)

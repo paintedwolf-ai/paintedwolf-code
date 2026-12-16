@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/prompts"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -29,11 +30,12 @@ var databaseEnginePath = reflect.TypeFor[shell.Invocation]().PkgPath()
 // codes only. The producer set is derived from the row-key inventory, the
 // facts the database policies alone require, the engine's stderr sink, the
 // guidance renders and streams of code that drives the engine, and renders
-// whose facts the database projection builds.
+// whose facts the database projection builds. Names that queries can see
+// are model text too, so none may carry an internal name of the engine.
 func TestDatabaseModelTextProducersEmitFactsOnly(t *testing.T) {
 	t.Parallel()
 	inv := loadDatabaseProducers(t, filepath.Join(contractcheck.RepoRoot(t), "lycaon"))
-	var violations []string
+	violations, visible := queryVisibleInternalNames(t)
 	for _, p := range inv.producers {
 		violations = append(violations, inv.check(p)...)
 	}
@@ -45,14 +47,47 @@ func TestDatabaseModelTextProducersEmitFactsOnly(t *testing.T) {
 		names = append(names, p.file.pkg+"."+p.name+" ("+strings.Join(p.roles, ",")+")")
 	}
 	sort.Strings(names)
-	t.Logf("%d producers, %d row keys, %d owned facts, %d claim literals:\n%s", len(names), len(inv.rowKeys), len(inv.facts), len(inv.claims), strings.Join(names, "\n"))
-	if len(names) == 0 || len(inv.facts) == 0 || len(inv.claims) == 0 {
+	t.Logf("%d producers, %d row keys, %d owned facts, %d claim literals, %d query-visible names (internal: %s):\n%s", len(names), len(inv.rowKeys), len(inv.facts), len(inv.claims), visible, strings.Join(engineInternalNames(), ","), strings.Join(names, "\n"))
+	if len(names) == 0 || len(inv.facts) == 0 || len(inv.claims) == 0 || visible == 0 {
 		t.Fatal("database producer inventory is empty")
 	}
 	if len(violations) > 0 {
 		sort.Strings(violations)
 		t.Fatalf("database producers emit Go-authored text:\n%s", strings.Join(violations, "\n"))
 	}
+}
+
+// engineInternalNames are the module codename and the engine's root
+// directory, both read from the engine import path.
+func engineInternalNames() []string {
+	rest, _ := strings.CutPrefix(databaseEnginePath, "github.com/")
+	parts := strings.Split(rest, "/")
+	engine := parts[slices.Index(parts, "internal")+1]
+	return []string{parts[1], engine}
+}
+
+var identifierPart = regexp.MustCompile(`[A-Za-z0-9]+`)
+
+// queryVisibleInternalNames checks every schema alias, relation name and
+// declaration that sqlite_schema, .tables or .schema can show.
+func queryVisibleInternalNames(t *testing.T) ([]string, int) {
+	t.Helper()
+	objects, err := schema.Objects()
+	contractcheck.FailErr(t, "load workspace schema", err)
+	names := []string{"main", "temp", schema.CatalogSchema}
+	for _, o := range objects {
+		names = append(names, o.Qualified(), o.SQL, o.PhysicalSQL())
+	}
+	internal := engineInternalNames()
+	var out []string
+	for _, name := range names {
+		for _, part := range identifierPart.FindAllString(name, -1) {
+			if slices.Contains(internal, strings.ToLower(part)) {
+				out = append(out, "query-visible name carries internal "+strconv.Quote(part)+": "+strconv.Quote(name))
+			}
+		}
+	}
+	return out, len(names)
 }
 
 type producerFile struct {

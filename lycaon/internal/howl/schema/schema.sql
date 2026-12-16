@@ -1,4 +1,4 @@
--- Workspace schema v1 for stock SQLite. Production uses durable main, graph virtual tables and a local howl catalog.
+-- Workspace schema v1 for stock SQLite. Production uses durable main, graph virtual tables and a local catalog schema.
 -- Also runnable with upstream sqlite3 for compatibility and fixture checks.
 CREATE TABLE snapshot(schema_version INTEGER NOT NULL, snapshot_id TEXT NOT NULL PRIMARY KEY, root TEXT NOT NULL);
 CREATE TABLE capabilities(lang TEXT NOT NULL, relation TEXT NOT NULL, construct TEXT NOT NULL, support TEXT NOT NULL CHECK(support IN ('supported','partial','inapplicable')), reason TEXT, PRIMARY KEY(lang,relation,construct));
@@ -36,12 +36,12 @@ CREATE TABLE definition_pairs(before_id TEXT NOT NULL PRIMARY KEY, after_id TEXT
 CREATE TABLE changed_values(change_id TEXT NOT NULL, value_id TEXT NOT NULL, role TEXT NOT NULL, PRIMARY KEY(change_id,value_id,role));
 
 -- Host-populated catalogs. Storage ownership and authorization are enforced by the Go host.
-ATTACH DATABASE ':memory:' AS howl;
-CREATE TABLE howl.investigations(object_name TEXT NOT NULL PRIMARY KEY, object_type TEXT NOT NULL, generation INTEGER NOT NULL, observed_at TEXT, coverage TEXT NOT NULL, freshness TEXT NOT NULL);
-CREATE TABLE howl.investigation_sources(object_name TEXT NOT NULL, root_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, relation TEXT NOT NULL, coverage TEXT NOT NULL, reason TEXT, proof_digest TEXT NOT NULL, PRIMARY KEY(object_name,root_id,snapshot_id,relation));
-CREATE TABLE howl.edit_capabilities(lang TEXT NOT NULL, construct TEXT NOT NULL, operation TEXT NOT NULL, support TEXT NOT NULL, reason TEXT, PRIMARY KEY(lang,construct,operation));
-CREATE TABLE howl.edit_plans(plan_id TEXT NOT NULL PRIMARY KEY, snapshot_id TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, changed_files INTEGER NOT NULL, digest TEXT, reason TEXT);
-CREATE TABLE howl.edit_hunks(plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, path TEXT NOT NULL, start_byte INTEGER NOT NULL, end_byte INTEGER NOT NULL, evidence_id TEXT, preview TEXT NOT NULL, PRIMARY KEY(plan_id,ordinal));
+ATTACH DATABASE ':memory:' AS catalog;
+CREATE TABLE catalog.investigations(object_name TEXT NOT NULL PRIMARY KEY, object_type TEXT NOT NULL, generation INTEGER NOT NULL, observed_at TEXT, coverage TEXT NOT NULL, freshness TEXT NOT NULL);
+CREATE TABLE catalog.investigation_sources(object_name TEXT NOT NULL, root_id TEXT NOT NULL, snapshot_id TEXT NOT NULL, relation TEXT NOT NULL, coverage TEXT NOT NULL, reason TEXT, proof_digest TEXT NOT NULL, PRIMARY KEY(object_name,root_id,snapshot_id,relation));
+CREATE TABLE catalog.edit_capabilities(lang TEXT NOT NULL, construct TEXT NOT NULL, operation TEXT NOT NULL, support TEXT NOT NULL, reason TEXT, PRIMARY KEY(lang,construct,operation));
+CREATE TABLE catalog.edit_plans(plan_id TEXT NOT NULL PRIMARY KEY, snapshot_id TEXT NOT NULL, operation TEXT NOT NULL, state TEXT NOT NULL, changed_files INTEGER NOT NULL, digest TEXT, reason TEXT);
+CREATE TABLE catalog.edit_hunks(plan_id TEXT NOT NULL, ordinal INTEGER NOT NULL, path TEXT NOT NULL, start_byte INTEGER NOT NULL, end_byte INTEGER NOT NULL, evidence_id TEXT, preview TEXT NOT NULL, PRIMARY KEY(plan_id,ordinal));
 -- Insert-only request shapes. Standalone DDL alone does not implement host actions.
 CREATE TABLE rename_requests(snapshot_id TEXT NOT NULL, definition_id TEXT NOT NULL, new_name TEXT NOT NULL);
 CREATE TABLE retarget_requests(snapshot_id TEXT NOT NULL, site_id TEXT NOT NULL, expected_callee_id TEXT NOT NULL, replacement_id TEXT NOT NULL);

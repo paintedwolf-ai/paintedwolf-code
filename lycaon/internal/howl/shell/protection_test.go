@@ -67,7 +67,7 @@ func TestProtectedManifest(t *testing.T) {
 			t.Fatalf("unclassified manifest type %d", o.Kind)
 		}
 	}
-	for _, q := range []string{"CREATE TEMP VIEW x AS SELECT * FROM main.howl_owner", "CREATE TEMP VIEW x AS SELECT * FROM howl.investigations", "ATTACH ':memory:' AS peer", "SELECT :x,@x"} {
+	for _, q := range []string{"CREATE TEMP VIEW x AS SELECT * FROM main.howl_owner", "CREATE TEMP VIEW x AS SELECT * FROM catalog.investigations", "ATTACH ':memory:' AS peer", "SELECT :x,@x"} {
 		deny(q)
 	}
 	if err := s.script(t.Context(), strings.NewReader("ROLLBACK")); err != nil {
@@ -88,7 +88,7 @@ func TestSchemaProjection(t *testing.T) {
 	h.blocked["rootB"] = true
 	loads := h.loads
 	for _, name := range []string{"sqlite_schema", "main.sqlite_master"} {
-		invoke(t, h, "filtered", 0, "calls|CREATE VIRTUAL TABLE calls USING howl_graph\n", mainPath, "SELECT name,sql FROM "+name+" WHERE name='calls'")
+		invoke(t, h, "filtered", 0, "calls|CREATE VIRTUAL TABLE calls USING graph\n", mainPath, "SELECT name,sql FROM "+name+" WHERE name='calls'")
 		invoke(t, h, "ordered", 0, "q\nvisible\n", mainPath, "SELECT s.name FROM "+name+" AS s WHERE s.name IN ('q','private_copy','visible') OR s.name LIKE 'howl_%' ORDER BY 1 LIMIT 10")
 		invoke(t, h, "hidden", 0, "0\n", mainPath, "SELECT count(*) FROM "+name+" WHERE name LIKE 'howl_%'")
 		for _, q := range []string{"SELECT * FROM " + name + " JOIN q", "SELECT * FROM " + name + ",q", "SELECT (SELECT count(*) FROM q) FROM " + name, "WITH z AS (SELECT * FROM " + name + ") SELECT * FROM z", "SELECT * FROM temp.howl_metadata", "CREATE TABLE copy AS SELECT * FROM " + name} {
@@ -105,7 +105,7 @@ func TestMixedMetadataOrigins(t *testing.T) {
 	const attach = "ATTACH '/db/peer.db' AS p; "
 	invoke(t, h, "peer", 0, "", "/db/peer.db", "CREATE TABLE local_only(n)")
 	invoke(t, h, "catalog", 0, "local_only\n", mainPath, attach+`SELECT "m".name FROM "p"."sqlite_master" AS "m" WHERE name='local_only'`)
-	for _, tail := range []string{"p.local_only", "main.howl_owner", "temp.howl_metadata", "p.sqlite_schema", "howl.investigations", "(SELECT 1)"} {
+	for _, tail := range []string{"p.local_only", "main.howl_owner", "temp.howl_metadata", "p.sqlite_schema", "catalog.investigations", "(SELECT 1)"} {
 		for _, project := range []string{"count(*)", "x.name"} {
 			invoke(t, h, "mixed", 1, "", mainPath, attach+`SELECT `+project+` FROM "p".sqlite_schema AS "x", `+tail+` AS z WHERE 0`)
 		}

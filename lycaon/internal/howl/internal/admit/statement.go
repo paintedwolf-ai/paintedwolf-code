@@ -231,17 +231,17 @@ func (a Policy) record(p *Plan, v Action) bool {
 		// Every graph-bearing schema is a possible origin in that case.
 		if db == "" && a.Objects[x].Kind == schema.Graph {
 			for alias := range a.Schemas {
-				if alias != "temp" && alias != "howl" {
+				if alias != "temp" && alias != schema.CatalogSchema {
 					p.read(Object{alias, x}, y)
 				}
 			}
 			return true
 		}
-		if db == "" && v.Origin != "" && a.Objects["howl."+x].Kind == schema.Catalog {
+		if db == "" && v.Origin != "" && a.Objects[schema.CatalogSchema+"."+x].Kind == schema.Catalog {
 			return false
 		}
-		if o.DB == "howl" {
-			if v.Origin != "" || a.Objects["howl."+x].Kind != schema.Catalog {
+		if o.DB == schema.CatalogSchema {
+			if v.Origin != "" || a.Objects[schema.CatalogSchema+"."+x].Kind != schema.Catalog {
 				return false
 			}
 		} else if o.DB != "" && !a.Schemas[o.DB] {

@@ -52,7 +52,7 @@ func Register(d *sqlite.Driver) (*Module, error) {
 			m.objects[o.Name] = o
 		}
 	}
-	if err := d.RegisterModule("howl_graph", m); err != nil {
+	if err := d.RegisterModule(schema.GraphModule, m); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -182,7 +182,7 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 
 func (m *Module) Create(c vtab.Context, args []string) (vtab.Table, error) { return m.Connect(c, args) }
 func (m *Module) Connect(c vtab.Context, args []string) (vtab.Table, error) {
-	if len(args) != 3 || args[0] != "howl_graph" || m.aliases[args[1]] == nil {
+	if len(args) != 3 || args[0] != schema.GraphModule || m.aliases[args[1]] == nil {
 		return nil, errors.New("invalid module binding")
 	}
 	o, ok := m.objects[args[2]]

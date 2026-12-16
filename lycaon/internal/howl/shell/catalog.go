@@ -13,7 +13,7 @@ import (
 )
 
 func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
-	if _, err := s.c.ExecContext(ctx, "DELETE FROM howl.investigations; DELETE FROM howl.investigation_sources"); err != nil {
+	if _, err := s.c.ExecContext(ctx, "DELETE FROM " + schema.CatalogSchema + ".investigations; DELETE FROM " + schema.CatalogSchema + ".investigation_sources"); err != nil {
 		return err
 	}
 	rows, err := s.c.QueryContext(ctx, "SELECT name,kind,generation FROM main.howl_objects")
@@ -65,11 +65,11 @@ func (s *workspaceStore) refresh(ctx context.Context, visible proof) error {
 			if src.Snapshot != "" {
 				observed = src.Snapshot
 			}
-			if _, err := s.c.ExecContext(ctx, "INSERT INTO howl.investigation_sources VALUES(?,?,?,?,?,?,?)", name, src.Root, src.Snapshot, src.Relation, status, src.Reason, src.Digest); err != nil {
+			if _, err := s.c.ExecContext(ctx, "INSERT INTO " + schema.CatalogSchema + ".investigation_sources VALUES(?,?,?,?,?,?,?)", name, src.Root, src.Snapshot, src.Relation, status, src.Reason, src.Digest); err != nil {
 				return err
 			}
 		}
-		if _, err := s.c.ExecContext(ctx, "INSERT INTO howl.investigations VALUES(?,?,?,?,?,?)", name, kind, gen, observed, coverage, freshness); err != nil {
+		if _, err := s.c.ExecContext(ctx, "INSERT INTO " + schema.CatalogSchema + ".investigations VALUES(?,?,?,?,?,?)", name, kind, gen, observed, coverage, freshness); err != nil {
 			return err
 		}
 	}

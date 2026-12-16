@@ -134,7 +134,7 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := s.module.Bind("main", main.RootID, main.Source, in.Budget); err != nil {
 		return nil, err
 	}
-	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, "howl": true}}
+	s.store.policy = admit.Policy{ReadOnly: readonly || main.ReadOnly, Objects: map[string]schema.Object{}, Schemas: map[string]bool{"main": true, "temp": true, schema.CatalogSchema: true}}
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
@@ -221,7 +221,7 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 	}
 	if _, err := s.c.ExecContext(ctx, `PRAGMA trusted_schema=OFF;PRAGMA temp_store=MEMORY;PRAGMA foreign_keys=ON;
  PRAGMA synchronous=FULL;PRAGMA cache_size=-2048;
- ATTACH DATABASE ':memory:' AS howl; CREATE TEMP TABLE howl_metadata(type TEXT,name TEXT,tbl_name TEXT,rootpage INTEGER,sql TEXT); CREATE TEMP TABLE howl_objects(name TEXT COLLATE NOCASE PRIMARY KEY,kind TEXT,generation INTEGER,evidence TEXT);`); err != nil {
+ ATTACH DATABASE ':memory:' AS ` + schema.CatalogSchema + `; CREATE TEMP TABLE howl_metadata(type TEXT,name TEXT,tbl_name TEXT,rootpage INTEGER,sql TEXT); CREATE TEMP TABLE howl_objects(name TEXT COLLATE NOCASE PRIMARY KEY,kind TEXT,generation INTEGER,evidence TEXT);`); err != nil {
 		return err
 	}
 	if !s.policy.ReadOnly {
@@ -230,7 +230,7 @@ func (s *workspaceStore) initialize(ctx context.Context, bootstrap bool) error {
 			return fail(Recovery, "unsupported workspace journal")
 		}
 	}
-	for name, bytes := range map[string]int{"main": RootBytes, "temp": tempBytes, "howl": 4 << 20} {
+	for name, bytes := range map[string]int{"main": RootBytes, "temp": tempBytes, schema.CatalogSchema: 4 << 20} {
 		var size, limit int
 		if err := s.c.QueryRowContext(ctx, "PRAGMA "+name+".page_size").Scan(&size); err != nil {
 			return err
