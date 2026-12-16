@@ -1,10 +1,13 @@
 package sourceapi
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -13,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming exercises a real
@@ -221,5 +225,59 @@ func TestSourceAPISymbolSearchIndexedMatchesLiveAbbreviationsRankingAndCase(t *t
 				}
 			}
 		})
+	}
+}
+
+// A symbol search that fails still ends its foreground claim, so warming that
+// waited behind it scans every file once foreground work drains.
+func TestSymbolSearchErrorReleasesForegroundForParkedWarm(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", cfgDir)
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
+
+	const files = 20
+	root := t.TempDir()
+	for i := range files {
+		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(root, fmt.Sprintf("f%02d.go", i)),
+			[]byte(fmt.Sprintf("package p\n\nfunc ParkedWarm%02d() {}\n", i)), 0o600))
+	}
+	reg := projecttest.NewRegistry(t)
+	p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
+	testutil.FailErr(t, "create project", err)
+	trees := sourcecatalog.Process().Trees
+	catRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
+	ext := projectsource.DefaultDeclarationExtractor()
+	scope := sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}
+	scanned := workcount.For("catalog_declaration_files_scanned")
+	parked := workcount.For("broker_yield_waited")
+	finished := func() bool {
+		res, wErr := trees.EnumerateDeclarations(t.Context(), sourcecatalog.DeclarationQuery{ProjectID: p.ID, Root: catRoot, Scope: scope, Extractor: ext, WarmOnly: true})
+		testutil.FailErr(t, "warm-only query", wErr)
+		return !res.Incomplete
+	}
+
+	held := trees.Foreground()
+	parkedBase := parked.Count(string(backgroundwork.ResourceCPU))
+	trees.WarmDeclarations(t.Context(), p.ID, catRoot, scope, ext)
+	testutil.WaitFor(t, "warm parks or finishes", func() bool {
+		return parked.Count(string(backgroundwork.ResourceCPU)) > parkedBase || finished()
+	})
+	if got := scanned.Count(catRoot.ID); got != 0 {
+		t.Fatalf("warm scanned %d files behind a pending foreground query, want 0", got)
+	}
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := NewSymbolExecutor(reg).Run(cancelled, search.PlanLeg{Symbol: &search.SymbolPlanLeg{
+		Name: "ParkedWarm", Query: search.TextExpr{Text: "ParkedWarm"}, Cap: 20, Budget: search.BudgetComplete,
+		Roots: []search.CodeRoot{{ProjectID: p.ID, RootID: catRoot.ID, Path: catRoot.Path}},
+	}}); err == nil {
+		t.Fatal("cancelled symbol search succeeded, want its context error")
+	}
+	held()
+	testutil.WaitFor(t, "warm finishes once foreground drains", finished)
+	if got := scanned.Count(catRoot.ID); got != files {
+		t.Fatalf("warm scanned %d files, want %d", got, files)
 	}
 }
