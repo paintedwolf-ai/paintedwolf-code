@@ -14,13 +14,14 @@ import (
 
 // A call through a parameter receiver never binds to a same-named
 // declaration. It stays in unresolved_calls under its own spelling as a
-// dynamic receiver, and an incomplete calls read reports how many such
-// sites it left out.
+// dynamic receiver. An incomplete calls read reports how many such sites
+// it left out; an incomplete read of another relation reports none.
 func TestReceiverCallsStayUnresolved(t *testing.T) {
 	sample := grammar.Receivers["python"]
 	registry := managed(t, workspace{sample.Path: sample.Text})
 	const callable = "SELECT lang,support FROM capabilities WHERE relation='unresolved_calls' AND support<>'inapplicable' ORDER BY lang"
 	var langs []string
+	controls := 0
 	for _, line := range strings.Split(strings.TrimSpace(registry.query(t, callable, 0)), "\n") {
 		lang, support, _ := strings.Cut(line, "|")
 		langs = append(langs, lang)
@@ -47,8 +48,16 @@ func TestReceiverCallsStayUnresolved(t *testing.T) {
 			}
 			c := managed(t, files)
 			decoys := fmt.Sprintf("SELECT count(*) FROM definitions WHERE name='%s'", s.Method)
-			if got := c.query(t, decoys, status); got == "0\n" {
+			got, stderr := c.queryStreams(t, decoys, status)
+			if got == "0\n" {
 				t.Fatalf("no confusable declaration of %s", s.Method)
+			}
+			// An incomplete read that never touches calls names no call sites.
+			if status == 3 {
+				controls++
+				if strings.Contains(stderr, "unresolved_calls=") {
+					t.Fatalf("definitions read counts unresolved calls: %q", stderr)
+				}
 			}
 			site := fmt.Sprintf("SELECT u.spelling,u.reason,u.bounded FROM unresolved_calls u JOIN nodes n ON n.id=u.site_id WHERE n.start_byte<=%d AND n.end_byte>=%d", start+member+len(s.Method), start+member)
 			fields := strings.Split(strings.TrimSpace(c.query(t, site, status)), "|")
@@ -64,6 +73,9 @@ func TestReceiverCallsStayUnresolved(t *testing.T) {
 				t.Fatalf("incomplete calls read does not count %s unresolved sites: %q", sites, stderr)
 			}
 		})
+	}
+	if controls == 0 {
+		t.Error("no grammar has an incomplete read outside calls")
 	}
 	for lang := range grammar.Receivers {
 		if !slices.Contains(langs, lang) {

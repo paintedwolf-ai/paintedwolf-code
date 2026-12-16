@@ -3,6 +3,7 @@ package shell
 
 import (
 	"context"
+	"fmt"
 	"io"
 
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
@@ -59,8 +60,8 @@ type Result struct {
 	Status             int
 	IncompleteEvidence bool
 	OutputTruncated    bool
-	// UnresolvedCalls counts call sites that incomplete statements omitted
-	// from calls because no unique callee was proven. They are listed in
+	// UnresolvedCalls counts call sites that incomplete reads of calls
+	// omitted because no unique callee was proven. They are listed in
 	// unresolved_calls.
 	UnresolvedCalls int64
 	Commits         []Commit
@@ -106,4 +107,13 @@ type Write struct {
 type Previews interface {
 	Enqueue(context.Context, relation.Intent) error
 	Catalog(ctx context.Context, rootID string) (map[string][][]any, error)
+}
+
+// UnresolvedNote is the diagnostic suffix naming unresolved_calls. It is
+// empty unless an incomplete read of calls omitted sites.
+func UnresolvedNote(n int64) string {
+	if n <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" unresolved_calls=%d", n)
 }

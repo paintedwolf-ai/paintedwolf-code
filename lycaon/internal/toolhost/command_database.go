@@ -170,7 +170,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				}
 				if result.Partial() {
 					// Do not relay diagnostic text from saved or revoked inputs.
-					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t unresolved_calls=%d\n", result.IncompleteEvidence, result.OutputTruncated, result.UnresolvedCalls)
+					_, err = fmt.Fprintf(streams.Error, "sqlite3: status=3 incomplete_evidence=%t truncated_output=%t%s\n", result.IncompleteEvidence, result.OutputTruncated, shell.UnresolvedNote(result.UnresolvedCalls))
 				}
 				return outcome, err
 			}}, nil

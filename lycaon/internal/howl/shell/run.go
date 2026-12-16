@@ -160,11 +160,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		s.store.retainViews()
 		if reason := s.result.recordSources(deps); reason != "" {
 			s.result.UnresolvedCalls += s.unresolved
-			if s.unresolved > 0 {
-				fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: incomplete evidence: %.120s unresolved_calls=%d\n", s.statements, reason, s.unresolved)
-			} else {
-				fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: incomplete evidence: %.120s\n", s.statements, reason)
-			}
+			fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: incomplete evidence: %.120s%s\n", s.statements, reason, UnresolvedNote(s.unresolved))
 		}
 		return nil
 	})
