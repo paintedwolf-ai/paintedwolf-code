@@ -245,16 +245,14 @@ func newCandidatePairedRecorderWithGuard(
 }
 
 // ObserveCompactionWindow records the compaction window the host resolved for
-// the cell's session.
+// the cell's session at one boot; captures list one window per boot.
 func (rec *candidatePairedRecorder) ObserveCompactionWindow(window int) {
 	if rec == nil || !rec.enabled {
 		return
 	}
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
-	if !slices.Contains(rec.compactionWindows, window) {
-		rec.compactionWindows = append(rec.compactionWindows, window)
-	}
+	rec.compactionWindows = append(rec.compactionWindows, window)
 }
 
 func (rec *candidatePairedRecorder) BeginBoot1() {
