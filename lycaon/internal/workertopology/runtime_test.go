@@ -42,9 +42,10 @@ func TestRuntimeBatchDispatchReloadAndAbort(t *testing.T) {
 	insertWorkflowRun(t, sqlDB, runID, sessionID)
 
 	records := workerrecords.New(sqlDB)
-	queue := worker.NewSQLServices(sqlDB, 8).Queue
+	services := worker.NewSQLServices(sqlDB, 8)
+	queue, tasks := services.Queue, services.Tasks
 	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
-	rt := workertopology.New(records, queue)
+	rt := workertopology.New(records, queue, tasks)
 	ctx := t.Context()
 
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
@@ -73,7 +74,7 @@ func TestRuntimeBatchDispatchReloadAndAbort(t *testing.T) {
 	updated.Prompt = "Scan paths thoroughly"
 	testutil.FailErr(t, "UpdateUnit", rt.UpdateUnit(ctx, batch.ID, updated))
 
-	settledRead, err := workertopologytest.DispatchAndSettle(ctx, rt, queue, batch.ID, units[0].ID, api.WorkerResult{
+	settledRead, err := workertopologytest.DispatchAndSettle(ctx, rt, queue, tasks, batch.ID, units[0].ID, api.WorkerResult{
 		Status:  "complete",
 		Summary: "Scanned target tree.",
 	})
@@ -94,7 +95,7 @@ func TestRuntimeBatchDispatchReloadAndAbort(t *testing.T) {
 		t.Fatalf("WorkflowWorkStatuses = %+v", statuses)
 	}
 
-	cold := workertopology.New(records, queue)
+	cold := workertopology.New(records, queue, tasks)
 	reloadedID, ok, err := cold.BatchByWorkflowRun(ctx, runID)
 	testutil.FailErr(t, "cold BatchByWorkflowRun", err)
 	if !ok || reloadedID == "" {
@@ -120,8 +121,9 @@ func TestRuntimeDispatchAndSettleFailedStage(t *testing.T) {
 	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
 
 	records := workerrecords.New(sqlDB)
-	queue := worker.NewSQLServices(sqlDB, 4).Queue
-	rt := workertopology.New(records, queue)
+	services := worker.NewSQLServices(sqlDB, 4)
+	queue, tasks := services.Queue, services.Tasks
+	rt := workertopology.New(records, queue, tasks)
 	ctx := t.Context()
 
 	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
@@ -132,7 +134,7 @@ func TestRuntimeDispatchAndSettleFailedStage(t *testing.T) {
 	})
 	testutil.FailErr(t, "CreateBatch", err)
 
-	failedUnit, err := workertopologytest.DispatchAndSettle(ctx, rt, queue, batch.ID, units[0].ID, api.WorkerResult{
+	failedUnit, err := workertopologytest.DispatchAndSettle(ctx, rt, queue, tasks, batch.ID, units[0].ID, api.WorkerResult{
 		Status:  "failed",
 		Summary: "Probe failed",
 	})

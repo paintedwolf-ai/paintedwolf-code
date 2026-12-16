@@ -60,7 +60,7 @@ type ScanComparer interface {
 
 // SnapshotBuilder assembles BoardSnapshot DTOs from worker and repository state.
 type SnapshotBuilder struct {
-	Workers            worker.WorkerQueue
+	Tasks              worker.WorkerTasks
 	Touches            WorkerTouchEnricher
 	ActiveReservations ActiveReservationLister
 	Workflow           *WorkflowRunSource
@@ -97,9 +97,9 @@ func (b *SnapshotBuilder) Build(ctx context.Context, projectID, workspacePath, s
 	sessionID = strings.TrimSpace(sessionID)
 
 	var tasks []api.WorkerTask
-	if b.Workers != nil && sessionID != "" {
+	if b.Tasks != nil && sessionID != "" {
 		var err error
-		tasks, err = b.Workers.ListBySession(ctx, projectID, sessionID)
+		tasks, err = b.Tasks.ListBySession(ctx, projectID, sessionID)
 		if err != nil {
 			return nil, err
 		}

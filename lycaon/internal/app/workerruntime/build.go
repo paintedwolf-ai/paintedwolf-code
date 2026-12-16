@@ -71,6 +71,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 
 	r.Cancel = &worker.CancelService{
 		Queue:         r.Queue,
+		Tasks:         r.Tasks,
 		Graceful:      deps.Sessions.Manager.Workers.Cancel,
 		Cancellations: deps.Sessions.Manager.Workers.Cancellations,
 		Events:        deps.Sessions.Manager.Coordinator.Workers,
@@ -83,6 +84,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	}
 	deps.Workflows.Manager.Controls.Cleanup.Workers = &worker.RunStopService{
 		Queue:         r.Queue,
+		Tasks:         r.Tasks,
 		Holds:         deps.Sessions.Manager.Workers.Cards,
 		Cancellations: deps.Sessions.Manager.Workers.Cancellations,
 		Reports:       r.Cancel.Reports,
@@ -113,7 +115,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 		HeadSHA:       deps.Git,
 		GitDiff:       workerplan.NewGitDiffAdapter(deps.Git),
 		SourceRuns:    deps.Sessions.Manager.Verification,
-		Jobs:          r.Queue,
+		Jobs:          r.Tasks,
 		Security:      deps.Scanning.Closeout,
 		HostDataDir: func(_ context.Context, projectID string) (string, error) {
 			return project.EnsureHostDataDir(deps.Storage.Directory, projectID)

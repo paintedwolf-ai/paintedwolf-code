@@ -123,6 +123,7 @@ type Deps struct {
 	Pricing        *settings.PricingHost
 	AgentPresence  *agentpresence.Tracker
 	Workers        worker.WorkerQueue
+	Tasks          worker.WorkerTasks
 	WorkerCancel   *worker.CancelService
 	Board          *board.SnapshotBuilder
 	WebResearch    webresearch.Runtime
@@ -302,18 +303,21 @@ func fillHost(t *testing.T, d *Deps) {
 
 func fillWorkers(t *testing.T, d *Deps) {
 	t.Helper()
-	if d.Workers == nil {
-		queue := worker.NewSQLServices(d.Database, 2).Queue
-		d.Workers, d.Branches = queue, queue.Branches
+	switch {
+	case d.Workers == nil && d.Tasks == nil:
+		services := worker.NewSQLServices(d.Database, 2)
+		d.Workers, d.Tasks, d.Branches = services.Queue, services.Tasks, services.Queue.Branches
+	case d.Tasks == nil:
+		t.Fatal("apitestdeps: a supplied worker queue needs its task reads")
 	}
 	if queue, ok := d.Workers.(*worker.SQLQueue); ok && d.Branches == nil {
 		d.Branches = queue.Branches
 	}
 	if d.WorkerCancel == nil {
-		d.WorkerCancel = &worker.CancelService{Queue: d.Workers, Events: d.Sessions.Coordinator.Workers, Graceful: d.Sessions.Workers.Cancel, Cancellations: d.Sessions.Workers.Cancellations}
+		d.WorkerCancel = &worker.CancelService{Queue: d.Workers, Tasks: d.Tasks, Events: d.Sessions.Coordinator.Workers, Graceful: d.Sessions.Workers.Cancel, Cancellations: d.Sessions.Workers.Cancellations}
 	}
 	if d.Board == nil {
-		d.Board = &board.SnapshotBuilder{Workers: d.Workers}
+		d.Board = &board.SnapshotBuilder{Tasks: d.Tasks}
 	}
 	if d.Board.Git == nil {
 		d.Board.Git = git.NewManager()
@@ -334,7 +338,7 @@ func fillHarness(t *testing.T, d *Deps) {
 		return
 	}
 	if d.HarnessWorkers == nil {
-		scripted, err := harnessfixture.NewWorkers(t.TempDir(), d.Store, d.Workers, d.Branches, d.Sessions.Workers.Harness.Verify,
+		scripted, err := harnessfixture.NewWorkers(t.TempDir(), d.Store, d.Workers, d.Tasks, d.Branches, d.Sessions.Workers.Harness.Verify,
 			d.Sessions.Workers.Harness.Read, sessiondecisions.NewSQL(d.Database), refusingExecutor{})
 		testutil.FailErr(t, "scripted workers", err)
 		d.HarnessWorkers = scripted

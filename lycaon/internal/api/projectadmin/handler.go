@@ -49,7 +49,7 @@ type Deps struct {
 	Settings       *settings.Service
 	// WorkerBranchRoot holds host-only worker storage.
 	WorkerBranchRoot string
-	Workers          worker.WorkerQueue
+	Tasks            worker.WorkerTasks
 	Sources          *sourceapi.Handler
 	Git              *gitadmin.Handler
 }
@@ -134,7 +134,7 @@ type Sandboxes struct {
 	Board            *board.SnapshotBuilder
 	Sessions         *session.Host
 	WorkerBranchRoot string
-	Workers          worker.WorkerQueue
+	Tasks            worker.WorkerTasks
 	SettleWorker     workspace.SandboxSettler
 	// LaneRoots lists every open worker's current lane, which reconciliation keeps.
 	LaneRoots               func(context.Context) ([]string, error)
@@ -191,7 +191,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, deps Deps) Ha
 	h.Promotion = &Promotion{Git: deps.Git, MutationGate: deps.MutationGate, Registry: deps.Registry, Sessions: deps.Sessions, responses: responses, sourceViews: deps.Sources.Views}
 	h.Removal = &Removal{background: background, DataDir: deps.DataDir, Database: deps.Database, Extensions: deps.Extensions.Mutations, ManagedSecrets: deps.ManagedSecrets, MutationGate: deps.MutationGate, Registry: deps.Registry, Sessions: deps.Sessions, Settings: deps.Settings, responses: responses, sourceViews: deps.Sources.Views, sourceWatch: deps.Sources.Watch}
 	h.Roots = &Roots{DataDir: deps.DataDir, Git: deps.Git, MutationGate: deps.MutationGate, ProjectRules: deps.ProjectRules, Registry: deps.Registry, ScanCadence: deps.ScanCadence, Sessions: deps.Sessions, Settings: deps.Settings, RewindStore: deps.Store.Rewind, background: background, responses: responses, sourceEditor: deps.Sources.Editor, sourceViews: deps.Sources.Views, sourceWatch: deps.Sources.Watch, sourceWorkspace: deps.Sources.Workspace}
-	h.Sandboxes = &Sandboxes{Board: deps.Board, Sessions: deps.Sessions, WorkerBranchRoot: deps.WorkerBranchRoot, Workers: deps.Workers, background: background}
+	h.Sandboxes = &Sandboxes{Board: deps.Board, Sessions: deps.Sessions, WorkerBranchRoot: deps.WorkerBranchRoot, Tasks: deps.Tasks, background: background}
 	h.Secrets = &Secrets{ManagedSecrets: deps.ManagedSecrets, Reveals: deps.ManagedSecrets.Reveals, MutationGate: deps.MutationGate, Registry: deps.Registry, SecretIgnores: deps.SecretIgnores, responses: responses}
 	inventory := projectcontrib.NewInventory()
 	background.GoService(context.Background(), func(ctx context.Context) {

@@ -168,7 +168,7 @@ func (r *programRun) observeContentFlow(ctx context.Context, tracker *opProvenan
 	if len(flow.Files) == 0 {
 		return
 	}
-	urls, err := r.lookupCustodyURLs(ctx, []string{source})
+	urls, err := r.lookupCustodyURLs(context.WithoutCancel(ctx), []string{source})
 	if err != nil {
 		r.recordCustodyError(err)
 		return
@@ -267,10 +267,11 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 	}
 
 	// Content read from custody files or by an external process from the
-	// network reaches whichever streams the op wrote.
+	// network reaches whichever streams the op wrote. The op's reads already
+	// happened, so their custody settles even after a stop canceled the op.
 	var streamURLs []string
 	if len(readPaths) > 0 {
-		urls, err := r.lookupCustodyURLs(ctx, readPaths)
+		urls, err := r.lookupCustodyURLs(context.WithoutCancel(ctx), readPaths)
 		if err != nil {
 			r.recordCustodyError(err)
 			return

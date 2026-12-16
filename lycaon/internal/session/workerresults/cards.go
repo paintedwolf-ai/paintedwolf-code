@@ -33,7 +33,11 @@ type Cards struct {
 	messages   MessageReader
 	transcript TranscriptWriter
 	queue      TaskLookup
-	names      workercompletion.WorkerNames
+	// investigationTasks and investigations verify and apply reviewed
+	// investigation transfers.
+	investigationTasks InvestigationTasks
+	investigations     InvestigationAssignments
+	names              workercompletion.WorkerNames
 }
 
 // SetWorkerNames names the worker a held job's round belongs to.

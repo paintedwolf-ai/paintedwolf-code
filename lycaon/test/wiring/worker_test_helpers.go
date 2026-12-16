@@ -81,7 +81,7 @@ func PromotePendingWriteOverlays(ctx context.Context, h *Harness, projectID, par
 	if h == nil || h.Workers.Queue == nil || h.Sessions.Manager == nil || strings.TrimSpace(parentSessionID) == "" {
 		return nil
 	}
-	jobs, err := h.Workers.Queue.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
+	jobs, err := h.Workers.Tasks.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
 	if err != nil {
 		return err
 	}
@@ -191,7 +191,7 @@ func executeWorkerWithinDrain(
 	case <-ctx.Done():
 		// The harness deadline explicitly cancels checkpoint waits.
 		lookupCtx, cancelLookup := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		current, ok := h.Workers.Queue.Lookup(lookupCtx, task.ID)
+		current, ok := h.Workers.Tasks.Lookup(lookupCtx, task.ID)
 		cancelLookup()
 		if ok && current != nil && current.ChildSessionID != "" {
 			h.Sessions.Manager.Runner.Execution.Cancel(current.ChildSessionID)
@@ -204,11 +204,11 @@ func executeWorkerWithinDrain(
 }
 
 func workerQueueQuiescent(ctx context.Context, h *Harness, projectID string) bool {
-	running, err := h.Workers.Queue.List(ctx, projectID, api.WorkerStatusRunning)
+	running, err := h.Workers.Tasks.List(ctx, projectID, api.WorkerStatusRunning)
 	if err != nil || len(running) > 0 {
 		return false
 	}
-	pending, err := h.Workers.Queue.List(ctx, projectID, api.WorkerStatusPending)
+	pending, err := h.Workers.Tasks.List(ctx, projectID, api.WorkerStatusPending)
 	if err != nil {
 		return false
 	}
@@ -216,7 +216,7 @@ func workerQueueQuiescent(ctx context.Context, h *Harness, projectID string) boo
 		if len(job.AfterWorkers) == 0 || h.Workers.Records == nil {
 			return false
 		}
-		waiting, wErr := workerops.PrerequisitePending(ctx, h.Workers.Records.LatestRoundJob, h.Workers.Queue.Get, job)
+		waiting, wErr := workerops.PrerequisitePending(ctx, h.Workers.Records.LatestRoundJob, h.Workers.Tasks.Get, job)
 		if wErr != nil || !waiting {
 			return false
 		}
@@ -236,7 +236,7 @@ func workerCycleQuiescent(
 		return true
 	}
 	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(
-		ctx, h.Workers.Queue, projectID, parentSessionID, "",
+		ctx, h.Workers.Tasks, projectID, parentSessionID, "",
 	)
 	return err == nil && idle
 }
@@ -245,7 +245,7 @@ func workerCycleQuiescent(
 // wait for an outcome that needs the job stops on the job's own failure.
 func FailOnEndedWorker(t testing.TB, h *Harness, ctx context.Context, projectID string) {
 	t.Helper()
-	ended, err := h.Workers.Queue.List(ctx, projectID, api.WorkerStatusFailed, api.WorkerStatusCanceled)
+	ended, err := h.Workers.Tasks.List(ctx, projectID, api.WorkerStatusFailed, api.WorkerStatusCanceled)
 	testutil.FailErr(t, "list ended worker jobs", err)
 	for _, task := range ended {
 		t.Fatalf("worker job %s (%s) ended %s: %s", task.ID, task.AgentType, task.Status, task.Error)

@@ -1,6 +1,228 @@
 {
   "commands": [
     {
+      "name": "sqlite3",
+      "aliases": [],
+      "family": "query",
+      "owner": "filesystem",
+      "operands_end_options": true,
+      "argv": "sqlite3 [-batch] [-bail] [-readonly] [-header|-noheader] [-list|-csv|-json|-line|-column] [-separator TEXT] [-nullvalue TEXT] [--] DATABASE [SQL ...]",
+      "forms": [
+        {
+          "spellings": [
+            "-batch",
+            "--batch"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "sqlite3-option-batch",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-bail",
+            "--bail"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "sqlite3-option-bail",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-readonly",
+            "--readonly"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "sqlite3-option-readonly",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-header",
+            "--header"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "sqlite3-option-header",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-noheader",
+            "--noheader"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "sqlite3-option-noheader",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-list",
+            "--list"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "sqlite3-option-list",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-csv",
+            "--csv"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "sqlite3-option-csv",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-json",
+            "--json"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "sqlite3-option-json",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-line",
+            "--line"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "sqlite3-option-line",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-column",
+            "--column"
+          ],
+          "arity": 0,
+          "value_role": "boolean",
+          "fixture_id": "sqlite3-option-column",
+          "consumption": "fixed",
+          "sample_values": []
+        },
+        {
+          "spellings": [
+            "-separator",
+            "--separator"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "sqlite3-option-separator",
+          "consumption": "fixed",
+          "sample_values": [
+            ":"
+          ]
+        },
+        {
+          "spellings": [
+            "-nullvalue",
+            "--nullvalue"
+          ],
+          "arity": 1,
+          "value_role": "text",
+          "fixture_id": "sqlite3-option-nullvalue",
+          "consumption": "fixed",
+          "sample_values": [
+            ":"
+          ]
+        }
+      ],
+      "operands": "Only managed database operands select this command. Other databases use device SQLite.",
+      "encoding": "UTF-8 stream input and output",
+      "statuses": {
+        "0": "complete",
+        "1": "SQL error",
+        "2": "usage",
+        "3": "incomplete evidence or output"
+      },
+      "effects": [
+        {
+          "requires": [
+            "read"
+          ],
+          "mode": "query"
+        },
+        {
+          "requires": [
+            "read",
+            "write",
+            "review",
+            "recovery"
+          ],
+          "mode": "session"
+        }
+      ],
+      "platform_capabilities": [
+        "macos",
+        "linux",
+        "windows-contract-pending-native-qualification"
+      ],
+      "limits": [
+        "argv_bytes",
+        "argument_bytes",
+        "stream_bytes",
+        "statement_visits",
+        "child_executions"
+      ],
+      "example": {
+        "program": "sqlite3 \"$db/Example.db\" \"select 1\"",
+        "stdout": "1\n",
+        "status": 0,
+        "kind": "documented-output-example; setup defines managed Example root"
+      },
+      "notes": "Only the managed root registry can supply a native database lease. Unsupported managed forms refuse.",
+      "reuse": {
+        "implementation": "lycaon/internal/toolhost/command_database.go",
+        "tests": [
+          "lycaon/internal/toolhost/command_database_test.go"
+        ],
+        "extension": "Uses the caller-scoped source inventory and SQLite owner.",
+        "evidence_kind": "native dispatch"
+      },
+      "unsupported": {
+        "code": "COMMAND_OPTION_UNSUPPORTED",
+        "fallback": false,
+        "kind": "option-fragment",
+        "words": [
+          "--unsupported-option"
+        ]
+      },
+      "fixture_ids": [
+        "sqlite3-operands-valid",
+        "sqlite3-rejection",
+        "sqlite3-option-batch",
+        "sqlite3-option-bail",
+        "sqlite3-option-readonly",
+        "sqlite3-option-header",
+        "sqlite3-option-noheader",
+        "sqlite3-option-list",
+        "sqlite3-option-csv",
+        "sqlite3-option-json",
+        "sqlite3-option-line",
+        "sqlite3-option-column",
+        "sqlite3-option-separator",
+        "sqlite3-option-nullvalue"
+      ]
+    },
+    {
       "name": "jq",
       "aliases": [],
       "family": "query",

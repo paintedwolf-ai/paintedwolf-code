@@ -27,12 +27,12 @@ func sourceInvocation() toolcontract.OperationInvocation {
 func TestCapturedSourceUnitUsesExactOwnerBytesAndPreservesIdentity(t *testing.T) {
 	raw := []byte("printf '%s' \"$1\"\n")
 	capture := sourceCaptureFunc(func(ctx context.Context, in toolcontract.OperationInvocation, request SourceCaptureRequest) (CapturedSource, error) {
-		if request.Path != "./script.pw" || request.MaximumBytes != 1<<20 || request.Representation != toolcontract.UTF8SourceBytes || in.Identity.ExecutionID != "execution-2" {
+		if request.Path.Value != "./script.pw" || request.MaximumBytes != 1<<20 || request.Representation != toolcontract.UTF8SourceBytes || in.Identity.ExecutionID != "execution-2" {
 			t.Fatalf("capture changed invocation: %+v %+v", request, in)
 		}
 		return capturedFixture(raw), nil
 	})
-	p, captured, err := LoadSourceUnit(t.Context(), capture, sourceInvocation(), "./script.pw", fixtureScratch(t))
+	p, captured, err := LoadSourceUnit(t.Context(), capture, sourceInvocation(), Field{Value: "./script.pw"}, fixtureScratch(t))
 	testutil.FailErr(t, "capture and validate source", err)
 	defer p.Close()
 	want := sha256.Sum256(raw)
@@ -68,7 +68,7 @@ func TestCapturedSourceRejectsIncompleteIdentityAndUnsupportedRepresentation(t *
 			tc.change(&c)
 			p, _, err := LoadSourceUnit(t.Context(), sourceCaptureFunc(func(context.Context, toolcontract.OperationInvocation, SourceCaptureRequest) (CapturedSource, error) {
 				return c, nil
-			}), sourceInvocation(), "script.pw", fixtureScratch(t))
+			}), sourceInvocation(), Field{Value: "script.pw"}, fixtureScratch(t))
 			if p != nil || err == nil {
 				t.Fatalf("accepted invalid source pin: %+v", c.Pin)
 			}
@@ -91,7 +91,7 @@ func TestSourceCaptureRefusalAndSyntaxFailureNeverReturnPartialPlan(t *testing.T
 	}), sourceCaptureFunc(func(context.Context, toolcontract.OperationInvocation, SourceCaptureRequest) (CapturedSource, error) {
 		return capturedFixture([]byte("printf changed > ./child; if")), nil
 	})} {
-		p, _, err := LoadSourceUnit(t.Context(), capture, sourceInvocation(), "script.pw", fixtureScratch(t))
+		p, _, err := LoadSourceUnit(t.Context(), capture, sourceInvocation(), Field{Value: "script.pw"}, fixtureScratch(t))
 		if p != nil || err == nil {
 			t.Fatalf("partial source admitted: %#v %v", p, err)
 		}
@@ -139,7 +139,7 @@ func TestSourceCaptureRequiresWorkingAndBufferAdmissionBeforeCapture(t *testing.
 				calls++
 				return capturedFixture([]byte(":")), nil
 			})
-			parsed, captured, err := LoadSourceUnit(t.Context(), capture, sourceInvocation(), "script.pw", admission)
+			parsed, captured, err := LoadSourceUnit(t.Context(), capture, sourceInvocation(), Field{Value: "script.pw"}, admission)
 			if parsed != nil || len(captured.Bytes) != 0 || err == nil || calls != 0 {
 				t.Fatalf("capture ran without admission: calls=%d parsed=%v err=%v", calls, parsed, err)
 			}
@@ -162,7 +162,7 @@ func TestSourceCaptureBuffersTransferToParsedAndSnapshotState(t *testing.T) {
 		}
 		return capturedFixture([]byte("printf sourced")), nil
 	})
-	parsed, captured, err := LoadSourceUnit(t.Context(), capture, sourceInvocation(), "script.pw", memory)
+	parsed, captured, err := LoadSourceUnit(t.Context(), capture, sourceInvocation(), Field{Value: "script.pw"}, memory)
 	testutil.FailErr(t, "capture source with bounded overlap", err)
 	defer parsed.Close()
 	if usage := memory.InUse(); usage.Working != 16<<20 || usage.State < int64(len(captured.Bytes)) || usage.State >= 2*commandsurface.SyntaxUnitByteLimit(true) {
@@ -195,7 +195,7 @@ func TestSourceCaptureErrorsReleaseCapacityWithoutReturningBytes(t *testing.T) {
 			memory := fixtureScratch(t)
 			parsed, captured, err := LoadSourceUnit(t.Context(), sourceCaptureFunc(func(context.Context, toolcontract.OperationInvocation, SourceCaptureRequest) (CapturedSource, error) {
 				return tc.source, tc.err
-			}), sourceInvocation(), "script.pw", memory)
+			}), sourceInvocation(), Field{Value: "script.pw"}, memory)
 			if parsed != nil || err == nil || len(captured.Bytes) != 0 {
 				t.Fatalf("error returned live unleased source: %v %+v %v", parsed, captured, err)
 			}

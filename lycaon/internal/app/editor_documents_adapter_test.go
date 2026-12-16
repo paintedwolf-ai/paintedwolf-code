@@ -124,3 +124,56 @@ func TestAgentBasisAdvancesOnlyForTextTheAgentProposed(t *testing.T) {
 		t.Fatalf("the response cannot edit the text it just wrote: %+v", basis)
 	}
 }
+
+// A metadata visitor reserves space for the revision it will open. Compare
+// the counted UTF-8 bytes against the pinned text across growth, shrinkage
+// and an empty but still unsaved document.
+func TestEditorDocumentInventoryMatchesPinnedRevisions(t *testing.T) {
+	adapter, service, p, rootID := newAdapterFixture(t)
+	ctx := t.Context()
+	doc, err := service.Open(ctx, p, "a.txt", rootID, "", "window", nil)
+	testutil.FailErr(t, "open", err)
+	for _, content := range []string{"Δοκιμή 👋\n", "é", ""} {
+		doc, err = service.ReplaceSnapshot(ctx, doc.ID, p.ID, editordoc.SnapshotReplacement{
+			DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision},
+			Content:         content, EOL: "lf",
+		})
+		testutil.FailErr(t, "type", err)
+		var states []tools.EditorDocumentState
+		err = adapter.VisitUnsavedDocuments(ctx, p.ID, p.SourceBranch, rootID, "", true, func(state tools.EditorDocumentState) error {
+			states = append(states, state)
+			return nil
+		})
+		testutil.FailErr(t, "enumerate revisions", err)
+		want := tools.EditorDocumentState{
+			ID: doc.ID, RootID: rootID, Path: doc.Path, Revision: doc.Revision,
+			BaseSHA256: doc.BaseSHA256, Absent: doc.Absent, DraftBytes: int64(len(content)), BaseBytes: int64(len(doc.BaseContent)),
+		}
+		if len(states) != 1 || states[0] != want {
+			t.Fatalf("inventory %+v, want %+v", states, want)
+		}
+		pinned, err := adapter.ReadPinnedDocument(ctx, p.ID, states[0].ID, states[0].Revision)
+		testutil.FailErr(t, "read inventoried revision", err)
+		live, open, err := adapter.OpenDocument(ctx, p.ID, p.SourceBranch, rootID, doc.Path)
+		testutil.FailErr(t, "open same revision", err)
+		if !open {
+			t.Fatal("inventoried document unavailable")
+		}
+		for _, view := range []tools.EditorDocumentText{pinned, live} {
+			if view.Text != content || !view.Dirty || view.ID != want.ID || view.RootID != want.RootID ||
+				view.Path != want.Path || view.Revision != want.Revision || view.BaseSHA256 != want.BaseSHA256 || view.Absent != want.Absent {
+				t.Fatalf("document metadata differs from inventory for revision %d", doc.Revision)
+			}
+		}
+		dirty, err := adapter.DirtyDocuments(ctx, p.ID, p.SourceBranch)
+		testutil.FailErr(t, "list dirty drafts", err)
+		if len(dirty) != 1 || dirty[0] != (tools.EditorDocumentPath{RootID: want.RootID, Path: want.Path, Text: content}) {
+			t.Fatalf("dirty paths disagree with inventory for revision %d", doc.Revision)
+		}
+		err = adapter.VisitAgentPublications(ctx, p.ID, p.SourceBranch, "agent", 1, "call", func(tools.EditorDocumentPublicationCandidate) error {
+			t.Error("human draft offered for automatic publication")
+			return nil
+		})
+		testutil.FailErr(t, "check publication candidates", err)
+	}
+}

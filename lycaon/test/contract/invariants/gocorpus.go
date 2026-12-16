@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"iter"
 	"os"
 	"path"
 	"path/filepath"
@@ -559,6 +560,10 @@ func (f *GoFile) ImportPath(name string) (string, bool) {
 	p, ok := f.imports[name]
 	return p, ok
 }
+
+// ImportedPaths iterates the compact index without reparsing files or exposing
+// its mutable slice. Includes named, dot and side-effect imports.
+func (f *GoFile) ImportedPaths() iter.Seq[string] { return slices.Values(f.allImports) }
 
 // Imports reports whether f imports path under any name, blank included.
 func (f *GoFile) Imports(importPath string) bool {

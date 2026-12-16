@@ -82,20 +82,20 @@ func (e *ErrScanCoordinator) ResolveID(ctx context.Context, path, prefix string)
 
 func (c *ErrScanCoordinator) SnapshotStore() *sourcesnapshot.Store { return nil }
 
-func NewWorkersServer(t *testing.T) *api.Server {
+func NewWorkersServer(t *testing.T) (*api.Server, *worker.SQLQueue) {
 	t.Helper()
 	database := testdbfixture.Open(t, "workers.db")
 	store := store.NewSQL(database)
 	mock := llm.NewMockProvider(TestMockConfig(t))
 	mgr := session.NewHost(store, session.Models{Client: mock, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	workersCfg := worker.DefaultWorkersConfig()
-	queue := workertest.OnDatabase(t, database, workersCfg.Poller.MaxConcurrency)
+	queue, tasks := workertest.OnDatabase(t, database, workersCfg.Poller.MaxConcurrency)
 	queue.SetWorkersConfig(workersCfg)
 	reg := project.NewSQLRegistry(database)
-	snap := &board.SnapshotBuilder{Workers: queue, Repo: repotest.NewProvider(t)}
+	snap := &board.SnapshotBuilder{Tasks: tasks, Repo: repotest.NewProvider(t)}
 	return api.NewServer(RequiredTestDeps(t, api.Dependencies{Core: api.CoreDependencies{
 		Database: database, Store: store, Projects: reg, Sessions: mgr}, Workflow: api.WorkflowDependencies{
-		Workers: queue, Board: snap}}), nil, api.TestAPIToken)
+		Workers: queue, Tasks: tasks, Board: snap}}), nil, api.TestAPIToken), queue
 }
 
 func WithErrScanCoordinator(d *api.Dependencies) {
