@@ -375,7 +375,9 @@ func spillHintVars(
 	if view != nil && view.OutputPath != "" {
 		vars["output_path"] = view.OutputPath
 		vars["shell_output_path"] = toolreach.QuotePath(view.OutputPath, nil)
-		vars["python_output_path"] = `os.path.join(os.environ["output"], "` + view.RelPath + `")`
+		if python, ok := toolreach.PythonPath(view.OutputPath); ok {
+			vars["python_output_path"] = python
+		}
 		vars["output_representation"] = view.Representation
 		vars["output_complete"] = view.Complete
 		vars["retained_bytes"] = view.RetainedBytes

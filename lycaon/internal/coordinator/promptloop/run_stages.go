@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -312,8 +313,14 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 		}
 		settleRetained := l.Closeout.keepRetainedForObservers(ctx, sessionID, st, completion.ToolCalls)
 		if st != nil && st.turnID != "" && st.attemptID != "" && l.Projection.Deps.CheckpointTurn != nil {
-			checkpoint := fmt.Sprintf(`{"model_output_id":%q,"assistant_message_id":%q}`, st.output.id, assistantMsg.ID)
-			if err := l.Projection.Deps.CheckpointTurn(ctx, st.turnID, st.attemptID, store.TurnPhaseTools, checkpoint); err != nil {
+			checkpoint, err := json.Marshal(struct {
+				OutputID           string `json:"model_output_id"`
+				AssistantMessageID string `json:"assistant_message_id"`
+			}{st.output.id, assistantMsg.ID})
+			if err != nil {
+				return out, err
+			}
+			if err := l.Projection.Deps.CheckpointTurn(ctx, st.turnID, st.attemptID, store.TurnPhaseTools, string(checkpoint)); err != nil {
 				return out, err
 			}
 		}

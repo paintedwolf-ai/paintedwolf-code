@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -70,6 +71,15 @@ func publishA6TestView(t *testing.T, f *programtest.Fixture, dataDir, occurrence
 	})
 	testutil.FailErr(t, "publish view", err)
 	return view, filepath.Join(f.OutputDir, filepath.FromSlash(view.RelPath))
+}
+
+func pythonViewPath(t *testing.T, view outputviews.View) string {
+	t.Helper()
+	path, ok := toolreach.PythonPath(view.OutputPath)
+	if !ok {
+		t.Fatalf("output view %q has no Python path", view.OutputPath)
+	}
+	return path
 }
 
 func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
@@ -206,7 +216,7 @@ func TestOutputViewsA6ActualPythonGuestBothCallersAfterRestart(t *testing.T) {
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
 	}
-	pyCode := `import json, os; d = json.load(open(os.path.join(os.environ["output"], "` + view.RelPath + `"))); print(d["status"], d["count"])`
+	pyCode := `import json, os; d = json.load(open(` + pythonViewPath(t, view) + `)); print(d["status"], d["count"])`
 	rawPy, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": pyCode}, runner.Run)
 	testutil.FailErr(t, "run direct Portable Python guest on repaired view", err)
 	var pyOut portablepython.ToolResponse
@@ -222,7 +232,7 @@ func TestOutputViewsA6ActualPythonGuestBothCallersAfterRestart(t *testing.T) {
 
 def test_read_repaired_output_view():
     open("pytest_executed.flag", "w").write("ran")
-    path = os.path.join(os.environ["output"], "` + view.RelPath + `")
+    path = ` + pythonViewPath(t, view) + `
     data = json.load(open(path))
     assert data["status"] == "recovered-python-a6"
     assert data["count"] == 42
@@ -486,7 +496,7 @@ func TestOutputViewsA6SameSessionOutputAuthorityRemoval(t *testing.T) {
 		t.Fatalf("native ResolveRead with output authority failed: %v", err)
 	}
 	okCode := `import json, os
-d = json.load(open(os.path.join(os.environ["output"], "` + view.RelPath + `")))
+d = json.load(open(` + pythonViewPath(t, view) + `))
 print("out=" + d["status"])
 print("scratch=" + open(os.path.join(os.environ["scratch"], "note.txt")).read().strip())`
 	f.Context = func(_ string, tc *tools.ToolContext) {
