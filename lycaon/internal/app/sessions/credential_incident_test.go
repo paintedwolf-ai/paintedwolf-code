@@ -493,12 +493,12 @@ func TestCredentialTwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	}
 	for _, want := range []credentialProducerReason{
 		reasonColdAdmit,
-		credentialProducerReason(repochange.CauseOpeningBind),
-		credentialProducerReason(repochange.CauseCoverageResync),
-		credentialProducerReason(repochange.CauseMutationResync),
-		credentialProducerReason(repochange.CauseWatcherOverflow),
+		reasonOpeningBind,
+		reasonCoverageResync,
+		reasonMutationResync,
+		reasonWatcherOverflow,
 		reasonEpochGap,
-		credentialProducerReason(repochange.CauseMixed),
+		reasonMixed,
 	} {
 		if !reasons[want] {
 			t.Fatalf("missing expected producer_reason %q in recorded reasons: %v", want, reasons)

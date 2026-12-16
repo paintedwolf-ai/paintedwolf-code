@@ -25,7 +25,6 @@ const (
 )
 
 // credentialProducerReason names what produced the work a step reconciles.
-// Repository producer causes pass through unchanged.
 type credentialProducerReason string
 
 const (
@@ -45,7 +44,50 @@ const (
 	reasonResync          credentialProducerReason = "resync"
 	reasonPendingOverflow credentialProducerReason = "pending_overflow"
 	reasonUnknown         credentialProducerReason = "unknown"
+	// Reasons named by the repository producer cause.
+	reasonOpeningBind      credentialProducerReason = "opening_bind"
+	reasonCoverageResync   credentialProducerReason = "coverage_resync"
+	reasonMutationResync   credentialProducerReason = "mutation_resync"
+	reasonWatcherOverflow  credentialProducerReason = "watcher_overflow"
+	reasonWatcherDrop      credentialProducerReason = "watcher_drop"
+	reasonWatcherResync    credentialProducerReason = "watcher_resync"
+	reasonDebounceCollapse credentialProducerReason = "debounce_collapse"
+	reasonMixed            credentialProducerReason = "mixed"
 )
+
+// producerReasonFromCause names the repository producer cause in this
+// package's vocabulary.
+func producerReasonFromCause(cause repochange.ProducerCause) credentialProducerReason {
+	switch cause {
+	case repochange.CauseOpeningBind:
+		return reasonOpeningBind
+	case repochange.CauseCoverageResync:
+		return reasonCoverageResync
+	case repochange.CauseMutationResync:
+		return reasonMutationResync
+	case repochange.CauseWatcherOverflow:
+		return reasonWatcherOverflow
+	case repochange.CauseWatcherDrop:
+		return reasonWatcherDrop
+	case repochange.CauseWatcherResync:
+		return reasonWatcherResync
+	case repochange.CauseDebounceCollapse:
+		return reasonDebounceCollapse
+	case repochange.CauseWatcherEvent:
+		return reasonWatcherEvent
+	case repochange.CauseMutationEvent:
+		return reasonMutationEvent
+	case repochange.CauseGitHostEvent:
+		return reasonGitHostEvent
+	case repochange.CauseTTLEvent:
+		return reasonTTLEvent
+	case repochange.CauseMixed:
+		return reasonMixed
+	case repochange.CauseUnknown:
+		return reasonUnknown
+	}
+	return reasonUnknown
+}
 
 // credentialStepCause names why a step's scope was chosen.
 type credentialStepCause string
@@ -230,13 +272,13 @@ func producerReasonForEvent(ev repochange.Event) credentialProducerReason {
 // worktreeProducerReason classifies the producer of a worktree change.
 func worktreeProducerReason(ev repochange.Event) credentialProducerReason {
 	if ev.DebounceCollapsed {
-		return credentialProducerReason(repochange.CauseDebounceCollapse)
+		return reasonDebounceCollapse
 	}
 	if ev.ProducerCause != "" && ev.ProducerCause != repochange.CauseUnknown {
-		return credentialProducerReason(ev.ProducerCause)
+		return producerReasonFromCause(ev.ProducerCause)
 	}
 	if ev.Opening.Epoch.Value != 0 {
-		return credentialProducerReason(repochange.CauseOpeningBind)
+		return reasonOpeningBind
 	}
 	hasResync := false
 	for _, ch := range ev.Changes {
@@ -248,12 +290,12 @@ func worktreeProducerReason(ev repochange.Event) credentialProducerReason {
 	switch ev.Source {
 	case repochange.SourceWatcher:
 		if hasResync {
-			return credentialProducerReason(repochange.CauseWatcherResync)
+			return reasonWatcherResync
 		}
 		return reasonWatcherEvent
 	case repochange.SourceMutation:
 		if hasResync {
-			return credentialProducerReason(repochange.CauseMutationResync)
+			return reasonMutationResync
 		}
 		return reasonMutationEvent
 	case repochange.SourceGitHost:

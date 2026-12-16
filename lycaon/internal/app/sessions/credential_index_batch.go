@@ -392,7 +392,7 @@ func classifyContiguousEventLocked(
 		return frozenFull, causeFullRequested, reason, 0
 	case repochange.WorktreeChanged:
 		if ev.DebounceCollapsed {
-			return frozenFull, causeResync, credentialProducerReason(repochange.CauseDebounceCollapse), 0
+			return frozenFull, causeResync, reasonDebounceCollapse, 0
 		}
 		if hasResyncChange(ev) {
 			if !isCredStream {

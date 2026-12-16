@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/observability"
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,17 +56,17 @@ func stepReasonForActivity(step credentialStep) api.CredentialIndexingStepReason
 func (r credentialProducerReason) repairsCoverage() bool {
 	switch r {
 	case reasonCoverageExpired, reasonEpochGap, reasonResync,
-		credentialProducerReason(repochange.CauseWatcherResync), credentialProducerReason(repochange.CauseDebounceCollapse):
+		reasonWatcherResync, reasonDebounceCollapse:
 		return true
 	case reasonNone, reasonColdAdmit, reasonFullRequested, reasonEpochMismatch, reasonWatcherEvent, reasonMutationEvent,
 		reasonGitHostEvent, reasonTTLEvent, reasonIndexOnly, reasonHeadMoved, reasonPublicationWait, reasonPendingOverflow,
-		reasonUnknown, credentialProducerReason(repochange.CauseOpeningBind),
-		credentialProducerReason(repochange.CauseCoverageResync), credentialProducerReason(repochange.CauseMutationResync),
-		credentialProducerReason(repochange.CauseWatcherOverflow), credentialProducerReason(repochange.CauseWatcherDrop),
-		credentialProducerReason(repochange.CauseMixed):
+		reasonUnknown, reasonOpeningBind,
+		reasonCoverageResync, reasonMutationResync,
+		reasonWatcherOverflow, reasonWatcherDrop,
+		reasonMixed:
 		return false
 	}
-	panic("unclassified credential producer reason " + string(r))
+	return false
 }
 
 // repairsCoverage reports whether the cause is a repair of lost or expired
@@ -80,7 +79,7 @@ func (c credentialStepCause) repairsCoverage() bool {
 		causeWorktreeDelta, causeIndexOnly, causeHeadCovered, causeOpeningSuppressed, causeIrrelevantContent, causePublicationWait:
 		return false
 	}
-	panic("unclassified credential step cause " + string(c))
+	return false
 }
 
 // show opens the lease, or refreshes it when the counts or step changed. The
