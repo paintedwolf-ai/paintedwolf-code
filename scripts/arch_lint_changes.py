@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 
+import analysis_tools
 from artifact_paths import bin_dir
 import change_report
 from change_report import Finding
@@ -34,18 +35,19 @@ TITLE = "arch-lint"
 NOTICE_KINDS = frozenset({"retained-compatibility-fact"})
 
 
-def run(args, cwd=None):
-    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+def run(args, cwd=None, env=None):
+    result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"{' '.join(map(str, args))}: {result.stderr.strip()}")
     return result.stdout
 
 
-def build(root, out_dir):
+def build(root, out_dir, env=None):
     """Build arch-lint from the working tree once; the same binary judges both trees."""
     out_dir.mkdir(parents=True, exist_ok=True)
     binary = out_dir / "arch-lint"
-    run(["go", "build", "-o", str(binary), "./cmd/arch-lint"], cwd=root / "lycaon")
+    go_env = analysis_tools.toolchain_env(root) if env is None else env
+    run(["go", "build", "-o", str(binary), "./cmd/arch-lint"], cwd=root / "lycaon", env=go_env)
     return binary
 
 
@@ -119,13 +121,14 @@ def identity_flags(vet):
     return ["-identity-fields", ",".join(identity["fields"]), "-identity-owner", identity["owner"]]
 
 
-def checks(binary, tree, policy, go=True, den=False, refs=True):
+def checks(binary, tree, policy, go=True, den=False, refs=True, env=None):
     """Every arch-lint check over one tree, as (kind, key) → finding. Without go,
     the Go checks are skipped; without refs, the cross-language references are;
     with den, knip runs over Den."""
     go_dir = tree / "lycaon"
     support = ",".join(policy["test_support"])
     reach = policy["reach"]
+    go_env = analysis_tools.toolchain_env(tree) if go and env is None else env
     go_commands = [
         [binary, "reach", "-dir", go_dir, "-goos", ",".join(target_goos(reach)), "-report", reach["report"],
          "-skip", support, "-schema", go_dir / reach["schema"], "-scope", ",".join(reach.get("scope", [])),
@@ -137,8 +140,12 @@ def checks(binary, tree, policy, go=True, den=False, refs=True):
     with tempfile.NamedTemporaryFile("w", suffix=".index") as index:
         index.write(run(["git", "-C", str(tree), "ls-files", "-s", "-z"]))
         index.flush()
-        commands = (go_commands if go else []) + ([[binary, "refs", "-root", tree, "-index", index.name]] if refs else [])
-        for command in commands:
+        if go:
+            for command in go_commands:
+                for finding in json.loads(run([str(part) for part in command], env=go_env) or "null") or []:
+                    found[(finding["kind"], finding["key"])] = finding
+        if refs:
+            command = [binary, "refs", "-root", tree, "-index", index.name]
             for finding in json.loads(run([str(part) for part in command]) or "null") or []:
                 found[(finding["kind"], finding["key"])] = finding
     if den:
@@ -156,10 +163,10 @@ def comparison_tree(root, base, work):
         run(["git", "-C", str(root), "worktree", "remove", "--force", str(tree)])
 
 
-def base_checks(root, base, binary, policy, work, go=True, den=False, refs=True):
+def base_checks(root, base, binary, policy, work, go=True, den=False, refs=True, env=None):
     """Findings at the change base, judged by the same binary and policy in a private worktree."""
     with comparison_tree(root, base, work) as tree:
-        return checks(binary, tree, policy, go, den, refs)
+        return checks(binary, tree, policy, go, den, refs, env=env)
 
 
 def prepare_den_dependencies(root, policy, work):
@@ -200,27 +207,29 @@ def changed_go_packages(root, paths):
     return sorted(d for d in dirs if (root / "lycaon" / d).is_dir())
 
 
-def host_packages(root, dirs, goos=None):
+def host_packages(root, dirs, goos=None, env=None):
     """The package directories with Go files for this host's build; unparam type-checks only those."""
     if not dirs:
         return []
-    env = {**os.environ, **({"GOOS": goos} if goos else {})}
+    base = analysis_tools.toolchain_env(root) if env is None else env
+    run_env = {**base, **({"GOOS": goos} if goos else {})}
     result = subprocess.run(["go", "list", "-e", "-f", "{{if .GoFiles}}{{.Dir}}{{end}}", *dirs],
-                            cwd=root / "lycaon", capture_output=True, text=True, env=env)
+                            cwd=root / "lycaon", capture_output=True, text=True, env=run_env)
     if result.returncode != 0:
         raise RuntimeError(f"go list: {result.stderr.strip()}")
     built = {str(Path(line).resolve()) for line in result.stdout.split()}
     return [d for d in dirs if str((root / "lycaon" / d).resolve()) in built]
 
 
-def unparam(root, base, linter, packages):
+def unparam(root, base, linter, packages, env=None):
     """Unused parameters golangci-lint's unparam finds on lines the change touched."""
     if not packages:
         return []
+    run_env = analysis_tools.toolchain_env(root) if env is None else env
     result = subprocess.run(
         [str(linter), "run", "--no-config", "--default=none", "--enable=unparam", "--tests=false",
          f"--new-from-rev={base}", "--output.json.path=stdout", "--output.text.path=stderr", *packages],
-        cwd=root / "lycaon", capture_output=True, text=True)
+        cwd=root / "lycaon", capture_output=True, text=True, env=run_env)
     if result.returncode not in (0, 1):
         raise RuntimeError(f"golangci-lint: {result.stderr.strip()}")
     # The JSON report is the first document; golangci-lint may print a summary after it.
@@ -236,13 +245,15 @@ def to_finding(level, f):
     return Finding(level, f["kind"], f["message"], path=path or None, line=int(line) if line.isdigit() else None)
 
 
-def changes(root, scope, policy, work, binary, linter):
+def changes(root, scope, policy, work, binary, linter, env=None):
     """The Go and cross-language findings the change adds."""
     go = scope.touches(["lycaon/"])
-    head = checks(binary, root, policy, go)
-    base = base_checks(root, scope.base, binary, policy, work, go)
+    go_env = analysis_tools.toolchain_env(root) if go and env is None else env
+    head = checks(binary, root, policy, go, env=go_env)
+    base = base_checks(root, scope.base, binary, policy, work, go, env=go_env)
     new = [f for key, f in sorted(head.items()) if key not in base]
-    new += unparam(root, scope.base, linter, host_packages(root, changed_go_packages(root, scope.paths)))
+    new += unparam(root, scope.base, linter, host_packages(root, changed_go_packages(root, scope.paths), env=go_env),
+                   env=go_env)
     findings = [to_finding("notice" if f["kind"] in NOTICE_KINDS else "error", f) for f in new]
     failed = any(f["kind"] not in NOTICE_KINDS for f in new)
     header = f"{scope.describe()}; {len(head)} finding(s) at the working tree, {len(base)} at the base"
@@ -260,8 +271,9 @@ def den_changes(root, scope, policy, work):
     return header, findings, bool(findings)
 
 
-def everything(root, policy, binary):
-    head = checks(binary, root, policy, den=True)
+def everything(root, policy, binary, env=None):
+    go_env = analysis_tools.toolchain_env(root) if env is None else env
+    head = checks(binary, root, policy, den=True, env=go_env)
     findings = [to_finding("notice", f) for _, f in sorted(head.items())]
     counts = {}
     for kind, _ in head:
@@ -284,7 +296,8 @@ def main(argv=None):
             prepare_den_dependencies(ROOT, policy, work)
             return 0
         if args.all:
-            header, findings, failed = everything(ROOT, policy, build(ROOT, work))
+            go_env = analysis_tools.toolchain_env(ROOT)
+            header, findings, failed = everything(ROOT, policy, build(ROOT, work, env=go_env), env=go_env)
         else:
             scope = change_report.resolve(ROOT)
             if scope is None:
@@ -292,7 +305,9 @@ def main(argv=None):
             if args.den:
                 header, findings, failed = den_changes(ROOT, scope, policy, work)
             else:
-                header, findings, failed = changes(ROOT, scope, policy, work, build(ROOT, work), golangci_lint(ROOT))
+                go_env = analysis_tools.toolchain_env(ROOT)
+                header, findings, failed = changes(ROOT, scope, policy, work, build(ROOT, work, env=go_env),
+                                                   golangci_lint(ROOT), env=go_env)
     change_report.emit(ROOT, TITLE, header, findings, failed)
     return 1 if failed else 0
 

@@ -9,6 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import analysis_tools  # noqa: E402
 import arch_lint_changes  # noqa: E402
 import change_report  # noqa: E402
 
@@ -58,7 +59,7 @@ class ArchLintChangesTest(unittest.TestCase):
         (self.repo / "lycaon-den" / "bun.lock").write_text("shared lock")
         (self.repo / "fake_knip.py").write_text(FAKE_KNIP)
         (self.repo / "lycaon" / "internal" / "store" / "store.go").write_text("package store\n")
-        (self.repo / "lycaon" / "go.mod").write_text("module x\n\ngo 1.22\n")
+        (self.repo / "lycaon" / "go.mod").write_text(f"module x\n\ngo {analysis_tools.toolchain().removeprefix('go')}\n")
         self.git("init", "-q", "-b", "main")
         self.write_findings({"reach": [finding("dead-func", "x/store.Old")]})
         self.git("add", "-A")
@@ -279,6 +280,42 @@ Path(os.environ["TEST_BUN_INSTALL"]).write_text(json.dumps([sys.argv[1:], Path("
                 mock.patch.object(change_report, "resolve", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "PW_CHANGE_BASE"):
                 arch_lint_changes.main([])
+
+    def test_build_and_checks_propagate_resolved_toolchain_and_preserve_errors(self):
+        target_bin = self.tmp / "pinned-go" / "bin"
+        target_bin.mkdir(parents=True)
+        target_go = target_bin / "go"
+        target_go.write_text(f"#!{sys.executable}\nprint('pinned-go-ok')\n")
+        target_go.chmod(0o755)
+        resolved_env = {
+            **os.environ,
+            "GOTOOLCHAIN": analysis_tools.toolchain(self.repo),
+            "PATH": os.pathsep.join([str(target_bin), os.environ.get("PATH", "")]),
+        }
+        probe = self.executable(
+            "probe-arch-lint",
+            f"#!{sys.executable}\n"
+            "import json, os, shutil, sys\n"
+            "if sys.argv[1] in ('reach', 'vet'):\n"
+            "    found = shutil.which('go')\n"
+            f"    if not found or os.path.realpath(found) != os.path.realpath({str(target_go)!r}):\n"
+            "        print('wrong go: ' + str(found), file=sys.stderr)\n"
+            "        sys.exit(2)\n"
+            f"    if os.environ.get('GOTOOLCHAIN') != {resolved_env['GOTOOLCHAIN']!r}:\n"
+            "        print('wrong GOTOOLCHAIN', file=sys.stderr)\n"
+            "        sys.exit(2)\n"
+            "print('[]')\n",
+        )
+        with mock.patch.object(analysis_tools, "toolchain_env", return_value=resolved_env):
+            self.assertEqual(arch_lint_changes.checks(probe, self.repo, POLICY, go=True, refs=True), {})
+
+        failing = self.executable(
+            "failing-arch-lint",
+            f"#!{sys.executable}\nimport sys\nprint('analyzer boom', file=sys.stderr)\nsys.exit(2)\n",
+        )
+        with mock.patch.object(analysis_tools, "toolchain_env", return_value=resolved_env):
+            with self.assertRaisesRegex(RuntimeError, "analyzer boom"):
+                arch_lint_changes.checks(failing, self.repo, POLICY, go=True, refs=False)
 
 
 if __name__ == "__main__":
