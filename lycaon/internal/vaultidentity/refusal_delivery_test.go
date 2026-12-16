@@ -1,6 +1,7 @@
 package vaultidentity
 
 import (
+	"errors"
 	"net"
 	"testing"
 
@@ -47,6 +48,11 @@ func TestRefusalDeliveredBeforeTheRequestIsAResponse(t *testing.T) {
 	var recorder *writeRecorder
 	client := NewClient(path)
 	client.dial = func(path string) (net.Conn, error) {
+		if recorder != nil {
+			// The service answers once; a retry means the refusal was dropped.
+			t.Logf("first exchange request write: %v", recorder.writeErr)
+			return nil, errors.New("client redialed after the delivered refusal")
+		}
 		conn, err := dial(path)
 		if err != nil {
 			return nil, err
