@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"gopkg.in/yaml.v3"
 )
 
@@ -17,6 +18,7 @@ type WorkflowInject struct {
 	Render   string    `yaml:"render,omitempty" json:"render,omitempty"`
 	HintCode string    `yaml:"hint_code,omitempty" json:"hint_code,omitempty"`
 	Tier     string    `yaml:"tier,omitempty" json:"tier,omitempty"`
+	Parts    string    `yaml:"parts,omitempty" json:"parts,omitempty"`
 	Dedup    yaml.Node `yaml:"dedup,omitempty" json:"-"`
 }
 
@@ -57,6 +59,14 @@ func NewWorkflowBinding(in WorkflowInject, workflowID, version string) (*Binding
 	if !b.IsInform() && b.HintCode != "" {
 		return nil, fmt.Errorf("inject on %s: hint_code requires effect: inform", on)
 	}
+	parts, err := kick.ParsePartLayout(in.Parts)
+	if err != nil {
+		return nil, fmt.Errorf("inject on %s: %w", on, err)
+	}
+	if parts != kick.PartsInstruction && (!b.IsInform() || b.HintCode != "") {
+		return nil, fmt.Errorf("inject on %s: parts requires a template inform", on)
+	}
+	b.Parts = parts
 	if b.Selector.Workflow == nil || strings.TrimSpace(*b.Selector.Workflow) == "" {
 		b.Selector.Workflow = &wf
 	}

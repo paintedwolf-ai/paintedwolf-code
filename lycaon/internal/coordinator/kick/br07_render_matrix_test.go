@@ -96,7 +96,7 @@ func TestBR07KickStateTableRenderMatrix(t *testing.T) {
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			var opts []kick.KickOption
-			opts = append(opts, kick.WithSubject("job-1"))
+			opts = append(opts, kick.WithSubject("job-1"), kick.WithTemplateTarget(kick.PartsInstructionThenWorkerData))
 			if row.decisionPending {
 				opts = append(opts, kick.WithWorkerDecisionRequest(api.WorkerDecisionRequest{
 					BlockerClass: "decision",
