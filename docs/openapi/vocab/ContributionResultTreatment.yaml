@@ -1,0 +1,13 @@
+# ContributionResultTreatment — the closed sink for a successful command result.
+name: ContributionResultTreatment
+description: Where a successful command result goes.
+go_const_prefix: ContributionResult
+values:
+  - id: output
+    comment: shows the result as output.
+  - id: discard
+    comment: drops the result.
+  - id: effect
+    comment: the command's effect is its result.
+  - id: receipt
+    comment: records a receipt.

@@ -1,13 +1,13 @@
 package messageview
 
-import "github.com/lycaon/lycaon/pkg/api"
-
-// CompactionSummarySource identifies the continuation part stored in history.
-const CompactionSummarySource = "compaction_summary"
+import (
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // IsCompactionSummary identifies a single continuation summary part.
 func IsCompactionSummary(parts []api.MessageContentPart) bool {
-	return len(parts) == 1 && parts[0].Source == CompactionSummarySource
+	return len(parts) == 1 && parts[0].Source == api.ContentSourceCompactionSummary
 }
 
 // ContinuationFormat identifies a rebuildable history projection.
@@ -18,6 +18,13 @@ const MaxCompactionRevisionLag int64 = 4096
 
 // MaxCompactionRows bounds persisted projections independently of transcript length.
 const MaxCompactionRows = 4096
+
+// ContinuationLevelReferences is the continuation level that keeps only
+// references to earlier rows.
+const ContinuationLevelReferences = "references"
+
+// ContinuationSourceReference marks a continuation source kept as a reference.
+const ContinuationSourceReference = "reference"
 
 // Continuation covers canonical observations independently of summary quality.
 type Continuation struct {
@@ -60,7 +67,7 @@ type ContinuationSource struct {
 
 // HasRecordedDetail identifies a command or report with a recorded observation.
 func (s ContinuationSource) HasRecordedDetail() bool {
-	return s.Conclusion != "" || s.Command != "" || s.Tool == "command" && s.Execution != nil
+	return s.Conclusion != "" || s.Command != "" || toolcontract.ProgramResultTool(s.Tool) && s.Execution != nil
 }
 
 // CloneContinuation separates an accepted projection from mutable consumers.

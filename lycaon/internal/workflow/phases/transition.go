@@ -48,7 +48,7 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 	if err := runstate.VerifyExpectedRevision(ctx, run); err != nil {
 		return nil, err
 	}
-	if runstate.IsTerminal(run.Status) || run.Status != api.WorkflowRunStatusRunning {
+	if run.Status.IsTerminal() || run.Status != api.WorkflowRunStatusRunning {
 		return nil, &runstate.NotRunnableError{RunID: runID, Status: run.Status, Reason: string(run.Status)}
 	}
 	manifest, err := m.Resolver.ForRun(ctx, run)

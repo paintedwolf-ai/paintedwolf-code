@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -98,7 +99,7 @@ func TestGatedCloseoutBoundedPerPrompt(t *testing.T) {
 		t.Fatal("exhausted repairs must not grant another acting round")
 	}
 
-	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{Text: "continue"})
+	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "continue"})
 	if _, block := mgr.Coordinator.Guards.OpenGates(ctx, sess, true, true); !block {
 		t.Fatal("a fresh prompt should hold the closeout again")
 	}
@@ -140,7 +141,7 @@ func TestPendingOverlayCloseoutUsesLedgerOnEveryTurnOrigin(t *testing.T) {
 			}
 			for _, invokeAllowed := range []bool{true, false} {
 				reject, blocked := mgr.Coordinator.Guards.BeforeFinish(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"promote_overlay"})), sess, history, "Finished", guidance.CloseoutDraft{}, "implement_overlay_promote", true, []string{"read"}, invokeAllowed)
-				if !blocked || reject == nil || reject.Code() != "OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT" {
+				if !blocked || reject == nil || reject.Code() != policycode.OverlayDispositionRequiredBeforeCloseout {
 					t.Fatalf("invoke=%t closeout=%v blocked=%t", invokeAllowed, reject, blocked)
 				}
 				if errors.Is(reject, guidance.ErrCloseoutStopped) == invokeAllowed {

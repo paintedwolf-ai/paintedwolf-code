@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // DoomLoopMaxAttempts is the max model responses repeating identical tool+args
@@ -33,10 +34,10 @@ type DoomLoopGuard interface {
 
 // doomLoopQuestionArgs identifies a search question independently of scope and pagination.
 var doomLoopQuestionArgs = map[string][]string{
-	"grep": {"pattern", "case_insensitive", "structural", "lang"},
-	"find": {"name_glob", "pattern", "type"},
+	toolcontract.ToolGrep: {"pattern", "case_insensitive", "structural", "lang"},
+	toolcontract.ToolFind: {"name_glob", "pattern", "type"},
 	// recall splits the same way: query is the question, widen and limit scope it.
-	"recall": {"query"},
+	toolcontract.ToolRecall: {"query"},
 }
 
 // doomLoopQuestionKey excludes scope and pagination from tracked search identity.
@@ -67,7 +68,7 @@ func doomLoopQuestionKey(tool string, args map[string]any) (string, bool) {
 func doomLoopFingerprintArgs(tool string, args map[string]any) map[string]any {
 	name := strings.ToLower(strings.TrimSpace(tool))
 	switch name {
-	case "summarize":
+	case toolcontract.ToolSummarize:
 		if args == nil {
 			return map[string]any{}
 		}
@@ -78,13 +79,13 @@ func doomLoopFingerprintArgs(tool string, args map[string]any) map[string]any {
 			}
 		}
 		return out
-	case "capture_page", "measure_page", "page_act", "page_snapshot":
+	case toolcontract.ToolCapturePage, toolcontract.ToolMeasurePage, toolcontract.ToolPageAct, toolcontract.ToolPageSnapshot:
 		return doomLoopVisualDriveArgs(args)
-	case "render_view":
+	case toolcontract.ToolRenderView:
 		return doomLoopRenderViewArgs(args)
-	case "update_progress":
+	case toolcontract.ToolUpdateProgress:
 		return doomLoopUpdateProgressArgs(args)
-	case "python":
+	case toolcontract.ToolPython:
 		if args == nil {
 			return map[string]any{}
 		}
@@ -147,9 +148,7 @@ func mutationAllTerminal(m progress.Mutation) bool {
 
 // doomLoopPageTargetArg groups reopened pages by target, using ids for unresolved handles.
 func doomLoopPageTargetArg(tool string, args map[string]any, resolve func(string) string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(tool)) {
-	case "page_snapshot", "page_act", "page_close":
-	default:
+	if family, ok := toolcontract.FamilyOf(strings.ToLower(strings.TrimSpace(tool))); !ok || family != toolcontract.FamilyPage {
 		return "", false
 	}
 	pageID, _ := args["id"].(string)

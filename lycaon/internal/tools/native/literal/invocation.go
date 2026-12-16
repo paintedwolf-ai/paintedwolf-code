@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -114,7 +115,7 @@ var failureForms = map[string]string{
 
 // usage refuses a form the catalog admits syntactically but whose value is invalid.
 func (inv *invocation) usage(word, reason string) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{
 		"command": inv.name(), "word": word, "expected": reason, "reason": reason, "expected_form": inv.spec.Argv,
 	}}
 }
@@ -131,7 +132,7 @@ func (inv *invocation) pinOpened(resolved projectpaths.Resolved, file *os.File) 
 // platformUnavailable refuses metadata this platform cannot observe; it never
 // substitutes another representation.
 func platformUnavailable(command, capability string) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_PLATFORM_UNAVAILABLE", Data: map[string]any{"command": command, "capability": capability}}
+	return &toolrejection.ToolReject{Code: policycode.CommandPlatformUnavailable, Data: map[string]any{"command": command, "capability": capability}}
 }
 
 // failureReason is the cause a utility prints for an operand it skips. The
@@ -150,9 +151,9 @@ var (
 func ordinary(err error) (failureReason, bool) {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		switch reject.Code {
-		case "READ_PATH_NOT_FOUND":
+		case policycode.ReadPathNotFound:
 			return reasonNotFound, true
-		case "READ_IS_DIRECTORY":
+		case policycode.ReadIsDirectory:
 			return reasonIsDirectory, true
 		}
 		return "", false
@@ -175,16 +176,16 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 	err = tools.CommandResourceRejection(err)
 	err = projectpaths.WithPathRejection(err, inv.request.Invocation.Span)
 	if err != nil {
-		result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+		result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 		if reject := toolrejection.AsToolReject(err); reject != nil {
 			result.Status, result.Terminal, result.StopCode = 2, toolcontract.ProducerRefused, reject.Code
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, ""
+			result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, policycode.Code{}
 		}
 		return result, err
 	}
-	result := toolcontract.ProducerResult{Status: inv.status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+	result := toolcontract.ProducerResult{Status: inv.status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 	switch {
 	case inv.status == 0:
 		result.PublicationEligible = true
@@ -199,7 +200,7 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 func (o *Owners) Invoke(ctx context.Context, tc tools.ToolContext, paths *projectpaths.ProgramPaths, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	prepared, err := o.Prepare(paths, request)
 	if err != nil {
-		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 		if reject := toolrejection.AsToolReject(err); reject != nil {
 			result.Terminal, result.StopCode = toolcontract.ProducerRefused, reject.Code
 		}

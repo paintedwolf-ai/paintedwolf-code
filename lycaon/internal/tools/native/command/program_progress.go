@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -25,12 +26,12 @@ type ProgramProgressOwner interface {
 // ProgramProgressOutcome reports the independently settled progress_update
 // result in the same shape as standalone update_progress.
 type ProgramProgressOutcome struct {
-	Status               string                   `json:"status"`
-	DocumentChanged      bool                     `json:"document_changed"`
-	StateChanged         bool                     `json:"state_changed"`
-	ClosedItemIDs        []string                 `json:"closed_item_ids,omitempty"`
-	ReconciliationStatus string                   `json:"reconciliation_status,omitempty"`
-	Snapshot             progress.RequestSnapshot `json:"snapshot"`
+	Status               string                        `json:"status"`
+	DocumentChanged      bool                          `json:"document_changed"`
+	StateChanged         bool                          `json:"state_changed"`
+	ClosedItemIDs        []string                      `json:"closed_item_ids,omitempty"`
+	ReconciliationStatus progress.ReconciliationStatus `json:"reconciliation_status,omitempty"`
+	Snapshot             progress.RequestSnapshot      `json:"snapshot"`
 }
 
 func extractProgramProgressUpdate(tool string, args map[string]any) (*toolexecution.ProgramProgressUpdate, error) {
@@ -38,12 +39,12 @@ func extractProgramProgressUpdate(tool string, args map[string]any) (*toolexecut
 	if !exists || raw == nil {
 		return nil, nil
 	}
-	if tool != "command" {
-		return nil, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"field": "progress_update"})
+	if tool != toolcontract.ToolCommand {
+		return nil, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"field": "progress_update"})
 	}
 	payload, ok := raw.(map[string]any)
 	if !ok {
-		return nil, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"field": "progress_update"})
+		return nil, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"field": "progress_update"})
 	}
 	return &toolexecution.ProgramProgressUpdate{
 		ExecutionID: uuid.NewString(),
@@ -96,10 +97,10 @@ func applyProgramProgress(
 		advanced := res.Outcome.AdvancesWorkflow()
 		run.tc.Effects.Out.Facts.WorkflowAdvanced = &advanced
 	}
-	receiptState := "unchanged"
+	receiptState := api.CommandProgressReceiptStateUnchanged
 	status := "unchanged"
 	if res.Outcome.Updated {
-		receiptState = "committed"
+		receiptState = api.CommandProgressReceiptStateCommitted
 		status = "updated"
 	}
 	if settleErr := r.Recorder.SettleProgramProgress(settleCtx, invocation.ProgressSettlement{
@@ -128,14 +129,14 @@ func settleFailedProgramProgress(
 	detailRef string,
 	applyErr error,
 ) error {
-	stopCode := toolrejection.ToolOwnerFailedCode
-	state := "unknown"
+	stopCode := policycode.ToolOwnerFailed
+	state := api.CommandProgressReceiptStateUnknown
 	tr := toolrejection.AsToolReject(applyErr)
 	if tr != nil {
-		if tr.Code != "" {
+		if !tr.Code.IsZero() {
 			stopCode = tr.Code
 		}
-		state = "rejected"
+		state = api.CommandProgressReceiptStateRejected
 	}
 	var settleErrs []error
 	if res.Identity.ExecutionID != "" {
@@ -151,8 +152,8 @@ func settleFailedProgramProgress(
 		settleErrs = append(settleErrs, fmt.Errorf("record progress refusal: %w", rErr))
 	}
 	if pErr := r.Recorder.SettleProgram(ctx, run.root.Identity.ProgramID, toolcontract.ProgramSettlement{
-		State:           "rejected",
-		StopCode:        stopCode,
+		State:           api.CommandProgramStateRejected,
+		StopCode:        stopCode.String(),
 		DetailReference: detailRef,
 	}); pErr != nil {
 		settleErrs = append(settleErrs, fmt.Errorf("settle program receipt: %w", pErr))
@@ -207,7 +208,7 @@ func recoverCommittedProgressSettlementFault(
 		data["settlement_error"] = recoverErr.Error()
 	}
 	return &toolrejection.ToolReject{
-		Code:         toolrejection.ToolOwnerFailedCode,
+		Code:         policycode.ToolOwnerFailed,
 		OwnerRef:     "progress",
 		FailureClass: api.FailureClassOwnerError,
 		BeforeEffect: !res.Outcome.Updated,

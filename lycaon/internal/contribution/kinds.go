@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/theme"
+	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
@@ -198,8 +200,8 @@ type EditorTarget struct {
 }
 
 type EditorExecution struct {
-	Preset    PresetID `yaml:"preset"`
-	PromptRef string   `yaml:"prompt_ref"`
+	Preset    api.EditorActionPreset `yaml:"preset"`
+	PromptRef string                 `yaml:"prompt_ref"`
 }
 
 // ConfigurationProperty is one namespaced non-secret setting.
@@ -391,7 +393,7 @@ func validateKeybinding(k *Keybinding, stock bool) error {
 	if strings.TrimSpace(k.Command) == "" {
 		return fmt.Errorf("command is required")
 	}
-	if !keybindingScopes[k.Scope] {
+	if !commandScopes[k.Scope] {
 		return fmt.Errorf("unknown scope %q", k.Scope)
 	}
 	if len(k.Bindings) == 0 {
@@ -442,17 +444,17 @@ func validateEditorAction(a *EditorAction) error {
 	if strings.TrimSpace(a.Title) == "" {
 		return fmt.Errorf("title is required")
 	}
-	if !targetKinds[a.Target.Kind] {
+	if targetKinds[a.Target.Kind] == nil {
 		return fmt.Errorf("unknown target kind %q", a.Target.Kind)
 	}
-	if !presetIDs[a.Execution.Preset] {
+	if !slices.Contains(api.AllEditorActionPresetValues(), a.Execution.Preset) {
 		return fmt.Errorf("unknown preset %q", a.Execution.Preset)
 	}
 	if strings.TrimSpace(a.Execution.PromptRef) == "" {
 		return fmt.Errorf("execution.prompt_ref is required")
 	}
 	// fix_finding requires a recorded finding.
-	if (a.Execution.Preset == PresetFixFinding) != (a.Target.Kind == TargetFinding) {
+	if (a.Execution.Preset == api.EditorActionPresetFixFinding) != (a.Target.Kind == TargetFinding) {
 		return fmt.Errorf("preset %s and target %s do not combine", a.Execution.Preset, a.Target.Kind)
 	}
 	return nil

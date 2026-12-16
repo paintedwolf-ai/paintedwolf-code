@@ -3,6 +3,7 @@ package surface
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -199,7 +200,7 @@ func (f SurfaceFacts) AsMap() map[string]any {
 func normalizeWorkflowDeclaredMode(mode string) string {
 	mode = strings.TrimSpace(strings.ToLower(mode))
 	switch mode {
-	case ExecutionModeFamilyInvestigate, ExecutionModeFamilyOrchestrate, ExecutionModeFamilyWrapup:
+	case surfacecatalog.ExecutionModeInvestigate, surfacecatalog.ExecutionModeOrchestrate, surfacecatalog.ExecutionModeWrapup:
 		return mode
 	default:
 		return ""

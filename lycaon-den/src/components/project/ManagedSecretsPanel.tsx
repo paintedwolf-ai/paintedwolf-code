@@ -1,3 +1,4 @@
+import { MANAGED_SECRET_ORIGIN, MANAGED_SECRET_SCOPE } from "../../api/vocab.generated.ts";
 import { useResidentPresence } from "../../ui/resident-presence-context.tsx";
 import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
 import { managedSecretId } from "../../api/managed-secret-reference.ts";
@@ -32,7 +33,7 @@ import {
   secretRowSummary,
   secretStateLabel,
   originFilterLabel,
-  stateFilterLabel,
+  SECRET_STATE_FILTERS,
 } from "../../settings/security/managed-secrets-copy.ts";
 import {
   DEFAULT_SECRET_FILTER,
@@ -70,7 +71,6 @@ export const SECRETS_PAGE_SIZE = 10;
 
 const COPIED_MS = 1400;
 
-const STATE_FILTERS: SecretStateFilter[] = ["live", "all", "revoked"];
 const ORIGIN_FILTERS: SecretOriginFilter[] = [
   "all",
   "generated",
@@ -560,7 +560,7 @@ export function ManagedSecretsPanel(props: Props) {
         return (
           <ManagedSecretValueForm
             restoring={secret.state === "unavailable"}
-            markedInFile={secret.origin === "file_marked"}
+            markedInFile={secret.origin === MANAGED_SECRET_ORIGIN.FILE_MARKED}
             busy={busy()}
             onCancel={() => setMode("facts")}
             onSubmit={(value) =>
@@ -676,10 +676,7 @@ export function ManagedSecretsPanel(props: Props) {
               aria-label={C.filterState}
               data-testid="managed-secrets-filter-state"
               value={filter().state}
-              options={STATE_FILTERS.map((state) => ({
-                value: state,
-                label: stateFilterLabel(state),
-              }))}
+              options={SECRET_STATE_FILTERS}
               onValueChange={(value) =>
                 patchFilter({ state: value as SecretStateFilter })
               }
@@ -769,7 +766,7 @@ export function ManagedSecretsPanel(props: Props) {
                 <ManagedSecretAddForm
                   busy={busy()}
                   existingVariables={items()
-                    .filter((s) => s.scope === "project" && Boolean(s.variable))
+                    .filter((s) => s.scope === MANAGED_SECRET_SCOPE.PROJECT && Boolean(s.variable))
                     .map((s) => s.variable as string)}
                   onCancel={closeDetail}
                   onSubmit={(draft) => void addSecret(draft)}

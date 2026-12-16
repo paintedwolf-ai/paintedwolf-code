@@ -7,16 +7,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
-)
-
-// Worker citation grounding codes (guard:worker_summary).
-const (
-	WorkerEvidenceHandleUnknownCode = "WORKER_EVIDENCE_HANDLE_UNKNOWN"
-	WorkerExcerptHandleMismatchCode = "WORKER_EXCERPT_HANDLE_MISMATCH"
-	WorkerURLNotObservedCode        = "WORKER_URL_NOT_OBSERVED"
-	SurfaceClaimUngroundedCode      = "SURFACE_CLAIM_UNGROUNDED"
-	PageMeasureUngroundedCode       = "PAGE_MEASURE_UNGROUNDED"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WorkerFindingInput is one typed finding citation from a completion report.
@@ -56,7 +49,7 @@ func EvaluateWorkerCitations(
 	resolved, unverifiable, survey, surfaceUngrounded, pageMeasure := resolveWorkerFindingCitations(roots, findings, ev)
 	if len(surfaceUngrounded) > 0 {
 		return WorkerCitationEval{
-			Code:                 SurfaceClaimUngroundedCode,
+			Code:                 policycode.SurfaceClaimUngrounded.String(),
 			Offenders:            surfaceUngrounded,
 			UnobservedURLs:       unobservedURLs,
 			Resolutions:          resolved,
@@ -66,7 +59,7 @@ func EvaluateWorkerCitations(
 	}
 	if len(pageMeasure) > 0 {
 		return WorkerCitationEval{
-			Code:                 PageMeasureUngroundedCode,
+			Code:                 policycode.PageMeasureUngrounded.String(),
 			Offenders:            pageMeasure,
 			UnobservedURLs:       unobservedURLs,
 			Resolutions:          resolved,
@@ -76,7 +69,7 @@ func EvaluateWorkerCitations(
 	}
 	if len(unverifiable) > 0 {
 		return WorkerCitationEval{
-			Code:                 WorkerEvidenceHandleUnknownCode,
+			Code:                 policycode.WorkerEvidenceHandleUnknown.String(),
 			Offenders:            unverifiable,
 			UnobservedURLs:       unobservedURLs,
 			Resolutions:          resolved,
@@ -86,7 +79,7 @@ func EvaluateWorkerCitations(
 	}
 	if len(unobservedURLs) > 0 {
 		return WorkerCitationEval{
-			Code:           WorkerURLNotObservedCode,
+			Code:           policycode.WorkerUrlNotObserved.String(),
 			Offenders:      unobservedURLs,
 			UnobservedURLs: unobservedURLs,
 			Resolutions:    resolved,
@@ -122,7 +115,7 @@ func LedgerHasSurveyHandle(ev evidence.Ledger) bool {
 
 // EvaluateSurfaceClaimComplete requires a capture for visual work.
 func EvaluateSurfaceClaimComplete(legStatus string, ev evidence.Ledger) (code string, offenders []string) {
-	if !strings.EqualFold(strings.TrimSpace(legStatus), "complete") {
+	if !strings.EqualFold(strings.TrimSpace(legStatus), string(api.CompletionLegStatusComplete)) {
 		return "", nil
 	}
 	if !evidence.LedgerHasVisualIntent(ev) {
@@ -138,7 +131,7 @@ func EvaluateSurfaceClaimComplete(legStatus string, ev evidence.Ledger) (code st
 		}
 	}
 	sort.Strings(offenders)
-	return SurfaceClaimUngroundedCode, offenders
+	return policycode.SurfaceClaimUngrounded.String(), offenders
 }
 
 // PrependHandleTag prefixes captured tool output with its evidence handle tag.
@@ -282,11 +275,23 @@ func resolveCloseoutFindingCitations(
 	findings []WorkerFindingInput,
 	ev evidence.Ledger,
 ) (resolved []evidence.Resolution, notObserved, unverifiable, surveyAdvisories []string) {
+	return sortCloseoutFindingOutcomes(findings, func(finding WorkerFindingInput) closeoutFindingOutcome {
+		return classifyCloseoutFinding(roots, finding, ev)
+	})
+}
+
+// sortCloseoutFindingOutcomes files each finding's offender under its class.
+// Grounded and empty citations add nothing; every other class, including one
+// nothing set, is an offender.
+func sortCloseoutFindingOutcomes(
+	findings []WorkerFindingInput,
+	classify func(WorkerFindingInput) closeoutFindingOutcome,
+) (resolved []evidence.Resolution, notObserved, unverifiable, surveyAdvisories []string) {
 	seenNotObserved := map[string]struct{}{}
 	seenUnverifiable := map[string]struct{}{}
 	surveySeen := map[string]struct{}{}
 	for _, finding := range findings {
-		outcome := classifyCloseoutFinding(roots, finding, ev)
+		outcome := classify(finding)
 		if outcome.resolved {
 			resolved = append(resolved, outcome.resolution)
 		}
@@ -295,9 +300,13 @@ func resolveCloseoutFindingCitations(
 			addOffender(&surveyAdvisories, surveySeen, outcome.offender)
 		case closeoutCitationNotObserved:
 			addOffender(&notObserved, seenNotObserved, outcome.offender)
-		case closeoutCitationUnverifiable:
-			addOffender(&unverifiable, seenUnverifiable, outcome.offender)
 		case closeoutCitationGrounded, closeoutCitationEmpty:
+		default:
+			offender := outcome.offender
+			if offender == "" {
+				offender = formatFindingOffender(finding)
+			}
+			addOffender(&unverifiable, seenUnverifiable, offender)
 		}
 	}
 	return resolved, notObserved, unverifiable, surveyAdvisories

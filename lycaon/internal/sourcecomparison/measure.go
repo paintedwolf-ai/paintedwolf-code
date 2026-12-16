@@ -24,7 +24,7 @@ type Measurement struct {
 // Measurements are keyed by content identity within the project, so they never
 // need invalidating; a document already prepared for a reader answers directly.
 func (c *Cache) Measure(ctx context.Context, owner, project string, before, after api.SourceComparisonSide,
-	attribution *api.SourceComparisonAttribution, mode string, priority backgroundwork.Priority,
+	attribution *api.SourceComparisonAttribution, mode api.SourceComparisonDisplayMode, priority backgroundwork.Priority,
 ) (Measurement, error) {
 	c.initialize()
 	before.SecretScreen, after.SecretScreen = nil, nil
@@ -32,7 +32,7 @@ func (c *Cache) Measure(ctx context.Context, owner, project string, before, afte
 	if err != nil {
 		return Measurement{}, err
 	}
-	key := pair + "\x00" + mode
+	key := pair + "\x00" + string(mode)
 	c.measureMu.Lock()
 	held, ok := c.measures.Get(key)
 	c.measureMu.Unlock()
@@ -68,7 +68,7 @@ func (c *Cache) Measure(ctx context.Context, owner, project string, before, afte
 }
 
 // measureRetained counts from a document a reader already prepared.
-func (c *Cache) measureRetained(ctx context.Context, pair, owner, project, mode string) (Measurement, bool) {
+func (c *Cache) measureRetained(ctx context.Context, pair, owner, project string, mode api.SourceComparisonDisplayMode) (Measurement, bool) {
 	c.mu.Lock()
 	id := c.keys[pair]
 	c.mu.Unlock()

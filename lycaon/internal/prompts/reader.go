@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -21,6 +22,9 @@ import (
 
 // HostFacts are the session facts every Reader for one session shares.
 type HostFacts struct {
+	// Catalog is the session's captured effective catalog; nil falls back to
+	// the current active consumer catalog.
+	Catalog     *extpacks.EffectiveCatalog
 	SessionMode string
 	// Profiles are the session's catalog profiles constrained by its posture.
 	Profiles []sandbox.ToolProfile
@@ -61,6 +65,8 @@ type TurnProjection struct {
 type Reader struct {
 	host        HostFacts
 	turn        TurnProjection
+	bindings    *ReaderBindingSet
+	role        string
 	profileID   string
 	surfaceID   string
 	offered     []string
@@ -127,10 +133,14 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	// A requestable tool is not held until it loads: copy that names it would
 	// name a tool the request does not offer.
 	held := readerProfileHeldSet(profile, toolNameSet(offered), effects, host.CommandExternalHidden)
-	mode := defaultExecutionModeForSurface(surfaceID)
-	facts, effectiveSchemas, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
+	mode := surfacecatalog.ExecutionMode(surfaceID)
+	facts, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
 	if err != nil {
 		return Reader{}, err
+	}
+	role := ReaderRoleWorker
+	if hostKind == promptunit.HostCoordinator {
+		role = ReaderRoleCoordinator
 	}
 
 	retained := resolved
@@ -138,6 +148,8 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	return Reader{
 		host:        host,
 		turn:        retained,
+		bindings:    readerBindings,
+		role:        role,
 		profileID:   profileID,
 		surfaceID:   surfaceID,
 		offered:     offered,
@@ -248,19 +260,6 @@ func projectReach(plan toolsurface.Plan, names []string, host HostFacts, profile
 	return offered, requestable
 }
 
-func defaultExecutionModeForSurface(surfaceID string) string {
-	switch strings.TrimSpace(surfaceID) {
-	case "implement_investigate":
-		return "investigate"
-	case "implement_synthesis":
-		return "wrapup"
-	case "implement_routing", "implement_dispatch", "implement_overlay_promote", "implement_overlay_review", "implement_park":
-		return "orchestrate"
-	default:
-		return ""
-	}
-}
-
 func normalizeSessionMode(mode string) string {
 	if strings.EqualFold(strings.TrimSpace(mode), "ask") {
 		return "ask"
@@ -304,7 +303,11 @@ func (r Reader) Valid() bool { return r.profileID != "" }
 // WithVision returns a copy of r with the model vision capability fact set.
 func (r Reader) WithVision(vision bool) Reader {
 	r.facts = maps.Clone(r.facts)
-	r.facts["caps"] = map[string]any{"vision": vision}
+	if r.bindings != nil {
+		if err := publishReaderVision(r.bindings, r.role, vision, r.facts); err != nil {
+			panic(err)
+		}
+	}
 	if vision {
 		r.fingerprint += ":v1"
 	} else {
@@ -321,13 +324,13 @@ func (r Reader) SurfaceID() string { return r.surfaceID }
 
 // RootCount returns the project root count.
 func (r Reader) RootCount() int {
-	rc, _ := r.facts["root_count"].(int)
+	rc, _ := ReaderFactRootCount.Read(r.facts)
 	return rc
 }
 
 // WebSearch reports whether web search and fetch are enabled.
 func (r Reader) WebSearch() bool {
-	ws, _ := r.facts["web_search_enabled"].(bool)
+	ws, _ := ReaderFactWebSearchEnabled.Read(r.facts)
 	return ws
 }
 

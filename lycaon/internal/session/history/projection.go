@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 const historyCoverageNoticeID = "host-history-coverage"
@@ -154,6 +155,10 @@ func (m *Service) Fit(ctx context.Context, sess *api.Session, history []api.Mess
 
 // ApplyView appends rows beyond the view's ordinal watermark.
 func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []api.Message) []api.Message {
+	return m.applyView(ctx, sess, history, false)
+}
+
+func (m *Service) applyView(ctx context.Context, sess *api.Session, history []api.Message, preview bool) []api.Message {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
 		return history
 	}
@@ -165,9 +170,11 @@ func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []ap
 	if currentErr != nil || !current {
 		return history
 	}
-	sess.CompactionGeneration = view.Generation
+	if !preview {
+		sess.CompactionGeneration = view.Generation
+	}
 	cfg := m.compactionConfig(ctx, sess)
-	if restored, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg); ok {
+	if restored, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg, preview); ok {
 		return restored
 	}
 	continuationText := ""
@@ -192,7 +199,15 @@ func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []ap
 			viewByID[msg.ID] = msg
 		}
 	}
-	splice := planViewSplice(history, view, m.cutoffs.holdWorkingSet(m.cutoffKey(ctx, sess, cfg, view), sess.ID, history, activeTurnAllocation(cfg)))
+	key := m.cutoffKey(ctx, sess, cfg, view)
+	alloc := activeTurnAllocation(cfg)
+	var workStart int64
+	if preview {
+		workStart = m.cutoffs.peekWorkingSet(key, sess.ID, history, alloc)
+	} else {
+		workStart = m.cutoffs.holdWorkingSet(key, sess.ID, history, alloc)
+	}
+	splice := planViewSplice(history, view, workStart)
 	bounds := indexDraftExchanges(history)
 	viewBounds := indexDraftExchanges(view.Messages)
 	var head, older, within []api.Message
@@ -220,7 +235,7 @@ func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []ap
 	}
 	var beforeIntent, tail, notice []api.Message
 	for i, msg := range history {
-		if msg.ID == historyCoverageNoticeID {
+		if msg.RequestAssembly.Role == requestframe.HistoryCoverage {
 			notice = append(notice[:0], msg)
 			continue
 		}

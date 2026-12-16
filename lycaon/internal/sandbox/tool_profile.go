@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"gopkg.in/yaml.v3"
 )
 
@@ -25,6 +26,9 @@ type ToolProfile struct {
 	WaitConditions  []string
 	WatchConditions []string
 	CommandEffects  toolcontract.CommandEffects
+	// MergeReconcileWrites lets the profile write the paths an overlay
+	// promotion registered as conflicts for its session, outside WriteGlobs.
+	MergeReconcileWrites bool
 }
 
 // ToolDeferred reports whether toolName loads on demand. Exact entries win
@@ -106,18 +110,19 @@ func (m *ToolMode) UnmarshalYAML(node *yaml.Node) error {
 }
 
 type toolProfileFile struct {
-	ID              string                            `yaml:"id"`
-	Description     string                            `yaml:"description"`
-	Tools           map[string]ToolMode               `yaml:"tools"`
-	DenyTools       []string                          `yaml:"deny_tools"`
-	MCPDeny         []string                          `yaml:"mcp_deny"`
-	ReadScope       string                            `yaml:"read_scope"`
-	WriteScope      string                            `yaml:"write_scope"`
-	ReadScopes      []string                          `yaml:"read_scopes"`
-	WriteScopes     []string                          `yaml:"write_scopes"`
-	WaitConditions  []string                          `yaml:"wait_conditions"`
-	WatchConditions []string                          `yaml:"watch_conditions"`
-	CommandEffects  []toolcontract.CommandEffectClass `yaml:"command_effects"`
+	ID                   string                            `yaml:"id"`
+	Description          string                            `yaml:"description"`
+	Tools                map[string]ToolMode               `yaml:"tools"`
+	DenyTools            []string                          `yaml:"deny_tools"`
+	MCPDeny              []string                          `yaml:"mcp_deny"`
+	ReadScope            string                            `yaml:"read_scope"`
+	WriteScope           string                            `yaml:"write_scope"`
+	ReadScopes           []string                          `yaml:"read_scopes"`
+	WriteScopes          []string                          `yaml:"write_scopes"`
+	WaitConditions       []string                          `yaml:"wait_conditions"`
+	WatchConditions      []string                          `yaml:"watch_conditions"`
+	CommandEffects       []toolcontract.CommandEffectClass `yaml:"command_effects"`
+	MergeReconcileWrites bool                              `yaml:"merge_reconcile_writes"`
 }
 
 // ParseToolProfile parses profile YAML and resolves read_scope / write_scope via scopes.
@@ -171,32 +176,20 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		sticky["request_tools"] = true
 	}
 	return ToolProfile{
-		ID:              raw.ID,
-		Description:     raw.Description,
-		Tools:           tools,
-		StickyTools:     sticky,
-		DeferredTools:   deferred,
-		DenyTools:       raw.DenyTools,
-		MCPDeny:         raw.MCPDeny,
-		ReadGlobs:       readGlobs,
-		WriteGlobs:      writeGlobs,
-		WaitConditions:  append([]string(nil), raw.WaitConditions...),
-		WatchConditions: append([]string(nil), raw.WatchConditions...),
-		CommandEffects:  effects,
+		ID:                   raw.ID,
+		Description:          raw.Description,
+		Tools:                tools,
+		StickyTools:          sticky,
+		DeferredTools:        deferred,
+		DenyTools:            raw.DenyTools,
+		MCPDeny:              raw.MCPDeny,
+		ReadGlobs:            readGlobs,
+		WriteGlobs:           writeGlobs,
+		WaitConditions:       append([]string(nil), raw.WaitConditions...),
+		WatchConditions:      append([]string(nil), raw.WatchConditions...),
+		CommandEffects:       effects,
+		MergeReconcileWrites: raw.MergeReconcileWrites,
 	}, nil
-}
-
-var supportedWaitConditions = map[string]struct{}{
-	"next_worker_done": {}, "all_workers_idle": {}, "overlay_promote_pending": {},
-	"scan_done": {}, "process_done": {}, "watch_match": {},
-	"http_ready": {}, "port_ready": {},
-}
-
-var supportedWatchConditions = map[string]struct{}{
-	"next_worker_done": {}, "all_workers_idle": {}, "overlay_promote_pending": {},
-	"worker_decision_needed": {}, "worker_failed": {},
-	"scan_done": {}, "process_done": {}, "process_output": {},
-	"http_ready": {}, "port_ready": {}, "file_change": {}, "git_ref": {}, "timer": {},
 }
 
 func validateWaitConditions(profileID string, tools map[string]bool, conditions []string) error {
@@ -206,7 +199,7 @@ func validateWaitConditions(profileID string, tools map[string]bool, conditions 
 	seen := make(map[string]struct{}, len(conditions))
 	for _, condition := range conditions {
 		condition = strings.TrimSpace(condition)
-		if _, ok := supportedWaitConditions[condition]; !ok {
+		if k, ok := watchkind.Lookup(condition); !ok || !k.Wait {
 			return fmt.Errorf("profile %q has unknown wait condition %q", profileID, condition)
 		}
 		if _, duplicate := seen[condition]; duplicate {
@@ -224,7 +217,7 @@ func validateWatchConditions(profileID string, tools map[string]bool, conditions
 	seen := make(map[string]struct{}, len(conditions))
 	for _, condition := range conditions {
 		condition = strings.TrimSpace(condition)
-		if _, ok := supportedWatchConditions[condition]; !ok {
+		if k, ok := watchkind.Lookup(condition); !ok || !k.Watch {
 			return fmt.Errorf("profile %q has unknown watch condition %q", profileID, condition)
 		}
 		if _, duplicate := seen[condition]; duplicate {

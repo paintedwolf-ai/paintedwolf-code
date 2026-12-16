@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestCDPUnavailableMapsPlainErrors(t *testing.T) {
@@ -14,7 +15,7 @@ func TestCDPUnavailableMapsPlainErrors(t *testing.T) {
 	if !ok {
 		t.Fatalf("want browserengine.RejectError, got %T %v", err, err)
 	}
-	if rej.Code != "BROWSER_UNAVAILABLE" {
+	if rej.Code != policycode.BrowserUnavailable {
 		t.Fatalf("code=%q", rej.Code)
 	}
 	if rej.Data["reason"] != "page_failed" {
@@ -26,7 +27,7 @@ func TestCDPUnavailableMapsPlainErrors(t *testing.T) {
 }
 
 func TestCDPUnavailablePassesRejectThrough(t *testing.T) {
-	inner := browserengine.Reject("CAPTURE_URL_UNREACHABLE", map[string]any{"url": "x"})
+	inner := browserengine.Reject(policycode.CaptureUrlUnreachable, map[string]any{"url": "x"})
 	got := cdpUnavailable("page_failed", inner)
 	if !errors.Is(got, inner) {
 		t.Fatalf("expected same reject pointer")

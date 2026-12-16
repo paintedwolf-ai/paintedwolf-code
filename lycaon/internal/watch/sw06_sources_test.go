@@ -17,6 +17,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -187,7 +188,7 @@ func TestSW06AnchoredTimersCalendarDSTExpiryTieAndMissedCatchup(t *testing.T) {
 		Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 5000}},
 	})
 	var valErr *ValidationError
-	if !errors.As(err, &valErr) || valErr.Code != "WATCH_WAKE_NOT_ALLOWED" {
+	if !errors.As(err, &valErr) || valErr.Code != policycode.WatchWakeNotAllowed {
 		t.Fatalf("expected WATCH_WAKE_NOT_ALLOWED on repeating timer wake, got %v", err)
 	}
 
@@ -294,11 +295,11 @@ func TestSW06SamplerDeduplicationDomainIsolationOwnerTeardownAndRevocation(t *te
 		return true
 	})
 	t.Cleanup(func() { confine.SetEgressResolver(nil) })
-	owner2 := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-2"}
+	owner2 := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-2"}
 
 	// Seed a second project + session to prove zero probe sharing across authority domains.
 	testdbseed.InsertSession(t, database, "session-other", "proj-other")
-	otherOwner := Owner{ProjectID: "proj-other", SessionID: "session-other"}
+	otherOwner := Owner{Kind: OwnerSession, ProjectID: "proj-other", SessionID: "session-other"}
 
 	var readyFlag atomic.Bool
 	var httpHits atomic.Int64

@@ -21,8 +21,8 @@ func writeLimitRefusal(w io.Writer, command, subject string, reject *toolrejecti
 	}
 	reason := "limit exceeded"
 	if catalog, err := guidance.LoadHintConfigStock(); err == nil && catalog != nil {
-		if entry, ok := catalog.HintCodes[reject.Code]; ok {
-			if what, _, _ := guidance.RenderHintFields(context.Background(), reject.Code, entry, reject.Data, nil); what != "" {
+		if entry, ok := catalog.HintCodes[reject.Code.String()]; ok {
+			if what, _, _ := guidance.RenderHintFields(context.Background(), reject.Code.String(), entry, reject.Data, nil); what != "" {
 				reason = strings.TrimSuffix(strings.Join(strings.Fields(what), " "), ".")
 			}
 		}

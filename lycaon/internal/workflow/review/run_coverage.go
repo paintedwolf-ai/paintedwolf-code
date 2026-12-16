@@ -11,9 +11,11 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancoverage "github.com/lycaon/lycaon/internal/scan/coverage"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
@@ -89,7 +91,7 @@ func (r Assignments) facts(ctx context.Context, run *api.WorkflowRun, manifest w
 		return reviewcoverage.Facts{}, nil, err
 	}
 	if current != inputRevision {
-		return reviewcoverage.Facts{}, nil, &toolrejection.ToolReject{Code: runstate.ReviewContextChangedCode, Data: map[string]any{"action": "refresh_context"}}
+		return reviewcoverage.Facts{}, nil, &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewContextChanged, Data: map[string]any{"action": "refresh_context"}}
 	}
 	facts := BuildCoverageFacts(manifest, vars, tasks, inventory.Scans)
 	facts.InputRevision = inputRevision
@@ -116,7 +118,7 @@ func BuildCoverageFacts(manifest workflowdef.Manifest, vars map[string]any, task
 						subj += " · host check: " + guidance.HintCodeUILabel(lastTask.Result.HintCode)
 					}
 				}
-				facts.Obligations = append(facts.Obligations, reviewcoverage.Fact{Blocking: leg.Status != "complete" && leg.Status != "partial", ID: phase.ID + "/" + leg.ID, Kind: "planned_area", Subject: subj, Question: plan.Legs[i].Prompt, Scope: plan.Legs[i].Scope, Tasks: leg.Attempts, Evidence: legEvidence(leg.Attempts, taskByID)})
+				facts.Obligations = append(facts.Obligations, reviewcoverage.Fact{Blocking: leg.Status != string(api.CompletionLegStatusComplete) && leg.Status != string(api.CompletionLegStatusPartial), ID: phase.ID + "/" + leg.ID, Kind: "planned_area", Subject: subj, Question: plan.Legs[i].Prompt, Scope: plan.Legs[i].Scope, Tasks: leg.Attempts, Evidence: legEvidence(leg.Attempts, taskByID)})
 			}
 		} else if workflowdef.PhaseHasGate(phase, "worker_cycle_ready") {
 			facts.Obligations = append(facts.Obligations, reviewcoverage.Fact{ID: phase.ID + "/plan", Kind: "planned_area", Subject: "The planned review is unavailable", Blocking: true})
@@ -214,7 +216,7 @@ func scanCoverageFacts(scans []api.CodeScan) []reviewcoverage.Fact {
 		gaps = append(gaps, fact)
 	}
 	for _, s := range scans {
-		if s.SourceCaptureQuality == "observed" || s.CoverageStatus == api.ScanCoverageBounded || (s.CoverageStatus == api.ScanCoveragePartial && len(s.Warnings) == 0) {
+		if s.SourceCaptureQuality == string(sourcesnapshot.CaptureObserved) || s.CoverageStatus == api.ScanCoverageBounded || (s.CoverageStatus == api.ScanCoveragePartial && len(s.Warnings) == 0) {
 			gaps = append(gaps, coverageGap("source_scope", s.ScannerID, nil, []string{s.ID}, struct{ Quality, Admission, Coverage string }{s.SourceCaptureQuality, s.SourceAdmissionMode, string(s.CoverageStatus)}))
 		}
 		byKind := map[string][]api.ScanWarning{}
@@ -255,7 +257,7 @@ func workerCoverageFacts(tasks []api.WorkerTask) []reviewcoverage.Fact {
 		if task.WorkflowWorkID != "" {
 			continue
 		}
-		if api.WorkerTaskLegStatus(task) == "complete" {
+		if api.WorkerTaskLegStatus(task) == string(api.CompletionLegStatusComplete) {
 			continue
 		}
 		fact := coverageGap("supporting_work", task.AgentType, nil, nil, task)
@@ -295,18 +297,18 @@ func (m *Coverage) ValidateReview(ctx context.Context, run *api.WorkflowRun, def
 	}
 	facts, tasks, err := m.Assignments.facts(ctx, run, manifest)
 	if errors.Is(err, runstate.ErrCoverageScansPending) {
-		return &toolrejection.ToolReject{Code: SubmitVerdictScansPendingCode, Data: map[string]any{}}, nil
+		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictScansPending, Data: map[string]any{}}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	if review.Revision != facts.Revision {
-		return &toolrejection.ToolReject{Code: runstate.ReviewContextChangedCode, Data: map[string]any{"action": "refresh_context", "revision": facts.Revision}}, nil
+		return &toolrejection.ToolReject{Code: policycode.SubmitVerdictReviewContextChanged, Data: map[string]any{"action": "refresh_context", "revision": facts.Revision}}, nil
 	}
 	if err := reviewcoverage.Validate(facts, *review); err != nil {
 		return coverageReject(def, err), nil
 	}
-	if len(def.CoverageReviewers) == 0 && def.AssignmentBinding != "explicit" {
+	if len(def.CoverageReviewers) == 0 && def.AssignmentBinding != workflowdef.AssignmentBindingExplicit {
 		return nil, nil
 	}
 	// Independent reviewers assess the sealed assignment, not the raw facts.
@@ -325,7 +327,7 @@ func coverageReject(_ workflowdef.ReviewLoopDef, cause error) *toolrejection.Too
 	if errors.As(cause, &validation) {
 		data["issues"] = validation.Issues
 	}
-	return &toolrejection.ToolReject{Code: workflowvalidation.ReviewLoopVerdictInvalidCode, Data: data}
+	return &toolrejection.ToolReject{Code: policycode.SubmitVerdictInvalid, Data: data}
 }
 
 // Coverage ends at the final assessment phase; report and follow-on work do not

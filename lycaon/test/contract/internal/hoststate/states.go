@@ -185,7 +185,7 @@ type CoordinatorState struct {
 // CoordinatingReadOnly reports whether the coordinator is on an orchestrate-family
 // surface that offers command in its plan with command effects that exclude mutation.
 func (s CoordinatorState) CoordinatingReadOnly() bool {
-	if surface.ExecutionModeFamily(s.TurnProfile.SurfaceID) != surface.ExecutionModeFamilyOrchestrate {
+	if surfacecatalog.ExecutionMode(s.TurnProfile.SurfaceID) != surfacecatalog.ExecutionModeOrchestrate {
 		return false
 	}
 	if !s.Plan.Addressable("command") {

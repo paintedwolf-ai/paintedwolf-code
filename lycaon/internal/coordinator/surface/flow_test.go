@@ -158,26 +158,26 @@ var ruleReachabilityCases = []ruleReachabilityCase{
 	},
 	{
 		name:     "declared_orchestrate_visible_user",
-		facts:    SurfaceFacts{WorkflowDeclaredMode: ExecutionModeFamilyOrchestrate, VisibleUserTurn: true},
+		facts:    SurfaceFacts{WorkflowDeclaredMode: surfacecatalog.ExecutionModeOrchestrate, VisibleUserTurn: true},
 		wantSurf: SurfaceImplementDispatch,
 		wantRule: 9,
 	},
 	{
 		// A later call of the same request, after a refused dispatch, keeps `task`.
 		name:     "declared_orchestrate_continuation_before_dispatch",
-		facts:    SurfaceFacts{WorkflowDeclaredMode: ExecutionModeFamilyOrchestrate},
+		facts:    SurfaceFacts{WorkflowDeclaredMode: surfacecatalog.ExecutionModeOrchestrate},
 		wantSurf: SurfaceImplementDispatch,
 		wantRule: 9,
 	},
 	{
 		name:     "declared_orchestrate_workers_park",
-		facts:    SurfaceFacts{WorkflowDeclaredMode: ExecutionModeFamilyOrchestrate, WorkersInFlight: 1},
+		facts:    SurfaceFacts{WorkflowDeclaredMode: surfacecatalog.ExecutionModeOrchestrate, WorkersInFlight: 1},
 		wantSurf: SurfaceImplementPark,
 		wantRule: 10,
 	},
 	{
 		name:     "declared_investigate",
-		facts:    SurfaceFacts{WorkflowDeclaredMode: ExecutionModeFamilyInvestigate, InvestigateHardBlock: false},
+		facts:    SurfaceFacts{WorkflowDeclaredMode: surfacecatalog.ExecutionModeInvestigate, InvestigateHardBlock: false},
 		wantSurf: toolcontract.SurfaceImplementInvestigate,
 		wantRule: 11,
 	},
@@ -225,7 +225,7 @@ var ruleReachabilityCases = []ruleReachabilityCase{
 	{
 		// A returned batch with plan steps still open: the next wave stays dispatchable.
 		name:     "host_cycle_open_plan_orchestrate_declared",
-		facts:    SurfaceFacts{HostCycleTurn: true, ProgressHasOpenSteps: true, WorkflowDeclaredMode: ExecutionModeFamilyOrchestrate, BatchReadyForSynthesis: true},
+		facts:    SurfaceFacts{HostCycleTurn: true, ProgressHasOpenSteps: true, WorkflowDeclaredMode: surfacecatalog.ExecutionModeOrchestrate, BatchReadyForSynthesis: true},
 		wantSurf: SurfaceImplementDispatch,
 		wantRule: 18,
 	},

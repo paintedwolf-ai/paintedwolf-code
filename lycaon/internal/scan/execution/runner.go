@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
@@ -66,6 +67,11 @@ type Runner struct {
 	publishMu       sync.Mutex
 	publishAttempts map[string]int
 	publishAfter    map[string]time.Time
+
+	activeWorkers    atomic.Int32
+	idleProbe        chan chan bool
+	workerIdle       chan struct{}
+	afterWaitForWork func()
 }
 
 type scanExecution struct {
@@ -184,8 +190,11 @@ func (r *Runner) Run(ctx context.Context) error {
 			slog.WarnContext(ctx, "service scan work", "error", err)
 			delay = r.retryDelay()
 		}
-		if waitForWork(ctx, r.runs.Changed.Wake(), changed, delay) {
+		wokeByTimer := r.waitForWork(ctx, r.runs.Changed.Wake(), changed, delay)
+		if wokeByTimer {
 			tick.WakeAfter(delay, interval)
+		} else if r.afterWaitForWork != nil {
+			r.afterWaitForWork()
 		}
 	}
 	return ctx.Err()
@@ -244,8 +253,10 @@ func (r *Runner) serviceWork(ctx context.Context) error {
 		}
 		execCtx, execution := r.registerExecution(ctx, scan)
 		r.inflight.Add(1)
+		r.activeWorkers.Add(1)
 		go func(job *api.CodeScan, runCtx context.Context, registered *scanExecution) {
 			defer r.inflight.Done()
+			defer r.workerDone()
 			defer func() {
 				<-r.sem
 				r.runs.Changed.Notify()

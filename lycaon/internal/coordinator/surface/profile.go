@@ -1,15 +1,13 @@
 package surface
 
 import (
-	"github.com/lycaon/lycaon/internal/toolcontract"
-
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -70,7 +68,7 @@ func ResolveRunStateOverlay(runCtx api.CoordinatorRunContext) RunStateOverlay {
 	if len(runCtx.FailedLeaves) > 0 {
 		return RunStateGates
 	}
-	if strings.TrimSpace(strings.ToLower(runCtx.RunStatus)) == "running" {
+	if api.WorkflowRunStatus(strings.TrimSpace(strings.ToLower(runCtx.RunStatus))) == api.WorkflowRunStatusRunning {
 		return RunStateRunning
 	}
 	return RunStateSteady
@@ -146,7 +144,7 @@ func workerTaskFinishedBlocksInvestigate(
 	history []api.Message,
 	state ImplementSessionState,
 ) bool {
-	if mode := normalizeWorkflowDeclaredMode(workflowDeclaredExecutionMode(runCtx)); mode == ExecutionModeFamilyOrchestrate || mode == ExecutionModeFamilyWrapup {
+	if mode := normalizeWorkflowDeclaredMode(workflowDeclaredExecutionMode(runCtx)); mode == surfacecatalog.ExecutionModeOrchestrate || mode == surfacecatalog.ExecutionModeWrapup {
 		return true
 	}
 	if len(state.PendingOverlayIDs) > 0 {
@@ -170,7 +168,7 @@ func idleLoopWakeAllowsInvestigate(history []api.Message) bool {
 
 func batchPhaseBlocksInvestigateSurface(phase string) bool {
 	switch strings.TrimSpace(strings.ToLower(phase)) {
-	case "", "pre_dispatch":
+	case "", batch.PhasePreDispatch:
 		return false
 	default:
 		return true
@@ -189,13 +187,7 @@ func workflowDeclaredExecutionMode(runCtx api.CoordinatorRunContext) string {
 	return strings.TrimSpace(runCtx.WorkflowDefaultExecutionMode)
 }
 
-func postureSurfaceTemplate(posture api.SessionPosture, surfaceID string) string {
-	if surfaceID == toolcontract.SurfaceImplementInvestigate {
-		return "agents/coordinator-surface-investigate.md"
-	}
-	if surfaceID == spawn.SurfaceImplementSynthesis {
-		return "agents/coordinator-surface-synthesis.md"
-	}
+func postureSurfaceTemplate(posture api.SessionPosture) string {
 	switch posture {
 	case api.SessionPostureOrchestrate:
 		return "agents/coordinator-surface-orchestrate.md"
@@ -208,16 +200,26 @@ func postureSurfaceTemplate(posture api.SessionPosture, surfaceID string) string
 	}
 }
 
+// resolveSurfaceTemplate prefers the workflow phase's bound template, then the
+// surface's declared template, then the session posture's.
 func resolveSurfaceTemplate(surfaceID string, runCtx api.CoordinatorRunContext, posture api.SessionPosture) string {
-	if surfaceID == "workflow_compose" {
-		return "agents/coordinator-surface-compose.md"
-	}
 	if bound, tmpl := manifestBoundSurface(runCtx); bound != "" && bound == surfaceID {
 		if tmpl != "" {
 			return tmpl
 		}
 	}
-	return postureSurfaceTemplate(posture, surfaceID)
+	if row, err := coordinatorSurface(surfaceID); err == nil && row.Template != "" {
+		return row.Template
+	}
+	return postureSurfaceTemplate(posture)
+}
+
+func coordinatorSurface(surfaceID string) (surfacecatalog.Surface, error) {
+	catalog, err := surfacecatalog.Load()
+	if err != nil {
+		return surfacecatalog.Surface{}, err
+	}
+	return catalog.Surface(surfaceID)
 }
 
 func resolveBaseModeRef(surfaceID string, runCtx api.CoordinatorRunContext) (string, error) {
@@ -277,14 +279,14 @@ func ResolveTurnProfileForSurface(
 	sess *api.Session,
 ) TurnProfile {
 	posture := sessionPosture(sess)
-	if sess != nil && sess.Mode == api.SessionModeAsk && surfaceID == "observe_investigate" {
+	if row, err := coordinatorSurface(surfaceID); err == nil && sess != nil && sess.Mode == api.SessionModeAsk && row.AskTemplate != "" {
 		modeRef, err := CoordinatorSurfaceModeRef(surfaceID)
 		if err != nil {
 			panic(fmt.Sprintf("coordinator surface mode: %v", err))
 		}
 		return TurnProfile{
 			SurfaceID:               surfaceID,
-			SurfaceTemplate:         "agents/coordinator-surface-ask.md",
+			SurfaceTemplate:         row.AskTemplate,
 			ModeRefs:                []string{modeRef},
 			SessionMode:             sess.Mode,
 			WorkflowActive:          strings.TrimSpace(runCtx.RunID) != "",
@@ -369,7 +371,7 @@ func CompileToolPlan(profile TurnProfile, rootCount int) (toolsurface.Plan, erro
 		}
 		plan = applyAskCatalogCeiling(plan)
 		if !profile.WorkflowActive {
-			plan = plan.Without("ask_user", progress.AuthoringToolID)
+			plan = plan.Without("ask_user", toolcontract.ToolUpdateProgress)
 		}
 	}
 	return plan, err

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -22,7 +23,7 @@ func TestEnteringAWorkflowPhasePushesModeTransitionCause(t *testing.T) {
 		{
 			name:  "phase sets orchestrate",
 			block: "    on_enter:\n      set_execution_mode: orchestrate\n",
-			want:  []surface.ModeTransitionCause{{Kind: surface.ModeTransitionCausePhaseHook, Mode: surface.ExecutionModeFamilyOrchestrate}},
+			want:  []surface.ModeTransitionCause{{Kind: surface.ModeTransitionCausePhaseHook, Mode: surfacecatalog.ExecutionModeOrchestrate}},
 		},
 		{name: "phase sets nothing"},
 	} {

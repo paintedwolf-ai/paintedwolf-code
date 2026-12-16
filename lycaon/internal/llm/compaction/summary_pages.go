@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -142,8 +143,8 @@ func continuationSegments(rows []ContextMessage, tokens int) ([]messageview.Cont
 		}
 		source := messageview.ContinuationSource{MessageID: row.ID, Ord: row.Ord,
 			Tool: tool, Handles: append([]string(nil), row.EvidenceHandles...),
-			Disposition: "reference", Tokens: tokenest.EstimateDefault(content), Execution: row.Execution, Conclusion: row.CompletionOpening}
-		if row.ToolName == "command" {
+			Disposition: messageview.ContinuationSourceReference, Tokens: tokenest.EstimateDefault(content), Execution: row.Execution, Conclusion: row.CompletionOpening}
+		if toolcontract.IsClass(row.ToolName, toolcontract.ClassProgramExecution) {
 			source.Command = commands[row.ToolCallID]
 		}
 		sources = append(sources, source)

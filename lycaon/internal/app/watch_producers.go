@@ -4,11 +4,13 @@ import (
 	"context"
 	"strings"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/repochange"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -74,12 +76,12 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 			mgr.Coordinator.Workers.OnWatchTerminal = func(ctx context.Context, parentID, _ string) {
 				idle, overlay := coordinatorLevelFacts(b, ctx, parentID)
 				_, _ = watchStore.RecordWorkerEvent(ctx, parentID, watch.WorkerWatchEvent{
-					Kind:                  "state",
+					Kind:                  watchkind.WorkerEventState,
 					AllWorkersIdle:        idle,
 					OverlayPromotePending: overlay,
 				})
 			}
-			mgr.Coordinator.Workers.OnWatchRunning = func(ctx context.Context, parentID, jobID, workerName, kind, outcome, occID, summary string) {
+			mgr.Coordinator.Workers.OnWatchRunning = func(ctx context.Context, parentID, jobID, workerName string, kind watchkind.WorkerEvent, outcome, occID, summary string) {
 				idle, overlay := coordinatorLevelFacts(b, ctx, parentID)
 				_, _ = watchStore.RecordWorkerEvent(ctx, parentID, watch.WorkerWatchEvent{
 					Kind:                  kind,
@@ -96,18 +98,11 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 		if mgr.Coordinator.Scans != nil {
 			mgr.Coordinator.Scans.WatchSessions = watchStore.LiveScanWatchSessions
 			mgr.Coordinator.Scans.OnWatchScanFinished = func(ctx context.Context, sessionID string, scan api.CodeScan) bool {
-				var cats []string
-				for _, c := range scan.Categories {
-					if s := strings.TrimSpace(string(c)); s != "" {
-						cats = append(cats, s)
-					}
+				fact, ok := scanCompletionFact(scan)
+				if !ok {
+					return false
 				}
-				claimed, _ := watchStore.RecordScanDone(ctx, sessionID, watch.ScanDoneFact{
-					ScanID:        scan.ID,
-					Status:        string(scan.Status),
-					Categories:    strings.Join(cats, ", "),
-					FindingsCount: scan.FindingsCount,
-				})
+				claimed, _ := watchStore.RecordScanDone(ctx, sessionID, fact)
 				return claimed
 			}
 		}
@@ -149,19 +144,21 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	}
 	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) bool {
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
-		outcome := "satisfied"
-		switch status {
-		case "failed":
-			outcome = "failed"
-		case "needs_decision":
-			outcome = "needs_decision"
+		outcome := awaitstore.OutcomeSatisfied
+		switch api.WorkerSummaryStatus(status) {
+		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusOpen:
+			// These summaries impose no additional wait outcome.
+		case api.WorkerSummaryStatusFailed:
+			outcome = awaitstore.OutcomeFailed
+		case api.WorkerSummaryStatusNeedsDecision:
+			outcome = awaitstore.OutcomeNeedsDecision
 		}
 		idle, overlay := coordinatorLevelFacts(b, ctx, parentSessionID)
 		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
-			Kind:                  "terminal",
+			Kind:                  watchkind.WorkerEventTerminal,
 			WorkerHandle:          workerName,
 			JobID:                 jobID,
-			Outcome:               outcome,
+			Outcome:               string(outcome),
 			Status:                status,
 			Summary:               summary,
 			OccurrenceID:          "worker_terminal:" + strings.TrimSpace(jobID),
@@ -210,16 +207,11 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 						})
 					}
 				}
-				switch j.status {
-				case "completed", "complete", "failed", "partial":
-					st := j.status
-					if st == "completed" {
-						st = "complete"
-					}
+				if status := api.WorkerStatus(j.status); status == api.WorkerStatusComplete || status == api.WorkerStatusFailed {
 					snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
 						WorkerHandle: workerName,
 						JobID:        j.id,
-						Status:       st,
+						Status:       string(status),
 					})
 				}
 			}
@@ -228,24 +220,32 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 	if b.scanning != nil && b.scanning.Store != nil && b.scanning.Store.Reads != nil {
 		if scans, sErr := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID); sErr == nil {
 			for _, sc := range scans {
-				if sc.Status != "" && sc.Status != api.CodeScanStatusPending && sc.Status != api.CodeScanStatusRunning {
-					var cats []string
-					for _, c := range sc.Categories {
-						if s := strings.TrimSpace(string(c)); s != "" {
-							cats = append(cats, s)
-						}
-					}
-					snap.CompletedScans = append(snap.CompletedScans, watch.ScanDoneFact{
-						ScanID:        sc.ID,
-						Status:        string(sc.Status),
-						Categories:    strings.Join(cats, ", "),
-						FindingsCount: sc.FindingsCount,
-					})
+				if fact, ok := scanCompletionFact(sc); ok {
+					snap.CompletedScans = append(snap.CompletedScans, fact)
 				}
 			}
 		}
 	}
 	return snap, nil
+}
+
+// Live delivery and registration-time reconciliation publish the same evidence.
+func scanCompletionFact(scan api.CodeScan) (watch.ScanDoneFact, bool) {
+	if !scan.Status.IsTerminal() {
+		return watch.ScanDoneFact{}, false
+	}
+	var categories []string
+	for _, category := range scan.Categories {
+		if name := strings.TrimSpace(string(category)); name != "" {
+			categories = append(categories, name)
+		}
+	}
+	return watch.ScanDoneFact{
+		ScanID:        scan.ID,
+		Status:        string(scan.Status),
+		Categories:    strings.Join(categories, ", "),
+		FindingsCount: scan.FindingsCount,
+	}, true
 }
 
 type coordinatorWorkerJobRow struct {

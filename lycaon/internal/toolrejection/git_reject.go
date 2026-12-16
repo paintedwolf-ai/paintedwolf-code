@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // GitFailureObservation preserves host-defined rejection types through tool adapters.
@@ -20,7 +21,7 @@ func GitFailureObservation(err error) *ToolReject {
 	}
 	var unavailable *gitengine.UnavailableError
 	if errors.As(err, &unavailable) {
-		return &ToolReject{Code: "GIT_ENGINE_UNAVAILABLE", Data: map[string]any{"reason": unavailable.Reason}}
+		return &ToolReject{Code: policycode.GitEngineUnavailable, Data: map[string]any{"reason": unavailable.Reason}}
 	}
 	return nil
 }

@@ -133,7 +133,7 @@ func (s *Access) HandleRevokeElevatedAccess(w http.ResponseWriter, r *http.Reque
 		results = append(results, s.Grants.revokeApprovalRecord(r.Context(), row.ID))
 	}
 	if len(results) > 0 {
-		projectview.PublishSettings(s.Events, s.Projects, r.Context(), "approvals", string(llm.SettingsScopeGlobal), "", "updated")
+		projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaApprovals, string(llm.SettingsScopeGlobal), "", "updated")
 	}
 	remaining, err := s.elevatedAccessSummary(r.Context(), chat)
 	if err != nil {

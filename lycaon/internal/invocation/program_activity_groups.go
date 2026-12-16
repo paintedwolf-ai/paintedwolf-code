@@ -15,6 +15,7 @@ type activityKey struct {
 
 type activityGroup struct {
 	input       activityInput
+	rule        activityRule
 	key, parent activityKey
 	ordinal     int64
 	counts      activityCounts
@@ -58,27 +59,27 @@ func readActivityGroups(ctx context.Context, tx *sql.Tx, program string, display
 }
 
 func groupActivity(g activityGroup) api.CommandActivity {
-	rule := activityPresentation(g.input)
+	rule := g.rule
 	state := activityStepState(g.counts)
 	outcome := activityStateOutcome(state)
-	if g.input.operation == "program &" && state == "completed" {
+	if g.input.operation == backgroundOperation && state == api.CommandActivityStateCompleted {
 		outcome = "Started"
 	}
 	var processTarget string
 	if rule.process {
 		processTarget = activityProcessTarget(g.input)
 	}
-	return api.CommandActivity{ID: g.input.receipt.ID, Group: rule.group, Phase: rule.phase, Label: rule.label, Subject: activitySubject(g.input), ProcessTarget: processTarget, Directory: stringArgument(g.input.arguments, "cwd"), JobHandle: g.input.receipt.JobHandle, State: state, Outcome: outcome, StatusCode: activityStatusCode(g, rule, state), ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Repetitions: g.counts.total, Steps: []api.CommandActivityStep{}}
+	return api.CommandActivity{ID: g.input.receipt.ID, Group: rule.group, Phase: rule.phase, Label: rule.label, Subject: activitySubjectForRule(g.input, g.rule), ProcessTarget: processTarget, Directory: stringArgument(g.input.arguments, "cwd"), JobHandle: g.input.receipt.JobHandle, State: state, Outcome: outcome, StatusCode: activityStatusCode(g, rule, state), ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Repetitions: g.counts.total, Steps: []api.CommandActivityStep{}}
 }
 
 // activityStatusCode copies a single external process's exit code when it
 // describes the row's outcome and was not cut short by an early consumer close.
-func activityStatusCode(g activityGroup, rule activityRule, state string) *int {
+func activityStatusCode(g activityGroup, rule activityRule, state api.CommandActivityState) *int {
 	code := g.input.receipt.StatusCode
 	if !rule.process || g.counts.total != 1 || g.counts.closed > 0 || code == nil {
 		return nil
 	}
-	if state != "completed" && (state != "failed" || *code == 0) {
+	if state != api.CommandActivityStateCompleted && (state != api.CommandActivityStateFailed || *code == 0) {
 		return nil
 	}
 	v := *code
@@ -86,39 +87,49 @@ func activityStatusCode(g activityGroup, rule activityRule, state string) *int {
 }
 
 // Precedence over folded steps decides the row state; membership never does.
-var activityStateRank = map[string]int{"unknown": 0, "completed": 0, "failed": 1, "interrupted": 2, "refused": 3, "running": 4, "waiting": 5}
+var activityStateRank = map[api.CommandActivityState]int{
+	api.CommandActivityStateUnknown:     0,
+	api.CommandActivityStateCompleted:   0,
+	api.CommandActivityStateFailed:      1,
+	api.CommandActivityStateInterrupted: 2,
+	api.CommandActivityStateRefused:     3,
+	api.CommandActivityStateRunning:     4,
+	api.CommandActivityStateWaiting:     5,
+}
 
-func activityStepState(c activityCounts) string {
+func activityStepState(c activityCounts) api.CommandActivityState {
 	switch {
 	case c.waiting > 0:
-		return "waiting"
+		return api.CommandActivityStateWaiting
 	case c.running > 0:
-		return "running"
+		return api.CommandActivityStateRunning
 	case c.refused > 0:
-		return "refused"
+		return api.CommandActivityStateRefused
 	case c.interrupted > 0:
-		return "interrupted"
+		return api.CommandActivityStateInterrupted
 	case c.failed > 0:
-		return "failed"
+		return api.CommandActivityStateFailed
 	default:
-		return "completed"
+		return api.CommandActivityStateCompleted
 	}
 }
 
-func activityStateOutcome(state string) string {
+func activityStateOutcome(state api.CommandActivityState) string {
 	switch state {
-	case "waiting":
+	case api.CommandActivityStateWaiting:
 		return "Waiting"
-	case "running":
+	case api.CommandActivityStateRunning:
 		return "Running"
-	case "refused":
+	case api.CommandActivityStateRefused:
 		return "Refused"
-	case "interrupted":
+	case api.CommandActivityStateInterrupted:
 		return "Interrupted"
-	case "failed":
+	case api.CommandActivityStateFailed:
 		return "Failed"
-	default:
+	case api.CommandActivityStateCompleted:
 		return "Finished"
+	default:
+		return "Outcome unknown"
 	}
 }
 
@@ -127,9 +138,9 @@ func appendActivityStep(a *api.CommandActivity, g activityGroup) {
 	state := activityStepState(c)
 	outcome := activityStateOutcome(state)
 	switch {
-	case state == "running" && g.input.receipt.State == "prepared":
-		outcome = activityOutcome("prepared", nil)
-	case state == "completed", state == "failed" && c.total == 1:
+	case state == api.CommandActivityStateRunning && g.input.receipt.State == api.CommandExecutionStatePrepared:
+		outcome = preparingActivityOutcome
+	case state == api.CommandActivityStateCompleted, state == api.CommandActivityStateFailed && c.total == 1:
 		outcome = activityOutcome(state, g.input.receipt.StatusCode)
 	}
 	a.ExecutionCount += c.total
@@ -155,14 +166,14 @@ const (
 )
 
 // Supporting steps follow recorded ancestry; sequential primaries fold by phase.
-func composeActivityGroups(groups []activityGroup, state activityProgramState) []api.CommandActivity {
+func composeActivityGroupsWith(declared activityDeclarations, groups []activityGroup, state activityProgramState) []api.CommandActivity {
+	groups = append([]activityGroup(nil), groups...)
 	byKey := make(map[activityKey]int, len(groups))
-	for i, g := range groups {
-		byKey[g.key] = i
-	}
 	primary := make(map[int]bool)
-	for i, g := range groups {
-		if activityPresentation(g.input).role == "primary" {
+	for i := range groups {
+		groups[i].rule = activityPresentationWith(declared, groups[i].input)
+		byKey[groups[i].key] = i
+		if groups[i].rule.role == "primary" {
 			primary[i] = true
 		}
 	}
@@ -175,13 +186,13 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 		if !ok && state == activityProgramSucceeded {
 			groups[i].counts.recoverUtilityExits()
 		}
-		if !ok || activityPresentation(g.input).role == "container" {
+		if !ok || g.rule.role == "container" {
 			continue
 		}
 		launched[i] = launch
 		// The job is named by the first process it runs.
-		if _, named := subjects[launch]; !named && primary[i] && activityPresentation(g.input).phase == "execute" {
-			if subject := activitySubject(g.input); subject != "" {
+		if _, named := subjects[launch]; !named && primary[i] && g.rule.phase == api.CommandActivityPhaseExecute {
+			if subject := activitySubjectForRule(g.input, g.rule); subject != "" {
 				subjects[launch] = subject
 			}
 			if target := activityProcessTarget(g.input); target != "" {
@@ -200,7 +211,7 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 			assignments[i] = i
 			continue
 		}
-		if activityPresentation(g.input).role == "container" {
+		if g.rule.role == "container" {
 			continue
 		}
 		// A redirected producer supports the write its own statement made: the
@@ -249,11 +260,11 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 		}
 		if activeRow >= 0 && activityFolds(activeGroup, g) {
 			positions[i] = activeRow
-			written[activeRow] = append(written[activeRow], activityPaths(g.input.arguments, "write")...)
+			written[activeRow] = append(written[activeRow], activityPaths(g.input.arguments).Writes...)
 			continue
 		}
 		positions[i] = len(result)
-		written[len(result)] = activityPaths(g.input.arguments, "write")
+		written[len(result)] = activityPaths(g.input.arguments).Writes
 		activity := groupActivity(g)
 		if activity.Subject == "" {
 			activity.Subject = subjects[i]
@@ -277,7 +288,7 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 	}
 	if len(result) == 0 && state != activityProgramRunning && len(groups) > 0 {
 		for _, g := range groups {
-			if activityPresentation(g.input).role != "container" {
+			if g.rule.role != "container" {
 				a := groupActivity(g)
 				appendActivityStep(&a, g)
 				result = append(result, a)
@@ -289,13 +300,13 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 			continue
 		}
 		// A launch whose job already ran reports the job's outcome, not its start.
-		if a := &result[positions[i]]; a.State == "completed" && len(a.Steps) > 1 {
+		if a := &result[positions[i]]; a.State == api.CommandActivityStateCompleted && len(a.Steps) > 1 {
 			a.Outcome = activityStateOutcome(a.State)
 		}
 	}
 	for i := range result {
 		a := &result[i]
-		if a.State == "failed" {
+		if a.State == api.CommandActivityStateFailed {
 			a.Outcome = failedActivityOutcome(*a)
 		}
 	}
@@ -304,7 +315,7 @@ func composeActivityGroups(groups []activityGroup, state activityProgramState) [
 
 // Membership is fixed at recording time: same phase, no launches, no external processes.
 func activityFolds(active, g activityGroup) bool {
-	ar, gr := activityPresentation(active.input), activityPresentation(g.input)
+	ar, gr := active.rule, g.rule
 	if ar.group != gr.group || ar.process || gr.process {
 		return false
 	}

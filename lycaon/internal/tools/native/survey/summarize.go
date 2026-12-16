@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/decide"
@@ -189,13 +191,13 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 
 	if pattern != "" && pathArg == "" && len(paths) == 0 {
 		return SummarizeResponse{}, nil, &toolrejection.ToolReject{
-			Code: "SUMMARIZE_PATTERN_NEEDS_PATH",
+			Code: policycode.SummarizePatternNeedsPath,
 			Data: map[string]any{},
 		}
 	}
 	if content == "" && !hasRepo {
 		return SummarizeResponse{}, nil, &toolrejection.ToolReject{
-			Code: "SUMMARIZE_NO_INPUT",
+			Code: policycode.SummarizeNoInput,
 			Data: map[string]any{
 				"need_one_of": []string{"path", "paths", "content"},
 				"hint":        `call summarize with a path, e.g. {"path":"README.md"} — task is optional`,
@@ -205,7 +207,7 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 	if content != "" {
 		n := len(content)
 		if n > t.Caps.Gather.InlineMaxBytes {
-			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: "SUMMARIZE_CONTENT_TOO_LARGE", Data: map[string]any{"bytes": n, "cap": t.Caps.Gather.InlineMaxBytes}}
+			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: policycode.SummarizeContentTooLarge, Data: map[string]any{"bytes": n, "cap": t.Caps.Gather.InlineMaxBytes}}
 		}
 		// Preserve short unstructured content verbatim.
 		if n < t.Caps.Gather.InlineMinBytes && !hasRepo {
@@ -213,7 +215,9 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 			if !inlineOutlineUsable(outline) {
 				resp := buildSummarizeResponse(inlinePassthroughResult(task, content))
 				if outline.ParseFailure != nil {
-					observability.LogSummarizeCall(observability.SummarizeDebugCapture{Tool: "summarize", Task: task, Mode: "inline", Diagnostics: []tsparse.FileFailure{{Path: "inline", Phase: "source", Failure: outline.ParseFailure}}})
+					failures := []tsparse.FileFailure{{Path: "inline", Phase: "source", Failure: outline.ParseFailure}}
+					reportParseFailures(tctx, failures, len(failures))
+					observability.LogSummarizeCall(observability.SummarizeDebugCapture{Tool: "summarize", Task: task, Mode: "inline", Diagnostics: failures})
 				}
 				return resp, nil, nil
 			}
@@ -259,10 +263,10 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 	}
 	if err != nil {
 		if errors.Is(err, summarize.ErrNoMaterial) {
-			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: "SUMMARIZE_NO_MATERIAL", Data: gatherer.sources.noMaterialData(req)}
+			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: policycode.SummarizeNoMaterial, Data: gatherer.sources.noMaterialData(req)}
 		}
 		if errors.Is(err, summarize.ErrInvalidCursor) || errors.Is(err, sourcecatalog.ErrTreeCursor) {
-			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: "SUMMARIZE_CURSOR_STALE", Data: map[string]any{"cursor": cursor}}
+			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: policycode.SummarizeCursorStale, Data: map[string]any{"cursor": cursor}}
 		}
 		return SummarizeResponse{}, nil, err
 	}
@@ -280,6 +284,7 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 		Diagnostics: map[string]any{"sources": res.Pack.Identity, "parse_failures": gatherer.sources.parseFailures},
 	})
 
+	reportParseFailures(tctx, gatherer.sources.parseFailures, gatherer.sources.parseFailureCount)
 	resp := buildSummarizeResponse(res)
 	resp.Rerank = rerankLedger.Receipt()
 	return resp, res.Pack.Substance, nil
@@ -381,7 +386,7 @@ func buildSummarizeResponse(res summarize.Result) SummarizeResponse {
 
 func coverageWire(coverage summarize.Coverage) api.SummarizeCoverage {
 	return api.SummarizeCoverage{
-		CatalogState: coverage.CatalogState, CatalogRefreshing: coverage.CatalogRefreshing,
+		CatalogState: string(coverage.CatalogState), CatalogRefreshing: coverage.CatalogRefreshing,
 		Complete: coverage.Complete, CatalogRevision: coverage.CatalogRevision,
 		FilesTotal: coverage.FilesTotal, FilesRepresented: coverage.FilesRepresented,
 		DefinitionsTotal: coverage.DefinitionsTotal, AnchorsReturned: coverage.AnchorsReturned,
@@ -471,42 +476,38 @@ func validateNextActions(ctx context.Context, boundary *sandbox.Boundary, tctx t
 
 func keepNextAction(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, na summarize.NextAction) bool {
 	tool := strings.TrimSpace(na.Tool)
-	if tool == "" {
+	if tool == "" || !toolcontract.IsClass(tool, toolcontract.ClassNextActionTarget) {
 		return false
 	}
-	switch tool {
-	case "read", "find", "list_dir", "summarize":
-		if tool == "summarize" && len(na.Paths) > 0 {
-			for _, path := range na.Paths {
-				resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, path)
-				if err != nil {
-					return false
-				}
-				if _, err = os.Stat(resolved.Abs); err != nil {
-					return false
-				}
-			}
-			return true
-		}
-		path := strings.TrimSpace(na.Path)
-		if path == "" {
-			return false
-		}
-		resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, path)
-		if err != nil {
-			return false
-		}
-		_, err = os.Stat(resolved.Abs)
-		return err == nil
-	case "grep":
+	if tool == toolcontract.ToolGrep {
 		pattern := strings.TrimSpace(na.Pattern)
 		if pattern == "" {
 			return false
 		}
 		return grepPatternCompiles(pattern)
-	default:
+	}
+	if tool == toolcontract.ToolSummarize && len(na.Paths) > 0 {
+		for _, path := range na.Paths {
+			resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, path)
+			if err != nil {
+				return false
+			}
+			if _, err = os.Stat(resolved.Abs); err != nil {
+				return false
+			}
+		}
+		return true
+	}
+	path := strings.TrimSpace(na.Path)
+	if path == "" {
 		return false
 	}
+	resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, path)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(resolved.Abs)
+	return err == nil
 }
 
 func grepPatternCompiles(pattern string) bool {

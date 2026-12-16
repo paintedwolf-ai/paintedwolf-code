@@ -51,7 +51,10 @@ var hostDoors = []invariants.Invariant{{
 	// Dotted-path reads of workflow variables go through conditions.DotPathGet.
 	Name:    "dot-path-reads-have-one-authority",
 	Anchors: []invariants.Anchor{invariants.Func("internal/conditions", "DotPathGet")},
-	Exempt:  []invariants.Exemption{{Key: "internal/detectionpack/action_semantics.go:lookupArgPath", Reason: "Sigma rule field lookup over model-authored tool arguments"}},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/detectionpack/action_semantics.go:lookupArgPath", Reason: "Sigma rule field lookup over model-authored tool arguments"},
+		{Key: "internal/toolschema/path_arguments.go:checkPathArguments", Reason: "resolves a declared argument path through a JSON Schema's properties and items, not a value map"},
+	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			if invariants.Under(f, "internal/conditions") {

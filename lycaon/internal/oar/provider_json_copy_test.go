@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -17,18 +19,21 @@ func TestProviderJSONRecoveryCopyIsBounded(t *testing.T) {
 	testutil.FailErr(t, "load", err)
 	p := NewGuardPipeline(rs, l, NewCounterStore())
 	p.EnableAnchor(AnchorContentOutput)
-	for _, tc := range []struct{ diagnostic, cause string }{
-		{"unescaped_newline", "literal newline"},
-		{"unexpected_end", "before completing"},
-		{"invalid_escape", "invalid escape"},
-		{"", "not valid JSON"},
-		{strings.Repeat("untrusted diagnostic ", 10000), "not valid JSON"},
+	for _, tc := range []struct {
+		diagnostic failure.ToolCallJSONDiagnostic
+		cause      string
+	}{
+		{failure.ToolCallJSONDiagnosticUnescapedNewline, "literal newline"},
+		{failure.ToolCallJSONDiagnosticUnexpectedEnd, "before completing"},
+		{failure.ToolCallJSONDiagnosticInvalidEscape, "invalid escape"},
+		{failure.ToolCallJSONDiagnosticNone, "not valid JSON"},
+		{failure.ToolCallJSONDiagnostic(strings.Repeat("untrusted diagnostic ", 10000)), "not valid JSON"},
 	} {
 		gc := NewGuardContext()
 		gc.SetContentObservation(ContentObservation{ToolCallUnparsed: true, ToolCallDiagnostic: tc.diagnostic})
 		res, err := p.EvaluateBlock(context.Background(), AnchorContentOutput, gc)
 		testutil.FailErr(t, "evaluate", err)
-		if !res.Enforced || res.Decision == nil || res.Decision.Code != "TOOL_CALL_UNPARSED" {
+		if !res.Enforced || res.Decision == nil || res.Decision.Code != policycode.ToolCallUnparsed {
 			t.Fatalf("missing parser rejection: %#v", res)
 		}
 		if !strings.Contains(res.Decision.Copy["cause"], tc.cause) {
@@ -48,10 +53,10 @@ func TestProviderJSONRecoveryCopyIsBounded(t *testing.T) {
 	}
 }
 
-func assertProviderJSONExamples(t *testing.T, diagnostic, fix string) {
+func assertProviderJSONExamples(t *testing.T, diagnostic failure.ToolCallJSONDiagnostic, fix string) {
 	t.Helper()
 	fragments := strings.Split(fix, "`")
-	if diagnostic == "unescaped_newline" {
+	if diagnostic == failure.ToolCallJSONDiagnosticUnescapedNewline {
 		if len(fragments) < 5 {
 			t.Fatalf("missing newline examples: %s", fix)
 		}
@@ -61,7 +66,7 @@ func assertProviderJSONExamples(t *testing.T, diagnostic, fix string) {
 			t.Fatalf("newline example decodes to %q", example["content"])
 		}
 	}
-	if diagnostic == "invalid_escape" {
+	if diagnostic == failure.ToolCallJSONDiagnosticInvalidEscape {
 		// The final Unicode prefix needs four digits before it is a complete escape.
 		want := []string{"\\", "\"", "\\", "/", "\b", "\f", "\n", "\r", "\t"}
 		if len(fragments) != 21 {

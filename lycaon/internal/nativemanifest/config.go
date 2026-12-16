@@ -12,21 +12,12 @@ import (
 )
 
 const (
-	TierReversible             = "reversible"
-	TierRecoverable            = "recoverable"
-	TierIrreversible           = "irreversible"
-	BatchSerial                = "serial"
-	BatchShared                = "shared"
-	BatchSameTool              = "same_tool"
-	TurnOrderNormal            = "normal"
-	TurnOrderLate              = "late"
-	TurnOrderTerminal          = "terminal"
-	LifecycleReadOnly          = "read_only"
-	LifecycleDBTransaction     = "db_transaction"
-	LifecycleJournaledMutation = "journaled_mutation"
-	LifecycleDurableJob        = "durable_job"
-	LifecycleEffectAttempt     = "effect_attempt"
-	LifecycleEphemeralControl  = "ephemeral_control"
+	BatchSerial       = "serial"
+	BatchShared       = "shared"
+	BatchSameTool     = "same_tool"
+	TurnOrderNormal   = "normal"
+	TurnOrderLate     = "late"
+	TurnOrderTerminal = "terminal"
 )
 
 // Outbound screens a catalog tool may name in secret_reference_surface.
@@ -72,12 +63,13 @@ type Config struct {
 	ExecutionCapabilities map[string][]string `yaml:"execution_capabilities"`
 	Families              map[string][]string `yaml:"families"`
 	ResourceImplied       map[string][]string `yaml:"resource_implied"`
-	// GrantIdentityNeutralArgs names arguments a grant identity ignores.
-	GrantIdentityNeutralArgs map[string][]string `yaml:"grant_identity_neutral_args"`
-	// ChunkablePayload names tools whose arguments can be split across calls.
-	ChunkablePayload []string `yaml:"chunkable_payload"`
 	// SurveyNeutral names bookkeeping tools that neither observe nor act.
 	SurveyNeutral []string `yaml:"survey_neutral"`
+	// ToolClasses lists each tool class's members; ToolClassNames is the closed set.
+	ToolClasses map[string][]string `yaml:"tool_classes"`
+	// RetiredToolClasses declares the classes a retired tool held when a
+	// published build shipped it, so replayed rows keep their meaning.
+	RetiredToolClasses map[string][]string `yaml:"retired_tool_classes"`
 	// DetachAfterBudget names read-only tools whose call may outlive its foreground wait.
 	DetachAfterBudget []string `yaml:"detach_after_budget"`
 	// MutatesPath names tools that write a path their own arguments declare.
@@ -100,8 +92,31 @@ type Config struct {
 	RetiredToContentContract map[string]string `yaml:"retired_to_content_contract"`
 	// HostProducedTools lists rule-plane tools without model schemas.
 	HostProducedTools []string `yaml:"host_produced_tools"`
+	// CommandActivity presents executions in command activity rows.
+	CommandActivity CommandActivity `yaml:"command_activity"`
 	// RuntimeRegisteredPrefixes identify tools registered after boot.
 	RuntimeRegisteredPrefixes []string `yaml:"runtime_registered_prefixes"`
+	// Properties holds additive per-tool argument and result metadata.
+	Properties ToolProperties `yaml:",inline"`
+}
+
+// ToolProperties holds additive per-tool argument and result metadata.
+type ToolProperties struct {
+	// GrantIdentityNeutralArgs names arguments a grant identity ignores.
+	GrantIdentityNeutralArgs map[string][]string `yaml:"grant_identity_neutral_args"`
+	// RootlessCallArgs names, for a tool callable with no folder attached, the
+	// arguments a call may carry and still read no project root.
+	RootlessCallArgs map[string][]string `yaml:"rootless_call_args"`
+	// ChunkablePayload names tools whose arguments can be split across calls.
+	ChunkablePayload []string `yaml:"chunkable_payload"`
+	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
+	PaginatedArguments map[string][]string `yaml:"paginated_arguments"`
+	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
+	KeystrokeArg map[string]string `yaml:"keystroke_arg"`
+	// DisplayOnlyArgs names arguments omitted from invocation argument digests.
+	DisplayOnlyArgs map[string][]string `yaml:"display_only_args"`
+	// ProgramResultVersion names a non-default command-program result version emitted by a tool.
+	ProgramResultVersion map[string]int `yaml:"program_result_version"`
 }
 
 // Load reads the native tool and operation manifests as one contract set.
@@ -126,7 +141,10 @@ func Load() (Config, error) {
 // absorb merges one manifest. Grouped lists combine; a name keyed in both
 // manifests is an error, because one name has one contract.
 func (c *Config) absorb(part Config) error {
-	into, from := reflect.ValueOf(c).Elem(), reflect.ValueOf(part)
+	return absorbStruct(reflect.ValueOf(c).Elem(), reflect.ValueOf(part))
+}
+
+func absorbStruct(into, from reflect.Value) error {
 	for i := range into.NumField() {
 		dst, src := into.Field(i), from.Field(i)
 		switch dst.Kind() {
@@ -147,6 +165,20 @@ func (c *Config) absorb(part Config) error {
 					return fmt.Errorf("%s declared in both manifests", key)
 				}
 			}
+		case reflect.Struct:
+			if dst.Type() == reflect.TypeOf(ToolProperties{}) {
+				if err := absorbStruct(dst, src); err != nil {
+					return err
+				}
+				continue
+			}
+			if src.IsZero() {
+				continue
+			}
+			if !dst.IsZero() {
+				return fmt.Errorf("%s declared in both manifests", into.Type().Field(i).Name)
+			}
+			dst.Set(src)
 		default:
 			return fmt.Errorf("unsupported manifest field kind %s", dst.Kind())
 		}
@@ -566,7 +598,7 @@ func (c Config) HasHostProducedTool(name string) bool {
 
 // ValidateChunkablePayload checks known tool names and uniqueness.
 func (c Config) ValidateChunkablePayload(known func(string) bool) error {
-	return validateToolList("chunkable_payload", c.ChunkablePayload, known)
+	return validateToolList("chunkable_payload", c.Properties.ChunkablePayload, known)
 }
 
 // ValidateSurveyNeutral checks known tool names and uniqueness.
@@ -599,14 +631,70 @@ func (c Config) ValidateDetachAfterBudget(known func(string) bool) error {
 	return nil
 }
 
-// ValidateSocketArg checks known tool names and non-empty argument names.
-func (c Config) ValidateSocketArg(known func(string) bool) error {
-	for tool, arg := range c.SocketArg {
+func validateToolArg(field string, entries map[string]string, known func(string) bool) error {
+	for tool, arg := range entries {
 		if !known(strings.TrimSpace(tool)) {
-			return fmt.Errorf("socket_arg: unknown tool %q", tool)
+			return fmt.Errorf("%s: unknown tool %q", field, tool)
 		}
 		if strings.TrimSpace(arg) == "" {
-			return fmt.Errorf("socket_arg[%s]: empty argument name", tool)
+			return fmt.Errorf("%s[%s]: empty argument name", field, tool)
+		}
+	}
+	return nil
+}
+
+func validateToolArgList(field string, entries map[string][]string, known func(string) bool) error {
+	for tool, args := range entries {
+		tool = strings.TrimSpace(tool)
+		if !known(tool) {
+			return fmt.Errorf("%s: unknown tool %q", field, tool)
+		}
+		if len(args) == 0 {
+			return fmt.Errorf("%s[%s]: requires at least one argument", field, tool)
+		}
+		seen := map[string]bool{}
+		for _, arg := range args {
+			arg = strings.TrimSpace(arg)
+			if arg == "" {
+				return fmt.Errorf("%s[%s]: empty argument name", field, tool)
+			}
+			if seen[arg] {
+				return fmt.Errorf("%s[%s]: duplicate argument %q", field, tool, arg)
+			}
+			seen[arg] = true
+		}
+	}
+	return nil
+}
+
+// ValidateSocketArg checks known tool names and non-empty argument names.
+func (c Config) ValidateSocketArg(known func(string) bool) error {
+	return validateToolArg("socket_arg", c.SocketArg, known)
+}
+
+// ValidatePaginatedArguments checks known tool names and non-empty unique pagination argument names.
+func (c Config) ValidatePaginatedArguments(known func(string) bool) error {
+	return validateToolArgList("paginated_arguments", c.Properties.PaginatedArguments, known)
+}
+
+// ValidateKeystrokeArg checks known tool names and non-empty keystroke argument names.
+func (c Config) ValidateKeystrokeArg(known func(string) bool) error {
+	return validateToolArg("keystroke_arg", c.Properties.KeystrokeArg, known)
+}
+
+// ValidateDisplayOnlyArgs checks known tool names and non-empty unique display-only argument names.
+func (c Config) ValidateDisplayOnlyArgs(known func(string) bool) error {
+	return validateToolArgList("display_only_args", c.Properties.DisplayOnlyArgs, known)
+}
+
+// ValidateProgramResultVersion checks known tool names and positive result versions.
+func (c Config) ValidateProgramResultVersion(known func(string) bool) error {
+	for tool, version := range c.Properties.ProgramResultVersion {
+		if !known(strings.TrimSpace(tool)) {
+			return fmt.Errorf("program_result_version: unknown tool %q", tool)
+		}
+		if version < 1 {
+			return fmt.Errorf("program_result_version[%s]: version must be positive, got %d", tool, version)
 		}
 	}
 	return nil
@@ -699,8 +787,17 @@ func validateToolList(field string, tools []string, known func(string) bool) err
 
 // ValidateGrantIdentityNeutralArgs validates ignored grant-identity arguments.
 func (c Config) ValidateGrantIdentityNeutralArgs(known func(string) bool) error {
+	return validateToolArgMap("grant_identity_neutral_args", c.Properties.GrantIdentityNeutralArgs, known)
+}
+
+// ValidateRootlessCallArgs validates the arguments a rootless call may carry.
+func (c Config) ValidateRootlessCallArgs(known func(string) bool) error {
+	return validateToolArgMap("rootless_call_args", c.Properties.RootlessCallArgs, known)
+}
+
+func validateToolArgMap(field string, table map[string][]string, known func(string) bool) error {
 	var bad []string
-	for tool, args := range c.GrantIdentityNeutralArgs {
+	for tool, args := range table {
 		tool = strings.TrimSpace(tool)
 		if tool == "" {
 			bad = append(bad, "(empty tool)")
@@ -728,25 +825,32 @@ func (c Config) ValidateGrantIdentityNeutralArgs(known func(string) bool) error 
 	}
 	if len(bad) > 0 {
 		sort.Strings(bad)
-		return fmt.Errorf("invalid grant_identity_neutral_args entries: %s", strings.Join(bad, ", "))
+		return fmt.Errorf("invalid %s entries: %s", field, strings.Join(bad, ", "))
 	}
 	return nil
 }
 
 // GrantIdentityNeutralArgRows returns the sorted tool → sorted-argument table.
-func (c Config) GrantIdentityNeutralArgRows() []GrantIdentityNeutralArgRow {
-	rows := make([]GrantIdentityNeutralArgRow, 0, len(c.GrantIdentityNeutralArgs))
-	for tool, args := range c.GrantIdentityNeutralArgs {
+func (c Config) GrantIdentityNeutralArgRows() []ToolArgRow {
+	return toolArgRows(c.Properties.GrantIdentityNeutralArgs)
+}
+
+// RootlessCallArgRows returns the sorted tool → sorted-argument table.
+func (c Config) RootlessCallArgRows() []ToolArgRow { return toolArgRows(c.Properties.RootlessCallArgs) }
+
+func toolArgRows(table map[string][]string) []ToolArgRow {
+	rows := make([]ToolArgRow, 0, len(table))
+	for tool, args := range table {
 		sorted := append([]string(nil), args...)
 		sort.Strings(sorted)
-		rows = append(rows, GrantIdentityNeutralArgRow{Tool: tool, Args: sorted})
+		rows = append(rows, ToolArgRow{Tool: tool, Args: sorted})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Tool < rows[j].Tool })
 	return rows
 }
 
-// GrantIdentityNeutralArgRow is one tool's authority-neutral argument set.
-type GrantIdentityNeutralArgRow struct {
+// ToolArgRow is one tool's argument set in a per-tool argument table.
+type ToolArgRow struct {
 	Tool string
 	Args []string
 }

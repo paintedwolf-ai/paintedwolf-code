@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 const standingWatchColumns = `wr.watch_id, wr.project_id, COALESCE(wr.owner_person_id, ''),
@@ -155,7 +156,7 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 	}
 	actorPersonID = strings.TrimSpace(actorPersonID)
 	if actorPersonID == "" {
-		return StandingWatch{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner_person_id", Message: "person owner is required"}
+		return StandingWatch{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "owner_person_id", Message: "person owner is required"}
 	}
 	now := e.store.clock.Now()
 	prepared, err := normalizeStandingInput(ctx, e, in, now)
@@ -197,7 +198,7 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	}
 	actorPersonID, sessionID, handle = strings.TrimSpace(actorPersonID), strings.TrimSpace(sessionID), strings.TrimSpace(handle)
 	if actorPersonID == "" {
-		return StandingWatch{}, CancelReceipt{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner_person_id", Message: "person owner is required"}
+		return StandingWatch{}, CancelReceipt{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "owner_person_id", Message: "person owner is required"}
 	}
 	agentReg, err := loadAgentWatchForKeep(ctx, e.store, sessionID, handle)
 	if err != nil {
@@ -349,7 +350,7 @@ func finalizeKeptAgentWatchTx(ctx context.Context, s *Store, tx *sql.Tx, liveAge
 	if err := insertTerminalOutcomeMatchTx(ctx, tx, liveAgent.WatchID, MatchInput{
 		SourceKind:   "standing_keep",
 		OccurrenceID: "kept:" + standingID,
-		Outcome:      string(OutcomeKept),
+		Outcome:      awaitstore.OutcomeKept,
 		RetainedRef:  finalReceipt.ReceiptID,
 		Evidence: map[string]any{
 			"kind": "standing_keep", "outcome": string(OutcomeKept),
@@ -416,7 +417,7 @@ func (e *StandingEngine) CancelByPerson(ctx context.Context, sessionID, handle s
 	if wasLive && outcome == OutcomeDismissed {
 		_ = insertTerminalOutcomeMatchTx(ctx, tx, reg.WatchID, MatchInput{
 			SourceKind: "standing_dismiss", OccurrenceID: "dismissed:" + reg.WatchID,
-			Outcome: string(OutcomeDismissed), RetainedRef: receipt.ReceiptID,
+			Outcome: awaitstore.OutcomeDismissed, RetainedRef: receipt.ReceiptID,
 			Evidence: map[string]any{"kind": "standing_dismiss", "outcome": string(OutcomeDismissed), "reason": "person declined standing watch proposal"},
 		}, now)
 	}
@@ -584,8 +585,8 @@ func commitStandingUpdate(
 		mergedCursors[standingLastEvalCursorKey] = nowStr
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE watch_runs SET status = 'canceled', ended_at = ?
-			 WHERE watch_id = ? AND status = 'pending' AND run_key LIKE 'timer:%'`,
-			nowStr, current.WatchID); err != nil {
+			 WHERE watch_id = ? AND status = 'pending' AND run_key LIKE ?`,
+			nowStr, current.WatchID, runKeyLikePattern(RunTriggerTimer)); err != nil {
 			return err
 		}
 	}

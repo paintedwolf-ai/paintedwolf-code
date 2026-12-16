@@ -13,6 +13,7 @@ import (
 
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -69,7 +70,7 @@ func TestWorkspaceSysFSMediationAndStopLatch(t *testing.T) {
 				return OperationDecision{
 					Kind: DecisionStop,
 					Stop: &TerminalStop{
-						Code:        StopEffectNotAllowed,
+						Code:        policycode.CommandEffectNotAllowed,
 						Reason:      "sensitive path write blocked",
 						OperationID: op.OperationID,
 					},
@@ -140,8 +141,8 @@ func TestWorkspaceSysFSMediationAndStopLatch(t *testing.T) {
 	if errno != experimentalsys.EACCES {
 		t.Fatalf("OpenFile(forbidden.txt) errno = %v, want EACCES", errno)
 	}
-	if !latch.Stopped() || latch.Stop().Code != StopEffectNotAllowed {
-		t.Fatalf("expected StopEffectNotAllowed latched, got %+v", latch.Stop())
+	if !latch.Stopped() || latch.Stop().Code != policycode.CommandEffectNotAllowed {
+		t.Fatalf("expected policycode.CommandEffectNotAllowed latched, got %+v", latch.Stop())
 	}
 	if ctx.Err() == nil {
 		t.Fatal("expected ctx cancelled on DecisionStop")
@@ -187,8 +188,8 @@ func TestHostWorkLimitTriggersStop(t *testing.T) {
 		t.Fatal("at-limit host work should not stop")
 	}
 	_, _ = wfs.Stat("a.txt") // hostWork = 3 (over limit -> stops)
-	if !latch.Stopped() || latch.Stop().Code != StopWorkLimitExceeded {
-		t.Fatalf("expected StopWorkLimitExceeded, got %+v", latch.Stop())
+	if !latch.Stopped() || latch.Stop().Code != policycode.PythonWorkLimitExceeded {
+		t.Fatalf("expected policycode.PythonWorkLimitExceeded, got %+v", latch.Stop())
 	}
 }
 
@@ -238,8 +239,8 @@ func TestGuestWorkLimitInterruptsWasmCalls(t *testing.T) {
 	if res.CleanCompletion {
 		t.Fatal("expected CleanCompletion=false when guest work exceeds MaxGuestWork")
 	}
-	if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
-		t.Fatalf("expected StopWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
+	if res.Stop == nil || res.Stop.Code != policycode.PythonWorkLimitExceeded {
+		t.Fatalf("expected policycode.PythonWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
 	}
 	if res.Usage.GuestWork <= 5 {
 		t.Fatalf("expected GuestWork > 5, got %d", res.Usage.GuestWork)
@@ -276,8 +277,8 @@ func TestStagedBytesLimitEnforcedBeforeWrite(t *testing.T) {
 	if n, errno := f.Write([]byte("678901")); errno != experimentalsys.EACCES || n != 0 {
 		t.Fatalf("over-limit write = (%d, %v), want (0, EACCES)", n, errno)
 	}
-	if !latch.Stopped() || latch.Stop().Code != StopWorkLimitExceeded {
-		t.Fatalf("expected StopWorkLimitExceeded, got %+v", latch.Stop())
+	if !latch.Stopped() || latch.Stop().Code != policycode.PythonWorkLimitExceeded {
+		t.Fatalf("expected policycode.PythonWorkLimitExceeded, got %+v", latch.Stop())
 	}
 	if meter.StagedBytes() != 5 {
 		t.Fatalf("StagedBytes = %d, want 5 (over-limit write must not be charged)", meter.StagedBytes())
@@ -312,7 +313,7 @@ func TestWasmLoopFuelMeteringAtLimitAndOverLimit(t *testing.T) {
 		t.Fatalf("at-limit GuestWork = %d, want 6", resOK.Usage.GuestWork)
 	}
 
-	// Over-limit (5 < 6): traps deterministically with StopWorkLimitExceeded.
+	// Over-limit (5 < 6): traps deterministically with policycode.PythonWorkLimitExceeded.
 	resOver, err := rt.Execute(ctx, Invocation{
 		ExecutionID: "loop-over-limit",
 		Mode:        ModeCode,
@@ -323,8 +324,8 @@ func TestWasmLoopFuelMeteringAtLimitAndOverLimit(t *testing.T) {
 	if resOver.CleanCompletion {
 		t.Fatal("over-limit loop must not report CleanCompletion=true")
 	}
-	if resOver.Stop == nil || resOver.Stop.Code != StopWorkLimitExceeded {
-		t.Fatalf("expected StopWorkLimitExceeded, got %+v", resOver.Stop)
+	if resOver.Stop == nil || resOver.Stop.Code != policycode.PythonWorkLimitExceeded {
+		t.Fatalf("expected policycode.PythonWorkLimitExceeded, got %+v", resOver.Stop)
 	}
 }
 

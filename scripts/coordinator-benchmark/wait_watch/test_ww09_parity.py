@@ -15,6 +15,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from capture_storage import ledger_path
 from wait_watch import suite_ww09_parity as suite  # noqa: E402
 from wait_watch.suite_ww09_parity import compare_parity_runs, extract_parity_metrics  # noqa: E402
 
@@ -139,8 +140,8 @@ class WatchBoundaryControls(unittest.TestCase):
                 root = pathlib.Path(temp)
                 case = "ww09-watch-ambient-wake"
                 gate = root / "project" / ".ww09-barrier"
-                database = root / "app" / "store.db"
-                database.parent.mkdir()
+                database = ledger_path(root / "app")
+                database.parent.mkdir(parents=True)
                 with closing(sqlite3.connect(database)) as db:
                     db.executescript(
                         "CREATE TABLE prompt_submissions(session_id TEXT, status TEXT);"

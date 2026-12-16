@@ -2,16 +2,15 @@ package toolexecution
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -28,20 +27,18 @@ type toolApprovalRaise struct {
 	Explanation     *hitl.ApprovalExplanation
 	Decision        *gate.Decision
 
-	Detection              *hitl.DetectionMatch
-	DetectionEndpoints     []authzledger.CapabilityEndpoint
-	SecretScreenHit        bool
-	AIRationalePending     bool
-	AttachRationale        bool
-	Rationale              toolapproval.AIRationaleAttachRequest
-	GrantOffers            []hitl.ApprovalGrantOffer
-	GrantDelta             string
-	ReviewKeys             []string
-	CoalesceKey            string
-	SocketCapability       *hitl.SocketCapability
-	DirectIPCapability     *hitl.DirectIPCapability
-	DeclaredEndpoints      *hitl.DeclaredEndpoints
-	SecretScreen           *hitl.SecretScreen
+	Detection          *hitl.DetectionMatch
+	DetectionEndpoints []authzledger.CapabilityEndpoint
+	SecretScreenHit    bool
+	AIRationalePending bool
+	AttachRationale    bool
+	Rationale          toolapproval.AIRationaleAttachRequest
+	GrantOffers        []hitl.ApprovalGrantOffer
+	GrantDelta         string
+	ReviewKeys         []string
+	CoalesceKey        string
+	// Payload is the card's typed subject, when it has one.
+	Payload                hitl.ApprovalPayload
 	ConsequenceBand        api.ConsequenceBand
 	ConsequenceCode        api.ConsequenceCode
 	SkipGrantOfferAutofill bool
@@ -58,10 +55,14 @@ func (in toolApprovalRaise) held() *hitl.HeldRelease {
 	if in.Plan != nil && in.Plan.Held != nil {
 		return in.Plan.Held
 	}
-	if in.SecretScreen != nil {
-		return in.SecretScreen.Held
+	if screen := in.secretScreen(); screen != nil {
+		return screen.Held
 	}
 	return nil
+}
+
+func (in toolApprovalRaise) secretScreen() *hitl.SecretScreen {
+	return hitl.PayloadAs[*hitl.SecretScreen](in.Payload)
 }
 
 func (e *Approvals) grantOffers(action hitl.ProposedAction, result *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
@@ -107,8 +108,11 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 			}
 		}
 	}
-	if hitl.HasPreparedApprovalAnswers(ctx) && (in.SocketCapability != nil || in.DirectIPCapability != nil) {
-		return nil, &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable, Data: map[string]any{"reason": "reviewed capabilities changed before execution"}}
+	if hitl.HasPreparedApprovalAnswers(ctx) {
+		switch in.Payload.(type) {
+		case *hitl.SocketCapability, *hitl.DirectIPCapability:
+			return nil, &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "reviewed capabilities changed before execution"}}
+		}
 	}
 	actionKey := hitl.GrantKey(in.Action)
 	if actionKey == "" {
@@ -116,9 +120,12 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 	}
 	grantKey := strings.TrimSpace(in.CoalesceKey)
 	if grantKey == "" {
-		grantKey = actionKey
+		grantKey = actionKey.String()
 	}
-	chat := in.Action.ChatSession()
+	chat := strings.TrimSpace(in.Action.ChatSession())
+	if chat == "" {
+		return nil, approvalstate.ErrNoChatSession
+	}
 	toolCallID := strings.TrimSpace(in.ToolCallID)
 
 	// A quiet never answers for a person who must confirm a held release.
@@ -144,23 +151,8 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 			return &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected}, nil
 		}
 	}
-	if e.approvalCoalesce != nil {
-		// A card that settled between Begin and the join answered only the
-		// actions it held; the joiner drops the stale entry and reviews its own.
-		for attempt := 0; attempt < 2; attempt++ {
-			begin, existingID := e.approvalCoalesce.Begin(chat, grantKey)
-			switch begin {
-			case approvalstate.ToolApprovalCoalesceJoin:
-				final, err := e.joinOpenCard(ctx, in, chat, grantKey, toolCallID, existingID)
-				if !errors.Is(err, hitl.ErrCheckpointNotPending) {
-					return final, err
-				}
-				e.approvalCoalesce.ClearPending(chat, grantKey)
-				continue
-			case approvalstate.ToolApprovalCoalesceMint:
-			}
-			break
-		}
+	if final, joined, err := e.joinCoalescedCard(ctx, in, chat, grantKey, toolCallID); joined || err != nil {
+		return final, err
 	}
 
 	band, code := e.consequenceForToolApproval(in)
@@ -201,38 +193,27 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 		CoalesceGrantKey:   grantKey,
 		ConsequenceBand:    band,
 		ConsequenceCode:    code,
-		SocketCapability:   in.SocketCapability,
-		DirectIPCapability: in.DirectIPCapability,
-		DeclaredEndpoints:  in.DeclaredEndpoints,
-		SecretScreen:       in.SecretScreen,
+		Payload:            in.Payload,
 		QuietSkipKeys:      e.quietSkipKeys(chat, in),
 	}
 	if hitl.ApprovalPreparing(ctx) && checkpoint.ApprovalPlan == nil {
 		compiled, compileErr := hitl.CompileCheckpointApprovalPlan(checkpoint)
 		if compileErr != nil {
-			if e.approvalCoalesce != nil {
-				e.approvalCoalesce.AbortMint(chat, grantKey)
-			}
+			e.abortCoalescedMint(chat, grantKey)
 			return nil, compileErr
 		}
 		checkpoint.ApprovalPlan = compiled
 	}
 	if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {
-		if e.approvalCoalesce != nil {
-			e.approvalCoalesce.AbortMint(chat, grantKey)
-		}
+		e.abortCoalescedMint(chat, grantKey)
 		return nil, err
 	}
 	resp, err := e.checkpointMgr.RequestCheckpoint(ctx, checkpoint)
 	if err != nil {
-		if e.approvalCoalesce != nil {
-			e.approvalCoalesce.AbortMint(chat, grantKey)
-		}
+		e.abortCoalescedMint(chat, grantKey)
 		return nil, err
 	}
-	if e.approvalCoalesce != nil {
-		e.approvalCoalesce.RegisterPending(chat, grantKey, resp.CheckpointID, toolCallID)
-	}
+	e.registerCoalescedPending(chat, grantKey, resp.CheckpointID, toolCallID)
 	if in.AttachRationale && e.aiRationale != nil {
 		e.aiRationale.AttachAsync(ctx, toolapproval.AIRationaleAttachRequest{
 			CheckpointID: resp.CheckpointID,
@@ -281,12 +262,9 @@ func (e *Approvals) compileToolApprovalPlanForPrepared(in toolApprovalRaise) (*h
 		DetectionEndpoints: append([]authzledger.CapabilityEndpoint(nil), in.DetectionEndpoints...),
 		ConsequenceBand:    band,
 		ConsequenceCode:    code,
-		SocketCapability:   in.SocketCapability,
-		DirectIPCapability: in.DirectIPCapability,
+		Payload:            in.Payload,
 		AIRationalePending: in.AIRationalePending,
 		ReviewKeys:         in.ReviewKeys,
-		DeclaredEndpoints:  in.DeclaredEndpoints,
-		SecretScreen:       in.SecretScreen,
 		QuietSkipKeys:      e.quietSkipKeys(chat, in),
 	}
 	plan, err := hitl.CompileCheckpointApprovalPlan(checkpoint)
@@ -294,20 +272,6 @@ func (e *Approvals) compileToolApprovalPlanForPrepared(in toolApprovalRaise) (*h
 		return nil, false
 	}
 	return plan, true
-}
-
-// joinOpenCard registers this call on the open card for its subject and waits
-// for the answer; a card that already settled fails with ErrCheckpointNotPending.
-func (e *Approvals) joinOpenCard(ctx context.Context, in toolApprovalRaise, chat, grantKey, toolCallID, checkpointID string) (*hitl.CheckpointResponse, error) {
-	count := e.approvalCoalesce.NoteJoin(chat, grantKey, toolCallID)
-	ids := e.approvalCoalesce.JoinedToolCallIDs(chat, grantKey)
-	band, code := e.consequenceForToolApproval(in)
-	if err := e.checkpointMgr.PatchPendingToolApprovalJoined(ctx, checkpointID, count, ids, string(band), string(code)); err != nil {
-		return nil, err
-	}
-	e.recordAskSuppressed(ctx, in, authzledger.AskSuppressedCauseJoinedOpenCard)
-	defer tools.HoldForApproval(in.Presence, checkpointID)()
-	return hitl.WaitForCheckpoint(ctx, e.checkpointMgr, checkpointID)
 }
 
 func (e *Approvals) recordAskSuppressed(ctx context.Context, in toolApprovalRaise, cause string) {
@@ -365,7 +329,7 @@ func (e *Approvals) recordToolDenied(
 	}
 	if decision != nil {
 		record.BlockReason = decision.BlockReason
-		record.RejectCode = decision.RejectCode
+		record.RejectCode = decision.RejectCode.String()
 	}
 	if approval != nil {
 		for _, rule := range approval.MatchedRules {
@@ -376,12 +340,6 @@ func (e *Approvals) recordToolDenied(
 		}
 	}
 	e.authzRecorder.AppendToolDenied(ctx, record)
-}
-
-func (e *Approvals) SetToolApprovalCoalesce(rt toolapproval.ToolApprovalCoalesce) {
-	if e != nil {
-		e.approvalCoalesce = rt
-	}
 }
 
 func (e *Approvals) SetGateRepeatLedger(rt toolapproval.GateRepeatLedger) {

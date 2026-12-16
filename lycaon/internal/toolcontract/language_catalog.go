@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 )
 
 // LanguageCatalog is a fresh snapshot of the versioned contract, not execution authority.
@@ -39,6 +42,8 @@ type LanguageSpecification struct {
 	Retention         string                     `json:"retention"`
 	SettlementReserve map[string]int64           `json:"settlement_reserve"`
 	SchemaCopy        string                     `json:"schema_copy"`
+	// ValueRoles declares the host treatment of option value roles that have one.
+	ValueRoles map[string]ValueRole `json:"value_roles"`
 }
 
 // LanguageDiagnostic identifies the typed refusal and its location/help contract.
@@ -70,6 +75,29 @@ type CommandSpecification struct {
 	Reuse                ReuseReference      `json:"reuse"`
 	Unsupported          RejectionFixture    `json:"unsupported"`
 	FixtureIDs           []string            `json:"fixture_ids"`
+	// ModeSelector names a host grammar that selects among Effects; absent,
+	// each mode's declared When conditions select it.
+	ModeSelector   string          `json:"mode_selector,omitempty"`
+	OperationModes []OperationMode `json:"operation_modes,omitempty"`
+	// ReadsWorktree marks a form that reads the disk-backed worktree unless
+	// its selected operation mode declares otherwise.
+	ReadsWorktree *bool         `json:"reads_worktree,omitempty"`
+	Child         *ChildCommand `json:"child,omitempty"`
+	// Custody declares how a completed run moves file custody.
+	Custody string `json:"custody,omitempty"`
+	// PathFrame marks a command that runs on the frame's directory state.
+	PathFrame string `json:"path_frame,omitempty"`
+	// OptionGrammar names a host option grammar replacing the catalog default.
+	OptionGrammar string `json:"option_grammar,omitempty"`
+	// ExplicitEnvironment marks an owner that receives only the environment
+	// entries a request names beyond the base environment.
+	ExplicitEnvironment bool `json:"explicit_environment,omitempty"`
+	// CapabilityGroups names the capabilities this command is one of the
+	// required forms of.
+	CapabilityGroups []string `json:"capability_groups,omitempty"`
+	// Activity declares how the command's executions present in command
+	// activity rows.
+	Activity []nativemanifest.ActivityEntry `json:"activity,omitempty"`
 }
 
 // RejectionFixture specifies a real refused operand/form, rather than treating all dash words as flags.
@@ -93,12 +121,23 @@ type OptionForm struct {
 	Consumption  string   `json:"consumption"`
 	Shorthand    string   `json:"shorthand,omitempty"`
 	SampleValues []string `json:"sample_values"`
+	// Writes marks a value that names a file the command writes.
+	Writes bool `json:"writes,omitempty"`
+	// SignedCountOperand marks a primary whose next word may be a negative
+	// count operand rather than an option.
+	SignedCountOperand bool `json:"signed_count_operand,omitempty"`
+	// TerminatesOptions marks an interpreter option after which every word
+	// is an operand.
+	TerminatesOptions bool `json:"terminates_options,omitempty"`
 }
 
 // EffectRequirement names a binder-selected mode, never a prose predicate.
 type EffectRequirement struct {
 	Mode     string   `json:"mode"`
 	Requires []string `json:"requires"`
+	// When selects this mode; the one mode without conditions is the default.
+	When        []ModeCondition    `json:"when,omitempty"`
+	Alternative *EffectAlternative `json:"alternative,omitempty"`
 }
 
 // ReuseReference separates existing operation evidence from new CLI qualification.
@@ -151,6 +190,9 @@ func DecodeLanguageCatalog(data []byte) (LanguageCatalog, error) {
 	}
 	if result.Version != LanguageVersion || result.Language.Version != LanguageVersion {
 		return result, fmt.Errorf("unsupported command language version %d", result.Version)
+	}
+	if err := result.ValidateDeclarations(); err != nil {
+		return result, fmt.Errorf("command language declarations: %w", err)
 	}
 	return result, nil
 }
@@ -275,17 +317,63 @@ func cloneCommandSpecification(c CommandSpecification) CommandSpecification {
 		effects := make([]EffectRequirement, len(c.Effects))
 		for i, e := range c.Effects {
 			e.Requires = cloneStringSlice(e.Requires)
+			e.When = cloneModeConditions(e.When)
+			if e.Alternative != nil {
+				alt := *e.Alternative
+				alt.DropOptions = cloneStringSlice(alt.DropOptions)
+				alt.Command = cloneStringSlice(alt.Command)
+				e.Alternative = &alt
+			}
 			effects[i] = e
 		}
 		c.Effects = effects
 	}
+	if c.OperationModes != nil {
+		modes := make([]OperationMode, len(c.OperationModes))
+		for i, m := range c.OperationModes {
+			m.When = cloneModeConditions(m.When)
+			m.ReadsWorktree = clonePointer(m.ReadsWorktree)
+			m.WritesOperand = clonePointer(m.WritesOperand)
+			modes[i] = m
+		}
+		c.OperationModes = modes
+	}
+	c.Child = clonePointer(c.Child)
+	c.ReadsWorktree = clonePointer(c.ReadsWorktree)
 	c.PlatformCapabilities = cloneStringSlice(c.PlatformCapabilities)
+	c.CapabilityGroups = cloneStringSlice(c.CapabilityGroups)
+	if c.Activity != nil {
+		c.Activity = append([]nativemanifest.ActivityEntry(nil), c.Activity...)
+	}
 	c.Limits = cloneStringSlice(c.Limits)
 	c.Example = cloneRawBytes(c.Example)
 	c.Reuse.Tests = cloneStringSlice(c.Reuse.Tests)
 	c.Unsupported.Words = cloneStringSlice(c.Unsupported.Words)
 	c.FixtureIDs = cloneStringSlice(c.FixtureIDs)
 	return c
+}
+
+func cloneModeConditions(in []ModeCondition) []ModeCondition {
+	if in == nil {
+		return nil
+	}
+	out := make([]ModeCondition, len(in))
+	for i, c := range in {
+		c.AnyOption = cloneStringSlice(c.AnyOption)
+		c.NoOption = cloneStringSlice(c.NoOption)
+		c.FirstOperand = cloneStringSlice(c.FirstOperand)
+		c.MaxOperands = clonePointer(c.MaxOperands)
+		out[i] = c
+	}
+	return out
+}
+
+func clonePointer[T any](in *T) *T {
+	if in == nil {
+		return nil
+	}
+	out := *in
+	return &out
 }
 
 func cloneResourceLimits(in []ResourceLimit) []ResourceLimit {
@@ -324,6 +412,7 @@ func cloneLanguageCatalog(c LanguageCatalog) LanguageCatalog {
 	c.Language.Compatibility = cloneStringMap(c.Language.Compatibility)
 	c.Language.Platforms = cloneStringMap(c.Language.Platforms)
 	c.Language.OptionGrammar = cloneStringMap(c.Language.OptionGrammar)
+	c.Language.ValueRoles = maps.Clone(c.Language.ValueRoles)
 	if c.Language.SettlementReserve != nil {
 		reserve := make(map[string]int64, len(c.Language.SettlementReserve))
 		for k, v := range c.Language.SettlementReserve {

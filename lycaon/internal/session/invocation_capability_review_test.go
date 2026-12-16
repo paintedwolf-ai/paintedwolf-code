@@ -38,6 +38,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type capabilityReviewCheckpoints struct {
@@ -125,6 +126,7 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	testutil.FailErr(t, "create fixture approval store", err)
 	authority := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	ruleGate := authority.(*settings.RuleApprovalGate)
+	t.Cleanup(ruleGate.Close)
 	writeRT := approvalstate.NewSandboxPathGrantRuntime()
 	writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
 	readRT := approvalstate.NewSandboxPathGrantRuntime()
@@ -247,7 +249,7 @@ func TestInvocationCapabilitiesShareOneReviewAndReuseAuthority(t *testing.T) {
 	if !hasReadPath {
 		t.Errorf("combined review omitted read path subject")
 	}
-	for _, kind := range []string{"path", "socket", "local_port"} {
+	for _, kind := range []api.ApprovalTargetKind{api.ApprovalTargetKindPath, api.ApprovalTargetKindSocket, api.ApprovalTargetKindLocalPort} {
 		if !slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == kind }) {
 			t.Errorf("combined review omitted %s", kind)
 		}

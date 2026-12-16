@@ -4,6 +4,7 @@ import type {
   WorkflowRunStatus,
   WorkflowSummary,
 } from "../api/types.ts";
+import { isWorkflowRunStatusTerminal } from "../api/vocab-groups.generated.ts";
 import { catalogWorkflowRun } from "./workflow-run-stack.ts";
 import { workflowPhaseLabel } from "./workflow-phase-labels.ts";
 
@@ -73,15 +74,6 @@ export function workflowSummaryForRun(
   return run.ui?.definition ?? catalog.find(
     (row) =>
       row.id === run.workflow_id && row.version === run.workflow_version,
-  );
-}
-
-export function isTerminalWorkflowRunStatus(status: WorkflowRunStatus): boolean {
-  return (
-    status === "complete" ||
-    status === "failed" ||
-    status === "canceled" ||
-    status === "interrupted"
   );
 }
 
@@ -224,7 +216,7 @@ export function canArmCatalogWorkflow(
 ): boolean {
   const blocking = catalogWorkflowRun(leaf ?? undefined, runs);
   if (!blocking) return true;
-  return isTerminalWorkflowRunStatus(blocking.status);
+  return isWorkflowRunStatusTerminal(blocking.status);
 }
 
 export function blueprintNameForRun(

@@ -8,11 +8,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.linux_release.nix_closure_notices import SYSTEMS
+from scripts.linux_release.support_matrix import nix_systems
 from scripts.linux_release.pacman_publication import configuration
 from scripts.linux_release.repository_objects import encoded
 from scripts.linux_release.repository_operations import identity, transition
 from scripts.linux_release.repository_setup import package_identity
+from scripts.release_distribution_contract import document_schema
 from scripts.release_distribution_contract.release_facts import DeliveryFacts
 
 SOURCE, VERSION, ORIGIN = 'a' * 40, '1.2.3', 'https://downloads.example.invalid'
@@ -79,7 +80,7 @@ class CompletedDeliveryTests(unittest.TestCase):
         public = 'paintedwolf-cache-1:' + base64.b64encode(bytes(32)).decode()
         self.policy = {'schema_version': 1, 'mode': 'production', 'public_keys': [public]}
         self.receipts = []
-        for system in SYSTEMS.values():
+        for system in nix_systems().values():
             output = '/nix/store/' + 'a' * 32 + '-painted-wolf-code'
             request = {'schema_version': 1, 'mode': 'production', 'version': VERSION,
                        'application_commit': SOURCE, 'flake_lock_sha256': hashlib.sha256(b'{}').hexdigest(),
@@ -118,6 +119,27 @@ class CompletedDeliveryTests(unittest.TestCase):
             self.assertEqual(row['activation_sha256'], hashlib.sha256(self.storage[key]).hexdigest())
             self.assertEqual(row['setup']['sha256'], hashlib.sha256(self.public(row['setup']['url'], 2 << 20)).hexdigest())
         self.assertEqual({r['setup']['file'] for r in rows if r['family'] == 'pacman'}, {'client.conf'})
+
+    def test_effect_records_reject_unsupported_fields_before_publication(self):
+        def require_closed(record, verify):
+            verify()
+            for field in tuple(record):
+                with self.subTest(missing=field):
+                    value = record.pop(field)
+                    with self.assertRaises(ValueError):
+                        verify()
+                    record[field] = value
+            record["future_extension"] = True
+            with self.assertRaises(ValueError):
+                verify()
+            del record["future_extension"]
+            verify()
+
+        for row in self.repositories():
+            require_closed(row, lambda row=row: document_schema.repository(row, ORIGIN, "stable"))
+        delivery = self.facts.cache(self.lock, policy=self.policy)
+        for record in (delivery["cache"], *delivery["cache"]["closures"]):
+            require_closed(record, lambda: document_schema.nix(delivery, ORIGIN, SOURCE))
 
     def test_changed_channel_source_key_or_public_bytes_refuses(self):
         key = 'linux/channels/deb/stable/current.json'

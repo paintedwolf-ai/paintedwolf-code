@@ -1,0 +1,11 @@
+# EffectRecovery: whether an authority-misuse match's effect can be undone,
+# cited on the gate decision as effect.recovery.
+name: EffectRecovery
+go_package: lycaon/internal/gate
+description: Whether the effect of an authority-misuse match can be undone.
+restrictive: unrecoverable
+values:
+  - id: unknown
+    comment: means the rule does not declare the effect unrecoverable; it does not claim the effect can be undone.
+  - id: unrecoverable
+    comment: means the effect cannot be undone from here.

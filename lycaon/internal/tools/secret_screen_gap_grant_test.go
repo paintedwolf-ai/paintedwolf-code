@@ -44,8 +44,8 @@ func TestUnscreenedImageTaskReleaseCoversLaterImagesToTheSameDestination(t *test
 
 	first, err := exec.Secrets.AskSecretScreen(ctx, unscreenedImageAlert("call_1", "one.png", provider, "model provider"))
 	testutil.FailErr(t, "ask first unscreened image", err)
-	if first.Decision != secretmatch.SendUnchanged || mgr.req.SecretScreen == nil {
-		t.Fatalf("first image: decision = %q, card = %+v", first.Decision, mgr.req.SecretScreen)
+	if first.Decision != secretmatch.SendUnchanged || hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) == nil {
+		t.Fatalf("first image: decision = %q, card = %+v", first.Decision, hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload))
 	}
 	var task *hitl.ApprovalGrantOffer
 	for i, offer := range mgr.req.GrantOffers {
@@ -65,14 +65,14 @@ func TestUnscreenedImageTaskReleaseCoversLaterImagesToTheSameDestination(t *test
 	mgr.req = hitl.CheckpointRequest{}
 	second, err := exec.Secrets.AskSecretScreen(ctx, unscreenedImageAlert("call_2", "two.png", provider, "model provider"))
 	testutil.FailErr(t, "ask second unscreened image", err)
-	if second.Decision != secretmatch.SendUnchanged || mgr.req.SecretScreen != nil {
-		t.Fatalf("second image to the same destination asked again: decision = %q, card = %+v", second.Decision, mgr.req.SecretScreen)
+	if second.Decision != secretmatch.SendUnchanged || hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) != nil {
+		t.Fatalf("second image to the same destination asked again: decision = %q, card = %+v", second.Decision, hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload))
 	}
 
 	mgr.req = hitl.CheckpointRequest{}
 	other, err := exec.Secrets.AskSecretScreen(ctx, unscreenedImageAlert("call_3", "three.png", "other_provider", "Other provider"))
 	testutil.FailErr(t, "ask unscreened image to another destination", err)
-	if mgr.req.SecretScreen == nil {
+	if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) == nil {
 		t.Fatalf("task release crossed destinations: decision = %q raised no card", other.Decision)
 	}
 }

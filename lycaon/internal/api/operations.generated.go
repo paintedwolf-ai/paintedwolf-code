@@ -13,9 +13,26 @@ type generatedOperation struct {
 	Params []string
 	// RecordsPersonAction records each completed call as a person action.
 	RecordsPersonAction bool
+	// RateLimit is the declared admission class; empty takes the method default.
+	RateLimit operationRateLimit
+	// BoundedControlRead may spend the provisional control slot.
+	BoundedControlRead bool
 	// Streams marks an event-stream response that stays open until the client leaves.
 	Streams bool
 }
+
+// operationRateLimit is an OpenAPI x-rate-limit class.
+type operationRateLimit string
+
+// Declared x-rate-limit classes.
+const (
+	rateLimitSessions operationRateLimit = "sessions"
+	rateLimitPrompts  operationRateLimit = "prompts"
+	rateLimitSource   operationRateLimit = "source"
+	rateLimitEditor   operationRateLimit = "editor"
+	rateLimitPresence operationRateLimit = "presence"
+	rateLimitExempt   operationRateLimit = "exempt"
+)
 
 var (
 	operationAbortSession                       = generatedOperation{ID: "abortSession", Method: "POST", Path: "/v1/sessions/{id}/abort", Params: []string{"id"}, RecordsPersonAction: true}

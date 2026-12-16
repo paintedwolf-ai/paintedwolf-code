@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -29,7 +30,7 @@ func ProgressHandler(store progress.Store, scopeKey ProgressScopeKey, reconcilia
 				return "", &toolrejection.ToolReject{Code: rejected.Code, Data: rejected.Data, BeforeEffect: true}
 			}
 			return "", &toolrejection.ToolReject{
-				Code:         "TOOL_ARGS_INVALID",
+				Code:         policycode.ToolArgsInvalid,
 				Data:         map[string]any{"tool": "update_progress", "reason": err.Error()},
 				BeforeEffect: true,
 			}

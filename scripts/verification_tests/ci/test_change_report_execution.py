@@ -183,6 +183,28 @@ class ChangedCoverageTests(unittest.TestCase):
             blocks = coverage_changes.read_go_profile(profile, "example.com/m")
         self.assertEqual(sorted(blocks["lycaon/internal/a/a.go"]), [("3.10", "5.2", 2, True), ("7.1", "7.9", 1, False)])
 
+    def test_profile_union_preserves_coordinates_and_rejects_a_damaged_tail(self):
+        with tempfile.TemporaryDirectory() as root:
+            profile = Path(root) / "cover.out"
+            for header in ("", "mode: atomic", "mode: atomic\r\n"):
+                profile.write_text(header)
+                self.assertEqual(coverage_changes.read_go_profile(profile, "m"), {})
+            for first, last in ((0, 1), (1, 0), (0, 0)):
+                with self.subTest(first=first, last=last):
+                    rows = ["mode: atomic", f"m/a.go:1.1,1.4 1 {first}"]
+                    rows.extend(["m/a.go:1.1,1.4 1 0", "m/a.go:1.5,2.3 2 0"] * 128)
+                    rows.extend(["D:/other path/x.go:1.1,1.4 1 2", f"m/a.go:1.1,1.4 1 {last}"])
+                    body = "\r\n".join(rows)
+                    profile.write_text(body)
+                    self.assertEqual(coverage_changes.read_go_profile(profile, "m"), {
+                        "lycaon/a.go": [("1.1", "1.4", 1, bool(first or last)), ("1.5", "2.3", 2, False)],
+                        "D:/other path/x.go": [("1.1", "1.4", 1, True)],
+                    })
+                    for tail in ("", "missing coordinates 1 0", "m/a.go:1.1,1.4 1 bad"):
+                        profile.write_text(body + "\n" + tail + "\n")
+                        with self.assertRaises(ValueError):
+                            coverage_changes.read_go_profile(profile, "m")
+
     def test_go_measurements_name_only_packages_the_selected_tests_link(self):
         packages = {
             "m/a": {"dir": "lycaon/a", "imports": {"m/p"}, "test_imports": {"m/t"}, "tested": True},

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -43,7 +44,7 @@ func TestBR09ProductionRefusalProducerMatchesHostStateDirectWorkReturns(t *testi
 		if st.Excluded {
 			continue
 		}
-		if surface.ExecutionModeFamily(st.TurnProfile.SurfaceID) != surface.ExecutionModeFamilyOrchestrate {
+		if surfacecatalog.ExecutionMode(st.TurnProfile.SurfaceID) != surfacecatalog.ExecutionModeOrchestrate {
 			continue
 		}
 		enumerated++
@@ -76,7 +77,7 @@ func TestBR09ProductionRefusalProducerMatchesHostStateDirectWorkReturns(t *testi
 			st.RunContext,
 			st.History,
 			st.TurnProfile.SurfaceID,
-			st.Plan,
+			promptloop.ContractTurn{Plan: st.Plan},
 			[]api.ToolCall{{ID: "c-write", Name: "write", Args: map[string]any{"path": "src/main.go", "content": "x"}}},
 		)
 		contractcheck.FailErr(t, "ExecuteBatchForContract "+st.ID, runErr)

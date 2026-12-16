@@ -6,10 +6,10 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -83,9 +83,9 @@ func (e *Approvals) awaitApproval(
 	}
 	if action.Invocation.BoundStages != nil {
 		action.Presentation.Command = strings.Join(action.Invocation.BoundCommands(), " | ")
-	} else if tool == "command" || tool == "verify" || tool == "terminal_open" {
+	} else if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		action.Presentation.Command = commandsurface.PrimaryCommandLine(args, nil)
-	} else if tool == "python" {
+	} else if toolcontract.IsClass(tool, toolcontract.ClassPythonExecution) {
 		if script, _ := args["script"].(string); strings.TrimSpace(script) != "" {
 			if abs, err := tools.ApprovalFolderVariablePath(tc, script); err == nil && abs != "" {
 				action.Presentation.Command = abs
@@ -96,7 +96,7 @@ func (e *Approvals) awaitApproval(
 			action.Presentation.Command = "-m " + mod
 		}
 	}
-	if tool == "command_stop" && e.backgroundCommand != nil {
+	if tool == toolcontract.ToolCommandStop && e.backgroundCommand != nil {
 		handle, _ := args["handle"].(string)
 		action.Presentation.Command = e.backgroundCommand(tc.Identity.SessionID, handle)
 	}
@@ -165,11 +165,11 @@ func (e *Approvals) awaitActionApproval(ctx context.Context, action hitl.Propose
 		recordAuthorizedCheckpoint(ctx, action, final)
 		return args, nil
 	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
-		return nil, e.approvalRefusal(approvaloutcome.CodeApprovalDenied)
+		return nil, e.approvalRefusal(policycode.ApprovalDenied)
 	case final.Status == hitl.DecisionStatusExpired:
-		return nil, e.approvalRefusal(approvaloutcome.CodeApprovalExpired)
+		return nil, e.approvalRefusal(policycode.ApprovalExpired)
 	case final.Status == hitl.DecisionStatusCanceled:
-		return nil, e.approvalRefusal(approvaloutcome.CodeApprovalCanceled)
+		return nil, e.approvalRefusal(policycode.ApprovalCanceled)
 	default:
 		return nil, fmt.Errorf("approval decision unresolved: %s", final.Status)
 	}

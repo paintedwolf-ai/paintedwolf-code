@@ -12,7 +12,7 @@ type CommandResultProvenance struct {
 }
 
 func commandResultTool(tool string) bool {
-	return tool == "command" || toolcontract.CommandFormTool(tool)
+	return toolcontract.ProgramResultTool(tool)
 }
 
 func commandReceiptBound(result *api.ToolResult) bool {
@@ -46,7 +46,7 @@ func CommandProvenance(result *api.ToolResult) *CommandResultProvenance {
 
 // Restore keeps compaction measurement and provider projection on the same facts.
 func (p *CommandResultProvenance) Restore(result *api.ToolResult) {
-	if p == nil || p.program.ID == "" || result == nil || result.Tool != "command" || result.ToolCallID != p.invocation.ToolCallID {
+	if p == nil || p.program.ID == "" || result == nil || !commandResultTool(result.Tool) || result.ToolCallID != p.invocation.ToolCallID {
 		return
 	}
 	invocation, program := p.invocation, p.program

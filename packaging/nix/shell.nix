@@ -46,7 +46,7 @@ let
     meta = {
       description = "Native desktop ELF for the Painted Wolf Code Nix application";
       license = lib.licenses.asl20;
-      platforms = [ "x86_64-linux" "aarch64-linux" ];
+      platforms = import ./supported-systems.nix;
       mainProgram = "painted-wolf-code";
     };
   };

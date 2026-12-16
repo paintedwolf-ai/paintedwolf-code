@@ -53,7 +53,7 @@ func TestNativeActionGrantIdentityAndInspectionPreserveRawBytes(t *testing.T) {
 			testutil.FailErr(t, "freeze lossless native read input", err)
 		}
 		action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "read", Args: args, NativeInputs: input, Files: []string{path}}}
-		key := hitl.GrantKey(action)
+		key := hitl.GrantKey(action).String()
 		if key == "" || keys[key] {
 			t.Fatal("native approval identity collided")
 		}
@@ -130,21 +130,21 @@ func TestNativeActionReviewRetainsExistingSemanticGrantRules(t *testing.T) {
 		full = append(full, reviewed.ArgumentsDigest())
 		actions = append(actions, hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "read", Args: args, NativeInputs: input}})
 	}
-	if hitl.GrantKey(actions[0]) == "" || hitl.GrantKey(actions[0]) != hitl.GrantKey(actions[1]) || full[0] == full[1] {
+	if hitl.GrantKey(actions[0]).String() == "" || hitl.GrantKey(actions[0]).String() != hitl.GrantKey(actions[1]).String() || full[0] == full[1] {
 		t.Fatal("native review changed the existing authority-neutral grant rule")
 	}
 	structured := actions[0]
 	structured.Invocation.NativeInputs = nil
-	if hitl.GrantKey(structured) == hitl.GrantKey(actions[0]) {
+	if hitl.GrantKey(structured).String() == hitl.GrantKey(actions[0]).String() {
 		t.Fatal("structured and native review domains aliased")
 	}
 	mismatched := actions[0]
 	mismatched.Invocation.Tool = "write"
-	if hitl.GrantKey(mismatched) != "" {
+	if hitl.GrantKey(mismatched).String() != "" {
 		t.Fatal("native reviewed input used under another operation")
 	}
 	review.Close()
-	if hitl.GrantKey(actions[0]) != "" || memory.held != 0 {
+	if hitl.GrantKey(actions[0]).String() != "" || memory.held != 0 {
 		t.Fatal("closed review regained structured fallback authority")
 	}
 }
@@ -164,7 +164,7 @@ func TestNativeActionCheckpointPersistsExplicitInspectionAndDistinctIdentity(t *
 			testutil.FailErr(t, "freeze checkpoint action input", err)
 		}
 		action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "read", Args: args, Files: []string{path}, NativeInputs: input}, Scope: hitl.ActionScope{SessionID: sessionID}}
-		key := hitl.GrantKey(action)
+		key := hitl.GrantKey(action).String()
 		response, err := requestExplicitApprovalCheckpoint(t, ctx, manager, hitl.CheckpointRequest{SessionID: sessionID, Kind: api.CheckpointKindToolApproval, ToolCallID: "actual-model-call", ProposedAction: &action, CoalesceChat: sessionID, CoalesceGrantKey: key})
 		if err != nil {
 			testutil.FailErr(t, "request explicit action approval", err)
@@ -234,7 +234,7 @@ func TestNativeApprovalProjectsDisplayFieldsWithoutChangingAuthority(t *testing.
 		Presentation: hitl.ActionPresentation{Command: "raw command"},
 		Mutations:    hitl.ActionMutations{FileChanges: []api.ApprovalFileChange{{Path: "fixture\xff", Before: "raw preview", BeforeSHA256: "original-hash", BeforeBytes: 11}}},
 	}
-	key := hitl.GrantKey(action)
+	key := hitl.GrantKey(action).String()
 	_, decision := gate.Evaluate(gate.Facts{Stage: gate.StagePreSpawn, Ran: gate.ProducerApprovalRequest, ApprovalRequest: &gate.ApprovalRequest{Count: 1}}, gate.DefaultPosture)
 	legacyRawCalls := 0
 	releaseRedactor := observability.SetCaptureRedactor(func(value string) string {

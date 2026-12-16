@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -42,7 +43,7 @@ func TestProgramActivityObserverSeesCommittedSettlement(t *testing.T) {
 		}
 		observed++
 	}})
-	result := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+	result := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 	testutil.FailErr(t, "settle observed child", f.recorder.SettleChild(ctx, child.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: result, OwnerInvoked: true, DetailReference: "output:done"}))
 	if observed != 1 {
 		t.Fatalf("updates = %d", observed)
@@ -53,13 +54,13 @@ func TestProgramActivityObserverSeesCommittedProgramSettlement(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 	child := f.child(t)
 	f.start(t, child)
-	result := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+	result := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 	testutil.FailErr(t, "settle child", f.recorder.SettleChild(t.Context(), child.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: result, OwnerInvoked: true, DetailReference: "output:done"}))
 	var settled []string
 	ctx := invocation.WithActivityObserver(t.Context(), invocation.ActivityObserver{Settled: func(ctx context.Context, program string) {
 		summary, err := f.recorder.ActivitySummary(ctx, f.session, program)
 		testutil.FailErr(t, "read settled program", err)
-		settled = append(settled, summary.State)
+		settled = append(settled, string(summary.State))
 	}})
 	status := 0
 	testutil.FailErr(t, "settle program", f.recorder.SettleProgram(ctx, f.program, toolcontract.ProgramSettlement{State: "completed", Status: &status, DetailReference: "output:program"}))
@@ -219,5 +220,28 @@ func TestFoldedActivityAliasStaysScopedToOwningActivity(t *testing.T) {
 		if _, err := f.recorder.ReadReceiptDocument(t.Context(), tc.session, []invocation.ReceiptScope{{ProgramID: f.program, ActivityID: tc.activityID}}, "", 0, 64); !errors.Is(err, invocation.ErrProgramNotFound) {
 			t.Fatalf("document(%s) err = %v, want ErrProgramNotFound", tc.name, err)
 		}
+	}
+}
+
+func TestEmptyProgramActivityTracksSettlementAndDeclaredRunRule(t *testing.T) {
+	f := newProgramReceiptFixture(t)
+	before, err := f.recorder.ActivitySummary(t.Context(), f.session, f.program)
+	testutil.FailErr(t, "read unsettled activity", err)
+	if len(before.Activities) != 0 {
+		t.Fatalf("unsettled program invented an activity: %+v", before.Activities)
+	}
+	status := 0
+	testutil.FailErr(t, "settle empty program", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{State: "completed", Status: &status, DetailReference: "output:program"}))
+	after, err := f.recorder.ActivitySummary(t.Context(), f.session, f.program)
+	testutil.FailErr(t, "read settled activity", err)
+	if len(after.Activities) != 1 {
+		t.Fatalf("settled activities = %+v", after.Activities)
+	}
+	manifest, err := nativemanifest.Load()
+	testutil.FailErr(t, "load command activity defaults", err)
+	want, ok := manifest.CommandActivity.Defaults[nativemanifest.ActivityDefaultRun]
+	row := after.Activities[0]
+	if !ok || row.ID != f.program || row.Group != want.Group || row.Label != want.Label || string(row.Phase) != want.Phase {
+		t.Fatalf("settled activity = %+v, want default run %+v", row, want)
 	}
 }

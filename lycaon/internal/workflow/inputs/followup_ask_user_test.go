@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -29,7 +28,7 @@ func TestFollowUpQuestionSurvivesWorkflowManagerRestart(t *testing.T) {
 		t.Fatalf("follow-up = %q, handled = %v", text, handled)
 	}
 	ask, err := recovered.Asks.RequestUserInput(ctx, "sess-1", workflowinputs.UserInputRequest{
-		Prompt: "Which platform?", ResponseType: workflowdef.FeedbackResponseSingleChoice,
+		Prompt: "Which platform?", ResponseType: api.FeedbackResponseSingleChoice,
 		Options: []string{"macOS", "iOS"}, ToolCallID: "platform-question",
 	})
 	testutil.FailErr(t, "open follow-up question", err)

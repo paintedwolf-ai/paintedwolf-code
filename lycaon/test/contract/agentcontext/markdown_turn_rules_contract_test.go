@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil/guardtest"
@@ -30,10 +31,10 @@ func TestMarkdownTurnRulesFireOnTheirTriggers(t *testing.T) {
 		name, code, content, surfaceID string
 		batch                          guard.BatchTurnGuard
 	}{
-		{name: "directives alone are no answer", code: guard.CoordinatorCloseoutNoAnswerCode, content: "[verify: targeted - Ran it]", surfaceID: spawn.SurfaceImplementSynthesis},
-		{name: "bare JSON is no answer", code: guard.CoordinatorCloseoutNoAnswerCode, content: `{"synthesis":"Done."}`, surfaceID: spawn.SurfaceImplementSynthesis},
-		{name: "a second report in the turn", code: guard.CoordinatorBatchAlreadyClosedCode, content: "Second report [read#1:2].", surfaceID: spawn.SurfaceImplementSynthesis, batch: guard.BatchTurnGuard{SynthesisAcceptedThisTurn: true}},
-		{name: "an echoed task block", code: guard.CoordinatorTaskEnvelopeEchoCode, content: `It returned <task job_id="j1" state="complete"></task>.`, surfaceID: "implement_routing"},
+		{name: "directives alone are no answer", code: policycode.CoordinatorCloseoutNoAnswer.String(), content: "[verify: targeted - Ran it]", surfaceID: spawn.SurfaceImplementSynthesis},
+		{name: "bare JSON is no answer", code: policycode.CoordinatorCloseoutNoAnswer.String(), content: `{"synthesis":"Done."}`, surfaceID: spawn.SurfaceImplementSynthesis},
+		{name: "a second report in the turn", code: policycode.CoordinatorBatchAlreadyClosed.String(), content: "Second report [read#1:2].", surfaceID: spawn.SurfaceImplementSynthesis, batch: guard.BatchTurnGuard{SynthesisAcceptedThisTurn: true}},
+		{name: "an echoed task block", code: policycode.CoordinatorTaskEnvelopeEcho.String(), content: `It returned <task job_id="j1" state="complete"></task>.`, surfaceID: "implement_routing"},
 	} {
 		t.Run(tc.code+"/"+tc.name, func(t *testing.T) {
 			reject, blocked := guardtest.FormatHostNoToolTurnReject(t, sess, history, tc.content, nil, tc.surfaceID, true,
@@ -44,7 +45,7 @@ func TestMarkdownTurnRulesFireOnTheirTriggers(t *testing.T) {
 		})
 	}
 
-	t.Run(guard.WaitHiddenTextCode+"/an uncited update before wait", func(t *testing.T) {
+	t.Run(policycode.WaitHiddenText.String()+"/an uncited update before wait", func(t *testing.T) {
 		carrier := api.Message{ID: "c1", Role: api.MessageRoleAssistant, Content: "Waiting on the worker.", ToolCalls: []api.ToolCall{{ID: "w1", Name: "wait"}}}
 		gc := oar.NewGuardContext()
 		guard.ObserveWaitVisibility(sess, []api.Message{carrier}, "wait", true, gc)

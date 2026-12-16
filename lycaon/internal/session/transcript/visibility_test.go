@@ -62,13 +62,13 @@ func TestAppendAndAppendContinuationStampCanonicalOrdinals(t *testing.T) {
 		t.Fatalf("stamped single row = (ord=%d, seq=%d), want (2, 2)", single.Ord, single.Seq)
 	}
 
-	cont, err := svc.AppendContinuation(t.Context(), sess.ID, promptinput.Input{SubmissionID: "sub-3", Text: "continue"})
+	cont, err := svc.AppendContinuation(t.Context(), sess.ID, promptinput.Input{TurnKind: promptinput.TurnUser, SubmissionID: "sub-3", Text: "continue"})
 	testutil.FailErr(t, "append continuation", err)
 	if cont.Ord != 3 || cont.Seq != 3 {
 		t.Fatalf("continuation row = (ord=%d, seq=%d), want (3, 3)", cont.Ord, cont.Seq)
 	}
 
-	retry, err := svc.AppendContinuation(t.Context(), sess.ID, promptinput.Input{SubmissionID: "sub-3", Text: "continue"})
+	retry, err := svc.AppendContinuation(t.Context(), sess.ID, promptinput.Input{TurnKind: promptinput.TurnUser, SubmissionID: "sub-3", Text: "continue"})
 	testutil.FailErr(t, "idempotent continuation retry", err)
 	if retry.Ord != 3 || retry.Seq != 3 {
 		t.Fatalf("idempotent continuation row = (ord=%d, seq=%d), want (3, 3)", retry.Ord, retry.Seq)

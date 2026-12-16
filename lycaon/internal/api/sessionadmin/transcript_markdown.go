@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -93,13 +94,13 @@ func messagesForMarkdownExport(messages []wire.Message) []wire.Message {
 		}
 		draftWithToolCalls := msg.Role == wire.MessageRoleAssistant &&
 			msg.Kind == wire.MessageKindDraft && len(msg.ToolCalls) > 0
-		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && msg.ToolResult.Tool == "surface_note" {
+		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && isMarkdownExportHiddenTool(msg.ToolResult.Tool) {
 			continue
 		}
 		if msg.Role == wire.MessageRoleAssistant && len(msg.ToolCalls) > 0 {
 			calls := make([]wire.ToolCall, 0, len(msg.ToolCalls))
 			for _, call := range msg.ToolCalls {
-				if call.Name != "surface_note" {
+				if !isMarkdownExportHiddenTool(call.Name) {
 					calls = append(calls, call)
 				}
 			}
@@ -118,6 +119,11 @@ func messagesForMarkdownExport(messages []wire.Message) []wire.Message {
 		out = append(out, msg)
 	}
 	return out
+}
+
+func isMarkdownExportHiddenTool(name string) bool {
+	r, retired := toolcontract.Retired(name)
+	return retired && r.ContentContract == "paintedwolf.markdown_note"
 }
 
 // sanitizeTranscriptExportFilename builds "<title>-<short-id>.<ext>".

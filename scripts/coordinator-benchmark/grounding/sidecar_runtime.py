@@ -56,6 +56,16 @@ def _is_within(child: pathlib.Path, parent: pathlib.Path) -> bool:
         return False
 
 
+def commit_workspace(workspace, message, *, name="Grounding Fixture", email="fixture@example.invalid"):
+    """Commit the prepared fixture without altering developer git configuration."""
+    for cmd in (
+        ["git", "init", "-q"],
+        ["git", "add", "."],
+        ["git", "-c", f"user.name={name}", "-c", f"user.email={email}", "commit", "-qm", message],
+    ):
+        subprocess.run(cmd, cwd=workspace, check=True)
+
+
 @dataclass(frozen=True)
 class EngineBinaryProvenance:
     """Exact provenance of the D1 engine binary executed by the sidecar lane."""

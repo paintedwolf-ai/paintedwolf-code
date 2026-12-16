@@ -185,7 +185,10 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		}
 	}
 
-	finalizeOpts := e.workerFinalizeOpts(ctx, task, child, run.ProjectDir)
+	finalizeOpts, err := e.workerFinalizeOpts(ctx, task, child, run.ProjectDir)
+	if err != nil {
+		return api.WorkerResult{}, err
+	}
 	finalizeOpts.Reach = turn.RequestReach()
 	finalizeOpts.SpendLimitReached = turn != nil && turn.Outcome == promptresult.OutcomeSpendLimit
 	if _, reason, pending := e.Graceful.Closeout(child.ID); pending {
@@ -217,10 +220,14 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		HintCode:         outcome.HintCode,
 		PolicyFeedback:   outcome.PolicyFeedback,
 		Grounding:        outcome.Grounding,
+		ReportEvaluated:  outcome.ReportEvaluated,
 	}, nil
 }
 
-// Retries reuse the job's persisted assignment.
+// Retries reuse the job's persisted assignment, found by its declared kind.
+// A row released builds wrote carries no kind and reads as an ordinary user
+// row, which never stands in for the assignment: the host sends the job's own
+// assignment again rather than trust an undeclared row.
 func (e *LocalWorkerExecutor) assignmentForReusedChild(ctx context.Context, childID, jobID, prompt string) (string, error) {
 	messages, err := e.Transcripts.GetWorkerJobMessages(ctx, childID, jobID)
 	if err != nil {
@@ -239,8 +246,11 @@ func (e *LocalWorkerExecutor) workerFinalizeOpts(
 	task api.WorkerTask,
 	child *api.Session,
 	projectDir string,
-) workercloseout.WorkerSummaryFinalizeOpts {
-	opts := e.Sessions.WorkerSummaryFinalizeOpts(ctx, child)
+) (workercloseout.WorkerSummaryFinalizeOpts, error) {
+	opts, err := e.Sessions.WorkerSummaryFinalizeOpts(ctx, child)
+	if err != nil {
+		return opts, err
+	}
 	opts.AgentType = strings.TrimSpace(task.AgentType)
 	opts.WorkerJobID = strings.TrimSpace(task.ID)
 	opts.ProjectDir = strings.TrimSpace(projectDir)
@@ -248,7 +258,7 @@ func (e *LocalWorkerExecutor) workerFinalizeOpts(
 	if strings.TrimSpace(task.ProjectID) != "" && e.Workspace != nil {
 		opts.ProjectRoots = e.Workspace.ProjectRoots(ctx, task.ProjectID)
 	}
-	return opts
+	return opts, nil
 }
 
 func watchWorkerPromptCancel(ctx context.Context, cancellation WorkerPromptCancellation, sessionID string) func() {

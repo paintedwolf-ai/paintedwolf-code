@@ -17,7 +17,7 @@ import (
 
 // PromptHostTurn runs a host-initiated turn behind a durable receipt.
 func (m *Service) PromptHostTurn(ctx context.Context, sessionID string, origin store.PromptSubmissionOrigin, text string) (*promptresult.Result, error) {
-	in := promptinput.Input{Text: text, HostSignal: hostSignalForOrigin(origin), WorkerJobID: workercontext.Job(ctx)}
+	in := promptinput.Input{TurnKind: promptinput.TurnHostSignal, Text: text, HostSignal: hostSignalForOrigin(origin), WorkerJobID: workercontext.Job(ctx)}
 	if origin == store.PromptSubmissionOriginWorkerCloseout {
 		in.ProseFinish = true
 	}
@@ -49,6 +49,9 @@ func (m *Service) HostTurnWithAdmission(
 	if !origin.HostInitiated() {
 		return nil, fmt.Errorf("host turn requires a host origin, got %q", origin)
 	}
+	if !in.IsHostTurn() {
+		return nil, fmt.Errorf("host turn requires a host turn kind, got %q", in.TurnKind)
+	}
 	ctx, unlockDispatch := m.LockDispatch(ctx, sessionID)
 	defer unlockDispatch()
 	if origin == store.PromptSubmissionOriginLoopWake && m.hostBlocked(ctx, sessionID) {
@@ -58,7 +61,7 @@ func (m *Service) HostTurnWithAdmission(
 	if operationID == "" {
 		operationID = uuid.NewString()
 	}
-	row, _, err := m.admitPrompt(ctx, sessionID, operationID, origin, in, in)
+	row, _, err := m.admitPrompt(ctx, sessionID, operationID, origin, in.ReceiptIdentity(), in)
 	if err != nil {
 		return nil, err
 	}

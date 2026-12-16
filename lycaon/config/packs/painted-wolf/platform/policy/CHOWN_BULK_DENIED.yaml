@@ -3,7 +3,7 @@ id: CHOWN_BULK_DENIED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.bulk_denied, paintedwolf.max_paths, paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.requested]
+requires_facts: [paintedwolf.max_paths, paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.requested]
 when: paintedwolf.operation == "chown" && paintedwolf.rejection_code == "CHOWN_BULK_DENIED"
 effect: block
 x-paintedwolf-category: recoverable

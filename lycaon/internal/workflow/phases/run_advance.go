@@ -297,7 +297,7 @@ func (m *Service) TryAutoAdvanceThroughCommittedGates(ctx context.Context, runID
 
 // convergeEnteredPhases advances through already-settled obligation phases.
 func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest) (*api.WorkflowRun, error) {
-	if m == nil || run == nil || runstate.IsTerminal(run.Status) {
+	if m == nil || run == nil || run.Status.IsTerminal() {
 		return run, nil
 	}
 	for range manifest.Phases {
@@ -311,7 +311,7 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 		if err != nil {
 			return nil, err
 		}
-		if run.CurrentPhase == previousPhase || runstate.IsTerminal(run.Status) {
+		if run.CurrentPhase == previousPhase || run.Status.IsTerminal() {
 			return run, nil
 		}
 	}
@@ -321,7 +321,7 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 // TryAutoAdvance commits Advance when all complete_when leaves for the current phase are satisfied.
 func (m *Service) TryAutoAdvance(ctx context.Context, runID string) (*api.WorkflowRun, error) {
 	run, err := m.tryAutoAdvanceOne(ctx, runID)
-	if err != nil || run == nil || runstate.IsTerminal(run.Status) {
+	if err != nil || run == nil || run.Status.IsTerminal() {
 		return run, err
 	}
 	manifest, err := m.Resolver.ForRun(ctx, run)

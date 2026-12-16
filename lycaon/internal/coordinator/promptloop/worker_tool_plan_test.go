@@ -8,7 +8,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -70,8 +72,8 @@ func TestTaskSpawnAllowlistForTurnNilVsEmpty(t *testing.T) {
 	filtered := inject.CoordinatorTurnFrame{Roster: &inject.AgentRoster{
 		Declared: []string{"implementer", "repo-researcher"},
 		Excluded: []inject.ExcludedAgent{
-			{Name: "implementer", Code: inject.RosterExcludeRepoEmpty},
-			{Name: "repo-researcher", Code: inject.RosterExcludeRepoEmpty},
+			{Name: "implementer", Code: policycode.RepoEmptyReadOnlyWorker.String()},
+			{Name: "repo-researcher", Code: policycode.RepoEmptyReadOnlyWorker.String()},
 		},
 	}}
 	got := taskSpawnAllowlistForTurn(filtered)
@@ -110,7 +112,7 @@ Code: BANNER_TASK_QUEUED
 Workflow gate blocked at phase adjudicate
 Code: WORKFLOW_GATE_BLOCKED`
 	msg := loop.Tools.toolRejectMessage("task", "call-1", "asst-1", map[string]any{"agent_type": "skeptic"},
-		guidance.NewRefusal("WORKFLOW_GATE_BLOCKED", body))
+		guidance.NewRefusal(policycode.WorkflowGateBlocked, body))
 	if msg.ToolResult == nil {
 		t.Fatal("missing tool_result")
 	}
@@ -247,11 +249,11 @@ func TestBR09OffSurfaceMutatingToolCarriesOrchestrateFacts(t *testing.T) {
 				},
 			}
 			code := offSurfaceCode("write", surf)
-			if code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+			if code != policycode.CoordinatorOrchestrateWriteDenied {
 				t.Fatalf("%s: offSurfaceCode(write) = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surf, code)
 			}
 			ref := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{ID: "tc-1", Name: "write"}, tctx, code, nil)
-			if ref == nil || ref.Code() != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+			if ref == nil || ref.Code() != policycode.CoordinatorOrchestrateWriteDenied {
 				t.Fatalf("%s: refusal = %+v, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surf, ref)
 			}
 			tr := toolrejection.AsToolReject(ref)
@@ -422,7 +424,7 @@ func TestBR09RefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 		},
 		{
 			name:    "declared_orchestrate_mode_never_promises_direct_work",
-			runCtx:  api.CoordinatorRunContext{WorkflowID: "wf-1", WorkflowDefaultExecutionMode: surface.ExecutionModeFamilyOrchestrate},
+			runCtx:  api.CoordinatorRunContext{WorkflowID: "wf-1", WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeOrchestrate},
 			history: hostCycleHistory,
 			fullState: surface.ImplementSessionState{
 				WorkersInFlight: 1,

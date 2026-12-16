@@ -1,11 +1,11 @@
 package contract
 
 import (
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil/surfacetest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -90,7 +90,7 @@ var ContextDietMatrix = []ContextDietMatrixRow{
 	{
 		Name: "implement_dispatch_workflow_orchestrate",
 		RunCtx: api.CoordinatorRunContext{
-			WorkflowDefaultExecutionMode: surface.ExecutionModeFamilyOrchestrate,
+			WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeOrchestrate,
 		},
 		Sess:       &api.Session{Posture: api.SessionPostureBuild},
 		UserPrompt: "Summarize findings",

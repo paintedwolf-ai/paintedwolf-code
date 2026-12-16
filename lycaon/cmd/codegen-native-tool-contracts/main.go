@@ -32,14 +32,18 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	flags.SetOutput(io.Discard)
 	outGo := flags.String("out-go", "", "output path for approval_tiers.generated.go")
 	outContractGo := flags.String("out-contract-go", "", "output path for contracts.generated.go")
+	outConditionKindsGo := flags.String("out-condition-kinds-go", "", "output path for watchkind kinds.generated.go")
+	outConditionKindsAPIGo := flags.String("out-condition-kinds-api-go", "", "output path for pkg/api watch condition kinds")
+	outConditionKindsOpenAPI := flags.String("out-condition-kinds-openapi", "", "output path for the OpenAPI watch condition kind fragment")
 	outHTTPArgumentsGo := flags.String("out-http-arguments-go", "", "output path for http_arguments.generated.go")
 	retirementsPath := flags.String("retirements", "", "path to schemas/agent-public-retirements.json")
 	check := flags.Bool("check", false, "exit 1 if any output is stale")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *outGo == "" || *outContractGo == "" || *outHTTPArgumentsGo == "" || *retirementsPath == "" {
-		return fmt.Errorf("--out-go, --out-contract-go, --out-http-arguments-go and --retirements are required")
+	if *outGo == "" || *outContractGo == "" || *outHTTPArgumentsGo == "" || *retirementsPath == "" ||
+		*outConditionKindsGo == "" || *outConditionKindsAPIGo == "" || *outConditionKindsOpenAPI == "" {
+		return fmt.Errorf("--out-go, --out-contract-go, --out-condition-kinds-go, --out-condition-kinds-api-go, --out-condition-kinds-openapi, --out-http-arguments-go and --retirements are required")
 	}
 	retirements, err := loadToolRetirements(*retirementsPath)
 	if err != nil {
@@ -50,61 +54,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
-	if err := cfg.ValidateToolContracts(); err != nil {
-		return err
-	}
-	// Grant scopes may name native or approval-catalog tools.
-	known := func(tool string) bool {
-		if cfg.HasTool(tool) {
-			return true
-		}
-		_, ok := cfg.Reversibility(tool)
-		return ok
-	}
-	if err := cfg.ValidateGrantTargetScopes(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSpawnsProcess(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSurveyNeutral(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateBoundedInProcess(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateChunkablePayload(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateDetachAfterBudget(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSessionScope(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSocketArg(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSecretReferenceSurface(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSecretReferenceArgs(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateGrantIdentityNeutralArgs(known); err != nil {
-		return err
-	}
-	// Path mutations include host-produced tools without model schemas.
-	knownOrHostProduced := func(tool string) bool {
-		return known(tool) || cfg.HasHostProducedTool(tool)
-	}
-	if err := cfg.ValidateMutatesPath(knownOrHostProduced); err != nil {
-		return err
-	}
-	if err := cfg.ValidateMutatesContent(knownOrHostProduced); err != nil {
-		return err
-	}
-	if err := cfg.ValidateMultiRoot(known); err != nil {
+	if err := validateNativeManifest(cfg, retirements); err != nil {
 		return err
 	}
 
@@ -123,6 +73,11 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
+	inspection, err := renderScanInspectionTools(cfg, schemas)
+	if err != nil {
+		return err
+	}
+	contractBody = append(contractBody, inspection...)
 	httpTool, httpArguments, err := httpArgumentTable(cfg.ToolContractRows(), schemas)
 	if err != nil {
 		return err
@@ -133,6 +88,18 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 		return err
 	}
 	contractBody, err = gofmtSource(contractBody)
+	if err != nil {
+		return err
+	}
+	conditionKinds, err := loadConditionKindTable()
+	if err != nil {
+		return err
+	}
+	conditionKindsBody, err := gofmtSource(renderConditionKindsGo(conditionKinds))
+	if err != nil {
+		return err
+	}
+	conditionKindsAPIBody, err := gofmtSource(renderConditionKindsAPIGo(conditionKinds))
 	if err != nil {
 		return err
 	}
@@ -148,6 +115,9 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	}{
 		{*outGo, goBody, "Go approval tiers"},
 		{*outContractGo, contractBody, "Go tool contracts"},
+		{*outConditionKindsGo, conditionKindsBody, "Go condition kinds"},
+		{*outConditionKindsAPIGo, conditionKindsAPIBody, "pkg/api condition kinds"},
+		{*outConditionKindsOpenAPI, renderConditionKindsOpenAPI(conditionKinds), "OpenAPI condition kinds"},
 		{*outHTTPArgumentsGo, httpArgumentsBody, "Go HTTP argument egress"},
 	}
 
@@ -177,6 +147,95 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 }
 
 // gofmtSource canonicalizes generated Go before drift checks.
+func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]toolRetirement) error {
+	if err := cfg.ValidateToolContracts(); err != nil {
+		return err
+	}
+	// Grant scopes may name native or approval-catalog tools.
+	known := func(tool string) bool {
+		if cfg.HasTool(tool) {
+			return true
+		}
+		_, ok := cfg.Reversibility(tool)
+		return ok
+	}
+	if err := cfg.ValidateGrantTargetScopes(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateSpawnsProcess(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateSurveyNeutral(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateToolClasses(known); err != nil {
+		return err
+	}
+	retired := func(tool string) bool {
+		_, ok := retirements[tool]
+		return ok
+	}
+	if err := cfg.ValidateRetiredToolClasses(retired, known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateBoundedInProcess(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateChunkablePayload(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateDetachAfterBudget(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateSessionScope(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateSocketArg(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateCommandActivity(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateSecretReferenceSurface(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateSecretReferenceArgs(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateGrantIdentityNeutralArgs(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidatePaginatedArguments(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateKeystrokeArg(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateDisplayOnlyArgs(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateProgramResultVersion(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateRootlessCallArgs(known); err != nil {
+		return err
+	}
+	// Path mutations include host-produced tools without model schemas.
+	knownOrHostProduced := func(tool string) bool {
+		return known(tool) || cfg.HasHostProducedTool(tool)
+	}
+	if err := cfg.ValidateMutatesPath(knownOrHostProduced); err != nil {
+		return err
+	}
+	if err := cfg.ValidateMutatesContent(knownOrHostProduced); err != nil {
+		return err
+	}
+	if err := cfg.ValidateMultiRoot(known); err != nil {
+		return err
+	}
+	return nil
+}
+
 func gofmtSource(body []byte) ([]byte, error) {
 	formatted, err := format.Source(body)
 	if err != nil {
@@ -273,18 +332,35 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 		b.WriteString(", SecretReferenceSurface: ")
 		b.WriteString(secretSurfaceConstant(row.SecretReferenceSurface))
 	}
-	if len(row.SecretReferenceArgs) > 0 {
-		b.WriteString(", SecretReferenceArgs: []string{")
-		for i, arg := range row.SecretReferenceArgs {
-			if i > 0 {
-				b.WriteString(", ")
-			}
-			b.WriteString(strconv.Quote(arg))
-		}
-		b.WriteString("}")
+	writeStringListField(b, "SecretReferenceArgs", row.SecretReferenceArgs)
+	writeStringListField(b, "PaginatedArguments", row.PaginatedArguments)
+	if row.KeystrokeArg != "" {
+		b.WriteString(", KeystrokeArg: ")
+		b.WriteString(strconv.Quote(row.KeystrokeArg))
+	}
+	writeStringListField(b, "DisplayOnlyArgs", row.DisplayOnlyArgs)
+	if row.ProgramResultVersion > 0 {
+		b.WriteString(", ProgramResultVersion: ")
+		b.WriteString(strconv.Itoa(row.ProgramResultVersion))
 	}
 	b.WriteString("},\n")
 	return nil
+}
+
+func writeStringListField(b *bytes.Buffer, field string, values []string) {
+	if len(values) == 0 {
+		return
+	}
+	b.WriteString(", ")
+	b.WriteString(field)
+	b.WriteString(": []string{")
+	for i, value := range values {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(strconv.Quote(value))
+	}
+	b.WriteString("}")
 }
 
 func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolRetirement) ([]byte, error) {
@@ -299,6 +375,9 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 		}
 	}
 	b.WriteString("}\n\n")
+	renderToolNames(&b, rows)
+	renderCatalogNames(&b, cfg, rows)
+	renderToolClasses(&b, cfg, rows)
 	b.WriteString("var compiledFamilies = map[string][]string{\n")
 	for _, id := range cfg.FamilyIDs() {
 		b.WriteString("\t")
@@ -312,19 +391,8 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 		b.WriteString("\t},\n")
 	}
 	b.WriteString("}\n\n")
-	b.WriteString("var compiledGrantIdentityNeutralArgs = map[string][]string{\n")
-	for _, row := range cfg.GrantIdentityNeutralArgRows() {
-		b.WriteString("\t")
-		b.WriteString(strconv.Quote(row.Tool))
-		b.WriteString(": {\n")
-		for _, arg := range row.Args {
-			b.WriteString("\t\t")
-			b.WriteString(strconv.Quote(arg))
-			b.WriteString(",\n")
-		}
-		b.WriteString("\t},\n")
-	}
-	b.WriteString("}\n\n")
+	writeToolArgTable(&b, "compiledGrantIdentityNeutralArgs", cfg.GrantIdentityNeutralArgRows())
+	writeToolArgTable(&b, "compiledRootlessCallArgs", cfg.RootlessCallArgRows())
 	b.WriteString("var compiledResourceImplied = map[string][]string{\n")
 	for _, fact := range cfg.ResourceImpliedFacts() {
 		b.WriteString("\t")
@@ -535,4 +603,20 @@ func writeGoSlice(b *bytes.Buffer, name string, tools []string) {
 func fatal(err error) {
 	fmt.Fprintln(os.Stderr, "error:", err)
 	os.Exit(1)
+}
+
+func writeToolArgTable(b *bytes.Buffer, name string, rows []nativemanifest.ToolArgRow) {
+	b.WriteString("var " + name + " = map[string][]string{\n")
+	for _, row := range rows {
+		b.WriteString("\t")
+		b.WriteString(strconv.Quote(row.Tool))
+		b.WriteString(": {\n")
+		for _, arg := range row.Args {
+			b.WriteString("\t\t")
+			b.WriteString(strconv.Quote(arg))
+			b.WriteString(",\n")
+		}
+		b.WriteString("\t},\n")
+	}
+	b.WriteString("}\n\n")
 }

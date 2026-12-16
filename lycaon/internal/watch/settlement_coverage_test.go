@@ -7,6 +7,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -25,11 +26,11 @@ func TestArmedLeaseWakeTimeoutRecoveryAndErrorFormatting(t *testing.T) {
 		woke = append(woke, winner)
 	})
 
-	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-1"}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-1"}
 	if owner.Destination() != "session" {
 		t.Fatalf("session destination = %q, want session", owner.Destination())
 	}
-	jobOwner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-1", WorkerJobID: "job-1"}
+	jobOwner := watch.Owner{Kind: watch.OwnerJob, ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-1", WorkerJobID: "job-1"}
 	if jobOwner.Destination() != "job" {
 		t.Fatalf("job destination = %q, want job", jobOwner.Destination())
 	}
@@ -117,7 +118,7 @@ func TestArmedLeaseWakeTimeoutRecoveryAndErrorFormatting(t *testing.T) {
 	testutil.FailErr(t, "park lease-3", err)
 	_, err = store.Cancel(t.Context(), owner, w2.Handle)
 	testutil.FailErr(t, "cancel w2", err)
-	if len(woke) != 3 || woke[2].Outcome != string(watch.OutcomeCanceled) {
+	if len(woke) != 3 || woke[2].Outcome != awaitstore.OutcomeCanceled {
 		t.Fatalf("woke after cancel = %+v, want canceled outcome", woke)
 	}
 
@@ -127,8 +128,8 @@ func TestArmedLeaseWakeTimeoutRecoveryAndErrorFormatting(t *testing.T) {
 		want string
 	}{
 		{&watch.CapacityError{LiveCount: 8, SlotCount: 8}, "live=8"},
-		{&watch.ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "handles", Message: "empty"}, "WATCH_CONDITION_INVALID (handles): empty"},
-		{&watch.ValidationError{Code: "WATCH_EXPIRY_INVALID", Message: "too soon"}, "WATCH_EXPIRY_INVALID: too soon"},
+		{&watch.ValidationError{Code: policycode.WatchConditionInvalid, Field: "handles", Message: "empty"}, "WATCH_CONDITION_INVALID (handles): empty"},
+		{&watch.ValidationError{Code: policycode.WatchExpiryInvalid, Message: "too soon"}, "WATCH_EXPIRY_INVALID: too soon"},
 		{&watch.UnknownHandleError{Handle: "watch-99"}, "watch-99"},
 		{&watch.TerminalError{Handle: "watch-1", Outcome: watch.OutcomeCanceled}, "watch-1 is terminal"},
 	} {

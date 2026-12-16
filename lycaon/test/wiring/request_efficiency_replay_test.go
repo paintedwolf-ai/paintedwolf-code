@@ -673,7 +673,7 @@ waitPark:
 	damaged.Generation = reusedView.Generation + 1
 	for i := range damaged.Messages {
 		if len(damaged.Messages[i].ContentParts) == 1 && damaged.Messages[i].ContentParts[0].Source == "compaction_summary" {
-			damaged.Messages[i].ContentParts[0].Source = "compacted_chunk"
+			damaged.Messages[i].ContentParts[0].Source = wire.ContentSourceCompactedChunk
 			damaged.Messages[i].CompactedChunk = &wire.CompactedChunkMeta{OriginalTokens: continuationTokens, CompactedTokens: 900}
 		}
 	}

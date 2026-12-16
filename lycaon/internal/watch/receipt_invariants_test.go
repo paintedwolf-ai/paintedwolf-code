@@ -114,7 +114,7 @@ func TestWatchMatchReceiptInvariantI6(t *testing.T) {
 				ws, repos, clock, _ := newReceiptTestEnv(t)
 				sessID := fmt.Sprintf("sess-%s-%s", dest, sourceKind)
 				testdbseed.InsertSession(t, ws.Database(), sessID, testdbseed.DefaultProjectID)
-				owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
+				owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
 
 				deliveryMode := watch.DeliveryCollect
 				if dest == watch.DestinationAmbientWake {
@@ -324,7 +324,7 @@ func TestWatchMatchReceiptInvariantI7(t *testing.T) {
 		ws, repos, clock, _ := newReceiptTestEnv(t)
 		sessID := fmt.Sprintf("sess-i7-%d", seed)
 		testdbseed.InsertSession(t, ws.Database(), sessID, testdbseed.DefaultProjectID)
-		owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
+		owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
 
 		reg, err := ws.Register(t.Context(), watch.RegisterRequest{
 			Owner:      owner,
@@ -465,7 +465,7 @@ func TestWatchMatchReceiptRecallAfterBlockLeavesPrompt(t *testing.T) {
 	ws, repos, _, dataDir := newReceiptTestEnv(t)
 	sessID := "sess-recall-watch"
 	testdbseed.InsertSession(t, ws.Database(), sessID, testdbseed.DefaultProjectID)
-	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
 
 	reg, err := ws.Register(t.Context(), watch.RegisterRequest{
 		Owner:      owner,
@@ -620,7 +620,7 @@ func TestWatchMatchReceiptInvariantI8AndTracedCloseout(t *testing.T) {
 	ws, repos, clock, _ := newReceiptTestEnv(t)
 	sessID := "sess-i8-currency"
 	testdbseed.InsertSession(t, ws.Database(), sessID, testdbseed.DefaultProjectID)
-	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
 
 	reg, err := ws.Register(t.Context(), watch.RegisterRequest{
 		Owner:      owner,
@@ -756,7 +756,7 @@ func TestWatchMatchReceiptMintEmptyHandleAndDamagedCommittedRows(t *testing.T) {
 	ws, _, clock, _ := newReceiptTestEnv(t)
 	sessID := "sess-errors"
 	testdbseed.InsertSession(t, ws.Database(), sessID, testdbseed.DefaultProjectID)
-	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: sessID}
 
 	// 1. Empty handle from mint must fail ReserveCollectBatch.
 	ws.SetMatchReceiptMint(func(context.Context, *sql.Tx, string, string, string) (string, error) {
