@@ -27,14 +27,7 @@ func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram
 	}
 	streams.Output = d.syncWriter(streams.Output)
 	streams.Error = d.syncWriter(streams.Error)
-	entries := make([]string, 0, len(environment))
-	for name, value := range environment {
-		entries = append(entries, name+"="+value)
-	}
-	sort.Strings(entries)
-	child := commandprogram.NextExecution(parent.Invocation, parent.Invocation.Identity.NodeID, parent.Invocation.Span)
-	child.Scope = parent.Invocation.Scope
-	request := commandprogram.OperationRequest{Wait: parent.Wait, Invocation: child, OperationID: argv[0].Value, Statement: parent.Statement, Argv: argv, Environment: entries, Process: parent.Process}
+	request := nestedRequest(parent, argv, environment)
 	if resolved, ok, err := commandprogram.ResolveCommand(argv); err == nil && ok && resolved.Name != "external" {
 		if bound, err := d.binder.Bind(resolved, argv); err == nil && bound.Help {
 			request.OperationID = resolved.Name
@@ -57,6 +50,29 @@ func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram
 		}
 	}
 	return d.Invoke(ctx, request, streams)
+}
+
+// nestedRequest derives a utility's child request. The child's effect mode
+// and gap come from its own argv, and it writes to the parent's already
+// prepared streams. A variable keeps its lost reserved folder only while
+// the child inherits the parent's value unchanged.
+func nestedRequest(parent commandprogram.OperationRequest, argv commandprogram.Fields, environment map[string]string) commandprogram.OperationRequest {
+	entries := make([]string, 0, len(environment))
+	for name, value := range environment {
+		entries = append(entries, name+"="+value)
+	}
+	sort.Strings(entries)
+	inherited := environmentMap(parent.Environment)
+	var unresolved []string
+	for _, name := range parent.UnresolvedEnvironment {
+		if value, ok := environment[name]; ok && value == inherited[name] {
+			unresolved = append(unresolved, name)
+		}
+	}
+	child := commandprogram.NextExecution(parent.Invocation, parent.Invocation.Identity.NodeID, parent.Invocation.Span)
+	child.Scope = parent.Invocation.Scope
+	return commandprogram.OperationRequest{Wait: parent.Wait, Invocation: child, OperationID: argv[0].Value, Statement: parent.Statement, Argv: argv,
+		Environment: entries, UnresolvedEnvironment: unresolved, EffectMode: "", Gap: nil, StreamPreparation: nil, Process: parent.Process}
 }
 
 func leadingOptionCommand(name string) bool {
