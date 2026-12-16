@@ -1,6 +1,10 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -17,7 +21,7 @@ func TestSchemaBoundsProjectDeclaredBoundsOfMarkedSchemas(t *testing.T) {
         size: {type: integer, minimum: 1}
     Request:
       type: object
-      x-den-bounds: true
+      x-export-bounds: true
       properties:
         name: {type: string, minLength: 1, maxLength: 80}
         every: {type: integer, maximum: 10080, minimum: 15}
@@ -42,14 +46,34 @@ func TestSchemaBoundsProjectDeclaredBoundsOfMarkedSchemas(t *testing.T) {
 			t.Fatalf("generated bounds include %s:\n%s", absent, body)
 		}
 	}
+
+	goSource, err := renderGoDTOs(source)
+	testutil.FailErr(t, "generate Go bounds", err)
+	file, err := parser.ParseFile(token.NewFileSet(), "types.go", goSource, 0)
+	testutil.FailErr(t, "parse Go bounds", err)
+	got := map[string]string{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		if spec, ok := node.(*ast.ValueSpec); ok {
+			got[spec.Names[0].Name] = spec.Values[0].(*ast.BasicLit).Value
+		}
+		return true
+	})
+	want := map[string]string{
+		"RequestNameMinLength": "1", "RequestNameMaxLength": "80",
+		"RequestEveryMin": "15", "RequestEveryMax": "10080",
+		"RequestDaysMinItems": "1", "RequestDaysMaxItems": "7",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Go bounds: got %v want %v", got, want)
+	}
 }
 
 func TestSchemaBoundsRefuseMarkedSchemasWithoutBounds(t *testing.T) {
 	t.Parallel()
 	for name, source := range map[string]string{
-		"no properties": "components:\n  schemas:\n    Request: {type: string, x-den-bounds: true}\n",
-		"no bounds":     "components:\n  schemas:\n    Request:\n      x-den-bounds: true\n      properties:\n        note: {type: string}\n",
-		"not a number":  "components:\n  schemas:\n    Request:\n      x-den-bounds: true\n      properties:\n        size: {minimum: many}\n",
+		"no properties": "components:\n  schemas:\n    Request: {type: string, x-export-bounds: true}\n",
+		"no bounds":     "components:\n  schemas:\n    Request:\n      x-export-bounds: true\n      properties:\n        note: {type: string}\n",
+		"not a number":  "components:\n  schemas:\n    Request:\n      x-export-bounds: true\n      properties:\n        size: {minimum: many}\n",
 	} {
 		if _, err := renderSchemaBounds([]byte(source)); err == nil {
 			t.Fatalf("%s: generation succeeded", name)

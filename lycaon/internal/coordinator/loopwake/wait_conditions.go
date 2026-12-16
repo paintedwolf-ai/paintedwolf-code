@@ -93,8 +93,8 @@ func resolveConditions(raw any) (waitSubscription, error) {
 				handles = append(handles, parsed...)
 			}
 		}
-		if trigger == WaitTriggerWatchMatch && (len(condition.Handles) == 0 || len(condition.Handles) > watch.MaxAlternatives) {
-			return waitSubscription{}, fmt.Errorf("watch_match requires 1 to 8 handles")
+		if trigger == WaitTriggerWatchMatch && (len(condition.Handles) == 0 || len(condition.Handles) > watch.MaxWaitHandles) {
+			return waitSubscription{}, fmt.Errorf("watch_match requires 1 to %d handles", watch.MaxWaitHandles)
 		}
 		switch trigger {
 		case WaitTriggerHTTPReady:

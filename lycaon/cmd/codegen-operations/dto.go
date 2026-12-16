@@ -100,6 +100,13 @@ func renderGoDTOs(raw []byte) ([]byte, error) {
 		return nil, err
 	}
 	renderGoConstants(&body, constants)
+	bounds, err := loadSchemaBounds(raw)
+	if err != nil {
+		return nil, err
+	}
+	if err := renderGoBounds(&body, bounds); err != nil {
+		return nil, err
+	}
 	dependencies, err := dtoImports(body.Bytes())
 	if err != nil {
 		return nil, err

@@ -15,10 +15,12 @@ const (
 
 	MaxLiveExplicitWatches = 8
 	MaxTotalExplicitSlots  = 32
-	MaxAlternatives        = 8
-	MaxInlineMatchBytes    = 2048
-	MaxBatchBytes          = 4096
-	MaxBufferedMatches     = 32
+	// MaxWaitHandles caps the handles one watch_match or process_done
+	// condition names; it is a tool argument limit, not a wire bound.
+	MaxWaitHandles      = 8
+	MaxInlineMatchBytes = 2048
+	MaxBatchBytes       = 4096
+	MaxBufferedMatches  = 32
 
 	DefaultLifetime = 7 * 24 * time.Hour
 	MinLifetime     = time.Minute

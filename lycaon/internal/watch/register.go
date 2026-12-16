@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Register validates and stores a watch subscription, or replays an existing invocation receipt.
@@ -199,8 +200,8 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 		}
 		req.Delivery = DeliveryCollect
 	}
-	if len(req.Conditions) == 0 || len(req.Conditions) > MaxAlternatives {
-		return RegisterRequest{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "conditions", Message: "conditions must contain 1 to 8 items"}
+	if len(req.Conditions) < api.AgentWatchConditionsMinItems || len(req.Conditions) > api.AgentWatchConditionsMaxItems {
+		return RegisterRequest{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "conditions", Message: fmt.Sprintf("conditions must contain %d to %d items", api.AgentWatchConditionsMinItems, api.AgentWatchConditionsMaxItems)}
 	}
 	allTerminal := true
 	hasTimer := false
