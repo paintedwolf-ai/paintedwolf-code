@@ -462,10 +462,13 @@ func TestCredentialConsumerRegistrationFenceIgnoresStaleUnregister(t *testing.T)
 	}
 
 	// A racing unregister reserves generation n; the replacement registration
-	// reserves n+1 and applies first.
+	// reserves n+1 and applies first. The live consumer count is unchanged.
 	w.mu.Lock()
 	stale := w.cred.appliedGen + 1
 	w.mu.Unlock()
+	reg.mu.Lock()
+	reg.credRegGen[canonicalDir(root)] = stale + 1
+	reg.mu.Unlock()
 	w.applyCredentialRegistration(stale+1, true)
 	w.applyCredentialRegistration(stale, false)
 	if cov := reg.CredentialCoverage(root); !cov.Registered {
