@@ -33365,6 +33365,7 @@ components:
           format: date-time
     ToolResultOutcome:
       type: string
+      description: The terminal result reported by a tool.
       enum:
         - completed
         - rejected

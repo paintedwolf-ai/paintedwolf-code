@@ -12765,7 +12765,10 @@ export interface components {
             /** Format: date-time */
             settled_at?: string;
         };
-        /** @enum {string} */
+        /**
+         * @description The terminal result reported by a tool.
+         * @enum {string}
+         */
         ToolResultOutcome: "completed" | "rejected" | "error";
         FeedbackSubject: {
             kind: string;
