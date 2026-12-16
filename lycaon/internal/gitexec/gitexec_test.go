@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitengine"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -135,12 +136,11 @@ func TestLFSFilterPrefixWhenPresent(t *testing.T) {
 	if len(args) != 8 {
 		t.Fatalf("lfsFilterArgs len=%d, want 8", len(args))
 	}
-	// Filter values are command lines and may contain spaces.
-	q := "'" + lfs + "'"
+	// Filter values are command lines git expands %f in and hands a shell.
 	want := []string{
-		"filter.lfs.clean=" + q + " clean -- %f",
-		"filter.lfs.smudge=" + q + " smudge -- %f",
-		"filter.lfs.process=" + q + " filter-process",
+		"filter.lfs.clean=" + hostsyntax.GitFilterCommand([]string{lfs, "clean", "--"}, "%f"),
+		"filter.lfs.smudge=" + hostsyntax.GitFilterCommand([]string{lfs, "smudge", "--"}, "%f"),
+		"filter.lfs.process=" + hostsyntax.GitFilterCommand([]string{lfs, "filter-process"}),
 		"filter.lfs.required=true",
 	}
 	for i, w := range want {

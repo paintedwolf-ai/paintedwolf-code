@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 
@@ -174,7 +175,7 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			OutputPath:      outputPath,
 			ShellOutputPath: tools.ShellOutputPath(ctx, tctx, outputPath, "terminal.txt"),
 			NextRequest: &recall.RecordContinuation{
-				Record: recall.RecordRequest{
+				Record: recallargs.RecordRequest{
 					View:   "terminal.output",
 					Params: map[string]any{"id": handle},
 				},

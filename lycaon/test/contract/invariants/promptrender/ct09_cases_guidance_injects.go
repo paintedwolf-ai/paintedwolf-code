@@ -13,7 +13,9 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/packboard"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
@@ -247,19 +249,21 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 			if knobValue[int](knobs, set, "rep") == 1 {
 				reach, auth = toolreach.Offered(nil), e.zeroAuth()
 			}
-			source := map[string]any{"tool": "command", "handles": []string(nil), "message_id": "m-3"}
+			source := compaction.CompactedSource{Tool: "command", MessageID: "m-3"}
 			switch knobValue[int](knobs, set, "source") {
 			case 1:
-				source = map[string]any{"tool": "command", "handles": []string{"read#1"}, "message_id": "m-1"}
+				source = compaction.CompactedSource{Tool: "command", Handles: []string{"read#1"}, MessageID: "m-1"}
 			case 2:
-				source = map[string]any{"tool": "", "handles": []string(nil), "message_id": "m-4"}
+				source = compaction.CompactedSource{MessageID: "m-4"}
 			}
-			data := map[string]any{"level": "summary", "through_ord": 12, "summary_through_ord": 8, "facts": []string{"Fact A"}, "compacted_sources": []map[string]any{source}}
+			const through = 12
+			covered := []map[string]any{source.TemplateVars(through)}
+			data := map[string]any{"level": "summary", "through_ord": through, "summary_through_ord": 8, "facts": []string{"Fact A"}, "compacted_sources": covered, "history_index_call": recallargs.HistoryIndexCall(through)}
 			switch knobValue[int](knobs, set, "record") {
 			case 1:
-				data = map[string]any{"level": "references", "through_ord": 12, "compacted_sources": []map[string]any{source}}
+				data = map[string]any{"level": "references", "through_ord": through, "compacted_sources": covered, "history_index_call": recallargs.HistoryIndexCall(through)}
 			case 2:
-				data = map[string]any{"level": "", "facts": []string{"revision"}, "compacted_sources": []map[string]any{source}}
+				data = map[string]any{"level": "", "facts": []string{"revision"}, "compacted_sources": []map[string]any{source.TemplateVars(0)}}
 			}
 			text, err := e.gr.RenderWithReach(ctx, reach, "compaction/continuation-record", data)
 			if err != nil {

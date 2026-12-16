@@ -7,14 +7,14 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
-	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type recordedCommand struct {
 	Execution *messageview.ContinuationExecution `json:"execution"`
-	Result    recall.HistoryRequest              `json:"result"`
+	Result    recallargs.HistoryRequest          `json:"result"`
 	Handles   []string                           `json:"handles,omitempty"`
 }
 
@@ -28,11 +28,9 @@ func projectCompletedCommands(ctx context.Context, recallAvailable bool, rows []
 			out = append(out, rows[i])
 			continue
 		}
-		request := recordedHistoryRequest(rows[i])
-		raw, _ := json.Marshal(request)     //nolint:errchkjson // History coordinates are plain values.
 		encoded, _ := json.Marshal(records) //nolint:errchkjson // Records contain typed execution facts and coordinates.
 		content, err := guidance.RenderGuidanceWithReach(ctx, recallReach(ctx, recallAvailable), "compaction/command-exchange-reference", map[string]any{
-			"history_json": string(raw),
+			"history_call": recallargs.HistoryCall(recordedHistoryRequest(rows[i])),
 			"records_json": string(encoded),
 		})
 		if err != nil || content == "" || tokenest.EstimateDefault(content) >= compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(rows[i:end])) {
@@ -82,6 +80,6 @@ func completedCommandExchange(rows []api.Message, at int) (int, []recordedComman
 	return end, records
 }
 
-func recordedHistoryRequest(row api.Message) recall.HistoryRequest {
-	return recall.HistoryRequest{ThroughOrd: row.Ord, MessageID: row.ID, SourceSeq: row.Seq, Format: "text", BodyRunes: 4096}
+func recordedHistoryRequest(row api.Message) recallargs.HistoryRequest {
+	return recallargs.HistoryRequest{ThroughOrd: row.Ord, MessageID: row.ID, SourceSeq: row.Seq, Format: "text", BodyRunes: 4096}
 }

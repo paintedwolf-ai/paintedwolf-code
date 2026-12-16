@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/casegen"
@@ -360,8 +361,9 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 	})
 	knobs := []casegen.Knob{
 		repKnob([]string{"profile_has_promote_overlay", "profile_has_instruct_worker", "profile_has_preview_overlay", "profile_has_worker_history", "profile_has_update_progress", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
-		indexKnob("handle", []string{"worker_result.result_handle"}, []string{"named", "none"}),
+		indexKnob("handle", []string{"worker_result.result_handle", "worker_result.acknowledge_call"}, []string{"named", "none"}),
 		indexKnob("disposition", []string{"worker_result.disposition"}, []string{"absent", "none", "pending", "landed"}),
+		indexKnob("acknowledged", []string{"worker_result.acknowledged"}, []string{"open", "accounted"}),
 		{Name: "progress_open", Facts: []string{"progress_closure_armed"}, Values: []any{1, 0}},
 		indexKnob("changed", []string{"worker_result.changed", "worker_result.changed_omitted"}, []string{"bounded", "shown", "none"}),
 		indexKnob("not_applied", []string{"worker_result.not_applied"}, []string{"none", "one"}),
@@ -374,9 +376,10 @@ func workerTaskFinishedCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 		unit: "guidance/coordinator-worker-task-finished", recipient: interactions.RecipientCoordinator, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			cr := reps[knobValue[int](knobs, set, "rep")]
-			notice := map[string]any{"worker": "impl-1", "leg_status": "complete", "changed": []string(nil), "changed_omitted": 0, "not_applied": []string(nil)}
+			notice := map[string]any{"worker": "impl-1", "leg_status": "complete", "acknowledged": knobValue[int](knobs, set, "acknowledged") == 1, "changed": []string(nil), "changed_omitted": 0, "not_applied": []string(nil)}
 			if knobValue[int](knobs, set, "handle") == 0 {
 				notice["result_handle"] = "res-1"
+				notice["acknowledge_call"] = workerroster.AcknowledgeCall("res-1")
 			}
 			switch knobValue[int](knobs, set, "disposition") {
 			case 1:

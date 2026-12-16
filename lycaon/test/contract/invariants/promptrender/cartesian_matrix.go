@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -29,6 +30,8 @@ type CartesianSummary struct {
 	// Accumulated across parallel sweeps; merged by mergeAccumulated.
 	Violations                     []string
 	PythonRoutingViolations        []string
+	HostCallViolations             []string
+	RenderedCallCount              int
 	CoordinatingReadOnlyViolations []string
 	CoordinatorPromptCount         int
 	CoordinatorProcCount           int
@@ -129,6 +132,7 @@ var cartesianInvariants = []invariants.Invariant{
 		},
 		Check: checkCoordinatingReadOnlyInvariant,
 	},
+	hostCallInvariant,
 }
 
 var (
@@ -246,6 +250,12 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	}
 	registerExpectedZeroBranches(tracker)
 	tracker.ObserveConditions(renderRecipient, occurrenceRecipient)
+	units, err := authoredUnits(s.Site)
+	if err != nil {
+		return nil, err
+	}
+	calls := newRenderedCallAudit(units, s.Names.KnownName)
+	tracker.ObserveOutputs(calls.observe)
 
 	restore := tracker.Install()
 	defer restore()
@@ -310,6 +320,8 @@ func runCartesianMatrixUncached(ctx context.Context, s *Stock) (*CartesianSummar
 	sum.CacheMisses = misses
 	sum.Coverage = tracker.Report()
 	sum.Conditions = tracker.Conditions()
+	sum.HostCallViolations = calls.violations()
+	sum.RenderedCallCount = calls.checkedCount()
 	return sum, nil
 }
 
@@ -554,6 +566,11 @@ func projectCacheableValue(v reflect.Value) any {
 			return nil
 		}
 		v = v.Elem()
+	}
+	if v.CanInterface() {
+		if encoded, ok := v.Interface().(hostsyntax.Value); ok {
+			return map[string]any{"__type__": v.Type().String(), "text": encoded.String()}
+		}
 	}
 	switch v.Kind() {
 	case reflect.Bool:

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonfence"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -124,19 +125,29 @@ type CompactedSource struct {
 	MessageID string
 }
 
-func (s CompactedSource) templateVars() map[string]any {
-	return map[string]any{
-		"handles":    append([]string(nil), s.Handles...),
+// TemplateVars names the source and the recall calls that recover it from
+// history covered through throughOrd.
+func (s CompactedSource) TemplateVars(throughOrd int64) map[string]any {
+	handles := make([]map[string]any, len(s.Handles))
+	for i, h := range s.Handles {
+		handles[i] = map[string]any{"id": h, "recall_call": recallargs.HandleCall(h)}
+	}
+	vars := map[string]any{
+		"handles":    handles,
 		"tool":       s.Tool,
 		"message_id": s.MessageID,
 	}
+	if s.MessageID != "" && throughOrd > 0 {
+		vars["record_call"] = recallargs.HistoryCall(recallargs.HistoryRequest{ThroughOrd: throughOrd, MessageID: s.MessageID, Format: "record"})
+	}
+	return vars
 }
 
 // renderContinuation renders the selected facts and their recovery addresses.
 func renderContinuation(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, details []map[string]any, omitted int, clipped bool) (string, error) {
 	rows := make([]map[string]any, 0, len(sources))
 	for _, s := range sources {
-		rows = append(rows, s.templateVars())
+		rows = append(rows, s.TemplateVars(summary.ThroughOrd))
 	}
 	reach := toolreach.FromContext(ctx)
 	if !recallAvailable || !reach.Known() {
@@ -146,6 +157,7 @@ func renderContinuation(ctx context.Context, summary compactionSummary, sources 
 		"level":               summary.Level,
 		"summary_through_ord": summary.SummaryThroughOrd,
 		"through_ord":         summary.ThroughOrd,
+		"history_index_call":  recallargs.HistoryIndexCall(summary.ThroughOrd),
 		"reference_only":      summary.ReferenceOnly,
 		"facts":               summary.Facts,
 		"completed":           summary.Completed,

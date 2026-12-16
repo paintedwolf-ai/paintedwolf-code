@@ -539,19 +539,6 @@ func TestInitUsesEmptyTemplateDir(t *testing.T) {
 	}
 }
 
-func TestShellQuote(t *testing.T) {
-	cases := map[string]string{
-		"/Applications/Painted Wolf Code.app/git-lfs": `'/Applications/Painted Wolf Code.app/git-lfs'`,
-		"/plain/path": `'/plain/path'`,
-		"/it's/here":  `'/it'\''s/here'`,
-	}
-	for in, want := range cases {
-		if got := shellQuote(in); got != want {
-			t.Fatalf("shellQuote(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // The audit follows include directives, as every Git invocation does.
 func TestUnsafeRepoConfigRefusedThroughAnInclude(t *testing.T) {
 	e := productionExecution()

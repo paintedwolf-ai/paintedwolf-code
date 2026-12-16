@@ -19,8 +19,8 @@ func TestQuoteProgramKeepsLiteralArgumentsUnchanged(t *testing.T) {
 		{[]string{"a b"}, "'a b'"},
 		{[]string{"code-rewrite", "--pattern", "$A", "--rewrite", "$B"}, `code-rewrite --pattern '$A' --rewrite '$B'`},
 	} {
-		if got := QuoteProgram(tc.words); got != tc.want {
-			t.Errorf("QuoteProgram(%q) = %q, want %q", tc.words, got, tc.want)
+		if got := QuoteProgram(tc.words).String(); got != tc.want {
+			t.Errorf("QuoteProgram(%q).String() = %q, want %q", tc.words, got, tc.want)
 		}
 	}
 }
@@ -42,8 +42,8 @@ func TestQuotePathHandlesSessionAndFolderPaths(t *testing.T) {
 		{"/outside/plain.txt", "'/outside/plain.txt'"},
 		{"/outside/my file's.txt", `'/outside/my file'\''s.txt'`},
 	} {
-		if got := QuotePath(tc.path, nil); got != tc.want {
-			t.Errorf("QuotePath(%q) = %q, want %q", tc.path, got, tc.want)
+		if got := QuotePath(tc.path, nil).String(); got != tc.want {
+			t.Errorf("QuotePath(%q).String() = %q, want %q", tc.path, got, tc.want)
 		}
 	}
 }
@@ -105,23 +105,23 @@ func TestQuoteProgramPathsPreservesSymlinksTrailingSlashSiblingsNestedAndMissing
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := QuotePath(tc.path, folders); got != tc.want {
-				t.Fatalf("QuotePath(%q) = %q, want %q", tc.path, got, tc.want)
+			if got := QuotePath(tc.path, folders).String(); got != tc.want {
+				t.Fatalf("QuotePath(%q).String() = %q, want %q", tc.path, got, tc.want)
 			}
 		})
 	}
 
 	// Only known path operand indices are formatted; literal printf args survive unchanged.
 	tricky := filepath.Join(apiDir, `dir space/$var "q" \ `+"`tick`"+`.txt`)
-	got := QuoteProgramPaths([]string{"cat", tricky}, []int{1}, folders)
+	got := QuoteProgramPaths([]string{"cat", tricky}, []int{1}, folders).String()
 	want := `cat "$api/dir space/\$var \"q\" \\ ` + "\\`tick\\`" + `.txt"`
 	if got != want {
-		t.Fatalf("QuoteProgramPaths(cat) =\n  %s\nwant:\n  %s", got, want)
+		t.Fatalf("QuoteProgramPaths(cat).String() =\n  %s\nwant:\n  %s", got, want)
 	}
 
-	literalPrintf := QuoteProgramPaths([]string{"printf", "%s %s", tricky, "$output/prog.stdout"}, nil, folders)
+	literalPrintf := QuoteProgramPaths([]string{"printf", "%s %s", tricky, "$output/prog.stdout"}, nil, folders).String()
 	wantPrintf := `printf '%s %s' '` + tricky + `' '$output/prog.stdout'`
 	if literalPrintf != wantPrintf {
-		t.Fatalf("QuoteProgramPaths(printf) =\n  %s\nwant:\n  %s", literalPrintf, wantPrintf)
+		t.Fatalf("QuoteProgramPaths(printf).String() =\n  %s\nwant:\n  %s", literalPrintf, wantPrintf)
 	}
 }

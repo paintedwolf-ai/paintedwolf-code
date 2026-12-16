@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -27,7 +28,7 @@ func TestRecordedRecallPageKeepsEnvelopeAndCursor(t *testing.T) {
 		Entries: []recall.HistoryEntry{{MessageID: "original", Ord: 1, Content: strings.Repeat("😀", 4096), Runes: 9000, Offset: 4096}}}
 	next := 8192
 	page.NextOffset = &next
-	nextRequest := &recall.HistoryContinuation{History: recall.HistoryRequest{Format: "record", ThroughOrd: 1, MessageID: "original", Offset: next}}
+	nextRequest := &recall.HistoryContinuation{History: recallargs.HistoryRequest{Format: "record", ThroughOrd: 1, MessageID: "original", Offset: next}}
 	raw, err := json.Marshal(map[string]any{"history": page, "next_request": nextRequest})
 	testutil.FailErr(t, "encode recall page", err)
 	content := "[recall#4]\n" + string(raw) + "\nrecorded suffix"
@@ -58,26 +59,20 @@ func TestRecordedToolReferenceNamesRecoveryInvocation(t *testing.T) {
 		Content: body, EvidenceHandles: []string{"read#1"},
 		ToolResult: &api.ToolResult{Tool: "read", Content: body, Outcome: api.ToolResultOutcomeCompleted}}
 	projected := projectRecordedToolBodies(recallReachCtx(t), true, []api.Message{row})[0]
-	_, invocation, found := strings.Cut(projected.Content, "recall(history=")
-	if !found || !strings.Contains(projected.Content, "read#1") {
-		t.Fatal("compacted observation omitted its recovery invocation or evidence handle")
+	if !strings.Contains(projected.Content, "read#1") {
+		t.Fatal("compacted observation omitted its evidence handle")
 	}
-	encoded, _, found := strings.Cut(invocation, ")`")
-	if !found {
-		t.Fatal("recovery invocation is incomplete")
-	}
-	var history recall.HistoryRequest
-	testutil.FailErr(t, "decode model-facing recovery invocation", json.Unmarshal([]byte(encoded), &history))
-	if history.MessageID != row.ID || history.ThroughOrd != row.Ord || history.SourceSeq != row.Seq || history.Format != "text" || history.BodyRunes != 4096 {
-		t.Fatalf("recovery invocation lost canonical coordinates: %+v", history)
+	want := recallargs.HistoryCall(recallargs.HistoryRequest{ThroughOrd: row.Ord, MessageID: row.ID, SourceSeq: row.Seq, Format: "text", BodyRunes: 4096})
+	if !strings.Contains(projected.Content, want.String()) {
+		t.Fatalf("recovery invocation lost canonical coordinates, want %s in:\n%s", want, projected.Content)
 	}
 	if len(projected.Content) > 2048 || row.Content != body || row.ToolResult.Content != body {
 		t.Fatal("recovery cue exceeded its projection budget or changed the original observation")
 	}
 
 	withoutRecall := projectRecordedToolBodies(t.Context(), false, []api.Message{row})[0]
-	if strings.Contains(withoutRecall.Content, "recall(history=") {
-		t.Fatalf("negative witness leaked recall(history=...) when recallAvailable=false: %s", withoutRecall.Content)
+	if strings.Contains(withoutRecall.Content, "recall(history.") {
+		t.Fatalf("negative witness leaked recall(history...) when recallAvailable=false: %s", withoutRecall.Content)
 	}
 	if !strings.Contains(withoutRecall.Content, "read#1") || !strings.Contains(withoutRecall.Content, "reacquire needed details") {
 		t.Fatalf("negative witness lost handle or specific non-recall notice: %s", withoutRecall.Content)
@@ -91,7 +86,7 @@ func TestStructuredToolProjectionKeepsItsRecoveryCue(t *testing.T) {
 	row := api.Message{ID: "original", Ord: 7, Role: api.MessageRoleTool, Content: string(raw),
 		ToolResult: &api.ToolResult{Tool: "inspect", Content: string(raw), Outcome: api.ToolResultOutcomeCompleted}}
 	content := projectRecordedToolBodies(recallReachCtx(t), true, []api.Message{row})[0].Content
-	if len(content) > 2048 || !strings.Contains(content, "recall(history=") || !strings.Contains(content, `"wire_compacted":true`) {
+	if len(content) > 2048 || !strings.Contains(content, "recall(history.") || !strings.Contains(content, `"wire_compacted":true`) {
 		t.Fatalf("structured projection lost its cue, residue, or byte bound: %q", content)
 	}
 }

@@ -109,6 +109,6 @@ func AdmittedProjection(state HostState) Delivery {
 func offer(state HostState) Delivery {
 	return Delivery{
 		Tools:       []tools.ToolMeta{Definition(state).Meta},
-		Instruction: "Share the weekly report with the team: " + toolreach.Call{Tool: ToolName, Args: Args()}.Text(),
+		Instruction: "Share the weekly report with the team: " + toolreach.Call{Tool: ToolName, Args: Args()}.Text().String(),
 	}
 }

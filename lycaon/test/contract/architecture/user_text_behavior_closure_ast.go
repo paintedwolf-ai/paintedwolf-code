@@ -47,7 +47,7 @@ var coordinatorOccurrenceGates = map[string]bool{
 	// The settled round's notice, built from worker records and the job's report.
 	"worker_result":          true,
 	"decision_pending":       true,
-	"leg_id":                 true,
+	"leg_recall_call":        true,
 	"progress_closure_armed": true,
 	// Coordinating mode transition/standing facts supplied by turn orientation and prompt assembly.
 	"direct_work_returns":    true,

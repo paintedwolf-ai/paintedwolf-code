@@ -624,6 +624,7 @@ func runWorkerPersonaAndInjectMatrix(
 			if readerFact(auth.Reader, "can_request_command_verify") || (readerFact(auth.Reader, "profile_has_verify") && !readerFact(auth.Reader, "can_command_verify")) {
 				withVerify := maps.Clone(plain)
 				withVerify["verify_command"] = "go test ./..."
+				withVerify["verify_command_call"] = prompts.VerifyCommandCall("go test ./...")
 				variants = append(variants, withVerify)
 			}
 			for vIdx, occ := range variants {

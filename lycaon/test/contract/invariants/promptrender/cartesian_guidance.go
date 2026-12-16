@@ -6,8 +6,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -202,15 +204,16 @@ func renderReachBoundGuidance(
 		ref  string
 		data map[string]any
 	}{
-		{"compaction/command-exchange-reference", map[string]any{"command": "git status", "exit_code": 0, "after_ord": 1, "through_ord": 4}},
-		{"compaction/tool-result-reference", map[string]any{"tool": "command", "evidence_handles": evHandles, "after_ord": 2, "through_ord": 5}},
+		{"compaction/command-exchange-reference", map[string]any{"command": "git status", "exit_code": 0, "history_call": recallargs.HistoryCall(recallargs.HistoryRequest{AfterOrd: 1, ThroughOrd: 4})}},
+		{"compaction/tool-result-reference", map[string]any{"tool": "command", "evidence_handles": evHandles, "history_call": recallargs.HistoryCall(recallargs.HistoryRequest{AfterOrd: 2, ThroughOrd: 5})}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_from_ord": 1, "omitted_through_ord": 10, "through_ord": 12, "summary_through_ord": 8,
+			"history_index_call": recallargs.HistoryIndexCall(12),
 			"compacted_sources": []map[string]any{
-				{"tool": "command", "handles": readHandles12, "message_id": "m-1"},
-				{"tool": "command", "handles": nil, "message_id": "m-2"},
-				{"tool": "", "handles": nil, "message_id": "m-3"},
-				{"tool": "fetch_url", "handles": nil, "message_id": ""},
+				compaction.CompactedSource{Tool: "command", Handles: readHandles12, MessageID: "m-1"}.TemplateVars(12),
+				compaction.CompactedSource{Tool: "command", Handles: nil, MessageID: "m-2"}.TemplateVars(12),
+				compaction.CompactedSource{Tool: "", Handles: nil, MessageID: "m-3"}.TemplateVars(12),
+				compaction.CompactedSource{Tool: "fetch_url", Handles: nil, MessageID: ""}.TemplateVars(12),
 			},
 			"reference_only": true,
 			"recorded_details": []map[string]any{
@@ -222,6 +225,7 @@ func renderReachBoundGuidance(
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_through_ord": 0, "through_ord": 12, "recorded_omitted": 1, "recorded_clipped": false,
+			"history_index_call": recallargs.HistoryIndexCall(12),
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "references", "omitted_through_ord": 0, "through_ord": 0,
@@ -230,15 +234,17 @@ func renderReachBoundGuidance(
 			"level": "summary", "through_ord": 12, "summary_through_ord": 8,
 			"facts": []string{"Fact A"}, "completed": []string{"Step 1"}, "pending": []string{"Step 2"},
 			"reacquire": []string{"Re-read a.go"}, "constraints": []string{"No external network"},
+			"history_index_call": recallargs.HistoryIndexCall(12),
 			"compacted_sources": []map[string]any{
-				{"tool": "command", "handles": readHandles12, "message_id": "m-1"},
-				{"tool": "", "handles": readHandles3, "message_id": "m-2"},
-				{"tool": "command", "handles": nil, "message_id": "m-3"},
-				{"tool": "", "handles": nil, "message_id": "m-4"},
+				compaction.CompactedSource{Tool: "command", Handles: readHandles12, MessageID: "m-1"}.TemplateVars(12),
+				compaction.CompactedSource{Tool: "", Handles: readHandles3, MessageID: "m-2"}.TemplateVars(12),
+				compaction.CompactedSource{Tool: "command", Handles: nil, MessageID: "m-3"}.TemplateVars(12),
+				compaction.CompactedSource{Tool: "", Handles: nil, MessageID: "m-4"}.TemplateVars(12),
 			},
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 10, "summary_through_ord": 10, "reference_only": false,
+			"history_index_call": recallargs.HistoryIndexCall(10),
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 0, "summary_through_ord": 0, "reference_only": false,

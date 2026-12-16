@@ -24,7 +24,7 @@ x-paintedwolf-scenarios:
       tool: jq
   - id: command-leg
     vars:
-      admitted_raw_read_forms: [cat FILE, 'sed -n 1,10p FILE']
+      admitted_raw_read_forms: [[cat, FILE], [sed, -n, '1,10p', FILE]]
       detail: invalid character
       format: json
       path: package.json

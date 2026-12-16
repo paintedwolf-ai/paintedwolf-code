@@ -1,6 +1,6 @@
 {% if verify_command %}
 The selected project check is `{{ verify_command }}`.
-{% if profile_has_verify %}Bare `verify()` runs it.{% elif can_command_verify %}Run it with `command(command: "{{ verify_command }}", verification: true)` when project coverage is needed.{% endif %}
+{% if profile_has_verify %}Bare `verify()` runs it.{% elif can_command_verify %}Run it with {{ verify_command_call }} when project coverage is needed.{% endif %}
 {% if can_command_verify %}Use `command(verification: true)` for targeted checks. The same selected check run through an offered execution tool can satisfy the project gate; a different command cannot.{% elif profile_has_verify and can_request_command_verify %}For targeted checks, call `request_tools(need="command")`, then follow the loaded schema.{% elif profile_has_verify %}This profile offers only the selected check for execution. Use inspection when sufficient, or report the coverage limitation; do not substitute a different command into `verify`.{% elif can_request_command_verify %}To run checks, call `request_tools(need="command")`, then follow the loaded schema.{% elif profile_can_request.verify %}To run checks, call `request_tools(need="verify")`, then follow the loaded schema.{% else %}No execution tool is offered. Inspect what you can and report any missing coverage.{% endif %}
 {% else %}
 No project check is selected.

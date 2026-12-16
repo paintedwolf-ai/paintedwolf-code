@@ -1,6 +1,9 @@
 package recall
 
-import "github.com/lycaon/lycaon/pkg/api"
+import (
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // Result is what one recall call states. An empty Hits list means whatever
 // Resolution says it means.
@@ -46,8 +49,8 @@ const (
 // Hit is one recalled observation.
 type Hit struct {
 	sourceMessageID string
-	Record          *HistoryRequest    `json:"record_request,omitempty"`
-	SourceContext   *api.SourceContext `json:"-"`
+	Record          *recallargs.HistoryRequest `json:"record_request,omitempty"`
+	SourceContext   *api.SourceContext         `json:"-"`
 	// Handle addresses the observation in the producing session's ledger.
 	Handle string `json:"handle,omitempty"`
 	// HitID is stable row identity across calls.

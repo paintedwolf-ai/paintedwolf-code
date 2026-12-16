@@ -67,6 +67,8 @@ type BranchRecorder struct {
 	SelectRecorder func(context.Context) *BranchRecorder
 	// Rendered counts executions of each named template, root or included.
 	Rendered map[string]int
+	// ObserveOutput, when set, receives each completed render's output.
+	ObserveOutput func(name, out string)
 }
 
 // templateNames names the templates Compile and NameTemplate saw, so a

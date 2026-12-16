@@ -72,7 +72,7 @@ func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testin
 	testutil.FailErr(t, "write api file", os.WriteFile(apiFile, []byte("from-api\n"), 0o600))
 
 	// Native replacement program built by toolreach (only path operand indices formatted).
-	nativeProg := toolreach.QuoteProgramPaths([]string{"cat", scratchFile, apiFile}, []int{1, 2}, folders)
+	nativeProg := toolreach.QuoteProgramPaths([]string{"cat", scratchFile, apiFile}, []int{1, 2}, folders).String()
 	if strings.Contains(nativeProg, "@") {
 		t.Fatalf("native replacement program contains @ address: %s", nativeProg)
 	}
@@ -85,7 +85,7 @@ func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testin
 	}
 
 	// External interpreter program built by toolreach.
-	extProg := toolreach.QuoteProgramPaths([]string{"sh", "-c", `cat "$1" "$2"`, "_", scratchFile, apiFile}, []int{4, 5}, folders)
+	extProg := toolreach.QuoteProgramPaths([]string{"sh", "-c", `cat "$1" "$2"`, "_", scratchFile, apiFile}, []int{4, 5}, folders).String()
 	if strings.Contains(extProg, "@") {
 		t.Fatalf("external replacement program contains @ address: %s", extProg)
 	}
@@ -103,7 +103,7 @@ func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testin
 	testutil.FailErr(t, "write link target", os.WriteFile(linkTarget, []byte("target\n"), 0o600))
 	linkPath := filepath.Join(apiDir, "entry-link")
 	testutil.FailErr(t, "create symlink", os.Symlink("real-target.txt", linkPath))
-	readlinkProg := toolreach.QuoteProgramPaths([]string{"readlink", linkPath}, []int{1}, folders)
+	readlinkProg := toolreach.QuoteProgramPaths([]string{"readlink", linkPath}, []int{1}, folders).String()
 	if readlinkProg != `readlink "$api/entry-link"` {
 		t.Fatalf("readlink program = %q, want %q", readlinkProg, `readlink "$api/entry-link"`)
 	}
@@ -122,7 +122,7 @@ func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testin
 	testutil.FailErr(t, "create dirlink", os.Symlink(filepath.Join("nested", "deep"), filepath.Join(apiDir, "dirlink")))
 
 	dotdotPath := apiDir + "/dirlink/../x"
-	dotdotProg := toolreach.QuoteProgramPaths([]string{"sh", "-c", `cat "$1"`, "_", dotdotPath}, []int{4}, folders)
+	dotdotProg := toolreach.QuoteProgramPaths([]string{"sh", "-c", `cat "$1"`, "_", dotdotPath}, []int{4}, folders).String()
 	if !strings.HasSuffix(dotdotProg, ` "$api/dirlink/../x"`) {
 		t.Fatalf("dotdot program = %q, want suffix %q", dotdotProg, ` "$api/dirlink/../x"`)
 	}
@@ -133,7 +133,7 @@ func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testin
 
 	// Terminal /. on symlinked directory preserves /. verbatim.
 	dotPath := apiDir + "/dirlink/."
-	dotProg := toolreach.QuoteProgramPaths([]string{"ls", "-d", dotPath}, []int{2}, folders)
+	dotProg := toolreach.QuoteProgramPaths([]string{"ls", "-d", dotPath}, []int{2}, folders).String()
 	if dotProg != `ls -d "$api/dirlink/."` {
 		t.Fatalf("terminal /. program = %q, want %q", dotProg, `ls -d "$api/dirlink/."`)
 	}
@@ -143,7 +143,7 @@ func TestFP03ToolreachReplacementProgramRunsUnchangedFromAnotherFolder(t *testin
 	}
 
 	// Literal argument to printf survives QuoteProgram round trip even when it looks like an address.
-	printfProg := toolreach.QuoteProgram([]string{"printf", "%s\n", "$output/prog.stdout", "@output/prog.stdout", apiFile})
+	printfProg := toolreach.QuoteProgram([]string{"printf", "%s\n", "$output/prog.stdout", "@output/prog.stdout", apiFile}).String()
 	printfOut := decodeProgramOutcome(t, runCommandWithCwd(t, f, printfProg, "$other"))
 	wantPrintf := "$output/prog.stdout\n@output/prog.stdout\n" + apiFile + "\n"
 	if printfOut.Status != 0 || printfOut.Stdout != wantPrintf {

@@ -103,6 +103,22 @@ jobs:
           ./task test:digest -- ./cmd/portable-python-artifact ./internal/app/execution ./test/contract/portablepython \
             -run '^(TestPortablePythonArtifactInstalledBundle|TestInstalledSessionAcceptanceSuite|TestPortablePythonFinalQualification|TestPortablePythonCombinedCommandAndOAR|TestInstalledPortablePythonReadOnlyParity|TestInstalledPythonOnlyProfileLoopbackReview|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_)' -count=1
 
+      # Every host-value encoder round-trips through its real consumer: the
+      # POSIX shell, OpenSSH, bundled git, GNU stat, Python and Portable Python.
+      # Native qualification fails a missing consumer instead of skipping.
+      - name: Host value encoders against their real consumers
+        if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          LYCAON_ENGINE_ROOT: ${{ steps.portable-python.outputs.engine-root }}
+          PW_REQUIRE_NATIVE_QUAL: '1'
+          PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/image
+          PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.portable-python.outputs.engine-root }}/portable-python/engine
+        run: |
+          set -euo pipefail
+          ./task test:digest -- ./internal/hostsyntax/... ./internal/ptyinput -count=1
+          ./task test:digest -- ./internal/toolhost -run '^TestSessionPathExpressionsNameTheirFileInPortablePython$' -count=1
+
       - name: Portable Python managed secrets through the tool entries
         if: ${{ !cancelled() && steps.portable-python.outcome == 'success' }}
         timeout-minutes: 30

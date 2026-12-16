@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
-	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -71,27 +71,24 @@ func projectToolBody(ctx context.Context, recallAvailable bool, row api.Message)
 		}
 	}
 	if !fitted {
-		record := recall.HistoryRequest{ThroughOrd: row.Ord, MessageID: row.ID,
+		record := recallargs.HistoryRequest{ThroughOrd: row.Ord, MessageID: row.ID,
 			SourceSeq: row.Seq, Format: "text", BodyRunes: 4096}
 		envelope, err := json.Marshal(struct {
-			Compacted bool                  `json:"compacted"`
-			Outcome   api.ToolResultOutcome `json:"outcome,omitempty"`
-			Record    recall.HistoryRequest `json:"record_request"`
+			Compacted bool                      `json:"compacted"`
+			Outcome   api.ToolResultOutcome     `json:"outcome,omitempty"`
+			Record    recallargs.HistoryRequest `json:"record_request"`
 		}{true, row.ToolResult.Outcome, record})
 		if err != nil {
 			return row, false
 		}
 		content = string(envelope)
-		historyJSON, err := json.Marshal(record)
-		if err == nil {
-			if rendered, err := guidance.RenderGuidanceWithReach(ctx, recallReach(ctx, recallAvailable), "compaction/tool-result-reference", map[string]any{
-				"tool":             row.ToolResult.Tool,
-				"outcome":          row.ToolResult.Outcome,
-				"evidence_handles": row.EvidenceHandles,
-				"history_json":     string(historyJSON),
-			}); err == nil && rendered != "" && len(rendered) <= 2048 {
-				content = rendered
-			}
+		if rendered, err := guidance.RenderGuidanceWithReach(ctx, recallReach(ctx, recallAvailable), "compaction/tool-result-reference", map[string]any{
+			"tool":             row.ToolResult.Tool,
+			"outcome":          row.ToolResult.Outcome,
+			"evidence_handles": row.EvidenceHandles,
+			"history_call":     recallargs.HistoryCall(record),
+		}); err == nil && rendered != "" && len(rendered) <= 2048 {
+			content = rendered
 		}
 		if !isHistory {
 			if partial, fitted := tooloutput.FitWireJSON(raw, 2048-len(content)-1); fitted {
