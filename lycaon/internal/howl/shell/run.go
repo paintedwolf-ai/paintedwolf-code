@@ -210,8 +210,8 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	out, err := s.opts.render(ctx, rows, maxOutput-s.bytes, maxRows-s.delivered, &delivery)
 	// Stream all completed rows, including a final partial batch or JSON
 	// terminator. A failed write is never retried by flush.
-	if err = errors.Join(err, delivery.flush()); err != nil {
-		return err
+	if streamErr := errors.Join(err, delivery.flush()); streamErr != nil {
+		return streamErr
 	}
 	s.delivered += out.rows
 	if out.truncated {
