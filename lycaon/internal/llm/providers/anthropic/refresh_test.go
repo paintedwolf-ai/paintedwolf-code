@@ -48,7 +48,7 @@ func TestAnthropicRefreshSendsZeroMaxTokensNoRetryAndSkipsEmptyRepair(t *testing
 		Model:            "claude-sonnet-4-6",
 		MaxTokens:        4096, // refresh must override to 0 on the wire
 		ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
-		Debug:            modelcall.RequestDebug{SessionID: "s1", Purpose: modelcall.DispatchPurposeRefresh},
+		Debug:            modelcall.RequestDebug{SessionID: "s1", ProducerKind: modelcall.ProducerRefresh},
 		Messages: []api.Message{
 			{Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
 			{Role: api.MessageRoleUser, Content: "history", PromptCacheBreakpoint: api.PromptCacheTierHistory},
@@ -88,7 +88,7 @@ func TestAnthropicRefreshDoesNotRetryOnProviderRejection(t *testing.T) {
 	t.Cleanup(p.CloseIdleConnections)
 	req := modelcall.CompletionRequest{
 		Model: "claude-sonnet-4-6",
-		Debug: modelcall.RequestDebug{SessionID: "s1", Purpose: modelcall.DispatchPurposeRefresh},
+		Debug: modelcall.RequestDebug{SessionID: "s1", ProducerKind: modelcall.ProducerRefresh},
 		Messages: []api.Message{
 			{Role: api.MessageRoleUser, Content: "history", PromptCacheBreakpoint: api.PromptCacheTierHistory},
 		},
@@ -104,7 +104,7 @@ func TestAnthropicRefreshDoesNotRetryOnProviderRejection(t *testing.T) {
 func refreshOnlyRequest() modelcall.CompletionRequest {
 	return modelcall.CompletionRequest{
 		Model: "claude-sonnet-4-6",
-		Debug: modelcall.RequestDebug{SessionID: "s1", Purpose: modelcall.DispatchPurposeRefresh},
+		Debug: modelcall.RequestDebug{SessionID: "s1", ProducerKind: modelcall.ProducerRefresh},
 		Messages: []api.Message{
 			{Role: api.MessageRoleUser, Content: "history", PromptCacheBreakpoint: api.PromptCacheTierHistory},
 		},
