@@ -1,11 +1,10 @@
 package toolexecution
 
 import (
-	"maps"
-
 	"context"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"

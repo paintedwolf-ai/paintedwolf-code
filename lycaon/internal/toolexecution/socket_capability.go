@@ -1,8 +1,6 @@
 package toolexecution
 
 import (
-	"maps"
-
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
@@ -10,6 +8,7 @@ import (
 	"context"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"maps"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
