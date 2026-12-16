@@ -6,7 +6,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/observability"
@@ -14,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scopedstore"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -52,30 +52,16 @@ type Service struct {
 	lifeCancel     context.CancelFunc
 	closed         bool
 	bgWG           sync.WaitGroup
-	onWait         func(callID, waitMode string)
-	listIndex      func(string) ([]governance.ResolvedAgentsMD, error)
-	listIndexCtx   func(context.Context, string) ([]governance.ResolvedAgentsMD, error)
+	listIndex      func(context.Context, string) ([]governance.ResolvedAgentsMD, error)
 	delivered      scopedstore.LRU[deliveredGroup]
 	observed       scopedstore.LRU[*scopeMemory]
 	workspaceRoots func(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
 
-func New(store Store, roots Roots) *Service {
-	return &Service{store: store, roots: roots}
-}
-
-// SetListIndex overrides the workspace policy index loader (used by tests and isolated fixtures).
-func (s *Service) SetListIndex(fn func(string) ([]governance.ResolvedAgentsMD, error)) {
-	if s != nil {
-		s.listIndex = fn
-	}
-}
-
-// SetIndexLister overrides the context-aware recursive AGENTS.md directory walker.
-func (s *Service) SetIndexLister(fn func(context.Context, string) ([]governance.ResolvedAgentsMD, error)) {
-	if s != nil {
-		s.listIndexCtx = fn
-	}
+// New returns a policy service whose workspace index is built by listIndex,
+// normally governance.ListIndex.
+func New(store Store, roots Roots, listIndex func(context.Context, string) ([]governance.ResolvedAgentsMD, error)) *Service {
+	return &Service{store: store, roots: roots, listIndex: listIndex}
 }
 
 func (s *Service) SetRenderer(renderer prompts.PromptTemplateEngine) {
@@ -117,15 +103,6 @@ func (s *Service) Wait(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-
-// Close cancels and drains all background index builds owned by the service.
-func (s *Service) Close() {
-	if s == nil {
-		return
-	}
-	s.Stop()
-	s.bgWG.Wait()
 }
 
 func (s *Service) Forget(sessionID string) {
@@ -220,7 +197,7 @@ func (m *Service) startOrJoinBuild(ctx context.Context, sessionID, workspacePath
 			buildErr error
 		)
 		if workspacePath != "" {
-			index, buildErr = m.loadIndex(spanCtx, workspacePath)
+			index, buildErr = m.listIndex(spanCtx, workspacePath)
 		}
 		m.buildMu.Lock()
 		superseded := m.closed || m.inflight[sessionID] != b || buildCtx.Err() != nil
@@ -298,9 +275,6 @@ func (m *Service) ensureState(ctx context.Context, sessionID, workspacePath stri
 		"wait_mode", waitMode,
 		"root_hash", rootHash,
 	)
-	if m.onWait != nil {
-		m.onWait(observability.CallIdentityFromContext(ctx).CallID, waitMode)
-	}
 	select {
 	case <-b.done:
 		waitSpan.End(b.err)
@@ -312,16 +286,6 @@ func (m *Service) ensureState(ctx context.Context, sessionID, workspacePath stri
 		waitSpan.End(ctx.Err())
 		return &governance.AgentsMDSessionState{RootPath: workspacePath}
 	}
-}
-
-func (m *Service) loadIndex(ctx context.Context, workspacePath string) ([]governance.ResolvedAgentsMD, error) {
-	if m.listIndexCtx != nil {
-		return m.listIndexCtx(ctx, workspacePath)
-	}
-	if m.listIndex != nil {
-		return m.listIndex(workspacePath)
-	}
-	return governance.ListIndex(ctx, workspacePath)
 }
 
 // Warm caches AGENTS.md index metadata for a session workspace.
@@ -339,36 +303,60 @@ func (m *Service) Warm(ctx context.Context, sess *api.Session) {
 	m.ensureState(ctx, sess.ID, workspacePath)
 }
 
-// Index returns the already-published session AGENTS.md index snapshot without
-// blocking on or joining a recursive directory survey.
-func (m *Service) Index(ctx context.Context, sess *api.Session) (api.Message, bool) {
-	if m == nil || m.renderer == nil || sess == nil {
-		return api.Message{}, false
+// IndexSnapshot is the published AGENTS.md index of a session's active root.
+// The zero value is the answer while no index is published.
+type IndexSnapshot struct {
+	// Message renders the index; it is empty when nothing is listed.
+	Message api.Message
+	// RootOnly reports that the published index lists no policy below the
+	// active root. Until an index is published nested policy is assumed, so
+	// overlay guidance is not promoted into the stable prefix.
+	RootOnly bool
+}
+
+// Index returns the published index without blocking on or joining a
+// recursive directory survey. When none is published and warm is set, it
+// schedules a background build; read-only projections pass warm false.
+func (m *Service) Index(ctx context.Context, sess *api.Session, warm bool) IndexSnapshot {
+	if m == nil || sess == nil || m.roots == nil {
+		return IndexSnapshot{}
 	}
 	if !m.roots.Applies(ctx, projectcontrib.SurfaceAgentsMD, sess) {
-		return api.Message{}, false
+		return IndexSnapshot{}
 	}
 	workspacePath, err := m.sessionPath(ctx, sess)
 	if err != nil {
-		return api.Message{}, false
+		return IndexSnapshot{}
 	}
 	state, ok := m.publishedState(sess.ID, workspacePath)
 	if !ok {
-		if !agentpolicy.ReadOnlyProjection(ctx) {
+		if warm {
 			m.scheduleWarm(ctx, sess.ID, workspacePath)
 		}
-		return api.Message{}, false
+		return IndexSnapshot{}
 	}
 	index := state.Snapshot()
-	if len(index) == 0 {
-		return api.Message{}, false
+	snapshot := IndexSnapshot{RootOnly: rootOnly(index)}
+	if len(index) == 0 || m.renderer == nil {
+		return snapshot
 	}
 	renderer := prompts.NewInjectRenderer(m.renderer)
 	block, err := governance.BuildIndexInject(ctx, renderer, sess.ID, index)
 	if err != nil || strings.TrimSpace(block.Content) == "" {
-		return api.Message{}, false
+		return snapshot
 	}
-	return m.message(ctx, sess, block), true
+	snapshot.Message = m.message(ctx, sess, block)
+	return snapshot
+}
+
+func rootOnly(index []governance.ResolvedAgentsMD) bool {
+	overlayRel := settingsoverlay.Rel("AGENTS.md")
+	for _, entry := range index {
+		if entry.Path != "AGENTS.md" && entry.Path != overlayRel {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *Service) maxBodyBytes() int {

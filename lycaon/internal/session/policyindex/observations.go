@@ -120,7 +120,6 @@ func (m *Service) ResolveCurrent(ctx context.Context, sess *api.Session, history
 	if delivery.ActiveRootID == "" {
 		delivery.ActiveRootID = active.ID
 	}
-	delivery.ActiveRootHasNested = m.activeRootHasNested(ctx, sess.ID, active.Path)
 	if err != nil {
 		unavailable, diagnosticErr := m.unavailable(ctx, sess, err)
 		if diagnosticErr != nil {
@@ -163,27 +162,7 @@ func (m *Service) ProjectRoot(ctx context.Context, sess *api.Session) Delivery {
 	if delivery.ActiveRootID == "" {
 		delivery.ActiveRootID = active.ID
 	}
-	delivery.ActiveRootHasNested = m.activeRootHasNested(ctx, sess.ID, active.Path)
 	return delivery
-}
-
-func (m *Service) activeRootHasNested(ctx context.Context, sessionID, rootPath string) bool {
-	state, ok := m.publishedState(sessionID, rootPath)
-	if !ok {
-		// Pending nested policy index conservatively disables stable-prefix
-		// promotion without blocking foreground preparation on a recursive walk.
-		if !agentpolicy.ReadOnlyProjection(ctx) {
-			m.scheduleWarm(ctx, sessionID, rootPath)
-		}
-		return true
-	}
-	overlayRel := settingsoverlay.Rel("AGENTS.md")
-	for _, entry := range state.Snapshot() {
-		if entry.Path != "AGENTS.md" && entry.Path != overlayRel {
-			return true
-		}
-	}
-	return false
 }
 
 func observedScopes(projectID string, roots []projectroot.RootRef, history []api.Message) []agentpolicy.Scope {

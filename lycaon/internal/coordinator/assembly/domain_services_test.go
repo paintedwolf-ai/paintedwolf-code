@@ -22,18 +22,18 @@ func TestCompletionKeepsOneWiringSnapshot(t *testing.T) {
 	engine := &AssemblyEngine{}
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: kickTestRoot(t)})
 	oldReads, newReads := 0, 0
-	replacement := AssemblyDeps{Prompts: pe, AgentsMD: AgentsMD{Index: func(context.Context, *api.Session) (api.Message, bool) {
+	replacement := AssemblyDeps{Prompts: pe, AgentsMD: AgentsMD{Index: func(context.Context, *api.Session, bool) AgentsMDIndex {
 		newReads++
-		return api.Message{Content: "replacement wiring"}, true
+		return AgentsMDIndex{Message: api.Message{Content: "replacement wiring"}}
 	}}}
 	engine.SetDeps(withTestTurnReader(AssemblyDeps{Prompts: pe,
 		WorkspaceRoots: func(context.Context, *api.Session) ([]map[string]any, int, string, int) {
 			engine.SetDeps(withTestTurnReader(replacement))
 			return nil, 0, "", 0
 		},
-		AgentsMD: AgentsMD{Index: func(context.Context, *api.Session) (api.Message, bool) {
+		AgentsMD: AgentsMD{Index: func(context.Context, *api.Session, bool) AgentsMDIndex {
 			oldReads++
-			return api.Message{Content: "captured wiring"}, true
+			return AgentsMDIndex{Message: api.Message{Content: "captured wiring"}}
 		}},
 	}))
 	session := &api.Session{ID: "snapshot", ParentSessionID: "parent", AgentType: "repo-researcher", WorkspacePath: t.TempDir()}
