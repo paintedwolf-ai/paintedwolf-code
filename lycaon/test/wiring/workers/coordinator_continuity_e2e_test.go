@@ -82,7 +82,7 @@ func hasOfferedToolWithProps(defs []tools.ToolMeta, name string, wantProps ...st
 	return false
 }
 
-type caseACounters struct {
+type workerRoundCounters struct {
 	requests        atomic.Int32
 	waits           atomic.Int32
 	earlyRepairs    atomic.Int32
@@ -112,13 +112,13 @@ func ackHandles(t *testing.T, ctx context.Context, h *wiring.Harness, projectID,
 	return handles
 }
 
-func buildCaseACoordStep(
+func buildWorkerRoundCoordinatorStep(
 	t *testing.T,
 	h **wiring.Harness,
 	projectID string,
 	sessID string,
-	forcedLegacyFalseWake bool,
-	counters *caseACounters,
+	idleLeaseSettledEarly bool,
+	counters *workerRoundCounters,
 	stage *atomic.Int32,
 ) func(context.Context, modelcall.CompletionRequest) modelcall.Completion {
 	const (
@@ -222,7 +222,7 @@ func buildCaseACoordStep(
 			args := (*h).ProgressUpdateArgs(t, ctx, sessID, planOneDone)
 			handles := ackHandles(t, ctx, *h, projectID, sessID)
 			wantHandles := 7
-			if forcedLegacyFalseWake {
+			if idleLeaseSettledEarly {
 				wantHandles = 6
 			}
 			if len(handles) != wantHandles {
@@ -297,7 +297,7 @@ func buildCaseACoordStep(
 			args := (*h).ProgressUpdateArgs(t, ctx, sessID, planAllDone)
 			handles := ackHandles(t, ctx, *h, projectID, sessID)
 			wantStage7 := 5
-			if forcedLegacyFalseWake {
+			if idleLeaseSettledEarly {
 				wantStage7 = 6
 			}
 			if len(handles) != wantStage7 {
@@ -323,23 +323,23 @@ func buildCaseACoordStep(
 	}
 }
 
-func TestCoordinatorContinuity_CaseA_DeterministicProviderReplay(t *testing.T) {
-	for _, forcedLegacyFalseWake := range []bool{false, true} {
-		name := "normal_watch"
-		if forcedLegacyFalseWake {
-			name = "forced_legacy_false_wake"
+func TestCoordinatorContinuityThroughWorkerRoundsPublishesOnce(t *testing.T) {
+	for _, idleLeaseSettledEarly := range []bool{false, true} {
+		name := "workers_settle_before_wake"
+		if idleLeaseSettledEarly {
+			name = "idle_lease_settled_while_worker_runs"
 		}
 		t.Run(name, func(t *testing.T) {
-			runCaseADeterministicReplay(t, forcedLegacyFalseWake)
+			runWorkerRoundContinuity(t, idleLeaseSettledEarly)
 		})
 	}
 }
 
-func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
+func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	t.Helper()
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	var h *wiring.Harness
-	var counters caseACounters
+	var counters workerRoundCounters
 	var stage atomic.Int32
 	var mu sync.Mutex
 	parkedOnce := map[string]bool{}
@@ -407,7 +407,7 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 		settings.SecurityScannersUserOverlay{Enabled: &off},
 	))
 	ctx := h.OwnerCtx(t, t.Context())
-	dir := h.ProjectDir(t, "case-a-replay")
+	dir := h.ProjectDir(t, "worker-rounds")
 	wiring.WriteTestProjectApprovalsAllowWrite(t, dir)
 	testutil.FailErr(t, "seed notes.txt", os.WriteFile(
 		filepath.Join(dir, "notes.txt"), []byte("line one verified\nline two verified\n"), 0o600,
@@ -415,7 +415,7 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureOrchestrate}, dir)
 	testutil.FailErr(t, "create session", err)
 	h.SeedProgress(t, ctx, sess.ID)
-	client.coordFn = buildCaseACoordStep(t, &h, sess.ProjectID, sess.ID, forcedLegacyFalseWake, &counters, &stage)
+	client.coordFn = buildWorkerRoundCoordinatorStep(t, &h, sess.ProjectID, sess.ID, idleLeaseSettledEarly, &counters, &stage)
 	awaitStore := &await.Store{DB: h.DB}
 	h.Start(t)
 
@@ -476,10 +476,10 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 		testutil.FailErr(t, "release "+gateFile, os.WriteFile(filepath.Join(dir, gateFile), []byte("go\n"), 0o600))
 	}
 
-	if forcedLegacyFalseWake {
+	if idleLeaseSettledEarly {
 		winner := await.Condition{Kind: "all_workers_idle"}
 		won, settleErr := awaitStore.SettleLease(ctx, firstLease.ID, "resolved", winner)
-		testutil.FailErr(t, "force legacy false wake", settleErr)
+		testutil.FailErr(t, "settle the idle lease while a worker runs", settleErr)
 		if !won {
 			t.Fatalf("expected SettleLease on first parent lease %s to win", firstLease.ID)
 		}
@@ -526,11 +526,11 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 	})
 	assertFiveDistinctRound2Operations(t, ctx, h, sess.ProjectID, sess.ID)
 
-	if forcedLegacyFalseWake {
+	if idleLeaseSettledEarly {
 		// Confirm w7 was STILL parked when early draft rejection and restored instruct_worker ran.
 		w7Now, ok := h.Workers.Queue.Get(w7Task.ID)
 		if !ok || w7Now == nil || w7Now.Status != api.WorkerStatusWaiting {
-			t.Fatalf("expected w7 to still be parked during forced legacy wake, got %+v", w7Now)
+			t.Fatalf("expected w7 to still be parked after the early idle-lease settlement, got %+v", w7Now)
 		}
 		releaseRunningRead("w7.gate")
 	}
@@ -563,7 +563,7 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 			sleepArmed, sleepRec.Kind, sleepRec.DecisionReason, hasPendingWakes, sErr, lErr, rErr, pErr)
 		if state != lastDrainState {
 			lastDrainState = state
-			t.Logf("caseA drain state: %s", state)
+			t.Logf("drain state: %s", state)
 		}
 		if sErr != nil || curSess == nil || curSess.Status != api.SessionStatusIdle {
 			return false
@@ -622,8 +622,8 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 	if len(progSnap.Rows) != 5 || pendingRows != 0 {
 		t.Fatalf("persisted progress rows=%d pending=%d, want 5 rows and 0 pending", len(progSnap.Rows), pendingRows)
 	}
-	t.Logf("DC07_CASE_A_REPLAY mode=%s requests=%d waits=%d early_repairs=%d final_repairs=%d publications=%d first_lease=%s second_lease=%s",
-		map[bool]string{false: "normal", true: "forced_legacy"}[forcedLegacyFalseWake],
+	t.Logf("worker round continuity mode=%s requests=%d waits=%d early_repairs=%d final_repairs=%d publications=%d first_lease=%s second_lease=%s",
+		map[bool]string{false: "workers_settle_before_wake", true: "idle_lease_settled_while_worker_runs"}[idleLeaseSettledEarly],
 		counters.requests.Load(), counters.waits.Load(),
 		counters.earlyRepairs.Load(), counters.finalRepairs.Load(), len(publishedMsgs), firstLease.ID, secondLease.ID)
 }

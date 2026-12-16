@@ -231,7 +231,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			// without running SessionOutcomeBridge.OnWorkerComplete or MarkOutcomeDelivered.
 			claimed, claimErr := h1.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
 				ProjectID:       sess.ProjectID,
-				ClaimedBy:       "dc07-crash-gap-fixture",
+				ClaimedBy:       "crash-gap-fixture",
 				ExecutionTarget: api.ExecutionTargetLocal,
 			})
 			testutil.FailErr(t, "claim phase 1 worker before crash gap", claimErr)
@@ -417,7 +417,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			t.Fatalf("promoted recovered completion reports = %d, want 1", len(recoveredMsgs))
 		}
 		assertTracedFileGrounding(t, recoveredMsgs[0], "doc.txt", 1)
-		t.Logf("DC07_COLD_RESTART mode=%d project=%s compacted_gen=%d phase2_calls=%d distinct_turns=%d recovered_publications=%d",
+		t.Logf("compaction restart mode=%d project=%s compacted_gen=%d phase2_calls=%d distinct_turns=%d recovered_publications=%d",
 			mode, projectID, compactedGen, phase2Calls.Load(), turnCount, len(recoveredMsgs))
 	})
 }

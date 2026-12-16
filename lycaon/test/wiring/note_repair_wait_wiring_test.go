@@ -22,7 +22,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func vr04HostCounts(t *testing.T, h *Harness, sessionID string) (approvals, checkpoints, leases int) {
+func hostRepairCounts(t *testing.T, h *Harness, sessionID string) (approvals, checkpoints, leases int) {
 	t.Helper()
 	testutil.FailErr(t, "query approval_operations", h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM approval_operations WHERE session_id = ?`, sessionID).Scan(&approvals))
 	testutil.FailErr(t, "query checkpoints", h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM checkpoints WHERE session_id = ?`, sessionID).Scan(&checkpoints))
@@ -30,11 +30,11 @@ func vr04HostCounts(t *testing.T, h *Harness, sessionID string) (approvals, chec
 	return approvals, checkpoints, leases
 }
 
-var vr04RepairTokenRE = regexp.MustCompile(`\[repair-note:\s*([^\s\]]+)\]`)
+var repairTokenRE = regexp.MustCompile(`\[repair-note:\s*([^\s\]]+)\]`)
 
 func extractRepairToken(req modelcall.CompletionRequest) string {
 	for i := len(req.Messages) - 1; i >= 0; i-- {
-		if m := vr04RepairTokenRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
+		if m := repairTokenRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
 			return m[1]
 		}
 	}
@@ -65,7 +65,7 @@ func countToolResultsByName(msgs []wire.Message, tool string) int {
 // pre-launch refused calls, plus idempotent replay after ack loss: verifies
 // 1 call receipt, 1 execution when admitted (0 when refused), 1 published note,
 // 0 extra commands or approvals, and no duplicate provider call/result pairs.
-func TestVR04_A7_CorrectionWithoutReplayAndAckLoss(t *testing.T) {
+func TestNoteRepairCorrectionWithoutReplayAndAckLoss(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	for _, tc := range []struct {
 		name           string
@@ -101,22 +101,22 @@ func TestVR04_A7_CorrectionWithoutReplayAndAckLoss(t *testing.T) {
 			projDir := t.TempDir()
 			testutil.FailErr(t, "seed notes.txt", os.WriteFile(filepath.Join(projDir, "notes.txt"), []byte("alpha\nbeta\n"), 0o644))
 			counterFile := filepath.Join(projDir, "exec.count")
-			vr04WriteScript(t, projDir, "run_ok.sh", fmt.Sprintf("#!/bin/sh\necho run >> %q\necho ok-body\nexit 0\n", counterFile))
-			vr04WriteScript(t, projDir, "run_fail.sh", fmt.Sprintf("#!/bin/sh\necho run >> %q\necho fail-body\nexit 3\n", counterFile))
+			writeFixtureScript(t, projDir, "run_ok.sh", fmt.Sprintf("#!/bin/sh\necho run >> %q\necho ok-body\nexit 0\n", counterFile))
+			writeFixtureScript(t, projDir, "run_fail.sh", fmt.Sprintf("#!/bin/sh\necho run >> %q\necho fail-body\nexit 3\n", counterFile))
 
 			var repairToken string
 			repairedBody := "Running the step now [notes.txt:1]."
 
-			script := &vr04ScriptLLM{steps: []vr04Step{
+			script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 				{
 					calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-						return []wire.ToolCall{{ID: "a7-read", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
+						return []wire.ToolCall{{ID: "correction-read", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
 					},
 				},
 				{
 					text: func(modelcall.CompletionRequest) string { return "Running the step now." },
 					calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-						return []wire.ToolCall{{ID: "a7-op", Name: "command", Args: tc.toolArgs()}}
+						return []wire.ToolCall{{ID: "correction-op", Name: "command", Args: tc.toolArgs()}}
 					},
 				},
 				{
@@ -150,7 +150,7 @@ func TestVR04_A7_CorrectionWithoutReplayAndAckLoss(t *testing.T) {
 			testutil.FailErr(t, "prompt", err)
 
 			if repairToken == "" {
-				t.Fatalf("A7(%s): expected repair token in MID_TURN_NOTE_UNGROUNDED feedback", tc.name)
+				t.Fatalf("(%s) expected repair token in MID_TURN_NOTE_UNGROUNDED feedback", tc.name)
 			}
 
 			// Exact execution count via side-effect counter file.
@@ -163,17 +163,17 @@ func TestVR04_A7_CorrectionWithoutReplayAndAckLoss(t *testing.T) {
 				}
 			}
 			if gotExec != tc.wantExecutions {
-				t.Fatalf("A7(%s): executions = %d, want %d", tc.name, gotExec, tc.wantExecutions)
+				t.Fatalf("(%s) executions = %d, want %d", tc.name, gotExec, tc.wantExecutions)
 			}
 
 			msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 			testutil.FailErr(t, "get messages", err)
 			// Exactly 2 command call receipts (cat -n notes.txt + the 1 op), 1 published agent note, 0 extra commands.
 			if cmdReceipts := countToolResultsByName(msgs, "command"); cmdReceipts != 2 {
-				t.Fatalf("A7(%s): command receipts = %d, want 2 (1 setup + 1 op, 0 replay)", tc.name, cmdReceipts)
+				t.Fatalf("(%s) command receipts = %d, want 2 (1 setup + 1 op, 0 replay)", tc.name, cmdReceipts)
 			}
 			if notes := countAgentNotes(msgs); notes != 1 {
-				t.Fatalf("A7(%s): published notes = %d, want 1", tc.name, notes)
+				t.Fatalf("(%s) published notes = %d, want 1", tc.name, notes)
 			}
 			// No duplicate provider tool_call_id pairs.
 			seenCalls := map[string]int{}
@@ -181,15 +181,15 @@ func TestVR04_A7_CorrectionWithoutReplayAndAckLoss(t *testing.T) {
 				if m.Role == wire.MessageRoleTool && m.ToolResult != nil {
 					seenCalls[m.ToolResult.ToolCallID]++
 					if seenCalls[m.ToolResult.ToolCallID] > 1 {
-						t.Fatalf("A7(%s): duplicate tool_result for call_id %s", tc.name, m.ToolResult.ToolCallID)
+						t.Fatalf("(%s) duplicate tool_result for call_id %s", tc.name, m.ToolResult.ToolCallID)
 					}
 				}
 			}
-			dbApprovals, dbCheckpoints, dbLeases := vr04HostCounts(t, h, sess.ID)
+			dbApprovals, dbCheckpoints, dbLeases := hostRepairCounts(t, h, sess.ID)
 			if dbApprovals != 0 || dbCheckpoints != 0 || dbLeases != 0 {
-				t.Fatalf("A7(%s): unexpected durable host counts: approvals=%d checkpoints=%d leases=%d", tc.name, dbApprovals, dbCheckpoints, dbLeases)
+				t.Fatalf("(%s) unexpected durable host counts: approvals=%d checkpoints=%d leases=%d", tc.name, dbApprovals, dbCheckpoints, dbLeases)
 			}
-			t.Logf("A7(%s): receipts=1 executions=%d db_approvals=%d db_checkpoints=%d publications=1 db_leases=%d", tc.name, gotExec, dbApprovals, dbCheckpoints, dbLeases)
+			t.Logf("(%s) receipts=1 executions=%d db_approvals=%d db_checkpoints=%d publications=1 db_leases=%d", tc.name, gotExec, dbApprovals, dbCheckpoints, dbLeases)
 		})
 	}
 }
@@ -197,7 +197,7 @@ func TestVR04_A7_CorrectionWithoutReplayAndAckLoss(t *testing.T) {
 // Recovery across SQLite close/reopen and coordinator reconstruction for both
 // pending and accepted repairs (including after evidence eviction), legacy rows
 // without objective bindings, and isolation across user intents.
-func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
+func TestNoteRepairRecoveryAcrossRestartAndEviction(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 
 	t.Run("sqlite_close_reopen_pending_and_accepted_after_eviction", func(t *testing.T) {
@@ -206,7 +206,7 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 		projDir := t.TempDir()
 		testutil.FailErr(t, "seed notes.txt", os.WriteFile(filepath.Join(projDir, "notes.txt"), []byte("line1\nline2\n"), 0o644))
 		execCounter := filepath.Join(projDir, "a8_exec.count")
-		vr04WriteScript(t, projDir, "a8_run.sh", fmt.Sprintf("#!/bin/sh\necho run >> %q\necho done\nexit 0\n", execCounter))
+		writeFixtureScript(t, projDir, "a8_run.sh", fmt.Sprintf("#!/bin/sh\necho run >> %q\necho done\nexit 0\n", execCounter))
 
 		var sessionID string
 		var token string
@@ -214,16 +214,16 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 
 		// Boot 1: Create durable pending repair row, then interrupt and close SQLite cleanly.
 		t.Run("boot1_create_pending_repair", func(t *testing.T) {
-			script := &vr04ScriptLLM{steps: []vr04Step{
+			script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 				{
 					calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-						return []wire.ToolCall{{ID: "a8-read", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
+						return []wire.ToolCall{{ID: "restart-read", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
 					},
 				},
 				{
 					text: func(modelcall.CompletionRequest) string { return "Uncited update." },
 					calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-						return []wire.ToolCall{{ID: "a8-cmd", Name: "command", Args: map[string]any{"command": "sh a8_run.sh"}}}
+						return []wire.ToolCall{{ID: "restart-cmd", Name: "command", Args: map[string]any{"command": "sh a8_run.sh"}}}
 					},
 				},
 				{
@@ -233,7 +233,7 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 					},
 				},
 			}}
-			interrupting := &vr04InterruptAfterTokenLLM{inner: script, tokenOut: &token, interruptOnStep: 2}
+			interrupting := &interruptAfterTokenLLM{inner: script, tokenOut: &token, interruptOnStep: 2}
 			h1 := BuildForTestAt(t, stateDir, WithLLMClient(interrupting))
 			sess, err := h1.CreateHarnessSession(t, wire.CreateSessionRequest{}, projDir)
 			testutil.FailErr(t, "create session", err)
@@ -247,13 +247,13 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 				t.Fatalf("expected pending repair row persisted in SQLite before close, got %+v", pending)
 			}
 			token = pending.Token
-			t.Logf("A8 boot1 persisted pending token=%s carrier=%s", pending.Token, pending.CarrierID)
+			t.Logf("boot1 persisted pending token=%s carrier=%s", pending.Token, pending.CarrierID)
 		})
 
 		// Boot 2: reopen SQLite, reconstruct coordinator, and deliver the pending
 		// same-intent repair via LoopWake.
 		t.Run("boot2_reopen_and_publish_pending_retry_same_intent", func(t *testing.T) {
-			script := &vr04ScriptLLM{steps: []vr04Step{
+			script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 				{
 					text: func(modelcall.CompletionRequest) string {
 						return "[repair-note: " + token + "]\n" + repairedBody
@@ -288,23 +288,23 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 			rec, err := h2.Store.MidTurnNoteRepairs.GetMidTurnNoteRepairByToken(t.Context(), sessionID, token)
 			testutil.FailErr(t, "load published repair", err)
 			if rec == nil || rec.Status != "published" || rec.PublishedNoteID == "" {
-				t.Fatalf("A8 boot2 pending retry via resumed coordinator failed to publish: %+v", rec)
+				t.Fatalf("boot2 pending retry via resumed coordinator failed to publish: %+v", rec)
 			}
 			msgs, err := h2.Store.Transcript.GetMessages(t.Context(), sessionID)
 			testutil.FailErr(t, "get messages boot2", err)
 			if notes := countAgentNotes(msgs); notes != 1 {
-				t.Fatalf("A8 boot2 published notes = %d, want 1", notes)
+				t.Fatalf("boot2 published notes = %d, want 1", notes)
 			}
 			raw, err := os.ReadFile(execCounter)
 			testutil.FailErr(t, "read execCounter boot2", err)
 			if lines := len(strings.Split(strings.TrimSpace(string(raw)), "\n")); lines != 1 {
-				t.Fatalf("A8 boot2 executions = %d, want 1", lines)
+				t.Fatalf("boot2 executions = %d, want 1", lines)
 			}
-			dbApprovals, dbCheckpoints, dbLeases := vr04HostCounts(t, h2, sessionID)
+			dbApprovals, dbCheckpoints, dbLeases := hostRepairCounts(t, h2, sessionID)
 			if dbApprovals != 0 || dbCheckpoints != 0 || dbLeases != 0 {
-				t.Fatalf("A8 boot2 unexpected host counts: approvals=%d checkpoints=%d leases=%d", dbApprovals, dbCheckpoints, dbLeases)
+				t.Fatalf("boot2 unexpected host counts: approvals=%d checkpoints=%d leases=%d", dbApprovals, dbCheckpoints, dbLeases)
 			}
-			t.Logf("A8 boot2 pending retry via resumed coordinator: receipts=1 executions=1 db_approvals=%d publications=1 db_leases=%d", dbApprovals, dbLeases)
+			t.Logf("boot2 pending retry via resumed coordinator: receipts=1 executions=1 db_approvals=%d publications=1 db_leases=%d", dbApprovals, dbLeases)
 		})
 
 		// Evict all live evidence records directly from closed SQLite before Boot 3.
@@ -317,7 +317,7 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 		// Boot 3: reopen SQLite after evidence eviction, reconstruct coordinator, and
 		// replay the accepted same-intent repair via LoopWake.
 		t.Run("boot3_reopen_after_eviction_and_replay_accepted_retry_same_intent", func(t *testing.T) {
-			script := &vr04ScriptLLM{steps: []vr04Step{
+			script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 				{
 					text: func(modelcall.CompletionRequest) string {
 						return "[repair-note: " + token + "]\n" + repairedBody
@@ -347,30 +347,30 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 			rec, err := h3.Store.MidTurnNoteRepairs.GetMidTurnNoteRepairByToken(t.Context(), sessionID, token)
 			testutil.FailErr(t, "load repair by token after reopen+eviction", err)
 			if rec == nil || rec.Status != "published" || rec.PublishedNoteID == "" {
-				t.Fatalf("A8 accepted repair did not survive SQLite close+reopen+eviction: %+v", rec)
+				t.Fatalf("accepted repair did not survive SQLite close+reopen+eviction: %+v", rec)
 			}
 			wantDigest := guidance.NormalizeMidTurnNoteRepairBodyDigest(repairedBody)
 			if rec.AcceptedBodySHA256 != wantDigest {
-				t.Fatalf("A8 accepted_body_sha256 = %q, want %q", rec.AcceptedBodySHA256, wantDigest)
+				t.Fatalf("accepted_body_sha256 = %q, want %q", rec.AcceptedBodySHA256, wantDigest)
 			}
 			raw, err := os.ReadFile(execCounter)
 			testutil.FailErr(t, "read execCounter boot3", err)
 			if lines := len(strings.Split(strings.TrimSpace(string(raw)), "\n")); lines != 1 {
-				t.Fatalf("A8 boot3 executions after accepted replay = %d, want 1", lines)
+				t.Fatalf("boot3 executions after accepted replay = %d, want 1", lines)
 			}
 			msgs, err := h3.Store.Transcript.GetMessages(t.Context(), sessionID)
 			testutil.FailErr(t, "get messages boot3", err)
 			if notes := countAgentNotes(msgs); notes != 1 {
-				t.Fatalf("A8 boot3 published notes after accepted replay = %d, want 1", notes)
+				t.Fatalf("boot3 published notes after accepted replay = %d, want 1", notes)
 			}
 			if cmds := countToolResultsByName(msgs, "command"); cmds != 2 {
-				t.Fatalf("A8 boot3 command receipts = %d, want 2 (1 setup + 1 op)", cmds)
+				t.Fatalf("boot3 command receipts = %d, want 2 (1 setup + 1 op)", cmds)
 			}
-			dbApprovals, dbCheckpoints, dbLeases := vr04HostCounts(t, h3, sessionID)
+			dbApprovals, dbCheckpoints, dbLeases := hostRepairCounts(t, h3, sessionID)
 			if dbApprovals != 0 || dbCheckpoints != 0 || dbLeases != 0 {
-				t.Fatalf("A8 boot3 unexpected host counts: approvals=%d checkpoints=%d leases=%d", dbApprovals, dbCheckpoints, dbLeases)
+				t.Fatalf("boot3 unexpected host counts: approvals=%d checkpoints=%d leases=%d", dbApprovals, dbCheckpoints, dbLeases)
 			}
-			t.Logf("A8 boot3 accepted replay after SQLite reopen+eviction: receipts=1 executions=1 db_approvals=%d publications=1 db_leases=%d accepted_sha=%s", dbApprovals, dbLeases, rec.AcceptedBodySHA256[:12])
+			t.Logf("boot3 accepted replay after SQLite reopen+eviction: receipts=1 executions=1 db_approvals=%d publications=1 db_leases=%d accepted_sha=%s", dbApprovals, dbLeases, rec.AcceptedBodySHA256[:12])
 		})
 
 		// Different user intent after restart must NOT inherit a pending repair.
@@ -379,7 +379,7 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 			CleanupBundledRuntime(t, filepath.Join(diffDir, "config"))
 			var diffSessID, diffTok string
 			t.Run("create_pending", func(t *testing.T) {
-				script := &vr04ScriptLLM{steps: []vr04Step{
+				script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 					{calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 						return []wire.ToolCall{{ID: "di-read", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
 					}},
@@ -391,7 +391,7 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 					},
 					{text: func(req modelcall.CompletionRequest) string { diffTok = extractRepairToken(req); return "" }},
 				}}
-				h1 := BuildForTestAt(t, diffDir, WithLLMClient(&vr04InterruptAfterTokenLLM{inner: script, tokenOut: &diffTok, interruptOnStep: 2}))
+				h1 := BuildForTestAt(t, diffDir, WithLLMClient(&interruptAfterTokenLLM{inner: script, tokenOut: &diffTok, interruptOnStep: 2}))
 				sess, err := h1.CreateHarnessSession(t, wire.CreateSessionRequest{}, projDir)
 				testutil.FailErr(t, "create session", err)
 				diffSessID = sess.ID
@@ -399,7 +399,7 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 				_, _ = h1.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "First intent.")
 			})
 			t.Run("new_intent_after_reopen", func(t *testing.T) {
-				script := &vr04ScriptLLM{steps: []vr04Step{
+				script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 					{text: func(modelcall.CompletionRequest) string { return "[repair-note: " + diffTok + "]\n" + repairedBody }},
 					{text: func(modelcall.CompletionRequest) string { return "Second intent closeout." }},
 				}}
@@ -410,26 +410,26 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 				pendingAfter, err := h2.Store.MidTurnNoteRepairs.GetPendingMidTurnNoteRepair(t.Context(), diffSessID)
 				testutil.FailErr(t, "pending after different intent", err)
 				if pendingAfter != nil {
-					t.Fatalf("A8 different intent must retire prior pending repair, got %+v", pendingAfter)
+					t.Fatalf("different intent must retire prior pending repair, got %+v", pendingAfter)
 				}
 				msgs, err := h2.Store.Transcript.GetMessages(t.Context(), diffSessID)
 				testutil.FailErr(t, "get messages", err)
 				if notes := countAgentNotes(msgs); notes != 0 {
-					t.Fatalf("A8 different intent must not inherit/publish prior repair, notes=%d", notes)
+					t.Fatalf("different intent must not inherit/publish prior repair, notes=%d", notes)
 				}
 			})
 		})
 	})
 }
 
-type vr04InterruptAfterTokenLLM struct {
-	inner           *vr04ScriptLLM
+type interruptAfterTokenLLM struct {
+	inner           *scriptedTurnLLM
 	tokenOut        *string
 	interruptOnStep int
 	calls           atomic.Int32
 }
 
-func (m *vr04InterruptAfterTokenLLM) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+func (m *interruptAfterTokenLLM) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	step := int(m.calls.Add(1)) - 1
 	if step == m.interruptOnStep {
 		if m.tokenOut != nil {
@@ -440,7 +440,7 @@ func (m *vr04InterruptAfterTokenLLM) Complete(ctx context.Context, req modelcall
 	return m.inner.Complete(ctx, req)
 }
 
-func (m *vr04InterruptAfterTokenLLM) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+func (m *interruptAfterTokenLLM) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	out, err := m.Complete(ctx, req)
 	if err != nil {
 		return nil, err
@@ -454,26 +454,26 @@ func (m *vr04InterruptAfterTokenLLM) Stream(ctx context.Context, req modelcall.C
 // Optional correction: continuing with new work retires a pending target; a
 // mixed payload performs neither action; invalid citations stay unpublished;
 // subsequent intentional tool calls remain allowed.
-func TestVR04_A9_OptionalCorrectionAndMixedPayload(t *testing.T) {
+func TestNoteRepairOptionalCorrectionAndMixedPayload(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 
 	t.Run("continue_with_new_work_without_mandatory_repair", func(t *testing.T) {
 		projDir := t.TempDir()
 		testutil.FailErr(t, "seed notes.txt", os.WriteFile(filepath.Join(projDir, "notes.txt"), []byte("one\ntwo\n"), 0o644))
-		script := &vr04ScriptLLM{steps: []vr04Step{
+		script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 			{calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-				return []wire.ToolCall{{ID: "a9-r1", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
+				return []wire.ToolCall{{ID: "optional-r1", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
 			}},
 			{
 				text: func(modelcall.CompletionRequest) string { return "Uncited note." },
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-					return []wire.ToolCall{{ID: "a9-c1", Name: "command", Args: map[string]any{"command": "echo first"}}}
+					return []wire.ToolCall{{ID: "optional-c1", Name: "command", Args: map[string]any{"command": "echo first"}}}
 				},
 			},
 			{
 				// Choose to continue directly with legitimate new work (no repair turn).
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-					return []wire.ToolCall{{ID: "a9-c2", Name: "command", Args: map[string]any{"command": "echo second"}}}
+					return []wire.ToolCall{{ID: "optional-c2", Name: "command", Args: map[string]any{"command": "echo second"}}}
 				},
 			},
 			{text: func(modelcall.CompletionRequest) string { return "Finished [notes.txt:1]." }},
@@ -488,10 +488,10 @@ func TestVR04_A9_OptionalCorrectionAndMixedPayload(t *testing.T) {
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 		testutil.FailErr(t, "get messages", err)
 		if countToolResultsByName(msgs, "command") != 3 {
-			t.Fatalf("A9 expected setup + both commands to execute, got %d", countToolResultsByName(msgs, "command"))
+			t.Fatalf("expected setup + both commands to execute, got %d", countToolResultsByName(msgs, "command"))
 		}
 		if countAgentNotes(msgs) != 0 {
-			t.Fatalf("A9 uncited note must remain unpublished, got %d", countAgentNotes(msgs))
+			t.Fatalf("uncited note must remain unpublished, got %d", countAgentNotes(msgs))
 		}
 	})
 
@@ -501,7 +501,7 @@ func TestVR04_A9_OptionalCorrectionAndMixedPayload(t *testing.T) {
 		blockedMarker := filepath.Join(projDir, "must-not-exist.txt")
 
 		var tok string
-		script := &vr04ScriptLLM{steps: []vr04Step{
+		script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 			{calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 				return []wire.ToolCall{{ID: "a9m-r1", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
 			}},
@@ -543,15 +543,15 @@ func TestVR04_A9_OptionalCorrectionAndMixedPayload(t *testing.T) {
 		testutil.FailErr(t, "prompt", err)
 
 		if _, err := os.Stat(blockedMarker); !os.IsNotExist(err) {
-			t.Fatalf("A9 mixed payload must not execute accompanying tool call")
+			t.Fatalf("mixed payload must not execute accompanying tool call")
 		}
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 		testutil.FailErr(t, "get messages", err)
 		if notes := countAgentNotes(msgs); notes != 0 {
-			t.Fatalf("A9 mixed and invalid repairs must publish 0 notes, got %d", notes)
+			t.Fatalf("mixed and invalid repairs must publish 0 notes, got %d", notes)
 		}
 		if cmds := countToolResultsByName(msgs, "command"); cmds != 3 {
-			t.Fatalf("A9 expected setup + initial + intentional-new = 3 commands, got %d", cmds)
+			t.Fatalf("expected setup + initial + intentional-new = 3 commands, got %d", cmds)
 		}
 	})
 }
@@ -559,23 +559,23 @@ func TestVR04_A9_OptionalCorrectionAndMixedPayload(t *testing.T) {
 // Side effects and wait leases: file mutation occurs once across note repair;
 // a wait rejected before admission (WAIT_HIDDEN_TEXT) creates 0 leases; an
 // accepted wait creates 1 lease with the selected conditions.
-func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
+func TestNoteRepairSideEffectsAndWaitLeases(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 
 	t.Run("file_mutation_occurs_once_across_repair", func(t *testing.T) {
 		projDir := t.TempDir()
 		testutil.FailErr(t, "seed notes.txt", os.WriteFile(filepath.Join(projDir, "notes.txt"), []byte("seed\n"), 0o644))
 		mutFile := filepath.Join(projDir, "mutated.log")
-		vr04WriteScript(t, projDir, "mutate.sh", fmt.Sprintf("#!/bin/sh\necho mutated >> %q\nexit 0\n", mutFile))
+		writeFixtureScript(t, projDir, "mutate.sh", fmt.Sprintf("#!/bin/sh\necho mutated >> %q\nexit 0\n", mutFile))
 
-		script := &vr04ScriptLLM{steps: []vr04Step{
+		script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 			{calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-				return []wire.ToolCall{{ID: "a11-r", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
+				return []wire.ToolCall{{ID: "mutation-r", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
 			}},
 			{
 				text: func(modelcall.CompletionRequest) string { return "Applying mutation." },
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-					return []wire.ToolCall{{ID: "a11-mut", Name: "command", Args: map[string]any{"command": "sh mutate.sh"}}}
+					return []wire.ToolCall{{ID: "mutation-mut", Name: "command", Args: map[string]any{"command": "sh mutate.sh"}}}
 				},
 			},
 			{
@@ -596,12 +596,12 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 		raw, err := os.ReadFile(mutFile)
 		testutil.FailErr(t, "read mutFile", err)
 		if lines := len(strings.Split(strings.TrimSpace(string(raw)), "\n")); lines != 1 {
-			t.Fatalf("A11 file mutation must occur exactly once, got %d lines", lines)
+			t.Fatalf("file mutation must occur exactly once, got %d lines", lines)
 		}
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 		testutil.FailErr(t, "get messages", err)
 		if countAgentNotes(msgs) != 1 {
-			t.Fatalf("A11 expected 1 published note, got %d", countAgentNotes(msgs))
+			t.Fatalf("expected 1 published note, got %d", countAgentNotes(msgs))
 		}
 	})
 
@@ -609,7 +609,7 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 		projDir := t.TempDir()
 		testutil.FailErr(t, "seed notes.txt", os.WriteFile(filepath.Join(projDir, "notes.txt"), []byte("line1\nline2\n"), 0o644))
 		releaseGate := filepath.Join(projDir, "release.gate")
-		vr04WriteScript(t, projDir, "gated_job.sh", fmt.Sprintf("#!/bin/sh\nwhile [ ! -f %q ]; do sleep 0.05; done\necho done\nexit 0\n", releaseGate))
+		writeFixtureScript(t, projDir, "gated_job.sh", fmt.Sprintf("#!/bin/sh\nwhile [ ! -f %q ]; do sleep 0.05; done\necho done\nexit 0\n", releaseGate))
 
 		var h *Harness
 		var sess *wire.Session
@@ -630,15 +630,15 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 			}
 		}
 
-		script := &vr04ScriptLLM{steps: []vr04Step{
+		script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 			{
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-					return []wire.ToolCall{{ID: "a11w-read", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
+					return []wire.ToolCall{{ID: "lease-read", Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}}}
 				},
 			},
 			{
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
-					return []wire.ToolCall{{ID: "a11w-bg", Name: "command", Args: map[string]any{"command": `{ sh gated_job.sh; } & echo "pid=$!"`}}}
+					return []wire.ToolCall{{ID: "lease-bg", Name: "command", Args: map[string]any{"command": `{ sh gated_job.sh; } & echo "pid=$!"`}}}
 				},
 			},
 			{
@@ -647,7 +647,7 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 				calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
 					extractWaitTarget(req)
 					return []wire.ToolCall{{
-						ID:   "a11w-wait-refused",
+						ID:   "lease-wait-refused",
 						Name: "wait",
 						Args: map[string]any{
 							"until_complete": true,
@@ -659,12 +659,12 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 			{
 				// Record lease count after pre-admission refusal, then submit a cited wait.
 				text: func(modelcall.CompletionRequest) string {
-					_, _, leasesAfterRefusal = vr04HostCounts(t, h, sess.ID)
+					_, _, leasesAfterRefusal = hostRepairCounts(t, h, sess.ID)
 					return "Waiting on " + bgHandle + " after reading [notes.txt:1]."
 				},
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
-						ID:   "a11w-wait-admitted",
+						ID:   "lease-wait-admitted",
 						Name: "wait",
 						Args: map[string]any{
 							"until_complete": true,
@@ -688,7 +688,7 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 		// armed, so the recorded lease is the parked one, not a settled leftover.
 		releaseJob := func() { _ = os.WriteFile(releaseGate, []byte("go"), 0o644) }
 		t.Cleanup(releaseJob)
-		parked := onWaitParked(t, h, sess, "a11w-wait-admitted", func() {
+		parked := onWaitParked(t, h, sess, "lease-wait-admitted", func() {
 			_ = h.DB.QueryRowContext(t.Context(), `
 				SELECT COUNT(*), COALESCE(MAX(conditions_json), ''), COALESCE(MAX(tool_call_id), '')
 				FROM wait_leases WHERE session_id = ? AND status = 'armed'`, sess.ID).Scan(&parkedLeaseCount, &parkedConditions, &parkedOwnerCallID)
@@ -704,27 +704,27 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 		testutil.FailErr(t, "get messages", err)
 		refused := toolResults(msgs, "wait", wire.ToolResultOutcomeRejected)
 		if len(refused) != 1 || !strings.Contains(refused[0].Content, "Code: WAIT_HIDDEN_TEXT") {
-			t.Fatalf("A11 expected 1 WAIT_HIDDEN_TEXT refusal before admission, got %+v", refused)
+			t.Fatalf("expected 1 WAIT_HIDDEN_TEXT refusal before admission, got %+v", refused)
 		}
 		if leasesAfterRefusal != 0 {
-			t.Fatalf("A11 pre-admission refused wait created %d leases, want 0", leasesAfterRefusal)
+			t.Fatalf("pre-admission refused wait created %d leases, want 0", leasesAfterRefusal)
 		}
-		if parkedLeaseCount != 1 || parkedOwnerCallID != "a11w-wait-admitted" || !strings.Contains(parkedConditions, waitTarget) {
-			t.Fatalf("A11 parked wait lease mismatch: count=%d owner=%q conditions=%q want target %q", parkedLeaseCount, parkedOwnerCallID, parkedConditions, waitTarget)
+		if parkedLeaseCount != 1 || parkedOwnerCallID != "lease-wait-admitted" || !strings.Contains(parkedConditions, waitTarget) {
+			t.Fatalf("parked wait lease mismatch: count=%d owner=%q conditions=%q want target %q", parkedLeaseCount, parkedOwnerCallID, parkedConditions, waitTarget)
 		}
-		dbApprovals, dbCheckpoints, totalLeases := vr04HostCounts(t, h, sess.ID)
+		dbApprovals, dbCheckpoints, totalLeases := hostRepairCounts(t, h, sess.ID)
 		if totalLeases != 1 || dbApprovals != 0 || dbCheckpoints != 0 {
-			t.Fatalf("A11 final durable SQLite counts unexpected: total_wait_leases=%d approvals=%d checkpoints=%d", totalLeases, dbApprovals, dbCheckpoints)
+			t.Fatalf("final durable SQLite counts unexpected: total_wait_leases=%d approvals=%d checkpoints=%d", totalLeases, dbApprovals, dbCheckpoints)
 		}
 		if notes := agentNotes(msgs); len(notes) != 1 {
-			t.Fatalf("A11 expected 1 cited note, got %d", len(notes))
+			t.Fatalf("expected 1 cited note, got %d", len(notes))
 		}
-		t.Logf("A11 wait lease verified: after_refusal=0 parked=1 (owner=%s conditions=%s) total_leases=%d db_approvals=%d db_checkpoints=%d",
+		t.Logf("wait lease verified: after_refusal=0 parked=1 (owner=%s conditions=%s) total_leases=%d db_approvals=%d db_checkpoints=%d",
 			parkedOwnerCallID, parkedConditions, totalLeases, dbApprovals, dbCheckpoints)
 	})
 }
 
-func TestVR04_CombinedMixedOutcomeAndMidTurnRepair(t *testing.T) {
+func TestNoteRepairMixedOutcomeAndMidTurnRepairSurviveReload(t *testing.T) {
 	t.Run("immediate shutdown", func(t *testing.T) { runMixedReportReload(t, false) })
 	t.Run("drained", func(t *testing.T) { runMixedReportReload(t, true) })
 }
@@ -734,16 +734,16 @@ func runMixedReportReload(t *testing.T, drain bool) {
 	stateDir := t.TempDir()
 	CleanupBundledRuntime(t, filepath.Join(stateDir, "config"))
 	projDir := t.TempDir()
-	vr04WriteScript(t, projDir, "full_gate.sh", "#!/bin/sh\necho 'lane-1 FAIL'\nexit 255\n")
-	vr04WriteScript(t, projDir, "subset_gate.sh", "#!/bin/sh\necho 'subset 6 passed'\nexit 0\n")
+	writeFixtureScript(t, projDir, "full_gate.sh", "#!/bin/sh\necho 'lane-1 FAIL'\nexit 255\n")
+	writeFixtureScript(t, projDir, "subset_gate.sh", "#!/bin/sh\necho 'subset 6 passed'\nexit 0\n")
 
 	const fullID, subsetID = "comb-full", "comb-sub"
 	var sessionID, reportID string
 	t.Run("integrated_run", func(t *testing.T) {
 		var h *Harness
-		script := &vr04ScriptLLM{steps: []vr04Step{
-			vr04ProbeSourceStep("comb-probe"),
-			vr04BindObjectiveStep("comb-prog", "Run full gate", "sh full_gate.sh", "full"),
+		script := &scriptedTurnLLM{steps: []scriptedTurnStep{
+			probeSourceStep("comb-probe"),
+			bindObjectiveStep("comb-prog", "Run full gate", "sh full_gate.sh", "full"),
 			{
 				calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 					return []wire.ToolCall{{
@@ -815,7 +815,7 @@ func runMixedReportReload(t *testing.T, drain bool) {
 // Bounded evidence window usability (64 handles / 32 presentables):
 // seeds >64 evidence handles, triggers MID_TURN_NOTE_UNGROUNDED, and verifies
 // the feedback examples remain usable to ground the repair.
-func TestVR04_BoundedEvidenceWindowFeedbackUsability(t *testing.T) {
+func TestNoteRepairBoundedEvidenceWindowFeedback(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	projDir := t.TempDir()
 	testutil.FailErr(t, "seed target.txt", os.WriteFile(filepath.Join(projDir, "target.txt"), []byte("bounded-evidence-ok\n"), 0o644))
@@ -823,7 +823,7 @@ func TestVR04_BoundedEvidenceWindowFeedbackUsability(t *testing.T) {
 	var feedbackMsg string
 	var chosenHandle string
 
-	script := &vr04ScriptLLM{steps: []vr04Step{
+	script := &scriptedTurnLLM{steps: []scriptedTurnStep{
 		{
 			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
 				return []wire.ToolCall{{ID: "bw-read", Name: "command", Args: map[string]any{"command": "cat -n target.txt"}}}
