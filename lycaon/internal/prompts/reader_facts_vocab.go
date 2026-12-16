@@ -535,7 +535,11 @@ func checkTemplateVocabularyUncached(eff *extpacks.EffectiveCatalog) ([]string, 
 		return nil
 	}
 
-	for _, id := range eff.ReaderTemplateIDs() {
+	ids, err := eff.ReaderTemplateIDs()
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
 		u := eff.Loaded[id]
 		stock := eff.StockAuthority(u.WinnerPackID)
 		if err := checkSource(id, u.WinnerPackID, string(templateBody(id, u.Content)), stock); err != nil {

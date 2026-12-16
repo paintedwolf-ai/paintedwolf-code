@@ -21,18 +21,21 @@ func (e *EffectiveCatalog) LoadedUnitIDs() []string {
 }
 
 // ReaderTemplateIDs selects effective Markdown templates in catalog order.
-func (e *EffectiveCatalog) ReaderTemplateIDs() []string {
+func (e *EffectiveCatalog) ReaderTemplateIDs() ([]string, error) {
 	var ids []string
 	for _, id := range e.LoadedUnitIDs() {
 		if !IsReaderTemplateUnit(id) || strings.HasPrefix(id, GateFeedbackUnitIDPrefix) {
 			continue
 		}
-		if source, ok := e.UnitPath(id); ok && filepath.Ext(source.String()) != ".md" {
-			continue
+		source, ok := e.UnitPath(id)
+		if !ok || source.Empty() {
+			return nil, fmt.Errorf("Reader unit %q has no winning source", id)
 		}
-		ids = append(ids, id)
+		if filepath.Ext(source.String()) == ".md" {
+			ids = append(ids, id)
+		}
 	}
-	return ids
+	return ids, nil
 }
 
 // UnitContent returns unit bytes and winner pack id when id is loaded.

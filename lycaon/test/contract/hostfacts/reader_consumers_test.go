@@ -73,6 +73,14 @@ func TestReaderCompatibilityUsesEveryStockTemplateRoot(t *testing.T) {
 			if len(ids) == 0 {
 				t.Fatal("no stock templates")
 			}
+			missing := *stock
+			missing.Loaded = maps.Clone(stock.Loaded)
+			orphan := missing.Loaded[ids[0]]
+			orphan.Contributions = nil
+			missing.Loaded[ids[0]] = orphan
+			if _, err := prompts.IndexReaderFactConsumers(&missing); err == nil {
+				t.Fatal("accepted missing winner source")
+			}
 			mutated := *stock
 			mutated.Loaded = maps.Clone(stock.Loaded)
 			for _, id := range ids {

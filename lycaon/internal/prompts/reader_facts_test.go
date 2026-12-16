@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessionprofiles "github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -198,24 +199,14 @@ func TestUndeclaredReservedReaderFactFailsStockAndNotesThirdPartyAndOverlays(t *
 
 	stockClone := *eff
 	stockClone.Loaded = maps.Clone(eff.Loaded)
-	stockClone.Loaded["shared/partials/synthetic-stock-typo.md"] = extpacks.UnitEffective{
-		ID:           "shared/partials/synthetic-stock-typo.md",
-		Kind:         "shared",
-		WinnerPackID: "painted-wolf/platform",
-		Content:      []byte("{% if profile_has_nonexistent_typo_tool %}bad{% endif %}"),
-	}
+	extpackstest.AddMarkdown(&stockClone, "painted-wolf/platform", "shared/partials/synthetic-stock-typo.md", "{% if profile_has_nonexistent_typo_tool %}bad{% endif %}")
 	if _, err := prompts.CheckTemplateVocabulary(&stockClone); err == nil {
 		t.Fatal("CheckTemplateVocabulary accepted undeclared reader fact in stock unit")
 	}
 
 	thirdPartyClone := *eff
 	thirdPartyClone.Loaded = maps.Clone(eff.Loaded)
-	thirdPartyClone.Loaded["shared/partials/synthetic-third-party-typo.md"] = extpacks.UnitEffective{
-		ID:           "shared/partials/synthetic-third-party-typo.md",
-		Kind:         "shared",
-		WinnerPackID: "acme/custom-pack",
-		Content:      []byte("{% if profile_has_nonexistent_typo_tool %}note{% endif %}"),
-	}
+	extpackstest.AddMarkdown(&thirdPartyClone, "acme/custom-pack", "shared/partials/synthetic-third-party-typo.md", "{% if profile_has_nonexistent_typo_tool %}note{% endif %}")
 	notes, err := prompts.CheckTemplateVocabulary(&thirdPartyClone)
 	testutil.FailErr(t, "CheckTemplateVocabulary third-party", err)
 	if len(notes) != 1 || !strings.Contains(notes[0], "profile_has_nonexistent_typo_tool") {
@@ -343,12 +334,7 @@ func TestCheckTemplateVocabularyRejectsCapabilitySetDerivations(t *testing.T) {
 		clone := *eff
 		clone.Revision = ""
 		clone.Loaded = maps.Clone(eff.Loaded)
-		clone.Loaded["shared/partials/synthetic-set-check.md"] = extpacks.UnitEffective{
-			ID:           "shared/partials/synthetic-set-check.md",
-			Kind:         "shared",
-			WinnerPackID: "painted-wolf/platform",
-			Content:      []byte(src),
-		}
+		extpackstest.AddMarkdown(&clone, "painted-wolf/platform", "shared/partials/synthetic-set-check.md", src)
 		return &clone
 	}
 
@@ -444,12 +430,7 @@ func TestEveryReaderTemplateRootChecksStockUnits(t *testing.T) {
 			clone := *eff
 			clone.Loaded = maps.Clone(eff.Loaded)
 			id := root + "/synthetic/stock-typo"
-			clone.Loaded[id] = extpacks.UnitEffective{
-				ID:           id,
-				Kind:         root,
-				WinnerPackID: "painted-wolf/platform",
-				Content:      []byte("{% if profile_has_nonexistent_typo_tool %}bad{% endif %}"),
-			}
+			extpackstest.AddMarkdown(&clone, "painted-wolf/platform", id, "{% if profile_has_nonexistent_typo_tool %}bad{% endif %}")
 			if _, err := prompts.CheckTemplateVocabulary(&clone); err == nil {
 				t.Fatalf("%s: undeclared reader fact accepted", id)
 			}

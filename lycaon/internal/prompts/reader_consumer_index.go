@@ -154,7 +154,11 @@ func IndexReaderFactConsumers(eff *extpacks.EffectiveCatalog) (ReaderFactConsume
 		}
 	}
 
-	for _, id := range eff.ReaderTemplateIDs() {
+	ids, err := eff.ReaderTemplateIDs()
+	if err != nil {
+		return ReaderFactConsumerIndex{}, err
+	}
+	for _, id := range ids {
 		u := eff.Loaded[id]
 		if eff.StockAuthority(u.WinnerPackID) {
 			indexSource(id, string(templateBody(id, u.Content)))

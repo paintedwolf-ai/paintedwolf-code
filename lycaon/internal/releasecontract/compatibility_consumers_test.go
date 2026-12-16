@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 )
 
 func TestCheckCompatibilityOnlyConsumersUsesSharedCompiledIndexes(t *testing.T) {
@@ -232,10 +233,7 @@ func TestCheckCompatibilityOnlyConsumersReaderAndDeclarations(t *testing.T) {
 		for k, v := range baseEff.Loaded {
 			cloned.Loaded[k] = v
 		}
-		cloned.Loaded["agents/prompts/test_compat_probe.md"] = extpacks.UnitEffective{
-			WinnerPackID: "painted-wolf/platform",
-			Content:      []byte(content),
-		}
+		extpackstest.AddMarkdown(&cloned, "painted-wolf/platform", "agents/prompts/test_compat_probe.md", content)
 		idx, idxErr := prompts.IndexReaderFactConsumers(&cloned)
 		testutil.FailErr(t, "IndexReaderFactConsumers clone", idxErr)
 		return idx
