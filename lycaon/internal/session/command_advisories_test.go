@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/session/promptsource"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -252,6 +253,50 @@ func TestPublicationAndCredentialPolicyReplacement(t *testing.T) {
 				if strings.Contains(out, code) != slices.Contains(tc.want, code) {
 					t.Errorf("inconsistent delivery of %s", code)
 				}
+			}
+		})
+	}
+}
+
+func TestReplacingPostToolPolicySupersedesRaisedBannersAtEnrichment(t *testing.T) {
+	const outside = toolrejection.PythonPathOutsideFoldersCode
+	const raisedCode = toolrejection.CommandNotFoundCode
+	const original = "original tool result"
+	outsidePaths := &guidance.PythonOutsidePaths{
+		Summary:    &pythonruntime.OutsidePathSummary{Attempts: 1, Samples: []pythonruntime.OutsidePathSample{outsidePathSample("/private")}},
+		FolderVars: []string{"project"},
+	}
+	for _, tc := range []struct {
+		name      string
+		effect    oarcore.Effect
+		wantCodes []string
+	}{
+		{"warning keeps raised banners", "", []string{raisedCode, outside}},
+		{"replacement keeps only its own banners", oarcore.EffectBlock, []string{outside}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, _ := newWeakSecretMintGuidanceManager(t)
+			if tc.effect != "" {
+				rule, ok := mgr.ToolPolicy.Pipeline.Rules().Get(outside)
+				if !ok {
+					t.Fatalf("missing policy %s", outside)
+				}
+				rule.Effect = tc.effect
+			}
+			results := &promptsource.ToolResults{Policy: mgr.ToolPolicy}
+			raised := guidance.ToolResultFacts{}.
+				WithOutcome(api.ToolResultOutcomeCompleted).
+				WithFeedback(raisedCode, nil, nil).
+				WithRendered(raisedCode).
+				WithPythonOutsidePaths(outsidePaths)
+			sess := &api.Session{ID: "enrichment-" + strings.ReplaceAll(tc.name, " ", "-")}
+			out, facts := results.EnrichTool(t.Context(), sess, "python", map[string]any{}, original, raised, nil, 1)
+			if !slices.Equal(facts.Codes, tc.wantCodes) || !slices.Equal(facts.Rendered, tc.wantCodes) || len(facts.Feedback) != len(tc.wantCodes) {
+				t.Fatalf("codes=%v rendered=%v feedback=%d, want %v", facts.Codes, facts.Rendered, len(facts.Feedback), tc.wantCodes)
+			}
+			replaced := tc.effect != ""
+			if facts.ContentReplaced != replaced || strings.Contains(out, original) == replaced {
+				t.Fatalf("replaced=%v output:\n%s", facts.ContentReplaced, out)
 			}
 		})
 	}

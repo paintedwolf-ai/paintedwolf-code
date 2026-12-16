@@ -228,6 +228,16 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	return next
 }
 
+// Then returns the facts after a later stage that may replace the content.
+// A replacing stage supersedes every fact stated about the replaced body, so
+// only its own facts survive; otherwise the stages merge.
+func (f ToolResultFacts) Then(next ToolResultFacts) ToolResultFacts {
+	if next.ContentReplaced {
+		return next
+	}
+	return f.Merge(next)
+}
+
 // FeedbackFor returns the observation for code.
 func (f ToolResultFacts) FeedbackFor(code string) api.ToolFeedback {
 	for _, item := range f.Feedback {

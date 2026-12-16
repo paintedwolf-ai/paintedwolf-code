@@ -197,7 +197,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		if m != nil && sess != nil && raised.Succeeded() && facts.Succeeded() {
 			var candidateFacts guidance.ToolResultFacts
 			delivered, candidateFacts = m.evaluateCredentialCandidates(ctx, sess, tool, args, output, delivered)
-			facts = mergePostToolFacts(facts, candidateFacts)
+			facts = facts.Then(candidateFacts)
 		}
 	}()
 	if m == nil || sess == nil {
@@ -254,15 +254,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	ref.SetContentSegments(toolSegments(tool, output))
 	publication.observe(ref)
 	delivered, contribution := m.deliverToolPolicy(ctx, oar.AnchorReferencePublication, ref, delivered)
-	return delivered, mergePostToolFacts(facts, contribution)
-}
-
-// A replacement discards every banner on the superseded body.
-func mergePostToolFacts(prior, next guidance.ToolResultFacts) guidance.ToolResultFacts {
-	if next.ContentReplaced {
-		return next
-	}
-	return prior.Merge(next)
+	return delivered, facts.Then(contribution)
 }
 
 func toolSegments(tool, output string) []oar.ContentSegment {
