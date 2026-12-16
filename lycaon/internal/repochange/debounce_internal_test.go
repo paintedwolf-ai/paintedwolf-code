@@ -26,7 +26,7 @@ func TestDebouncerOverflowBecomesStructuralResync(t *testing.T) {
 		mu.Unlock()
 	}))
 	d := newDebouncer(time.Hour)
-	for i := range maxDebouncePaths + 1 {
+	for i := range MaxDebouncePaths + 1 {
 		d.NotifyWorktreeChanges(context.Background(), dir, []WorktreeChange{{Path: fmt.Sprintf("p-%05d/file", i), Kind: WorktreeChangeContent}}, SourceWatcher)
 	}
 	d.FlushForTest(t.Context())

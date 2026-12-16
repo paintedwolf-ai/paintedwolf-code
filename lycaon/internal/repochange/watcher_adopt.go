@@ -75,8 +75,7 @@ func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]Wor
 				if entry.IsDir() && recoveryOnlyNotice(w.root, childRel) {
 					// Keep the catalog exclusion. A moved-in recovery-only
 					// container still needs a credential watch for later siblings.
-					if w.isCredentialRegistered() && !isGitMetadataPath(childRel) &&
-						(w.scope == nil || !w.scope.InControlPlane(childRel)) {
+					if w.isCredentialRegistered() && !w.credentialExcluded(childRel) {
 						boundaries = append(boundaries, adoptedBoundaryDir{abs: childAbs, rel: childRel})
 					}
 					continue
@@ -90,7 +89,7 @@ func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]Wor
 				if entry.IsDir() {
 					if w.scope == nil || w.scope.BoundaryDir(childRel) == "" {
 						queue = append(queue, dirItem{abs: childAbs, rel: childRel})
-					} else if !isGitMetadataPath(childRel) && !w.scope.InControlPlane(childRel) {
+					} else if !w.credentialExcluded(childRel) {
 						boundaries = append(boundaries, adoptedBoundaryDir{abs: childAbs, rel: childRel})
 					}
 				}

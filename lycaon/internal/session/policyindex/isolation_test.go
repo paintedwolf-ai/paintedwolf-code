@@ -19,7 +19,6 @@ import (
 
 func TestPolicyIndexNonBlockingAndConservativePrefixPromotion(t *testing.T) {
 	m, sess, roots := policyFixture(t)
-	defer m.Close()
 	root := roots.roots[0]
 	writePolicy(t, root.Path, "AGENTS.md", "ROOT_POLICY_MUST_LOAD")
 	writePolicy(t, root.Path, ".paintedwolf/AGENTS.md", "OVERLAY_POLICY_MUST_LOAD")
@@ -31,7 +30,7 @@ func TestPolicyIndexNonBlockingAndConservativePrefixPromotion(t *testing.T) {
 	releaseOnce := sync.OnceFunc(func() { close(release) })
 	defer releaseOnce()
 	var walkCount atomic.Int32
-	m.SetIndexLister(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
+	m.listIndex = func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
 		if walkCount.Add(1) == 1 {
 			close(entered)
 			select {
@@ -41,17 +40,16 @@ func TestPolicyIndexNonBlockingAndConservativePrefixPromotion(t *testing.T) {
 			}
 		}
 		return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}}, nil
-	})
+	}
 
 	// Foreground Index() must return immediately without blocking on recursive listing.
-	if _, ok := m.Index(t.Context(), sess); ok {
-		t.Fatal("pending index unexpectedly returned ok=true")
+	if pending := m.Index(t.Context(), sess, true); pending.Message.Content != "" || pending.RootOnly {
+		t.Fatalf("pending index = %+v, want no index and nested policy assumed", pending)
 	}
 	testutil.AwaitClosed(t, "background index warm started", entered)
 
 	// ResolveCurrent() must resolve mandatory active-root + observed chains directly
-	// while the global recursive listing is still held, and conservatively set
-	// ActiveRootHasNested=true while pending.
+	// while the global recursive listing is still held.
 	history := []api.Message{
 		{Role: api.MessageRoleUser, ID: "u1", Content: "edit sub/file.go"},
 		{
@@ -62,46 +60,36 @@ func TestPolicyIndexNonBlockingAndConservativePrefixPromotion(t *testing.T) {
 	}
 	delivery, err := m.ResolveCurrent(t.Context(), sess, history)
 	testutil.FailErr(t, "ResolveCurrent while global listing held", err)
-	if !delivery.ActiveRootHasNested {
-		t.Fatal("pending nested policy index must conservatively set ActiveRootHasNested=true")
-	}
 	if len(delivery.Messages) < 3 {
 		t.Fatalf("expected root, nested, and overlay policies, got %d messages", len(delivery.Messages))
 	}
 
-	// Release the background listing and verify Warm + Index now publish and
-	// update ActiveRootHasNested to false (since the lister returned root-only).
+	// Once the listing publishes a root-only index, overlay promotion is allowed.
 	releaseOnce()
 	m.Warm(t.Context(), sess)
-	if _, ok := m.Index(t.Context(), sess); !ok {
-		t.Fatal("expected published index after background warm completed")
-	}
-	deliveryAfter, err := m.ResolveCurrent(t.Context(), sess, history)
-	testutil.FailErr(t, "ResolveCurrent after index published", err)
-	if deliveryAfter.ActiveRootHasNested {
-		t.Fatal("published root-only index should allow stable-prefix promotion (ActiveRootHasNested=false)")
+	if published := m.Index(t.Context(), sess, true); published.Message.Content == "" || !published.RootOnly {
+		t.Fatalf("published index = %+v, want the rendered root-only index", published)
 	}
 }
 
 func TestPolicyIndexForgetRetiresSupersededBuildAndBlocksLatePublish(t *testing.T) {
 	m, sess, roots := policyFixture(t)
-	defer m.Close()
 	entered := make(chan struct{})
 	canceled := make(chan struct{})
-	m.SetIndexLister(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
+	m.listIndex = func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
 		close(entered)
 		<-ctx.Done()
 		close(canceled)
 		// Even if a walker returns non-empty results ignoring ctx.Err, late publish must be blocked.
 		return []governance.ResolvedAgentsMD{{Path: "STALE_AGENTS.md"}}, nil
-	})
+	}
 
 	m.scheduleWarm(t.Context(), sess.ID, roots.roots[0].Path)
 	testutil.AwaitClosed(t, "superseded build entered", entered)
 
 	m.Forget(sess.ID)
 	testutil.AwaitClosed(t, "superseded build canceled at boundary", canceled)
-	m.Close()
+	stopService(t, m)
 
 	if _, ok := m.publishedState(sess.ID, roots.roots[0].Path); ok {
 		t.Fatal("superseded build published late into retired session generation")
@@ -110,7 +98,6 @@ func TestPolicyIndexForgetRetiresSupersededBuildAndBlocksLatePublish(t *testing.
 
 func TestPolicyIndexForgetReAdmissionAndLateOldCompletion(t *testing.T) {
 	m, sess, roots := policyFixture(t)
-	defer m.Close()
 	rootPath := roots.roots[0].Path
 
 	oldEntered := make(chan struct{})
@@ -119,7 +106,7 @@ func TestPolicyIndexForgetReAdmissionAndLateOldCompletion(t *testing.T) {
 	defer oldReleaseOnce()
 
 	var calls atomic.Int32
-	m.SetIndexLister(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
+	m.listIndex = func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
 		n := calls.Add(1)
 		if n == 1 {
 			close(oldEntered)
@@ -129,7 +116,7 @@ func TestPolicyIndexForgetReAdmissionAndLateOldCompletion(t *testing.T) {
 			return []governance.ResolvedAgentsMD{{Path: "STALE_OLD.md"}}, nil
 		}
 		return []governance.ResolvedAgentsMD{{Path: "FRESH_NEW.md"}}, nil
-	})
+	}
 
 	oldBuild, _ := m.startOrJoinBuild(t.Context(), sess.ID, rootPath)
 	testutil.AwaitClosed(t, "old build entered", oldEntered)
@@ -155,7 +142,7 @@ func TestPolicyIndexForgetReAdmissionAndLateOldCompletion(t *testing.T) {
 	}
 }
 
-func TestPolicyIndexConcurrentAdmissionAndCloseDrainsBeforeReturn(t *testing.T) {
+func TestPolicyIndexConcurrentAdmissionAndStopDrainsBeforeReturn(t *testing.T) {
 	m, sess, roots := policyFixture(t)
 	rootPath := roots.roots[0].Path
 
@@ -166,7 +153,7 @@ func TestPolicyIndexConcurrentAdmissionAndCloseDrainsBeforeReturn(t *testing.T) 
 
 	var starts atomic.Int32
 	var drained atomic.Bool
-	m.SetIndexLister(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
+	m.listIndex = func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
 		if starts.Add(1) == 1 {
 			close(entered)
 			<-release
@@ -174,102 +161,46 @@ func TestPolicyIndexConcurrentAdmissionAndCloseDrainsBeforeReturn(t *testing.T) 
 			return []governance.ResolvedAgentsMD{{Path: "AGENTS.md"}}, nil
 		}
 		return nil, ctx.Err()
-	})
+	}
 
 	m.scheduleWarm(t.Context(), sess.ID, rootPath)
 	testutil.AwaitClosed(t, "admitted build entered", entered)
 
 	closeDone := make(chan struct{})
 	go func() {
-		m.Close()
+		stopService(t, m)
 		close(closeDone)
 	}()
 
-	// Close must NOT return before the admitted worker finishes draining.
+	// Draining must not return before the admitted worker finishes.
 	select {
 	case <-closeDone:
 		if !drained.Load() {
-			t.Fatal("Close returned before admitted worker drained")
+			t.Fatal("drain returned before admitted worker finished")
 		}
 	default:
 	}
 
 	releaseOnce()
-	testutil.AwaitClosed(t, "Close drained admitted worker", closeDone)
+	testutil.AwaitClosed(t, "stop drained admitted worker", closeDone)
 	if !drained.Load() {
-		t.Fatal("admitted worker did not finish before Close returned")
+		t.Fatal("admitted worker did not finish before drain returned")
 	}
 
-	// No new starts may occur after Close.
+	// No new starts may occur after Stop.
 	before := starts.Load()
 	b, _ := m.startOrJoinBuild(t.Context(), sess.ID, rootPath)
 	<-b.done
 	if b.err == nil {
-		t.Fatal("build admitted after Close unexpectedly succeeded")
+		t.Fatal("build admitted after Stop unexpectedly succeeded")
 	}
 	if starts.Load() != before {
-		t.Fatalf("worker started after Close: before=%d after=%d", before, starts.Load())
-	}
-}
-
-type policyFakeTimer struct {
-	deadline time.Time
-	ch       chan time.Time
-	fired    bool
-}
-
-type policyFakeClock struct {
-	mu     sync.Mutex
-	now    time.Time
-	timers []*policyFakeTimer
-	armed  chan struct{}
-}
-
-func newPolicyFakeClock(start time.Time) *policyFakeClock {
-	return &policyFakeClock{now: start, armed: make(chan struct{}, 32)}
-}
-
-func (c *policyFakeClock) phaseClock() observability.PhaseClock {
-	return observability.PhaseClock{
-		Now: func() time.Time {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			return c.now
-		},
-		After: func(d time.Duration) <-chan time.Time {
-			c.mu.Lock()
-			tm := &policyFakeTimer{deadline: c.now.Add(d), ch: make(chan time.Time, 1)}
-			c.timers = append(c.timers, tm)
-			c.mu.Unlock()
-			select {
-			case c.armed <- struct{}{}:
-			default:
-			}
-			return tm.ch
-		},
-	}
-}
-
-func (c *policyFakeClock) advance(d time.Duration) {
-	c.mu.Lock()
-	c.now = c.now.Add(d)
-	now := c.now
-	var due []*policyFakeTimer
-	for _, tm := range c.timers {
-		if !tm.fired && !tm.deadline.After(now) {
-			tm.fired = true
-			due = append(due, tm)
-		}
-	}
-	c.mu.Unlock()
-	for _, tm := range due {
-		tm.ch <- now
+		t.Fatalf("worker started after Stop: before=%d after=%d", before, starts.Load())
 	}
 }
 
 func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 	m, sess, roots := policyFixture(t)
-	defer m.Close()
 	writePolicy(t, roots.roots[0].Path, "AGENTS.md", "ROOT_POLICY")
 
 	entered := make(chan struct{})
@@ -277,7 +208,7 @@ func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 	releaseOnce := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(releaseOnce)
 	var enteredOnce sync.Once
-	m.SetIndexLister(func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
+	m.listIndex = func(ctx context.Context, _ string) ([]governance.ResolvedAgentsMD, error) {
 		enteredOnce.Do(func() { close(entered) })
 		select {
 		case <-release:
@@ -285,9 +216,9 @@ func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-	})
+	}
 
-	clk := newPolicyFakeClock(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
+	clk := testutil.NewFakeClock(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
 	stalledCh := make(chan observability.PrepPhase, 8)
 	baseCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
 		CallID: "coord-call-1", Role: observability.CallRoleCoordinator, SessionID: sess.ID,
@@ -297,16 +228,16 @@ func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 			stalledCh <- st.Phase
 		}
 	})
-	prepCtx, mon := observability.BeginPrepProgressMonitorWithClock(baseCtx, observability.PhaseTurnPreparation, clk.phaseClock())
+	prepCtx, mon := observability.BeginPrepProgressMonitorWithClock(baseCtx, observability.PhaseTurnPreparation, observability.PhaseClock{Now: clk.Now, After: clk.After})
 	defer mon.Stop()
-	<-clk.armed
+	clk.AwaitTimers(t, 0, 1)
 
 	// Active foreground child being monitored.
 	fgCtx, fgSpan := observability.BeginBlockingPhase(prepCtx, observability.PhaseHistoryRead, observability.PhaseOwner{}, nil)
 	defer fgSpan.End(nil)
 
 	// Cold Index from monitored coordinator WITHOUT pre-starting Warm.
-	if _, ok := m.Index(fgCtx, sess); ok {
+	if cold := m.Index(fgCtx, sess, true); cold.Message.Content != "" {
 		t.Fatal("expected cold Index miss before background build completes")
 	}
 	testutil.AwaitClosed(t, "background policy_index_build entered", entered)
@@ -314,13 +245,13 @@ func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 	// Advance 25s (below 30s stall), release background build so it completes,
 	// then advance 6s (total 31s from original start): stall must still fire
 	// for "history_read" at the original 30s deadline (not reset or relabeled).
-	clk.advance(25 * time.Second)
+	clk.Advance(25 * time.Second)
 	releaseOnce()
 	testutil.WaitFor(t, "background build published", func() bool {
 		_, ok := m.publishedState(sess.ID, roots.roots[0].Path)
 		return ok
 	})
-	clk.advance(6 * time.Second)
+	clk.Advance(6 * time.Second)
 	select {
 	case phase := <-stalledCh:
 		if phase != observability.PhaseHistoryRead {
@@ -330,7 +261,7 @@ func TestColdIndexDoesNotHijackCoordinatorPrepMonitor(t *testing.T) {
 		t.Fatal("expected stall callback at original 30s deadline after background build completed")
 	}
 	// Advance 60s more (total 91s from original start): must cancel at original 90s deadline.
-	clk.advance(60 * time.Second)
+	clk.Advance(60 * time.Second)
 	select {
 	case <-prepCtx.Done():
 	case <-time.After(2 * time.Second):
@@ -350,7 +281,6 @@ func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.
 		t.Run(name, func(t *testing.T) {
 			m, sess, roots := policyFixture(t)
 			sess.AgentType = "coordinator"
-			t.Cleanup(m.Close)
 			root := roots.roots[0].Path
 			writePolicy(t, root, "AGENTS.md", "ROOT_POLICY_BASE")
 			writePolicy(t, root, ".paintedwolf/AGENTS.md", "OVERLAY_POLICY_BASE")
@@ -364,7 +294,7 @@ func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.
 			unblockSurvey := sync.OnceFunc(func() { close(releaseSurvey) })
 			t.Cleanup(unblockSurvey)
 			var enterOnce sync.Once
-			m.SetIndexLister(func(ctx context.Context, workspacePath string) ([]governance.ResolvedAgentsMD, error) {
+			m.listIndex = func(ctx context.Context, workspacePath string) ([]governance.ResolvedAgentsMD, error) {
 				surveyCalls.Add(1)
 				enterOnce.Do(func() { close(surveyEntered) })
 				select {
@@ -373,7 +303,7 @@ func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.
 					return nil, ctx.Err()
 				}
 				return governance.ListIndex(ctx, workspacePath)
-			})
+			}
 
 			eng := prefixAssemblyEngine(t, m)
 			const intentMarker = "unique-idle-parity-intent-7741"
@@ -440,12 +370,12 @@ func TestPolicyIndexIdleProjectionReadOnlyAndWithinAssemblyCoherence(t *testing.
 			// Index returns cold but before assembly calls ProjectRoot/ResolveCurrent.
 			unblockSurvey()
 			m.Warm(t.Context(), sess)
-			midPublishIndex := func(ctx context.Context, s *api.Session) (api.Message, bool) {
-				msg, ok := m.Index(ctx, s)
-				if !ok {
+			midPublishIndex := func(ctx context.Context, s *api.Session, warm bool) IndexSnapshot {
+				snapshot := m.Index(ctx, s, warm)
+				if snapshot.Message.Content == "" {
 					m.Warm(context.Background(), s)
 				}
-				return msg, ok
+				return snapshot
 			}
 
 			// 3a. Cold idle projection with mid-assembly publication excludes overlay from prefix.

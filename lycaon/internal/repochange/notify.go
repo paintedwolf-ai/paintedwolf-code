@@ -4,10 +4,6 @@ package repochange
 import (
 	"context"
 	"path/filepath"
-	"sync"
-	"time"
-
-	"github.com/google/uuid"
 )
 
 // Kind selects which cache projections become stale.
@@ -105,9 +101,6 @@ type Event struct {
 	// typed watcher incarnation, boot ID, and reserved opening cut. Merging a
 	// real resync or losing provenance clears it.
 	Opening OpeningProvenance
-	// OpenedEpoch mirrors Opening.Epoch.Value for logging and legacy readers;
-	// a numeric OpenedEpoch alone is insufficient to suppress a resync.
-	OpenedEpoch uint64
 }
 
 // WorktreeChangeKind distinguishes content edits from membership changes.
@@ -140,8 +133,6 @@ func StructuralPaths(ev Event) StructuralPathSet {
 	through := Epoch{BootID: ev.EpochBootID, Value: ev.WorktreeEpoch}
 	if opening, ok := ev.PureOpening(); ok {
 		through = opening.Epoch
-	} else if ev.OpenedEpoch != 0 {
-		through.Value = ev.OpenedEpoch
 	}
 	changes := normalizeWorktreeChanges(canonicalDir(ev.ProjectDir), ev.Paths, ev.Changes)
 	if len(changes) == 0 {
@@ -170,106 +161,12 @@ type Epoch struct {
 // Observer runs synchronously on the producer's path after a change lands.
 type Observer func(ctx context.Context, ev Event)
 
-var (
-	mu          sync.RWMutex
-	observers   map[uint64]Observer
-	observerSeq uint64
-	epochMu     sync.Mutex
-	epochBoot   = uuid.NewString()
-	epochByDir  = map[string]uint64{}
-	publishing  = map[publicationKey]chan struct{}{}
-)
+// RegisterObserver subscribes to the shared stream, which invalidates source
+// caches.
+func RegisterObserver(obs Observer) func() { return sharedBus.register(obs) }
 
-func RegisterObserver(obs Observer) func() {
-	if obs == nil {
-		return func() {}
-	}
-	mu.Lock()
-	if observers == nil {
-		observers = make(map[uint64]Observer)
-	}
-	observerSeq++
-	id := observerSeq
-	observers[id] = obs
-	mu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			mu.Lock()
-			delete(observers, id)
-			mu.Unlock()
-		})
-	}
-}
-
-func Notify(ctx context.Context, ev Event) {
-	if ev.ProjectDir == "" || ev.Kind == 0 {
-		return
-	}
-	dir := canonicalDir(ev.ProjectDir)
-	if dir == "" {
-		return
-	}
-	ev.ProjectDir = dir
-	if ev.Kind == WorktreeChanged {
-		ev.Changes = normalizeWorktreeChanges(dir, ev.Paths, ev.Changes)
-		ev.Paths = pathsFromChanges(ev.Changes)
-	}
-	if ev.Kind == WorktreeChanged && ev.Source == SourceWatcher && len(ev.Changes) > 0 {
-		changes := ev.Changes[:0]
-		for _, change := range ev.Changes {
-			if !privateWatcherNotice(dir, change.Path) {
-				changes = append(changes, change)
-			}
-		}
-		if len(changes) == 0 {
-			return
-		}
-		ev.Changes = changes
-		ev.Paths = pathsFromChanges(changes)
-	}
-	if ev.DebounceCollapsed {
-		ev.Opening = OpeningProvenance{}
-		ev.OpenedEpoch = 0
-	} else if ev.Opening.Valid() {
-		if ev.OpenedEpoch == 0 {
-			ev.OpenedEpoch = ev.Opening.Epoch.Value
-		}
-		if _, ok := ev.PureOpening(); !ok && ev.EpochBootID != "" {
-			ev.Opening = OpeningProvenance{}
-			ev.OpenedEpoch = 0
-		}
-	}
-	pubStarted := time.Now()
-	pubSeq := publicationSeq.Add(1)
-	if ev.WorktreeEpoch == 0 || ev.EpochBootID == "" {
-		root := physicalDir(dir)
-		done := make(chan struct{})
-		epoch := beginPublication(root, done)
-		defer finishPublication(root, epoch, done)
-		ev.FirstWorktreeEpoch = epoch.Value
-		ev.WorktreeEpoch = epoch.Value
-		ev.EpochBootID = epoch.BootID
-		if ev.Opening.Valid() {
-			if _, ok := ev.PureOpening(); !ok {
-				ev.Opening = OpeningProvenance{}
-				ev.OpenedEpoch = 0
-			}
-		}
-	} else if ev.FirstWorktreeEpoch == 0 {
-		ev.FirstWorktreeEpoch = ev.WorktreeEpoch
-	}
-	mu.RLock()
-	snapshot := make([]Observer, 0, len(observers))
-	for _, observer := range observers {
-		snapshot = append(snapshot, observer)
-	}
-	mu.RUnlock()
-	for _, fn := range snapshot {
-		fn(ctx, ev)
-	}
-	logPublicationEvent(ctx, ev, pubSeq, pubStarted)
-}
+// Notify publishes ev on the shared stream.
+func Notify(ctx context.Context, ev Event) { sharedBus.notify(ctx, ev) }
 
 func normalizeWorktreeChanges(dir string, paths []string, changes []WorktreeChange) []WorktreeChange {
 	byPath := make(map[string]WorktreeChangeKind, len(paths)+len(changes))
@@ -356,18 +253,7 @@ func mergeWorktreeChangeKind(left, right WorktreeChangeKind) WorktreeChangeKind 
 }
 
 // Advance marks root dirty immediately and returns its new generation.
-func Advance(root string) Epoch {
-	root = physicalDir(root)
-	epochMu.Lock()
-	defer epochMu.Unlock()
-	return advance(root)
-}
-
-// advance requires epochMu and a physical root.
-func advance(root string) Epoch {
-	epochByDir[root]++
-	return Epoch{BootID: epochBoot, Value: epochByDir[root]}
-}
+func Advance(root string) Epoch { return sharedBus.epochs.advance(physicalDir(root)) }
 
 // PhysicalKey resolves dir to its canonical physical directory key outside
 // caller locks so lock-held epoch/debouncer comparisons avoid filesystem I/O.
@@ -382,14 +268,7 @@ func CurrentEpoch(root string) Epoch {
 
 // CurrentEpochByKey returns the current generation for a pre-resolved physical
 // key without performing filesystem canonicalization.
-func CurrentEpochByKey(key string) Epoch {
-	epochMu.Lock()
-	defer epochMu.Unlock()
-	if epochByDir[key] == 0 {
-		epochByDir[key] = 1
-	}
-	return Epoch{BootID: epochBoot, Value: epochByDir[key]}
-}
+func CurrentEpochByKey(key string) Epoch { return sharedBus.epochs.current(key) }
 
 // EpochCurrent reports whether root still has the supplied generation.
 func EpochCurrent(root string, epoch Epoch) bool { return CurrentEpoch(root) == epoch }

@@ -32,11 +32,10 @@ const (
 
 // Delivery is assembled from current sources for one model request.
 type Delivery struct {
-	Messages            []api.Message
-	Manifest            agentpolicy.Manifest
-	Status              Status
-	ActiveRootID        string
-	ActiveRootHasNested bool
+	Messages     []api.Message
+	Manifest     agentpolicy.Manifest
+	Status       Status
+	ActiveRootID string
 }
 
 // Resolve loads each applicable policy once across all resolved scopes.

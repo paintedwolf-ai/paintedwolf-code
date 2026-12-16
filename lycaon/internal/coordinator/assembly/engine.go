@@ -69,8 +69,18 @@ type ProjectOverlayRootPaths func(ctx context.Context, sess *api.Session) []stri
 // When wired its answer is authoritative; unwired means device (Active) loaders.
 type SessionView func(ctx context.Context, sess *api.Session) *catalogview.View
 
-// AgentsMDIndexInjector renders the cached session AGENTS.md index for each request.
-type AgentsMDIndexInjector func(ctx context.Context, sess *api.Session) (block api.Message, ok bool)
+// AgentsMDIndex is the session's published AGENTS.md index.
+type AgentsMDIndex struct {
+	// Message renders the index; it is empty when none is published.
+	Message api.Message
+	// RootOnly reports that the published index lists no policy below the
+	// active root. It is false while no index is published.
+	RootOnly bool
+}
+
+// AgentsMDIndexInjector returns the published session AGENTS.md index. warm
+// asks the owner to build one in the background when none is published.
+type AgentsMDIndexInjector func(ctx context.Context, sess *api.Session, warm bool) AgentsMDIndex
 
 // AgentsMDPoliciesInjector renders current guidance for resolved working scopes.
 type AgentsMDPoliciesInjector func(ctx context.Context, sess *api.Session, history []api.Message) (AgentsMDPolicyDelivery, error)
@@ -307,7 +317,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 	if err != nil {
 		return nil, err
 	}
-	preHistoryPolicies, tailPolicies := splitPreHistoryAgentsMDPolicies(policyDelivery)
+	preHistoryPolicies, tailPolicies := splitPreHistoryAgentsMDPolicies(policyDelivery, contextAssembler.agentsMDIndex(ctx, sess, turn))
 	if len(preHistoryPolicies) > 0 {
 		out = append(out, preHistoryPolicies...)
 		lastStableIdx = len(out) - 1
