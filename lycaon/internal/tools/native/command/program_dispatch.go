@@ -121,7 +121,7 @@ type dispatchShared struct {
 	mu          sync.Mutex
 	definitions map[string]toolcontract.OperationDefinition
 	// rejected holds typed owner refusals in arrival order.
-	rejected []nativeRejection
+	rejected    []nativeRejection
 	evaluated   map[string]evaluatedChild
 	// stopWritten records that a stopped statement's stderr already carries
 	// its resource refusal line.
