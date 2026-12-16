@@ -1,56 +1,6 @@
 package secretmatch
 
-import (
-	"testing"
-
-	"github.com/lycaon/lycaon/internal/testutil"
-)
-
-func TestOutboundNoiseRulesRemainAvailableAtRest(t *testing.T) {
-	outbound, _, err := buildConfig(outboundProfile, Bundled())
-	testutil.FailErr(t, "build outbound secret profile", err)
-	scanner, _, err := buildConfig(scannerProfile, Bundled())
-	testutil.FailErr(t, "build at-rest secret profile", err)
-
-	for _, id := range []string{
-		"algolia-api-key",
-		"alibaba-access-key-id",
-		"bittrex-access-key",
-		"bittrex-secret-key",
-		"confluent-access-token",
-		"contentful-delivery-api-token",
-		"curl-auth-user",
-		"mapbox-api-token",
-		"kucoin-access-token",
-		"twitter-access-token",
-		"twitter-api-key",
-		"kingfisher.configcat.1",
-		"kingfisher.configcat.2",
-		"kingfisher.contentful.1",
-		"kingfisher.algolia.1",
-		"kingfisher.azuresearch.key.1",
-		"kingfisher.crossmint.2",
-		"kingfisher.customerio.1",
-		"kingfisher.devcycle.1",
-		"kingfisher.devcycle.2",
-		"kingfisher.flagsmith.2",
-		"kingfisher.ghost.2",
-		"kingfisher.kucoin.1",
-		"kingfisher.midtrans.1",
-		"kingfisher.midtrans.2",
-		"kingfisher.mixpanel.1",
-		"kingfisher.mixpanel.3",
-		"kingfisher.posthog.1",
-		"kingfisher.twitter.4",
-	} {
-		if _, ok := outbound.Rules[id]; ok {
-			t.Errorf("outbound profile retained noisy rule %s", id)
-		}
-		if _, ok := scanner.Rules[id]; !ok {
-			t.Errorf("at-rest profile lost outbound-only exclusion %s", id)
-		}
-	}
-}
+import "testing"
 
 func TestOutboundNoiseExamplesDoNotMatch(t *testing.T) {
 	matcher := loadBundled(t)

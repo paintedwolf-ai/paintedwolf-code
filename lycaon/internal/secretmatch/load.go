@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"regexp"
 	"sort"
 	"strings"
@@ -70,23 +71,24 @@ var (
 	bundledMatcherErr  error
 )
 
-// BuildMatcher compiles the merged outbound catalog.
-func BuildMatcher(layers ...Layer) (*Matcher, error) {
-	if len(layers) == 1 && layers[0].bundled == config.SecretPatternsDir && layers[0].dir == "" {
-		bundledMatcherOnce.Do(func() {
-			bundledTemplate, bundledOCRConfig, bundledOCRConf, bundledMatcherErr = buildMatcherTemplate(layers...)
-		})
-		if bundledMatcherErr != nil {
-			return nil, bundledMatcherErr
+// BuildMatcher shares the compiled detector and isolates each matcher's state.
+func BuildMatcher() (*Matcher, error) {
+	bundledMatcherOnce.Do(func() {
+		units, err := loadCatalogUnits()
+		if err != nil {
+			bundledMatcherErr = err
+			return
 		}
-		return cloneMatcherTemplate(bundledTemplate, bundledOCRConfig, bundledOCRConf), nil
+		bundledTemplate, bundledOCRConfig, bundledOCRConf, bundledMatcherErr = buildMatcherTemplate(units)
+	})
+	if bundledMatcherErr != nil {
+		return nil, bundledMatcherErr
 	}
-	m, _, _, err := buildMatcherTemplate(layers...)
-	return m, err
+	return cloneMatcherTemplate(bundledTemplate, bundledOCRConfig, bundledOCRConf), nil
 }
 
-func buildMatcherTemplate(layers ...Layer) (*Matcher, gconfig.Config, ocrConfusionCatalog, error) {
-	cfg, units, err := buildConfig(outboundProfile, layers...)
+func buildMatcherTemplate(units []catalogUnit) (*Matcher, gconfig.Config, ocrConfusionCatalog, error) {
+	cfg, err := buildConfig(outboundProfile, units)
 	if err != nil {
 		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
 	}
@@ -135,8 +137,16 @@ type ScannerProfile struct {
 }
 
 // BuildScannerProfile constructs the complete at-rest profile.
-func BuildScannerProfile(layers ...Layer) (*ScannerProfile, error) {
-	cfg, units, err := buildConfig(scannerProfile, layers...)
+func BuildScannerProfile() (*ScannerProfile, error) {
+	units, err := loadCatalogUnits()
+	if err != nil {
+		return nil, err
+	}
+	return buildScannerProfile(units)
+}
+
+func buildScannerProfile(units []catalogUnit) (*ScannerProfile, error) {
+	cfg, err := buildConfig(scannerProfile, units)
 	if err != nil {
 		return nil, err
 	}
@@ -213,15 +223,10 @@ func gitleaksDefaultConfig() (gconfig.Config, error) {
 	return defaultConfig, defaultConfigErr
 }
 
-func buildConfig(profile configProfile, layers ...Layer) (gconfig.Config, []catalogUnit, error) {
+func buildConfig(profile configProfile, units []catalogUnit) (gconfig.Config, error) {
 	base, err := gitleaksDefaultConfig()
 	if err != nil {
-		return gconfig.Config{}, nil, err
-	}
-
-	units, err := loadCatalogUnits(layers...)
-	if err != nil {
-		return gconfig.Config{}, nil, err
+		return gconfig.Config{}, err
 	}
 
 	// Copy mutable fields before profile-specific filtering.
@@ -235,10 +240,10 @@ func buildConfig(profile configProfile, layers ...Layer) (gconfig.Config, []cata
 		if u.UpstreamID != "" {
 			rule, ok := cfg.Rules[u.UpstreamID]
 			if !ok {
-				return gconfig.Config{}, nil, fmt.Errorf("secretmatch: %s: upstream_id %q is not in the default rule set", u.Path, u.UpstreamID)
+				return gconfig.Config{}, fmt.Errorf("secretmatch: %s: upstream_id %q is not in the default rule set", u.Path, u.UpstreamID)
 			}
 			if err := appendStopwordAllowlist(&rule, u); err != nil {
-				return gconfig.Config{}, nil, err
+				return gconfig.Config{}, err
 			}
 			cfg.Rules[u.UpstreamID] = rule
 			if profile == outboundProfile && !u.enabled() {
@@ -249,7 +254,7 @@ func buildConfig(profile configProfile, layers ...Layer) (gconfig.Config, []cata
 
 		// Local rule.
 		if _, collides := cfg.Rules[u.ID]; collides {
-			return gconfig.Config{}, nil, fmt.Errorf(
+			return gconfig.Config{}, fmt.Errorf(
 				"secretmatch: %s: local rule id %q collides with an upstream rule; use upstream_id for tuning",
 				u.Path,
 				u.ID,
@@ -257,7 +262,7 @@ func buildConfig(profile configProfile, layers ...Layer) (gconfig.Config, []cata
 		}
 		re, err := regexp.Compile(u.Regex)
 		if err != nil {
-			return gconfig.Config{}, nil, fmt.Errorf("secretmatch: %s: bad regex: %w", u.Path, err)
+			return gconfig.Config{}, fmt.Errorf("secretmatch: %s: bad regex: %w", u.Path, err)
 		}
 		gr := gconfig.Rule{
 			RuleID:      u.ID,
@@ -271,7 +276,7 @@ func buildConfig(profile configProfile, layers ...Layer) (gconfig.Config, []cata
 			gr.Allowlists = []*gconfig.Allowlist{{StopWords: append([]string(nil), u.AllowlistStopWords...)}}
 		}
 		if err := gr.Validate(); err != nil {
-			return gconfig.Config{}, nil, fmt.Errorf("secretmatch: %s: local rule: %w", u.Path, err)
+			return gconfig.Config{}, fmt.Errorf("secretmatch: %s: local rule: %w", u.Path, err)
 		}
 		if profile == outboundProfile && !u.enabled() {
 			continue
@@ -282,7 +287,7 @@ func buildConfig(profile configProfile, layers ...Layer) (gconfig.Config, []cata
 
 	vendor, err := bundledKingfisherCatalog()
 	if err != nil {
-		return gconfig.Config{}, nil, err
+		return gconfig.Config{}, err
 	}
 	for _, rule := range vendor.rules {
 		if profile == outboundProfile {
@@ -291,18 +296,18 @@ func buildConfig(profile configProfile, layers ...Layer) (gconfig.Config, []cata
 			}
 		}
 		if _, collides := cfg.Rules[rule.id]; collides {
-			return gconfig.Config{}, nil, fmt.Errorf("secretmatch: kingfisher rule id %q collides with an active rule", rule.id)
+			return gconfig.Config{}, fmt.Errorf("secretmatch: kingfisher rule id %q collides with an active rule", rule.id)
 		}
 		compiled, err := rule.gitleaksRule()
 		if err != nil {
-			return gconfig.Config{}, nil, fmt.Errorf("secretmatch: kingfisher rule %q: %w", rule.id, err)
+			return gconfig.Config{}, fmt.Errorf("secretmatch: kingfisher rule %q: %w", rule.id, err)
 		}
 		cfg.Rules[rule.id] = compiled
 		cfg.OrderedRules = append(cfg.OrderedRules, rule.id)
 	}
 
 	rebuildConfigIndexes(&cfg)
-	return cfg, units, nil
+	return cfg, nil
 }
 
 func appendStopwordAllowlist(rule *gconfig.Rule, u catalogUnit) error {
@@ -415,35 +420,43 @@ func (u catalogUnit) enabled() bool {
 	return u.Enabled == nil || *u.Enabled
 }
 
-func loadCatalogUnits(layers ...Layer) ([]catalogUnit, error) {
-	byID := map[string]catalogUnit{}
-	order := make([]string, 0)
-	for _, layer := range layers {
-		ents, err := layer.list()
+func loadCatalogUnits() ([]catalogUnit, error) {
+	dir, err := config.Sub(config.SecretPatternsDir)
+	if err != nil {
+		return nil, fmt.Errorf("secretmatch: open %s: %w", config.SecretPatternsDir, err)
+	}
+	return compileCatalog(dir)
+}
+
+func compileCatalog(dir fs.FS) ([]catalogUnit, error) {
+	entries, err := fs.ReadDir(dir, ".")
+	if err != nil {
+		return nil, fmt.Errorf("secretmatch: read %s: %w", config.SecretPatternsDir, err)
+	}
+	units := make([]catalogUnit, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || (!strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, ".yml")) {
+			continue
+		}
+		path := config.SecretPatternsDir.Join(name)
+		raw, err := fs.ReadFile(dir, name)
+		if err != nil {
+			return nil, fmt.Errorf("secretmatch: read %s: %w", path, err)
+		}
+		unit, err := compileCatalogUnit(path.String(), name, config.ExpandOverlayDir(raw))
 		if err != nil {
 			return nil, err
 		}
-		for _, name := range ents {
-			raw, path, err := layer.read(name)
-			if err != nil {
-				return nil, err
-			}
-			u, err := compileCatalogUnit(path, name, raw)
-			if err != nil {
-				return nil, err
-			}
-			if _, ok := byID[u.ID]; !ok {
-				order = append(order, u.ID)
-			}
-			byID[u.ID] = u
+		units = append(units, unit)
+	}
+	sort.Slice(units, func(i, j int) bool { return units[i].ID < units[j].ID })
+	for i := 1; i < len(units); i++ {
+		if units[i-1].ID == units[i].ID {
+			return nil, fmt.Errorf("secretmatch: duplicate rule %q in %s and %s", units[i].ID, units[i-1].Path, units[i].Path)
 		}
 	}
-	sort.Strings(order)
-	out := make([]catalogUnit, 0, len(order))
-	for _, id := range order {
-		out = append(out, byID[id])
-	}
-	return out, nil
+	return units, nil
 }
 
 func compileCatalogUnit(path, filename string, raw []byte) (catalogUnit, error) {

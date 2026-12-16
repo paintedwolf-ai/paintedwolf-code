@@ -42,7 +42,7 @@ const (
 
 func loadBundled(t *testing.T) *Matcher {
 	t.Helper()
-	m, err := BuildMatcher(Bundled())
+	m, err := BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher bundled secret-patterns", err)
 	if m.Inert() {
 		t.Fatal("expected non-inert bundled matcher")
@@ -142,7 +142,7 @@ func TestPlainAndEncodedJWTStayCleanWithoutAuthorizationContext(t *testing.T) {
 
 func TestPublicIdentifiersAndTestTokensAreOutboundClean(t *testing.T) {
 	stock := loadBundled(t)
-	upstream, err := BuildMatcher(Dir(filepath.Join(t.TempDir(), "missing")))
+	upstream, err := fixtureMatcher(nil)
 	testutil.FailErr(t, "BuildMatcher upstream floor", err)
 	cases := []struct {
 		value  string
@@ -333,10 +333,9 @@ func TestTuningUnitDisablesUpstreamRule(t *testing.T) {
 		t.Fatalf("generic-api-key should be disabled; got %#v", hits)
 	}
 
-	dir := t.TempDir()
 	raw := []byte("id: generic-api-key\nupstream_id: generic-api-key\nenabled: true\n")
-	testutil.FailErr(t, "write enable", os.WriteFile(filepath.Join(dir, "generic-api-key.yaml"), raw, 0o644))
-	enabled, err := BuildMatcher(Dir(dir))
+	units := fixtureUnits(t, "generic-api-key.yaml", raw)
+	enabled, err := fixtureMatcher(units)
 	testutil.FailErr(t, "BuildMatcher enable generic", err)
 	if !hasRule(enabled.Screen(plantGeneric), "gitleaks:generic-api-key") {
 		t.Fatalf("enabled generic-api-key should match; got %#v", enabled.Screen(plantGeneric))
@@ -344,11 +343,10 @@ func TestTuningUnitDisablesUpstreamRule(t *testing.T) {
 }
 
 func TestTuningUnitUnknownUpstreamIDFails(t *testing.T) {
-	dir := t.TempDir()
 	name := "no-such-rule.yaml"
 	raw := []byte("id: no-such-rule\nupstream_id: no-such-rule\ntitle: X\nseverity: high\n")
-	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, name), raw, 0o644))
-	_, err := BuildMatcher(Dir(dir))
+	units := fixtureUnits(t, name, raw)
+	_, err := fixtureMatcher(units)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -368,7 +366,7 @@ func TestTuningUnitTitleWinsOverDescription(t *testing.T) {
 	}
 
 	// Untuned rules use their catalog description.
-	untuned, err := BuildMatcher(Dir(t.TempDir())) // empty overlay
+	untuned, err := fixtureMatcher(nil)
 	testutil.FailErr(t, "BuildMatcher empty catalog", err)
 	hits = untuned.Screen(plantAWS)
 	if len(hits) == 0 {
@@ -383,10 +381,9 @@ func TestTuningUnitTitleWinsOverDescription(t *testing.T) {
 }
 
 func TestLocalRuleUnitStillWorks(t *testing.T) {
-	dir := t.TempDir()
 	raw := []byte("id: local-canary\ntitle: Local canary\nregex: 'LOCALCANARY[0-9]{8}'\nseverity: high\nkeywords:\n  - localcanary\n")
-	testutil.FailErr(t, "write local", os.WriteFile(filepath.Join(dir, "local-canary.yaml"), raw, 0o644))
-	m, err := BuildMatcher(Dir(dir))
+	units := fixtureUnits(t, "local-canary.yaml", raw)
+	m, err := fixtureMatcher(units)
 	testutil.FailErr(t, "BuildMatcher local", err)
 	hits := m.Screen("prefix LOCALCANARY12345678 suffix")
 	if !hasRule(hits, "local-canary") {
@@ -398,17 +395,16 @@ func TestLocalRuleUnitStillWorks(t *testing.T) {
 }
 
 func TestSeverityDefaultsCritical(t *testing.T) {
-	untuned, err := BuildMatcher(Dir(filepath.Join(t.TempDir(), "missing")))
+	untuned, err := fixtureMatcher(nil)
 	testutil.FailErr(t, "BuildMatcher", err)
 	hits := untuned.Screen(plantAWS)
 	if len(hits) == 0 || hits[0].Severity != "critical" {
 		t.Fatalf("default severity: %#v", hits)
 	}
 
-	dir := t.TempDir()
 	raw := []byte("id: aws-access-token\nupstream_id: aws-access-token\nseverity: high\n")
-	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, "aws-access-token.yaml"), raw, 0o644))
-	m, err := BuildMatcher(Dir(dir))
+	units := fixtureUnits(t, "aws-access-token.yaml", raw)
+	m, err := fixtureMatcher(units)
 	testutil.FailErr(t, "BuildMatcher high", err)
 	hits = m.Screen(plantAWS + " " + plantJWT)
 	if len(hits) < 2 {
@@ -462,7 +458,7 @@ func TestMatcherBuiltOnceAtBoot(t *testing.T) {
 }
 
 func BenchmarkScreenShortQuery(b *testing.B) {
-	m, err := BuildMatcher(Bundled())
+	m, err := BuildMatcher()
 	if err != nil {
 		testutil.FailErr(b, "BuildMatcher failed", err)
 	}

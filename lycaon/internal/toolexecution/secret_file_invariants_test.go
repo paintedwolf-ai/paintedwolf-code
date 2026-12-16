@@ -275,7 +275,7 @@ func TestInvariant1_PostureGatingAndGrantRulesForFileSecrets(t *testing.T) {
 	chatSecretRef := fixture.Put(t, "chat token", chatSecretVal, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
 	projSecretRef := fixture.Put(t, "project token", projSecretVal, secretcap.ScopeProject, secretcap.OriginGenerated).Reference
 
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x5a}, 32))
 	testutil.FailErr(t, "fingerprinter", err)
@@ -525,7 +525,7 @@ func TestInvariant6_ScreenerAndEditorHighlighting(t *testing.T) {
 	const retiredVal = "retired-stripe-api-key-987654321"
 	const otherChatVal = "other-chat-stripe-api-key-24680"
 
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	m.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{
@@ -578,7 +578,7 @@ func TestInvariant7_OutboundReadMasking(t *testing.T) {
 	const liveRef = "{{paintedwolf-secret:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa}}"
 	const retiredVal = "retired-database-password-val-xyz789"
 
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	m.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{

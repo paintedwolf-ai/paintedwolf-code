@@ -194,7 +194,7 @@ func requireRuleFree(tb testing.TB, m *Matcher, name string, msgs []transcriptMe
 
 // Acceptance P4: the benchmark transcripts screen completely at production bounds.
 func TestBenchmarkTranscriptsScreenWithinProductionBounds(t *testing.T) {
-	m, err := BuildMatcher(Bundled())
+	m, err := BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	for _, gen := range transcriptGenerators {
 		text := joinedTranscript(gen.build(180 << 10))
@@ -209,7 +209,7 @@ func TestBenchmarkTranscriptsScreenWithinProductionBounds(t *testing.T) {
 
 // Every benchmark transcript is free of catalog matches.
 func TestBenchmarkTranscriptsAreRuleFree(t *testing.T) {
-	m, err := BuildMatcher(Bundled())
+	m, err := BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	for _, gen := range transcriptGenerators {
 		requireRuleFree(t, m, gen.name, gen.build(180<<10))
@@ -238,7 +238,7 @@ func screenTranscript(b *testing.B, m *Matcher, msgs []transcriptMessage) {
 
 func benchMatcher(b *testing.B) *Matcher {
 	b.Helper()
-	m, err := BuildMatcher(Bundled())
+	m, err := BuildMatcher()
 	if err != nil {
 		testutil.FailErr(b, "BuildMatcher failed", err)
 	}

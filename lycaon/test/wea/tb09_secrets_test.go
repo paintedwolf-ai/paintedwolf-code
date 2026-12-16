@@ -209,7 +209,7 @@ func tb09ToHarvested(fp *secretmatch.Fingerprinter, items []secretmatch.Remember
 
 func tb09BuildMatcher(t *testing.T, harvested ...secretmatch.HarvestedValue) (*secretmatch.Matcher, *secretmatch.Fingerprinter) {
 	t.Helper()
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	if err != nil {
 		t.Fatalf("secretmatch.BuildMatcher: %v", err)
 	}

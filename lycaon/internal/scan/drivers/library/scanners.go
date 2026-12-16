@@ -230,7 +230,7 @@ type GitleaksOptions struct {
 
 // NewGitleaksScanner compiles the bundled scanner profile.
 func NewGitleaksScanner(opts GitleaksOptions) (*GitleaksScanner, error) {
-	profile, err := secretmatch.BuildScannerProfile(secretmatch.Bundled())
+	profile, err := secretmatch.BuildScannerProfile()
 	if err != nil {
 		return nil, fmt.Errorf("gitleaks catalog: %w", err)
 	}

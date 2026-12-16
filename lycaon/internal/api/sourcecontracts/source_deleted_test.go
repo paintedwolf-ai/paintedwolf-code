@@ -91,7 +91,7 @@ func TestDeletedSourceKeepsContentAvailabilityAndScreening(t *testing.T) {
 		{name: "uncaptured", sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", want: "not_captured"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+			matcher, err := secretmatch.BuildMatcher()
 			testutil.FailErr(t, "build secret matcher", err)
 			ledger, _, withLedger := contractfixture.TestSourceLedger(t)
 			srv := contractfixture.NewTestServer(t, withLedger, func(d *hostapi.Dependencies) { d.Approvals.SecretSpans = secretspan.New(matcher) })

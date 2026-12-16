@@ -153,7 +153,7 @@ func TestCurlBodyFormsNameTheirFiles(t *testing.T) {
 // every other reference the request sends is: a release lets it open the
 // key, and a decline refuses before anything is read or sent.
 func TestCurlReviewsAReferencedPassphrase(t *testing.T) {
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "matcher", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("p", 32)))
 	testutil.FailErr(t, "fingerprinter", err)

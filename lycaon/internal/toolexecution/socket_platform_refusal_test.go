@@ -52,7 +52,7 @@ func TestNativeSocketNoRealizationRefusesAtCapabilitiesAndPreservesData(t *testi
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("h", 32)))
 	testutil.FailErr(t, "platform secret fingerprinter", err)
 	service.SetFingerprinter(fingerprinter)
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "platform secret matcher", err)
 	matcher.SetFingerprinter(fingerprinter)
 	const value = "preserved-platform-secret"

@@ -54,7 +54,7 @@ func TestCurlScreensAProtectedValueInEveryOutboundPlacement(t *testing.T) {
 		for _, c := range cases {
 			t.Run(string(decision)+"/"+c.name, func(t *testing.T) {
 				h := newHarness(t)
-				matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+				matcher, err := secretmatch.BuildMatcher()
 				testutil.FailErr(t, "build matcher", err)
 				fp, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("p", 32)))
 				testutil.FailErr(t, "build fingerprinter", err)

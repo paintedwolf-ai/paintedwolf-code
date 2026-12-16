@@ -19,7 +19,7 @@ const plantTogether = "Tg3dE5fG7hJ9kL2mN4pQ6rS8tV0xY1zC"
 
 func argvScreenExecutor(t *testing.T) *Executor {
 	t.Helper()
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	e := NewExecutor(nil, nil, "")
 	e.Secrets.SetSecretMatcher(m)

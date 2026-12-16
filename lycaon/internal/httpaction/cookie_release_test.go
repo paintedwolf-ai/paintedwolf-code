@@ -37,7 +37,7 @@ import (
 const secretShapedCookie = "gh" + "p_" + "wWPw5k4aXcaT4fNP" + "0UcnZwJUVFk6LO0pINUx"
 
 func TestCookieScreenFaultsStopTheRequestBeforeDelivery(t *testing.T) {
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "cookie matcher", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("f", 32)))
 	testutil.FailErr(t, "cookie fingerprinter", err)
@@ -92,7 +92,7 @@ func TestCookieScreenFaultsStopTheRequestBeforeDelivery(t *testing.T) {
 }
 
 func TestForeignIssuerCookieFaultsStopTheRequestBeforeDelivery(t *testing.T) {
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "cookie matcher", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("f", 32)))
 	testutil.FailErr(t, "cookie fingerprinter", err)

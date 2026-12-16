@@ -235,7 +235,7 @@ func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *porta
 
 func pythonTestMatcher(t *testing.T) *secretmatch.Matcher {
 	t.Helper()
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build Python evidence matcher", err)
 	return m
 }

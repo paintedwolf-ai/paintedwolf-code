@@ -454,7 +454,7 @@ func TestReviewSurfaceProgramFeedbackRenderREV03(t *testing.T) {
 		t.Fatalf("NewProgramMemory: %v", err)
 	}
 	secretVal := "rev03-protected-secret-token-value"
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	if err != nil {
 		t.Fatalf("secretmatch.BuildMatcher: %v", err)
 	}

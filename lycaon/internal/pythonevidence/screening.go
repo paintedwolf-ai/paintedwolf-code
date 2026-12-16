@@ -70,7 +70,7 @@ func ScreenToOutput(s SecretScreener, text string) (tooloutput.ScreenedOutput, i
 type TestSecretScreener struct{}
 
 var fixtureSecretMatcher = sync.OnceValues(func() (*secretmatch.Matcher, error) {
-	return secretmatch.BuildMatcher(secretmatch.Bundled())
+	return secretmatch.BuildMatcher()
 })
 
 // ScreenText redacts secrets in text and returns the screened text alongside

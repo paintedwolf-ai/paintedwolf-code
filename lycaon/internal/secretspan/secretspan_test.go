@@ -12,7 +12,7 @@ import (
 
 func bundledScreener(t *testing.T) *Screener {
 	t.Helper()
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	if err != nil {
 		testutil.FailErr(t, "build bundled matcher", err)
 	}

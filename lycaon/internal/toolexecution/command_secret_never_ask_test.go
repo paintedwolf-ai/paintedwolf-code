@@ -24,7 +24,7 @@ func (g argvStandingGate) SecretRedactionStanding(string, []string) bool { retur
 
 func argvNeverAskExecutor(t *testing.T, standing bool) *Executor {
 	t.Helper()
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	e := NewExecutor(nil, nil, "")
 	e.Secrets.SetSecretMatcher(m)

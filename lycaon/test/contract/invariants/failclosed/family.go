@@ -35,7 +35,6 @@ var Family = invariants.Family{Name: "fail-closed", NeedsTypes: true, Invariants
 			{Key: "internal/releasecontract", Reason: "reads approval outcomes from two independent release snapshots to compare historical receipts. Neither snapshot supplies runtime authority or overlays the other"},
 			{Key: "internal/sandbox", Reason: "the sandbox profile is read from the bundled catalog alone; the host file reads are the filesystem survey of attached roots"},
 			{Key: "internal/scan/catalog", Reason: "the scanner catalog chooses which installed scanners run, not an approval floor; the user layer is the person's own device choice and the project layer can only enable, through its trust gate"},
-			{Key: "internal/secretmatch", Reason: "secret patterns load from the bundled layer alone: no production caller builds a host-directory layer, so the host file reads in the layer reader never run outside tests"},
 			{Key: "internal/settings", Reason: "approval rules are the person's own device and project policy, chosen in Settings, not a bundled security floor"},
 		},
 		Check: securityOverlaysOnlyTighten,

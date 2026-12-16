@@ -191,7 +191,7 @@ func TestViewImageToolSecretScreening(t *testing.T) {
 	secretSVG := filepath.Join(tempDir, "secret.svg")
 	testutil.FailErr(t, "write svg", os.WriteFile(secretSVG, []byte(`<svg width="100" height="100"><text>AKIAQYJK5TXV4NZR7SGB</text></svg>`), 0o644))
 
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	secretGate := visualscreen.NewGate(visualscreen.NewScanner(nil), matcher, func(ctx context.Context, alert secretmatch.Alert) (secretmatch.Resolution, error) {
 		return secretmatch.Resolution{Decision: secretmatch.Withhold}, nil
@@ -248,7 +248,7 @@ func (o *countingOCR) RecognizeText(context.Context, string, []byte) ([]visualsc
 func TestViewImageRasterWithoutOCRAsksWithCoverageReason(t *testing.T) {
 	dir := t.TempDir()
 	testutil.FailErr(t, "write png", os.WriteFile(filepath.Join(dir, "shot.png"), createTestPNG(t, 8, 8), 0o644))
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	var alerts []secretmatch.Alert
 	ocr := &countingOCR{err: visualscreen.ErrOCRUnavailable}
@@ -361,7 +361,7 @@ func TestViewImageHandleScreensUnperceivedArtifacts(t *testing.T) {
 	}
 	perceived, unperceived := put(true), put(false)
 	ocr := &countingOCR{err: visualscreen.ErrOCRUnavailable}
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	asks := 0
 	reg := tools.NewDefaultRegistry()

@@ -333,7 +333,7 @@ func TestBB04M11LimitsCleanupAndHistoricalLeads(t *testing.T) {
 		// Reproduce the exact detector work-budget overflow class from L04b
 		// (work: requested N, maximum M) through captureprojection.Projector
 		// and verify ScreeningLimit classifies it cleanly without raw duplication.
-		matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+		matcher, err := secretmatch.BuildMatcher()
 		testutil.FailErr(t, "build bundled secret matcher", err)
 		projector := captureprojection.New(matcher, nil)
 		mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 8 << 20, State: 8 << 20})

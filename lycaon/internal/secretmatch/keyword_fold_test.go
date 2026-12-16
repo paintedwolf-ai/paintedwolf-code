@@ -105,7 +105,7 @@ func detectsRule(d *detect.Detector, ruleID, text string) bool {
 // opens the keyword gate: the gated detector finds every positive example
 // variant that the same rule finds ungated.
 func TestFoldedKeywordOccurrencesStillGateTheirRules(t *testing.T) {
-	_, cfg, _, err := buildMatcherTemplate(Bundled())
+	_, cfg, _, err := buildMatcherTemplate(bundledUnits(t))
 	testutil.FailErr(t, "build bundled config", err)
 	gated := detect.NewDetector(cfg)
 	ungated := detect.NewDetector(ungatedConfig(cfg, func(gconfig.Rule) bool { return true }))

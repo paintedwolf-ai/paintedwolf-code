@@ -18,7 +18,7 @@ const modelConsumerGitHubToken = "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3"
 
 func modelConsumerMatcher(t *testing.T) *secretmatch.Matcher {
 	t.Helper()
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("m", 32)))
 	testutil.FailErr(t, "build fingerprinter", err)

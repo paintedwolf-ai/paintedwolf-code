@@ -28,7 +28,7 @@ func (b *Runtime) LoadMatcher(ctx context.Context, override *secretmatch.Matcher
 		b.InstallEvidence(ctx, b.Matcher, fingerprinter)
 		return b.Matcher, nil
 	}
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	if err != nil {
 		return nil, fmt.Errorf("secret patterns: %w", err)
 	}

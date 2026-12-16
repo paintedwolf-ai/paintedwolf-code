@@ -119,7 +119,7 @@ func TestGuestHTTPScreenerErrorStopsBeforeDispatch(t *testing.T) {
 	receiver := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
 	defer receiver.Close()
 	authority := pyhttpfixture.Authority(t, receiver)
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build secret matcher", err)
 	fp, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("x", 32)))
 	testutil.FailErr(t, "configure secret matcher", err)

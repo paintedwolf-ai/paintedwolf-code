@@ -22,7 +22,7 @@ const modelScreenJWT = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY
 
 func modelScreenMatcher(t *testing.T) *secretmatch.Matcher {
 	t.Helper()
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("m", 32)))
 	testutil.FailErr(t, "build fingerprinter", err)
@@ -847,7 +847,7 @@ func TestRegistryScreenOutboundUsesTheInstalledScreen(t *testing.T) {
 	if _, err := reg.ScreenOutbound(t.Context(), ScreenDestination{ID: "test"}, req); !errors.As(err, &fault) {
 		t.Fatalf("unwired screen = %v, want a screen fault", err)
 	}
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	reg.SetOutboundSecretScreen(NewModelSecretScreen(matcher, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
 		return secretmatch.Resolution{}, errors.New("declined")

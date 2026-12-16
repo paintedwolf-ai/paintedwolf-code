@@ -30,7 +30,7 @@ func TestOpenBreakerKeepsRedactedCallUndispatched(t *testing.T) {
 	fixture.Access.ToolCallID = "history"
 	meta := fixture.Put(t, "test", "fixture-value", secretcap.ScopeChat, secretcap.OriginGenerated)
 	resolution := fixture.Resolve(t, map[string]any{"term": meta.Reference})
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	matcher.SetFingerprinter(fixture.Fingerprinter)
 	runtime.Calls.SetSecretScreen(matcher, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {

@@ -36,7 +36,7 @@ func TestManagedRedirectRetainsValueFreeAdmissionHop(t *testing.T) {
 	authority := pyhttpfixture.Authority(t, a, b)
 	authority.Tool.Identity.ProjectID, authority.Tool.Identity.SessionID = "project", "session"
 	authority.Tool.Identity.ToolCallID = "managed-redirect"
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	matcher.SetFingerprinter(f.Fingerprinter)
 	authority.Deps.SecretMatcher = matcher

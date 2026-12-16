@@ -39,7 +39,7 @@ func TestCurlProtectedLocationFacts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			f := testsecret.New(t, h.tc.Identity.ProjectID, h.tc.Identity.SessionID, h.tc.Identity.SessionID)
-			matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+			matcher, err := secretmatch.BuildMatcher()
 			testutil.FailErr(t, "build matcher", err)
 			matcher.SetFingerprinter(f.Fingerprinter)
 			h.owners.HTTP.SecretMatcher = matcher

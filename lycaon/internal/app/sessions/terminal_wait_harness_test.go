@@ -155,7 +155,7 @@ func newTerminalWaitHarness(t *testing.T) *terminalWaitHarness {
 	h.bg = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
 		Complete: func(_ context.Context, c bgprocess.Completion) { completions <- c },
 	})
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	h.bg.Output.SetCaptureProjector(captureprojection.New(matcher, nil))
 	t.Cleanup(func() { _ = h.bg.Lifecycle.Close(context.Background()) })

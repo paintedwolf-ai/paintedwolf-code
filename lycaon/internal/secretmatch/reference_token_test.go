@@ -18,7 +18,7 @@ const (
 // A secret_generate result and a command's env name the vendor next to the
 // token, which carries both "secret:" and a UUID.
 func TestDetectorsNeverMatchReferenceTokens(t *testing.T) {
-	matcher, err := BuildMatcher(Bundled())
+	matcher, err := BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	if hits := matcher.Screen("keycloak client secret: " + keycloakClientSecret); !hasRule(hits, "kingfisher.keycloak.2") {
 		t.Fatalf("control: the Keycloak rule did not match a bare client secret: %#v", hits)
@@ -42,7 +42,7 @@ func TestDetectorsNeverMatchReferenceTokens(t *testing.T) {
 // A rule keyed on a password field must not skip over a masked token and
 // capture the key that follows it.
 func TestMaskedTokenIsNotSkippedToTheNextField(t *testing.T) {
-	matcher, err := BuildMatcher(Bundled())
+	matcher, err := BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	text := `{"POSTGRES_PASSWORD":"` + ReferenceToken(tokenTestID) + `","SESSION_SECRET_ROTATION_WINDOW":"86400"}` +
 		"\npassword = " + ReferenceToken(tokenTestOtherID) + " session_cookie_signing_name"
@@ -53,7 +53,7 @@ func TestMaskedTokenIsNotSkippedToTheNextField(t *testing.T) {
 
 // Masking a token must not hide a real value beside it.
 func TestTokenMaskKeepsNeighboringFindings(t *testing.T) {
-	matcher, err := BuildMatcher(Bundled())
+	matcher, err := BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	text := "reference " + ReferenceToken(tokenTestID) + "\nkeycloak client secret: " + keycloakClientSecret
 	hits := matcher.Screen(text)

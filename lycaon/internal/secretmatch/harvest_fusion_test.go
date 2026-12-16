@@ -17,7 +17,7 @@ func harvestMatcher(t *testing.T, values ...HarvestedValue) *Matcher {
 // matcherWithHarvest keeps each value's own evidence identity.
 func matcherWithHarvest(t *testing.T, values ...HarvestedValue) *Matcher {
 	t.Helper()
-	m, err := BuildMatcher(Bundled())
+	m, err := BuildMatcher()
 	if err != nil {
 		t.Fatalf("BuildMatcher: %v", err)
 	}

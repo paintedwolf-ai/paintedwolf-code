@@ -71,7 +71,7 @@ func NewSecretSpanFixture(t *testing.T) SecretSpanFixture {
 	t.Helper()
 	hub := events.NewMemoryHub()
 	database := testdbfixture.Open(t, "editor.db")
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x5a}, 32))
 	testutil.FailErr(t, "fingerprinter", err)

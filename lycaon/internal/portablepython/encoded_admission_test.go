@@ -21,7 +21,7 @@ func TestEncodedPathInStoredAdmission(t *testing.T) {
 	defer resolved.Finish(t.Context())
 	echo := &secretcap.EchoScreen{}
 	echo.Add(resolved)
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	host, err := pythonevidence.NewHostSecretScreener(matcher)
 	testutil.FailErr(t, "build durable screen", err)

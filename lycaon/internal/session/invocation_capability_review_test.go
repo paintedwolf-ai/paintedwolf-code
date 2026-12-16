@@ -368,7 +368,7 @@ func TestInvocationCapabilityOnceKeepsSecretReviewStable(t *testing.T) {
 		Purpose: "local service", Value: "capability-review-fixture-password",
 	})
 	testutil.FailErr(t, "create protected fixture value", err)
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build fixture secret matcher", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("h", 32)))
 	testutil.FailErr(t, "build fixture fingerprinter", err)

@@ -217,7 +217,7 @@ func guardrailsExecutor(t *testing.T) (*Executor, *guardrailsHITL, *[]string) {
 		events = append(events, "run")
 		return "ok", nil
 	}))
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	mgr := &guardrailsHITL{events: &events}
 	exec := NewExecutor(nil, reg, "implement")

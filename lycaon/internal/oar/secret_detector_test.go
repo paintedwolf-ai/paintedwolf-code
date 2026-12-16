@@ -12,7 +12,7 @@ import (
 )
 
 func TestSecretDetectorFindings(t *testing.T) {
-	m, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	m, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher", err)
 	d := oar.SecretMatchDetector{Matcher: m}
 	gc := oar.NewGuardContext()

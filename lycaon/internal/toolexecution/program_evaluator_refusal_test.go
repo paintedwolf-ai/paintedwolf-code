@@ -20,7 +20,7 @@ import (
 
 func evaluatorScreen(t *testing.T, memory *toolcontract.ProgramMemory) ProgramDiagnosticScreen {
 	t.Helper()
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build screen", err)
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
 		return []secretmatch.HarvestedValue{{Name: "token", Secret: "fixture-evaluator-protected-value", RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle, Source: secretmatch.SourceRememberedMatch, NonDisclosable: true}}

@@ -41,7 +41,7 @@ func TestCredentialFileScreensCommandOutputWithoutRead(t *testing.T) {
 	if !strings.Contains(output, value) {
 		t.Fatalf("command did not deliver fixture value: %s", output)
 	}
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	matcher.SetFingerprinter(files.fp)
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {

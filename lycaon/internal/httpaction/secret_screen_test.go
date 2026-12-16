@@ -25,7 +25,7 @@ const braveRuleID = "brave-search-api-key"
 
 func testSecretMatcher(t *testing.T) *secretmatch.Matcher {
 	t.Helper()
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "BuildMatcher secret-patterns", err)
 	fingerprinter, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("h", 32)))
 	testutil.FailErr(t, "build fingerprinter", err)

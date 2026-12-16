@@ -29,7 +29,7 @@ func TestSecretIgnoreReviewNeverPersistsValueOrInstallsGrant(t *testing.T) {
 	const value = "AKIAQYJK5TXV4NZR7SGB"
 	fp, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{7}, 32))
 	testutil.FailErr(t, "fingerprinter", err)
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "matcher", err)
 	matcher.SetFingerprinter(fp)
 	service := &projectignore.SecretService{Roots: func(context.Context, string) ([]projectignore.Root, error) {

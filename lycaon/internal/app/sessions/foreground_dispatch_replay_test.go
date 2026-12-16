@@ -282,7 +282,7 @@ func holdReplayCredentialRotation(t *testing.T, files *credentialFiles, root, ro
 
 func replayProvider(t *testing.T, files *credentialFiles, admission chan<- struct{}, withhold *atomic.Bool) (modelcall.Provider, <-chan modelcall.CompletionRequest) {
 	t.Helper()
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "create credential matcher", err)
 	matcher.SetFingerprinter(files.fp)
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {

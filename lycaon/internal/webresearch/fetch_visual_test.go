@@ -186,7 +186,7 @@ func TestFetchURLImageSecretScreeningWithheld(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 
 	tempDir := t.TempDir()

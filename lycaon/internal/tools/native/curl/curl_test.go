@@ -968,7 +968,7 @@ func TestCurlCookieJarSelectedSecretAuthorityAndRedirectDenial(t *testing.T) {
 	})
 
 	h := newHarness(t)
-	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	matcher, err := secretmatch.BuildMatcher()
 	testutil.FailErr(t, "build matcher", err)
 	fp, err := secretmatch.NewFingerprinter([]byte(strings.Repeat("c", 32)))
 	testutil.FailErr(t, "build fingerprinter", err)
