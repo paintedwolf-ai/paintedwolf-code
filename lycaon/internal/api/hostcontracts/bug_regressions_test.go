@@ -238,6 +238,7 @@ func TestCreateProviderRejectsInvalidBaseURL(t *testing.T) {
 func TestWorkersEmptyListReturnsArrayNotNull(t *testing.T) {
 	srv := contractfixture.NewWorkersServer(t)
 	projectDir := t.TempDir()
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	opened := contractfixture.CreateProjectForTest(t, srv, projectDir)
 
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/workers?project_id="+opened.ID+"&session_id=sess-empty", nil)
@@ -258,6 +259,7 @@ func TestWorkersEmptyListReturnsArrayNotNull(t *testing.T) {
 func TestListWorkersFiltersBySessionID(t *testing.T) {
 	srv := contractfixture.NewWorkersServer(t)
 	projectDir := t.TempDir()
+	contractfixture.StopBackgroundOnCleanup(t, srv)
 	opened := contractfixture.CreateProjectForTest(t, srv, projectDir)
 
 	ctx := context.Background()
