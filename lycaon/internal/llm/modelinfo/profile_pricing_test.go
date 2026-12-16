@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/pricing"
 )
@@ -19,7 +21,7 @@ func TestProfileRulesAndRatesFollowDeclaredSegments(t *testing.T) {
 	for _, name := range catalog.Names() {
 		kind, _ := catalog.Lookup(name)
 		ns := kind.ModelIDNamespace
-		if ns != providerkind.ModelIDNamespaceBedrockProfile {
+		if !ns.IsBedrockProfile() {
 			continue
 		}
 		for _, vendor := range kind.ProfileVendorPrefixes {
@@ -51,5 +53,42 @@ func TestProfileRulesAndRatesFollowDeclaredSegments(t *testing.T) {
 	}
 	if priced == 0 || resolutionOnly == 0 {
 		t.Fatalf("profile boundaries: %d priced, %d resolution only", priced, resolutionOnly)
+	}
+}
+
+func TestProfileNamespacePinnedAcrossCatalogGenerations(t *testing.T) {
+	const profile = "bedrock_profile"
+	generations := map[string][]*CatalogSnapshot{}
+	for _, vendor := range []string{"first", "second"} {
+		configtest.Overlay(t, map[config.Rel]string{config.ProviderKinds: `kinds:
+  custom:
+    protocol: bedrock_converse
+    picker_group: cloud
+    model_id_namespace: bedrock_profile
+    rate_id_prefixes: [priced.]
+    profile_vendor_prefixes: [` + vendor + `.]
+`})
+		ns, ok := providerkind.ParseModelIDNamespace(profile)
+		if !ok {
+			t.Fatal("explicit override unavailable")
+		}
+		rules := []ThinkingRule{{Models: []string{"family.1"}}}
+		for _, namespaces := range [][]providerkind.ModelIDNamespace{nil, {ns}} {
+			generations[vendor] = append(generations[vendor], NewCatalogSnapshot(namespaces, rules, nil))
+		}
+	}
+	configtest.Overlay(t, map[config.Rel]string{config.ProviderKinds: "kinds: {}"})
+	if _, ok := providerkind.ParseModelIDNamespace(profile); ok {
+		t.Fatal("bound a new profile to an invalid catalog")
+	}
+	for owner, snapshots := range generations {
+		for _, snapshot := range snapshots {
+			for vendor := range generations {
+				id := "priced." + vendor + ".family.1"
+				if _, ok := snapshot.MatchThinkingRule(id); ok != (owner == vendor) {
+					t.Fatalf("snapshot %s: lookup %q matched %v", owner, id, ok)
+				}
+			}
+		}
 	}
 }

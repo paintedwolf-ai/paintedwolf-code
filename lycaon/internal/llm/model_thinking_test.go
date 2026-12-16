@@ -202,6 +202,12 @@ func TestResolveModelThinkingExactAndLongestPrefixWins(t *testing.T) {
 }
 
 func wrapWithNamespace(ns providerkind.ModelIDNamespace, id string) string {
+	if ns.IsBedrockProfile() {
+		if strings.HasPrefix(id, "anthropic.") || strings.HasPrefix(id, "amazon.") {
+			return "us." + id
+		}
+		return "us.anthropic." + id
+	}
 	switch ns {
 	case providerkind.ModelIDNamespaceFireworksAccount:
 		return "accounts/fireworks/models/" + id
@@ -209,11 +215,6 @@ func wrapWithNamespace(ns providerkind.ModelIDNamespace, id string) string {
 		return "@cf/vendor/" + id
 	case providerkind.ModelIDNamespaceVendorSlash:
 		return "vendor/" + id
-	case providerkind.ModelIDNamespaceBedrockProfile:
-		if strings.HasPrefix(id, "anthropic.") || strings.HasPrefix(id, "amazon.") {
-			return "us." + id
-		}
-		return "us.anthropic." + id
 	default:
 		return id
 	}
@@ -598,7 +599,7 @@ func TestAuthoritativeModelIDNamespaceAcrossKindsAndWindowPrecedence(t *testing.
 
 	// 1. Every shipped provider template inherits its kind's namespace without duplicating it in providers.yaml.
 	for _, p := range cfg.Providers {
-		if p.ModelIDNamespaceSet {
+		if p.ModelIDNamespaceOverride != "" {
 			t.Fatalf("shipped provider %q duplicated model_id_namespace in providers.yaml", p.ID)
 		}
 		kindSpec, ok := kinds.Lookup(providerEntryKind(p))

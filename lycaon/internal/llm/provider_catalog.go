@@ -61,9 +61,6 @@ type CatalogEntry struct {
 	RejectionReasonsOverride bool
 	// PromptCache is the provider kind's prompt-cache policy.
 	PromptCache providerprofile.PromptCachePolicy
-	// ModelIDNamespaceOverride reports whether this entry explicitly declared
-	// model_id_namespace (including explicit "none") instead of inheriting its kind.
-	ModelIDNamespaceOverride bool
 	// ToolCallRejections is the provider kind's parser rejection policy.
 	ToolCallRejections providerprofile.ToolCallRejectionPolicy
 }
@@ -200,7 +197,7 @@ func (c *ProviderCatalog) Reload() error {
 		if _, ok := kinds.Lookup(providerEntryKind(p)); !ok {
 			return fmt.Errorf("provider kind catalog: %q: %w", p.ID, &UndeclaredKindError{Kind: providerEntryKind(p)})
 		}
-		if p.ModelIDNamespaceSet {
+		if p.ModelIDNamespaceOverride != "" {
 			return fmt.Errorf("provider kind catalog: %q: model_id_namespace belongs to provider-kinds.yaml", p.ID)
 		}
 		if !p.EndpointStyle.Validate() {
@@ -431,12 +428,10 @@ func resolveLocalEntry(p ProviderEntry, shipByKind map[string]ProviderEntry) (Ca
 			return CatalogEntry{}, fmt.Errorf("local providers: %q: %w", p.ID, err)
 		}
 	}
-	if p.ModelIDNamespaceSet {
-		entry.ModelIDNamespaceOverride = true
-		entry.PromptCache.ModelIDNamespace = p.ModelIDNamespace
-	} else {
-		entry.PromptCache.ModelIDNamespace = kindSpec.ModelIDNamespace
+	if err := p.resolveNamespace(kindSpec); err != nil {
+		return CatalogEntry{}, err
 	}
+	entry.PromptCache.ModelIDNamespace = p.ModelIDNamespace
 	return entry, nil
 }
 
@@ -714,6 +709,10 @@ func (c *ProviderCatalog) Put(entry ProviderEntry) error {
 			existingIndex = i
 			break
 		}
+	}
+	kindSpec, _ := providerkind.Lookup(providerEntryKind(entry))
+	if err := entry.resolveNamespace(kindSpec); err != nil {
+		return err
 	}
 	if err := entry.validateThinkingControls(); err != nil {
 		return fmt.Errorf("provider %q: %w", entry.ID, err)

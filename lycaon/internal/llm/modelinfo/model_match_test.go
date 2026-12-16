@@ -18,6 +18,10 @@ func TestParseAndStripModelIDNamespace(t *testing.T) {
 		t.Fatal("providerkind.ParseModelIDNamespace accepted unknown namespace")
 	}
 
+	profile, ok := providerkind.ParseModelIDNamespace("bedrock_profile")
+	if !ok {
+		t.Fatal("missing profile namespace")
+	}
 	cases := []struct {
 		ns    providerkind.ModelIDNamespace
 		input string
@@ -36,10 +40,10 @@ func TestParseAndStripModelIDNamespace(t *testing.T) {
 		{providerkind.ModelIDNamespaceVendorSlash, "@cf/openai/gpt-oss-120b", nil},
 		{providerkind.ModelIDNamespaceVendorSlash, "accounts/fireworks/models/kimi-k2p6", nil},
 		{providerkind.ModelIDNamespaceVendorSlash, "claude-sonnet-4-6", nil},
-		{providerkind.ModelIDNamespaceBedrockProfile, "us.anthropic.claude-sonnet-4-5-20250929-v1:0", []string{"anthropic.claude-sonnet-4-5-20250929-v1:0", "claude-sonnet-4-5-20250929-v1:0"}},
-		{providerkind.ModelIDNamespaceBedrockProfile, "anthropic.claude-3-5-sonnet-20241022-v2:0", []string{"claude-3-5-sonnet-20241022-v2:0"}},
-		{providerkind.ModelIDNamespaceBedrockProfile, "gpt-5.6-sol", nil},
-		{providerkind.ModelIDNamespaceBedrockProfile, "   ", nil},
+		{profile, "us.anthropic.claude-sonnet-4-5-20250929-v1:0", []string{"anthropic.claude-sonnet-4-5-20250929-v1:0", "claude-sonnet-4-5-20250929-v1:0"}},
+		{profile, "anthropic.claude-3-5-sonnet-20241022-v2:0", []string{"claude-3-5-sonnet-20241022-v2:0"}},
+		{profile, "gpt-5.6-sol", nil},
+		{profile, "   ", nil},
 	}
 	for _, tc := range cases {
 		got := tc.ns.StripModelID(tc.input)
@@ -55,7 +59,7 @@ func TestParseAndStripModelIDNamespace(t *testing.T) {
 	if !slices.Equal(gotActive, []providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceVendorSlash}) {
 		t.Fatalf("ActiveModelIDNamespaces = %v, want [vendor_slash]", gotActive)
 	}
-	gotActive[0] = providerkind.ModelIDNamespaceBedrockProfile
+	gotActive[0] = profile
 	if after := ActiveModelIDNamespaces(); !slices.Equal(after, []providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceVendorSlash}) {
 		t.Fatalf("ActiveModelIDNamespaces mutated backing slice = %v", after)
 	}
@@ -64,8 +68,12 @@ func TestParseAndStripModelIDNamespace(t *testing.T) {
 	if got := ActiveModelIDNamespaces(); !slices.Equal(got, wantDeclared) {
 		t.Fatalf("ActiveModelIDNamespaces after reset = %v, want %v", got, wantDeclared)
 	}
+	if len(wantDeclared) == 0 {
+		t.Fatal("no declared namespaces")
+	}
+	first := wantDeclared[0]
 	wantDeclared[0] = providerkind.ModelIDNamespaceNone
-	if got := DeclaredModelIDNamespaces(); got[0] != providerkind.ModelIDNamespaceFireworksAccount {
+	if got := DeclaredModelIDNamespaces(); got[0] != first {
 		t.Fatalf("DeclaredModelIDNamespaces mutated backing slice = %v", got)
 	}
 }

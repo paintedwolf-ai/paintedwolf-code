@@ -13,27 +13,25 @@ import (
 // DeclaredModelIDNamespaces returns the non-empty namespace forms supported
 // by the provider kind catalog.
 func DeclaredModelIDNamespaces() []providerkind.ModelIDNamespace {
-	return []providerkind.ModelIDNamespace{
-		providerkind.ModelIDNamespaceFireworksAccount,
-		providerkind.ModelIDNamespaceCloudflareScoped,
-		providerkind.ModelIDNamespaceVendorSlash,
-		providerkind.ModelIDNamespaceBedrockProfile,
+	catalog, err := providerkind.Load()
+	if err != nil {
+		return nil
 	}
+	return catalog.ModelIDNamespaces()
 }
 
 // CatalogSnapshot is one validated, immutable generation of model lookup tables
 // (namespaces, thinking rules, and cutoff rules) published atomically together
 // so correlated reads never observe mixed generations.
 type CatalogSnapshot struct {
-	namespacesExplicit bool
-	namespaces         []providerkind.ModelIDNamespace
-	thinking           []ThinkingRule
-	cutoffs            []CutoffRule
+	namespaces []providerkind.ModelIDNamespace
+	thinking   []ThinkingRule
+	cutoffs    []CutoffRule
 }
 
 // ActiveNamespaces returns a defensive copy of this snapshot's active namespaces.
 func (s *CatalogSnapshot) ActiveNamespaces() []providerkind.ModelIDNamespace {
-	if s != nil && s.namespacesExplicit {
+	if s != nil {
 		return slices.Clone(s.namespaces)
 	}
 	return DeclaredModelIDNamespaces()
@@ -75,18 +73,18 @@ var (
 	activeCatalog  atomic.Pointer[CatalogSnapshot]
 )
 
-func cloneNamespaces(namespaces []providerkind.ModelIDNamespace) (explicit bool, unique []providerkind.ModelIDNamespace) {
+func cloneNamespaces(namespaces []providerkind.ModelIDNamespace) []providerkind.ModelIDNamespace {
 	if namespaces == nil {
-		return false, nil
+		return DeclaredModelIDNamespaces()
 	}
-	unique = make([]providerkind.ModelIDNamespace, 0, len(namespaces))
+	unique := make([]providerkind.ModelIDNamespace, 0, len(namespaces))
 	for _, ns := range namespaces {
 		if ns == providerkind.ModelIDNamespaceNone || slices.Contains(unique, ns) {
 			continue
 		}
 		unique = append(unique, ns)
 	}
-	return true, unique
+	return unique
 }
 
 func cloneThinkingRules(rules []ThinkingRule) []ThinkingRule {
@@ -109,12 +107,10 @@ func NewCatalogSnapshot(
 	thinking []ThinkingRule,
 	cutoffs []CutoffRule,
 ) *CatalogSnapshot {
-	explicit, unique := cloneNamespaces(namespaces)
 	return &CatalogSnapshot{
-		namespacesExplicit: explicit,
-		namespaces:         unique,
-		thinking:           cloneThinkingRules(thinking),
-		cutoffs:            cloneCutoffRules(cutoffs),
+		namespaces: cloneNamespaces(namespaces),
+		thinking:   cloneThinkingRules(thinking),
+		cutoffs:    cloneCutoffRules(cutoffs),
 	}
 }
 

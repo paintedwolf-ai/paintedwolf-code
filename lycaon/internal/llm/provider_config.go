@@ -84,12 +84,9 @@ type ProviderEntry struct {
 	ToolCallRejectionProfile string `yaml:"tool_call_rejection_profile,omitempty"`
 	// ToolCallRejections is the resolved policy. It is never serialized.
 	ToolCallRejections providerprofile.ToolCallRejectionPolicy `yaml:"-"`
-	// ModelIDNamespace declares the provider's model ID prefix form, stripped
-	// before model rule lookup. Shipped kinds declare this in provider-kinds.yaml.
-	ModelIDNamespace providerkind.ModelIDNamespace `yaml:"model_id_namespace,omitempty"`
-	// ModelIDNamespaceSet reports whether YAML explicitly specified model_id_namespace
-	// (including explicit "none"). It is never serialized.
-	ModelIDNamespaceSet bool `yaml:"-"`
+	// An omitted override inherits the kind. "none" explicitly disables stripping.
+	ModelIDNamespaceOverride string                        `yaml:"model_id_namespace,omitempty"`
+	ModelIDNamespace         providerkind.ModelIDNamespace `yaml:"-"`
 }
 
 // RequiresKey resolves the instance authentication mode.
@@ -188,6 +185,20 @@ func (p ProviderEntry) validateThinkingControls() error {
 	return fmt.Errorf("unsupported adaptive_orchestration_effort %q for provider kind %q", p.AdaptiveOrchestrationEffort, providerEntryKind(p))
 }
 
+func (p *ProviderEntry) resolveNamespace(kind providerkind.Kind) error {
+	p.ModelIDNamespaceOverride = strings.TrimSpace(p.ModelIDNamespaceOverride)
+	if p.ModelIDNamespaceOverride == "" {
+		p.ModelIDNamespace = kind.ModelIDNamespace
+		return nil
+	}
+	ns, ok := providerkind.ParseModelIDNamespace(p.ModelIDNamespaceOverride)
+	if !ok {
+		return fmt.Errorf("provider %q: unknown model_id_namespace %q", p.ID, p.ModelIDNamespaceOverride)
+	}
+	p.ModelIDNamespace = ns
+	return nil
+}
+
 func decodeProviderConfig(data []byte) (ProviderConfig, error) {
 	var cfg ProviderConfig
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
@@ -197,16 +208,9 @@ func decodeProviderConfig(data []byte) (ProviderConfig, error) {
 	}
 	for i := range cfg.Providers {
 		provider := &cfg.Providers[i]
-		rawNS := strings.TrimSpace(string(provider.ModelIDNamespace))
-		ns, ok := providerkind.ParseModelIDNamespace(rawNS)
-		if !ok {
-			return ProviderConfig{}, fmt.Errorf("provider %q: unknown model_id_namespace %q", provider.ID, provider.ModelIDNamespace)
-		}
-		if rawNS != "" {
-			provider.ModelIDNamespace = ns
-			provider.ModelIDNamespaceSet = true
-		} else if kind, ok := providerkind.Lookup(providerEntryKind(*provider)); ok {
-			provider.ModelIDNamespace = kind.ModelIDNamespace
+		kind, _ := providerkind.Lookup(providerEntryKind(*provider))
+		if err := provider.resolveNamespace(kind); err != nil {
+			return ProviderConfig{}, err
 		}
 		if err := provider.validateThinkingControls(); err != nil {
 			return ProviderConfig{}, fmt.Errorf("provider %q: %w", provider.ID, err)

@@ -191,7 +191,7 @@ func TestFeedIDRemovesOnlyTheFirstDeclaredPrefix(t *testing.T) {
 func TestProfileCatalogOwnsSegmentGrammar(t *testing.T) {
 	var owners int
 	for name, k := range shippedRecords(t) {
-		if k.ModelIDNamespace != ModelIDNamespaceBedrockProfile {
+		if !k.ModelIDNamespace.IsBedrockProfile() {
 			continue
 		}
 		owners++
@@ -218,7 +218,8 @@ func TestProfileCatalogOwnsSegmentGrammar(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := c.profile.strip("region.publisher.family.1"); !slices.Equal(got, []string{"publisher.family.1", "family.1"}) {
+		alternate, _ := c.Lookup(name)
+		if got := alternate.ModelIDNamespace.StripModelID("region.publisher.family.1"); !slices.Equal(got, []string{"publisher.family.1", "family.1"}) {
 			t.Errorf("custom profile forms %v", got)
 		}
 		if _, err := Parse(map[string]Kind{name: k, name + "-other": k}); err == nil {
