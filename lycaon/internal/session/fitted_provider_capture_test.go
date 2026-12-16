@@ -38,20 +38,20 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-const dc06SessionHardContextTokens = 200000
+const fittedSessionHardContextTokens = 200000
 
-type dc06ScriptedClient struct {
+type fittedScriptedClient struct {
 	mu    sync.Mutex
 	steps []modelcall.StreamChunk
 	idx   int
 	reqs  []modelcall.CompletionRequest
 }
 
-func (c *dc06ScriptedClient) Complete(_ context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
+func (c *fittedScriptedClient) Complete(_ context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	return &modelcall.Completion{Content: "Done."}, nil
 }
 
-func (c *dc06ScriptedClient) Stream(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+func (c *fittedScriptedClient) Stream(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	c.mu.Lock()
 	c.reqs = append(c.reqs, req)
 	var step modelcall.StreamChunk
@@ -69,51 +69,51 @@ func (c *dc06ScriptedClient) Stream(_ context.Context, req modelcall.CompletionR
 	return ch, nil
 }
 
-func (c *dc06ScriptedClient) reqCount() int {
+func (c *fittedScriptedClient) reqCount() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return len(c.reqs)
 }
 
-func (c *dc06ScriptedClient) reqAt(i int) modelcall.CompletionRequest {
+func (c *fittedScriptedClient) reqAt(i int) modelcall.CompletionRequest {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.reqs[i]
 }
 
-func (c *dc06ScriptedClient) lastReq() modelcall.CompletionRequest {
+func (c *fittedScriptedClient) lastReq() modelcall.CompletionRequest {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.reqs[len(c.reqs)-1]
 }
 
-type dc06SessionHarness struct {
+type fittedSessionHarness struct {
 	mgr   *session.Host
 	store *store.Repositories
 	prog  progress.Store
 	sess  *wire.Session
-	llm   *dc06ScriptedClient
+	llm   *fittedScriptedClient
 }
 
-type dc06Summarizer struct{}
+type fittedSummarizer struct{}
 
-func (dc06Summarizer) Summarize(_ context.Context, _, _ string, _ int) (string, error) {
+func (fittedSummarizer) Summarize(_ context.Context, _, _ string, _ int) (string, error) {
 	return "Compacted prior exploration turns.", nil
 }
 
-type dc06SessionBoard struct {
+type fittedSessionBoard struct {
 	seq atomic.Int64
 }
 
-func (b *dc06SessionBoard) BuildBoardSnapshot(context.Context, string, string, string, wire.BoardDetailLevel, []projectroot.RootRef) (*wire.BoardSnapshot, error) {
+func (b *fittedSessionBoard) BuildBoardSnapshot(context.Context, string, string, string, wire.BoardDetailLevel, []projectroot.RootRef) (*wire.BoardSnapshot, error) {
 	n := b.seq.Add(1)
 	return &wire.BoardSnapshot{
 		Host:            &wire.BoardHostSlice{OS: fmt.Sprintf("linux-%d", n)},
-		PackContentHash: fmt.Sprintf("dc06-board-%d", n),
+		PackContentHash: fmt.Sprintf("fitted-board-%d", n),
 	}, nil
 }
 
-func (*dc06SessionBoard) FormatBoardInject(wire.BoardSnapshot, bool, time.Time) (string, bool) {
+func (*fittedSessionBoard) FormatBoardInject(wire.BoardSnapshot, bool, time.Time) (string, bool) {
 	return "Pack board: active coordinator items.", true
 }
 
@@ -123,12 +123,12 @@ type emptyToolsRegistry struct {
 
 func (emptyToolsRegistry) List() []tools.ToolMeta { return nil }
 
-type dc06CycleLedger struct {
+type fittedCycleLedger struct {
 	tasks   []wire.WorkerTask
 	pending []wire.WorkerTask
 }
 
-func (l *dc06CycleLedger) ListBySession(_ context.Context, projectID, sessionID string, statuses ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
+func (l *fittedCycleLedger) ListBySession(_ context.Context, projectID, sessionID string, statuses ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
 	var out []wire.WorkerTask
 	for _, tk := range l.tasks {
 		if projectID != "" && tk.ProjectID != projectID {
@@ -145,11 +145,11 @@ func (l *dc06CycleLedger) ListBySession(_ context.Context, projectID, sessionID 
 	return out, nil
 }
 
-func (l *dc06CycleLedger) ListPendingOutcomes(_ context.Context) ([]wire.WorkerTask, error) {
+func (l *fittedCycleLedger) ListPendingOutcomes(_ context.Context) ([]wire.WorkerTask, error) {
 	return append([]wire.WorkerTask(nil), l.pending...), nil
 }
 
-func (l *dc06CycleLedger) Get(id string) (*wire.WorkerTask, bool) {
+func (l *fittedCycleLedger) Get(id string) (*wire.WorkerTask, bool) {
 	for i := range l.tasks {
 		if l.tasks[i].ID == id {
 			cp := l.tasks[i]
@@ -159,9 +159,9 @@ func (l *dc06CycleLedger) Get(id string) (*wire.WorkerTask, bool) {
 	return nil, false
 }
 
-var _ workeroutcomes.CycleLedger = (*dc06CycleLedger)(nil)
+var _ workeroutcomes.CycleLedger = (*fittedCycleLedger)(nil)
 
-func dc06ExecutionReceipt(batch, call, tool, digest, verdict, revision, root string, args map[string]any) wire.Message {
+func fittedExecutionReceipt(batch, call, tool, digest, verdict, revision, root string, args map[string]any) wire.Message {
 	receipt := &wire.InvocationReceipt{
 		ID:               "receipt-" + call,
 		Tool:             tool,
@@ -204,12 +204,12 @@ func findMessageContaining(req modelcall.CompletionRequest, needle string) strin
 	return ""
 }
 
-func newDC06SessionHarness(t *testing.T, limits settings.SessionLimits, steps []modelcall.StreamChunk, withTools bool) dc06SessionHarness {
+func newFittedSessionHarness(t *testing.T, limits settings.SessionLimits, steps []modelcall.StreamChunk, withTools bool) fittedSessionHarness {
 	t.Helper()
-	sqlDB := testdbfixture.Open(t, "dc06-fitted.db")
+	sqlDB := testdbfixture.Open(t, "session-fitted.db")
 	st := store.NewSQL(sqlDB)
 	prog := progress.NewSQLStore(sqlDB, st)
-	client := &dc06ScriptedClient{steps: steps}
+	client := &fittedScriptedClient{steps: steps}
 
 	var reg tools.ToolRegistry
 	var rtMeta func(*session.Host)
@@ -241,20 +241,20 @@ func newDC06SessionHarness(t *testing.T, limits settings.SessionLimits, steps []
 	mgr.SetProgressStore(prog)
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
-	cfg.HardCeilingTokens = dc06SessionHardContextTokens
+	cfg.HardCeilingTokens = fittedSessionHardContextTokens
 	cfg.TargetTokens = 100
 	cfg.ChunkTokenThreshold = 50
 	cfg.ChunkStrategyDefault = "truncate"
 	cfg.ChunkMinSavingsTokens = 100
 	cfg.ChunkTargetTokens = 30
-	mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, dc06Summarizer{}))
+	mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, fittedSummarizer{}))
 
 	agents := orchestration.NewMemoryAgentRegistry()
 	testutil.FailErr(t, "LoadRequiredAgentRegistry", orchestration.LoadRequiredAgentRegistry(context.Background(), agents))
 	mgr.Profiles.SetAgentRegistry(agents)
 	testutil.FailErr(t, "InstallAnchorRegistry", mgr.Coordinator.Guidance.InstallAnchorRegistry())
 	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
-	board := &dc06SessionBoard{}
+	board := &fittedSessionBoard{}
 	mgr.Coordinator.Runtime.SetBoardInject(board, board, nil)
 	mgr.Coordinator.Runtime.Board().SetInjectRenderer(nil)
 
@@ -275,10 +275,10 @@ func newDC06SessionHarness(t *testing.T, limits settings.SessionLimits, steps []
 	testutil.FailErr(t, "SetAgentType", mgr.Chats.SetAgentType(t.Context(), sess.ID, orchestration.ProfileCoordinator))
 	sess.AgentType = orchestration.ProfileCoordinator
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run-"+sess.ID, sess.ID, testdbseed.DefaultProjectID)
-	return dc06SessionHarness{mgr: mgr, store: st, prog: prog, sess: sess, llm: client}
+	return fittedSessionHarness{mgr: mgr, store: st, prog: prog, sess: sess, llm: client}
 }
 
-type dc06FittedMetrics struct {
+type fittedMetrics struct {
 	toolUse          modelcall.ToolUse
 	toolNames        []string
 	proseBytes       int
@@ -299,10 +299,10 @@ type dc06FittedMetrics struct {
 	blocks           []string
 }
 
-func inspectDC06Fitted(t *testing.T, branch string, req modelcall.CompletionRequest) dc06FittedMetrics {
+func inspectFittedRequest(t *testing.T, branch string, req modelcall.CompletionRequest) fittedMetrics {
 	t.Helper()
 	var bps []providerwire.PromptCacheBreakpoint
-	m := dc06FittedMetrics{
+	m := fittedMetrics{
 		toolUse:     req.ToolUse,
 		standingIdx: -1,
 		historyIdx:  -1,
@@ -357,7 +357,7 @@ func inspectDC06Fitted(t *testing.T, branch string, req modelcall.CompletionRequ
 			m.evidenceBytes += len(msg.Content)
 		}
 	}
-	sysBlocks, wireMsgs := anthropic.ProjectMessages(req.Messages, bps, false, "sess-dc06", "anthropic", "claude-sonnet-4-5")
+	sysBlocks, wireMsgs := anthropic.ProjectMessages(req.Messages, bps, false, "sess-fitted", "anthropic", "claude-sonnet-4-5")
 	wireTools := anthropic.ProjectTools(req.Tools)
 	schemaJSON, err := json.Marshal(wireTools)
 	testutil.FailErr(t, "marshal wire tools", err)
@@ -370,12 +370,12 @@ func inspectDC06Fitted(t *testing.T, branch string, req modelcall.CompletionRequ
 		m.toolNames = append(m.toolNames, tm.Name)
 	}
 	m.estTokens = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(req.Messages)) + len(schemaJSON)/4
-	m.availTokens = dc06SessionHardContextTokens - m.estTokens
+	m.availTokens = fittedSessionHardContextTokens - m.estTokens
 
-	t.Logf("DC06_SESSION_FITTED branch=%s tool_use=%v tools=%d tool_names=%v prose=%d guidance=%d evidence=%d schema=%d total_wire=%d est_tokens=%d avail_tokens=%d standing_idx=%d history_idx=%d cue_idx=%d board_idx=%d cue=%q live_sys=%d hist_none=%d msgs=%d",
+	t.Logf("SESSION_FITTED branch=%s tool_use=%v tools=%d tool_names=%v prose=%d guidance=%d evidence=%d schema=%d total_wire=%d est_tokens=%d avail_tokens=%d standing_idx=%d history_idx=%d cue_idx=%d board_idx=%d cue=%q live_sys=%d hist_none=%d msgs=%d",
 		branch, m.toolUse, len(req.Tools), m.toolNames, m.proseBytes, m.guidanceBytes, m.evidenceBytes, m.schemaBytes, m.totalWire, m.estTokens, m.availTokens, m.standingIdx, m.historyIdx, m.cueIdx, m.boardIdx, m.cueCode, m.liveSysParts, m.histNoneParts, len(req.Messages))
 	if branch == "real_compaction" {
-		t.Logf("DC06_COMPACTION_BLOCKS %s", strings.Join(m.blocks, " | "))
+		t.Logf("COMPACTION_BLOCKS %s", strings.Join(m.blocks, " | "))
 	}
 	if branch == "ordinary_no_tools" && (len(req.Tools) != 0 || m.schemaBytes != 2) {
 		t.Fatalf("ordinary_no_tools expected 0 tools and 2B schema, got tools=%d schema=%d", len(req.Tools), m.schemaBytes)
@@ -394,7 +394,7 @@ func seedArgs(labels ...string) map[string]any {
 	return map[string]any{"replace": rows}
 }
 
-func deliverRealWorkerKick(t *testing.T, h dc06SessionHarness, jobID, digest string, vars map[string]any) {
+func deliverRealWorkerKick(t *testing.T, h fittedSessionHarness, jobID, digest string, vars map[string]any) {
 	t.Helper()
 	h.mgr.Coordinator.Guidance.Emit(t.Context(), h.sess.ID, anchor.WorkerTaskFinished, anchor.Envelope{
 		Subject:      jobID,
@@ -404,7 +404,7 @@ func deliverRealWorkerKick(t *testing.T, h dc06SessionHarness, jobID, digest str
 	testutil.FailErr(t, "DeliverPending", h.mgr.Coordinator.Guidance.DeliverPending(t.Context(), h.sess.ID))
 }
 
-func appendResolvedWake(t *testing.T, h dc06SessionHarness) {
+func appendResolvedWake(t *testing.T, h fittedSessionHarness) {
 	t.Helper()
 	err := h.store.Transcript.AppendMessages(t.Context(), h.sess.ID, wire.Message{
 		ID: "wake-1", Role: wire.MessageRoleUser, Origin: wire.MessageOriginHost,
@@ -415,7 +415,7 @@ func appendResolvedWake(t *testing.T, h dc06SessionHarness) {
 	testutil.FailErr(t, "append wake", err)
 }
 
-func assertProgressLive(t *testing.T, h dc06SessionHarness, req modelcall.CompletionRequest, m dc06FittedMetrics, wantPending int) {
+func assertProgressLive(t *testing.T, h fittedSessionHarness, req modelcall.CompletionRequest, m fittedMetrics, wantPending int) {
 	t.Helper()
 	if !slices.Contains(m.toolNames, "update_progress") || !slices.Contains(m.toolNames, "summarize") {
 		t.Fatalf("expected update_progress and summarize in offered tools, got %v", m.toolNames)
@@ -448,22 +448,22 @@ func assertProgressLive(t *testing.T, h dc06SessionHarness, req modelcall.Comple
 	}
 }
 
-func runHostContinuation(t *testing.T, h dc06SessionHarness) dc06FittedMetrics {
+func runHostContinuation(t *testing.T, h fittedSessionHarness) fittedMetrics {
 	t.Helper()
 	_, err := h.mgr.Submissions.PromptHostTurn(t.Context(), h.sess.ID, store.PromptSubmissionOriginLoopWake, "")
 	testutil.FailErr(t, "PromptHostTurn", err)
 	if h.llm.reqCount() == 0 {
 		t.Fatal("no fitted request captured on host continuation")
 	}
-	return dc06FittedMetrics{}
+	return fittedMetrics{}
 }
 
-func runDC06ProgressBranches(t *testing.T, defLimits settings.SessionLimits) map[string]dc06FittedMetrics {
+func runFittedProgressBranches(t *testing.T, defLimits settings.SessionLimits) map[string]fittedMetrics {
 	t.Helper()
 	ctx := t.Context()
-	out := map[string]dc06FittedMetrics{}
+	out := map[string]fittedMetrics{}
 	run := func(name string, steps []modelcall.StreamChunk, prompt string, wantPending int, captureIdx int) {
-		h := newDC06SessionHarness(t, defLimits, steps, true)
+		h := newFittedSessionHarness(t, defLimits, steps, true)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, prompt)
 		testutil.FailErr(t, "Prompt "+name, err)
 		idx := captureIdx
@@ -472,7 +472,7 @@ func runDC06ProgressBranches(t *testing.T, defLimits settings.SessionLimits) map
 			idx = count - 1
 		}
 		req := h.llm.reqAt(idx)
-		m := inspectDC06Fitted(t, name, req)
+		m := inspectFittedRequest(t, name, req)
 		assertProgressLive(t, h, req, m, wantPending)
 		out[name] = m
 	}
@@ -508,14 +508,14 @@ func runDC06ProgressBranches(t *testing.T, defLimits settings.SessionLimits) map
 	return out
 }
 
-func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[string]dc06FittedMetrics {
+func runFittedKickBranches(t *testing.T, defLimits settings.SessionLimits) map[string]fittedMetrics {
 	t.Helper()
 	ctx := t.Context()
-	out := map[string]dc06FittedMetrics{}
+	out := map[string]fittedMetrics{}
 
 	// Fresh kick during open (unsettled) work with a pending overlay handle.
 	{
-		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
+		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
 			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
 			{Content: "Waiting for worker."},
 			{Content: "Acting on fresh worker result."},
@@ -543,12 +543,12 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 		if len(snap.Rows) != 1 || snap.Rows[0].State == "done" {
 			t.Fatalf("fresh_kick expected 1 open progress row, got %+v", snap.Rows)
 		}
-		out["fresh_kick"] = inspectDC06Fitted(t, "fresh_kick", req)
+		out["fresh_kick"] = inspectFittedRequest(t, "fresh_kick", req)
 	}
 
 	// Late result arriving AFTER the coordinator settled progress (0 pending) and answered.
 	{
-		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
+		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
 			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
 			{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 			{Content: "All planned work is settled."},
@@ -586,12 +586,12 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 		if findMessageContaining(req, "result-late-1") == "" {
 			t.Fatal("late_result missing result-late-1 handle")
 		}
-		out["late_result"] = inspectDC06Fitted(t, "late_result", req)
+		out["late_result"] = inspectFittedRequest(t, "late_result", req)
 	}
 
 	// Historical kick: user intent -> kick -> host turn -> next user prompt.
 	{
-		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
+		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
 			{Content: "Waiting."},
 			{Content: "Acted on job-1."},
 			{Content: "Next turn."},
@@ -603,12 +603,12 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 		_ = runHostContinuation(t, h)
 		_, err = h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Continue after historical kick.")
 		testutil.FailErr(t, "hist next", err)
-		out["historical_kick"] = inspectDC06Fitted(t, "historical_kick", h.llm.lastReq())
+		out["historical_kick"] = inspectFittedRequest(t, "historical_kick", h.llm.lastReq())
 	}
 
 	// Mixed historical + live kick: job-1 handled, then job-2 delivered live after assistant turn.
 	{
-		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
+		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
 			{Content: "Waiting."},
 			{Content: "Acted on job-1."},
 			{Content: "Acting on job-2."},
@@ -620,18 +620,18 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 		_ = runHostContinuation(t, h)
 		deliverRealWorkerKick(t, h, "job-2", "Host worker digest: second wave.", nil)
 		_ = runHostContinuation(t, h)
-		out["mixed_hist_live_kick"] = inspectDC06Fitted(t, "mixed_hist_live_kick", h.llm.lastReq())
+		out["mixed_hist_live_kick"] = inspectFittedRequest(t, "mixed_hist_live_kick", h.llm.lastReq())
 	}
 
-	out["older_unresolved_overlay"] = runDC06OverlayKickBranch(t, defLimits)
+	out["older_unresolved_overlay"] = runFittedOverlayKickBranch(t, defLimits)
 	return out
 }
 
-func runDC06OverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) dc06FittedMetrics {
+func runFittedOverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) fittedMetrics {
 	t.Helper()
 	ctx := t.Context()
 	// Older result with unhandled write overlay in ledger followed by a newer live result.
-	h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
+	h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
 		{Content: "Waiting."},
 		{Content: "Deferred overlay."},
 		{Content: "Reviewing overlay and job-2."},
@@ -663,7 +663,7 @@ func runDC06OverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) dc
 			Summary: "Second worker finished.",
 		},
 	}
-	ledger := &dc06CycleLedger{
+	ledger := &fittedCycleLedger{
 		tasks:   []wire.WorkerTask{ovTask, job2Task},
 		pending: []wire.WorkerTask{ovTask},
 	}
@@ -697,7 +697,7 @@ func runDC06OverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) dc
 	if findMessageContaining(req, "result-2") == "" {
 		t.Fatal("older_unresolved_overlay missing live handle result-2")
 	}
-	m := inspectDC06Fitted(t, "older_unresolved_overlay", req)
+	m := inspectFittedRequest(t, "older_unresolved_overlay", req)
 	if !slices.Contains(m.toolNames, "promote_overlay") {
 		t.Fatalf("older_unresolved_overlay expected promote_overlay permitted in offered tools, got %v", m.toolNames)
 	}
@@ -705,13 +705,13 @@ func runDC06OverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) dc
 	return m
 }
 
-func runDC06VerificationBranches(t *testing.T, defLimits settings.SessionLimits) map[string]dc06FittedMetrics {
+func runFittedVerificationBranches(t *testing.T, defLimits settings.SessionLimits) map[string]fittedMetrics {
 	t.Helper()
 	ctx := t.Context()
-	out := map[string]dc06FittedMetrics{}
+	out := map[string]fittedMetrics{}
 
 	runCheck := func(name, passCall, passRev string) modelcall.CompletionRequest {
-		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
+		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
 			{Content: "Checked verification state."},
 		}, true)
 		err := h.store.Transcript.AppendMessages(ctx, h.sess.ID,
@@ -724,11 +724,11 @@ func runDC06VerificationBranches(t *testing.T, defLimits settings.SessionLimits)
 					{ID: passCall, Name: "verify", Args: map[string]any{"command": "project-check", "cwd": "."}},
 				},
 			},
-			dc06ExecutionReceipt("a-chk", "failing", "verify", "d-fail", wire.SourceVerdictFailed, "boot:1", "root",
+			fittedExecutionReceipt("a-chk", "failing", "verify", "d-fail", wire.SourceVerdictFailed, "boot:1", "root",
 				map[string]any{"command": "project-check", "cwd": "."}),
-			dc06ExecutionReceipt("a-chk", "edit-1", "write", "d-edit", "", "boot:2", "root",
+			fittedExecutionReceipt("a-chk", "edit-1", "write", "d-edit", "", "boot:2", "root",
 				map[string]any{"path": "a.go"}),
-			dc06ExecutionReceipt("a-chk", passCall, "verify", "d-pass", wire.SourceVerdictPassed, passRev, "root",
+			fittedExecutionReceipt("a-chk", passCall, "verify", "d-pass", wire.SourceVerdictPassed, passRev, "root",
 				map[string]any{"command": "project-check", "cwd": "."}),
 		)
 		testutil.FailErr(t, "append check receipts "+name, err)
@@ -738,7 +738,7 @@ func runDC06VerificationBranches(t *testing.T, defLimits settings.SessionLimits)
 			t.Fatalf("%s expected host continuation stream request (before=%d after=%d)", name, before, h.llm.reqCount())
 		}
 		req := h.llm.reqAt(before)
-		out[name] = inspectDC06Fitted(t, name, req)
+		out[name] = inspectFittedRequest(t, name, req)
 		return req
 	}
 
@@ -788,34 +788,34 @@ func runDC06VerificationBranches(t *testing.T, defLimits settings.SessionLimits)
 	return out
 }
 
-func runDC06LifecycleBranches(t *testing.T, defLimits settings.SessionLimits) map[string]dc06FittedMetrics {
+func runFittedLifecycleBranches(t *testing.T, defLimits settings.SessionLimits) map[string]fittedMetrics {
 	t.Helper()
 	ctx := t.Context()
-	out := map[string]dc06FittedMetrics{}
+	out := map[string]fittedMetrics{}
 
 	// Ordinary no-tools vs forced closeout.
 	{
-		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{{Content: "Summary."}}, false)
+		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{{Content: "Summary."}}, false)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Summarize state.")
 		testutil.FailErr(t, "ordinary_no_tools", err)
-		out["ordinary_no_tools"] = inspectDC06Fitted(t, "ordinary_no_tools", h.llm.lastReq())
+		out["ordinary_no_tools"] = inspectFittedRequest(t, "ordinary_no_tools", h.llm.lastReq())
 	}
 	{
 		forcedLimits := defLimits
 		forcedLimits.MaxIterations = 2
-		h := newDC06SessionHarness(t, forcedLimits, []modelcall.StreamChunk{
+		h := newFittedSessionHarness(t, forcedLimits, []modelcall.StreamChunk{
 			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1", "P2", "P3")}}},
 			{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 			{Content: "Forced closeout."},
 		}, true)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Run until forced closeout.")
 		testutil.FailErr(t, "forced_closeout", err)
-		out["forced_closeout"] = inspectDC06Fitted(t, "forced_closeout", h.llm.lastReq())
+		out["forced_closeout"] = inspectFittedRequest(t, "forced_closeout", h.llm.lastReq())
 	}
 
 	// Real ForceCompact + History.Load + FitRequest.
 	{
-		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
+		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
 			{Content: strings.Repeat("Detailed exploration log line.\n", 200)},
 			{Content: "After compaction."},
 		}, true)
@@ -827,40 +827,40 @@ func runDC06LifecycleBranches(t *testing.T, defLimits settings.SessionLimits) ma
 		testutil.FailErr(t, "ForceCompact", err)
 		_, err = h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Continue after compaction.")
 		testutil.FailErr(t, "post-compact prompt", err)
-		out["real_compaction"] = inspectDC06Fitted(t, "real_compaction", h.llm.lastReq())
+		out["real_compaction"] = inspectFittedRequest(t, "real_compaction", h.llm.lastReq())
 	}
 
 	// Reconstructed retry (unoffered tool call -> TOOL_NOT_OFFERED -> retry turn).
 	{
-		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
+		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
 			{ToolCalls: []wire.ToolCall{{ID: "c-bad", Name: "unoffered_tool_probe", Args: map[string]any{}}}},
 			{Content: "Recovered after rejection."},
 		}, true)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Attempt unavailable tool then recover.")
 		testutil.FailErr(t, "reconstructed_retry", err)
-		out["reconstructed_retry"] = inspectDC06Fitted(t, "reconstructed_retry", h.llm.lastReq())
+		out["reconstructed_retry"] = inspectFittedRequest(t, "reconstructed_retry", h.llm.lastReq())
 	}
 
 	// Tool+text note.
 	{
-		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
+		h := newFittedSessionHarness(t, defLimits, []modelcall.StreamChunk{
 			{Content: "Progress note beside tool call.", ToolCalls: []wire.ToolCall{{ID: "c1", Name: "summarize", Args: map[string]any{"text": "note"}}}},
 			{Content: "Done."},
 		}, true)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Run tool with status note.")
 		testutil.FailErr(t, "tool_and_text_note", err)
-		out["tool_and_text_note"] = inspectDC06Fitted(t, "tool_and_text_note", h.llm.lastReq())
+		out["tool_and_text_note"] = inspectFittedRequest(t, "tool_and_text_note", h.llm.lastReq())
 	}
 	return out
 }
 
-// TestDC06SessionFittedProviderCapture exercises the real production session
+// TestSessionFittedProviderCapture exercises the real production session
 // pipeline (AssemblyEngine + promptsource.Model.Build + History.FitRequest +
 // ForceCompact + DeliverPending + real bundled tool schemas + Anthropic wire
 // serialization) with zero hand-assigned cache markers or mock FitRequest.
-func TestDC06SessionFittedProviderCapture(t *testing.T) {
+func TestSessionFittedProviderCapture(t *testing.T) {
 	defLimits := settings.DefaultSessionLimits()
-	prog := runDC06ProgressBranches(t, defLimits)
+	prog := runFittedProgressBranches(t, defLimits)
 	if prog["one_pending"].cueIdx < 0 || prog["many_pending"].cueIdx < 0 {
 		t.Fatalf("expected live completion cues on one_pending (%d) and many_pending (%d)",
 			prog["one_pending"].cueIdx, prog["many_pending"].cueIdx)
@@ -869,24 +869,24 @@ func TestDC06SessionFittedProviderCapture(t *testing.T) {
 		t.Fatalf("expected no completion cue on zero_pending (%d) or plain_acknowledgement (%d)",
 			prog["zero_pending"].cueIdx, prog["plain_acknowledgement"].cueIdx)
 	}
-	_ = runDC06KickBranches(t, defLimits)
-	_ = runDC06VerificationBranches(t, defLimits)
-	_ = runDC06LifecycleBranches(t, defLimits)
+	_ = runFittedKickBranches(t, defLimits)
+	_ = runFittedVerificationBranches(t, defLimits)
+	_ = runFittedLifecycleBranches(t, defLimits)
 }
 
-// TestDC06SessionHeadInvariants asserts the DC06 head-specific session-level
+// TestSessionHeadInvariants asserts the head-specific session-level
 // invariants: completion cue before board, live kick system instruction part,
 // and historical kick demotion to none-authority evidence.
-func TestDC06SessionHeadInvariants(t *testing.T) {
+func TestSessionHeadInvariants(t *testing.T) {
 	defLimits := settings.DefaultSessionLimits()
-	prog := runDC06ProgressBranches(t, defLimits)
+	prog := runFittedProgressBranches(t, defLimits)
 	for _, name := range []string{"one_pending", "many_pending"} {
 		m := prog[name]
 		if m.cueIdx < 0 || m.boardIdx < 0 || m.cueIdx >= m.boardIdx {
 			t.Fatalf("%s: expected cue_idx < board_idx, got cue_idx=%d board_idx=%d", name, m.cueIdx, m.boardIdx)
 		}
 	}
-	kicks := runDC06KickBranches(t, defLimits)
+	kicks := runFittedKickBranches(t, defLimits)
 	if kicks["fresh_kick"].liveSysParts == 0 || kicks["fresh_kick"].histNoneParts == 0 {
 		t.Fatalf("fresh_kick expected live system instruction + worker evidence parts, got live_sys=%d hist_none=%d",
 			kicks["fresh_kick"].liveSysParts, kicks["fresh_kick"].histNoneParts)
@@ -904,12 +904,12 @@ func TestDC06SessionHeadInvariants(t *testing.T) {
 	}
 }
 
-// TestDC06LateResultSurvivesBackgroundChunkCompaction forces background chunk
+// TestLateResultSurvivesBackgroundChunkCompaction forces background chunk
 // compaction between late kick delivery and host execution, verifying the live
 // instruction and handle survive first decision and expire after reply.
-func TestDC06LateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
+func TestLateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 	ctx := t.Context()
-	h := newDC06SessionHarness(t, settings.DefaultSessionLimits(), []modelcall.StreamChunk{
+	h := newFittedSessionHarness(t, settings.DefaultSessionLimits(), []modelcall.StreamChunk{
 		{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
 		{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
 		{Content: "All planned work is settled."},
@@ -959,7 +959,7 @@ func TestDC06LateResultSurvivesBackgroundChunkCompaction(t *testing.T) {
 		t.Fatalf("expected follow-up request (before=%d after=%d)", beforeFollowup, h.llm.reqCount())
 	}
 	postReq := h.llm.reqAt(beforeFollowup)
-	if post := inspectDC06Fitted(t, "late_result_post_decision", postReq); post.liveSysParts != 0 {
+	if post := inspectFittedRequest(t, "late_result_post_decision", postReq); post.liveSysParts != 0 {
 		t.Fatalf("post-decision follow-up must expire live kick instructions, got live_sys=%d", post.liveSysParts)
 	}
 	var postKick *wire.Message

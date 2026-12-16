@@ -655,9 +655,9 @@ func TestContinuityReplay_CaseA_ForcedLegacyFalseWakeVariant(t *testing.T) {
 	}
 }
 
-func TestContinuityReplay_CaseA_DirectIdleAssignment(t *testing.T) {
+func TestDirectAssignmentWithoutWorkersReportsAndSettlesOnce(t *testing.T) {
 	ctx := t.Context()
-	f := newReplayFixture(t, "case-a-direct")
+	f := newReplayFixture(t, "direct-assignment")
 	history := []api.Message{
 		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Explain the layout."},
 	}
