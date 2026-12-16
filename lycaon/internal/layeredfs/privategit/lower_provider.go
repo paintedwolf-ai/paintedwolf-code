@@ -25,7 +25,7 @@ type gitAwareLowerProvider struct {
 
 func (p *gitAwareLowerProvider) resolveBackingRootAndRel(rel string) (string, string, bool, error) {
 	rel = cleanSlashRel(rel)
-	if rel == ".." || strings.HasPrefix(rel, "../") {
+	if !filepath.IsLocal(filepath.FromSlash(rel)) {
 		return "", "", false, layeredfs.ErrSymlinkEscape
 	}
 	if repoRel, subRel, isGit := splitGitRelPath(rel); isGit {
@@ -45,16 +45,6 @@ func (p *gitAwareLowerProvider) resolveBackingRootAndRel(rel string) (string, st
 		rel = "."
 	}
 	return p.trunkDir, filepath.FromSlash(rel), false, nil
-}
-
-func mapLowerRootError(err error) error {
-	if err == nil || errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if strings.Contains(err.Error(), "escapes from parent") {
-		return layeredfs.ErrSymlinkEscape
-	}
-	return err
 }
 
 func (p *gitAwareLowerProvider) ResolveMutableGitTarget(rel string) (string, bool, bool, error) {
@@ -86,16 +76,19 @@ func (p *gitAwareLowerProvider) Lstat(rel string) (layeredfs.LowerEntry, error) 
 		return layeredfs.LowerEntry{}, err
 	}
 	defer func() { _ = root.Close() }()
+	if err := confineRootPath(root, subRel, layeredfs.ErrSymlinkEscape); err != nil {
+		return layeredfs.LowerEntry{}, err
+	}
 
 	info, err := root.Lstat(subRel)
 	if err != nil {
-		return layeredfs.LowerEntry{}, mapLowerRootError(err)
+		return layeredfs.LowerEntry{}, rootAccessError(root, subRel, false, err, layeredfs.ErrSymlinkEscape)
 	}
 	entry := fileInfoToLowerEntry(info)
 	if entry.Kind == layeredfs.EntrySymlink {
 		link, lErr := root.Readlink(subRel)
 		if lErr != nil {
-			return layeredfs.LowerEntry{}, mapLowerRootError(lErr)
+			return layeredfs.LowerEntry{}, rootAccessError(root, subRel, false, lErr, layeredfs.ErrSymlinkEscape)
 		}
 		entry.LinkTarget = link
 	}
@@ -112,17 +105,20 @@ func (p *gitAwareLowerProvider) ReadDir(rel string) ([]layeredfs.LowerDirEntry, 
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
+	if err := confineRootPath(root, subRel, layeredfs.ErrSymlinkEscape); err != nil {
+		return nil, err
+	}
 
 	info, err := root.Lstat(subRel)
 	if err != nil {
-		return nil, mapLowerRootError(err)
+		return nil, rootAccessError(root, subRel, false, err, layeredfs.ErrSymlinkEscape)
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
 		return nil, layeredfs.ErrSymlinkEscape
 	}
 	dir, err := root.Open(subRel)
 	if err != nil {
-		return nil, mapLowerRootError(err)
+		return nil, rootAccessError(root, subRel, true, err, layeredfs.ErrSymlinkEscape)
 	}
 	defer func() { _ = dir.Close() }()
 	openedInfo, err := dir.Stat()
@@ -167,10 +163,13 @@ func (p *gitAwareLowerProvider) OpenRead(rel string) (layeredfs.ReadSeekCloser, 
 		return nil, layeredfs.LowerEntry{}, err
 	}
 	defer func() { _ = root.Close() }()
+	if err := confineRootPath(root, subRel, layeredfs.ErrSymlinkEscape); err != nil {
+		return nil, layeredfs.LowerEntry{}, err
+	}
 
 	info, err := root.Lstat(subRel)
 	if err != nil {
-		return nil, layeredfs.LowerEntry{}, mapLowerRootError(err)
+		return nil, layeredfs.LowerEntry{}, rootAccessError(root, subRel, false, err, layeredfs.ErrSymlinkEscape)
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
 		return nil, layeredfs.LowerEntry{}, layeredfs.ErrSymlinkEscape
@@ -180,7 +179,7 @@ func (p *gitAwareLowerProvider) OpenRead(rel string) (layeredfs.ReadSeekCloser, 
 	}
 	f, err := root.Open(subRel)
 	if err != nil {
-		return nil, layeredfs.LowerEntry{}, mapLowerRootError(err)
+		return nil, layeredfs.LowerEntry{}, rootAccessError(root, subRel, true, err, layeredfs.ErrSymlinkEscape)
 	}
 	openedInfo, err := f.Stat()
 	if err != nil {
@@ -208,10 +207,13 @@ func (p *gitAwareLowerProvider) Readlink(rel string) (string, error) {
 		return "", err
 	}
 	defer func() { _ = root.Close() }()
+	if err := confineRootPath(root, subRel, layeredfs.ErrSymlinkEscape); err != nil {
+		return "", err
+	}
 
 	link, err := root.Readlink(subRel)
 	if err != nil {
-		return "", mapLowerRootError(err)
+		return "", rootAccessError(root, subRel, false, err, layeredfs.ErrSymlinkEscape)
 	}
 	return link, nil
 }
