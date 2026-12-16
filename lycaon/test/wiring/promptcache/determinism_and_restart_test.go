@@ -48,22 +48,23 @@ import (
 	"github.com/lycaon/lycaon/test/promptcachesim"
 )
 
-type pc08CoordFrame struct{ ctx api.CoordinatorRunContext }
+type coordFrame struct{ ctx api.CoordinatorRunContext }
 
-func (f pc08CoordFrame) BuildCoordinatorTurnFrame(_ context.Context, _ string, _ *api.Session) (inject.CoordinatorTurnFrame, error) {
+func (f coordFrame) BuildCoordinatorTurnFrame(_ context.Context, _ string, _ *api.Session) (inject.CoordinatorTurnFrame, error) {
 	return inject.CoordinatorTurnFrame{RunContext: f.ctx}, nil
 }
 
-type pc08Selection struct {
+type selection struct {
 	loaded map[string]bool
 }
 
-func (s pc08Selection) LoadedTools(string) map[string]bool { return s.loaded }
-func (s pc08Selection) FullCatalog(string) bool            { return false }
+func (s selection) LoadedTools(string) map[string]bool { return s.loaded }
 
-type pc08FixedBudgets struct{ window int }
+func (s selection) FullCatalog(string) bool { return false }
 
-func (b pc08FixedBudgets) RequestBudget(_ context.Context, _ string, req modelcall.CompletionRequest) modelcall.RequestBudget {
+type fixedBudgets struct{ window int }
+
+func (b fixedBudgets) RequestBudget(_ context.Context, _ string, req modelcall.CompletionRequest) modelcall.RequestBudget {
 	return modelcall.RequestBudget{
 		Window:   b.window,
 		Input:    modelcall.EstimateRequestInput(req),
@@ -72,7 +73,7 @@ func (b pc08FixedBudgets) RequestBudget(_ context.Context, _ string, req modelca
 	}
 }
 
-func pc08RecallToolMeta(t testing.TB) tools.ToolMeta {
+func recallToolMeta(t testing.TB) tools.ToolMeta {
 	t.Helper()
 	return tools.ToolMeta{
 		Name:       "recall",
@@ -80,16 +81,16 @@ func pc08RecallToolMeta(t testing.TB) tools.ToolMeta {
 	}
 }
 
-var pc08InstallAnchorOnce sync.Once
+var installAnchorOnce sync.Once
 
-func pc08AssemblyEngine(
+func assemblyEngine(
 	t *testing.T,
 	workspacePath string,
 	shuffle bool,
 	loadedOrder []string,
 ) *assembly.AssemblyEngine {
 	t.Helper()
-	pc08InstallAnchorOnce.Do(anchortestsetup.Install)
+	installAnchorOnce.Do(anchortestsetup.Install)
 	root := configlayout.FindModuleRoot()
 	pe := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 
@@ -136,13 +137,13 @@ func pc08AssemblyEngine(
 		Prompts: pe,
 		Injects: prompts.NewInjectRenderer(pe),
 		Limits:  func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		CoordinatorFrame: pc08CoordFrame{ctx: api.CoordinatorRunContext{
+		CoordinatorFrame: coordFrame{ctx: api.CoordinatorRunContext{
 			WorkflowID:    "implement",
 			CurrentPhase:  "work",
 			AllowedAgents: spawn.AmbientAllowedAgents(),
 		}},
 		WorkspaceRoots: rootsLoader,
-		Selection:      pc08Selection{loaded: loaded},
+		Selection:      selection{loaded: loaded},
 		AgentsMD: assembly.AgentsMD{
 			Index: func(context.Context, *api.Session) (api.Message, bool) {
 				return standingIndex, true
@@ -160,18 +161,18 @@ func pc08AssemblyEngine(
 	return eng
 }
 
-// pc08FallbackCompaction hides store.HistorySnapshotReader so tests can
+// fallbackCompaction hides store.HistorySnapshotReader so tests can
 // exercise the non-snapshot fallback projection path over the same SQLite store.
-type pc08FallbackCompaction struct {
+type fallbackCompaction struct {
 	history.Compaction
 }
 
-func pc08NewHistoryService(t *testing.T, st *store.Repositories, cfg compaction.CompactionConfig) *history.Service {
+func newHistoryService(t *testing.T, st *store.Repositories, cfg compaction.CompactionConfig) *history.Service {
 	t.Helper()
-	return pc08NewHistoryServiceWithMode(t, st, cfg, true)
+	return newHistoryServiceWithMode(t, st, cfg, true)
 }
 
-func pc08NewHistoryServiceWithMode(
+func newHistoryServiceWithMode(
 	t *testing.T,
 	st *store.Repositories,
 	cfg compaction.CompactionConfig,
@@ -182,7 +183,7 @@ func pc08NewHistoryServiceWithMode(
 	workspace := sessionscope.New(st.Sessions)
 	var compStore history.Compaction = st.Compaction
 	if !useSnapshot {
-		compStore = pc08FallbackCompaction{Compaction: st.Compaction}
+		compStore = fallbackCompaction{Compaction: st.Compaction}
 	}
 	svc := history.New(
 		st.Sessions,
@@ -203,14 +204,14 @@ func pc08NewHistoryServiceWithMode(
 	return svc
 }
 
-type pc08LoopbackRecord struct {
+type loopbackRecord struct {
 	wire   []byte
 	parsed *promptcachesim.ParsedRequest
 	simRes *promptcachesim.SimResult
 	timing promptcachesim.RequestTiming
 }
 
-type pc08DispatchEnv struct {
+type dispatchEnv struct {
 	t       *testing.T
 	clk     *promptcachesim.FakeClock
 	sim     *promptcachesim.Simulator
@@ -227,14 +228,14 @@ type pc08DispatchEnv struct {
 	mu        sync.Mutex
 	parseOpts promptcachesim.ParseOptions
 	seq       int
-	last      pc08LoopbackRecord
+	last      loopbackRecord
 }
 
-func newPC08DispatchEnv(t *testing.T, t0 time.Time, sessionID string) *pc08DispatchEnv {
+func newRestartDispatchEnv(t *testing.T, t0 time.Time, sessionID string) *dispatchEnv {
 	t.Helper()
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
-	counter := promptcachesim.NewFixtureCounter("pc08-determinism", func(s string) int { return max(1, len(s)/4) })
+	counter := promptcachesim.NewFixtureCounter("fixture-determinism", func(s string) int { return max(1, len(s)/4) })
 	policy := providerprofile.PromptCachePolicy{
 		Profile: "anthropic",
 		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
@@ -246,7 +247,7 @@ func newPC08DispatchEnv(t *testing.T, t0 time.Time, sessionID string) *pc08Dispa
 	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 	ns := promptcachesim.Namespace{RouteID: "anthropic", Model: "claude-sonnet-4-6"}
 
-	env := &pc08DispatchEnv{
+	env := &dispatchEnv{
 		t:       t,
 		clk:     clk,
 		sim:     sim,
@@ -259,7 +260,7 @@ func newPC08DispatchEnv(t *testing.T, t0 time.Time, sessionID string) *pc08Dispa
 			AgentType: orchestration.ProfileCoordinator,
 			Purpose:   "turn",
 		}),
-		tools: []tools.ToolMeta{pc08RecallToolMeta(t)},
+		tools: []tools.ToolMeta{recallToolMeta(t)},
 		ns:    ns,
 	}
 
@@ -304,7 +305,7 @@ func newPC08DispatchEnv(t *testing.T, t0 time.Time, sessionID string) *pc08Dispa
 		}
 
 		env.mu.Lock()
-		env.last = pc08LoopbackRecord{
+		env.last = loopbackRecord{
 			wire:   bytes.Clone(body),
 			parsed: parsed,
 			simRes: simRes,
@@ -338,7 +339,7 @@ func newPC08DispatchEnv(t *testing.T, t0 time.Time, sessionID string) *pc08Dispa
 	return env
 }
 
-type pc08DispatchOutcome struct {
+type dispatchOutcome struct {
 	fitted modelcall.CompletionRequest
 	wire   []byte
 	parsed *promptcachesim.ParsedRequest
@@ -346,7 +347,7 @@ type pc08DispatchOutcome struct {
 	obs    observability.PromptCacheObservation
 }
 
-func pc08HasVolatileTail(msgs []api.Message) bool {
+func messagesHaveVolatileTail(msgs []api.Message) bool {
 	histIdx := -1
 	for i, m := range msgs {
 		if m.PromptCacheBreakpoint == api.PromptCacheTierHistory {
@@ -356,7 +357,7 @@ func pc08HasVolatileTail(msgs []api.Message) bool {
 	return histIdx >= 0 && histIdx < len(msgs)-1
 }
 
-func pc08AssertCapturedAttemptAndLineage(
+func assertCapturedAttemptAndLineage(
 	t *testing.T,
 	capture *modelcall.RequestControlCapture,
 	httpWire []byte,
@@ -395,12 +396,12 @@ func pc08AssertCapturedAttemptAndLineage(
 	return wireBody
 }
 
-func (e *pc08DispatchEnv) dispatchRequest(
+func (e *dispatchEnv) dispatchRequest(
 	ctx context.Context,
 	req modelcall.CompletionRequest,
-) pc08DispatchOutcome {
+) dispatchOutcome {
 	e.t.Helper()
-	hasVolatileTail := pc08HasVolatileTail(req.Messages)
+	hasVolatileTail := messagesHaveVolatileTail(req.Messages)
 	e.mu.Lock()
 	e.parseOpts = promptcachesim.ParseOptions{HasVolatileTail: hasVolatileTail}
 	e.mu.Unlock()
@@ -415,11 +416,11 @@ func (e *pc08DispatchEnv) dispatchRequest(
 	rec := e.last
 	e.mu.Unlock()
 
-	wireBody := pc08AssertCapturedAttemptAndLineage(e.t, capture, rec.wire, rec.parsed, hasVolatileTail)
+	wireBody := assertCapturedAttemptAndLineage(e.t, capture, rec.wire, rec.parsed, hasVolatileTail)
 	testutil.FailErr(e.t, "simulator billing conservation", rec.simRes.Bins.VerifyConservation())
 
 	obs := e.ledger.Observe(e.scope, req, e.policy, comp.Usage, rec.timing.Start, rec.timing.Complete, false)
-	return pc08DispatchOutcome{
+	return dispatchOutcome{
 		fitted: req,
 		wire:   wireBody,
 		parsed: rec.parsed,
@@ -428,13 +429,13 @@ func (e *pc08DispatchEnv) dispatchRequest(
 	}
 }
 
-func (e *pc08DispatchEnv) dispatch(
+func (e *dispatchEnv) dispatch(
 	ctx context.Context,
 	eng *assembly.AssemblyEngine,
 	svc *history.Service,
 	sess *api.Session,
 	budgets history.RequestBudgets,
-) pc08DispatchOutcome {
+) dispatchOutcome {
 	e.t.Helper()
 	loaded, err := svc.Load(ctx, sess)
 	testutil.FailErr(e.t, "history.Service.Load", err)
@@ -466,7 +467,7 @@ func (e *pc08DispatchEnv) dispatch(
 	return e.dispatchRequest(ctx, fitted)
 }
 
-func pc08StandingCheckpointTokens(parsed *promptcachesim.ParsedRequest) int {
+func standingCheckpointTokens(parsed *promptcachesim.ParsedRequest) int {
 	cum := 0
 	for i, pos := range parsed.Positions {
 		cum += pos.Tokens
@@ -482,11 +483,11 @@ func pc08StandingCheckpointTokens(parsed *promptcachesim.ParsedRequest) int {
 	return 0
 }
 
-func pc08EligibleCheckpointTokens(res *promptcachesim.SimResult) int {
+func eligibleCheckpointTokens(res *promptcachesim.SimResult) int {
 	return res.Bins.Read + res.Bins.TotalWrites()
 }
 
-func pc08AssertRewrittenIntervals(
+func assertRewrittenIntervals(
 	t *testing.T,
 	label string,
 	res *promptcachesim.SimResult,
@@ -544,7 +545,7 @@ func pc08AssertRewrittenIntervals(
 	return writtenStart, writtenEnd, writtenTokens
 }
 
-func pc08HasReceiptKind(receipts []modelcall.PromptChangeReceipt, kind modelcall.PromptChangeReceiptKind) bool {
+func hasReceiptKind(receipts []modelcall.PromptChangeReceipt, kind modelcall.PromptChangeReceiptKind) bool {
 	for _, r := range receipts {
 		if r.Kind == kind {
 			return true
@@ -553,7 +554,7 @@ func pc08HasReceiptKind(receipts []modelcall.PromptChangeReceipt, kind modelcall
 	return false
 }
 
-func pc08AppendToolExchangeErr(ctx context.Context, st *store.Repositories, sessionID string, seq int, body string) error {
+func appendToolExchangeErr(ctx context.Context, st *store.Repositories, sessionID string, seq int, body string) error {
 	callID := fmt.Sprintf("call-%04d", seq)
 	asstID := fmt.Sprintf("asst-%04d", seq)
 	toolID := fmt.Sprintf("tool-%04d", seq)
@@ -578,12 +579,12 @@ func pc08AppendToolExchangeErr(ctx context.Context, st *store.Repositories, sess
 	)
 }
 
-func pc08AppendToolExchange(t *testing.T, st *store.Repositories, sessionID string, seq int, body string) {
+func appendToolExchange(t *testing.T, st *store.Repositories, sessionID string, seq int, body string) {
 	t.Helper()
-	testutil.FailErr(t, fmt.Sprintf("append tool exchange %d", seq), pc08AppendToolExchangeErr(t.Context(), st, sessionID, seq, body))
+	testutil.FailErr(t, fmt.Sprintf("append tool exchange %d", seq), appendToolExchangeErr(t.Context(), st, sessionID, seq, body))
 }
 
-func pc08AssertLineageValid(t *testing.T, rows []api.Message) {
+func assertLineageValid(t *testing.T, rows []api.Message) {
 	t.Helper()
 	var prevOrd int64
 	callSeen := map[string]bool{}
@@ -605,10 +606,10 @@ func pc08AssertLineageValid(t *testing.T, rows []api.Message) {
 	}
 }
 
-// TestPC08ProductionAssemblyDeterminismAndDateCrossing drives actual production
+// TestProductionAssemblyDeterminismAndDateCrossing drives actual production
 // standing + history assembly under shuffled inputs, fresh renderer construction,
 // equal held marks, same-day clock changes, and a configured date crossing.
-func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
+func TestProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 	ctx := t.Context()
 	workspaceDir := t.TempDir()
 	st := storetest.New(t, testdbseed.DefaultProjectID)
@@ -626,15 +627,15 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 	})
 	testutil.FailErr(t, "seed opener", err)
 	for i := 1; i <= 6; i++ {
-		pc08AppendToolExchange(t, st, sess.ID, i, fmt.Sprintf("tool output %02d for determinism check", i))
+		appendToolExchange(t, st, sess.ID, i, fmt.Sprintf("tool output %02d for determinism check", i))
 	}
 
 	cfg := compaction.DefaultCompactionConfig()
 
 	// Warm prompt catalog and utility renderer outside synctest so cross-process
 	// catalog locks do not interact with the fake bubble clock.
-	engWarm := pc08AssemblyEngine(t, workspaceDir, false, []string{"read", "grep", "edit"})
-	loadedOutside, err := pc08NewHistoryService(t, st, cfg).Load(ctx, sess)
+	engWarm := assemblyEngine(t, workspaceDir, false, []string{"read", "grep", "edit"})
+	loadedOutside, err := newHistoryService(t, st, cfg).Load(ctx, sess)
 	testutil.FailErr(t, "warm load", err)
 	engWarm.BeginPromptTurn(sess.ID, "")
 	engWarm.SetTurnSurfaceID(sess.ID, "implement_dispatch")
@@ -650,7 +651,7 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 		tightCfg.ModelContextWindow = 65536
 		tightCfg.HardCeilingTokens = 20000
 		tightCfg.TargetTokens = 10000
-		tightBudgets := pc08FixedBudgets{window: tightCfg.ModelContextWindow}
+		tightBudgets := fixedBudgets{window: tightCfg.ModelContextWindow}
 
 		// Seed enough large tool exchanges so both services establish equal
 		// non-zero held fit/body marks before comparing wire bytes.
@@ -669,19 +670,19 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 		testutil.FailErr(t, "seed held opener", herr)
 		largeBody := strings.Repeat("held-mark determinism payload for comparison. ", 420)
 		for i := 1; i <= 20; i++ {
-			pc08AppendToolExchange(t, stHeld, sessHeld.ID, i, largeBody)
+			appendToolExchange(t, stHeld, sessHeld.ID, i, largeBody)
 		}
 
-		engA := pc08AssemblyEngine(t, workspaceDir, false, []string{"read", "grep", "edit", "pack_board"})
-		svcA := pc08NewHistoryService(t, stHeld, tightCfg)
-		envA := newPC08DispatchEnv(t, t0, sessHeld.ID)
+		engA := assemblyEngine(t, workspaceDir, false, []string{"read", "grep", "edit", "pack_board"})
+		svcA := newHistoryService(t, stHeld, tightCfg)
+		envA := newRestartDispatchEnv(t, t0, sessHeld.ID)
 		outA1 := envA.dispatch(ctx, engA, svcA, sessHeld, tightBudgets)
 		testutil.FailErr(t, "validate obsA1", providerwire.ValidateBreakLedger(outA1.obs))
 
 		// Fresh renderer, fresh AssemblyEngine, fresh Service with shuffled inputs.
-		engB := pc08AssemblyEngine(t, workspaceDir, true, []string{"pack_board", "edit", "grep", "read"})
-		svcB := pc08NewHistoryService(t, stHeld, tightCfg)
-		envB := newPC08DispatchEnv(t, t0, sessHeld.ID)
+		engB := assemblyEngine(t, workspaceDir, true, []string{"pack_board", "edit", "grep", "read"})
+		svcB := newHistoryService(t, stHeld, tightCfg)
+		envB := newRestartDispatchEnv(t, t0, sessHeld.ID)
 		outB1 := envB.dispatch(ctx, engB, svcB, sessHeld, tightBudgets)
 		testutil.FailErr(t, "validate obsB1", providerwire.ValidateBreakLedger(outB1.obs))
 
@@ -695,7 +696,7 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 		}
 
 		// Second dispatch with equal held marks already populated on both services.
-		pc08AppendToolExchange(t, stHeld, sessHeld.ID, 21, "post-held-mark comparison exchange")
+		appendToolExchange(t, stHeld, sessHeld.ID, 21, "post-held-mark comparison exchange")
 		envA.clk.Advance(15 * time.Second)
 		envB.clk.Advance(15 * time.Second)
 		outA2 := envA.dispatch(ctx, engA, svcA, sessHeld, tightBudgets)
@@ -716,7 +717,7 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 		// Assemble under a real fake wall clock inside synctest (no sockets inside bubble).
 		synctest.Test(t, func(t *testing.T) {
 			bctx := t.Context()
-			eng := pc08AssemblyEngine(t, workspaceDir, false, []string{"read", "grep", "edit"})
+			eng := assemblyEngine(t, workspaceDir, false, []string{"read", "grep", "edit"})
 			assembleAtNow := func() modelcall.CompletionRequest {
 				eng.BeginPromptTurn(sess.ID, "")
 				eng.SetTurnSurfaceID(sess.ID, "implement_dispatch")
@@ -764,7 +765,7 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 		})
 
 		// Dispatch through real anthropic.Provider.Complete + strict loopback + ControlCapture.
-		coordEnv := newPC08DispatchEnv(t, t1, sess.ID)
+		coordEnv := newRestartDispatchEnv(t, t1, sess.ID)
 		out1 := coordEnv.dispatchRequest(ctx, req1)
 		testutil.FailErr(t, "validate obs1", providerwire.ValidateBreakLedger(out1.obs))
 
@@ -776,7 +777,7 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 		if today1 != today2 {
 			t.Fatalf("same-day clock change altered RenderTodayLine: %q vs %q", today1, today2)
 		}
-		if pc08HasReceiptKind(req2.Provenance.Receipts, modelcall.ReceiptStandingDecision) {
+		if hasReceiptKind(req2.Provenance.Receipts, modelcall.ReceiptStandingDecision) {
 			t.Fatal("same-day render must not emit a dated-standing receipt")
 		}
 		testutil.FailErr(t, "validate obs2", providerwire.ValidateBreakLedger(out2.obs))
@@ -789,7 +790,7 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 		if !bytes.Equal(out1.wire, outNext.wire) {
 			t.Fatal("stock coordinator standing does not render a date and must remain byte-identical across date crossing")
 		}
-		if pc08HasReceiptKind(reqNext.Provenance.Receipts, modelcall.ReceiptStandingDecision) {
+		if hasReceiptKind(reqNext.Provenance.Receipts, modelcall.ReceiptStandingDecision) {
 			t.Fatal("unchanged stock coordinator standing across date crossing must not emit a dated-standing receipt")
 		}
 		testutil.FailErr(t, "validate obsNext", providerwire.ValidateBreakLedger(outNext.obs))
@@ -837,7 +838,7 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 		day1Rev := t1.UTC().Format("2006-01-02")
 		day2Rev := tNext.UTC().Format("2006-01-02")
 
-		datedEnv := newPC08DispatchEnv(t, t1, sess.ID+"-dated")
+		datedEnv := newRestartDispatchEnv(t, t1, sess.ID+"-dated")
 		outD1 := datedEnv.dispatchRequest(ctx, mkDatedReq(today1, day1Rev, false))
 		testutil.FailErr(t, "validate dated day 1", providerwire.ValidateBreakLedger(outD1.obs))
 
@@ -850,7 +851,7 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 
 		// Next-day observation WITHOUT receipt must preserve physical conservation
 		// while recording an unattributed standing semantic change on standing:system_prompt.
-		unattrEnv := newPC08DispatchEnv(t, t1, sess.ID+"-dated-unattr")
+		unattrEnv := newRestartDispatchEnv(t, t1, sess.ID+"-dated-unattr")
 		_ = unattrEnv.dispatchRequest(ctx, mkDatedReq(today1, day1Rev, false))
 		unattrEnv.clk.Advance(tNext.Sub(t1))
 		outUnattr := unattrEnv.dispatchRequest(ctx, mkDatedReq(todayN, day2Rev, false))

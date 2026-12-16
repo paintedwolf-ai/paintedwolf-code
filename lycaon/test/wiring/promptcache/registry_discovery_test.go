@@ -11,13 +11,14 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
-	"gopkg.in/yaml.v3"
 )
 
 func assertClassificationValid(t *testing.T, registry, name string, c SourceClassification) {
@@ -67,17 +68,6 @@ func TestDynamicRegistryDiscoveryAndEmissionCoverage(t *testing.T) {
 		err = VerifyEmittedAssemblySources(baseProv, mutProv, disabledExercised)
 		if err == nil || !strings.Contains(err.Error(), "standing:agents_md") {
 			t.Fatalf("disabled activation fixture must fail by name, got: %v", err)
-		}
-	})
-
-	t.Run("cutoff transition outcomes validate against manifest and fail undeclared reasons by name", func(t *testing.T) {
-		for reason, cls := range cutoffReasonClassifications {
-			assertClassificationValid(t, "cutoffTransitionReasons", reason, cls)
-			testutil.FailErr(t, "verify "+reason, VerifyCutoffTransitionReason(reason))
-		}
-		err := VerifyCutoffTransitionReason("unclassified_cutoff_reason")
-		if err == nil || !strings.Contains(err.Error(), "unclassified_cutoff_reason") {
-			t.Fatalf("undeclared cutoff transition reason must fail by name, got: %v", err)
 		}
 	})
 

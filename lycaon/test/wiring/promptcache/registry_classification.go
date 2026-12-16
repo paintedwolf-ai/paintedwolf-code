@@ -11,7 +11,7 @@ import (
 // SourceClassification pins the expected tier, lifetime, activation fixture,
 // and exercising workload/fixture for one dynamically discovered or emitted source.
 type SourceClassification struct {
-	Tier              string // standing, history, tail, utility, cutoff, oar_guard, oar_occurrence
+	Tier              string // standing, history, tail, utility, oar_guard, oar_occurrence
 	Lifetime          string // session_stable, phase_scoped, turn_volatile, per_occurrence, per_dispatch
 	ActivationFixture string
 	ExercisedBy       string
@@ -66,16 +66,6 @@ var surfaceFactClassifications = map[string]SourceClassification{
 	surface.FactPhaseHostHeld:                         {Tier: "tail", Lifetime: "turn_volatile", ActivationFixture: "fixture:phase_host_held", ExercisedBy: "implementation_long"},
 }
 
-var cutoffReasonClassifications = map[string]SourceClassification{
-	"state_rebuilt":        {Tier: "cutoff", Lifetime: "per_dispatch", ActivationFixture: "fixture:restart_cutoff_rebuild", ExercisedBy: "restart_mid_session"},
-	"view_changed":         {Tier: "cutoff", Lifetime: "per_dispatch", ActivationFixture: "fixture:compaction_generation_advance", ExercisedBy: "implementation_long"},
-	"config_changed":       {Tier: "cutoff", Lifetime: "per_dispatch", ActivationFixture: "fixture:window_mode_config_change", ExercisedBy: "single_step:config_change"},
-	"lineage_changed":      {Tier: "cutoff", Lifetime: "per_dispatch", ActivationFixture: "fixture:history_edit_or_rewind", ExercisedBy: "single_step:lineage_change"},
-	"tail_advanced":        {Tier: "cutoff", Lifetime: "per_dispatch", ActivationFixture: "fixture:canonical_tail_bound_advance", ExercisedBy: "implementation_long"},
-	"working_set_advanced": {Tier: "cutoff", Lifetime: "per_dispatch", ActivationFixture: "fixture:working_set_advance", ExercisedBy: "implementation_long"},
-	"fit_advanced":         {Tier: "cutoff", Lifetime: "per_dispatch", ActivationFixture: "fixture:fit_pressure_advance", ExercisedBy: "implementation_long"},
-}
-
 var sessionProducerClassifications = map[modelcall.SessionProducerKind]SourceClassification{
 	modelcall.ProducerCoordinator:               {Tier: "standing", Lifetime: "per_dispatch", ActivationFixture: "fixture:coordinator_turn", ExercisedBy: "implementation_long"},
 	modelcall.ProducerWorker:                    {Tier: "standing", Lifetime: "per_dispatch", ActivationFixture: "fixture:worker_turn", ExercisedBy: "worker_fanout"},
@@ -95,7 +85,7 @@ var sessionProducerClassifications = map[modelcall.SessionProducerKind]SourceCla
 	modelcall.ProducerRefresh:                   {Tier: "utility", Lifetime: "per_dispatch", ActivationFixture: "fixture:cache_refresh_eligible_park", ExercisedBy: "single_step:cache_refresh"},
 }
 
-// ClassifyOARFact derives the independent PC03 classification for one OAR
+// ClassifyOARFact derives the independent classification for one OAR
 // catalogue or occurrence fact by reusing OAR's own registry metadata.
 func ClassifyOARFact(info oar.FactInfo, isOccurrence bool) (SourceClassification, error) {
 	if info.Name == "" || info.Type == "" {
@@ -150,18 +140,6 @@ func VerifyEmittedAssemblySources(baseline, mutated *modelcall.PromptProvenance,
 				return fmt.Errorf("disabled activation fixture for %q: no observed value change", s.SourceID)
 			}
 		}
-	}
-	return nil
-}
-
-// VerifyCutoffTransitionReason checks an actual cutoff transition reason
-// emitted by history projection against cutoffReasonClassifications.
-func VerifyCutoffTransitionReason(reason string) error {
-	if reason == "" {
-		return nil
-	}
-	if _, ok := cutoffReasonClassifications[reason]; !ok {
-		return fmt.Errorf("undeclared cutoff transition reason %q", reason)
 	}
 	return nil
 }

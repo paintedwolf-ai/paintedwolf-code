@@ -224,7 +224,7 @@ func newFailClosedLoopbackServer(
 	return f
 }
 
-func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
+func TestLoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "load config", err)
 	matrix, err := BuildAllowanceMatrix(cfg)
@@ -234,7 +234,7 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 	}
 
 	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
-	counter := promptcachesim.NewFixtureCounter("pc03-char4", func(s string) int { return max(1, len(s)/4) })
+	counter := promptcachesim.NewFixtureCounter("fixture-char4", func(s string) int { return max(1, len(s)/4) })
 	claudePolicy := providerprofile.PromptCachePolicy{
 		Mode: providerprofile.PromptCacheExplicitBreakpoints,
 		Lifetime: providerprofile.PromptCacheLifetime{
@@ -244,7 +244,7 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 	}
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(openAIResidency()))
 
 	t.Run("two byte-identical concurrent logical calls on same endpoint with overlap barrier and one retry", func(t *testing.T) {
 		sim := promptcachesim.NewSimulator(clk)
@@ -259,7 +259,7 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		makeReq := func() modelcall.CompletionRequest {
 			return modelcall.CompletionRequest{
 				Model: "gpt-5.4",
-				Debug: modelcall.RequestDebug{SessionID: "pc03-conc", AgentType: "coord", Purpose: "turn", ProducerKind: modelcall.ProducerCoordinator},
+				Debug: modelcall.RequestDebug{SessionID: "fixture-conc", AgentType: "coord", Purpose: "turn", ProducerKind: modelcall.ProducerCoordinator},
 				Messages: []api.Message{
 					{Role: api.MessageRoleSystem, Content: standingText},
 					{Role: api.MessageRoleUser, Content: historyText},
@@ -374,20 +374,20 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		history2 := strings.Repeat("history turn two appended payload ", 80)
 
 		ledger := providerwire.NewPromptCacheLedger()
-		scope := providerwire.PromptCacheScope("openai", "gpt-5.4", modelcall.RequestDebug{SessionID: "pc03-sess", AgentType: "coord", Purpose: "turn"})
+		scope := providerwire.PromptCacheScope("openai", "gpt-5.4", modelcall.RequestDebug{SessionID: "fixture-sess", AgentType: "coord", Purpose: "turn"})
 
 		op := openaicompat.New("openai", loop.server.URL, "k", []modelinfo.Entry{{ID: "gpt-5.4"}}).WithPromptCache(oaiPolicy)
 		t.Cleanup(op.CloseIdleConnections)
 		oReq1 := modelcall.CompletionRequest{
 			Model: "gpt-5.4",
-			Debug: modelcall.RequestDebug{SessionID: "pc03-sess", AgentType: "coord", Purpose: "turn", ProducerKind: modelcall.ProducerCoordinator},
+			Debug: modelcall.RequestDebug{SessionID: "fixture-sess", AgentType: "coord", Purpose: "turn", ProducerKind: modelcall.ProducerCoordinator},
 			Messages: []api.Message{
 				{Role: api.MessageRoleSystem, Content: standingText},
 				{Role: api.MessageRoleUser, Content: history1},
 			},
 			ControlCapture: &modelcall.RequestControlCapture{},
 		}
-		oReq1.Provenance = modelcall.BuildPromptProvenance(oReq1.Messages, nil, "pc03-sess", "coord", "r1")
+		oReq1.Provenance = modelcall.BuildPromptProvenance(oReq1.Messages, nil, "fixture-sess", "coord", "r1")
 		oComp1, err := op.Complete(context.Background(), oReq1)
 		testutil.FailErr(t, "openai turn 1", err)
 		obs1 := ledger.Observe(scope, oReq1, oaiPolicy, oComp1.Usage, clk.Now(), clk.Now().Add(time.Second), false)
@@ -399,7 +399,7 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 			api.Message{Role: api.MessageRoleAssistant, Content: "ok"},
 			api.Message{Role: api.MessageRoleUser, Content: history2},
 		)
-		oReq2.Provenance = modelcall.BuildPromptProvenance(oReq2.Messages, nil, "pc03-sess", "coord", "r2")
+		oReq2.Provenance = modelcall.BuildPromptProvenance(oReq2.Messages, nil, "fixture-sess", "coord", "r2")
 		oComp2, err := op.Complete(context.Background(), oReq2)
 		testutil.FailErr(t, "openai turn 2", err)
 		obs2 := ledger.Observe(scope, oReq2, oaiPolicy, oComp2.Usage, clk.Now(), clk.Now().Add(time.Second), false)
