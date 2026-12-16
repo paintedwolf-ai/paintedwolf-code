@@ -44,6 +44,9 @@ func TestCompletionKeepsOneWiringSnapshot(t *testing.T) {
 	if oldReads != 1 || newReads != 0 {
 		t.Fatalf("first completion read old=%d replacement=%d", oldReads, newReads)
 	}
+	// The policy index is pinned per turn, so the replacement is read by the
+	// next turn's completion.
+	engine.BeginPromptTurn(session.ID)
 	if _, err := engine.BuildCompletionMessages(t.Context(), session, nil, nil); err != nil {
 		testutil.FailErr(t, "build completion from captured wiring", err)
 	}
