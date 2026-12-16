@@ -2,12 +2,17 @@ package llm
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // shippedPromptCache loads the provider kind catalog and installs its model
@@ -116,6 +121,43 @@ func TestShippedPromptCacheModelRules(t *testing.T) {
 				t.Fatalf("standing cold after = %v, want %v", cold, tc.coldAfter)
 			}
 		})
+	}
+}
+
+// A device rule written for a released build still loads, and its
+// request_marker changes nothing a request sends.
+func TestDeviceRuleWithRequestMarkerLoadsAndChangesNoProjection(t *testing.T) {
+	ship, err := LoadProviderConfig()
+	testutil.FailErr(t, "load provider kind catalog", err)
+	var policy providerprofile.PromptCachePolicy
+	for _, p := range ship.Providers {
+		if p.Kind == "openrouter" {
+			policy = p.PromptCache
+		}
+	}
+	req := modelcall.CompletionRequest{
+		Model: "anthropic/claude-sonnet-5",
+		Messages: []api.Message{
+			{Role: api.MessageRoleSystem, Content: "stable", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{Role: api.MessageRoleUser, Content: "go", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+			{Role: api.MessageRoleSystem, Content: "volatile"},
+		},
+		Debug: modelcall.RequestDebug{SessionID: "sess-device"},
+	}
+	project := func(local string) providerwire.PromptCacheProjection {
+		cfg, err := decodeProviderConfig([]byte(local))
+		testutil.FailErr(t, "decode device rules", err)
+		rules := append(append([]providerprofile.PromptCacheRule(nil), cfg.ModelPromptCache...), ship.ModelPromptCache...)
+		testutil.FailErr(t, "validate device rules", providerprofile.ValidatePromptCache(ship.PromptCacheProfiles, rules))
+		providerprofile.SetPromptCacheRules(rules)
+		t.Cleanup(func() { providerprofile.SetPromptCacheRules(nil) })
+		return providerwire.ProjectPromptCache(req, policy, modelinfo.ModelCapabilities{})
+	}
+	const rule = "model_prompt_cache:\n  - profiles: [openrouter]\n    match: [\"anthropic/\"]\n    marker: prompt_cache_breakpoint\n"
+	without := project(rule)
+	with := project(rule + "    request_marker: true\n")
+	if with.Marker != providerprofile.PromptCacheMarkerBreakpoint || len(with.Breakpoints) != 2 || !reflect.DeepEqual(with, without) {
+		t.Fatalf("projection with request_marker = %+v, without = %+v", with, without)
 	}
 }
 

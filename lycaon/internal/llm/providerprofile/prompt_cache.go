@@ -142,8 +142,6 @@ type PromptCachePolicy struct {
 	AffinityHeader string `yaml:"affinity_header,omitempty"`
 	// Marker is the per-part boundary marker an automatic-prefix request sends.
 	Marker PromptCacheMarker `yaml:"marker,omitempty"`
-	// RequestMarker also sends a request-level cache_control.
-	RequestMarker bool `yaml:"request_marker,omitempty"`
 	// Retention is the prompt_cache_retention value to request.
 	Retention string `yaml:"retention,omitempty"`
 	// Lifetime is what an explicit-breakpoint request sets per boundary.
@@ -188,11 +186,8 @@ func (p PromptCachePolicy) Validate() error {
 	automatic := p.Mode == PromptCacheAutomaticPrefix
 	explicit := p.Mode == PromptCacheExplicitBreakpoints
 	local := p.Mode == PromptCacheLocalKV
-	if !automatic && (p.SessionKey || strings.TrimSpace(p.AffinityHeader) != "" || p.Marker != PromptCacheMarkerNone || p.RequestMarker || p.Retention != "") {
-		return fmt.Errorf("session_key, affinity_header, marker, request_marker, and retention need mode automatic_prefix")
-	}
-	if p.RequestMarker && p.Marker != PromptCacheMarkerCacheControl {
-		return fmt.Errorf("request_marker needs marker cache_control")
+	if !automatic && (p.SessionKey || strings.TrimSpace(p.AffinityHeader) != "" || p.Marker != PromptCacheMarkerNone || p.Retention != "") {
+		return fmt.Errorf("session_key, affinity_header, marker, and retention need mode automatic_prefix")
 	}
 	if !local && (p.KeepAlive != "" || p.Residency != PromptCacheResidencyUnknown) {
 		return fmt.Errorf("keep_alive and residency need mode local_kv")
@@ -237,13 +232,16 @@ type PromptCacheRule struct {
 	// Match lists case-insensitive substrings of the model id.
 	Match []string `yaml:"match,omitempty"`
 	// Exact lists case-insensitive whole model ids.
-	Exact         []string             `yaml:"exact,omitempty"`
-	Mode          *PromptCacheStyle    `yaml:"mode,omitempty"`
-	Marker        *PromptCacheMarker   `yaml:"marker,omitempty"`
-	RequestMarker *bool                `yaml:"request_marker,omitempty"`
-	Retention     *string              `yaml:"retention,omitempty"`
-	Lifetime      *PromptCacheLifetime `yaml:"lifetime,omitempty"`
-	ColdAfter     *CacheDuration       `yaml:"cold_after,omitempty"`
+	Exact     []string             `yaml:"exact,omitempty"`
+	Mode      *PromptCacheStyle    `yaml:"mode,omitempty"`
+	Marker    *PromptCacheMarker   `yaml:"marker,omitempty"`
+	Retention *string              `yaml:"retention,omitempty"`
+	Lifetime  *PromptCacheLifetime `yaml:"lifetime,omitempty"`
+	ColdAfter *CacheDuration       `yaml:"cold_after,omitempty"`
+	// DeprecatedRequestMarker keeps released device rules decodable; it has
+	// no effect because a request-level marker would cover the volatile
+	// request tail.
+	DeprecatedRequestMarker *bool `yaml:"request_marker,omitempty"`
 }
 
 func (r PromptCacheRule) matches(profile, model string) bool {
@@ -275,9 +273,6 @@ func (r PromptCacheRule) apply(p PromptCachePolicy) PromptCachePolicy {
 	}
 	if r.Marker != nil {
 		p.Marker = *r.Marker
-	}
-	if r.RequestMarker != nil {
-		p.RequestMarker = *r.RequestMarker
 	}
 	if r.Retention != nil {
 		p.Retention = *r.Retention

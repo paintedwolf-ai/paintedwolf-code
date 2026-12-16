@@ -79,24 +79,22 @@ type providerRoutingWire struct {
 }
 
 type Request struct {
-	Model                string                   `json:"model"`
-	Messages             []Message                `json:"messages"`
-	Stream               bool                     `json:"stream,omitempty"`
-	MaxTokens            int                      `json:"max_tokens,omitempty"`
-	MaxCompletionTokens  int                      `json:"max_completion_tokens,omitempty"`
-	Temperature          float32                  `json:"temperature,omitempty"`
-	ReasoningEffort      string                   `json:"reasoning_effort,omitempty"`
-	Thinking             *thinkingTypeWire        `json:"thinking,omitempty"`
-	Reasoning            *modelcall.ReasoningWire `json:"reasoning,omitempty"`
-	Provider             *providerRoutingWire     `json:"provider,omitempty"`
-	Tools                []openai.Tool            `json:"tools,omitempty"`
-	ToolChoice           string                   `json:"tool_choice,omitempty"`
-	StreamOptions        *openai.StreamOptions    `json:"stream_options,omitempty"`
-	PromptCacheKey       string                   `json:"prompt_cache_key,omitempty"`
-	PromptCacheRetention string                   `json:"prompt_cache_retention,omitempty"`
-	// CacheControl asks OpenRouter to place Anthropic's automatic breakpoint.
-	CacheControl   *cacheControlWire             `json:"cache_control,omitempty"`
-	ResponseFormat *modelcall.ResponseFormatWire `json:"response_format,omitempty"`
+	Model                string                        `json:"model"`
+	Messages             []Message                     `json:"messages"`
+	Stream               bool                          `json:"stream,omitempty"`
+	MaxTokens            int                           `json:"max_tokens,omitempty"`
+	MaxCompletionTokens  int                           `json:"max_completion_tokens,omitempty"`
+	Temperature          float32                       `json:"temperature,omitempty"`
+	ReasoningEffort      string                        `json:"reasoning_effort,omitempty"`
+	Thinking             *thinkingTypeWire             `json:"thinking,omitempty"`
+	Reasoning            *modelcall.ReasoningWire      `json:"reasoning,omitempty"`
+	Provider             *providerRoutingWire          `json:"provider,omitempty"`
+	Tools                []openai.Tool                 `json:"tools,omitempty"`
+	ToolChoice           string                        `json:"tool_choice,omitempty"`
+	StreamOptions        *openai.StreamOptions         `json:"stream_options,omitempty"`
+	PromptCacheKey       string                        `json:"prompt_cache_key,omitempty"`
+	PromptCacheRetention string                        `json:"prompt_cache_retention,omitempty"`
+	ResponseFormat       *modelcall.ResponseFormatWire `json:"response_format,omitempty"`
 }
 
 type chatCompletionResponseWire struct {
@@ -240,9 +238,6 @@ func encodeChatCompletionRequestWithProvenance(req *modelcall.CompletionRequest,
 		Reasoning:            controls.Reasoning,
 		PromptCacheKey:       proj.PromptCacheKey,
 		PromptCacheRetention: proj.PromptCacheRetention,
-	}
-	if proj.RequestMarker {
-		wire.CacheControl = &cacheControlWire{Type: cacheControlEphemeral}
 	}
 	if p.profile.RequireProviderParameters {
 		wire.Provider = &providerRoutingWire{RequireParameters: true}

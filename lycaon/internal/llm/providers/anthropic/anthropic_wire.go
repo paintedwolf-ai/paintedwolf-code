@@ -122,8 +122,6 @@ type Request struct {
 	OutputConfig *anthropicOutputConfig `json:"output_config,omitempty"`
 	Temperature  *float64               `json:"temperature,omitempty"`
 	Stream       bool                   `json:"stream,omitempty"`
-	// CacheControl enables top-level automatic caching.
-	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
 }
 
 // anthropicToolChoice selects how the model may use the request's tools.
