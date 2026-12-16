@@ -74,6 +74,9 @@ type sessionLoads struct {
 	// standing is the durable set of loaded tools across turns and surfaces,
 	// including requested tools temporarily on a floor or hidden by a surface.
 	standing map[string]Load
+	// offered is the order the tools offered beyond the floor joined the
+	// session's requests.
+	offered []string
 	// requested and used are what the chat has shown it needs; the engine
 	// reads them as state.
 	requested map[string]string
@@ -410,12 +413,14 @@ func (l *Ledger) Standing(sessionID string) Standing {
 	return s.standingRecord()
 }
 
+// standingRecord lists tools in offer order so a restored session offers them
+// in the order the provider last cached.
 func (s *sessionLoads) standingRecord() Standing {
 	tools := make([]Load, 0, len(s.standing))
 	for _, load := range s.standing {
 		tools = append(tools, load)
 	}
-	sort.Slice(tools, func(i, j int) bool { return tools[i].Tool < tools[j].Tool })
+	sortByOffer(tools, s.offered)
 	return Standing{FullCatalog: s.fullCatalog, Tools: tools, HistoryEpoch: s.epoch, Skill: clonePreload(s.preload), Pointer: clonePointer(s.pointer), ToolEvent: s.toolEvent}
 }
 
@@ -450,6 +455,7 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	}
 	requested, used := replayLoads(history)
 	standing := make(map[string]Load, len(recorded.Tools))
+	offered := make([]string, 0, len(recorded.Tools))
 	for _, load := range recorded.Tools {
 		name := strings.TrimSpace(load.Tool)
 		if name == "" || (load.Source != SourcePredicted && load.Source != SourceRequested && load.Source != SourceCompanion && load.Source != SourceFallback) {
@@ -457,6 +463,7 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 		}
 		load.Tool = name
 		standing[name] = load
+		offered = append(offered, name)
 		if load.Source == SourceRequested {
 			if _, ok := requested[name]; !ok {
 				requested[name] = load.Need
@@ -473,6 +480,7 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	s.authorized = map[string]bool{}
 	s.identities = map[string]string{}
 	s.standing = standing
+	s.offered = offered
 	s.fullCatalog = recorded.FullCatalog
 	s.epoch = recorded.HistoryEpoch
 	s.preload = clonePreload(recorded.Skill)

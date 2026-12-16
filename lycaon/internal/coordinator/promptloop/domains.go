@@ -58,6 +58,9 @@ type ContextDeps struct {
 	RefreshToolContext func(ctx context.Context, sess *api.Session, machine inject.Machine) (tools.ToolContext, error)
 	LoadedTools        func(sessionID string) map[string]bool
 	LiveResources      func(ctx context.Context, sessionID string) toolcontract.ResourcePresence
+	// OfferOrder orders the tools a request offers beyond its floor in the
+	// order they joined the session's requests.
+	OfferOrder func(sessionID string, joined []string) []string
 	// WorkerAffordances derives transient worker-control tools and observed
 	// worker round ordinals from the coordinator session's current workers.
 	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances

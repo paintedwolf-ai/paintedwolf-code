@@ -47,6 +47,15 @@ func (m *Service) LoadedTools(sessionID string) map[string]bool {
 	return m.Ledger.Active(sessionID)
 }
 
+// OfferOrder orders the tools a session's request offers beyond its floor.
+func (m *Service) OfferOrder(sessionID string, joined []string) []string {
+	var ledger *turnload.Ledger
+	if m != nil {
+		ledger = m.Ledger
+	}
+	return ledger.OfferOrder(sessionID, joined)
+}
+
 func (m *Service) Decider() decide.Decider {
 	if m == nil || m.decider == nil {
 		return decide.Absent{}
