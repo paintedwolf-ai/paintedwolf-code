@@ -50,6 +50,10 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 				return ref
 			}
 			own, omitted, foreign := result(session), result(session), result(parent())
+			historical, late := result(session), result(session)
+			claim := func(ref api.WorkerResultRef) await.WorkerClaim {
+				return await.WorkerClaim{JobID: ref.JobID, Attempt: ref.Attempt}
+			}
 			stale := omitted
 			stale.Attempt--
 			lease := uuid.NewString()
@@ -96,6 +100,7 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 			empty := output(1)
 			empty.ResumeLease = uuid.NewString()
 			empty.WorkerResults = []api.WorkerResultRef{own}
+			empty.WorkerClaims = await.BatchClaims{claim(own): {}}
 			settle(empty, nil)
 			changed := empty
 			changed.WorkerNotices = []string{first}
@@ -104,13 +109,17 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 			testutil.FailErr(t, "project reply", st.Transcript.AppendMessages(ctx, session, api.Message{ID: empty.MessageID, Role: api.MessageRoleAssistant, Content: empty.Content}))
 			shown := output(2)
 			if batch {
-				shown.WorkerResults = []api.WorkerResultRef{foreign, own, stale, own}
+				shown.WorkerResults = []api.WorkerResultRef{historical, foreign, own, omitted, own, late}
+				shown.WorkerClaims = await.BatchClaims{claim(foreign): {}, claim(own): {}, claim(stale): {}}
 				shown.ResumeLease = lease
 			} else {
 				next := stage(own, nil)
 				history, err := st.Transcript.GetMessages(ctx, session)
 				testutil.FailErr(t, "reopen transcript", err)
 				shown.WorkerNotices = workercompletion.CurrentWorkerNotices(history)
+				shown.ResumeLease = lease
+				shown.WorkerResults = []api.WorkerResultRef{own}
+				shown.WorkerClaims = await.BatchClaims{claim(own): {}}
 				if !slices.Equal(shown.WorkerNotices, []string{next}) {
 					t.Fatalf("restaging retained historical or duplicate kick: %v", shown.WorkerNotices)
 				}
@@ -129,10 +138,18 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 			check(own, 2, true)
 			check(omitted, 2, false)
 			check(foreign, 0, false)
+			check(historical, 2, false)
+			check(late, 2, false)
+			if !batch && len(committed.WorkerResults) != 0 {
+				t.Fatal("own notice acquired batch credit")
+			}
 			if batch && !slices.Equal(committed.WorkerResults, []api.WorkerResultRef{own}) {
 				t.Fatalf("settled batch = %+v", committed.WorkerResults)
 			}
-			settle(committed, nil)
+			committed.WorkerClaims = nil
+			if len(settle(committed, nil).WorkerResults) != 0 {
+				t.Fatal("retired ticket resurrected on replay")
+			}
 			removed := committed
 			removed.WorkerResults = nil
 			removed.WorkerNotices = nil
@@ -141,6 +158,7 @@ func TestWorkerPresentationOwnership(t *testing.T) {
 			repeated := output(3)
 			repeated.ResumeLease = lease
 			repeated.WorkerResults = []api.WorkerResultRef{own}
+			repeated.WorkerClaims = await.BatchClaims{claim(own): {}}
 			if len(settle(repeated, nil).WorkerResults) != 0 {
 				t.Fatal("history presented twice")
 			}

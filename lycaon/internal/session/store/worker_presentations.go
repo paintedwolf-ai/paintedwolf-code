@@ -61,7 +61,7 @@ func settleWorkerPresentations(ctx context.Context, q *db.Queries, out ModelOutp
 }
 
 func (routes workerRoutes) addBatch(ctx context.Context, q *db.Queries, out ModelOutput) ([]api.WorkerResultRef, error) {
-	if out.ResumeLease == "" || len(out.WorkerResults) == 0 {
+	if out.ResumeLease == "" || len(out.WorkerResults) == 0 || len(out.WorkerClaims) == 0 {
 		return nil, nil
 	}
 	raw, err := q.ReadWorkerResumeWinner(ctx, db.ReadWorkerResumeWinnerParams{SessionID: out.SessionID, LeaseID: out.ResumeLease, AttemptID: out.TurnAttemptID})
@@ -95,6 +95,9 @@ func (routes workerRoutes) addBatch(ctx context.Context, q *db.Queries, out Mode
 			continue
 		}
 		if owner.Presented.Valid && owner.OutputID != out.ID || !owner.Presented.Valid && owner.AccountedAt.Valid {
+			continue
+		}
+		if _, ok := out.WorkerClaims[await.WorkerClaim{JobID: owner.JobID, Attempt: int(owner.Attempt)}]; !ok {
 			continue
 		}
 		ref.Attempt = int(owner.Attempt)

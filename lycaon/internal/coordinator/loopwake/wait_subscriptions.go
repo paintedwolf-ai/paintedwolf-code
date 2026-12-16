@@ -185,6 +185,10 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 			// An unrelated wake may be non-actionable, deferred or refused. Keep
 			// the original durable deadline and its timer until an actual new
 			// wait replaces it, or an admitted user turn explicitly interrupts.
+			if wake == anchor.WorkerTaskFinished && !env.HasWorkerDecision() && shouldDeferForAllWorkersIdle(triggers, wake, completingJobID) {
+				l.Nudges.deferNudge(ctx, sessionID, pending)
+				return true, true
+			}
 			if isAlwaysWakeInform(pending.inform) || isAlwaysWakeNudge(wake) {
 				return false, true
 			}
@@ -213,7 +217,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		}
 		l.settleRefreshLease(lease)
 		activity := l.Waits.beginWaitDelivery(ctx, sessionID, lease.ToolCallID)
-		winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ProjectID, lease.ID, condition, activity)
+		winner := l.Deliveries.rememberWaitDelivery(ctx, sessionID, lease.ProjectID, lease.ID, condition, activity, pending)
 		pending.ticket.Routed(lease.ID, &winner.handoff)
 		l.Waits.breakSleep(ctx, sessionID, string(wake), false)
 		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
@@ -491,7 +495,12 @@ func (l *WaitSubscriptions) routeWaitWake(ctx context.Context, sessionID string,
 	return false
 }
 func (l *WaitSubscriptions) resumePendingWait(ctx context.Context, sessionID string, pending pendingLoopWake) bool {
+	l.Deliveries.deliveryMu.Lock()
 	winner, ready := l.Deliveries.waitWinner(sessionID)
+	if ready && winner.claims != nil {
+		pending.addClaim(winner.claims)
+	}
+	l.Deliveries.deliveryMu.Unlock()
 	if !ready {
 		return false
 	}

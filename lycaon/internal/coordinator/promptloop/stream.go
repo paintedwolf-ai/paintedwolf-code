@@ -213,7 +213,7 @@ func (l *turnProjection) settleAssistantStreamTurn(
 			}
 		}
 		committed, settleErr := l.Deps.SettleModelOutput(ctx, store.ModelOutput{
-			WorkerNotices: st.coordinatorFrame.WorkerNotices, WorkerResults: st.coordinatorFrame.ObservedWorkerResults, ResumeLease: actionoutcome.CurrentLeaseID(ctx),
+			WorkerClaims: st.coordinatorFrame.WorkerClaims, WorkerNotices: st.coordinatorFrame.WorkerNotices, WorkerResults: st.coordinatorFrame.ObservedWorkerResults, ResumeLease: actionoutcome.CurrentLeaseID(ctx),
 			ID: outputID, TurnAttemptID: st.attemptID, SessionID: sessionID,
 			Iteration: iteration, MessageID: assistantMsg.ID,
 			ProviderID: completion.ProviderID, Model: completion.Model, Scripted: completion.Scripted,
@@ -325,6 +325,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		st.coordinatorFrame.ObservedWorkerResults = nil
 		st.coordinatorFrame.WorkerNotices = nil
 		st.coordinatorFrame.BatchWakeCount = 0
+		st.coordinatorFrame.WorkerClaims = nil
 	}
 	// Secret overlays live for one outbound decision.
 	if st.hasSecretStorageOverlays() {
@@ -397,6 +398,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	if st != nil {
 		st.output.recoveryAdmitted = false
+		if lease := actionoutcome.CurrentLeaseID(ctx); lease != "" && st.observePrompt != nil && l.Context.Deps.BatchSnapshot != nil {
+			st.coordinatorFrame.BatchWakeCount, st.coordinatorFrame.WorkerClaims = l.Context.Deps.BatchSnapshot(sessionID, lease)
+		}
 	}
 	initialProvider, initialModel := callProvider, callModel
 	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
@@ -452,13 +456,6 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	if st != nil && st.observePrompt != nil && actionoutcome.CurrentLeaseID(ctx) != "" {
 		st.coordinatorFrame.ObservedWorkerResults = workercompletion.CompleteActionableResults(req.Messages)
-		if snapshot := l.Context.Deps.BatchSnapshot; snapshot != nil {
-			count, active := snapshot(sessionID, actionoutcome.CurrentLeaseID(ctx))
-			st.coordinatorFrame.BatchWakeCount = count
-			if !active {
-				st.coordinatorFrame.ObservedWorkerResults = nil
-			}
-		}
 	}
 	if proseFinish {
 		completion, tokens, err = l.finalizeProseFinishCompletion(

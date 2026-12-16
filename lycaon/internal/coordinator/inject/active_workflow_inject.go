@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -32,6 +33,7 @@ type CoordinatorTurnFrame struct {
 	Machine Machine
 	// SessionState is the reading the current request was built from.
 	SessionState          *surface.ImplementSessionState
+	WorkerClaims          await.BatchClaims
 	WorkerNotices         []string
 	ObservedWorkerResults []api.WorkerResultRef
 	BatchWakeCount        int
