@@ -142,15 +142,7 @@ func (m *Service) startOrJoinBuild(ctx context.Context, sessionID, workspacePath
 	m.buildMu.Lock()
 	if m.closed {
 		m.buildMu.Unlock()
-		done := make(chan struct{})
-		close(done)
-		return &policyIndexBuild{
-			sessionID:     sessionID,
-			workspacePath: workspacePath,
-			done:          done,
-			state:         &governance.AgentsMDSessionState{RootPath: workspacePath},
-			err:           context.Canceled,
-		}, false
+		return finishedBuild(sessionID, workspacePath, &governance.AgentsMDSessionState{RootPath: workspacePath}, context.Canceled), false
 	}
 	if m.inflight == nil {
 		m.inflight = map[string]*policyIndexBuild{}
@@ -165,6 +157,11 @@ func (m *Service) startOrJoinBuild(ctx context.Context, sessionID, workspacePath
 			existing.cancel()
 		}
 		delete(m.inflight, sessionID)
+	}
+	// A build that published after the caller's unlocked check is joined.
+	if state, ok := m.publishedState(sessionID, workspacePath); ok {
+		m.buildMu.Unlock()
+		return finishedBuild(sessionID, workspacePath, state, nil), true
 	}
 	buildBase := observability.WithoutPrepProgressMonitor(context.WithoutCancel(ctx))
 	buildCtx, cancel := context.WithCancel(buildBase)
@@ -225,6 +222,12 @@ func (m *Service) startOrJoinBuild(ctx context.Context, sessionID, workspacePath
 		close(b.done)
 	}()
 	return b, false
+}
+
+func finishedBuild(sessionID, workspacePath string, state *governance.AgentsMDSessionState, err error) *policyIndexBuild {
+	done := make(chan struct{})
+	close(done)
+	return &policyIndexBuild{sessionID: sessionID, workspacePath: workspacePath, done: done, state: state, err: err}
 }
 
 func (m *Service) scheduleWarm(ctx context.Context, sessionID, workspacePath string) {
