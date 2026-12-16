@@ -518,8 +518,8 @@ def main(arguments):
     if options.provision and options.language == "den":
         parser.error("--provision applies to go and python")
     if options.provision and options.language == "python":
-        for requirements in python_coverage.requirement_files(ROOT, coverage_policy.python_suites()):
-            python_tools.provision(requirements)
+        for requirements, python in python_coverage.provision_targets(ROOT, coverage_policy.python_suites()):
+            python_tools.provision(requirements, python=python)
         return 0
     title, run = LANGUAGES[options.language]
     scope = change_report.resolve(ROOT)
