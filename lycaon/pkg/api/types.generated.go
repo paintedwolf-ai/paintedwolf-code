@@ -9580,7 +9580,7 @@ type SettingsEvent struct {
 	Action string        `json:"action"`
 }
 
-// SettingsLimitsPatch Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope.
+// SettingsLimitsPatch Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope. At project scope only the spend guardrail fields apply: session_spend_ceiling_nano_usd, spend_ceiling_enabled, spend_warning_ratio and spend_soft_stop. Every other field is a device setting, and a project-scope patch that names one is refused with project_limits_device_only without saving anything.
 type SettingsLimitsPatch struct {
 	// Tool-loop iteration cap per prompt turn.
 	MaxIterations *int `json:"max_iterations,omitempty"`

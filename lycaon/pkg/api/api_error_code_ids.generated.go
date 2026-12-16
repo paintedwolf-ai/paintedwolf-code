@@ -387,6 +387,10 @@ const (
 	// .paintedwolf/limits.yaml, verify.yaml, or review.yaml could not be read;
 	// saving would replace it, so the file must be fixed first
 	ApiErrorCodeProjectSettingsNeedRepair ApiErrorCode = "project_settings_need_repair"
+	// ApiErrorCodeProjectLimitsDeviceOnly a project-scope limits patch set limits
+	// that only the device setting holds; details.fields lists them and nothing
+	// was saved
+	ApiErrorCodeProjectLimitsDeviceOnly ApiErrorCode = "project_limits_device_only"
 	// ApiErrorCodeProjectApprovalsNeedRepair the project's
 	// .paintedwolf/approvals.yaml has parts the host did not apply; saving would
 	// replace them, so the file must be fixed first
@@ -1177,6 +1181,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeOverlayFormatUnsupported,
 	ApiErrorCodeOverlayFormatInvalid,
 	ApiErrorCodeProjectSettingsNeedRepair,
+	ApiErrorCodeProjectLimitsDeviceOnly,
 	ApiErrorCodeProjectApprovalsNeedRepair,
 	ApiErrorCodeRootNotFound,
 	ApiErrorCodeRootBusy,
@@ -1446,6 +1451,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeInvalidWorkflowReplacementTarget,
 		ApiErrorCodeBlueprintLaunchIncompatible,
 		ApiErrorCodeBlueprintLaunchUnsupported,
+		ApiErrorCodeProjectLimitsDeviceOnly,
 		ApiErrorCodeExtensionCandidateRejected,
 		ApiErrorCodeInvocationScopeMismatch,
 		ApiErrorCodePathMissing,
