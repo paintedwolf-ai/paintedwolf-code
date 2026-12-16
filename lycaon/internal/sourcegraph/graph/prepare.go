@@ -68,6 +68,9 @@ func (s *Source) analyze(ctx context.Context, want demand, navigation *callIndex
 		a.include(prior)
 	}
 	a.finish()
+	if prior == nil {
+		s.liveMark = mark
+	}
 	s.live = a
 	return nil
 }

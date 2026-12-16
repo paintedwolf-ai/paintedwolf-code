@@ -32,6 +32,17 @@ type Budget interface {
 	Reserve(ctx context.Context, rootID string, n int64) (release func(), err error)
 }
 
+// LimitedSource answers a demand whose loaded snapshot the caller could not
+// admit. Trim releases analysis kept only for reuse by later statements and
+// reports whether anything was released; returned rows stay valid.
+// LoadLimited returns the demanded tables with every input omitted, so no
+// evidence row is published and coverage stays incomplete.
+type LimitedSource interface {
+	Source
+	Trim() bool
+	LoadLimited(ctx context.Context, tables []string) (Snapshot, error)
+}
+
 // PathLocal returns true when row identity, values and coverage depend only
 // on the selected file and its pinned generation.
 func PathLocal(table string) bool {

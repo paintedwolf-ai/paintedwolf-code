@@ -5,12 +5,15 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Work separates graph preparation from rows processed by SQLite.
 type Work struct {
 	Validated, Indexed, Visited, Hits int64
+	// Trimmed and Limited count statements admitted only after shedding.
+	Trimmed, Limited int64
 }
 type cached struct {
 	names    string
@@ -58,10 +61,42 @@ func (m *Module) reserve(ctx context.Context, s *scope, data relation.Snapshot) 
 					cost += int64(len(value)) * 3
 				}
 			}
-			if cost > 128<<20 {
-				return nil, errors.New("graph statement exceeds project memory limit")
+			if cost > maxImage {
+				return nil, graph.ErrLimit
 			}
 		}
 	}
 	return s.budget.Reserve(ctx, s.rootID, cost)
+}
+
+const maxImage = 128 << 20
+
+// ErrGeneration reports that the source published a different generation
+// while one statement was reading it.
+var ErrGeneration = errors.New("graph generation changed")
+
+// A charged limit never ends a read untyped. Retry once without the source's
+// reusable analysis, then publish the inventory with every input omitted.
+func (m *Module) shed(s *scope, names []string, loaded relation.Snapshot) (relation.Snapshot, func(), error) {
+	limited, ok := s.source.(relation.LimitedSource)
+	if !ok {
+		return relation.Snapshot{}, nil, graph.ErrLimit
+	}
+	if limited.Trim() {
+		m.work.Trimmed++
+		release, err := m.reserve(m.statement, s, loaded)
+		if !errors.Is(err, graph.ErrLimit) {
+			return loaded, release, err
+		}
+	}
+	snapshot, err := limited.LoadLimited(m.statement, names)
+	if err != nil {
+		return relation.Snapshot{}, nil, err
+	}
+	if snapshot.ID != loaded.ID {
+		return relation.Snapshot{}, nil, ErrGeneration
+	}
+	m.work.Limited++
+	release, err := m.reserve(m.statement, s, snapshot)
+	return snapshot, release, err
 }

@@ -50,6 +50,7 @@ func programOutcomeFacts(p invocation.ProgramProjection) (map[string]any, error)
 		"program_progress_ref":                       progress,
 		"program_progress_ref_omitted":               progressOmitted,
 		"program_replay_available":                   false,
+		"program_effects_final":                      p.Program.State != "running",
 	}
 	if p.Program.State != "running" && p.ExecutedChildren == 0 && p.CompletedEffects == 0 && p.UncertainEffects == 0 {
 		facts["command_execution"] = "not_started"

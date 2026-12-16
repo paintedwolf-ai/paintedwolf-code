@@ -241,6 +241,11 @@ func runDatabaseRecovery(t *testing.T, ctx context.Context, f *programtest.Fixtu
 		if out.Status == 0 || out.CompletedEffects != 0 || out.UncertainEffects != 0 || out.Refusal == nil || out.Refusal.Code != "COMMAND_DATABASE_STOPPED" || out.Refusal.DeliveryFailure != nil || out.Refusal.Details["database_kind"] != string(tc.kind) || out.Refusal.Feedback == "" || len(observed) != 1 {
 			t.Fatalf("%s: outcome=%+v rejection=%+v observations=%v", tc.script, out, out.Refusal, observed)
 		}
+		// The effects sentence is chosen from these ledger facts, never from
+		// the stop cause; a refused read must carry its settled zero counts.
+		if out.Refusal.Details["program_effects_final"] != true || out.Refusal.Details["program_completed_effects"] != float64(0) || out.Refusal.Details["program_uncertain_effects"] != float64(0) {
+			t.Fatalf("%s: effect facts %v/%v/%v", tc.script, out.Refusal.Details["program_effects_final"], out.Refusal.Details["program_completed_effects"], out.Refusal.Details["program_uncertain_effects"])
+		}
 		steps := observed[0]
 		testutil.FailErr(t, "resolve action", steps.Err)
 		t.Logf("rejected %s stage=%v effects=%d calls=%v", tc.kind, out.Refusal.Details["database_statement"], out.CompletedEffects, steps.Calls)

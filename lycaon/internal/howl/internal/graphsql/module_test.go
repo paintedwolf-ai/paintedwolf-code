@@ -24,7 +24,18 @@ func (f *fixture) Load(_ context.Context, _ []string) (relation.Snapshot, error)
 	return f.Snapshot, nil
 }
 
-func setup(t *testing.T, f *fixture) (*Module, *sql.Conn) {
+// bound is a source that also accounts for its admitted images.
+type bound interface {
+	relation.Source
+	relation.Budget
+	charged() int64
+	loaded() int
+}
+
+func (f *fixture) charged() int64 { return f.bytes }
+func (f *fixture) loaded() int    { return f.loads }
+
+func setup(t *testing.T, f bound) (*Module, *sql.Conn) {
 	t.Helper()
 	d := sqlite.NewPrivateDriver()
 	m, err := Register(d)
@@ -40,8 +51,8 @@ func setup(t *testing.T, f *fixture) (*Module, *sql.Conn) {
 	}
 	t.Cleanup(func() {
 		m.Close()
-		if f.bytes != 0 {
-			t.Errorf("retained %d bytes", f.bytes)
+		if f.charged() != 0 {
+			t.Errorf("retained %d bytes", f.charged())
 		}
 		if err := c.Close(); err != nil {
 			t.Errorf("close graph: %v", err)
@@ -75,8 +86,8 @@ func setup(t *testing.T, f *fixture) (*Module, *sql.Conn) {
 			t.Fatalf("introspect %s: %d %v", o.Name, n, err)
 		}
 	}
-	if f.loads != 0 {
-		t.Fatalf("metadata used %d source loads", f.loads)
+	if f.loaded() != 0 {
+		t.Fatalf("metadata used %d source loads", f.loaded())
 	}
 	return m, c
 }

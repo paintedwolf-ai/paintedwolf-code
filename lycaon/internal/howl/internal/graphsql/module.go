@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/internal/evidence"
 	"github.com/lycaon/lycaon/internal/howl/schema"
+	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
@@ -133,9 +134,12 @@ func (m *Module) Load(alias string, names []string, scope evidence.Scope) (relat
 		return relation.Snapshot{}, err
 	}
 	if snapshot.ID == "" || (root.id != "" && root.id != snapshot.ID) {
-		return relation.Snapshot{}, errors.New("graph generation changed")
+		return relation.Snapshot{}, ErrGeneration
 	}
 	release, err := m.reserve(m.statement, root, snapshot)
+	if errors.Is(err, graph.ErrLimit) {
+		snapshot, release, err = m.shed(root, names, snapshot)
+	}
 	if err != nil {
 		return relation.Snapshot{}, err
 	}
