@@ -8,7 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"io"
 	"maps"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -73,7 +72,11 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			return ProgramOutcome{}, err
 		}
 	}
-	if len(staged) > 0 && hasChangedFiles(run.tc) {
+	files, err := r.retainChangedFiles(ctx, run, outputs, scope)
+	if err != nil {
+		return ProgramOutcome{}, err
+	}
+	if len(staged) > 0 && !files.empty() {
 		preProjection, err := invocation.ProjectProgramForPublication(ctx, r.Recorder, run.tc.Identity.SessionID, run.root.Identity.ProgramID, 4)
 		if err != nil {
 			return ProgramOutcome{}, err
@@ -83,7 +86,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			return ProgramOutcome{}, err
 		}
 		populateOutcomeStreams(&preOut, staged)
-		if err := fitStagedStreamsToReceiptBudget(ctx, run, staged, &preOut); err != nil {
+		if err := fitStagedStreamsToReceiptBudget(ctx, run, staged, &preOut, files); err != nil {
 			return ProgramOutcome{}, err
 		}
 	}
@@ -134,7 +137,7 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 			break
 		}
 	}
-	out, err = applyChangedFiles(ctx, run, out)
+	out, err = applyChangedFiles(run, out, files)
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
@@ -177,20 +180,23 @@ func buildProgramOutcome(programID string, projection invocation.ProgramProjecti
 	return out, nil
 }
 
-// retainProgramStream crosses durable screening once and gives its emitted
-// stream directly to the invocation retention owner.
 func (r *ProgramRuntime) retainProgramStream(ctx context.Context, run *programRun, stream *programStream, name string, scope captureprojection.Scope) (*tooloutput.StreamSpill, bool, error) {
+	raw, _, err := stream.snapshotInput()
+	if err != nil {
+		return nil, false, err
+	}
+	return r.retainScreenedOutput(ctx, run, raw, name, stream.limit, scope)
+}
+
+// retainScreenedOutput crosses durable screening once and gives its emitted
+// bytes directly to the invocation retention owner.
+func (r *ProgramRuntime) retainScreenedOutput(ctx context.Context, run *programRun, raw io.Reader, name string, maximum int64, scope captureprojection.Scope) (*tooloutput.StreamSpill, bool, error) {
 	type retained struct {
 		spill *tooloutput.StreamSpill
 		err   error
 	}
 	done := make(chan retained, 1)
-	raw, _, err := stream.snapshotInput()
-	if err != nil {
-		return nil, false, err
-	}
 	input, output := io.Pipe()
-	maximum := stream.limit
 	go func() {
 		spill, err := tooloutput.RetainScreenedStream(ctx, tooloutput.ScreenedReader(input), tooloutput.StreamSpillOptions{
 			Store: r.Recorder.ProgramBlobStore(ctx, r.Blobs), ClaimID: run.root.Identity.ProgramID + ":" + name,
@@ -453,46 +459,6 @@ func countPublishedReferences(body io.Reader, known map[string]struct{}) (int, e
 
 const minChangedFilesReceiptReserve = 2 << 10
 
-func hasChangedFiles(tc tools.ToolContext) bool {
-	if tc.Effects.Out == nil {
-		return false
-	}
-	var has bool
-	tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
-		has = len(o.ChangedFiles.Paths) > 0 || o.ChangedFiles.Omitted > 0 || o.ChangedFiles.Incomplete
-	})
-	return has
-}
-
-func snapshotChangedFiles(tc tools.ToolContext) (effects []string, preOmitted int, incomplete bool) {
-	if tc.Effects.Out == nil {
-		return nil, 0, false
-	}
-	var raw []string
-	tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
-		raw = append([]string(nil), o.ChangedFiles.Paths...)
-		preOmitted = o.ChangedFiles.Omitted
-		incomplete = o.ChangedFiles.Incomplete
-	})
-	if len(raw) == 0 {
-		return nil, preOmitted, incomplete
-	}
-	seen := make(map[string]struct{}, len(raw))
-	out := make([]string, 0, len(raw))
-	for _, absPath := range raw {
-		display := commandDirDisplay(tc, absPath)
-		if display == "" {
-			continue
-		}
-		if _, dup := seen[display]; dup {
-			continue
-		}
-		seen[display] = struct{}{}
-		out = append(out, display)
-	}
-	return out, preOmitted, incomplete
-}
-
 // fitChangedFiles keeps the longest prefix of effects in effect order whose
 // actual serialized JSON receipt bytes (including JSON escaping and overflow
 // metadata when truncated) fit within budget. preOmitted carries any overflow
@@ -636,22 +602,17 @@ func fitStagedStreamsToReceiptBudget(
 	run *programRun,
 	staged screenedProgramOutputs,
 	out *ProgramOutcome,
+	files changedFiles,
 ) error {
-	if len(staged) == 0 || !hasChangedFiles(run.tc) {
+	if len(staged) == 0 || files.empty() {
 		return nil
 	}
 	totalBudget := CommandOutputBudget(run.tc.Host.ModelContextWindow)
-	effects, preOmitted, incomplete := snapshotChangedFiles(run.tc)
-	programID := run.root.Identity.ProgramID
-	effectsPath := ""
-	if !incomplete && strings.TrimSpace(run.tc.Host.SessionOutputDir) != "" {
-		effectsPath = "$output/" + programID + ".effects"
-	}
 
 	probeFits := func(base ProgramOutcome) (bool, error) {
 		probe := base
-		probe.OmittedChangedFiles = max(1, len(effects)+preOmitted)
-		probe.ChangedFilesPath = effectsPath
+		probe.OmittedChangedFiles = max(1, files.total)
+		probe.ChangedFilesPath = files.listPath
 		probe.ChangedFilesTruncated = true
 		encoded, err := literaljson.Marshal(probe)
 		if err != nil {
@@ -715,57 +676,24 @@ func fitStagedStreamsToReceiptBudget(
 	return applyStreamBudget(best)
 }
 
-func applyChangedFiles(ctx context.Context, run *programRun, out ProgramOutcome) (ProgramOutcome, error) {
-	if run.tc.Effects.Out != nil {
-		defer func() { _ = run.tc.Effects.Out.CloseChangedFilesSpool() }()
-	}
-	effects, preOmitted, incomplete := snapshotChangedFiles(run.tc)
-	if len(effects) == 0 && preOmitted == 0 && !incomplete {
+func applyChangedFiles(run *programRun, out ProgramOutcome, files changedFiles) (ProgramOutcome, error) {
+	if files.empty() {
 		return out, nil
 	}
-	programID := run.root.Identity.ProgramID
 	budget := CommandOutputBudget(run.tc.Host.ModelContextWindow)
-	effectsPath := ""
-	if !incomplete && strings.TrimSpace(run.tc.Host.SessionOutputDir) != "" {
-		effectsPath = "$output/" + programID + ".effects"
-	}
-
-	fitted, err := fitChangedFiles(out, effects, preOmitted, budget, effectsPath)
+	fitted, err := fitChangedFiles(out, files.paths, files.omitted(), budget, files.listPath)
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
-	overflowed := incomplete || preOmitted > 0 || fitted.ChangedFilesTruncated || fitted.OmittedChangedFiles > 0 || len(fitted.ChangedFiles) < len(effects)
+	overflowed := files.incomplete || files.omitted() > 0 || fitted.ChangedFilesTruncated || fitted.OmittedChangedFiles > 0 || len(fitted.ChangedFiles) < len(files.paths)
 	if !overflowed {
 		return fitted, nil
 	}
-
 	if run.tc.Effects.Out != nil {
 		run.tc.Effects.Out.TruncateSourceContext()
 	}
-	if incomplete {
+	if files.incomplete {
 		fitted.ChangedFilesTruncated = true
-		fitted.ChangedFilesPath = ""
-		return fitted, nil
-	}
-	if fitted.ChangedFilesPath != "" {
-		totalUnique, pubErr := publishChangedFilesOverflow(ctx, run.tc, programID, effects, preOmitted > 0)
-		if pubErr != nil {
-			// Never advertise an incomplete overflow page as complete; preserve
-			// committed effects and truncation without failing the command.
-			fallback, fitErr := fitChangedFiles(out, effects, preOmitted, budget, "")
-			if fitErr != nil {
-				return ProgramOutcome{}, fitErr
-			}
-			fallback.ChangedFilesTruncated = true
-			fallback.ChangedFilesPath = ""
-			return fallback, nil
-		}
-		if exactPreOmitted := totalUnique - len(effects); exactPreOmitted != preOmitted {
-			fitted, err = fitChangedFiles(out, effects, exactPreOmitted, budget, effectsPath)
-			if err != nil {
-				return ProgramOutcome{}, err
-			}
-		}
 	}
 	return fitted, nil
 }

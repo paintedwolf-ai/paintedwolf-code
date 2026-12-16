@@ -50,6 +50,10 @@ func (r *SQLRecorder) AttachProgramOutput(ctx context.Context, programID string,
 	}
 	switch output.Stream {
 	case "stdout", "stderr":
+	case "effects":
+		if output.ExecutionID != "" || output.Reference != ChangedFilesReference(programID) {
+			return nil, nil, fmt.Errorf("changed files belong to the program under their own reference")
+		}
 	case "detail":
 		if output.ExecutionID == "" && output.Reference != deliveryWindowReference(programID, "stdout") && output.Reference != deliveryWindowReference(programID, "stderr") {
 			return nil, nil, fmt.Errorf("program detail requires a typed delivery descriptor")
