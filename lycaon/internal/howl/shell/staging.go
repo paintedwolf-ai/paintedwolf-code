@@ -133,3 +133,43 @@ func (s *session) finishStaged(ctx context.Context, sql string) error {
 }
 
 var errNotStaged = errors.New("staged lease required")
+
+// stagedStatement names the host's savepoint around one staged write. It
+// is released before the statement returns, so it never nests with the
+// program's own savepoints across statements.
+const stagedStatement = "howl_staged_statement"
+
+func (s *workspaceStore) openStatement(ctx context.Context) error {
+	_, err := s.c.ExecContext(ctx, "SAVEPOINT "+stagedStatement)
+	return err
+}
+
+func (s *workspaceStore) closeStatement(ctx context.Context, keep bool) error {
+	ctx = context.WithoutCancel(ctx)
+	var err error
+	if !keep {
+		_, err = s.c.ExecContext(ctx, "ROLLBACK TO "+stagedStatement)
+	}
+	_, release := s.c.ExecContext(ctx, "RELEASE "+stagedStatement)
+	return errors.Join(err, release)
+}
+
+// chargeStatement charges the staged image's size after the statement, so
+// quota exhaustion is the statement's error rather than a later commit's.
+func (s *workspaceStore) chargeStatement(ctx context.Context, deps proof) error {
+	ids := deps.roots(s.leases["main"].RootID)
+	return s.publish(ctx, ids, func() error { return nil })
+}
+
+// abandonStaged rolls back the implicit transaction of a staged statement
+// whose commit failed, so the failed statement leaves no effect.
+func (s *session) abandonStaged(ctx context.Context) error {
+	if !s.store.isStaged() || s.store.autocommit() {
+		return nil
+	}
+	_, err := s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+	s.discard(0)
+	s.store.tx = transaction{}
+	s.store.releaseWriter()
+	return err
+}

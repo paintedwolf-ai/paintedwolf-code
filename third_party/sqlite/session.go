@@ -99,6 +99,27 @@ func (s *Session) Delete() {
 	s.p = 0
 }
 
+// ApplyChangeset applies a changeset to the connection's main database.
+// Any conflict aborts the whole application: it never replaces or omits.
+func (c *conn) ApplyChangeset(changeset []byte) error {
+	if len(changeset) == 0 {
+		return nil
+	}
+	p, err := copyIn(c.tls, changeset)
+	if err != nil {
+		return err
+	}
+	defer sqlite3.Xsqlite3_free(c.tls, p)
+	if rc := sqlite3.Xsqlite3changeset_apply(c.tls, c.db, int32(len(changeset)), p, 0, cFuncPointer(abortOnConflict), 0); rc != sqlite3.SQLITE_OK {
+		return c.errstr(rc)
+	}
+	return nil
+}
+
+func abortOnConflict(_ *libc.TLS, _ uintptr, _ int32, _ uintptr) int32 {
+	return sqlite3.SQLITE_CHANGESET_ABORT
+}
+
 // ConcatChangesets combines two changesets recorded in order into one with
 // the same net effect.
 func ConcatChangesets(left, right []byte) ([]byte, error) {

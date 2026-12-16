@@ -258,11 +258,14 @@ func (st *Stage) acquire(ctx context.Context) (func(), error) {
 }
 
 func (st *Stage) publish(ctx context.Context, n int64, commit func() error) error {
-	base := st.size
+	return st.b.frame.area.directory.publishStaged(ctx, st.id, st.path, st.baseSize(), n, commit)
+}
+
+func (st *Stage) baseSize() int64 {
 	if st.fresh {
-		base = 0
+		return 0
 	}
-	return st.b.frame.area.directory.publishStaged(ctx, st.id, st.path, base, n, commit)
+	return st.size
 }
 
 func (st *Stage) record(c shell.StagedClose) error {
@@ -273,6 +276,14 @@ func (st *Stage) record(c shell.StagedClose) error {
 		st.schema = c.Opened
 	}
 	st.last = c.Closed
+	// The connection's open transaction has rolled back, which also
+	// truncates growth it made. Charge what the image now holds.
+	info, err := os.Lstat(st.path)
+	if err != nil || !info.Mode().IsRegular() {
+		st.failed = true
+		return ErrUnavailable
+	}
+	st.b.frame.area.directory.chargeStaged(st.id, max(info.Size()-st.baseSize(), 0))
 	delta, err := sqlite.ConcatChangesets(st.delta, c.Changeset)
 	if err != nil {
 		st.failed = true

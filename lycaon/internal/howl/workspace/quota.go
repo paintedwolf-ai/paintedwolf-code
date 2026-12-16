@@ -221,6 +221,18 @@ func (d *Directory) publishStaged(ctx context.Context, id, path string, base, n 
 	return nil
 }
 
+// chargeStaged sets a staged image's charge after its connection settled.
+func (d *Directory) chargeStaged(id string, growth int64) {
+	d.publishMu.Lock()
+	defer d.publishMu.Unlock()
+	u := &d.usage
+	if u.staged == nil {
+		u.staged = map[string]int64{}
+	}
+	u.stagedTotal += growth - u.staged[id]
+	u.staged[id] = growth
+}
+
 func (d *Directory) releaseStaged(id string) {
 	d.publishMu.Lock()
 	defer d.publishMu.Unlock()

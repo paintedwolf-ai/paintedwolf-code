@@ -65,12 +65,18 @@ func (a Policy) readOnlyViolation(v Action) bool {
 	if db == "temp" || db == "" || db == "main" && !a.ReadOnly {
 		return false
 	}
-	return slices.Contains([]sqlite.AuthorizerActionCode{
-		sqlite.AuthAlterTable, sqlite.AuthCreateIndex, sqlite.AuthDropIndex,
-		sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete,
-		sqlite.AuthCreateTable, sqlite.AuthDropTable, sqlite.AuthCreateView, sqlite.AuthDropView,
-	}, v.Code)
+	return slices.Contains(writeActions, v.Code)
 }
+
+var writeActions = []sqlite.AuthorizerActionCode{
+	sqlite.AuthAlterTable, sqlite.AuthCreateIndex, sqlite.AuthDropIndex,
+	sqlite.AuthInsert, sqlite.AuthUpdate, sqlite.AuthDelete,
+	sqlite.AuthCreateTable, sqlite.AuthDropTable, sqlite.AuthCreateView, sqlite.AuthDropView,
+}
+
+// WriteActions lists the authorizer actions that change a persistent
+// database. A read-only policy refuses exactly these as read-only.
+func WriteActions() []sqlite.AuthorizerActionCode { return slices.Clone(writeActions) }
 
 type Policy struct {
 	Objects  map[string]schema.Object
