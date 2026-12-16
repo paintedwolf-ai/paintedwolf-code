@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -259,6 +260,10 @@ func TestRecoverSettledWaitResumesDirectSessionExactlyOnce(t *testing.T) {
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "direct-1", AgentType: "explore", Status: api.SessionStatusIdle}, nil
 		},
+		// The host's reading for a session with no worker runtime.
+		ParentWorkerReading: func(ctx context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: s.ProjectID, CoordinatorSessionID: s.ID})
+		},
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return false },
 		RunWaitResume: func(_ context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error) {
@@ -323,6 +328,10 @@ func TestSettledWaitRetriesTransientAdmissionFailure(t *testing.T) {
 	loop.SetDeps(LoopDeps{
 		GetSession: func(context.Context, string) (*api.Session, error) {
 			return &api.Session{ID: "direct-retry", AgentType: "explore", Status: api.SessionStatusIdle}, nil
+		},
+		// The host's reading for a session with no worker runtime.
+		ParentWorkerReading: func(ctx context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: s.ProjectID, CoordinatorSessionID: s.ID})
 		},
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return false },
