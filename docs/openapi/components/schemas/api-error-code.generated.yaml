@@ -139,6 +139,8 @@ components:
         - overlay_format_invalid
         - project_settings_need_repair
         - project_limits_device_only
+        - project_spend_looser
+        - project_spend_ceiling_required
         - project_approvals_need_repair
         - root_not_found
         - root_busy

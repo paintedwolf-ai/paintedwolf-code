@@ -7440,7 +7440,7 @@ type ProjectRoot struct {
 
 // ProjectSettingsRejectedRow
 type ProjectSettingsRejectedRow struct {
-	// Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. Clients branch on this rather than on detail.
+	// Why the project's file was not applied. project_unreadable means the file could not be read or holds a key or value the host does not accept, so none of it applied. project_fields_forbidden means it sets keys a project cannot hold; those were ignored and the rest applied. Clients branch on this rather than on detail.
 	Code string `json:"code"`
 	// What was wrong, naming the file.
 	Detail string `json:"detail"`
@@ -9580,7 +9580,7 @@ type SettingsEvent struct {
 	Action string        `json:"action"`
 }
 
-// SettingsLimitsPatch Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope. At project scope only the spend guardrail fields apply: session_spend_ceiling_nano_usd, spend_ceiling_enabled, spend_warning_ratio and spend_soft_stop. Every other field is a device setting, and a project-scope patch that names one is refused with project_limits_device_only without saving anything.
+// SettingsLimitsPatch Merge selected limits. Omitted fields remain unchanged; null restores the global value for project scope or the built-in default for global scope. At project scope only the spend guardrail fields apply: session_spend_ceiling_nano_usd, spend_ceiling_enabled, spend_warning_ratio and spend_soft_stop. Every other field is a device setting, and a project-scope patch that names one is refused with project_limits_device_only without saving anything. A project can only tighten the device's spend guardrail: a higher or disabled ceiling, or a soft landing the device turned off, is refused with project_spend_looser; any other spend change the project could not hold without its ceiling on is refused with project_spend_ceiling_required. A ceiling equal to the device's leaves the project without its own.
 type SettingsLimitsPatch struct {
 	// Tool-loop iteration cap per prompt turn.
 	MaxIterations *int `json:"max_iterations,omitempty"`
@@ -9640,7 +9640,7 @@ type SettingsLimitsResponse struct {
 	// When true, a coordinator that crosses the ceiling while already running receives one final tool-capable wind-down round. A response without tool calls is final; after tool calls, the host requests one prose-only closeout. New prompts and worker sessions remain blocked at the ceiling.
 	SpendSoftStop bool     `json:"spend_soft_stop"`
 	MergedFrom    []string `json:"merged_from"`
-	// Present on project scope when the project's limits.yaml could not be applied. The limits shown are the device's, and the project's limits cannot be saved until the file is fixed.
+	// Present on project scope when the project's limits.yaml was not fully applied: an unreadable file, so the limits shown are the device's, or device-only keys, which are ignored while the file's spend guardrail applies. The project's limits cannot be saved until the file is fixed.
 	Rejected []ProjectSettingsRejectedRow `json:"rejected,omitempty"`
 }
 
