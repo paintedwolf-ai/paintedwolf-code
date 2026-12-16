@@ -11,6 +11,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *StandingEngine) DispatchProjectRuns(ctx context.Context, projectID string) error {
@@ -87,7 +88,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 	if ok, err := authorizeStandingUse(ctx, e, sw); !ok || err != nil {
 		return err
 	}
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		exists, busy, err := checkSessionTarget(ctx, e, projectID, sw.Target.SessionID)
 		if err != nil {
 			return err
@@ -118,7 +119,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 	if err != nil || !reserved {
 		return err
 	}
-	if resolved.Target.Kind == "existing_chat" {
+	if resolved.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		run.SessionID = resolved.Target.SessionID
 	}
 	run.Status = RunQueued
@@ -206,7 +207,7 @@ func (e *StandingEngine) LinkRunSessionTx(ctx context.Context, tx *sql.Tx, runID
 	if err := json.Unmarshal([]byte(snapshot), &sw); err != nil {
 		return err
 	}
-	if sw.Target.Kind != "new_chat" {
+	if sw.Target.Kind != api.StandingWatchTargetKindNewChat {
 		return ErrStandingWithdrawn
 	}
 	if err := e.verifyRunTargetTx(ctx, tx, sw); err != nil {
@@ -410,7 +411,7 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 				run.GateSnapshot, run.WatchID); err != nil {
 				return err
 			}
-			if sw.Target.Kind == "new_chat" && strings.TrimSpace(sessionID) != "" {
+			if sw.Target.Kind == api.StandingWatchTargetKindNewChat && strings.TrimSpace(sessionID) != "" {
 				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET seen_at = NULL WHERE id = ?`, strings.TrimSpace(sessionID)); err != nil {
 					return err
 				}

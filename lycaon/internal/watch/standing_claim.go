@@ -9,6 +9,7 @@ import (
 	"time"
 
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var ErrStandingBusy = errors.New("standing watch awaits capacity")
@@ -39,7 +40,7 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
 		return false, err
 	}
 	target := sw.Target.SessionID
-	if sw.Target.Kind == "new_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindNewChat {
 		target = run.SessionID
 	}
 	var occupied bool
@@ -136,7 +137,7 @@ func (e *StandingEngine) AdmitRunTx(ctx context.Context, tx *sql.Tx, runID, sess
 	if !targetOK {
 		return ErrStandingWithdrawn
 	}
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		var idle bool
 		if err := tx.QueryRowContext(ctx, "SELECT status='idle' FROM sessions WHERE id=?", sessionID).Scan(&idle); err != nil {
 			return err
@@ -146,7 +147,7 @@ func (e *StandingEngine) AdmitRunTx(ctx context.Context, tx *sql.Tx, runID, sess
 		}
 	}
 	now := e.store.clock.Now()
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		if sessionID != sw.Target.SessionID {
 			return ErrStandingWithdrawn
 		}
@@ -227,7 +228,7 @@ func (e *StandingEngine) ValidateRunExecution(ctx context.Context, sw StandingWa
 		return err
 	}
 	if fresh.ModelID != sw.ModelID {
-		if sw.Target.Kind == "new_chat" {
+		if sw.Target.Kind == api.StandingWatchTargetKindNewChat {
 			return ErrStandingWithdrawn
 		}
 		e.retryProjectAt(sw.ProjectID, e.store.clock.Now())

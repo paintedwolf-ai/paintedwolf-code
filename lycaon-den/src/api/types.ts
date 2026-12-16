@@ -11622,8 +11622,7 @@ export interface components {
             ref?: string;
         };
         StandingWatchTarget: {
-            /** @enum {string} */
-            kind: "new_chat" | "existing_chat";
+            kind: components["schemas"]["StandingWatchTargetKind"];
             /** Format: uuid */
             session_id?: string;
         };
@@ -11850,8 +11849,7 @@ export interface components {
             allow_unpriced?: boolean;
             daily_run_cap?: number;
             time_zone?: string;
-            /** @enum {string} */
-            state?: "enabled";
+            state?: components["schemas"]["StandingWatchUpdateState"];
         };
         StandingWatchRevisionRequest: {
             revision: number;
@@ -19215,6 +19213,16 @@ export interface components {
             id: string;
             view: components["schemas"]["SourceView"];
         };
+        /**
+         * @description Where a standing watch run delivers its work.
+         * @enum {string}
+         */
+        StandingWatchTargetKind: "new_chat" | "existing_chat";
+        /**
+         * @description State a standing watch update may request.
+         * @enum {string}
+         */
+        StandingWatchUpdateState: "enabled";
         /** @enum {string} */
         EventScopeKind: "device" | "project" | "session";
         /** @description Closed, attributable delivery scope for an event. */
@@ -35399,6 +35407,8 @@ export type SourceComparisonSearchPage = components["schemas"]["SourceComparison
 export type SourceViewSearchPage = components["schemas"]["SourceViewSearchPage"];
 export type SourcePresentationCreate = components["schemas"]["SourcePresentationCreate"];
 export type SourcePresentation = components["schemas"]["SourcePresentation"];
+export type StandingWatchTargetKind = components["schemas"]["StandingWatchTargetKind"];
+export type StandingWatchUpdateState = components["schemas"]["StandingWatchUpdateState"];
 export type EventScopeKind = components["schemas"]["EventScopeKind"];
 export type EventScope = components["schemas"]["EventScope"];
 export type EventEnvelopeBase = components["schemas"]["EventEnvelopeBase"];

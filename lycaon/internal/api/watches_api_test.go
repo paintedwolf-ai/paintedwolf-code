@@ -513,7 +513,7 @@ func TestWatchAuthorizationAndDisabledTakeover(t *testing.T) {
 	_, _ = env.watches.Database().ExecContext(ctx, `PRAGMA foreign_keys = ON`)
 	testutil.FailErr(t, "mark disabled", err)
 
-	enableState := "enabled"
+	enableState := wire.StandingWatchUpdateStateEnabled
 	takeoverRec := invoke(ctx, http.MethodPatch, "/v1/projects/"+proj.ID+"/watches/"+sw.WatchID, wire.UpdateStandingWatchRequest{
 		Revision: paused.Revision + 1,
 		State:    &enableState,

@@ -11704,8 +11704,8 @@ type StandingWatchRevisionRequest struct {
 
 // StandingWatchTarget
 type StandingWatchTarget struct {
-	Kind      string `json:"kind"`
-	SessionID string `json:"session_id,omitempty"`
+	Kind      StandingWatchTargetKind `json:"kind"`
+	SessionID string                  `json:"session_id,omitempty"`
 }
 
 // StartWorkflowRunRequest
@@ -12442,21 +12442,21 @@ type UpdateSourceChatLocationRequest struct {
 
 // UpdateStandingWatchRequest
 type UpdateStandingWatchRequest struct {
-	Revision             int                  `json:"revision"`
-	Name                 *string              `json:"name,omitempty"`
-	Prompt               *string              `json:"prompt,omitempty"`
-	Conditions           []WatchCondition     `json:"conditions,omitempty"`
-	Gate                 *WatchGate           `json:"gate,omitempty"`
-	ClearGate            bool                 `json:"clear_gate,omitempty"`
-	MinGapMinutes        *int                 `json:"min_gap_minutes,omitempty"`
-	Target               *StandingWatchTarget `json:"target,omitempty"`
-	WorkflowID           *string              `json:"workflow_id,omitempty"`
-	ModelID              *string              `json:"model_id,omitempty"`
-	RunSpendLimitNanoUsd *int64               `json:"run_spend_limit_nano_usd,omitempty"`
-	AllowUnpriced        *bool                `json:"allow_unpriced,omitempty"`
-	DailyRunCap          *int                 `json:"daily_run_cap,omitempty"`
-	TimeZone             *string              `json:"time_zone,omitempty"`
-	State                *string              `json:"state,omitempty"`
+	Revision             int                       `json:"revision"`
+	Name                 *string                   `json:"name,omitempty"`
+	Prompt               *string                   `json:"prompt,omitempty"`
+	Conditions           []WatchCondition          `json:"conditions,omitempty"`
+	Gate                 *WatchGate                `json:"gate,omitempty"`
+	ClearGate            bool                      `json:"clear_gate,omitempty"`
+	MinGapMinutes        *int                      `json:"min_gap_minutes,omitempty"`
+	Target               *StandingWatchTarget      `json:"target,omitempty"`
+	WorkflowID           *string                   `json:"workflow_id,omitempty"`
+	ModelID              *string                   `json:"model_id,omitempty"`
+	RunSpendLimitNanoUsd *int64                    `json:"run_spend_limit_nano_usd,omitempty"`
+	AllowUnpriced        *bool                     `json:"allow_unpriced,omitempty"`
+	DailyRunCap          *int                      `json:"daily_run_cap,omitempty"`
+	TimeZone             *string                   `json:"time_zone,omitempty"`
+	State                *StandingWatchUpdateState `json:"state,omitempty"`
 }
 
 // UpdateTrustSettingsRequest
