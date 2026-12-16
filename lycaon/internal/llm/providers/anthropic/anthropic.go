@@ -100,7 +100,9 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, strea
 	var system []ContentBlock
 	var messages []anthropicMessage
 	var proj providerwire.PromptCacheProjection
-	if p.profile.PromptCache.ForModel(model).Mode == providerprofile.PromptCacheExplicitBreakpoints || req.Provenance != nil || req.ControlCapture != nil {
+	wireTools := ProjectTools(req.Tools)
+	cache := p.profile.PromptCache.ForModel(model)
+	if cache.Mode == providerprofile.PromptCacheExplicitBreakpoints || req.Provenance != nil || req.ControlCapture != nil {
 		var sysOrigins []int
 		var msgOrigins []anthropicBlockOrigin
 		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, nil, vision, req.Debug.SessionID, p.id, model)
@@ -108,6 +110,7 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, strea
 		proj = providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities(), positions...)
 		breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
 		applyAnthropicBreakpoints(system, messages, sysOrigins, msgOrigins, breakpoints)
+		markStablePrefixes(projReq, cache, proj, wireTools, system, messages, msgOrigins)
 		if req.Provenance != nil {
 			attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
 		}
@@ -131,7 +134,7 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, strea
 		out.Stream = false
 	}
 	if len(req.Tools) > 0 {
-		out.Tools = ProjectTools(req.Tools)
+		out.Tools = wireTools
 		if !req.ToolsCallable() {
 			out.ToolChoice = &anthropicToolChoice{Type: "none"}
 		}

@@ -15,8 +15,7 @@ import (
 
 // Explicit breakpoints each wire grammar accepts in one request. Anthropic and
 // Bedrock Converse allow up to four explicit checkpoints; OpenAI explicit
-// breakpoints allow up to three. Markers sit only on message parts: neither
-// request structure has a request-level marker.
+// breakpoints allow up to three. The limit includes tool markers.
 const (
 	AnthropicExplicitBreakpointLimit = 4
 	OpenAIExplicitBreakpointLimit    = 3
@@ -53,6 +52,8 @@ type PromptCacheProjection struct {
 	BridgeConstraint BridgeConstraint
 	// BridgeIndex is the message index of any emitted bridge checkpoint, or -1.
 	BridgeIndex int
+	// CoveredBoundaryID is the confirmed checkpoint within the current lookback.
+	CoveredBoundaryID string
 }
 
 // ProjectPromptCache derives the cache controls one request sends from the
@@ -78,6 +79,10 @@ func ProjectPromptCacheForRoute(providerID string, req modelcall.CompletionReque
 		if !policy.Bridge.Declared() {
 			return proj
 		}
+		if len(base) > policy.Bridge.MaxSlots {
+			base = prioritizeStandingAndHistory(base, policy.Bridge.MaxSlots)
+			proj.Breakpoints = base
+		}
 		if prior, ok := globalPriorBoundaryStore.lookup(priorBoundaryScopeKey(providerID, req, policy), priorBoundaryNow()); ok {
 			bridge := policy.Bridge
 			plan := PlanCheckpointsWithBridge(BridgePlanInput{
@@ -99,6 +104,9 @@ func ProjectPromptCacheForRoute(providerID string, req modelcall.CompletionReque
 			proj.Breakpoints = plan.Breakpoints
 			proj.BridgeConstraint = plan.Constraint
 			proj.BridgeIndex = plan.BridgeIndex
+			if plan.Constraint == BridgeWithinLookback {
+				proj.CoveredBoundaryID = prior.BoundaryID
+			}
 		}
 		return proj
 	case providerprofile.PromptCacheAutomaticPrefix:
