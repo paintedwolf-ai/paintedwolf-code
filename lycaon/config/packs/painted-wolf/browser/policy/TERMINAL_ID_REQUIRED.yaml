@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - terminal_send
-    - terminal_read
+    - recall
     - terminal_snapshot
     - terminal_close
 requires_facts: [paintedwolf.id_required, paintedwolf.rejection_code]

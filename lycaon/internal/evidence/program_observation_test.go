@@ -9,7 +9,7 @@ import (
 
 func TestProgramObservationDoesNotInferSourceOrVisualEvidence(t *testing.T) {
 	printed := "cat src/unseen.go\nsrc/unseen.go:42: claimed text\nhttps://example.test\nAPP_SNAPSHOT=image.png"
-	for _, tool := range []string{"command", "command_output", "command_stop", "verify"} {
+	for _, tool := range []string{"command", "command_output", "command_stop", "recall", "verify"} {
 		rec := BuildProgramObservation(tool, &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "invocation"}, printed)
 		if rec.Kind != "command" || rec.Shape != ShapeCommand || rec.SourceTool != tool || rec.Fidelity != FidelityOpaque || rec.SourceDelivery != nil || rec.IsGate() || rec.ArtifactID != "" || rec.URL != "" || len(IndexedPathsForRecord(rec)) != 0 || len(rec.LineRanges) != 0 {
 			t.Fatalf("%s inferred evidence: %+v", tool, rec)
@@ -22,8 +22,10 @@ func TestProgramObservationDoesNotInferSourceOrVisualEvidence(t *testing.T) {
 
 func TestProgramObservationRequiresReceiptAndKnownOwner(t *testing.T) {
 	for _, receipt := range []*api.CommandProgramReceipt{nil, {}, {ID: "program"}, {ParentReceiptID: "invocation"}} {
-		if rec := BuildProgramObservation("command", receipt, "result"); rec.Kind != "" {
-			t.Fatalf("incomplete receipt acquired evidence: %+v", rec)
+		for _, tool := range []string{"command", "recall"} {
+			if rec := BuildProgramObservation(tool, receipt, "result"); rec.Kind != "" {
+				t.Fatalf("%s with incomplete receipt acquired evidence: %+v", tool, rec)
+			}
 		}
 	}
 	if rec := BuildProgramObservation("external_tool", &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "invocation"}, "result"); rec.Kind != "" {

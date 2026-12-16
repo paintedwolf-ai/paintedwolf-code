@@ -55,8 +55,6 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	allFactRefs := []string{
 		"paintedwolf.command_loader_call",
 		"paintedwolf.uncompressed_reader_call",
-		"paintedwolf.admitted_process_capability_fields",
-		"paintedwolf.command_loadable_without_schema",
 		"paintedwolf.admitted_stream_edit_forms",
 		"paintedwolf.stream_edit_forms_loadable_without_schema",
 		"paintedwolf.admitted_archive_forms",
@@ -70,31 +68,19 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		"paintedwolf.secret_jq_edit_call",
 		"paintedwolf.secret_external_command_admitted",
 		"paintedwolf.secret_forms_loadable_without_schema",
-		"paintedwolf.admitted_source_read_forms",
-		"paintedwolf.source_read_forms_loadable_without_schema",
 		"paintedwolf.admitted_range_read_forms",
 		"paintedwolf.range_read_forms_loadable_without_schema",
-		"paintedwolf.admitted_text_search_forms",
-		"paintedwolf.text_search_forms_loadable_without_schema",
 		"paintedwolf.admitted_file_read_forms",
 		"paintedwolf.file_read_forms_loadable_without_schema",
 		"paintedwolf.admitted_raw_read_forms",
 		"paintedwolf.raw_read_forms_loadable_without_schema",
 		"paintedwolf.admitted_large_read_forms",
 		"paintedwolf.large_read_forms_loadable_without_schema",
-		"paintedwolf.admitted_read_addressing_forms",
-		"paintedwolf.read_symbol_call",
-		"paintedwolf.read_range_call",
-		"paintedwolf.read_window_calls",
-		"paintedwolf.read_addressing_forms_loadable_without_schema",
 		"paintedwolf.command_jq_edit_reachable",
 		"paintedwolf.command_git_config_reachable",
 		"paintedwolf.command_wc_reachable",
 		"paintedwolf.command_tee_reachable",
 		"paintedwolf.command_sed_reachable",
-		"paintedwolf.command_find_reachable",
-		"paintedwolf.command_grep_reachable",
-		"paintedwolf.command_repo_map_reachable",
 	}
 
 	assemble := func(req toolreach.Request) map[string]any {
@@ -105,18 +91,34 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	}
 
 	callableReq := toolreach.Offered([]string{"command"}).
-		WithPrograms(func(name string) bool {
-			return name == "external" || name == "sed" || name == "awk" || name == "unzip" || name == "tar" ||
-				name == "edit" || name == "jq-edit" || name == "rg" || name == "head" || name == "git config" ||
-				name == "wc" || name == "tee" || name == "find" || name == "grep" || name == "repo-map" || name == "cat"
-		}).
+		WithProgramTable(toolreach.NewProgramTable(
+			map[string]bool{
+				"external": true, "sed": true, "awk": true, "unzip": true, "tar": true,
+				"patch": true, "yq": true, "rg": true, "head": true, "git config": true,
+				"wc": true, "tee": true, "find": true, "grep": true, "cat": true,
+			},
+			map[string]map[string]bool{
+				"external":   {"dispatch": true},
+				"sed":        {"stream-script": true, "-i": true},
+				"awk":        {"always": true},
+				"unzip":      {"listing-or-stream-decode": true},
+				"tar":        {"listing-or-stream-decode": true},
+				"patch":      {"dry-run": true, "mutation": true},
+				"yq":         {"stream": true, "-i": true},
+				"rg":         {"always": true},
+				"head":       {"always": true},
+				"git config": {"read-only": true},
+				"wc":         {"always": true},
+				"tee":        {"each-target": true},
+				"find":       {"read-only": true},
+				"grep":       {"always": true},
+				"cat":        {"always": true},
+			},
+		)).
 		WithSchemas(map[string]map[string]any{
 			"command": {
 				"properties": map[string]any{
 					"command": map[string]any{"type": "string"},
-					"capability_request": map[string]any{
-						"properties": map[string]any{"process_control": map[string]any{"type": "object"}},
-					},
 				},
 			},
 		})
@@ -124,13 +126,10 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	if gotCallable["command_loader_call"] != "" || gotCallable["uncompressed_reader_call"] != "" {
 		t.Fatalf("callable loader/reader = %v / %v", gotCallable["command_loader_call"], gotCallable["uncompressed_reader_call"])
 	}
-	if !slices.Equal(gotCallable["admitted_process_capability_fields"].([]string), []string{"capability_request.process_control"}) {
-		t.Fatalf("admitted_process_capability_fields = %v", gotCallable["admitted_process_capability_fields"])
-	}
 	if !slices.Equal(gotCallable["admitted_stream_edit_forms"].([]string), []string{"sed", "awk"}) {
 		t.Fatalf("admitted_stream_edit_forms = %v", gotCallable["admitted_stream_edit_forms"])
 	}
-	if !slices.Equal(gotCallable["admitted_secret_config_forms"].([]string), []string{"edit --path FILE --old-string OLD --new-string 'KEY=<reference>'"}) ||
+	if !slices.Equal(gotCallable["admitted_secret_config_forms"].([]string), []string{"sed -i 's/OLD/KEY=<reference>/' FILE"}) ||
 		gotCallable["secret_external_command_admitted"] != true {
 		t.Fatalf("secret facts = %v / %v", gotCallable["admitted_secret_config_forms"], gotCallable["secret_external_command_admitted"])
 	}
@@ -145,11 +144,9 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 		WithPrograms(func(name string) bool { return name == "external" || name == "rg" || name == "unzip" })
 	gotLoaderOnly := assemble(loadableNoSchemaReq)
 	if gotLoaderOnly["command_loader_call"] != "`request_tools(need=\"command\")`" ||
-		gotLoaderOnly["command_loadable_without_schema"] != true ||
+		gotLoaderOnly["secret_forms_loadable_without_schema"] != true ||
 		gotLoaderOnly["archive_forms_loadable_without_schema"] != true ||
-		gotLoaderOnly["read_addressing_forms_loadable_without_schema"] != true ||
 		gotLoaderOnly["archive_unzip_stream_call"] != "" ||
-		gotLoaderOnly["read_symbol_call"] != "" ||
 		gotLoaderOnly["secret_external_command_admitted"] != false {
 		t.Fatalf("loader-only facts leaked concrete argv or dropped loader: %+v", gotLoaderOnly)
 	}
@@ -172,7 +169,7 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	absentReq := toolreach.Freeze([]string{"read"}, toolsurface.Compile([]string{"read"}, []string{"command"})).
 		WithPrograms(func(string) bool { return true })
 	gotAbsent := assemble(absentReq)
-	if gotAbsent["command_loader_call"] != "" || len(gotAbsent["admitted_read_addressing_forms"].([]string)) != 0 || gotAbsent["read_symbol_call"] != "" || gotAbsent["uncompressed_reader_call"] != "" {
+	if gotAbsent["command_loader_call"] != "" || len(gotAbsent["admitted_range_read_forms"].([]string)) != 0 || gotAbsent["uncompressed_reader_call"] != "" {
 		t.Fatalf("absent-loader facts = %+v", gotAbsent)
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/filekind"
 )
 
@@ -47,6 +46,7 @@ type completedBuildFile struct {
 // subscribers maintain incremental O(1)-per-file projected state accounted in
 // CaptureIndex.activeBytes.
 type snapshotBuild struct {
+	bind            bool
 	mu              sync.Mutex
 	key             string
 	scopeID         string
@@ -106,6 +106,7 @@ func (b *snapshotBuild) invalidate() {
 // ReachPreparation is one incremental selection view (target names, role,
 // exclusions) attached to a shared snapshotBuild.
 type ReachPreparation struct {
+	eligible           func() int
 	mu                 sync.Mutex
 	build              *snapshotBuild
 	req                ReachRequest
@@ -158,6 +159,12 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 		done:           make(chan struct{}),
 	}
 
+	sub.eligible = sync.OnceValue(func() int {
+		return countRemainingEligible(sub.build.manifest.Files, family, req.ExcludeRootID, sub.excludePath, sub.excludeSubtree)
+	})
+	req.addExcludedDeclarations(sub.visibleDecls, sub.normTargets)
+	sub.req.ExcludedDeclarations = nil
+
 	idx.mu.Lock()
 	invalidationGen := idx.scopeInvalidationGens[req.Manifest.ScopeID]
 	build := idx.builds[key]
@@ -170,6 +177,7 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 				sub.catchingUp = true
 			}
 			build.subscribers[sub] = struct{}{}
+			idx.backgroundJoins++
 			build.mu.Unlock()
 			idx.mu.Unlock()
 
@@ -189,6 +197,7 @@ func (idx *CaptureIndex) StartPreparation(ctx context.Context, req ReachRequest)
 	manifestBytes := manifestRetainedBytes(manifestCopy)
 
 	build = &snapshotBuild{
+		bind:            req.BindCalls,
 		key:             key,
 		scopeID:         manifestCopy.ScopeID,
 		viewID:          manifestCopy.ViewID,
@@ -240,53 +249,61 @@ func (idx *CaptureIndex) runLateSubscriberCatchup(
 ) {
 	defer close(sub.done)
 	if len(prior) > 0 {
-		lane := build.scopeID
-		if lane == "" {
-			lane = "navigation"
+		// The active build may hold the only I/O slot while waiting for a
+		// later file. Replay warm captures independently under CPU admission.
+		missing, fenced, canceled := idx.replayCaptures(ctx, build, sub, prior, false)
+		if !fenced && !canceled && len(missing) > 0 {
+			_, fenced, canceled = idx.replayCaptures(ctx, build, sub, missing, true)
 		}
-		release, err := idx.broker.Acquire(ctx, backgroundwork.Request{
-			Key:       "nav-catchup:" + build.key,
-			Lane:      lane,
-			Priority:  backgroundwork.PriorityProactive,
-			Resources: []backgroundwork.Resource{backgroundwork.ResourceCPU, backgroundwork.ResourceIO},
-		})
-		if err != nil {
-			sub.finishCatchup(false, true)
+		sub.finishCatchup(fenced, canceled)
+		if fenced || canceled {
 			return
 		}
-		for _, cf := range prior {
-			if ctx.Err() != nil || idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen {
-				release()
-				sub.finishCatchup(idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen, ctx.Err() != nil)
-				return
-			}
-			var outcome snapshotFileOutcome
-			if cf.skipped {
-				outcome = snapshotFileOutcome{
-					file: cf.file, rel: cf.rel, lang: cf.lang, contentID: cf.contentID,
-					skipped: true, skipWhy: cf.skipWhy,
-				}
-			} else {
-				var fenced, canceled bool
-				outcome, fenced, canceled = idx.analyzeSnapshotItem(ctx, build, cf.file, cf.rel, cf.lang, build.maxFileBytes, build.analyzer)
-				if fenced || canceled {
-					release()
-					sub.finishCatchup(fenced, canceled)
-					return
-				}
-			}
-			sub.applyOutcome(outcome)
-			build.mu.Lock()
-			build.notifyLocked()
-			build.mu.Unlock()
-		}
-		release()
-		sub.finishCatchup(false, false)
 	}
 	select {
 	case <-build.done:
 	case <-ctx.Done():
 	}
+}
+
+// prior is a private copy of the metadata taken when the subscriber joined.
+// Reuse it for evicted files instead of retaining another list or file bytes.
+func (idx *CaptureIndex) replayCaptures(ctx context.Context, build *snapshotBuild, sub *ReachPreparation, prior []completedBuildFile, allowIO bool) (missing []completedBuildFile, fenced, canceled bool) {
+	permit, err := build.admit(ctx, "nav-catchup:")
+	if err != nil {
+		return nil, false, true
+	}
+	defer permit.drop()
+	missing = prior[:0]
+	for _, cf := range prior {
+		fenced = idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen
+		if ctx.Err() != nil || fenced {
+			return nil, fenced, ctx.Err() != nil
+		}
+		outcome := snapshotFileOutcome{file: cf.file, rel: cf.rel, lang: cf.lang, contentID: cf.contentID, skipped: cf.skipped, skipWhy: cf.skipWhy}
+		if allowIO {
+			outcome, fenced, canceled = idx.analyzeSnapshotItem(ctx, permit, build, cf.file, cf.rel, cf.lang, build.maxFileBytes, build.analyzer)
+			if fenced || canceled {
+				return nil, fenced, canceled
+			}
+		} else if !cf.skipped {
+			key := captureCacheKey{scopeID: build.scopeID, rootPath: cleanAbs(cf.file.RootPath), relPath: cf.rel, contentID: cf.contentID}
+			cached, hit, err := idx.lookupCached(build.invalidationGen, key)
+			if err != nil {
+				return nil, true, false
+			}
+			if !hit {
+				missing = append(missing, cf)
+				continue
+			}
+			outcome.capture = cached
+		}
+		sub.applyOutcome(outcome)
+		build.mu.Lock()
+		build.notifyLocked()
+		build.mu.Unlock()
+	}
+	return missing, false, false
 }
 
 func (p *ReachPreparation) finishCatchup(fenced, canceled bool) {
@@ -343,21 +360,12 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 	defer close(build.done)
 	defer build.cancel()
 
-	lane := build.scopeID
-	if lane == "" {
-		lane = "navigation"
-	}
-	release, err := idx.broker.Acquire(ctx, backgroundwork.Request{
-		Key:       "nav:" + build.key,
-		Lane:      lane,
-		Priority:  backgroundwork.PriorityProactive,
-		Resources: []backgroundwork.Resource{backgroundwork.ResourceCPU, backgroundwork.ResourceIO},
-	})
+	permit, err := build.admit(ctx, "nav:")
 	if err != nil {
 		finishBuildCanceled(build, false)
 		return
 	}
-	defer release()
+	defer permit.drop()
 
 	type workItem struct {
 		file PinnedFile
@@ -392,12 +400,18 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 	}
 	build.mu.Unlock()
 
+	view := build.bindingView(ctx)
+	if view != nil {
+		defer view.close()
+		ctx = context.WithValue(view.parser.FreshScope(ctx), bindingContextKey{}, view)
+	}
+
 	for _, item := range items {
-		if ctx.Err() != nil || idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen {
-			finishBuildCanceled(build, idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen)
+		if ctx.Err() != nil || idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen {
+			finishBuildCanceled(build, idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen)
 			return
 		}
-		outcome, fenced, canceled := idx.analyzeSnapshotItem(ctx, build, item.file, item.rel, item.lang, build.maxFileBytes, build.analyzer)
+		outcome, fenced, canceled := idx.analyzeSnapshotItem(ctx, permit, build, item.file, item.rel, item.lang, build.maxFileBytes, build.analyzer)
 		if fenced || canceled {
 			finishBuildCanceled(build, fenced)
 			return
@@ -421,8 +435,11 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 			return
 		}
 
+		// Do not acquire the index mutex under build.mu. A new subscriber
+		// takes those locks in the opposite order.
+		fenced = idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen
 		build.mu.Lock()
-		if build.invalidated || idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen {
+		if build.closed || build.invalidated || fenced {
 			build.invalidated = true
 			build.completed = nil
 			build.partialWhy = "scope_invalidated"
@@ -449,6 +466,12 @@ func (idx *CaptureIndex) runSnapshotBuild(ctx context.Context, build *snapshotBu
 		build.mu.Unlock()
 	}
 
+	if view != nil {
+		view.prepare(ctx, build, len(items), excludedFam)
+		if ctx.Err() == nil {
+			idx.recordFailure(build)
+		}
+	}
 	build.mu.Lock()
 	build.finished = true
 	build.notifyLocked()
@@ -477,6 +500,7 @@ func finishBuildCanceled(build *snapshotBuild, fenced bool) {
 
 func (idx *CaptureIndex) analyzeSnapshotItem(
 	ctx context.Context,
+	permit *preparationPermit,
 	build *snapshotBuild,
 	file PinnedFile,
 	rel, lang string,
@@ -509,7 +533,7 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		outcome.skipWhy = "analyzer_unavailable"
 		return outcome, false, false
 	}
-	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes)
+	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes, permit)
 	if !ok {
 		outcome.skipped = true
 		outcome.skipWhy = "missing_pin"
@@ -521,16 +545,19 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		relPath:   rel,
 		contentID: outcome.contentID,
 	}
-	captured, parseErr := idx.lookupOrParse(ctx, build.invalidationGen, key, reader, analyzer)
+	miss := false
+	captured, parseErr := idx.lookupOrParse(ctx, permit, build.invalidationGen, key, func(readCtx context.Context) ([]byte, error) { miss = true; return reader(readCtx) }, analyzer)
 	if parseErr != nil {
-		if errors.Is(parseErr, ErrScopeInvalidated) || idx.scopeInvalidationGen(build.scopeID) != build.invalidationGen {
+		if errors.Is(parseErr, ErrScopeInvalidated) || idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen {
 			return outcome, true, false
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || permit.release == nil {
 			return outcome, false, true
 		}
 		outcome.skipped = true
 		switch {
+		case errors.Is(parseErr, errReadQuota):
+			outcome.skipWhy = "quota_cap"
 		case errors.Is(parseErr, ErrStalePin):
 			outcome.skipWhy = "stale_pin"
 		case errors.Is(parseErr, ErrSizeCapExceeded):
@@ -544,6 +571,12 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 		outcome.skipped = true
 		outcome.skipWhy = "parse_failure"
 		return outcome, false, false
+	}
+	if view, _ := ctx.Value(bindingContextKey{}).(*bindingView); view != nil {
+		view.completeInput(ctx, build, key, lang, reader, miss)
+		if permit.release == nil || ctx.Err() != nil || view.Validate(ctx) != nil {
+			return outcome, idx.ScopeInvalidationGen(build.scopeID) != build.invalidationGen, true
+		}
 	}
 	outcome.capture = captured
 	return outcome, false, false

@@ -3,7 +3,6 @@ package toolvocab
 import (
 	"crypto/sha256"
 	"fmt"
-	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -77,11 +76,22 @@ func AgentSurfaces(agents []agentdef.Profile, profiles []sandbox.ToolProfile) ([
 // profile_has_<alias> template facts that describe a surface capability rather
 // than a single tool name.
 var profileHasCapabilityAliases = map[string]bool{
-	"write_tools":      true,
-	"terminal_capture": true,
-	"jq_edit":          true,
-	"page_controls":    true,
-	"managed_secrets":  true,
+	"write_tools":            true,
+	"terminal_capture":       true,
+	"page_controls":          true,
+	"managed_secrets":        true,
+	"recall_query":           true,
+	"recall_held_call":       true,
+	"recall_job_output":      true,
+	"recall_terminal_output": true,
+	"recall_scan_list":       true,
+	"recall_scan_summary":    true,
+	"recall_scan_findings":   true,
+	"recall_scan_compare":    true,
+	"recall_source_history":  true,
+	"recall_worker_history":  true,
+	"recall_shared_findings": true,
+	"recall_workflow_review": true,
 }
 
 var profileHasIdentifier = regexp.MustCompile(`profile_has_([a-z0-9_]+)`)
@@ -110,8 +120,8 @@ func UnreachableNames(c *Catalog, corpus string, reachable map[string]bool) []st
 		}
 		add(name)
 	}
-	if !reachable[toolcontract.ReachCommandMutation] {
-		for _, name := range toolcontract.MutatingMixedModeInvocationsIn(corpus) {
+	for _, name := range toolcontract.MutatingMixedModeInvocationsIn(corpus) {
+		if !reachable[toolcontract.ReachCommandMutation] || !toolcontract.CommandLanguageReachable(name, reachable) {
 			add(name)
 		}
 	}
@@ -223,6 +233,21 @@ func skillVocabularyProblems(c *Catalog, skill skills.Skill) []string {
 		texts = append(texts, string(body))
 	}
 	for _, text := range texts {
+		for _, span := range ExtractInlineBackticks(text) {
+			for _, seg := range SplitCommandChain(span.Span) {
+				word := FirstCommandWord(seg)
+				if word == "" {
+					continue
+				}
+				candidate := word
+				if strings.Contains(word, "-") {
+					candidate = strings.ReplaceAll(word, "-", "_")
+				}
+				if err := toolcontract.RetiredUse(fmt.Sprintf("skill %q body", skill.Name), candidate); err != nil {
+					problems = append(problems, err.Error())
+				}
+			}
+		}
 		for _, m := range profileHasIdentifier.FindAllStringSubmatch(text, -1) {
 			name := m[1]
 			if profileHasCapabilityAliases[name] || c.KnownName(name) {
@@ -476,7 +501,7 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		h.Write([]byte{0})
 		h.Write([]byte(sk.Metadata["host_resources"]))
 		h.Write([]byte{0})
-		h.Write([]byte(sk.Metadata["any_of_tools"]))
+		h.Write([]byte(sk.Metadata["paintedwolf.any_of_tools"]))
 		h.Write([]byte{0})
 		h.Write([]byte(sk.Body))
 		memoKey = string(h.Sum(nil))
@@ -518,12 +543,13 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		}
 	}
 	offered := reader.Held()
+	reachable := reader.Reachable()
 	anyOf := sk.AnyOfTools()
 	rendered, renderErr := renderSkillTextProjected(localCache, sk.Body, vars)
 	if renderErr != nil {
 		rendered = sk.Body
 	}
-	res := evalSkillRenderedReach(c, sk, offered, reader.Requestable(), anyOf, rendered)
+	res := evalSkillRenderedReach(c, sk, offered, reachable, reader.Requestable(), anyOf, rendered)
 	if memoKey != "" {
 		skillOfferedForReaderCache.Store(memoKey, res)
 	}
@@ -534,6 +560,7 @@ func evalSkillRenderedReach(
 	c *Catalog,
 	sk skills.Skill,
 	offered map[string]bool,
+	reachable map[string]bool,
 	requestable []string,
 	anyOf []string,
 	rendered string,
@@ -543,12 +570,7 @@ func evalSkillRenderedReach(
 		checkText = desc + "\n" + rendered
 	}
 	analysis := analyzeSkillText(c, checkText)
-	reachable := offered
 	if offered[toolreach.LoaderTool] && len(requestable) > 0 {
-		reachable = maps.Clone(offered)
-		for _, name := range requestable {
-			reachable[name] = true
-		}
 		for _, call := range UnheldCalls(c, checkText, offered, requestable) {
 			if !slices.Contains(anyOf, call.Tool) {
 				return false
@@ -578,6 +600,12 @@ func evalSkillRenderedReach(
 			return false
 		}
 	}
+	for _, name := range toolcontract.MutatingMixedModeInvocationsIn(checkText) {
+		if (!reachable[toolcontract.ReachCommandMutation] || !toolcontract.CommandLanguageReachable(name, reachable)) &&
+			!slices.Contains(anyOf, name) {
+			return false
+		}
+	}
 	if analysis.hasEmptyHandle && !slices.Contains(anyOf, "#") {
 		return false
 	}
@@ -600,5 +628,51 @@ func evalSkillRenderedReach(
 			return true
 		}
 	}
+	if offered[toolreach.LoaderTool] && len(requestable) > 0 {
+		unheld := UnheldCalls(c, checkText, offered, requestable)
+		for _, tool := range anyOf {
+			if !slices.Contains(requestable, tool) {
+				continue
+			}
+			if slices.ContainsFunc(unheld, func(call Call) bool { return call.Tool == tool }) {
+				continue
+			}
+			if tool == toolreach.ProgramTool {
+				if deferredCommandLoadedBeforeUse(c, checkText) {
+					return true
+				}
+				continue
+			}
+			for _, calls := range analysis.blockCalls {
+				if LoadedBefore(c, calls, tool, len(checkText)+1) {
+					return true
+				}
+			}
+		}
+	}
 	return false
+}
+
+// deferredCommandLoadedBeforeUse reports whether text loads command via
+// request_tools before any executable command span appears in document order.
+func deferredCommandLoadedBeforeUse(c *Catalog, text string) bool {
+	loaded := false
+	for _, b := range Blocks(text) {
+		if loaded {
+			break
+		}
+		calls := Calls(c, b.Text)
+		for _, bs := range ExtractInlineBackticks(b.Text) {
+			if len(CommandSegmentsInSpan(bs.Span)) == 0 {
+				continue
+			}
+			if !LoadedBefore(c, calls, toolreach.ProgramTool, bs.Start) {
+				return false
+			}
+		}
+		if LoadedBefore(c, calls, toolreach.ProgramTool, len(b.Text)+1) {
+			loaded = true
+		}
+	}
+	return loaded
 }

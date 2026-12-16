@@ -9,8 +9,8 @@ Maintained sources of truth: `docs/tools.md` (Interactive exec) and `docs/ground
 | Exit status, bounded stdout/stderr, non-interactive tests | `command` / `verify` | Command result; not a terminal-screen claim |
 {% if profile_has_terminal_capture %}| One-shot terminal picture, including direct-network CLI output | `command` with `terminal_capture` | `tui#` terminal screen evidence plus optional visual `artifact_id` |
 {% endif %}| Prompt, keyboard interaction, TTY-gated formatting, full-screen UI{% if not profile_has_terminal_capture %}, or one-shot screen when sealed capture is unavailable{% endif %} | `terminal_open` plus handle tools | `terminal_session#` terminal screen evidence from the virtual screen |
-| Picture of a held terminal state | `terminal_snapshot` | `terminal_session#` terminal screen evidence plus optional visual `artifact_id` |
-
+{% if profile_has_terminal_snapshot %}| Picture of a held terminal state | `terminal_snapshot` | `terminal_session#` terminal screen evidence plus optional visual `artifact_id` |
+{% endif %}
 {% if profile_has_terminal_capture %}`terminal_capture` runs the exact one-shot process inside a sealed PTY; it is not a pipe or a replay. {% endif %}Piping or redirecting a TUI through ordinary `command` removes the controlling terminal and cannot establish what its screen rendered. Do not use expect-style shell scripts, or patch the program's input inside its own runtime, as a substitute for the PTY tools.
 {% if profile_has_terminal_capture %}
 ## Capture a sealed screen
@@ -25,7 +25,7 @@ Maintained sources of truth: `docs/tools.md` (Interactive exec) and `docs/ground
 1. Open with argv and an explicit working directory. Pin rows and columns when layout or wrapping is under review.
 2. Read the initial virtual screen, cursor, dimensions, and busy state.
 3. Send one bounded interaction at a time. Prefer named controls such as `Tab`, `Enter`, `Esc`, arrows, and `Ctrl-C`; send literal text only when it is non-secret.
-4. Use `terminal_read` for incremental output and `terminal_snapshot` for the assertable settled screen.
+4. {% if profile_has_recall_terminal_output %}Use `recall(record={view:"terminal.output",params:{id:"<id>"}})` for incremental output. {% endif %}{% if profile_has_terminal_snapshot %}Use `terminal_snapshot` for the assertable settled screen.{% else %}Incremental output alone does not establish a settled screen.{% endif %}
 5. Retain snapshots before and after a transition when ordering or focus movement matters.
 6. Close the handle after the receipt is captured.
 

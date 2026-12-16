@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
@@ -57,13 +58,70 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	payload := observeBackgroundOutput(tctx, out, snapshot.Confinement, snapshot.TerminationReason, snapshot.SettledProcesses)
 	payload.ExecFailure = snapshot.Failure
 	payload.ProgramStopCode = snapshot.ProgramStopCode
+	if strings.TrimSpace(snapshot.SaveAsResponse) != "" && json.Valid([]byte(snapshot.SaveAsResponse)) {
+		payload.SaveAsResult = json.RawMessage(snapshot.SaveAsResponse)
+	}
 	t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
+	attachProgramReceipt(tctx.Effects.Out, snapshot)
 	encoded, err := literaljson.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("command_output encode: %w", err)
 	}
 	snapshot.ExitObservation.Observe()
 	return string(encoded), nil
+}
+
+// attachProgramReceipt propagates host-owned launch provenance from the
+// session-owned job snapshot to the current read invocation's output effects.
+// It fails closed when either ProgramID or ParentReceiptID is absent, preserves
+// authoritative program state and stop code, and never infers successful
+// completion from a missing exit code.
+func attachProgramReceipt(out *tools.ToolInvocationOut, snapshot bgprocess.OutputSnapshot) {
+	if out == nil || snapshot.ProgramID == "" || snapshot.ParentReceiptID == "" {
+		return
+	}
+	state := programReceiptState(snapshot)
+	var statusCode *int
+	if snapshot.Output.ExitCode != nil {
+		code := *snapshot.Output.ExitCode
+		statusCode = &code
+	}
+	out.CommandProgram = &api.CommandProgramReceipt{
+		ID:              snapshot.ProgramID,
+		ParentReceiptID: snapshot.ParentReceiptID,
+		State:           state,
+		StatusCode:      statusCode,
+		StopCode:        snapshot.ProgramStopCode,
+	}
+}
+
+func programReceiptState(snapshot bgprocess.OutputSnapshot) string {
+	if snapshot.Output.Running {
+		return "running"
+	}
+	if snapshot.Activity != nil && strings.TrimSpace(snapshot.Activity.State) != "" {
+		return strings.TrimSpace(snapshot.Activity.State)
+	}
+	switch snapshot.TerminationReason {
+	case bgprocess.TerminationTimedOut:
+		return "timed_out"
+	case bgprocess.TerminationStoppedByAgent,
+		bgprocess.TerminationStoppedByUser,
+		bgprocess.TerminationChatDeleted,
+		bgprocess.TerminationProjectDeleted,
+		bgprocess.TerminationRootDetached,
+		bgprocess.TerminationAppQuit,
+		bgprocess.TerminationWorkerCompleted,
+		bgprocess.TerminationWorkerCancelled:
+		return "interrupted"
+	case bgprocess.TerminationExited:
+		if snapshot.Output.ExitCode != nil && *snapshot.Output.ExitCode == 0 {
+			return "completed"
+		}
+		return "failed"
+	default:
+		return "failed"
+	}
 }
 
 func parseCommandOutputCursor(raw any) (int64, error) {
@@ -168,6 +226,7 @@ type commandOutputResult struct {
 	// ExecFailure is the run error the exit status does not carry.
 	ExecFailure      *hostcmd.ExecFailure `json:"exec_failure,omitempty"`
 	ProgramStopCode  string               `json:"program_stop_code,omitempty"`
+	SaveAsResult     json.RawMessage      `json:"save_as_result,omitempty"`
 	SettledProcesses int                  `json:"settled_processes,omitempty"`
 	Network          []confine.EgressHost `json:"network,omitempty"`
 	confine.Report

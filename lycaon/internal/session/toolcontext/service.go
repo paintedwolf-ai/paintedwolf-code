@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/repoinfo"
+	"github.com/lycaon/lycaon/internal/scratchexport"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/limits"
@@ -31,31 +32,43 @@ type Projects interface {
 
 // Service binds invocation context to structured session and source facts.
 type Service struct {
-	sessionStore    Sessions
-	transcriptStore Transcript
-	workspace       *sessionscope.Service
-	limits          *limits.Service
-	profiles        *profiles.Service
-	captures        *checkpointcontrol.Capture
-	execution       *execution.Lifetime
-	projects        Projects
-	loopbackProv    tools.LoopbackEndpointObserver
-	SourceLedger    sourceledger.Recorder
-	outsideReads    sourceledger.ChatFileRecorder
-	history         tools.SourceHistory
-	commands        sourceledger.CommandWindowOpener
-	gitMutations    tools.SourceGitMutations
-	observations    *sourceledger.Inventory
-	sourceMutations sourceeffect.Journal
-	checkoutUsage   tools.CheckoutUsageRecorder
-	editorDocuments tools.EditorDocuments
-	CredentialFiles tools.CredentialFiles
-	repoProvider    repoinfo.Provider
-	dataDir         string
+	sessionStore      Sessions
+	transcriptStore   Transcript
+	workspace         *sessionscope.Service
+	limits            *limits.Service
+	profiles          *profiles.Service
+	captures          *checkpointcontrol.Capture
+	execution         *execution.Lifetime
+	projects          Projects
+	loopbackProv      tools.LoopbackEndpointObserver
+	SourceLedger      sourceledger.Recorder
+	outsideReads      sourceledger.ChatFileRecorder
+	history           tools.SourceHistory
+	commands          sourceledger.CommandWindowOpener
+	gitMutations      tools.SourceGitMutations
+	observations      *sourceledger.Inventory
+	sourceMutations   sourceeffect.Journal
+	checkoutUsage     tools.CheckoutUsageRecorder
+	editorDocuments   tools.EditorDocuments
+	CredentialFiles   tools.CredentialFiles
+	outputViews       tools.SessionOutputViewRepairer
+	scratchExport     *scratchexport.Service
+	repoProvider      repoinfo.Provider
+	sourceNavDisabled func(ctx context.Context, sessionID string) bool
+	dataDir           string
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionscope.Service, limits *limits.Service, profiles *profiles.Service, captures *checkpointcontrol.Capture, execution *execution.Lifetime) *Service {
-	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, workspace: workspace, limits: limits, profiles: profiles, captures: captures, execution: execution}
+	return &Service{
+		sessionStore:    sessionStore,
+		transcriptStore: transcriptStore,
+		workspace:       workspace,
+		limits:          limits,
+		profiles:        profiles,
+		captures:        captures,
+		execution:       execution,
+		scratchExport:   scratchexport.NewService(scratchexport.NewSessionQuota(256<<20), nil),
+	}
 }
 func (m *Service) SetProjects(projects Projects) { m.projects = projects }
 
@@ -87,4 +100,25 @@ func (m *Service) SetSourceLedger(source sourceledger.Recorder, outsideReads sou
 func (m *Service) SetSourceMutations(source sourceeffect.Journal)     { m.sourceMutations = source }
 func (m *Service) SetCheckoutUsage(usage tools.CheckoutUsageRecorder) { m.checkoutUsage = usage }
 func (m *Service) SetEditorDocuments(documents tools.EditorDocuments) { m.editorDocuments = documents }
-func (m *Service) SetRepoProvider(provider repoinfo.Provider)         { m.repoProvider = provider }
+func (m *Service) SetOutputViews(views tools.SessionOutputViewRepairer) {
+	if m != nil {
+		m.outputViews = views
+	}
+}
+func (m *Service) SetScratchExport(svc *scratchexport.Service) {
+	if m != nil {
+		m.scratchExport = svc
+	}
+}
+func (m *Service) ScratchExport() *scratchexport.Service {
+	if m == nil {
+		return nil
+	}
+	return m.scratchExport
+}
+func (m *Service) SetRepoProvider(provider repoinfo.Provider) { m.repoProvider = provider }
+func (m *Service) SetSourceNavDisabled(fn func(ctx context.Context, sessionID string) bool) {
+	if m != nil {
+		m.sourceNavDisabled = fn
+	}
+}

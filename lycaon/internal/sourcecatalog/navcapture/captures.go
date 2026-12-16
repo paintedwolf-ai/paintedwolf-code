@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
+
 	"path/filepath"
 	"strings"
 	"sync"
@@ -88,6 +88,7 @@ type CaptureStats struct {
 	PrefilterChecked int64
 	PrefilterPruned  int64
 	BackgroundBuilds int64
+	BackgroundJoins  int64
 }
 
 type captureCacheKey struct {
@@ -98,6 +99,7 @@ type captureCacheKey struct {
 }
 
 type captureCacheEntry struct {
+	rich    *cachedSyntax
 	key     captureCacheKey
 	capture FileCapture
 	bytes   int64
@@ -114,10 +116,11 @@ type captureFlight struct {
 // CaptureIndex owns the bounded per-scope/per-revision capture cache and shared
 // background preparation flights for source navigation.
 type CaptureIndex struct {
-	mu      sync.Mutex
-	entries map[captureCacheKey]*list.Element
-	order   *list.List
-	flights map[captureCacheKey]*captureFlight
+	attempts map[string]recoveryAttempt
+	mu       sync.Mutex
+	entries  map[captureCacheKey]*list.Element
+	order    *list.List
+	flights  map[captureCacheKey]*captureFlight
 	// scopeInvalidationGens tracks a local scope invalidation generation per
 	// scopeID that advances only on explicit InvalidateScope calls. It is
 	// distinct from repochange filesystem freshness: snapshot/content pins
@@ -125,6 +128,8 @@ type CaptureIndex struct {
 	// freshness.
 	scopeInvalidationGens map[string]uint64
 	builds                map[string]*snapshotBuild
+	prepared              map[string]*callSnapshot
+	preparedBytes         int64
 	maxEntries            int
 	maxBytes              int64
 	bytes                 int64
@@ -139,6 +144,7 @@ type CaptureIndex struct {
 	prefilterChecked atomic.Int64
 	prefilterPruned  atomic.Int64
 	backgroundBuilds atomic.Int64
+	backgroundJoins  int64
 
 	literals LiteralPruner
 	broker   *backgroundwork.Broker
@@ -190,6 +196,7 @@ func (idx *CaptureIndex) Stats() CaptureStats {
 		PrefilterChecked: idx.prefilterChecked.Load(),
 		PrefilterPruned:  idx.prefilterPruned.Load(),
 		BackgroundBuilds: idx.backgroundBuilds.Load(),
+		BackgroundJoins:  idx.backgroundJoins,
 	}
 }
 
@@ -243,6 +250,7 @@ func (idx *CaptureIndex) InvalidateRoot(rootPath string, paths ...string) {
 	if rootPath == "" {
 		return
 	}
+	idx.evictBindings(func(v *callSnapshot) bool { return v.rootPath == rootPath })
 	var pathSet map[string]struct{}
 	if len(paths) > 0 {
 		pathSet = make(map[string]struct{}, len(paths))
@@ -306,16 +314,17 @@ func (idx *CaptureIndex) InvalidateScope(scopeID string) {
 		}
 	}
 	idx.mu.Unlock()
+	idx.evictBindings(func(v *callSnapshot) bool { return v.scopeID == scopeID })
 	for _, b := range toCancel {
 		b.invalidate()
 	}
 }
 
-// scopeInvalidationGen returns the current local invalidation generation for
+// ScopeInvalidationGen returns the current local invalidation generation for
 // scopeID. Snapshot/content pins establish file identity; generation equality
 // only proves InvalidateScope has not revoked scopeID and never proves
 // filesystem freshness.
-func (idx *CaptureIndex) scopeInvalidationGen(scopeID string) uint64 {
+func (idx *CaptureIndex) ScopeInvalidationGen(scopeID string) uint64 {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 	return idx.scopeInvalidationGens[scopeID]
@@ -325,7 +334,26 @@ func (idx *CaptureIndex) isScopeFenced(scopeID string, expectedGen uint64) bool 
 	if idx == nil {
 		return false
 	}
-	return idx.scopeInvalidationGen(scopeID) != expectedGen
+	return idx.ScopeInvalidationGen(scopeID) != expectedGen
+}
+
+// lookupCached returns an already-cached capture for key without counting
+// against foreground parse budgets, fenced against concurrent InvalidateScope.
+func (idx *CaptureIndex) lookupCached(expectedGen uint64, key captureCacheKey) (FileCapture, bool, error) {
+	if idx == nil {
+		return FileCapture{}, false, nil
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if idx.scopeInvalidationGens[key.scopeID] != expectedGen {
+		return FileCapture{}, false, ErrScopeInvalidated
+	}
+	if elem := idx.entries[key]; elem != nil {
+		idx.hits++
+		idx.order.MoveToFront(elem)
+		return cloneFileCapture(elem.Value.(*captureCacheEntry).capture), true, nil
+	}
+	return FileCapture{}, false, nil
 }
 
 // lookupOrParse returns cached captures for key or runs analyzer once under
@@ -333,6 +361,7 @@ func (idx *CaptureIndex) isScopeFenced(scopeID string, expectedGen uint64) bool 
 // relative to expectedGen.
 func (idx *CaptureIndex) lookupOrParse(
 	ctx context.Context,
+	permit *preparationPermit,
 	expectedGen uint64,
 	key captureCacheKey,
 	readBytes func(context.Context) ([]byte, error),
@@ -361,10 +390,14 @@ func (idx *CaptureIndex) lookupOrParse(
 		if active := idx.flights[key]; active != nil && active.invalidationGen == expectedGen && !active.invalidated {
 			idx.joins++
 			idx.mu.Unlock()
+			permit.drop()
 			select {
 			case <-ctx.Done():
 				return FileCapture{}, ctx.Err()
 			case <-active.done:
+				if err := permit.acquire(ctx, backgroundwork.ResourceCPU); err != nil {
+					return FileCapture{}, err
+				}
 				idx.mu.Lock()
 				fenced := idx.scopeInvalidationGens[key.scopeID] != expectedGen || active.invalidated
 				idx.mu.Unlock()
@@ -428,6 +461,7 @@ func (idx *CaptureIndex) storeLocked(key captureCacheKey, cap FileCapture, weigh
 	if existing := idx.entries[key]; existing != nil {
 		old := existing.Value.(*captureCacheEntry)
 		idx.bytes -= old.bytes
+		old.rich = nil
 		old.capture = cap
 		old.bytes = weight
 		idx.bytes += weight
@@ -480,7 +514,7 @@ func normalizeDigest(raw string) string {
 // verifiedPinnedReader wraps a PinnedFile's reader to verify actual bytes
 // against the authoritative pin (ContentDigest or FileObservation) and
 // maxFileBytes BEFORE parsing or caching.
-func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64) (func(context.Context) ([]byte, error), bool) {
+func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64, permit *preparationPermit) (func(context.Context) ([]byte, error), bool) {
 	if file.OverlayBytes != nil {
 		if int64(len(file.OverlayBytes)) > maxFileBytes {
 			return func(context.Context) ([]byte, error) { return nil, ErrSizeCapExceeded }, true
@@ -501,7 +535,10 @@ func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64) (func
 	obs := file.Version
 	rootPath := cleanAbs(file.RootPath)
 	return func(ctx context.Context) ([]byte, error) {
-		src, err := file.ReadBytes(ctx)
+		src, err := permit.read(ctx, file.ReadBytes, maxFileBytes)
+		if permit != nil && err == nil {
+			defer permit.build.index.releaseActiveBytes(int64(cap(src)))
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -520,7 +557,10 @@ func verifiedPinnedReader(file PinnedFile, rel string, maxFileBytes int64) (func
 				return nil, ErrStalePin
 			}
 			if rootPath != "" && rel != "" {
-				info, statErr := os.Stat(filepath.Join(rootPath, filepath.FromSlash(rel)))
+				info, statErr := permit.stat(ctx, filepath.Join(rootPath, filepath.FromSlash(rel)))
+				if permit != nil && permit.release == nil {
+					return nil, statErr
+				}
 				if statErr != nil || fspath.ObserveFile(info) != obs {
 					return nil, ErrStalePin
 				}

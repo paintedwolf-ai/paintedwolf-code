@@ -10,9 +10,9 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 ## Model and altitude
 
-`command` is the one entry point for filesystem work, search, structural edits, Git, HTTP and process inspection. A program reaches operations such as `read`, `grep`, `find`, `edit`, `write`, `jq_edit`, `http_request` and the process operations; each binds to the subsystem that owns that effect. They appear in receipts, approvals and policy, but an operation identity is never a callable tool name.
+`command` handles filesystem work, search, structural edits, Git, HTTP and process inspection. Policy, approvals and receipts identify operations such as `read`, `grep`, `find`, `write` and `http_request` by owner. Call them through `command`. An operation name never identifies a separately callable tool.
 
-Structured tools exist only where a program cannot carry the host lifecycle: workers and overlays, workflow, source history, decisions put to the person, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research, and `summarize`, `survey_repo` and `code_rewrite`. One entry point means one admission path, one receipt shape and one set of guards; a structured tool earns its place with a durable lease, a person in the loop or a live resource.
+Structured tools handle lifecycles outside programs, including workers, overlays, workflows, source history, human decisions, secrets, browser and terminal sessions, waits, verification, Python, recall, scans and web research. Each entry owns admission, receipts and guards. A separate tool needs a durable lease, a person’s decision or a live resource.
 
 The preferred call is the highest-level capability that completely expresses the action: a domain tool, then a confined MCP tool, then a `command` program that composes native utilities and confined external processes.
 
@@ -86,15 +86,17 @@ Calls in one response run together only as their `batch_policy` allows: `serial`
 
 ## Long-running work
 
-No one can predict how long a program or repository walk takes, and neither may hold the coordinator. Each gets a bounded foreground wait, then a handle.
+After a bounded foreground wait, the coordinator receives a handle.
 
-- **Command jobs.** A program that has not settled after its foreground wait returns `running` with a handle and keeps running in order; nothing starts early or is replayed. `command_output` reads retained output and `command_stop` stops the program and its jobs. A stop is a request, not proof: `stop_requested` is reported apart from `running`. The host stops only processes it launched.
-- **Held calls.** Read-only tools listed under `detach_after_budget` (`summarize`, `survey_repo`) return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}` when they outlive the wait. `held_result` reads the outcome and `held_stop` cancels. Only read-only tools may be held, because an effect must settle in the turn that recorded it; a restart ends a held call.
+- **Command jobs.** A `running` job continues in order without replay. Read `recall` view `job.output` by handle and cursor (initially zero). Pass any `next_request` unchanged to `recall`. `command_stop` requests a stop for the program and its jobs, limited to host-launched processes. `stop_requested` can coexist with `running` until termination.
+- **Held calls.** Only read-only tools under `detach_after_budget` can return `{"running": true, "handle": "held-1", "tool": "<tool>", "waited_ms": 30000}`. Effects must settle in the turn that records them. Use `recall` with `{"record":{"view":"held.call","params":{"handle":"held-1"}}}`. `held_stop` cancels the call. Restart ends it.
 - **Waits and watches.** `wait` parks the agent without holding a worker slot until a named handle, worker, watch match, HTTP status or port settles it, or its backstop expires. A program blocked only on `sleep` or `wait` parks on the same durable lease, delivered idempotently; after a restart the program settles as interrupted, never replayed. `watch` registers alternatives while work continues; each delivered match mints a citable `watch_match#N` receipt.
 
 ### Interactive exec (PTY)
 
-`command` with `terminal_capture` runs one process in a sealed PTY and returns its settled screen, so the approval and the evidence describe the same action. Terminal tools hold a PTY when input or several states matter. Authority is frozen when the process starts; a later need opens a new process.
+`command` with `terminal_capture` runs one process in a sealed PTY and returns its settled screen. Approval and evidence refer to the same action. Terminal tools support input and successive states. New authority requires a new process.
+
+Use `recall` view `terminal.output` with `terminal_open`’s `id`. The host tracks the cursor. For jobs and terminals, `output_path` names a virtual directory. When available, `shell_output_path` provides a quoted `command` operand. File reads preserve cursors.
 
 ## Evidence and provenance
 
@@ -104,7 +106,7 @@ A file open in the editor has one text, the one the person sees. Agent reads and
 
 ### Source provenance
 
-The source ledger records every project change with its actor, read through one closed vocabulary: `you`, `agent`, `user`, `external`, `mixed`, `unknown`. Turn briefs, read receipts, edit rejects and `source_history` all state ledger facts. **Absence is unknown, never safe:** a failed lookup or an untracked path is stated as no record, never as unchanged. `restore_version` reverts a file to any retained version as a forward write.
+Turn briefs, read receipts, edit rejects and `recall` view `source.history` report ledger actors (`you`, `agent`, `user`, `external`, `mixed`, `unknown`). For untracked paths or failed lookups, report that no record is available. Absence cannot establish that a file is unchanged. `restore_version` writes a retained version forward.
 
 ### Recall
 

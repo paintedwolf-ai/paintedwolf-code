@@ -6,9 +6,9 @@ Rejected: {{ offenders_sample }}
 {% if repair_targets %}Citations to replace:
 {% for target in repair_targets %}- {{ target.id }}: `{{ target.token }}` ({{ target.defect }}){% if target.body_unavailable %}; stored evidence body is unavailable — re-observe this source before citing it{% endif %}{% if target.web_link %}, a web link: give an observed URL{% endif %}{% if target.candidates %}; more than one observed path ends this way, so name one: {{ target.candidates }}{% endif %}{% if target.use %}; sendable: `[cite: {{ target.id }} => {{ target.use }}]`{% endif %}{% if target.worker_output %}, because that worker's output does not hold these lines and you cannot re-read for it{% endif %}
 {% endfor %}{% endif %}
-{% if mints.command %}A coordinate from a pipeline holds only its `command#` handle:{% if profile_has_command %} re-read with `cat -n` or `grep -n`,{% endif %} quote the line as `[command#3 "text"]`, or cite the bare handle.{% endif %}
-Send one directive per citation and nothing else, such as `[cite: c1 => path/to/file:42]`, `[cite: c1 => path/to/file]`,{% if mints.command %} `[cite: c1 => command#1]`,{% endif %} or `[cite: c2 => <https://example.test/observed-page>]` for a web link. A link keeps its label. Or return the exact retained answer text with only its citations corrected.
-{% if document_citation_targets %}Report fence citations to replace:
+{% if observed_paths_sample %}For source claims, copy the delivered source tag or cite the observed path. Quote exact text for counted lines.{% endif %}{% if mints.command %} Use a command handle only for execution and its outcome.{% endif %}
+{% if repair_targets or not document_citation_targets %}Return the exact retained answer text with only its citations corrected.{% if repair_targets %} If every rejected citation has a listed ID, you can instead send just one directive per ID: `[cite: ID => path/to/file]` or `[cite: ID => <https://example.test/observed-page>]` for a web link. A link keeps its label.{% endif %}
+{% endif %}{% if document_citation_targets %}Report fence citations to replace:
 {% for target in document_citation_targets %}- {{ target }}
 {% endfor %}
 Return the report fence with those `where` entries corrected.
@@ -24,11 +24,11 @@ Return the report fence with those `where` entries corrected.
 
 Copy exact handles; do not construct a handle from a tool name or call count. An explicit handle cites the captured observation, even when `superseded_by` names newer file evidence. Use the newer observation for current file contents. Git and command receipts remain evidence of their recorded outcomes after files change.
 {% if can_recall %}When an observation is no longer in context, recover it with `recall(query="handle:…")` with its exact handle alone{% if mints.read %} (such as `handle:read#3`){% endif %}, or a `path:` query, then copy the line from the returned body, not from memory.{% endif %}
-{% if repair_observations %}
+{% if repair_observations and repair_observations != "[]" %}
 Observed repair choices (not inferred support for your report). Cite a choice without `lines` by its bare handle, with no line number:
 {{ repair_observations }}
 {% endif %}
-{% if resume_work_allowed %}A tool that only reads keeps the retained answer, so you can still send directives after it. If the report needs more work, use a tool with effects, then write a fresh report reflecting its results: this retires the retained answer, and directives no longer apply. Otherwise repair citations using existing observations.{% else %}Repair citations using existing observations.{% endif %} Do not repeat an effect to obtain citations. A citation you cannot support can be left out of a corrected answer.
+{% if resume_work_allowed %}A tool that only reads keeps the retained answer. If the report needs more work, use a tool with effects, then write a fresh report reflecting its results: this retires the retained answer. Otherwise repair citations using existing observations.{% else %}Repair citations using existing observations.{% endif %} Do not repeat an effect to obtain citations. A citation you cannot support can be left out of a corrected answer.
 {% if drafted_synthesis %}
 Retained answer:
 `````

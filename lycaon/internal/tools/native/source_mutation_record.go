@@ -8,14 +8,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -330,6 +333,46 @@ func recordAgentMutationPaths(tctx tools.ToolContext, m agentMutation) {
 	if m.FromAbsPath != "" {
 		tctx.RecordSourcePath(m.FromAbsPath, kind)
 	}
+	recordSourceNavCommittedWrite(tctx, m)
+}
+
+func recordSourceNavCommittedWrite(tctx tools.ToolContext, m agentMutation) {
+	if tctx.Effects.Out == nil || tctx.Host.SourceNavDisabled || m.IsDir || m.IsLink {
+		return
+	}
+	if m.Op != api.SourceChangeOpCreate && m.Op != api.SourceChangeOpWrite && m.Op != api.SourceChangeOpDelete {
+		return
+	}
+	root, rel, inside := tctx.SourceLocation(m.AbsPath)
+	if !inside || rel == "" {
+		return
+	}
+	if len(m.Before) > sourcenav.MaxRevisionBytes || len(m.After) > sourcenav.MaxRevisionBytes {
+		tctx.Effects.Out.DiscardSourceWrites()
+		return
+	}
+	viewID := strings.TrimSpace(string(tctx.Source.ProjectRootBranches[root.ID]))
+	if viewID == "" {
+		viewID = strings.TrimSpace(string(tctx.Source.ProjectSourceBranch))
+	}
+	if viewID == "" {
+		viewID = "primary"
+	}
+	invocationID := strings.TrimSpace(tctx.Invocation.ID)
+	if invocationID == "" {
+		invocationID = strings.TrimSpace(tctx.Identity.ToolCallID)
+	}
+	tctx.Effects.Out.RecordSourceWrite(invocationID, guidance.SourceNavCommittedWrite{
+		RootID:         root.ID,
+		ViewID:         viewID,
+		Path:           rel,
+		BeforeRevision: m.BeforeSHA256,
+		AfterRevision:  m.AfterSHA256,
+		BeforeAbsent:   m.Op == api.SourceChangeOpCreate,
+		AfterAbsent:    m.Op == api.SourceChangeOpDelete,
+		BeforeBytes:    m.Before,
+		AfterBytes:     m.After,
+	})
 }
 
 func recordCommittedOutsideMutation(ctx context.Context, tc tools.ToolContext, mutation agentMutation, operationID string) bool {

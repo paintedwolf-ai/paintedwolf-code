@@ -18,7 +18,7 @@ var (
 	InvestigateGroundingCodes = []string{"INVEST_URL_NOT_OBSERVED", "INVEST_HANDLE_NOT_OBSERVED", "INVEST_CITATIONS_REQUIRED", "INVEST_CITATION_UNVERIFIABLE"}
 	WorkerGroundingCodes      = []string{"WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_URL_NOT_OBSERVED", "WORKER_SCOUT_NO_SURVEY_EVIDENCE", "SURFACE_CLAIM_UNGROUNDED"}
 	workerSummaryCodes        = []string{"WORKER_SUMMARY_NO_ARTIFACT", "WORKER_SUMMARY_TOO_LONG", "WORKER_TURN_NO_PROSE"}
-	toolEnvelopeHintCodes     = []string{"SCAN_LIST_EMPTY", "REPO_MAP_EMPTY", "TOOL_SURVEY_BYTE_CLAMPED"}
+	toolEnvelopeHintCodes     = []string{"SCAN_LIST_EMPTY", "TOOL_SURVEY_BYTE_CLAMPED"}
 )
 
 // promptCodeRE finds a literal hint code a prompt template names.
@@ -98,17 +98,17 @@ var guidanceCodes = []invariants.Invariant{
 		Anchors: []invariants.Anchor{invariants.Decl("internal/guidance", "EmitBanner")},
 		Check: func(r *invariants.Run) {
 			scan := r.GuidanceEmission()
-			banners := 0
+			var banners []string
 			for code, entry := range invariants.HintConfig(r.Corpus).HintCodes {
 				if strings.TrimSpace(entry.Emit) != guidance.EmitBanner {
 					continue
 				}
-				banners++
-				if !scan.HasEmissionSite(code) {
-					r.Report("banner hint %s has no production emission site", code)
-				}
+				banners = append(banners, code)
 			}
-			r.Expect(banners, "banner hint codes")
+			for _, code := range scan.Banners.Missing(banners) {
+				r.Report("banner hint %s has no production emission site", code)
+			}
+			r.Expect(len(banners), "banner hint codes")
 		},
 	},
 	{

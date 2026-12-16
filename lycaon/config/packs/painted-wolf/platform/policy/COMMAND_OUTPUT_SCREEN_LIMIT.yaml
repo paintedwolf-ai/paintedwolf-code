@@ -3,7 +3,7 @@ id: COMMAND_OUTPUT_SCREEN_LIMIT
 kind: policy
 on: tool.rejected
 selector:
-  tools: [command, verify, command_output]
+  tools: [command, verify, recall]
 requires_facts: [paintedwolf.command_exit_recorded, paintedwolf.command_exit_status, paintedwolf.maximum, paintedwolf.rejection_code, paintedwolf.resource, paintedwolf.saved_output_paths]
 when: paintedwolf.rejection_code == "COMMAND_OUTPUT_SCREEN_LIMIT"
 effect: block
@@ -16,7 +16,7 @@ fix: '{% if paintedwolf.saved_output_paths %}Read the retained output in bounded
 x-paintedwolf-scenarios:
   - id: withheld
     vars:
-      tool: command_output
+      tool: recall
       resource: screen_work_units
       maximum: 1024
   - id: retained

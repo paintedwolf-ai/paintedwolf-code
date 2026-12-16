@@ -3,7 +3,7 @@ id: COMPLETE_LEG_COVERAGE_INVALID
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.assignment, paintedwolf.detail, paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.assignment, paintedwolf.can_recall, paintedwolf.detail, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMPLETE_LEG_COVERAGE_INVALID"
 effect: block
 x-paintedwolf-category: recoverable

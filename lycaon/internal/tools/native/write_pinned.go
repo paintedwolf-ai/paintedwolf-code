@@ -142,6 +142,7 @@ func landPinnedText(ctx context.Context, tctx tools.ToolContext, resolved projec
 	}
 	tctx.RecordModelAuthoredCredentials(ctx, resolved.Abs, []byte(newContent))
 	recordLandedDocument(tctx, applied.Document)
+	recordReviewedSourceWrite(tctx, resolved, preview, applied)
 	reportLandedEditorConfig(ctx, tctx, resolved, st, newContent)
 	landed := landing{change: mutationContext(preview.Before.Text, applied.Document.Text), editor: true, saved: applied.Saved,
 		recreated: st.Editor.Absent && applied.Saved, heldVersionID: applied.HeldVersionID, publicationError: applied.PublicationError,

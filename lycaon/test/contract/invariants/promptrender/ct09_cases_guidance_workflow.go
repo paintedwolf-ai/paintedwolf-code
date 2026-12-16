@@ -247,6 +247,9 @@ func securityPhaseKickCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 			render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 				cr := reps[knobValue[int](knobs, set, "rep")]
 				data := maps.Clone(phaseKickVariants()[0])
+				if _, has := data["evidence_digest"]; has && !cr.auth.Reader.Mints()["read"] {
+					data["evidence_digest"] = restrictedConsumerEvidenceDigest
+				}
 				delete(data, "review_verdict")
 				switch verdicts[knobValue[int](knobs, set, "verdicts")] {
 				case "both":
@@ -516,8 +519,8 @@ func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 				report := guidance.FormatOffenderReport(list(sizes[knobValue[int](knobs, set, part.knob)], part.item))
 				data[part.key+"_count"], data[part.key+"_sample"], data[part.key+"_omitted"] = report.Count, report.Sample, report.Omitted
 			}
-			// The closeout retry sets it from the request's recall reach.
-			data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable
+			// The closeout retry sets it from the request's recall reach (requiring recall.query).
+			data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable && cr.auth.Reach.AcceptsField("recall", "query")
 			if err := prompts.MergeCoordinatorKickVarsForTools(data, cr.auth.Reader); err != nil {
 				return guidanceRender{}, err
 			}

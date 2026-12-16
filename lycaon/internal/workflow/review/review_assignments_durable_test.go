@@ -252,19 +252,15 @@ func TestReviewViewValidatesSelectorsAndMarksReservations(t *testing.T) {
 	}
 }
 
-func TestRegisterReadReviewToolAndPriorRoundCoverageCarryForward(t *testing.T) {
-	testutil.FailErr(t, "nil registry", workflowreview.RegisterReadReviewTool(nil, nil))
-	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register unavailable view", workflowreview.RegisterReadReviewTool(reg, nil))
-	_, err := reg.Run(t.Context(), workflowreview.ReadReviewTool, map[string]any{"view": "summary"}, tools.ToolContext{})
+func TestWorkflowReviewViewAndPriorRoundCoverageCarryForward(t *testing.T) {
+	var unavailable *workflowreview.Assignments
+	_, err := unavailable.View(t.Context(), map[string]any{"view": "summary"}, tools.ToolContext{})
 	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != workflowreview.ReadReviewInvalidCode {
-		t.Fatalf("nil view not rejected: %v", err)
+		t.Fatalf("nil assignments view not rejected: %v", err)
 	}
 
 	mgr, run, _ := reviewAssignmentFixture(t)
-	reg = tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register view", workflowreview.RegisterReadReviewTool(reg, mgr.Assignments.View))
-	if _, err := reg.Run(t.Context(), workflowreview.ReadReviewTool, map[string]any{"view": "summary"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "no-active-run"}}); toolrejection.AsToolReject(err) == nil {
+	if _, err := mgr.Assignments.View(t.Context(), map[string]any{"view": "summary"}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "no-active-run"}}); toolrejection.AsToolReject(err) == nil {
 		t.Fatal("missing active run accepted")
 	}
 
