@@ -9,6 +9,20 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
+var denRoots = []string{"lycaon-den/src", "lycaon-den/shared"}
+
+func literalSetAnchors() []invariants.Anchor {
+	anchors := []invariants.Anchor{
+		invariants.Dir("docs/openapi/vocab"),
+		invariants.Dir("lycaon/config/packs/painted-wolf"),
+		invariants.Dir("scripts"),
+	}
+	for _, root := range denRoots {
+		anchors = append(anchors, invariants.Dir(root))
+	}
+	return anchors
+}
+
 // Family is the literal-vocabulary-set rule table across Go, TypeScript,
 // Python, and YAML configuration.
 var Family = invariants.Family{
@@ -22,36 +36,22 @@ var Family = invariants.Family{
 			Check:   policyDependenciesFollowReads,
 		},
 		{
-			Name: "literal-sets-do-not-copy-declared-vocabularies",
-			Anchors: []invariants.Anchor{
-				invariants.Dir("docs/openapi/vocab"),
-				invariants.Dir("lycaon/config/packs/painted-wolf"),
-				invariants.Dir("lycaon-den/src"),
-				invariants.Dir("scripts"),
-			},
-			Exempt: slices.Concat(vocabCopyExemptions, scannerChoices(), independentUses(), formatterPriorities(), independentConfiguration()),
-			Check:  literalSetsDoNotCopyDeclaredVocabularies,
+			Name:    "literal-sets-do-not-copy-declared-vocabularies",
+			Anchors: literalSetAnchors(),
+			Exempt:  slices.Concat(vocabCopyExemptions, scannerChoices(), independentUses(), formatterPriorities(), independentConfiguration()),
+			Check:   literalSetsDoNotCopyDeclaredVocabularies,
 		},
 		{
-			Name: "literal-sets-do-not-pad-declared-vocabularies",
-			Anchors: []invariants.Anchor{
-				invariants.Dir("docs/openapi/vocab"),
-				invariants.Dir("lycaon/config/packs/painted-wolf"),
-				invariants.Dir("lycaon-den/src"),
-				invariants.Dir("scripts"),
-			},
-			Exempt: paddedVocabExemptions,
-			Check:  literalSetsDoNotPadDeclaredVocabularies,
+			Name:    "literal-sets-do-not-pad-declared-vocabularies",
+			Anchors: literalSetAnchors(),
+			Exempt:  paddedVocabExemptions,
+			Check:   literalSetsDoNotPadDeclaredVocabularies,
 		},
 		{
-			Name: "literal-sets-do-not-duplicate-across-files",
-			Anchors: []invariants.Anchor{
-				invariants.Dir("lycaon/config"),
-				invariants.Dir("lycaon-den/src"),
-				invariants.Dir("scripts"),
-			},
-			Exempt: slices.Concat(duplicateSetExemptions, detectorChoices(), independentRoles()),
-			Check:  literalSetsDoNotDuplicateAcrossFiles,
+			Name:    "literal-sets-do-not-duplicate-across-files",
+			Anchors: literalSetAnchors(),
+			Exempt:  slices.Concat(duplicateSetExemptions, detectorChoices(), independentRoles()),
+			Check:   literalSetsDoNotDuplicateAcrossFiles,
 		},
 	},
 }

@@ -7,20 +7,27 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/pkg/testcorpus"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/odvcencio/gotreesitter"
 )
 
 func extractTSSets(r *invariants.Run) []LiteralSet {
-	files := r.Tree("lycaon-den/src", ".ts", ".tsx")
+	var files []testcorpus.File
+	for _, root := range denRoots {
+		for _, file := range r.Tree(root, ".ts", ".tsx") {
+			file.Rel = path.Join(root, file.Rel)
+			files = append(files, file)
+		}
+	}
 	generated := tsConstants{}
 	modules := tsModules{}
 	projections := generatedRecordDomains(r, modules)
 	for _, file := range files {
-		if file.Rel == "api/vocab-groups.generated.ts" {
-			modules["lycaon-den/src/"+file.Rel] = tsGroupTables(r, file.Bytes())
+		if file.Rel == "lycaon-den/src/api/vocab-groups.generated.ts" {
+			modules[file.Rel] = tsGroupTables(r, file.Bytes())
 		}
-		if file.Rel == "api/vocab.generated.ts" {
+		if file.Rel == "lycaon-den/src/api/vocab.generated.ts" {
 			generated = tsGeneratedConstants(r, file.Bytes())
 		}
 	}
@@ -28,13 +35,12 @@ func extractTSSets(r *invariants.Run) []LiteralSet {
 		if path.Ext(file.Rel) != ".ts" || !bytes.Contains(file.Bytes(), []byte("VocabGroupMembers")) {
 			continue
 		}
-		rel := "lycaon-den/src/" + file.Rel
-		modules[rel] = tsGroupAliases(r, file.Bytes(), rel, modules)
+		modules[file.Rel] = tsGroupAliases(r, file.Bytes(), file.Rel, modules)
 	}
 	var out []LiteralSet
 	scanned := 0
 	for _, f := range files {
-		rel := "lycaon-den/src/" + f.Rel
+		rel := f.Rel
 		if isTestDenPath(rel) || isGeneratedPath(rel) {
 			continue
 		}

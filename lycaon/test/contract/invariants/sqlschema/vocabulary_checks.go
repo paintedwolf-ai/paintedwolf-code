@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"go/types"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -78,15 +77,16 @@ var (
 	vocabularyID  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
-// Every list of identifier values a SQL statement compares a column with comes
-// from a declared vocabulary: a codegen region, or in the schema a Go-typed
-// values: list. Statements live in the schema, in other .sql files and in Go
-// string literals; migration steps are frozen and keep their literal lists. An
-// empty value names an unset column and may stand beside the declared list.
+// Check literal IN lists in SQL and Go source. Frozen migrations retain
+// their original lists and the empty string denotes an unset column.
 func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
 	reportLiteralLists(r, invariants.SchemaPath, r.Text(invariants.SchemaPath))
-	for _, f := range r.Tree("lycaon/internal", ".sql") {
-		rel := path.Join("lycaon/internal", filepath.ToSlash(f.Rel))
+	for _, f := range r.Tree("lycaon", ".sql") {
+		root, _, _ := strings.Cut(f.Rel, "/")
+		if !slices.Contains(invariants.Source, root) {
+			continue
+		}
+		rel := path.Join("lycaon", f.Rel)
 		if rel != invariants.SchemaPath && !strings.Contains(rel, "/migrations/") {
 			reportLiteralLists(r, rel, f.Text())
 		}
@@ -94,7 +94,7 @@ func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
 	statements := func(f *invariants.GoFile) bool {
 		return !f.IsTest && !strings.HasSuffix(f.Rel, ".sql.go") && !strings.Contains(f.Rel, "/migrations/")
 	}
-	for _, f := range r.GoFiles(statements, "internal") {
+	for _, f := range r.GoFiles(statements, invariants.Source...) {
 		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
 				if text, err := strconv.Unquote(lit.Value); err == nil {
