@@ -2,6 +2,7 @@ package providerwire
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -73,6 +74,10 @@ func TestBridgeRulesMatchDocumentedCacheBounds(t *testing.T) {
 			grammar = sim.GrammarBedrockConverse
 		}
 		for _, model := range models {
+			// The Anthropic API serves Claude only; Nova is a Bedrock model.
+			if entry.Kind == "anthropic" && strings.Contains(model, "amazon.nova-") {
+				continue
+			}
 			policy := base.ForModel(model)
 			if policy.Mode != providerprofile.PromptCacheExplicitBreakpoints {
 				continue
