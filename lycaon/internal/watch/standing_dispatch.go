@@ -48,7 +48,7 @@ func (e *StandingEngine) DispatchProjectRuns(ctx context.Context, projectID stri
 
 func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID, runID string, now time.Time) error {
 	run, err := getWatchRunByID(ctx, e.store, runID)
-	if err != nil || (run.Status != RunPending && run.Status != RunQueued) {
+	if err != nil || !run.Status.IsNotStarted() {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -383,7 +383,7 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
-	if err != nil || (run.Status != RunRunning && run.Status != RunWaitingForOwner && run.Status != RunPending && run.Status != RunQueued) {
+	if err != nil || !run.Status.IsUnsettled() {
 		return err
 	}
 	sw, swErr := e.Get(ctx, run.ProjectID, run.WatchID)

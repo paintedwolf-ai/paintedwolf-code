@@ -134,7 +134,7 @@ func validateComparison(oldScan, newScan *api.CodeScan) error {
 	if oldScan.ExecutionFingerprint == "" || oldScan.ExecutionFingerprint != newScan.ExecutionFingerprint {
 		return &CompareReject{Code: policycode.ScanCompareDefinitionMismatch}
 	}
-	if !CoversGeneration(oldScan.CoverageStatus) || !CoversGeneration(newScan.CoverageStatus) {
+	if !oldScan.CoverageStatus.IsEstablishesAbsence() || !newScan.CoverageStatus.IsEstablishesAbsence() {
 		return &CompareReject{Code: policycode.ScanCompareCoverageIncomplete}
 	}
 	if oldScan.FindingSetID == "" || newScan.FindingSetID == "" {

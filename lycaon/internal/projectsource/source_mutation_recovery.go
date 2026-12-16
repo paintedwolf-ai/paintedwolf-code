@@ -53,7 +53,7 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 	if err != nil {
 		return err
 	}
-	if !found || (current.Status != SourceMutationPrepared && current.Status != SourceMutationFileApplied) {
+	if !found || !current.Status.IsInFlight() {
 		return nil
 	}
 	current.memory = memory

@@ -125,7 +125,7 @@ func upsertSourceHead(ctx context.Context, q *db.Queries, head db.SourceBranchHe
 			}
 		}
 	}
-	if api.SourceVersionState(head.State) != api.SourceVersionStateDirectory && api.SourceVersionState(head.State) != api.SourceVersionStateAbsent {
+	if !api.SourceVersionState(head.State).IsContentless() {
 		checkOccupied := true
 		if cache != nil {
 			hasSubdirs, err := cache.directoryHasChildSubdirs(ctx, parent.ID)

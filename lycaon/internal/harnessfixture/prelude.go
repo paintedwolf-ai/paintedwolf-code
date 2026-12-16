@@ -329,7 +329,7 @@ func matchPreludeResult(step PreludeStep, result *api.ToolResult) error {
 
 func hasConversation(rows []api.Message) bool {
 	for _, row := range rows {
-		if row.Role == api.MessageRoleUser || row.Role == api.MessageRoleAssistant || row.ToolResult != nil || len(row.ToolCalls) != 0 {
+		if row.Role.IsConversational() || row.ToolResult != nil || len(row.ToolCalls) != 0 {
 			return true
 		}
 	}

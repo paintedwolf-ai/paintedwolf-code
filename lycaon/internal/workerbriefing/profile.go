@@ -92,7 +92,7 @@ func (p *Profile) Resolve(ctx context.Context, target briefing.Target) (briefing
 // stoppedReasoning reads the last reasoning of a round that failed or was
 // canceled: what the worker had in hand when it stopped. Other rounds get none.
 func (p *Profile) stoppedReasoning(ctx context.Context, task *wire.WorkerTask) (*briefing.ReasoningInput, error) {
-	if task.Status != wire.WorkerStatusFailed && task.Status != wire.WorkerStatusCanceled {
+	if !task.Status.IsUnsuccessful() {
 		return nil, nil
 	}
 	read, err := p.final.ReadWorkerFinal(ctx, task.ChildSessionID, task.ID)
