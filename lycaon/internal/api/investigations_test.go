@@ -303,7 +303,7 @@ func TestDatabaseWorkerAssignmentProjectionAndTurnover(t *testing.T) {
 	}
 	settled, found, err := e.queue.ReadTask(ctx, id)
 	if err != nil || !found {
-		t.Fatal(err)
+		t.Fatalf("read settled task: found=%t err=%v", found, err)
 	}
 	review := host.Workspace.InvestigationFrame(ctx, sess, profile, settled)
 	if review == nil || len(review.Entries()) != 1 || review.Entries()[0].Key != keys[0] {
