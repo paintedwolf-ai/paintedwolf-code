@@ -436,7 +436,7 @@ func registerFixtureMCPTool(reg *tools.DefaultRegistry, mcpState MCPState) error
 // native program reach, and Reader for a CoordinatorState through the live
 // toolpolicy.Engine and promptloop.ProjectTurnTools pipeline.
 func FreezeTurnAuthority(ctx context.Context, state CoordinatorState) (TurnAuthority, error) {
-	return FreezeTurnAuthorityWithResources(ctx, state, state.Resources)
+	return FreezeTurnAuthorityWithResources(ctx, state, toolcontract.ResourcePresence{})
 }
 
 // FreezeTurnAuthorityWithResources computes the production tool list, schema
@@ -590,7 +590,7 @@ func FreezeTurnAuthorityWithResources(
 	}
 	reader = reader.WithVision(state.Vision)
 
-	assembled := assembleTurnAuthorityFromEntry(proj, reader, profileRecallViews(narrowed, prompts.CoordinatorProfileID, host.RootCount))
+	assembled := assembleTurnAuthorityFromEntry(proj, reader)
 	if fullKey != "" {
 		store.frozenMu.Lock()
 		if len(store.frozenTurns) < 2048 {
@@ -783,14 +783,14 @@ func mergedSchemas(layers ...map[string]map[string]any) map[string]map[string]an
 	return out
 }
 
-func assembleTurnAuthorityFromEntry(proj projectedTurnToolsEntry, reader prompts.Reader, recallViews map[string]bool) TurnAuthority {
+func assembleTurnAuthorityFromEntry(proj projectedTurnToolsEntry, reader prompts.Reader) TurnAuthority {
 	mergedReachSchemas := make(map[string]map[string]any, len(proj.postLoadSchemas)+len(proj.projectedSchemas))
 	maps.Copy(mergedReachSchemas, proj.postLoadSchemas)
 	maps.Copy(mergedReachSchemas, proj.projectedSchemas)
 	effectivePlan := toolsurface.Compile(proj.offered, reader.Requestable())
-	reach := toolreach.Freeze(proj.offered, effectivePlan).WithPrograms(proj.progReach).WithSchemas(mergedReachSchemas).WithRecallViews(recallViews)
+	reach := toolreach.Freeze(proj.offered, effectivePlan).WithPrograms(proj.progReach).WithSchemas(mergedReachSchemas)
 	if proj.progTable != nil {
-		reach = toolreach.Freeze(proj.offered, effectivePlan).WithProgramTable(proj.progTable).WithSchemas(mergedReachSchemas).WithRecallViews(recallViews)
+		reach = toolreach.Freeze(proj.offered, effectivePlan).WithProgramTable(proj.progTable).WithSchemas(mergedReachSchemas)
 	}
 	digest := ""
 	if proj.schemasOK {
@@ -808,20 +808,4 @@ func assembleTurnAuthorityFromEntry(proj projectedTurnToolsEntry, reader prompts
 		Reader:          reader,
 		Digest:          digest,
 	}
-}
-
-func profileRecallViews(profiles []sandbox.ToolProfile, profileID string, rootCount int) map[string]bool {
-	allowed := map[string]bool{}
-	for _, p := range profiles {
-		if p.ID != profileID {
-			continue
-		}
-		for _, c := range toolcontract.BuiltinRecallViewContracts() {
-			if p.RecallViewAllowed(c.Name) && (c.Name == "held.call" || rootCount > 0) {
-				allowed[c.Name] = true
-			}
-		}
-		break
-	}
-	return allowed
 }

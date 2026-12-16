@@ -6,7 +6,7 @@ selector:
   tools:
     - command
     - verify
-    - recall
+    - command_output
 requires_facts: [paintedwolf.confine_applied, paintedwolf.git_transport_cause, paintedwolf.git_transport_command, paintedwolf.git_transport_destination, paintedwolf.git_transport_exit_code, paintedwolf.git_transport_loopback_retryable, paintedwolf.git_transport_policy_reason, paintedwolf.git_transport_port, paintedwolf.missing_capability_loopback_connect]
 when: >-
   paintedwolf.confine_applied && paintedwolf.git_transport_cause == "endpoint_denied"
@@ -34,7 +34,7 @@ x-paintedwolf-scenarios:
       tool_args: {}
   - id: rule_denied
     vars:
-      tool: recall
+      tool: command_output
       confine_applied: true
       git_transport_cause: endpoint_denied
       git_transport_command: git fetch --all

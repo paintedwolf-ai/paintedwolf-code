@@ -50,7 +50,7 @@ func TestCoordinatorPolicyGuidanceTracksOfferedTools(t *testing.T) {
 		t.Fatalf("offered tool guidance: %#v", vars)
 	}
 	// A loadable tool is untaught until it loads; its schema is not on the call.
-	for _, key := range []string{"profile_has_command", "profile_has_capture_page", "profile_has_verify", "profile_has_page_open", "profile_has_measure_page"} {
+	for _, key := range []string{"profile_has_command", "profile_has_capture_page", "profile_has_summarize", "profile_has_verify", "profile_has_page_open", "profile_has_measure_page"} {
 		if vars[key] != false {
 			t.Fatalf("unoffered tool guidance %s = %v", key, vars[key])
 		}

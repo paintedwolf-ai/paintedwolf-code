@@ -20,17 +20,15 @@ const processKindProgram = "program"
 // ProgramJobSpec is a background statement or continued root program. Run receives its
 // context, which Stop cancels, and the registry's stdout/stderr capture.
 type ProgramJobSpec struct {
-	SessionID       string
-	RootSessionID   string
-	ProjectID       string
-	Cwd             string
-	CommandLine     string
-	OriginTool      string
-	ToolCallID      string
-	ProgramID       string
-	ParentReceiptID string
-	StartedAt       time.Time
-	Continued       bool // The foreground evaluator is continuing its original invocation.
+	SessionID     string
+	RootSessionID string
+	ProjectID     string
+	Cwd           string
+	CommandLine   string
+	OriginTool    string
+	ToolCallID    string
+	StartedAt     time.Time
+	Continued     bool // The foreground evaluator is continuing its original invocation.
 	// History is the confinement a continued program gathered in the foreground.
 	History ProgramHistory
 	// OnStop runs synchronously before an explicit Stop acknowledgment returns,
@@ -80,7 +78,6 @@ func (r *Registry) StartProgram(ctx context.Context, spec ProgramJobSpec) (strin
 	runCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	proc := &Process{
 		Handle: handle, SessionID: sessionID, ProjectID: strings.TrimSpace(spec.ProjectID), RootSessionID: strings.TrimSpace(spec.RootSessionID),
-		programID: strings.TrimSpace(spec.ProgramID), parentReceiptID: strings.TrimSpace(spec.ParentReceiptID),
 		running: true, continued: spec.Continued, mode: JobModeBackground, kind: processKindProgram,
 		processRuntimeState:     processRuntimeState{done: make(chan struct{}), cancelCause: cancel, onStop: spec.OnStop, startedAt: startedAt},
 		processIOState:          processIOState{buffer: NewRingBuffer(r.ringBufferBytes), originTool: strings.TrimSpace(spec.OriginTool), toolCallID: strings.TrimSpace(spec.ToolCallID)},

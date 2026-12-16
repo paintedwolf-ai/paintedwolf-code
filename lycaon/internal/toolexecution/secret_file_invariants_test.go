@@ -385,6 +385,40 @@ func TestInvariant3_SlotLevelResolutionAndBatchOperations(t *testing.T) {
 	if !use.Complete {
 		t.Fatal("command must resolve references in env")
 	}
+
+	// Batched line edits declare nested content slots.
+	replaceContract := catalogContract(t, "replace_lines")
+	use = secretcap.ReferenceUseInSlots(map[string]any{
+		"operations": []any{
+			map[string]any{
+				"start_line":  1,
+				"end_line":    1,
+				"new_content": "KEY=" + secretRef,
+			},
+		},
+	}, replaceContract.SecretReferenceArgs)
+	if !use.Complete {
+		t.Fatal("replace_lines did not detect reference in operations.*.new_content")
+	}
+
+	// JSON edit variables are declared reference slots.
+	jqContract := catalogContract(t, "jq_edit")
+	use = secretcap.ReferenceUseInSlots(map[string]any{
+		"path":  "config.json",
+		"query": ".api_key = $secret",
+		"vars":  map[string]any{"secret": secretRef},
+	}, jqContract.SecretReferenceArgs)
+	if !use.Complete {
+		t.Fatal("jq_edit did not detect reference in vars.*")
+	}
+	// path and query do not resolve references
+	use = secretcap.ReferenceUseInSlots(map[string]any{
+		"path":  secretRef,
+		"query": secretRef,
+	}, jqContract.SecretReferenceArgs)
+	if use.Complete {
+		t.Fatal("jq_edit must not resolve references in path or query")
+	}
 }
 
 // line-oriented file tools reject secret values containing
@@ -404,7 +438,7 @@ func TestInvariant4_UnsafeRawValueRejection(t *testing.T) {
 
 		exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 		exec.Secrets.secretResolver = fixture.Service.Resolve
-		for _, tool := range []string{"write"} {
+		for _, tool := range []string{"write", "edit", "replace_lines"} {
 			contract := catalogContract(t, tool)
 			slot := "content"
 			if len(contract.SecretReferenceArgs) > 0 {
@@ -442,7 +476,7 @@ func TestInvariant5_ExplicitLiteralTokenOptOut(t *testing.T) {
 
 	exec := NewExecutor(nil, tools.NewDefaultRegistry(), "implement")
 
-	for _, tool := range []string{"write"} {
+	for _, tool := range []string{"write", "edit", "replace_lines", "jq_edit"} {
 		contract := catalogContract(t, tool)
 
 		args := map[string]any{

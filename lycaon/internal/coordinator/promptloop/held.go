@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
-	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
@@ -45,35 +43,6 @@ func (l *toolBatch) runHeldToolCall(
 	// The supervised call writes settled before it finishes; the caller reads it
 	// only after the call settles inside the budget.
 	var settled toolInvocation
-	var heldMu sync.Mutex
-	var heldHandle string
-	var asyncDone bool
-	var asyncSettled toolInvocation
-
-	viewName := recallOutputViewName(tc)
-	targetHandle := recallOutputTargetHandle(tc)
-	completeDurableHeld := func(handle string, run toolInvocation) {
-		if viewName == "" || l.Tools.Deps.InvocationOutcomes == nil || held.receipt == nil || handle == "" {
-			return
-		}
-		tuple := invocation.OutcomeTuple{
-			ReceiptID:          held.receipt.ID,
-			SessionID:          sess.ID,
-			ProjectID:          sess.ProjectID,
-			AssistantMessageID: toolCtx.Invocation.MessageID,
-			ToolCallID:         held.receipt.ToolCallID,
-			ToolName:           held.receipt.Tool,
-			ViewName:           viewName,
-			ArgsDigest:         held.receipt.ArgsDigest,
-			TargetHandle:       targetHandle,
-		}
-		rec := buildInvocationOutcomeRecord(tuple, run, handle, run.content)
-		rec.HeldHandle = handle
-		if err := l.Tools.Deps.InvocationOutcomes.CompleteHeldOutcome(context.WithoutCancel(ctx), rec, []byte(run.content)); err != nil {
-			ownerFailureLog.Warn("complete durable held outcome failed", "receipt_id", held.receipt.ID, "handle", handle, "err", err)
-		}
-	}
-
 	screened, _ := l.Projection.storageSafeMessage(ctx, api.Message{ToolCalls: []api.ToolCall{tc}})
 	visible := messageview.RedactMessage(screened)
 	title := strings.ReplaceAll(tc.Name, "_", " ")
@@ -81,58 +50,18 @@ func (l *toolBatch) runHeldToolCall(
 		title += " · " + detail
 	}
 	outcome, err := l.Tools.Deps.HeldCalls.Run(ctx, heldcall.Spec{
-		DisplayTitle:  title,
-		ProjectID:     sess.ProjectID,
-		SessionID:     sess.ID,
-		ToolCallID:    tc.ID,
-		Tool:          tc.Name,
-		ProtectedView: viewName,
-		TargetHandle:  targetHandle,
-		ArgsDigest:    held.argsDigest,
-		Budget:        l.heldCallBudget(),
+		DisplayTitle: title,
+		ProjectID:    sess.ProjectID, SessionID: sess.ID, ToolCallID: tc.ID, Tool: tc.Name,
+		ArgsDigest: held.argsDigest, Budget: l.heldCallBudget(),
 	}, func(runCtx context.Context) heldcall.Settled {
-		run := held.run(runCtx)
-		settled = run
-		heldMu.Lock()
-		asyncDone = true
-		asyncSettled = run
-		handle := heldHandle
-		heldMu.Unlock()
-		if handle != "" {
-			completeDurableHeld(handle, run)
-		}
-		return heldSettled(tc.Name, run)
+		settled = held.run(runCtx)
+		return heldSettled(tc.Name, settled)
 	})
 	if err != nil {
 		return l.refuseHeldCall(ctx, sess, tc, toolCtx, held, err)
 	}
 	if outcome.Settled != nil {
 		return settled
-	}
-	// Detached past budget: mark pending (not final delivery), or complete immediately if it raced.
-	if viewName != "" && l.Tools.Deps.InvocationOutcomes != nil && held.receipt != nil && outcome.Handle != "" {
-		tuple := invocation.OutcomeTuple{
-			ReceiptID:          held.receipt.ID,
-			SessionID:          sess.ID,
-			ProjectID:          sess.ProjectID,
-			AssistantMessageID: toolCtx.Invocation.MessageID,
-			ToolCallID:         held.receipt.ToolCallID,
-			ToolName:           held.receipt.Tool,
-			ViewName:           viewName,
-			ArgsDigest:         held.receipt.ArgsDigest,
-			TargetHandle:       targetHandle,
-		}
-		if err := l.Tools.Deps.InvocationOutcomes.MarkHeldPending(context.WithoutCancel(ctx), tuple, outcome.Handle); err != nil {
-			ownerFailureLog.Warn("mark durable held outcome pending failed", "receipt_id", held.receipt.ID, "handle", outcome.Handle, "err", err)
-		}
-		heldMu.Lock()
-		heldHandle = outcome.Handle
-		alreadyDone := asyncDone
-		doneRun := asyncSettled
-		heldMu.Unlock()
-		if alreadyDone {
-			completeDurableHeld(outcome.Handle, doneRun)
-		}
 	}
 	return heldRunning(tc.Name, outcome, held)
 }

@@ -69,6 +69,72 @@ func TestCreateWorkerWorkspaceRefusesACorruptSourceRepository(t *testing.T) {
 	}
 }
 
+func TestOverlaySurveyListsCompleteSnapshot(t *testing.T) {
+	primary := t.TempDir()
+	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(primary, "seen.go"), []byte("ok"), 0o644))
+	mgr := workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	binding, err := mgr.CreateWorkerWorkspace(context.Background(), primary, "survey")
+	testutil.FailErr(t, "CreateWorkerWorkspace", err)
+	defer func() { _ = mgr.DestroyWorkerWorkspace(t.Context(), binding) }()
+
+	entries, err := workspace.OverlaySurveyReadDir(binding.Root, "", sandbox.SurveyOptions{IncludeHidden: true})
+	testutil.FailErr(t, "OverlaySurveyReadDir", err)
+	names := map[string]bool{}
+	for _, e := range entries {
+		names[e.DirEntry.Name()] = true
+	}
+	if !names["seen.go"] {
+		t.Fatalf("entries=%v want seen.go", names)
+	}
+	if body, err := os.ReadFile(filepath.Join(binding.Root, "seen.go")); err != nil || string(body) != "ok" {
+		t.Fatalf("snapshot body = %q err=%v", body, err)
+	}
+	testutil.FailErr(t, "write later canonical file", os.WriteFile(filepath.Join(primary, "later.go"), []byte("later"), 0o644))
+	entries, err = workspace.OverlaySurveyReadDir(binding.Root, "", sandbox.SurveyOptions{IncludeHidden: true})
+	testutil.FailErr(t, "OverlaySurveyReadDir immutable", err)
+	for _, entry := range entries {
+		if entry.DirEntry.Name() == "later.go" {
+			t.Fatal("complete branch survey leaked a later canonical path")
+		}
+	}
+
+	testutil.FailErr(t, "mkdir branch-only", os.WriteFile(filepath.Join(binding.Root, "branch_only.go"), []byte("b"), 0o644))
+	entries, err = workspace.OverlaySurveyReadDir(binding.Root, "", sandbox.SurveyOptions{IncludeHidden: true})
+	testutil.FailErr(t, "OverlaySurveyReadDir2", err)
+	names = map[string]bool{}
+	for _, e := range entries {
+		names[e.DirEntry.Name()] = true
+	}
+	if !names["branch_only.go"] || !names["seen.go"] {
+		t.Fatalf("entries=%v", names)
+	}
+
+	testutil.FailErr(t, "remove branch file", os.Remove(filepath.Join(binding.Root, "seen.go")))
+	entries, err = workspace.OverlaySurveyReadDir(binding.Root, "", sandbox.SurveyOptions{IncludeHidden: true})
+	testutil.FailErr(t, "OverlaySurveyReadDir after removal", err)
+	for _, e := range entries {
+		if e.DirEntry.Name() == "seen.go" {
+			t.Fatal("removed branch file remained in survey")
+		}
+	}
+}
+
+func TestOverlaySurveyWalkRejectsMissingBranch(t *testing.T) {
+	err := workspace.OverlaySurveyWalk(context.Background(), filepath.Join(t.TempDir(), "missing"), sandbox.SurveyOptions{},
+		func(sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+			return sandbox.SurveyContinue, nil
+		})
+	if !os.IsNotExist(err) {
+		t.Fatalf("OverlaySurveyWalk error = %v", err)
+	}
+}
+
+func TestOverlaySurveyReadDirRejectsTraversal(t *testing.T) {
+	if _, err := workspace.OverlaySurveyReadDir(t.TempDir(), "../outside", sandbox.SurveyOptions{}); err == nil {
+		t.Fatal("OverlaySurveyReadDir accepted parent traversal")
+	}
+}
+
 func TestWorkerSnapshotMirrorsBuildSymlink(t *testing.T) {
 	primary := t.TempDir()
 	for _, rel := range []string{"main.go", ".build/arm64-apple-macosx/debug/app.o"} {
@@ -314,5 +380,15 @@ func TestWorkerSnapshotExcludesLinkedWorktreeAndSubmoduleGitlinks(t *testing.T) 
 	}
 	if out, err := gitIn("submodule", "status"); err == nil {
 		t.Fatalf("the external gitlink got a repository:\n%s", out)
+	}
+
+	// OverlaySurveyReadDir also skips gitlink .git files if one is present on disk.
+	testutil.FailErr(t, "plant branch gitlink", os.WriteFile(filepath.Join(binding.Root, "submodule", ".git"), []byte("gitdir: "+filepath.Join(backingRepo, ".git")+"\n"), 0o644))
+	overlayEntries, err := workspace.OverlaySurveyReadDir(binding.Root, "submodule", sandbox.SurveyOptions{IncludeHidden: true})
+	testutil.FailErr(t, "OverlaySurveyReadDir submodule", err)
+	for _, e := range overlayEntries {
+		if e.Rel == "submodule/.git" {
+			t.Fatalf("OverlaySurveyReadDir must omit gitlink .git file: %+v", overlayEntries)
+		}
 	}
 }

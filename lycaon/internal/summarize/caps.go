@@ -17,11 +17,28 @@ type Caps struct {
 	Pack    PackCaps   `yaml:"pack"`
 }
 
-// GatherCaps bounds how much material pack assembly pulls in.
+// GatherCaps bounds how much material a single call pulls in.
 type GatherCaps struct {
+	FileReadBytes     int `yaml:"file_read_bytes"`
+	MetadataNodes     int `yaml:"metadata_nodes"`
+	IndexWaitMs       int `yaml:"index_wait_ms"`
+	MaxBytes          int `yaml:"max_bytes"`
+	FileChunkBytes    int `yaml:"file_chunk_bytes"`
+	PatternPageFiles  int `yaml:"pattern_page_files"`
 	MaxFilesRead      int `yaml:"max_files_read"`
 	MaxListDepth      int `yaml:"max_list_depth"`
+	FileHeadLines     int `yaml:"file_head_lines"`
 	SymbolWindowLines int `yaml:"symbol_window_lines"` // substance window around a definition
+	NeighborMax       int `yaml:"neighbor_max"`        // one-hop neighbor stubs; 0 disables
+	CallSiteMax       int `yaml:"call_site_max"`       // call-site hit rows; 0 disables
+	ImportEdgeMax     int `yaml:"import_edge_max"`     // inbound+outbound module edges; 0 disables
+	InlineMaxBytes    int `yaml:"inline_max_bytes"`
+	InlineMinBytes    int `yaml:"inline_min_bytes"`
+	InlineChunkLines  int `yaml:"inline_chunk_lines"`
+	// PatternMatchSampleMax bounds verbatim pattern samples.
+	PatternMatchSampleMax int `yaml:"pattern_match_sample_max"`
+	// PruneNestedVCS excludes nested repository roots.
+	PruneNestedVCS bool `yaml:"prune_nested_vcs"`
 }
 
 // AnchorCaps bounds the anchor count returned to the agent.
@@ -49,6 +66,8 @@ type PackCaps struct {
 	SubtreeDoclinkMax int `yaml:"subtree_doclink_max"`
 	// SubtreeFaninMax bounds inbound-reference tiebreaks.
 	SubtreeFaninMax int `yaml:"subtree_fanin_max"`
+	// SubtreeFaninGrepMax bounds fan-in scans.
+	SubtreeFaninGrepMax int `yaml:"subtree_fanin_grep_max"`
 	// SubtreeMinDrills preserves depth in flat directories.
 	SubtreeMinDrills int `yaml:"subtree_min_drills"`
 	// SubtreeMaxDrills bounds detailed children per parent.
@@ -91,6 +110,15 @@ func LoadCaps() (Caps, error) {
 
 // normalize enforces positive bounds.
 func (c *Caps) normalize() {
+	if c.Gather.FileReadBytes <= 0 {
+		c.Gather.FileReadBytes = 1 << 20
+	}
+	if c.Gather.MetadataNodes <= 0 {
+		c.Gather.MetadataNodes = 512
+	}
+	if c.Gather.IndexWaitMs < 0 {
+		c.Gather.IndexWaitMs = 0
+	}
 	if c.Anchors.Default <= 0 {
 		c.Anchors.Default = 1
 	}
@@ -105,6 +133,15 @@ func (c *Caps) normalize() {
 	}
 	if c.Pack.InputBudgetTokens <= 0 {
 		c.Pack.InputBudgetTokens = 1
+	}
+	if c.Gather.MaxBytes <= 0 {
+		c.Gather.MaxBytes = 1
+	}
+	if c.Gather.FileChunkBytes <= 0 {
+		c.Gather.FileChunkBytes = 1 << 20
+	}
+	if c.Gather.PatternPageFiles <= 0 {
+		c.Gather.PatternPageFiles = 1
 	}
 	switch strings.TrimSpace(strings.ToLower(c.Pack.SubtreeDamping)) {
 	case "proportional", "sqrt", "log", "":

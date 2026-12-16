@@ -7,7 +7,7 @@ selector: {}
 requires_facts:
   - paintedwolf.operation
   - paintedwolf.session_posture
-when: paintedwolf.operation == "write" && paintedwolf.session_posture == "spec"
+when: paintedwolf.operation in ["write", "edit"] && paintedwolf.session_posture == "spec"
 effect: block
 enforcement: enforce
 on_error: fail_closed

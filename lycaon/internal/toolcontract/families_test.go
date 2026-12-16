@@ -10,14 +10,11 @@ import (
 )
 
 func TestExpandFamiliesGrantsCompanions(t *testing.T) {
-	got := toolcontract.ExpandFamilies([]string{"terminal_send", "read"})
+	got := toolcontract.ExpandFamilies([]string{"terminal_read", "read"})
 	slices.Sort(got)
-	want := []string{"read", "terminal_close", "terminal_send", "terminal_snapshot"}
+	want := []string{"read", "terminal_close", "terminal_read", "terminal_send", "terminal_snapshot"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("expand = %v, want %v", got, want)
-	}
-	if slices.Contains(got, "terminal_read") || slices.Contains(got, "terminal_open") {
-		t.Fatalf("expand unexpectedly included retired or launcher tool: %v", got)
 	}
 }
 
@@ -86,13 +83,13 @@ func TestAppendImpliedAddsWaitForLiveCommand(t *testing.T) {
 	for _, name := range got {
 		found[name] = true
 	}
-	for _, name := range []string{"command_stop", "wait"} {
+	for _, name := range []string{"command_output", "command_stop", "wait"} {
 		if !found[name] {
 			t.Fatalf("implied command controls missing %s: %v", name, got)
 		}
 	}
-	if found["command"] || found["command_output"] {
-		t.Fatalf("live command must not imply launcher or retired command_output: %v", got)
+	if found["command"] {
+		t.Fatalf("live command must not imply command launcher: %v", got)
 	}
 }
 

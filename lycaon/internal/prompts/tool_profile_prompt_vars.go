@@ -70,6 +70,10 @@ func orderedEnabledTools(order []string, enabled map[string]bool) []string {
 	return out
 }
 
+func profileHasScanDrilldownTools(enabled map[string]bool) bool {
+	return len(scanDrilldownToolsForCheck(enabled)) > 0
+}
+
 var (
 	currentToolNamesOnce sync.Once
 	currentToolNamesList []string
@@ -217,9 +221,6 @@ func resolveProjectedToolSchemas(
 		})
 		if name == "command" && !canPark {
 			out[name] = toolschema.PruneCommandParkSchema(out[name])
-		}
-		if name == "recall" && profile.RecallRecordOnlyProjection() {
-			out[name] = toolschema.ProjectRecallRecordOnlySchema(out[name])
 		}
 	}
 	return out
@@ -427,6 +428,16 @@ func verifyToolsForCheck(enabled map[string]bool, commandRuns bool) []string {
 	}
 	if enabled["verify"] {
 		out = append(out, "verify")
+	}
+	return out
+}
+
+func scanDrilldownToolsForCheck(enabled map[string]bool) []string {
+	var out []string
+	for _, name := range []string{"scan_list", "scan_summary", "scan_query"} {
+		if enabled[name] {
+			out = append(out, name)
+		}
 	}
 	return out
 }

@@ -80,7 +80,7 @@ var producerFacts = map[string]bool{
 	"paintedwolf.principal": true, "paintedwolf.principal_roles": true, "paintedwolf.credential_decisions": true,
 	"paintedwolf.command_form": true, "paintedwolf.native_operation": true,
 	"paintedwolf.tool_is_task": true, "paintedwolf.tool_is_state": true, "paintedwolf.tool_is_delegation": true,
-	"paintedwolf.tool_is_handoff": true, "paintedwolf.tool_payload_chunkable": true,
+	"paintedwolf.tool_is_handoff": true, "paintedwolf.tool_payload_chunkable": true, "paintedwolf.receiving_tool_summarize": true,
 	"paintedwolf.repeat_count": true, "paintedwolf.repeated_rejection_code": true, "paintedwolf.deferred_unactivated": true,
 }
 

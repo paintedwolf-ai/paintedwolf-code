@@ -1,5 +1,5 @@
 description: >-
-  Recover observations, session messages, or host record views. Check resolution, next_action and source currency.
+  Recover observations or your session’s messages. Check resolution, next_action and source currency.
 
 schema:
   type: object
@@ -8,58 +8,38 @@ schema:
       type: string
       minLength: 1
       description: >-
-        handle:read#3, AND/OR/NOT, (). Filters: worker, agent, leg, session, tool,
-        after/before, kind, path, url, untrusted, verified, run.
+        Use handle:read#3, AND (default), OR, NOT and parentheses. Filters: worker, agent, leg,
+        session, tool, after/before (date), kind, path (glob), url, untrusted, verified, run.
     history:
       type: object
       description: >-
-        message_id for bodies; through_ord for index. Use record_request as history and
-        next_request as recall arguments. Omit query, record, window, widen.
+        message_id for bodies; through_ord for index. Pass record_request as history or next_request
+        as recall arguments. Omit query and widen.
       properties:
-        search: {type: string, minLength: 1, maxLength: 256, description: "Up to 8 required literal terms."}
-        format: {type: string, enum: [text, record], description: "record keeps parts/args; join pages before parsing."}
-        body_runes: {type: integer, minimum: 1, maximum: 4096, description: "Runes per page."}
-        after_ord: {type: integer, minimum: 0, description: "Start after ordinal."}
+        search: {type: string, minLength: 1, maxLength: 256, description: "Up to eight literal terms, all required."}
+        format: {type: string, enum: [text, record], description: "record preserves parts and arguments; join pages before parsing."}
+        body_runes: {type: integer, minimum: 1, maximum: 4096, description: "Runes per body page."}
+        after_ord: {type: integer, minimum: 0, description: "Start index after this ordinal."}
         through_ord: {type: integer, minimum: 1, description: "Inclusive upper ordinal bound."}
-        source_seq: {type: integer, minimum: 0, description: "Row edit stamp."}
-        message_id: {type: string, minLength: 1, description: "Row ID from record_request."}
-        offset: {type: integer, minimum: 0, description: "Rune offset."}
+        source_seq: {type: integer, minimum: 0, description: "Sequence stamp to detect row edits."}
+        message_id: {type: string, minLength: 1, description: "Row ID from record_request; evidence handles use query."}
+        offset: {type: integer, minimum: 0, description: "Body offset in runes."}
       anyOf:
         - required: [through_ord]
         - required: [message_id]
       additionalProperties: false
-    record:
-      type: object
-      description: >-
-        Read a host record view. view="help" lists views; params.view gives schema.
-        Omit query, history, window, widen, limit.
-      properties:
-        view: {type: string, minLength: 1, description: "View name or help."}
-        params: {type: object, description: "Host-validated view params.", additionalProperties: true}
-      required: [view]
-      additionalProperties: false
-    window:
-      type: object
-      description: "Page/search one (session, handle) evidence query. Omit history, record."
-      properties:
-        start_line: {type: integer, minimum: 1, description: "1-based start line."}
-        end_line: {type: integer, minimum: 1, description: "1-based end line."}
-        terms: {type: array, maxItems: 8, items: {type: string, minLength: 1}, description: "Up to 8 required literal terms."}
-        context: {type: integer, minimum: 0, maximum: 5, description: "Context lines (0-5)."}
-        start_rune: {type: integer, minimum: 0, description: "Rune offset; needs body_digest."}
-        body_digest: {type: string, minLength: 1, description: "Digest from next_request."}
-      additionalProperties: false
     widen:
       type: string
       enum: [subtree, project, all]
-      description: "subtree (default), project, or all (attached projects). Workers cannot widen; history/record stay scoped."
+      description: >-
+        Default/subtree: own session and workers. project: project sessions; all: attached projects.
+        Workers cannot widen; history stays local.
     limit:
       type: integer
       minimum: 1
       maximum: 50
-      description: "Default 20. Narrow queries for bodies. Unused with record."
+      description: "Default 20. Broad queries yield snippets and facets; narrow for bodies."
   oneOf:
     - required: [query]
     - required: [history]
-    - required: [record]
   additionalProperties: false

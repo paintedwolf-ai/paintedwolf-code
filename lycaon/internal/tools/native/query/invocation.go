@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
@@ -32,14 +31,13 @@ type invocation struct {
 	out     *output
 	status  int
 	// published reports that a write reached the destination owner.
-	published    bool
-	managedWrite *managedwrite.Request
-	releases     []func()
+	published bool
+	releases  []func()
 }
 
 func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, streams commandprogram.Streams) *invocation {
 	inv := &invocation{ctx: ctx, owners: p.owners, tc: tc, paths: p.program.Paths, request: p.request, spec: p.spec, argv: p.Argv,
-		input: streams.Input, stderr: streams.Error, managedWrite: p.ManagedWrite}
+		input: streams.Input, stderr: streams.Error}
 	if inv.input == nil {
 		inv.input = commandprogram.NullInput()
 	}

@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector: {}
 requires_facts: [paintedwolf.occurrences, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.selector_ambiguous]
-when: paintedwolf.operation in ["write", "command"] && paintedwolf.rejection_code == "EDIT_OLD_STRING_AMBIGUOUS"
+when: paintedwolf.operation == "edit" && paintedwolf.rejection_code == "EDIT_OLD_STRING_AMBIGUOUS"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:edit
@@ -20,4 +20,4 @@ x-paintedwolf-scenarios:
       occurrences: 2
       path: internal/foo.go
       profile: implement
-      tool: command
+      tool: edit

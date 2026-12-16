@@ -3,7 +3,6 @@ package command
 import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/hostcmd"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -11,12 +10,11 @@ import (
 
 // ProgramBackgroundJob carries the session handle, derived watch, and output cursor for an unjoined job.
 type ProgramBackgroundJob struct {
-	OutputPath    string                     `json:"output_path,omitempty"`
-	NextRequest   *recall.RecordContinuation `json:"next_request,omitempty"`
-	Handle        string                     `json:"handle"`
-	WatchHandle   string                     `json:"watch_handle,omitempty"`
-	WaitCondition *awaitstore.Condition      `json:"wait_condition,omitempty"`
-	OutputCursor  int64                      `json:"output_cursor"`
+	OutputPath    string                `json:"output_path,omitempty"`
+	Handle        string                `json:"handle"`
+	WatchHandle   string                `json:"watch_handle,omitempty"`
+	WaitCondition *awaitstore.Condition `json:"wait_condition,omitempty"`
+	OutputCursor  int64                 `json:"output_cursor"`
 }
 
 // ProgramOutcome is the command tool's result for a settled program.

@@ -67,6 +67,21 @@ func (inv *invocation) value(key string) (string, bool) {
 	return option.Values[0].Value, true
 }
 
+// secretSink is a declared sink's admitted value: the host's resolved copy when
+// the option carried managed-secret references, otherwise the bound word.
+func (inv *invocation) secretSink(key string) (string, bool) {
+	value, ok := inv.value(key)
+	if !ok {
+		return "", false
+	}
+	if resolution := inv.tc.Effects.Secrets; resolution != nil {
+		if resolved, ok := resolution.Arguments[secretSinkOptions[inv.name()][key]].(string); ok {
+			return resolved, true
+		}
+	}
+	return value, true
+}
+
 func (inv *invocation) operands() []string { return inv.argv.Operands().Values() }
 
 // fail reports one operand's ordinary failure as the utility would and keeps
@@ -86,6 +101,20 @@ func (inv *invocation) usage(word, reason string) error {
 func (inv *invocation) unsupportedForm(word, reason string) error {
 	return &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{
 		"command": inv.name(), "word": word, "expected": reason, "expected_form": inv.spec.Argv}}
+}
+
+// bindStructured resolves a write path for document-aware structured edits
+// (`edit`, `replace-lines`, `code-rewrite`) without prematurely autosaving a
+// person's unsaved draft to disk before read-basis and overlap validation.
+func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, error) {
+	bound, err := inv.paths.Bind(inv.ctx, operand, true)
+	if err != nil {
+		return projectpaths.BoundPath{}, err
+	}
+	if bound.Null {
+		return projectpaths.BoundPath{}, inv.usage(operand, "a filesystem path, not the null device")
+	}
+	return bound, nil
 }
 
 // bind resolves one operand through the invocation cwd under mutation or

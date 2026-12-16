@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - recall
+    - source_history
 requires_facts: [paintedwolf.mode, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SOURCE_VERSION_REQUIRED"
 effect: block
@@ -21,9 +21,9 @@ x-paintedwolf-scenarios:
     vars:
       mode: version
       profile: implement
-      tool: recall
+      tool: source_history
   - id: base_version_id_without_version_id
     vars:
       mode: diff
       profile: implement
-      tool: recall
+      tool: source_history

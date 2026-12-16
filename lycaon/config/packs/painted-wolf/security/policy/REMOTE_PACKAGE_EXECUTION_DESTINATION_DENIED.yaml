@@ -8,9 +8,10 @@ selector:
   tools:
     - command
     - verify
-    - recall
+    - command_output
     - terminal_open
     - terminal_send
+    - terminal_read
     - terminal_snapshot
     - terminal_close
 requires_facts: [paintedwolf.confine_applied, paintedwolf.confine_signals, paintedwolf.denial_subject, paintedwolf.destination]

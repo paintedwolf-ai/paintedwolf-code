@@ -88,6 +88,39 @@ var baseContractCases = []contractCase{
 	},
 	{
 		Case: commandconformance.Case{
+			ID:          "inspect-file-builtins",
+			Description: "The outline and summarize built-ins return typed results.",
+			Commands:    []string{"outline", "summarize"},
+			Forms:       []string{"outline:--path", "summarize:--path", "summarize:--focus", "summarize:--cursor"},
+			Program:     `outline --path code.go; summarize --path code.go --focus Alpha`,
+		},
+		Validate: verifyInspectFileOutputs,
+	},
+	{
+		// Each map repeats the workspace's absolute path, so the two maps are a
+		// program of their own: together with the file results they can pass
+		// the session's inline result size where that path is long.
+		Case: commandconformance.Case{
+			ID:          "inspect-tree-builtins",
+			Description: "The repo-map and survey-repo built-ins return typed results.",
+			Commands:    []string{"repo-map", "survey-repo"},
+			Forms:       []string{"repo-map:--path", "repo-map:--depth"},
+			Program:     `repo-map --path . --depth 2; survey-repo --path . --depth 1`,
+		},
+		Validate: verifyInspectTreeOutputs,
+	},
+	{
+		Case: commandconformance.Case{
+			ID:          "inspect-domain-tool-arguments",
+			Description: "Forms the summarize and survey_repo tools rely on return typed results.",
+			Commands:    []string{"repo-map", "summarize"},
+			Forms:       []string{"repo-map:--bundle", "summarize:--pattern", "summarize:--content"},
+			Program:     `repo-map --path . --bundle layout_overview; summarize --path code.go --pattern Alpha --focus Alpha; summarize --content 'Alpha beta' --focus Alpha`,
+		},
+		Validate: verifyDomainToolArguments,
+	},
+	{
+		Case: commandconformance.Case{
 			ID:          "paths-native-path-conversion",
 			Description: "native_path converts a path with and without -0.",
 			Commands:    []string{"native_path"},
@@ -99,12 +132,15 @@ var baseContractCases = []contractCase{
 	{
 		Case: commandconformance.Case{
 			ID:          "mutation-domain-builtins",
-			Description: "The sed -i, tee, and yq -i built-ins change files.",
-			Commands:    []string{"sed", "tee", "yq"},
+			Description: "The edit, replace-lines, code-rewrite and jq-edit built-ins change files.",
+			Commands:    []string{"edit", "replace-lines", "code-rewrite", "jq-edit"},
 			Forms: []string{
-				"sed:-i", "yq:-i", "yq:--arg",
+				"edit:--path", "edit:--old-string", "edit:--new-string", "edit:--replace-all",
+				"replace-lines:--path", "replace-lines:--start", "replace-lines:--end", "replace-lines:--content",
+				"code-rewrite:--pattern", "code-rewrite:--rewrite", "code-rewrite:--path", "code-rewrite:--recursive", "code-rewrite:--dry-run", "code-rewrite:--lang", "code-rewrite:--syntax-override-reason",
+				"jq-edit:--path", "jq-edit:--query", "jq-edit:--format", "jq-edit:--arg",
 			},
-			Program: `sed -i 's/first/EDITED/g' sub/a.txt && printf 'REPLACED\nthird\n' | tee sub/b.txt >/dev/null && yq -i --arg on yes '.enabled = ($on == "yes")' config.json`,
+			Program: `edit --path sub/a.txt --old-string first --new-string EDITED --replace-all && replace-lines --path sub/b.txt --start 1 --end 1 --content REPLACED && code-rewrite --pattern 'OldName' --rewrite 'NewName' --path sub/nested/deep.go --lang go --syntax-override-reason fixture --dry-run >/dev/null && jq-edit --path config.json --query '.enabled = ($on == "yes")' --format json --arg on yes`,
 			Tracked: []string{"sub/a.txt", "sub/b.txt", "config.json"},
 		},
 		ReadBefore: []string{"sub/a.txt", "sub/b.txt", "config.json"},

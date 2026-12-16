@@ -51,7 +51,7 @@ func ClassifyMessageDiet(in ClassifyMessageDietInput) MessageDietClass {
 			return MessageDietClass{Eligibility: DietEligibilityHot, Strategy: evidence.TranscriptDietAgeDefault}
 		}
 	}
-	return MessageDietClass{Eligibility: DietEligibilityEligible, Strategy: resolveDietStrategy(in.Messages, msg, in.Binding)}
+	return MessageDietClass{Eligibility: DietEligibilityEligible, Strategy: resolveDietStrategy(msg, in.Binding)}
 }
 
 func lastAssistantIndex(messages []ContextMessage) int {
@@ -63,7 +63,7 @@ func lastAssistantIndex(messages []ContextMessage) int {
 	return -1
 }
 
-func resolveDietStrategy(messages []ContextMessage, msg ContextMessage, binding *evidence.Binding) evidence.TranscriptDiet {
+func resolveDietStrategy(msg ContextMessage, binding *evidence.Binding) evidence.TranscriptDiet {
 	if diet := msg.Diet; diet != nil && (strings.TrimSpace(diet.Stamp) == DietStampPreserveStructure || diet.Source == api.MessageDietSourceOverlayMerge) {
 		return evidence.TranscriptDietPreserveStructure
 	}
@@ -74,40 +74,7 @@ func resolveDietStrategy(messages []ContextMessage, msg ContextMessage, binding 
 	if toolName == "" {
 		return evidence.TranscriptDietAgeDefault
 	}
-	if args, ok := toolCallArgsForResult(messages, msg.ToolCallID); ok {
-		return binding.TranscriptDietForToolArgs(toolName, args)
-	}
-	if kind := firstEvidenceHandleKind(msg.EvidenceHandles); kind != "" {
-		if diet := binding.TranscriptDietForKind(kind); diet != evidence.TranscriptDietAgeDefault {
-			return diet
-		}
-	}
 	return binding.TranscriptDietForTool(toolName)
-}
-
-func toolCallArgsForResult(messages []ContextMessage, callID string) (map[string]any, bool) {
-	callID = strings.TrimSpace(callID)
-	if callID == "" {
-		return nil, false
-	}
-	for _, m := range messages {
-		for _, tc := range m.ToolCalls {
-			if tc.ID == callID {
-				return tc.Args, true
-			}
-		}
-	}
-	return nil, false
-}
-
-func firstEvidenceHandleKind(handles []string) string {
-	for _, h := range handles {
-		kind, _ := evidence.ParseHandleOrdinal(strings.TrimSpace(h))
-		if kind != "" && kind != h {
-			return kind
-		}
-	}
-	return ""
 }
 
 // SkipOversizedChunk preserves protected rows and tool-specific size allowances.

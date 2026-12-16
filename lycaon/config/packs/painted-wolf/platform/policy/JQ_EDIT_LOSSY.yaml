@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector: {}
 requires_facts: [paintedwolf.admitted_mutation_forms, paintedwolf.command_loader_call, paintedwolf.format, paintedwolf.kind, paintedwolf.line, paintedwolf.mutation_forms_loadable_without_schema, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code]
-when: paintedwolf.operation in ["jq", "command"] && paintedwolf.rejection_code == "JQ_EDIT_LOSSY"
+when: paintedwolf.operation == "jq_edit" && paintedwolf.rejection_code == "JQ_EDIT_LOSSY"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:jq_edit
@@ -17,15 +17,15 @@ instead: Branch on Code; edit the text directly
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      admitted_mutation_forms: [patch -p1 -i PATCH, sed -i s/OLD/NEW/ FILE, tee FILE]
+      admitted_mutation_forms: [edit --path FILE --old-string OLD --new-string NEW, replace-lines --path FILE --start 1 --end 1 --content NEW]
       format: toml
       kind: comment
       line: '3'
       path: Cargo.toml
       profile: implement
-      tool: jq
+      tool: jq_edit
     expect_contains:
-      - patch -p1 -i PATCH
+      - edit --path FILE
   - id: read-only
     vars:
       admitted_mutation_forms: []
@@ -34,6 +34,6 @@ x-paintedwolf-scenarios:
       line: '3'
       path: Cargo.toml
       profile: worker_readonly
-      tool: jq
+      tool: jq_edit
     expect_contains:
       - read-only profile

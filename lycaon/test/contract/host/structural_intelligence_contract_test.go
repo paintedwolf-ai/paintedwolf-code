@@ -1,35 +1,43 @@
 package contract
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
+	"errors"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// Structural rewrite rejection codes retired with code_rewrite are recorded in
-// retirements rather than kept as unemitted active policy rules.
-func TestRetiredStructuralRewriteRejectCodesAreRetired(t *testing.T) {
+// The structural rejects grep and code_rewrite return resolve to shipped copy
+// selectable for both tools, so neither surfaces a bare code.
+func TestStructuralIntelligenceStructuralHintsPointAtStructuralTools(t *testing.T) {
 	t.Parallel()
 	cfg, err := guidance.LoadHintConfigStock()
 	contractcheck.FailErr(t, "load hint registry", err)
-	raw, err := os.ReadFile(filepath.Join(contractcheck.RepoRoot(t), "schemas/agent-public-retirements.json"))
-	contractcheck.FailErr(t, "read retirements", err)
-	var doc struct {
-		Vocabularies struct {
-			RejectionCodes map[string]any `json:"rejection_codes"`
-		} `json:"vocabularies"`
-	}
-	contractcheck.FailErr(t, "parse retirements", json.Unmarshal(raw, &doc))
-	for _, code := range []string{"STRUCTURAL_PATTERN_INVALID", "STRUCTURAL_LANG_UNKNOWN", "CODE_REWRITE_PATTERN_TOO_BROAD", "STRUCTURAL_APPLY_FAILED"} {
-		if _, active := cfg.HintCodes[code]; active {
-			t.Errorf("retired code %q still active in hint registry", code)
+	for _, rejectErr := range []error{
+		sourceview.PatternInvalid("a.go", errors.New("bad pattern")),
+		sourceview.LanguageUnknown("a.go", "not-a-grammar"),
+	} {
+		var reject *toolrejection.ToolReject
+		if !errors.As(rejectErr, &reject) || reject.Code == "" {
+			t.Fatalf("structural reject = %T %v, want a coded tool reject", rejectErr, rejectErr)
 		}
-		if _, retired := doc.Vocabularies.RejectionCodes[code]; !retired {
-			t.Errorf("retired code %q missing from agent-public-retirements", code)
+		entry, ok := cfg.HintCodes[reject.Code]
+		if !ok {
+			t.Fatalf("reject %q has no shipped hint", reject.Code)
+		}
+		view := guidance.NormalizeRejectCodeView(reject.Code, entry)
+		if view.What == view.ID || (view.Fix == "" && view.Instead == "") {
+			t.Fatalf("reject %q renders bare copy: %+v", reject.Code, view)
+		}
+		selectable := append(append([]string(nil), entry.Tools...), entry.Operations()...)
+		for _, tool := range []string{"grep", "code_rewrite"} {
+			if !slices.Contains(selectable, tool) {
+				t.Errorf("reject %q copy is not selectable for %s (selects %v)", reject.Code, tool, selectable)
+			}
 		}
 	}
 }

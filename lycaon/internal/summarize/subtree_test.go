@@ -136,6 +136,29 @@ func TestSubtreeShapeGiantChild(t *testing.T) {
 	}
 }
 
+func TestSubtreeDeepNarrowDepthBound(t *testing.T) {
+	// depth: root(0) -> d1(1) -> d2(2) -> d3(3) -> file
+	deep := StructuralChild{Path: "d1", Kind: SubtreeKindDir, Children: []StructuralChild{
+		{Path: "d1/d2", Kind: SubtreeKindDir, Children: []StructuralChild{
+			{Path: "d1/d2/d3", Kind: SubtreeKindDir, Children: []StructuralChild{
+				{Path: "d1/d2/d3/f.go", Kind: SubtreeKindFile, Defs: 2, SourceFiles: 1},
+			}},
+		}},
+	}}
+	root := BuildSubtree(StructuralChild{Path: "root", Kind: SubtreeKindDir, Children: []StructuralChild{deep}}, 2)
+	d1 := root.Children[0]
+	if d1.RollupOnly {
+		t.Fatal("d1 at depth 1 should still expand")
+	}
+	d2 := d1.Children[0]
+	if !d2.RollupOnly {
+		t.Fatal("d2 at depth 2 should be RollupOnly when maxDepth=2")
+	}
+	if len(d2.Children) != 0 {
+		t.Fatalf("rollup-only node must clear children, got %d", len(d2.Children))
+	}
+}
+
 func TestAllocateSmallTargetParityEngine(t *testing.T) {
 	// A single-file gather with a leaf Subtree delegates to the flat knapsack.
 	structure := []StructureCandidate{{

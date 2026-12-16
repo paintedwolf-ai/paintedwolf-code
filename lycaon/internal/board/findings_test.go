@@ -77,14 +77,10 @@ func TestReadFindingsToolRegistrationAndValidation(t *testing.T) {
 		RootSession: func(_ context.Context, s string) string { return s },
 	}
 	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, deps))
-	if _, exists := reg.Definition("read_findings"); exists {
-		t.Fatal("retired standalone read_findings must not be registered by RegisterBoardTools")
-	}
 
-	handler := ReadFindingsHandler(deps)
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "root"}}
-	raw, err := handler(t.Context(), map[string]any{"finding_id": float64(1)}, tctx)
-	testutil.FailErr(t, "run read findings handler by id", err)
+	raw, err := reg.Run(t.Context(), "read_findings", map[string]any{"finding_id": float64(1)}, tctx)
+	testutil.FailErr(t, "run read_findings by id", err)
 	var item api.Finding
 	testutil.FailErr(t, "decode finding", json.Unmarshal([]byte(raw), &item))
 	if item.ID != 1 || item.Body != "full body" {
@@ -101,7 +97,7 @@ func TestReadFindingsToolRegistrationAndValidation(t *testing.T) {
 		{"finding_id": 999},
 	}
 	for i, args := range invalidCases {
-		if _, err := handler(t.Context(), args, tctx); err == nil {
+		if _, err := reg.Run(t.Context(), "read_findings", args, tctx); err == nil {
 			t.Fatalf("case %d (%v) expected rejection", i, args)
 		}
 	}

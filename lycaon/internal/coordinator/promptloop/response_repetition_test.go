@@ -74,19 +74,19 @@ func TestOfferedSchemaResolvesEarlierLoadingRejections(t *testing.T) {
 	messages := storetest.New(t, testdbseed.DefaultProjectID)
 	sess, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
-	args := map[string]any{"path": "portrait.svg", "content": "b"}
+	args := map[string]any{"path": "portrait.svg", "old_string": "a", "new_string": "b"}
 	for response := range loopguard.DoomLoopMaxAttempts {
-		testutil.FailErr(t, "seed missing schema", guard.RecordAttempt(ctx, sess.ID, fmt.Sprint(response), "write", args, &api.InvocationFailure{Code: "TOOL_NOT_OFFERED"}, false))
+		testutil.FailErr(t, "seed missing schema", guard.RecordAttempt(ctx, sess.ID, fmt.Sprint(response), "edit", args, &api.InvocationFailure{Code: "TOOL_NOT_OFFERED"}, false))
 	}
 	deps := promptloop.StoreDeps(messages)
 	deps.Context.Tools, deps.Context.Policy, deps.Nudges.DoomLoop = toolstest.NewRegistry(), &recordingToolPolicy{}, guard
 	deps.Context.LoadedTools = workersLoaded
 	invoked := 0
-	testutil.FailErr(t, "register loaded tool", deps.Context.Tools.Register("write", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register loaded tool", deps.Context.Tools.Register("edit", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		invoked++
 		return "SVG source", nil
 	}))
-	deps.Model.LLM = llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".*", FollowUpText: "Inspected.", ToolCalls: []llm.MockToolCall{{ID: "read-svg", Name: "write", Args: args}}}}})
+	deps.Model.LLM = llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".*", FollowUpText: "Inspected.", ToolCalls: []llm.MockToolCall{{ID: "read-svg", Name: "edit", Args: args}}}}})
 	_, err = promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{SessionID: sess.ID, Session: sess, History: userHistory("inspect"), ProfileID: "implementer", ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}}})
 	testutil.FailErr(t, "run after loading", err)
 	if invoked != 1 {
@@ -111,23 +111,23 @@ func TestToolPreflightResolvesOnlyItsFrozenReadPrerequisite(t *testing.T) {
 			messages := storetest.New(t, testdbseed.DefaultProjectID)
 			sess, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create chat", err)
-			args := map[string]any{"path": "a.txt", "content": "changed"}
+			args := map[string]any{"path": "a.txt", "old_string": "base", "new_string": "changed"}
 			for response := range loopguard.DoomLoopMaxSameCodeRejects {
 				failure := &api.InvocationFailure{Code: "EDITOR_DOCUMENT_READ_REQUIRED", Details: map[string]any{"document_id": "required"}}
-				testutil.FailErr(t, "record prerequisite", guard.RecordAttempt(ctx, sess.ID, fmt.Sprint(response), "write", args, failure, false))
+				testutil.FailErr(t, "record prerequisite", guard.RecordAttempt(ctx, sess.ID, fmt.Sprint(response), "edit", args, failure, false))
 			}
 			deps := promptloop.StoreDeps(messages)
-			deps.Context.Tools, deps.Context.Policy, deps.Nudges.DoomLoop = toolstest.NewRegistry(), &fixedToolPolicy{metas: []tools.ToolMeta{{Name: "write", ArgsSchema: map[string]any{"type": "object"}}}}, guard
-			deps.Context.LoadedTools = func(string) map[string]bool { return map[string]bool{"write": true} }
+			deps.Context.Tools, deps.Context.Policy, deps.Nudges.DoomLoop = toolstest.NewRegistry(), &fixedToolPolicy{metas: []tools.ToolMeta{{Name: "edit", ArgsSchema: map[string]any{"type": "object"}}}}, guard
+			deps.Context.LoadedTools = func(string) map[string]bool { return map[string]bool{"edit": true} }
 			invoked := 0
-			testutil.FailErr(t, "register write", deps.Context.Tools.Register("write", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+			testutil.FailErr(t, "register edit", deps.Context.Tools.Register("edit", func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
 				invoked++
 				if basis, ok := tctx.Source.EditorReadBases.Basis("required"); !ok || basis.Revision != 2 || !basis.Whole || len(basis.Spans) != 0 {
-					t.Fatal("write received no matching frozen read")
+					t.Fatal("edit received no matching frozen read")
 				}
-				return "Written.", nil
+				return "Edited.", nil
 			}))
-			deps.Model.LLM = llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".*", FollowUpText: "Finished.", ToolCalls: []llm.MockToolCall{{ID: "retry-write", Name: "write", Args: args}}}}})
+			deps.Model.LLM = llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{Pattern: ".*", FollowUpText: "Finished.", ToolCalls: []llm.MockToolCall{{ID: "retry-edit", Name: "edit", Args: args}}}}})
 			_, err = promptloop.NewPromptLoopForTest(deps).Run(ctx, promptloop.PromptRunInput{SessionID: sess.ID, Session: sess, History: userHistory("retry the edit after reading"), ProfileID: "implementer", ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID}, Source: tools.InvocationSource{EditorDocuments: retryReadDocuments{reads: map[string]documentcore.ReadBasis{document: {Revision: 2, Whole: true}}}}}})
 			testutil.FailErr(t, "run recovered invocation", err)
 			want := 0

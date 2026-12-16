@@ -35,7 +35,7 @@ func TestCommandCatServesThePersonsDraftAsASaveWouldWriteIt(t *testing.T) {
 	testutil.FailErr(t, "open notes", err)
 	_, err = f.service.ReplaceSnapshot(ctx, opened.ID, f.project.ID, editordoc.SnapshotReplacement{DocumentCommand: editordoc.DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision}, Content: "draft line\nsecond\nthird", EOL: "crlf"})
 	testutil.FailErr(t, "type draft", err)
-	owners, err := literal.NewOwners(f.revisions, f.recorder)
+	owners, err := literal.NewOwners(f.revisions, f.recorder, literal.DomainOwners{})
 	testutil.FailErr(t, "literal owners", err)
 	paths, err := projectpaths.NewProgramPaths(ctx, f.revisions.Boundary, f.tctx, ".")
 	testutil.FailErr(t, "program cwd", err)

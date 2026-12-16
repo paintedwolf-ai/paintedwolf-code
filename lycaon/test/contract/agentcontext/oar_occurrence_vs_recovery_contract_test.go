@@ -42,7 +42,7 @@ func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, c
 		if cells[i].role == "coordinator" && cells[i].posture == api.SessionPostureSpec && cells[i].mode == api.SessionModeAgent {
 			specCell = &cells[i]
 		}
-		if cells[i].role == "coordinator" && cells[i].posture == api.SessionPostureBuild && cells[i].mode == api.SessionModeAgent && cells[i].auth.Reach.ProgramMode("patch", "mutation") {
+		if cells[i].role == "coordinator" && cells[i].posture == api.SessionPostureBuild && cells[i].mode == api.SessionModeAgent && cells[i].auth.Reach.Program("edit") {
 			agentCell = &cells[i]
 		}
 	}
@@ -59,22 +59,22 @@ func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, c
 	if !blocked || askRefusal == nil || askRefusal.Code() != "SESSION_ASK_MODE_ACTIVE" {
 		t.Fatalf("expected SESSION_ASK_MODE_ACTIVE in Ask mode, got %v", askRefusal)
 	}
-	cmdOpAskErr := h.blockPlane.RejectObservation(askCtx, "write", "coordinator", nil, &toolrejection.ToolReject{
-		Code: "TOOL_COMMAND_OPERATION", Data: map[string]any{"need": "write"},
+	cmdOpAskErr := h.blockPlane.RejectObservation(askCtx, "edit", "coordinator", nil, &toolrejection.ToolReject{
+		Code: "TOOL_COMMAND_OPERATION", Data: map[string]any{"need": "edit"},
 	})
 	cmdOpAskRef, ok := guidance.RefusalFromError(cmdOpAskErr)
 	if !ok || cmdOpAskRef.Code() != "TOOL_COMMAND_OPERATION" {
-		t.Fatalf("Ask-turn write refusal = %v, want TOOL_COMMAND_OPERATION", cmdOpAskErr)
+		t.Fatalf("Ask-turn edit refusal = %v, want TOOL_COMMAND_OPERATION", cmdOpAskErr)
 	}
 	if got := nextCallTools(cmdOpAskRef); slices.Contains(got, "command") {
-		t.Fatalf("Ask-turn write refusal next calls = %v, want no command", got)
+		t.Fatalf("Ask-turn edit refusal next calls = %v, want no command", got)
 	}
 	pastCause := cmdOpAskRef.Copy["cause"]
 
 	rule, _ := h.rules.Get("TOOL_COMMAND_OPERATION")
 	recoveryGC := oar.NewGuardContext()
 	recoveryGC.Reach = agentCell.auth.Reach
-	recoveryGC.ObservationData = map[string]any{"need": "write"}
+	recoveryGC.ObservationData = map[string]any{"need": "edit"}
 	recoveryGC.ObserveCommandOperationReach()
 	steps := oar.ResolveNextSteps(t.Context(), rule, recoveryGC)
 	if !slices.ContainsFunc(steps.Calls, func(c toolreach.Call) bool { return c.Tool == "command" }) {
@@ -95,9 +95,9 @@ func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, c
 		if !ws.Excluded && !checkedRealizableAskChild {
 			childAuth, fErr := hoststate.FreezeWorkerAuthority(t.Context(), ws)
 			contractcheck.FailErr(t, "FreezeWorkerAuthority Ask child", fErr)
-			if childAuth.Reach.ProgramMode("patch", "mutation") || childAuth.Reach.ProgramMode("tee", "each-target") || !childAuth.ProgramReach("cat") {
-				t.Fatalf("Ask-spawned child worker lost read-only program clamp: reachPatch=%v reachTee=%v progCat=%v",
-					childAuth.Reach.ProgramMode("patch", "mutation"), childAuth.Reach.ProgramMode("tee", "each-target"), childAuth.ProgramReach("cat"))
+			if childAuth.Reach.Program("edit") || childAuth.ProgramReach("edit") || !childAuth.ProgramReach("cat") {
+				t.Fatalf("Ask-spawned child worker lost read-only program clamp: reachEdit=%v progEdit=%v progCat=%v",
+					childAuth.Reach.Program("edit"), childAuth.ProgramReach("edit"), childAuth.ProgramReach("cat"))
 			}
 			if slices.Contains(childAuth.Offered, "code_rewrite") || childAuth.Reader.Held()[toolcontract.ReachCommandMutation] {
 				t.Fatalf("Ask-spawned child worker offered mutating tools after parent upgrade: %v", childAuth.Offered)
@@ -111,9 +111,9 @@ func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, c
 			}
 			clampAuth, fErr := hoststate.FreezeWorkerAuthority(t.Context(), ws)
 			contractcheck.FailErr(t, "FreezeWorkerAuthority Ask mutating clamp", fErr)
-			if clampAuth.Reach.ProgramMode("patch", "mutation") || clampAuth.Reach.ProgramMode("tee", "each-target") || !clampAuth.ProgramReach("cat") {
-				t.Fatalf("FreezeWorkerAuthority Ask clamp lost read-only program restriction: reachPatch=%v reachTee=%v progCat=%v",
-					clampAuth.Reach.ProgramMode("patch", "mutation"), clampAuth.Reach.ProgramMode("tee", "each-target"), clampAuth.ProgramReach("cat"))
+			if clampAuth.Reach.Program("edit") || clampAuth.ProgramReach("edit") || !clampAuth.ProgramReach("cat") {
+				t.Fatalf("FreezeWorkerAuthority Ask clamp lost read-only program restriction: reachEdit=%v progEdit=%v progCat=%v",
+					clampAuth.Reach.Program("edit"), clampAuth.ProgramReach("edit"), clampAuth.ProgramReach("cat"))
 			}
 			if slices.Contains(clampAuth.Offered, "code_rewrite") || clampAuth.Reader.Held()[toolcontract.ReachCommandMutation] {
 				t.Fatalf("FreezeWorkerAuthority Ask clamp offered mutating tools after parent upgrade: %v", clampAuth.Offered)

@@ -3,7 +3,7 @@ id: TOOL_OUTPUT_SPILL_CAP_EXCEEDED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.bytes, paintedwolf.cap, paintedwolf.execution_outcome, paintedwolf.path, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.bare_repo_scope, paintedwolf.bytes, paintedwolf.cap, paintedwolf.execution_outcome, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "TOOL_OUTPUT_SPILL_CAP_EXCEEDED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -13,7 +13,7 @@ what: 'Structured {{ tool }} output is {{ paintedwolf.bytes }} bytes, above the 
 cause: 'Execution returned {{ paintedwolf.execution_outcome }} before spill admission. Refusing this output does not undo completed changes.'
 why: Structured output must remain valid JSON; cutting it to fit would corrupt the stored result.
 fix: >-
-  Inspect existing results and current state before another operation. Do not repeat a mutation just to reshape its output. Use an independent bounded observation or pagination supported by its actual schema. No new spill is available from this failed write. Retain any earlier results and report the unavailable payload as a limitation.
+  Inspect existing results and current state before another operation. Do not repeat a mutation just to reshape its output. {% if paintedwolf.bare_repo_scope %}For a fresh read-only summary, use a subpath instead of path={{ paintedwolf.path }}, or add a focused pattern. {% else %}Use an independent bounded observation or pagination supported by its actual schema.{% endif %} No new spill is available from this failed write. Retain any earlier results and report the unavailable payload as a limitation.
 instead: Preserve completed work; recover only the observations still needed
 x-paintedwolf-scenarios:
   - id: default
@@ -23,4 +23,4 @@ x-paintedwolf-scenarios:
       cap: 67108864
       profile: coordinator
       reason: structured_spill_cap
-      tool: recall
+      tool: summarize

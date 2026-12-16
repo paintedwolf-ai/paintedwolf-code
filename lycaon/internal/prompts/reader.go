@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolscope"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -127,14 +126,12 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 
 	// A requestable tool is not held until it loads: copy that names it would
 	// name a tool the request does not offer.
+	held := readerProfileHeldSet(profile, toolNameSet(offered), effects, host.CommandExternalHidden)
 	mode := defaultExecutionModeForSurface(surfaceID)
 	facts, effectiveSchemas, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects)
 	if err != nil {
 		return Reader{}, err
 	}
-	offeredSet := toolNameSet(offered)
-	held := readerProfileHeldSet(profile, offeredSet, effects, host.CommandExternalHidden)
-	addAdmittedRecallViewMarks(held, offeredSet, profile, effectiveSchemas, resolved.ProjectedSchemas != nil, host.RootCount)
 
 	retained := resolved
 	retained.ProjectedSchemas = nil
@@ -345,34 +342,6 @@ func (r Reader) Effects() toolcontract.CommandEffects { return r.effects }
 
 // Held returns the reach set: offered tools plus command reach marks.
 func (r Reader) Held() map[string]bool { return maps.Clone(r.held) }
-
-// Reachable returns the tool and command-effect reach set after loading any
-// requestable tools when the loader tool is offered. It never widens Held:
-// immediate execution checks stay on Held(), while skill admission uses
-// Reachable() so deferred command-backed skills preserve the profile's actual
-// command effects and explicit denies.
-func (r Reader) Reachable() map[string]bool {
-	if !r.held[toolreach.LoaderTool] || len(r.requestable) == 0 {
-		return r.Held()
-	}
-	names := make(map[string]bool, len(r.offered)+len(r.requestable))
-	for _, name := range r.offered {
-		names[name] = true
-	}
-	for _, name := range r.requestable {
-		names[name] = true
-	}
-	var profile sandbox.ToolProfile
-	for _, candidate := range r.host.Profiles {
-		if candidate.ID == r.profileID {
-			profile = candidate
-			break
-		}
-	}
-	held := readerProfileHeldSet(profile, names, r.effects, r.host.CommandExternalHidden)
-	addAdmittedRecallViewMarks(held, names, profile, r.schemas, r.turn.ProjectedSchemas != nil, r.host.RootCount)
-	return held
-}
 
 // CanReachProgram reports whether r can execute name as a command program.
 func (r Reader) CanReachProgram(name string) bool {

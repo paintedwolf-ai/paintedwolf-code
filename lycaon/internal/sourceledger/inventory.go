@@ -90,13 +90,6 @@ admit:
 		s.inventoryMu.Unlock()
 		return context.Canceled
 	}
-	if stale, err := s.inventoryRequestStale(ctx, req); err != nil {
-		s.inventoryMu.Unlock()
-		return err
-	} else if stale {
-		s.inventoryMu.Unlock()
-		return nil
-	}
 	s.inventorySerial++
 	req.serial = s.inventorySerial
 	if active := s.inventoryJobs[req.scopeKey()]; active != nil {
@@ -135,10 +128,6 @@ admit:
 		if err != nil {
 			s.inventoryMu.Unlock()
 			return err
-		}
-		if state.CompletedGeneration > req.RootsGeneration {
-			s.inventoryMu.Unlock()
-			return nil
 		}
 		// Incomplete watcher coverage expires ready state.
 		if state.CompletedGeneration == req.RootsGeneration &&
@@ -207,19 +196,6 @@ func (s *Inventory) SuspendInventory(ctx context.Context, projectID string) (res
 		}
 	}
 	return resume, nil
-}
-
-// inventoryRequestStale reports whether req targets a deleted project or a
-// roots_generation already superseded by a newer attach/detach mutation.
-func (s *Inventory) inventoryRequestStale(ctx context.Context, req InventoryRequest) (bool, error) {
-	proj, err := s.queries.GetProjectByID(ctx, req.ProjectID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return int64(req.RootsGeneration) < proj.RootsGeneration, nil
 }
 
 func (s *Inventory) inventoryStateReusable(state InventoryState, roots []RootSpec) bool {

@@ -9,6 +9,18 @@ const (
 	ModeHybrid Mode = "hybrid" // content plus repo keys
 )
 
+// ResolveMode picks the mode from which inputs are present.
+func ResolveMode(hasContent, hasRepoKeys bool) Mode {
+	switch {
+	case hasContent && hasRepoKeys:
+		return ModeHybrid
+	case hasContent:
+		return ModeInline
+	default:
+		return ModeRepo
+	}
+}
+
 // GatherStats records observed gather facts.
 type GatherStats struct {
 	Mode         Mode

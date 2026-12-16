@@ -23,8 +23,6 @@ type Runtime struct {
 	Store            *sessionstore.Repositories
 	PromptEngine     *prompts.FileTemplateEngine
 	Invocations      invocation.Recorder
-	Outcomes         *invocation.OutcomeStore
-	OutcomeAuth      invocation.OutcomeAuthorizer
 	Checkpoints      hitl.CheckpointManager
 	ApprovalGate     hitl.ApprovalGate
 	Decisions        sessiondecisions.Store

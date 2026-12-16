@@ -123,8 +123,8 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 	if vars["profile_has_managed_secrets"] != false {
 		t.Fatalf("implement must not teach the managed-secret lifecycle before it loads: %#v", vars)
 	}
-	if vars["profile_has_recall"] != true {
-		t.Fatalf("implement holds recall sticky: %#v", vars["profile_has_recall"])
+	if vars["profile_has_source_history"] != true {
+		t.Fatalf("implement holds source_history sticky: %#v", vars["profile_has_source_history"])
 	}
 	// Isolated branches omit VCS metadata and commit tools.
 	if vars["profile_has_git_commit"] == true {
@@ -171,17 +171,17 @@ func TestToolProfileCapabilityVarsImplement(t *testing.T) {
 
 func TestToolProfileCapabilityVarsExploreReadonly(t *testing.T) {
 	vars := loadProfileCapabilityVars(t, "explore_readonly")
-	if vars["profile_has_scan_drilldown"] != true || vars["more_tools_loadable"] != true {
-		t.Fatal("explore_readonly offers recall scan drilldown while the profile says more can load")
+	if vars["profile_has_scan_drilldown"] != false || vars["more_tools_loadable"] != true {
+		t.Fatal("unloaded scan tools stay untaught while the profile says more can load")
 	}
-	if required, _ := vars["tool_check_scan_drilldown_tools"].([]string); !reflect.DeepEqual(required, []string{"recall"}) {
-		t.Fatalf("recall scan drilldown tools = %v, want [recall]", required)
+	if required, _ := vars["tool_check_scan_drilldown_tools"].([]string); len(required) != 0 {
+		t.Fatalf("deferred scans must not fail the eager schema check: %v", required)
 	}
 	if vars["profile_has_write_tools"] != false {
 		t.Fatalf("explore_readonly must not advertise write tools")
 	}
-	if vars["profile_has_recall"] != true {
-		t.Fatalf("explore_readonly holds recall sticky: %#v", vars["profile_has_recall"])
+	if vars["profile_has_source_history"] != false {
+		t.Fatalf("a deferred source_history stays untaught until it loads: %#v", vars["profile_has_source_history"])
 	}
 	if vars["profile_mutation_capable"] != false {
 		t.Fatalf("explore_readonly must not be mutation-capable")
@@ -299,20 +299,22 @@ func TestToolProfileCapabilityVarsWebResearch(t *testing.T) {
 		t.Fatalf("web_research must not have command")
 	}
 	mcp, _ := vars["tool_check_scan_drilldown_tools"].([]string)
-	if !reflect.DeepEqual(mcp, []string{"recall"}) {
-		t.Fatalf("web_research must expose recall for advisory inventory queries: %v", mcp)
+	if !reflect.DeepEqual(mcp, []string{"scan_query"}) {
+		t.Fatalf("web_research must expose only the advisory inventory query: %v", mcp)
 	}
 }
 
 func TestReaderFactsFromSurfaceTools(t *testing.T) {
-	vars := factsFromOffered(t, []string{"command"}, true)
-	for _, key := range []string{"profile_has_command", "profile_has_write_tools"} {
+	vars := factsFromOffered(t, []string{"command", "survey_repo", "summarize", "code_rewrite"}, true)
+	for _, key := range []string{"profile_has_command", "profile_has_survey_repo", "profile_has_summarize", "profile_has_write_tools", "profile_has_code_rewrite"} {
 		if vars[key] != true {
 			t.Errorf("%s = %v, want true", key, vars[key])
 		}
 	}
-	if _, exists := vars["profile_has_code_rewrite"]; exists {
-		t.Fatalf("retired profile_has_code_rewrite unexpectedly present: %v", vars)
+	// Having command is not having a tool that shares its form.
+	commandOnly := factsFromOffered(t, []string{"command"}, true)
+	if commandOnly["profile_has_summarize"] != false || commandOnly["profile_has_survey_repo"] != false || commandOnly["profile_has_code_rewrite"] != false {
+		t.Fatalf("command implied a form tool: %v", commandOnly)
 	}
 	vars = factsFromOffered(t, []string{"restore_version"}, true)
 	if vars["profile_has_write_tools"] != true {

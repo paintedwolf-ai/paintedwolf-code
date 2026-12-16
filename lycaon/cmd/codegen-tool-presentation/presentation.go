@@ -220,13 +220,11 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 
 	for _, name := range sortedKeys(c.Tools) {
 		entry := c.Tools[name]
-		schema, hasSchema := schemas.Tools[name]
-		if !hasSchema {
-			if _, retired := toolcontract.Retired(name); !retired {
-				problems = append(problems, fmt.Sprintf(
-					"tool %q has a tool-presentation.yaml entry but no tools/schemas/%s.yaml", name, name))
-				continue
-			}
+		schema, ok := schemas.Tools[name]
+		if !ok {
+			problems = append(problems, fmt.Sprintf(
+				"tool %q has a tool-presentation.yaml entry but no tools/schemas/%s.yaml", name, name))
+			continue
 		}
 
 		vis := entry.Visibility
@@ -276,9 +274,6 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 			}
 		}
 
-		if !hasSchema {
-			continue
-		}
 		args := argNames(schema)
 		if entry.PathEntry != "" {
 			if !slices.Contains(api.AllNavigationEntryKindValues(), entry.PathEntry) {

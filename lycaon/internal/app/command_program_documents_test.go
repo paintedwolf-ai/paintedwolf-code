@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	reposurvey "github.com/lycaon/lycaon/internal/survey"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -47,7 +49,11 @@ func documentProgram(t *testing.T) (*programtest.Fixture, *editordoc.Service, *p
 		tc.Source.EditorDocuments = editorDocumentsAdapter{service: service}
 		tc.Source.SourceLedger = ledger
 	}
-	owners, err := literal.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary}, f.Recorder)
+	repo := &reposurvey.RepoTool{Boundary: f.Runtime.Boundary, Caps: reposurvey.DefaultCaps(), BaseCatalog: &reposurvey.Catalog{Bundles: map[string]reposurvey.Bundle{
+		"layout_overview": {ID: "layout_overview", Probes: []reposurvey.Probe{{Kind: reposurvey.ProbeGrep, Pattern: "marker", Path: ".", Label: "content"}}},
+	}}}
+	testutil.FailErr(t, "register shared repo owner", f.Runtime.Registry.Register("survey_repo", repo.Run))
+	owners, err := literal.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary}, f.Recorder, literal.DomainOwners{Repo: repo})
 	testutil.FailErr(t, "literal owners", err)
 	boundary := f.Runtime.Boundary
 	mutations, err := mutation.NewOwners(native.ExecutionRevisions{Boundary: boundary}, f.Recorder, mutation.Operations{
@@ -72,7 +78,7 @@ func documentProgram(t *testing.T) (*programtest.Fixture, *editordoc.Service, *p
 			pub := &mutation.Publication{Owners: mutations, Program: mutation.Program{Paths: frame}, Tools: tc, Admission: admit}
 			return pub, pub
 		}, Natives: map[string]command.NativeOperation{
-			"cat": {Tool: "read", Prepare: prepare},
+			"cat": {Tool: "read", Prepare: prepare}, "repo-map": {Tool: "survey_repo", Prepare: prepare},
 		}}, nil
 	}
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
@@ -197,5 +203,25 @@ func TestProgramAppendStopsOnUnsavedAcceptanceWithoutReplaying(t *testing.T) {
 	continued := callDocumentProgram(t, f, "cat dir/a.txt")
 	if continued.Status != 0 || continued.Stdout != "base\nadded\n" {
 		t.Fatalf("continued=%+v", continued)
+	}
+}
+
+// repo-map reads what the person sees, as every other native read does.
+func TestProgramRepoMapReadsThePersonsDraft(t *testing.T) {
+	f, service, p := documentProgram(t)
+	testutil.FailErr(t, "saved probe content", os.WriteFile(filepath.Join(f.Dir, "a.txt"), []byte("marker saved\n"), 0o644))
+	clean := callDocumentProgram(t, f, "repo-map --path a.txt")
+	if clean.Status != 0 || !strings.Contains(clean.Stdout, "marker saved") || clean.Stderr != "" {
+		t.Fatalf("clean map=%+v", clean)
+	}
+	typed := typeHumanDraft(t, service, p, "a.txt", "marker human\n")
+	dirty := callDocumentProgram(t, f, "repo-map --path a.txt")
+	if dirty.Status != 0 || !strings.Contains(dirty.Stdout, "marker human") || strings.Contains(dirty.Stdout, "marker saved") || dirty.Stderr != "" {
+		t.Fatalf("dirty map=%+v", dirty)
+	}
+	live, err := service.CurrentSnapshot(t.Context(), p.ID, typed.ID)
+	testutil.FailErr(t, "probe draft", err)
+	if !live.Dirty || live.Draft != "marker human\n" {
+		t.Fatalf("a read changed the draft: %+v", live)
 	}
 }

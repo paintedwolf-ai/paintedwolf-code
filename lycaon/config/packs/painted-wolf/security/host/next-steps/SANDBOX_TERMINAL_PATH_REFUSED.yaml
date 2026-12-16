@@ -4,9 +4,6 @@ steps:
     say: "If this job cannot continue, request {% if load %}{{ load }}, then {% endif %}{{ call }} once."
     otherwise: "If this job cannot continue, report the need to stop it; no stop tool is offered."
   - when: "paintedwolf.process_running"
-    tool: "recall"
-    args:
-      record:
-        view: "job.output"
+    tool: "command_output"
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} on its handle to observe exit."
     otherwise: "Wait for its observed exit."

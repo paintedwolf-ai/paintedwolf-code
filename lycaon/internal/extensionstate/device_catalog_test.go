@@ -81,7 +81,7 @@ func TestPublishDeviceCatalogFloorsOnDisabledPlatform(t *testing.T) {
 // A committed disable of a schema a profile grants floors to the stock catalog.
 func TestPublishDeviceCatalogFloorsOnDisabledGrantedToolSchema(t *testing.T) {
 	cache := deviceCatalogFixture(t)
-	writeDeviceDesired(t, "format: 1\npacks: []\ndisabled: [tools/schemas/scan_pack]\nown: {}\n")
+	writeDeviceDesired(t, "format: 1\npacks: []\ndisabled: [tools/schemas/scan_compare]\nown: {}\n")
 
 	eff, view, err := extensionstate.PublishDeviceCatalog(t.Context(), cache, nil, nil)
 	testutil.FailErr(t, "publish fallback catalog", err)
@@ -91,7 +91,7 @@ func TestPublishDeviceCatalogFloorsOnDisabledGrantedToolSchema(t *testing.T) {
 	if !floorDiag(eff) {
 		t.Fatalf("expected %s diagnostic, got %v", extpacks.DiagDesiredStateRejected, eff.Diagnostics)
 	}
-	if !eff.HasLoaded("tools/schemas/scan_pack") {
+	if !eff.HasLoaded("tools/schemas/scan_compare") {
 		t.Fatal("the stock floor must keep the granted schema")
 	}
 }

@@ -156,11 +156,6 @@ func collectScanArtifactPaths(obj map[string]any, add func(string)) {
 	if obj == nil {
 		return
 	}
-	if recObj, ok := obj["record"].(map[string]any); ok {
-		if dataObj, ok := recObj["data"].(map[string]any); ok {
-			collectScanArtifactPaths(dataObj, add)
-		}
-	}
 	collectScanGuidancePaths(obj["guidance"], add)
 	collectScanGuidancePaths(obj["guidance_preview"], add)
 	collectScanFindingPaths(obj["findings"], add)

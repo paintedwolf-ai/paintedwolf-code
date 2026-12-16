@@ -22,13 +22,16 @@ func queryPathTargets(argv commandprogram.BoundArgv, paths *projectpaths.Program
 		switch item.Option.ValueRole {
 		case "path":
 			for _, value := range item.Option.Values {
-				add(value.Value, false)
+				add(value.Value, argv.Command == "jq-edit" && item.Option.Key == "--path")
 			}
 		case "name-path-pair":
 			if len(item.Option.Values) == 2 {
 				add(item.Option.Values[1].Value, false)
 			}
 		}
+	}
+	if argv.Command == "jq-edit" {
+		return targets
 	}
 	operands := argv.Operands().Values()
 	if argv.Command == "yq" && !pythonYqForm(argv) {

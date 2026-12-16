@@ -468,9 +468,9 @@ func formatScanWarningsBoardSegment(summaries []api.ScanWarningSummary) string {
 		return ""
 	}
 	if count == 1 {
-		return "1 analysis limitation; inspect recall scan.summary"
+		return "1 analysis limitation; inspect scan_summary"
 	}
-	return fmt.Sprintf("%d analysis limitations; inspect recall scan.summary", count)
+	return fmt.Sprintf("%d analysis limitations; inspect scan_summary", count)
 }
 
 func shortScanBoardID(id string) string {

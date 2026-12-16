@@ -496,9 +496,6 @@ func toolCallFromWireWithDiag(tc toolCallWire, lengthCapped bool) (api.ToolCall,
 	if truncated {
 		out.SetTruncatedArgsBytes(len(raw))
 	}
-	if !malformed && strings.TrimSpace(tc.Function.Name) == "recall" {
-		providerwire.AttachRawFieldSize(args, []byte(raw), "record")
-	}
 	diag := toolcontract.ToolCallArgsDiagnostic{
 		RawBytes:     len(raw),
 		ParseOutcome: outcome,

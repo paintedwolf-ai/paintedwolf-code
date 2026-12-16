@@ -2,9 +2,7 @@ package terminal
 
 import (
 	"context"
-	"encoding/json"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"math"
 	"strings"
 	"time"
 
@@ -115,39 +113,17 @@ func parseTerminalReadArgs(args map[string]any) (terminalReadArgs, error) {
 		return terminalReadArgs{}, toolrejection.RejectInvalidArguments("TERMINAL_ID_REQUIRED", map[string]any{"reason": "missing_id"})
 	}
 	out := terminalReadArgs{ID: id}
-	if v, ok := intArg(args["idle_ms"]); ok && v > 0 {
-		out.IdleMS = v
+	if v, ok := args["idle_ms"].(float64); ok && v > 0 {
+		out.IdleMS = int(v)
 	}
-	if v, ok := intArg(args["timeout_ms"]); ok && v > 0 {
-		out.TimeoutMS = v
+	if v, ok := args["timeout_ms"].(float64); ok && v > 0 {
+		out.TimeoutMS = int(v)
 	}
-	if v, ok := intArg(args["max_bytes"]); ok {
-		out.MaxBytes = v
+	if v, ok := args["max_bytes"].(float64); ok {
+		out.MaxBytes = int(v)
 		if out.MaxBytes < 1024 || out.MaxBytes > maxTerminalReadBytes {
 			return terminalReadArgs{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "max_bytes_out_of_range"})
 		}
 	}
 	return out, nil
-}
-
-func intArg(raw any) (int, bool) {
-	switch v := raw.(type) {
-	case int:
-		return v, true
-	case int64:
-		return int(v), true
-	case float64:
-		if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v {
-			return 0, false
-		}
-		return int(v), true
-	case json.Number:
-		n, err := v.Int64()
-		if err != nil {
-			return 0, false
-		}
-		return int(n), true
-	default:
-		return 0, false
-	}
 }

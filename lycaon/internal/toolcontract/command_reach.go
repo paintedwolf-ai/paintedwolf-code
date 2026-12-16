@@ -420,31 +420,10 @@ func mutatingMixedModeCommand(words []string) string {
 		if !slices.Contains(args, "-l") {
 			return "zip"
 		}
-	case "patch":
-		if !slices.Contains(args, "--dry-run") {
-			return "patch"
-		}
 	case "unzip":
 		if !slices.Contains(args, "-l") && !slices.Contains(args, "-p") && !slices.Contains(args, "-c") {
 			return "unzip"
 		}
-	default:
-		if isPureMutationCommand(cmd) {
-			return cmd
-		}
 	}
 	return ""
-}
-
-func isPureMutationCommand(cmd string) bool {
-	lang := loadCommandReachTables()
-	if lang == nil {
-		return false
-	}
-	spec, ok := lang.specs[cmd]
-	if !ok {
-		return false
-	}
-	return !specAllowsEffects(spec, commandEffectBit(CommandReadOnly)) &&
-		specAllowsEffects(spec, commandEffectBit(CommandReadOnly)|commandEffectBit(CommandMutation))
 }

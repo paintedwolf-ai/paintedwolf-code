@@ -1,8 +1,5 @@
 steps:
-  - tool: "recall"
-    args:
-      record:
-        view: "terminal.output"
+  - tool: "terminal_read"
     say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} on this id to inspect retained output and exit state."
     otherwise: "Inspect the existing process result and retained output."
   - tool: "terminal_open"

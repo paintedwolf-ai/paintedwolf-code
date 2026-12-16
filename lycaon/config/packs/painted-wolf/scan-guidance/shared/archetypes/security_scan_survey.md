@@ -2,22 +2,21 @@
 
 ## Follow the assigned review method
 
-**Threat-model survey:** name assets, entry points, trust boundaries, and authorization. Trace intended controls through defaults, alternate callers, failures, and effectful sinks. A helper name or comment is not proof of enforcement. Scanner absence or zero findings does not end this review. Do not open with unbounded {% if profile_has_command %}`ls` / `grep` programs{% else %}directory listings or text searches{% endif %}.
+**Threat-model survey:** name assets, entry points, trust boundaries, and authorization. {% if profile_has_summarize %}Start with `summarize` for named scope. {% endif %}{% if profile_has_survey_repo %}Use `survey_repo` for unknown layout. {% endif %}Trace intended controls through defaults, alternate callers, failures, and effectful sinks. A helper name or comment is not proof of enforcement. Scanner absence or zero findings does not end this review. Do not open with unbounded {% if profile_has_command %}`ls` / `grep` programs{% else %}directory listings or text searches{% endif %}.
 
 **Scanner triage:** follow this procedure before native discovery:
-{% if profile_has_scan_drilldown %}
-1. If the host supplies workflow **`scan_ids`**, keep that exact array and never substitute an ambient scan.{% if profile_has_recall_scan_list %} Otherwise resolve full ids with `recall` (`scan.list`) or a pack receipt's `per_scan[].scan_id`.{% endif %} A board assessment token is not a scan id. If a bound id is unavailable, report it{% if profile_has_recall_scan_list %}; for an unbound `SCAN_NOT_FOUND`, refresh `scan.list` once{% endif %}.
-{% if profile_has_recall_scan_summary %}2. **`recall` (`scan.summary`)** with those exact `scan_ids` for status and category overview.
-{% endif %}{% if profile_has_recall_scan_findings %}3. **`recall` (`scan.findings`)** with those exact `scan_ids` for findings. Follow `next_request` (or paginate with `offset`) when `truncated`; inspect source at the returned paths to adjudicate warnings.
-{% endif %}{% if profile_has_recall_scan_compare %}4. **`recall` (`scan.compare`)** after a fix: use assigned pre/post-fix ids. Only for an unbound review, resolve the latest `new_scan_id` and omit `old_scan_id` for the previous compatible authoritative run. Board regression tails are orientation, not change evidence; cite the comparison artifact.
-{% endif %}
+{% if profile_has_scan_summary and profile_has_scan_query and profile_has_scan_list %}
+1. If the host supplies workflow **`scan_ids`**, pass that exact array to `scan_summary` and `scan_query`; never substitute an ambient scan. Otherwise resolve full ids with `scan_list` (omit `project_dir`) or a pack receipt's `per_scan[].scan_id`. A board assessment token is not a scan id. If a bound id is unavailable, report it; for an unbound `SCAN_NOT_FOUND`, refresh `scan_list` once.
+2. **`scan_summary`** for status, then **`scan_query`** for findings. Paginate with `offset` when `truncated`; inspect source at the returned paths to adjudicate warnings.
+{% if profile_has_scan_compare %}3. **`scan_compare`** after a fix: use assigned pre/post-fix ids. Only for an unbound review, resolve the latest `new_scan_id` and omit `old_scan_id` for the previous compatible authoritative run. Board regression tails are orientation, not change evidence; cite the comparison artifact.{% endif %}
+
 **Branch on scan status:**
 
 - `complete` with findings: drill down and assess them from source.
 - `complete` with zero findings: report the empty result and its scope; do not invent issues.
-- `pending` / `running`:{% if profile_has_recall_scan_summary %} re-check the same ids with `recall` (`scan.summary`) once, later;{% else %} treat as not yet evidence;{% endif %} do not idle or substitute a repo-wide audit.
-{% elif profile_can_request_recall_scan_findings %}
-The scan reader loads on request: load `recall` with `request_tools`, then query the assigned scan's findings (`scan.findings`) and triage what it returns. Treat `pending` or `running` scans as not yet evidence.
+- `pending` / `running`: re-check the same ids with `scan_summary` once, later; do not idle or substitute a repo-wide audit.
+{% elif profile_has_request_tools %}
+The scan tools load on request: ask `request_tools` to read the assigned scan's findings, then triage what they return. Treat `pending` or `running` scans as not yet evidence.
 
 **Branch on scan status:**
 

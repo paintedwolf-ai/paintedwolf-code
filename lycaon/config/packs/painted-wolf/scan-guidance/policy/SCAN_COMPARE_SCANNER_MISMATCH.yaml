@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - recall
+    - scan_compare
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_SCANNER_MISMATCH"
 effect: block
@@ -22,4 +22,4 @@ x-paintedwolf-scenarios:
       detail: incompatible scans
       path: src/main.go
       profile: coordinator
-      tool: recall
+      tool: scan_compare

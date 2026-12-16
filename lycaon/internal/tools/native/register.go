@@ -169,6 +169,9 @@ func RegisterTerminalSessionTools(reg *tools.DefaultRegistry, bg *bgprocess.Regi
 	if err := reg.Register(terminal.SendToolName, terminal.SendHandler(bg)); err != nil {
 		return err
 	}
+	if err := reg.Register(terminal.ReadToolName, terminal.ReadHandler(bg)); err != nil {
+		return err
+	}
 	if err := reg.Register(terminal.SnapshotToolName, terminal.SnapshotHandler(bg)); err != nil {
 		return err
 	}

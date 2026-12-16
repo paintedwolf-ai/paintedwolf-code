@@ -2,7 +2,7 @@ Leg finished — review envelope and host digest; chain the next worker per poli
 {% if worker_digest %}
 {{ worker_digest }}
 {% endif %}
-{% if profile_has_recall_query %}A detail the envelope omitted is still on record: `recall(query="{% if leg_id %}leg:{{ leg_id }} {% endif %}<term>")` returns what the leg observed — do not re-dispatch to see it again.
+{% if profile_has_recall %}A detail the envelope omitted is still on record: `recall(query="{% if leg_id %}leg:{{ leg_id }} {% endif %}<term>")` returns what the leg observed — do not re-dispatch to see it again.
 {% endif %}{% if advance_when_gate_met == "coordinator" %}Call `workflow_advance` when phase gates pass and you are ready to leave.
 {% else %}The host advances this phase.{% endif %}
 No implementation paste in coordinator prose.{% if completed_ago %} · {{ completed_ago }}{% endif %}

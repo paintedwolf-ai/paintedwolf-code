@@ -42,7 +42,7 @@ func TestCompletionReplyTeachesNoFence(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 	for name, vars := range map[string]map[string]any{
 		"one root":    {"root_count": 1},
-		"every field": {"root_count": 2, "web_search_enabled": true, "profile_has_capture_page": true},
+		"every field": {"root_count": 2, "web_search_enabled": true, "profile_has_summarize": true, "profile_has_capture_page": true},
 	} {
 		out, err := engine.Render(context.Background(), "partials/coordinator-final-report.md", vars)
 		contractcheck.FailErr(t, "render "+name, err)

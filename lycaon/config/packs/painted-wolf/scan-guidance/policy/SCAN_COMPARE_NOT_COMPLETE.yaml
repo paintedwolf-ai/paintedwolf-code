@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - recall
+    - scan_compare
 requires_facts: [paintedwolf.rejection_code, paintedwolf.scan_new_status, paintedwolf.scan_old_status]
 when: paintedwolf.rejection_code == "SCAN_COMPARE_NOT_COMPLETE"
 effect: block
@@ -22,4 +22,4 @@ x-paintedwolf-scenarios:
       detail: bad args
       path: src/main.go
       profile: coordinator
-      tool: recall
+      tool: scan_compare

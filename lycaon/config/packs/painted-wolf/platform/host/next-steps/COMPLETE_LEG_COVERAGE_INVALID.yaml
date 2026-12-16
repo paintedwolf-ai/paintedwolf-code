@@ -1,15 +1,9 @@
 steps:
-  - tool: "recall"
+  - tool: "read_review"
     args:
-      record:
-        view: "workflow.review"
-        params:
-          view: "subject"
+      view: "subject"
     say: "If next_cursor is present, continue with {% if load %}{{ load }}, then {% endif %}{{ call }}, passing assignment_id and cursor from that result."
-  - tool: "recall"
+  - tool: "scan_query"
     args:
-      record:
-        view: "scan.findings"
-        params:
-          view: "coverage"
-    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} with the assigned scan_ids for drilldown."
+      view: "coverage"
+    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} for drilldown."

@@ -445,8 +445,8 @@ func TestBackgroundJobHandoffReachesProviderWithAndWithoutWatch(t *testing.T) {
 
 func requireJobRequest(t *testing.T, job command.ProgramBackgroundJob, cursor int64) {
 	t.Helper()
-	if job.Handle == "" || job.OutputCursor != cursor || job.NextRequest == nil || job.NextRequest.Record.View != "job.output" || job.NextRequest.Record.Params["handle"] != job.Handle || job.NextRequest.Record.Params["cursor"] != float64(cursor) {
-		t.Fatalf("invalid job handoff %+v next %+v", job, job.NextRequest)
+	if job.Handle == "" || job.OutputCursor != cursor {
+		t.Fatalf("invalid job handoff %+v", job)
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/spawn"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -126,9 +125,7 @@ func skillReaderSeeds() ([]hoststate.CustomizationSeed, error) {
 	}
 	vision := ambientSeed(api.SessionPostureBuild, hoststate.WorkflowAmbientIdle, hoststate.RootsSingleGit, hoststate.LoadingAllLoaded)
 	vision.Vision = true
-	visionWithTerminals := vision
-	visionWithTerminals.Resources = toolcontract.ResourcePresence{Terminals: true}
-	return append(out, vision, visionWithTerminals,
+	return append(out, vision,
 		ambientSeed(api.SessionPostureBuild, hoststate.WorkflowAmbientIdle, hoststate.RootsSingleGit, hoststate.LoadingFloorOnly)), nil
 }
 

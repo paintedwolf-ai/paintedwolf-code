@@ -58,14 +58,12 @@ type Publisher func(ctx context.Context, projectID, sessionID string, event api.
 
 // Spec identifies one call to supervise.
 type Spec struct {
-	DisplayTitle  string
-	ProjectID     string
-	SessionID     string
-	ToolCallID    string
-	Tool          string
-	ProtectedView string
-	TargetHandle  string
-	ArgsDigest    string
+	DisplayTitle string
+	ProjectID    string
+	SessionID    string
+	ToolCallID   string
+	Tool         string
+	ArgsDigest   string
 	// Budget is how long the caller waits before the call is held.
 	Budget time.Duration
 }
@@ -90,18 +88,16 @@ type Outcome struct {
 
 // Status is a held call's state.
 type Status struct {
-	DisplayTitle  string
-	Handle        string
-	Tool          string
-	ProtectedView string
-	TargetHandle  string
-	Known         bool
-	Running       bool
-	Stopped       bool
-	Settled       *Settled
-	SettledAt     time.Time
-	Elapsed       time.Duration
-	ExitCode      int
+	DisplayTitle string
+	Handle       string
+	Tool         string
+	Known        bool
+	Running      bool
+	Stopped      bool
+	Settled      *Settled
+	SettledAt    time.Time
+	Elapsed      time.Duration
+	ExitCode     int
 }
 
 // StopResult reports a stop request.
@@ -111,19 +107,17 @@ type StopResult struct {
 }
 
 type call struct {
-	displayTitle  string
-	handle        string
-	tool          string
-	protectedView string
-	targetHandle  string
-	toolCallID    string
-	projectID     string
-	digest        string
-	started       time.Time
-	held          bool
-	stopped       bool
-	cancel        context.CancelFunc
-	done          chan struct{}
+	displayTitle string
+	handle       string
+	tool         string
+	toolCallID   string
+	projectID    string
+	digest       string
+	started      time.Time
+	held         bool
+	stopped      bool
+	cancel       context.CancelFunc
+	done         chan struct{}
 	// lifecycle orders the running event before the exit event: promote holds
 	// it from marking the call held until the running event is published.
 	lifecycle sync.Mutex
@@ -207,13 +201,9 @@ func (r *Registry) start(ctx context.Context, spec Spec, fn Func) (*call, error)
 	}
 	opCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	c := &call{
-		displayTitle:  spec.DisplayTitle,
-		handle:        "held-" + uuid.NewString(),
-		tool:          spec.Tool,
-		protectedView: spec.ProtectedView,
-		targetHandle:  spec.TargetHandle,
-		toolCallID:    spec.ToolCallID,
-		projectID:     spec.ProjectID, digest: spec.ArgsDigest, started: r.now(),
+		displayTitle: spec.DisplayTitle,
+		handle:       "held-" + uuid.NewString(), tool: spec.Tool, toolCallID: spec.ToolCallID,
+		projectID: spec.ProjectID, digest: spec.ArgsDigest, started: r.now(),
 		cancel: cancel, done: make(chan struct{}),
 	}
 	state.calls[c.handle] = c
@@ -372,17 +362,7 @@ func (r *Registry) Status(sessionID, handle string) (Status, error) {
 	if c == nil {
 		return Status{}, ErrNotFound
 	}
-	status := Status{
-		DisplayTitle:  c.displayTitle,
-		Handle:        c.handle,
-		Tool:          c.tool,
-		ProtectedView: c.protectedView,
-		TargetHandle:  c.targetHandle,
-		Known:         true,
-		Running:       c.settled == nil,
-		Stopped:       c.stopped,
-		SettledAt:     c.settledAt,
-	}
+	status := Status{DisplayTitle: c.displayTitle, Handle: c.handle, Tool: c.tool, Known: true, Running: c.settled == nil, Stopped: c.stopped, SettledAt: c.settledAt}
 	if c.settled != nil {
 		copied := *c.settled
 		status.Settled = &copied

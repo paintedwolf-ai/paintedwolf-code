@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/casegen"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -88,21 +87,12 @@ func leading[T comparable](values []T, first T) []any {
 }
 
 var (
-	rootFacts     = []string{"has_workspace_roots", "multi_root", "root_count", "has_git", "has_any_git_root", "has_file_tools"}
-	webFacts      = []string{"web_search_enabled", "profile_has_web_search", "profile_has_fetch_url", "can_spawn_web_research"}
-	tempFacts     = []string{"session_scratch_dir"}
-	extFacts      = []string{"command_external_hidden", "command_external_shown", "can_command_external_selector"}
-	terminalFacts = []string{
-		"profile_has_terminal_send",
-		"profile_has_recall_terminal_output",
-		"profile_has_terminal_signal",
-		"profile_has_terminal_close",
-		"profile_has_terminal_snapshot",
-		"profile_has_terminal_capture",
-		"agent_has_skill_verify_terminal_change",
-	}
-	any1  = []string{casegen.AnyFact}
-	bools = []any{false, true}
+	rootFacts = []string{"has_workspace_roots", "multi_root", "root_count", "has_git", "has_any_git_root", "has_file_tools"}
+	webFacts  = []string{"web_search_enabled", "profile_has_web_search", "profile_has_fetch_url", "can_spawn_web_research"}
+	tempFacts = []string{"session_scratch_dir"}
+	extFacts  = []string{"command_external_hidden", "command_external_shown", "can_command_external_selector"}
+	any1      = []string{casegen.AnyFact}
+	bools     = []any{false, true}
 )
 
 func coordinatorSeedKnobs(d *hoststate.SeedDomains) []casegen.Knob {
@@ -130,7 +120,6 @@ func coordinatorSeedKnobs(d *hoststate.SeedDomains) []casegen.Knob {
 		{Name: "web", Facts: webFacts, Values: []any{true, false}},
 		{Name: "verify", Facts: []string{"verify_command"}, Values: bools},
 		{Name: "ext_hidden", Facts: extFacts, Values: bools},
-		{Name: "terminals", Facts: terminalFacts, Values: bools},
 		{Name: "approval", Facts: any1, Values: leading(d.ApprovalPostures, gate.PostureBalanced)},
 		{Name: "temp", Facts: tempFacts, Values: leading(d.TempStates, hoststate.TempScratchOnly)},
 		{Name: "mcp", Facts: any1, Values: leading(d.MCPStates, hoststate.MCPNone)},
@@ -263,12 +252,7 @@ func (p *standingCaseProducer) renderCoordinator(ctx context.Context, fork *host
 	if err != nil || st.Excluded {
 		return err
 	}
-	var auth hoststate.TurnAuthority
-	if v("terminals").(bool) {
-		auth, err = hoststate.FreezeTurnAuthorityWithResources(ctx, st, toolcontract.ResourcePresence{Terminals: true})
-	} else {
-		auth, err = hoststate.FreezeTurnAuthority(ctx, st)
-	}
+	auth, err := hoststate.FreezeTurnAuthority(ctx, st)
 	if err != nil {
 		return err
 	}

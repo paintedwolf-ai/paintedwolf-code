@@ -17,7 +17,7 @@ import (
 func TestReviewFeedbackCanReadReviseAndVerifyBeforeParking(t *testing.T) {
 	reg := toolstest.NewRegistry()
 	var observations []string
-	for _, name := range []string{"read", "write"} {
+	for _, name := range []string{"read", "edit"} {
 		testutil.FailErr(t, "register review tool", reg.Register(name, func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
 			observations = append(observations, args["step"].(string))
 			return "ok", nil
@@ -36,7 +36,7 @@ func TestReviewFeedbackCanReadReviseAndVerifyBeforeParking(t *testing.T) {
 	})
 	sess := &api.Session{ID: "review-feedback", Posture: api.SessionPostureSpec}
 	var history []api.Message
-	for i, tool := range []string{"read", "write", "read"} {
+	for i, tool := range []string{"read", "edit", "read"} {
 		id := fmt.Sprintf("review-%d", i)
 		calls := []api.ToolCall{{ID: id + "-call", Name: tool, Args: map[string]any{"path": "blueprint.md", "step": id}}}
 		history = append(history, api.Message{ID: id, Role: api.MessageRoleAssistant, ToolCalls: calls})

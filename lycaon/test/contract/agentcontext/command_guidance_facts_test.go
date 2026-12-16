@@ -197,8 +197,6 @@ func TestCommandVisualGuidanceUsesOfferedCaptureRoutes(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
 		tools             []string
-		recallViews       []string
-		denyRecallViews   []string
 		page, terminal    bool
 		open, read, send  bool
 		snapshot, capture bool
@@ -208,33 +206,21 @@ func TestCommandVisualGuidanceUsesOfferedCaptureRoutes(t *testing.T) {
 		{name: "page", tools: []string{"capture_page"}, page: true},
 		{name: "open only", tools: []string{"terminal_open"}, terminal: true, open: true},
 		{name: "snapshot only", tools: []string{"terminal_snapshot"}, terminal: true, snapshot: true},
-		{name: "held terminal", tools: []string{"terminal_open", "recall", "terminal_send", "terminal_snapshot"}, recallViews: []string{"terminal.output"}, terminal: true, open: true, read: true, send: true, snapshot: true},
-		{name: "held terminal without terminal.output", tools: []string{"terminal_open", "recall", "terminal_send", "terminal_snapshot"}, terminal: true, open: true, send: true, snapshot: true},
-		{name: "held terminal with denied terminal.output", tools: []string{"terminal_open", "recall", "terminal_send", "terminal_snapshot"}, recallViews: []string{"terminal.output"}, denyRecallViews: []string{"terminal.output"}, terminal: true, open: true, send: true, snapshot: true},
+		{name: "held terminal", tools: []string{"terminal_open", "terminal_read", "terminal_send", "terminal_snapshot"}, terminal: true, open: true, read: true, send: true, snapshot: true},
 		{name: "partial terminal", tools: []string{"terminal_open", "terminal_snapshot"}, terminal: true, open: true, snapshot: true},
 		{name: "command and terminal_open", tools: []string{"command", "terminal_open"}, terminal: true, open: true, capture: true},
-		{name: "all routes", tools: []string{"command", "capture_page", "terminal_open", "recall", "terminal_send", "terminal_snapshot"}, recallViews: []string{"terminal.output"}, page: true, terminal: true, open: true, read: true, send: true, snapshot: true, capture: true},
+		{name: "all routes", tools: []string{"command", "capture_page", "terminal_open", "terminal_read", "terminal_send", "terminal_snapshot"}, page: true, terminal: true, open: true, read: true, send: true, snapshot: true, capture: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tools := make(map[string]bool, len(tc.tools))
 			for _, name := range tc.tools {
 				tools[name] = true
 			}
-			recallGrants := make(map[string]bool, len(tc.recallViews))
-			for _, view := range tc.recallViews {
-				recallGrants[view] = true
-			}
-			recallDenies := make(map[string]bool, len(tc.denyRecallViews))
-			for _, view := range tc.denyRecallViews {
-				recallDenies[view] = true
-			}
 			reader, err := prompts.NewReader(prompts.HostFacts{
 				Profiles: []sandbox.ToolProfile{{
-					ID:               "worker",
-					Tools:            tools,
-					RecallViewGrants: recallGrants,
-					RecallViewDenies: recallDenies,
-					CommandEffects:   toolcontract.AllCommandEffects(),
+					ID:             "worker",
+					Tools:          tools,
+					CommandEffects: toolcontract.AllCommandEffects(),
 				}},
 				RootCount: 1,
 				WebSearch: true,
@@ -248,7 +234,7 @@ func TestCommandVisualGuidanceUsesOfferedCaptureRoutes(t *testing.T) {
 			for key, want := range map[string]bool{
 				"visual_show_available": tc.page || tc.terminal,
 				"visual_show_page":      tc.page, "visual_show_terminal": tc.terminal,
-				"profile_has_terminal_open": tc.open, "profile_has_recall_terminal_output": tc.read,
+				"profile_has_terminal_open": tc.open, "profile_has_terminal_read": tc.read,
 				"profile_has_terminal_send": tc.send, "profile_has_terminal_snapshot": tc.snapshot,
 				"profile_has_terminal_capture": tc.capture,
 			} {

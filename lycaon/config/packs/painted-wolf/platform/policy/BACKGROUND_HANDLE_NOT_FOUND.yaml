@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - recall
+    - command_output
     - command_stop
 requires_facts: [paintedwolf.handle, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "BACKGROUND_HANDLE_NOT_FOUND"
@@ -23,4 +23,4 @@ x-paintedwolf-scenarios:
       handle: bg-1
       path: src/main.go
       profile: coordinator
-      tool: recall
+      tool: command_output
