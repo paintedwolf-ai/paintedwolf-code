@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 )
 
-func TestStreamBoundedSHA256StopsAtLimitPlusOneF4(t *testing.T) {
+func TestStreamBoundedSHA256StopsAtLimitPlusOne(t *testing.T) {
 	t.Parallel()
 	const limit int64 = 64
 	huge := bytes.NewReader(bytes.Repeat([]byte("A"), 1024*1024))
@@ -45,7 +45,7 @@ func TestStreamBoundedSHA256StopsAtLimitPlusOneF4(t *testing.T) {
 	}
 }
 
-func TestVerifyAndCreateBoundedDigestF4(t *testing.T) {
+func TestVerifyAndCreateBoundedDigest(t *testing.T) {
 	root := t.TempDir()
 	rel := "note.txt"
 	abs := filepath.Join(root, rel)
@@ -127,7 +127,7 @@ func TestVerifyAndCreateBoundedDigestF4(t *testing.T) {
 	testutil.FailErr(t, "verify matching create", verifySourceMutationApplied(context.Background(), createPlan, nil))
 }
 
-func TestBatchWriteReplayCancellationAndSelectiveRollbackF4(t *testing.T) {
+func TestBatchWriteReplayCancellationAndSelectiveRollback(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	firstAbs := filepath.Join(root, "first.txt")
@@ -216,7 +216,7 @@ func TestBatchWriteReplayCancellationAndSelectiveRollbackF4(t *testing.T) {
 	testutil.FailErr(t, "verify batch applied", verifySourceMutationApplied(context.Background(), makePlan(), nil))
 }
 
-func TestOutsideParentAuthorityCarriedThroughReplayAndRollbackF4(t *testing.T) {
+func TestOutsideParentAuthorityCarriedThroughReplayAndRollback(t *testing.T) {
 	t.Parallel()
 	outsideDir := t.TempDir()
 	outsideDir, err := filepath.EvalSymlinks(outsideDir)
@@ -271,7 +271,7 @@ func TestOutsideParentAuthorityCarriedThroughReplayAndRollbackF4(t *testing.T) {
 	}
 }
 
-func TestForwardWriteCancellationPreventsPublicationAndPreservesErrorF4(t *testing.T) {
+func TestForwardWriteCancellationPreventsPublicationAndPreservesError(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	abs := filepath.Join(root, "doc.txt")
