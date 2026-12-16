@@ -731,7 +731,7 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 	var stepMu sync.Mutex
 	var baselineCommitSeq, cmdCommitSeq int64
 	var stepFailure string
-	files.index.onStep = func(rec credentialStepRecord) {
+	recordSteps(files.index).onRecord(func(rec credentialStepRecord) {
 		var causalBarrierNeeded bool
 		stepMu.Lock()
 		if rec.SelectedScope == scopeWholeWalk && baselineCommitSeq == 0 {
@@ -758,7 +758,7 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 			}
 			stepMu.Unlock()
 		}
-	}
+	})
 	files.index.onScan = func(_, rel string) {
 		scanCalls.Add(1)
 		if rel == "." {
@@ -820,8 +820,8 @@ func runCI06JoinedA4A10Subtest(t *testing.T, mode ci06ChurnMode) {
 
 	testutil.FailErr(t, "settle after churn", awaitCredentials(t.Context(), files))
 	counters := rootCounters(files, "proj-1", "r1")
-	if counters.BaselinePasses != 1 || counters.RepairPasses != 0 || (counters.EpochOnlySteps+counters.ScopeSteps) == 0 {
-		t.Fatalf("A4(%s) counters = %+v, want baseline=1 repair=0 and processed churn steps", mode.name, counters)
+	if counters.Passes != 1 || counters.Epoch <= counters.ValidatedEpoch {
+		t.Fatalf("A4(%s) counters = %+v, want passes=1 and churn committed after the baseline", mode.name, counters)
 	}
 	if !mode.simulatedCoverage && (counters.TotalDirectories < 8 || counters.TotalDirectories > 10 || counters.TotalCandidateOpens != 3) {
 		t.Fatalf("A4(%s) real-coverage walk counts = dirs:%d cands:%d, want baseline 8 dirs (+ targeted worktrees/b probe <=10) and 3 candidate opens", mode.name, counters.TotalDirectories, counters.TotalCandidateOpens)

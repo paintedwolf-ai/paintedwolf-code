@@ -542,14 +542,7 @@ func TestCredentialBoundaryPrePublicationHoldBlocksCurrentAndAwait(t *testing.T)
 
 	// Waiting Await MUST block while publication is held; synchronize on this
 	// caller reaching its wait decision before canceling explicitly.
-	enteredWait := make(chan struct{})
-	var enteredOnce sync.Once
-	files.index.onAwaitWait = func(rootID, _ string) {
-		if rootID == "r1" {
-			enteredOnce.Do(func() { close(enteredWait) })
-		}
-	}
-	defer func() { files.index.onAwaitWait = nil }()
+	enteredWait := credentialWaitEntered(t, "r1", "")
 
 	blockedCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -852,11 +845,11 @@ func observeStartupOverlapTrace(root string, files *credentialFiles) (stop func(
 	var mu sync.Mutex
 	var events []string
 	var steps []credentialStepRecord
-	files.index.onStep = func(rec credentialStepRecord) {
+	recordSteps(files.index).onRecord(func(rec credentialStepRecord) {
 		mu.Lock()
 		steps = append(steps, rec)
 		mu.Unlock()
-	}
+	})
 	record := func(stream string, ev repochange.Event) {
 		if !sameCredentialRootDir(root, ev.ProjectDir) {
 			return
@@ -923,13 +916,7 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 	}
 	stopTrace, traceSnapshot := observeStartupOverlapTrace(root, files)
 
-	startupWaitEntered := make(chan struct{})
-	var startupWaitOnce sync.Once
-	files.index.onAwaitWait = func(rootID, _ string) {
-		if rootID == "r1" {
-			startupWaitOnce.Do(func() { close(startupWaitEntered) })
-		}
-	}
+	startupWaitEntered := credentialWaitEntered(t, "r1", "")
 
 	awaitCtx, cancelAwait := context.WithCancel(t.Context())
 	awaitDone := make(chan error, 1)
@@ -946,8 +933,6 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 		case <-time.After(15 * time.Second):
 			t.Errorf("independent await goroutine did not exit during teardown")
 		}
-		files.index.onAwaitWait = nil
-		files.index.onStep = nil
 		repochange.CloseRoot(root)
 	})
 

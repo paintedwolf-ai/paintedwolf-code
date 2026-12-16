@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,11 +40,12 @@ func buildEightDirNestedCheckoutFixture(t *testing.T, root string) {
 	testutil.FailErr(t, "write status.md", os.WriteFile(filepath.Join(root, "status.md"), []byte("ready\n"), 0o600))
 }
 
+// credentialRootCounters reads a root's completed full passes, committed and
+// last fully validated worktree epochs, and cumulative walk work.
 type credentialRootCounters struct {
-	BaselinePasses      int64
-	RepairPasses        int64
-	ScopeSteps          int64
-	EpochOnlySteps      int64
+	Passes              int
+	Epoch               uint64
+	ValidatedEpoch      uint64
 	TotalDirectories    int64
 	TotalCandidateOpens int64
 }
@@ -56,10 +58,9 @@ func rootCounters(files *credentialFiles, projectID, rootID string) credentialRo
 		return credentialRootCounters{}
 	}
 	return credentialRootCounters{
-		BaselinePasses:      root.counts.baselinePasses,
-		RepairPasses:        root.counts.repairPasses,
-		ScopeSteps:          root.counts.scopeSteps,
-		EpochOnlySteps:      root.counts.epochOnlySteps,
+		Passes:              root.passes,
+		Epoch:               root.epoch.Value,
+		ValidatedEpoch:      root.validatedEpoch.Value,
 		TotalDirectories:    root.counts.totalDirectories.Load(),
 		TotalCandidateOpens: root.counts.totalCandidateOpens.Load(),
 	}
@@ -103,8 +104,8 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 	t.Run("quiet", func(t *testing.T) {
 		files, _, r, _ := setup(t)
 		got := rootCounters(files, "proj-1", "r1")
-		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
-			t.Fatalf("quiet counters = %+v, want baseline=1 repair=0 scope=0 dirs=8 opens=3", got)
+		if got.Passes != 1 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
+			t.Fatalf("quiet counters = %+v, want passes=1 dirs=8 opens=3", got)
 		}
 		// Warm re-await adds zero walks or opens.
 		awaitReplay(t, "warm await", files, r)
@@ -116,6 +117,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 
 	t.Run("irrelevant-leaf-content", func(t *testing.T) {
 		files, rootDir, r, _ := setup(t)
+		before := rootCounters(files, "proj-1", "r1")
 		testutil.FailErr(t, "edit status.md", os.WriteFile(filepath.Join(rootDir, "status.md"), []byte("updated\n"), 0o600))
 		repochange.Notify(t.Context(), repochange.Event{
 			ProjectDir: rootDir,
@@ -125,8 +127,8 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		})
 		awaitReplay(t, "await irrelevant leaf", files, r)
 		got := rootCounters(files, "proj-1", "r1")
-		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.EpochOnlySteps != 1 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
-			t.Fatalf("leaf counters = %+v, want baseline=1 repair=0 scope=0 epochOnly=1 dirs=8 opens=3", got)
+		if got.Passes != 1 || got.Epoch <= before.Epoch || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
+			t.Fatalf("leaf counters = %+v, want passes=1 epoch>%d dirs=8 opens=3", got, before.Epoch)
 		}
 	})
 
@@ -143,8 +145,8 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		awaitReplay(t, "await subtree rotation", files, r)
 		got := rootCounters(files, "proj-1", "r1")
 		// 8 baseline + 2 ancestor spelling lookups (".", "worktrees") + 2 subtree dirs ("worktrees/a", "worktrees/a/deep").
-		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 12 || got.TotalCandidateOpens != 4 {
-			t.Fatalf("one-subtree counters = %+v, want baseline=1 repair=0 scope=1 dirs=12 opens=4", got)
+		if got.Passes != 1 || got.TotalDirectories != 12 || got.TotalCandidateOpens != 4 {
+			t.Fatalf("one-subtree counters = %+v, want passes=1 dirs=12 opens=4", got)
 		}
 		var sawRetired, sawActive bool
 		for _, v := range files.harvest.FileValues("proj-1") {
@@ -165,6 +167,7 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		files.index.mu.Lock()
 		valEpoch := r.validatedEpoch
 		files.index.mu.Unlock()
+		before := rootCounters(files, "proj-1", "r1")
 		repochange.Notify(t.Context(), repochange.Event{
 			ProjectDir:    rootDir,
 			Kind:          repochange.WorktreeChanged,
@@ -176,8 +179,8 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		})
 		awaitReplay(t, "await covered opening", files, r)
 		got := rootCounters(files, "proj-1", "r1")
-		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.EpochOnlySteps != 1 || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
-			t.Fatalf("covered opening counters = %+v, want baseline=1 repair=0 scope=0 epochOnly=1 dirs=8 opens=3", got)
+		if got.Passes != 1 || got.Epoch <= before.Epoch || got.TotalDirectories != 8 || got.TotalCandidateOpens != 3 {
+			t.Fatalf("covered opening counters = %+v, want passes=1 epoch>%d dirs=8 opens=3", got, before.Epoch)
 		}
 	})
 
@@ -196,8 +199,8 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		})
 		awaitReplay(t, "await gap repair", files, r)
 		got := rootCounters(files, "proj-1", "r1")
-		if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.TotalDirectories != 16 {
-			t.Fatalf("gap counters = %+v, want baseline=1 repair=1 dirs=16", got)
+		if got.Passes != 2 || got.TotalDirectories != 16 {
+			t.Fatalf("gap counters = %+v, want passes=2 dirs=16", got)
 		}
 	})
 
@@ -247,8 +250,8 @@ func runCI03FiniteBatchBurstOverlap(
 
 	awaitReplay(t, "await deduped burst", files, r)
 	got := rootCounters(files, "proj-1", "r1")
-	if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 16 {
-		t.Fatalf("burst dedup counters = %+v, want baseline=1 repair=0 scope=1 dirs=16 (8+1+7)", got)
+	if got.Passes != 1 || got.TotalDirectories != 16 {
+		t.Fatalf("burst dedup counters = %+v, want passes=1 dirs=16 (8+1+7)", got)
 	}
 	testutil.FailErr(t, "post-cut rotation", os.WriteFile(filepath.Join(rootDir, "worktrees", "b", "deep", ".env"), []byte("TOKEN=post-cut-3333\n"), 0o600))
 	repochange.Notify(t.Context(), repochange.Event{
@@ -285,8 +288,8 @@ func runCI03FiniteBatchBurstOverlap(
 			midPostCutScans.Add(1)
 		}
 	}
-	files.index.onAnchoredHook = func(stage, rel string) {
-		if stage == "after_observe" && midWorktreesScans.Load() > 0 && strings.HasPrefix(rel, "worktrees/") {
+	walkFSHooks{afterRead: func(rel string) {
+		if midWorktreesScans.Load() > 0 && strings.HasPrefix(rel, "worktrees/") {
 			midHoldOnce.Do(func() {
 				midTargetMu.Lock()
 				midTarget = rel
@@ -295,7 +298,7 @@ func runCI03FiniteBatchBurstOverlap(
 				<-releaseMidHoldCh
 			})
 		}
-	}
+	}}.install(files.index)
 	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir: rootDir,
 		Kind:       repochange.WorktreeChanged,
@@ -356,8 +359,8 @@ func runCI03FiniteBatchResyncFold(
 
 	awaitReplay(t, "await folded resync burst", files, r)
 	got := rootCounters(files, "proj-1", "r1")
-	if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.ScopeSteps != 0 || got.TotalDirectories != 16 {
-		t.Fatalf("folded resync burst counters = %+v, want baseline=1 repair=1 scope=0 dirs=16 (8+8)", got)
+	if got.Passes != 2 || got.TotalDirectories != 16 {
+		t.Fatalf("folded resync burst counters = %+v, want passes=2 dirs=16 (8+8)", got)
 	}
 }
 
@@ -420,7 +423,7 @@ func TestCI03UnrelatedContentEventsAcrossColdToolAndWarmAdmission(t *testing.T) 
 	// Warm re-await after writer stops.
 	testutil.FailErr(t, "warm await", awaitCredentials(t.Context(), files))
 	got := rootCounters(files, "proj-1", "r1")
-	if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 0 || got.TotalDirectories != 8 {
+	if got.Passes != 1 || got.TotalDirectories != 8 {
 		t.Fatalf("unrelated writer triggered extra walks: %+v", got)
 	}
 }
@@ -626,7 +629,6 @@ func TestCI03TransientStorageBudgetAndFailedDeletionRetry(t *testing.T) {
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 9}
 	}
-	files.index.transientBackoff = time.Millisecond
 
 	envPath := filepath.Join(rootDir, ".env")
 	testutil.FailErr(t, "seed .env", os.WriteFile(envPath, []byte("TOKEN=persist-initial-1111\n"), 0o600))
@@ -848,7 +850,6 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 31}
 		}
-		files.index.transientBackoff = time.Millisecond
 		envPath := filepath.Join(rootDir, ".env")
 		testutil.FailErr(t, "write initial .env", os.WriteFile(envPath, []byte("TOKEN=before-swap-1111\n"), 0o600))
 
@@ -858,8 +859,8 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 		var swapped atomic.Bool
 		var swapErrMu sync.Mutex
 		var swapWriteErr, swapRenameErr error
-		files.index.onAnchoredHook = func(stage, rel string) {
-			if stage == "before_open" && rel == ".env" && swapped.CompareAndSwap(false, true) {
+		walkFSHooks{readFile: func(rel string) {
+			if rel == ".env" && swapped.CompareAndSwap(false, true) {
 				tmp := envPath + ".swap"
 				wErr := os.WriteFile(tmp, []byte("TOKEN=after-swap-2222\n"), 0o600)
 				var rErr error
@@ -870,17 +871,17 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 				swapWriteErr, swapRenameErr = wErr, rErr
 				swapErrMu.Unlock()
 			}
-		}
+		}}.install(files.index)
 
 		testutil.FailErr(t, "await after deterministic open swap", awaitCredentials(t.Context(), files))
 		if !swapped.Load() {
-			t.Fatal("deterministic before_open hook did not fire")
+			t.Fatal("deterministic open swap did not fire")
 		}
 		swapErrMu.Lock()
 		gotWriteErr, gotRenameErr := swapWriteErr, swapRenameErr
 		swapErrMu.Unlock()
-		testutil.FailErr(t, "write swap temp file in before_open hook", gotWriteErr)
-		testutil.FailErr(t, "rename swap file in before_open hook", gotRenameErr)
+		testutil.FailErr(t, "write swap temp file before open", gotWriteErr)
+		testutil.FailErr(t, "rename swap file before open", gotRenameErr)
 		got := rootCounters(files, "proj-1", "r1")
 		if got.TotalCandidateOpens != 1 {
 			t.Fatalf("totalCandidateOpens = %d, want 1 (unproven swapped open must not be counted)", got.TotalCandidateOpens)
@@ -904,7 +905,6 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 32}
 		}
-		files.index.transientBackoff = time.Millisecond
 		subDir := filepath.Join(rootDir, "swapdir")
 		outsideDir := t.TempDir()
 		testutil.FailErr(t, "mkdir swapdir", os.MkdirAll(subDir, 0o700))
@@ -914,8 +914,8 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 		var swapped atomic.Bool
 		var swapErrMu sync.Mutex
 		var swapRemoveErr, swapSymlinkErr error
-		files.index.onAnchoredHook = func(stage, rel string) {
-			if stage == "before_seed" && rel == "swapdir" && swapped.CompareAndSwap(false, true) {
+		walkFSHooks{lstatPath: func(abs string) {
+			if filepath.Base(abs) == "swapdir" && swapped.CompareAndSwap(false, true) {
 				rmErr := os.RemoveAll(subDir)
 				var lnErr error
 				if rmErr == nil {
@@ -925,21 +925,21 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 				swapRemoveErr, swapSymlinkErr = rmErr, lnErr
 				swapErrMu.Unlock()
 			}
-		}
+		}}.install(files.index)
 
 		// Automatic repair pass re-walks root, sees swapdir is now a symlink,
 		// skips it safely without reading outsideDir/.env, and settles cleanly.
 		testutil.FailErr(t, "await after dir-to-symlink swap", awaitCredentials(t.Context(), files))
 		if !swapped.Load() {
-			t.Fatal("before_seed hook did not fire")
+			t.Fatal("swap before watch seeding did not fire")
 		}
 		swapErrMu.Lock()
 		gotRemoveErr, gotSymlinkErr := swapRemoveErr, swapSymlinkErr
 		swapErrMu.Unlock()
-		testutil.FailErr(t, "remove swapdir in before_seed hook", gotRemoveErr)
-		testutil.FailErr(t, "create outside symlink in before_seed hook", gotSymlinkErr)
+		testutil.FailErr(t, "remove swapdir before watch seeding", gotRemoveErr)
+		testutil.FailErr(t, "create outside symlink before watch seeding", gotSymlinkErr)
 		gotTarget, readlinkErr := os.Readlink(subDir)
-		testutil.FailErr(t, "readlink swapdir after before_seed swap", readlinkErr)
+		testutil.FailErr(t, "readlink swapdir after swap", readlinkErr)
 		if gotTarget != outsideDir {
 			t.Fatalf("swapdir symlink target = %q, want %q", gotTarget, outsideDir)
 		}
@@ -968,73 +968,45 @@ func runCI03WideDirStreamingSubtest(t *testing.T) {
 		testutil.FailErr(t, "write ordinary", os.WriteFile(filepath.Join(bigDir, fmt.Sprintf("f-%03d.txt", idx)), []byte("x"), 0o600))
 	}
 
-	var workMu sync.Mutex
-	var cumulative []uint64
-	var jobIDs []string
-	files.index.onWorkUnit = func(projectID, rootID, joinedJobID string, total uint64) {
-		if projectID == "proj-1" && rootID == "r1" {
-			workMu.Lock()
-			cumulative = append(cumulative, total)
-			jobIDs = append(jobIDs, joinedJobID)
-			workMu.Unlock()
-		}
-	}
-
-	atBigBeforeList, releaseBig := make(chan struct{}), make(chan struct{})
+	atBigList, releaseBig := make(chan struct{}), make(chan struct{})
 	var bigOnce sync.Once
-	files.index.onAnchoredHook = func(stage, rel string) {
-		if stage == "before_list" && rel == "big" {
+	walkFSHooks{readDir: func(rel string) {
+		if rel == "big" {
 			bigOnce.Do(func() {
-				close(atBigBeforeList)
+				close(atBigList)
 				<-releaseBig
 			})
 		}
-	}
+	}}.install(files.index)
 	awaitDone := make(chan error, 1)
 	go func() { awaitDone <- awaitCredentials(t.Context(), files) }()
-	testutil.AwaitClosed(t, "reached big before_list", atBigBeforeList)
-	workMu.Lock()
-	beforeListCount := len(cumulative)
-	workMu.Unlock()
+	testutil.AwaitClosed(t, "reached the big listing", atBigList)
+	firstJobID, progress := joinRunningJob(t, files, "proj-1", "r1")
 	close(releaseBig)
 	testutil.FailErr(t, "stream wide directory", testutil.Receive(t, "wide dir await", awaitDone))
 
-	workMu.Lock()
-	gotCum := slices.Clone(cumulative)
-	gotIDs := slices.Clone(jobIDs)
-	workMu.Unlock()
-	if len(gotCum) < beforeListCount+3 {
-		t.Fatalf("expected >=3 chunk progress callbacks for 600-file dir, got before=%d total=%d (%v)", beforeListCount, len(gotCum), gotCum)
+	gotCum := progress.jobs()[firstJobID]
+	if len(gotCum) < 3 {
+		t.Fatalf("expected >=3 chunk progress reports for 600-file dir, got %v", gotCum)
 	}
 	for idx := 1; idx < len(gotCum); idx++ {
 		if gotCum[idx] <= gotCum[idx-1] {
 			t.Fatalf("cumulative work units did not strictly increase: %v", gotCum)
 		}
-		if gotIDs[idx] != gotIDs[0] || gotIDs[0] == "" {
-			t.Fatalf("inconsistent joinedJobID within one job: %v", gotIDs)
-		}
 	}
 	if gotCum[len(gotCum)-1] < 601 {
 		t.Fatalf("final cumulative work units = %d, want >= 601", gotCum[len(gotCum)-1])
 	}
-	firstJobID := gotIDs[0]
 
-	files.index.onAnchoredHook = nil
 	movedAside := rootDir + "-old-stream"
 	testutil.FailErr(t, "rename root aside", os.Rename(rootDir, movedAside))
 	t.Cleanup(func() { _ = os.RemoveAll(movedAside) })
 	testutil.FailErr(t, "recreate root", os.Mkdir(rootDir, 0o700))
 	testutil.FailErr(t, "seed new root file", os.WriteFile(filepath.Join(rootDir, ".env"), []byte("TOKEN=streamed-new-life-5555\n"), 0o600))
-	workMu.Lock()
-	cumulative, jobIDs = nil, nil
-	workMu.Unlock()
 	testutil.FailErr(t, "await replaced root lifetime", awaitCredentials(t.Context(), files))
-	workMu.Lock()
-	if len(jobIDs) == 0 || jobIDs[0] == firstJobID {
-		workMu.Unlock()
-		t.Fatalf("replaced root reused joinedJobID %q (got %v)", firstJobID, jobIDs)
+	if got := currentJobID(files, "proj-1", "r1"); got == "" || got == firstJobID {
+		t.Fatalf("replaced root reused joinedJobID %q (got %q)", firstJobID, got)
 	}
-	workMu.Unlock()
 }
 
 func runCI03FailedAliasLookupSubtest(t *testing.T) {
@@ -1058,7 +1030,6 @@ func runCI03FailedAliasLookupSubtest(t *testing.T) {
 	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 34}
 	}
-	files.index.transientBackoff = time.Millisecond
 	subDir := filepath.Join(rootDir, "aliasdir")
 	testutil.FailErr(t, "mkdir aliasdir", os.MkdirAll(subDir, 0o700))
 	testutil.FailErr(t, "write aliasdir/.env", os.WriteFile(filepath.Join(subDir, ".env"), []byte("TOKEN=alias-initial-1111\n"), 0o600))
@@ -1073,14 +1044,14 @@ func runCI03FailedAliasLookupSubtest(t *testing.T) {
 	var deniedOnce atomic.Bool
 	var chmodErrMu sync.Mutex
 	var chmodErr error
-	files.index.onAnchoredHook = func(stage, rel string) {
-		if stage == "before_alias_lookup" && rel == "aliasdir/.env" && deniedOnce.CompareAndSwap(false, true) {
+	walkFSHooks{lstat: func(rel string) {
+		if rel == "aliasdir/.env" && deniedOnce.CompareAndSwap(false, true) {
 			err := os.Chmod(subDir, 0)
 			chmodErrMu.Lock()
 			chmodErr = err
 			chmodErrMu.Unlock()
 		}
-	}
+	}}.install(files.index)
 	t.Cleanup(func() { _ = os.Chmod(subDir, 0o700) })
 
 	repochange.Notify(t.Context(), repochange.Event{
@@ -1165,7 +1136,6 @@ func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 51}
 		}
-		files.index.transientBackoff = time.Millisecond
 		t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
 		testutil.FailErr(t, "initial admit", awaitCredentials(t.Context(), files))
@@ -1224,8 +1194,10 @@ func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
 
 		// While projectCurrent samples root A outside i.mu, attach an unready root B.
 		var injected atomic.Bool
-		files.index.onSampleCurrent = func(rootID string) {
-			if rootID == "r1" && injected.CompareAndSwap(false, true) {
+		sample := files.index.coverage
+		files.index.coverage = func(path string) repochange.CredentialWatchCoverage {
+			cov := sample(path)
+			if sameCredentialRootDir(path, rootA) && injected.CompareAndSwap(false, true) {
 				rowB := db.ProjectRoots{
 					ID: "r2", ProjectID: "proj-1", Path: rootB, Label: "root-b", IsPrimary: 0, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
 				}
@@ -1238,17 +1210,18 @@ func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
 				files.index.roots[credentialRootKey(rowB.ProjectID, rowB.ID)] = newCredentialRoot(rowB, anchorB, physKeyB)
 				files.index.mu.Unlock()
 			}
+			return cov
 		}
 
 		cur, err := files.Current(t.Context(), "proj-1")
 		testutil.FailErr(t, "current with concurrent added root", err)
 		if !injected.Load() {
-			t.Fatal("onSampleCurrent hook did not fire")
+			t.Fatal("root B was not attached while root A was sampled")
 		}
 		if cur {
 			t.Fatal("Current returned true despite an unready root being added while sampling")
 		}
-		files.index.onSampleCurrent = nil
+		files.index.coverage = sample
 
 		// Await must reconcile the newly added root B before succeeding.
 		testutil.FailErr(t, "await added root B", awaitCredentials(t.Context(), files))
@@ -1367,11 +1340,11 @@ func TestCI03ProductionPathOverlappingBurstAndPostCutRotation(t *testing.T) {
 			postCutScans.Add(1)
 		}
 	}
-	files.index.onAnchoredHook = func(stage, rel string) {
-		// Select whichever candidate actually completed observation first in
-		// filesystem order during the frozen "worktrees" batch, and hold
-		// BEFORE that batch settles so the rotation is published mid-batch.
-		if stage == "after_observe" && worktreesScans.Load() > 0 && strings.HasPrefix(rel, "worktrees/") {
+	walkFSHooks{afterRead: func(rel string) {
+		// Select whichever candidate was read first in filesystem order during
+		// the frozen "worktrees" batch, and hold BEFORE that batch settles so
+		// the rotation is published mid-batch.
+		if worktreesScans.Load() > 0 && strings.HasPrefix(rel, "worktrees/") {
 			holdFrozenOnce.Do(func() {
 				rotatedRelMu.Lock()
 				rotatedRel = rel
@@ -1380,7 +1353,7 @@ func TestCI03ProductionPathOverlappingBurstAndPostCutRotation(t *testing.T) {
 				<-releaseFrozenBatchCh
 			})
 		}
-	}
+	}}.install(files.index)
 
 	// Trigger the held scan through normal notification.
 	repochange.Notify(t.Context(), repochange.Event{
@@ -1440,7 +1413,7 @@ func TestCI03ProductionPathOverlappingBurstAndPostCutRotation(t *testing.T) {
 		t.Fatalf("post-cut rotation scans of %q = %d, want >= 1 distinct subsequent reconciliation", chosenRel, got)
 	}
 	counters := rootCounters(files, "proj-1", "r1")
-	if counters.BaselinePasses != 1 || counters.RepairPasses != 0 {
+	if counters.Passes != 1 {
 		t.Fatalf("overlapping burst triggered unexpected full rebuild: %+v", counters)
 	}
 	wantRetired := "checkout-" + checkoutName + "-initial-1111"
@@ -1745,8 +1718,8 @@ func runCI03A4DeterministicChurn(t *testing.T) {
 
 	testutil.FailErr(t, "final warm settle", awaitCredentials(t.Context(), files))
 	counters := rootCounters(files, "proj-1", "r1")
-	if counters.BaselinePasses != 1 || counters.RepairPasses != 0 || counters.EpochOnlySteps == 0 {
-		t.Fatalf("A4(deterministic-writer) counters = %+v, want baseline=1 repair=0 epochOnly>0 (no root rebuild under churn)", counters)
+	if counters.Passes != 1 || counters.Epoch <= counters.ValidatedEpoch {
+		t.Fatalf("deterministic writer counters = %+v, want passes=1 and churn committed after the baseline", counters)
 	}
 }
 
@@ -1866,17 +1839,23 @@ func runCI03WideParentSubtest(t *testing.T) {
 		defer cancel()
 		testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
 	})
-	var lastRetained atomic.Int64
-	lastRetained.Store(-1)
-	files.index.onSpellingRetained = func(retained int) { lastRetained.Store(int64(retained)) }
 	testutil.FailErr(t, "initial admit", files.Await(t.Context(), tools.CredentialWait{ProjectID: "proj-1"}))
-	if got := lastRetained.Load(); got != 0 {
-		t.Fatalf("ordinary-heavy full walk retained %d spelling entries, want 0", got)
-	}
 
 	before := rootCounters(files, "proj-1", "r1")
-	var workCallbacks atomic.Int32
-	files.index.onWorkUnit = func(_, _, _ string, _ uint64) { workCallbacks.Add(1) }
+	var progressMu sync.Mutex
+	var progress *progressRecorder
+	var jobID string
+	var joinOnce sync.Once
+	walkFSHooks{readDir: func(rel string) {
+		if rel == "wide" {
+			joinOnce.Do(func() {
+				id, rec := joinRunningJob(t, files, "proj-1", "r1")
+				progressMu.Lock()
+				jobID, progress = id, rec
+				progressMu.Unlock()
+			})
+		}
+	}}.install(files.index)
 
 	changes := make([]repochange.WorktreeChange, 0, len(targets))
 	for _, name := range targets {
@@ -1896,11 +1875,14 @@ func runCI03WideParentSubtest(t *testing.T) {
 	if dirDelta != 2 {
 		t.Fatalf("directory enumerations for 4 targeted candidates in wide/ = %d, want 2 (1 root + 1 cached wide)", dirDelta)
 	}
-	if got := lastRetained.Load(); got <= 0 || got > int64(len(targets)+1) {
-		t.Fatalf("targeted wide-parent batch retained %d spelling entries, want in [1, %d]", got, len(targets)+1)
+	progressMu.Lock()
+	reported := 0
+	if progress != nil {
+		reported = len(progress.jobs()[jobID])
 	}
-	if workCallbacks.Load() < 3 {
-		t.Fatalf("expected progress callbacks for wide ReadDir chunks + candidates, got %d", workCallbacks.Load())
+	progressMu.Unlock()
+	if reported < 3 {
+		t.Fatalf("expected progress for wide ReadDir chunks + candidates, got %d reports", reported)
 	}
 	active := map[string]bool{}
 	for _, v := range files.harvest.FileValues("proj-1") {
@@ -1928,7 +1910,6 @@ func runCI03UnresolvedLookupSubtest(t *testing.T) {
 		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 73}
 	}
 	files.index.register = func(context.Context, string) func() { return func() {} }
-	files.index.transientBackoff = time.Millisecond
 	files.startCredentialIndex()
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1940,12 +1921,14 @@ func runCI03UnresolvedLookupSubtest(t *testing.T) {
 	var hookFired atomic.Bool
 	var repairTriggered atomic.Bool
 	var hookErr atomic.Value
-	files.index.onAnchoredHook = func(stage, rel string) {
-		if stage == "before_canonical_resolve" && rel == "sub/.env" && hookFired.CompareAndSwap(false, true) {
+	readDir := files.index.walkFS.readDir
+	files.index.walkFS.readDir = func(rel string, dir *os.File, n int) ([]fs.DirEntry, error) {
+		if rel == "sub" && hookFired.CompareAndSwap(false, true) {
 			if err := os.Remove(envPath); err != nil {
 				hookErr.Store(err)
 			}
 		}
+		return readDir(rel, dir, n)
 	}
 	files.index.onScan = func(_, scope string) {
 		if hookFired.Load() && scope == "." && repairTriggered.CompareAndSwap(false, true) {
@@ -1978,7 +1961,7 @@ func runCI03UnresolvedLookupSubtest(t *testing.T) {
 		t.Fatalf("expected rotated secret after repair, got %+v", files.harvest.FileValues("proj-1"))
 	}
 
-	files.index.onAnchoredHook = nil
+	files.index.walkFS.readDir = readDir
 	files.index.onScan = nil
 	testutil.FailErr(t, "remove sub/.env", os.Remove(envPath))
 	repochange.Notify(t.Context(), repochange.Event{

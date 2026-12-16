@@ -7,7 +7,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -16,18 +15,18 @@ import (
 )
 
 type dualStreamSeamFixture struct {
-	files          *credentialFiles
-	root           string
-	ctx            context.Context
-	armPubHold     atomic.Bool
-	pubEntered     chan struct{}
-	releasePub     chan struct{}
-	releaseOnce    sync.Once
-	holdOnce       sync.Once
-	unregBlocker   func()
-	mu             sync.Mutex
-	records        []credentialStepRecord
-	pubWaitEntered chan string
+	files        *credentialFiles
+	root         string
+	ctx          context.Context
+	armPubHold   atomic.Bool
+	pubEntered   chan struct{}
+	releasePub   chan struct{}
+	releaseOnce  sync.Once
+	holdOnce     sync.Once
+	unregBlocker func()
+	mu           sync.Mutex
+	records      []credentialStepRecord
+	logs         *ci01LogCapture
 }
 
 func newDualStreamSeamFixture(t *testing.T) *dualStreamSeamFixture {
@@ -40,11 +39,11 @@ func newDualStreamSeamFixture(t *testing.T) *dualStreamSeamFixture {
 	testutil.FailErr(t, "write initial build env", os.WriteFile(envPath, []byte("TOKEN=det-seam-1111\n"), 0o600))
 
 	f := &dualStreamSeamFixture{
-		files:          files,
-		root:           root,
-		pubEntered:     make(chan struct{}),
-		releasePub:     make(chan struct{}),
-		pubWaitEntered: make(chan string, 4),
+		files:      files,
+		root:       root,
+		pubEntered: make(chan struct{}),
+		releasePub: make(chan struct{}),
+		logs:       captureRedactedLogs(t),
 		ctx: observability.WithCallIdentity(t.Context(), observability.CallIdentity{
 			SessionID: "sess-det-seam",
 			TurnID:    "turn-det-seam",
@@ -70,17 +69,11 @@ func newDualStreamSeamFixture(t *testing.T) *dualStreamSeamFixture {
 
 	files.startCredentialIndex()
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
-	files.index.onStep = func(rec credentialStepRecord) {
+	recordSteps(files.index).onRecord(func(rec credentialStepRecord) {
 		f.mu.Lock()
 		f.records = append(f.records, rec)
 		f.mu.Unlock()
-	}
-	files.index.onPubWait = func(stream string) {
-		select {
-		case f.pubWaitEntered <- stream:
-		default:
-		}
-	}
+	})
 	f.awaitCall(t, "initial admit", "call-det-1")
 	return f
 }
@@ -91,8 +84,8 @@ func (f *dualStreamSeamFixture) releasePublication() {
 
 func (f *dualStreamSeamFixture) awaitCall(t *testing.T, label, callID string) {
 	t.Helper()
-	testutil.FailErr(t, label, f.files.Await(f.ctx, tools.CredentialWait{
-		ProjectID: "proj-1", SessionID: "sess-det-seam", CallID: callID, Role: string(observability.CallRoleCoordinator),
+	testutil.FailErr(t, label, f.files.Await(withCallID(f.ctx, callID), tools.CredentialWait{
+		ProjectID: "proj-1", SessionID: "sess-det-seam", Role: observability.CallRoleCoordinator,
 	}))
 }
 
@@ -171,25 +164,17 @@ func (f *dualStreamSeamFixture) exerciseHeldPublicationWait(t *testing.T) {
 		defer close(pubDone)
 		f.notifyCred()
 	}()
-	select {
-	case <-f.pubEntered:
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for credential publication observer entry")
-	}
+	testutil.AwaitClosed(t, "credential publication observer entry", f.pubEntered)
 
 	awaitDone := make(chan error, 1)
 	go func() {
-		awaitDone <- f.files.Await(f.ctx, tools.CredentialWait{
-			ProjectID: "proj-1", SessionID: "sess-det-seam", CallID: "call-det-pubwait", Role: string(observability.CallRoleCoordinator),
+		awaitDone <- f.files.Await(withCallID(f.ctx, "call-det-pubwait"), tools.CredentialWait{
+			ProjectID: "proj-1", SessionID: "sess-det-seam", Role: observability.CallRoleCoordinator,
 		})
 	}()
-	select {
-	case stream := <-f.pubWaitEntered:
-		if stream != "credential" {
-			t.Fatalf("expected credential publication_wait entry, got stream=%q", stream)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for credential_publication_wait entry")
+	entered := f.logs.awaitPhase(t, "credential publication wait entry", observability.PhaseCredentialPublicationWait, observability.PhaseStateEntered, nil)
+	if entered["stream"] != "credential" {
+		t.Fatalf("expected credential publication_wait entry, got stream=%v", entered["stream"])
 	}
 	select {
 	case err := <-awaitDone:
@@ -283,21 +268,14 @@ func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
 	var (
-		mu             sync.Mutex
-		records        []credentialStepRecord
-		pubWaitEntered = make(chan string, 4)
+		mu      sync.Mutex
+		records []credentialStepRecord
 	)
-	files.index.onStep = func(rec credentialStepRecord) {
+	recordSteps(files.index).onRecord(func(rec credentialStepRecord) {
 		mu.Lock()
 		records = append(records, rec)
 		mu.Unlock()
-	}
-	files.index.onPubWait = func(stream string) {
-		select {
-		case pubWaitEntered <- stream:
-		default:
-		}
-	}
+	})
 
 	ctx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
 		SessionID: "sess-native-seam",
@@ -307,7 +285,7 @@ func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
 		Role:      observability.CallRoleCoordinator,
 	})
 	testutil.FailErr(t, "initial admit", files.Await(ctx, tools.CredentialWait{
-		ProjectID: "proj-1", SessionID: "sess-native-seam", CallID: "call-native-1", Role: string(observability.CallRoleCoordinator),
+		ProjectID: "proj-1", SessionID: "sess-native-seam", Role: observability.CallRoleCoordinator,
 	}))
 
 	credBefore := repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root))
@@ -344,17 +322,13 @@ func TestCI00CI01NativeBoundaryRotationTracing(t *testing.T) {
 	// Real filesystem write ONLY — zero synthetic NotifyCredential calls.
 	testutil.FailErr(t, "rotate build env natively", os.WriteFile(envPath, []byte("TOKEN=native-seam-after-2222\n"), 0o600))
 
-	select {
-	case <-credEventCh:
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for fresh native boundary rotation event on build/.env (credBefore=%d)", credBefore.Value)
-	}
+	testutil.Receive(t, "fresh native boundary rotation event on build/.env", credEventCh)
 	if repochange.CurrentCredentialEpochByKey(repochange.PhysicalKey(root)).Value <= credBefore.Value {
 		t.Fatalf("native boundary rotation did not advance credential epoch (remained %d)", credBefore.Value)
 	}
 
-	testutil.FailErr(t, "await native rotation", files.Await(ctx, tools.CredentialWait{
-		ProjectID: "proj-1", SessionID: "sess-native-seam", CallID: "call-native-2", Role: string(observability.CallRoleCoordinator),
+	testutil.FailErr(t, "await native rotation", files.Await(withCallID(ctx, "call-native-2"), tools.CredentialWait{
+		ProjectID: "proj-1", SessionID: "sess-native-seam", Role: observability.CallRoleCoordinator,
 	}))
 
 	// Verify rotated evidence: new value active, old value retired.

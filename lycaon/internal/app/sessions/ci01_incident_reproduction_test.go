@@ -132,14 +132,27 @@ func (p *ci01AuthProfiler) captureSanitizedFunctions(t *testing.T) []string {
 }
 
 type ci01LogCapture struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu     sync.Mutex
+	buf    bytes.Buffer
+	phases []phaseHook
 }
 
 func (c *ci01LogCapture) Write(p []byte) (int, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.buf.Write(p)
+	n, err := c.buf.Write(p)
+	hooks := c.phases
+	c.mu.Unlock()
+	if len(hooks) > 0 {
+		var rec map[string]any
+		if json.Unmarshal(p, &rec) == nil && rec["msg"] == "host phase" {
+			for _, h := range hooks {
+				if rec["phase"] == h.phase.String() && rec["state"] == string(h.state) {
+					h.fn(rec)
+				}
+			}
+		}
+	}
+	return n, err
 }
 
 func (c *ci01LogCapture) records(t *testing.T) []map[string]any {
@@ -306,11 +319,11 @@ func TestCI01UnforcedControlAndSeparateCallIdentities(t *testing.T) {
 
 	var stepMu sync.Mutex
 	var steps []credentialStepRecord
-	files.index.onStep = func(rec credentialStepRecord) {
+	recordSteps(files.index).onRecord(func(rec credentialStepRecord) {
 		stepMu.Lock()
 		steps = append(steps, rec)
 		stepMu.Unlock()
-	}
+	})
 
 	coordSrv, coordCount := startAnthropicRecorder(t, nil)
 	utilSrv, utilCount := startUtilityRecorder(t, nil)
@@ -452,22 +465,13 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 		}
 	}
 
-	// Install onWait BEFORE starting either goroutine so there is no concurrent write/read race.
-	waiterJoined := make(chan struct{})
-	var waiterJoinedOnce sync.Once
-	files.index.onWait = func(rootID, waitMode string) {
-		if rootID == "r1" && waitMode == "waiter" {
-			waiterJoinedOnce.Do(func() { close(waiterJoined) })
-		}
-	}
-
 	var stepMu sync.Mutex
 	var steps []credentialStepRecord
-	files.index.onStep = func(rec credentialStepRecord) {
+	recordSteps(files.index).onRecord(func(rec credentialStepRecord) {
 		stepMu.Lock()
 		steps = append(steps, rec)
 		stepMu.Unlock()
-	}
+	})
 
 	// Owner caller starts root1 walk.
 	ownerDone := make(chan error, 1)
@@ -485,7 +489,7 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 		ID: "r2", ProjectID: "proj-1", Path: root2, Label: "root-2", IsPrimary: 0, AddedAt: "2026-01-01T00:00:01Z", Kind: "attached",
 	}))
 
-	// Coordinator waiter joins the in-flight root1 build; observe deterministically via onWait.
+	// Coordinator waiter joins the in-flight root1 build; its wait span says so.
 	waiterDone := make(chan error, 1)
 	go func() {
 		waiterCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
@@ -494,7 +498,9 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 		})
 		waiterDone <- files.Await(waiterCtx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "sess-a1"})
 	}()
-	testutil.AwaitClosed(t, "coordinator waiter joined root1 build", waiterJoined)
+	logs.awaitPhase(t, "coordinator waiter joined root1 build", observability.PhaseCredentialWait, observability.PhaseStateEntered, func(rec map[string]any) bool {
+		return rec["root_id"] == "r1" && rec["wait_mode"] == "waiter"
+	})
 	releaseOnce()
 
 	testutil.FailErr(t, "owner await", <-ownerDone)
@@ -543,7 +549,7 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	recorded := append([]credentialStepRecord(nil), steps...)
 	stepMu.Unlock()
 
-	reasons := map[string]bool{}
+	reasons := map[credentialProducerReason]bool{}
 	var r1Steps, r2Steps int
 	for _, rec := range recorded {
 		reasons[rec.ProducerReason] = true
@@ -560,14 +566,14 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	if r1Steps < 6 || r2Steps < 1 {
 		t.Fatalf("expected separate root1 (%d) and root2 (%d) steps", r1Steps, r2Steps)
 	}
-	for _, want := range []string{
+	for _, want := range []credentialProducerReason{
 		reasonColdAdmit,
-		string(repochange.CauseOpeningBind),
-		string(repochange.CauseCoverageResync),
-		string(repochange.CauseMutationResync),
-		string(repochange.CauseWatcherOverflow),
+		credentialProducerReason(repochange.CauseOpeningBind),
+		credentialProducerReason(repochange.CauseCoverageResync),
+		credentialProducerReason(repochange.CauseMutationResync),
+		credentialProducerReason(repochange.CauseWatcherOverflow),
 		reasonEpochGap,
-		string(repochange.CauseMixed),
+		credentialProducerReason(repochange.CauseMixed),
 	} {
 		if !reasons[want] {
 			t.Fatalf("missing expected producer_reason %q in recorded reasons: %v", want, reasons)

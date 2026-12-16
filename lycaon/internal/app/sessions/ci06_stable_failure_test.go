@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/security"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -79,7 +80,10 @@ func TestCI06A6StableFailuresAndSharedRecovery(t *testing.T) {
 			defer release[0]()
 			defer release[1]()
 			joined := make(chan string, 30)
-			files.index.onWaitEntered = func(_, _, _, job string, _ credentialJobOwner) { joined <- job }
+			captureRedactedLogs(t).onPhase(observability.PhaseCredentialWait, observability.PhaseStateEntered, func(rec map[string]any) {
+				job, _ := rec["joined_job_id"].(string)
+				joined <- job
+			})
 			files.index.onScan = func(_, _ string) {
 				if n := scans.Add(1); n <= 2 {
 					<-gates[n-1]

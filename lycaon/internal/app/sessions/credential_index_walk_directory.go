@@ -4,6 +4,8 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 // A scan target borrows its root. A descended directory owns its root,
@@ -48,8 +50,8 @@ func (d *walkDirectory) ensureRoot() error {
 	return nil
 }
 
-func checkedChildDir(parent *os.Root, seg string, hook func(stage, segment string)) (fs.FileInfo, error) {
-	if seg == "" || seg == "." || seg == ".." || seg == ".git" || strings.ContainsAny(seg, "/\x00") {
+func checkedChildDir(parent *os.Root, seg string) (fs.FileInfo, error) {
+	if seg == "" || seg == "." || seg == ".." || layeredfs.IsGitMetadataPath(seg) || strings.ContainsAny(seg, "/\x00") {
 		return nil, errCredentialIdentityMismatch
 	}
 	info, err := parent.Lstat(seg)
@@ -59,26 +61,25 @@ func checkedChildDir(parent *os.Root, seg string, hook func(stage, segment strin
 	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return nil, errCredentialIdentityMismatch
 	}
-	if hook != nil {
-		hook("before_open_directory", seg)
-	}
 	return info, nil
 }
 
-func openWalkDirectory(parent *os.Root, handle *os.File, name string, hook func(string, string)) (walkDirectory, error) {
+// openWalkDirectory checks a child's identity, then opens its root or, under
+// a parent listing handle, only its listing. Callers verify the opened
+// directory against the checked identity before use.
+func (s credentialScanner) openWalkDirectory(parent *os.Root, handle *os.File, name string) (walkDirectory, error) {
 	d := walkDirectory{parent: parent, name: name}
-	if handle == nil {
-		root, info, err := openChildDirForWalk(parent, name, hook)
-		d.root, d.info = root, info
-		return d, err
-	}
-	expected, err := checkedChildDir(parent, name, hook)
+	expected, err := checkedChildDir(parent, name)
 	if err != nil {
 		return walkDirectory{}, err
 	}
-	listing, err := openChildListing(handle, name)
+	root, listing, err := s.fs.openChild(parent, handle, name)
 	if err != nil {
 		return walkDirectory{}, err
+	}
+	if root != nil {
+		d.root, d.info = root, expected
+		return d, nil
 	}
 	d.listing, d.info, err = verifyWalkListing(listing, expected)
 	return d, err

@@ -15,8 +15,9 @@ import (
 const (
 	// maxTransientRepairs bounds automatic full repair passes after an initial
 	// transient storage or unclassified failure before requiring deliberate retry.
-	maxTransientRepairs     = 2
-	defaultTransientBackoff = 50 * time.Millisecond
+	maxTransientRepairs = 2
+	// transientRepairBackoff spaces automatic repair passes on the index clock.
+	transientRepairBackoff = 50 * time.Millisecond
 )
 
 type credentialFailureKind uint8
@@ -71,13 +72,6 @@ func (e *credentialOversizeBlocked) ProbeChanged() bool {
 	return false
 }
 
-func (i *credentialIndex) transientRetryBackoff() time.Duration {
-	if i.transientBackoff > 0 {
-		return i.transientBackoff
-	}
-	return defaultTransientBackoff
-}
-
 // revalidateBlocked probes idle blocked roots outside i.mu so a restored
 // permission or shrunk/removed oversized file schedules one shared full retry.
 func (i *credentialIndex) revalidateBlocked(rows []db.ProjectRoots) {
@@ -108,7 +102,7 @@ func (i *credentialIndex) revalidateBlocked(rows []db.ProjectRoots) {
 				root.failure.kind = credentialFailureNone
 				root.ready = false
 				root.full = true
-				root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: "probe_recovered"}
+				root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: causeProbeRecovered}
 			}
 		}
 		i.mu.Unlock()
@@ -145,7 +139,7 @@ func (i *credentialIndex) revalidateRootBlocked(root *credentialRoot) bool {
 		root.failure.kind = credentialFailureNone
 		root.ready = false
 		root.full = true
-		root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: "probe_recovered"}
+		root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: causeProbeRecovered}
 		return true
 	}
 	return false
@@ -184,7 +178,7 @@ func safeCoverageIssueForRoot(root *credentialRoot) error {
 	if errors.Is(root.err, errCredentialCoverageUnavailable) {
 		return &projectroot.CoverageIssue{
 			Message:   fmt.Sprintf("File watcher coverage is unavailable for project root %q. Model requests and tools that require screening are paused. Retry once filesystem watching is available.", root.label),
-			Reason:    projectroot.CoverageReasonCoverageUnavail,
+			Reason:    projectroot.CoverageReasonCoverageUnavailable,
 			Retryable: true,
 			Cause:     errCredentialCoverageUnavailable,
 		}

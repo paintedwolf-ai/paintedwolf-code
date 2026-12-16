@@ -19,8 +19,6 @@ const (
 	maxPendingBatchEvents = 4096
 )
 
-const reasonPendingOverflow = "pending_overflow"
-
 // credentialPendingStream holds one bounded accumulating batch for either the
 // shared worktree stream or the credential-only stream.
 type credentialPendingStream struct {
@@ -289,8 +287,8 @@ type frozenBatchResult struct {
 	epoch     repochange.Epoch
 	earliest  uint64
 	opening   uint64
-	cause     string
-	reason    string
+	cause     credentialStepCause
+	reason    credentialProducerReason
 	paths     []string
 	qSize     int
 	oldestMS  int64
@@ -347,7 +345,7 @@ func freezeContiguousBatchLocked(
 			res.reason = fullReason
 			return res
 		}
-		if res.cause == "" {
+		if res.cause == causeNone {
 			res.cause = fullCause
 			res.reason = fullReason
 		}
@@ -355,7 +353,7 @@ func freezeContiguousBatchLocked(
 	if consumed == 0 {
 		if stream.overflowed {
 			res.kind = frozenFull
-			res.cause = "overflow"
+			res.cause = causeOverflow
 			res.reason = reasonPendingOverflow
 			return res
 		}
@@ -366,8 +364,8 @@ func freezeContiguousBatchLocked(
 		deduped := deduplicateScopes(scopes)
 		if len(deduped) == 1 && deduped[0] == "." {
 			res.kind = frozenFull
-			res.cause = "full_requested"
-			if res.reason == "" {
+			res.cause = causeFullRequested
+			if res.reason == reasonNone {
 				res.reason = reasonFullRequested
 			}
 			return res
@@ -375,9 +373,9 @@ func freezeContiguousBatchLocked(
 		res.kind = frozenDelta
 		res.paths = deduped
 		if isCredStream {
-			res.cause = "credential_delta"
+			res.cause = causeCredentialDelta
 		} else {
-			res.cause = "worktree_delta"
+			res.cause = causeWorktreeDelta
 		}
 		return res
 	}
@@ -392,37 +390,37 @@ func classifyContiguousEventLocked(
 	isCredStream bool,
 	now time.Time,
 	scopes *[]string,
-) (kind frozenBatchKind, cause, reason string, openingEpoch uint64) {
+) (kind frozenBatchKind, cause credentialStepCause, reason credentialProducerReason, openingEpoch uint64) {
 	reason = producerReasonForEvent(ev)
 	switch ev.Kind {
 	case repochange.IndexChanged:
-		return frozenEpochOnly, "index_only", reason, ev.OpenedEpoch
+		return frozenEpochOnly, causeIndexOnly, reason, ev.OpenedEpoch
 	case repochange.HeadMoved:
 		if !isCredStream && cov.Complete && !root.coverageInvalid(cov, now) {
-			return frozenEpochOnly, "head_covered", reason, ev.OpenedEpoch
+			return frozenEpochOnly, causeHeadCovered, reason, ev.OpenedEpoch
 		}
-		return frozenFull, "full_requested", reason, 0
+		return frozenFull, causeFullRequested, reason, 0
 	case repochange.WorktreeChanged:
 		if ev.DebounceCollapsed {
-			return frozenFull, "resync", string(repochange.CauseDebounceCollapse), 0
+			return frozenFull, causeResync, credentialProducerReason(repochange.CauseDebounceCollapse), 0
 		}
 		if hasResyncChange(ev) {
 			if !isCredStream {
 				if opening, ok := canSuppressOpeningLocked(root, ev, cov); ok {
-					return frozenEpochOnly, "opening_suppressed", reason, opening.Epoch.Value
+					return frozenEpochOnly, causeOpeningSuppressed, reason, opening.Epoch.Value
 				}
 			}
-			return frozenFull, "resync", reason, 0
+			return frozenFull, causeResync, reason, 0
 		}
 		if isProvenIrrelevantContent(root, ev) {
-			return frozenEpochOnly, "irrelevant_content", reason, ev.OpenedEpoch
+			return frozenEpochOnly, causeIrrelevantContent, reason, ev.OpenedEpoch
 		}
 		if !appendEventScopesLocked(root, ev, scopes) {
-			return frozenFull, "full_requested", reason, 0
+			return frozenFull, causeFullRequested, reason, 0
 		}
-		return frozenDelta, "", reason, ev.OpenedEpoch
+		return frozenDelta, causeNone, reason, ev.OpenedEpoch
 	default:
-		return frozenFull, "full_requested", reason, 0
+		return frozenFull, causeFullRequested, reason, 0
 	}
 }
 
@@ -482,13 +480,13 @@ func tryAdvanceIrrelevantLocked(root *credentialRoot, ev repochange.Event, isCre
 	} else {
 		root.epoch = nextEpoch
 	}
-	root.counts.epochOnlySteps++
 	root.trace.stepSeq++
 	streamName := "shared"
 	if isCredStream {
 		streamName = "credential"
 	}
 	rec := credentialStepRecord{
+		Phase:                    credentialPhaseAdvance,
 		ProjectID:                root.projectID,
 		RootID:                   root.id,
 		Stream:                   streamName,
@@ -499,7 +497,7 @@ func tryAdvanceIrrelevantLocked(root *credentialRoot, ev repochange.Event, isCre
 		StartEpoch:               committed.Value,
 		EndEpoch:                 nextEpoch.Value,
 		EpochBootID:              nextEpoch.BootID,
-		CoverageCause:            "irrelevant_content",
+		CoverageCause:            causeIrrelevantContent,
 		ProducerReason:           producerReasonForEvent(ev),
 		SelectedScope:            scopeEpochOnly,
 		EarliestRepresentedEpoch: eventEarliestEpoch(ev),
@@ -524,7 +522,7 @@ func drainIrrelevantPrefixLocked(root *credentialRoot, isCredStream bool) {
 		stream = &root.credPending
 		cursor = root.credEpoch
 	}
-	drained := 0
+	drained := false
 	for len(stream.events) > 0 {
 		item := stream.events[0]
 		ev := item.event
@@ -538,15 +536,14 @@ func drainIrrelevantPrefixLocked(root *credentialRoot, isCredStream bool) {
 		}
 		stream.popFront()
 		cursor = evEpoch
-		drained++
+		drained = true
 	}
-	if drained > 0 {
+	if drained {
 		if isCredStream {
 			root.credEpoch = cursor
 		} else {
 			root.epoch = cursor
 		}
-		root.counts.epochOnlySteps += int64(drained)
 	}
 }
 
@@ -597,6 +594,6 @@ func (i *credentialIndex) handleChanged(ctx context.Context, event repochange.Ev
 	}
 	i.mu.Unlock()
 	for _, rec := range syncRecords {
-		i.recordStep(rec)
+		i.recordStep(ctx, rec)
 	}
 }

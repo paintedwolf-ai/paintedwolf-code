@@ -248,7 +248,8 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 			provRenewedR1, cmdRenewedR1 := make(chan struct{}), make(chan struct{})
 			var provJoinOnce, cmdJoinOnce, provRenewOnce, cmdRenewOnce sync.Once
 			var bReleased atomic.Bool
-			files.index.onAwaitWait = func(rootID, callID string) {
+			captureRedactedLogs(t).onPhase(observability.PhaseCredentialWait, observability.PhaseStateEntered, func(rec map[string]any) {
+				rootID, callID := rec["root_id"], rec["call_id"]
 				if rootID == "r2" {
 					switch callID {
 					case "prov-caller":
@@ -265,14 +266,18 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 						cmdRenewOnce.Do(func() { close(cmdRenewedR1) })
 					}
 				}
-			}
+			})
 			bStepOK := make(chan struct{})
 			var bStepOnce sync.Once
-			files.index.onStep = func(rec credentialStepRecord) {
+			var bStepEnd atomic.Uint64
+			recordSteps(files.index).onRecord(func(rec credentialStepRecord) {
 				if rec.RootID == "r2" && rec.SelectedScope == scopeDelta && rec.Result == observability.PhaseResultOK {
-					bStepOnce.Do(func() { close(bStepOK) })
+					bStepOnce.Do(func() {
+						bStepEnd.Store(rec.EndEpoch)
+						close(bStepOK)
+					})
 				}
-			}
+			})
 
 			testutil.FailErr(t, "write B/trigger.txt", os.WriteFile(filepath.Join(rootB, "trigger.txt"), []byte("x\n"), 0o600))
 			publishCI03StreamChange(t.Context(), rootB, "trigger.txt", repochange.WorktreeChangeStructural)
@@ -290,7 +295,7 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 				})
 				provDone <- err
 			}()
-			cmdCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{CallID: "cmd-caller", Role: observability.CallRoleTool})
+			cmdCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{CallID: "cmd-caller", Role: observability.CallRoleCoordinator})
 			cmdDone := make(chan error, 1)
 			go func() {
 				_, err := f.Invoke(t, cmdCtx, "command", map[string]any{"command": `printf "ab-ok\n"`}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
@@ -314,7 +319,7 @@ func TestCI03MultiRootRotateAWhileWaitingOnBBlocksBothRecipients(t *testing.T) {
 			bReleased.Store(true)
 			releaseBOnce()
 			testutil.AwaitClosed(t, "B delta step completed OK", bStepOK)
-			awaitCI03RootSettled(t, files, "r2", func(r *credentialRoot) bool { return r.counts.scopeSteps >= 1 })
+			awaitCI03RootSettled(t, files, "r2", func(r *credentialRoot) bool { return r.epoch.Value >= bStepEnd.Load() })
 			awaitCI03BothRenewedWaits(t, "multi-root("+stream.name+")", provDone, cmdDone, provRenewedR1, cmdRenewedR1, sent, cmdInvoked)
 
 			releaseAOnce()
@@ -349,22 +354,23 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 	cmdEnteredAwait, cmdInvoked := configureCI03TrackedCommandFixture(t, f, files)
 	provider, sent, getBody := buildCI03ScreenedHTTPProvider(t, files)
 
-	// Hold AFTER deep/.env v1 has been read (after_observe), BEFORE baseline settles.
+	// Hold once deep/.env v1 has been read, before baseline settles.
 	atAfterObserve, releaseAfterObserve := make(chan struct{}), make(chan struct{})
 	releaseObsOnce := sync.OnceFunc(func() { close(releaseAfterObserve) })
 	t.Cleanup(releaseObsOnce)
 	var holdObsOnce sync.Once
-	files.index.onAnchoredHook = func(stage, rel string) {
-		if stage == "after_observe" && rel == "deep/.env" {
+	walkFSHooks{afterRead: func(rel string) {
+		if rel == "deep/.env" {
 			holdObsOnce.Do(func() { close(atAfterObserve); <-releaseAfterObserve })
 		}
-	}
+	}}.install(files.index)
 	provInitialWait, cmdInitialWait := make(chan struct{}), make(chan struct{})
 	provRenewedWait, cmdRenewedWait := make(chan struct{}), make(chan struct{})
 	var provInitOnce, cmdInitOnce, provRenewOnce, cmdRenewOnce sync.Once
 	var baseReleased atomic.Bool
-	files.index.onAwaitWait = func(rootID, callID string) {
-		if rootID != "r1" {
+	captureRedactedLogs(t).onPhase(observability.PhaseCredentialWait, observability.PhaseStateEntered, func(rec map[string]any) {
+		callID := rec["call_id"]
+		if rec["root_id"] != "r1" {
 			return
 		}
 		if !baseReleased.Load() {
@@ -382,14 +388,14 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 		case "cmd-caller":
 			cmdRenewOnce.Do(func() { close(cmdRenewedWait) })
 		}
-	}
+	})
 	baseStepOK := make(chan struct{})
 	var baseStepOnce sync.Once
-	files.index.onStep = func(rec credentialStepRecord) {
+	recordSteps(files.index).onRecord(func(rec credentialStepRecord) {
 		if rec.SelectedScope == scopeWholeWalk && rec.Result == observability.PhaseResultOK {
 			baseStepOnce.Do(func() { close(baseStepOK) })
 		}
-	}
+	})
 
 	provCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{CallID: "prov-caller", Role: observability.CallRoleCoordinator})
 	provDone := make(chan error, 1)
@@ -403,9 +409,9 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 		})
 		provDone <- err
 	}()
-	testutil.AwaitClosed(t, "baseline read deep/.env v1 (after_observe)", atAfterObserve)
+	testutil.AwaitClosed(t, "baseline read deep/.env v1", atAfterObserve)
 
-	cmdCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{CallID: "cmd-caller", Role: observability.CallRoleTool})
+	cmdCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{CallID: "cmd-caller", Role: observability.CallRoleCoordinator})
 	cmdDone := make(chan error, 1)
 	go func() {
 		_, err := f.Invoke(t, cmdCtx, "command", map[string]any{"command": `printf "single-ok\n"`}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
@@ -426,7 +432,7 @@ func TestCI03SingleRootPostCutRotationAfterObserveBlocksBothRecipients(t *testin
 	baseReleased.Store(true)
 	releaseObsOnce()
 	testutil.AwaitClosed(t, "prior baseline step completed OK", baseStepOK)
-	awaitCI03RootSettled(t, files, "r1", func(r *credentialRoot) bool { return r.ready && r.counts.baselinePasses == 1 })
+	awaitCI03RootSettled(t, files, "r1", func(r *credentialRoot) bool { return r.ready && r.passes == 1 })
 	awaitCI03BothRenewedWaits(t, "single-root-post-cut", provDone, cmdDone, provRenewedWait, cmdRenewedWait, sent, cmdInvoked)
 
 	restoreDebounce()
@@ -558,7 +564,7 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 		var probeRan atomic.Bool
 		var probeSawRunning atomic.Bool
 		var probeJobSeq atomic.Uint64
-		files.index.onAfterStructuralProbe = func(string) {
+		walkFSHooks{afterProbe: func(string) {
 			files.index.mu.Lock()
 			if r := files.index.roots[credentialRootKey("proj-1", "r1")]; r != nil {
 				probeSawRunning.Store(r.running)
@@ -567,7 +573,7 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 			files.index.mu.Unlock()
 			probeRan.Store(true)
 			faulted.Store(true)
-		}
+		}}.install(files.index)
 		publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
 		guardCtx, guardCancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer guardCancel()
@@ -590,7 +596,6 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 			t.Fatalf("failed proof did not schedule repair and settle coverage failure: settledJobSeq=%d baselineJobSeq=%d err=%v",
 				settledJobSeq, baselineJobSeq, settledErr)
 		}
-		files.index.onAfterStructuralProbe = nil
 		restoreDebounce()
 	})
 
@@ -630,18 +635,7 @@ func TestCI03AnchoredStructuralProbeAndUnlockedWindowControls(t *testing.T) {
 
 func assertCI03AwaitBlocksUntilCanceled(t *testing.T, files *credentialFiles, label string) {
 	t.Helper()
-	enteredWait := make(chan struct{})
-	var enteredOnce sync.Once
-	prev := files.index.onAwaitWait
-	files.index.onAwaitWait = func(rootID, callID string) {
-		if callID == "ci03-cancel-waiter" {
-			enteredOnce.Do(func() { close(enteredWait) })
-		}
-		if prev != nil {
-			prev(rootID, callID)
-		}
-	}
-	defer func() { files.index.onAwaitWait = prev }()
+	enteredWait := credentialWaitEntered(t, "", "ci03-cancel-waiter")
 
 	cancelCtx, cancel := context.WithCancel(observability.WithCallIdentity(t.Context(), observability.CallIdentity{
 		CallID: "ci03-cancel-waiter",
@@ -704,7 +698,7 @@ func runCI03UnlockedRootReplacementControl(t *testing.T, tc ci03RootReplacementC
 	var replaceErr error
 	var anchorLiveDuringHook atomic.Bool
 	movedAside := filepath.Join(t.TempDir(), "old-root")
-	files.index.onAfterStructuralProbe = func(string) {
+	walkFSHooks{afterProbe: func(string) {
 		replacedOnce.Do(func() {
 			if tc.deleteFirst {
 				if err := os.RemoveAll(rootA); err != nil {
@@ -727,7 +721,7 @@ func runCI03UnlockedRootReplacementControl(t *testing.T, tc ci03RootReplacementC
 			}
 			anchorLiveDuringHook.Store(!origAnchor.isClosed() && origAnchor.refCount() >= 2)
 		})
-	}
+	}}.install(files.index)
 	publishCI03StreamChange(t.Context(), rootA, "unrelated.txt", repochange.WorktreeChangeStructural)
 	assertCI03AwaitBlocksUntilCanceled(t, files, "unlocked-window root replacement "+tc.name)
 	testutil.FailErr(t, "replace root setup", replaceErr)
@@ -735,7 +729,6 @@ func runCI03UnlockedRootReplacementControl(t *testing.T, tc ci03RootReplacementC
 		t.Fatal("original pinned anchor was not live with an active reader ref during unlocked replacement")
 	}
 
-	files.index.onAfterStructuralProbe = nil
 	restoreDebounce()
 	testutil.FailErr(t, "re-admit replaced root", awaitCredentials(t.Context(), files))
 	if !origAnchor.isClosed() || origAnchor.refCount() != 0 {
@@ -865,11 +858,7 @@ func TestCI03PinnedRootReplacementRealWatcherContinuity(t *testing.T) {
 
 	armRotation.Store(true)
 	testutil.FailErr(t, "write replacement root .env.rotated", os.WriteFile(filepath.Join(root, ".env.rotated"), []byte("API_SECRET=real-watch-v3-3303\n"), 0o600))
-	select {
-	case <-rotObserved:
-	case <-time.After(15 * time.Second):
-		t.Fatal("did not observe native credential-stream watcher event for .env.rotated on replacement root")
-	}
+	testutil.Receive(t, "native credential-stream watcher event for .env.rotated on replacement root", rotObserved)
 	rotCtx, rotCancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer rotCancel()
 	testutil.FailErr(t, "await subsequent rotation on replacement root", awaitCredentials(rotCtx, files))
@@ -880,21 +869,12 @@ func TestCI03PinnedRootReplacementRealWatcherContinuity(t *testing.T) {
 
 func waitCI03CoverageComplete(t *testing.T, root string, rejectIncarnation uint64) repochange.CredentialWatchCoverage {
 	t.Helper()
-	deadline := time.NewTimer(15 * time.Second)
-	defer deadline.Stop()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		cov := repochange.CredentialCoverage(root)
-		if cov.Complete && (rejectIncarnation == 0 || cov.Incarnation != rejectIncarnation) {
-			return cov
-		}
-		select {
-		case <-deadline.C:
-			t.Fatalf("credential coverage did not reach Complete (rejectIncarnation=%d): %+v", rejectIncarnation, cov)
-		case <-ticker.C:
-		}
-	}
+	var cov repochange.CredentialWatchCoverage
+	testutil.WaitFor(t, "credential coverage complete", func() bool {
+		cov = repochange.CredentialCoverage(root)
+		return cov.Complete && (rejectIncarnation == 0 || cov.Incarnation != rejectIncarnation)
+	})
+	return cov
 }
 
 func TestCI03PinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
@@ -917,22 +897,18 @@ func TestCI03PinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
 		unblockA := sync.OnceFunc(func() { close(releaseA) })
 		t.Cleanup(unblockA)
 		var pauseClaimed atomic.Bool
-		files.index.onBeforeReconcilePublish = func(string) {
+		walkFSHooks{afterOpen: func(string) {
 			if pauseClaimed.CompareAndSwap(false, true) {
 				close(pausedA)
 				<-releaseA
 			}
-		}
+		}}.install(files.index)
 		doneA := make(chan error, 1)
 		go func() {
 			_, err := files.index.admit(t.Context(), "proj-1")
 			doneA <- err
 		}()
-		select {
-		case <-pausedA:
-		case <-time.After(5 * time.Second):
-			t.Fatal("caller A did not reach pre-publish barrier")
-		}
+		testutil.AwaitClosed(t, "caller A reached the pre-publish barrier", pausedA)
 
 		// Replace rootA a second time and let Caller B publish generation 3.
 		moved2 := filepath.Join(t.TempDir(), "gen2")
@@ -951,13 +927,7 @@ func TestCI03PinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
 		winnerAnchor := winnerRoot.anchor
 
 		unblockA()
-		select {
-		case errA := <-doneA:
-			testutil.FailErr(t, "caller A admit after resume", errA)
-		case <-time.After(5 * time.Second):
-			t.Fatal("caller A did not finish after release")
-		}
-		files.index.onBeforeReconcilePublish = nil
+		testutil.FailErr(t, "caller A admit after resume", testutil.Receive(t, "caller A finished after release", doneA))
 
 		files.index.mu.Lock()
 		currentRoot := files.index.roots[credentialRootKey("proj-1", "r1")]
@@ -985,12 +955,12 @@ func TestCI03PinnedAnchorConcurrentPublishAndTimedOutClose(t *testing.T) {
 		unblock := sync.OnceFunc(func() { close(release) })
 		t.Cleanup(unblock)
 		var claimed atomic.Bool
-		files.index.onBeforeReconcilePublish = func(string) {
+		walkFSHooks{afterOpen: func(string) {
 			if claimed.CompareAndSwap(false, true) {
 				close(paused)
 				<-release
 			}
-		}
+		}}.install(files.index)
 		// Drive admission through the real tracked Await caller so work.Wait
 		// actively observes the in-flight admission at the pre-publish barrier.
 		awaitDone := make(chan error, 1)

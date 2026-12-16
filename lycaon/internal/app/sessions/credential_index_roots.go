@@ -159,9 +159,6 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 		if info, statErr := os.Lstat(root.path); statErr == nil && hasValidRootFSIdentity(info) {
 			infos[root] = info
 		}
-		if i.onSampleCurrent != nil {
-			i.onSampleCurrent(root.id)
-		}
 	}
 	// Re-sample coverage on multi-root projects so a watcher health change on an
 	// earlier root during multi-root sampling cannot be hidden by its earlier sample.
@@ -206,13 +203,10 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 		return true, nil
 	}
 	for _, proof := range structuralProofs {
-		if !verifyStructuralIrrelevant(proof.root.path, anchors[proof.root], proof.structuralPaths) {
+		if !i.walkFS.probe(proof.root.path, anchors[proof.root], proof.structuralPaths) {
 			releasePinnedAnchors(acquired)
 			return false, nil
 		}
-	}
-	if i.onAfterStructuralProbe != nil {
-		i.onAfterStructuralProbe(projectID)
 	}
 	// Resample coverage and root FS identity for every root after unlocked probing
 	// so intervening watcher loss or root replacement cannot be hidden.
@@ -349,7 +343,7 @@ func (i *credentialIndex) prepareReconcileCandidates(
 	candidates = make(map[string]*pinnedRootAnchor, len(needAnchor))
 	for _, row := range needAnchor {
 		key := credentialRootKey(row.ProjectID, row.ID)
-		if anchor := openPinnedRootAnchor(row.Path); anchor != nil {
+		if anchor := i.walkFS.openAnchor(row.Path); anchor != nil {
 			candidates[key] = anchor
 		}
 	}
@@ -377,10 +371,6 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 		}
 		return nil
 	}
-	if i.onBeforeReconcilePublish != nil {
-		i.onBeforeReconcilePublish(projectID)
-	}
-
 	var releaseUnregs []func()
 	var releaseAnchors []*pinnedRootAnchor
 	i.mu.Lock()
@@ -431,7 +421,7 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 			case recorded != nil && currentInfo == nil && root.err == nil:
 				root.ready = false
 				root.full = true
-				root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: "root_identity_lost"}
+				root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: causeRootIdentityLost}
 			}
 		}
 		if needsReplace {

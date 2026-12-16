@@ -42,7 +42,7 @@ func admitCredentialFiles(ctx context.Context, tool string, tc tools.ToolContext
 	}
 	err := tc.Effects.CredentialFiles.Await(ctx, tools.CredentialWait{
 		ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID,
-		Role: string(observability.SessionCallRole(tc.Identity.ParentSessionID)),
+		Role: observability.SessionCallRole(tc.Identity.ParentSessionID),
 	})
 	if err == nil {
 		return nil, nil

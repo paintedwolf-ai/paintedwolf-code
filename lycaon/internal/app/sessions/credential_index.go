@@ -18,8 +18,8 @@ import (
 )
 
 type credentialFullRequest struct {
-	reason string
-	cause  string
+	reason credentialProducerReason
+	cause  credentialStepCause
 	stream string
 }
 
@@ -50,10 +50,6 @@ type credentialRootCoverage struct {
 }
 
 type credentialRootWorkCounts struct {
-	baselinePasses      int64
-	repairPasses        int64
-	scopeSteps          int64
-	epochOnlySteps      int64
 	totalDirectories    atomic.Int64
 	totalCandidateOpens atomic.Int64
 }
@@ -121,8 +117,8 @@ type credentialStep struct {
 	earliestEpoch     uint64
 	openingEpoch      uint64
 	coverage          repochange.CredentialWatchCoverage
-	coverageCause     string
-	producerReason    string
+	coverageCause     credentialStepCause
+	producerReason    credentialProducerReason
 	selectedScope     string
 	scopeCount        int
 	scopeMaxDepth     int
@@ -137,35 +133,24 @@ type credentialStep struct {
 }
 
 type credentialIndex struct {
-	files                  *credentialFiles
-	access                 keylock.Group
-	work                   workscope.Group
-	events                 activityPublisher
-	coverage               func(string) repochange.CredentialWatchCoverage
-	register               func(context.Context, string) func()
-	now                    func() time.Time
-	after                  func(time.Duration) <-chan time.Time
-	startupTimeout         time.Duration
-	transientBackoff       time.Duration
-	stop                   func()
-	onScan                 func(rootPath, path string)
-	onAnchoredHook         func(stage, rel string)
-	onSpellingRetained     func(retained int)
-	onSampleCurrent        func(rootID string)
-	onAfterStructuralProbe func(scope string)
-	onWorkUnit             func(projectID, rootID, joinedJobID string, cumulativeUnits uint64)
-	onStep                 func(credentialStepRecord)
-	onWait                 func(rootID, waitMode string)
-	onWaitEntered          func(rootID, callID, waitMode, joinedJobID string, owner credentialJobOwner)
-	onAwaitWait            func(rootID, callID string)
-	onPubWait              func(stream string)
+	files    *credentialFiles
+	access   keylock.Group
+	work     workscope.Group
+	events   activityPublisher
+	coverage func(string) repochange.CredentialWatchCoverage
+	register func(context.Context, string) func()
+	walkFS   credentialWalkFS
+	// steps receives the diagnostic record of every settled step.
+	steps  func(context.Context, credentialStepRecord)
+	now    func() time.Time
+	after  func(time.Duration) <-chan time.Time
+	stop   func()
+	onScan func(rootPath, path string)
 
 	mu        sync.Mutex
 	roots     map[string]*credentialRoot
 	forgotten map[string]struct{}
 	closed    bool
-
-	onBeforeReconcilePublish func(projectID string)
 }
 
 func newCredentialIndex(files *credentialFiles, events activityPublisher) *credentialIndex {
@@ -174,6 +159,8 @@ func newCredentialIndex(files *credentialFiles, events activityPublisher) *crede
 		events:    events,
 		coverage:  repochange.CredentialCoverage,
 		register:  repochange.RegisterCredentialRoot,
+		walkFS:    osCredentialWalkFS(),
+		steps:     logCredentialStep,
 		now:       time.Now,
 		after:     time.After,
 		roots:     map[string]*credentialRoot{},
@@ -414,15 +401,9 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 			if mon := observability.PrepProgressMonitorFromContext(ctx); mon != nil && joinedJobID != "" {
 				unregisterWaiter = root.addProgressWaiter(joinedJobID, mon)
 			}
-			if i.onWaitEntered != nil {
-				i.onWaitEntered(root.id, observability.CallIdentityFromContext(ctx).CallID, waitModeForCall(ctx, kicked, owner), joinedJobID, owner)
-			}
 		}
 		if observe != nil && started.IsZero() {
 			started = i.now()
-		}
-		if i.onAwaitWait != nil {
-			i.onAwaitWait(root.id, observability.CallIdentityFromContext(ctx).CallID)
 		}
 		select {
 		case <-ctx.Done():
@@ -510,7 +491,7 @@ func (i *credentialIndex) RetryCoverage(projectID string) {
 			root.failure = credentialRootFailure{}
 			root.covState.invalidatedRepairs = 0
 			root.full = true
-			root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: "deliberate_retry"}
+			root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: causeDeliberateRetry}
 			i.signal(root)
 		}
 	}
@@ -610,11 +591,7 @@ func (i *credentialIndex) awaitFullStartupCoverage(ctx context.Context, root *cr
 	var startupTimer <-chan time.Time
 	for endCov.Starting && endCov.Ready != nil && !endCov.Faulted && !endCov.Overflowed {
 		if startupTimer == nil {
-			timeout := i.startupTimeout
-			if timeout <= 0 {
-				timeout = credentialStartupTimeout
-			}
-			startupTimer = i.after(timeout)
+			startupTimer = i.after(credentialStartupTimeout)
 		}
 		select {
 		case <-endCov.Ready:
@@ -659,12 +636,12 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 
 func (i *credentialIndex) nextFullStepLocked(root *credentialRoot, cov repochange.CredentialWatchCoverage, now time.Time, needsCoverageRepair bool) credentialStep {
 	reason, cause, trigStream := root.fullReq.reason, root.fullReq.cause, root.fullReq.stream
-	if reason == "" {
-		reason, cause = reasonFullRequested, "full_requested"
+	if reason == reasonNone {
+		reason, cause = reasonFullRequested, causeFullRequested
 		if !root.ready && root.passes == 0 {
-			reason, cause = reasonColdAdmit, "cold"
+			reason, cause = reasonColdAdmit, causeCold
 		} else if needsCoverageRepair {
-			reason, cause = reasonCoverageExpired, "expired"
+			reason, cause = reasonCoverageExpired, causeExpired
 		}
 	}
 	if trigStream == "" {
@@ -702,32 +679,32 @@ func (i *credentialIndex) nextStreamStepLocked(
 				return credentialStep{}, false, false
 			}
 			if pub := repochange.CredentialPublicationAfterByKey(root.physicalKey, prior); pub != nil {
-				return root.makeCredentialStep(prior, nil, pub, cov, "publication_wait", reasonPublicationWait, prior.Value, 0, 0, 0, frozen.discarded), true, false
+				return root.makeCredentialStep(prior, nil, pub, cov, causePublicationWait, reasonPublicationWait, prior.Value, 0, 0, 0, frozen.discarded), true, false
 			}
-			root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochMismatch, cause: "gap", stream: "credential"}
+			root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochMismatch, cause: causeGap, stream: "credential"}
 			return credentialStep{}, false, true
 		}
 		if repochange.EpochCurrentByKey(root.physicalKey, prior) {
 			return credentialStep{}, false, false
 		}
 		if pub := repochange.PublicationAfterByKey(root.physicalKey, prior); pub != nil {
-			return root.makeStep(prior, false, nil, pub, cov, "publication_wait", reasonPublicationWait, prior.Value, 0, 0, 0, frozen.discarded), true, false
+			return root.makeStep(prior, false, nil, pub, cov, causePublicationWait, reasonPublicationWait, prior.Value, 0, 0, 0, frozen.discarded), true, false
 		}
-		root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochMismatch, cause: "gap", stream: "shared"}
+		root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochMismatch, cause: causeGap, stream: "shared"}
 		return credentialStep{}, false, true
 
 	case frozenGap:
 		if isCredStream {
 			if pub := repochange.CredentialPublicationAfterByKey(root.physicalKey, prior); pub != nil {
-				return root.makeCredentialStep(prior, nil, pub, cov, "gap", reasonEpochGap, prior.Value, 0, frozen.qSize, frozen.oldestMS, frozen.discarded), true, false
+				return root.makeCredentialStep(prior, nil, pub, cov, causeGap, reasonEpochGap, prior.Value, 0, frozen.qSize, frozen.oldestMS, frozen.discarded), true, false
 			}
-			root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochGap, cause: "gap", stream: "credential"}
+			root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochGap, cause: causeGap, stream: "credential"}
 			return credentialStep{}, false, true
 		}
 		if pub := repochange.PublicationAfterByKey(root.physicalKey, prior); pub != nil {
-			return root.makeStep(prior, false, nil, pub, cov, "gap", reasonEpochGap, prior.Value, 0, frozen.qSize, frozen.oldestMS, frozen.discarded), true, false
+			return root.makeStep(prior, false, nil, pub, cov, causeGap, reasonEpochGap, prior.Value, 0, frozen.qSize, frozen.oldestMS, frozen.discarded), true, false
 		}
-		root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochGap, cause: "gap", stream: "shared"}
+		root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochGap, cause: causeGap, stream: "shared"}
 		return credentialStep{}, false, true
 
 	case frozenFull:
@@ -794,11 +771,6 @@ func (i *credentialIndex) settle(root *credentialRoot, step credentialStep, endC
 		root.credEpoch = step.credEpoch
 		root.ready, root.validated = true, i.now()
 		root.passes++
-		if root.passes == 1 {
-			root.counts.baselinePasses++
-		} else {
-			root.counts.repairPasses++
-		}
 		drainIrrelevantPrefixLocked(root, false)
 		drainIrrelevantPrefixLocked(root, true)
 	} else {
@@ -806,11 +778,6 @@ func (i *credentialIndex) settle(root *credentialRoot, step credentialStep, endC
 			root.credEpoch = step.credEpoch
 		} else {
 			root.epoch = step.epoch
-		}
-		if len(step.paths) > 0 {
-			root.counts.scopeSteps++
-		} else {
-			root.counts.epochOnlySteps++
 		}
 		drainIrrelevantPrefixLocked(root, step.isCredStream)
 	}
@@ -845,8 +812,8 @@ func (i *credentialIndex) settleErrorLocked(root *credentialRoot, endCov repocha
 	if root.failure.transientRepairs < maxTransientRepairs {
 		root.failure.transientRepairs++
 		root.full = true
-		root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: "transient_repair"}
-		root.failure.pendingBackoff = i.transientRetryBackoff()
+		root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: causeTransientRepair}
+		root.failure.pendingBackoff = transientRepairBackoff
 		root.err = nil
 		return
 	}
@@ -868,9 +835,7 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 	started := i.now()
 	stats := &credentialStepStats{}
 	if !step.full && len(step.paths) == 0 {
-		rec := step.toRecord(root, nil, 0, nil, 0)
-		slog.DebugContext(ctx, "credential index phase", append([]any{"phase", "credential_build", "state", string(observability.PhaseStateCompleted), "result", string(rec.Result), "build_ms", int64(0), "failed", false}, rec.slogAttrs()...)...)
-		i.recordStep(rec)
+		i.recordStep(ctx, step.toRecord(root, nil, 0, nil, 0))
 		i.reportWorkUnit(root, 1)
 		return nil
 	}
@@ -883,7 +848,7 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 		durMS := max(int64(0), i.now().Sub(started).Milliseconds())
 		rec := step.toRecord(root, stats, 0, err, durMS)
 		stepSpan.End(err, "lock_wait_ms", rec.Timings.LockWaitMS)
-		i.recordStep(rec)
+		i.recordStep(ctx, rec)
 		return err
 	}
 	defer release()
@@ -901,11 +866,8 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 	}
 	durMS := max(int64(0), i.now().Sub(started).Milliseconds())
 	rec := step.toRecord(root, stats, 0, err, durMS)
-	stepSpan.End(err, "enumerations", rec.Counts.Enumerations, "directories", rec.Counts.Directories, "credential_candidates", rec.Counts.Candidates, "credential_bytes", rec.Counts.Bytes, "seed_ms", rec.Timings.SeedMS, "harvest_ms", rec.Timings.HarvestMS, "publication_wait_ms", rec.Timings.PublicationWaitMS)
-	slog.DebugContext(ctx, "credential index phase", append([]any{
-		"phase", "credential_build", "build_ms", durMS, "failed", err != nil, "result", string(rec.Result),
-		"directories_visited", root.directories.Load(), "credential_files_read", root.credentialFiles.Load(),
-	}, rec.slogAttrs()...)...)
-	i.recordStep(rec)
+	rec.DirectoriesVisited, rec.CredentialFilesRead = root.directories.Load(), root.credentialFiles.Load()
+	stepSpan.End(err)
+	i.recordStep(ctx, rec)
 	return err
 }

@@ -63,11 +63,11 @@ func runCI02DeterministicExactOneBaselineControl(t *testing.T) {
 	}
 	var stepMu sync.Mutex
 	var steps []credentialStepRecord
-	files.index.onStep = func(rec credentialStepRecord) {
+	recordSteps(files.index).onRecord(func(rec credentialStepRecord) {
 		stepMu.Lock()
 		steps = append(steps, rec)
 		stepMu.Unlock()
-	}
+	})
 	files.startCredentialIndex()
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 
@@ -158,11 +158,11 @@ func TestCI02PureOpeningSuppressedWithoutEnumeration(t *testing.T) {
 
 	var stepMu sync.Mutex
 	var steps []credentialStepRecord
-	files.index.onStep = func(rec credentialStepRecord) {
+	recordSteps(files.index).onRecord(func(rec credentialStepRecord) {
 		stepMu.Lock()
 		steps = append(steps, rec)
 		stepMu.Unlock()
-	}
+	})
 	files.startCredentialIndex()
 	t.Cleanup(func() {
 		testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background()))

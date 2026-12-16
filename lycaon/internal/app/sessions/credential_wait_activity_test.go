@@ -139,9 +139,7 @@ func TestCredentialWaitClosesItsLeaseWhenCancelled(t *testing.T) {
 
 func TestCredentialWaitWithoutSessionPublishesNothing(t *testing.T) {
 	files, recorder, ticks, release := blockedCredentialWait(t)
-	entered := make(chan struct{})
-	var once sync.Once
-	files.index.onAwaitWait = func(string, string) { once.Do(func() { close(entered) }) }
+	entered := credentialWaitEntered(t, "r1", "")
 	var arms atomic.Int64
 	files.index.after = func(time.Duration) <-chan time.Time {
 		arms.Add(1)

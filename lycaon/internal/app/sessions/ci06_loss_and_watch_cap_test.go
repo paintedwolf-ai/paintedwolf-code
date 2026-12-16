@@ -60,15 +60,15 @@ func runCI06CoveredDuplicatesMatrix(t *testing.T) {
 	})
 	afterBaselineScans := scanCalls.Load()
 	beforeCounters := rootCounters(files, "proj-1", "r1")
-	if beforeCounters.BaselinePasses != 1 || beforeCounters.RepairPasses != 0 {
-		t.Fatalf("initial counters = %+v, want baseline=1 repair=0", beforeCounters)
+	if beforeCounters.Passes != 1 {
+		t.Fatalf("initial counters = %+v, want passes=1", beforeCounters)
 	}
 
 	var totalDuplicates, totalChurn int
-	prevEpochOnly := beforeCounters.EpochOnlySteps
+	prevEpoch := beforeCounters.Epoch
 
 	// Exercise each producer alone interleaved with covered duplicates,
-	// asserting zero extra walks and monotonic epoch-only steps per producer.
+	// asserting zero extra walks and an advancing committed epoch per producer.
 	producers := []struct {
 		name string
 		src  repochange.Source
@@ -92,10 +92,10 @@ func runCI06CoveredDuplicatesMatrix(t *testing.T) {
 			t.Fatalf("producer %s interleaved with duplicates caused extra walks: before=%d after=%d", p.name, afterBaselineScans, got)
 		}
 		c := rootCounters(files, "proj-1", "r1")
-		if c.BaselinePasses != 1 || c.RepairPasses != 0 || c.EpochOnlySteps <= prevEpochOnly {
-			t.Fatalf("producer %s counters = %+v, want baseline=1 repair=0 epochOnly>%d", p.name, c, prevEpochOnly)
+		if c.Passes != 1 || c.Epoch <= prevEpoch {
+			t.Fatalf("producer %s counters = %+v, want passes=1 epoch>%d", p.name, c, prevEpoch)
 		}
-		prevEpochOnly = c.EpochOnlySteps
+		prevEpoch = c.Epoch
 	}
 
 	// Mixed producers interleaved with covered duplicates.
@@ -116,8 +116,8 @@ func runCI06CoveredDuplicatesMatrix(t *testing.T) {
 		t.Fatalf("mixed interleaved burst caused extra walks: before=%d after=%d", afterBaselineScans, got)
 	}
 	afterCounters := rootCounters(files, "proj-1", "r1")
-	if afterCounters.BaselinePasses != 1 || afterCounters.RepairPasses != 0 || afterCounters.EpochOnlySteps <= prevEpochOnly {
-		t.Fatalf("mixed counters = %+v, want baseline=1 repair=0 epochOnly>%d", afterCounters, prevEpochOnly)
+	if afterCounters.Passes != 1 || afterCounters.Epoch <= prevEpoch {
+		t.Fatalf("mixed counters = %+v, want passes=1 epoch>%d", afterCounters, prevEpoch)
 	}
 }
 
@@ -248,14 +248,7 @@ func runCI06DelayedSingleStreamControl(t *testing.T) {
 	attachedRoot := attachCredentialRoot(t, files)
 	root := gitrepo.CanonicalDir(attachedRoot)
 	buildEightDirFixture(t, root)
-	sendEnteredInternalWait := make(chan struct{})
-	var awaitOnce sync.Once
-	// Keep the fixture-local hook immutable so late reads inside await never race cleanup.
-	files.index.onAwaitWait = func(rootID, callID string) {
-		if rootID == "r1" && callID == "call-rot" {
-			awaitOnce.Do(func() { close(sendEnteredInternalWait) })
-		}
-	}
+	sendEnteredInternalWait := credentialWaitEntered(t, "r1", "call-rot")
 	files.startCredentialIndex()
 	// Register closeCredentialIndex BEFORE releaseCred so LIFO t.Cleanup always
 	// releases the delivery barrier before shutting down the index on any failure.

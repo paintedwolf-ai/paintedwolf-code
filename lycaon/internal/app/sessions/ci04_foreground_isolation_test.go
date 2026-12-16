@@ -65,86 +65,6 @@ func (r ci04PolicyRoots) Roots(context.Context, *api.Session) ([]projectroot.Roo
 	return r.roots, nil
 }
 
-type ci04FakeTimer struct {
-	deadline time.Time
-	ch       chan time.Time
-	fired    bool
-}
-
-type ci04FakeClock struct {
-	mu     sync.Mutex
-	now    time.Time
-	timers []*ci04FakeTimer
-	armed  chan struct{}
-}
-
-func newCI04FakeClock(start time.Time) *ci04FakeClock {
-	return &ci04FakeClock{now: start, armed: make(chan struct{}, 64)}
-}
-
-func (c *ci04FakeClock) PhaseClock() observability.PhaseClock {
-	return observability.PhaseClock{
-		Now: func() time.Time {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			return c.now
-		},
-		After: func(d time.Duration) <-chan time.Time {
-			c.mu.Lock()
-			timer := &ci04FakeTimer{deadline: c.now.Add(d), ch: make(chan time.Time, 1)}
-			if d <= 0 {
-				timer.fired = true
-				timer.ch <- c.now
-			} else {
-				c.timers = append(c.timers, timer)
-			}
-			c.mu.Unlock()
-			select {
-			case c.armed <- struct{}{}:
-			default:
-			}
-			return timer.ch
-		},
-	}
-}
-
-func (c *ci04FakeClock) awaitPendingTimer(t *testing.T, minDuration time.Duration, minCount int) {
-	t.Helper()
-	hangGuard := time.After(3 * time.Second)
-	for {
-		c.mu.Lock()
-		now := c.now
-		matched := 0
-		for _, timer := range c.timers {
-			if !timer.fired && !timer.deadline.Before(now.Add(minDuration)) {
-				matched++
-			}
-		}
-		c.mu.Unlock()
-		if matched >= minCount {
-			return
-		}
-		select {
-		case <-c.armed:
-		case <-hangGuard:
-			t.Fatalf("timed out waiting for %d fake clock timers >= %s", minCount, minDuration)
-		}
-	}
-}
-
-func (c *ci04FakeClock) advance(d time.Duration) {
-	c.mu.Lock()
-	c.now = c.now.Add(d)
-	now := c.now
-	for _, timer := range c.timers {
-		if !timer.fired && !timer.deadline.After(now) {
-			timer.fired = true
-			timer.ch <- now
-		}
-	}
-	c.mu.Unlock()
-}
-
 func startCI04AnthropicBodyRecorder(t *testing.T, onRequest func(body string)) (*httptest.Server, *atomic.Int64) {
 	t.Helper()
 	var count atomic.Int64
@@ -695,14 +615,6 @@ func runCI04OptionalEnrichmentCase(t *testing.T, pe *prompts.FileTemplateEngine,
 	}
 }
 
-type ci04WaitEnteredEvent struct {
-	rootID      string
-	callID      string
-	waitMode    string
-	joinedJobID string
-	owner       credentialJobOwner
-}
-
 func buildCI04RequiredChildDeps(
 	name string,
 	polSvc *policyindex.Service,
@@ -720,7 +632,7 @@ func buildCI04RequiredChildDeps(
 			},
 			BuildMessages: func(ctx context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				if name == "history_read" && holdEnabled.Load() {
-					readCtx, readSpan := observability.BeginBlockingPhase(ctx, "history_read", nil)
+					readCtx, readSpan := observability.BeginBlockingPhase(ctx, observability.PhaseHistoryRead, observability.PhaseOwner{}, nil)
 					err := hold.block(readCtx)
 					readSpan.End(err)
 					if err != nil {
@@ -789,19 +701,19 @@ func runCI04RequiredChildCase(t *testing.T, name, wantPhase string) {
 	var holdEnabled atomic.Bool
 	holdEnabled.Store(true)
 
-	waitEnteredCh := make(chan ci04WaitEnteredEvent, 4)
+	waitEnteredCh := make(chan phaseOwnerAttrs, 4)
 	if name == "foreground_screen_with_basis" {
 		files.index.onScan = func(_, _ string) {
 			if holdEnabled.Load() {
 				_ = hold.block(t.Context())
 			}
 		}
-		files.index.onWaitEntered = func(rootID, callID, waitMode, joinedJobID string, owner credentialJobOwner) {
+		logs.onPhase(observability.PhaseCredentialWait, observability.PhaseStateEntered, func(rec map[string]any) {
 			select {
-			case waitEnteredCh <- ci04WaitEnteredEvent{rootID: rootID, callID: callID, waitMode: waitMode, joinedJobID: joinedJobID, owner: owner}:
+			case waitEnteredCh <- ownerFromPhaseRecord(rec):
 			default:
 			}
-		}
+		})
 		files.startCredentialIndex()
 		defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
 		defer hold.releaseOnce()
@@ -820,10 +732,10 @@ func runCI04RequiredChildCase(t *testing.T, name, wantPhase string) {
 	defer polSvc.Close()
 
 	deps := buildCI04RequiredChildDeps(name, polSvc, coordSvc, hold, &holdEnabled)
-	fakeClock := newCI04FakeClock(time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC))
-	deps.Model.PrepClock = fakeClock.PhaseClock()
-	stalledCh := make(chan observability.PrepStallSnapshot, 2)
-	runCtx := observability.WithPrepStallObserver(t.Context(), func(snap observability.PrepStallSnapshot) { stalledCh <- snap })
+	fakeClock := testutil.NewFakeClock(time.Date(2026, 12, 14, 13, 0, 0, 0, time.UTC))
+	deps.Model.PrepClock = phaseClock(fakeClock)
+	stalledCh := make(chan observability.PrepProgressState, 2)
+	runCtx := observability.WithPrepStateObserver(t.Context(), stalledStates(stalledCh))
 
 	turnDone := make(chan error, 1)
 	go func() {
@@ -837,56 +749,43 @@ func runCI04RequiredChildCase(t *testing.T, name, wantPhase string) {
 	}()
 
 	testutil.AwaitClosed(t, "required child hold entered: "+name, hold.entered)
-	var credWaitEv ci04WaitEnteredEvent
+	var credWaitEv phaseOwnerAttrs
 	if name == "foreground_screen_with_basis" {
-		select {
-		case credWaitEv = <-waitEnteredCh:
-		case <-time.After(5 * time.Second):
-			t.Fatal("foreground coordinator did not enter credential_wait via causal barrier")
-		}
-		if credWaitEv.joinedJobID == "" || credWaitEv.owner.jobSeq == 0 || credWaitEv.callID == "" {
+		credWaitEv = testutil.Receive(t, "foreground coordinator entered credential_wait", waitEnteredCh)
+		if credWaitEv.joinedJobID == "" || credWaitEv.ownerJobSeq == 0 || credWaitEv.callID == "" {
 			t.Fatalf("credential_wait causal barrier missing identity/job metadata: %+v", credWaitEv)
 		}
 	}
-	fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
+	fakeClock.AwaitTimers(t, observability.PrepStallThreshold, 1)
 	if got := coordCount.Load(); got != 0 {
 		t.Fatalf("required child %s dispatched %d writes before release, want 0", name, got)
 	}
 
-	fakeClock.advance(5 * time.Second)
+	fakeClock.Advance(5 * time.Second)
 	if got := coordCount.Load(); got != 0 {
 		t.Fatalf("required child %s dispatched at 5s", name)
 	}
 
-	fakeClock.advance(25 * time.Second)
-	var snap observability.PrepStallSnapshot
-	select {
-	case snap = <-stalledCh:
-	case <-time.After(3 * time.Second):
-		t.Fatalf("required child %s did not surface stalled phase at 30s (logs=%d)", name, len(logs.records(t)))
-	}
-	if snap.Phase != wantPhase || snap.Cancel == nil {
-		t.Fatalf("required child %s stalled snapshot = %+v, want phase %q", name, snap, wantPhase)
+	fakeClock.Advance(25 * time.Second)
+	state := testutil.Receive(t, "required child "+name+" stalled at 30s", stalledCh)
+	if state.Phase.String() != wantPhase {
+		t.Fatalf("required child %s stalled state = %+v, want phase %q", name, state, wantPhase)
 	}
 	if name == "foreground_screen_with_basis" {
-		if snap.JoinedJobID != credWaitEv.joinedJobID || snap.OwnerJobSeq != credWaitEv.owner.jobSeq || snap.OwnerCallID != credWaitEv.owner.callID || snap.OwnerRole != credWaitEv.owner.role {
-			t.Fatalf("credential_wait stalled snapshot = %+v, want joined=%q owner=%+v", snap, credWaitEv.joinedJobID, credWaitEv.owner)
+		stalled := ownerFromPhaseRecord(logs.awaitPhase(t, "credential_wait stalled record", observability.PhaseCredentialWait, observability.PhaseStateStalled, nil))
+		if stalled.joinedJobID != credWaitEv.joinedJobID || stalled.ownerJobSeq != credWaitEv.ownerJobSeq || stalled.ownerCallID != credWaitEv.ownerCallID || stalled.ownerRole != credWaitEv.ownerRole {
+			t.Fatalf("credential_wait stalled owner = %+v, want %+v", stalled, credWaitEv)
 		}
 	}
 	if got := coordCount.Load(); got != 0 {
 		t.Fatalf("required child %s dispatched at 30s", name)
 	}
 
-	fakeClock.advance(60 * time.Second)
-	var firstErr error
-	select {
-	case firstErr = <-turnDone:
-	case <-time.After(3 * time.Second):
-		t.Fatalf("required child %s did not cancel at 90s", name)
-	}
+	fakeClock.Advance(60 * time.Second)
+	firstErr := testutil.Receive(t, "required child "+name+" canceled at 90s", turnDone)
 	stalledErr, ok := observability.AsLocalPreparationStalled(firstErr)
-	if !ok || !stalledErr.Retryable() || strings.Contains(strings.ToLower(firstErr.Error()), "anthropic") {
-		t.Fatalf("required child %s err = %v, want retryable LocalPreparationStalledError without provider label", name, firstErr)
+	if !ok || stalledErr.Phase.String() != wantPhase || strings.Contains(strings.ToLower(firstErr.Error()), "anthropic") {
+		t.Fatalf("required child %s err = %v, want LocalPreparationStalledError in %s without provider label", name, firstErr, wantPhase)
 	}
 	if got := coordCount.Load(); got != 0 {
 		t.Fatalf("required child %s called provider after cancellation: %d writes", name, got)
@@ -1007,7 +906,7 @@ func TestCI04A10WarmReuseAndLeakageRejection(t *testing.T) {
 	}
 }
 
-func TestCI04A9SnapshotCancelPreventsDispatchOnDelayedSuccessAndIgnoresStaleCallback(t *testing.T) {
+func TestCI04A9StallDeadlinePreventsDispatchOnDelayedSuccess(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
@@ -1037,7 +936,7 @@ func TestCI04A9SnapshotCancelPreventsDispatchOnDelayedSuccessAndIgnoresStaleCall
 			},
 			BuildMessages: func(ctx context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				if returnNilOnCancel.Load() {
-					// Simulate a dependency that ignores ctx.Done and returns nil after Snapshot.Cancel.
+					// Simulate a dependency that ignores ctx.Done and returns nil after the stall deadline.
 					_ = hold.block(context.Background())
 				}
 				return h, nil
@@ -1057,18 +956,16 @@ func TestCI04A9SnapshotCancelPreventsDispatchOnDelayedSuccessAndIgnoresStaleCall
 		},
 	}
 
-	fakeClock := newCI04FakeClock(time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC))
-	deps.Model.PrepClock = fakeClock.PhaseClock()
-	stalledCh := make(chan observability.PrepStallSnapshot, 2)
-	runCtx := observability.WithPrepStallObserver(t.Context(), func(snap observability.PrepStallSnapshot) {
-		stalledCh <- snap
-	})
+	fakeClock := testutil.NewFakeClock(time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC))
+	deps.Model.PrepClock = phaseClock(fakeClock)
+	stalledCh := make(chan observability.PrepProgressState, 2)
+	runCtx := observability.WithPrepStateObserver(t.Context(), stalledStates(stalledCh))
 
 	turnDone := make(chan error, 1)
 	go func() {
 		_, err := promptloop.NewPromptLoop(deps).Run(runCtx, promptloop.PromptRunInput{
-			SessionID: sess.ID, Session: sess, TurnID: "turn-snap-cancel", AttemptID: "att-1",
-			History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Cancel via snapshot"}},
+			SessionID: sess.ID, Session: sess, TurnID: "turn-stall-deadline", AttemptID: "att-1",
+			History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Cancel at the stall deadline"}},
 			ProfileID: "explore_readonly",
 			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
 		})
@@ -1076,42 +973,31 @@ func TestCI04A9SnapshotCancelPreventsDispatchOnDelayedSuccessAndIgnoresStaleCall
 	}()
 
 	testutil.AwaitClosed(t, "delayed_success hold entered", hold.entered)
-	fakeClock.advance(30 * time.Second)
-	var snap observability.PrepStallSnapshot
-	select {
-	case snap = <-stalledCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("expected stalled snapshot at 30s")
-	}
+	fakeClock.AwaitTimers(t, observability.PrepStallThreshold, 1)
+	fakeClock.Advance(30 * time.Second)
+	testutil.Receive(t, "stalled at 30s", stalledCh)
 
-	// Cancel via Snapshot.Cancel, then let BuildMessages return nil (delayed success).
-	snap.Cancel()
+	// The monitor cancels at its deadline; BuildMessages then returns nil
+	// (delayed success) and the turn must still not dispatch.
+	fakeClock.Advance(60 * time.Second)
 	hold.releaseOnce()
-
-	var err error
-	select {
-	case err = <-turnDone:
-	case <-time.After(3 * time.Second):
-		t.Fatal("turn did not return after Snapshot.Cancel")
-	}
-	if err == nil {
-		t.Fatal("delayed success after Snapshot.Cancel unexpectedly succeeded")
+	err := testutil.Receive(t, "turn returned after the stall deadline", turnDone)
+	if _, ok := observability.AsLocalPreparationStalled(err); !ok {
+		t.Fatalf("delayed success after the stall deadline = %v, want LocalPreparationStalledError", err)
 	}
 	if got := coordCount.Load(); got != 0 {
-		t.Fatalf("delayed success after Snapshot.Cancel produced %d provider writes, want 0", got)
+		t.Fatalf("delayed success after the stall deadline produced %d provider writes, want 0", got)
 	}
 
-	// Stale Snapshot.Cancel invoked after completion must be a harmless no-op on subsequent turn.
 	returnNilOnCancel.Store(false)
 	deps.Model.PrepClock = observability.PhaseClock{}
-	snap.Cancel()
 	_, retryErr := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
-		SessionID: sess.ID, Session: sess, TurnID: "turn-snap-cancel", AttemptID: "att-2",
+		SessionID: sess.ID, Session: sess, TurnID: "turn-stall-deadline", AttemptID: "att-2",
 		History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "Clean retry"}},
 		ProfileID: "explore_readonly",
 		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
 	})
-	testutil.FailErr(t, "clean retry after stale cancel", retryErr)
+	testutil.FailErr(t, "clean retry after the stall deadline", retryErr)
 	if got := coordCount.Load(); got != 1 {
 		t.Fatalf("clean retry provider writes = %d, want 1", got)
 	}
@@ -1131,50 +1017,77 @@ func setupCI04JoinedProgressBatches(t *testing.T, root string) {
 
 func awaitCI04StalledClearedOnCredentialWait(t *testing.T, pub *events.Publisher, sessionID string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for {
+	testutil.WaitFor(t, "real scan batch cleared the stalled flag on the active lease", func() bool {
 		snap := pub.SessionActivities(sessionID)
-		if len(snap) == 1 && !snap[0].Stalled && snap[0].LocalPhase == api.ActivityLocalPhaseCredentialWait {
+		return len(snap) == 1 && !snap[0].Stalled && snap[0].LocalPhase == api.ActivityLocalPhaseCredentialWait
+	})
+}
+
+// ci04JoinedScan pauses a background credential scan after each reported
+// work unit: the joined job's progress waiter marks a report, and the scan
+// waits at its next directory read until the test steps it.
+type ci04JoinedScan struct {
+	logs     *ci01LogCapture
+	entered  chan phaseOwnerAttrs
+	work     chan int64
+	stepGate chan struct{}
+	cleanup  chan struct{}
+	reported atomic.Bool
+}
+
+func (j *ci04JoinedScan) RecordCumulativeWork(_ string, total int64) bool {
+	select {
+	case <-j.cleanup:
+		return true
+	case j.work <- total:
+	}
+	j.reported.Store(true)
+	return true
+}
+
+func (j *ci04JoinedScan) install(t *testing.T, files *credentialFiles) {
+	t.Helper()
+	j.logs.onPhase(observability.PhaseCredentialWait, observability.PhaseStateEntered, func(rec map[string]any) {
+		select {
+		case j.entered <- ownerFromPhaseRecord(rec):
+		default:
+		}
+	})
+	walkFSHooks{readDir: func(string) {
+		if !j.reported.Swap(false) {
 			return
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("real scan batch did not clear stalled flag on active lease: %+v", snap)
+		select {
+		case <-j.stepGate:
+		case <-j.cleanup:
+		case <-t.Context().Done():
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	}}.install(files.index)
 }
 
 func assertCI04JoinedWaitAndUnrelatedStall(
 	t *testing.T,
 	files *credentialFiles,
-	waitEnteredCh <-chan ci04WaitEnteredEvent,
-	fakeClock *ci04FakeClock,
-	stalledCh <-chan observability.PrepStallSnapshot,
-) (ci04WaitEnteredEvent, *credentialRoot) {
+	scan *ci04JoinedScan,
+	fakeClock *testutil.FakeClock,
+	stalledCh <-chan observability.PrepProgressState,
+) (phaseOwnerAttrs, *credentialRoot, func()) {
 	t.Helper()
-	var waitEv ci04WaitEnteredEvent
-	select {
-	case waitEv = <-waitEnteredCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("foreground coordinator did not join background credential_wait via causal barrier")
-	}
-	if waitEv.waitMode != "waiter" || waitEv.owner.role != string(observability.CallRoleBackground) || waitEv.joinedJobID == "" || waitEv.owner.jobSeq == 0 {
+	waitEv := testutil.Receive(t, "foreground coordinator joined the background credential_wait", scan.entered)
+	if waitEv.waitMode != "waiter" || waitEv.ownerRole != string(observability.CallRoleBackground) || waitEv.joinedJobID == "" || waitEv.ownerJobSeq == 0 {
 		t.Fatalf("unexpected background join metadata: %+v", waitEv)
 	}
-	fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
+	fakeClock.AwaitTimers(t, observability.PrepStallThreshold, 1)
 	rootEntry := findCI04CredentialRoot(t, files, waitEv.rootID)
-	rootEntry.notifyWorkUnit(waitEv.owner.jobSeq+99, 1)
-	fakeClock.advance(30 * time.Second)
-	var firstSnap observability.PrepStallSnapshot
-	select {
-	case firstSnap = <-stalledCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("expected stalled snapshot at 30s despite unrelated jobSeq progress")
+	detach := rootEntry.addProgressWaiter(waitEv.joinedJobID, scan)
+	rootEntry.notifyWorkUnit(waitEv.ownerJobSeq+99, 1)
+	fakeClock.Advance(30 * time.Second)
+	state := testutil.Receive(t, "stalled at 30s despite unrelated job progress", stalledCh)
+	stalled := ownerFromPhaseRecord(scan.logs.awaitPhaseCount(t, "first credential_wait stall record", observability.PhaseCredentialWait, observability.PhaseStateStalled, 1))
+	if state.Phase != observability.PhaseCredentialWait || stalled.joinedJobID != waitEv.joinedJobID || stalled.ownerJobSeq != waitEv.ownerJobSeq || stalled.ownerRole != string(observability.CallRoleBackground) {
+		t.Fatalf("stalled state = %+v owner %+v, want credential_wait owned by %+v", state, stalled, waitEv)
 	}
-	if firstSnap.Phase != "credential_wait" || firstSnap.JoinedJobID != waitEv.joinedJobID || firstSnap.OwnerJobSeq != waitEv.owner.jobSeq || firstSnap.OwnerRole != string(observability.CallRoleBackground) || firstSnap.Cancel == nil {
-		t.Fatalf("stalled snapshot = %+v, want credential_wait joined=%q owner=%+v", firstSnap, waitEv.joinedJobID, waitEv.owner)
-	}
-	return waitEv, rootEntry
+	return waitEv, rootEntry, detach
 }
 
 func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
@@ -1187,49 +1100,29 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 	bgHold := newCI04Hold("bg_credential_scan")
 	var holdEnabled atomic.Bool
 	holdEnabled.Store(true)
-	type workUnitEvent struct {
-		joinedJobID string
-		cumulative  uint64
+	scan := &ci04JoinedScan{
+		logs:     captureRedactedLogs(t),
+		entered:  make(chan phaseOwnerAttrs, 4),
+		work:     make(chan int64, 32),
+		stepGate: make(chan struct{}),
+		cleanup:  make(chan struct{}),
 	}
-	workCh := make(chan workUnitEvent, 32)
-	stepGate := make(chan struct{})
-	cleanupCh := make(chan struct{})
 	var closeStepGateOnce sync.Once
 	releaseAllWork := func() {
 		closeStepGateOnce.Do(func() {
 			holdEnabled.Store(false)
 			bgHold.releaseOnce()
-			close(cleanupCh)
-			close(stepGate)
+			close(scan.cleanup)
+			close(scan.stepGate)
 		})
 	}
-	waitEnteredCh := make(chan ci04WaitEnteredEvent, 4)
 
 	files.index.onScan = func(_, _ string) {
 		if holdEnabled.Load() {
 			_ = bgHold.block(t.Context())
 		}
 	}
-	files.index.onWorkUnit = func(_, _, joinedJobID string, cumulative uint64) {
-		select {
-		case <-cleanupCh:
-			return
-		case <-t.Context().Done():
-			return
-		case workCh <- workUnitEvent{joinedJobID: joinedJobID, cumulative: cumulative}:
-		}
-		select {
-		case <-stepGate:
-		case <-cleanupCh:
-		case <-t.Context().Done():
-		}
-	}
-	files.index.onWaitEntered = func(rootID, callID, waitMode, joinedJobID string, owner credentialJobOwner) {
-		select {
-		case waitEnteredCh <- ci04WaitEnteredEvent{rootID: rootID, callID: callID, waitMode: waitMode, joinedJobID: joinedJobID, owner: owner}:
-		default:
-		}
-	}
+	scan.install(t, files)
 	files.startCredentialIndex()
 	t.Cleanup(func() {
 		// Release both scan and batch holds before bounded index shutdown so
@@ -1251,10 +1144,10 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 	pub := &events.Publisher{}
 	deps := buildCI04RequiredChildDeps("bg_join", polSvc, coordSvc, bgHold, &holdEnabled)
 	deps.Projection.Events = pub
-	fakeClock := newCI04FakeClock(time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC))
-	deps.Model.PrepClock = fakeClock.PhaseClock()
-	stalledCh := make(chan observability.PrepStallSnapshot, 4)
-	runCtx := observability.WithPrepStallObserver(t.Context(), func(snap observability.PrepStallSnapshot) { stalledCh <- snap })
+	fakeClock := testutil.NewFakeClock(time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC))
+	deps.Model.PrepClock = phaseClock(fakeClock)
+	stalledCh := make(chan observability.PrepProgressState, 4)
+	runCtx := observability.WithPrepStateObserver(t.Context(), stalledStates(stalledCh))
 
 	turnDone := make(chan error, 1)
 	go func() {
@@ -1267,31 +1160,25 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		turnDone <- err
 	}()
 
-	waitEv, rootEntry := assertCI04JoinedWaitAndUnrelatedStall(t, files, waitEnteredCh, fakeClock, stalledCh)
+	waitEv, rootEntry, detach := assertCI04JoinedWaitAndUnrelatedStall(t, files, scan, fakeClock, stalledCh)
 
-	// Release initial scan hold so the real background scanner processes
-	// successive nonempty directory batches and fires production reportWorkUnit
-	// calls naturally (zero manual counter mutation!).
+	// Release the initial scan hold so the real background scanner processes
+	// successive nonempty directory batches and reports production work units.
 	holdEnabled.Store(false)
 	bgHold.releaseOnce()
 
-	var lastCumulative uint64
+	var lastCumulative int64
 	for step := 0; step < 6; step++ {
-		var ev workUnitEvent
-		select {
-		case ev = <-workCh:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("timed out waiting for real production work unit batch %d", step+1)
+		cumulative := testutil.Receive(t, fmt.Sprintf("real production work unit batch %d", step+1), scan.work)
+		if cumulative <= lastCumulative {
+			t.Fatalf("work unit at step %d did not advance: %d (prev=%d)", step+1, cumulative, lastCumulative)
 		}
-		if ev.joinedJobID != waitEv.joinedJobID || ev.cumulative <= lastCumulative {
-			t.Fatalf("unexpected real work unit at step %d: %+v (prev=%d wantJob=%q)", step+1, ev, lastCumulative, waitEv.joinedJobID)
-		}
-		lastCumulative = ev.cumulative
+		lastCumulative = cumulative
 		if step == 0 {
 			awaitCI04StalledClearedOnCredentialWait(t, pub, sess.ID)
 		}
-		fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
-		fakeClock.advance(20 * time.Second)
+		fakeClock.AwaitTimers(t, observability.PrepStallThreshold, 1)
+		fakeClock.Advance(20 * time.Second)
 		select {
 		case err := <-turnDone:
 			t.Fatalf("progressing joined scan canceled prematurely at real batch %d: %v", step+1, err)
@@ -1299,10 +1186,8 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		}
 		if step < 5 {
 			select {
-			case stepGate <- struct{}{}:
-			case <-cleanupCh:
-			case <-time.After(5 * time.Second):
-				t.Fatalf("timed out releasing stepGate after real batch %d", step+1)
+			case scan.stepGate <- struct{}{}:
+			case <-scan.cleanup:
 			}
 		}
 	}
@@ -1310,16 +1195,25 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		t.Fatalf("dispatched %d provider writes while credential scan still held, want 0", got)
 	}
 
-	assertCI04DuplicateStallCancelAndRetry(t, rootEntry, waitEv, lastCumulative, fakeClock, stalledCh, turnDone, coordCount, releaseAllWork, deps, sess)
+	assertCI04DuplicateStallCancelAndRetry(t, rootEntry, waitEv, lastCumulative, ci04StallDeadline{
+		clock: fakeClock, stalled: stalledCh, logs: scan.logs, detach: detach,
+	}, turnDone, coordCount, releaseAllWork, deps, sess)
+}
+
+// ci04StallDeadline drives a joined wait to its stall deadline.
+type ci04StallDeadline struct {
+	clock   *testutil.FakeClock
+	stalled <-chan observability.PrepProgressState
+	logs    *ci01LogCapture
+	detach  func()
 }
 
 func assertCI04DuplicateStallCancelAndRetry(
 	t *testing.T,
 	rootEntry *credentialRoot,
-	waitEv ci04WaitEnteredEvent,
-	lastCumulative uint64,
-	fakeClock *ci04FakeClock,
-	stalledCh <-chan observability.PrepStallSnapshot,
+	waitEv phaseOwnerAttrs,
+	lastCumulative int64,
+	deadline ci04StallDeadline,
 	turnDone <-chan error,
 	coordCount *atomic.Int64,
 	releaseAllWork func(),
@@ -1327,36 +1221,28 @@ func assertCI04DuplicateStallCancelAndRetry(
 	sess *api.Session,
 ) {
 	t.Helper()
-	// Real work is now paused on stepGate. Duplicate cumulative progress (same count)
-	// must NOT reset the deadline: advancing 10s more (30s since last real batch)
-	// must surface a fresh stall!
-	dupCount := int64(lastCumulative)
-	rootEntry.notifyWorkUnit(waitEv.owner.jobSeq, dupCount)
-	fakeClock.advance(10 * time.Second)
-	var secondSnap observability.PrepStallSnapshot
-	select {
-	case secondSnap = <-stalledCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("expected stalled snapshot after real work stopped and duplicate report did not reset clock")
-	}
-	if secondSnap.Phase != "credential_wait" || secondSnap.JoinedJobID != waitEv.joinedJobID || secondSnap.Cancel == nil {
-		t.Fatalf("second stalled snapshot = %+v", secondSnap)
+	// Real work is now paused at the step gate. Duplicate cumulative progress
+	// (same count) must not reset the deadline: 10s more (30s since the last
+	// real batch) must surface a fresh stall.
+	rootEntry.notifyWorkUnit(waitEv.ownerJobSeq, lastCumulative)
+	deadline.clock.Advance(10 * time.Second)
+	state := testutil.Receive(t, "stalled after real work stopped and a duplicate report", deadline.stalled)
+	stalled := ownerFromPhaseRecord(deadline.logs.awaitPhaseCount(t, "second credential_wait stall record", observability.PhaseCredentialWait, observability.PhaseStateStalled, 2))
+	if state.Phase != observability.PhaseCredentialWait || stalled.joinedJobID != waitEv.joinedJobID {
+		t.Fatalf("second stalled state = %+v owner %+v", state, stalled)
 	}
 
-	// Cancel the foreground waiter cleanly, verify detach and zero provider writes.
-	secondSnap.Cancel()
-	var cancelErr error
-	select {
-	case cancelErr = <-turnDone:
-	case <-time.After(3 * time.Second):
-		t.Fatal("turn did not return after Cancel on joined credential_wait")
-	}
-	if cancelErr == nil {
-		t.Fatal("expected error after Cancel on joined credential_wait")
+	// The monitor cancels the joined wait at its deadline; the waiter detaches
+	// and nothing is dispatched.
+	deadline.clock.Advance(60 * time.Second)
+	cancelErr := testutil.Receive(t, "turn returned at the joined credential_wait deadline", turnDone)
+	if _, ok := observability.AsLocalPreparationStalled(cancelErr); !ok {
+		t.Fatalf("joined credential_wait deadline err = %v, want LocalPreparationStalledError", cancelErr)
 	}
 	if got := coordCount.Load(); got != 0 {
 		t.Fatalf("provider writes after cancel = %d, want 0", got)
 	}
+	deadline.detach()
 	rootEntry.waiters.mu.Lock()
 	remainingWaiters := len(rootEntry.waiters.entries)
 	rootEntry.waiters.mu.Unlock()

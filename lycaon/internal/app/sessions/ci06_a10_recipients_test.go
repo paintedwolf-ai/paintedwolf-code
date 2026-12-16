@@ -592,11 +592,11 @@ func TestCI06A10RetryFallbackWorkerTitleAndTerminalConsumers(t *testing.T) {
 	var stepMu sync.Mutex
 	var stepRecords []credentialStepRecord
 	files.index.onScan = func(_, _ string) { scanCalls.Add(1) }
-	files.index.onStep = func(rec credentialStepRecord) {
+	recordSteps(files.index).onRecord(func(rec credentialStepRecord) {
 		stepMu.Lock()
 		stepRecords = append(stepRecords, rec)
 		stepMu.Unlock()
-	}
+	})
 	files.startCredentialIndex()
 	t.Cleanup(func() {
 		testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background()))
