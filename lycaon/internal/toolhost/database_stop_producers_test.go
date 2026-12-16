@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -39,12 +40,10 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 		testutil.FailErr(t, "settle", err)
 		var out command.ProgramOutcome
 		testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &out))
-		if out.Refusal == nil || out.Refusal.Feedback == "" || out.Refusal.DeliveryFailure != nil || len(*observations) != 1 {
-			t.Fatalf("%s: outcome=%+v rejection=%+v observations=%v", script, out, out.Refusal, *observations)
+		if out.Refusal == nil || out.Refusal.Feedback == "" || out.Refusal.DeliveryFailure != nil {
+			t.Fatalf("%s: outcome=%+v rejection=%+v", script, out, out.Refusal)
 		}
-		if steps := (*observations)[0]; steps.Err != nil || len(steps.Calls) != 0 {
-			t.Fatalf("%s: recovery offered after effects or a changed binding: %+v", script, steps)
-		}
+		requireNoRecoveryStep(t, out.Refusal.Code, *observations)
 		return out
 	}
 
@@ -60,5 +59,20 @@ func TestDatabaseStopsFromRealProducers(t *testing.T) {
 	stale := stop(`sqlite3 "$db/root.db" 'SELECT 1'`)
 	if stale.Refusal.Code != DatabaseStateUnverifiedCode || stale.CompletedEffects != 0 || stale.Refusal.Details["database_stale"] != true {
 		t.Fatalf("changed binding %+v details=%v", stale, stale.Refusal.Details)
+	}
+}
+
+// requireNoRecoveryStep checks the next steps the delivered stop resolved. The
+// stopped code always resolves its declared steps; the unverified code
+// declares none, so it resolves at most once. Neither may offer a call.
+func requireNoRecoveryStep(t *testing.T, code string, observations []oar.ResolvedSteps) {
+	t.Helper()
+	if len(observations) > 1 || code == DatabaseStoppedCode && len(observations) != 1 {
+		t.Fatalf("%s: resolved next steps %v", code, observations)
+	}
+	for _, steps := range observations {
+		if steps.Err != nil || len(steps.Calls) != 0 {
+			t.Fatalf("%s: recovery offered after effects or unverified state: %+v", code, steps)
+		}
 	}
 }

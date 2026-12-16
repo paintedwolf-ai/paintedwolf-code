@@ -97,8 +97,8 @@ func TestDatabaseUncertainPublicationFromRealProducer(t *testing.T) {
 
 	var out command.ProgramOutcome
 	testutil.FailErr(t, "decode", json.Unmarshal([]byte(raw), &out))
-	if out.Refusal == nil || out.Refusal.Feedback == "" || out.Refusal.DeliveryFailure != nil || len(*observations) != 1 {
-		t.Fatalf("outcome=%+v rejection=%+v observations=%v", out, out.Refusal, *observations)
+	if out.Refusal == nil || out.Refusal.Feedback == "" || out.Refusal.DeliveryFailure != nil {
+		t.Fatalf("outcome=%+v rejection=%+v", out, out.Refusal)
 	}
 	if out.Refusal.Code != DatabaseStateUnverifiedCode || out.Refusal.Details["database_uncertain"] != true || out.Refusal.Details["database_commits"] != float64(0) {
 		t.Fatalf("failed commit stop %s details=%v", out.Refusal.Code, out.Refusal.Details)
@@ -109,9 +109,7 @@ func TestDatabaseUncertainPublicationFromRealProducer(t *testing.T) {
 	if out.CompletedEffects != 0 || out.UncertainEffects != 1 {
 		t.Fatalf("failed commit effects completed=%d uncertain=%d", out.CompletedEffects, out.UncertainEffects)
 	}
-	if steps := (*observations)[0]; steps.Err != nil || len(steps.Calls) != 0 {
-		t.Fatalf("recovery offered after an unverified commit: %+v", steps)
-	}
+	requireNoRecoveryStep(t, out.Refusal.Code, *observations)
 	if after := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'SELECT COUNT(*), SUM(length(b)) FROM kept'`); after.Status != 0 || after.Stdout != "1|8388608\n" {
 		t.Fatalf("saved rows after the failed commit %+v", after)
 	}
