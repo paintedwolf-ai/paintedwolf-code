@@ -181,7 +181,7 @@ func projectSuggestions(manifest extpacks.SuggestionManifest, eff *extpacks.Effe
 		if _, ok := declined[id]; ok {
 			item.Status = wire.ExtensionSuggestionDeclined
 		}
-		if pack, ok := installed[id]; ok && pack.InstallationScope != "stock" {
+		if pack, ok := installed[id]; ok && pack.InstallationScope != wire.ExtensionInstallationScopeStock {
 			item.InstalledVersion = pack.Version
 			item.Contributes = suggestionContributes(eff, id, pack.Version)
 			if item.Status != wire.ExtensionSuggestionDeclined {

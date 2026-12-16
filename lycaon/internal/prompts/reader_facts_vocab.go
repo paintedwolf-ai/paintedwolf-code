@@ -13,50 +13,22 @@ import (
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/readerfactspec"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 const agentSkillMembershipPrefix = "agent_has_skill_"
 
-// ReaderFactScalarSpec describes one scalar reader fact declared in reader-facts.yaml.
-type ReaderFactScalarSpec struct {
-	Name   string `yaml:"name"`
-	Type   string `yaml:"type"`
-	States string `yaml:"states"`
-}
-
-// ReaderFactFamilySpec describes one reader-fact family declared in reader-facts.yaml.
-type ReaderFactFamilySpec struct {
-	Pattern string `yaml:"pattern"`
-	Prefix  string `yaml:"-"`
-	Nested  bool   `yaml:"-"`
-	Over    string `yaml:"over"`
-	Type    string `yaml:"type"`
-	States  string `yaml:"states"`
-}
-
-var stockSkillMembershipKeys = sync.OnceValue(func() map[string]string {
-	out := map[string]string{}
-	eff, err := extpacks.CatalogForConsumers()
-	if err != nil || eff == nil {
-		return out
-	}
-	for _, id := range eff.LoadedUnitIDs() {
-		name, ok := strings.CutPrefix(id, "skills/")
-		if !ok || name == "" {
-			continue
-		}
-		if u, ok := eff.Loaded[id]; ok && eff.StockAuthority(u.WinnerPackID) {
-			out[name] = agentSkillMembershipPrefix + strings.ReplaceAll(name, "-", "_")
+// hasCapabilityBindingPrefix reports a template binding name under a declared
+// capability binding prefix.
+func hasCapabilityBindingPrefix(name string) bool {
+	for _, prefix := range capabilityBindingPrefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
 		}
 	}
-	return out
-})
-
-func agentSkillMembershipKey(name string) string {
-	name = strings.TrimSpace(name)
-	return stockSkillMembershipKeys()[name]
+	return false
 }
 
 // HasReservedReaderFactPrefix reports whether ref begins with a reserved reader-fact prefix.
@@ -105,18 +77,22 @@ func Vars(reader Reader, occurrence map[string]any) (map[string]any, error) {
 	if !slices.Contains(reader.Offered(), "skills_read") {
 		clearSkillRosterWithoutSkillsRead(out)
 	}
-	return withAgentSkillMembershipVars(out), nil
+	if err := publishAgentSkillMembershipVars(reader.bindings, reader.role, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ReaderFactVocabulary holds the expanded family sets for a catalog.
 type ReaderFactVocabulary struct {
-	Scalars       map[string]ReaderFactScalarSpec
-	Families      []ReaderFactFamilySpec
-	Tools         map[string]bool
-	ReceiptTools  map[string]bool
-	EvidenceKinds map[string]bool
-	Skills        map[string]bool
-	SkillKeys     []string
+	Scalars        map[string]readerfactspec.Scalar
+	Families       []readerfactspec.Family
+	Tools          map[string]bool
+	ReceiptTools   map[string]bool
+	EvidenceKinds  map[string]bool
+	Skills         map[string]bool
+	SkillKeys      []string
+	StockSkillKeys map[string]string
 }
 
 var cachedNativeManifest = sync.OnceValues(nativemanifest.Load)
@@ -182,6 +158,7 @@ func buildReaderFactVocabularyUncached(eff *extpacks.EffectiveCatalog) (ReaderFa
 
 	skillSet := map[string]bool{}
 	skillKeySet := map[string]bool{}
+	stockSkillKeys := map[string]string{}
 	for _, id := range eff.LoadedUnitIDs() {
 		name, ok := strings.CutPrefix(id, "skills/")
 		if !ok || name == "" {
@@ -192,6 +169,7 @@ func buildReaderFactVocabularyUncached(eff *extpacks.EffectiveCatalog) (ReaderFa
 		skillSet[norm] = true
 		if u, ok := eff.Loaded[id]; ok && eff.StockAuthority(u.WinnerPackID) {
 			skillKeySet[norm] = true
+			stockSkillKeys[name] = norm
 		}
 	}
 
@@ -203,6 +181,7 @@ func buildReaderFactVocabularyUncached(eff *extpacks.EffectiveCatalog) (ReaderFa
 			skillSet[norm] = true
 			if !sk.UserProvided && eff.StockAuthority(sk.PackID) {
 				skillKeySet[norm] = true
+				stockSkillKeys[sk.Name] = norm
 			}
 		}
 	}
@@ -212,13 +191,14 @@ func buildReaderFactVocabularyUncached(eff *extpacks.EffectiveCatalog) (ReaderFa
 	}
 	sort.Strings(skillKeys)
 	return ReaderFactVocabulary{
-		Scalars:       DeclaredReaderFactScalars(),
-		Families:      ReaderFactFamilies(),
-		Tools:         tools,
-		ReceiptTools:  receiptTools,
-		EvidenceKinds: kinds,
-		Skills:        skillSet,
-		SkillKeys:     skillKeys,
+		Scalars:        DeclaredReaderFactScalars(),
+		Families:       ReaderFactFamilies(),
+		Tools:          tools,
+		ReceiptTools:   receiptTools,
+		EvidenceKinds:  kinds,
+		Skills:         skillSet,
+		SkillKeys:      skillKeys,
+		StockSkillKeys: stockSkillKeys,
 	}, nil
 }
 
@@ -241,30 +221,28 @@ func (v ReaderFactVocabulary) AllowsReference(ref string) bool {
 		if !matched || member == "" {
 			continue
 		}
-		switch fam.Over {
-		case "tools":
-			if fam.Prefix == "receipt_kind" {
-				if v.ReceiptTools[member] {
-					return true
-				}
-			} else if v.Tools[member] {
-				return true
-			}
-		case "evidence_kinds":
-			if v.EvidenceKinds[member] {
-				return true
-			}
-		case "skills":
-			if v.Skills[member] {
-				return true
-			}
-		case "command_programs":
-			if toolcontract.IsDeclaredCommandProgram(member) {
-				return true
-			}
+		if v.memberInDomain(fam, member) {
+			return true
 		}
 	}
 	return false
+}
+
+func (v ReaderFactVocabulary) memberInDomain(spec readerfactspec.Family, member string) bool {
+	switch spec.Over {
+	case "tools":
+		return v.Tools[member]
+	case "receipt_tools":
+		return v.ReceiptTools[member]
+	case "evidence_kinds":
+		return v.EvidenceKinds[member]
+	case "skills":
+		return v.Skills[member]
+	case "command_programs":
+		return toolcontract.IsDeclaredCommandProgram(member)
+	default:
+		return false
+	}
 }
 
 // CheckTemplateVocabulary validates reserved-prefix variable references and
@@ -285,12 +263,12 @@ func CheckTemplateVocabulary(eff *extpacks.EffectiveCatalog) ([]string, error) {
 }
 
 // DeclaredReaderFactScalars returns a copy of the declared reader-fact scalar specs from reader-facts.yaml.
-func DeclaredReaderFactScalars() map[string]ReaderFactScalarSpec {
+func DeclaredReaderFactScalars() map[string]readerfactspec.Scalar {
 	return maps.Clone(declaredReaderFactScalars)
 }
 
 // ReaderFactFamilies returns a copy of the declared reader-fact family specs from reader-facts.yaml.
-func ReaderFactFamilies() []ReaderFactFamilySpec {
+func ReaderFactFamilies() []readerfactspec.Family {
 	return slices.Clone(readerFactFamilies)
 }
 
@@ -339,7 +317,7 @@ func checkSetBindings(unitID, origin, source string, vocab ReaderFactVocabulary,
 	tainted := map[string]bool{}
 	taintedBool := map[string]bool{}
 	checkBinding := func(b pongoplain.Binding) error {
-		if IsDeclaredOrReservedReaderFact(b.Name) || strings.HasPrefix(b.Name, "can_") || strings.HasPrefix(b.Name, "has_") {
+		if IsDeclaredOrReservedReaderFact(b.Name) || hasCapabilityBindingPrefix(b.Name) {
 			return report(fmt.Sprintf("capability binding %q is forbidden", b.Name))
 		}
 		refsReaderFact := false
@@ -562,26 +540,15 @@ func checkTemplateVocabularyUncached(eff *extpacks.EffectiveCatalog) ([]string, 
 		if !ok {
 			continue
 		}
+		if !extpacks.IsReaderTemplateUnit(id) {
+			continue
+		}
+		if path, ok := eff.UnitPath(id); ok && !strings.HasSuffix(path.String(), ".md") {
+			continue
+		}
 		stock := eff.StockAuthority(u.WinnerPackID)
-		switch {
-		case strings.HasPrefix(id, "agents/prompts/"),
-			strings.HasPrefix(id, "shared/partials/"),
-			strings.HasPrefix(id, "shared/archetypes/"):
-			if err := checkSource(id, u.WinnerPackID, string(u.Content), stock); err != nil {
-				return nil, err
-			}
-		case strings.HasPrefix(id, "shared/units/"):
-			body := promptunit.Body(u.Content)
-			if err := checkSource(id, u.WinnerPackID, string(body), stock); err != nil {
-				return nil, err
-			}
-		case strings.HasPrefix(id, "guidance/") && !strings.HasPrefix(id, "guidance/gate-feedback/"):
-			if path, ok := eff.UnitPath(id); ok && !strings.HasSuffix(path.String(), ".md") {
-				continue
-			}
-			if err := checkSource(id, u.WinnerPackID, string(u.Content), stock); err != nil {
-				return nil, err
-			}
+		if err := checkSource(id, u.WinnerPackID, string(promptunit.Body(u.Content)), stock); err != nil {
+			return nil, err
 		}
 	}
 

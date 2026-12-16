@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -25,7 +26,7 @@ func Offer(definitions ...toolcontract.OperationDefinition) OfferedOperations {
 func (offered OfferedOperations) Validate(definition toolcontract.OperationDefinition, invocation toolcontract.OperationInvocation) error {
 	facts := definition.ReadOnlyFacts()
 	if definition.Digest() == "" || offered.digests[facts.Identity] != definition.Digest() {
-		return &AdmissionError{Code: "TOOL_NOT_OFFERED", Operation: facts.Identity}
+		return &AdmissionError{Code: policycode.ToolNotOffered.String(), Operation: facts.Identity}
 	}
 	if err := invocation.Validate(); err != nil {
 		return err

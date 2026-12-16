@@ -152,7 +152,7 @@ func (s *Grants) HandleCreateApprovalGrant(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	personactions.Note(r.Context(), "grant_id", persisted.ID)
-	projectview.PublishSettings(s.Events, s.Projects, r.Context(), "approvals", string(llm.SettingsScopeGlobal), "", "updated")
+	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaApprovals, string(llm.SettingsScopeGlobal), "", "updated")
 	mapped := approvals.ApprovalGrants([]hitl.ApprovalGrant{persisted.ToDomain()})
 	if len(mapped) == 0 {
 		s.responses.Fail(w, wire.ApiErrorCodeInternalError, "approval grant mapping failed")
@@ -221,7 +221,7 @@ func (s *Grants) createHostGrant(w http.ResponseWriter, r *http.Request, req wir
 		return
 	}
 	personactions.Note(r.Context(), "grant_id", persisted.ID)
-	projectview.PublishSettings(s.Events, s.Projects, r.Context(), "approvals", string(llm.SettingsScopeGlobal), "", "updated")
+	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaApprovals, string(llm.SettingsScopeGlobal), "", "updated")
 	mapped := approvals.ApprovalGrants([]hitl.ApprovalGrant{persisted.ToDomain()})
 	if len(mapped) == 0 {
 		s.responses.Fail(w, wire.ApiErrorCodeInternalError, "approval grant mapping failed")

@@ -6,8 +6,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // omissionSignalPrefix starts the HostSignalID of a request's history omission
@@ -76,20 +78,20 @@ func omissionNotice(ctx context.Context, recallAvailable func(context.Context, *
 
 func omissionNoticeForRecall(ctx context.Context, recall bool, id string, from, through int64) (*api.Message, error) {
 	text, err := guidance.RenderGuidanceWithReach(ctx, recallReach(ctx, recall), guidance.CompactionContinuationRecordRef, map[string]any{
-		"level": "references", "through_ord": through, "omitted_from_ord": from, "omitted_through_ord": through,
+		"level": messageview.ContinuationLevelReferences, "through_ord": through, "omitted_from_ord": from, "omitted_through_ord": through,
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &api.Message{
-		ID: id, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
+		ID: id, RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage}, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 		HostSignalID: formatOmissionSignal(from, through), ContextPinned: true, Content: text,
 	}, nil
 }
 
 func omissionFallbackNoticeForRecall(ctx context.Context, recall bool, id string, coveredThroughOrd int64) (*api.Message, error) {
-	vars := map[string]any{"level": "references"}
+	vars := map[string]any{"level": messageview.ContinuationLevelReferences}
 	if coveredThroughOrd > 0 {
 		vars["through_ord"] = coveredThroughOrd
 	}
@@ -98,7 +100,7 @@ func omissionFallbackNoticeForRecall(ctx context.Context, recall bool, id string
 		return nil, err
 	}
 	return &api.Message{
-		ID: id, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
+		ID: id, RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage}, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 		ContextPinned: true, Content: text,
 	}, nil

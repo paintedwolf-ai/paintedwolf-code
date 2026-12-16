@@ -2,12 +2,13 @@ import type { EventEnvelope, SourceView } from "./types.ts";
 import { isPerfCaptureEnabled } from "../chat/stream/den-main-thread-perf.ts";
 import { postDenPerfEvents } from "../chat/stream/den-perf-capture.ts";
 import { denScrollDebugLog, isStreamScrollDebugEnabled } from "../chat/stream/den-scroll-debug.ts";
+import { EVENT_TOPIC } from "./vocab.generated.ts";
 
 const timings = new WeakMap<EventEnvelope, { received: number; applying?: number }>();
 
 /** Local queue time is monotonic; published age includes host/browser clock skew. */
 export function traceSourceViewDelivery(envelope: EventEnvelope, phase: "received" | "applying" | "applied"): void {
-  if (envelope.topic !== "source_view" || !isPerfCaptureEnabled()) return;
+  if (envelope.topic !== EVENT_TOPIC.SOURCE_VIEW || !isPerfCaptureEnabled()) return;
   const now = performance.now();
   if (phase === "received") timings.set(envelope, { received: now });
   const timing = timings.get(envelope);

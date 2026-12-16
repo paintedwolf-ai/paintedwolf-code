@@ -8,13 +8,14 @@ import (
 
 // BoardHost returns stable sidecar host facts for pack board orientation.
 func BoardHost(execTarget api.ExecutionTarget) *api.BoardHostSlice {
-	if execTarget == "" {
-		execTarget = api.ExecutionTargetLocal
+	target, err := api.ResolveExecutionTarget(execTarget)
+	if err != nil {
+		return nil
 	}
 	return &api.BoardHostSlice{
 		OS:              runtime.GOOS,
 		Arch:            runtime.GOARCH,
-		ExecutionTarget: execTarget,
+		ExecutionTarget: target,
 		Shell:           true,
 	}
 }

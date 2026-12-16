@@ -137,8 +137,9 @@ func (p *GuardPipeline) Evaluate(ctx context.Context, stage Stage, gc *GuardCont
 	p.registerFactProviders(gc)
 	p.observeActivity(gc)
 	gc.DeriveToolClassFacts()
-	holder := newEvalHolder(gc, rules, p.counters)
-	publishOccurrenceAnchor(gc, "", p.declaration())
+	decl := p.declaration()
+	holder := newEvalHolderWithDecl(gc, rules, p.counters, decl)
+	publishOccurrenceAnchor(gc, "", decl)
 	p.counters.applyRunCounts(gc, string(stage))
 
 	matched, selectionErrors := p.selectRules(rules, stage, "", gc)
@@ -190,8 +191,27 @@ func (p *GuardPipeline) evaluateMatched(ctx context.Context, holder *evalHolder,
 			restoreRuleDetector()
 			continue
 		}
-		d := decisionFromRule(ctx, r, gc, nil)
+		d, decErr := decisionFromRule(ctx, r, gc, nil)
 		restoreRuleDetector()
+		if decErr != nil {
+			if r.Enforcement == "monitor" {
+				res.Trace.Add(TraceEntry{Rule: r.Qualified(), Stage: stage, Outcome: TraceMonitoredErrored, Error: decErr.Error()})
+				continue
+			}
+			res.Trace.Add(TraceEntry{Rule: r.Qualified(), Stage: stage, Outcome: TraceErrored, Error: decErr.Error()})
+			errDec, stop, applyErr := p.applyOnError(ctx, r, gc, decErr)
+			if applyErr != nil {
+				return applyErr
+			}
+			if errDec != nil {
+				blocks = append(blocks, *errDec)
+				if stop {
+					res.Decision = resolve(blocks, nil, nil)
+					return nil
+				}
+			}
+			continue
+		}
 		fired := TraceEntry{Rule: r.Qualified(), Stage: stage, Outcome: outcome, Effect: r.Effect}
 		if d.NextStepsErr != nil {
 			fired.Error = d.NextStepsErr.Error()
@@ -275,14 +295,7 @@ func (p *GuardPipeline) evalRule(ctx context.Context, holder *evalHolder, r *Rul
 	}
 	names := RuleFactsReferenced(r)
 	if r.Kind == KindDetector {
-		names = append([]string(nil), names...)
-		kept := names[:0]
-		for _, name := range names {
-			if !isDetectorFact(name) {
-				kept = append(kept, name)
-			}
-		}
-		names = kept
+		names = withoutDetectorFacts(names)
 	}
 	if err := AssembleFacts(gc, names); err != nil {
 		return TraceErrored, err
@@ -303,7 +316,9 @@ func (p *GuardPipeline) evalRule(ctx context.Context, holder *evalHolder, r *Rul
 			return TraceErrored, derr
 		}
 		// Observation facts only — rule when defines thresholds / fire decision.
-		ApplyFindings(gc, findings)
+		if err := ApplyFindings(gc, findings); err != nil {
+			return TraceErrored, err
+		}
 	}
 	ok, err := evalRuleWhen(ctx, holder, r, gc)
 	if err != nil {
@@ -313,7 +328,15 @@ func (p *GuardPipeline) evalRule(ctx context.Context, holder *evalHolder, r *Rul
 		return notFiredOutcome(r), nil
 	}
 	if r.document != nil {
-		if _, err := r.document.RenderCopy(activation(gc)); err != nil {
+		decl := holder.decl
+		if decl == nil {
+			decl = gc.effectiveDeclaration()
+		}
+		act, actErr := holder.activationFor(gc, decl, r.Kind == KindDetector)
+		if actErr != nil {
+			return TraceErrored, actErr
+		}
+		if _, err := r.document.RenderCopy(act); err != nil {
 			return TraceErrored, err
 		}
 	}
@@ -354,7 +377,7 @@ func (p *GuardPipeline) applyOnError(ctx context.Context, r *Rule, gc *GuardCont
 	case "fail_closed", "":
 		// [OAR-OPS-2] fired block.
 		data := map[string]any{"error": evalErr.Error()}
-		dec := decisionFromRule(ctx, r, gc, data)
+		dec := errorBlockDecision(r, gc, data)
 		dec.Effect = oarcore.EffectBlock
 		return &dec, true, nil
 	default:
@@ -364,7 +387,7 @@ func (p *GuardPipeline) applyOnError(ctx context.Context, r *Rule, gc *GuardCont
 		if r.errorTarget == nil {
 			return nil, false, fmt.Errorf("[OAR-OPS-4] rule %s on_error names %s, which is not loaded", r.Qualified(), r.OnError)
 		}
-		dec := decisionFromRule(ctx, r.errorTarget, gc, data)
+		dec := errorBlockDecision(r.errorTarget, gc, data)
 		dec.Effect = oarcore.EffectBlock
 		dec.OnFire = nil
 		return &dec, true, nil
@@ -373,6 +396,7 @@ func (p *GuardPipeline) applyOnError(ctx context.Context, r *Rule, gc *GuardCont
 
 // SetFactProvider binds a lazily produced host observation to its declared fact.
 func (p *GuardPipeline) SetFactProvider(name string, provider FactProvider) {
+	requireDeclaredProvider(name)
 	if p.factProviders == nil {
 		p.factProviders = map[string]FactProvider{}
 	}
@@ -387,10 +411,14 @@ func (p *GuardPipeline) registerFactProviders(gc *GuardContext) {
 	}
 }
 
-func isDetectorFact(name string) bool {
-	switch name {
-	case "secret_matches", "pii_entities", "prompt_injection_score", "jailbreak_score", "moderation_category", "moderation_score":
-		return true
+// withoutDetectorFacts drops the facts a detector rule's own detector publishes,
+// so assembly never runs their providers before the detector does.
+func withoutDetectorFacts(names []string) []string {
+	kept := make([]string, 0, len(names))
+	for _, name := range names {
+		if !isDetectorFact(name) {
+			kept = append(kept, name)
+		}
 	}
-	return false
+	return kept
 }

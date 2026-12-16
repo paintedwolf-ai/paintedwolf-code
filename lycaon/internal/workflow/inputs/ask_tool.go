@@ -5,15 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/workflow/toolguard"
 	"math"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workflow/toolguard"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // RegisterAskUserTool registers coordinator-only ask_user. Workspace image
@@ -33,9 +35,9 @@ func RegisterAskUserTool(reg *tools.DefaultRegistry, runs *Asks, boundary *sandb
 		if err != nil {
 			return "", err
 		}
-		if tctx.Source.AskMode && (req.ResponseType == workflowdef.FeedbackResponseSecret || req.Secret != nil) {
+		if tctx.Source.AskMode && (req.ResponseType == api.FeedbackResponseSecret || req.Secret != nil) {
 			return "", &toolrejection.ToolReject{
-				Code: tools.AskModeActiveCode,
+				Code: policycode.SessionAskModeActive,
 				Data: map[string]any{"tool": "ask_user", "reason": "secret_input", "response_type": "secret"},
 			}
 		}
@@ -70,12 +72,12 @@ func parseAskUserArgs(args map[string]any) (UserInputRequest, error) {
 	prompt, _ := args["prompt"].(string)
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
-		return UserInputRequest{}, &toolrejection.ToolReject{Code: "ASK_USER_PROMPT_REQUIRED", BeforeEffect: true}
+		return UserInputRequest{}, &toolrejection.ToolReject{Code: policycode.AskUserPromptRequired, BeforeEffect: true}
 	}
 
-	var rt workflowdef.FeedbackResponseType
+	var rt api.FeedbackResponseType
 	if raw, ok := args["response_type"].(string); ok && strings.TrimSpace(raw) != "" {
-		rt = workflowdef.FeedbackResponseType(strings.TrimSpace(raw))
+		rt = api.FeedbackResponseType(strings.TrimSpace(raw))
 	}
 
 	var options []string
@@ -112,7 +114,7 @@ func parseSecretInputSpec(raw any) (*workflowdef.SecretInputSpec, error) {
 	}
 	value, ok := raw.(map[string]any)
 	if !ok {
-		return nil, &toolrejection.ToolReject{Code: "ASK_USER_SECRET_METADATA_INVALID", Data: map[string]any{"field": "secret"}}
+		return nil, &toolrejection.ToolReject{Code: policycode.AskUserSecretMetadataInvalid, Data: map[string]any{"field": "secret"}}
 	}
 	spec := &workflowdef.SecretInputSpec{
 		Name:     strings.TrimSpace(runstate.StringValue(value["name"])),
@@ -123,7 +125,7 @@ func parseSecretInputSpec(raw any) (*workflowdef.SecretInputSpec, error) {
 	switch n := value["agent_use_ttl_seconds"].(type) {
 	case float64:
 		if math.Trunc(n) != n || n < 0 || n > float64(maxAskSecretAgentUseLifetimeSeconds) {
-			return nil, &toolrejection.ToolReject{Code: "ASK_USER_SECRET_METADATA_INVALID", Data: map[string]any{"field": "secret.agent_use_ttl_seconds"}}
+			return nil, &toolrejection.ToolReject{Code: policycode.AskUserSecretMetadataInvalid, Data: map[string]any{"field": "secret.agent_use_ttl_seconds"}}
 		}
 		spec.AgentUseTTLSeconds = int64(n)
 	case int:
@@ -132,7 +134,7 @@ func parseSecretInputSpec(raw any) (*workflowdef.SecretInputSpec, error) {
 		spec.AgentUseTTLSeconds = n
 	case nil:
 	default:
-		return nil, &toolrejection.ToolReject{Code: "ASK_USER_SECRET_METADATA_INVALID", Data: map[string]any{"field": "secret.agent_use_ttl_seconds"}}
+		return nil, &toolrejection.ToolReject{Code: policycode.AskUserSecretMetadataInvalid, Data: map[string]any{"field": "secret.agent_use_ttl_seconds"}}
 	}
 	return spec, nil
 }

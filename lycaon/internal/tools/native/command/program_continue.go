@@ -11,17 +11,18 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // RunningProgramResult identifies the original program; no statements are replayed.
 type RunningProgramResult struct {
-	ProgramID     string                `json:"program_id"`
-	State         string                `json:"state"`
-	Handle        string                `json:"handle"`
-	WatchHandle   string                `json:"watch_handle,omitempty"`
-	WaitCondition *awaitstore.Condition `json:"wait_condition,omitempty"`
-	OutputCursor  int64                 `json:"output_cursor"`
+	ProgramID     string                  `json:"program_id"`
+	State         api.CommandProgramState `json:"state"`
+	Handle        string                  `json:"handle"`
+	WatchHandle   string                  `json:"watch_handle,omitempty"`
+	WaitCondition *awaitstore.Condition   `json:"wait_condition,omitempty"`
+	OutputCursor  int64                   `json:"output_cursor"`
 }
 
 func (r *ProgramRuntime) continueProgram(ctx context.Context, e *programEvaluation, ending *programEnding, startedAt time.Time) (string, error) {
@@ -121,7 +122,7 @@ func (r *ProgramRuntime) runningProgramResult(ctx context.Context, e *programEva
 	run := e.run
 	runningResult := RunningProgramResult{
 		ProgramID:    run.root.Identity.ProgramID,
-		State:        "running",
+		State:        api.CommandProgramStateRunning,
 		Handle:       handle,
 		OutputCursor: 0,
 	}
@@ -142,11 +143,15 @@ func programReceiptCertainty(outcome ProgramOutcome) toolcontract.EffectCertaint
 		return toolcontract.EffectUnknown
 	}
 	var certainty toolcontract.EffectCertainty
+	observedNone := false
 	if outcome.CompletedEffects > 0 {
 		certainty = toolcontract.EffectCompleted
 	}
 	for _, child := range outcome.NonzeroExecutions {
-		switch toolcontract.EffectCertainty(child.EffectCertainty) {
+		if child.EffectCertainty == "" {
+			continue // No child evidence to add to the program's reported facts.
+		}
+		switch reportedEffectCertainty(toolcontract.EffectCertainty(child.EffectCertainty)) {
 		case toolcontract.EffectUnknown:
 			return toolcontract.EffectUnknown
 		case toolcontract.EffectAttempted:
@@ -155,11 +160,12 @@ func programReceiptCertainty(outcome ProgramOutcome) toolcontract.EffectCertaint
 			if certainty != toolcontract.EffectAttempted {
 				certainty = toolcontract.EffectCompleted
 			}
-		case toolcontract.NoEffect:
-			if certainty == "" {
-				certainty = toolcontract.NoEffect
-			}
+		case toolcontract.EffectNone:
+			observedNone = true
 		}
+	}
+	if observedNone && certainty == "" {
+		return toolcontract.EffectNone
 	}
 	return certainty
 }
@@ -170,11 +176,9 @@ func (e *programEnding) jobResult(run *programRun) bgprocess.ProgramJobResult {
 	if e.err != nil && status == 0 {
 		status = 1
 	}
-	state := outcome.State
-	if state == "rejected" {
-		state = "refused"
-	} else if state == "completed" && (e.err != nil || (status != 0 && !e.settlement.comparison)) {
-		state = "failed"
+	state := outcome.State.SettledActivityState()
+	if state == api.CommandActivityStateCompleted && (e.err != nil || (status != 0 && !e.settlement.comparison)) {
+		state = api.CommandActivityStateFailed
 	}
 	settled := bgprocess.ProgramJobResult{
 		ExitCode: status, ActivityState: state, FinishedAt: e.finishedAt, PersonWait: &e.personWait,

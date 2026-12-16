@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -33,7 +34,7 @@ func TestCitationRepairExhaustionKeepsPinnedReport(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	hints := loadCoordinatorTestHintConfig(t)
 	const pinned = "The original marker was amber [read#1] [read#999]."
-	retained := activeRetained(pinned+"\n\n```json\n"+`{"headline":"Original report","summary":"Historical observation","limits":["Inspection only."]}`+"\n```", 1, true, guidance.InvestHandleNotObservedCode)
+	retained := activeRetained(pinned+"\n\n```json\n"+`{"headline":"Original report","summary":"Historical observation","limits":["Inspection only."]}`+"\n```", 1, true, policycode.InvestHandleNotObserved.String())
 	ledger := evidence.AssembleLedger([]evidence.Record{{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "notes.txt", Body: []string{"Release marker: amber"}}})
 	var committed api.Message
 	var drafts []string
@@ -45,7 +46,7 @@ func TestCitationRepairExhaustionKeepsPinnedReport(t *testing.T) {
 			EvidenceLedger:       closeoutLedgerReader{ledger: ledger},
 			CloseoutStallState:   func(context.Context, string) guidance.RetainedCloseout { return retained },
 			EvaluateCloseoutBlock: func(_ context.Context, _ *api.Session, gc *oar.GuardContext) (*oar.Decision, error) {
-				return &oar.Decision{Code: guidance.InvestHandleNotObservedCode, Data: gc.RejectData[guidance.InvestHandleNotObservedCode]}, nil
+				return &oar.Decision{Code: policycode.InvestHandleNotObserved, Data: gc.RejectData[policycode.InvestHandleNotObserved.String()]}, nil
 			},
 			AssembleLedgerCloseout: func(_ context.Context, _, surface string, codes []string, draft guidance.CloseoutDraft, retries int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
 				return guidance.AssembleRetainedCloseout(evidence.CitationRoots{}, surface, guidance.CloseoutEvidence{Ledger: ledger}, draft, nil, codes[0], retries)

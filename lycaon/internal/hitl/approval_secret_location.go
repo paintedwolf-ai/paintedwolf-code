@@ -23,9 +23,23 @@ func secretDestinationKind(kind secretmatch.DestinationKind) api.ApprovalSecretD
 		return api.ApprovalSecretDestinationProcess
 	case secretmatch.DestinationFile:
 		return api.ApprovalSecretDestinationFile
-	default:
+	case secretmatch.DestinationService:
 		return api.ApprovalSecretDestinationService
+	default:
+		return ""
 	}
+}
+
+func (secret *SecretScreen) validateDestinations() error {
+	if secret == nil || !secretmatch.ScreenSurface(secret.Surface).AcceptsDestination(secret.DestinationKind) {
+		return fmt.Errorf("secret screen requires a declared surface and matching destination")
+	}
+	if len(secret.Recipients) > 0 {
+		if _, err := secretmatch.CanonicalRecipients(secret.Recipients); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // compileSecretLocation builds presentation.location, which every secret card
@@ -142,6 +156,12 @@ func (p ApprovalPlan) validateSecretLocation() error {
 	default:
 		return fmt.Errorf("secret location origin kind %q is unknown", loc.OriginKind)
 	}
+	for _, recipient := range loc.Recipients {
+		expected := secretmatch.ScreenSurface(recipient.Surface).DestinationKind()
+		if expected == "" || recipient.Kind != secretDestinationKind(expected) {
+			return fmt.Errorf("secret location recipient does not match its surface")
+		}
+	}
 	switch loc.DestinationKind {
 	case api.ApprovalSecretDestinationModelProvider, api.ApprovalSecretDestinationService,
 		api.ApprovalSecretDestinationProcess, api.ApprovalSecretDestinationFile:
@@ -163,7 +183,11 @@ func hasSecretReason(reasons []api.ApprovalGate) bool {
 func WireSecretRecipients(recipients []secretmatch.Recipient) []api.ApprovalSecretRecipient {
 	var out []api.ApprovalSecretRecipient
 	for _, recipient := range recipients {
-		out = append(out, api.ApprovalSecretRecipient{Label: recipient.Label, Surface: string(recipient.Surface), Kind: secretDestinationKind(recipient.Kind)})
+		entry := api.ApprovalSecretRecipient{Label: recipient.Label, Surface: string(recipient.Surface)}
+		if recipient.Surface.AcceptsDestination(recipient.Kind) {
+			entry.Kind = secretDestinationKind(recipient.Kind)
+		}
+		out = append(out, entry)
 	}
 	return out
 }

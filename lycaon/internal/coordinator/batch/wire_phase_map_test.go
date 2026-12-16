@@ -26,3 +26,38 @@ func TestToWirePhase(t *testing.T) {
 		}
 	}
 }
+
+func TestEveryBatchTransitionPublishesItsDeclaredPhase(t *testing.T) {
+	t.Parallel()
+	steps := []struct {
+		event batch.Event
+		wire  api.CoordinatorBatchPhase
+	}{
+		{batch.EventVisibleUserMessage, ""},
+		{batch.EventWriterTaskEnqueued, api.CoordinatorBatchPhaseDispatch},
+		{batch.EventOverlaysPendingIdle, api.CoordinatorBatchPhaseIntegrate},
+		{batch.EventSynthesisReady, api.CoordinatorBatchPhaseSynthesize},
+		{batch.EventGroundedSynthesisAccepted, api.CoordinatorBatchPhaseClosed},
+	}
+	phases := batch.AllPhases()
+	if len(phases) != len(steps) {
+		t.Fatalf("uncovered batch lifecycle %v", phases)
+	}
+	seen := map[api.CoordinatorBatchPhase]bool{}
+	var vars map[string]any
+	for i, step := range steps {
+		next, state, changed := batch.ApplyTransition(vars, step.event, 0)
+		if !changed || phases[i] != state.Phase || batch.ToWirePhase(state.Phase) != string(step.wire) {
+			t.Fatalf("event %v reached %+v, want phase %s and wire %s", step.event, state, phases[i], step.wire)
+		}
+		if step.wire != "" {
+			seen[step.wire] = true
+		}
+		vars = next
+	}
+	for _, wire := range api.AllCoordinatorBatchPhaseValues() {
+		if !seen[wire] {
+			t.Errorf("wire phase %q is unreachable", wire)
+		}
+	}
+}

@@ -261,8 +261,12 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 		}
 	}
 
-	summary := workercompletion.SummarizeChangedEntries(gotEntries, nil)
-	if summary.Files != 3 || summary.Deleted != 1 || summary.Directories != 2 {
+	proof := OverlaySourceProofForEntries(nil, &api.WorkerTask{}, gotEntries, nil, nil, "", workercompletion.SourceRevision{Revision: "revision", RootDigest: "root"})
+	if status, _, _ := workercompletion.SourceEvidenceView(proof); status != workercompletion.EvidenceStatusUnmet {
+		t.Fatalf("unverified checkpoint evidence = %s", status)
+	}
+	summary := proof.Changed
+	if summary == nil || summary.Files != 3 || summary.Deleted != 1 || summary.Directories != 2 {
 		t.Fatalf("summary = %+v, want Files=3 Deleted=1 Directories=2", summary)
 	}
 }

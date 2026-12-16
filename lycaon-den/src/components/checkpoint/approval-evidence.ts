@@ -3,6 +3,7 @@ import { gateLabel } from "../../chat/checkpoint/gate-copy.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { type DetailRow } from "./ApprovalShell.tsx";
 import { formatSentenceCase } from "../../format/format-sentence-case.ts";
+import { APPROVAL_RULE_SCOPE } from "../../api/vocab.generated.ts";
 
 export function approvalEvidenceRows(plan: ToolApprovalPayload["plan"] | undefined, declared: string[] | undefined, sockets: string[]): DetailRow[] {
     const copy = APPROVALS_COPY.card;
@@ -36,7 +37,7 @@ export function approvalEvidenceRows(plan: ToolApprovalPayload["plan"] | undefin
     }
     for (const [index, rule] of (p?.approval_rules ?? []).entries()) {
       const source = [
-        rule.scope === "project" ? "Repository" : rule.scope === "device" ? "Device" : "",
+        rule.scope === APPROVAL_RULE_SCOPE.PROJECT ? "Repository" : rule.scope === APPROVAL_RULE_SCOPE.DEVICE ? "Device" : "",
         rule.pack_id,
         rule.unit_id,
       ].filter(Boolean).join(" · ");

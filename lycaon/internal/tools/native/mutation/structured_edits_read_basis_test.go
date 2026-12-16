@@ -191,7 +191,7 @@ func wireRealEditorDocs(t *testing.T, h *harness) (*editordoc.Service, *sourcele
 func requireRejectCode(t *testing.T, r run, want string) {
 	t.Helper()
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != want {
+	if reject == nil || reject.Code.String() != want {
 		t.Fatalf("got err=%v result=%+v, want rejection code %s", r.err, r.result, want)
 	}
 }
@@ -226,9 +226,27 @@ func TestStructuredEditsEnforceConversationalReadBasisAndRebaseWithoutAutosaveOn
 	requireRejectCode(t, h.run("", "replace-lines", "--path", "doc.txt", "--start", "1", "--end", "1", "--content", "L1_NEW"), "EDITOR_DOCUMENT_READ_REQUIRED")
 	requireRejectCode(t, h.run("", "edit", "--path", "doc.txt", "--old-string", "L5_epsilon", "--new-string", "L5_NEW"), "EDITOR_DOCUMENT_READ_REQUIRED")
 	requireRejectCode(t, h.run("", "replace-lines", "--path", "doc.txt", "--start", "5", "--end", "5", "--content", "L5_NEW"), "EDITOR_DOCUMENT_READ_REQUIRED")
+	// Partial read must not leak unseen-content diagnostics (miss, ambiguity, or line bounds).
+	requireRejectCode(t, h.run("", "edit", "--path", "doc.txt", "--old-string", "NO_SUCH_TEXT", "--new-string", "X"), "EDITOR_DOCUMENT_READ_REQUIRED")
+	requireRejectCode(t, h.run("", "edit", "--path", "doc.txt", "--old-string", "L", "--new-string", "X"), "EDITOR_DOCUMENT_READ_REQUIRED")
+	requireRejectCode(t, h.run("", "replace-lines", "--path", "doc.txt", "--start", "99", "--end", "99", "--content", "X"), "EDITOR_DOCUMENT_READ_REQUIRED")
 	requireRejectCode(t, h.run("rewritten\n", "tee", "doc.txt"), "EDITOR_DOCUMENT_READ_REQUIRED")
 	if got := h.read("doc.txt"); got != initial {
 		t.Fatalf("refused partial-read edits mutated disk: got=%q want=%q", got, initial)
+	}
+	goDoc, goOK, err := svc.OpenText(t.Context(), h.project.ID, sourcebranch.Trunk, h.project.Roots[0].ID, "main.go")
+	testutil.FailErr(t, "open main.go", err)
+	if !goOK {
+		t.Fatal("expected main.go")
+	}
+	svc.RememberAgentReadSpans(h.project.ID, h.tc.Identity.SessionID, goDoc.ID, goDoc.Revision, []documentcore.LineSpan{{StartLine: 1, EndLine: 1}})
+	requireRejectCode(t, h.run("", "code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3"), "EDITOR_DOCUMENT_READ_REQUIRED")
+	svc.RememberAgentRead(h.project.ID, h.tc.Identity.SessionID, goDoc.ID, goDoc.Revision)
+	if cr := h.run("", "code-rewrite", "--path", "main.go", "--pattern", "return 1 + 2", "--rewrite", "return 3"); cr.err != nil || cr.result.Status != 0 {
+		t.Fatalf("full-read code-rewrite failed: err=%v result=%+v", cr.err, cr.result)
+	}
+	if got := h.read("main.go"); !strings.Contains(got, "return 3") {
+		t.Fatalf("full-read code-rewrite disk = %q, want return 3", got)
 	}
 
 	// 3. Full read + overlapping person unsaved draft on line 3:

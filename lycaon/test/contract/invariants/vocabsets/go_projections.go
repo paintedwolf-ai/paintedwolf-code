@@ -1,0 +1,155 @@
+package vocabsets
+
+import (
+	"go/ast"
+	"go/types"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/webresearch"
+	"github.com/lycaon/lycaon/test/contract/invariants"
+)
+
+// A declaration used for dispatch may legitimately project every member
+// of a group. Resolve the map value type as well as the key type.
+func goTableValue(info *types.Info, lit *ast.CompositeLit, module string) string {
+	if info == nil || info.TypeOf(lit) == nil {
+		return ""
+	}
+	m, ok := info.TypeOf(lit).Underlying().(*types.Map)
+	if !ok {
+		return ""
+	}
+	switch val := types.Unalias(m.Elem()).(type) {
+	case *types.Basic:
+		if val.Kind() == types.String {
+			return "string"
+		}
+	case *types.Named:
+		if pkg := val.Obj().Pkg(); pkg != nil {
+			return strings.TrimPrefix(pkg.Path(), module+"/") + "." + val.Obj().Name()
+		}
+	case *types.Signature:
+		for _, elt := range lit.Elts {
+			kv, ok := elt.(*ast.KeyValueExpr)
+			if !ok {
+				return ""
+			}
+			switch fn := kv.Value.(type) {
+			case *ast.FuncLit:
+			case *ast.Ident:
+				if _, ok := info.Uses[fn].(*types.Func); !ok {
+					return ""
+				}
+			default:
+				return ""
+			}
+		}
+		return "function"
+	}
+	return ""
+}
+
+// Validate even the missing-table case: a removed or empty dispatch
+// cannot be mistaken for a successful search with no matching sets.
+func checkCatalogTables(r *invariants.Run, sets []LiteralSet) {
+	cat, err := webresearch.LoadCatalog()
+	if err != nil {
+		r.Fatalf("load web research providers: %v", err)
+	}
+	custom, shapes := map[string]bool{}, map[string]bool{}
+	for _, entry := range cat.Entries() {
+		switch entry.EffectiveFamily() {
+		case webresearch.FamilyCustom:
+			custom[entry.ID] = true
+		case webresearch.FamilyPackageRegistry:
+			shapes[strings.TrimSpace(entry.FamilyParams["shape"])] = true
+		}
+	}
+	language, err := toolcontract.ReadOnlyLanguageV1()
+	if err != nil {
+		r.Fatalf("load command form catalog: %v", err)
+	}
+	forms := map[string]bool{}
+	for _, item := range language.Tools {
+		if item.Disposition == toolcontract.DispositionToolAndCommandForm {
+			forms[item.Tool] = true
+		}
+	}
+	for _, projection := range []struct{ file, binding, domain, group string }{
+		{"tools/native/command/program_child_output.go", "*programRun.childOutputs", "InvocationOutputStream", "process"},
+	} {
+		v, ok := r.Vocabularies().ByName(projection.domain)
+		if !ok {
+			r.Fatalf("missing %s vocabulary", projection.domain)
+		}
+		values := v.Values
+		if projection.group != "" {
+			values = v.Groups[projection.group]
+		}
+		want := slices.Sorted(maps.Keys(values))
+		observed := 0
+		for i := range sets {
+			s := &sets[i]
+			if s.File != "lycaon/internal/"+projection.file || s.Location != projection.binding {
+				continue
+			}
+			observed++
+			if len(want) == 0 || s.Shape != "slice" || !slices.Equal(s.Members, want) {
+				r.Report("%s:%d %s covers %q, want %q", s.File, s.Line, projection.binding, s.Members, want)
+				continue
+			}
+			s.NonSet = "full projection checked against its catalog"
+		}
+		if observed != 1 {
+			r.Report("%s: found %d projections for %s, want one", projection.file, observed, projection.binding)
+		}
+	}
+	providerKinds, ok := r.Vocabularies().ByName("provider-kinds")
+	if !ok {
+		r.Fatalf("missing provider-kinds vocabulary")
+	}
+	errors, ok := r.Vocabularies().ByName("ApiErrorCode")
+	if !ok {
+		r.Fatalf("missing API error vocabulary")
+	}
+	gates, ok := r.Vocabularies().ByName("ApprovalGate")
+	if !ok || !gates.Values["incomplete_facts"] {
+		r.Fatalf("missing gate for incomplete evidence")
+	}
+	// Incomplete evidence is handled before postures run any gates.
+	floors := maps.Clone(gates.Values)
+	delete(floors, "incomplete_facts")
+	for _, spec := range []struct {
+		path, binding, domain string
+		values                []string
+		keys                  map[string]bool
+	}{
+		{"llm/provider_factory.go", "=driverConstructors", "", []string{"internal/catalogruntime.Factory"}, providerKinds.Values},
+		{"toolreach/form.go", "=formArgv", "", []string{"function"}, forms},
+		{"webresearch/registry.go", "=customBuilders", "", []string{"function"}, custom},
+		{"webresearch/package_registry.go", "=packageRegistryShapes", "", []string{"function"}, shapes},
+		{"capabilityrequest/capability_request.go", "=socketResolveRejectCodes", "ApiErrorCode", []string{"internal/policycode.Code", "string"}, errors.Groups["socket_resolution"]},
+		{"gate/posture.go", "=gateFloor", "ApprovalGate", []string{"internal/gate.Posture"}, floors},
+	} {
+		found := false
+		for i := range sets {
+			s := &sets[i]
+			if s.File != "lycaon/internal/"+spec.path || s.Location != spec.binding {
+				continue
+			}
+			found = true
+			want := slices.Sorted(maps.Keys(spec.keys))
+			if s.Shape != "map" || s.Domain != spec.domain || !slices.Contains(spec.values, s.TableValue) || !slices.Equal(s.Members, want) {
+				r.Report("%s:%d dispatch %s (%s to %s) covers %q, want %s to %v over %q", s.File, s.Line, s.Location, s.Domain, s.TableValue, s.Members, spec.domain, spec.values, want)
+				continue
+			}
+			s.NonSet = "verified dispatch over the active catalog"
+		}
+		if !found {
+			r.Report("missing dispatch %s in %s", spec.binding, spec.path)
+		}
+	}
+}

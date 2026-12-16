@@ -76,11 +76,10 @@ pub fn load_encoder_config(path: &Path) -> Result<modernbert::Config> {
 
     let model_type = v.get("model_type").and_then(Value::as_str).unwrap_or("");
     if model_type != "modernbert" {
-        return Err(Error::Checkpoint(format!(
-            "{}: unsupported encoder architecture {model_type:?}; this crate implements the \
-             ModernBERT backbone only",
-            path.display()
-        )));
+        return Err(Error::UnsupportedArchitecture {
+            path: path.display().to_string(),
+            model_type: model_type.to_string(),
+        });
     }
 
     let u64_or = |key: &str, fallback: u64| v.get(key).and_then(Value::as_u64).unwrap_or(fallback);
@@ -213,7 +212,10 @@ mod tests {
         let mut bert = shape();
         bert["model_type"] = json!("bert");
         let err = load_encoder_config(&write(&dir, bert)).unwrap_err();
-        assert!(matches!(err, Error::Checkpoint(ref m) if m.contains("unsupported")), "{err}");
+        assert!(
+            matches!(err, Error::UnsupportedArchitecture { ref model_type, .. } if model_type == "bert"),
+            "{err}"
+        );
 
         for (key, value) in [
             ("num_attention_heads", json!(0)),

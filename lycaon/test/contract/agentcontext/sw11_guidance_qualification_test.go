@@ -216,12 +216,13 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 		t.Fatalf("expected WATCH_DRAFT_INVALID, got %v", draftErr)
 	}
 
-	// Verify all WATCH_* OAR policy rules load, reference declared facts, and pass conformance.
+	// Verify all WATCH_* OAR policy rules load, every declared fact/function has a
+	// validated typed host binding, and conformance passes.
 	contractcheck.FailErr(t, "install bundled anchors", anchorcatalog.InstallBundled())
-	unreferenced, err := oar.AuditDeclarationReferences()
-	contractcheck.FailErr(t, "audit OAR declaration references", err)
-	if len(unreferenced) > 0 {
-		t.Fatalf("unreferenced OAR host facts: %v", unreferenced)
+	bindings, err := oar.HostBindings(oar.InstalledEngineDeclaration())
+	contractcheck.FailErr(t, "assemble OAR host bindings", err)
+	if len(bindings.Environment().Facts) == 0 {
+		t.Fatal("installed OAR host bindings resolved zero declared facts")
 	}
 	loader, err := oar.NewLoader("")
 	contractcheck.FailErr(t, "new OAR loader", err)

@@ -1,0 +1,77 @@
+# HistoryStorageLaneId — the stores Storage settings reports retained bytes for.
+# Directory lanes use the directory's name; the remaining local-data buckets use
+# their LocalDataBucketId.
+name: HistoryStorageLaneId
+go_const_prefix: HistoryStorageLane
+description: >-
+  A store whose retained bytes Storage settings reports.
+values:
+  - id: store.db
+    go: StoreDB
+    comment: the history database file.
+  - id: store.db-wal
+    go: StoreDBWAL
+    comment: recent database writes not yet checkpointed.
+  - id: store.db-shm
+    go: StoreDBSHM
+    comment: database coordination memory.
+  - id: store.db-journal
+    go: StoreDBJournal
+    comment: the database rollback journal.
+  - id: artifact_cleanup
+    comment: artifact bodies queued for removal.
+  - id: attachments
+    comment: prompt attachment bodies.
+  - id: checkpoint_content
+    comment: file content a checkpoint references.
+  - id: source_content
+    comment: file revision content no checkpoint references.
+  - id: model_and_evidence
+    comment: model responses and evidence bodies.
+  - id: recordings
+    comment: recordings kept by the recording retention class.
+  - id: artifacts
+    comment: saved artifacts.
+  - id: document-outbox
+    go: DocumentOutbox
+    comment: preserved editor work.
+  - id: upgrade-recovery
+    go: UpgradeRecovery
+    comment: upgrade recovery snapshots.
+  - id: worker-branches
+    go: WorkerBranches
+    comment: worker branch checkouts.
+  - id: session-checkpoints
+    go: SessionCheckpoints
+    comment: chat checkpoint storage.
+  - id: drafts
+    comment: draft project workspaces.
+  - id: worker-baselines
+    go: WorkerBaselines
+    comment: worker baseline snapshots.
+  - id: restore_recovery
+    comment: pre-images kept to undo a backup restore.
+  - id: web_index
+    comment: the web search index.
+  - id: source_observations
+    comment: source observations.
+  - id: source_catalog
+    comment: the source catalog.
+  - id: fetch_cache
+    comment: downloaded pages.
+  - id: osv_cache
+    comment: the vulnerability cache.
+  - id: modelfeed
+    comment: the model catalog cache.
+  - id: pricing_cache
+    comment: the pricing cache.
+  - id: browser_cache
+    comment: the managed browser's cache.
+  - id: extension_cache
+    comment: the extension cache.
+  - id: debug_logs
+    comment: diagnostic logs.
+  - id: scan_scratch
+    comment: temporary scan files.
+  - id: session_scratch
+    comment: session scratch files.

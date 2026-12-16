@@ -37,6 +37,9 @@ func TestModeChecksFollowPermissionBits(t *testing.T) {
 		if got := c.ExecutableName("tool"); got != "tool"+c.ExecutableSuffix {
 			t.Errorf("%s executable name %q", platform, got)
 		}
+		if wantDrive := platform == CatalogWindows; c.DriveLetters != wantDrive {
+			t.Errorf("%s DriveLetters = %v, want %v", platform, c.DriveLetters, wantDrive)
+		}
 		for mode := fs.FileMode(0); mode <= 0o777; mode++ {
 			executable := !c.PermissionBits || mode&0o111 != 0
 			writable := c.PermissionBits && mode&0o222 != 0

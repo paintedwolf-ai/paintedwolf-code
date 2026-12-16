@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 type InstallOptions struct {
@@ -350,7 +350,7 @@ func fileSourcePath(source string) (string, error) {
 	if path == "" {
 		return "", fmt.Errorf("file source path required")
 	}
-	if runtime.GOOS == "windows" && len(path) >= 3 && path[0] == '/' && path[2] == ':' && isASCIILetter(path[1]) {
+	if (hostos.Host{}).Conventions().DriveLetters && len(path) >= 3 && path[0] == '/' && path[2] == ':' && isASCIILetter(path[1]) {
 		path = path[1:]
 	}
 	return filepath.FromSlash(path), nil

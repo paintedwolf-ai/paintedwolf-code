@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -285,5 +286,41 @@ func TestPongoRenderLeavesUnsuppliedVarsFalsy(t *testing.T) {
 	testutil.FailErr(t, "render prompt template", err)
 	if got != "no" {
 		t.Fatalf("got %q want the else branch", got)
+	}
+}
+
+func TestRepairKickBindsSelectedGraphPerOccurrence(t *testing.T) {
+	reader, err := prompts.DeclaredReader(nil, "implement")
+	testutil.FailErr(t, "construct repair reader", err)
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
+	const root = "kicks/coordinator-report-document.md"
+	testutil.FailErr(t, "select overlay", engine.Register(root, `{% if detail %}{% include "partials/value.md" %}{% endif %}{{ attempt }}`))
+	testutil.FailErr(t, "bind overlay dependency", engine.Register("partials/value.md", `{% for item in evidence %}{{ item.id }}{% endfor %}`))
+	payload := map[string]any{"attempt": 3, "detail": true, "evidence": []map[string]string{{"id": "a"}, {"id": "b"}}, "item": 1, "diagnostic": "private"}
+	first, err := engine.PrepareRepairKick(t.Context(), reader, "coordinator-report-document", payload)
+	testutil.FailErr(t, "prepare extended repair", err)
+	if !slices.Equal(first.InputNames(), []string{"attempt", "detail", "evidence"}) {
+		t.Fatalf("overlay input contract: %v", first.InputNames())
+	}
+	delete(payload, "detail")
+	delete(payload, "evidence")
+	payload["attempt"] = 4
+	second, err := engine.PrepareRepairKick(t.Context(), reader, "coordinator-report-document", payload)
+	testutil.FailErr(t, "prepare sparse repair", err)
+	if !slices.Equal(second.InputNames(), []string{"attempt"}) {
+		t.Fatalf("optional fields materialized: %v", second.InputNames())
+	}
+	testutil.FailErr(t, "select different overlay", engine.Register(root, `{{ diagnostic }}`))
+	third, err := engine.PrepareRepairKick(t.Context(), reader, "coordinator-report-document", payload)
+	testutil.FailErr(t, "prepare replacement", err)
+	if !slices.Equal(third.InputNames(), []string{"diagnostic"}) {
+		t.Fatalf("replacement omitted selected data: %v", third.InputNames())
+	}
+	for kick, want := range map[*prompts.RepairKick]string{first: "ab3", second: "4", third: "private"} {
+		got, err := kick.Render(t.Context())
+		testutil.FailErr(t, "execute bound graph", err)
+		if got != want {
+			t.Errorf("execution mixed graph or input snapshots: got %q, want %q", got, want)
+		}
 	}
 }

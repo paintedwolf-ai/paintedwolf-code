@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -89,9 +90,18 @@ func (f *fixture) settle(t *testing.T, workerID, jobID, checkpoint string, chang
 		t.Fatalf("settle %s touched %d rounds", jobID, n)
 	}
 	testutil.FailErr(t, "settle", err)
+	var summary *api.ChangedPathSummary
+	if len(changed) > 0 {
+		entries := make([]workercompletion.ChangedEntry, 0, len(changed))
+		for _, p := range changed {
+			entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
+		}
+		s := workercompletion.SummarizeChangedEntries(entries, nil)
+		summary = &s
+	}
 	f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
-		ChangeReport:     &api.WorkerChangeReport{ChangedPaths: changed},
+		ChangeReport:     &api.WorkerChangeReport{ChangedPaths: changed, Changed: summary},
 	}}
 }
 

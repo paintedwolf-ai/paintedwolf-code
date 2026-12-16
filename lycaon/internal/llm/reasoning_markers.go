@@ -20,7 +20,7 @@ func (p *reasoningMarkerProvider) markers(req modelcall.CompletionRequest) model
 	if model == "" && len(p.Models()) > 0 {
 		model = p.Models()[0].ID
 	}
-	return modelinfo.ReasoningMarkersFor(model)
+	return modelinfo.ReasoningMarkersFor(p.Profile().ModelIDNamespace, model)
 }
 
 // RequestBudget forwards the transport's estimate to the decorators above.

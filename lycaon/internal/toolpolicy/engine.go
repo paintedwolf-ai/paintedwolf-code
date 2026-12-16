@@ -1,10 +1,10 @@
 package toolpolicy
 
 import (
-	"github.com/lycaon/lycaon/internal/toolfeedback"
-
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"strings"
@@ -159,10 +159,13 @@ func isOverlayRemediationWrite(tool string, args map[string]any) bool {
 	if rel == "" {
 		return false
 	}
-	formatRel := settingsoverlay.Rel(settingsoverlay.FormatFileName)
-	ignoresRel := settingsoverlay.Rel(settingsoverlay.BasenameIgnores)
-	return rel == formatRel || strings.HasSuffix(rel, "/"+formatRel) ||
-		rel == ignoresRel || strings.HasSuffix(rel, "/"+ignoresRel)
+	for _, name := range settingsoverlay.FormatGatedFiles() {
+		gated := settingsoverlay.Rel(name)
+		if rel == gated || strings.HasSuffix(rel, "/"+gated) {
+			return true
+		}
+	}
+	return false
 }
 
 // Host workflow requirements are intrinsic refusals; OAR owns their selected copy.
@@ -178,10 +181,7 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 		"progress":                eval.PlanProgress.ProgressChecklist,
 		"workflow_allowed_agents": append([]string{}, eval.AllowedAgents...),
 	}}
-	profile := sess.AgentType
-	if profile == "" {
-		profile = "coordinator"
-	}
+	profile := strings.TrimSpace(sess.AgentType)
 	err := e.deps.BlockPlane.RejectObservation(ctx, tool, profile, args, tr)
 	if err == nil {
 		err = toolrejection.RenderReject(tr, nil)
@@ -200,11 +200,11 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 
 // rejectCodeFor is the code this refusal raises: the explicit reject code when
 // the rule declared one, else the rule's own code.
-func rejectCodeFor(outcome rules.RuleOutcome) string {
-	if code := strings.TrimSpace(outcome.RejectCode); code != "" {
+func rejectCodeFor(outcome rules.RuleOutcome) policycode.Code {
+	if code := outcome.RejectCode; !code.IsZero() {
 		return code
 	}
-	return strings.TrimSpace(outcome.Code)
+	return outcome.Code
 }
 
 func (e *engine) evaluatePreInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {
@@ -216,7 +216,7 @@ func (e *engine) evaluatePreInvoke(ctx context.Context, sess *api.Session, toolN
 
 type rejectOutcomeView rules.RuleOutcome
 
-func (v rejectOutcomeView) GetRejectCode() string    { return strings.TrimSpace(v.RejectCode) }
+func (v rejectOutcomeView) GetRejectCode() string    { return strings.TrimSpace(v.RejectCode.String()) }
 func (v rejectOutcomeView) GetPhaseRequired() string { return strings.TrimSpace(v.PhaseRequired) }
 func (v rejectOutcomeView) GetPhaseRequiredName() string {
 	return strings.TrimSpace(v.PhaseRequiredName)

@@ -44,7 +44,7 @@ func TestRuleApprovalGateExactActionSetLease(t *testing.T) {
 	if !first.Required() {
 		t.Fatalf("first irreversible action must ask: %+v", first)
 	}
-	offer := hitl.ExactActionSetOfferAtScope(action, []string{hitl.GrantKey(action)}, hitl.ApprovalGrantScopeChat)
+	offer := hitl.ExactActionSetOfferAtScope(action, []string{hitl.GrantKey(action).String()}, hitl.ApprovalGrantScopeChat)
 	created, err := approvalGate.ApplyGrant(offer.Grant)
 	testutil.FailErr(t, "approvalGate.ApplyGrant", err)
 	if !created {
@@ -111,7 +111,7 @@ func TestRemotePackageExecutionApprovalBindsResolvedVersion(t *testing.T) {
 			Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy, Roots: []string{project}},
 			PackageExecution: &packageexec.Execution{
 				Manager: "npm", Operation: packageexec.OperationRemoteExecute,
-				Packages: []packageexec.Package{{System: "NPM", Name: "create-app", RequestedVersion: "latest", ResolvedVersion: "1.2.3", Status: packageexec.IdentityResolved}},
+				Packages: []packageexec.Package{{System: "NPM", Name: "create-app", RequestedVersion: "latest", ResolvedVersion: "1.2.3", Status: api.PackageIdentityResolved}},
 			},
 		},
 	}
@@ -131,7 +131,7 @@ func TestRemotePackageExecutionApprovalBindsResolvedVersion(t *testing.T) {
 	changed := action
 	changed.Execution.PackageExecution = &packageexec.Execution{
 		Manager: "npm", Operation: packageexec.OperationRemoteExecute,
-		Packages: []packageexec.Package{{System: "NPM", Name: "create-app", RequestedVersion: "latest", ResolvedVersion: "1.2.4", Status: packageexec.IdentityResolved}},
+		Packages: []packageexec.Package{{System: "NPM", Name: "create-app", RequestedVersion: "latest", ResolvedVersion: "1.2.4", Status: api.PackageIdentityResolved}},
 	}
 	next, err := approvalGate.Evaluate(t.Context(), changed)
 	testutil.FailErr(t, "evaluate changed package version", err)
@@ -160,7 +160,7 @@ func TestGateRemotePackageExecutionDurableProjectGrant(t *testing.T) {
 			Contained: hitl.Contained{FSJailed: true, Egress: hitl.ContainedEgressProxy, Roots: []string{project}},
 			PackageExecution: &packageexec.Execution{
 				Manager: "npm", Operation: packageexec.OperationRemoteExecute,
-				Packages: []packageexec.Package{{System: "NPM", Name: "prisma", RequestedVersion: "8.0.0-rc.15", ResolvedVersion: "8.0.0-rc.15", Status: packageexec.IdentityResolved}},
+				Packages: []packageexec.Package{{System: "NPM", Name: "prisma", RequestedVersion: "8.0.0-rc.15", ResolvedVersion: "8.0.0-rc.15", Status: api.PackageIdentityResolved}},
 			},
 		},
 	}

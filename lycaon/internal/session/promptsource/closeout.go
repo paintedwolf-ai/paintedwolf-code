@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/closeoutassembly"
@@ -21,17 +22,18 @@ import (
 )
 
 type Closeout struct {
-	Batch      *batchcontrol.Service
-	Closeout   *closeoutassembly.Service
-	Closeouts  *closeouts.Service
-	Evidence   *closeoutevidence.Service
-	Guards     *turnguards.Service
-	Hints      *guidance.HintConfig
-	Nudges     *turnnudges.Service
-	Policy     *policyfacts.Service
-	Rejects    *guidance.StaticRejectFormatter
-	RenderKick func(context.Context, prompts.Reader, string, map[string]any) (string, error)
-	Reports    ReportDocuments
+	Batch            *batchcontrol.Service
+	Closeout         *closeoutassembly.Service
+	Closeouts        *closeouts.Service
+	Evidence         *closeoutevidence.Service
+	Guards           *turnguards.Service
+	Hints            *guidance.HintConfig
+	Nudges           *turnnudges.Service
+	Policy           *policyfacts.Service
+	Rejects          *guidance.StaticRejectFormatter
+	RenderRepairKick func(context.Context, prompts.Reader, string, map[string]any) (string, error)
+	RenderKick       func(context.Context, prompts.Reader, string, map[string]any) (string, error)
+	Reports          ReportDocuments
 }
 
 func (m *Closeout) Build() promptloop.CloseoutDeps {
@@ -42,7 +44,7 @@ func (m *Closeout) Build() promptloop.CloseoutDeps {
 		EvaluateContentAnchor: func(ctx context.Context, sess *api.Session, anchor string, observation oar.ContentObservation, tool string, args map[string]any) (*guidance.Refusal, bool) {
 			reject, blocked, err := m.Policy.ContentBlock(ctx, sess, anchor, observation, tool, args)
 			if err != nil {
-				return guidance.NewRefusal("", err.Error()), true
+				return guidance.NewRefusal(policycode.Code{}, err.Error()), true
 			}
 			return reject, blocked
 		},
@@ -63,6 +65,7 @@ func (m *Closeout) Build() promptloop.CloseoutDeps {
 	deps.EvidenceLedger = m.Evidence
 	deps.MaxCloseoutCitationGroundingRetries = limits.DefaultCitationGroundingRetries
 	deps.RenderHostKick = m.RenderKick
+	deps.RenderRepairKick = m.RenderRepairKick
 	deps.BeginCloseoutIntent = m.Closeouts.BeginIntent
 	deps.RecordGroundingFriction = m.Closeouts.RecordGroundingFriction
 	deps.NoteCloseoutGroundingReject = m.Closeouts.NoteCloseoutGroundingReject

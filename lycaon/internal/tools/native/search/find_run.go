@@ -2,14 +2,15 @@ package search
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/tools"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -45,7 +46,7 @@ type execBatch struct {
 }
 
 func unavailable(form, reason string) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{"command": form, "detail": reason}}
+	return &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{"command": form, "detail": reason}}
 }
 
 // runFind preserves byte order and the requested depth and link traversal.
@@ -293,7 +294,7 @@ func (r *findRun) dispatch(argv commandprogram.Fields) (toolcontract.ProducerRes
 	if err != nil {
 		return toolcontract.ProducerResult{}, err
 	}
-	operation := "external"
+	operation := toolcontract.ExternalLaunchForm()
 	if native {
 		operation = spec.Name
 	}
@@ -310,7 +311,7 @@ func (r *findRun) dispatch(argv commandprogram.Fields) (toolcontract.ProducerRes
 	}
 	streams := commandprogram.Streams{Input: commandprogram.NullInput(), Output: inv.out, Error: inv.stderr}
 	var result toolcontract.ProducerResult
-	if native && spec.Name != "external" {
+	if native && !spec.LaunchesExternalProgram() {
 		result, err = inv.dispatch.Invoke(inv.ctx, request, streams)
 	} else {
 		result, err = inv.dispatch.Launch(inv.ctx, request, streams)
@@ -352,9 +353,9 @@ func (r *findRun) remove(e entry) (bool, error) {
 	reason, ok := ordinary(err)
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		switch reject.Code {
-		case "DELETE_NOT_EMPTY":
+		case policycode.DeleteNotEmpty:
 			reason, ok = projectpaths.UtilityMessage(syscall.ENOTEMPTY), true
-		case "DELETE_NOT_FOUND":
+		case policycode.DeleteNotFound:
 			reason, ok = projectpaths.UtilityMessage(syscall.ENOENT), true
 		}
 	}

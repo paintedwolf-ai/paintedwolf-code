@@ -79,12 +79,14 @@ func (s ScreenSurface) CanRedact() bool {
 	return ok && fact.noRedaction == ""
 }
 
-// DestinationKind reports who receives a send over this surface.
+// DestinationKind returns no receiver for an undeclared surface.
 func (s ScreenSurface) DestinationKind() DestinationKind {
-	if fact, ok := surfaceFacts[s]; ok && fact.destination != "" {
-		return fact.destination
-	}
-	return DestinationService
+	return surfaceFacts[s].destination
+}
+
+// AcceptsDestination requires a declared surface and its own receiver kind.
+func (s ScreenSurface) AcceptsDestination(kind DestinationKind) bool {
+	return kind != "" && s.DestinationKind() == kind
 }
 
 // RedactionBreaksRequest reports whether removing the value fails the call

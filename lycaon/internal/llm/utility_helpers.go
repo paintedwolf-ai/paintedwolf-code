@@ -7,7 +7,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
-	"strings"
 	"time"
 )
 
@@ -66,24 +65,6 @@ func (c UtilityClass) urgency() modelcall.RequestUrgency {
 		return modelcall.UrgencyInteractive
 	}
 	return modelcall.UrgencyInteractive
-}
-
-// ClassForPurpose maps a capture-row purpose onto its product class.
-func ClassForPurpose(purpose string) UtilityClass {
-	switch strings.TrimSpace(purpose) {
-	case "session_title", "project_name":
-		return UtilityClassGift
-	case "commit_draft", "file_briefing", "approval_rationale":
-		return UtilityClassRequested
-	case "verify_detect", "warm_seed":
-		return UtilityClassOverlay
-	case "compaction":
-		return UtilityClassBackground
-	case "curate":
-		return UtilityClassQuality
-	default:
-		return UtilityClassQuality
-	}
 }
 
 // AllowsCoordinatorFallback reports whether a failed or skipped lite attempt

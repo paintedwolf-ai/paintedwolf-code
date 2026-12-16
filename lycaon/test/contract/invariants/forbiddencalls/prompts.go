@@ -110,11 +110,8 @@ var prompts = []invariants.Invariant{{
 
 func surfaceLiteralFiles() []invariants.Exemption {
 	files := []string{
-		"internal/coordinator/surface/profile.go",
 		"internal/coordinator/surface/envelope.go",
-		"internal/coordinator/surface/execution_mode_state.go",
 		"internal/coordinator/assembly/prompt_dump.go",
-		"internal/coordinator/promptloop/run_stages.go",
 	}
 	out := make([]invariants.Exemption, 0, len(files))
 	for _, file := range files {

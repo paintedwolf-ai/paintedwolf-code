@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -18,7 +19,7 @@ func TestPostureRuleEngineSpecDeniesDelegation(t *testing.T) {
 	if out.Allowed {
 		t.Fatal("expected deny")
 	}
-	if out.Code != "SPEC_POSTURE_DELEGATION_FORBIDDEN" {
+	if out.Code != policycode.SpecPostureDelegationForbidden {
 		t.Fatalf("code = %q", out.Code)
 	}
 }
@@ -39,7 +40,7 @@ func TestPostureRuleEngineBuildDeniesDisallowedAgent(t *testing.T) {
 	if out.Allowed {
 		t.Fatal("expected deny")
 	}
-	if out.Code != "DISALLOWED_AGENT" {
+	if out.Code != policycode.DisallowedAgent {
 		t.Fatalf("code = %q", out.Code)
 	}
 }
@@ -51,7 +52,7 @@ func TestPostureRuleEngineOrchestrateDeniesPlanWriter(t *testing.T) {
 	if out.Allowed {
 		t.Fatal("expected deny")
 	}
-	if out.Code != "ORCHESTRATE_POSTURE_NO_PLAN_WRITER" {
+	if out.Code != policycode.OrchestratePostureNoPlanWriter {
 		t.Fatalf("code = %q", out.Code)
 	}
 }
@@ -63,7 +64,7 @@ func TestPostureRuleEngineVetDeniesDelegation(t *testing.T) {
 	if out.Allowed {
 		t.Fatal("expected deny")
 	}
-	if out.Code != "VET_POSTURE_DELEGATION_FORBIDDEN" {
+	if out.Code != policycode.VetPostureDelegationForbidden {
 		t.Fatalf("code = %q", out.Code)
 	}
 }
@@ -86,7 +87,7 @@ func TestPostureRuleEngineUnknownPostureFailClosed(t *testing.T) {
 	if out.Allowed {
 		t.Fatal("expected deny for unresolved posture")
 	}
-	if out.Code != "SPEC_POSTURE_UNRESOLVED" {
+	if out.Code != policycode.SpecPostureUnresolved {
 		t.Fatalf("code = %q", out.Code)
 	}
 }
@@ -113,7 +114,7 @@ func TestPostureRuleEngineAppendsManifestRules(t *testing.T) {
 	if deny.Allowed {
 		t.Fatal("expected spec delegation deny with deduped manifest rules")
 	}
-	if deny.Code != "SPEC_POSTURE_DELEGATION_FORBIDDEN" {
+	if deny.Code != policycode.SpecPostureDelegationForbidden {
 		t.Fatalf("code = %q", deny.Code)
 	}
 }
@@ -140,7 +141,7 @@ func TestPostureEngineEachRulesFileDenyRuleReachable(t *testing.T) {
 			if out.Allowed {
 				t.Fatal("expected deny")
 			}
-			if out.Code != tc.code {
+			if out.Code.String() != tc.code {
 				t.Fatalf("code = %q want %q", out.Code, tc.code)
 			}
 		})

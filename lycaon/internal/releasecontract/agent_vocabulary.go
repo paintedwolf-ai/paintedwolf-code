@@ -1,9 +1,11 @@
 package releasecontract
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"sort"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"gopkg.in/yaml.v3"
@@ -17,13 +19,31 @@ type factSignature struct {
 	Observation string `yaml:"observation"`
 }
 
+type factDeclaration struct {
+	Name              string `yaml:"name"`
+	Type              string `yaml:"type"`
+	Observation       string `yaml:"observation"`
+	Diagnostic        bool   `yaml:"diagnostic"`
+	CompatibilityOnly bool   `yaml:"compatibility_only"`
+	ReviewDetail      string `yaml:"review_detail"`
+	ToolProperty      string `yaml:"tool_property"`
+}
+
+func (d factDeclaration) signature() factSignature {
+	return factSignature{
+		Name:        d.Name,
+		Type:        d.Type,
+		Observation: d.Observation,
+	}
+}
+
 type codeSignature struct {
 	Category string `json:"category"`
 	Emit     string `json:"emit"`
 	Severity string `json:"severity"`
 }
 
-func checkAgentVocabulary(release releaseSource, current releaseSource) error {
+func checkAgentVocabulary(ctx context.Context, release releaseSource, current releaseSource) error {
 	raw, err := current.show(retirementCatalogPath)
 	if err != nil {
 		return err
@@ -59,11 +79,18 @@ func checkAgentVocabulary(release releaseSource, current releaseSource) error {
 	if err != nil {
 		return err
 	}
-	after, err := factVocabulary(current)
+	afterDecls, err := factDeclarations(current)
 	if err != nil {
 		return err
 	}
+	after := make(map[string]factSignature, len(afterDecls))
+	for name, decl := range afterDecls {
+		after[name] = decl.signature()
+	}
 	if err := checkVocabulary("host fact", before, after, retired.Vocabularies["host_facts"], oarcopy.IsPortableFact); err != nil {
+		return err
+	}
+	if err := checkCompatibilityOnlyFacts(before, afterDecls); err != nil {
 		return err
 	}
 	oldCodes, err := codeVocabulary(release)
@@ -75,6 +102,9 @@ func checkAgentVocabulary(release releaseSource, current releaseSource) error {
 		return err
 	}
 	if err := checkVocabulary("rejection code", oldCodes, newCodes, retired.Vocabularies["rejection_codes"], nil); err != nil {
+		return err
+	}
+	if err := checkPolicyReceipts(ctx, release, current, oldCodes, newCodes); err != nil {
 		return err
 	}
 	beforePublic, err := publicVocabularies(release)
@@ -97,17 +127,29 @@ func checkAgentVocabulary(release releaseSource, current releaseSource) error {
 }
 
 func factVocabulary(source releaseSource) (map[string]factSignature, error) {
+	decls, err := factDeclarations(source)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]factSignature, len(decls))
+	for name, decl := range decls {
+		result[name] = decl.signature()
+	}
+	return result, nil
+}
+
+func factDeclarations(source releaseSource) (map[string]factDeclaration, error) {
 	raw, err := source.show(capabilityPath)
 	if err != nil {
 		return nil, err
 	}
 	var document struct {
-		Facts []factSignature `yaml:"host_facts"`
+		Facts []factDeclaration `yaml:"host_facts"`
 	}
 	if err := yaml.Unmarshal(raw, &document); err != nil {
 		return nil, err
 	}
-	result := map[string]factSignature{}
+	result := map[string]factDeclaration{}
 	for _, fact := range document.Facts {
 		if _, ok := result[fact.Name]; ok {
 			return nil, fmt.Errorf("duplicate host fact %s", fact.Name)
@@ -115,6 +157,31 @@ func factVocabulary(source releaseSource) (map[string]factSignature, error) {
 		result[fact.Name] = fact
 	}
 	return result, nil
+}
+
+func checkCompatibilityOnlyFacts(before map[string]factSignature, current map[string]factDeclaration) error {
+	names := make([]string, 0, len(current))
+	for name := range current {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		decl := current[name]
+		if !decl.CompatibilityOnly {
+			continue
+		}
+		if !decl.Diagnostic || decl.ReviewDetail != "" || decl.ToolProperty != "" {
+			return fmt.Errorf("host fact %s marks compatibility_only without diagnostic-only classification", name)
+		}
+		prior, ok := before[name]
+		if !ok {
+			return fmt.Errorf("host fact %s marks compatibility_only without a released baseline signature", name)
+		}
+		if prior != decl.signature() {
+			return fmt.Errorf("host fact %s marks compatibility_only with signature differing from released baseline", name)
+		}
+	}
+	return nil
 }
 
 func codeVocabulary(source releaseSource) (map[string]codeSignature, error) {

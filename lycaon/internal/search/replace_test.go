@@ -3,6 +3,7 @@ package search
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -372,5 +373,72 @@ func TestPreviewReplaceContextClassification(t *testing.T) {
 		if h.Context != wantContexts[i] {
 			t.Fatalf("hunk %d (line %d) context = %q, want %q", i, h.Line, h.Context, wantContexts[i])
 		}
+	}
+}
+
+type stubReplaceStore map[string]struct {
+	read ReplaceContentRead
+	err  error
+}
+
+func (s stubReplaceStore) ReadReplaceContent(_, path string) (ReplaceContentRead, error) {
+	entry := s[path]
+	return entry.read, entry.err
+}
+
+func TestPlanReplaceSkipReasons(t *testing.T) {
+	const sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	store := stubReplaceStore{
+		"binary.txt":       {read: ReplaceContentRead{Binary: true, SHA256: sha}},
+		"truncated.txt":    {read: ReplaceContentRead{Truncated: true, SHA256: sha}},
+		"missing-sha.txt":  {read: ReplaceContentRead{Content: "old", Encoding: textfile.UTF8}},
+		"no-hunks.txt":     {read: ReplaceContentRead{Content: "old", SHA256: sha, Encoding: textfile.UTF8}},
+		"utf16.txt":        {read: ReplaceContentRead{Content: "old", SHA256: sha, Encoding: textfile.UTF16LE}},
+		"nul-before.txt":   {read: ReplaceContentRead{Content: "old\x00", SHA256: sha, Encoding: textfile.UTF8}},
+		"bad-encoding.txt": {read: ReplaceContentRead{Content: "old", SHA256: sha, Encoding: "bogus-enc"}},
+		"oversize-pre.txt": {read: ReplaceContentRead{Content: "old" + strings.Repeat("a", replaceReadMaxBytes), SHA256: sha, Encoding: textfile.UTF8}},
+		"err-conflict.go":  {err: ErrReplaceWriteConflict},
+		"err-large.go":     {err: ErrReplaceTooLarge},
+		"err-binary.go":    {err: ErrReplaceBinary},
+		"err-missing.go":   {err: ErrReplaceNotFound},
+		"err-denied.go":    {err: ErrReplacePathDenied},
+		"err-io.go":        {err: errors.New("disk offline")},
+	}
+	cases := []struct {
+		name        string
+		file        ReplaceApplyFile
+		replacement string
+		want        api.SearchReplaceSkipReason
+	}{
+		{"binary read", ReplaceApplyFile{RootID: "r1", Path: "binary.txt", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipBinary},
+		{"truncated read", ReplaceApplyFile{RootID: "r1", Path: "truncated.txt", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipTooLarge},
+		{"absent read sha fails closed", ReplaceApplyFile{RootID: "r1", Path: "missing-sha.txt", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipWriteConflict},
+		{"no hunks selected", ReplaceApplyFile{RootID: "r1", Path: "no-hunks.txt", SHA256: sha, HunkIndexes: []int{99}}, "new", api.SearchReplaceSkipNoHunksSelected},
+		{"before binary content", ReplaceApplyFile{RootID: "r1", Path: "nul-before.txt", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipBinary},
+		{"before unsupported encoding", ReplaceApplyFile{RootID: "r1", Path: "bad-encoding.txt", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipWriteFailed},
+		{"before oversize utf-8", ReplaceApplyFile{RootID: "r1", Path: "oversize-pre.txt", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipTooLarge},
+		{"after oversize utf-8 text", ReplaceApplyFile{RootID: "r1", Path: "no-hunks.txt", SHA256: sha, HunkIndexes: []int{0}}, strings.Repeat("x", replaceReadMaxBytes+1), api.SearchReplaceSkipTooLarge},
+		{"after oversize utf-16 raw bytes", ReplaceApplyFile{RootID: "r1", Path: "utf16.txt", SHA256: sha, HunkIndexes: []int{0}}, strings.Repeat("x", replaceReadMaxBytes/2+1), api.SearchReplaceSkipTooLarge},
+		{"after binary replacement", ReplaceApplyFile{RootID: "r1", Path: "no-hunks.txt", SHA256: sha, HunkIndexes: []int{0}}, "new\x00", api.SearchReplaceSkipBinary},
+		{"store write conflict", ReplaceApplyFile{RootID: "r1", Path: "err-conflict.go", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipWriteConflict},
+		{"store too large", ReplaceApplyFile{RootID: "r1", Path: "err-large.go", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipTooLarge},
+		{"store binary", ReplaceApplyFile{RootID: "r1", Path: "err-binary.go", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipBinary},
+		{"store not found", ReplaceApplyFile{RootID: "r1", Path: "err-missing.go", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipNotFound},
+		{"store path denied", ReplaceApplyFile{RootID: "r1", Path: "err-denied.go", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipPathDenied},
+		{"store unexpected error", ReplaceApplyFile{RootID: "r1", Path: "err-io.go", SHA256: sha, HunkIndexes: []int{0}}, "new", api.SearchReplaceSkipWriteFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := PlanReplace(ReplacePlanRequest{
+				Query:       TextExpr{Text: "old"},
+				Replacement: tc.replacement,
+				Store:       store,
+				Files:       []ReplaceApplyFile{tc.file},
+			})
+			testutil.FailErr(t, "plan replace", err)
+			if len(res.Files) != 1 || !res.Files[0].Skipped || res.Files[0].Reason != tc.want || len(res.Writes) != 0 {
+				t.Fatalf("outcome = %+v (writes=%d), want skipped with reason %q", res.Files, len(res.Writes), tc.want)
+			}
+		})
 	}
 }

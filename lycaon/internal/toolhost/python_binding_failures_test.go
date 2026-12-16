@@ -87,7 +87,7 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 	raw, err := f.Invoke(t, t.Context(), "python", code, runner.Run)
 	reject := toolrejection.AsToolReject(err)
 	const outage = "SECRET_STORE_UNAVAILABLE"
-	if raw != "" || reject == nil || reject.Code != outage || !reject.BeforeEffect || len(reject.Data) != 0 {
+	if raw != "" || reject == nil || reject.Code.String() != outage || !reject.BeforeEffect || len(reject.Data) != 0 {
 		t.Fatal("direct Python did not publish a before-effect store refusal")
 	}
 	var entry struct {

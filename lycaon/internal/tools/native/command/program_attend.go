@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -187,7 +188,7 @@ func stateGitNoRepository(e *programEvaluation) {
 	if out == nil || missed == nil || !missed.Load() {
 		return
 	}
-	out.Facts = out.Facts.WithFeedback(toolrejection.GitNoRepositoryOnWriteLegCode, nil, nil)
+	out.Facts = out.Facts.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, nil, nil)
 }
 
 // parkProgram ends the call's turn on the session's wait lease. The program
@@ -246,8 +247,8 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	stateGitNoRepository(e)
 	stateGrepStops(e)
 	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
-	if run.tool == "verify" {
-		result.ResultVersion = 2
+	if contract, ok := toolcontract.Lookup(run.tool); ok && contract.ProgramResultVersion > 0 {
+		result.ResultVersion = contract.ProgramResultVersion
 	}
 	if !wakeUntil.IsZero() {
 		result.WakeAt = wakeUntil.UTC().Format(time.RFC3339)
@@ -326,7 +327,7 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 	if err != nil {
 		return "", err
 	}
-	if projection.Program.State == "completed" {
+	if projection.Program.State == api.CommandProgramStateCompleted {
 		pending, err := r.Recorder.ProgramPublicationPending(ctx, sessionID, programID)
 		if err != nil {
 			return "", err
@@ -357,14 +358,14 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 		}
 		outcome.Truncated = outcome.Truncated || window.Truncated
 	}
-	if projection.ParentTool == "verify" {
-		outcome.ResultVersion = 2
+	if contract, ok := toolcontract.Lookup(projection.ParentTool); ok && contract.ProgramResultVersion > 0 {
+		outcome.ResultVersion = contract.ProgramResultVersion
 	}
 	if status := projection.Program.StatusCode; status != nil {
 		outcome.Status = *status
 	}
-	if outcome.StopCode == "" && outcome.State != "completed" {
-		outcome.StopCode = toolrejection.ToolOwnerInterruptedCode
+	if outcome.StopCode == "" && outcome.State != api.CommandProgramStateCompleted {
+		outcome.StopCode = policycode.ToolOwnerInterrupted.String()
 	}
 	content, err := literaljson.Marshal(outcome)
 	return string(content), err
@@ -378,8 +379,8 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	result, evalErr := r.Supervisor.RunProgram(ctx, run.root, func(ctx context.Context) (toolcontract.ProducerResult, error) {
 		var err error
 		evaluated, err = r.Evaluate(ctx, e.plan, e.ports)
-		if err != nil && evaluated.Stop != nil && evaluated.Stop.Kind == commandprogram.StopOwner && evaluated.Stop.Result.StopCode == "" {
-			evaluated.Stop.Result.StopCode = toolrejection.ToolOwnerFailedCode
+		if err != nil && evaluated.Stop != nil && evaluated.Stop.Kind == commandprogram.StopOwner && evaluated.Stop.Result.StopCode.IsZero() {
+			evaluated.Stop.Result.StopCode = policycode.ToolOwnerFailed
 			err = toolrejection.OwnerFailure(run.tool, run.tool, errors.New("the host could not complete command evaluation"))
 		}
 		return evaluatedResult(evaluated), err
@@ -421,7 +422,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		return programSettlement{}, err
 	}
 	outcome.Refusal = refusal
-	if refusal != nil && outcome.State == "rejected" {
+	if refusal != nil && outcome.State == api.CommandProgramStateRejected {
 		run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{
 			Code:            refusal.Code,
 			BeforeAdmission: !outcome.hasAdmittedActivity && outcome.CompletedEffects == 0 && outcome.UncertainEffects == 0,
@@ -438,8 +439,8 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 			outcome.Verification = &ProgramVerification{Scope: "program", ProgramID: outcome.ProgramID, SourceRef: "output:program-source:" + outcome.ProgramID, Verdict: outcome.Outcome}
 		}
 	}
-	if run.tool == "verify" {
-		outcome.ResultVersion = 2
+	if contract, ok := toolcontract.Lookup(run.tool); ok && contract.ProgramResultVersion > 0 {
+		outcome.ResultVersion = contract.ProgramResultVersion
 	}
 	settlement := programSettlement{outcome: outcome, comparison: result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication}
 	if refusal != nil {
@@ -488,7 +489,7 @@ func stampProgramRun(tc tools.ToolContext, source string, cwd projectpaths.Resol
 	identity, mixed := verification.result()
 	verdict := api.SourceVerdictPassed
 	switch {
-	case mixed || outcome.Refusal != nil || outcome.State == "interrupted":
+	case mixed || outcome.Refusal != nil || outcome.State == api.CommandProgramStateInterrupted:
 		verdict = api.SourceVerdictUnverifiable
 	case outcome.Status != 0:
 		verdict = api.SourceVerdictFailed
@@ -501,6 +502,6 @@ func stampProgramRun(tc tools.ToolContext, source string, cwd projectpaths.Resol
 	run.SourceRevision, run.SourceRootDigest = identity.Revision, identity.Root
 	tc.Effects.Out.SourceRun = run
 	if tc.Execution.VerificationCheck && verdict == api.SourceVerdictUnverifiable {
-		tc.Effects.Out.Facts = guidance.ToolResultFacts{}.WithCode(toolrejection.VerifyUnverifiableCode).Merge(tc.Effects.Out.Facts)
+		tc.Effects.Out.Facts = guidance.ToolResultFacts{}.WithCode(policycode.VerifyUnverifiable).Merge(tc.Effects.Out.Facts)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"io"
 	"slices"
 	"sort"
@@ -12,6 +11,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,9 +22,6 @@ type ReviewQuestion struct {
 	MissingFact string   `json:"missing_fact"`
 	Obligations []string `json:"obligations"`
 }
-
-// ReviewLoopVerdictInvalidCode identifies an invalid review result.
-const ReviewLoopVerdictInvalidCode = "SUBMIT_VERDICT_INVALID"
 
 // requiredVerdictFields returns required fields in stable order.
 func requiredVerdictFields(def workflowdef.ReviewLoopDef) []string {
@@ -78,11 +76,11 @@ func ParseVerdictClaims(def workflowdef.ReviewLoopDef, verdict map[string]string
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&claims); err != nil {
 			return nil, fmt.Errorf("%s: verdict field %q must be a JSON array of {id, title, statement, status, cited_evidence}: %w",
-				ReviewLoopVerdictInvalidCode, field, err)
+				policycode.SubmitVerdictInvalid, field, err)
 		}
 		if err := dec.Decode(&struct{}{}); err != io.EOF {
 			return nil, fmt.Errorf("%s: verdict field %q must contain exactly one JSON array",
-				ReviewLoopVerdictInvalidCode, field)
+				policycode.SubmitVerdictInvalid, field)
 		}
 		seen := map[string]struct{}{}
 		words := def.StatusWords()
@@ -93,25 +91,25 @@ func ParseVerdictClaims(def workflowdef.ReviewLoopDef, verdict map[string]string
 			}
 			if strings.TrimSpace(c.ID) == "" || strings.TrimSpace(c.Statement) == "" {
 				return nil, fmt.Errorf("%s: verdict field %q claim %d requires id and statement",
-					ReviewLoopVerdictInvalidCode, field, i)
+					policycode.SubmitVerdictInvalid, field, i)
 			}
 			if _, dup := seen[c.ID]; dup {
 				return nil, fmt.Errorf("%s: verdict field %q repeats claim id %q",
-					ReviewLoopVerdictInvalidCode, field, c.ID)
+					policycode.SubmitVerdictInvalid, field, c.ID)
 			}
 			seen[c.ID] = struct{}{}
 			for j, ce := range c.CitedEvidence {
 				if strings.TrimSpace(ce.Handle) == "" && strings.TrimSpace(ce.Path) == "" {
 					return nil, fmt.Errorf("%s: verdict field %q claim %q cited_evidence[%d] requires handle or path",
-						ReviewLoopVerdictInvalidCode, field, c.ID, j)
+						policycode.SubmitVerdictInvalid, field, c.ID, j)
 				}
 				if ce.Line < 0 || (ce.Line > 0 && strings.TrimSpace(ce.Path) == "") {
 					return nil, fmt.Errorf("%s: verdict field %q claim %q cited_evidence[%d] line requires a path",
-						ReviewLoopVerdictInvalidCode, field, c.ID, j)
+						policycode.SubmitVerdictInvalid, field, c.ID, j)
 				}
 				if strings.TrimSpace(ce.Excerpt) != "" && strings.TrimSpace(ce.Path) == "" {
 					return nil, fmt.Errorf("%s: verdict field %q claim %q cited_evidence[%d] excerpt requires a path",
-						ReviewLoopVerdictInvalidCode, field, c.ID, j)
+						policycode.SubmitVerdictInvalid, field, c.ID, j)
 				}
 			}
 		}
@@ -145,19 +143,19 @@ func ParseVerdictSetAsides(def workflowdef.ReviewLoopDef, verdict map[string]str
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&entries); err != nil {
 			return nil, fmt.Errorf("%s: verdict field %q must be a JSON array of {reason, scan_group_ids} or {reason, scanner, paths}: %w",
-				ReviewLoopVerdictInvalidCode, field, err)
+				policycode.SubmitVerdictInvalid, field, err)
 		}
 		if err := dec.Decode(&struct{}{}); err != io.EOF {
 			return nil, fmt.Errorf("%s: verdict field %q must contain exactly one JSON array",
-				ReviewLoopVerdictInvalidCode, field)
+				policycode.SubmitVerdictInvalid, field)
 		}
 		for i, sa := range entries {
 			if strings.TrimSpace(sa.Reason) == "" {
-				return nil, fmt.Errorf("%s: verdict field %q set-aside %d needs a reason", ReviewLoopVerdictInvalidCode, field, i)
+				return nil, fmt.Errorf("%s: verdict field %q set-aside %d needs a reason", policycode.SubmitVerdictInvalid, field, i)
 			}
 			if len(sa.ScanGroupIDs) == 0 && (strings.TrimSpace(sa.Scanner) == "" || len(sa.Paths) == 0) {
 				return nil, fmt.Errorf("%s: verdict field %q set-aside %d names no groups: give scan_group_ids, or a scanner and paths",
-					ReviewLoopVerdictInvalidCode, field, i)
+					policycode.SubmitVerdictInvalid, field, i)
 			}
 		}
 		out = append(out, entries...)
@@ -173,11 +171,11 @@ func ValidateReviewLoopVerdict(def workflowdef.ReviewLoopDef, verdict map[string
 	got := strings.TrimSpace(verdict[workflowdef.VerdictDecisionKey])
 	switch {
 	case len(enum) == 0:
-		issues = append(issues, fmt.Errorf("%s: review_loop verdict_schema declares no verdict enum", ReviewLoopVerdictInvalidCode))
+		issues = append(issues, fmt.Errorf("%s: review_loop verdict_schema declares no verdict enum", policycode.SubmitVerdictInvalid))
 	case got == "":
-		issues = append(issues, fmt.Errorf("%s: verdict is empty (want one of %s)", ReviewLoopVerdictInvalidCode, strings.Join(enum, "|")))
+		issues = append(issues, fmt.Errorf("%s: verdict is empty (want one of %s)", policycode.SubmitVerdictInvalid, strings.Join(enum, "|")))
 	case !slices.Contains(enum, got):
-		issues = append(issues, fmt.Errorf("%s: verdict %q not in schema enum %s", ReviewLoopVerdictInvalidCode, got, strings.Join(enum, "|")))
+		issues = append(issues, fmt.Errorf("%s: verdict %q not in schema enum %s", policycode.SubmitVerdictInvalid, got, strings.Join(enum, "|")))
 	}
 	var undeclared []string
 	for field := range verdict {
@@ -187,15 +185,15 @@ func ValidateReviewLoopVerdict(def workflowdef.ReviewLoopDef, verdict map[string
 	}
 	if len(undeclared) > 0 {
 		sort.Strings(undeclared)
-		issues = append(issues, fmt.Errorf("%s: undeclared verdict field(s): %s", ReviewLoopVerdictInvalidCode, strings.Join(undeclared, ", ")))
+		issues = append(issues, fmt.Errorf("%s: undeclared verdict field(s): %s", policycode.SubmitVerdictInvalid, strings.Join(undeclared, ", ")))
 	}
 	for _, field := range requiredVerdictFields(def) {
 		value, present := verdict[field]
 		switch {
 		case !present:
-			issues = append(issues, fmt.Errorf("%s: required verdict field %q is missing", ReviewLoopVerdictInvalidCode, field))
+			issues = append(issues, fmt.Errorf("%s: required verdict field %q is missing", policycode.SubmitVerdictInvalid, field))
 		case strings.TrimSpace(value) == "":
-			issues = append(issues, fmt.Errorf("%s: required verdict field %q is empty", ReviewLoopVerdictInvalidCode, field))
+			issues = append(issues, fmt.Errorf("%s: required verdict field %q is empty", policycode.SubmitVerdictInvalid, field))
 		}
 	}
 	if _, err := ParseVerdictSetAsides(def, verdict); err != nil {
@@ -224,29 +222,29 @@ func ValidateReviewLoopVerdict(def workflowdef.ReviewLoopDef, verdict map[string
 
 func validateVerdictClaim(def workflowdef.ReviewLoopDef, field string, c VerdictClaim, rules VerdictRules) error {
 	if c.Question != nil && def.FollowupAttempts == 0 {
-		return fmt.Errorf("%s: this phase does not declare question follow-up", ReviewLoopVerdictInvalidCode)
+		return fmt.Errorf("%s: this phase does not declare question follow-up", policycode.SubmitVerdictInvalid)
 	}
 	status := strings.ToLower(strings.TrimSpace(c.Status))
 	if status == "" {
 		return fmt.Errorf("%s: verdict field %q claim %q requires status (one of %s)",
-			ReviewLoopVerdictInvalidCode, field, c.ID, strings.Join(def.StatusWords(), "|"))
+			policycode.SubmitVerdictInvalid, field, c.ID, strings.Join(def.StatusWords(), "|"))
 	}
 	if _, ok := def.ClaimStatuses[status]; !ok {
 		return fmt.Errorf("%s: verdict field %q claim %q status %q is not declared for this phase (want one of %s)",
-			ReviewLoopVerdictInvalidCode, field, c.ID, c.Status, strings.Join(def.StatusWords(), "|"))
+			policycode.SubmitVerdictInvalid, field, c.ID, c.Status, strings.Join(def.StatusWords(), "|"))
 	}
 	title := strings.TrimSpace(c.Title)
 	if title == "" && !rules.KnownClaims[strings.TrimSpace(c.ID)] {
 		return fmt.Errorf("%s: verdict field %q claim %q is new in this phase and requires a one-line title",
-			ReviewLoopVerdictInvalidCode, field, c.ID)
+			policycode.SubmitVerdictInvalid, field, c.ID)
 	}
 	if n := len([]rune(title)); n > maxClaimTitleRunes {
 		return fmt.Errorf("%s: verdict field %q claim %q title is %d characters (limit %d)",
-			ReviewLoopVerdictInvalidCode, field, c.ID, n, maxClaimTitleRunes)
+			policycode.SubmitVerdictInvalid, field, c.ID, n, maxClaimTitleRunes)
 	}
 	if len(c.Answers) > 0 {
 		if err := rules.Brief.CheckAnswers(c.Answers); err != nil {
-			return fmt.Errorf("%s: verdict field %q claim %q answers: %w", ReviewLoopVerdictInvalidCode, field, c.ID, err)
+			return fmt.Errorf("%s: verdict field %q claim %q answers: %w", policycode.SubmitVerdictInvalid, field, c.ID, err)
 		}
 	}
 	return nil
@@ -298,5 +296,5 @@ func validateStampedClaimOutcomes(def workflowdef.ReviewLoopDef, verdict map[str
 	data["reason"] = "claim_outcome_required"
 	data["missing_claim_ids"] = missing
 	data["expected_claim_ids"] = expected
-	return &toolrejection.ToolReject{Code: ReviewLoopVerdictInvalidCode, Data: data}
+	return &toolrejection.ToolReject{Code: policycode.SubmitVerdictInvalid, Data: data}
 }

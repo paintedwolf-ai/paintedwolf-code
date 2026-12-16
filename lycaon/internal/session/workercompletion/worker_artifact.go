@@ -133,7 +133,7 @@ func childHadSuccessfulMutationTool(msgs []api.Message) bool {
 			id := strings.TrimSpace(msg.ToolResult.ToolCallID)
 			name, called := pending[id]
 			delete(pending, id)
-			if called && !toolMessageFailed(msg) && (toolcontract.MutatesContent(name) || name == "restore_version") {
+			if called && !toolMessageFailed(msg) && toolcontract.ChangesFiles(name) {
 				return true
 			}
 		case api.MessageRoleUser, api.MessageRoleSystem:

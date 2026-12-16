@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -252,8 +254,8 @@ func TestCommitDoesNotStampDraftOnToolStep(t *testing.T) {
 			if committed.Kind != "" {
 				t.Fatalf("committed kind = %q want empty for tool-call-only step", committed.Kind)
 			}
-			if committed.DraftStatus != api.DraftStatusCommitted {
-				t.Fatalf("draft_status = %q want committed", committed.DraftStatus)
+			if committed.DraftStatus != api.DraftStatusStep {
+				t.Fatalf("draft_status = %q want step", committed.DraftStatus)
 			}
 			if out[1].Kind != "" {
 				t.Fatalf("history kind = %q want empty", out[1].Kind)
@@ -294,7 +296,7 @@ func TestRejectBlockedAssistantTurnRetractsProvisionalRow(t *testing.T) {
 		history,
 		"a1",
 		"",
-		refusalForTest("Code: SYNTH_HANDLE_NOT_IN_LEGS — handle not in legs"),
+		guidance.NewRefusal(policycode.SynthHandleNotInLegs, "Code: SYNTH_HANDLE_NOT_IN_LEGS — handle not in legs"),
 		nil,
 	)
 	testutil.FailErr(t, "rejectBlockedAssistantTurn", err)

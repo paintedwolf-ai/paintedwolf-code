@@ -4,6 +4,7 @@ import { composerAttachFocusPulse } from "../../chat/composer/add-to-chat.ts";
 import { isChatActivityLive } from "../../chat/session/session-activity.ts";
 import { pendingCheckpointsForSession } from "../../chat/actions/chat-actions.ts";
 import { resolveContentApply, resolveToolApproval } from "../../chat/checkpoint/checkpoint-actions.ts";
+import { checkpointKindKnown } from "../../chat/checkpoint/checkpoint-model.ts";
 import { dockVisibleCheckpointId, lastFocusedCheckpointId, pickRedirectTarget } from "../../chat/checkpoint/redirect-target.ts";
 import { getLycaonClient, type noticeReporterFor } from "../../platform/connection/app-connection.ts";
 import { QueuePopover } from "./QueuePopover.tsx";
@@ -36,6 +37,7 @@ import type { createChatBlueprintState } from "../blueprint/chat-blueprint-state
 import type { createQueueController } from "./queue-controller.ts";
 import type { createTranscriptViewportController } from "../../chat/stream/transcript-viewport.tsx";
 import type { ChatTabChromeValue } from "../../chat/composer/chat-tab-chrome.tsx";
+import { CHECKPOINT_KIND } from "../../api/vocab.generated.ts";
 
 type ComposerOptions = {
   activity: ReturnType<typeof createChatViewActivity>;
@@ -100,7 +102,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
     () =>
       (props.appStore.state.queueDraft?.sending ?? false) &&
       pendingCheckpointsForSession(props.appStore, props.sessionId).some(
-        (cp) => cp.kind === "tool_approval",
+        (cp) => cp.kind === CHECKPOINT_KIND.TOOL_APPROVAL,
       ),
   );
 
@@ -195,14 +197,15 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
       if (!direction && !payload.secrets?.length) return false;
       const client = getLycaonClient();
       if (!client) return false;
+      if (!checkpointKindKnown(approval.kind)) return false;
       const denyWithDirection = (): Promise<void> => {
         switch (approval.kind) {
-          case "content_apply":
+          case CHECKPOINT_KIND.CONTENT_APPLY:
             return resolveContentApply(client, approval, "reject", {
               guidance: direction,
               secrets: payload.secrets,
             });
-          default:
+          case CHECKPOINT_KIND.TOOL_APPROVAL:
             return resolveToolApproval(client, approval, "reject", {
               guidance: direction,
               secrets: payload.secrets,

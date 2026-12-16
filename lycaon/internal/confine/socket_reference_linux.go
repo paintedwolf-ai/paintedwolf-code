@@ -18,7 +18,7 @@ import (
 )
 
 func prepareCredentialSocket(c Confinement) (Confinement, func(), error) {
-	if !c.CredentialStore {
+	if !c.CredentialStore.Granted {
 		return c, func() {}, nil
 	}
 	path, ok := ResolveCredentialStoreDBusSocket(os.LookupEnv, os.Getuid())

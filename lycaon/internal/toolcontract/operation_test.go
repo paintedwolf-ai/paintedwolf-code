@@ -2,6 +2,7 @@ package toolcontract
 
 import (
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"testing"
 )
 
@@ -39,7 +40,7 @@ func TestOperationDefinitionIsDetachedAndUsesExistingContract(t *testing.T) {
 }
 
 func TestProducerPublicationRequiresCompleteEligibleOutcome(t *testing.T) {
-	completeNoMatch := ProducerResult{Status: 1, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: NativeComparisonPublication, EffectCertainty: NoEffect}
+	completeNoMatch := ProducerResult{Status: 1, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: NativeComparisonPublication, EffectCertainty: EffectNone}
 	if err := completeNoMatch.Validate(); err != nil {
 		t.Fatalf("status one complete result: %v", err)
 	}
@@ -49,11 +50,11 @@ func TestProducerPublicationRequiresCompleteEligibleOutcome(t *testing.T) {
 	for _, result := range []ProducerResult{
 		{Status: 0, Terminal: ProducerCompleted, PublicationEligible: true},
 		{Status: 0, Terminal: ProducerInterrupted, Complete: true, PublicationEligible: true},
-		{Status: 0, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, StopCode: "COMMAND_LIMIT_EXCEEDED"},
+		{Status: 0, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, StopCode: policycode.CommandLimitExceeded},
 		{Status: 1, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true},
 		{Status: -1, Terminal: ProducerCompleted}, {Terminal: "invented"},
 	} {
-		result.EffectCertainty = NoEffect
+		result.EffectCertainty = EffectNone
 		if result.Validate() == nil {
 			t.Fatalf("invalid producer admitted: %+v", result)
 		}

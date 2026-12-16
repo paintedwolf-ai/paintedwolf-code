@@ -49,7 +49,7 @@ func (v requestWorkflowView) ResolvedRequest(_ context.Context, sessionID string
 
 func TestTurnRequestDecidesAUserTurnForItsInstruction(t *testing.T) {
 	mgr := NewHost(storetest.New(t, testdbseed.DefaultProjectID), Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
-	opening, text, ok := mgr.Coordinator.Loading.Request(t.Context(), promptinput.Input{Text: "fix the flaky test"}, nil, "u1", workflowfacts.ResolvedWorkflowRequest{})
+	opening, text, ok := mgr.Coordinator.Loading.Request(t.Context(), promptinput.Input{TurnKind: promptinput.TurnUser, Text: "fix the flaky test"}, nil, "u1", workflowfacts.ResolvedWorkflowRequest{})
 	if !ok || opening != "u1" || text != "fix the flaky test" {
 		t.Fatalf("user turn = %q %q %v", opening, text, ok)
 	}
@@ -61,7 +61,7 @@ func TestTurnRequestDecidesAParkedRequestOnItsFirstHostTurn(t *testing.T) {
 		{ID: "slash", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "/security-survey"},
 		{ID: "wake", Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostLoopWake, Visibility: api.MessageVisibilityInternal},
 	}
-	wake := promptinput.Input{HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake}}
+	wake := promptinput.Input{TurnKind: promptinput.TurnHostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake}}
 	request := workflowfacts.ResolvedWorkflowRequest{OpeningMessageID: "slash", Text: "Review the project against its threat model."}
 	opening, text, ok := mgr.Coordinator.Loading.Request(t.Context(), wake, history, "", request)
 	if !ok || opening != "slash" || text != request.Text {
@@ -82,7 +82,7 @@ func TestTurnRequestKeepsADecidedRequestAcrossHostTurns(t *testing.T) {
 	_, err = st.Turns.PutTurnLoadReceipt(t.Context(), store.TurnLoadReceipt{SessionID: sess.ID, OpeningMessageID: "u1", Trigger: store.TurnLoadTriggerTurn})
 	testutil.FailErr(t, "put receipt", err)
 	history := []api.Message{{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "add a flag"}}
-	wake := promptinput.Input{HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake}}
+	wake := promptinput.Input{TurnKind: promptinput.TurnHostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake}}
 	if _, _, ok := mgr.Coordinator.Loading.Request(t.Context(), wake, history, "", workflowfacts.ResolvedWorkflowRequest{}); ok {
 		t.Fatal("a host turn re-decided a request that already has a decision")
 	}
@@ -115,7 +115,7 @@ func TestTurnRequestNeedsNoWorkflow(t *testing.T) {
 	mgr := NewHost(storetest.New(t, testdbseed.DefaultProjectID), Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	resolved, err := mgr.Coordinator.Loading.ResolvedRequest(t.Context(), &api.Session{ID: "s1"})
 	testutil.FailErr(t, "resolve request", err)
-	opening, text, ok := mgr.Coordinator.Loading.Request(t.Context(), promptinput.Input{Text: "inspect the logs"}, nil, "u1", resolved)
+	opening, text, ok := mgr.Coordinator.Loading.Request(t.Context(), promptinput.Input{TurnKind: promptinput.TurnUser, Text: "inspect the logs"}, nil, "u1", resolved)
 	if !ok || opening != "u1" || text != "inspect the logs" {
 		t.Fatalf("request without workflow = %q %q %v", opening, text, ok)
 	}
@@ -132,7 +132,7 @@ func TestTurnOptimizationRunsWithoutWorkflowOptIn(t *testing.T) {
 		mgr.Coordinator.Loading.SetDecider(engine)
 		mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
 		mgr.Coordinator.Loading.SetPolicy(func() toolpolicy.Engine { return loadablePolicy{tools: noFolderLoadable(t)} })
-		decision := mgr.Coordinator.Loading.Begin(t.Context(), sess, sess.ID, promptinput.Input{Text: "inspect the logs"}, nil, "implement_investigate", "coordinator", "u1")
+		decision := mgr.Coordinator.Loading.Begin(t.Context(), sess, sess.ID, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "inspect the logs"}, nil, "implement_investigate", "coordinator", "u1")
 		if decision == nil {
 			t.Fatal("ordinary turn skipped optimization without a workflow declaration")
 		}
@@ -190,7 +190,7 @@ func TestTurnOptimizationFailureClearsTheStaleSkill(t *testing.T) {
 	ledger.Restore(sess.ID, turnload.Standing{Skill: &turnload.SkillPreload{Name: "old", Body: "old"}}, nil)
 	mgr.Coordinator.Loading.SetLedger(ledger)
 	mgr.Coordinator.Nudges.SetLedger(ledger)
-	decision := mgr.Coordinator.Loading.Begin(t.Context(), sess, sess.ID, promptinput.Input{Text: "inspect the logs"}, nil, "implement_investigate", "coordinator", "u1")
+	decision := mgr.Coordinator.Loading.Begin(t.Context(), sess, sess.ID, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "inspect the logs"}, nil, "implement_investigate", "coordinator", "u1")
 	if decision == nil {
 		t.Fatal("failed engine skipped decision receipt")
 	}
@@ -208,7 +208,7 @@ func TestWorkflowStartDecisionUsesItsBoundRequestOnce(t *testing.T) {
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "project-1")
 	testutil.FailErr(t, "create session", err)
 	request := workflowfacts.ResolvedWorkflowRequest{RunID: "new-run", OpeningMessageID: "start", Text: "Review the project security."}
-	wake := promptinput.Input{HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake}}
+	wake := promptinput.Input{TurnKind: promptinput.TurnHostSignal, HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake}}
 	history := []api.Message{
 		{ID: "old-user", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, WorkflowRunID: "old-run", Content: "Unrelated earlier work"},
 		{ID: "start", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, WorkflowRunID: "new-run", Kind: api.MessageKindWorkflowBoundary},

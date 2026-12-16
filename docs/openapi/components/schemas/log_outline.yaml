@@ -12,10 +12,7 @@ components:
         - clf
         - combined
     OutlineKind:
-      type: string
-      enum:
-        - symbols
-        - log_digest
+      $ref: ./outline-kind.generated.yaml#/components/schemas/OutlineKind
     LogDigestTimeSpan:
       x-go-generate: true
       type: object

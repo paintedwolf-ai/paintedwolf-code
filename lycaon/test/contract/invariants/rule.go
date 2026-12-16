@@ -14,8 +14,10 @@ import (
 )
 
 // Family is a named table of invariants, each reported as family/name.
+// Set NeedsTypes when any rule in the family calls Corpus.Types().
 type Family struct {
 	Name       string
+	NeedsTypes bool
 	Invariants []Invariant
 }
 

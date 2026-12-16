@@ -16,6 +16,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -33,7 +34,7 @@ func openWW04ManualStore(t *testing.T, start time.Time) (*Store, *ww02ManualCloc
 	testdbseed.InsertSession(t, database, "session-2", testdbseed.DefaultProjectID)
 	clk := newWW02ManualClock(start)
 	store := NewStore(database, clk)
-	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
+	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clk, owner
 }
 
@@ -201,7 +202,7 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 		"conditions": []any{map[string]any{"kind": "process_done", "handles": []any{"cmd-201"}}},
 		"delivery":   "wake",
 	}, workerCtx)
-	if rej == nil || rej.Code != "WATCH_WAKE_NOT_ALLOWED" {
+	if rej == nil || rej.Code != policycode.WatchWakeNotAllowed {
 		t.Fatalf("worker wake registration got %+v, want WATCH_WAKE_NOT_ALLOWED", rej)
 	}
 
@@ -209,7 +210,7 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 	_, rej = callWW04Tool(t, reg, "watch", map[string]any{
 		"conditions": []any{map[string]any{"kind": "next_worker_done"}},
 	}, workerCtx)
-	if rej == nil || rej.Code != "WAIT_CONDITION_NOT_ALLOWED" {
+	if rej == nil || rej.Code != policycode.WaitConditionNotAllowed {
 		t.Fatalf("worker coordinator condition got %+v, want WAIT_CONDITION_NOT_ALLOWED", rej)
 	}
 
@@ -231,7 +232,7 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 		"operation": "set_delivery",
 		"delivery":  "wake",
 	}, workerCtx)
-	if rej == nil || rej.Code != "WATCH_WAKE_NOT_ALLOWED" {
+	if rej == nil || rej.Code != policycode.WatchWakeNotAllowed {
 		t.Fatalf("worker set_delivery=wake got %+v, want WATCH_WAKE_NOT_ALLOWED", rej)
 	}
 
@@ -245,7 +246,7 @@ func TestWW04_C07_SurfacesCoordinatorAndWorker(t *testing.T) {
 		{"kind": "git_ref", "root": "repo", "ref": "refs/heads/main"},
 	} {
 		_, rej = callWW04Tool(t, reg, "watch", map[string]any{"conditions": []any{disallowed}}, webCtx)
-		if rej == nil || rej.Code != "WAIT_CONDITION_NOT_ALLOWED" {
+		if rej == nil || rej.Code != policycode.WaitConditionNotAllowed {
 			t.Fatalf("web_research condition %+v got %+v, want WAIT_CONDITION_NOT_ALLOWED", disallowed, rej)
 		}
 	}
@@ -269,7 +270,7 @@ func checkWW04ExplicitWatchCapacity(t *testing.T, reg *tools.DefaultRegistry, co
 	_, rej := callWW04Tool(t, reg, "watch", map[string]any{
 		"conditions": []any{map[string]any{"kind": "timer", "delay_ms": 60000}},
 	}, coordCtx("c07-cap-overflow"))
-	if rej == nil || rej.Code != "WATCH_CAPACITY_REACHED" {
+	if rej == nil || rej.Code != policycode.WatchCapacityReached {
 		t.Fatalf("9th live explicit watch got %+v, want WATCH_CAPACITY_REACHED", rej)
 	}
 	reclaimable, _ := rej.Data["watch_reclaimable_handles"].([]string)
@@ -598,7 +599,7 @@ func TestWW04_C09_RepeatAndAlternatives(t *testing.T) {
 			Conditions: []awaitstore.Condition{tc.cond},
 		})
 		var valErr *ValidationError
-		if !errors.As(rErr, &valErr) || valErr.Code != "WATCH_REPEAT_UNSUPPORTED" {
+		if !errors.As(rErr, &valErr) || valErr.Code != policycode.WatchRepeatUnsupported {
 			t.Fatalf("terminal repeat case %s got %v, want WATCH_REPEAT_UNSUPPORTED", tc.name, rErr)
 		}
 	}
@@ -609,7 +610,7 @@ func TestWW04_C09_RepeatAndAlternatives(t *testing.T) {
 		Conditions: []awaitstore.Condition{{Kind: ConditionWatchMatch, Handles: []string{stateRec.Handle}}},
 	})
 	var valErr *ValidationError
-	if !errors.As(rErr, &valErr) || valErr.Code != "WATCH_CONDITION_INVALID" {
+	if !errors.As(rErr, &valErr) || valErr.Code != policycode.WatchConditionInvalid {
 		t.Fatalf("recursive watch_match got %v, want WATCH_CONDITION_INVALID", rErr)
 	}
 }
@@ -702,7 +703,7 @@ func TestWW04_C10_ExpiryCancelRace(t *testing.T) {
 	clk.Advance(1 * time.Minute) // now = +2m (exact wShort expiry)
 	testutil.FailErr(t, "advance to short watch expiry", store.AdvanceDue(t.Context()))
 	wokeMu.Lock()
-	if len(wokeEvents) != 2 || wokeEvents[1].winner.Outcome != string(OutcomeExpired) {
+	if len(wokeEvents) != 2 || wokeEvents[1].winner.Outcome != awaitstore.OutcomeExpired {
 		t.Fatalf("expected expired wake at +2m, got %+v", wokeEvents)
 	}
 	var report struct {

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -13,7 +14,7 @@ func recordedCommandText(rows []ContextMessage) map[string]string {
 	commands := make(map[string]string)
 	for _, row := range rows {
 		for _, call := range row.ToolCalls {
-			if call.Name != "command" || call.ID == "" {
+			if !toolcontract.IsClass(call.Name, toolcontract.ClassProgramExecution) || call.ID == "" {
 				continue
 			}
 			if command, ok := call.Args["command"].(string); ok {

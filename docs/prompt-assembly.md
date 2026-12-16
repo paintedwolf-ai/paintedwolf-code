@@ -4,7 +4,7 @@ Prompt assembly turns durable session facts and current host state into the boun
 
 **See also:** [Architecture](architecture.md#facts-projections-and-caches) · [Agent prompt templates](agent-prompt-template.md) · [Session](session.md#continuous-context-budgets) · [Grounding](grounding.md) · [Cost](cost.md#compaction-independence) · [Security](security.md#untrusted-content-inbound)
 
-**Machine truth:** `lycaon/internal/coordinator/assembly` · `lycaon/internal/session/promptassembly` · `lycaon/internal/llm/compaction` · `lycaon/internal/tokenest` · `compaction_views` in `lycaon/internal/db/schema.sql` · [`prompt-budgets.yaml`](../lycaon/config/packs/painted-wolf/platform/host/prompt-budgets.yaml)
+**Machine truth:** `lycaon/internal/coordinator/assembly` · `lycaon/internal/session/promptassembly` · `lycaon/internal/llm/compaction` · `lycaon/internal/tokenest` · `compaction_views` in `lycaon/internal/db/schema.sql` · [`prompt-budgets.yaml`](../lycaon/config/packs/painted-wolf/platform/host/prompt-budgets.yaml) · [`docs/generated/host-facts.md`](generated/host-facts.md) (generated)
 
 ## Facts, projections and caches
 
@@ -104,3 +104,7 @@ Before a provider reports usage, budgets use an approximation and a cold-start r
 - Background compaction has one writer, never blocks a turn and fails closed to canonical facts.
 - View context informs and grants nothing.
 - Templates explain typed facts; prose does not become host fact.
+
+## Publishing Reader facts
+
+Declare template variables and parameterized families in the Reader catalog. Bind each to the typed observation used when constructing the session's Reader. If a rule exposes the same observation, reuse its semantic source and preserve the Reader's request-time scope. Exercise the actual request path with differing source values and check the Reader built for each session. [Host fact contract](architecture.md#host-fact-contract) · [Reader catalog](../lycaon/config/packs/painted-wolf/platform/host/reader-facts.yaml)

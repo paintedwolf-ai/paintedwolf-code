@@ -66,7 +66,7 @@ func (g *RuleApprovalGate) offersForCard(action hitl.ProposedAction, result *hit
 		offers := withinReuse(g.grantOffersForPredicate(action, predicate, ownsCard, reuse, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, false)...)
 	}
-	if action.Invocation.Tool == "network" && opaqueEgressAction(action.Invocation.Args) && predicate.Pattern != "" {
+	if action.Invocation.Tool == hitl.NetworkEgressTool && opaqueEgressAction(action.Invocation.Args) && predicate.Pattern != "" {
 		offers := withinReuse(g.opaqueEgressOffers(action, predicate, ownsCard, reuse, group), reuse)
 		return append(offers, g.hostResourceGroupOffers(action, false)...)
 	}
@@ -163,13 +163,8 @@ func (g *RuleApprovalGate) opaqueEgressOffers(action hitl.ProposedAction, family
 // deviceRungCategory reports whether a predicate subject may carry the 30-day
 // rung. Tool is excluded: a month of a whole tool is too wide to offer.
 func deviceRungCategory(cat ApprovalCategory) bool {
-	switch cat {
-	case ApprovalCategoryHost, ApprovalCategoryMCP, ApprovalCategoryPath,
-		ApprovalCategoryHostResource:
-		return true
-	default:
-		return false
-	}
+	spec, ok := hitl.ApprovalGrantCategorySpecFor(string(cat))
+	return ok && spec.DeviceRungAllowed
 }
 
 // dayCarrierScope returns the scope carried by the one-day option.
@@ -381,7 +376,7 @@ func coverageForRule(rule ApprovalRule) string {
 		return hitl.ExecutionCapabilityCoverage(rule.Pattern)
 	case ApprovalCategoryHost:
 		return hostscope.Coverage(rule.Pattern)
-	case ApprovalCategoryPath:
+	case ApprovalCategoryPath, legacyCategoryWriteRoot:
 		return "operations on the exact path `" + rule.Pattern + "`"
 	case ApprovalCategoryMCP:
 		return "the `" + rule.Pattern + "` MCP action"
@@ -389,14 +384,30 @@ func coverageForRule(rule ApprovalRule) string {
 		return agentPolicyCoverage(rule.Pattern)
 	case ApprovalCategoryHostResource:
 		return "use of host resources `" + strings.ReplaceAll(rule.Pattern, ",", "`, `") + "`"
-	default:
+	case ApprovalCategoryTool:
 		return "the `" + rule.Pattern + "` tool"
+	case ApprovalCategoryCommand, ApprovalCategorySocketPath,
+		ApprovalCategorySecret, ApprovalCategorySecretRedact, ApprovalCategoryActionSet,
+		ApprovalCategoryPackageCoordinate, ApprovalCategoryLocalPort:
+		return ""
+	default:
+		return ""
 	}
 }
 
 func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 	if err := hitl.ValidateElevatedEffects(grant.ElevatedEffects); err != nil {
 		return false, err
+	}
+	var (
+		spec    hitl.ApprovalGrantCategorySpec
+		hasSpec bool
+	)
+	if grant.Predicate.Category != "" {
+		spec, hasSpec = hitl.ApprovalGrantCategorySpecFor(grant.Predicate.Category)
+		if !hasSpec {
+			return false, fmt.Errorf("unknown approval category %q", grant.Predicate.Category)
+		}
 	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryExecutionCapability {
 		if err := validateExecutionCapabilityGrant(grant); err != nil {
@@ -427,11 +438,12 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 			}
 		}
 	}
+	if hasSpec && spec.StoredInExternalRuntime &&
+		grant.Scope != hitl.ApprovalGrantScopeChat && grant.Scope != hitl.ApprovalGrantScopeOnce {
+		// External-runtime boundary leases never reach the durable approvals.yaml store.
+		return false, nil
+	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP {
-		// Direct-IP grants never reach the durable approvals.yaml store.
-		if grant.Scope != hitl.ApprovalGrantScopeChat && grant.Scope != hitl.ApprovalGrantScopeOnce {
-			return false, nil
-		}
 		if grant.Predicate.DirectIP == nil || !grant.Predicate.DirectIP.Valid() {
 			return false, fmt.Errorf("direct_ip grant requires a valid direct_ip predicate")
 		}
@@ -440,6 +452,10 @@ func (g *RuleApprovalGate) ApplyGrant(grant hitl.ApprovalGrant) (bool, error) {
 		if grant.Scope != hitl.ApprovalGrantScopeOnce || grant.Predicate.ControlPlane == nil || !grant.Predicate.ControlPlane.Valid() {
 			return false, fmt.Errorf("control_plane grant must be a valid once grant")
 		}
+	}
+	if hasSpec && !spec.Reusable &&
+		grant.Scope != hitl.ApprovalGrantScopeOnce {
+		return false, fmt.Errorf("non-reusable approval category %q cannot acquire %s authority", grant.Predicate.Category, grant.Scope)
 	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryHost && grant.Predicate.Host == nil && strings.TrimSpace(grant.Predicate.Pattern) != "" {
 		hostSubj := hitl.HostSubjectFromPattern(grant.Predicate.Pattern)

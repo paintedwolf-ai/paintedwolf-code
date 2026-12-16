@@ -15,7 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -156,31 +157,31 @@ func TestNonHTTPContractWitnessAndGrantKeyVaryWithBoundary(t *testing.T) {
 			},
 		},
 	}
-	k0 := hitl.GrantKey(base)
+	k0 := hitl.GrantKey(base).String()
 
 	withRoot := base
 	withRoot.Execution.Contained.Roots = []string{"/proj", "/other"}
-	if hitl.GrantKey(withRoot) == k0 {
+	if hitl.GrantKey(withRoot).String() == k0 {
 		t.Fatal("roots must change GrantKey")
 	}
 
 	withSock := base
 	withSock.Execution.Contained.SocketPathsDigest = "sock-a"
 	withSock.Execution.Contained.SocketCount = 1
-	if hitl.GrantKey(withSock) != k0 {
+	if hitl.GrantKey(withSock).String() != k0 {
 		t.Fatal("socket overlay changed GrantKey")
 	}
 
 	direct := base
 	direct.Execution.Contained.Egress = hitl.ContainedEgressDirectIP
 	direct.Execution.Contained.DirectIP = true
-	if hitl.GrantKey(direct) == k0 {
+	if hitl.GrantKey(direct).String() == k0 {
 		t.Fatal("direct IP must change GrantKey")
 	}
 
 	mediated := base
 	mediated.Execution.Contained.Egress = hitl.ContainedEgressDeny
-	if hitl.GrantKey(mediated) == k0 {
+	if hitl.GrantKey(mediated).String() == k0 {
 		t.Fatal("mediated egress label must change GrantKey")
 	}
 
@@ -220,8 +221,8 @@ func TestNonHTTPContractStaleSymlinkGrantRevalidateDenies(t *testing.T) {
 	contractcheck.FailErr(t, "remove link", os.Remove(link))
 	contractcheck.FailErr(t, "repoint symlink", os.Symlink(realB, link))
 	got, reject := tools.FinalizeSocketGrantsForSpawn(ctx, tctx)
-	if reject == nil || reject.Code != isolation.CodeSocketPathChanged {
-		t.Fatalf("repointed grant = grants %+v reject %+v, want %s", got, reject, isolation.CodeSocketPathChanged)
+	if reject == nil || reject.Code != policycode.SandboxSocketPathChanged {
+		t.Fatalf("repointed grant = grants %+v reject %+v, want %s", got, reject, policycode.SandboxSocketPathChanged)
 	}
 }
 

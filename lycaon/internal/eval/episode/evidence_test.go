@@ -36,7 +36,7 @@ func TestEvidenceUsesApplicationRepositoriesAndSessionIdentity(t *testing.T) {
 	}))
 	_, err := database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
 	testutil.FailErr(t, "checkpoint capture", err)
-	facts, err := Read(t.Context(), capture, "root")
+	facts, err := Read(t.Context(), filepath.Join(capture, "store.db"), "root")
 	testutil.FailErr(t, "read typed episode", err)
 	if len(facts.Sessions) != 2 || len(facts.Workers) != 1 || facts.Workers[0].SourceToolCallID != "dispatch" {
 		t.Fatalf("episode identities: %+v", facts)
@@ -59,17 +59,17 @@ func TestEvidenceRejectsPendingWritesAndMissingSession(t *testing.T) {
 	capture := t.TempDir()
 	database := testdbfixture.OpenPath(t, filepath.Join(capture, "store.db"))
 	testdbseed.InsertSession(t, database, "root", "project")
-	if _, err := Read(t.Context(), capture, "root"); err == nil {
+	if _, err := Read(t.Context(), filepath.Join(capture, "store.db"), "root"); err == nil {
 		t.Fatal("uncheckpointed store accepted")
 	}
 	_, err := database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
 	testutil.FailErr(t, "checkpoint capture", err)
-	if _, err := Read(t.Context(), capture, "missing"); err == nil {
+	if _, err := Read(t.Context(), filepath.Join(capture, "store.db"), "missing"); err == nil {
 		t.Fatal("missing session accepted")
 	}
 	before, err := os.ReadFile(filepath.Join(capture, "store.db"))
 	testutil.FailErr(t, "read capture", err)
-	_, err = Read(t.Context(), capture, "root")
+	_, err = Read(t.Context(), filepath.Join(capture, "store.db"), "root")
 	testutil.FailErr(t, "read closed capture", err)
 	after, err := os.ReadFile(filepath.Join(capture, "store.db"))
 	testutil.FailErr(t, "reread capture", err)
@@ -89,7 +89,7 @@ func TestWorkflowHistoryIncludesEveryPage(t *testing.T) {
 	}
 	_, err := database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
 	testutil.FailErr(t, "checkpoint workflow history", err)
-	facts, err := Read(t.Context(), capture, "root")
+	facts, err := Read(t.Context(), filepath.Join(capture, "store.db"), "root")
 	testutil.FailErr(t, "read full workflow history", err)
 	if len(facts.Sessions) != 1 || len(facts.Sessions[0].Workflows) != 103 {
 		t.Fatalf("workflow history: %+v", facts.Sessions)

@@ -5,28 +5,17 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestDerivedTokenBudgetsFromWindow(t *testing.T) {
-	cfg, err := NormalizeConfig(CompactionConfig{
-		ModelContextWindow:               200000,
-		BudgetTriggerPct:                 70,
-		TargetTokensPct:                  40,
-		PruneProtectTailMessages:         8,
-		ChunkProtectedToolTokenThreshold: 2500,
-		ChunkProtectedTailTokenBudget:    25000,
-		ChunkProtectedMinSavingsTokens:   300,
-		MessageSlice:                     80,
-		KeepRecentMessages:               24,
-		ChunkTokenThreshold:              2500,
-		ChunkMinSavingsTokens:            1000,
-		ChunkTargetTokens:                1500,
-		ChunkMaxPerPass:                  5,
-		MaxWorkerSummaryChars:            16000,
-		MaxCitationGroundingRetries:      25,
-	})
+	base := DefaultCompactionConfig()
+	base.ModelContextWindow = 200000
+	base.BudgetTriggerPct = 70
+	base.TargetTokensPct = 40
+	base.HardCeilingTokens = 0
+	base.TargetTokens = 0
+	cfg, err := NormalizeConfig(base)
 	testutil.FailErr(t, "normalize compaction config", err)
 	if cfg.HardCeilingTokens != 170000 {
 		t.Fatalf("HardCeilingTokens = %d want 170000 (85%% of 200K)", cfg.HardCeilingTokens)
@@ -37,23 +26,13 @@ func TestDerivedTokenBudgetsFromWindow(t *testing.T) {
 }
 
 func TestDerivedTokenBudgets128KWindow(t *testing.T) {
-	cfg, err := NormalizeConfig(CompactionConfig{
-		ModelContextWindow:               131072,
-		BudgetTriggerPct:                 70,
-		TargetTokensPct:                  44,
-		PruneProtectTailMessages:         8,
-		ChunkProtectedToolTokenThreshold: 2500,
-		ChunkProtectedTailTokenBudget:    25000,
-		ChunkProtectedMinSavingsTokens:   300,
-		MessageSlice:                     80,
-		KeepRecentMessages:               24,
-		ChunkTokenThreshold:              2500,
-		ChunkMinSavingsTokens:            1000,
-		ChunkTargetTokens:                1500,
-		ChunkMaxPerPass:                  5,
-		MaxWorkerSummaryChars:            16000,
-		MaxCitationGroundingRetries:      25,
-	})
+	base := DefaultCompactionConfig()
+	base.ModelContextWindow = 131072
+	base.BudgetTriggerPct = 70
+	base.TargetTokensPct = 44
+	base.HardCeilingTokens = 0
+	base.TargetTokens = 0
+	cfg, err := NormalizeConfig(base)
 	testutil.FailErr(t, "normalize compaction config", err)
 	if cfg.HardCeilingTokens != 111411 {
 		t.Fatalf("HardCeilingTokens = %d want 111411", cfg.HardCeilingTokens)
@@ -64,25 +43,13 @@ func TestDerivedTokenBudgets128KWindow(t *testing.T) {
 }
 
 func TestExplicitTokenBudgetsOverrideDerived(t *testing.T) {
-	cfg, err := NormalizeConfig(CompactionConfig{
-		ModelContextWindow:               200000,
-		BudgetTriggerPct:                 70,
-		TargetTokensPct:                  40,
-		HardCeilingTokens:                120000,
-		TargetTokens:                     75000,
-		PruneProtectTailMessages:         8,
-		ChunkProtectedToolTokenThreshold: 2500,
-		ChunkProtectedTailTokenBudget:    25000,
-		ChunkProtectedMinSavingsTokens:   300,
-		MessageSlice:                     80,
-		KeepRecentMessages:               24,
-		ChunkTokenThreshold:              2500,
-		ChunkMinSavingsTokens:            1000,
-		ChunkTargetTokens:                1500,
-		ChunkMaxPerPass:                  5,
-		MaxWorkerSummaryChars:            16000,
-		MaxCitationGroundingRetries:      25,
-	})
+	base := DefaultCompactionConfig()
+	base.ModelContextWindow = 200000
+	base.BudgetTriggerPct = 70
+	base.TargetTokensPct = 40
+	base.HardCeilingTokens = 120000
+	base.TargetTokens = 75000
+	cfg, err := NormalizeConfig(base)
 	testutil.FailErr(t, "normalize compaction config", err)
 	if cfg.HardCeilingTokens != 120000 {
 		t.Fatalf("HardCeilingTokens = %d want explicit 120000", cfg.HardCeilingTokens)
@@ -99,11 +66,16 @@ func TestCompactionTriggerTokens(t *testing.T) {
 	}
 }
 
-func TestCompactionTriggerTokensDefaultsBudgetPct(t *testing.T) {
-	trigger := CompactionConfig{ModelContextWindow: 200000}.CompactionTriggerTokens()
-	want := 200000 * defaultBudgetTriggerPct / 100
-	if trigger != want {
-		t.Fatalf("CompactionTriggerTokens = %d want %d (default budget trigger pct)", trigger, want)
+func TestCompactionTriggerTokensRequiresBudgetPct(t *testing.T) {
+	if trigger := (CompactionConfig{ModelContextWindow: 200000}).CompactionTriggerTokens(); trigger != 0 {
+		t.Fatalf("CompactionTriggerTokens = %d want 0 when budget_trigger_pct is omitted", trigger)
+	}
+	cfg := DefaultCompactionConfig()
+	cfg.ModelContextWindow = 200000
+	cfg.HardCeilingTokens = 0
+	want := 200000 * cfg.BudgetTriggerPct / 100
+	if trigger := cfg.CompactionTriggerTokens(); trigger != want {
+		t.Fatalf("CompactionTriggerTokens = %d want %d", trigger, want)
 	}
 }
 
@@ -125,24 +97,14 @@ func TestCompactionTriggerTokensUnknownWindow(t *testing.T) {
 }
 
 func TestHardCeilingPctOverridesBudgetTriggerForDerivedCeiling(t *testing.T) {
-	cfg, err := NormalizeConfig(CompactionConfig{
-		ModelContextWindow:               200000,
-		BudgetTriggerPct:                 70,
-		HardCeilingPct:                   60,
-		TargetTokensPct:                  40,
-		PruneProtectTailMessages:         8,
-		ChunkProtectedToolTokenThreshold: 2500,
-		ChunkProtectedTailTokenBudget:    25000,
-		ChunkProtectedMinSavingsTokens:   300,
-		MessageSlice:                     80,
-		KeepRecentMessages:               24,
-		ChunkTokenThreshold:              2500,
-		ChunkMinSavingsTokens:            1000,
-		ChunkTargetTokens:                1500,
-		ChunkMaxPerPass:                  5,
-		MaxWorkerSummaryChars:            16000,
-		MaxCitationGroundingRetries:      25,
-	})
+	base := DefaultCompactionConfig()
+	base.ModelContextWindow = 200000
+	base.BudgetTriggerPct = 70
+	base.HardCeilingPct = 60
+	base.TargetTokensPct = 40
+	base.HardCeilingTokens = 0
+	base.TargetTokens = 0
+	cfg, err := NormalizeConfig(base)
 	testutil.FailErr(t, "normalize compaction config", err)
 	if cfg.HardCeilingTokens != 140000 {
 		t.Fatalf("HardCeilingTokens = %d want 140000 (60%% pct clamped up to 70%% trigger)", cfg.HardCeilingTokens)
@@ -164,14 +126,13 @@ func TestLoadBundledCompactionConfigDerivesBudgets(t *testing.T) {
 	assertCompactionBand(t, cfg)
 }
 
-// The fallback percentages keep the same band when compaction.yaml omits them.
-func TestOmittedCompactionPercentagesKeepTheBand(t *testing.T) {
+func TestOmittedCompactionPercentagesRefused(t *testing.T) {
 	cfg := DefaultCompactionConfig()
 	cfg.BudgetTriggerPct, cfg.TargetTokensPct, cfg.HardCeilingPct = 0, 0, 0
 	cfg.HardCeilingTokens, cfg.TargetTokens = 0, 0
-	cfg, err := NormalizeConfig(cfg)
-	testutil.FailErr(t, "normalize compaction config", err)
-	assertCompactionBand(t, cfg)
+	if _, err := NormalizeConfig(cfg); err == nil {
+		t.Fatal("NormalizeConfig accepted zero compaction percentages; want error")
+	}
 }
 
 // assertCompactionBand requires target < trigger < hard ceiling: compaction
@@ -246,9 +207,7 @@ func TestCompactionConfigCarriesTheCitationRetryCeiling(t *testing.T) {
 	if cfg.MaxCitationGroundingRetries != 7 {
 		t.Fatalf("MaxCitationGroundingRetries = %d, want 7", cfg.MaxCitationGroundingRetries)
 	}
-	cfg, err = decodeCompactionConfig(key.ReplaceAll(raw, nil), CompactionConfig{})
-	testutil.FailErr(t, "decodeCompactionConfig failed", err)
-	if cfg.MaxCitationGroundingRetries != limits.DefaultCitationGroundingRetries || cfg.MaxCitationGroundingRetries <= 0 {
-		t.Fatalf("omitted ceiling = %d, want the shared default %d", cfg.MaxCitationGroundingRetries, limits.DefaultCitationGroundingRetries)
+	if _, err = decodeCompactionConfig(key.ReplaceAll(raw, nil), CompactionConfig{}); err == nil {
+		t.Fatal("decodeCompactionConfig accepted omitted max_citation_grounding_retries; want error")
 	}
 }

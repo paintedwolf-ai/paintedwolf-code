@@ -35,7 +35,7 @@ func TestPromptAdmissionPreservesAuthorshipForEveryOrigin(t *testing.T) {
 		if origin == store.PromptSubmissionOriginUser {
 			t.Run(string(origin), func(t *testing.T) {
 				svc := newAuthorshipService(t, st, owner.ID)
-				in := promptinput.Input{Text: "user prompt", AuthorPersonID: uuid.NewString()}
+				in := promptinput.Input{TurnKind: promptinput.TurnUser, Text: "user prompt", AuthorPersonID: uuid.NewString()}
 				row, _, err := svc.AdmitPrompt(people.WithCaller(ctx, owner), sess.ID, uuid.NewString(), in, in)
 				testutil.FailErr(t, "admit user turn", err)
 				_, err = svc.RunPromptSubmission(ctx, row.ID)
@@ -54,7 +54,7 @@ func TestPromptAdmissionPreservesAuthorshipForEveryOrigin(t *testing.T) {
 			t.Run(string(origin)+"/"+name, func(t *testing.T) {
 				svc := newAuthorshipService(t, st, wantAuthor)
 				id := uuid.NewString()
-				in := promptinput.Input{
+				in := promptinput.Input{TurnKind: promptinput.TurnHostSignal,
 					SubmissionID: id, Text: "host prompt", AuthorPersonID: wantAuthor,
 					HostSignal: &promptinput.HostSignal{
 						Kind: api.MessageKindHostNudge, ID: id,

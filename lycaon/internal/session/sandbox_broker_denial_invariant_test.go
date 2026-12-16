@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -93,7 +94,7 @@ func newDenialInvariantStores(t *testing.T) *denialInvariantStores {
 
 func (s *denialInvariantStores) userDirection(t *testing.T) {
 	t.Helper()
-	_, err := s.host.Runner.Instructions.Apply(s.ctx, denialInvariantChat, promptinput.Input{Text: "Fix the request and try again."})
+	_, err := s.host.Runner.Instructions.Apply(s.ctx, denialInvariantChat, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "Fix the request and try again."})
 	testutil.FailErr(t, "apply new user direction", err)
 }
 
@@ -508,7 +509,7 @@ func TestAuthorizeReadAppliesDenyRulesToUnprotectedPathsAndRecordsThem(t *testin
 		{Category: string(settings.ApprovalCategoryPath), Pattern: "*.txt", Effect: "deny", UnitID: "rules/a"},
 		{Category: string(settings.ApprovalCategoryPath), Pattern: "notes/*", Effect: "deny", UnitID: "rules/b"},
 	}
-	authority := &ruleAuthority{result: &hitl.ApprovalResult{Denied: true, DenyCode: hitl.CodeApprovalRuleDenied, MatchedRules: matches}}
+	authority := &ruleAuthority{result: &hitl.ApprovalResult{Denied: true, DenyCode: policycode.ApprovalRuleDenied, MatchedRules: matches}}
 	recorder := &deniedRecorder{}
 	path := filepath.Join(t.TempDir(), "notes", "a.txt")
 
@@ -517,7 +518,7 @@ func TestAuthorizeReadAppliesDenyRulesToUnprotectedPathsAndRecordsThem(t *testin
 	if got.Authorized || got.DenialCause != isolation.PathDenialApprovalRule || len(got.DeniedRules) != 2 {
 		t.Fatalf("result = %+v, want both deny rules", got)
 	}
-	if len(recorder.denied) != 1 || recorder.denied[0].Tool != "read_path" || recorder.denied[0].RejectCode != hitl.CodeApprovalRuleDenied || len(recorder.denied[0].ApprovalRules) != 2 {
+	if len(recorder.denied) != 1 || recorder.denied[0].Tool != "read_path" || recorder.denied[0].RejectCode != policycode.ApprovalRuleDenied.String() || len(recorder.denied[0].ApprovalRules) != 2 {
 		t.Fatalf("recorded denials = %+v", recorder.denied)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -113,9 +114,9 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 		waitVisibility = guard.DeriveWaitVisibility(history)
 		gc := oar.NewGuardContext()
 		guard.ObserveWaitVisibility(sess, history, tool, true, gc)
-		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, guard.WaitHiddenTextCode) {
+		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			waitRefusedByOAR = true
-			return "", false, guidance.NewRefusal(guard.WaitHiddenTextCode, "unpublished draft")
+			return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "unpublished draft")
 		}
 		return "", false, nil
 	}
@@ -258,9 +259,9 @@ func TestLoopReloadRefusesWaitAfterWithheldUpdate(t *testing.T) {
 		waitBeforeToolCalled = true
 		gc := oar.NewGuardContext()
 		guard.ObserveWaitVisibility(sess, history, tool, true, gc)
-		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, guard.WaitHiddenTextCode) {
+		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			waitRefusedByOAR = true
-			return "", false, guidance.NewRefusal(guard.WaitHiddenTextCode, "unpublished draft")
+			return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "unpublished draft")
 		}
 		return "", false, nil
 	}
@@ -405,7 +406,7 @@ func TestPromptLoopSameRequestWatchBlockCloseoutAndNote(t *testing.T) {
 		intentAt := h.clock.Now()
 		h.clock.Advance(2 * time.Second)
 
-		owner := watch.Owner{ProjectID: h.session.ProjectID, SessionID: h.session.ID}
+		owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: h.session.ProjectID, SessionID: h.session.ID}
 		reg, err := h.watches.Register(t.Context(), watch.RegisterRequest{
 			Owner:      owner,
 			Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"srv-1"}}},
@@ -453,7 +454,7 @@ func TestPromptLoopSameRequestWatchBlockCloseoutAndNote(t *testing.T) {
 		intentAt := h.clock.Now()
 		h.clock.Advance(2 * time.Second)
 
-		owner := watch.Owner{ProjectID: h.session.ProjectID, SessionID: h.session.ID}
+		owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: h.session.ProjectID, SessionID: h.session.ID}
 		reg, err := h.watches.Register(t.Context(), watch.RegisterRequest{
 			Owner:      owner,
 			Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"srv-1"}}},
@@ -502,7 +503,7 @@ func TestPromptLoopWakeTurnFirstTextMidTurnNoteRequiresCitation(t *testing.T) {
 		wakeOpenedAt := h.clock.Now()
 		h.clock.Advance(time.Second)
 
-		owner := watch.Owner{ProjectID: h.session.ProjectID, SessionID: h.session.ID}
+		owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: h.session.ProjectID, SessionID: h.session.ID}
 		reg, err := h.watches.Register(t.Context(), watch.RegisterRequest{
 			Owner:      owner,
 			Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"srv-wake"}}},

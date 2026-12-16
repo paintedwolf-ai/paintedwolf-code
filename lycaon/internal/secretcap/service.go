@@ -15,27 +15,16 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// Keep the storage API string-valued while sharing its wire vocabulary.
+const (
+	ScopeChat    = string(api.ManagedSecretScopeChat)
+	ScopeProject = string(api.ManagedSecretScopeProject)
 )
 
 const (
-	ScopeChat    = "chat"
-	ScopeProject = "project"
-
-	OriginGenerated       = "generated"
-	OriginAskUserResponse = "ask_user_response"
-	OriginDetected        = "detected"
-	OriginFileMarked      = "file_marked"
-	OriginComposerMarked  = "composer_marked"
-	OriginSettingsEntered = "settings_entered"
-	// OriginCookieJar stores a serialized jar; each cookie value is screened.
-	OriginCookieJar = "cookie_jar"
-	// OriginTokenJar stores serialized tokens; each token value is screened.
-	OriginTokenJar = "token_jar"
-
-	FormatBase64URL    = "base64url"
-	FormatHex          = "hex"
-	FormatAlphanumeric = "alphanumeric"
-
 	StateActive          = "active"
 	StateRevoked         = "revoked"
 	StateAgentUseExpired = "agent_use_expired"

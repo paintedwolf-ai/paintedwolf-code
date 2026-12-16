@@ -231,9 +231,10 @@ func (q *Queries) BriefingToolResultOrd(ctx context.Context, arg BriefingToolRes
 const briefingUserIntentBefore = `-- name: BriefingUserIntentBefore :one
 SELECT id, ord, CAST(substr(content, 1, CAST(?1 AS INTEGER)) AS TEXT) AS intent
 FROM messages
-WHERE session_id = ?2 AND role = 'user' AND visibility <> 'internal'
-  AND kind <> 'workflow_boundary' AND kind <> 'user_continuation'
-  AND workflow_boundary_json IS NULL AND compaction_checkpoint = 0
+WHERE session_id = ?2 AND
+  -- codegen:UserIntentMessage:start
+  role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND compaction_checkpoint = 0
+  -- codegen:UserIntentMessage:end
   AND ord < ?3
 ORDER BY ord DESC
 LIMIT 1
@@ -251,7 +252,7 @@ type BriefingUserIntentBeforeRow struct {
 	Intent string `json:"intent"`
 }
 
-// Matches api.IsUserIntentMessage through idx_messages_user_turn.
+// The UserIntentMessage predicate, so idx_messages_user_turn serves it.
 func (q *Queries) BriefingUserIntentBefore(ctx context.Context, arg BriefingUserIntentBeforeParams) (BriefingUserIntentBeforeRow, error) {
 	row := q.db.QueryRowContext(ctx, briefingUserIntentBefore, arg.IntentBytes, arg.SessionID, arg.BeforeOrd)
 	var i BriefingUserIntentBeforeRow

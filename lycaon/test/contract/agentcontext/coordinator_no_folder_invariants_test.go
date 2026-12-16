@@ -10,9 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/capability"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolscope"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -53,10 +55,12 @@ func TestNoFolderCoordinatorToolsSubsetOfAllowlist(t *testing.T) {
 
 // Visibility and denial share the no-folder catalog.
 func noFolderToolArgs(tool string) map[string]any {
-	if tool == "summarize" {
-		return map[string]any{"content": "already observed text"}
+	allowed, _ := toolcontract.RootlessCallArgs(tool)
+	args := make(map[string]any, len(allowed))
+	for _, arg := range allowed {
+		args[arg] = "value"
 	}
-	return nil
+	return args
 }
 
 func TestNoFolderDenyGateAndSurfaceAgree(t *testing.T) {
@@ -135,7 +139,7 @@ func renderCoordinatorTripartiteForRunContextWithRoots(
 		history = coordinatorTurnHistory(history, userPrompt)
 		profile = surface.ResolveTurnProfile(runCtx, sess, history)
 	}
-	transition := surface.ComputeModeTransition("", surface.ExecutionModeFamily(profile.SurfaceID), nil)
+	transition := surface.ComputeModeTransition("", surfacecatalog.ExecutionMode(profile.SurfaceID), nil)
 	vars := mergeCoordinatorSurfaceVars(t, profile.SurfaceID)
 	prompts.MergeWorkspaceRootsVars(vars, roots, "")
 	err := prompts.MergeCoordinatorPromptVars(profile.SurfaceID, prompts.ExecutionModePromptTransition{ExecutionModePrevious: transition.ExecutionModePrevious,

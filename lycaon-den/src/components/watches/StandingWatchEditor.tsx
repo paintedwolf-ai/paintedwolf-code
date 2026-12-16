@@ -1,3 +1,4 @@
+import { WATCH_GATE_KIND } from "../../api/vocab.generated.ts";
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type {
@@ -70,7 +71,7 @@ export function StandingWatchEditor(props: Props) {
     setPrompt(s.prompt);
     setConditions(s.conditions.map((c) => ({ ...c })));
     setGateKind(s.gate?.kind ?? "");
-    setGateTarget(s.gate?.kind === "git_ref" ? (s.gate.ref ?? "") : (s.gate?.path ?? ""));
+    setGateTarget(s.gate?.kind === WATCH_GATE_KIND.GIT_REF ? (s.gate.ref ?? "") : (s.gate?.path ?? ""));
     setMinGapMinutes(s.minGapMinutes);
     setTargetKind(s.targetKind);
     setTargetSessionId(s.targetSessionId);

@@ -71,42 +71,48 @@ func (m *Service) SetIgnoredCredentialCandidate(fn func(context.Context, string,
 func (m *Service) candidateContext(ctx context.Context, sess *api.Session, tool string, args map[string]any, candidate secretmint.Candidate) *oar.GuardContext {
 	gc := oar.NewGuardContext()
 	m.FillSessionFacts(ctx, gc, sess, tool, args)
-	publish := func(name string, value any) {
-		gc.RegisterProvider(name, func(gc *oar.GuardContext) error {
-			if gc.Published == nil {
-				gc.Published = map[string]any{}
-			}
-			gc.Published[name] = value
-			return nil
-		})
-	}
 	gc.FeedbackData = map[string]any{"assignment": candidate.Assignment}
 	if m.secretFP != nil {
 		gc.FeedbackData["subject"] = map[string]any{"kind": "credential", "id": string(m.secretFP.Fingerprint(candidate.Value))}
 	}
-	publish("paintedwolf.assignment", candidate.Assignment)
+	gc.RegisterProvider("paintedwolf.assignment", func(gc *oar.GuardContext) error {
+		gc.Credential.Assignment = candidate.Assignment
+		return nil
+	})
 	ignored := m.ignoredCredentialCandidate != nil && m.ignoredCredentialCandidate(ctx, sess.ProjectID, candidate.Value)
-	publish("paintedwolf.credential_ignored", ignored)
+	gc.RegisterProvider("paintedwolf.credential_ignored", func(gc *oar.GuardContext) error {
+		gc.Credential.CredentialIgnored = ignored
+		return nil
+	})
 	var measurements secretmint.Measurements
 	measured := false
-	measurement := func(name string, get func(secretmint.Measurements) any) {
-		gc.RegisterProvider(name, func(gc *oar.GuardContext) error {
-			if !measured {
-				measurements = candidate.Measurements()
-				measured = true
-			}
-			if gc.Published == nil {
-				gc.Published = map[string]any{}
-			}
-			gc.Published[name] = get(measurements)
-			return nil
-		})
+	measure := func() secretmint.Measurements {
+		if !measured {
+			measurements = candidate.Measurements()
+			measured = true
+		}
+		return measurements
 	}
-	measurement("paintedwolf.listed", func(m secretmint.Measurements) any { return m.Listed })
-	measurement("paintedwolf.credential_length", func(m secretmint.Measurements) any { return m.Length })
-	measurement("paintedwolf.credential_distinct_words", func(m secretmint.Measurements) any { return m.DistinctWords })
-	measurement("paintedwolf.credential_longest_run", func(m secretmint.Measurements) any { return m.LongestRun })
-	measurement("paintedwolf.credential_run_classes", func(m secretmint.Measurements) any { return m.RunClasses })
+	gc.RegisterProvider("paintedwolf.listed", func(gc *oar.GuardContext) error {
+		gc.Credential.Listed = measure().Listed
+		return nil
+	})
+	gc.RegisterProvider("paintedwolf.credential_length", func(gc *oar.GuardContext) error {
+		gc.Credential.CredentialLength = int64(measure().Length)
+		return nil
+	})
+	gc.RegisterProvider("paintedwolf.credential_distinct_words", func(gc *oar.GuardContext) error {
+		gc.Credential.CredentialDistinctWords = int64(measure().DistinctWords)
+		return nil
+	})
+	gc.RegisterProvider("paintedwolf.credential_longest_run", func(gc *oar.GuardContext) error {
+		gc.Credential.CredentialLongestRun = int64(measure().LongestRun)
+		return nil
+	})
+	gc.RegisterProvider("paintedwolf.credential_run_classes", func(gc *oar.GuardContext) error {
+		gc.Credential.CredentialRunClasses = int64(measure().RunClasses)
+		return nil
+	})
 	fingerprint := func() (secretmatch.SecretFingerprint, error) {
 		if m.secretFP == nil {
 			return "", fmt.Errorf("[OAR-FACT-18] credential_fingerprint provider unavailable")
@@ -118,10 +124,7 @@ func (m *Service) candidateContext(ctx context.Context, sess *api.Session, tool 
 		if err != nil {
 			return err
 		}
-		if gc.Published == nil {
-			gc.Published = map[string]any{}
-		}
-		gc.Published["paintedwolf.credential_fingerprint"] = string(fp)
+		gc.Credential.CredentialFingerprint = string(fp)
 		return nil
 	})
 	gc.RegisterProvider("paintedwolf.credential_decisions", func(gc *oar.GuardContext) error {
@@ -141,10 +144,7 @@ func (m *Service) candidateContext(ctx context.Context, sess *api.Session, tool 
 			return fmt.Errorf("[OAR-FACT-18] credential_harvested provider unavailable")
 		}
 		root := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
-		if gc.Published == nil {
-			gc.Published = map[string]any{}
-		}
-		gc.Published["paintedwolf.credential_harvested"] = m.harvestHas(root, fp)
+		gc.Credential.CredentialHarvested = m.harvestHas(root, fp)
 		return nil
 	})
 	return gc
@@ -159,7 +159,7 @@ func (m *Service) evaluateCredentialCandidates(ctx context.Context, sess *api.Se
 	inspector := m.credentialSlots(ctx, sess)
 	for _, candidate := range inspector.Inspect(tool, args) {
 		gc := m.candidateContext(ctx, sess, tool, args, candidate)
-		gc.SetContentSegments([]oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: "none", TrustTier: "untrusted", Source: tool}})
+		gc.SetContentSegments([]oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Source: tool}})
 		res, err := m.Pipeline.EvaluateBlock(ctx, oar.AnchorCredentialAssignment, gc)
 		if err == nil && res != nil && res.Decision != nil && m.secretFP != nil {
 			m.credentialDecisions.record(sess.ID, m.secretFP.Fingerprint(candidate.Value))

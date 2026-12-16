@@ -12,11 +12,14 @@ import { beginSourceNavigation } from "./source-navigation-intent.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { NavigationEntryKind, SourceDirListing } from "../../api/types.ts";
+import { API_ERROR_CODE, NAVIGATION_ENTRY_KIND } from "../../api/vocab.generated.ts";
 
 export type SourceNavigationAction = "open" | "reveal";
 export type OpenSourceBufferIntent = "transient" | "permanent";
 /** A navigation entry kind, or unknown until the host listing is asked. */
 export type SourceEntryKind = NavigationEntryKind | "unknown";
+export const SOURCE_ENTRY_KIND_UNKNOWN = "unknown" as const;
+export const SOURCE_ENTRY_KIND_MISSING = "missing" as const;
 
 export type OpenSourceLocationArgs = {
   projectId: string;
@@ -264,7 +267,7 @@ export async function sourceEntryKind(
 }
 
 function isSourceNotFound(error: unknown): boolean {
-  return error instanceof LycaonApiError && error.code === "source_not_found";
+  return error instanceof LycaonApiError && error.code === API_ERROR_CODE.SOURCE_NOT_FOUND;
 }
 
 /**
@@ -295,6 +298,22 @@ const WORKER_OUTSIDE_TREE: OpenSourceLocationResult = {
   reason: "This location belongs to a worker workspace, outside the project tree.",
 };
 
+const HOST_ENTRY_KIND_MISSING = "missing" as const;
+
+function resolveAddressedEntryKind(path: string, entryKind?: SourceEntryKind): SourceEntryKind {
+  if (path === ".") return "folder";
+  if (entryKind === undefined) return "file";
+  switch (entryKind) {
+    case NAVIGATION_ENTRY_KIND.FILE:
+    case NAVIGATION_ENTRY_KIND.FOLDER:
+    case SOURCE_ENTRY_KIND_UNKNOWN:
+      return entryKind;
+    default:
+      entryKind satisfies never;
+      return SOURCE_ENTRY_KIND_UNKNOWN;
+  }
+}
+
 /** Opens paths resolved inside attached roots or the project's outside namespace. */
 export async function openSourceLocation(
   args: OpenSourceLocationArgs,
@@ -307,10 +326,10 @@ export async function openSourceLocation(
   }
   const req = resolved.request;
   // Resolution normalizes every root path to "."; an absent kind addresses a file.
-  let entryKind: SourceEntryKind = req.path === "." ? "folder" : args.entryKind ?? "file";
+  let entryKind: SourceEntryKind = resolveAddressedEntryKind(req.path, args.entryKind);
   const worker = Boolean(req.jobId || req.workspaceKey);
   if (worker && args.action === "reveal") return WORKER_OUTSIDE_TREE;
-  if (entryKind === "unknown") {
+  if (entryKind === SOURCE_ENTRY_KIND_UNKNOWN) {
     let hostKind: HostEntryKind;
     try {
       hostKind = await sourceEntryKind({ ...req, ...(args.sessionId ? { sessionId: args.sessionId } : {}) }, options?.client);
@@ -319,12 +338,12 @@ export async function openSourceLocation(
       return { status: "rejected", reason: error instanceof Error ? error.message : "Could not resolve this source path." };
     }
     if (!navigation.current()) return { status: "superseded" };
-    if (hostKind === "missing") return { status: "noop", reason: "missing" };
+    if (hostKind === HOST_ENTRY_KIND_MISSING) return { status: "noop", reason: "missing" };
     entryKind = hostKind;
   }
-  if (worker && entryKind === "folder") return WORKER_OUTSIDE_TREE;
+  if (worker && entryKind === NAVIGATION_ENTRY_KIND.FOLDER) return WORKER_OUTSIDE_TREE;
 
-  if (args.action === "reveal" || entryKind === "folder") {
+  if (args.action === "reveal" || entryKind === NAVIGATION_ENTRY_KIND.FOLDER) {
     dispatchInApp({
       action: "reveal",
       projectId: req.projectId,
