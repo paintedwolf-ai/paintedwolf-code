@@ -1,7 +1,9 @@
 package settingsadmin
 
 import (
+	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/projectview"
@@ -28,6 +30,11 @@ func (s *Handler) writeEffectiveLimits(w http.ResponseWriter, scope llm.Settings
 	))
 }
 
+var projectSpendRefusalMessage = map[wire.ApiErrorCode]string{
+	wire.ApiErrorCodeProjectSpendLooser:          "a project can only tighten the device's spend guardrail",
+	wire.ApiErrorCodeProjectSpendCeilingRequired: "a project's spend settings apply only with a spend ceiling turned on for it",
+}
+
 func (s *Handler) HandleGetLimits(w http.ResponseWriter, r *http.Request) {
 	scope, ref, err := requestscope.Settings(r, s.Projects)
 	projectDir := ref.Dir
@@ -51,6 +58,13 @@ func (s *Handler) HandleUpdateLimits(w http.ResponseWriter, r *http.Request) {
 		s.responses.DecodeError(w, r, err)
 		return
 	}
+	if scope == llm.SettingsScopeProject {
+		if fields := settings.DeviceOnlyLimitFields(slices.Collect(maps.Keys(raw))); len(fields) > 0 {
+			s.responses.FailDetails(w, wire.ApiErrorCodeProjectLimitsDeviceOnly, map[string]any{"fields": fields},
+				"these limits are device settings and cannot be set for a project")
+			return
+		}
+	}
 	if field, msg := validateLimitsPatch(raw, req); msg != "" {
 		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": field}, msg)
 		return
@@ -67,7 +81,12 @@ func (s *Handler) HandleUpdateLimits(w http.ResponseWriter, r *http.Request) {
 
 	switch scope {
 	case llm.SettingsScopeProject:
-		lim = settings.ProjectSpendOverlay(lim, s.Service.Limits.Get(llm.SettingsScopeGlobal, ""))
+		overlay, refusal := settings.ProjectSpendOverlay(lim, base, slices.Collect(maps.Keys(raw)))
+		if refusal != nil {
+			s.responses.FailDetails(w, refusal.Code, map[string]any{"field": refusal.Field}, projectSpendRefusalMessage[refusal.Code])
+			return
+		}
+		lim = overlay
 		if err := s.Service.Limits.PutProject(projectDir, lim); err != nil {
 			if !ProjectSettingsWriteError(s.responses, w, err) {
 				s.responses.InternalError(w, r, err)
