@@ -104,9 +104,9 @@ func TestAnthropicInnerHTTPRetryTracksOneSerializationTwoPhysicalAttempts(t *tes
 	}
 }
 
-// shippedAnthropicRetry is the anthropic kind's retry policy from the shipped
-// provider catalog, bound as the registry binds it but with its own rate gate
-// and the capacity wait skipped.
+// shippedAnthropicRetry is the anthropic kind's shipped retry policy with the
+// catalog capacity schedule, a private rate gate keyed by provider only, no
+// capacity coordinator or endpoint gate, and sleeps that return at once.
 func shippedAnthropicRetry(t *testing.T) providerretry.ProviderHTTPRetry {
 	t.Helper()
 	cfg, err := llm.LoadProviderConfig()
