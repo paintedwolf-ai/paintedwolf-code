@@ -12,6 +12,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -107,7 +108,7 @@ func TestWholeSetPresentationScopeCollectDecisionAndIdle(t *testing.T) {
 		Kind:                     "state",
 		JobID:                    "job-dec-1",
 		AllWorkersIdle:           false,
-		WholeSetInterruptReason:  wholeSetInterruptDecision,
+		WholeSetInterruptReason:  workeroutcomes.WaitInterruptDecision,
 		WholeSetInterruptHandles: []string{"worker-a"},
 		ParentGeneration:         genDec1,
 		HasParentGeneration:      true,
@@ -170,7 +171,7 @@ func TestWholeSetPresentationScopeCollectDecisionAndIdle(t *testing.T) {
 		Kind:                     "state",
 		JobID:                    "job-dec-2",
 		AllWorkersIdle:           false,
-		WholeSetInterruptReason:  wholeSetInterruptDecision,
+		WholeSetInterruptReason:  workeroutcomes.WaitInterruptDecision,
 		WholeSetInterruptHandles: []string{"worker-a"},
 		ParentGeneration:         genDec2,
 		HasParentGeneration:      true,

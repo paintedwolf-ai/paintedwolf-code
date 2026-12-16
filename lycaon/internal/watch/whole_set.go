@@ -11,14 +11,18 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 )
 
-const (
-	wholeSetInterruptUnknown            = "unknown"
-	wholeSetInterruptDecision           = "decision_pending"
-	wholeSetInterruptPrerequisiteAction = "prerequisite_action_required"
-	maxWatchGenerationAttempts          = 4
-)
+const maxWatchGenerationAttempts = 4
+
+// wholeSetInterruptSourceKind names the match a whole-set interrupt records.
+func wholeSetInterruptSourceKind(reason workeroutcomes.WaitInterruptReason) string {
+	if reason == workeroutcomes.WaitInterruptDecision {
+		return "worker_decision_needed"
+	}
+	return string(reason)
+}
 
 func verifyWatchParentGenerationTx(ctx context.Context, tx *sql.Tx, guard *awaitstore.ParentGenerationGuard) error {
 	if guard == nil || strings.TrimSpace(guard.ParentSessionID) == "" {
@@ -42,7 +46,7 @@ func levelInterruptEpCursorKey(altIdx int) string {
 	return fmt.Sprintf("level:all_workers_idle:int_ep:%d", altIdx)
 }
 
-func wholeSetInterruptSignature(reason string, handles []string) string {
+func wholeSetInterruptSignature(reason workeroutcomes.WaitInterruptReason, handles []string) string {
 	clean := make([]string, 0, len(handles))
 	for _, h := range handles {
 		if trimmed := strings.TrimSpace(h); trimmed != "" {
@@ -51,7 +55,7 @@ func wholeSetInterruptSignature(reason string, handles []string) string {
 	}
 	slices.Sort(clean)
 	clean = slices.Compact(clean)
-	return strings.TrimSpace(reason) + ":" + strings.Join(clean, ",")
+	return string(reason) + ":" + strings.Join(clean, ",")
 }
 
 func wholeSetInterruptOccurrenceID(altIdx, ep int, sig string) string {
@@ -140,29 +144,28 @@ func initialAllWorkersIdleMatch(sessionID string, snap WorkerWatchStateSnapshot,
 			Expected:        snap.ParentGeneration,
 		}
 	}
-	switch reason := strings.TrimSpace(snap.WholeSetInterruptReason); reason {
-	case wholeSetInterruptUnknown:
-		return MatchInput{}, nil, false
-	case wholeSetInterruptDecision, wholeSetInterruptPrerequisiteAction:
-		sourceKind := wholeSetInterruptPrerequisiteAction
-		if reason == wholeSetInterruptDecision {
-			sourceKind = "worker_decision_needed"
-		}
+	switch reason := snap.WholeSetInterruptReason; reason {
+	case workeroutcomes.WaitInterruptNone:
+	case workeroutcomes.WaitInterruptDecision, workeroutcomes.WaitInterruptPrerequisiteAction:
+		sourceKind := wholeSetInterruptSourceKind(reason)
 		sig := wholeSetInterruptSignature(reason, snap.WholeSetInterruptHandles)
 		return MatchInput{
 			SourceKind:            sourceKind,
 			OccurrenceID:          wholeSetInterruptOccurrenceID(altIdx, 1, sig),
-			Outcome:               reason,
+			Outcome:               string(reason),
 			ParentGenerationGuard: guard,
 			Evidence: map[string]any{
 				"kind":    sourceKind,
-				"outcome": reason,
+				"outcome": string(reason),
 				"workers": snap.WholeSetInterruptHandles,
 			},
 		}, map[string]string{
 			levelInterruptSigCursorKey(altIdx): sig,
 			levelInterruptEpCursorKey(altIdx):  "1",
 		}, true
+	default:
+		// Unknown and undeclared reasons never certify the set.
+		return MatchInput{}, nil, false
 	}
 	if !snap.HasWorkerCycle || !snap.AllWorkersIdle {
 		return MatchInput{}, nil, false
@@ -182,8 +185,14 @@ func initialAllWorkersIdleMatch(sessionID string, snap WorkerWatchStateSnapshot,
 }
 
 func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, reg Registration, altIdx int, ev WorkerWatchEvent) (bool, error) {
-	reason := strings.TrimSpace(ev.WholeSetInterruptReason)
-	if ev.WholeSetUnknown || reason == wholeSetInterruptUnknown {
+	reason := ev.WholeSetInterruptReason
+	if ev.WholeSetUnknown {
+		return false, nil
+	}
+	switch reason {
+	case workeroutcomes.WaitInterruptNone, workeroutcomes.WaitInterruptDecision, workeroutcomes.WaitInterruptPrerequisiteAction:
+	default:
+		// Unknown and undeclared reasons never certify the set.
 		return false, nil
 	}
 	var guard *awaitstore.ParentGenerationGuard
@@ -196,7 +205,7 @@ func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, reg Registration
 	armedKey := levelArmedCursorKey("all_workers_idle", altIdx)
 	intSigKey := levelInterruptSigCursorKey(altIdx)
 	intEpKey := levelInterruptEpCursorKey(altIdx)
-	if reason == wholeSetInterruptDecision || reason == wholeSetInterruptPrerequisiteAction {
+	if reason != workeroutcomes.WaitInterruptNone {
 		sig := wholeSetInterruptSignature(reason, ev.WholeSetInterruptHandles)
 		if reg.Cursors[intSigKey] == sig {
 			return false, nil
@@ -213,19 +222,16 @@ func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, reg Registration
 		if reg.Cursors[armedKey] == "false" {
 			cursorUpdates[armedKey] = "true"
 		}
-		sourceKind := wholeSetInterruptPrerequisiteAction
-		if reason == wholeSetInterruptDecision {
-			sourceKind = "worker_decision_needed"
-		}
+		sourceKind := wholeSetInterruptSourceKind(reason)
 		occID := wholeSetInterruptOccurrenceID(altIdx, intEp, sig)
 		_, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 			SourceKind:            sourceKind,
 			OccurrenceID:          occID,
-			Outcome:               reason,
+			Outcome:               string(reason),
 			ParentGenerationGuard: guard,
 			Evidence: map[string]any{
 				"kind":    sourceKind,
-				"outcome": reason,
+				"outcome": string(reason),
 				"workers": ev.WholeSetInterruptHandles,
 			},
 		}, cursorUpdates)

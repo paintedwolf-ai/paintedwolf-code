@@ -7,6 +7,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -58,7 +59,7 @@ func TestWholeSetReplayMixedAlternativesOneShotInterrupt(t *testing.T) {
 			return WorkerWatchStateSnapshot{
 				HasWorkerCycle:           true,
 				AllWorkersIdle:           false,
-				WholeSetInterruptReason:  wholeSetInterruptPrerequisiteAction,
+				WholeSetInterruptReason:  workeroutcomes.WaitInterruptPrerequisiteAction,
 				WholeSetInterruptHandles: []string{"worker-prereq"},
 				ParentGeneration:         genPrereq,
 				HasParentGeneration:      true,
@@ -75,8 +76,8 @@ func TestWholeSetReplayMixedAlternativesOneShotInterrupt(t *testing.T) {
 	testutil.FailErr(t, "Register one-shot mixed watch", err)
 	sel, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark one-shot mixed watch", err)
-	if len(sel.Matches) != 1 || sel.Matches[0].SourceKind != wholeSetInterruptPrerequisiteAction || sel.Matches[0].Outcome != wholeSetInterruptPrerequisiteAction {
-		t.Fatalf("one-shot replay matches = %+v, want single %q", sel.Matches, wholeSetInterruptPrerequisiteAction)
+	if len(sel.Matches) != 1 || sel.Matches[0].SourceKind != string(workeroutcomes.WaitInterruptPrerequisiteAction) || sel.Matches[0].Outcome != string(workeroutcomes.WaitInterruptPrerequisiteAction) {
+		t.Fatalf("one-shot replay matches = %+v, want single %q", sel.Matches, workeroutcomes.WaitInterruptPrerequisiteAction)
 	}
 }
 
@@ -142,7 +143,7 @@ func TestWholeSetReplayMixedAlternativesRepeatRearm(t *testing.T) {
 				AllWorkersIdle:           false,
 				OverlayPromotePending:    true,
 				CompletedScans:           []ScanDoneFact{{ScanID: "scan-1", Status: "completed"}},
-				WholeSetInterruptReason:  wholeSetInterruptDecision,
+				WholeSetInterruptReason:  workeroutcomes.WaitInterruptDecision,
 				WholeSetInterruptHandles: []string{"worker-ask"},
 				ParentGeneration:         genDecision,
 				HasParentGeneration:      true,
@@ -166,7 +167,7 @@ func TestWholeSetReplayMixedAlternativesRepeatRearm(t *testing.T) {
 	if seen["all_workers_idle:satisfied"] != 1 ||
 		seen["overlay_promote_pending:satisfied"] != 1 ||
 		seen["scan_done:satisfied"] != 1 ||
-		seen["worker_decision_needed:"+wholeSetInterruptDecision] != 1 ||
+		seen["worker_decision_needed:"+string(workeroutcomes.WaitInterruptDecision)] != 1 ||
 		len(sel1.Matches) != 4 {
 		t.Fatalf("repeat mixed replay matches = %+v (counts=%v), want 1 each of idle, overlay, scan_done, decision_pending", sel1.Matches, seen)
 	}
@@ -203,7 +204,7 @@ func TestWholeSetReplayMixedAlternativesRepeatRearm(t *testing.T) {
 		Kind:                     "state",
 		JobID:                    "job-stale-ask",
 		AllWorkersIdle:           false,
-		WholeSetInterruptReason:  wholeSetInterruptDecision,
+		WholeSetInterruptReason:  workeroutcomes.WaitInterruptDecision,
 		WholeSetInterruptHandles: []string{"worker-ask"},
 		ParentGeneration:         genDecision,
 		HasParentGeneration:      true,
@@ -234,7 +235,7 @@ func TestWholeSetInterruptIdentityDedupeAndRearm(t *testing.T) {
 		return WorkerWatchStateSnapshot{
 			HasWorkerCycle:           true,
 			AllWorkersIdle:           false,
-			WholeSetInterruptReason:  wholeSetInterruptDecision,
+			WholeSetInterruptReason:  workeroutcomes.WaitInterruptDecision,
 			WholeSetInterruptHandles: []string{"worker-a"},
 			ParentGeneration:         genOpen1,
 			HasParentGeneration:      true,
@@ -252,7 +253,7 @@ func TestWholeSetInterruptIdentityDedupeAndRearm(t *testing.T) {
 		Kind:                     "state",
 		JobID:                    "job-a-1",
 		AllWorkersIdle:           false,
-		WholeSetInterruptReason:  wholeSetInterruptDecision,
+		WholeSetInterruptReason:  workeroutcomes.WaitInterruptDecision,
 		WholeSetInterruptHandles: []string{"worker-a"},
 		ParentGeneration:         genOpen1,
 		HasParentGeneration:      true,
@@ -267,7 +268,7 @@ func TestWholeSetInterruptIdentityDedupeAndRearm(t *testing.T) {
 		Kind:                     "state",
 		JobID:                    "job-b-unrelated",
 		AllWorkersIdle:           false,
-		WholeSetInterruptReason:  wholeSetInterruptDecision,
+		WholeSetInterruptReason:  workeroutcomes.WaitInterruptDecision,
 		WholeSetInterruptHandles: []string{"worker-a"},
 		ParentGeneration:         genUnrelated,
 		HasParentGeneration:      true,
@@ -279,8 +280,8 @@ func TestWholeSetInterruptIdentityDedupeAndRearm(t *testing.T) {
 
 	sel1, err := store.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: []string{reg.Handle}, AllowPark: false})
 	testutil.FailErr(t, "SelectOrPark first decision episode", err)
-	if len(sel1.Matches) != 1 || sel1.Matches[0].SourceKind != "worker_decision_needed" || sel1.Matches[0].Outcome != wholeSetInterruptDecision {
-		t.Fatalf("first decision matches = %+v, want single %q", sel1.Matches, wholeSetInterruptDecision)
+	if len(sel1.Matches) != 1 || sel1.Matches[0].SourceKind != "worker_decision_needed" || sel1.Matches[0].Outcome != string(workeroutcomes.WaitInterruptDecision) {
+		t.Fatalf("first decision matches = %+v, want single %q", sel1.Matches, workeroutcomes.WaitInterruptDecision)
 	}
 
 	genIdle1 := bumpWatchParentGen(t, database, owner.SessionID)
@@ -304,7 +305,7 @@ func TestWholeSetInterruptIdentityDedupeAndRearm(t *testing.T) {
 		Kind:                     "state",
 		JobID:                    "job-a-1",
 		AllWorkersIdle:           false,
-		WholeSetInterruptReason:  wholeSetInterruptDecision,
+		WholeSetInterruptReason:  workeroutcomes.WaitInterruptDecision,
 		WholeSetInterruptHandles: []string{"worker-a"},
 		ParentGeneration:         genOpen1,
 		HasParentGeneration:      true,
@@ -319,7 +320,7 @@ func TestWholeSetInterruptIdentityDedupeAndRearm(t *testing.T) {
 		Kind:                     "state",
 		JobID:                    "job-a-2",
 		AllWorkersIdle:           false,
-		WholeSetInterruptReason:  wholeSetInterruptDecision,
+		WholeSetInterruptReason:  workeroutcomes.WaitInterruptDecision,
 		WholeSetInterruptHandles: []string{"worker-a"},
 		ParentGeneration:         genOpen2,
 		HasParentGeneration:      true,
@@ -382,7 +383,7 @@ func TestWholeSetInterruptIdentityIndependentAlternatives(t *testing.T) {
 		Kind:                     "state",
 		JobID:                    "job-prereq",
 		AllWorkersIdle:           false,
-		WholeSetInterruptReason:  wholeSetInterruptPrerequisiteAction,
+		WholeSetInterruptReason:  workeroutcomes.WaitInterruptPrerequisiteAction,
 		WholeSetInterruptHandles: []string{"worker-p"},
 		ParentGeneration:         genPrereq,
 		HasParentGeneration:      true,

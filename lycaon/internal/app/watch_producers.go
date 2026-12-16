@@ -296,7 +296,7 @@ type coordinatorWatchLevelFacts struct {
 	overlayPending   bool
 	unknown          bool
 	hasWorkers       bool
-	interruptReason  string
+	interruptReason  workeroutcomes.WaitInterruptReason
 	interruptHandles []string
 	generation       int64
 	hasGeneration    bool
@@ -313,7 +313,7 @@ func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excl
 		return coordinatorWatchLevelFacts{
 			overlayPending:  overlayPending,
 			unknown:         true,
-			interruptReason: string(workeroutcomes.WaitInterruptUnknown),
+			interruptReason: workeroutcomes.WaitInterruptUnknown,
 		}, err
 	}
 	var handles []string
@@ -330,7 +330,7 @@ func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excl
 		allIdle:          proj.Satisfied,
 		overlayPending:   overlayPending,
 		hasWorkers:       hasWorkers,
-		interruptReason:  string(proj.InterruptReason),
+		interruptReason:  proj.InterruptReason,
 		interruptHandles: handles,
 		generation:       proj.Generation,
 		hasGeneration:    hasGen,
