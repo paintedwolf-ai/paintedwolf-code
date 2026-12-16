@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -165,7 +166,7 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	if kicks := env.activeKicks(); len(kicks) != 0 {
 		t.Fatalf("same-call join leaked fallback kicks: %v", kicks)
 	}
-	if _, has, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, "req:same:1"); err != nil || has {
+	if _, has, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, inject.WatchDestination{Key: "req:same:1"}); err != nil || has {
 		t.Fatalf("same-call join left watch matches: has=%v err=%v", has, err)
 	}
 
@@ -197,7 +198,7 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	if kicks := env.activeKicks(); len(kicks) != 0 {
 		t.Fatalf("watched job leaked fallback kicks: %v", kicks)
 	}
-	batch, has, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, "req:fast:1")
+	batch, has, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, inject.WatchDestination{Key: "req:fast:1"})
 	testutil.FailErr(t, "reserve fast batch", err)
 	if !has || len(batch.Matches) != 1 {
 		t.Fatalf("expected 1 collected match, got %+v", batch)
@@ -225,7 +226,7 @@ func TestBashDerivedWatchesFastExitSameCallAndLaterJoins(t *testing.T) {
 	if waitOutcome.Status != 1 {
 		t.Fatalf("later shell wait status = %d, want 1", waitOutcome.Status)
 	}
-	if _, hasAfterJoin, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, "req:after-join:1"); err != nil || hasAfterJoin {
+	if _, hasAfterJoin, err := watch.ReserveCollectBatch(t.Context(), watchStore, owner, inject.WatchDestination{Key: "req:after-join:1"}); err != nil || hasAfterJoin {
 		t.Fatalf("later shell join failed to reconcile derived watch: has=%v err=%v", hasAfterJoin, err)
 	}
 	if kicks := env.activeKicks(); len(kicks) != 0 {
@@ -309,7 +310,7 @@ func TestBashDerivedWatchesQuotaBypassCancelCoalescingContinuationAndWorkerColle
 		v, vErr := watchStore.Inspect(t.Context(), workerOwner, workerOut.BackgroundJobs[0].WatchHandle)
 		return vErr == nil && v.PendingMatches == 1 && v.Destination == "job"
 	})
-	wBatch, hasW, err := watch.ReserveCollectBatch(t.Context(), watchStore, workerOwner, "req:worker:1")
+	wBatch, hasW, err := watch.ReserveCollectBatch(t.Context(), watchStore, workerOwner, inject.WatchDestination{Key: "req:worker:1"})
 	testutil.FailErr(t, "reserve worker batch", err)
 	if !hasW || len(wBatch.Matches) != 1 {
 		t.Fatalf("expected 1 quiet worker match, got %+v", wBatch)

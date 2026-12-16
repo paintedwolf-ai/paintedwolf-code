@@ -12,6 +12,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -168,7 +169,7 @@ func TestRegistrationGapAndRecoveryUseSameProducerFacts(t *testing.T) {
 	store = NewStore(database, clock)
 	configure(store, false)
 	testutil.FailErr(t, "recover observed sources", store.Recover(ctx))
-	batch, has, err := ReserveCollectBatch(ctx, store, owner, "observe")
+	batch, has, err := ReserveCollectBatch(ctx, store, owner, inject.WatchDestination{Key: "observe"})
 	testutil.FailErr(t, "collect recovered sources", err)
 	if !has || len(batch.Matches) != 4 {
 		t.Fatalf("history leaked or fact replayed: %+v", batch)

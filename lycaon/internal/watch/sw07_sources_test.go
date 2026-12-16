@@ -14,6 +14,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -244,7 +245,7 @@ func TestSW07FileChangeOwnExclusionActorsAndSymlinkBudget(t *testing.T) {
 	clock.Advance(SamplerMinInterval)
 	testutil.FailErr(t, "advance sampler for rename", store.AdvanceDue(t.Context()))
 
-	batchDef, hasDef, err := ReserveCollectBatch(t.Context(), store, owner, "req:file:actors")
+	batchDef, hasDef, err := ReserveCollectBatch(t.Context(), store, owner, inject.WatchDestination{Key: "req:file:actors"})
 	testutil.FailErr(t, "collect wDefault matches", err)
 	defMatches := batchDef.Matches[:0:0]
 	for _, m := range batchDef.Matches {

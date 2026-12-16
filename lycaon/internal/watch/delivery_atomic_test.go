@@ -39,7 +39,7 @@ func TestWW04FrozenDeliveryWinner(t *testing.T) {
 			s, _, _, o := openTestWatchStore(t)
 			a, b := deliveryWatch(t, s, o, DeliveryCollect), deliveryWatch(t, s, o, DeliveryCollect)
 			ma, mb := deliveryMatch(t, s, a, "one"), deliveryMatch(t, s, b, "two")
-			batch, ok, err := ReserveCollectBatch(ctx, s, o, "both")
+			batch, ok, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: "both"})
 			testutil.FailErr(t, "reserve", err)
 			if !ok || len(batch.Matches) != 2 {
 				t.Fatal(batch)
@@ -71,7 +71,7 @@ func TestWW04FrozenDeliveryWinner(t *testing.T) {
 			if first == "stop" {
 				testutil.FailErr(t, "clear fence", s.ClearSessionStopFence(ctx, o.SessionID))
 			}
-			next, ok, err := ReserveCollectBatch(ctx, s, o, "after")
+			next, ok, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: "after"})
 			testutil.FailErr(t, "reclaim", err)
 			if first == "stop" || first == "commit" {
 				if ok {
@@ -83,7 +83,7 @@ func TestWW04FrozenDeliveryWinner(t *testing.T) {
 				t.Fatal(next)
 			}
 			testutil.FailErr(t, "commit unaffected", CommitCollectBatch(ctx, s, o.SessionID, next.DeliveryID))
-			if _, ok, err := ReserveCollectBatch(ctx, s, o, "last"); ok || err != nil {
+			if _, ok, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: "last"}); ok || err != nil {
 				t.Fatalf("duplicate=%v err=%v", ok, err)
 			}
 		})
@@ -97,7 +97,7 @@ func TestWW06TerminalCapacityFollowsEvidence(t *testing.T) {
 	for i := range MaxTotalExplicitSlots {
 		r := deliveryWatch(t, s, o, DeliveryCollect)
 		deliveryMatch(t, s, r, fmt.Sprint(i))
-		batch, _, err := ReserveCollectBatch(ctx, s, o, fmt.Sprint(i))
+		batch, _, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: fmt.Sprint(i)})
 		testutil.FailErr(t, "reserve before terminal transition", err)
 		ids = append(ids, batch.DeliveryID)
 		if i%2 == 0 {
@@ -133,18 +133,18 @@ func TestWW04AuthorityAtReplayAndClaim(t *testing.T) {
 	s, _, _, o := openTestWatchStore(t)
 	a := deliveryWatch(t, s, o, DeliveryCollect)
 	deliveryMatch(t, s, a, "private")
-	batch, _, err := ReserveCollectBatch(ctx, s, o, "frozen")
+	batch, _, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: "frozen"})
 	testutil.FailErr(t, "reserve", err)
 	transient := errors.New("unavailable")
 	s.SetAuthorityChecker(func(context.Context, Registration) (bool, string, error) { return false, "", transient })
-	if _, _, err := ReserveCollectBatch(ctx, s, o, "frozen"); !errors.Is(err, transient) {
+	if _, _, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: "frozen"}); !errors.Is(err, transient) {
 		t.Fatalf("authority fault: %v", err)
 	}
 	revoke := func() {
 		s.SetAuthorityChecker(func(context.Context, Registration) (bool, string, error) { return false, "denied", nil })
 	}
 	revoke()
-	replay, _, err := ReserveCollectBatch(ctx, s, o, "frozen")
+	replay, _, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: "frozen"})
 	testutil.FailErr(t, "restricted replay", err)
 	if replay.DeliveryID != batch.DeliveryID || len(replay.Matches) != 1 || !replay.Matches[0].Restricted || strings.Contains(FormatCollectedBatch(replay), "private") {
 		t.Fatal(replay)
@@ -225,14 +225,14 @@ func TestWW06RecoverRequestByAttemptAndSettledOutput(t *testing.T) {
 			testutil.FailErr(t, "attempt", err)
 			r := deliveryWatch(t, s, o, DeliveryCollect)
 			m := deliveryMatch(t, s, r, "one")
-			key, err := inject.WatchRequestKey(inject.WithWatchRequest(ctx, inject.WatchRequest{AttemptID: "attempt", Iteration: 1}))
-			testutil.FailErr(t, "encode request key", err)
-			initial, _, err := ReserveCollectBatch(ctx, s, o, key)
+			destination, err := inject.WatchDestinationFor(inject.WithWatchRequest(ctx, inject.WatchRequest{AttemptID: "attempt", Iteration: 1}))
+			testutil.FailErr(t, "request destination", err)
+			initial, _, err := ReserveCollectBatch(ctx, s, o, destination)
 			testutil.FailErr(t, "reserve", err)
 			deliveryMatch(t, s, r, "two")
 			s = NewStore(db, clock)
 			testutil.FailErr(t, "recover outstanding", s.Recover(ctx))
-			frozen, ok, err := ReserveCollectBatch(ctx, s, o, key)
+			frozen, ok, err := ReserveCollectBatch(ctx, s, o, destination)
 			if err != nil || !ok || frozen.DeliveryID != initial.DeliveryID || len(frozen.Matches) != 1 || frozen.Matches[0].MatchID != m.MatchID {
 				t.Fatalf("replay=%+v err=%v", frozen, err)
 			}
@@ -244,7 +244,7 @@ func TestWW06RecoverRequestByAttemptAndSettledOutput(t *testing.T) {
 			testutil.FailErr(t, "retire attempt", err)
 			s = NewStore(db, clock)
 			testutil.FailErr(t, "recover retired", s.Recover(ctx))
-			next, _, err := ReserveCollectBatch(ctx, s, o, "different")
+			next, _, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: "different"})
 			testutil.FailErr(t, "reserve remaining", err)
 			want := 2
 			if settled {
@@ -252,6 +252,28 @@ func TestWW06RecoverRequestByAttemptAndSettledOutput(t *testing.T) {
 			}
 			if len(next.Matches) != want || next.Matches[want-1].OccurrenceID != "two" {
 				t.Fatal(next)
+			}
+		})
+	}
+}
+
+// A reservation that names no provider attempt has nothing to wait for, so
+// recovery releases it whatever its replay key looks like.
+func TestRecoveryReleasesRequestReservationWithoutAttempt(t *testing.T) {
+	for _, key := range []string{"render:00000000-0000-4000-8000-000000000001", `{"attempt_id":"attempt","iteration":1}`, "opaque"} {
+		t.Run(key, func(t *testing.T) {
+			ctx := t.Context()
+			s, clock, db, o := openTestWatchStore(t)
+			r := deliveryWatch(t, s, o, DeliveryCollect)
+			m := deliveryMatch(t, s, r, "one")
+			if _, ok, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: key}); err != nil || !ok {
+				t.Fatalf("reserve ok=%v err=%v", ok, err)
+			}
+			s = NewStore(db, clock)
+			testutil.FailErr(t, "recover", s.Recover(ctx))
+			next, ok, err := ReserveCollectBatch(ctx, s, o, inject.WatchDestination{Key: "after-recovery"})
+			if err != nil || !ok || len(next.Matches) != 1 || next.Matches[0].MatchID != m.MatchID {
+				t.Fatalf("released match not redelivered: batch=%+v ok=%v err=%v", next, ok, err)
 			}
 		})
 	}

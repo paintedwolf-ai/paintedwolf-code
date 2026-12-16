@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -132,7 +133,7 @@ func exerciseWatchTransitions(t *testing.T, ws *watch.Store, owner watch.Owner, 
 	file, err := ws.Register(ctx, watch.RegisterRequest{Owner: owner, Authority: auth, Repeat: true, Delivery: watch.DeliveryCollect, Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "reports", Path: "status.txt"}}})
 	testutil.FailErr(t, "register file watch", err)
 	write("changed")
-	batch, ok, err := watch.ReserveCollectBatch(ctx, ws, owner, "qualification-collect")
+	batch, ok, err := watch.ReserveCollectBatch(ctx, ws, owner, inject.WatchDestination{Key: "qualification-collect"})
 	if err != nil || !ok || len(batch.Matches) != 1 || batch.Matches[0].WatchID != file.WatchID {
 		t.Fatalf("collect %+v: %v", batch, err)
 	}

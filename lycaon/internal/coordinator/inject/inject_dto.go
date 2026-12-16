@@ -521,7 +521,7 @@ func reportRatingRow(r *ReportRatingView) map[string]any {
 
 // WatchDelivery holds one request's reserved watch match batch.
 type WatchDelivery struct {
-	DeliveryID string
-	RequestKey string
-	Block      string
+	DeliveryID  string
+	Destination WatchDestination
+	Block       string
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -615,7 +616,7 @@ func TestSW08WalkthroughKeepGateCatchupDeleteAndOwnRunExclusion(t *testing.T) {
 	testutil.FailErr(t, "edit and keep with git_ref gate", err)
 
 	// Agent collects the kept receipt!
-	batchKept, hasKept, err := watch.ReserveCollectBatch(ctx, h.store, watch.SessionOwner("chat-1"), "req:walk:kept")
+	batchKept, hasKept, err := watch.ReserveCollectBatch(ctx, h.store, watch.SessionOwner("chat-1"), inject.WatchDestination{Key: "req:walk:kept"})
 	testutil.FailErr(t, "collect kept receipt", err)
 	if !hasKept || len(batchKept.Matches) != 1 || batchKept.Matches[0].Outcome != string(watch.OutcomeKept) {
 		t.Fatalf("agent should collect kept receipt, got %+v", batchKept)
