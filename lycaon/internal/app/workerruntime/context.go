@@ -120,7 +120,7 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 	records := r.Records
 	r.ContextLoader = &workercontext.CompositeWorkerContext{
 		Records:       records,
-		Tasks:         r.Queue,
+		Tasks:         r.Tasks,
 		Runs:          deps.Workflows.Manager.Phases,
 		Tools:         legToolLister,
 		Scans:         deps.Scanning.Coordinator,

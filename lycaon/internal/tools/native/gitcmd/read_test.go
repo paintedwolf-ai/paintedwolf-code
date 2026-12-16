@@ -415,6 +415,8 @@ func TestReadFormsRefuseWritesAndUncataloguedForms(t *testing.T) {
 		code string
 	}{
 		{[]string{"git", "branch", "created"}, "COMMAND_OPERAND_INVALID"},
+		{[]string{"git", "blame"}, "COMMAND_OPERAND_INVALID"},
+		{[]string{"git", "blame", "--"}, "COMMAND_OPERAND_INVALID"},
 		{[]string{"git", "tag", "v2"}, "COMMAND_OPERAND_INVALID"},
 		{[]string{"git", "config", "user.name", "Mallory"}, "COMMAND_OPERAND_INVALID"},
 		{[]string{"git", "config", "--get", "user.name", "--list"}, "COMMAND_OPERAND_INVALID"},

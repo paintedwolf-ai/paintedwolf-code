@@ -1,0 +1,122 @@
+package sqlconn
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"time"
+
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
+)
+
+const (
+	MaxSQL            = 64 << 10
+	MaxValue          = 16 << 20
+	MaxTicks          = 25_000 // One tick per 1,000 VM instructions.
+	StorageDeadline   = 5 * time.Second
+	StatementDeadline = 15 * time.Second
+)
+
+var ErrBudget = errors.New("SQLite instruction budget exhausted")
+
+// Control is used only while inside Conn.Raw. It requires the staged driver.
+type Control interface {
+	SetStatementProgress(func() bool)
+	SetRawRowLimit(int)
+	Autocommit() bool
+	StatementEffects() (int64, int64)
+	RestoreStatementEffects(int64, int64)
+	Inspect(string) (tail int, readonly bool, explain int, params []string, err error)
+	Lex(string) (tokens []string, complete bool, err error)
+	sqlite.AuthorizerRegisterer
+}
+
+func Access(c *sql.Conn, fn func(Control) error) error {
+	return c.Raw(func(raw any) error {
+		ctrl, ok := raw.(Control)
+		if !ok {
+			return errors.New("managed SQLite driver unavailable")
+		}
+		return fn(ctrl)
+	})
+}
+
+func Limits(c *sql.Conn) error {
+	for _, v := range [][2]int{
+		{lib.SQLITE_LIMIT_SQL_LENGTH, MaxSQL},
+
+		{lib.SQLITE_LIMIT_COLUMN, 512},
+		{lib.SQLITE_LIMIT_EXPR_DEPTH, 100},
+		{lib.SQLITE_LIMIT_COMPOUND_SELECT, 64},
+		{lib.SQLITE_LIMIT_VARIABLE_NUMBER, 999},
+		{lib.SQLITE_LIMIT_ATTACHED, 5},
+	} {
+		if _, err := sqlite.Limit(c, v[0], v[1]); err != nil {
+			return err
+		}
+		if got, err := sqlite.Limit(c, v[0], -1); err != nil || got < 0 || got > v[1] {
+			return fmt.Errorf("SQLite limit %d unavailable", v[0])
+		}
+	}
+	return LimitRows(c, MaxValue)
+}
+
+// LimitRows enforces both SQLite per-value and driver aggregate row bounds.
+func LimitRows(c *sql.Conn, limit int) error {
+	if _, err := sqlite.Limit(c, lib.SQLITE_LIMIT_LENGTH, limit); err != nil {
+		return err
+	}
+	if got, err := sqlite.Limit(c, lib.SQLITE_LIMIT_LENGTH, -1); err != nil || got <= 0 || got > limit {
+		return errors.New("SQLite value limit unavailable")
+	}
+	return Access(c, func(raw Control) error { raw.SetRawRowLimit(limit); return nil })
+}
+
+// Meter covers preparation, reprepare, every fetch and finalization. The
+// callback must close every result set before returning the connection.
+func Meter(ctx context.Context, c *sql.Conn, limit time.Duration, fn func(context.Context) error) error {
+	return meter(ctx, c, MaxTicks, limit, fn)
+}
+func meter(ctx context.Context, c *sql.Conn, ticks int32, limit time.Duration, fn func(context.Context) error) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	limited, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	var spent atomic.Int32
+	spent.Store(1)
+	if err := Access(c, func(raw Control) error {
+		raw.SetStatementProgress(func() bool { return limited.Err() != nil || spent.Add(1) >= ticks })
+		return nil
+	}); err != nil {
+		return err
+	}
+	defer func() {
+		clearErr := Access(c, func(raw Control) error { raw.SetStatementProgress(nil); return nil })
+		if spent.Load() >= ticks {
+			err = ErrBudget
+		} else if e := limited.Err(); e != nil {
+			err = e
+		}
+		if clearErr != nil {
+			err = errors.Join(err, clearErr)
+		}
+	}()
+	return fn(limited)
+}
+
+func Lex(c *sql.Conn, sql string) (tokens []string, complete bool, err error) {
+	err = Access(c, func(raw Control) error {
+		var e error
+		tokens, complete, e = raw.Lex(sql)
+		return e
+	})
+	return
+}
+
+func Authorize(c *sql.Conn, fn sqlite.AuthorizerFn) error {
+	return Access(c, func(raw Control) error { return raw.RegisterAuthorizer(fn) })
+}

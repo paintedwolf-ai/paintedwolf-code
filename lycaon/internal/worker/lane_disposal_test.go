@@ -28,7 +28,7 @@ func (f *workerToolsFixture) changeStates(t *testing.T) map[string]workerrecords
 // still runs, the rejection is refused.
 func TestRejectionReachesLaterRoundsOfTheLane(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	merge := &MergeService{Queue: f.queue, Branches: f.queue.Branches, Store: f.promotions, DataDir: t.TempDir()}
+	merge := &MergeService{Queue: f.queue.reads, Branches: f.queue.Branches, Store: f.promotions, DataDir: t.TempDir()}
 	f.deliverWith(t, "job-1", "checkpoint-1")
 	f.deliverWith(t, "job-2", "checkpoint-2")
 	f.deliverWith(t, "job-3", "")
@@ -61,7 +61,7 @@ func TestRejectionReachesLaterRoundsOfTheLane(t *testing.T) {
 			t.Fatalf("%s = %+v", id, states[id])
 		}
 	}
-	if task, ok := f.queue.Get("job-2"); !ok || task.MergeStatus != api.WorkerMergeStatusRejected {
+	if task, ok := f.queue.reads.Get("job-2"); !ok || task.MergeStatus != api.WorkerMergeStatusRejected {
 		t.Fatalf("job-2 = %+v", task)
 	}
 }
@@ -112,7 +112,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail: won=%v err=%v", won, err)
 	}
-	if task, ok := f.queue.Get("job-1"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := f.queue.reads.Get("job-1"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("failed round = %+v", task)
 	}
 	var resultID string
@@ -130,7 +130,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	if len(rounds) != 2 || rounds[0].CheckpointID != "checkpoint-1" || rounds[1].CheckpointID != "checkpoint-2" {
 		t.Fatalf("rounds = %+v", rounds)
 	}
-	if task, ok := f.queue.Get("job-2"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := f.queue.reads.Get("job-2"); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("stopped round = %+v", task)
 	}
 
@@ -139,7 +139,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	if err != nil || !won {
 		t.Fatalf("fail without changes: won=%v err=%v", won, err)
 	}
-	if task, ok := f.queue.Get("job-3"); !ok || task.MergeStatus != api.WorkerMergeStatusAborted {
+	if task, ok := f.queue.reads.Get("job-3"); !ok || task.MergeStatus != api.WorkerMergeStatusAborted {
 		t.Fatalf("round without changes = %+v", task)
 	}
 }

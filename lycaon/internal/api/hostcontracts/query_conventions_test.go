@@ -36,8 +36,8 @@ func TestBoardRequiresProjectID(t *testing.T) {
 	sessionStore := sessionFixture
 	coord, err := sessionStore.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: p.ID, Posture: wire.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create coordinator session", err)
-	queue := workertest.OnDatabase(t, sessionFixture.DB(), 2)
-	snap := &board.SnapshotBuilder{Workers: queue, Repo: repotest.NewProvider(t)}
+	queue, tasks := workertest.OnDatabase(t, sessionFixture.DB(), 2)
+	snap := &board.SnapshotBuilder{Tasks: tasks, Repo: repotest.NewProvider(t)}
 	_, err = queue.Enqueue(t.Context(), wire.WorkerTask{
 		ID:              "w-board-1",
 		ParentSessionID: coord.ID,
@@ -52,7 +52,7 @@ func TestBoardRequiresProjectID(t *testing.T) {
 
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: sessionStore, Projects: reg}, Workflow: hostapi.WorkflowDependencies{
-		Workers: queue, Board: snap}}), nil, hostapi.TestAPIToken)
+		Workers: queue, Tasks: tasks, Board: snap}}), nil, hostapi.TestAPIToken)
 
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/board?session_id="+coord.ID, nil)
 	w := httptest.NewRecorder()
@@ -75,9 +75,10 @@ func TestBoardRequiresSessionIDMissing(t *testing.T) {
 	p, err := projecttest.CreateWithRoot(t.Context(), reg, dir)
 	testutil.FailErr(t, "reg.Open failed", err)
 
+	queue, tasks := workertest.OnDatabase(t, sessionFixture.DB(), 2)
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: sessionFixture, Projects: reg}, Workflow: hostapi.WorkflowDependencies{
-		Workers: workertest.OnDatabase(t, sessionFixture.DB(), 2), Board: &board.SnapshotBuilder{Repo: repotest.NewProvider(t)}}}), nil, hostapi.TestAPIToken)
+		Workers: queue, Tasks: tasks, Board: &board.SnapshotBuilder{Repo: repotest.NewProvider(t)}}}), nil, hostapi.TestAPIToken)
 
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/board", nil)
 	w := httptest.NewRecorder()
@@ -95,9 +96,10 @@ func TestWorkersRequiresSessionID(t *testing.T) {
 	p, err := projecttest.CreateWithRoot(t.Context(), reg, dir)
 	testutil.FailErr(t, "reg.Open failed", err)
 
+	queue, tasks := workertest.OnDatabase(t, sessionFixture.DB(), 2)
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{
 		Store: sessionFixture, Projects: reg}, Workflow: hostapi.WorkflowDependencies{
-		Workers: workertest.OnDatabase(t, sessionFixture.DB(), 2)}}), nil, hostapi.TestAPIToken)
+		Workers: queue, Tasks: tasks}}), nil, hostapi.TestAPIToken)
 
 	req := contractfixture.NewAuthedRequest(http.MethodGet, "/v1/workers?project_id="+p.ID, nil)
 	w := httptest.NewRecorder()
