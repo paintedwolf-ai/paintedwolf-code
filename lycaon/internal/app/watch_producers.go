@@ -161,13 +161,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	}
 	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) bool {
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
-		outcome := "satisfied"
-		switch status {
-		case "failed":
-			outcome = "failed"
-		case "needs_decision":
-			outcome = "needs_decision"
-		}
+		outcome := watch.TerminalWorkerOutcome(status)
 		facts, _ := coordinatorLevelFacts(b, ctx, parentSessionID, jobID)
 		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
 			Kind:                     "terminal",
@@ -226,16 +220,11 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 					})
 				}
 			}
-			switch j.status {
-			case "completed", "complete", "failed", "partial":
-				st := j.status
-				if st == "completed" {
-					st = "complete"
-				}
+			if api.WorkerStatus(j.status).IsTerminal() {
 				snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
 					WorkerHandle: workerName,
 					JobID:        j.id,
-					Status:       st,
+					Status:       j.status,
 				})
 			}
 		}
