@@ -152,7 +152,7 @@ func checkWatchAuthority(s *Store, ctx context.Context, reg Registration) (bool,
 	}
 	current, err := ProjectAuthority(ctx, s.db, reg.Owner.ProjectID)
 	if err != nil || !current.Covers(reg.Authority, reg.Conditions, nil) {
-		return false, "SOURCE_UNAVAILABLE", err
+		return false, AuthorityReasonSourceUnavailable, err
 	}
 	return true, "", nil
 }

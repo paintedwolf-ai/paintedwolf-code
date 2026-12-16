@@ -15,54 +15,50 @@ import (
 func checkWatchAuthority(b *serveBuilder, ctx context.Context, reg watch.Registration) (bool, string, error) {
 	owner := reg.Owner
 	if b.storage.Database == nil {
-		return false, "AUTHORITY_UNAVAILABLE", errors.New("watch database unavailable")
+		return false, watch.AuthorityReasonUnavailable, errors.New("watch database unavailable")
 	}
 	if owner.Kind == watch.OwnerPerson {
 		ok, err := watch.PersonAccess(ctx, b.storage.Database, owner.ProjectID, owner.OwnerPersonID)
 		if err != nil || !ok {
-			return false, "OWNER_ACCESS_REVOKED", err
+			return false, watch.AuthorityReasonOwnerAccessRevoked, err
 		}
 		current, err := watch.ProjectAuthority(ctx, b.storage.Database, owner.ProjectID)
 		if err != nil || !current.Covers(reg.Authority, reg.Conditions, nil) {
-			return false, "SOURCE_UNAVAILABLE", err
+			return false, watch.AuthorityReasonSourceUnavailable, err
 		}
 		return true, "", nil
 	}
 	if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
-		return false, "SESSION_UNAVAILABLE", errors.New("session service unavailable")
+		return false, watch.AuthorityReasonSessionUnavailable, errors.New("session service unavailable")
 	}
 	sess, err := b.storage.Sessions.Sessions.Get(ctx, owner.SessionID)
 	if errors.Is(err, sessionstore.ErrSessionNotFound) {
-		return false, "SESSION_UNAVAILABLE", nil
+		return false, watch.AuthorityReasonSessionUnavailable, nil
 	}
 	if err != nil || sess == nil {
-		return false, "SESSION_UNAVAILABLE", err
+		return false, watch.AuthorityReasonSessionUnavailable, err
 	}
 	if owner.ProjectID == "" || sess.ProjectID != owner.ProjectID {
-		return false, "PROJECT_MISMATCH", nil
+		return false, watch.AuthorityReasonProjectMismatch, nil
 	}
 	var task *api.WorkerTask
 	if owner.Kind == watch.OwnerJob {
 		if !sess.IsWorkerChild() || b.workerRuntime == nil || b.workerRuntime.Queue == nil {
-			return false, "JOB_UNAVAILABLE", nil
+			return false, watch.AuthorityReasonJobUnavailable, nil
 		}
 		var found bool
 		task, found, err = b.workerRuntime.Queue.ReadTask(ctx, owner.WorkerJobID)
 		if err != nil || !found || task == nil || task.Status.IsTerminal() || task.ProjectID != owner.ProjectID || task.ChildSessionID != sess.ID || task.ParentSessionID != sess.ParentSessionID {
-			return false, "JOB_UNAVAILABLE", err
+			return false, watch.AuthorityReasonJobUnavailable, err
 		}
 	} else if sess.IsWorkerChild() {
-		return false, "JOB_MISMATCH", nil
+		return false, watch.AuthorityReasonJobMismatch, nil
 	}
-	for _, cond := range reg.Conditions {
-		if cond.Kind != "file_change" && cond.Kind != "git_ref" {
-			continue
-		}
+	if reg.NeedsRootGrant() {
 		current, err := currentWatchRoots(ctx, b, sess, task)
 		if err != nil || !current.Covers(reg.Authority, reg.Conditions, nil) {
-			return false, "SOURCE_UNAVAILABLE", err
+			return false, watch.AuthorityReasonSourceUnavailable, err
 		}
-		break
 	}
 	return true, "", nil
 }

@@ -50,6 +50,10 @@ func isWatchConditionKind(kind string) bool {
 
 func conditionNeedsRootGrant(kind string) bool { return allWatchConditionKinds[kind].rootBound }
 
+// NeedsRootGrant reports whether any condition reads a granted root, so the
+// owner's current roots must cover the registration.
+func (r Registration) NeedsRootGrant() bool { return hasStandingSourceCondition(r.Conditions) }
+
 func conditionStandingEligible(kind string) bool { return allWatchConditionKinds[kind].standing }
 
 // standingConditionKindList renders the standing-eligible kinds for rejection reasons.
