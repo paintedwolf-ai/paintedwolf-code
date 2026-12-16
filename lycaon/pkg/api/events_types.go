@@ -122,11 +122,10 @@ const (
 	ActivityCallRoleCoordinator ActivityCallRole = "coordinator"
 	ActivityCallRoleWorker      ActivityCallRole = "worker"
 	ActivityCallRoleUtility     ActivityCallRole = "utility"
-	ActivityCallRoleTool        ActivityCallRole = "tool"
 	ActivityCallRoleBackground  ActivityCallRole = "background"
 )
 
-// ActivityLocalPhase names a closed local preparation phase active or stalled before provider transport.
+// ActivityLocalPhase names a closed local preparation phase active before provider transport.
 type ActivityLocalPhase string
 
 const (
@@ -138,7 +137,6 @@ const (
 	ActivityLocalPhaseHistoryFit      ActivityLocalPhase = "history_fit"
 	ActivityLocalPhaseOutboundGate    ActivityLocalPhase = "outbound_gate"
 	ActivityLocalPhaseCredentialWait  ActivityLocalPhase = "credential_wait"
-	ActivityLocalPhaseStalled         ActivityLocalPhase = "stalled"
 )
 
 // CredentialIndexingStepReason names why the credential indexer is running the current step.

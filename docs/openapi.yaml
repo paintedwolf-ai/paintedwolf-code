@@ -17996,6 +17996,9 @@ components:
         - kind
         - status
         - started_at
+        - role
+        - seq
+        - epoch
       additionalProperties: false
       description: 'One session-scoped host activity lease. The active edge opens the lease and the done edge with the same activity_id closes it. Further active edges replace measured progress on that lease; arguments remain on the canonical transcript tool call. A lease outlives the turn that opened it: an awaiting_wake lease spans an idle session, so a client closes leases on their done edge or an authoritative session activity snapshot, never on a session status change.'
       properties:
@@ -18056,10 +18059,18 @@ components:
           description: Model or utility call identifier correlated with this activity lease, when known.
         role:
           $ref: '#/components/schemas/ActivityCallRole'
-          description: Call role that opened or joined this activity lease. Absent on legacy unattributed leases.
+          description: Call role that opened or joined this activity lease.
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Monotonic host-assigned sequence within epoch, in publication order across every lease, so clients can reject stale or out-of-order deliveries. When a new foreground attempt opens, the host closes the leases of earlier attempts before it.
+        epoch:
+          type: string
+          description: Opaque host publisher instance identifier scoping seq across host restarts.
         local_phase:
           $ref: '#/components/schemas/ActivityLocalPhase'
-          description: Closed local preparation phase currently active or stalled before provider transport.
+          description: Closed local preparation phase currently active before provider transport; stalled says whether it stopped progressing.
         stalled:
           type: boolean
           description: True when a required local preparation child crossed the no-progress stall threshold.
@@ -32424,7 +32435,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: Monotonic per-root step sequence for rejecting stale progress updates.
+          description: Per-root step sequence. The host publishes no progress from a step older than the latest one.
         cumulative_directories_visited:
           type: integer
           format: int64
@@ -32442,7 +32453,6 @@ components:
         - coordinator
         - worker
         - utility
-        - tool
         - background
     ActivityLocalPhase:
       type: string
@@ -32456,7 +32466,6 @@ components:
         - history_fit
         - outbound_gate
         - credential_wait
-        - stalled
     MessageOrigin:
       type: string
       description: Structured source of model-visible content; independent of provider role.

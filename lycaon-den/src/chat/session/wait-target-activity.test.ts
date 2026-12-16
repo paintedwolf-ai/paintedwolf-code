@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { ActivityEvent, Message } from "../../api/types.ts";
 import { resolveThinkingActivityLabel, selectThinkingActivityCandidate } from "./thinking-activity-label.ts";
 import {
+  filterForegroundCandidateActivities,
+  formatIndexingCredentialsActivity,
+  formatPreparingContextActivity,
   terminalWaitDeliveryLabel,
   waitLeaseForCall,
   hasImmediateWaitTransition,
@@ -15,7 +18,7 @@ describe("wait-target-activity", () => {
   it("uses host delivery phases for the exact call and session", () => {
     const lease: ActivityEvent = {
       activity_id: "lease", session_id: "s1", kind: "awaiting_wake", status: "active",
-      started_at: "t", tool_call_id: "call-1", tool_name: "wait",
+      role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "t", tool_call_id: "call-1", tool_name: "wait",
       wait_handles: ["h1"], wait_delivery: "waiting", wait_triggers: ["process_done"],
     };
     expect(waitLeaseForCall([lease], "call-2")).toBeUndefined();
@@ -49,6 +52,9 @@ describe("wait-target-activity", () => {
       wait_delivery: "report_pending",
       wait_triggers: ["process_done"],
       status: "active",
+      role: "coordinator",
+      seq: 2,
+      epoch: "epoch-1",
       started_at: "2026-11-23T17:01:24Z",
       tool_name: "wait",
       tool_call_id: "wait-1",
@@ -58,6 +64,9 @@ describe("wait-target-activity", () => {
       session_id: "s1",
       kind: "indexing_credentials",
       status: "active",
+      role: "coordinator",
+      seq: 1,
+      epoch: "epoch-1",
       started_at: "2026-11-23T17:01:20Z",
       indexing: { root_id: "r1", root_label: "web_app", directories_visited: 12, credential_files_read: 1 },
     };
@@ -82,187 +91,53 @@ describe("wait-target-activity", () => {
     expect(isPendingWaitPart({ tool: "wait", toolCallId: "wait-1", status: "completed", completion: null }, [waitRunning])).toBe(false);
   });
 
-  it("ranks only active foreground dependencies and excludes secondary utility waits", () => {
-    const fgPrep: ActivityEvent = {
-      activity_id: "fg-prep",
-      session_id: "s1",
-      kind: "preparing_context",
-      status: "active",
-      started_at: "2026-12-14T22:00:00Z",
-      turn_id: "turn-1",
-      attempt_id: "attempt-1",
-      call_id: "call-coord",
-      role: "coordinator",
-      local_phase: "policy_binding",
-    };
-    const titleUtilityWait: ActivityEvent = {
-      activity_id: "util-cred",
-      session_id: "s1",
-      kind: "indexing_credentials",
-      status: "active",
-      started_at: "2026-12-14T22:00:05Z",
-      call_id: "call-title",
-      role: "utility",
-      local_phase: "credential_wait",
-      indexing: {
-        root_id: "r1",
-        root_label: "web_app",
-        directories_visited: 50,
-        credential_files_read: 2,
-        step_reason: "cold_admit",
-        step_sequence: 1,
-        cumulative_directories_visited: 50,
-        cumulative_credential_files_read: 2,
-      },
-    };
-    const warmSeedWait: ActivityEvent = {
-      ...titleUtilityWait,
-      activity_id: "bg-cred",
-      role: "background",
-    };
-
-    const secondary: ActivityEvent[] = [
-      titleUtilityWait, warmSeedWait,
-      { ...fgPrep, activity_id: "utility-prep", role: "utility", stalled: true },
-    ];
-    expect(resolveBlockingHostPhaseLabel(secondary, "s1")).toBeUndefined();
-    expect(selectThinkingActivityCandidate({ activities: secondary, promptStarting: true }).source)
-      .toBe("prompt_starting");
-    expect(selectThinkingActivityCandidate({ activities: [titleUtilityWait, warmSeedWait] }))
-      .toEqual(selectThinkingActivityCandidate({ activities: [] }));
-
-    // Secondary utility and warm-seed waits must never mask the active foreground coordinator phase.
-    expect(resolveBlockingHostPhaseLabel([fgPrep, titleUtilityWait, warmSeedWait], "s1"))
-      .toBe("Loading policy rules");
-    expect(resolveThinkingActivityLabel({ sessionId: "s1", messages: [], activities: [fgPrep, titleUtilityWait, warmSeedWait] }))
-      .toBe("Loading policy rules...");
-    expect(hasImmediateWaitTransition("s1", [titleUtilityWait, warmSeedWait])).toBe(false);
-
-    // When the coordinator independently joins credential indexing, the foreground child wins.
-    const fgCred: ActivityEvent = {
-      activity_id: "fg-cred",
-      session_id: "s1",
-      kind: "indexing_credentials",
-      status: "active",
-      started_at: "2026-12-14T22:00:06Z",
-      turn_id: "turn-1",
-      attempt_id: "attempt-1",
-      call_id: "call-coord",
-      role: "coordinator",
-      local_phase: "credential_wait",
-      indexing: {
-        root_id: "r1",
-        root_label: "web_app",
-        directories_visited: 12,
-        credential_files_read: 1,
-        step_reason: "coverage_repair",
-        step_sequence: 3,
-        cumulative_directories_visited: 120,
-        cumulative_credential_files_read: 4,
-      },
-    };
-    expect(resolveBlockingHostPhaseLabel([fgPrep, titleUtilityWait, fgCred], "s1"))
-      .toBe("Repairing credential coverage in web_app · 120 folders · 4 files");
-    expect(resolveThinkingActivityLabel({ sessionId: "s1", messages: [], activities: [fgPrep, titleUtilityWait, fgCred] }))
-      .toBe("Repairing credential coverage in web_app · 120 folders · 4 files...");
-
-    // A delayed heartbeat keeps the original lease start and cannot revive a prior attempt.
-    const retry: ActivityEvent = {
-      ...fgPrep, activity_id: "retry", attempt_id: "attempt-2", started_at: "2026-12-14T22:00:06.1234Z",
-    };
-    // The older lease sorts first by ID, but started one microsecond earlier.
-    const delayed = {
-      ...fgCred, started_at: "2026-12-14T14:00:06.123399-08:00",
-      indexing: { ...fgCred.indexing!, step_sequence: 10 },
-    };
-    const retried = [retry, titleUtilityWait, delayed];
-    expect(resolveBlockingHostPhaseLabel(retried, "s1")).toBe("Loading policy rules");
-    expect(resolveThinkingActivityLabel({ activities: retried })).toBe("Loading policy rules...");
-    expect(hasImmediateWaitTransition("s1", retried)).toBe(false);
+  const lease = (id: string, seq: number, extra: Partial<ActivityEvent> = {}): ActivityEvent => ({
+    activity_id: id, session_id: "s1", kind: "preparing_context", status: "active",
+    role: "coordinator", seq, epoch: "epoch-1", started_at: "t", ...extra,
+  });
+  const indexing = (rootId: string, dirs: number) => ({
+    root_id: rootId, root_label: rootId, directories_visited: dirs, credential_files_read: 0,
   });
 
-  it("handles two simultaneous roots, stalled local phases, same-phase recovery, and legacy payloads", () => {
-    const rootA: ActivityEvent = {
-      activity_id: "fg-cred-a",
-      session_id: "s1",
-      kind: "indexing_credentials",
-      status: "active",
-      started_at: "2026-12-14T22:00:01Z",
-      attempt_id: "attempt-2",
-      role: "coordinator",
-      indexing: {
-        root_id: "r1",
-        root_label: "alpha",
-        directories_visited: 10,
-        credential_files_read: 1,
-        step_sequence: 2,
-        cumulative_directories_visited: 40,
-        cumulative_credential_files_read: 2,
-      },
-    };
-    const rootB: ActivityEvent = {
-      activity_id: "fg-cred-b",
-      session_id: "s1",
-      kind: "indexing_credentials",
-      status: "active",
-      started_at: "2026-12-14T22:00:02Z",
-      attempt_id: "attempt-2",
-      role: "coordinator",
-      indexing: {
-        root_id: "r2",
-        root_label: "beta",
-        directories_visited: 5,
-        credential_files_read: 0,
-        step_sequence: 1,
-        cumulative_directories_visited: 5,
-        cumulative_credential_files_read: 0,
-      },
-    };
-    expect(resolveBlockingHostPhaseLabel([rootA, rootB], "s1"))
-      .toBe("Checking credential files in alpha (+1 more) · 40 folders · 2 files");
+  it("keeps only foreground leases of the session, newest host edge first", () => {
+    const prep = lease("prep", 1, { local_phase: "policy_binding" });
+    const utility = lease("utility", 4, { kind: "indexing_credentials", role: "utility", indexing: indexing("r1", 50) });
+    const background = lease("background", 5, { kind: "indexing_credentials", role: "background", indexing: indexing("r1", 60) });
+    const fgIndexing = lease("fg-indexing", 3, { kind: "indexing_credentials", local_phase: "credential_wait", indexing: indexing("r1", 12) });
+    const otherSession = lease("other", 6, { session_id: "s2" });
+    const closed = lease("closed", 7, { status: "done" });
+    const worker = lease("worker", 2, { role: "worker" });
 
-    expect(resolveThinkingActivityLabel({ activities: [rootB, rootA] }))
-      .toBe("Checking credential files in alpha (+1 more) · 40 folders · 2 files...");
+    const pool = [prep, utility, background, fgIndexing, otherSession, closed, worker];
+    expect(filterForegroundCandidateActivities(pool, "s1").map((a) => a.activity_id))
+      .toEqual(["fg-indexing", "worker", "prep"]);
 
-    // Stalled local preparation child -> recovery clears stalled -> outbound_gate stays separate from provider transport.
-    const stalledPolicy: ActivityEvent = {
-      activity_id: "fg-prep-2",
-      session_id: "s1",
-      kind: "preparing_context",
-      status: "active",
-      started_at: "2026-12-14T22:00:00Z",
-      attempt_id: "attempt-2",
-      role: "coordinator",
-      local_phase: "policy_binding",
-      stalled: true,
-    };
-    expect(resolveBlockingHostPhaseLabel([stalledPolicy], "s1")).toBe("Loading policy rules · stalled");
-    expect(resolveBlockingHostPhaseLabel([{ ...stalledPolicy, stalled: false }], "s1")).toBe("Loading policy rules");
-    expect(resolveBlockingHostPhaseLabel([{ ...stalledPolicy, local_phase: "outbound_gate", stalled: false }], "s1"))
-      .toBe("Preparing model request");
+    // Secondary leases alone neither block nor replace the prompt-starting label.
+    expect(resolveBlockingHostPhaseLabel([utility, background], "s1")).toBeUndefined();
+    expect(hasImmediateWaitTransition("s1", [utility, background])).toBe(false);
+    expect(selectThinkingActivityCandidate({ activities: [utility, background], promptStarting: true }).source)
+      .toBe("prompt_starting");
 
-    // Legacy unattributed payload works as session-level information and yields to foreground child.
-    const legacyIndexing: ActivityEvent = {
-      activity_id: "legacy-cred",
-      session_id: "s1",
-      kind: "indexing_credentials",
-      status: "active",
-      started_at: "2026-12-14T22:00:09Z",
-      indexing: { root_id: "r-old", root_label: "legacy_app", directories_visited: 7, credential_files_read: 1 },
-    };
-    expect(resolveBlockingHostPhaseLabel([legacyIndexing], "s1"))
-      .toBe("Checking credential files in legacy_app · 7 folders · 1 file");
-    expect(resolveBlockingHostPhaseLabel([stalledPolicy, legacyIndexing], "s1"))
-      .toBe("Loading policy rules · stalled");
-    const legacyParent: ActivityEvent = {
-      activity_id: "legacy-parent", session_id: "s1", kind: "preparing_context", status: "active",
-      started_at: "2026-12-14T22:00:10Z", stalled: true,
-    };
-    const current = [{ ...stalledPolicy, stalled: false }, legacyParent, legacyIndexing];
-    expect(resolveThinkingActivityLabel({ activities: current })).toBe("Loading policy rules...");
-    expect(hasImmediateWaitTransition("s1", current)).toBe(false);
-    expect(hasImmediateWaitTransition("s1", [legacyIndexing])).toBe(true);
-    expect(resolveThinkingActivityLabel({ activities: [legacyParent, legacyIndexing, rootA] }))
-      .toBe("Checking credential files in alpha · 40 folders · 2 files...");
+    // A foreground credential wait outranks the preparing lease and secondary waits.
+    expect(resolveBlockingHostPhaseLabel([prep, utility, fgIndexing], "s1"))
+      .toBe(formatIndexingCredentialsActivity(fgIndexing));
+    expect(hasImmediateWaitTransition("s1", [prep, fgIndexing])).toBe(true);
+  });
+
+  it("counts extra roots and presents the stalled flag of a local phase", () => {
+    const rootA = lease("root-a", 2, { kind: "indexing_credentials", indexing: indexing("r1", 40) });
+    const rootB = lease("root-b", 1, { kind: "indexing_credentials", indexing: indexing("r2", 5) });
+    for (const order of [[rootA, rootB], [rootB, rootA]]) {
+      expect(resolveBlockingHostPhaseLabel(order, "s1")).toBe(formatIndexingCredentialsActivity(rootA, 1));
+    }
+
+    const stalled = lease("prep", 1, { local_phase: "policy_binding", stalled: true });
+    const recovered = { ...stalled, seq: 2, stalled: false };
+    expect(resolveBlockingHostPhaseLabel([stalled], "s1")).toBe(formatPreparingContextActivity(stalled));
+    expect(formatPreparingContextActivity(stalled)).not.toBe(formatPreparingContextActivity(recovered));
+    expect(selectThinkingActivityCandidate({ activities: [stalled] }).weight)
+      .toBeGreaterThan(selectThinkingActivityCandidate({ activities: [recovered] }).weight);
+    expect(formatPreparingContextActivity({ ...recovered, local_phase: "outbound_gate" }))
+      .not.toBe(formatPreparingContextActivity(recovered));
   });
 });

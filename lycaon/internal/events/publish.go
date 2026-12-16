@@ -105,6 +105,7 @@ type Publisher struct {
 	activitiesMu      sync.Mutex
 	activities        map[string]map[string]api.ActivityEvent
 	closedActivities  map[string]*closedActivityRing
+	order             publishOrder
 
 	messagePatchesMu sync.Mutex
 	messagePatches   *messagePatchCoalescer
@@ -304,19 +305,22 @@ func (p *Publisher) PublishActivity(ctx context.Context, projectIDOrDir, session
 	}
 	ev.SessionID = strings.TrimSpace(sessionID)
 	ev = describeActivityProgram(ev)
-	var accepted bool
-	ev, accepted = p.observeActivity(ev)
-	if !accepted {
+	edges := p.observeActivity(ev)
+	if len(edges) == 0 {
 		return
 	}
-	if p.ActivityObserver != nil {
-		p.ActivityObserver.ObserveActivity(ev)
+	var key PublishKey
+	if p.Hub != nil {
+		key = PublishKeyFor(ctx, p.Lookup, projectIDOrDir, ev.SessionID)
 	}
-	if p.Hub == nil {
-		return
+	for _, edge := range edges {
+		if p.ActivityObserver != nil {
+			p.ActivityObserver.ObserveActivity(edge)
+		}
+		if p.Hub != nil {
+			logPublishFailure(ctx, "PublishActivity", api.EventTopicActivity, p.Hub.Publish(ctx, api.EventTopicActivity, key, edge))
+		}
 	}
-	key := PublishKeyFor(ctx, p.Lookup, projectIDOrDir, ev.SessionID)
-	logPublishFailure(ctx, "PublishActivity", api.EventTopicActivity, p.Hub.Publish(ctx, api.EventTopicActivity, key, ev))
 }
 
 // PublishOAR emits an on_fire event.

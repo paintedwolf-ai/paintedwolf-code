@@ -49,7 +49,7 @@ function parkedResult(reason = "sleep 120"): Message {
 
 const park: ActivityEvent = {
   activity_id: "park", session_id: "session", kind: "awaiting_wake", status: "active",
-  started_at: "2026-10-28T00:00:01Z", tool_name: "command", tool_call_id: "command-call",
+  role: "coordinator", seq: 2, epoch: "epoch-1", started_at: "2026-10-28T00:00:01Z", tool_name: "command", tool_call_id: "command-call",
   wait_triggers: ["timer", "program_done"],
 };
 
@@ -137,7 +137,7 @@ describe("parked command presentation", () => {
     });
     store.actions.setActivity({
       ...park, activity_id: "other-running", kind: "running_tool", tool_name: "read",
-      tool_call_id: "other-call", wait_triggers: undefined, started_at: "2026-10-28T00:00:00Z",
+      tool_call_id: "other-call", wait_triggers: undefined, role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "2026-10-28T00:00:00Z",
     });
     flush();
     flush(() => vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS));
@@ -161,7 +161,7 @@ describe("parked command presentation", () => {
     });
     store.actions.setActivity({
       ...park, activity_id: "running", kind: "running_tool", tool_call_id: "resumed-call", wait_triggers: undefined,
-      started_at: "2026-10-28T00:02:00Z",
+      role: "coordinator", seq: 3, epoch: "epoch-1", started_at: "2026-10-28T00:02:00Z",
     });
     flush();
     flush(() => vi.advanceTimersByTime(THINKING_LABEL_HOLD_MS));
@@ -448,7 +448,7 @@ describe("terminal background command wait delivery presentation", () => {
       session_id: INCIDENT_SESSION,
       kind: "indexing_credentials",
       status: "active",
-      started_at: "2026-11-23T17:01:24Z",
+      role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "2026-11-23T17:01:24Z",
       indexing: { root_id: "r1", root_label: "web_app", directories_visited: 214, credential_files_read: 3 },
     };
     appStore.actions.setActivity(credAct);

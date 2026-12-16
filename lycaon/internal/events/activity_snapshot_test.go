@@ -164,10 +164,87 @@ func TestActivitySnapshotClosedHistoryRolloverAndDuplicateTerminal(t *testing.T)
 	if got := publisher.SessionActivities("sess-roll"); len(got) != 0 {
 		t.Fatalf("rollover at 257 permitted resurrection of recently closed lease-256: %+v", got)
 	}
+}
 
-	// Teardown reclaims per-session tracker state cleanly.
-	publisher.ClearSessionActivities("sess-roll")
-	if _, exists := publisher.closedActivities["sess-roll"]; exists {
-		t.Fatal("ClearSessionActivities did not reclaim closedActivities state")
+// Every delivered edge carries the publisher's epoch and a sequence that grows
+// in delivery order, across leases and sessions.
+func TestActivityEdgesCarryPublisherOrder(t *testing.T) {
+	obs := &recordingActivityObserver{}
+	publisher := &Publisher{ActivityObserver: obs}
+	for i, sid := range []string{"sess-a", "sess-b", "sess-a"} {
+		publisher.PublishActivity(t.Context(), "project", sid, api.ActivityEvent{
+			ActivityID: fmt.Sprintf("lease-%d", i), Kind: api.ActivityKindRunningTool,
+			Status: api.ActivityStatusActive, Role: api.ActivityCallRoleCoordinator,
+		})
+	}
+	if len(obs.events) != 3 {
+		t.Fatalf("delivered %d edges, want 3", len(obs.events))
+	}
+	epoch := obs.events[0].Epoch
+	for i, ev := range obs.events {
+		if ev.Epoch == "" || ev.Epoch != epoch || ev.Seq != int64(i+1) {
+			t.Fatalf("edge %d order = (%q, %d), want (%q, %d)", i, ev.Epoch, ev.Seq, epoch, i+1)
+		}
+	}
+	snap := publisher.SessionActivities("sess-a")
+	if len(snap) != 2 || snap[0].Seq != 1 || snap[1].Seq != 3 {
+		t.Fatalf("snapshot must keep each lease's latest order: %+v", snap)
+	}
+	restarted := &Publisher{ActivityObserver: obs}
+	restarted.PublishActivity(t.Context(), "project", "sess-a", api.ActivityEvent{ActivityID: "lease-new", Status: api.ActivityStatusActive})
+	if got := obs.events[len(obs.events)-1]; got.Epoch == epoch || got.Seq != 1 {
+		t.Fatalf("a new publisher must start a new epoch: %+v", got)
+	}
+}
+
+// Opening a lease for a newer foreground attempt closes the earlier attempt's
+// foreground leases before the new edge, and their late updates are dropped.
+// Leases without an attempt and secondary leases stay open.
+func TestNewForegroundAttemptClosesSupersededLeases(t *testing.T) {
+	obs := &recordingActivityObserver{}
+	publisher := &Publisher{ActivityObserver: obs}
+	lease := func(id, attempt string, role api.ActivityCallRole) api.ActivityEvent {
+		return api.ActivityEvent{
+			ActivityID: id, Kind: api.ActivityKindPreparingContext,
+			Status: api.ActivityStatusActive, AttemptID: attempt, Role: role,
+		}
+	}
+	old := lease("old-prep", "attempt-1", api.ActivityCallRoleCoordinator)
+	for _, ev := range []api.ActivityEvent{
+		old,
+		lease("old-indexing", "attempt-1", api.ActivityCallRoleCoordinator),
+		lease("wake", "", api.ActivityCallRoleCoordinator),
+		lease("utility", "attempt-1", api.ActivityCallRoleUtility),
+	} {
+		publisher.PublishActivity(t.Context(), "project", "sess", ev)
+	}
+	before := len(obs.events)
+	publisher.PublishActivity(t.Context(), "project", "sess", lease("new-prep", "attempt-2", api.ActivityCallRoleCoordinator))
+
+	delivered := obs.events[before:]
+	if len(delivered) != 3 {
+		t.Fatalf("delivered %d edges, want two closures then the new lease: %+v", len(delivered), delivered)
+	}
+	for i, ev := range delivered[:2] {
+		if ev.Status != api.ActivityStatusDone || ev.AttemptID != "attempt-1" {
+			t.Fatalf("closure %d = %+v, want a done edge of attempt-1", i, ev)
+		}
+	}
+	if last := delivered[2]; last.ActivityID != "new-prep" || last.Seq <= delivered[1].Seq {
+		t.Fatalf("new lease must follow the closures: %+v", delivered)
+	}
+	open := map[string]bool{}
+	for _, ev := range publisher.SessionActivities("sess") {
+		open[ev.ActivityID] = true
+	}
+	if len(open) != 3 || !open["new-prep"] || !open["wake"] || !open["utility"] {
+		t.Fatalf("open leases = %v, want new-prep, wake and utility", open)
+	}
+
+	before = len(obs.events)
+	old.Stalled = true
+	publisher.PublishActivity(t.Context(), "project", "sess", old)
+	if len(obs.events) != before {
+		t.Fatalf("late update of a superseded lease was delivered: %+v", obs.events[before:])
 	}
 }

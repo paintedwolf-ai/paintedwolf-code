@@ -324,6 +324,9 @@ describe("createAppStore", () => {
       session_id: "sess-1",
       kind: "running_tool" as const,
       status: "active" as const,
+      role: "coordinator" as const,
+      seq: 1,
+      epoch: "epoch-1",
       started_at: "2026-01-01T00:00:00Z",
       tool_name: "verify",
       tool_call_id: "call-1",
@@ -337,7 +340,7 @@ describe("createAppStore", () => {
     expect(store.state.sessionActivity["sess-1"]).toBeUndefined();
   });
 
-  it("setActivity rejects reordered active edges after done, stale steps, and reconnect regressions", () => {
+  it("setActivity applies host-ordered edges and keeps closed leases closed", () => {
     const store = createAppStore();
     const makeBootstrap = (sessionId: string, activities: import("../api/types.ts").ActivityEvent[]): import("../api/types.ts").SessionBootstrap => ({
       event_cursor: "",
@@ -367,158 +370,39 @@ describe("createAppStore", () => {
       checkpoints: [],
       activities,
     });
-    const step2 = {
+    const lease = (seq: number, dirs: number, epoch = "epoch-1"): import("../api/types.ts").ActivityEvent => ({
       activity_id: "cred-1",
       session_id: "sess-1",
-      kind: "indexing_credentials" as const,
-      status: "active" as const,
+      kind: "indexing_credentials",
+      status: "active",
       started_at: "2026-12-14T22:00:00Z",
-      role: "coordinator" as const,
-      indexing: {
-        root_id: "r1",
-        root_label: "web_app",
-        directories_visited: 30,
-        credential_files_read: 2,
-        step_sequence: 2,
-        cumulative_directories_visited: 120,
-        cumulative_credential_files_read: 5,
-      },
-    };
-    store.actions.setActivity(step2);
-
-    // Stale step_sequence=1 must be rejected.
-    store.actions.setActivity({
-      ...step2,
-      indexing: {
-        ...step2.indexing,
-        step_sequence: 1,
-        directories_visited: 10,
-        cumulative_directories_visited: 10,
-      },
+      role: "coordinator",
+      seq,
+      epoch,
+      indexing: { root_id: "r1", root_label: "web_app", directories_visited: dirs, credential_files_read: 0 },
     });
-    expect(store.state.sessionActivity["sess-1"]?.activities?.["cred-1"]?.indexing?.step_sequence).toBe(2);
-    expect(store.state.sessionActivity["sess-1"]?.activities?.["cred-1"]?.indexing?.cumulative_directories_visited).toBe(120);
+    const held = () => store.state.sessionActivity["sess-1"]?.activities?.["cred-1"];
 
-    // Reconnect bootstrap with older cumulative count must not regress monotonic counters.
-    store.actions.installSessionBootstrap(makeBootstrap("sess-1", [
-      {
-        ...step2,
-        indexing: {
-          ...step2.indexing,
-          step_sequence: 3,
-          directories_visited: 4,
-          cumulative_directories_visited: 40,
-          cumulative_credential_files_read: 1,
-        },
-      },
-    ]));
-    const afterReconnect = store.state.sessionActivity["sess-1"]?.activities?.["cred-1"]?.indexing;
-    expect(afterReconnect?.step_sequence).toBe(3);
-    expect(afterReconnect?.cumulative_directories_visited).toBe(120);
-    expect(afterReconnect?.cumulative_credential_files_read).toBe(5);
+    store.actions.setActivity(lease(5, 30));
+    store.actions.setActivity(lease(4, 10));
+    store.actions.setActivity(lease(5, 10));
+    expect(held()?.seq).toBe(5);
+    expect(held()?.indexing?.directories_visited).toBe(30);
+    store.actions.setActivity(lease(6, 31));
+    expect(held()?.indexing?.directories_visited).toBe(31);
 
-    // Reordered active edge after done must not resurrect the closed lease.
-    store.actions.setActivity({ ...step2, status: "done" });
+    // A snapshot older than the live edge keeps the live edge; one from a new host epoch replaces it.
+    store.actions.installSessionBootstrap(makeBootstrap("sess-1", [lease(5, 30)]));
+    expect(held()?.seq).toBe(6);
+    store.actions.installSessionBootstrap(makeBootstrap("sess-1", [lease(1, 2, "epoch-2")]));
+    expect(held()?.epoch).toBe("epoch-2");
+
+    // After a done edge, neither a reordered active edge nor a delayed snapshot reopens the lease.
+    store.actions.setActivity({ ...lease(10, 40, "epoch-2"), status: "done" });
+    store.actions.setActivity(lease(11, 41, "epoch-2"));
     expect(store.state.sessionActivity["sess-1"]).toBeUndefined();
-    store.actions.setActivity(step2);
-    expect(store.state.sessionActivity["sess-1"]).toBeUndefined();
-
-    // Delayed bootstrap snapshot containing the already-closed activity_id must NOT resurrect it.
-    store.actions.installSessionBootstrap(makeBootstrap("sess-1", [step2]));
+    store.actions.installSessionBootstrap(makeBootstrap("sess-1", [lease(12, 42, "epoch-2")]));
     expect(store.state.sessionActivity["sess-1"]?.activities).toBeUndefined();
-
-    // A later legitimate lease on the SAME root_id (replacement or host restart)
-    // gets a fresh activity_id and starts cleanly at step_sequence=1 without
-    // inheriting the old lifetime's high-water counts or being rejected as stale.
-    const replacedRootLease = {
-      ...step2,
-      activity_id: "cred-2-replacement",
-      indexing: {
-        root_id: "r1",
-        root_label: "web_app",
-        directories_visited: 2,
-        credential_files_read: 0,
-        step_sequence: 1,
-        cumulative_directories_visited: 2,
-        cumulative_credential_files_read: 0,
-      },
-    };
-    store.actions.setActivity(replacedRootLease);
-    const liveReplacement = store.state.sessionActivity["sess-1"]?.activities?.["cred-2-replacement"]?.indexing;
-    expect(liveReplacement?.step_sequence).toBe(1);
-    expect(liveReplacement?.cumulative_directories_visited).toBe(2);
-    expect(liveReplacement?.directories_visited).toBe(2);
-
-    // Subsequent legitimate update on the new lifetime advances normally.
-    store.actions.setActivity({
-      ...replacedRootLease,
-      indexing: {
-        ...replacedRootLease.indexing,
-        directories_visited: 5,
-        cumulative_directories_visited: 5,
-      },
-    });
-    expect(store.state.sessionActivity["sess-1"]?.activities?.["cred-2-replacement"]?.indexing?.directories_visited).toBe(5);
-  });
-
-  it("closed activity history rolls over incrementally without emptying on duplicate terminal or 257th close", () => {
-    const store = createAppStore();
-    const makeLease = (id: string) => ({
-      activity_id: id,
-      session_id: "sess-roll",
-      kind: "preparing_context" as const,
-      status: "active" as const,
-      started_at: "2026-12-14T22:00:00Z",
-    });
-
-    for (let i = 1; i <= 256; i++) {
-      const lease = makeLease(`lease-${i}`);
-      store.actions.setActivity(lease);
-      store.actions.setActivity({ ...lease, status: "done" });
-    }
-
-    const lease256 = makeLease("lease-256");
-    // Duplicate terminal at capacity must NOT clear closed history.
-    store.actions.setActivity({ ...lease256, status: "done" });
-    store.actions.setActivity(lease256);
-    expect(store.state.sessionActivity["sess-roll"]).toBeUndefined();
-
-    // Closing lease-257 evicts only lease-1, keeping lease-256 protected from delayed active/bootstrap.
-    const lease257 = makeLease("lease-257");
-    store.actions.setActivity(lease257);
-    store.actions.setActivity({ ...lease257, status: "done" });
-    store.actions.setActivity(lease256);
-    expect(store.state.sessionActivity["sess-roll"]).toBeUndefined();
-
-    store.actions.installSessionBootstrap({
-      event_cursor: "",
-      session: {
-        id: "sess-roll",
-        project_id: "proj-1",
-        mode: "agent",
-        started: true,
-        root_session_id: "sess-roll",
-        owner_person_id: "person-1",
-        status: "busy",
-        posture: "build",
-        workspace_path: "/p",
-        created_at: "t",
-        activity_at: "t",
-        updated_at: "t",
-      },
-      transcript: { messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} },
-      progress: { steps: [], revision: 0 },
-      turn_clock: { session_id: "sess-roll", active_ms: 0, work_ms: 0, running: false },
-      findings: { findings: [], revision: 0 },
-      queue: { queue_items: [], hold: false, sending: false, revision: 0 },
-      coordinator: {},
-      background_outputs: [],
-      previews: [],
-      activities: [lease256],
-      workers: [],
-      checkpoints: [],
-    });
-    expect(store.state.sessionActivity["sess-roll"]?.activities).toBeUndefined();
   });
 
   it("mergeSession idle clears llm and turn activity flags", () => {

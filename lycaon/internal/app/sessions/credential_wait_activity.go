@@ -56,7 +56,8 @@ func stepReasonForActivity(step credentialStep) api.CredentialIndexingStepReason
 	return api.CredentialIndexingStepReasonDeltaRefresh
 }
 
-// show opens the lease, or refreshes it when the counts or step moved forward.
+// show opens the lease, or refreshes it when the counts or step changed. The
+// publisher rejects progress older than what it already holds.
 func (a *credentialWaitActivity) show(ctx context.Context) {
 	if a == nil || a.finished {
 		return
@@ -76,22 +77,8 @@ func (a *credentialWaitActivity) show(ctx context.Context) {
 			Role:       id.Role.Activity(),
 			LocalPhase: api.ActivityLocalPhaseCredentialWait,
 		}
-	} else {
-		prev := a.event.Indexing
-		if prev != nil {
-			if prev.StepSequence > 0 && progress.StepSequence > 0 && progress.StepSequence < prev.StepSequence {
-				return
-			}
-			if progress.CumulativeDirectoriesVisited < prev.CumulativeDirectoriesVisited {
-				progress.CumulativeDirectoriesVisited = prev.CumulativeDirectoriesVisited
-			}
-			if progress.CumulativeCredentialFilesRead < prev.CumulativeCredentialFilesRead {
-				progress.CumulativeCredentialFilesRead = prev.CumulativeCredentialFilesRead
-			}
-			if *prev == progress {
-				return
-			}
-		}
+	} else if prev := a.event.Indexing; prev != nil && *prev == progress {
+		return
 	}
 	a.event.Indexing = &progress
 	a.index.events.PublishActivity(ctx, a.wait.ProjectID, a.wait.SessionID, *a.event)

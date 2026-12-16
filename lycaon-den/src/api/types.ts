@@ -6613,9 +6613,16 @@ export interface components {
              * @description Model or utility call identifier correlated with this activity lease, when known.
              */
             call_id?: string;
-            /** @description Call role that opened or joined this activity lease. Absent on legacy unattributed leases. */
-            role?: components["schemas"]["ActivityCallRole"];
-            /** @description Closed local preparation phase currently active or stalled before provider transport. */
+            /** @description Call role that opened or joined this activity lease. */
+            role: components["schemas"]["ActivityCallRole"];
+            /**
+             * Format: int64
+             * @description Monotonic host-assigned sequence within epoch, in publication order across every lease, so clients can reject stale or out-of-order deliveries. When a new foreground attempt opens, the host closes the leases of earlier attempts before it.
+             */
+            seq: number;
+            /** @description Opaque host publisher instance identifier scoping seq across host restarts. */
+            epoch: string;
+            /** @description Closed local preparation phase currently active before provider transport; stalled says whether it stopped progressing. */
             local_phase?: components["schemas"]["ActivityLocalPhase"];
             /** @description True when a required local preparation child crossed the no-progress stall threshold. */
             stalled?: boolean;
@@ -12328,7 +12335,7 @@ export interface components {
             step_reason?: components["schemas"]["CredentialIndexingStepReason"];
             /**
              * Format: int64
-             * @description Monotonic per-root step sequence for rejecting stale progress updates.
+             * @description Per-root step sequence. The host publishes no progress from a step older than the latest one.
              */
             step_sequence?: number;
             /**
@@ -12346,12 +12353,12 @@ export interface components {
          * @description Why a host activity lease exists on behalf of a call or background job.
          * @enum {string}
          */
-        ActivityCallRole: "coordinator" | "worker" | "utility" | "tool" | "background";
+        ActivityCallRole: "coordinator" | "worker" | "utility" | "background";
         /**
          * @description Closed local preparation phase active or stalled before provider transport.
          * @enum {string}
          */
-        ActivityLocalPhase: "turn_preparation" | "message_assembly" | "tool_projection" | "policy_binding" | "history_read" | "history_fit" | "outbound_gate" | "credential_wait" | "stalled";
+        ActivityLocalPhase: "turn_preparation" | "message_assembly" | "tool_projection" | "policy_binding" | "history_read" | "history_fit" | "outbound_gate" | "credential_wait";
         /**
          * @description Structured source of model-visible content; independent of provider role.
          * @enum {string}

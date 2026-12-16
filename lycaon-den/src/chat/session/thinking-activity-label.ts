@@ -363,10 +363,9 @@ function singleHostActivityCandidate(
   extraIndexingRoots: number,
 ): ActivityLabelCandidate | undefined {
   if (activity.kind === "preparing_context") {
-    const stalled = activity.stalled === true || activity.local_phase === "stalled";
     return {
       label: formatPreparingContextActivity(activity),
-      weight: stalled ? ACTIVITY_LABEL_WEIGHTS.preparingContextStalled : ACTIVITY_LABEL_WEIGHTS.preparingContext,
+      weight: activity.stalled === true ? ACTIVITY_LABEL_WEIGHTS.preparingContextStalled : ACTIVITY_LABEL_WEIGHTS.preparingContext,
       source: "host_activity",
     };
   }

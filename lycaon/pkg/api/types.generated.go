@@ -236,9 +236,13 @@ type ActivityEvent struct {
 	AttemptID string `json:"attempt_id,omitempty"`
 	// Model or utility call identifier correlated with this activity lease, when known.
 	CallID string `json:"call_id,omitempty"`
-	// Call role that opened or joined this activity lease. Absent on legacy unattributed leases.
-	Role ActivityCallRole `json:"role,omitempty"`
-	// Closed local preparation phase currently active or stalled before provider transport.
+	// Call role that opened or joined this activity lease.
+	Role ActivityCallRole `json:"role"`
+	// Monotonic host-assigned sequence within epoch, in publication order across every lease, so clients can reject stale or out-of-order deliveries. When a new foreground attempt opens, the host closes the leases of earlier attempts before it.
+	Seq int64 `json:"seq"`
+	// Opaque host publisher instance identifier scoping seq across host restarts.
+	Epoch string `json:"epoch"`
+	// Closed local preparation phase currently active before provider transport; stalled says whether it stopped progressing.
 	LocalPhase ActivityLocalPhase `json:"local_phase,omitempty"`
 	// True when a required local preparation child crossed the no-progress stall threshold.
 	Stalled bool `json:"stalled,omitempty"`
@@ -3576,7 +3580,7 @@ type CredentialIndexingProgress struct {
 	CredentialFilesRead int    `json:"credential_files_read"`
 	// Closed reason why the current credential indexing step is running.
 	StepReason CredentialIndexingStepReason `json:"step_reason,omitempty"`
-	// Monotonic per-root step sequence for rejecting stale progress updates.
+	// Per-root step sequence. The host publishes no progress from a step older than the latest one.
 	StepSequence int64 `json:"step_sequence,omitempty"`
 	// Monotonic cumulative directories visited across steps for this root lifetime.
 	CumulativeDirectoriesVisited int64 `json:"cumulative_directories_visited,omitempty"`
