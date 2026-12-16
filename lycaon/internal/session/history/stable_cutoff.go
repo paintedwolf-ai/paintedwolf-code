@@ -39,13 +39,10 @@ const (
 func (a workingSetAllocation) lessReserve() workingSetAllocation {
 	return workingSetAllocation{
 		rows:   a.rows - min(PrefixGridRowStep, a.rows/2),
-		tokens: a.tokens - fitReserve(a.tokens),
+		tokens: a.tokens - min(max(2048, a.tokens/16), a.tokens/4),
 		bytes:  a.bytes - min(max(8192, a.bytes/16), a.bytes/4),
 	}
 }
-
-// fitReserve is the token room a required advance aims to leave free.
-func fitReserve(tokens int) int { return min(max(2048, tokens/16), tokens/4) }
 
 // fittingStart returns the first index whose suffix stays within alloc.
 func fittingStart(rows []api.Message, alloc workingSetAllocation) int {

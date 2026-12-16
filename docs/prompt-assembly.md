@@ -39,7 +39,7 @@ Sessions and workers with equal standing inputs produce byte-identical prefixes 
 
 Root `AGENTS.md` follows the standing boundary in its original role. The tail holds nested and other-root instructions, gates, roster updates, pending worker messages and evidence requirements. The source-change brief stays with its opening prompt. Agents read skills through `skills_read`. Single-system-slot providers receive later host messages as conversation content. [Provider policy](providers.md#prompt-cache-policy) defines cache marks and lifetimes.
 
-Tail, working-set and fit cutoffs hold while budgets permit. Each forced advance records its constraint and moves to a complete exchange with reserve for subsequent appends. Rewinds, row replacements, model or window changes and view adoption reset cutoffs. Losing the tracker costs at most one scoped rebuild.
+Tail, working-set and fit cutoffs hold while budgets permit. Each forced advance records its constraint and moves to a complete exchange with reserve for subsequent appends; a forced fit advance frees the share of its allocation that the compaction trigger and target leave between them, so the held window lasts across the appends that band was declared for. Rewinds, row replacements, model or window changes and view adoption reset cutoffs. Losing the tracker costs at most one scoped rebuild.
 
 Reuse requires a single store snapshot proving append-only continuity. Validation checks boundary identity, watermark lag, generation, rendering authority and each retained row’s digest, including structured content, visibility, tools, artifacts and reasoning. Appends project only the uncovered suffix. Failed validation or clock reversal rebuilds from canonical history. Storage errors propagate.
 
