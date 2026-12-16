@@ -37,18 +37,18 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 		ctx := toolreach.WithRequest(context.Background(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool {
 			return name == "cat"
 		}))
-		attempts, pathsDisplay, foldersDisplay, route := projectPythonOutsidePaths(ctx, obs)
-		if attempts != 4 {
-			t.Fatalf("attempts = %d, want 4", attempts)
+		got := projectPythonOutsidePaths(ctx, obs)
+		if got.attempts != 4 {
+			t.Fatalf("attempts = %d, want 4", got.attempts)
 		}
-		if pathsDisplay != `"/etc/passwd", "/var/log/app.log", "/opt/data.csv"` {
-			t.Fatalf("pathsDisplay = %q", pathsDisplay)
+		if got.pathsDisplay != `"/etc/passwd", "/var/log/app.log", "/opt/data.csv"` || got.withheld {
+			t.Fatalf("pathsDisplay = %q withheld = %v", got.pathsDisplay, got.withheld)
 		}
-		if foldersDisplay != "$api, $repo, $scratch" {
-			t.Fatalf("foldersDisplay = %q", foldersDisplay)
+		if got.foldersDisplay != "$api, $repo, $scratch" {
+			t.Fatalf("foldersDisplay = %q", got.foldersDisplay)
 		}
-		if route != "command" {
-			t.Fatalf("route = %q, want command", route)
+		if got.readRoute != "command" {
+			t.Fatalf("route = %q, want command", got.readRoute)
 		}
 	})
 
@@ -63,7 +63,7 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 		for i := range 8 {
 			eightShort[i] = outsideSample(fmt.Sprintf("/%c", 'a'+i))
 		}
-		gotNine := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
+		gotNine, _ := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
 			Attempts:   9,
 			Samples:    eightShort,
 			HasOmitted: true,
@@ -75,7 +75,7 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 			t.Fatalf("nine short distinct names must show omission marker, got %q", gotNine)
 		}
 
-		gotRepeats := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
+		gotRepeats, _ := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
 			Attempts:   9,
 			Samples:    eightShort[:3],
 			HasOmitted: false,
@@ -85,17 +85,30 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 		}
 	})
 
-	t.Run("withheld_overlong_sample_renders_safely", func(t *testing.T) {
+	t.Run("withheld_samples_are_reported_not_displayed", func(t *testing.T) {
 		t.Parallel()
-		got := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
-			Attempts: 1,
-			Samples: []pythonruntime.OutsidePathSample{{
-				PathID:   sha256.Sum256([]byte("overlong-secret")),
-				Withheld: true,
-			}},
+		withheld := pythonruntime.OutsidePathSample{PathID: sha256.Sum256([]byte("overlong-secret")), Withheld: true}
+		got, gotWithheld := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
+			Attempts: 2,
+			Samples:  []pythonruntime.OutsidePathSample{withheld, outsideSample("/etc/hosts")},
 		})
-		if got != `"(path over length limit)"` {
-			t.Fatalf("withheld display = %q, want %q", got, `"(path over length limit)"`)
+		if got != `"/etc/hosts"` || !gotWithheld {
+			t.Fatalf("display = %q withheld = %v, want the shown path and withheld", got, gotWithheld)
+		}
+		got, gotWithheld = formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
+			Attempts: 1,
+			Samples:  []pythonruntime.OutsidePathSample{withheld},
+		})
+		if got != "" || !gotWithheld {
+			t.Fatalf("display = %q withheld = %v, want empty and withheld", got, gotWithheld)
+		}
+	})
+
+	t.Run("no_samples_display_nothing", func(t *testing.T) {
+		t.Parallel()
+		got, gotWithheld := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{Attempts: 3, HasOmitted: true})
+		if got != "" || gotWithheld {
+			t.Fatalf("display = %q withheld = %v, want empty", got, gotWithheld)
 		}
 	})
 
@@ -117,7 +130,7 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 				Samples:  []pythonruntime.OutsidePathSample{outsideSample("/etc/hosts")},
 			},
 		}
-		attempts, _, _, _ := projectPythonOutsidePaths(context.Background(), obs)
+		attempts := projectPythonOutsidePaths(context.Background(), obs).attempts
 		if attempts != math.MaxInt32 {
 			t.Fatalf("attempts = %d, want %d", attempts, math.MaxInt32)
 		}
@@ -163,7 +176,7 @@ func assertLongControlAndUnicodeWithin128Bytes(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
+			got, _ := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
 				Attempts: int32(len(tc.samples)),
 				Samples:  tc.samples,
 			})
@@ -188,8 +201,8 @@ func assertLongControlAndUnicodeWithin128Bytes(t *testing.T) {
 
 func assertPythonOutsideFoldersDisplay(t *testing.T) {
 	t.Helper()
-	if got := formatPythonFoldersDisplay(nil); got != "its mounted folders" {
-		t.Fatalf("empty folders = %q, want its mounted folders", got)
+	if got := formatPythonFoldersDisplay(nil); got != "" {
+		t.Fatalf("empty folders = %q, want empty", got)
 	}
 	var many []string
 	for i := range 20 {

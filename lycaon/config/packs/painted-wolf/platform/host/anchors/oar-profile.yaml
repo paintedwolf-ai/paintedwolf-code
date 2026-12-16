@@ -744,10 +744,13 @@ host_facts:
    observation: Saturating 32-bit count of post-activation filesystem operations refused by Portable Python's catch-all root mount in this tool call.
  - name: paintedwolf.python_outside_paths_display
    type: string
-   observation: Bounded, screened, quoted and control-escaped display of up to eight first-seen refused outside paths within 128 UTF-8 bytes.
+   observation: Bounded, screened, quoted and control-escaped display of up to eight first-seen refused outside paths within 128 UTF-8 bytes, or empty when no showable path was recorded.
+ - name: paintedwolf.python_outside_withheld
+   type: bool
+   observation: True when at least one refused outside path exceeded the retained path length and was withheld from the display.
  - name: paintedwolf.python_folders_display
    type: string
-   observation: Bounded list of usable Python folder variables for the invocation with the active folder first within 80 UTF-8 bytes, or its mounted folders when none apply.
+   observation: Bounded list of usable Python folder variables for the invocation with the active folder first within 80 UTF-8 bytes, or empty when none apply.
  - name: paintedwolf.python_outside_read_route
    type: string
    observation: Recovery route enum (command, read, or attach) selected from the invocation's offered capabilities.

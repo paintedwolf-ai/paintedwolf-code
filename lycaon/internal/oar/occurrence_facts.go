@@ -113,6 +113,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"secret_unresolved_places_display", oarcore.TypeString, FactTierHost, ""},
 	{"python_outside_attempts", oarcore.TypeInt, FactTierHost, ""},
 	{"python_outside_paths_display", oarcore.TypeString, FactTierHost, ""},
+	{"python_outside_withheld", oarcore.TypeBool, FactTierHost, ""},
 	{"python_folders_display", oarcore.TypeString, FactTierHost, ""},
 	{"python_outside_read_route", oarcore.TypeString, FactTierHost, ""},
 	{"python_outside_route_command", oarcore.TypeBool, FactTierHost, ""},
