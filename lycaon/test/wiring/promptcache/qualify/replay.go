@@ -169,14 +169,14 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 			continue
 		}
 
-		opts := promptcachesim.ParseOptions{HasVolatileTail: true}
-		var parsed *promptcachesim.ParsedRequest
-		var err error
-		if profile.Grammar == promptcachesim.GrammarOpenAIChat {
-			parsed, err = promptcachesim.ParseOpenAIRequest(ex.RawBody, http.Header(ex.Headers), profile, counter, opts)
-		} else {
-			parsed, err = promptcachesim.ParseAnthropicRequest(ex.RawBody, profile, counter, opts)
+		// The provider bills the request as sent; the host's tail contract is
+		// judged on a second parse that marks the final position volatile.
+		parsed, err := parseWire(ex, profile, counter, promptcachesim.ParseOptions{})
+		if err != nil {
+			side.Integrity = append(side.Integrity, fmt.Sprintf("exchange[%d]: parse: %v", i, err))
+			continue
 		}
+		contract, err := parseWire(ex, profile, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
 		if err != nil {
 			side.Integrity = append(side.Integrity, fmt.Sprintf("exchange[%d]: parse: %v", i, err))
 			continue
@@ -242,9 +242,9 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 			WriteByTTL:     res.Bins.WriteByTTL,
 			Cost:           res.Cost.BaseEquivalent,
 			IdealReuse:     ideal,
-			TopLevelMarker: parsed.TopLevelMarker != nil,
+			TopLevelMarker: contract.TopLevelMarker != nil,
 		}
-		for _, v := range parsed.Violations {
+		for _, v := range contract.Violations {
 			if v.Code == "marker_covers_volatile_tail" {
 				step.VolatileTailMarked++
 			}
@@ -265,6 +265,13 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 		clock.Advance(2 * time.Second)
 	}
 	return side, nil
+}
+
+func parseWire(ex Exchange, profile promptcachesim.ResolvedProfile, counter promptcachesim.UnitCounter, opts promptcachesim.ParseOptions) (*promptcachesim.ParsedRequest, error) {
+	if profile.Grammar == promptcachesim.GrammarOpenAIChat {
+		return promptcachesim.ParseOpenAIRequest(ex.RawBody, http.Header(ex.Headers), profile, counter, opts)
+	}
+	return promptcachesim.ParseAnthropicRequest(ex.RawBody, profile, counter, opts)
 }
 
 // samePositions counts the leading positions two requests share exactly.
