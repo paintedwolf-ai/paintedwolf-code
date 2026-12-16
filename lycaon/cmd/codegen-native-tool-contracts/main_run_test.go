@@ -192,6 +192,13 @@ func TestRunReturnsManifestValidationErrors(t *testing.T) {
 			want: "mutates_content",
 		},
 		{
+			name: "retired tool classes",
+			mutate: func(cfg *nativemanifest.Config) {
+				cfg.RetiredToolClasses["missing_tool"] = []string{"read_only"}
+			},
+			want: "retired_tool_classes",
+		},
+		{
 			name: "multi-root",
 			mutate: func(cfg *nativemanifest.Config) {
 				cfg.MultiRoot["invalid_capability"] = nil

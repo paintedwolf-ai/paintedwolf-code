@@ -277,6 +277,15 @@ func (gc *GuardContext) Ensure(name string) error {
 	return err
 }
 
+func (gc *GuardContext) lazyVersion() int {
+	if gc == nil {
+		return 0
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	return gc.lazy.version
+}
+
 // SetCodeRejectResponses records the bounded rejected-response count as the
 // code_reject_responses fact.
 func (gc *GuardContext) SetCodeRejectResponses(n int64) {

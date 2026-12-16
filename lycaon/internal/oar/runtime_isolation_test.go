@@ -134,3 +134,64 @@ func TestDetectorFactsAreRuleLocal(t *testing.T) {
 		}
 	}
 }
+
+func TestOccurrenceActivationCacheReflectsLazyProvidersAndCounters(t *testing.T) {
+	first := &Rule{ID: "A_FIRST", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectWarn, Enforcement: "enforce", When: "fire_count == 1 && breaker_count == 2"}
+	second := &Rule{ID: "B_SECOND", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectWarn, Enforcement: "enforce", When: "fire_count == 0 && breaker_count == 0 && paintedwolf.workers_idle", RequiresFacts: []string{"paintedwolf.workers_idle"}}
+	third := &Rule{ID: "C_THIRD", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectWarn, Enforcement: "enforce", When: "fire_count == 2 && breaker_count == 1 && paintedwolf.workers_idle", RequiresFacts: []string{"paintedwolf.workers_idle"}}
+	fourth := &Rule{ID: "D_FOURTH", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectWarn, Enforcement: "enforce", When: "fire_count == 2 || breaker_count == 1"}
+
+	loader, err := NewLoader("")
+	testutil.FailErr(t, "create loader", err)
+	counters := NewCounterStore()
+	counters.Increment("session-cache", first.Qualified(), CounterFire, 1)
+	counters.Increment("session-cache", first.Qualified(), CounterBreaker, 2)
+	counters.Increment("session-cache", third.Qualified(), CounterFire, 2)
+	counters.Increment("session-cache", third.Qualified(), CounterBreaker, 1)
+
+	pipeline := NewGuardPipeline(NewRuleSet([]*Rule{first, second, third, fourth}), loader, counters)
+	pipeline.EnableAnchor(AnchorToolPreInvoke)
+
+	gc := NewGuardContext()
+	gc.Session.SessionID = "session-cache"
+	providerCalls := 0
+	gc.RegisterProvider("paintedwolf.workers_idle", func(g *GuardContext) error {
+		providerCalls++
+		g.Workers.WorkersIdle = true
+		return nil
+	})
+
+	recorder := &RuleBranchRecorder{ObserveConditions: true}
+	prev := ActiveRuleBranchRecorder.Swap(recorder)
+	defer ActiveRuleBranchRecorder.Store(prev)
+	res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolPreInvoke, gc)
+	testutil.FailErr(t, "evaluate successive rules", err)
+
+	if providerCalls != 1 {
+		t.Fatalf("lazy provider called %d times, want 1", providerCalls)
+	}
+	if len(res.Trace.Entries) != 4 {
+		t.Fatalf("trace = %#v, want four trace entries", res.Trace.Entries)
+	}
+	outcomes := make(map[string]TraceOutcome, len(res.Trace.Entries))
+	for _, entry := range res.Trace.Entries {
+		outcomes[entry.Rule] = entry.Outcome
+	}
+	wantOutcomes := map[string]TraceOutcome{
+		"A_FIRST":  TraceFired,
+		"B_SECOND": TraceFired,
+		"C_THIRD":  TraceFired,
+		"D_FOURTH": TracePassed,
+	}
+	for id, want := range wantOutcomes {
+		if outcomes[id] != want {
+			t.Fatalf("rule %s outcome = %s, want %s (trace=%#v)", id, outcomes[id], want, res.Trace.Entries)
+		}
+	}
+	for rule, expected := range map[*Rule]bool{first: true, second: true, third: true, fourth: false} {
+		hit := recorder.Conditions[rule.Qualified()+"#when"]
+		if hit == nil || len(hit.Vectors) != 1 || !hit.Vectors[0].Recomposes || hit.Vectors[0].Decision != expected {
+			t.Fatalf("rule %s observed facts disagree with the decision: %+v", rule.ID, hit)
+		}
+	}
+}
