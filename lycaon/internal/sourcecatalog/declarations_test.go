@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 type stubDeclExtractor struct {
@@ -538,4 +540,126 @@ func TestDeclarationStoreFenceBindingsConcurrency(t *testing.T) {
 		}
 	}()
 	fenceWG.Wait()
+}
+
+// Background warm batches hold sixteen files; forty files take three batches.
+const (
+	yieldWarmFiles = 40
+	yieldWarmBatch = 16
+)
+
+type yieldWarmRun struct {
+	cat  *Catalog
+	root Root
+	ext  *stubDeclExtractor
+}
+
+func newYieldWarmRun(t *testing.T, rootID string) yieldWarmRun {
+	t.Helper()
+	cat := newTestDeclCatalog(t)
+	cat.Trees.broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
+		backgroundwork.ResourceMetadata: {Total: 4, PerLane: 1},
+	})
+	root := Root{ID: rootID, Path: t.TempDir()}
+	for i := range yieldWarmFiles {
+		writeDeclFile(t, root.Path, fmt.Sprintf("pkg/f%02d.go", i), fmt.Sprintf("DECL function Warm%02d\nDECL type Kind%02d\n", i, i))
+	}
+	return yieldWarmRun{cat: cat, root: root, ext: &stubDeclExtractor{version: "test-v1"}}
+}
+
+func (r yieldWarmRun) warm(ctx context.Context) {
+	r.cat.Trees.WarmDeclarations(ctx, "p1", r.root, FileScope{}, r.ext)
+}
+
+func (r yieldWarmRun) query(t *testing.T) declindex.DeclarationResult {
+	t.Helper()
+	res, err := r.cat.Trees.EnumerateDeclarations(t.Context(), DeclarationQuery{ProjectID: "p1", Root: r.root, Extractor: r.ext, WarmOnly: true})
+	testutil.FailErr(t, "warm-only query", err)
+	return res
+}
+
+func (r yieldWarmRun) finished(t *testing.T) bool {
+	res := r.query(t)
+	return !res.Incomplete && len(res.Rows) == 2*yieldWarmFiles
+}
+
+func yieldWaits() int64 {
+	return workcount.For("broker_yield_waited").Count(string(backgroundwork.ResourceCPU))
+}
+
+// awaitYieldOrFinish returns once the warm worker has parked for the want-th
+// time since base, or has finished, whichever the code under test reaches.
+func (r yieldWarmRun) awaitYieldOrFinish(t *testing.T, base, want int64) {
+	t.Helper()
+	testutil.WaitFor(t, fmt.Sprintf("warm parks %d times or finishes", want), func() bool {
+		return yieldWaits()-base >= want || r.finished(t)
+	})
+}
+
+type comparableDecl struct {
+	Name, Kind, Path string
+	Line, Ordinal    int
+}
+
+func comparableDecls(rows []declindex.DeclarationRow) []comparableDecl {
+	out := make([]comparableDecl, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, comparableDecl{row.Name, row.Kind, row.Path, row.Line, row.Ordinal})
+	}
+	return out
+}
+
+func TestBackgroundWarmParsesNothingWhileForegroundWaits(t *testing.T) {
+	control := newYieldWarmRun(t, "r-yield-control")
+	control.warm(t.Context())
+	testutil.WaitFor(t, "control warm finishes", func() bool { return control.finished(t) })
+	want := control.query(t)
+	if got := control.ext.calls.Load(); got != yieldWarmFiles {
+		t.Fatalf("idle warm parsed %d files, want %d", got, yieldWarmFiles)
+	}
+
+	run := newYieldWarmRun(t, "r-yield-held")
+	held := run.cat.Trees.Foreground()
+	base := yieldWaits()
+	run.warm(t.Context())
+	run.awaitYieldOrFinish(t, base, 1)
+	if got := run.ext.calls.Load(); got != 0 {
+		t.Fatalf("background warm parsed %d files while a foreground query was pending, want 0", got)
+	}
+
+	// Each fixed share of completed foreground queries admits one batch.
+	for range backgroundwork.ProactiveShare {
+		run.cat.Trees.Foreground()()
+	}
+	run.awaitYieldOrFinish(t, base, 2)
+	if got := run.ext.calls.Load(); got != yieldWarmBatch {
+		t.Fatalf("one earned share parsed %d files, want one batch of %d", got, yieldWarmBatch)
+	}
+
+	held()
+	testutil.WaitFor(t, "warm finishes once foreground drains", func() bool { return run.finished(t) })
+	got := run.query(t)
+	if calls := run.ext.calls.Load(); calls != yieldWarmFiles {
+		t.Fatalf("yielding warm parsed %d files, want %d", calls, yieldWarmFiles)
+	}
+	if !slices.Equal(comparableDecls(got.Rows), comparableDecls(want.Rows)) ||
+		got.FilesScanned != want.FilesScanned || got.FilesReused != want.FilesReused || got.Incomplete != want.Incomplete {
+		t.Fatalf("yielding warm result differs from idle warm:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestBackgroundWarmParkedBehindForegroundStopsOnDrain(t *testing.T) {
+	run := newYieldWarmRun(t, "r-yield-drain")
+	held := run.cat.Trees.Foreground()
+	defer held()
+	base := yieldWaits()
+	run.warm(t.Context())
+	run.awaitYieldOrFinish(t, base, 1)
+	testutil.FailErr(t, "drain parked warm", run.cat.Drain(t.Context()))
+	if got := run.ext.calls.Load(); got != 0 {
+		t.Fatalf("cancelled warm parsed %d files, want 0", got)
+	}
+	if res := run.query(t); !res.Incomplete || len(res.Rows) != 0 {
+		t.Fatalf("cancelled warm published %+v", res)
+	}
 }
