@@ -17,6 +17,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -445,5 +446,53 @@ func (j *databaseJourney) checkReadRevocation(t *testing.T, ctx context.Context,
 				t.Fatalf("revoked cursor delivered %v: %v", next, err)
 			}
 		})
+	}
+}
+
+type closingSink struct {
+	writes int
+	err    error
+}
+
+func (s *closingSink) Write(p []byte) (int, error) {
+	s.writes++
+	if s.err != nil {
+		return 0, s.err
+	}
+	return len(p), nil
+}
+
+// Only the output's own stop marker, reached through single-cause wrapping,
+// recovers the consumer's witness; nothing written after the stop reaches the sink.
+func TestDatabaseOutputRecoversOnlyItsOwnConsumerStop(t *testing.T) {
+	open := &databaseOutput{sink: &closingSink{}}
+	if n, err := open.Write([]byte("row\n")); n != 4 || err != nil || open.closure(errors.New("statement failed")) != nil {
+		t.Fatalf("open output write=%d,%v closure=%v", n, err, open.closure(errors.New("x")))
+	}
+
+	sink := &closingSink{err: fmt.Errorf("pipe: %w", commandprogram.ErrConsumerClosed)}
+	out := &databaseOutput{sink: sink}
+	_, stop := out.Write([]byte("row\n"))
+	if _, again := out.Write([]byte("more\n")); again != stop || sink.writes != 1 {
+		t.Fatalf("write after stop: err=%v sink writes=%d", again, sink.writes)
+	}
+	foreign := &databaseOutput{sink: &closingSink{err: commandprogram.ErrConsumerClosed}}
+	_, foreignStop := foreign.Write(nil)
+	for _, tc := range []struct {
+		name    string
+		err     error
+		witness bool
+	}{
+		{"marker", stop, true},
+		{"wrapped marker", fmt.Errorf("statement 2: %w", stop), true},
+		{"single joined cause", errors.Join(fmt.Errorf("cleanup: %w", stop)), true},
+		{"independent settlement failure", errors.Join(stop, errors.New("rollback failed")), false},
+		{"another output's marker", foreignStop, false},
+		{"unrelated failure", errors.New("disk full"), false},
+		{"no error", nil, false},
+	} {
+		if got := out.closure(tc.err); (got != nil) != tc.witness || tc.witness && !errors.Is(got, commandprogram.ErrConsumerClosed) {
+			t.Fatalf("%s: closure = %v (%v)", tc.name, got, tc.err)
+		}
 	}
 }
