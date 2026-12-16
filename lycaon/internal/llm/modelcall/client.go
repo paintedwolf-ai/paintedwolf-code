@@ -61,14 +61,13 @@ type CommandGuidanceDebug struct {
 	Facts     map[string]any `json:"facts,omitempty"`
 }
 
-// DispatchPurposeRefresh names the explicit non-generating prompt-cache
-// refresh dispatch purpose (direct Claude Messages max_tokens=0).
+// DispatchPurposeRefresh labels a prompt-cache refresh in diagnostics.
 const DispatchPurposeRefresh = "refresh"
 
-// IsCacheRefresh reports whether this request is a non-generating prompt-cache
-// refresh dispatch.
+// IsCacheRefresh reports whether the refresh producer composed this
+// non-generating prompt-cache refresh.
 func (r CompletionRequest) IsCacheRefresh() bool {
-	return strings.EqualFold(strings.TrimSpace(r.Debug.Purpose), DispatchPurposeRefresh)
+	return r.Debug.ProducerKind == ProducerRefresh
 }
 
 // RequestComposition says who composed a provider request.
