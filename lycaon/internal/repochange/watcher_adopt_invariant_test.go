@@ -13,6 +13,16 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+func (w *worktreeWatcher) adoptCreatedTree(absDir, relDir string) []WorktreeChange {
+	changes, _, _ := w.adoptCreatedTreeInternal(absDir, relDir)
+	return changes
+}
+
+func (w *worktreeWatcher) adoptCreatedTreeMeasured(absDir, relDir string) ([]WorktreeChange, int) {
+	changes, inspected, _ := w.adoptCreatedTreeInternal(absDir, relDir)
+	return changes, inspected
+}
+
 func TestAdoptCreatedTreeRegistersNestedDirsAndReportsSurvivingChild(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve root", err)
