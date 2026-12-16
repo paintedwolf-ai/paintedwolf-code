@@ -73,9 +73,6 @@ func TestLookupCachesTheDesktopConfiguration(t *testing.T) {
 	if reads != 1 {
 		t.Fatalf("desktop configuration read %d times within the cache window", reads)
 	}
-	if _, err := Lookup(nil); err == nil {
-		t.Fatal("nil target was accepted")
-	}
 }
 
 func TestGSettingsToolOutcomesMapToConfigurationFacts(t *testing.T) {

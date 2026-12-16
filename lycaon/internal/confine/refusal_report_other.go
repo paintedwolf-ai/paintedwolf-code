@@ -19,7 +19,3 @@ type settlementPipe struct{}
 func openSettlePipe(Confinement) (*os.File, *settlementPipe) { return nil, nil }
 
 func bindSettlePipe(*exec.Cmd, *settlementPipe) func() { return func() {} }
-
-// SettledProcesses returns 0 on platforms that settle launches outside the
-// confinement helper.
-func SettledProcesses(*exec.Cmd) int { return 0 }
