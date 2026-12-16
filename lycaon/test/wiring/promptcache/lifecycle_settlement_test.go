@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -265,7 +266,7 @@ func verifyRealHostParkedVerificationSettlement(t *testing.T, wantEpisodes int) 
 		clock := programtest.NewManualClock()
 		pf.Runtime.Clock = clock
 		entered, release := make(chan struct{}), make(chan struct{})
-		wantStdout := fmt.Sprintf("fixture-parked-verification-ep%d-ok\n", ep)
+		wantStdout := fmt.Sprintf("parked-verification-ep%d-ok\n", ep)
 		pf.Runtime.Evaluate = func(_ context.Context, _ commandsurface.ProgramSnapshot, ports commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error) {
 			close(entered)
 			<-release
@@ -277,7 +278,11 @@ func verifyRealHostParkedVerificationSettlement(t *testing.T, wantEpisodes int) 
 		wakes := loopwake.NewLoopEngine()
 		resumed := make(chan loopwake.WaitDelivery, 1)
 		wakes.SetDeps(loopwake.LoopDeps{
-			GetSession:         storage.Sessions.Get,
+			GetSession: storage.Sessions.Get,
+			// The host's reading for a session with no worker runtime.
+			ParentWorkerReading: func(ctx context.Context, s *api.Session) (workeroutcomes.ParentReading, error) {
+				return workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{ProjectID: s.ProjectID, CoordinatorSessionID: s.ID})
+			},
 			HostWakeActionable: func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason { return "" },
 			RunWaitResume: func(_ context.Context, _ string, delivery loopwake.WaitDelivery) (*promptresult.Result, error) {
 				if err := delivery.Admitted(); err != nil {

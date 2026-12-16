@@ -150,6 +150,7 @@ func TestRecoveredWaitFailurePendingReplayRoutesWithDurableProjectOnFaultedSessi
 	fresh.Subscriptions.SetWaitStore(awaitDB)
 	fresh.SetDeps(loopwake.LoopDeps{
 		GetSession:             faulted.Get,
+		ParentWorkerReading:    prodDeps.ParentWorkerReading,
 		Limits:                 func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession:   func(context.Context, *api.Session) bool { return true },
 		OnRecoveredWaitFailure: prodDeps.OnRecoveredWaitFailure,
@@ -342,6 +343,7 @@ func TestRecoveredWaitFailureMissingDurableProjectFallsBackAndPreservesOnLookupF
 	fresh.Subscriptions.SetWaitStore(awaitDB)
 	fresh.SetDeps(loopwake.LoopDeps{
 		GetSession:           faulted.Get,
+		ParentWorkerReading:  prodDeps.ParentWorkerReading,
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		OnRecoveredWaitFailure: func(ctx context.Context, failure loopwake.RecoveredWaitFailure) error {

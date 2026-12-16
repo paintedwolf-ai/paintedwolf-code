@@ -158,13 +158,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	}
 	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) bool {
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
-		outcome := "satisfied"
-		switch status {
-		case "failed":
-			outcome = "failed"
-		case "needs_decision":
-			outcome = "needs_decision"
-		}
+		outcome := watch.TerminalWorkerOutcome(status)
 		facts, _ := coordinatorLevelFacts(b, ctx, parentSessionID, jobID)
 		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
 			Kind:                     "terminal",
@@ -223,16 +217,11 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 					})
 				}
 			}
-			switch j.status {
-			case "completed", "complete", "failed", "partial":
-				st := j.status
-				if st == "completed" {
-					st = "complete"
-				}
+			if api.WorkerStatus(j.status).IsTerminal() {
 				snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
 					WorkerHandle: workerName,
 					JobID:        j.id,
-					Status:       st,
+					Status:       j.status,
 				})
 			}
 		}
@@ -293,7 +282,7 @@ type coordinatorWatchLevelFacts struct {
 	overlayPending   bool
 	unknown          bool
 	hasWorkers       bool
-	interruptReason  string
+	interruptReason  workeroutcomes.WaitInterruptReason
 	interruptHandles []string
 	generation       int64
 	hasGeneration    bool
@@ -310,7 +299,7 @@ func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excl
 		return coordinatorWatchLevelFacts{
 			overlayPending:  overlayPending,
 			unknown:         true,
-			interruptReason: string(workeroutcomes.WaitInterruptUnknown),
+			interruptReason: workeroutcomes.WaitInterruptUnknown,
 		}, err
 	}
 	var handles []string
@@ -327,7 +316,7 @@ func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excl
 		allIdle:          proj.Satisfied,
 		overlayPending:   overlayPending,
 		hasWorkers:       hasWorkers,
-		interruptReason:  string(proj.InterruptReason),
+		interruptReason:  proj.InterruptReason,
 		interruptHandles: handles,
 		generation:       proj.Generation,
 		hasGeneration:    hasGen,

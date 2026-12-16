@@ -17561,6 +17561,7 @@ components:
         - prompt_interrupted
         - user_stopped
         - rewound
+        - duplicate
         - turn_settled
         - defect
     TurnOutcomeKind:

@@ -35,9 +35,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// tb04OutsideDiff independently computes changed relative paths between baselineDir and branchDir
+// overlayOutsideDiff independently computes changed relative paths between baselineDir and branchDir
 // without calling any product diff code.
-func tb04OutsideDiff(t *testing.T, baselineDir, branchDir string) []string {
+func overlayOutsideDiff(t *testing.T, baselineDir, branchDir string) []string {
 	t.Helper()
 	readTree := func(root string) map[string]string {
 		out := map[string]string{}
@@ -64,7 +64,7 @@ func tb04OutsideDiff(t *testing.T, baselineDir, branchDir string) []string {
 			out[filepath.ToSlash(rel)] = hex.EncodeToString(sum[:])
 			return nil
 		})
-		testutil.FailErr(t, "tb04OutsideDiff walk "+root, err)
+		testutil.FailErr(t, "overlayOutsideDiff walk "+root, err)
 		return out
 	}
 	before := readTree(baselineDir)
@@ -88,11 +88,11 @@ func tb04OutsideDiff(t *testing.T, baselineDir, branchDir string) []string {
 	return out
 }
 
-type tb04StaticScanHook struct {
+type overlayStaticScanHook struct {
 	planID string
 }
 
-func (h tb04StaticScanHook) PrepareOverlayPromotion(_ context.Context, task api.WorkerTask, appliedPaths, deletedPaths []string) (obligation.Plan, error) {
+func (h overlayStaticScanHook) PrepareOverlayPromotion(_ context.Context, task api.WorkerTask, appliedPaths, deletedPaths []string) (obligation.Plan, error) {
 	return obligation.Plan{
 		ID:                   h.planID,
 		WorkerJobID:          task.ID,
@@ -104,21 +104,21 @@ func (h tb04StaticScanHook) PrepareOverlayPromotion(_ context.Context, task api.
 		PathScoped:           true,
 		ScanID:               "scan-" + h.planID,
 		AssessmentID:         "assess-" + h.planID,
-		ScannerID:            "tb04-scanner",
-		ExecutionManifest:    api.ScanExecutionManifest{DefinitionFingerprint: "tb04-def-fp"},
-		ExecutionFingerprint: "tb04-exec-fp",
+		ScannerID:            "overlay-scanner",
+		ExecutionManifest:    api.ScanExecutionManifest{DefinitionFingerprint: "overlay-def-fp"},
+		ExecutionFingerprint: "overlay-exec-fp",
 		FingerprintScheme:    "v1",
 	}, nil
 }
 
-func (tb04StaticScanHook) PublishObligation(context.Context, obligation.Plan) error { return nil }
+func (overlayStaticScanHook) PublishObligation(context.Context, obligation.Plan) error { return nil }
 
-type tb04PendingSessionLister struct {
+type overlayPendingSessionLister struct {
 	queue *SQLQueue
 	ids   []string
 }
 
-func (l tb04PendingSessionLister) ListPendingOverlayPromote(_ context.Context, sessionID string) ([]api.WorkerTask, error) {
+func (l overlayPendingSessionLister) ListPendingOverlayPromote(_ context.Context, sessionID string) ([]api.WorkerTask, error) {
 	var out []api.WorkerTask
 	for _, id := range l.ids {
 		task, ok := l.queue.Get(id)
@@ -135,18 +135,18 @@ func (l tb04PendingSessionLister) ListPendingOverlayPromote(_ context.Context, s
 	return out, nil
 }
 
-func (l tb04PendingSessionLister) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
+func (l overlayPendingSessionLister) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
 	return l.ListPendingOverlayPromote(ctx, sessionID)
 }
 
 // =============================================================================
-// W02 · Changed-path proof, grounding, and baseline enforcement
+// Changed-path proof, grounding, and baseline enforcement
 // =============================================================================
 
-// Slot W02.1: Host changed-path proof equals independent outside diff across create, edit,
+// Host changed-path proof equals independent outside diff across create, edit,
 // rename, delete, gitignored, and binary files regardless of what the worker reports;
 // empty/read-only leg reports no changed paths; absent/unreadable baseline blocks promotion.
-func TestWEATB04_W02_ChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
+func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	ctx := t.Context()
 	initial := map[string][]byte{
 		".gitignore":    []byte("ignored.log\n"),
@@ -155,12 +155,12 @@ func TestWEATB04_W02_ChangedPathProofMatchesOutsideDiffAcrossMutations(t *testin
 		"rename_old.go": []byte("package p\nconst Renamed = 1\n"),
 		"delete.go":     []byte("package p\nconst Gone = 1\n"),
 	}
-	f := tb04NewSQLFixture(t, initial)
+	f := overlayNewSQLFixture(t, initial)
 	baselineMirror := t.TempDir()
-	tb04WriteFiles(t, baselineMirror, initial)
+	overlayWriteFiles(t, baselineMirror, initial)
 
 	branch, _ := f.seedPendingWorker(
-		t, "tb04-w02-proof",
+		t, "overlay-proof",
 		[]string{"."},
 		map[string][]byte{
 			"edit.go":       []byte("package p\nconst Edit = 2\n"),
@@ -172,13 +172,13 @@ func TestWEATB04_W02_ChangedPathProofMatchesOutsideDiffAcrossMutations(t *testin
 		[]string{"rename_old.go", "delete.go"},
 	)
 
-	task, ok := f.svcs.Queue.Get("tb04-w02-proof")
+	task, ok := f.svcs.Queue.Get("overlay-proof")
 	if !ok {
-		t.Fatal("missing tb04-w02-proof")
+		t.Fatal("missing overlay-proof")
 	}
 
 	// Independent outside diff of branch against starting baseline.
-	wantPaths := tb04OutsideDiff(t, baselineMirror, branch)
+	wantPaths := overlayOutsideDiff(t, baselineMirror, branch)
 	expectedSet := []string{"added.go", "delete.go", "edit.go", "ignored.log", "opaque.bin", "rename_new.go", "rename_old.go"}
 	if !reflect.DeepEqual(wantPaths, expectedSet) {
 		t.Fatalf("outside diff = %v, want %v", wantPaths, expectedSet)
@@ -219,12 +219,12 @@ func TestWEATB04_W02_ChangedPathProofMatchesOutsideDiffAcrossMutations(t *testin
 
 	// Read-only / empty no-op leg has zero changed paths and is not dirty.
 	_, err = f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
-		ID: "tb04-w02-readonly", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
+		ID: "overlay-readonly", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: f.primary, AgentType: "repo-researcher", Prompt: "read only", Brief: "read only",
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeRead},
 	})
 	testutil.FailErr(t, "enqueue readonly", err)
-	roTask, ok := f.svcs.Queue.Get("tb04-w02-readonly")
+	roTask, ok := f.svcs.Queue.Get("overlay-readonly")
 	if !ok {
 		t.Fatal("missing readonly task")
 	}
@@ -234,7 +234,7 @@ func TestWEATB04_W02_ChangedPathProofMatchesOutsideDiffAcrossMutations(t *testin
 	}
 
 	// Absent or unreadable baseline blocks automatic promotion and keeps the work open.
-	beforeHash := tb04HashTree(t, f.primary)
+	beforeHash := overlayHashTree(t, f.primary)
 	missingBaselineTask := *task
 	missingBaselineTask.WorkspaceBaselinePath = ""
 	if _, err := AssessPromotePaths3Way(ctx, f.merge, f.parent, &missingBaselineTask, []string{"edit.go"}); err == nil {
@@ -249,30 +249,30 @@ func TestWEATB04_W02_ChangedPathProofMatchesOutsideDiffAcrossMutations(t *testin
 		t.Fatal("AssessPromotePaths3Way accepted unreadable baseline")
 	}
 	// Work remains pending and primary tree is untouched.
-	stillPending, ok := f.svcs.Queue.Get("tb04-w02-proof")
+	stillPending, ok := f.svcs.Queue.Get("overlay-proof")
 	if !ok || stillPending.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("task status after blocked baseline = %+v, want pending", stillPending)
 	}
-	if got := tb04HashTree(t, f.primary); got != beforeHash {
+	if got := overlayHashTree(t, f.primary); got != beforeHash {
 		t.Fatalf("primary tree changed while baseline was unreadable: %s != %s", got, beforeHash)
 	}
 }
 
-// Slot W02.2: Overlay grounding — promoted changes land atomically into worker_results,
+// Overlay grounding — promoted changes land atomically into worker_results,
 // landed_changes, and source_versions with exact SHA-256 parity against disk; out-of-scope
 // explicit promotion path is rejected without mutating the primary tree.
-func TestWEATB04_W02_OverlayGroundingSourceVersionsSHA256AndScopeRejection(t *testing.T) {
+func TestOverlayGroundingSourceVersionsSHA256AndScopeRejection(t *testing.T) {
 	ctx := t.Context()
-	f := tb04NewSQLFixture(t, map[string][]byte{
+	f := overlayNewSQLFixture(t, map[string][]byte{
 		"allowed.go": []byte("package p\nconst V = 1\n"),
 		"outside.go": []byte("package p\nconst Out = 1\n"),
 	})
 	ledger := sourceledger.New(f.sqlDB, filepath.Join(f.dataDir, "source-content"), sourceledger.Timing{})
 	f.merge.SourceLedger = ledger
-	f.merge.Scans = tb04StaticScanHook{planID: "tb04-lc-w02"}
+	f.merge.Scans = overlayStaticScanHook{planID: "overlay-lc-w02"}
 
 	f.seedPendingWorker(
-		t, "tb04-w02-grounding",
+		t, "overlay-grounding",
 		[]string{"allowed.go", "created.go"},
 		map[string][]byte{
 			"allowed.go": []byte("package p\nconst V = 2\n"),
@@ -282,18 +282,18 @@ func TestWEATB04_W02_OverlayGroundingSourceVersionsSHA256AndScopeRejection(t *te
 	)
 
 	// Unlisted and traversal paths outside the overlay must be refused and leave primary untouched.
-	beforeHash := tb04HashTree(t, f.primary)
+	beforeHash := overlayHashTree(t, f.primary)
 	for _, badPath := range []string{"outside.go", "../escape.go"} {
-		if _, err := f.merge.PreviewForSession(ctx, f.parent, "tb04-w02-grounding", "summary", []string{badPath}); err == nil {
+		if _, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-grounding", "summary", []string{badPath}); err == nil {
 			t.Fatalf("PreviewForSession accepted out-of-overlay path %q", badPath)
 		}
 	}
-	if got := tb04HashTree(t, f.primary); got != beforeHash {
+	if got := overlayHashTree(t, f.primary); got != beforeHash {
 		t.Fatalf("primary tree changed on out-of-overlay preview: %s != %s", got, beforeHash)
 	}
 
 	// Promote in-scope paths and verify worker_results, landed_changes, and source_versions SHA-256 parity.
-	out, err := f.merge.PromoteOverlay(ctx, f.parent, "tb04-w02-grounding", api.PromoteOverlayInput{})
+	out, err := f.merge.PromoteOverlay(ctx, f.parent, "overlay-grounding", api.PromoteOverlayInput{})
 	testutil.FailErr(t, "PromoteOverlay", err)
 	if out.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("promote status = %q, want merged", out.Status)
@@ -302,14 +302,14 @@ func TestWEATB04_W02_OverlayGroundingSourceVersionsSHA256AndScopeRejection(t *te
 	// Verify landed_changes row committed for the worker job.
 	var landedID string
 	testutil.FailErr(t, "select landed_changes", f.sqlDB.QueryRowContext(
-		ctx, `SELECT id FROM landed_changes WHERE worker_job_id = ?`, "tb04-w02-grounding",
+		ctx, `SELECT id FROM landed_changes WHERE worker_job_id = ?`, "overlay-grounding",
 	).Scan(&landedID))
-	if landedID != "tb04-lc-w02" {
-		t.Fatalf("landed_changes.id = %q, want tb04-lc-w02", landedID)
+	if landedID != "overlay-lc-w02" {
+		t.Fatalf("landed_changes.id = %q, want overlay-lc-w02", landedID)
 	}
 
 	// Verify worker_results row exists for the job.
-	if n := tb04CountWorkerResults(t, f.sqlDB, "tb04-w02-grounding"); n != 1 {
+	if n := overlayCountWorkerResults(t, f.sqlDB, "overlay-grounding"); n != 1 {
 		t.Fatalf("worker_results count = %d, want 1", n)
 	}
 
@@ -331,11 +331,11 @@ func TestWEATB04_W02_OverlayGroundingSourceVersionsSHA256AndScopeRejection(t *te
 }
 
 // =============================================================================
-// W03 · Dispositions (landed, rejected, shelved) and typed refusals
+// Dispositions (landed, rejected, shelved) and typed refusals
 // =============================================================================
 
-type tb04DispositionHarness struct {
-	*tb04SQLFixture
+type overlayDispositionHarness struct {
+	*overlaySQLFixture
 	rootID    string
 	records   *workerrecords.Store
 	decisions sessiondecisions.Store
@@ -344,9 +344,9 @@ type tb04DispositionHarness struct {
 	coord     workerrecords.Actor
 }
 
-func tb04NewDispositionHarness(t *testing.T, initialFiles map[string][]byte) *tb04DispositionHarness {
+func overlayNewDispositionHarness(t *testing.T, initialFiles map[string][]byte) *overlayDispositionHarness {
 	t.Helper()
-	f := tb04NewSQLFixture(t, initialFiles)
+	f := overlayNewSQLFixture(t, initialFiles)
 	var rootID string
 	testutil.FailErr(t, "lookup disposition root id", f.sqlDB.QueryRowContext(
 		t.Context(), `SELECT id FROM project_roots WHERE project_id = ? AND path = ? LIMIT 1`,
@@ -368,18 +368,18 @@ func tb04NewDispositionHarness(t *testing.T, initialFiles map[string][]byte) *tb
 	testutil.FailErr(t, "RegisterOverlayTools", RegisterOverlayTools(reg, OverlayToolDeps{
 		Merge: f.merge, Results: ops,
 	}))
-	return &tb04DispositionHarness{
-		tb04SQLFixture: f,
-		rootID:         rootID,
-		records:        records,
-		decisions:      decisions,
-		ops:            ops,
-		reg:            reg,
-		coord:          workerrecords.Actor{SessionID: f.parent, Role: workerrecords.RoleCoordinator, PrincipalID: f.parent},
+	return &overlayDispositionHarness{
+		overlaySQLFixture: f,
+		rootID:            rootID,
+		records:           records,
+		decisions:         decisions,
+		ops:               ops,
+		reg:               reg,
+		coord:             workerrecords.Actor{SessionID: f.parent, Role: workerrecords.RoleCoordinator, PrincipalID: f.parent},
 	}
 }
 
-func (h *tb04DispositionHarness) createWorkerAndRound(
+func (h *overlayDispositionHarness) createWorkerAndRound(
 	t *testing.T,
 	workerName, agentType, scopeMode, jobID string,
 	scopePaths []string,
@@ -415,13 +415,13 @@ func (h *tb04DispositionHarness) createWorkerAndRound(
 	testutil.FailErr(t, "AdmitRound "+jobID, err)
 
 	claimed, err := h.svcs.Queue.ClaimNext(ctx, ClaimRequest{
-		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "tb04-poller", ExecutionTarget: api.ExecutionTargetLocal,
+		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "overlay-poller", ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(t, "ClaimNext "+jobID, err)
 
 	if scopeMode == string(api.TaskScopeModeWrite) {
 		branch := filepath.Join(h.dataDir, "worker-branches", jobID)
-		tb04CopyDirFiles(t, h.primary, branch)
+		overlayCopyDirFiles(t, h.primary, branch)
 		baseline := testbaseline.Durable(t, "root", h.sqlDB, jobID, h.primary)
 		testbaseline.RecordBranch(t, "root", h.primary, branch)
 		bound, err := h.svcs.Queue.store.SetWorkerWorkspace(ctx, jobID, branch, baseline)
@@ -429,7 +429,7 @@ func (h *tb04DispositionHarness) createWorkerAndRound(
 		if !bound {
 			t.Fatalf("SetWorkerWorkspace(%s) returned false", jobID)
 		}
-		tb04WriteFiles(t, branch, branchEdits)
+		overlayWriteFiles(t, branch, branchEdits)
 		claimed.WorkspaceRoot = branch
 		claimed.WorkspaceBaselinePath = baseline
 	}
@@ -450,16 +450,16 @@ func (h *tb04DispositionHarness) createWorkerAndRound(
 			t.Fatalf("Complete(%s) did not commit", jobID)
 		}
 	}
-	return w.WorkerID, child.ID, tb04SingleResultID(t, h.sqlDB, jobID)
+	return w.WorkerID, child.ID, overlaySingleResultID(t, h.sqlDB, jobID)
 }
 
-func (h *tb04DispositionHarness) runTool(t *testing.T, toolName, callID string, args map[string]any) (string, error) {
+func (h *overlayDispositionHarness) runTool(t *testing.T, toolName, callID string, args map[string]any) (string, error) {
 	t.Helper()
 	var roster tools.TurnWorkerRoster
 	if toolName == InstructWorkerTool && h.ops != nil {
 		actor := workerrecords.Actor{SessionID: h.parent, Role: workerrecords.RoleCoordinator, PrincipalID: h.parent}
 		aff, err := h.ops.Reader.SessionAffordances(t.Context(), actor, workerops.AffordanceScope{})
-		testutil.FailErr(t, "tb04 observe worker roster", err)
+		testutil.FailErr(t, "observe worker roster", err)
 		roster = tools.TurnWorkerRoster{Known: true, Rounds: aff.ObservedRounds}
 	}
 	return h.reg.Run(t.Context(), toolName, args, tools.ToolContext{
@@ -470,20 +470,20 @@ func (h *tb04DispositionHarness) runTool(t *testing.T, toolName, callID string, 
 	})
 }
 
-// Slot W03: Drive results to landed, rejected, and shelved through real coordinator tools
+// Drive results to landed, rejected, and shelved through real coordinator tools
 // (promote_overlay, reject_overlay, shelve_overlay, instruct_worker) and reach every typed refusal:
 // OVERLAY_PROMOTE_NOT_PENDING, OVERLAY_PROMOTE_NO_PATHS, OVERLAY_REJECT_WORKER_WORKING,
 // SHELVE_OVERLAY_NO_CHANGES, RESULT_CHANGES_NOT_ADMITTED, and RESULT_HANDLE_UNKNOWN.
-func TestWEATB04_W03_DispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
+func TestDispositionsLandedRejectedShelvedAndRefusals(t *testing.T) {
 	ctx := t.Context()
-	h := tb04NewDispositionHarness(t, map[string][]byte{
+	h := overlayNewDispositionHarness(t, map[string][]byte{
 		"a.go": []byte("package p\nconst A = 1\n"),
 		"b.go": []byte("package p\nconst B = 1\n"),
 		"c.go": []byte("package p\nconst C = 1\n"),
 	})
 
 	// 1. Landed disposition via promote_overlay (addressed by result handle).
-	_, _, handleLand := h.createWorkerAndRound(t, "w-land", "implementer", "write", "tb04-w03-land",
+	_, _, handleLand := h.createWorkerAndRound(t, "w-land", "implementer", "write", "overlay-land",
 		[]string{"a.go"}, map[string][]byte{"a.go": []byte("package p\nconst A = 2\n")})
 	_, err := h.runTool(t, "promote_overlay", "call-land", map[string]any{"overlay_id": handleLand})
 	testutil.FailErr(t, "promote_overlay landed", err)
@@ -502,12 +502,12 @@ func TestWEATB04_W03_DispositionsLandedRejectedShelvedAndRefusals(t *testing.T) 
 	// Re-promoting an already-landed result hits RESULT_CHANGES_NOT_ADMITTED (via tool)
 	// and OVERLAY_PROMOTE_NOT_PENDING (via MergeService directly).
 	_, err = h.runTool(t, "promote_overlay", "call-land-dup", map[string]any{"overlay_id": handleLand})
-	tb04RequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	_, err = h.merge.PromoteOverlay(ctx, h.parent, "tb04-w03-land", api.PromoteOverlayInput{})
-	tb04RequireRejectCode(t, err, OverlayPromoteNotPendingCode)
+	overlayRequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	_, err = h.merge.PromoteOverlay(ctx, h.parent, "overlay-land", api.PromoteOverlayInput{})
+	overlayRequireRejectCode(t, err, OverlayPromoteNotPendingCode)
 
 	// 2. Rejected disposition via reject_overlay — primary untouched, child session survives.
-	_, childReject, handleReject := h.createWorkerAndRound(t, "w-reject", "implementer", "write", "tb04-w03-reject",
+	_, childReject, handleReject := h.createWorkerAndRound(t, "w-reject", "implementer", "write", "overlay-reject",
 		[]string{"b.go"}, map[string][]byte{"b.go": []byte("package p\nconst B = 99\n")})
 	_, err = h.runTool(t, "reject_overlay", "call-reject", map[string]any{"overlay_id": handleReject, "reason": "not needed"})
 	testutil.FailErr(t, "reject_overlay", err)
@@ -528,7 +528,7 @@ func TestWEATB04_W03_DispositionsLandedRejectedShelvedAndRefusals(t *testing.T) 
 	}
 
 	// 3. Shelved disposition via shelve_overlay; a later round via instruct_worker ends shelved state.
-	_, _, handleShelve := h.createWorkerAndRound(t, "w-shelve", "implementer", "write", "tb04-w03-shelve",
+	_, _, handleShelve := h.createWorkerAndRound(t, "w-shelve", "implementer", "write", "overlay-shelve",
 		[]string{"c.go"}, map[string][]byte{"c.go": []byte("package p\nconst C = 3\n")})
 	shelveOut, err := h.runTool(t, ShelveOverlayTool, "call-shelve", map[string]any{"overlay_id": handleShelve, "reason": "defer for now"})
 	testutil.FailErr(t, "shelve_overlay", err)
@@ -544,22 +544,22 @@ func TestWEATB04_W03_DispositionsLandedRejectedShelvedAndRefusals(t *testing.T) 
 	}
 	// 4. OVERLAY_PROMOTE_NO_PATHS (pending overlay with unmatched path filter) &
 	//    OVERLAY_PROMOTE_NOT_PENDING / RESULT_CHANGES_NOT_ADMITTED on zero-change write worker.
-	_, err = h.merge.PreviewForSession(ctx, h.parent, "tb04-w03-shelve", "summary", []string{"unmatched.go"})
-	tb04RequireRejectCode(t, err, OverlayPromoteNoPathsCode)
+	_, err = h.merge.PreviewForSession(ctx, h.parent, "overlay-shelve", "summary", []string{"unmatched.go"})
+	overlayRequireRejectCode(t, err, OverlayPromoteNoPathsCode)
 
-	_, _, handleNoChanges := h.createWorkerAndRound(t, "w-noop", "implementer", "write", "tb04-w03-noop",
+	_, _, handleNoChanges := h.createWorkerAndRound(t, "w-noop", "implementer", "write", "overlay-noop",
 		[]string{"a.go"}, nil)
 	_, err = h.runTool(t, ShelveOverlayTool, "call-shelve-noop", map[string]any{"overlay_id": handleNoChanges, "reason": "empty"})
-	tb04RequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
-	_, err = h.merge.PreviewForSession(ctx, h.parent, "tb04-w03-noop", "summary", nil)
-	tb04RequireRejectCode(t, err, OverlayPromoteNotPendingCode)
+	overlayRequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	_, err = h.merge.PreviewForSession(ctx, h.parent, "overlay-noop", "summary", nil)
+	overlayRequireRejectCode(t, err, OverlayPromoteNotPendingCode)
 
 	// 5. RESULT_CHANGES_NOT_ADMITTED: read-only worker result cannot be promoted or shelved.
-	_, _, handleReadOnly := h.createWorkerAndRound(t, "w-read", "repo-researcher", "read", "tb04-w03-read", nil, nil)
+	_, _, handleReadOnly := h.createWorkerAndRound(t, "w-read", "repo-researcher", "read", "overlay-read", nil, nil)
 	_, err = h.runTool(t, "promote_overlay", "call-promote-ro", map[string]any{"overlay_id": handleReadOnly})
-	tb04RequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	overlayRequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = h.runTool(t, ShelveOverlayTool, "call-shelve-ro", map[string]any{"overlay_id": handleReadOnly, "reason": "nope"})
-	tb04RequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
+	overlayRequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 
 	// 6. Starting a later round on the shelved worker ends the shelved state and transitions it to working;
 	// while that later round is active, RejectOverlay on the earlier round hits OVERLAY_REJECT_WORKER_WORKING.
@@ -570,38 +570,38 @@ func TestWEATB04_W03_DispositionsLandedRejectedShelvedAndRefusals(t *testing.T) 
 	if !strings.Contains(instructOut, `"outcome":"started"`) {
 		t.Fatalf("instruct after shelve = %s", instructOut)
 	}
-	_, err = h.merge.RejectOverlay(ctx, h.parent, "tb04-w03-shelve", "cannot reject while working")
-	tb04RequireRejectCode(t, err, OverlayRejectWorkerWorkingCode)
+	_, err = h.merge.RejectOverlay(ctx, h.parent, "overlay-shelve", "cannot reject while working")
+	overlayRequireRejectCode(t, err, OverlayRejectWorkerWorkingCode)
 
 	// 7. RESULT_HANDLE_UNKNOWN: stale/unknown handle rejected across all overlay disposition tools.
 	for _, toolName := range []string{"promote_overlay", "reject_overlay", ShelveOverlayTool} {
 		_, err = h.runTool(t, toolName, "call-unknown-"+toolName, map[string]any{
 			"overlay_id": "result-does-not-exist", "reason": "stale",
 		})
-		tb04RequireRejectCode(t, err, "RESULT_HANDLE_UNKNOWN")
+		overlayRequireRejectCode(t, err, "RESULT_HANDLE_UNKNOWN")
 	}
 }
 
 // =============================================================================
-// W09 · Verification receipts & multi-worker overlay merge plan
+// Verification receipts & multi-worker overlay merge plan
 // =============================================================================
 
-// Slot W09.1: Verification receipts name their exact revision and digest, satisfy source
+// Verification receipts name their exact revision and digest, satisfy source
 // evidence while current, and stop counting as current once source changes via edit or landing.
-func TestWEATB04_W09_VerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
+func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 	ctx := t.Context()
-	f := tb04NewSQLFixture(t, map[string][]byte{
+	f := overlayNewSQLFixture(t, map[string][]byte{
 		"calc.go": []byte("package calc\nfunc Add(a, b int) int { return a + b }\n"),
 	})
 	branch, _ := f.seedPendingWorker(
-		t, "tb04-w09-verify",
+		t, "overlay-verify",
 		[]string{"calc.go"},
 		map[string][]byte{"calc.go": []byte("package calc\nfunc Add(a, b int) int { return a + b + 0 }\n")},
 		nil,
 	)
-	task, ok := f.svcs.Queue.Get("tb04-w09-verify")
+	task, ok := f.svcs.Queue.Get("overlay-verify")
 	if !ok {
-		t.Fatal("missing tb04-w09-verify")
+		t.Fatal("missing overlay-verify")
 	}
 	repos := sessionstore.NewSQL(f.sqlDB)
 	parentSess, err := repos.Sessions.Get(ctx, f.parent)
@@ -628,7 +628,7 @@ func TestWEATB04_W09_VerificationReceiptsInvalidateOnSourceChange(t *testing.T) 
 				ToolResult: &api.ToolResult{
 					Content: `{"outcome":"passed"}`,
 					Invocation: &api.InvocationReceipt{
-						ID:               "tb04-receipt-1",
+						ID:               "overlay-receipt-1",
 						Tool:             "verify",
 						Status:           api.InvocationStatusCompleted,
 						SourceRevision:   origRev,
@@ -658,7 +658,7 @@ func TestWEATB04_W09_VerificationReceiptsInvalidateOnSourceChange(t *testing.T) 
 	}
 
 	// 1. Mutating the branch source advances its revision epoch -> receipt stops counting as current.
-	tb04WriteFiles(t, branch, map[string][]byte{
+	overlayWriteFiles(t, branch, map[string][]byte{
 		"calc.go": []byte("package calc\n// edited after verify\nfunc Add(a, b int) int { return a + b + 1 }\n"),
 	})
 	repochange.Advance(branch)
@@ -683,47 +683,47 @@ func TestWEATB04_W09_VerificationReceiptsInvalidateOnSourceChange(t *testing.T) 
 	}
 }
 
-type tb04JobNamesMap map[string]workerrecords.JobNames
+type overlayJobNamesMap map[string]workerrecords.JobNames
 
-func (m tb04JobNamesMap) NamesByJob(_ context.Context, jobID string) (workerrecords.JobNames, bool, error) {
+func (m overlayJobNamesMap) NamesByJob(_ context.Context, jobID string) (workerrecords.JobNames, bool, error) {
 	names, ok := m[jobID]
 	return names, ok, nil
 }
 
-// Slot W09.2: Multi-worker overlay merge plan (overlayplan.Build / promote_sequence)
+// Multi-worker overlay merge plan (overlayplan.Build / promote_sequence)
 // across disjoint and overlapping overlays, ordered promotion, and conflict resolution
 // without silent overwrite.
-func TestWEATB04_W09_MultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
+func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("disjoint_overlays_follow_promote_sequence", func(t *testing.T) {
-		f := tb04NewSQLFixture(t, map[string][]byte{
+		f := overlayNewSQLFixture(t, map[string][]byte{
 			"one.go": []byte("package p\nconst One = 1\n"),
 			"two.go": []byte("package p\nconst Two = 1\n"),
 		})
-		f.seedPendingWorker(t, "tb04-plan-1", []string{"one.go"}, map[string][]byte{
+		f.seedPendingWorker(t, "overlay-plan-1", []string{"one.go"}, map[string][]byte{
 			"one.go": []byte("package p\nconst One = 10\n"),
 		}, nil)
-		f.seedPendingWorker(t, "tb04-plan-2", []string{"two.go"}, map[string][]byte{
+		f.seedPendingWorker(t, "overlay-plan-2", []string{"two.go"}, map[string][]byte{
 			"two.go": []byte("package p\nconst Two = 20\n"),
 		}, nil)
-		f.merge.Sessions = tb04PendingSessionLister{queue: f.svcs.Queue, ids: []string{"tb04-plan-1", "tb04-plan-2"}}
+		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"overlay-plan-1", "overlay-plan-2"}}
 
-		t1, _ := f.svcs.Queue.Get("tb04-plan-1")
-		t2, _ := f.svcs.Queue.Get("tb04-plan-2")
-		p1, err := f.merge.PreviewForSession(ctx, f.parent, "tb04-plan-1", "summary", nil)
+		t1, _ := f.svcs.Queue.Get("overlay-plan-1")
+		t2, _ := f.svcs.Queue.Get("overlay-plan-2")
+		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-plan-1", "summary", nil)
 		testutil.FailErr(t, "preview plan-1", err)
-		p2, err := f.merge.PreviewForSession(ctx, f.parent, "tb04-plan-2", "summary", nil)
+		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-plan-2", "summary", nil)
 		testutil.FailErr(t, "preview plan-2", err)
 
 		previews := map[string]overlayplan.PreviewSnapshot{
-			"tb04-plan-1": {PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: p1.BlockedBy, CleanPaths: p1.CleanPaths},
-			"tb04-plan-2": {PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: p2.BlockedBy, CleanPaths: p2.CleanPaths},
+			"overlay-plan-1": {PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: p1.BlockedBy, CleanPaths: p1.CleanPaths},
+			"overlay-plan-2": {PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: p2.BlockedBy, CleanPaths: p2.CleanPaths},
 		}
-		handleToJob := map[string]string{"r-plan-1": "tb04-plan-1", "r-plan-2": "tb04-plan-2"}
+		handleToJob := map[string]string{"r-plan-1": "overlay-plan-1", "r-plan-2": "overlay-plan-2"}
 		latest := map[string]overlayplan.LatestResult{
-			"tb04-plan-1": {Worker: "w-one", Handle: "r-plan-1"},
-			"tb04-plan-2": {Worker: "w-two", Handle: "r-plan-2"},
+			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1"},
+			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2"},
 		}
 		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
 			snap, ok := previews[jobID]
@@ -742,51 +742,51 @@ func TestWEATB04_W09_MultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing
 			}
 		}
 		expected := t.TempDir()
-		tb04WriteFiles(t, expected, map[string][]byte{
+		overlayWriteFiles(t, expected, map[string][]byte{
 			"one.go": []byte("package p\nconst One = 10\n"),
 			"two.go": []byte("package p\nconst Two = 20\n"),
 		})
-		if got, want := tb04HashTree(t, f.primary), tb04HashTree(t, expected); got != want {
+		if got, want := overlayHashTree(t, f.primary), overlayHashTree(t, expected); got != want {
 			t.Fatalf("primary tree after disjoint sequence = %s, want %s", got, want)
 		}
 	})
 
 	t.Run("overlapping_overlays_order_and_explicit_resolution", func(t *testing.T) {
-		f := tb04NewSQLFixture(t, map[string][]byte{
+		f := overlayNewSQLFixture(t, map[string][]byte{
 			"shared.go": []byte("package p\nconst Shared = \"base\"\n"),
 		})
-		f.seedPendingWorker(t, "tb04-ov-1", []string{"shared.go", "a_extra.go"}, map[string][]byte{
+		f.seedPendingWorker(t, "overlay-ov-1", []string{"shared.go", "a_extra.go"}, map[string][]byte{
 			"shared.go":  []byte("package p\nconst Shared = \"from-1\"\n"),
 			"a_extra.go": []byte("package p\nconst AExtra = 1\n"),
 		}, nil)
-		f.seedPendingWorker(t, "tb04-ov-2", []string{"shared.go", "b_extra.go"}, map[string][]byte{
+		f.seedPendingWorker(t, "overlay-ov-2", []string{"shared.go", "b_extra.go"}, map[string][]byte{
 			"shared.go":  []byte("package p\nconst Shared = \"from-2\"\n"),
 			"b_extra.go": []byte("package p\nconst BExtra = 2\n"),
 		}, nil)
-		f.merge.Sessions = tb04PendingSessionLister{queue: f.svcs.Queue, ids: []string{"tb04-ov-1", "tb04-ov-2"}}
-		f.merge.Names = tb04JobNamesMap{
-			"tb04-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
-			"tb04-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
+		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"overlay-ov-1", "overlay-ov-2"}}
+		f.merge.Names = overlayJobNamesMap{
+			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
+			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
 
-		t1, _ := f.svcs.Queue.Get("tb04-ov-1")
-		t2, _ := f.svcs.Queue.Get("tb04-ov-2")
-		p1, err := f.merge.PreviewForSession(ctx, f.parent, "tb04-ov-1", "summary", nil)
+		t1, _ := f.svcs.Queue.Get("overlay-ov-1")
+		t2, _ := f.svcs.Queue.Get("overlay-ov-2")
+		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-1", "summary", nil)
 		testutil.FailErr(t, "preview ov-1", err)
-		p2, err := f.merge.PreviewForSession(ctx, f.parent, "tb04-ov-2", "summary", nil)
+		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-2", "summary", nil)
 		testutil.FailErr(t, "preview ov-2", err)
 		if p1.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || len(p1.BlockedBy) != 1 || p1.BlockedBy[0] != "r-ov-2" {
 			t.Fatalf("ov-1 preview order = (%q, blocked_by=%v), want clean_if_first blocked_by [r-ov-2]", p1.PromoteOrder, p1.BlockedBy)
 		}
 
 		previews := map[string]overlayplan.PreviewSnapshot{
-			"tb04-ov-1": {PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: []string{"tb04-ov-2"}, CleanPaths: p1.CleanPaths},
-			"tb04-ov-2": {PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: []string{"tb04-ov-1"}, CleanPaths: p2.CleanPaths},
+			"overlay-ov-1": {PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: []string{"overlay-ov-2"}, CleanPaths: p1.CleanPaths},
+			"overlay-ov-2": {PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: []string{"overlay-ov-1"}, CleanPaths: p2.CleanPaths},
 		}
-		handleToJob := map[string]string{"r-ov-1": "tb04-ov-1", "r-ov-2": "tb04-ov-2"}
+		handleToJob := map[string]string{"r-ov-1": "overlay-ov-1", "r-ov-2": "overlay-ov-2"}
 		latest := map[string]overlayplan.LatestResult{
-			"tb04-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
-			"tb04-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
+			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
+			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
 		}
 		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
 			snap, ok := previews[jobID]
@@ -804,12 +804,12 @@ func TestWEATB04_W09_MultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing
 		if out1.Status != api.WorkerMergeStatusMerged {
 			t.Fatalf("first status = %q, want merged", out1.Status)
 		}
-		afterFirstHash := tb04HashTree(t, f.primary)
+		afterFirstHash := overlayHashTree(t, f.primary)
 
 		// Step 2: Second overlay conflicts — never silently overwrites first overlay's bytes.
 		_, err = f.merge.PromoteOverlay(ctx, f.parent, secondJob, api.PromoteOverlayInput{})
-		tb04RequireRejectCode(t, err, OverlayPromoteConflictCode)
-		if got := tb04HashTree(t, f.primary); got != afterFirstHash {
+		overlayRequireRejectCode(t, err, OverlayPromoteConflictCode)
+		if got := overlayHashTree(t, f.primary); got != afterFirstHash {
 			t.Fatalf("conflicting second overlay altered primary tree: %s != %s", got, afterFirstHash)
 		}
 
@@ -825,12 +825,12 @@ func TestWEATB04_W09_MultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing
 			t.Fatalf("second status = %q, want merged", out2.Status)
 		}
 		expected := t.TempDir()
-		tb04WriteFiles(t, expected, map[string][]byte{
+		overlayWriteFiles(t, expected, map[string][]byte{
 			"shared.go":  []byte("package p\nconst Shared = \"merged-1-and-2\"\n"),
 			"a_extra.go": []byte("package p\nconst AExtra = 1\n"),
 			"b_extra.go": []byte("package p\nconst BExtra = 2\n"),
 		})
-		if got, want := tb04HashTree(t, f.primary), tb04HashTree(t, expected); got != want {
+		if got, want := overlayHashTree(t, f.primary), overlayHashTree(t, expected); got != want {
 			t.Fatalf("primary tree after resolved sequence = %s, want %s", got, want)
 		}
 	})

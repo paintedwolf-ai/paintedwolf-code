@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrGenerationMismatch reports that the parent session's durable worker
@@ -30,9 +31,14 @@ type ParentGenerationGuard struct {
 	Expected        int64
 }
 
-// IdleSettlementGuard constrains ordinary idle-sleep installation inside a
-// SQLite transaction to both the observed parent worker generation and the
-// observed session progress document version.
+func sqlPlaceholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
+}
+
+// IdleSettlementGuard names the parent worker generation and session progress
+// document version an idle settlement observed. VerifyIdleSettlement compares
+// them in one read transaction; the caller re-checks after registering the
+// sleep, so a change that commits between the two is still caught.
 type IdleSettlementGuard struct {
 	ParentSessionID         string
 	ExpectedWorkerGen       int64
@@ -70,6 +76,17 @@ type CalendarSpec struct {
 	Days  []string `json:"days"`
 	Times []string `json:"times"`
 }
+
+// WorkerClaim identifies one worker wake before its result is looked up.
+type WorkerClaim struct {
+	JobID   string
+	Attempt int
+}
+
+type BatchClaims map[WorkerClaim]struct{}
+
+// AllWorkersIdle identifies a whole-set worker resume.
+const AllWorkersIdle = "all_workers_idle"
 
 type Condition struct {
 	Kind         string        `json:"kind"`
@@ -122,26 +139,36 @@ type Lease struct {
 
 type Store struct{ DB db.Handle }
 
-// ParentSessionsWithWorkerState returns distinct parent session IDs that have
-// durable outstanding worker candidates (active jobs, undelivered outcomes,
-// unaccounted results including pre-migration sessions without generation rows,
-// pending decisions, or unresolved overlays), skipping settled history.
+// ParentSessionsWithWorkerState returns the distinct parent sessions that boot
+// recovery must read: those with an unsettled job, an undelivered settled
+// outcome, an unaccounted result, a pending decision or an unresolved overlay.
+// These are the categories a parent reading counts as outstanding, and the job
+// status sets come from api.WorkerStatus, so a new status lands in one of them.
 func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, error) {
 	if s == nil || s.DB == nil {
 		return nil, nil
 	}
+	var unsettled, settled []any
+	for _, status := range api.AllWorkerStatusValues() {
+		if status.IsTerminal() {
+			settled = append(settled, string(status))
+		} else {
+			unsettled = append(unsettled, string(status))
+		}
+	}
+	args := append(append(append([]any{}, unsettled...), settled...), string(api.WorkerStatusComplete), string(api.WorkerMergeStatusPending))
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT DISTINCT parent_session_id FROM (
 			SELECT wj.parent_session_id
 			FROM worker_jobs wj
 			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wj.status IN ('pending', 'running', 'waiting', 'held')
+			  AND wj.status IN (`+sqlPlaceholders(len(unsettled))+`)
 			UNION
 			SELECT wj.parent_session_id
 			FROM worker_jobs wj
 			LEFT JOIN worker_outcome_deliveries wod ON wod.worker_job_id = wj.id
 			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wj.status IN ('complete', 'failed', 'canceled', 'held')
+			  AND wj.status IN (`+sqlPlaceholders(len(settled))+`)
 			  AND wod.worker_job_id IS NULL
 			UNION
 			SELECT wj.parent_session_id
@@ -159,10 +186,10 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 			SELECT wj.parent_session_id
 			FROM worker_jobs wj
 			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wj.status = 'complete'
-			  AND wj.merge_status = 'pending'
+			  AND wj.status = ?
+			  AND wj.merge_status = ?
 		)
-		ORDER BY 1`)
+		ORDER BY 1`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -180,20 +207,11 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 	return out, rows.Err()
 }
 
-// VerifyParentGeneration checks inside a SQLite transaction that the parent
-// session's durable worker generation still matches guard.Expected, returning
-// ErrGenerationMismatch if a concurrent worker mutation committed.
-func (s *Store) VerifyParentGeneration(ctx context.Context, guard ParentGenerationGuard) error {
-	return s.VerifyIdleSettlement(ctx, IdleSettlementGuard{
-		ParentSessionID:   guard.ParentSessionID,
-		ExpectedWorkerGen: guard.Expected,
-		CheckWorkerGen:    strings.TrimSpace(guard.ParentSessionID) != "",
-	})
-}
-
 // VerifyIdleSettlement checks inside a single SQLite transaction that both the
 // parent session's durable worker generation and the session's durable progress
-// document version still match the observed values.
+// document version still match the observed values. A moved version returns
+// ErrGenerationMismatch or ErrProgressVersionMismatch; any other error means
+// the state could not be read.
 func (s *Store) VerifyIdleSettlement(ctx context.Context, guard IdleSettlementGuard) error {
 	if s == nil || s.DB == nil {
 		return nil

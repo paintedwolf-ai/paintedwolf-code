@@ -58,6 +58,24 @@ type sessionNudgeQueue struct {
 	continuation settlementContinuationState
 }
 
+func (n pendingLoopWake) alreadyPending(items []pendingLoopWake) bool {
+	if !n.dedupKey.active() {
+		return false
+	}
+	for _, existing := range items {
+		if existing.dedupKey != n.dedupKey {
+			continue
+		}
+		if n.seq > 0 && existing.seq == n.seq {
+			n.ticket.QueuedRetry()
+		} else {
+			n.ticket.Record(api.WakeStateDropped, api.WakeReasonDuplicate, "", n.leaseID)
+		}
+		return true
+	}
+	return false
+}
+
 func (q *sessionNudgeQueue) push(n pendingLoopWake) {
 	if n.wake == "" {
 		return
@@ -78,13 +96,8 @@ func (q *sessionNudgeQueue) pushLocked(n pendingLoopWake) {
 		n.ticket.QueuedRetry()
 		return
 	}
-	if n.dedupKey.active() {
-		for _, existing := range q.nudges {
-			if existing.dedupKey == n.dedupKey {
-				n.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", n.leaseID)
-				return
-			}
-		}
+	if n.alreadyPending(q.nudges) {
+		return
 	}
 	n.queue = q
 	n.ticket.Record(api.WakeStateQueued, "", "", "")
@@ -154,13 +167,8 @@ func (q *sessionNudgeQueue) deferWorker(d pendingLoopWake) {
 		d.ticket.Record(api.WakeStateDropped, q.closed, "", "")
 		return
 	}
-	if d.dedupKey.active() {
-		for _, existing := range q.deferred {
-			if existing.dedupKey == d.dedupKey {
-				d.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", d.leaseID)
-				return
-			}
-		}
+	if d.alreadyPending(q.deferred) {
+		return
 	}
 	d.queue = q
 	d.ticket.Record(api.WakeStateDeferred, api.WakeReasonWorkerCycle, "", "")
@@ -183,14 +191,10 @@ func (q *sessionNudgeQueue) holdForRelease(d pendingLoopWake, holdReason api.Wak
 	if holdReason == "" {
 		holdReason = api.WakeReasonActiveHold
 	}
-	d.ticket.Record(api.WakeStateHeld, holdReason, "", d.leaseID)
-	if d.dedupKey.active() {
-		for _, existing := range q.held {
-			if existing.dedupKey == d.dedupKey {
-				return
-			}
-		}
+	if d.alreadyPending(q.held) {
+		return
 	}
+	d.ticket.Record(api.WakeStateHeld, holdReason, "", d.leaseID)
 	// The initial ticket reached its terminal Held state; clear it so a later
 	// hold release mints a fresh ticket and close() never double-terminates it.
 	d.ticket = nil

@@ -45,6 +45,8 @@ type sessionSleep struct {
 	turnID         string
 	observedGen    int64
 	hasObservedGen bool
+	// brokenArm is the hold most recently broken, which a skipped wake re-arms.
+	brokenArm sleepArm
 	// explicitlyStopped fences late worker wakes after an explicit user stop
 	// until a new user turn interrupts/resumes the session.
 	explicitlyStopped bool
@@ -106,6 +108,20 @@ type sleepArm struct {
 type waitCaller struct {
 	tool       string
 	toolCallID string
+}
+
+func (st *sessionSleep) armLocked() sleepArm {
+	return sleepArm{
+		until: st.until, untilComplete: st.untilComplete, reason: st.reason,
+		triggers:       append([]WaitTrigger(nil), st.waitTriggers...),
+		processHandles: append([]string(nil), st.processHandles...),
+		workerHandles:  append([]string(nil), st.workerHandles...),
+		watchHandles:   append([]string(nil), st.watchHandles...),
+		refusalHandles: append([]string(nil), st.refusalHandles...),
+		mover:          st.mover, caller: st.caller, holdKind: st.holdKind, origin: st.origin,
+		trigger: st.trigger, leaseID: st.leaseID, turnID: st.turnID,
+		observedGen: st.observedGen, hasObservedGen: st.hasObservedGen,
+	}
 }
 
 func cancelSleepTimerLocked(st *sessionSleep) {

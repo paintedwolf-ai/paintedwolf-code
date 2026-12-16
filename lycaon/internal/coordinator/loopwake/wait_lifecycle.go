@@ -91,8 +91,8 @@ func (l *Waits) interruptSleep(ctx context.Context, sessionID, cause string, wak
 	l.breakSleep(ctx, sessionID, cause, false)
 	l.Nudges.ClearPending(sessionID, wakeReason)
 }
-func (l *Waits) EnterSleep(ctx context.Context, sessionID string, until time.Time, reason string, triggers []WaitTrigger, processHandles []string, mover SleepMover) {
-	l.enterSleep(ctx, sessionID, sleepArm{until: until, reason: reason, triggers: triggers, processHandles: processHandles, mover: mover})
+func (l *Waits) EnterSleep(ctx context.Context, sessionID string, until time.Time, reason string, triggers []WaitTrigger, processHandles []string, mover SleepMover, kind SleepHoldKind) {
+	l.enterSleep(ctx, sessionID, sleepArm{until: until, reason: reason, triggers: triggers, processHandles: processHandles, mover: mover, holdKind: kind})
 }
 func (l *Waits) MarkWaitCalled(sessionID string) {
 	st := l.sleep.state(sessionID)
@@ -159,6 +159,9 @@ func (l *Waits) breakSleep(ctx context.Context, sessionID, reason string, preser
 		st.interruptedUntil = time.Time{}
 	} else if !st.until.IsZero() && st.until.After(time.Now().UTC()) {
 		st.interruptedUntil = st.until.UTC()
+	}
+	if st.armed {
+		st.brokenArm = st.armLocked()
 	}
 	st.armed = false
 	st.until = time.Time{}
@@ -366,21 +369,6 @@ func (l *Waits) Triggers(sessionID string) []WaitTrigger {
 	defer st.mu.Unlock()
 	return append([]WaitTrigger(nil), st.waitTriggers...)
 }
-func (l *Waits) activeSleepMover(sessionID string) SleepMover {
-	st := l.sleep.state(sessionID)
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.mover == SleepMoverUser {
-		return SleepMoverUser
-	}
-	return SleepMoverHost
-}
-func (l *Waits) activeCaller(sessionID string) waitCaller {
-	st := l.sleep.state(sessionID)
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return st.caller
-}
 func (l *Waits) activeUntilComplete(sessionID string) bool {
 	st := l.sleep.state(sessionID)
 	st.mu.Lock()
@@ -412,13 +400,26 @@ func (l *Waits) rearmSleepAfterSkip(ctx context.Context, sessionID string) {
 	if l == nil {
 		return
 	}
-	until, _ := l.ResolveWaitUntil(ctx, sessionID, true, 0)
-	// A re-arm continues the same wait, so it inherits who ends it and whether completion alone ends it.
-	l.enterSleep(ctx, sessionID, sleepArm{
-		until: until, untilComplete: l.activeUntilComplete(sessionID), reason: "skip:re-arm",
-		triggers: l.Triggers(sessionID), processHandles: l.ActiveProcessHandles(sessionID),
-		mover: l.activeSleepMover(sessionID), caller: l.activeCaller(sessionID),
-	})
+	arm, ok := l.continuedSleepArm(sessionID)
+	if !ok {
+		return
+	}
+	arm.until, _ = l.ResolveWaitUntil(ctx, sessionID, true, 0)
+	arm.reason = "skip:re-arm"
+	l.enterSleep(ctx, sessionID, arm)
+}
+
+// continuedSleepArm returns the hold a re-arm continues: the armed sleep, or
+// the one a wake just broke. A re-arm keeps every typed hold field.
+func (l *Waits) continuedSleepArm(sessionID string) (sleepArm, bool) {
+	st := l.sleep.state(sessionID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	arm := st.brokenArm
+	if st.armed {
+		arm = st.armLocked()
+	}
+	return arm, arm.holdKind != SleepHoldNone
 }
 func (l *Waits) publishWaitLease(ctx context.Context, lease WaitLease) {
 	if l == nil || strings.TrimSpace(lease.ActivityID) == "" {

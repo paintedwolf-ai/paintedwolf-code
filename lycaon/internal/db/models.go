@@ -2790,6 +2790,18 @@ type WorkerResultDispositions struct {
 	CriteriaOutcomesJson string         `json:"criteria_outcomes_json"`
 }
 
+type WorkerResultNotices struct {
+	MessageID string `json:"message_id"`
+	ResultID  string `json:"result_id"`
+}
+
+type WorkerResultPresentations struct {
+	ResultID string         `json:"result_id"`
+	OutputID sql.NullString `json:"output_id"`
+	NoticeID string         `json:"notice_id"`
+	LeaseID  string         `json:"lease_id"`
+}
+
 type WorkerResults struct {
 	ID              string         `json:"id"`
 	WorkerJobID     string         `json:"worker_job_id"`

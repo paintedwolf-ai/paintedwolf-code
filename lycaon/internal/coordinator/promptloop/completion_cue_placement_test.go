@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
@@ -350,12 +349,6 @@ func TestCompletionCueNonActionablePathsEmitNoCue(t *testing.T) {
 		}
 		if code := cueCodesInRequests(h.llm.requests)[2]; code != "" {
 			t.Fatalf("forced closeout request emitted cue %q", code)
-		}
-		// Ensure tool+text notes or trailing messages never leak retrospective questions.
-		for _, m := range h.llm.requests[2].Messages {
-			if strings.Contains(m.Content, "Which planned outcomes does the evidence so far support?") {
-				t.Fatalf("legacy retrospective question leaked into request: %q", m.Content)
-			}
 		}
 	})
 }

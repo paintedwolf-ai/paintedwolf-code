@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestBR09OffSurfaceMutatingToolCarriesOrchestrateFacts(t *testing.T) {
+func TestOffSurfaceMutatingToolCarriesOrchestrateFacts(t *testing.T) {
 	const coordinator = prompts.CoordinatorProfileID
 	const park = surface.SurfaceImplementPark
 	closed, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: park}, 1)
@@ -69,7 +69,7 @@ func deniedWriteDetails(t *testing.T, history []api.Message, id string) map[stri
 	return nil
 }
 
-func TestBR09BatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
+func TestBatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 	liveState := surface.ImplementSessionState{
 		WorkersInFlight:   1,
 		PendingOverlayIDs: []string{"job-a"},
@@ -141,7 +141,7 @@ func TestBR09BatchRefreshesCountsAfterStateChangingTool(t *testing.T) {
 	}
 }
 
-func TestBR09RefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
+func TestRefreshPreservesWrapupAndSynthesisRoutingState(t *testing.T) {
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "LoadHintConfigStock", err)
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))

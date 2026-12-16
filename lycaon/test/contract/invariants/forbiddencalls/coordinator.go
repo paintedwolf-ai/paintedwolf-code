@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -85,14 +86,12 @@ var transcriptPublish = []invariants.Invariant{{
 // SleepMover reads as "not the host" and would publish no lease.
 var sleepMovers = []string{
 	"SleepMoverHost", "SleepMoverUser", "loopwake.SleepMoverHost", "loopwake.SleepMoverUser",
-	// A re-arm carries forward the mover of the wait it continues.
-	"l.activeSleepMover",
 }
 
 var coordinatorWaits = []invariants.Invariant{{
-	// Every armed sleep names who ends it.
-	Name:    "enter-sleep-names-its-mover",
-	Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/loopwake", "Waits.EnterSleep"), invariants.Decl("internal/coordinator/loopwake", "SleepMoverHost")},
+	// Every armed sleep names who ends it and why it holds.
+	Name:    "enter-sleep-names-its-mover-and-hold",
+	Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/loopwake", "Waits.EnterSleep"), invariants.Decl("internal/coordinator/loopwake", "SleepMoverHost"), invariants.Decl("internal/coordinator/loopwake", "SleepHoldNone")},
 	Check: func(r *invariants.Run) {
 		calls := 0
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config", "test") {
@@ -101,16 +100,16 @@ var coordinatorWaits = []invariants.Invariant{{
 					return
 				}
 				calls++
-				if len(call.Args) != 7 {
-					r.ReportAt(call.Pos(), "EnterSleep takes a mover; this call passes %d arguments", len(call.Args))
+				if len(call.Args) != 8 {
+					r.ReportAt(call.Pos(), "EnterSleep takes a mover and a hold kind; this call passes %d arguments", len(call.Args))
 					return
 				}
-				mover := call.Args[6]
-				if inner, ok := mover.(*ast.CallExpr); ok {
-					mover = inner.Fun
-				}
-				if text := exprString(mover); !contains(sleepMovers, text) {
+				if text := exprString(call.Args[6]); !contains(sleepMovers, text) {
 					r.ReportAt(call.Pos(), "mover %s is not a SleepMover constant", text)
+				}
+				kind := exprString(call.Args[7])
+				if name := kind[strings.LastIndex(kind, ".")+1:]; !strings.HasPrefix(name, "SleepHold") || name == "SleepHoldNone" {
+					r.ReportAt(call.Pos(), "hold kind %s is not a named SleepHold constant", kind)
 				}
 			})
 		}

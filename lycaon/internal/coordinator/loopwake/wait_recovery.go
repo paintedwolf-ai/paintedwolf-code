@@ -129,7 +129,7 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 }
 
 func recoverOwedWorkerWakesForStore(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store) error {
-	if loop == nil || store == nil || !loop.Cycles.hasParentWorkerReading() {
+	if loop == nil || store == nil {
 		return nil
 	}
 	parents, err := store.ParentSessionsWithWorkerState(ctx)
@@ -196,9 +196,6 @@ func recoverOwedWorkerWakes(ctx context.Context, loop *WaitSubscriptions, sessio
 			return nil
 		}
 	}
-	if !loop.Cycles.hasParentWorkerReading() {
-		return nil
-	}
 	reading, _, err := loop.Cycles.ReadParent(ctx, sessionID)
 	if err != nil || !reading.Known {
 		return unknownReadError(err, reading.Unknown, sessionID, "worker state unknown during restart recovery")
@@ -225,7 +222,16 @@ func recoverOwedWorkerWakes(ctx context.Context, loop *WaitSubscriptions, sessio
 	appendUnique(ob.PendingOverlayJobIDs)
 	appendUnique(ob.ActionableDependentJobIDs)
 	for _, jobID := range jobIDs {
-		owed, owedErr := loop.completionOwed(ctx, sessionID, jobID)
+		var env anchor.Envelope
+		var owed bool
+		var owedErr error
+		if observe := loop.loopDeps().ObserveCompletion; observe != nil {
+			observation, err := observe(ctx, sessionID, jobID)
+			owed, owedErr = observation.Owed, err
+			env.WorkerAttempt = observation.Attempt
+		} else {
+			owed, owedErr = loop.completionOwed(ctx, sessionID, jobID)
+		}
 		if owedErr != nil {
 			return owedErr
 		}
@@ -239,7 +245,7 @@ func recoverOwedWorkerWakes(ctx context.Context, loop *WaitSubscriptions, sessio
 			anchor.WorkerTaskFinished,
 			anchor.WorkerTaskFinished,
 			"",
-			anchor.Envelope{},
+			env,
 		)
 	}
 	return nil

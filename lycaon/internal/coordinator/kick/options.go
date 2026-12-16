@@ -29,6 +29,32 @@ type kickRenderTarget struct {
 	kind        renderTargetKind
 	hintCode    string
 	resolveHint HintResolverFunc
+	parts       PartLayout
+}
+
+// PartLayout is how a rendered kick divides into typed message parts. The
+// guidance catalog entry declares it.
+type PartLayout uint8
+
+const (
+	// PartsInstruction delivers the whole kick as a host instruction.
+	PartsInstruction PartLayout = iota
+	// PartsInstructionThenWorkerData renders a host instruction, the part
+	// boundary, then attributed worker result data.
+	PartsInstructionThenWorkerData
+)
+
+// ParsePartLayout reads a catalog entry's declared layout; empty is
+// PartsInstruction.
+func ParsePartLayout(name string) (PartLayout, error) {
+	switch strings.TrimSpace(name) {
+	case "":
+		return PartsInstruction, nil
+	case "instruction_then_worker_data":
+		return PartsInstructionThenWorkerData, nil
+	default:
+		return PartsInstruction, fmt.Errorf("unknown kick part layout %q", name)
+	}
 }
 
 // DeliveryObservation is shared by guidance and other deliveries of the same fact.
@@ -82,9 +108,10 @@ func WithHintTarget(code string, resolve HintResolverFunc) KickOption {
 
 // WithTemplateTarget binds a queued kick explicitly to template rendering so a
 // later stem lookup cannot substitute a different pack or workflow version.
-func WithTemplateTarget() KickOption {
+// parts is the catalog entry's declared layout.
+func WithTemplateTarget(parts PartLayout) KickOption {
 	return func(m *kickMeta) {
-		m.renderTarget = kickRenderTarget{kind: renderTargetTemplate}
+		m.renderTarget = kickRenderTarget{kind: renderTargetTemplate, parts: parts}
 	}
 }
 

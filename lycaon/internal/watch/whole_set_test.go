@@ -8,6 +8,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -57,7 +58,7 @@ func TestAllWorkersIdleWatchRespectsInterruptsAndUnknown(t *testing.T) {
 	currentSnap = WorkerWatchStateSnapshot{
 		HasWorkerCycle:           true,
 		AllWorkersIdle:           false,
-		WholeSetInterruptReason:  wholeSetInterruptDecision,
+		WholeSetInterruptReason:  workeroutcomes.WaitInterruptDecision,
 		WholeSetInterruptHandles: []string{"worker-ask"},
 	}
 	regDec, err := store.Register(ctx, RegisterRequest{
@@ -76,7 +77,7 @@ func TestAllWorkersIdleWatchRespectsInterruptsAndUnknown(t *testing.T) {
 	if selDec.Parked {
 		t.Fatal("expected immediate decision interrupt, not parked")
 	}
-	if len(selDec.Matches) != 1 || selDec.Matches[0].SourceKind != "worker_decision_needed" || selDec.Matches[0].Outcome != wholeSetInterruptDecision {
+	if len(selDec.Matches) != 1 || selDec.Matches[0].SourceKind != "worker_decision_needed" || selDec.Matches[0].Outcome != string(workeroutcomes.WaitInterruptDecision) {
 		t.Fatalf("unexpected decision matches: %+v", selDec.Matches)
 	}
 
@@ -84,7 +85,7 @@ func TestAllWorkersIdleWatchRespectsInterruptsAndUnknown(t *testing.T) {
 	currentSnap = WorkerWatchStateSnapshot{
 		HasWorkerCycle:           true,
 		AllWorkersIdle:           false,
-		WholeSetInterruptReason:  wholeSetInterruptPrerequisiteAction,
+		WholeSetInterruptReason:  workeroutcomes.WaitInterruptPrerequisiteAction,
 		WholeSetInterruptHandles: []string{"dependent-1"},
 	}
 	regPre, err := store.Register(ctx, RegisterRequest{
@@ -103,7 +104,7 @@ func TestAllWorkersIdleWatchRespectsInterruptsAndUnknown(t *testing.T) {
 	if selPre.Parked {
 		t.Fatal("expected immediate prerequisite interrupt, not parked")
 	}
-	if len(selPre.Matches) != 1 || selPre.Matches[0].SourceKind != wholeSetInterruptPrerequisiteAction || selPre.Matches[0].Outcome != wholeSetInterruptPrerequisiteAction {
+	if len(selPre.Matches) != 1 || selPre.Matches[0].SourceKind != string(workeroutcomes.WaitInterruptPrerequisiteAction) || selPre.Matches[0].Outcome != string(workeroutcomes.WaitInterruptPrerequisiteAction) {
 		t.Fatalf("unexpected prerequisite matches: %+v", selPre.Matches)
 	}
 
@@ -135,6 +136,21 @@ func TestAllWorkersIdleWatchRespectsInterruptsAndUnknown(t *testing.T) {
 	testutil.FailErr(t, "RecordWorkerEvent unknown", err)
 	if claimed {
 		t.Fatal("unknown event must never settle all_workers_idle watch")
+	}
+	// Neither may a reason the vocabulary does not declare, even beside an idle flag.
+	for _, reason := range []workeroutcomes.WaitInterruptReason{workeroutcomes.WaitInterruptUnknown, "undeclared_reason"} {
+		claimed, err = store.RecordWorkerEvent(ctx, owner.SessionID, WorkerWatchEvent{
+			Kind: "state", AllWorkersIdle: true, WholeSetInterruptReason: reason,
+		})
+		testutil.FailErr(t, "RecordWorkerEvent "+string(reason), err)
+		if claimed {
+			t.Fatalf("interrupt reason %q settled all_workers_idle", reason)
+		}
+		if _, _, matched := initialAllWorkersIdleMatch(owner.SessionID, WorkerWatchStateSnapshot{
+			HasWorkerCycle: true, AllWorkersIdle: true, WholeSetInterruptReason: reason,
+		}, 0); matched {
+			t.Fatalf("initial snapshot with interrupt reason %q matched", reason)
+		}
 	}
 
 	// True idle event settles the watch.
@@ -383,7 +399,7 @@ func TestAllWorkersIdleDelayedOldBusyAndInterruptNeverRearmCursor(t *testing.T) 
 		Kind:                     "state",
 		JobID:                    "job-old-ask",
 		AllWorkersIdle:           false,
-		WholeSetInterruptReason:  wholeSetInterruptDecision,
+		WholeSetInterruptReason:  workeroutcomes.WaitInterruptDecision,
 		WholeSetInterruptHandles: []string{"old-worker"},
 		ParentGeneration:         gen1,
 		HasParentGeneration:      true,

@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type br07JobState struct {
@@ -67,16 +66,17 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 		return !ok || st.owed(), nil
 	}
 
-	f.deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, excludingJobID string) (bool, error) {
+	f.deps.ParentWorkerReading = deliveringParentReading(func() []string {
 		mu.Lock()
 		defer mu.Unlock()
+		var owed []string
 		for jobID, running := range inFlight {
-			if running && jobID != excludingJobID {
-				return false, nil
+			if running {
+				owed = append(owed, jobID)
 			}
 		}
-		return true, nil
-	}
+		return owed
+	})
 	f.deps.WorkerName = func(_ context.Context, jobID string) string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -119,7 +119,7 @@ func TestBR07Rows29To43StaleCompletionReplay(t *testing.T) {
 	testutil.FailErr(t, "arm wait", err)
 	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "books",
 		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle},
-		nil, SleepMoverHost)
+		nil, SleepMoverHost, SleepHoldExplicitWait)
 	f.loop.Waits.MarkWaitCalled("session")
 	if f.loop.Waits.OnTurnComplete(t.Context(), "session", UserTurnFacts()) != UserTurnContinues {
 		t.Fatal("wait settled the visible turn")
@@ -285,7 +285,7 @@ func TestBR07Decision003SettledBetweenValidWakeAndKickStaging(t *testing.T) {
 	})
 	testutil.FailErr(t, "arm wait", err)
 	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "app",
-		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
 	// Queue kick for the completion and admit the wake while job-app is still owed.
 	bus.Emit(t.Context(), "session", anchor.WorkerTaskFinished, anchor.Envelope{Subject: "job-app"})
@@ -367,16 +367,17 @@ func newBR07PropertyHarness(t *testing.T, reg *anchor.Registry, cov *br07Propert
 		pendingWakesByJob: map[string]bool{},
 		cov:               cov,
 	}
-	h.f.deps.WorkerCycleIdle = func(_ context.Context, _ *api.Session, excludingJobID string) (bool, error) {
+	h.f.deps.ParentWorkerReading = deliveringParentReading(func() []string {
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		var owed []string
 		for _, id := range h.jobIDs {
-			if !h.byID[id].finished && id != excludingJobID {
-				return false, nil
+			if !h.byID[id].finished {
+				owed = append(owed, id)
 			}
 		}
-		return true, nil
-	}
+		return owed
+	})
 	h.f.deps.WorkerName = func(_ context.Context, jobID string) string {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -540,7 +541,7 @@ func runBR07InvariantI8Seed(t *testing.T, reg *anchor.Registry, seed uint64, cov
 				})
 				if armErr == nil {
 					h.f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "wait",
-						[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+						[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 					h.mu.Lock()
 					h.waitParked = true
 					h.mu.Unlock()
@@ -648,7 +649,7 @@ func TestBR07WakeAdmissionTransientReadFailureThenRecoveryWithOpenDecision(t *te
 	})
 	testutil.FailErr(t, "arm wait", err)
 	f.loop.Waits.EnterSleep(t.Context(), "session", deadline, "decision",
-		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost)
+		[]WaitTrigger{WaitTriggerTimer, WaitTriggerNextWorkerDone}, nil, SleepMoverHost, SleepHoldExplicitWait)
 
 	// 1. Transient decision-store read failure: wake is deferred/preserved and
 	// automatic retry is scheduled; wait is NOT settled on unavailable state.

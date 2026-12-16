@@ -159,11 +159,11 @@ func EffectiveLegStatus(env WorkerCompletionEnvelope) string {
 	return strings.ToLower(strings.TrimSpace(env.State))
 }
 
-// CompleteActionableJobIDs returns deduplicated worker job IDs whose completed,
+// CompleteActionableResults selects committed results whose completed,
 // decision-free structured envelopes appear after the latest user intent boundary.
-func CompleteActionableJobIDs(messages []api.Message) []string {
+func CompleteActionableResults(messages []api.Message) []api.WorkerResultRef {
 	since := api.UserIntentBoundary(messages)
-	var ids []string
+	var ids []api.WorkerResultRef
 	seen := map[string]struct{}{}
 	for i := since; i < len(messages); i++ {
 		msg := messages[i]
@@ -174,15 +174,15 @@ func CompleteActionableJobIDs(messages []api.Message) []string {
 		if !ok || EffectiveLegStatus(env) != LegStatusComplete {
 			continue
 		}
-		id := strings.TrimSpace(env.JobID)
-		if id == "" {
+		id := strings.TrimSpace(msg.WorkerSummary.ResultHandle)
+		if id == "" || strings.TrimSpace(env.JobID) == "" {
 			continue
 		}
 		if _, dup := seen[id]; dup {
 			continue
 		}
 		seen[id] = struct{}{}
-		ids = append(ids, id)
+		ids = append(ids, api.WorkerResultRef{JobID: env.JobID, ResultID: id})
 	}
 	return ids
 }
@@ -217,4 +217,22 @@ func defaultWorkerCompletionSummary(state, agentType string) string {
 func parsedEnvelopeState(raw string) string {
 	status, _ := api.ParseWorkerSummaryStatus(strings.TrimSpace(raw))
 	return string(status)
+}
+
+// CurrentWorkerNotices selects host data retained in this decision's request.
+func CurrentWorkerNotices(messages []api.Message) []string {
+	boundary := api.LastHistoricalKickBoundaryBy(len(messages), func(i int) api.Message { return messages[i] })
+	var ids []string
+	for _, msg := range messages[boundary+1:] {
+		if msg.Kind != api.MessageKindHostKick || msg.ID == "" {
+			continue
+		}
+		for _, part := range msg.ContentParts {
+			if part.Source == api.ContentSourceWorkerResultData && part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthorityNone && strings.TrimSpace(part.Content) != "" {
+				ids = append(ids, msg.ID)
+				break
+			}
+		}
+	}
+	return ids
 }

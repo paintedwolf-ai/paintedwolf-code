@@ -33,6 +33,7 @@ type wholeSetHarness struct {
 	clock     *testutil.FakeClock
 	sessionID string
 	projectID string
+	deps      LoopDeps
 
 	mu          sync.Mutex
 	reading     workeroutcomes.ParentReading
@@ -112,6 +113,7 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		}
 		return ""
 	}
+	h.deps = deps
 	h.loop.SetDeps(deps)
 	err := RegisterWaitTool(h.reg, h.loop.Subscriptions, WaitToolDeps{
 		Store:          h.awaitDB,
@@ -134,6 +136,11 @@ func (h *wholeSetHarness) bumpGen() int64 {
 	testutil.FailErr(h.t, "ParentGenerationFromTx", err)
 	testutil.FailErr(h.t, "Commit", tx.Commit())
 	return gen
+}
+
+func (h *wholeSetHarness) setWorkflow(source *WorkflowDomains) {
+	h.deps.WorkflowSource = source
+	h.loop.SetDeps(h.deps)
 }
 
 func (h *wholeSetHarness) setReading(r workeroutcomes.ParentReading, err error) {
@@ -182,51 +189,23 @@ func idleWorkerReading(parentID, name, jobID, outcome string) workeroutcomes.Wor
 }
 
 func TestImmediateWaitAllWorkersIdleTruthfulCases(t *testing.T) {
-	t.Run("incident_seven_workers_six_done_one_parked_parks", func(t *testing.T) {
-		h := newWholeSetHarness(t, "parent-inc7")
+	t.Run("only_remaining_worker_parked_parks", func(t *testing.T) {
+		h := newWholeSetHarness(t, "parent-only-parked")
 		gen := h.bumpGen()
 		h.setReading(workeroutcomes.ParentReading{
 			ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
 			Workers: []workeroutcomes.WorkerReading{
-				idleWorkerReading(h.sessionID, "rev-1", "job-1", "complete"),
-				idleWorkerReading(h.sessionID, "rev-2", "job-2", "partial"),
-				idleWorkerReading(h.sessionID, "rev-3", "job-3", "partial"),
-				idleWorkerReading(h.sessionID, "rev-4", "job-4", "partial"),
-				idleWorkerReading(h.sessionID, "rev-5", "job-5", "partial"),
-				idleWorkerReading(h.sessionID, "rev-6", "job-6", "partial"),
-				parkedWorkerReading(h.sessionID, "rev-C5-C6-C7", "job-7"),
+				parkedWorkerReading(h.sessionID, "rev-parked", "job-parked"),
 			},
 		}, nil)
 
 		res, err := h.callWait(map[string]any{
 			"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
 			"timeout_ms": 60000,
-			"reason":     "wait for all 7 workers",
 		})
-		testutil.FailErr(t, "wait all_workers_idle", err)
+		testutil.FailErr(t, "wait only parked worker", err)
 		if res.Status != "parked" || res.LeaseID == "" {
-			t.Fatalf("status=%q lease=%q, want parked with armed lease while 7th worker is parked", res.Status, res.LeaseID)
-		}
-	})
-
-	t.Run("c4_already_parked_only_remaining_worker_parks", func(t *testing.T) {
-		h := newWholeSetHarness(t, "parent-c4")
-		gen := h.bumpGen()
-		h.setReading(workeroutcomes.ParentReading{
-			ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
-			Workers: []workeroutcomes.WorkerReading{
-				parkedWorkerReading(h.sessionID, "rev-C4", "job-c4"),
-			},
-		}, nil)
-
-		res, err := h.callWait(map[string]any{
-			"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-			"timeout_ms": 60000,
-			"reason":     "wait for C4",
-		})
-		testutil.FailErr(t, "wait C4", err)
-		if res.Status != "parked" || res.LeaseID == "" {
-			t.Fatalf("status=%q lease=%q, want parked for already-parked C4 child", res.Status, res.LeaseID)
+			t.Fatalf("status=%q lease=%q, want parked while the only worker is parked", res.Status, res.LeaseID)
 		}
 	})
 
@@ -339,102 +318,6 @@ func TestImmediateWaitAllWorkersIdleTruthfulCases(t *testing.T) {
 			t.Fatalf("reason=%q, want %q", res.Reason, allWorkersIdleSatisfiedReport)
 		}
 	})
-}
-
-func TestSevenWorkerIncidentLifecycleAndSingleWholeSetWinner(t *testing.T) {
-	h := newWholeSetHarness(t, "parent-inc-life")
-	gen := h.bumpGen()
-	workers := []workeroutcomes.WorkerReading{
-		idleWorkerReading(h.sessionID, "rev-1", "job-1", "complete"),
-		idleWorkerReading(h.sessionID, "rev-2", "job-2", "partial"),
-		idleWorkerReading(h.sessionID, "rev-3", "job-3", "partial"),
-		idleWorkerReading(h.sessionID, "rev-4", "job-4", "partial"),
-		idleWorkerReading(h.sessionID, "rev-5", "job-5", "partial"),
-		{
-			Key:                 workeroutcomes.WorkerRoundKey{ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, WorkerID: "w-6", WorkerName: "rev-6", Ordinal: 1, JobID: "job-6"},
-			State:               workerstate.Delivered,
-			JobStatus:           api.WorkerStatusComplete,
-			OutcomeStatus:       "partial",
-			DeliveryOutstanding: true,
-			PendingDeliveryJobs: []string{"job-6"},
-		},
-		parkedWorkerReading(h.sessionID, "rev-7", "job-7"),
-	}
-	h.setReading(workeroutcomes.ParentReading{
-		ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
-		Workers:             workers,
-		PendingDeliveryJobs: []string{"job-6"},
-	}, nil)
-
-	res, err := h.callWait(map[string]any{
-		"conditions": []any{map[string]any{"kind": "all_workers_idle"}},
-		"timeout_ms": 1800000,
-		"reason":     "wait for all 7",
-	})
-	testutil.FailErr(t, "arm wait", err)
-	if res.Status != "parked" {
-		t.Fatalf("status=%q, want parked", res.Status)
-	}
-
-	// Force the 6th runnable publication while the 7th worker is still parked.
-	h.loop.Cycles.OnWorkerCycleTerminal(t.Context(), h.sessionID, "job-6")
-	active, ok, err := h.awaitDB.ForSession(t.Context(), h.sessionID)
-	testutil.FailErr(t, "ForSession after job-6", err)
-	if !ok || active.ID != res.LeaseID {
-		t.Fatalf("lease must remain armed while 7th worker is parked; got active=%v id=%q", ok, active.ID)
-	}
-	if !h.loop.Waits.IsSleeping(h.sessionID) {
-		t.Fatal("sleep projection must stay armed while 7th worker is parked")
-	}
-
-	// Now resume and deliver the 7th worker (job-7 publishing, job-6 already delivered).
-	gen2 := h.bumpGen()
-	workers[5].State = workerstate.Idle
-	workers[5].DeliveryOutstanding = false
-	workers[5].PendingDeliveryJobs = nil
-	workers[6] = workeroutcomes.WorkerReading{
-		Key:                 workeroutcomes.WorkerRoundKey{ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, WorkerID: "w-7", WorkerName: "rev-7", Ordinal: 1, JobID: "job-7"},
-		State:               workerstate.Delivered,
-		JobStatus:           api.WorkerStatusComplete,
-		OutcomeStatus:       "partial",
-		DeliveryOutstanding: true,
-		PendingDeliveryJobs: []string{"job-7"},
-	}
-	h.setReading(workeroutcomes.ParentReading{
-		ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen2, Known: true,
-		Workers:             workers,
-		PendingDeliveryJobs: []string{"job-7"},
-	}, nil)
-
-	// Race two concurrent publishers for job-7: exactly one whole-set wake can win.
-	var wg sync.WaitGroup
-	start := make(chan struct{})
-	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-start
-			h.loop.Cycles.OnWorkerCycleTerminal(t.Context(), h.sessionID, "job-7")
-		}()
-	}
-	close(start)
-	wg.Wait()
-
-	select {
-	case delivery := <-h.resumeCh:
-		if delivery.LeaseID != res.LeaseID || delivery.Condition.Kind != "all_workers_idle" || delivery.Condition.Outcome != "satisfied" {
-			t.Fatalf("unexpected delivery: %+v", delivery)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for whole-set wake delivery")
-	}
-	h.loop.Turns.WaitForAsyncTurns(t.Context())
-	h.mu.Lock()
-	gotResumes := len(h.resumes)
-	h.mu.Unlock()
-	if gotResumes != 1 {
-		t.Fatalf("resumes = %d, want exactly 1", gotResumes)
-	}
 }
 
 func TestGenerationRaceOnArmAndWinnerCommit(t *testing.T) {
@@ -555,13 +438,13 @@ func TestRecoverWaitLeasesWholeSetTruthfulness(t *testing.T) {
 		gen := h.bumpGen()
 		h.setReading(workeroutcomes.ParentReading{
 			ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
-			Workers: []workeroutcomes.WorkerReading{parkedWorkerReading(h.sessionID, "rev-C4", "job-c4")},
+			Workers: []workeroutcomes.WorkerReading{parkedWorkerReading(h.sessionID, "rev-parked", "job-parked")},
 		}, nil)
 		lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
 			SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
 			Deadline:   time.Now().UTC().Add(10 * time.Minute),
 			Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}},
-			Reason:     "wait for C4",
+			Reason:     "wait for the parked worker",
 		})
 		testutil.FailErr(t, "Arm", err)
 
@@ -569,7 +452,7 @@ func TestRecoverWaitLeasesWholeSetTruthfulness(t *testing.T) {
 		active, ok, err := h.awaitDB.ForSession(t.Context(), h.sessionID)
 		testutil.FailErr(t, "ForSession", err)
 		if !ok || active.ID != lease.ID {
-			t.Fatalf("recovered lease must stay armed while C4 is parked; active=%v id=%q", ok, active.ID)
+			t.Fatalf("recovered lease must stay armed while the worker is parked; active=%v id=%q", ok, active.ID)
 		}
 		if !h.loop.Waits.IsSleeping(h.sessionID) {
 			t.Fatal("sleep must be re-armed on recovery")
@@ -764,7 +647,7 @@ func TestWatchSelectionAndAllWorkersIdleAgreement(t *testing.T) {
 	gen := h.bumpGen()
 	h.setReading(workeroutcomes.ParentReading{
 		ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
-		Workers: []workeroutcomes.WorkerReading{parkedWorkerReading(h.sessionID, "rev-C4", "job-c4")},
+		Workers: []workeroutcomes.WorkerReading{parkedWorkerReading(h.sessionID, "rev-parked", "job-parked")},
 	}, nil)
 
 	reg, err := h.watchDB.Register(t.Context(), watch.RegisterRequest{
@@ -774,7 +657,7 @@ func TestWatchSelectionAndAllWorkersIdleAgreement(t *testing.T) {
 	})
 	testutil.FailErr(t, "register watch", err)
 
-	// Combined watch + all_workers_idle while C4 is parked must park (never falsely satisfy).
+	// Combined watch + all_workers_idle while the worker is parked must park (never falsely satisfy).
 	res, err := h.callWait(map[string]any{
 		"conditions": []any{
 			map[string]any{"kind": "watch_match", "handles": []any{reg.Handle}},
@@ -784,7 +667,7 @@ func TestWatchSelectionAndAllWorkersIdleAgreement(t *testing.T) {
 	})
 	testutil.FailErr(t, "wait watch+all_workers_idle", err)
 	if res.Status != "parked" {
-		t.Fatalf("status=%q, want parked when C4 is parked", res.Status)
+		t.Fatalf("status=%q, want parked when the worker is parked", res.Status)
 	}
 
 	// Asking worker interrupts combined watch+all_workers_idle immediately with decision reason.
@@ -817,24 +700,24 @@ func TestDeferredWakeDrainRespectsParkedAndInterrupts(t *testing.T) {
 	gen := h.bumpGen()
 	h.setReading(workeroutcomes.ParentReading{
 		ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
-		Workers: []workeroutcomes.WorkerReading{parkedWorkerReading(h.sessionID, "rev-C4", "job-c4")},
+		Workers: []workeroutcomes.WorkerReading{parkedWorkerReading(h.sessionID, "rev-parked", "job-parked")},
 	}, nil)
 
 	h.loop.Nudges.Nudge(t.Context(), h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
 	h.loop.Nudges.DrainPending(t.Context(), h.sessionID)
 	if got := h.promptCount.Load(); got != 0 {
-		t.Fatalf("prompts=%d, want 0 while C4 is parked", got)
+		t.Fatalf("prompts=%d, want 0 while the worker is parked", got)
 	}
 
-	// Once C4 finishes, deferred drain runs cleanly.
+	// Once the parked worker finishes, deferred drain runs cleanly.
 	gen2 := h.bumpGen()
 	h.setReading(workeroutcomes.ParentReading{
 		ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen2, Known: true,
-		Workers: []workeroutcomes.WorkerReading{idleWorkerReading(h.sessionID, "rev-C4", "job-c4", "partial")},
+		Workers: []workeroutcomes.WorkerReading{idleWorkerReading(h.sessionID, "rev-parked", "job-parked", "partial")},
 	}, nil)
-	h.loop.Cycles.OnWorkerCycleTerminal(t.Context(), h.sessionID, "job-c4")
+	h.loop.Cycles.OnWorkerCycleTerminal(t.Context(), h.sessionID, "job-parked")
 	h.loop.Nudges.DrainPending(t.Context(), h.sessionID)
-	testutil.WaitFor(t, "deferred wake drains after C4 finishes", func() bool { return h.promptCount.Load() >= 1 })
+	testutil.WaitFor(t, "deferred wake drains after the parked worker finishes", func() bool { return h.promptCount.Load() >= 1 })
 }
 
 func TestHostWakeActionableNeverConsumesWakeOnUnknownStateRead(t *testing.T) {

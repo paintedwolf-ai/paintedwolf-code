@@ -6,7 +6,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,8 +38,37 @@ func loopDepsForTest() LoopDeps {
 	return LoopDeps{
 		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
 		Limits:               func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
-		WorkerCycleIdle:      func(context.Context, *api.Session, string) (bool, error) { return true, nil },
+		ParentWorkerReading:  idleParentReading,
 		QueueInform:          func(context.Context, string, anchor.ID, anchor.Envelope) {},
+	}
+}
+
+func idleParentReading(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+	return workeroutcomes.ParentReading{Known: true}, nil
+}
+
+// busyParentReading reports a sibling round still running.
+func busyParentReading(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+	return workeroutcomes.ParentReading{Known: true, Workers: []workeroutcomes.WorkerReading{{
+		Key:   workeroutcomes.WorkerRoundKey{WorkerID: "w-busy", WorkerName: "busy", JobID: "job-busy"},
+		State: workerstate.Working,
+	}}}, nil
+}
+
+// deliveringParentReading reports jobs whose outcomes still owe delivery; a
+// completing job never blocks its own whole-set check.
+func deliveringParentReading(jobs func() []string) ParentWorkerReading {
+	return func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+		return workeroutcomes.ParentReading{Known: true, PendingDeliveryJobs: jobs()}, nil
+	}
+}
+
+func failingParentReading(err func() error) ParentWorkerReading {
+	return func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+		if e := err(); e != nil {
+			return workeroutcomes.ParentReading{}, e
+		}
+		return workeroutcomes.ParentReading{Known: true}, nil
 	}
 }
 
@@ -84,7 +115,7 @@ func loopDepsSnapshotForTest(l *LoopEngine) LoopDeps {
 	deps.ProcessState = l.Subscriptions.loopDeps().ProcessState
 	deps.ProcessSubject = l.Subscriptions.loopDeps().ProcessSubject
 	deps.ScanCycleOpen = l.Subscriptions.loopDeps().ScanCycleOpen
-	deps.WorkerCycleIdle = l.Subscriptions.loopDeps().WorkerCycleIdle
+	deps.ParentWorkerReading = l.Cycles.loopDeps().ParentWorkerReading
 	deps.RunWaitResume = l.Deliveries.loopDeps().RunWaitResume
 	deps.DropPendingKicksBeforeBatchSeq = l.Policy.loopDeps().DropPendingKicksBeforeBatchSeq
 	deps.DropPendingKicksForBatchSeq = l.Policy.loopDeps().DropPendingKicksForBatchSeq

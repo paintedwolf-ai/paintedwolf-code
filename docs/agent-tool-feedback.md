@@ -25,7 +25,7 @@ Lifecycle anchors decide when feedback is emitted. One anchor catalog drives imm
 | Informational anchor | a lifecycle event should orient without rejecting | catalog block or static hint in the right prompt surface |
 | Completion banner | asynchronous host work changed state | typed completion item, plus a next-turn signal when it changes what the agent can do |
 
-An inform binding may name a `hint_code` so its static message comes from the pack's `kind: hint` document; `render` stays the delivery identity for queueing and deduplication.
+An inform binding may name a `hint_code` so its static message comes from the pack's `kind: hint` document; `render` stays the delivery identity for queueing and deduplication. A binding whose template carries worker results declares `parts: instruction_then_worker_data`, so that data reaches the model without system authority; a render missing the part boundary is an error.
 
 Post-turn nudges carry decisions that could not reject an already finished generation. Tool post-invoke warnings stay on the tool result; everything else enters an acknowledged policy queue, separate from lifecycle kicks, that the model loop drains on every iteration, so feedback raised during a tool call reaches the next request without waiting for a user turn. Persistence precedes acknowledgement, every occurrence is kept, and repetition policy belongs to OAR conditions and counters, not the queue. Lifecycle teaching (phase state, progress, roster, closeout) is not a nudge; it belongs to the informational anchor and the current turn frame.
 

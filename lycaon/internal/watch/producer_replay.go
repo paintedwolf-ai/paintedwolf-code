@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 )
 
 // Registration already committed. A failed second read cannot revoke that
@@ -108,7 +109,7 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 		Kind:                     "state",
 		AllWorkersIdle:           snap.HasWorkerCycle && snap.AllWorkersIdle,
 		OverlayPromotePending:    snap.OverlayPromotePending,
-		WholeSetUnknown:          strings.TrimSpace(snap.WholeSetInterruptReason) == wholeSetInterruptUnknown,
+		WholeSetUnknown:          snap.WholeSetInterruptReason == workeroutcomes.WaitInterruptUnknown,
 		WholeSetInterruptReason:  snap.WholeSetInterruptReason,
 		WholeSetInterruptHandles: snap.WholeSetInterruptHandles,
 		ParentGeneration:         snap.ParentGeneration,

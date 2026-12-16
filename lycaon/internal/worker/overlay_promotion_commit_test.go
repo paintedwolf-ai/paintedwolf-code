@@ -39,8 +39,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// tb04RejectFormatter constructs the stock static reject formatter for TB04 tests.
-func tb04RejectFormatter(t *testing.T) *guidance.StaticRejectFormatter {
+// overlayRejectFormatter constructs the stock static reject formatter for these tests.
+func overlayRejectFormatter(t *testing.T) *guidance.StaticRejectFormatter {
 	t.Helper()
 	cfg, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "LoadHintConfigStock", err)
@@ -48,9 +48,9 @@ func tb04RejectFormatter(t *testing.T) *guidance.StaticRejectFormatter {
 	return guidance.NewStaticRejectFormatter(cfg)
 }
 
-// tb04HashTree independently hashes every regular file under root (excluding .lycaon/.git metadata)
+// overlayHashTree independently hashes every regular file under root (excluding .lycaon/.git metadata)
 // so tests verify primary-tree atomicity without relying on product code.
-func tb04HashTree(t *testing.T, root string) string {
+func overlayHashTree(t *testing.T, root string) string {
 	t.Helper()
 	var entries []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
@@ -76,14 +76,14 @@ func tb04HashTree(t *testing.T, root string) string {
 		entries = append(entries, filepath.ToSlash(rel)+"="+hex.EncodeToString(sum[:]))
 		return nil
 	})
-	testutil.FailErr(t, "tb04HashTree", err)
+	testutil.FailErr(t, "overlayHashTree", err)
 	sort.Strings(entries)
 	h := sha256.Sum256([]byte(strings.Join(entries, "\n")))
 	return hex.EncodeToString(h[:])
 }
 
-// tb04WriteFiles writes a map of relative path -> bytes under root.
-func tb04WriteFiles(t *testing.T, root string, files map[string][]byte) {
+// overlayWriteFiles writes a map of relative path -> bytes under root.
+func overlayWriteFiles(t *testing.T, root string, files map[string][]byte) {
 	t.Helper()
 	for rel, body := range files {
 		abs := filepath.Join(root, filepath.FromSlash(rel))
@@ -92,8 +92,8 @@ func tb04WriteFiles(t *testing.T, root string, files map[string][]byte) {
 	}
 }
 
-// tb04CopyDirFiles copies all non-hidden regular files from src to dst.
-func tb04CopyDirFiles(t *testing.T, src, dst string) {
+// overlayCopyDirFiles copies all non-hidden regular files from src to dst.
+func overlayCopyDirFiles(t *testing.T, src, dst string) {
 	t.Helper()
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(dst, 0o755))
 	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, walkErr error) error {
@@ -128,12 +128,12 @@ func tb04CopyDirFiles(t *testing.T, src, dst string) {
 		}
 		return os.Chtimes(target, info.ModTime(), info.ModTime())
 	})
-	testutil.FailErr(t, "tb04CopyDirFiles", err)
+	testutil.FailErr(t, "overlayCopyDirFiles", err)
 }
 
-// tb04SQLFixture wires a real SQLite DB, SQLServices (SQLQueue + PromotionStore),
+// overlaySQLFixture wires a real SQLite DB, SQLServices (SQLQueue + PromotionStore),
 // and MergeService against a temporary primary workspace.
-type tb04SQLFixture struct {
+type overlaySQLFixture struct {
 	dbPath  string
 	sqlDB   *db.Store
 	dataDir string
@@ -143,14 +143,14 @@ type tb04SQLFixture struct {
 	merge   *MergeService
 }
 
-func tb04NewSQLFixture(t *testing.T, initialFiles map[string][]byte) *tb04SQLFixture {
+func overlayNewSQLFixture(t *testing.T, initialFiles map[string][]byte) *overlaySQLFixture {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "store.db")
 	dataDir := testbaseline.DataDir(t, sqlDB)
 	dbPath := filepath.Join(dataDir, "store.db")
 	primary := t.TempDir()
-	tb04WriteFiles(t, primary, initialFiles)
-	parent := "tb04-parent"
+	overlayWriteFiles(t, primary, initialFiles)
+	parent := "overlay-parent"
 	testdbseed.InsertSessionWithRoot(t, sqlDB, parent, testdbseed.DefaultProjectID, primary)
 
 	svcs := NewSQLServices(sqlDB, 8)
@@ -161,10 +161,10 @@ func tb04NewSQLFixture(t *testing.T, initialFiles map[string][]byte) *tb04SQLFix
 		Queue:    svcs.Queue,
 		Branches: svcs.Queue.Branches,
 		Store:    svcs.Promotions,
-		Reject:   tb04RejectFormatter(t),
+		Reject:   overlayRejectFormatter(t),
 		DataDir:  dataDir,
 	}
-	return &tb04SQLFixture{
+	return &overlaySQLFixture{
 		dbPath:  dbPath,
 		sqlDB:   sqlDB,
 		dataDir: dataDir,
@@ -175,9 +175,9 @@ func tb04NewSQLFixture(t *testing.T, initialFiles map[string][]byte) *tb04SQLFix
 	}
 }
 
-// tb04Reopen closes the current SQLite handle and opens a fresh one on the same DB file
+// overlayReopen closes the current SQLite handle and opens a fresh one on the same DB file
 // to simulate a full process restart with fresh SQLServices and MergeService.
-func (f *tb04SQLFixture) reopen(t *testing.T) {
+func (f *overlaySQLFixture) reopen(t *testing.T) {
 	t.Helper()
 	testutil.FailErr(t, "close db before restart", f.sqlDB.Close())
 	f.sqlDB = testdbfixture.OpenPath(t, f.dbPath)
@@ -189,15 +189,15 @@ func (f *tb04SQLFixture) reopen(t *testing.T) {
 		Queue:    f.svcs.Queue,
 		Branches: f.svcs.Queue.Branches,
 		Store:    f.svcs.Promotions,
-		Reject:   tb04RejectFormatter(t),
+		Reject:   overlayRejectFormatter(t),
 		DataDir:  f.dataDir,
 	}
 }
 
-// tb04SeedPendingWorker enqueues a write worker, captures a durable baseline of primary,
+// overlaySeedPendingWorker enqueues a write worker, captures a durable baseline of primary,
 // materializes a branch copy under dataDir/worker-branches/<jobID>, applies branchEdits/deletes,
 // and marks the job complete+pending so it is ready for MergeService.PromoteOverlay.
-func (f *tb04SQLFixture) seedPendingWorker(
+func (f *overlaySQLFixture) seedPendingWorker(
 	t *testing.T,
 	jobID string,
 	scopePaths []string,
@@ -219,15 +219,15 @@ func (f *tb04SQLFixture) seedPendingWorker(
 		WorkspacePath:   f.primary,
 		WorkspaceRootID: rootID,
 		AgentType:       "implementer",
-		Prompt:          "tb04 work " + jobID,
-		Brief:           "tb04 brief " + jobID,
+		Prompt:          "work " + jobID,
+		Brief:           "brief " + jobID,
 		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: scopePaths},
 	})
 	testutil.FailErr(t, "enqueue "+jobID, err)
 
 	claimed, err := f.svcs.Queue.ClaimNext(ctx, ClaimRequest{
 		ProjectID:       testdbseed.DefaultProjectID,
-		ClaimedBy:       "tb04-poller",
+		ClaimedBy:       "overlay-poller",
 		ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(t, "claim "+jobID, err)
@@ -236,7 +236,7 @@ func (f *tb04SQLFixture) seedPendingWorker(
 	}
 
 	branch := filepath.Join(f.dataDir, "worker-branches", jobID)
-	tb04CopyDirFiles(t, f.primary, branch)
+	overlayCopyDirFiles(t, f.primary, branch)
 	baselinePath := testbaseline.Durable(t, rootID, f.sqlDB, jobID, f.primary)
 	testbaseline.RecordBranch(t, rootID, f.primary, branch)
 
@@ -246,7 +246,7 @@ func (f *tb04SQLFixture) seedPendingWorker(
 		t.Fatalf("SetWorkerWorkspace(%s) returned false", jobID)
 	}
 
-	tb04WriteFiles(t, branch, branchEdits)
+	overlayWriteFiles(t, branch, branchEdits)
 	for _, rel := range branchDeletes {
 		testutil.FailErr(t, "delete "+rel, os.Remove(filepath.Join(branch, filepath.FromSlash(rel))))
 	}
@@ -265,7 +265,7 @@ func (f *tb04SQLFixture) seedPendingWorker(
 	return branch, baselinePath
 }
 
-func tb04RequireRejectCode(t *testing.T, err error, wantCode string) *toolrejection.ToolReject {
+func overlayRequireRejectCode(t *testing.T, err error, wantCode string) *toolrejection.ToolReject {
 	t.Helper()
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) {
@@ -277,7 +277,7 @@ func tb04RequireRejectCode(t *testing.T, err error, wantCode string) *toolreject
 	return reject
 }
 
-func tb04CountWorkerResults(t *testing.T, sqlDB *db.Store, jobID string) int {
+func overlayCountWorkerResults(t *testing.T, sqlDB *db.Store, jobID string) int {
 	t.Helper()
 	var n int
 	testutil.FailErr(t, "count worker_results", sqlDB.QueryRowContext(
@@ -286,7 +286,7 @@ func tb04CountWorkerResults(t *testing.T, sqlDB *db.Store, jobID string) int {
 	return n
 }
 
-func tb04SingleResultID(t *testing.T, sqlDB *db.Store, jobID string) string {
+func overlaySingleResultID(t *testing.T, sqlDB *db.Store, jobID string) string {
 	t.Helper()
 	var id string
 	testutil.FailErr(t, "select worker_results.id", sqlDB.QueryRowContext(
@@ -296,20 +296,20 @@ func tb04SingleResultID(t *testing.T, sqlDB *db.Store, jobID string) string {
 }
 
 // =============================================================================
-// W04 · Promotion conflicts and atomicity (4 in-process slots)
+// Promotion conflicts and atomicity (4 in-process slots)
 // =============================================================================
 
-// Slot W04.1: Atomic promotion commit — complete changeset lands or none does;
+// Atomic promotion commit — complete changeset lands or none does;
 // durable commit failure rolls back every file effect and releases the apply lease.
-func TestWEATB04_W04_AtomicPromotionCommitAndLeaseBoundary(t *testing.T) {
+func TestAtomicPromotionCommitAndLeaseBoundary(t *testing.T) {
 	ctx := t.Context()
-	f := tb04NewSQLFixture(t, map[string][]byte{
+	f := overlayNewSQLFixture(t, map[string][]byte{
 		"edit.go":   []byte("package p\nvar v = 1\n"),
 		"delete.go": []byte("package p\nvar gone = true\n"),
 		"keep.go":   []byte("package p\nvar keep = 1\n"),
 	})
 	f.seedPendingWorker(
-		t, "tb04-w04-atomic",
+		t, "overlay-atomic",
 		[]string{"edit.go", "create.go", "delete.go"},
 		map[string][]byte{
 			"edit.go":   []byte("package p\nvar v = 2\n"),
@@ -318,20 +318,20 @@ func TestWEATB04_W04_AtomicPromotionCommitAndLeaseBoundary(t *testing.T) {
 		[]string{"delete.go"},
 	)
 
-	beforeHash := tb04HashTree(t, f.primary)
+	beforeHash := overlayHashTree(t, f.primary)
 
 	// Inject durable commit fault inside SQLite so CommitPromotion aborts AFTER filesystem effects apply.
 	_, err := f.sqlDB.ExecContext(ctx, `
-		CREATE TRIGGER tb04_abort_merge_commit
+		CREATE TRIGGER overlay_abort_merge_commit
 		BEFORE UPDATE OF merge_status ON worker_jobs
 		WHEN NEW.merge_status = 'merged'
 		BEGIN
-			SELECT RAISE(ABORT, 'tb04 injected durable commit failure');
+			SELECT RAISE(ABORT, 'injected durable commit failure');
 		END`)
 	testutil.FailErr(t, "create abort trigger", err)
 
-	out, err := f.merge.PromoteOverlay(ctx, f.parent, "tb04-w04-atomic", api.PromoteOverlayInput{})
-	if err == nil || !strings.Contains(err.Error(), "tb04 injected durable commit failure") {
+	out, err := f.merge.PromoteOverlay(ctx, f.parent, "overlay-atomic", api.PromoteOverlayInput{})
+	if err == nil || !strings.Contains(err.Error(), "injected durable commit failure") {
 		t.Fatalf("PromoteOverlay with commit fault = (%+v, %v), want injected error", out, err)
 	}
 	if out.Status == api.WorkerMergeStatusMerged {
@@ -339,60 +339,60 @@ func TestWEATB04_W04_AtomicPromotionCommitAndLeaseBoundary(t *testing.T) {
 	}
 
 	// Primary tree must be byte-for-byte identical to pre-promotion state (zero partial landing).
-	if gotHash := tb04HashTree(t, f.primary); gotHash != beforeHash {
+	if gotHash := overlayHashTree(t, f.primary); gotHash != beforeHash {
 		t.Fatalf("primary tree hash after rolled-back commit = %s, want %s", gotHash, beforeHash)
 	}
 	// Lease must be released and job returned to pending.
-	task, ok := f.svcs.Queue.Get("tb04-w04-atomic")
+	task, ok := f.svcs.Queue.Get("overlay-atomic")
 	if !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("task after rolled-back commit = %+v, want pending", task)
 	}
 	var claimToken sql.NullString
 	testutil.FailErr(t, "read merge_claim_token", f.sqlDB.QueryRowContext(
-		ctx, `SELECT merge_claim_token FROM worker_jobs WHERE id = ?`, "tb04-w04-atomic",
+		ctx, `SELECT merge_claim_token FROM worker_jobs WHERE id = ?`, "overlay-atomic",
 	).Scan(&claimToken))
 	if claimToken.Valid && claimToken.String != "" {
 		t.Fatalf("merge_claim_token still held after rollback: %q", claimToken.String)
 	}
 
 	// Remove fault and promote cleanly: entire changeset lands atomically.
-	_, err = f.sqlDB.ExecContext(ctx, `DROP TRIGGER tb04_abort_merge_commit`)
+	_, err = f.sqlDB.ExecContext(ctx, `DROP TRIGGER overlay_abort_merge_commit`)
 	testutil.FailErr(t, "drop abort trigger", err)
 
-	out, err = f.merge.PromoteOverlay(ctx, f.parent, "tb04-w04-atomic", api.PromoteOverlayInput{})
+	out, err = f.merge.PromoteOverlay(ctx, f.parent, "overlay-atomic", api.PromoteOverlayInput{})
 	testutil.FailErr(t, "clean PromoteOverlay", err)
 	if out.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("clean promotion status = %q, want merged", out.Status)
 	}
 
 	expectedTree := t.TempDir()
-	tb04WriteFiles(t, expectedTree, map[string][]byte{
+	overlayWriteFiles(t, expectedTree, map[string][]byte{
 		"edit.go":   []byte("package p\nvar v = 2\n"),
 		"create.go": []byte("package p\nvar created = 1\n"),
 		"keep.go":   []byte("package p\nvar keep = 1\n"),
 	})
-	if got, want := tb04HashTree(t, f.primary), tb04HashTree(t, expectedTree); got != want {
+	if got, want := overlayHashTree(t, f.primary), overlayHashTree(t, expectedTree); got != want {
 		t.Fatalf("primary tree hash after clean commit = %s, want %s", got, want)
 	}
 
 	// Second promotion on already-merged job must be rejected with OVERLAY_PROMOTE_NOT_PENDING.
-	_, err = f.merge.PromoteOverlay(ctx, f.parent, "tb04-w04-atomic", api.PromoteOverlayInput{})
-	tb04RequireRejectCode(t, err, OverlayPromoteNotPendingCode)
+	_, err = f.merge.PromoteOverlay(ctx, f.parent, "overlay-atomic", api.PromoteOverlayInput{})
+	overlayRequireRejectCode(t, err, OverlayPromoteNotPendingCode)
 }
 
-// Slot W04.2: Concurrent promotion conflict — two overlapping workers race behind a barrier;
+// Concurrent promotion conflict — two overlapping workers race behind a barrier;
 // winner lands cleanly, loser fails with OVERLAY_PROMOTE_CONFLICT (worker bytes never silently win,
 // clean files of loser do not partially land), invalid resolution returns OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED,
 // and explicit resolution lands the second worker cleanly. Also verified in both orders.
-func TestWEATB04_W04_ConcurrentPromotionConflictNeverSilentlyWins(t *testing.T) {
+func TestConcurrentPromotionConflictNeverSilentlyWins(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("concurrent_barrier_race", func(t *testing.T) {
-		f := tb04NewSQLFixture(t, map[string][]byte{
+		f := overlayNewSQLFixture(t, map[string][]byte{
 			"shared.go": []byte("package p\nfunc Value() int { return 0 }\n"),
 		})
 		f.seedPendingWorker(
-			t, "tb04-race-a",
+			t, "overlay-race-a",
 			[]string{"shared.go", "only_a.go"},
 			map[string][]byte{
 				"shared.go": []byte("package p\nfunc Value() int { return 1 }\n"),
@@ -401,7 +401,7 @@ func TestWEATB04_W04_ConcurrentPromotionConflictNeverSilentlyWins(t *testing.T) 
 			nil,
 		)
 		f.seedPendingWorker(
-			t, "tb04-race-b",
+			t, "overlay-race-b",
 			[]string{"shared.go", "only_b.go"},
 			map[string][]byte{
 				"shared.go": []byte("package p\nfunc Value() int { return 2 }\n"),
@@ -417,7 +417,7 @@ func TestWEATB04_W04_ConcurrentPromotionConflictNeverSilentlyWins(t *testing.T) 
 			err   error
 		}
 		results := make(chan outcome, 2)
-		for _, id := range []string{"tb04-race-a", "tb04-race-b"} {
+		for _, id := range []string{"overlay-race-a", "overlay-race-b"} {
 			go func(jobID string) {
 				<-start
 				res, err := f.merge.PromoteOverlay(ctx, f.parent, jobID, api.PromoteOverlayInput{})
@@ -441,12 +441,12 @@ func TestWEATB04_W04_ConcurrentPromotionConflictNeverSilentlyWins(t *testing.T) 
 		if winner.res.Status != api.WorkerMergeStatusMerged {
 			t.Fatalf("winner %s status = %q, want merged", winner.jobID, winner.res.Status)
 		}
-		tb04RequireRejectCode(t, loser.err, OverlayPromoteConflictCode)
+		overlayRequireRejectCode(t, loser.err, OverlayPromoteConflictCode)
 
 		// Winner's bytes must be intact; loser's clean file must NOT have landed partially.
 		wantShared := "package p\nfunc Value() int { return 1 }\n"
 		loserOnlyFile := "only_b.go"
-		if winner.jobID == "tb04-race-b" {
+		if winner.jobID == "overlay-race-b" {
 			wantShared = "package p\nfunc Value() int { return 2 }\n"
 			loserOnlyFile = "only_a.go"
 		}
@@ -458,7 +458,7 @@ func TestWEATB04_W04_ConcurrentPromotionConflictNeverSilentlyWins(t *testing.T) 
 		if _, err := os.Stat(filepath.Join(f.primary, loserOnlyFile)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("loser's clean file %s leaked onto primary tree: %v", loserOnlyFile, err)
 		}
-		beforeInvalidHash := tb04HashTree(t, f.primary)
+		beforeInvalidHash := overlayHashTree(t, f.primary)
 
 		// Invalid hunk resolution on loser must fail with OVERLAY_PROMOTE_RESOLUTIONS_REQUIRED
 		// and leave primary untouched.
@@ -472,8 +472,8 @@ func TestWEATB04_W04_ConcurrentPromotionConflictNeverSilentlyWins(t *testing.T) 
 				}},
 			}},
 		})
-		tb04RequireRejectCode(t, err, OverlayPromoteResolutionsRequiredCode)
-		if gotHash := tb04HashTree(t, f.primary); gotHash != beforeInvalidHash {
+		overlayRequireRejectCode(t, err, OverlayPromoteResolutionsRequiredCode)
+		if gotHash := overlayHashTree(t, f.primary); gotHash != beforeInvalidHash {
 			t.Fatalf("invalid resolution modified primary tree: %s != %s", gotHash, beforeInvalidHash)
 		}
 
@@ -501,37 +501,37 @@ func TestWEATB04_W04_ConcurrentPromotionConflictNeverSilentlyWins(t *testing.T) 
 	// Verify both explicit promotion orders (A->B and B->A) enforce conflict without silent overwrite.
 	for _, order := range [][]string{{"a", "b"}, {"b", "a"}} {
 		t.Run("order_"+order[0]+"_then_"+order[1], func(t *testing.T) {
-			f := tb04NewSQLFixture(t, map[string][]byte{
+			f := overlayNewSQLFixture(t, map[string][]byte{
 				"shared.go": []byte("package p\nconst Who = \"base\"\n"),
 			})
-			f.seedPendingWorker(t, "tb04-ord-a", []string{"shared.go"}, map[string][]byte{
+			f.seedPendingWorker(t, "overlay-ord-a", []string{"shared.go"}, map[string][]byte{
 				"shared.go": []byte("package p\nconst Who = \"a\"\n"),
 			}, nil)
-			f.seedPendingWorker(t, "tb04-ord-b", []string{"shared.go"}, map[string][]byte{
+			f.seedPendingWorker(t, "overlay-ord-b", []string{"shared.go"}, map[string][]byte{
 				"shared.go": []byte("package p\nconst Who = \"b\"\n"),
 			}, nil)
 
-			firstID := "tb04-ord-" + order[0]
-			secondID := "tb04-ord-" + order[1]
+			firstID := "overlay-ord-" + order[0]
+			secondID := "overlay-ord-" + order[1]
 			out, err := f.merge.PromoteOverlay(ctx, f.parent, firstID, api.PromoteOverlayInput{})
 			testutil.FailErr(t, "promote first "+firstID, err)
 			if out.Status != api.WorkerMergeStatusMerged {
 				t.Fatalf("first status = %q", out.Status)
 			}
-			afterFirstHash := tb04HashTree(t, f.primary)
+			afterFirstHash := overlayHashTree(t, f.primary)
 
 			_, err = f.merge.PromoteOverlay(ctx, f.parent, secondID, api.PromoteOverlayInput{})
-			tb04RequireRejectCode(t, err, OverlayPromoteConflictCode)
-			if got := tb04HashTree(t, f.primary); got != afterFirstHash {
+			overlayRequireRejectCode(t, err, OverlayPromoteConflictCode)
+			if got := overlayHashTree(t, f.primary); got != afterFirstHash {
 				t.Fatalf("conflicting second worker altered primary: %s != %s", got, afterFirstHash)
 			}
 		})
 	}
 }
 
-// Slot W04.3: Overlapping opaque/binary file conflict is never silently dropped or
+// Overlapping opaque/binary file conflict is never silently dropped or
 // silently overwritten; explicit keep_theirs / keep_ours preserves exact binary bytes.
-func TestWEATB04_W04_OverlappingOpaqueBinaryConflictNeverSilentlyDropped(t *testing.T) {
+func TestOverlappingOpaqueBinaryConflictNeverSilentlyDropped(t *testing.T) {
 	ctx := t.Context()
 	baseBin := []byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0x00, 0x01, 0x02, 0xff}
 	primaryBin := []byte{0x89, 0x50, 0x4e, 0x47, 0x00, 0xaa, 0xbb, 0xcc, 0xff}
@@ -546,12 +546,12 @@ func TestWEATB04_W04_OverlappingOpaqueBinaryConflictNeverSilentlyDropped(t *test
 		{name: "keep_ours", action: api.WorkerPromoteResolutionActionKeepOurs, wantBytes: primaryBin},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := tb04NewSQLFixture(t, map[string][]byte{
+			f := overlayNewSQLFixture(t, map[string][]byte{
 				"asset.bin": baseBin,
 				"notes.txt": []byte("base note\n"),
 			})
 			f.seedPendingWorker(
-				t, "tb04-bin-"+tc.name,
+				t, "overlay-bin-"+tc.name,
 				[]string{"asset.bin", "notes.txt"},
 				map[string][]byte{
 					"asset.bin": workerBin,
@@ -560,23 +560,23 @@ func TestWEATB04_W04_OverlappingOpaqueBinaryConflictNeverSilentlyDropped(t *test
 				nil,
 			)
 			// Primary tree diverges on the opaque binary file during review.
-			tb04WriteFiles(t, f.primary, map[string][]byte{"asset.bin": primaryBin})
-			beforeHash := tb04HashTree(t, f.primary)
+			overlayWriteFiles(t, f.primary, map[string][]byte{"asset.bin": primaryBin})
+			beforeHash := overlayHashTree(t, f.primary)
 
 			// Automatic promote must reject with OVERLAY_PROMOTE_CONFLICT and report artifact conflict.
-			conflictOut, err := f.merge.PromoteOverlay(ctx, f.parent, "tb04-bin-"+tc.name, api.PromoteOverlayInput{})
-			tb04RequireRejectCode(t, err, OverlayPromoteConflictCode)
+			conflictOut, err := f.merge.PromoteOverlay(ctx, f.parent, "overlay-bin-"+tc.name, api.PromoteOverlayInput{})
+			overlayRequireRejectCode(t, err, OverlayPromoteConflictCode)
 			if len(conflictOut.Conflicts) != 1 || conflictOut.Conflicts[0].Path != "asset.bin" ||
 				conflictOut.Conflicts[0].Reason != api.WorkerPromoteReasonArtifact {
 				t.Fatalf("binary conflict = %+v, want single artifact conflict on asset.bin", conflictOut.Conflicts)
 			}
 			// Neither primary binary nor notes.txt may be altered or dropped.
-			if got := tb04HashTree(t, f.primary); got != beforeHash {
+			if got := overlayHashTree(t, f.primary); got != beforeHash {
 				t.Fatalf("opaque conflict modified primary tree: %s != %s", got, beforeHash)
 			}
 
 			// Explicit resolution lands the chosen binary bytes and the clean text edit atomically.
-			out, err := f.merge.PromoteOverlay(ctx, f.parent, "tb04-bin-"+tc.name, api.PromoteOverlayInput{
+			out, err := f.merge.PromoteOverlay(ctx, f.parent, "overlay-bin-"+tc.name, api.PromoteOverlayInput{
 				Resolutions: []api.WorkerPromoteResolution{{
 					Path:   "asset.bin",
 					Action: tc.action,
@@ -600,35 +600,35 @@ func TestWEATB04_W04_OverlappingOpaqueBinaryConflictNeverSilentlyDropped(t *test
 	}
 }
 
-// Slot W04.4: Promotion lease expiry and reclaim prevents duplicate landing and fences stale claims.
-func TestWEATB04_W04_PromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *testing.T) {
+// Promotion lease expiry and reclaim prevents duplicate landing and fences stale claims.
+func TestPromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *testing.T) {
 	ctx := t.Context()
-	f := tb04NewSQLFixture(t, map[string][]byte{
+	f := overlayNewSQLFixture(t, map[string][]byte{
 		"app.go": []byte("package app\nconst Ver = 1\n"),
 	})
 	f.seedPendingWorker(
-		t, "tb04-lease-job",
+		t, "overlay-lease-job",
 		[]string{"app.go"},
 		map[string][]byte{"app.go": []byte("package app\nconst Ver = 2\n")},
 		nil,
 	)
 
 	// Acquire a real apply lease on the pending job to simulate an in-flight writer.
-	staleToken, ok, err := f.svcs.Promotions.BeginMergeApply(ctx, "tb04-lease-job")
+	staleToken, ok, err := f.svcs.Promotions.BeginMergeApply(ctx, "overlay-lease-job")
 	testutil.FailErr(t, "BeginMergeApply", err)
 	if !ok || staleToken == "" {
 		t.Fatalf("BeginMergeApply = (%q, %v), want claim", staleToken, ok)
 	}
 
 	// While the lease is live (unexpired), another PromoteOverlay must be refused.
-	_, err = f.merge.PromoteOverlay(ctx, f.parent, "tb04-lease-job", api.PromoteOverlayInput{})
-	tb04RequireRejectCode(t, err, OverlayPromoteNotPendingCode)
+	_, err = f.merge.PromoteOverlay(ctx, f.parent, "overlay-lease-job", api.PromoteOverlayInput{})
+	overlayRequireRejectCode(t, err, OverlayPromoteNotPendingCode)
 
 	// Simulate an interrupted promotion that wrote partial primary bytes via a real promoteTransaction
 	// and then stalled until its lease expired.
-	task, ok := f.svcs.Queue.Get("tb04-lease-job")
+	task, ok := f.svcs.Queue.Get("overlay-lease-job")
 	if !ok {
-		t.Fatal("missing tb04-lease-job")
+		t.Fatal("missing overlay-lease-job")
 	}
 	promote := PromoteRootsForTask(task, f.merge.taskRootRefs(ctx, task))
 	tx, err := beginPromoteTransaction(f.merge.hostDataDirFor(task), task.ID, []promoteMutation{{
@@ -644,11 +644,11 @@ func TestWEATB04_W04_PromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *test
 
 	// Expire the stalled claim's lease in SQLite.
 	_, err = f.sqlDB.ExecContext(ctx, `
-		UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, "tb04-lease-job")
+		UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, "overlay-lease-job")
 	testutil.FailErr(t, "expire lease", err)
 
 	// Reclaim via PromoteOverlay rolls back the interrupted transaction, restores original, and lands once.
-	out, err := f.merge.PromoteOverlay(ctx, f.parent, "tb04-lease-job", api.PromoteOverlayInput{})
+	out, err := f.merge.PromoteOverlay(ctx, f.parent, "overlay-lease-job", api.PromoteOverlayInput{})
 	testutil.FailErr(t, "reclaim and promote", err)
 	if out.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("reclaimed promote status = %q, want merged", out.Status)
@@ -660,26 +660,26 @@ func TestWEATB04_W04_PromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *test
 	}
 
 	// Stale writer attempting to release its old claim must be fenced with errMergeApplyClaimLost.
-	if err := f.svcs.Promotions.ReleaseMergeApply(ctx, "tb04-lease-job", staleToken); !errors.Is(err, errMergeApplyClaimLost) {
+	if err := f.svcs.Promotions.ReleaseMergeApply(ctx, "overlay-lease-job", staleToken); !errors.Is(err, errMergeApplyClaimLost) {
 		t.Fatalf("stale ReleaseMergeApply = %v, want errMergeApplyClaimLost", err)
 	}
 	// Duplicate PromoteOverlay must be rejected with OVERLAY_PROMOTE_NOT_PENDING.
-	_, err = f.merge.PromoteOverlay(ctx, f.parent, "tb04-lease-job", api.PromoteOverlayInput{})
-	tb04RequireRejectCode(t, err, OverlayPromoteNotPendingCode)
+	_, err = f.merge.PromoteOverlay(ctx, f.parent, "overlay-lease-job", api.PromoteOverlayInput{})
+	overlayRequireRejectCode(t, err, OverlayPromoteNotPendingCode)
 }
 
 // =============================================================================
-// W10 · Restart and retention boundaries (5 in-process slots)
+// Restart and retention boundaries (5 in-process slots)
 // =============================================================================
 
-type tb04BarrierExecutor struct {
+type overlayBarrierExecutor struct {
 	mu       sync.Mutex
 	calls    int
 	failOnce bool
 	onExec   func(ctx context.Context, call int, task api.WorkerTask) (api.WorkerResult, error)
 }
 
-func (e *tb04BarrierExecutor) Execute(ctx context.Context, task api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
+func (e *overlayBarrierExecutor) Execute(ctx context.Context, task api.WorkerTask, _ WorkerRunContext) (api.WorkerResult, error) {
 	e.mu.Lock()
 	e.calls++
 	call := e.calls
@@ -690,14 +690,14 @@ func (e *tb04BarrierExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		return fn(ctx, call, task)
 	}
 	if failOnce && call == 1 {
-		return api.WorkerResult{}, errors.New("tb04 transient crash before report validation")
+		return api.WorkerResult{}, errors.New("transient crash before report validation")
 	}
 	return api.WorkerResult{Status: "complete", Summary: "validated report"}, nil
 }
 
-func (*tb04BarrierExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
+func (*overlayBarrierExecutor) AbortWorkerRuntime(context.Context, api.WorkerTask) error { return nil }
 
-type tb04OutcomeTracker struct {
+type overlayOutcomeTracker struct {
 	mu          sync.Mutex
 	queue       *SQLQueue
 	projectErr  error
@@ -707,7 +707,7 @@ type tb04OutcomeTracker struct {
 	onProject   func()
 }
 
-func (o *tb04OutcomeTracker) TaskByID(id string) (workeroutcomes.SummaryInput, bool) {
+func (o *overlayOutcomeTracker) TaskByID(id string) (workeroutcomes.SummaryInput, bool) {
 	task, ok := o.queue.Get(id)
 	if !ok || task == nil {
 		return workeroutcomes.SummaryInput{}, false
@@ -718,7 +718,7 @@ func (o *tb04OutcomeTracker) TaskByID(id string) (workeroutcomes.SummaryInput, b
 	}, true
 }
 
-func (o *tb04OutcomeTracker) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {
+func (o *overlayOutcomeTracker) ProjectResult(_ context.Context, _ workeroutcomes.SummaryInput, res api.WorkerResult) (string, error) {
 	o.mu.Lock()
 	o.projections++
 	err := o.projectErr
@@ -733,55 +733,57 @@ func (o *tb04OutcomeTracker) ProjectResult(_ context.Context, _ workeroutcomes.S
 	return res.Status, nil
 }
 
-func (o *tb04OutcomeTracker) ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error {
+func (o *overlayOutcomeTracker) ProjectFailure(context.Context, workeroutcomes.SummaryInput, error) error {
 	return nil
 }
 
-func (o *tb04OutcomeTracker) RecordTerminalProof(context.Context, string, string, string) error {
+func (o *overlayOutcomeTracker) RecordTerminalProof(context.Context, string, string, string) error {
 	o.mu.Lock()
 	o.proofs++
 	o.mu.Unlock()
 	return nil
 }
 
-func (o *tb04OutcomeTracker) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
+func (o *overlayOutcomeTracker) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
 	return anchor.Envelope{}
 }
 
-func (o *tb04OutcomeTracker) Terminal(context.Context, string, string) {
+func (o *overlayOutcomeTracker) Terminal(context.Context, string, string) {
 	o.mu.Lock()
 	o.delivered++
 	o.mu.Unlock()
 }
 
-func (o *tb04OutcomeTracker) AfterTerminal(context.Context, string, string, anchor.Envelope) {}
-func (o *tb04OutcomeTracker) NudgeLegFinished(context.Context, string, time.Time, string)    {}
-func (o *tb04OutcomeTracker) ShouldNudge(context.Context, string, string, string) bool       { return false }
-func (o *tb04OutcomeTracker) Arm(context.Context, string, string)                            {}
+func (o *overlayOutcomeTracker) AfterTerminal(context.Context, string, string, anchor.Envelope) {}
+func (o *overlayOutcomeTracker) NudgeLegFinished(context.Context, string, time.Time, string)    {}
+func (o *overlayOutcomeTracker) ShouldNudge(context.Context, string, string, string) bool {
+	return false
+}
+func (o *overlayOutcomeTracker) Arm(context.Context, string, string) {}
 
-type tb04FailAckQueue struct {
+type overlayFailAckQueue struct {
 	*SQLQueue
 	failAck atomic.Bool
 }
 
-func (q *tb04FailAckQueue) MarkOutcomeDelivered(ctx context.Context, id string) error {
+func (q *overlayFailAckQueue) MarkOutcomeDelivered(ctx context.Context, id string) error {
 	if q.failAck.Load() {
-		return errors.New("tb04 crash before outcome acknowledgement")
+		return errors.New("crash before outcome acknowledgement")
 	}
 	return q.SQLQueue.MarkOutcomeDelivered(ctx, id)
 }
 
-type tb04PoisonReportHost struct{}
+type overlayPoisonReportHost struct{}
 
-func (tb04PoisonReportHost) PromptHostTurn(context.Context, string, sessionstore.PromptSubmissionOrigin, string) (*promptresult.Result, error) {
+func (overlayPoisonReportHost) PromptHostTurn(context.Context, string, sessionstore.PromptSubmissionOrigin, string) (*promptresult.Result, error) {
 	return nil, errors.New("unexpected closeout host turn for accepted report")
 }
 
-func (tb04PoisonReportHost) LoadLedger(context.Context, string) (evidence.Ledger, error) {
+func (overlayPoisonReportHost) LoadLedger(context.Context, string) (evidence.Ledger, error) {
 	return evidence.Ledger{}, errors.New("accepted report must not be re-evaluated after restart")
 }
 
-func tb04StockHints(t *testing.T) *guidance.HintConfig {
+func overlayStockHints(t *testing.T) *guidance.HintConfig {
 	t.Helper()
 	cfg, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "LoadHintConfigStock", err)
@@ -790,63 +792,63 @@ func tb04StockHints(t *testing.T) *guidance.HintConfig {
 }
 
 var (
-	tb04PipelineOnce sync.Once
-	tb04Pipeline     *oar.GuardPipeline
-	tb04PipelineErr  error
+	overlayPipelineOnce sync.Once
+	overlayPipeline     *oar.GuardPipeline
+	overlayPipelineErr  error
 )
 
-func tb04OARPipeline(t *testing.T) *oar.GuardPipeline {
+func overlayOARPipeline(t *testing.T) *oar.GuardPipeline {
 	t.Helper()
-	tb04PipelineOnce.Do(func() {
+	overlayPipelineOnce.Do(func() {
 		_, file, _, ok := runtime.Caller(0)
 		if !ok {
-			tb04PipelineErr = errors.New("runtime.Caller failed")
+			overlayPipelineErr = errors.New("runtime.Caller failed")
 			return
 		}
 		root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
 		profile := filepath.Join(root, "config", "packs", "painted-wolf", "platform", "host", "anchors", "oar-profile.yaml")
 		if err := anchorcatalog.InstallBundled(); err != nil {
-			tb04PipelineErr = err
+			overlayPipelineErr = err
 			return
 		}
 		declaration, err := oar.LoadEngineDeclaration(profile)
 		if err != nil {
-			tb04PipelineErr = err
+			overlayPipelineErr = err
 			return
 		}
 		oar.InstallEngineDeclaration(declaration)
 		schemaDir := filepath.Join(filepath.Dir(root), "schemas")
 		loader, err := oar.NewLoader(schemaDir)
 		if err != nil {
-			tb04PipelineErr = err
+			overlayPipelineErr = err
 			return
 		}
 		rs, err := loader.LoadEffectivePolicy()
 		if err != nil {
-			tb04PipelineErr = err
+			overlayPipelineErr = err
 			return
 		}
 		p := oar.NewGuardPipeline(rs, loader, oar.NewCounterStore())
 		p.EnableAnchor(oar.AnchorWorkerReportCheck)
-		tb04Pipeline = p
+		overlayPipeline = p
 	})
-	if tb04Pipeline == nil {
-		testutil.FailErr(t, "tb04 OAR pipeline", tb04PipelineErr)
+	if overlayPipeline == nil {
+		testutil.FailErr(t, "OAR pipeline", overlayPipelineErr)
 	}
-	return tb04Pipeline
+	return overlayPipeline
 }
 
-// Slot W10.1: Restart boundary around report validation — enters the real owning report-validation
+// Restart boundary around report validation — enters the real owning report-validation
 // path (workercompletion.AcceptWorkerReport + SQLite child transcript persistence +
 // workercloseout.FinalizeWorkerSummaryForChild) with a deterministic test-side barrier on both sides
 // of validation persistence, cleanly separated from the Queue.Complete result-handle commit phase.
-func TestWEATB04_W10_RestartBoundaryAroundReportValidation(t *testing.T) {
+func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 	ctx := t.Context()
-	hints := tb04StockHints(t)
-	pipeline := tb04OARPipeline(t)
+	hints := overlayStockHints(t)
+	pipeline := overlayOARPipeline(t)
 
 	// Helper that creates a real child session bound to the worker job in SQLite.
-	bindChildSession := func(t *testing.T, f *tb04SQLFixture, jobID string) string {
+	bindChildSession := func(t *testing.T, f *overlaySQLFixture, jobID string) string {
 		t.Helper()
 		repos := sessionstore.NewSQL(f.sqlDB)
 		parent, err := repos.Sessions.Get(ctx, f.parent)
@@ -908,9 +910,9 @@ func TestWEATB04_W10_RestartBoundaryAroundReportValidation(t *testing.T) {
 	}
 
 	t.Run("restart_before_report_validation_persists", func(t *testing.T) {
-		f := tb04NewSQLFixture(t, nil)
+		f := overlayNewSQLFixture(t, nil)
 		id, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
-			ID: "tb04-w10-rv-before", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
+			ID: "overlay-rv-before", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
 			WorkspacePath: f.primary, AgentType: "security-reviewer", Prompt: "validate report", Brief: "brief",
 		})
 		testutil.FailErr(t, "enqueue", err)
@@ -949,7 +951,7 @@ func TestWEATB04_W10_RestartBoundaryAroundReportValidation(t *testing.T) {
 			t.Fatalf("attempt 1 receipt = %+v, want accepted receipt for %s", vr.receipt, id)
 		}
 
-		if tb04CountWorkerResults(t, f.sqlDB, id) != 0 {
+		if overlayCountWorkerResults(t, f.sqlDB, id) != 0 {
 			t.Fatal("unexpected worker_results row before validation persisted")
 		}
 		_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, id)
@@ -976,11 +978,11 @@ func TestWEATB04_W10_RestartBoundaryAroundReportValidation(t *testing.T) {
 		}
 
 		receipt := validateReport(t, id, childID, "validated on attempt 2")
-		persistAcceptedReport(t, f.sqlDB, childID, id, "tb04-msg-rv-before-2", receipt)
+		persistAcceptedReport(t, f.sqlDB, childID, id, "overlay-msg-rv-before-2", receipt)
 
 		outcome, err := workercloseout.FinalizeWorkerSummaryForChild(
-			ctx, repos.Transcript, tb04PoisonReportHost{}, childID, "security-reviewer",
-			workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: tb04PoisonReportHost{}},
+			ctx, repos.Transcript, overlayPoisonReportHost{}, childID, "security-reviewer",
+			workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: overlayPoisonReportHost{}},
 		)
 		testutil.FailErr(t, "FinalizeWorkerSummaryForChild", err)
 		if outcome.Provenance != "complete_leg" || outcome.Summary != "validated on attempt 2" {
@@ -997,25 +999,25 @@ func TestWEATB04_W10_RestartBoundaryAroundReportValidation(t *testing.T) {
 		if !won {
 			t.Fatal("attempt 2 completion did not win")
 		}
-		if n := tb04CountWorkerResults(t, f.sqlDB, id); n != 1 {
+		if n := overlayCountWorkerResults(t, f.sqlDB, id); n != 1 {
 			t.Fatalf("worker_results count = %d, want 1", n)
 		}
 	})
 
 	t.Run("restart_after_report_validation_persists_before_result_commit", func(t *testing.T) {
-		assertTB04ReportRestartBeforeCommit(t, ctx, bindChildSession, validateReport, persistAcceptedReport)
+		assertOverlayReportRestartBeforeCommit(t, ctx, bindChildSession, validateReport, persistAcceptedReport)
 	})
 }
 
-func assertTB04ReportRestartBeforeCommit(t *testing.T, ctx context.Context,
-	bindChildSession func(*testing.T, *tb04SQLFixture, string) string,
+func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
+	bindChildSession func(*testing.T, *overlaySQLFixture, string) string,
 	validateReport func(*testing.T, string, string, string) *api.WorkerReportAcceptance,
 	persistAcceptedReport func(*testing.T, *db.Store, string, string, string, *api.WorkerReportAcceptance),
 ) {
 	t.Helper()
-	f := tb04NewSQLFixture(t, nil)
+	f := overlayNewSQLFixture(t, nil)
 	id, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
-		ID: "tb04-w10-rv-after", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
+		ID: "overlay-rv-after", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: f.primary, AgentType: "security-reviewer", Prompt: "validate report", Brief: "brief",
 	})
 	testutil.FailErr(t, "enqueue", err)
@@ -1029,9 +1031,9 @@ func assertTB04ReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	// Validate report via real AcceptWorkerReport and persist the accepted report to SQLite,
 	// then hit the restart barrier BEFORE Queue.Complete commits any worker_results row.
 	receipt := validateReport(t, id, childID, "validated report persisted before crash")
-	persistAcceptedReport(t, f.sqlDB, childID, id, "tb04-msg-rv-after-1", receipt)
+	persistAcceptedReport(t, f.sqlDB, childID, id, "overlay-msg-rv-after-1", receipt)
 
-	if n := tb04CountWorkerResults(t, f.sqlDB, id); n != 0 {
+	if n := overlayCountWorkerResults(t, f.sqlDB, id); n != 0 {
 		t.Fatalf("worker_results count before Queue.Complete = %d, want 0", n)
 	}
 	_, err = f.sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, id)
@@ -1039,7 +1041,7 @@ func assertTB04ReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	f.reopen(t)
 
 	// After restart, recover expired claim and finalize using the reopened SQLite transcript.
-	// tb04PoisonReportHost guarantees FinalizeWorkerSummaryForChild reuses the persisted
+	// overlayPoisonReportHost guarantees FinalizeWorkerSummaryForChild reuses the persisted
 	// WorkerReportAcceptance without re-evaluating or running a host closeout turn.
 	_, err = f.svcs.Queue.RecoverExpiredClaims(ctx)
 	testutil.FailErr(t, "RecoverExpiredClaims", err)
@@ -1053,8 +1055,8 @@ func assertTB04ReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 
 	repos := sessionstore.NewSQL(f.sqlDB)
 	outcome, err := workercloseout.FinalizeWorkerSummaryForChild(
-		ctx, repos.Transcript, tb04PoisonReportHost{}, childID, "security-reviewer",
-		workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: tb04PoisonReportHost{}},
+		ctx, repos.Transcript, overlayPoisonReportHost{}, childID, "security-reviewer",
+		workercloseout.WorkerSummaryFinalizeOpts{WorkerJobID: id, Ledger: overlayPoisonReportHost{}},
 	)
 	testutil.FailErr(t, "FinalizeWorkerSummaryForChild after restart", err)
 	if outcome.Provenance != "complete_leg" || outcome.Summary != "validated report persisted before crash" {
@@ -1072,11 +1074,11 @@ func assertTB04ReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	if !won {
 		t.Fatal("completion did not commit")
 	}
-	firstResultID := tb04SingleResultID(t, f.sqlDB, id)
+	firstResultID := overlaySingleResultID(t, f.sqlDB, id)
 
 	f.reopen(t)
-	exec := &tb04BarrierExecutor{}
-	tracker := &tb04OutcomeTracker{queue: f.svcs.Queue}
+	exec := &overlayBarrierExecutor{}
+	tracker := &overlayOutcomeTracker{queue: f.svcs.Queue}
 	bridge := &SessionOutcomeBridge{Workers: tracker, Loop: tracker, Results: tracker, State: tracker, Closure: tracker}
 	poller := NewLocalWorkerPoller(f.svcs.Queue, exec, DefaultWorkersConfig(), bridge)
 	testutil.FailErr(t, "maintain after restart", poller.maintain(ctx))
@@ -1084,21 +1086,21 @@ func assertTB04ReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	if exec.calls != 0 {
 		t.Fatalf("executor re-ran %d times after committed validated report", exec.calls)
 	}
-	if n := tb04CountWorkerResults(t, f.sqlDB, id); n != 1 {
+	if n := overlayCountWorkerResults(t, f.sqlDB, id); n != 1 {
 		t.Fatalf("worker_results count = %d, want 1", n)
 	}
-	if got := tb04SingleResultID(t, f.sqlDB, id); got != firstResultID {
+	if got := overlaySingleResultID(t, f.sqlDB, id); got != firstResultID {
 		t.Fatalf("result handle changed across restart: %q != %q", got, firstResultID)
 	}
 }
 
-// Slot W10.2: Restart boundary around result-handle commit — aborted commit leaves zero results
+// Restart boundary around result-handle commit — aborted commit leaves zero results
 // and recovers cleanly; post-commit restart fences stale attempt so no duplicate result handle exists.
-func TestWEATB04_W10_RestartBoundaryAroundResultHandleCommit(t *testing.T) {
+func TestRestartBoundaryAroundResultHandleCommit(t *testing.T) {
 	ctx := t.Context()
-	f := tb04NewSQLFixture(t, nil)
+	f := overlayNewSQLFixture(t, nil)
 	id, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
-		ID: "tb04-w10-handle", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
+		ID: "overlay-handle", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: f.primary, AgentType: "implementer", Prompt: "commit handle", Brief: "brief",
 	})
 	testutil.FailErr(t, "enqueue", err)
@@ -1110,10 +1112,10 @@ func TestWEATB04_W10_RestartBoundaryAroundResultHandleCommit(t *testing.T) {
 
 	// Side 1: inject failure right at worker_results insert (result-handle commit boundary).
 	_, err = f.sqlDB.ExecContext(ctx, `
-		CREATE TRIGGER tb04_abort_result_handle
+		CREATE TRIGGER overlay_abort_result_handle
 		BEFORE INSERT ON worker_results
 		BEGIN
-			SELECT RAISE(ABORT, 'tb04 crash at result-handle insert');
+			SELECT RAISE(ABORT, 'crash at result-handle insert');
 		END`)
 	testutil.FailErr(t, "create result-handle abort trigger", err)
 
@@ -1121,7 +1123,7 @@ func TestWEATB04_W10_RestartBoundaryAroundResultHandleCommit(t *testing.T) {
 	if err == nil || won {
 		t.Fatalf("Complete with result-handle fault = (%v, %v), want error", won, err)
 	}
-	if n := tb04CountWorkerResults(t, f.sqlDB, id); n != 0 {
+	if n := overlayCountWorkerResults(t, f.sqlDB, id); n != 0 {
 		t.Fatalf("rolled-back result-handle commit left %d rows", n)
 	}
 	task, ok := f.svcs.Queue.Get(id)
@@ -1130,7 +1132,7 @@ func TestWEATB04_W10_RestartBoundaryAroundResultHandleCommit(t *testing.T) {
 	}
 
 	// Remove fault, simulate restart by reopening DB, then commit the result handle cleanly.
-	_, err = f.sqlDB.ExecContext(ctx, `DROP TRIGGER tb04_abort_result_handle`)
+	_, err = f.sqlDB.ExecContext(ctx, `DROP TRIGGER overlay_abort_result_handle`)
 	testutil.FailErr(t, "drop trigger", err)
 	f.reopen(t)
 
@@ -1139,7 +1141,7 @@ func TestWEATB04_W10_RestartBoundaryAroundResultHandleCommit(t *testing.T) {
 	if !won {
 		t.Fatal("Complete did not commit after restart")
 	}
-	committedHandle := tb04SingleResultID(t, f.sqlDB, id)
+	committedHandle := overlaySingleResultID(t, f.sqlDB, id)
 
 	// Side 2: restart immediately after result-handle commit; a stale/duplicate Complete call must not
 	// create a second result handle or mutate the committed one.
@@ -1149,22 +1151,22 @@ func TestWEATB04_W10_RestartBoundaryAroundResultHandleCommit(t *testing.T) {
 	if dupWon {
 		t.Fatal("stale duplicate Complete must not win after result-handle commit")
 	}
-	if n := tb04CountWorkerResults(t, f.sqlDB, id); n != 1 {
+	if n := overlayCountWorkerResults(t, f.sqlDB, id); n != 1 {
 		t.Fatalf("worker_results count after duplicate attempt = %d, want 1", n)
 	}
-	if got := tb04SingleResultID(t, f.sqlDB, id); got != committedHandle {
+	if got := overlaySingleResultID(t, f.sqlDB, id); got != committedHandle {
 		t.Fatalf("result handle mutated: %q != %q", got, committedHandle)
 	}
 }
 
-// Slot W10.3: Restart boundary around parent projection — crash before/during projection and
+// Restart boundary around parent projection — crash before/during projection and
 // crash between projection and outcome acknowledgement both keep the committed result handle intact
 // and finish delivery cleanly on restart.
-func TestWEATB04_W10_RestartBoundaryAroundParentProjection(t *testing.T) {
+func TestRestartBoundaryAroundParentProjection(t *testing.T) {
 	ctx := t.Context()
-	f := tb04NewSQLFixture(t, nil)
+	f := overlayNewSQLFixture(t, nil)
 	id, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
-		ID: "tb04-w10-proj", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
+		ID: "overlay-proj", ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: f.primary, AgentType: "implementer", Prompt: "project outcome", Brief: "brief",
 	})
 	testutil.FailErr(t, "enqueue", err)
@@ -1178,12 +1180,12 @@ func TestWEATB04_W10_RestartBoundaryAroundParentProjection(t *testing.T) {
 	if !won {
 		t.Fatal("complete did not commit")
 	}
-	handleID := tb04SingleResultID(t, f.sqlDB, id)
+	handleID := overlaySingleResultID(t, f.sqlDB, id)
 
 	// Side 1: crash during parent projection (ProjectResult fails before RecordTerminalProof / ack).
-	tracker1 := &tb04OutcomeTracker{queue: f.svcs.Queue, projectErr: errors.New("tb04 crash during parent projection")}
+	tracker1 := &overlayOutcomeTracker{queue: f.svcs.Queue, projectErr: errors.New("crash during parent projection")}
 	bridge1 := &SessionOutcomeBridge{Workers: tracker1, Loop: tracker1, Results: tracker1, State: tracker1, Closure: tracker1}
-	poller1 := NewLocalWorkerPoller(f.svcs.Queue, &tb04BarrierExecutor{}, DefaultWorkersConfig(), bridge1)
+	poller1 := NewLocalWorkerPoller(f.svcs.Queue, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge1)
 	if err := poller1.deliverPendingOutcomes(ctx); err == nil {
 		t.Fatal("expected projection failure")
 	}
@@ -1193,7 +1195,7 @@ func TestWEATB04_W10_RestartBoundaryAroundParentProjection(t *testing.T) {
 
 	// Restart (reopen DB): committed result handle is intact and outcome is still pending.
 	f.reopen(t)
-	if tb04CountWorkerResults(t, f.sqlDB, id) != 1 || tb04SingleResultID(t, f.sqlDB, id) != handleID {
+	if overlayCountWorkerResults(t, f.sqlDB, id) != 1 || overlaySingleResultID(t, f.sqlDB, id) != handleID {
 		t.Fatal("result handle lost or altered across projection crash")
 	}
 	pending, err := f.svcs.Queue.ListPendingOutcomes(ctx)
@@ -1203,11 +1205,11 @@ func TestWEATB04_W10_RestartBoundaryAroundParentProjection(t *testing.T) {
 	}
 
 	// Side 2: parent projection succeeds, then crash right before MarkOutcomeDelivered.
-	failAckQ := &tb04FailAckQueue{SQLQueue: f.svcs.Queue}
+	failAckQ := &overlayFailAckQueue{SQLQueue: f.svcs.Queue}
 	failAckQ.failAck.Store(true)
-	tracker2 := &tb04OutcomeTracker{queue: f.svcs.Queue}
+	tracker2 := &overlayOutcomeTracker{queue: f.svcs.Queue}
 	bridge2 := &SessionOutcomeBridge{Workers: tracker2, Loop: tracker2, Results: tracker2, State: tracker2, Closure: tracker2}
-	poller2 := NewLocalWorkerPoller(failAckQ, &tb04BarrierExecutor{}, DefaultWorkersConfig(), bridge2)
+	poller2 := NewLocalWorkerPoller(failAckQ, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge2)
 	if err := poller2.deliverPendingOutcomes(ctx); err == nil {
 		t.Fatal("expected ack failure")
 	}
@@ -1217,9 +1219,9 @@ func TestWEATB04_W10_RestartBoundaryAroundParentProjection(t *testing.T) {
 
 	// Restart again: pending outcome replays cleanly, marks delivered, and result handle stays intact.
 	f.reopen(t)
-	tracker3 := &tb04OutcomeTracker{queue: f.svcs.Queue}
+	tracker3 := &overlayOutcomeTracker{queue: f.svcs.Queue}
 	bridge3 := &SessionOutcomeBridge{Workers: tracker3, Loop: tracker3, Results: tracker3, State: tracker3, Closure: tracker3}
-	poller3 := NewLocalWorkerPoller(f.svcs.Queue, &tb04BarrierExecutor{}, DefaultWorkersConfig(), bridge3)
+	poller3 := NewLocalWorkerPoller(f.svcs.Queue, &overlayBarrierExecutor{}, DefaultWorkersConfig(), bridge3)
 	testutil.FailErr(t, "deliverPendingOutcomes after restart 2", poller3.deliverPendingOutcomes(ctx))
 	if tracker3.projections != 1 || tracker3.proofs != 1 || tracker3.delivered != 1 {
 		t.Fatalf("post-restart counts: projections=%d proofs=%d delivered=%d", tracker3.projections, tracker3.proofs, tracker3.delivered)
@@ -1229,36 +1231,36 @@ func TestWEATB04_W10_RestartBoundaryAroundParentProjection(t *testing.T) {
 	if len(pending) != 0 {
 		t.Fatalf("pending outcomes remaining after delivery: %+v", pending)
 	}
-	if tb04CountWorkerResults(t, f.sqlDB, id) != 1 || tb04SingleResultID(t, f.sqlDB, id) != handleID {
+	if overlayCountWorkerResults(t, f.sqlDB, id) != 1 || overlaySingleResultID(t, f.sqlDB, id) != handleID {
 		t.Fatal("result handle altered after parent projection recovery")
 	}
 }
 
-// Slot W10.4: Restart boundary around promotion commit — crash before CommitPromotion rolls back
+// Restart boundary around promotion commit — crash before CommitPromotion rolls back
 // and resumes cleanly on restart; crash after CommitPromotion settles journal without rollback or duplicate landing.
-func TestWEATB04_W10_RestartBoundaryAroundPromotionCommit(t *testing.T) {
+func TestRestartBoundaryAroundPromotionCommit(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("restart_before_promotion_commit", func(t *testing.T) {
-		f := tb04NewSQLFixture(t, map[string][]byte{
+		f := overlayNewSQLFixture(t, map[string][]byte{
 			"service.go": []byte("package svc\nconst State = \"before\"\n"),
 		})
 		f.seedPendingWorker(
-			t, "tb04-w10-prom-before",
+			t, "overlay-prom-before",
 			[]string{"service.go"},
 			map[string][]byte{"service.go": []byte("package svc\nconst State = \"after\"\n")},
 			nil,
 		)
-		beforeHash := tb04HashTree(t, f.primary)
+		beforeHash := overlayHashTree(t, f.primary)
 
 		// Simulate crash after filesystem apply, before CommitPromotion commits:
 		// acquire apply lease, apply promoteTransaction to primary, expire lease, and restart without closing tx.
-		token, ok, err := f.svcs.Promotions.BeginMergeApply(ctx, "tb04-w10-prom-before")
+		token, ok, err := f.svcs.Promotions.BeginMergeApply(ctx, "overlay-prom-before")
 		testutil.FailErr(t, "BeginMergeApply", err)
 		if !ok || token == "" {
 			t.Fatal("expected merge apply claim")
 		}
-		task, ok := f.svcs.Queue.Get("tb04-w10-prom-before")
+		task, ok := f.svcs.Queue.Get("overlay-prom-before")
 		if !ok {
 			t.Fatal("missing job")
 		}
@@ -1281,16 +1283,16 @@ func TestWEATB04_W10_RestartBoundaryAroundPromotionCommit(t *testing.T) {
 		testutil.FailErr(t, "RecoverOrphanedMergeApplies", f.merge.RecoverOrphanedMergeApplies(ctx))
 
 		// Uncommitted promotion must have rolled back to exact pre-promotion tree and pending status.
-		if got := tb04HashTree(t, f.primary); got != beforeHash {
+		if got := overlayHashTree(t, f.primary); got != beforeHash {
 			t.Fatalf("primary tree after pre-commit crash recovery = %s, want %s", got, beforeHash)
 		}
-		recoveredTask, ok := f.svcs.Queue.Get("tb04-w10-prom-before")
+		recoveredTask, ok := f.svcs.Queue.Get("overlay-prom-before")
 		if !ok || recoveredTask.MergeStatus != api.WorkerMergeStatusPending {
 			t.Fatalf("task status after recovery = %+v, want pending", recoveredTask)
 		}
 
 		// Resume promotion cleanly after restart.
-		out, err := f.merge.PromoteOverlay(ctx, f.parent, "tb04-w10-prom-before", api.PromoteOverlayInput{})
+		out, err := f.merge.PromoteOverlay(ctx, f.parent, "overlay-prom-before", api.PromoteOverlayInput{})
 		testutil.FailErr(t, "resume PromoteOverlay", err)
 		if out.Status != api.WorkerMergeStatusMerged {
 			t.Fatalf("resumed promote status = %q, want merged", out.Status)
@@ -1303,22 +1305,22 @@ func TestWEATB04_W10_RestartBoundaryAroundPromotionCommit(t *testing.T) {
 	})
 
 	t.Run("restart_after_promotion_commit_before_journal_close", func(t *testing.T) {
-		f := tb04NewSQLFixture(t, map[string][]byte{
+		f := overlayNewSQLFixture(t, map[string][]byte{
 			"service.go": []byte("package svc\nconst State = \"before\"\n"),
 		})
 		f.seedPendingWorker(
-			t, "tb04-w10-prom-after",
+			t, "overlay-prom-after",
 			[]string{"service.go"},
 			map[string][]byte{"service.go": []byte("package svc\nconst State = \"after\"\n")},
 			nil,
 		)
 
-		token, ok, err := f.svcs.Promotions.BeginMergeApply(ctx, "tb04-w10-prom-after")
+		token, ok, err := f.svcs.Promotions.BeginMergeApply(ctx, "overlay-prom-after")
 		testutil.FailErr(t, "BeginMergeApply", err)
 		if !ok {
 			t.Fatal("expected merge apply claim")
 		}
-		task, ok := f.svcs.Queue.Get("tb04-w10-prom-after")
+		task, ok := f.svcs.Queue.Get("overlay-prom-after")
 		if !ok {
 			t.Fatal("missing job")
 		}
@@ -1353,20 +1355,20 @@ func TestWEATB04_W10_RestartBoundaryAroundPromotionCommit(t *testing.T) {
 			t.Fatalf("boot settlement rolled back committed bytes: %q", raw)
 		}
 		// Duplicate promote after restart must be refused (no duplicate landing).
-		_, err = f.merge.PromoteOverlay(ctx, f.parent, "tb04-w10-prom-after", api.PromoteOverlayInput{})
-		tb04RequireRejectCode(t, err, OverlayPromoteNotPendingCode)
+		_, err = f.merge.PromoteOverlay(ctx, f.parent, "overlay-prom-after", api.PromoteOverlayInput{})
+		overlayRequireRejectCode(t, err, OverlayPromoteNotPendingCode)
 	})
 }
 
-// Slot W10.5: Baseline manifest retention across retries, restart, pending promotion,
+// Baseline manifest retention across retries, restart, pending promotion,
 // branch cleanup, and worker deletion ref-count release check.
-func TestWEATB04_W10_BaselineManifestRetentionAndDeletionRefCount(t *testing.T) {
+func TestBaselineManifestRetentionAndDeletionRefCount(t *testing.T) {
 	ctx := t.Context()
-	f := tb04NewSQLFixture(t, map[string][]byte{
+	f := overlayNewSQLFixture(t, map[string][]byte{
 		"alpha.go": []byte("package alpha\nconst A = 1\n"),
 		"beta.go":  []byte("package beta\nconst B = 2\n"),
 	})
-	jobID := "tb04-w10-baseline"
+	jobID := "overlay-baseline"
 	_, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{
 		ID: jobID, ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: f.primary, AgentType: "implementer", Prompt: "retain baseline", Brief: "brief",
@@ -1380,7 +1382,7 @@ func TestWEATB04_W10_BaselineManifestRetentionAndDeletionRefCount(t *testing.T) 
 	testutil.FailErr(t, "claim 1", err)
 
 	branch := filepath.Join(f.dataDir, "worker-branches", jobID)
-	tb04CopyDirFiles(t, f.primary, branch)
+	overlayCopyDirFiles(t, f.primary, branch)
 	baselinePath := testbaseline.Durable(t, "root", f.sqlDB, jobID, f.primary)
 	testbaseline.RecordBranch(t, "root", f.primary, branch)
 	bound, err := f.svcs.Queue.store.SetWorkerWorkspace(ctx, jobID, branch, baselinePath)
@@ -1441,7 +1443,7 @@ func TestWEATB04_W10_BaselineManifestRetentionAndDeletionRefCount(t *testing.T) 
 		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller-2", ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(t, "claim 2 after restart", err)
-	tb04WriteFiles(t, branch, map[string][]byte{"alpha.go": []byte("package alpha\nconst A = 2\n")})
+	overlayWriteFiles(t, branch, map[string][]byte{"alpha.go": []byte("package alpha\nconst A = 2\n")})
 	claimed2.WorkspaceRoot = branch
 	claimed2.WorkspaceBaselinePath = baselinePath
 	won, err := f.svcs.Queue.Complete(ctx, claimed2, api.WorkerResult{Status: "complete", Summary: "done after retry+restart"})
