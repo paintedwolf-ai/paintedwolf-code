@@ -259,18 +259,18 @@ func Replay(c Capture, profile promptcachesim.ResolvedProfile, counter promptcac
 			published: reqTime.Add(10 * time.Millisecond), positions: positions})
 
 		step := Step{
-			Sequence:       ex.Sequence,
-			StepIndex:      ex.StepIndex,
-			Producer:       ex.Producer,
-			SessionID:      ex.SessionID,
-			TotalInput:     res.Bins.TotalInput,
-			Read:           res.Bins.Read,
-			Uncached:       res.Bins.Uncached,
-			WriteByTTL:     res.Bins.WriteByTTL,
-			Cost:           res.Cost.BaseEquivalent,
-			IdealReuse:     ideal,
+			Sequence:         ex.Sequence,
+			StepIndex:        ex.StepIndex,
+			Producer:         ex.Producer,
+			SessionID:        ex.SessionID,
+			TotalInput:       res.Bins.TotalInput,
+			Read:             res.Bins.Read,
+			Uncached:         res.Bins.Uncached,
+			WriteByTTL:       res.Bins.WriteByTTL,
+			Cost:             res.Cost.BaseEquivalent,
+			IdealReuse:       ideal,
 			IdealFromSession: fromSession,
-			TopLevelMarker: contract.TopLevelMarker != nil,
+			TopLevelMarker:   contract.TopLevelMarker != nil,
 		}
 		for _, v := range contract.Violations {
 			if v.Code == "marker_covers_volatile_tail" {
@@ -482,7 +482,7 @@ func samePositions(a, b []position) int {
 }
 
 // sharedPrefixTokens measures the common prefix of two requests: whole equal
-// positions, plus the common leading text of the first differing position
+// positions, plus the common leading units of the first differing position
 // when both have the same framing.
 func sharedPrefixTokens(a, b []position, counter promptcachesim.UnitCounter) int {
 	n := samePositions(a, b)
@@ -491,15 +491,16 @@ func sharedPrefixTokens(a, b []position, counter promptcachesim.UnitCounter) int
 		total += p.tokens
 	}
 	if n < len(a) && n < len(b) && a[n].framing == b[n].framing {
-		x, y := a[n].text, b[n].text
-		k := 0
-		for k < len(x) && k < len(y) && x[k] == y[k] {
-			k++
-		}
-		if k > 0 {
-			if t, err := counter.Count(y[:k]); err == nil {
-				total += min(t, b[n].tokens)
+		x, xok := counter.SplitUnits(a[n].text)
+		y, yok := counter.SplitUnits(b[n].text)
+		// A position whose text does not split into exactly its counted units
+		// is matched whole or not at all.
+		if xok && yok && len(x) == a[n].tokens && len(y) == b[n].tokens {
+			k := 0
+			for k < len(x) && k < len(y) && x[k] == y[k] {
+				k++
 			}
+			total += k
 		}
 	}
 	return total
