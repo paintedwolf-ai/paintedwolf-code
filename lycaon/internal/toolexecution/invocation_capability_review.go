@@ -428,6 +428,7 @@ func (e *Executor) collectToolPolicyReviews(
 			if reached {
 				// A reached stage carries the entry that reached it and runs bound
 				// to its own operation, without the entry's execution facts.
+				e.Metadata.bindPathArguments(prepCtx, evalTool, &evalTC)
 				evalTC.Invocation.EntryTool = tool
 				evalTC.Execution = tools.InvocationExecution{}
 				boundOp := e.bindPreflightStageOperation(evalTool, stage, evalTC)

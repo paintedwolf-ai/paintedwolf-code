@@ -524,6 +524,7 @@ const ToolSourceMCP = "mcp"
 
 // ToolMeta describes a tool for listing and JSON Schema args.
 type ToolMeta struct {
+	pathArguments      []string
 	Name               string
 	Description        string
 	DescriptionEffects map[string]string `json:"-"`
@@ -557,6 +558,7 @@ func (m ToolMeta) IsMCP() bool {
 
 // Invocation is the immutable action envelope passed to a subsystem owner.
 type Invocation struct {
+	PathArguments   []string
 	NativeReview    *hitl.NativeActionReview
 	NativeInputs    *hitl.NativeActionInputs
 	NativeOperation *toolcontract.BoundOperation

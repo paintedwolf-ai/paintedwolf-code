@@ -24,6 +24,7 @@ type PolicyContext struct {
 	ToolAccess      sandbox.ToolAccess
 	ToolName        string
 	ToolArgs        map[string]any
+	PathArguments   []string
 	// ResolvedFiles holds physical path identities for the invocation.
 	ResolvedFiles      []string
 	NativePathTargets  []hitl.NativePathTarget

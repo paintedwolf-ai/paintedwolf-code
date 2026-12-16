@@ -42,8 +42,7 @@ type Entry struct {
 	ConditionKinds map[string]ConditionKind `yaml:"x-paintedwolf-condition-kinds,omitempty"`
 	// Egress holds the schema's argument egress declarations, removed from Schema.
 	Egress map[string]ArgumentEgress `yaml:"-"`
-	// PathArguments declares the argument paths whose values name files; nil
-	// leaves every string argument path-bearing. See PathArgumentValues.
+	// PathArguments declares the only schema arguments reviewed as files.
 	PathArguments []string `yaml:"path_arguments,omitempty"`
 }
 

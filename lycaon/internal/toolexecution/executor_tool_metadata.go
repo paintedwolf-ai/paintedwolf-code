@@ -43,6 +43,10 @@ func (e *Metadata) schemasFor(ctx context.Context, sessionID string) *toolschema
 	return e.toolSchemas
 }
 
+func (e *Metadata) bindPathArguments(ctx context.Context, name string, tc *tools.ToolContext) {
+	tc.Invocation.PathArguments = e.registry.ApprovalPathArguments(name, e.schemasFor(ctx, tc.Identity.SessionID))
+}
+
 func (e *Metadata) argsSchemaFor(ctx context.Context, sessionID, tool string) map[string]any {
 	if cfg := e.schemasFor(ctx, sessionID); cfg != nil {
 		if meta, ok := cfg.ToolMeta(tool); ok {

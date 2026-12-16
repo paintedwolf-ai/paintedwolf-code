@@ -22,12 +22,13 @@ func TestApprovalResolutionPreservesUnresolvedTargets(t *testing.T) {
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Label: "folder", Path: root, IsPrimary: true}},
 			ActiveRootID: "root"},
 	}
+	tc.Invocation.PathArguments = approvalCatalog(t).Tools["copy"].PathArguments
 	for _, worker := range []bool{false, true} {
 		if worker {
 			tc.Source.WorkerBranchRoot = t.TempDir()
 		}
 		for _, invalid := range []string{"../escape.txt", "@missing/file.txt", "nul\x00path"} {
-			args := map[string]any{"paths": []string{"valid.txt", invalid}}
+			args := map[string]any{"copies": []any{map[string]any{"from": "valid.txt", "to": invalid}}}
 			got := ResolvedApprovalFiles("copy", args, tc)
 			if len(got) != 2 || !filepath.IsAbs(got[0]) || got[1] != "" {
 				t.Fatalf("worker=%t invalid=%q: partial resolution %v", worker, invalid, got)
@@ -63,6 +64,7 @@ func TestApprovalPathPreservesLiteralDollarFilenameOutsideCwdAndPythonScript(t *
 	if approvalAbs != execResolved.Abs || approvalAbs != literalFile {
 		t.Fatalf("literal $api/notes.txt mismatch: approval=%q exec=%q want=%q", approvalAbs, execResolved.Abs, literalFile)
 	}
+	tc.Invocation.PathArguments = approvalCatalog(t).Tools["read"].PathArguments
 	reviewed := ResolvedApprovalFiles("read", map[string]any{"path": "$api/notes.txt"}, tc)
 	wantCanon := fspath.CanonicalPath(literalFile)
 	if len(reviewed) != 1 || reviewed[0] != wantCanon {

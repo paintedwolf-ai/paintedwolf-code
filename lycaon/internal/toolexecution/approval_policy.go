@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -150,26 +149,9 @@ func normalizedPolicyConfineRequestFromParts(
 	return confReq
 }
 
-// bundledToolSchemas declare each bundled tool's path arguments.
-var bundledToolSchemas = sync.OnceValues(toolschema.LoadBundled)
-
-// toolPathEntry returns the tool's bundled schema, or nil when it has none:
-// then every string argument names a file.
-func toolPathEntry(tool string) *toolschema.Entry {
-	schemas, err := bundledToolSchemas()
-	if err != nil || schemas == nil {
-		return nil
-	}
-	entry, ok := schemas.Tools[tool]
-	if !ok {
-		return nil
-	}
-	return &entry
-}
-
 // Path rules include scalar, list, and batch endpoints, and every file a
 // command plan streams to or from.
-func filesFromArgs(tool string, args map[string]any) []string {
+func filesFromArgs(tool string, args map[string]any, declared []string) []string {
 	if args == nil {
 		return nil
 	}
@@ -186,7 +168,7 @@ func filesFromArgs(tool string, args map[string]any) []string {
 	if toolcontract.IsClass(tool, toolcontract.ClassStaticPageTarget) {
 		return staticPageFiles(args)
 	}
-	return toolschema.PathArgumentValues(toolPathEntry(tool), args)
+	return toolschema.PathArgumentValues(declared, args)
 }
 
 // nativePathTargetsFromArgs consumes the owner-bound projection. It never
@@ -194,6 +176,9 @@ func filesFromArgs(tool string, args map[string]any) []string {
 func nativePathTargetsFromArgs(tool string, args map[string]any) []hitl.NativePathTarget {
 	if tool == toolcontract.ToolCapturePage {
 		return capturePathTargets(args)
+	}
+	if !toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) && !toolcontract.IsCommandOperation(tool) {
+		return nil
 	}
 	paths, present := toolcontract.CommandPathsFrom(args)
 	if !present {
@@ -243,7 +228,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			EntryTool:           eval.EntryTool,
 			BoundStages:         toolcontract.CloneExecutionStages(eval.BoundStages),
 			Args:                eval.ToolArgs,
-			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs), policyWritePaths(confReq)...),
+			Files:               append(filesFromArgs(eval.ToolName, eval.ToolArgs, eval.PathArguments), policyWritePaths(confReq)...),
 			ResolvedFiles:       append(append([]string(nil), eval.ResolvedFiles...), policyWritePaths(confReq)...),
 			NativePathTargets:   append([]hitl.NativePathTarget(nil), eval.NativePathTargets...),
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
