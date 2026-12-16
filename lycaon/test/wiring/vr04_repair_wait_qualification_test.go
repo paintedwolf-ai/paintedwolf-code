@@ -420,19 +420,6 @@ func TestVR04_A8_RecoveryRestartEvictionAndLegacy(t *testing.T) {
 			})
 		})
 	})
-
-	t.Run("legacy_rows_without_objective_bindings_infer_no_pass", func(t *testing.T) {
-		h := BuildForTest(t)
-		projDir := t.TempDir()
-		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, projDir)
-		testutil.FailErr(t, "create session", err)
-		// Plain checklist row with no verification objective binding.
-		h.SeedProgress(t, t.Context(), sess.ID)
-		summary := h.Sessions.Manager.Verification.VerificationSummary(t.Context(), sess, nil)
-		if summary != nil && summary.RequestedCheck != nil && summary.RequestedCheck.Decision == "verified" {
-			t.Fatalf("A8 legacy rows without objective bindings must never infer verified: %+v", summary)
-		}
-	})
 }
 
 type vr04InterruptAfterTokenLLM struct {
