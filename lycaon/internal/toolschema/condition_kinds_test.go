@@ -1,6 +1,7 @@
 package toolschema_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -46,6 +47,31 @@ func mutateDeclaration(t *testing.T, data []byte, kind string, edit func(map[str
 		t.Fatalf("marshal condition-kind schema: %v", err)
 	}
 	return out
+}
+
+func TestConditionPropertiesStayOutsideModelArguments(t *testing.T) {
+	for name, data := range conditionKindUnits(t) {
+		var doc map[string]any
+		if err := yaml.Unmarshal(data, &doc); err != nil {
+			t.Fatal(err)
+		}
+		with, err := toolschema.ParseEntry(name, data)
+		if err != nil || len(with.ConditionKinds) == 0 {
+			t.Fatalf("%s: expected declared condition properties, got %v", name, err)
+		}
+		delete(doc, "x-paintedwolf-condition-kinds")
+		stripped, err := yaml.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		without, err := toolschema.ParseEntry(name, stripped)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(toolschema.ProjectArgsSchema(with.Schema), toolschema.ProjectArgsSchema(without.Schema)) {
+			t.Errorf("%s: host condition properties changed the model's argument contract", name)
+		}
+	}
 }
 
 func TestConditionKindDeclarationsRefuseIncoherentEntries(t *testing.T) {
