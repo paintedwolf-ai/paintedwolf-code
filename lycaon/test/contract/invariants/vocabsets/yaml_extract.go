@@ -17,6 +17,7 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 	r.Expect(len(files), "YAML files under lycaon/config")
 	dependencies := dependencyReads(r)
 	selectors := policySelectors(r)
+	validateNativeSelections(r)
 	var out []LiteralSet
 	for _, f := range files {
 		rel := "lycaon/config/" + f.Rel

@@ -1,6 +1,7 @@
 package vocabsets
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 
@@ -15,7 +16,7 @@ import (
 func bindCatalogSelections(r *invariants.Run, file string, doc *yaml.Node, sets []LiteralSet) {
 	var selections map[string][]string
 	switch file {
-	case "lycaon/config/" + config.NativeTools.String():
+	case "lycaon/config/" + config.NativeTools.String(), "lycaon/config/" + config.NativeOperations.String():
 		selections = nativeToolSelections(r, doc)
 	case "lycaon/config/" + config.Providers.String():
 		selections = promptCacheSelections(r, doc)
@@ -30,14 +31,27 @@ func bindCatalogSelections(r *invariants.Run, file string, doc *yaml.Node, sets 
 	}
 }
 
+func validateNativeSelections(r *invariants.Run) {
+	// Both manifests contribute members to the same classifications.
+	for _, source := range []config.Rel{config.NativeTools, config.NativeOperations} {
+		data, err := config.Read(source)
+		r.Must(err)
+		if !bytes.Equal(data, r.Bytes("lycaon/config/"+source.String())) {
+			r.Fatalf("loaded manifest differs from source %s", source)
+		}
+	}
+	merged, err := nativemanifest.Load()
+	r.Must(err)
+	r.Must(merged.ValidateFamilies())
+	r.Must(merged.ValidateMultiRoot(merged.KnownTool))
+	r.Must(merged.ValidateToolClasses(merged.KnownTool))
+	r.Must(merged.ValidateBoundedInProcess(merged.KnownTool))
+	r.Must(merged.ValidateDetachAfterBudget(merged.KnownTool))
+}
+
 func nativeToolSelections(r *invariants.Run, doc *yaml.Node) map[string][]string {
 	var tools nativemanifest.Config
 	r.Must(doc.Decode(&tools))
-	r.Must(tools.ValidateFamilies())
-	r.Must(tools.ValidateMultiRoot(tools.KnownTool))
-	r.Must(tools.ValidateToolClasses(tools.KnownTool))
-	r.Must(tools.ValidateBoundedInProcess(tools.KnownTool))
-	r.Must(tools.ValidateDetachAfterBudget(tools.KnownTool))
 	selections := map[string][]string{
 		"/bounded_in_process":  tools.BoundedInProcess,
 		"/detach_after_budget": tools.DetachAfterBudget,
