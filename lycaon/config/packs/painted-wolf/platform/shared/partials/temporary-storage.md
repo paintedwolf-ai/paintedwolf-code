@@ -1,3 +1,3 @@
-{% if session_scratch_dir %}Private `$scratch` files appear in Files and Review.{% if profile_has_command %}{% if profile_command_mutation == false %} Native `command` can’t copy files to `$scratch`.{% endif %}{% endif %} `TMPDIR`, `TMP` and `TEMP` point to its untracked `.tmp`.
+{% if session_scratch_dir %}Private `$scratch` files appear in Files and Review.{% if profile_command_mutation == false %} Native `command` can’t copy files to `$scratch`.{% endif %} `TMPDIR`, `TMP` and `TEMP` point to its untracked `.tmp`.
 {% endif %}{% if profile_command_mutation != false %}Machine temporary paths such as `/tmp` follow the same access rules as other host paths outside your workspace.
 {% endif %}

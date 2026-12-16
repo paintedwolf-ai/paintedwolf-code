@@ -429,7 +429,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"offenders_sample":             []string{"read#99"},
 		"pinned_body_chars":            512,
 		"retained_document":            true,
-		"changes":                      []map[string]any{{"kind": "added", "label": "a", "variable": "a"}, {"kind": "removed", "label": "b", "variable": "b"}, {"kind": "renamed", "old_label": "old-c", "old_variable": "old_c", "label": "c", "variable": "c"}},
+		"changes":                      []map[string]any{{"kind": "added", "label": "a", "variable": "a"}, {"kind": "removed", "label": "b", "variable": "b", "unbound_variable": "b"}, {"kind": "renamed", "old_label": "old-c", "old_variable": "old_c", "label": "c", "variable": "c", "unbound_variable": "old_c"}},
 		"changes_omitted":              1,
 		"primary_changed":              true,
 		"new_primary":                  map[string]any{"label": "a", "variable": "a"},

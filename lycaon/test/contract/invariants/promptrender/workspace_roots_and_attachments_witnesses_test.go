@@ -98,20 +98,20 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 			name:          "root_count_0_web_on",
 			st:            baseZeroWebOn,
 			wantSubstrs:   []string{"No folder is attached.", "and web research"},
-			forbidSubstrs: []string{"Workspace folders:"},
+			forbidSubstrs: []string{"Workspace folders"},
 		},
 		{
 			name:          "root_count_0_web_off",
 			st:            baseZeroWebOff,
 			wantSubstrs:   []string{"No folder is attached."},
-			forbidSubstrs: []string{"and web research", "Workspace folders:"},
+			forbidSubstrs: []string{"and web research", "Workspace folders"},
 		},
 		{
 			name: "root_count_1_standard",
 			st: withRoots(baseOne, []hoststate.RootSpec{
 				{Ref: projectroot.RootRef{ID: "r1", Label: "repo", Variable: "repo", Path: "/abs/repo", IsPrimary: true}, HasGit: true},
 			}),
-			wantSubstrs:    []string{"Workspace folders:", "• $repo", "(session folder)"},
+			wantSubstrs:    []string{"Workspace folders\n", "• $repo", "(session folder)"},
 			forbidSubstrs:  []string{"requires approval", "additional folders are omitted"},
 			wantProjectDir: true,
 		},
@@ -120,7 +120,7 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 			st: withRoots(baseOne, []hoststate.RootSpec{
 				{Ref: projectroot.RootRef{ID: "r1", Label: "ssh keys", Variable: "ssh_keys", Path: restrictedPath, IsPrimary: true}, HasGit: false},
 			}),
-			wantSubstrs:    []string{"Workspace folders:", "• $ssh_keys — ssh keys (exact item access requires approval)"},
+			wantSubstrs:    []string{"Workspace folders\n", "• $ssh_keys — ssh keys (exact item access requires approval)"},
 			forbidSubstrs:  []string{restrictedPath, "(session folder)"},
 			wantProjectDir: false,
 		},
@@ -137,7 +137,7 @@ func TestCoordinatorWorkspaceRootAxesWitnesses(t *testing.T) {
 		{
 			name:           "root_count_exceeds_max_collection_items",
 			st:             withRoots(baseOne, overflowRoots),
-			wantSubstrs:    []string{"Workspace folders:", "• $workspace_0 — workspace 0", "3 additional folders are omitted from this prompt view"},
+			wantSubstrs:    []string{"Workspace folders\n", "• $workspace_0 — workspace 0", "3 additional folders are omitted from this prompt view"},
 			forbidSubstrs:  []string{fmt.Sprintf("$workspace_%d", pongoplain.MaxCollectionItems)},
 			wantProjectDir: true,
 		},
