@@ -116,7 +116,7 @@ func resolveAnthropic(p *ResolvedProfile, effective providerprofile.PromptCacheP
 		DefaultTTL:          5 * time.Minute,
 		MonotonicDescending: true,
 	}
-	p.Bounds = claudeTokenBounds(model)
+	p.Bounds = claudeTokenBounds(model, false)
 }
 
 func resolveBedrock(p *ResolvedProfile, effective providerprofile.PromptCachePolicy, model string) {
@@ -158,7 +158,7 @@ func resolveBedrock(p *ResolvedProfile, effective providerprofile.PromptCachePol
 			DefaultTTL:          5 * time.Minute,
 			MonotonicDescending: true,
 		}
-		p.Bounds = claudeTokenBounds(id)
+		p.Bounds = claudeTokenBounds(id, true)
 	case effective.Mode == providerprofile.PromptCacheAutomaticPrefix:
 		resolveAutomatic(p, effective)
 	default:
@@ -267,29 +267,46 @@ func matchesClaudeVersion(id, base string) bool {
 	return false
 }
 
-func claudeTokenBounds(model string) TokenBounds {
+// claudeTokenBounds states each provider's published minimum cacheable
+// prefix. Anthropic: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
+// ("Cache limitations"). Bedrock publishes its own table, which differs for
+// Opus 4.7: https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
+func claudeTokenBounds(model string, bedrock bool) TokenBounds {
 	id := normalizeClaudeModelID(model)
 	// Strip region prefix like us. or eu. if present before anthropic.
 	if idx := strings.Index(id, "claude-"); idx > 0 {
 		id = id[idx:]
 	}
+	minimum := func(tokens int) TokenBounds {
+		source := "anthropic-prompt-caching"
+		if bedrock {
+			source = "aws-bedrock-prompt-caching"
+		}
+		return TokenBounds{MinEligible: tokens, Known: true, Source: source}
+	}
+	named := func(bases ...string) bool {
+		for _, base := range bases {
+			if matchesClaudeVersion(id, base) {
+				return true
+			}
+		}
+		return false
+	}
 	switch {
-	case matchesClaudeVersion(id, "claude-haiku-4-5") ||
-		matchesClaudeVersion(id, "claude-opus-4-5") ||
-		matchesClaudeVersion(id, "claude-opus-4-6"):
-		return TokenBounds{MinEligible: 4096, Known: true, Source: "anthropic-prompt-caching"}
-	case matchesClaudeVersion(id, "claude-sonnet-4-6") ||
-		matchesClaudeVersion(id, "claude-3-5-haiku") ||
-		matchesClaudeVersion(id, "claude-3-haiku"):
-		return TokenBounds{MinEligible: 2048, Known: true, Source: "anthropic-prompt-caching"}
-	case matchesClaudeVersion(id, "claude-sonnet-4-5") ||
-		matchesClaudeVersion(id, "claude-sonnet-4") ||
-		matchesClaudeVersion(id, "claude-opus-4-1") ||
-		matchesClaudeVersion(id, "claude-opus-4") ||
-		matchesClaudeVersion(id, "claude-3-7-sonnet") ||
-		matchesClaudeVersion(id, "claude-3-5-sonnet") ||
-		matchesClaudeVersion(id, "claude-3-opus"):
-		return TokenBounds{MinEligible: 1024, Known: true, Source: "anthropic-prompt-caching"}
+	case named("claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
+		"claude-mythos-5", "claude-mythos-5-1", "claude-mythos-5-2",
+		"claude-opus-5", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"):
+		return minimum(512)
+	case bedrock && named("claude-opus-4-7"):
+		return minimum(4096)
+	case named("claude-opus-4-6", "claude-opus-4-5", "claude-haiku-4-5"):
+		return minimum(4096)
+	case named("claude-opus-4-7", "claude-mythos-preview", "claude-3-5-haiku", "claude-3-haiku"):
+		return minimum(2048)
+	case named("claude-opus-4-8", "claude-sonnet-5", "claude-sonnet-4-6", "claude-sonnet-4-5",
+		"claude-sonnet-4", "claude-opus-4-1", "claude-opus-4",
+		"claude-3-7-sonnet", "claude-3-5-sonnet", "claude-3-opus"):
+		return minimum(1024)
 	default:
 		return TokenBounds{Known: false}
 	}
