@@ -3,13 +3,14 @@ package hostsyntax_test
 import (
 	"encoding/hex"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
 
 // The host interpreter shares Portable Python's grammar and surrogateescape
@@ -120,4 +121,55 @@ func TestGitFilterProgramRunsTheNamedProgram(t *testing.T) {
 			t.Fatalf("git ran %q for program %q", got, program)
 		}
 	}
+}
+
+// ssh splits a list-valued option such as UserKnownHostsFile into words with
+// its own quoting and expands %-tokens in each; the encoded list must reach
+// ssh's configuration as exactly the given paths.
+func TestSSHConfigPathsReachSSHAsTheGivenFiles(t *testing.T) {
+	ssh := requireProgram(t, "ssh")
+	for _, name := range hostileNames() {
+		if strings.Contains(name, "\n") || !utf8.ValidString(name) {
+			continue // ssh -G prints one option per line in the locale's text
+		}
+		paths := []string{"/known/p" + name, "/mirror/" + name + "/hosts"}
+		value, ok := hostsyntax.SSHConfigPaths(paths...)
+		got, accepted := sshKnownHostsFiles(ssh, paths[0], paths[1])
+		if !ok {
+			// A refused name is one ssh would expand: it fails or reads other files.
+			if accepted && got == strings.Join(paths, " ") {
+				t.Errorf("refused %q, which ssh reads back unchanged", name)
+			}
+			continue
+		}
+		got, accepted = sshKnownHostsFilesValue(ssh, value)
+		if !accepted || got != strings.Join(paths, " ") {
+			t.Errorf("ssh read the paths for %q as %q (accepted %t)", name, got, accepted)
+		}
+	}
+}
+
+// sshKnownHostsFiles hands ssh the paths double-quoted with only ssh's own
+// quoting escaped, the closest form a refused name could take.
+func sshKnownHostsFiles(ssh string, paths ...string) (string, bool) {
+	quoted := make([]string, len(paths))
+	for i, path := range paths {
+		quoted[i] = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%").Replace(path) + `"`
+	}
+	return sshKnownHostsFilesValue(ssh, strings.Join(quoted, " "))
+}
+
+func sshKnownHostsFilesValue(ssh, value string) (string, bool) {
+	cmd := exec.Command(ssh, "-G", "-F", "/dev/null", "-o", "UserKnownHostsFile="+value, "target.invalid")
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/nonexistent"}
+	out, err := cmd.Output()
+	if err != nil {
+		return "", false
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if files, ok := strings.CutPrefix(line, "userknownhostsfile "); ok {
+			return files, true
+		}
+	}
+	return "", false
 }

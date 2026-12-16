@@ -2,13 +2,14 @@ package hostsyntax_test
 
 import (
 	"bytes"
-	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
 
 func runShell(t *testing.T, script hostsyntax.Shell, env ...string) []string {

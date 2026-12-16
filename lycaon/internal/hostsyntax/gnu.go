@@ -12,7 +12,7 @@ import (
 // text in single quotes, other bytes as $'...' escapes, and double quotes when
 // the only special character is a single quote.
 func GNUShellEscape(name string) string {
-	if strings.Contains(name, "'") && !strings.ContainsAny(name, "$`\\\"!") && allPrintable(name) {
+	if doubleQuotable(name) {
 		return `"` + name + `"`
 	}
 	var b strings.Builder
@@ -56,6 +56,36 @@ func GNUShellEscape(name string) string {
 		b.WriteByte('\'')
 	}
 	return b.String()
+}
+
+// GNUShellQuote renders name the way GNU coreutils' shell quoting style does
+// (diff's command headers): bare unless a byte is special to the shell, then
+// single-quoted with every other byte, controls and invalid bytes included,
+// written as is; double quotes when "'" is the only special character.
+func GNUShellQuote(name string) string {
+	if name == "" {
+		return "''"
+	}
+	if !gnuNeedsQuotes(name) {
+		return name
+	}
+	if doubleQuotable(name) {
+		return `"` + name + `"`
+	}
+	return singleQuote(name)
+}
+
+func gnuNeedsQuotes(name string) bool {
+	if name == "{" || name == "}" || name[0] == '#' || name[0] == '~' {
+		return true
+	}
+	return strings.ContainsAny(name, " !\"$&'()*;<=>?[\\^`|\n\r\t")
+}
+
+// doubleQuotable reports whether "'" is name's only character that double
+// quotes would not hold literally.
+func doubleQuotable(name string) bool {
+	return strings.Contains(name, "'") && !strings.ContainsAny(name, "$`\\\"!") && allPrintable(name)
 }
 
 func allPrintable(s string) bool {

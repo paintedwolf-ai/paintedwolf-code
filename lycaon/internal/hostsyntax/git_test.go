@@ -1,12 +1,13 @@
 package hostsyntax_test
 
 import (
-	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 )
 
 type gitRepo struct {
@@ -26,6 +27,14 @@ func (r gitRepo) run(args ...string) string {
 		r.t.Fatalf("git %q: %v\n%s", args[0], err, out)
 	}
 	return string(out)
+}
+
+func (r gitRepo) fails(args ...string) bool {
+	r.t.Helper()
+	cmd := exec.Command(r.git, args...)
+	cmd.Dir = r.dir
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + r.dir, "GIT_CONFIG_NOSYSTEM=1"}
+	return cmd.Run() != nil
 }
 
 func (r gitRepo) read(name string) string {
@@ -52,17 +61,28 @@ func TestGitQuotedWordsMatchGitBisectFiles(t *testing.T) {
 	}
 	bad := strings.TrimSpace(repo.run("rev-parse", "HEAD"))
 	good := strings.TrimSpace(repo.run("rev-parse", "HEAD~2"))
-	// Git reads BISECT_NAMES and BISECT_LOG a line at a time and refuses its
-	// own record of a pathspec holding a newline, so those names are left out.
+	// Git reads BISECT_NAMES and BISECT_LOG a line at a time and cannot read
+	// back its own record of a word holding a newline; the record encoder
+	// refuses exactly those words.
 	var names []string
 	for _, name := range hostileNames() {
-		if !strings.Contains(name, "\n") {
+		if _, err := hostsyntax.GitRecordWords("--", "f", name); err == nil {
 			names = append(names, name)
+			continue
 		}
+		if repo.fails("bisect", "start", bad, good, "--", "f", name) {
+			repo.fails("bisect", "reset") // clears whatever the failed start left
+			continue
+		}
+		t.Errorf("the record encoder refused %q, which git reads back", name)
 	}
 	pathspec := append([]string{"--", "f"}, names...)
 	repo.run(append([]string{"bisect", "start", bad, good}, pathspec...)...)
-	if got, want := repo.read("BISECT_NAMES"), " "+hostsyntax.GitQuotedWords(pathspec...)+"\n"; got != want {
+	record, err := hostsyntax.GitRecordWords(pathspec...)
+	if err != nil {
+		t.Fatalf("the record encoder refused words git reads back: %v", err)
+	}
+	if got, want := repo.read("BISECT_NAMES"), " "+record+"\n"; got != want {
 		t.Fatalf("BISECT_NAMES differs from the encoder:\n git %q\n enc %q", got, want)
 	}
 	if want := "git bisect start " + hostsyntax.GitQuotedWords(append([]string{bad, good}, pathspec...)...) + "\n"; !strings.Contains(repo.read("BISECT_LOG"), want) {

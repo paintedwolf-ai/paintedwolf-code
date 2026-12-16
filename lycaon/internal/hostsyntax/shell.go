@@ -5,6 +5,7 @@
 package hostsyntax
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 )
@@ -71,6 +72,24 @@ func singleQuote(word string) string {
 	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
 }
 
+// SSHConfigPaths renders file names as one ssh config value holding a list
+// of paths, such as UserKnownHostsFile: each name double-quoted for ssh's own
+// word splitting, with its %-tokens escaped. ssh also expands ${NAME} in
+// these values and has no escape for it, so a name holding "${" cannot be
+// written and is refused.
+func SSHConfigPaths(paths ...string) (string, bool) {
+	quoted := make([]string, len(paths))
+	for i, path := range paths {
+		if strings.Contains(path, "${") {
+			return "", false
+		}
+		quoted[i] = `"` + sshConfigReplacer.Replace(path) + `"`
+	}
+	return strings.Join(quoted, " "), true
+}
+
+var sshConfigReplacer = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%")
+
 var placeholder = regexp.MustCompile(`^%[A-Za-z]$`)
 
 // SSHProxyCommand renders a ProxyCommand value: the program words, with ssh's
@@ -107,6 +126,21 @@ func GitQuotedWords(words ...string) string {
 		quoted[i] = "'" + gitSQReplacer.Replace(word) + "'"
 	}
 	return strings.Join(quoted, " ")
+}
+
+// ErrRecordNewline reports a word that git's line records cannot hold.
+var ErrRecordNewline = errors.New("a word holds a newline, which git's line records cannot hold")
+
+// GitRecordWords renders words for git's line records (BISECT_NAMES and
+// BISECT_LOG), which git reads back a line at a time: the sq_quote form, and
+// a refusal for any word holding a newline.
+func GitRecordWords(words ...string) (string, error) {
+	for _, word := range words {
+		if strings.Contains(word, "\n") {
+			return "", ErrRecordNewline
+		}
+	}
+	return GitQuotedWords(words...), nil
 }
 
 var gitSQReplacer = strings.NewReplacer(`'`, `'\''`, `!`, `'\!'`)

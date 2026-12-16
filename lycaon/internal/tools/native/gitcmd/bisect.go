@@ -133,6 +133,20 @@ func (b *bisect) start() (int, error) {
 	if b.p.Argv.EndOfOptions {
 		words = append(append(words, "--"), names...)
 	}
+	// Git reads its bisect records a line at a time; refuse what they cannot
+	// hold before any state is written.
+	startRecord, err := hostsyntax.GitRecordWords(words...)
+	if err == nil && strings.ContainsAny(terms[0]+terms[1], "\n") {
+		err = hostsyntax.ErrRecordNewline
+	}
+	if err != nil {
+		return 0, &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{"command": "git bisect start", "reason": "Git records bisect words one per line, so a word cannot contain a newline."}}
+	}
+	pathspec := ""
+	if len(names) > 0 {
+		record, _ := hostsyntax.GitRecordWords(append([]string{"--"}, names...)...)
+		pathspec = " " + record
+	}
 	oids := make([]string, len(revs))
 	for i, rev := range revs {
 		oid, err := git.ResolveBisectCommit(b.ctx, b.root, rev)
@@ -176,10 +190,6 @@ func (b *bisect) start() (int, error) {
 		}
 	}
 	b.state = git.BisectState{Active: true, Start: start, New: terms[0], Old: terms[1]}
-	pathspec := ""
-	if len(names) > 0 {
-		pathspec = " " + hostsyntax.GitQuotedWords(append([]string{"--"}, names...)...)
-	}
 	b.state.Names = pathspec
 	files := map[string]string{"BISECT_START": start + "\n", "BISECT_TERMS": terms[0] + "\n" + terms[1] + "\n", "BISECT_NAMES": pathspec + "\n", "BISECT_LOG": ""}
 	refs := map[string]string{}
@@ -200,7 +210,7 @@ func (b *bisect) start() (int, error) {
 	}
 	log.WriteString("git bisect start")
 	if len(words) > 0 {
-		log.WriteString(" " + hostsyntax.GitQuotedWords(words...))
+		log.WriteString(" " + startRecord)
 	}
 	log.WriteString("\n")
 	if err := git.WriteBisect(b.ctx, b.root, files, log.String(), refs); err != nil {
