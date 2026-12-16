@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestDecision001MarksOnlyReusableBoundaries(t *testing.T) {
+func TestPromptCacheMarksOnlyStandingAndHistoryBoundaries(t *testing.T) {
 	msgs := []api.Message{
 		{Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
 		{Role: api.MessageRoleUser, Content: "history", PromptCacheBreakpoint: api.PromptCacheTierHistory},
