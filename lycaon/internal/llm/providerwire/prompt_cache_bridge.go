@@ -15,7 +15,7 @@ import (
 )
 
 // BridgeConstraint names why a prior-boundary bridge checkpoint was or was not
-// emitted (Decision 001 / PC07).
+// emitted.
 type BridgeConstraint string
 
 const (
@@ -129,8 +129,8 @@ func matchesClaudeVersion(id, base string) bool {
 	return false
 }
 
-// claudeMinEligibleTokens matches PC02's sourced Anthropic prompt-caching bounds
-// exactly (unsourced Claude versions return 0 rather than guessing).
+// claudeMinEligibleTokens returns Anthropic's published minimum cacheable
+// prefix for a Claude model; versions without a published bound return 0.
 func claudeMinEligibleTokens(model string) int {
 	id := normalizeClaudeModelID(model)
 	if idx := strings.Index(id, "claude-"); idx > 0 {
@@ -508,7 +508,7 @@ func prioritizeStandingAndHistory(bps []PromptCacheBreakpoint, maxSlots int) []P
 	return dedupeBreakpoints(kept)
 }
 
-// PlanCheckpointsWithBridge applies Decision 001 checkpoint priority:
+// PlanCheckpointsWithBridge applies checkpoint priority:
 //  1. Prefer standing and current history checkpoints.
 //  2. Deduplicate coincident positions.
 //  3. When a prior surviving legal history boundary would fall outside the
@@ -618,7 +618,7 @@ func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 		dist = collapsedPositionDistance(in.Messages, priorIdx, curHistIdx, in.CollapseLikeToolRuns)
 	}
 	res.Distance = dist
-	// PC02 lookupExplicitMarker counts the current block itself:
+	// The provider's lookback counts the current block itself:
 	// distances 0..(LookbackLimit-1) hit without a bridge; distance >= LookbackLimit
 	// (e.g. 20 on Direct Claude) requires an explicit bridge on the prior boundary.
 	// Routes with LookbackLimit == 0 (Nova) always require a bridge when dist > 0.

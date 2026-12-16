@@ -237,9 +237,10 @@ func (m *Manager) validateRefreshWirePayload(req modelcall.CompletionRequest) st
 	return ""
 }
 
-// reverifyPostAdmission enforces full post-admission re-verification immediately
-// before send (Decision 004): lease ownership, live scope, eligibility,
-// cancellation, TTL expiry, 1h horizon, spend headroom, and pricing basis.
+// reverifyPostAdmission re-checks every admission condition immediately before
+// send, because each may change while the refresh is prepared: lease
+// ownership, live scope, eligibility, cancellation, TTL expiry, 1h horizon,
+// spend headroom, and pricing basis.
 func (m *Manager) reverifyPostAdmission(
 	ctx context.Context,
 	f stepFlight,
