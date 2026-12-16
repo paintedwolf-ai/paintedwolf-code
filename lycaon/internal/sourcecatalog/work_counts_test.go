@@ -137,6 +137,7 @@ func TestIndexReadsCountReadinessWaitsPerOperation(t *testing.T) {
 	release()
 	ready := waitIndex(t, c, root)
 	testutil.FailErr(t, "close settled reader", ready.Close())
+	awaitIndexWorker(t, c, root)
 	if got := waits.Count(operation + "." + string(workcount.WaitLease)); got != 0 {
 		t.Fatalf("the build's lease wait counted %d times under the reading operation", got)
 	}
@@ -550,5 +551,24 @@ func TestUnavailableFirstWatchSampleDoesNotCertifyNextRegistration(t *testing.T)
 	initial.recordCoverageLocked(coverage, false)
 	if initial.full || !initial.lastWatch.SameContinuity(coverage) {
 		t.Fatal("healthy first sample did not bind the first pass")
+	}
+}
+
+// awaitIndexWorker joins the build worker. A generation is readable before
+// the worker's final bookkeeping, which takes the store lock.
+func awaitIndexWorker(t *testing.T, c *Catalog, root Root) {
+	t.Helper()
+	store, err := c.Trees.indexStore(t.Context(), "p", root)
+	testutil.FailErr(t, "find the index store", err)
+	store.mu.Lock()
+	done, building := store.done, store.building
+	store.mu.Unlock()
+	if !building {
+		return
+	}
+	select {
+	case <-done:
+	case <-t.Context().Done():
+		t.Fatal("the index build worker never finished")
 	}
 }
