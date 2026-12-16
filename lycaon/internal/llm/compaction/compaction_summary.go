@@ -213,6 +213,21 @@ func (s CompactedSource) templateVars() map[string]any {
 
 // renderContinuation renders the selected facts and their recovery addresses.
 func renderContinuation(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, omitted int) (string, error) {
+	reach, occurrence := continuationOccurrence(ctx, summary, sources, recallAvailable, omitted)
+	out, err := guidance.RenderGuidanceWithReach(ctx, reach, guidance.CompactionContinuationRecordRef, occurrence)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(out) == "" {
+		return "", fmt.Errorf("continuation record %q rendered empty", guidance.CompactionContinuationRecordRef)
+	}
+	return out, nil
+}
+
+// continuationOccurrence is the reach and facts a continuation record renders
+// from: recall stays out of reach unless the profile offers it and the
+// recipient's reach is established.
+func continuationOccurrence(ctx context.Context, summary compactionSummary, sources []CompactedSource, recallAvailable bool, omitted int) (toolreach.Request, map[string]any) {
 	rows := make([]map[string]any, 0, len(sources))
 	for _, s := range sources {
 		rows = append(rows, s.templateVars())
@@ -223,7 +238,7 @@ func renderContinuation(ctx context.Context, summary compactionSummary, sources 
 		reach = toolreach.Offered(nil)
 		reacquire = nil
 	}
-	out, err := guidance.RenderGuidanceWithReach(ctx, reach, guidance.CompactionContinuationRecordRef, map[string]any{
+	return reach, map[string]any{
 		"level":               summary.Level,
 		"summary_through_ord": summary.SummaryThroughOrd,
 		"through_ord":         summary.ThroughOrd,
@@ -233,14 +248,7 @@ func renderContinuation(ctx context.Context, summary compactionSummary, sources 
 		"reacquire":           summaryItemTexts(reacquire),
 		"compacted_sources":   rows,
 		"sources_omitted":     omitted,
-	})
-	if err != nil {
-		return "", err
 	}
-	if strings.TrimSpace(out) == "" {
-		return "", fmt.Errorf("continuation record %q rendered empty", guidance.CompactionContinuationRecordRef)
-	}
-	return out, nil
 }
 
 var (
