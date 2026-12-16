@@ -827,6 +827,15 @@
       ],
       "workers": "shared"
     },
+    "test:prompt-cache:qualify": {
+      "locks": [
+        "go"
+      ],
+      "shared_locks": [
+        "go"
+      ],
+      "workers": "shared"
+    },
     "coverage:changes": {
       "locks": [
         "go"
