@@ -2,7 +2,7 @@ import type {
   CreateStandingWatchRequest, UpdateStandingWatchRequest, WatchGate,
 } from "../api/types.ts";
 import { draftCondition, prepareConditions, wholeNumber, type ConditionDraft } from "./watch-conditions.ts";
-import { isValidTimeZone } from "./watch-format.ts";
+import { DEFAULT_WORKFLOW_ID, isValidTimeZone } from "./watch-format.ts";
 import type { StandingWatchEditorSeed } from "./watch-schedule-preview.ts";
 import { scheduleKey, selectorKey } from "./watch-schedule-key.ts";
 import { prepareSelector, type FieldProblem, type Folder } from "./watch-selectors.ts";
@@ -36,7 +36,7 @@ export function draftFromSeed(seed: StandingWatchEditorSeed): WatchDraft {
     timeZone: seed.timeZone,
     targetKind: seed.targetKind,
     targetSessionId: seed.targetSessionId,
-    workflowId: seed.targetKind === "existing_chat" ? "default" : seed.workflowId,
+    workflowId: seed.targetKind === "existing_chat" ? DEFAULT_WORKFLOW_ID : seed.workflowId,
     modelId: seed.targetKind === "existing_chat" ? "" : seed.modelId,
     allowUnpriced: seed.allowUnpriced,
     enable: seed.mode === "edit" && Boolean(seed.enableDisabledTakeover),

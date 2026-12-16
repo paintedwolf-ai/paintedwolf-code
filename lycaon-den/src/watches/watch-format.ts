@@ -9,8 +9,16 @@ import type {
 export const DEFAULT_RUN_SPEND_LIMIT_NANO_USD = 2_000_000_000;
 export const DEFAULT_DAILY_RUN_CAP = 8;
 export const DEFAULT_MIN_GAP_MINUTES = 15;
+/** The workflow an existing-chat watch runs, and the one a new watch starts with. */
+export const DEFAULT_WORKFLOW_ID = "default";
 
-const WEEKDAY_LABELS: Record<string, string> = {
+export type Day = WatchCalendarSchedule["days"][number];
+export type Weekday = Exclude<Day, "every_day" | "weekdays">;
+
+/** Keyed by the generated day union, so a new wire day fails typecheck until it has a label. */
+export const DAY_LABELS: Record<Day, string> = {
+  every_day: "Every day",
+  weekdays: "Weekdays",
   monday: "Monday",
   tuesday: "Tuesday",
   wednesday: "Wednesday",
@@ -19,6 +27,10 @@ const WEEKDAY_LABELS: Record<string, string> = {
   saturday: "Saturday",
   sunday: "Sunday",
 };
+
+/** Specific days in calendar order. */
+export const WEEKDAYS: readonly Weekday[] = (Object.keys(DAY_LABELS) as Day[])
+  .filter((day): day is Weekday => day !== "every_day" && day !== "weekdays");
 
 export function viewerTimeZone(): string {
   try {
@@ -62,11 +74,11 @@ function formatCalendarSchedule(
 ): string {
   let daysLabel = "Selected days";
   if (cal.days.includes("every_day")) {
-    daysLabel = "Every day";
+    daysLabel = DAY_LABELS.every_day;
   } else if (cal.days.includes("weekdays")) {
-    daysLabel = "Weekdays";
+    daysLabel = DAY_LABELS.weekdays;
   } else if (cal.days.length > 0) {
-    daysLabel = cal.days.map((d) => WEEKDAY_LABELS[d] ?? d).join(", ");
+    daysLabel = cal.days.map((d) => DAY_LABELS[d]).join(", ");
   }
   const timesLabel = cal.times.join(", ");
   const zoneSuffix = timeZone?.trim() ? ` (${timeZone.trim()})` : "";

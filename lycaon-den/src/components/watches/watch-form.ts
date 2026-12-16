@@ -2,7 +2,7 @@ import { createMemo, createSignal, createUniqueId, useContext } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
 import { draftFromSeed, normalizeDraft, usesFolders, type WatchDraft } from "../../watches/watch-draft.ts";
-import { isValidTimeZone } from "../../watches/watch-format.ts";
+import { DEFAULT_WORKFLOW_ID, isValidTimeZone } from "../../watches/watch-format.ts";
 import type { StandingWatchEditorSeed } from "../../watches/watch-schedule-preview.ts";
 import { watchFolders, type FieldProblem } from "../../watches/watch-selectors.ts";
 import { PrimaryRootContext } from "../shell/shell-scope.ts";
@@ -27,10 +27,10 @@ export function createWatchForm(projectId: string, backend: () => LycaonClient |
     load: async ({ client, key }) => watchFolders(await client.getProject(key)),
   });
   const catalog = createSurfaceQuery({
-    name: "standing-watch-workflows", source: () => settings() || draft().workflowId !== "default" ? source() : null, required: false,
+    name: "standing-watch-workflows", source: () => settings() || draft().workflowId !== DEFAULT_WORKFLOW_ID ? source() : null, required: false,
     load: async ({ client, key }) => (await client.listWorkflows({ projectId: key })).map(row => row.id),
   });
-  const workflows = createMemo(() => Array.from(new Set(["default", ...(catalog.value() ?? [])])));
+  const workflows = createMemo(() => Array.from(new Set([DEFAULT_WORKFLOW_ID, ...(catalog.value() ?? [])])));
   const prefix = createUniqueId() + "-";
   const id = (field: string) => prefix + field;
   const focus = (field: string) => queueMicrotask(() => document.getElementById(id(field))?.focus());

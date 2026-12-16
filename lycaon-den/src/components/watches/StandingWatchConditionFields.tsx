@@ -1,7 +1,7 @@
 import { For, Show, untrack } from "solid-js";
 import type { WatchGate } from "../../api/types.ts";
-import type { ConditionDraft, Day } from "../../watches/watch-conditions.ts";
-import { isValidTimeZone } from "../../watches/watch-format.ts";
+import type { ConditionDraft } from "../../watches/watch-conditions.ts";
+import { WEEKDAYS, isValidTimeZone, type Day } from "../../watches/watch-format.ts";
 import { formatLocalDateTimeInput, resolveWatchInstant } from "../../watches/watch-instant.ts";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
@@ -28,7 +28,6 @@ const presets = [
   { value: "weekdays", label: "Weekdays" },
   { value: "custom", label: "Choose days" },
 ];
-const weekdays: Day[] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
 type Props = {
   fields: WatchFields;
@@ -145,7 +144,7 @@ export function StandingWatchConditionFields(props: Props) {
                         </DenField>
                         <Show when={preset() === "custom"}>
                           <div class="den-stage-activity-wide den-stage-activity-days">
-                            <For each={weekdays}>{day =>
+                            <For each={WEEKDAYS}>{day =>
                               <DenCheckbox checked={days().includes(day)}
                                 onChange={event => setDays(event.currentTarget.checked ? [...days(), day] : days().filter(d => d !== day))}>
                                 {day.charAt(0).toUpperCase() + day.slice(1)}
