@@ -146,8 +146,8 @@ func assemblyEngine(
 		WorkspaceRoots: rootsLoader,
 		Selection:      selection{loaded: loaded},
 		AgentsMD: assembly.AgentsMD{
-			Index: func(context.Context, *api.Session) (api.Message, bool) {
-				return standingIndex, true
+			Index: func(context.Context, *api.Session, bool) assembly.AgentsMDIndex {
+				return assembly.AgentsMDIndex{Message: standingIndex, RootOnly: true}
 			},
 		},
 	}
