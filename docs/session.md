@@ -86,7 +86,7 @@ The durable transcript is not the model prompt. Synchronous fitting reduces hist
 
 ### Prompt caching
 
-Prompts split into three cache tiers: the standing prefix (system prompt, standing injects and offered tools), append-only fitted history, and the ephemeral per-request tail after history ([Prompt assembly](prompt-assembly.md#prompt-cache-tiers)). Cache identity follows stable machine inputs: a workflow revision, tool surface, route or material context change invalidates its prefix with a typed cause, while a cosmetic transcript change does not. Proven pure appends preserve surviving history bytes in order; rewind, replaced rows or unprovable lineage fail closed to canonical reconstruction. Across a restart, canonical state is preserved immediately and tracker loss permits at most one charged history rebuild before cutoffs hold steady again.
+[Prompt assembly](prompt-assembly.md#prompt-cache-tiers) defines the cache tiers, what invalidates them and how history cutoffs survive rewinds and restarts.
 
 During an active foreground host wait (a parked command, subagent or explicit `wait()` lease), Painted Wolf Code may send bounded prefix refreshes only while the lease remains active and the exact prefix, provider controls, lifetime horizon and spend cap still hold. Stopping, canceling, renewing or observing a cache miss ends the refresh sequence immediately, late responses never advance foreground state, and refreshes never mutate the transcript. Every session send—coordinator, workers, helpers, retries and refreshes—is captured and bounded against resolved usable capacity. Each provider declares how it expresses caching on the wire ([Providers](providers.md#prompt-cache-policy)).
 

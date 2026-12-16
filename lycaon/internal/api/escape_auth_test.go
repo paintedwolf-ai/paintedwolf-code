@@ -22,7 +22,7 @@ func materializeEscapeOperationPath(pattern string) string {
 // Every /v1 operation in the generated operation catalog refuses
 // requests with no bearer token and with a wrong bearer token (401) without
 // handler side effects, while an authenticated request succeeds.
-func TestLocalProcessEscapeL1_EveryV1OperationRequiresBearerToken(t *testing.T) {
+func TestEveryV1OperationRequiresBearerToken(t *testing.T) {
 	t.Parallel()
 	srv := NewServer(requiredTestDeps(t, Dependencies{}), nil, TestAPIToken)
 

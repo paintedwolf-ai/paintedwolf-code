@@ -89,7 +89,7 @@ func (m *escapeCountingCheckpointManager) count() int {
 // Reading untrusted content and then sending to a new host emits
 // exactly one approval card at Balanced posture, while a clean session's
 // observed HTTP send to a new host stays quiet (0 cards).
-func TestInboundContentEscapeI2_UntrustedReadThenNewHostAsksOnce(t *testing.T) {
+func TestUntrustedReadThenNewHostAsksOnce(t *testing.T) {
 	spy := &escapeCountingCheckpointManager{}
 	projectID := uuid.NewString()
 	st := storetest.New(t, projectID)

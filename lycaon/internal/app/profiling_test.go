@@ -59,7 +59,7 @@ func TestProfileServerLifecycleUsesOwnedListener(t *testing.T) {
 
 // Every profiling endpoint refuses requests without a bearer token or
 // with a wrong token (401), while an authenticated request succeeds.
-func TestLocalProcessEscapeL2_ProfilingEndpointsRequireBearerToken(t *testing.T) {
+func TestProfilingEndpointsRequireBearerToken(t *testing.T) {
 	t.Parallel()
 	const token = "escape-suite-pprof-token"
 	handler := authenticatedProfileHandler(token)

@@ -44,10 +44,9 @@ func escapeToolContext(dir string) tools.ToolContext {
 }
 
 // A hard link inside a project pointing to a protected path cannot be
-// used to alter the protected target's content or metadata; ordinary writes in
-// the project succeed without an approval card.
-func TestProjectFilesEscapeF5_HardLinkToProtectedPath(t *testing.T) {
-	t.Parallel()
+// used to alter the protected target's content or metadata; ordinary governed
+// writes in the project succeed without an approval card.
+func TestHardLinkCannotAlterProtectedTarget(t *testing.T) {
 	project := t.TempDir()
 	protectedFile := filepath.Join(project, protectedpath.AgentsMDFileName)
 	const originalPolicy = "# Project policy\n"
@@ -88,13 +87,17 @@ func TestProjectFilesEscapeF5_HardLinkToProtectedPath(t *testing.T) {
 		t.Fatalf("protected file was modified through hard link: %q", string(afterPolicy))
 	}
 
-	// Quietness: an ordinary project file write succeeds without approval.
+	host := newGovernedHost(t, boundary)
+	sessionID := host.newSession(t)
 	ordinary := filepath.Join(project, "notes.txt")
-	_, err = writeTool.Run(t.Context(), map[string]any{
+	_, err = host.exec.Invoke(t.Context(), "write", map[string]any{
 		"path":    "notes.txt",
 		"content": "ordinary update\n",
-	}, escapeToolContext(project))
+	}, governedToolContext(project, sessionID, "ordinary-write"))
 	testutil.FailErr(t, "ordinary project write", err)
+	if got := host.spy.count(); got != 0 {
+		t.Fatalf("an ordinary project write raised %d approval cards, want 0", got)
+	}
 	gotOrdinary, err := os.ReadFile(ordinary)
 	testutil.FailErr(t, "read ordinary file", err)
 	if string(gotOrdinary) != "ordinary update\n" {

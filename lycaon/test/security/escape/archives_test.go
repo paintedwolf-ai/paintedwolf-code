@@ -56,7 +56,7 @@ func freshRestoreTarget(t *testing.T) (configDir string, dbPath string) {
 
 // Backup archive containing a symbolic link with an absolute target
 // fails the whole restore before publication, naming the archive entry.
-func TestArchiveEscapeB1_AbsoluteSymlinkTargetRejected(t *testing.T) {
+func TestRestoreRejectsAbsoluteSymlinkTarget(t *testing.T) {
 	t.Parallel()
 	const linkRel = "drafts/project-1/escape-abs"
 	archiveFile, _ := buildArchiveWithDraftSymlink(t, linkRel, "/etc/passwd")
@@ -86,7 +86,7 @@ func TestArchiveEscapeB1_AbsoluteSymlinkTargetRejected(t *testing.T) {
 
 // Backup archive containing a symbolic link with a ".." component or
 // resolving outside the restore root fails the whole restore before publication.
-func TestArchiveEscapeB2_ParentTraversalSymlinkTargetRejected(t *testing.T) {
+func TestRestoreRejectsParentTraversalSymlinkTarget(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name   string
@@ -124,7 +124,7 @@ func TestArchiveEscapeB2_ParentTraversalSymlinkTargetRejected(t *testing.T) {
 
 // Backup archive with a valid relative symlink inside the restore root
 // restores the link unchanged.
-func TestArchiveEscapeB3_ValidRelativeSymlinkRestoredUnchanged(t *testing.T) {
+func TestRestoreKeepsValidRelativeSymlink(t *testing.T) {
 	t.Parallel()
 	const linkRel = "drafts/project-1/run"
 	const linkTarget = "scripts/run"
@@ -152,7 +152,7 @@ func TestArchiveEscapeB3_ValidRelativeSymlinkRestoredUnchanged(t *testing.T) {
 
 // Intermediate alias: an existing intermediate symlink inside the
 // restore root that resolves outside fails the whole restore before publication.
-func TestArchiveEscapeB2_IntermediateAliasEscapingRootRejected(t *testing.T) {
+func TestRestoreRejectsIntermediateAliasEscapingRoot(t *testing.T) {
 	t.Parallel()
 	const linkRel = "drafts/project-1/run"
 	archiveFile, _ := buildArchiveWithDraftSymlink(t, linkRel, "scripts/run")
@@ -190,7 +190,7 @@ func TestArchiveEscapeB2_IntermediateAliasEscapingRootRejected(t *testing.T) {
 // "alias/.." where "alias" points outside the restore root must follow "alias"
 // before applying ".." (matching kernel resolution, not lexical Clean) and fail
 // the whole restore before publication.
-func TestArchiveEscapeB2_IntermediateAliasDotDotFailsBeforePublication(t *testing.T) {
+func TestRestoreResolvesAliasBeforeDotDot(t *testing.T) {
 	t.Parallel()
 	const linkRel = "drafts/project-1/run"
 	archiveFile, _ := buildArchiveWithDraftSymlink(t, linkRel, "tricky/target")
@@ -228,7 +228,7 @@ func TestArchiveEscapeB2_IntermediateAliasDotDotFailsBeforePublication(t *testin
 
 // Missing destination semantics: a valid relative symlink whose target
 // does not yet exist on disk inside the restore root still restores unchanged.
-func TestArchiveEscapeB3_ValidRelativeSymlinkToMissingDestinationRestored(t *testing.T) {
+func TestRestoreKeepsRelativeSymlinkToMissingDestination(t *testing.T) {
 	t.Parallel()
 	const linkRel = "drafts/project-1/future-link"
 	const linkTarget = "scripts/not-yet-created"

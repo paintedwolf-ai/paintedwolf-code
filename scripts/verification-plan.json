@@ -121,35 +121,6 @@
           "tests": [
             "TestReleaseCandidateCorpusIdentity"
           ]
-        },
-        "c11-owning-package-escapes": {
-          "tests": [
-            "TestLocalProcessEscapeL1_EveryV1OperationRequiresBearerToken",
-            "TestLocalProcessEscapeL2_ProfilingEndpointsRequireBearerToken",
-            "TestInboundContentEscapeI2_UntrustedReadThenNewHostAsksOnce"
-          ]
-        },
-        "c11-ft-escapes": {
-          "tests": [
-            "TestBlueprintConfinementRefusesEscapingSymlinkF1",
-            "TestListBlueprintsAPINeverLeaksOutsideSentinel",
-            "TestBlueprintDeleteRefusesSwappedAncestorSymlinkF2",
-            "TestConditionalLinkRemoveDeletesMatchingLinkWithoutAffectingTargetF3",
-            "TestConditionalLinkRemovePreservesRegularReplacementF3",
-            "TestConditionalLinkRemovePreservesChangedLinkTargetF3",
-            "TestConditionalLinkRemoveRaceBeforeStagePreservesReplacementF3",
-            "TestConditionalLinkRemoveRaceDuringVerifyPreservesConcurrentReplacementF3",
-            "TestConditionalLinkRemoveRaceBeforeStageDirectoryRestoredF3",
-            "TestWindowsConditionalLinkRemoveMatchesReadlinkAndPreservesStaleReplacement",
-            "TestStreamBoundedSHA256StopsAtLimitPlusOneF4",
-            "TestVerifyAndCreateBoundedDigestF4",
-            "TestRemoveTreeDoesNotTraverseSymlinkToOutsideFolder",
-            "TestRemoveTreeRejectsSymlinkParentAndToleratesMissing",
-            "TestCapturePathEnforcesCheckedSizeAndIdentityAcrossRaces",
-            "TestHTTPWaitPortBoundsAndAuthority",
-            "TestBlobBatchOversizedDeclaredHeaderDoesNotAllocate",
-            "TestImportBoundsNoPartialInstall"
-          ]
         }
       }
     },
@@ -1436,76 +1407,7 @@
             "--",
             "./test/security/escape/..."
           ],
-          "inputs": [
-            "lycaon/internal/confine/*",
-            "lycaon/internal/fseffect/*",
-            "lycaon/internal/gate/*",
-            "lycaon/internal/egress/*",
-            "lycaon/internal/hostproxy/*",
-            "lycaon/internal/protectedpath/*",
-            "lycaon/internal/tools/*",
-            "lycaon/internal/blueprint/*",
-            "lycaon/internal/backup/*",
-            "lycaon/internal/projectsource/*",
-            "lycaon-den/src-tauri/*",
-            "lycaon/test/security/escape/*"
-          ]
-        },
-        {
-          "run": [
-            "test:digest",
-            "--",
-            "./internal/api",
-            "./internal/app",
-            "./internal/toolexecution",
-            "--named-tests",
-            "test:digest/c11-owning-package-escapes"
-          ],
-          "inputs": [
-            "lycaon/internal/api/*",
-            "lycaon/internal/app/*",
-            "lycaon/internal/confine/*",
-            "lycaon/internal/egress/*",
-            "lycaon/internal/egressproxy/*",
-            "lycaon/internal/evidence/*",
-            "lycaon/internal/fseffect/*",
-            "lycaon/internal/gate/*",
-            "lycaon/internal/hitl/*",
-            "lycaon/internal/hostproxy/*",
-            "lycaon/internal/protectedpath/*",
-            "lycaon/internal/toolexecution/*"
-          ]
-        },
-        {
-          "run": [
-            "test:digest",
-            "--",
-            "./internal/api/workflowadmin",
-            "./internal/bloblifecycle",
-            "./internal/blueprint",
-            "./internal/coordinator/loopwake",
-            "./internal/detectionpack",
-            "./internal/fseffect",
-            "./internal/git",
-            "./internal/projectsource",
-            "./internal/session/checkpoint",
-            "--named-tests",
-            "test:digest/c11-ft-escapes"
-          ],
-          "inputs": [
-            "lycaon/internal/api/workflowadmin/*",
-            "lycaon/internal/bloblifecycle/*",
-            "lycaon/internal/blueprint/*",
-            "lycaon/internal/confine/*",
-            "lycaon/internal/coordinator/loopwake/*",
-            "lycaon/internal/detectionpack/*",
-            "lycaon/internal/fseffect/*",
-            "lycaon/internal/git/*",
-            "lycaon/internal/projectsource/*",
-            "lycaon/internal/protectedpath/*",
-            "lycaon/internal/session/checkpoint/*",
-            "lycaon/internal/tools/*"
-          ]
+          "package": "./test/security/escape"
         }
       ],
       "changes": [
