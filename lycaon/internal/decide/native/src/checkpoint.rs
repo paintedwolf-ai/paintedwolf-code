@@ -57,10 +57,7 @@ impl Checkpoint {
     pub fn from_dir(dir: impl AsRef<Path>) -> Result<Self> {
         let dir = dir.as_ref();
         if !dir.is_dir() {
-            return Err(Error::Checkpoint(format!(
-                "{}: not a directory. Point at a checkpoint folder.",
-                dir.display()
-            )));
+            return Err(Error::CheckpointNotDirectory { path: dir.display().to_string() });
         }
         Self::assemble(
             dir.display().to_string(),
@@ -184,7 +181,10 @@ mod tests {
     #[test]
     fn a_missing_directory_is_rejected() {
         let err = Checkpoint::from_dir("/definitely/not/here").unwrap_err();
-        assert!(matches!(err, Error::Checkpoint(ref m) if m.contains("not a directory")), "{err}");
+        assert!(
+            matches!(err, Error::CheckpointNotDirectory { ref path } if path == "/definitely/not/here"),
+            "{err}"
+        );
     }
 
     #[test]

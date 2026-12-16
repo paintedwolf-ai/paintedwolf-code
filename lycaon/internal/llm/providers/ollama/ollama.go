@@ -73,6 +73,7 @@ func (p *Provider) WithHTTPRetry(policy providerretry.ProviderHTTPRetry) *Provid
 // WithPromptCache sets the provider's prompt-cache policy.
 func (p *Provider) WithPromptCache(policy providerprofile.PromptCachePolicy) *Provider {
 	p.profile.PromptCache = policy
+	p.profile.ModelIDNamespace = policy.ModelIDNamespace
 	return p
 }
 
@@ -115,24 +116,29 @@ func (p *Provider) resolveControls(req modelcall.CompletionRequest, model string
 		}
 	}
 	entry, _ := p.ModelEntry(model)
-	think := p.resolveThink(req, model)
+	return p.resolveControlsWith(providerprofile.ActiveCatalogRules(), req, model, temperature, entry)
+}
+
+func (p *Provider) resolveControlsWith(rules *providerprofile.CatalogRules, req modelcall.CompletionRequest, model string, temperature *float64, entry modelinfo.Entry) (*float64, int) {
+	think := p.resolveThinkWith(rules, req, model)
 	reducedReq := req
 	reducedReq.ReasoningRecovery = true
 	reducedReq.AttemptBudget = nil
-	reduced := p.resolveThink(reducedReq, model)
+	reduced := p.resolveThinkWith(rules, reducedReq, model)
 	level := modelcall.ResolveThinkLevel(req, entry.ReasoningEffort, req.ReduceReasoning())
-	numPredict = modelcall.CompletionTokenLimit(req, entry.MaxTokens, 0, level, think != nil && think != false)
+	numPredict := modelcall.CompletionTokenLimit(req, entry.MaxTokens, 0, level, think != nil && think != false)
 	req.RecordBudget(numPredict, think, reduced)
-	mt := modelcall.ResolveModelThinking(p.profile, entry, model)
+	mt := modelcall.ResolveModelThinkingWith(rules, p.profile, entry, model)
 	if req.AttemptBudget != nil && mt.AlwaysOn && mt.Style == modelinfo.ThinkStyleBooleanThink {
 		req.AttemptBudget.CanReduceReasoning = false
 	}
 	return temperature, numPredict
 }
 
-// resolveThink maps the shared thinking policy onto the native control.
+// resolveThinkWith maps the shared thinking policy onto the native control
+// against one pinned catalog-rules generation.
 // Nil omits the control; false disables it; strings preserve named levels.
-func (p *Provider) resolveThink(req modelcall.CompletionRequest, model string) any {
+func (p *Provider) resolveThinkWith(rules *providerprofile.CatalogRules, req modelcall.CompletionRequest, model string) any {
 	if override := req.ThinkingOverride; override != nil {
 		if override.Enabled != nil {
 			return *override.Enabled
@@ -143,7 +149,7 @@ func (p *Provider) resolveThink(req modelcall.CompletionRequest, model string) a
 	if !ok {
 		entry = modelinfo.Entry{}
 	}
-	mt := modelcall.ResolveModelThinking(p.profile, entry, model)
+	mt := modelcall.ResolveModelThinkingWith(rules, p.profile, entry, model)
 	if mt.Style == modelinfo.ThinkStyleNone {
 		return nil
 	}
@@ -234,8 +240,14 @@ func (p *Provider) assemble(ctx context.Context, req modelcall.CompletionRequest
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
 	req.Messages = providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	temperature, numPredict := p.resolveControls(req, model)
-	messages := ProjectMessages(req.Messages, MessageProjection{Vision: vision, SessionID: req.Debug.SessionID, ProviderID: p.id, Model: model})
+	rules := req.EffectiveCatalogRules()
+	var temperature *float64
+	if entry.Temperature != nil {
+		t := *entry.Temperature
+		temperature = &t
+	}
+	temperature, numPredict := p.resolveControlsWith(rules, req, model, temperature, entry)
+	messages := ProjectMessages(req.Messages, MessageProjection{Vision: vision, SessionID: req.Debug.SessionID, ProviderID: p.id, Model: model, ModelIDNamespace: p.profile.ModelIDNamespace, Rules: rules})
 	callableTools := ollamaCallableTools(req)
 	promptTokens := estimatePromptTokens(messages, callableTools)
 	projectedPromptTokens := p.projectPromptTokens(model, promptTokens)
@@ -272,7 +284,7 @@ func (p *Provider) assemble(ctx context.Context, req modelcall.CompletionRequest
 		Messages:  messages,
 		Tools:     callableTools,
 		Stream:    stream,
-		KeepAlive: providerwire.ProjectPromptCache(req, p.profile.PromptCache, modelinfo.ModelCapabilities{}).KeepAlive,
+		KeepAlive: providerwire.ProjectPromptCacheWith(rules, req, p.profile.PromptCache, modelinfo.ModelCapabilities{}).KeepAlive,
 		Options: ollamaOptions{
 			NumCtx:      numCtx,
 			NumPredict:  numPredict,
@@ -280,7 +292,7 @@ func (p *Provider) assemble(ctx context.Context, req modelcall.CompletionRequest
 		},
 		Format: modelcall.ResponseFormatToOllama(req.ResponseFormat),
 	}
-	body.Think = p.resolveThink(req, model)
+	body.Think = p.resolveThinkWith(rules, req, model)
 	return body, sizing, nil
 }
 

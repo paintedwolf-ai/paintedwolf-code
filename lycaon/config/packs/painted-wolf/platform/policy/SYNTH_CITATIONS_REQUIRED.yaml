@@ -3,11 +3,12 @@ id: SYNTH_CITATIONS_REQUIRED
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.observed_handles_sample, paintedwolf.observed_paths_count, paintedwolf.observed_paths_omitted, paintedwolf.observed_paths_sample, paintedwolf.observed_urls_count, paintedwolf.observed_urls_sample, paintedwolf.reject_observation, paintedwolf.surface]
+requires_facts: [paintedwolf.observed_handles_sample, paintedwolf.observed_paths_omitted, paintedwolf.observed_paths_sample, paintedwolf.observed_urls_sample, paintedwolf.reject_observation, paintedwolf.surface]
 when: paintedwolf.surface != "implement_investigate" && paintedwolf.reject_observation == "citations_required"
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-families: [citations_required, citation_repair]
 message: Synthesis closeout cited nothing — host binds observed evidence
 what: The report has no citations although recorded tool observations are available.
 cause: The report cited none of the tool evidence observed this turn.

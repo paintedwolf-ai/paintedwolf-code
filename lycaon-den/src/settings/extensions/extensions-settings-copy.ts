@@ -19,6 +19,7 @@ export const EXTENSIONS_SETTINGS_COPY = {
   configurationSave: "Save settings",
   configurationDiscard: "Discard",
   configurationListPlaceholder: "Comma-separated",
+  configurationUnsupported: "This version of Painted Wolf Code can't edit this setting.",
   packsBack: "Installed",
   unitsBack: "Active",
   addFromGit: "Install from Git…",

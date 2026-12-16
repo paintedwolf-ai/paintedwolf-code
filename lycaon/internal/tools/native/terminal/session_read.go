@@ -2,12 +2,13 @@ package terminal
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -54,6 +55,7 @@ func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
+		stateProcess(tctx.Effects.Out, payload.Running)
 		out, _ := literaljson.Marshal(payload)
 		return string(out), nil
 	}
@@ -110,7 +112,7 @@ func parseTerminalReadArgs(args map[string]any) (terminalReadArgs, error) {
 	id, _ := args["id"].(string)
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return terminalReadArgs{}, toolrejection.RejectInvalidArguments("TERMINAL_ID_REQUIRED", map[string]any{"reason": "missing_id"})
+		return terminalReadArgs{}, toolrejection.RejectInvalidArguments(policycode.TerminalIdRequired, map[string]any{"reason": "missing_id"})
 	}
 	out := terminalReadArgs{ID: id}
 	if v, ok := args["idle_ms"].(float64); ok && v > 0 {
@@ -122,7 +124,7 @@ func parseTerminalReadArgs(args map[string]any) (terminalReadArgs, error) {
 	if v, ok := args["max_bytes"].(float64); ok {
 		out.MaxBytes = int(v)
 		if out.MaxBytes < 1024 || out.MaxBytes > maxTerminalReadBytes {
-			return terminalReadArgs{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "max_bytes_out_of_range"})
+			return terminalReadArgs{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "max_bytes_out_of_range"})
 		}
 	}
 	return out, nil

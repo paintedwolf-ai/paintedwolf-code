@@ -296,9 +296,9 @@ fn glide_journals(den: &Driver, failures: &mut Vec<String>) {
     let journal = check_in_sync(den, "undeclared-contraction glide", failures);
     println!(
         "  undeclared-contraction glide journal:\n    {}",
-        journal.replace('\n', "\n    ")
+        journal.text.replace('\n', "\n    ")
     );
-    check_glide_journal("undeclared-contraction glide", &journal, failures);
+    check_glide_journal("undeclared-contraction glide", &journal.records, failures);
 
     // 2. Input-settle glide: wheel up so follow ends while direct input stays active, then contract.
     den.eval("__scrollThread.setTailBlock(240), 0");
@@ -312,28 +312,61 @@ fn glide_journals(den: &Driver, failures: &mut Vec<String>) {
     let journal = check_in_sync(den, "input-settle glide", failures);
     println!(
         "  input-settle glide journal:\n    {}",
-        journal.replace('\n', "\n    ")
+        journal.text.replace('\n', "\n    ")
     );
-    check_glide_journal("input-settle glide", &journal, failures);
+    check_glide_journal("input-settle glide", &journal.records, failures);
 
     // Restore tail following so subsequent scenarios start pinned to the newest row.
     flick(den, FLICK_NOTCHES, -1);
     den.spin(SETTLE);
 }
 
-fn check_glide_journal(label: &str, journal: &str, failures: &mut Vec<String>) {
-    let holds: Vec<&str> = journal
-        .lines()
-        .filter(|line| line.contains("[den:scroll] extent-hold "))
+#[derive(Default, serde::Deserialize)]
+struct ScrollJournal {
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    records: Vec<JournalRecord>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum JournalRecord {
+    ExtentHold {
+        #[allow(dead_code)]
+        ms: u64,
+        from: f64,
+        to: f64,
+    },
+    Wheel {
+        ms: u64,
+        #[allow(dead_code)]
+        dy: f64,
+    },
+    Commit {
+        ms: u64,
+        source: String,
+        #[serde(default)]
+        text: String,
+    },
+}
+
+fn check_glide_journal(label: &str, records: &[JournalRecord], failures: &mut Vec<String>) {
+    let holds: Vec<(f64, f64)> = records
+        .iter()
+        .filter_map(|record| match record {
+            JournalRecord::ExtentHold { from, to, .. } => Some((*from, *to)),
+            _ => None,
+        })
         .collect();
     if holds.is_empty() {
         failures.push(format!("{label}: expected extent-hold records in journal"));
         return;
     }
-    let releases = holds.iter().filter(|line| line.contains(" to=0 ")).count();
+    let releases = holds.iter().filter(|(_, to)| *to == 0.0).count();
     let resizes = holds
         .iter()
-        .filter(|line| !line.contains(" from=0 ") && !line.contains(" to=0 "))
+        .filter(|(from, to)| *from != 0.0 && *to != 0.0)
         .count();
     if releases != 1 || resizes != 0 {
         failures.push(format!(
@@ -359,9 +392,13 @@ fn clamp_restore_during_live_wheel_stream(den: &Driver, failures: &mut Vec<Strin
     let journal = check_in_sync(den, "clamp restore during live wheel stream", failures);
     println!(
         "  clamp-restore live-stream journal:\n    {}",
-        journal.replace('\n', "\n    ")
+        journal.text.replace('\n', "\n    ")
     );
-    check_live_stream_restore_journal("clamp restore during live wheel stream", &journal, failures);
+    check_live_stream_restore_journal(
+        "clamp restore during live wheel stream",
+        &journal.records,
+        failures,
+    );
 
     // Click the newest activity section header and verify hit testing lands on it.
     let point = den
@@ -402,18 +439,17 @@ fn clamp_restore_during_live_wheel_stream(den: &Driver, failures: &mut Vec<Strin
     den.spin(SETTLE);
 }
 
-fn journal_ms(line: &str) -> Option<u64> {
-    line.split_whitespace()
-        .next()
-        .and_then(|token| token.strip_suffix("ms"))
-        .and_then(|digits| digits.parse().ok())
-}
-
-fn check_live_stream_restore_journal(label: &str, journal: &str, failures: &mut Vec<String>) {
-    let last_wheel_ms = journal
-        .lines()
-        .filter(|line| line.contains(" wheel dy="))
-        .filter_map(journal_ms)
+fn check_live_stream_restore_journal(
+    label: &str,
+    records: &[JournalRecord],
+    failures: &mut Vec<String>,
+) {
+    let last_wheel_ms = records
+        .iter()
+        .filter_map(|record| match record {
+            JournalRecord::Wheel { ms, .. } => Some(*ms),
+            _ => None,
+        })
         .max();
     let Some(wheel_ms) = last_wheel_ms else {
         failures.push(format!("{label}: expected wheel event in journal"));
@@ -421,18 +457,17 @@ fn check_live_stream_restore_journal(label: &str, journal: &str, failures: &mut 
     };
     let mut restores = 0usize;
     let mut other_writes = Vec::new();
-    for line in journal.lines() {
-        if !line.contains("[den:scroll] commit ") {
+    for record in records {
+        let JournalRecord::Commit { ms, source, text } = record else {
+            continue;
+        };
+        if *ms > wheel_ms + 150 {
             continue;
         }
-        let Some(ts) = journal_ms(line) else { continue };
-        if ts > wheel_ms + 150 {
-            continue;
-        }
-        if line.contains(" source=layout_compensation ") {
+        if source == "layout_compensation" {
             restores += 1;
         } else {
-            other_writes.push(line);
+            other_writes.push(text.as_str());
         }
     }
     if restores == 0 {
@@ -446,14 +481,17 @@ fn check_live_stream_restore_journal(label: &str, journal: &str, failures: &mut 
     }
 }
 
-fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) -> String {
+fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) -> ScrollJournal {
     den.spin(SETTLE);
     let Some(g) = geometry(den) else {
         failures.push(format!("{label}: chat geometry unreadable"));
-        return String::new();
+        return ScrollJournal::default();
     };
     let tree = den.scrolling_tree();
-    let journal = den.eval("__scrollThread.journal()").unwrap_or_default();
+    let journal = den
+        .eval("JSON.stringify(__scrollThread.journalData())")
+        .and_then(|json| serde_json::from_str::<ScrollJournal>(&json).ok())
+        .unwrap_or_default();
     let failed_before = failures.len();
     let Some(node) = chat_node(&tree, &g) else {
         failures.push(format!("{label}: no scrolling node for the chat ({}x{})\n{tree}", g.width, g.client));
@@ -478,7 +516,10 @@ fn check_in_sync(den: &Driver, label: &str, failures: &mut Vec<String>) -> Strin
         ));
     }
     if failures.len() > failed_before {
-        println!("  main thread since the previous check:\n    {}", journal.replace('\n', "\n    "));
+        println!(
+            "  main thread since the previous check:\n    {}",
+            journal.text.replace('\n', "\n    ")
+        );
     }
     journal
 }

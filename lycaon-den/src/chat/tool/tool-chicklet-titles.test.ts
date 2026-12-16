@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { parse as parseYaml } from "yaml";
 import { describe, expect, it } from "vitest";
 import { toolSchemaNames } from "./tool-catalog-tools.ts";
 import { toolPartFromCall, toolSummaryFields } from "./tool-part-model.ts";
@@ -351,12 +352,32 @@ describe("tool-chicklet-titles", () => {
       ).toBe("watcher rebuilding");
     });
 
-    it("titles wait calls from explicit reasons or subscribed conditions", () => {
+    it("uses the wait display priority regardless of subscription order", () => {
+      const path = new URL("../../../../lycaon/config/packs/painted-wolf/platform/tools/tool-presentation.yaml", import.meta.url);
+      const { wait_conditions: declared } = parseYaml(readFileSync(path, "utf8")) as {
+        wait_conditions: { kind: string; label: string; activity_only?: boolean }[];
+      };
+      const supported = declared.filter((row) => !row.activity_only);
+      const ignored = [{ kind: "future" }, ...declared.filter((row) => row.activity_only).map(({ kind }) => ({ kind }))];
+      expect(new Set(supported.map(({ label }) => label)).size).toBeGreaterThan(1);
+      expect(resolveChickletTitle("wait", { reason: "fallback", conditions: ignored })).toBe("fallback");
+      for (const [index, { label }] of supported.entries()) {
+        const choices = supported.slice(index).map(({ kind }) => ({ kind }));
+        for (const order of [choices, [...choices].reverse()]) {
+          expect(resolveChickletTitle("wait", { reason: "fallback", conditions: [...ignored, ...order] })).toBe(label);
+        }
+      }
+    });
+
+    it("titles wait calls from subscribed conditions, else the authored reason", () => {
       expect(
         resolveChickletTitle("wait", {
           reason: "Let server warm up",
           conditions: [{ kind: "process_done", handles: ["h-1"] }],
         }),
+      ).toBe("Waiting for a command to finish");
+      expect(
+        resolveChickletTitle("wait", { reason: "Let server warm up", conditions: [] }),
       ).toBe("Let server warm up");
       expect(
         resolveChickletTitle("wait", {

@@ -1,3 +1,7 @@
+import type { Message } from "../api/types.ts";
+import { isCommittedAssistantReply } from "../chat/transcript/presentation/transcript-live-announcement.ts";
+import { messageOpensLoadTurn } from "../chat/turnload/turn-load-rows.ts";
+
 /** Determines when a draft project offers Save to folder. */
 export type DraftProjectPromoteInput = {
   isDraft: boolean;
@@ -9,16 +13,15 @@ export type DraftProjectPromoteInput = {
 };
 
 export type DraftPromoteTurnInput = {
-  messages: ReadonlyArray<{ role: string }>;
+  messages: readonly Message[];
   /** True while the first turn is active. */
   live: boolean;
 };
 
+/** The first exchange is a person's prompt and a settled assistant reply; host rows do not count. */
 export function draftPromoteFirstTurnComplete(input: DraftPromoteTurnInput): boolean {
   if (input.live) return false;
-  const hasUser = input.messages.some((m) => m.role === "user");
-  const hasAssistant = input.messages.some((m) => m.role === "assistant");
-  return hasUser && hasAssistant;
+  return input.messages.some(messageOpensLoadTurn) && input.messages.some(isCommittedAssistantReply);
 }
 
 export function shouldShowDraftPromoteBanner(input: DraftProjectPromoteInput): boolean {

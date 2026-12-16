@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/experimental"
@@ -297,7 +298,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 					}
 					meter.SetGuestWork(fuelUsed)
 					latch.Trigger(TerminalStop{
-						Code:   StopWorkLimitExceeded,
+						Code:   policycode.PythonWorkLimitExceeded,
 						Reason: fmt.Sprintf("guest work fuel exhausted (limit %d)", inv.Limits.MaxGuestWork),
 					})
 				} else if uint64(rem) <= inv.Limits.MaxGuestWork {
@@ -461,7 +462,7 @@ func (r *WazeroRuntime) classifyOutcome(execCtx context.Context, latch *StopLatc
 		code := exitErr.ExitCode()
 		if code == sys.ExitCodeDeadlineExceeded || code == sys.ExitCodeContextCanceled {
 			latch.Trigger(TerminalStop{
-				Code:   StopCancelled,
+				Code:   policycode.PythonCancelled,
 				Reason: runErr.Error(),
 			})
 			res.ExitCode = int(code)
@@ -481,7 +482,7 @@ func (r *WazeroRuntime) classifyOutcome(execCtx context.Context, latch *StopLatc
 
 	if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) || execCtx.Err() != nil {
 		latch.Trigger(TerminalStop{
-			Code:   StopCancelled,
+			Code:   policycode.PythonCancelled,
 			Reason: runErr.Error(),
 		})
 		res.ExitCode = 1

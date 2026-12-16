@@ -3,7 +3,7 @@ id: SUMMARIZE_CONTENT_TOO_LARGE
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.bytes, paintedwolf.cap, paintedwolf.operation, paintedwolf.rejection_code, paintedwolf.resource_limit]
+requires_facts: [paintedwolf.bytes, paintedwolf.cap, paintedwolf.operation, paintedwolf.rejection_code]
 when: paintedwolf.operation == "summarize" && paintedwolf.rejection_code == "SUMMARIZE_CONTENT_TOO_LARGE"
 effect: block
 x-paintedwolf-category: recoverable

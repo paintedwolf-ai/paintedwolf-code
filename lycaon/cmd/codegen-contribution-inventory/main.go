@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/mcp"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const stockPackID = "painted-wolf/platform"
@@ -132,7 +133,7 @@ func loadUnits(dir string) ([]contribution.Input, error) {
 func handlersFile(set *contribution.Set) []byte {
 	handlers := map[string]struct{}{}
 	for _, command := range set.Commands() {
-		if command.Action.Kind == contribution.ActionNativeUI && command.Action.Handler != "" {
+		if command.Action.Kind == api.ContributionActionNativeUI && command.Action.Handler != "" {
 			handlers[command.Action.Handler] = struct{}{}
 		}
 	}

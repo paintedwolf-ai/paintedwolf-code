@@ -23,29 +23,32 @@ type ConditionFunc func(ctx EvalContext) (bool, error)
 
 // EvalContext is shared input for rule and manifest gate evaluation.
 type EvalContext struct {
-	Ctx                 context.Context
-	SessionID           string
-	SessionPosture      api.SessionPosture
-	SessionMode         api.SessionMode
-	ProjectDir          string
-	ProjectID           string
-	ProjectRootCount    int
-	BlueprintPath       string
-	PlanContent         string
-	WorkflowRunID       string
-	WorkflowID          string
-	Phase               string
-	ReviewLoopActive    bool
-	RunStatus           api.WorkflowRunStatus
-	ToolName            string
-	ToolArgs            map[string]any
-	AllowedAgents       []string
-	Vars                map[string]any
-	ConditionID         string
-	BindTopologyStage   string
-	BindParallelGroup   []string
-	EvidenceLegID       string
-	EvidenceWorkspaceID string
+	Ctx              context.Context
+	SessionID        string
+	SessionPosture   api.SessionPosture
+	SessionMode      api.SessionMode
+	ProjectDir       string
+	ProjectID        string
+	ProjectRootCount int
+	BlueprintPath    string
+	PlanContent      string
+	WorkflowRunID    string
+	WorkflowID       string
+	Phase            string
+	// PhaseDeclaresHumanApproval reports that Phase declares human_approval in
+	// the run's pinned manifest.
+	PhaseDeclaresHumanApproval bool
+	ReviewLoopActive           bool
+	RunStatus                  api.WorkflowRunStatus
+	ToolName                   string
+	ToolArgs                   map[string]any
+	AllowedAgents              []string
+	Vars                       map[string]any
+	ConditionID                string
+	BindTopologyStage          string
+	BindParallelGroup          []string
+	EvidenceLegID              string
+	EvidenceWorkspaceID        string
 }
 
 // ConditionRegistry maps vocabulary ids to evaluators. Unknown ids fail closed.

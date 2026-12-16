@@ -146,12 +146,3 @@ func scannerIDs(rows []scanbase.SeriesRow) string {
 	}
 	return strings.Join(ids, ",")
 }
-
-func proactiveTrigger(trigger api.ScanTrigger) bool {
-	switch trigger {
-	case api.ScanTriggerWriteBurst, api.ScanTriggerAuthorityRefresh:
-		return true
-	default:
-		return false
-	}
-}

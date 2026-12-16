@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // Kind is the formal OAR rule tier.
@@ -20,12 +21,13 @@ const (
 )
 
 // kindOrder is Emit precedence: schema → policy → invariant → detector.
-var kindOrder = map[Kind]int{
-	KindSchema:    0,
-	KindPolicy:    1,
-	KindInvariant: 2,
-	KindDetector:  3,
-}
+var kindOrder = func() map[Kind]int {
+	order := make(map[Kind]int)
+	for i, name := range oarcore.RuleKinds() {
+		order[Kind(name)] = i
+	}
+	return order
+}()
 
 // OnFireAction is the closed declared-effect vocabulary (schema SSOT).
 type OnFireAction string
@@ -104,7 +106,10 @@ type Rule struct {
 	Disabled    bool
 	SpecVersion string // the document's spec_version ([OAR-DOC-3])
 	ID          string
-	Namespace   string // publisher scope; empty means the loading host's own
+	// Code is the declared code the rule raises: the policy row it is
+	// compiled from.
+	Code      policycode.Code
+	Namespace string // publisher scope; empty means the loading host's own
 	// RequiresFacts are the facts and functions the rule reads beyond the core
 	// tier ([OAR-DOC-22]).
 	RequiresFacts []string
@@ -145,7 +150,7 @@ type Rule struct {
 // Decision is the engine outcome for one occurrence ([OAR-EVAL-6]).
 type Decision struct {
 	Effect oarcore.Effect
-	Code   string
+	Code   policycode.Code
 	// Rule is the qualified identifier ([OAR-DOC-22]): namespace/id, or the
 	// bare id when the document has no namespace.
 	Rule   string
@@ -157,6 +162,16 @@ type Decision struct {
 	Copy map[string]string
 	// NextStepsErr reports steps left out because their facts could not be assembled.
 	NextStepsErr error
+}
+
+// RaisedCode returns the code the decision raises. A block takes effect
+// whether or not its rule carries a code: one built outside the policy loader
+// may carry none, and it then raises the generic rule denial.
+func (d Decision) RaisedCode() policycode.Code {
+	if d.Code.IsZero() && d.Effect == oarcore.EffectBlock {
+		return policycode.ApprovalRuleDenied
+	}
+	return d.Code
 }
 
 // RuleSet is the loaded + validated rules indexed for Emit ordering.

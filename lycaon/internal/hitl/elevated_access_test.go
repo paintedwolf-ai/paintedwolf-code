@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,12 +35,14 @@ func TestElevatedGrantEffects(t *testing.T) {
 
 func TestElevatedQuietClassification(t *testing.T) {
 	for _, subject := range []string{"direct_ip", "host_execution", "unconfined", "process_control", "credential_store", "native_process:signal", "socket:/var/run/test.sock"} {
-		if len(elevatedQuietEffects(string(api.GateUnobservedChannel)+":"+subject)) != 1 {
+		reason, ok := gate.ParseReasonSegment(string(api.GateUnobservedChannel) + ":" + subject)
+		if !ok || len(reason.ElevatedEffects()) != 1 {
 			t.Errorf("missing effect for %s", subject)
 		}
 	}
 	for _, subject := range []string{"native_process:list", "loopback:8080", "listen:8080", "external link"} {
-		if got := elevatedQuietEffects(string(api.GateUnobservedChannel) + ":" + subject); len(got) != 0 {
+		reason, _ := gate.ParseReasonSegment(string(api.GateUnobservedChannel) + ":" + subject)
+		if got := reason.ElevatedEffects(); len(got) != 0 {
 			t.Errorf("unexpected effect for %s: %v", subject, got)
 		}
 	}

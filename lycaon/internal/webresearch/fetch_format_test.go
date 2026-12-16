@@ -3,13 +3,14 @@ package webresearch
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fileoutline"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -188,7 +189,7 @@ func TestFetchURLToolRejectsIncompleteRange(t *testing.T) {
 		URL: "https://example.com/docs", Offset: 2,
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("err = %#v want TOOL_ARGS_INVALID", err)
 	}
 }
@@ -278,4 +279,25 @@ func firstLines(s string, n int) string {
 		lines = lines[:n]
 	}
 	return strings.Join(lines, "\n")
+}
+
+func TestFetchURLToolRefusesInvalidArgumentsWithTypedCodes(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "RegisterToolsWithFactory", RegisterToolsWithFactory(reg, ToolDeps{Crawler: newTestCrawler(), Discovery: NewDiscovery(newTestCrawler()), FetchBudget: NewFetchBudget(DefaultFetchURLLimits())}, nil))
+	for _, tc := range []struct {
+		args map[string]any
+		want policycode.Code
+	}{
+		{map[string]any{"url": "https://example.test/", "offset": -1}, policycode.ToolArgsInvalid},
+		{map[string]any{"url": "https://example.test/", "limit": -1}, policycode.ToolArgsInvalid},
+		{map[string]any{"url": "ftp://example.test/file"}, policycode.FetchUrlInvalidUrl},
+		{map[string]any{"url": "https:///no-host"}, policycode.FetchUrlInvalidUrl},
+	} {
+		_, err := reg.Run(context.Background(), "fetch_url", tc.args, tools.ToolContext{})
+		var reject *toolrejection.ToolReject
+		if !errors.As(err, &reject) || reject.Code != tc.want {
+			t.Fatalf("fetch_url %v: err = %v want %s", tc.args, err, tc.want)
+		}
+	}
 }

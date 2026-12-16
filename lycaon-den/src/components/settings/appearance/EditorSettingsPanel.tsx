@@ -1,3 +1,4 @@
+import { EDITOR_LINE_LAYOUT } from "../../../../shared/shell-vocabulary.generated.ts";
 import { For, Show, createMemo, createSignal, untrack } from "solid-js";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { DenSelect } from "../../primitives/DenSelect.tsx";
@@ -387,7 +388,7 @@ export function EditorSettingsPanel() {
             disabled={!ready()}
             value={editorLineLayoutPref()}
             onChange={id => {
-              if (id === "off" || id === "wrap" || id === "pretty") void saveEditorLineLayout(id);
+              if (id === EDITOR_LINE_LAYOUT.OFF || id === "wrap" || id === "pretty") void saveEditorLineLayout(id);
             }}
             options={[
               { id: "off", label: "Off", testId: "editor-line-layout-off" },

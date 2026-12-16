@@ -14,6 +14,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -407,7 +408,7 @@ func checkWW07StandingWatchTypedRefusals(t *testing.T, h *ww07StandingHarness) {
 		Name:       "Person process watch",
 		Prompt:     "nope",
 		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-1"}}},
-	}); !errors.As(err, &valErr) || valErr.Code != "WATCH_CONDITION_INVALID" {
+	}); !errors.As(err, &valErr) || valErr.Code != policycode.WatchConditionInvalid {
 		t.Fatalf("expected WATCH_CONDITION_INVALID for person-owned process condition, got %v", err)
 	}
 	var nameErr *NameTakenError

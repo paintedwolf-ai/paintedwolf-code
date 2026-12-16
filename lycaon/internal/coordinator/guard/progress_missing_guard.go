@@ -6,11 +6,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-const ProgressMissingCode = "PROGRESS_MISSING"
 
 // ObserveProgressMissingBeforeDispatch publishes progress-missing facts.
 func ObserveProgressMissingBeforeDispatch(
@@ -33,7 +32,7 @@ func ObserveProgressMissingBeforeDispatch(
 		if call := rejectedProgressCall(gc.Invocation.Tool, gc.Invocation.ToolArgs); call != nil {
 			data["rejected_call"] = call
 		}
-		gc.PutRejectData(ProgressMissingCode, data)
+		gc.PutRejectData(policycode.ProgressMissing.String(), data)
 	}
 }
 

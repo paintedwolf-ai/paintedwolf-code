@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/findings"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -20,11 +21,11 @@ func readFindings(ctx context.Context, args map[string]any, tctx tools.ToolConte
 	_, hasID := args["finding_id"]
 	_, hasAfter := args["findings_after"]
 	if hasID == hasAfter {
-		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"field": "finding_id", "reason": "choose_one_findings_view"}}
+		return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": "finding_id", "reason": "choose_one_findings_view"}}
 	}
 	for k := range args {
 		if k != "finding_id" && k != "findings_after" {
-			return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"field": k, "reason": "unexpected_argument"}}
+			return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": k, "reason": "unexpected_argument"}}
 		}
 	}
 	store := deps.Findings()
@@ -38,11 +39,11 @@ func readFindings(ctx context.Context, args map[string]any, tctx tools.ToolConte
 			return "", err
 		}
 		if id < 1 {
-			return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"field": "finding_id", "reason": "positive_integer_required"}}
+			return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": "finding_id", "reason": "positive_integer_required"}}
 		}
 		f, err := store.Get(ctx, root, id)
 		if errors.Is(err, findings.ErrNotFound) {
-			return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"field": "finding_id", "reason": "finding_not_in_this_session"}}
+			return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": "finding_id", "reason": "finding_not_in_this_session"}}
 		}
 		if err != nil {
 			return "", err
@@ -89,5 +90,5 @@ func findingIndex(raw any) (int64, error) {
 			return v, nil
 		}
 	}
-	return 0, &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"field": "finding_id/findings_after", "reason": "nonnegative_integer_required"}}
+	return 0, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"field": "finding_id/findings_after", "reason": "nonnegative_integer_required"}}
 }

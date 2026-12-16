@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/tokenest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -55,7 +56,7 @@ func completedCommandExchange(rows []api.Message, at int) (int, []recordedComman
 	}
 	pending := make(map[string]bool, len(row.ToolCalls))
 	for _, call := range row.ToolCalls {
-		if call.Name != "command" || call.ID == "" || pending[call.ID] {
+		if call.Name != toolcontract.ToolCommand || call.ID == "" || pending[call.ID] {
 			return at, nil
 		}
 		pending[call.ID] = true

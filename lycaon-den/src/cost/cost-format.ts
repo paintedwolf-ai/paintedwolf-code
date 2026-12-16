@@ -1,5 +1,6 @@
 import type { CostSummary, TokenTotals } from "../api/types.ts";
 import { formatNanoUsd, NANO_PER_USD } from "./nano-usd.ts";
+import { COST_ESTIMATE_COVERAGE } from "../api/vocab.generated.ts";
 
 export type CostEstimateCoverage = CostSummary["estimate_coverage"];
 
@@ -88,7 +89,7 @@ export function sourceAsOfLabel(summary: CostSummary | undefined): string {
 
 /** Reports whether any of the summary's usage carries a price. */
 export function priced(summary: CostSummary | undefined): summary is CostSummary {
-  return summary != null && summary.estimate_coverage !== "unpriced";
+  return summary != null && summary.estimate_coverage !== COST_ESTIMATE_COVERAGE.UNPRICED;
 }
 
 /** Returns unreported calls that may incur charges. */
@@ -141,7 +142,7 @@ export function estimateView(summary: CostSummary | undefined): CostEstimateView
   }
   const nano = summary.estimated_nano_usd ?? 0;
   const amount = formatNanoUsd(nano);
-  if (summary.estimate_coverage === "complete") {
+  if (summary.estimate_coverage === COST_ESTIMATE_COVERAGE.COMPLETE) {
     return { coverage: "complete", amount, phrase: amount, reasons: [] };
   }
   const reasons: string[] = [];
@@ -198,7 +199,7 @@ export function costChipView(
 ): CostChipView | undefined {
   summary = summary ?? boardSummary ?? undefined;
   const view = estimateView(summary);
-  if (view.coverage === "unpriced" || view.amount == null) return undefined;
+  if (view.coverage === COST_ESTIMATE_COVERAGE.UNPRICED || view.amount == null) return undefined;
   const usd = ceiling?.ceilingUsd ?? 0;
   const armed = ceiling?.enabled === true && usd > 0;
   if (!armed) {

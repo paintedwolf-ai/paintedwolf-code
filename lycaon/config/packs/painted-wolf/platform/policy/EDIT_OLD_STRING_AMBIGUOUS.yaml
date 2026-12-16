@@ -3,7 +3,7 @@ id: EDIT_OLD_STRING_AMBIGUOUS
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.occurrences, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.selector_ambiguous]
+requires_facts: [paintedwolf.occurrences, paintedwolf.operation, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.operation == "edit" && paintedwolf.rejection_code == "EDIT_OLD_STRING_AMBIGUOUS"
 effect: block
 x-paintedwolf-category: recoverable

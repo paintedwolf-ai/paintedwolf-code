@@ -27,11 +27,8 @@ import {
   requestSettingReveal,
   settleSettingReveal,
 } from "../../settings/settings-reveal.ts";
-import type {
-  AdvancedSettingsTab,
-  GeneralSettingsTab,
-  SettingsSection,
-} from "../../settings/settings-nav-model.ts";
+import type { AdvancedSettingsTab, GeneralSettingsTab } from "../../settings/settings-nav-model.ts";
+import type { SettingsSection } from "../../../shared/shell-vocabulary.generated.ts";
 
 vi.mock("../../platform/persistence/app-state.ts", () => ({
   loadAppState: vi.fn(async () => ({ ...EMPTY_APP_STATE_V1 })),

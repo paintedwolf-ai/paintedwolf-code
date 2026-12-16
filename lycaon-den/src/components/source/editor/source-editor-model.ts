@@ -1,5 +1,6 @@
 import { isWorkerFileBuffer } from "../../../files/documents/project-files-buffer-kind.ts";
 import { LycaonApiError } from "../../../api/http.ts";
+import { isApiErrorCodeSourceWriteConflict } from "../../../api/vocab-groups.generated.ts";
 import type { SourceEncoding } from "../../../api/types.ts";
 
 import type { FileBufferKind } from "../../../files/documents/project-files-buffer-kind.ts";
@@ -53,7 +54,7 @@ export function formatSourceBytes(n: number): string {
 
 export function sourceSaveErrorMessage(err: unknown): string {
   if (err instanceof LycaonApiError) {
-    if (err.code === "source_write_conflict" || err.code === "editor_revision_conflict") {
+    if (isApiErrorCodeSourceWriteConflict(err.code)) {
       return (
         err.message ||
         "File changed on disk since it was loaded. Reload, then re-apply your edit."
@@ -66,8 +67,5 @@ export function sourceSaveErrorMessage(err: unknown): string {
 }
 
 export function isSourceWriteConflict(err: unknown): boolean {
-  return err instanceof LycaonApiError && (
-    err.code === "source_write_conflict" ||
-    err.code === "editor_revision_conflict"
-  );
+  return err instanceof LycaonApiError && isApiErrorCodeSourceWriteConflict(err.code);
 }

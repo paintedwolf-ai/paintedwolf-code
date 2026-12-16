@@ -35,16 +35,6 @@ const (
 	HoldUnresolvedHolders HoldReason = "resources_unresolved"
 )
 
-// ChangeState is what happened to the last result's changes.
-type ChangeState string
-
-const (
-	ChangeNone     ChangeState = ""
-	ChangeLanded   ChangeState = "landed"
-	ChangeRejected ChangeState = "rejected"
-	ChangeShelved  ChangeState = "shelved"
-)
-
 // Facts describe a worker at admission.
 type Facts struct {
 	// Write reports the round's scope.
@@ -114,9 +104,11 @@ func Select(f Facts) Selection {
 		return Selection{Action: ActionRefresh}
 	case ChangeRejected:
 		return Selection{Action: ActionReset, FromCheckpoint: f.PriorCheckpoint}
-	default:
+	case ChangeNone, ChangeShelved:
 		// Corrections, shelved changes, a zero-edit or failed round that
 		// recovered: the lane keeps its work.
 		return Selection{Action: ActionKeep}
+	default:
+		return Selection{Action: ActionHold, Hold: HoldRecovery}
 	}
 }

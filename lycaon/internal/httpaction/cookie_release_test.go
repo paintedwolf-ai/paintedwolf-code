@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/httpcookies"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -77,8 +78,8 @@ func TestCookieScreenFaultsStopTheRequestBeforeDelivery(t *testing.T) {
 				"url": server.URL + "/private", "capability_request": loopbackCapability(t, server.URL),
 			}, sessionContext(t.TempDir(), "ordinary-transport"), ExchangeOptions{Jar: testFrontendJar{store}})
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != toolrejection.OutboundSecretScreenFailedCode || reject.Data["fault_stage"] != tc.stage {
-				t.Fatalf("error = %v, want %s at %s", err, toolrejection.OutboundSecretScreenFailedCode, tc.stage)
+			if !errors.As(err, &reject) || reject.Code != policycode.OutboundSecretScreenFailed || reject.Data["fault_stage"] != tc.stage {
+				t.Fatalf("error = %v, want %s at %s", err, policycode.OutboundSecretScreenFailed, tc.stage)
 			}
 			if requests.Load() != 0 || asked.Load() != tc.asked {
 				t.Fatalf("requests=%d asks=%d, want no delivery and %d asks", requests.Load(), asked.Load(), tc.asked)
@@ -130,8 +131,8 @@ func TestForeignIssuerCookieFaultsStopTheRequestBeforeDelivery(t *testing.T) {
 				"capability_request": loopbackCapability(t, server.URL),
 			}, sessionContext(t.TempDir(), "ordinary-transport"))
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != toolrejection.OutboundSecretScreenFailedCode || reject.Data["fault_stage"] != tc.stage {
-				t.Fatalf("error = %v, want %s at %s", err, toolrejection.OutboundSecretScreenFailedCode, tc.stage)
+			if !errors.As(err, &reject) || reject.Code != policycode.OutboundSecretScreenFailed || reject.Data["fault_stage"] != tc.stage {
+				t.Fatalf("error = %v, want %s at %s", err, policycode.OutboundSecretScreenFailed, tc.stage)
 			}
 			if requests.Load() != 0 || asked.Load() != tc.asked {
 				t.Fatalf("requests=%d asks=%d, want no delivery and %d asks", requests.Load(), asked.Load(), tc.asked)
@@ -262,8 +263,8 @@ func testJarRevokedDuringSecretReviewWaitStopsBeforeDelivery(t *testing.T) {
 		"capability_request": loopbackCapability(t, server.URL),
 	}, sessionContext(t.TempDir(), "revoked-during-wait"))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != CookieJarFailedCode {
-		t.Fatalf("err = %v, want %s when jar is revoked during review wait", err, CookieJarFailedCode)
+	if !errors.As(err, &reject) || reject.Code != policycode.HttpRequestCookieJarFailed {
+		t.Fatalf("err = %v, want %s when jar is revoked during review wait", err, policycode.HttpRequestCookieJarFailed)
 	}
 	if requests.Load() != 0 {
 		t.Fatalf("server received %d requests after jar revocation during wait, want 0", requests.Load())
@@ -306,8 +307,8 @@ func testUnbackedFrontendCookieJarFailsClosedBeforeDelivery(t *testing.T) {
 		Jar: unbackedCookieJar{},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != toolrejection.OutboundSecretScreenFailedCode {
-		t.Fatalf("Perform with unbacked Jar err = %v, want %s", err, toolrejection.OutboundSecretScreenFailedCode)
+	if !errors.As(err, &reject) || reject.Code != policycode.OutboundSecretScreenFailed {
+		t.Fatalf("Perform with unbacked Jar err = %v, want %s", err, policycode.OutboundSecretScreenFailed)
 	}
 	if requests.Load() != 0 {
 		t.Fatalf("server received %d requests with unbacked Jar, want 0", requests.Load())

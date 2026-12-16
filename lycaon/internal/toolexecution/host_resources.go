@@ -1,15 +1,15 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/hostresources"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/oar"
 )
 
@@ -50,7 +50,7 @@ func (e *Network) expandHostResourceConnections(
 	}
 	if e.hostResourceSource == nil {
 		return nil, nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-			Code: isolation.CodeCapabilityRequestInvalid,
+			Code: policycode.SandboxCapabilityRequestInvalid,
 			Data: map[string]any{
 				"reason":         "host resource catalog is unavailable",
 				"host_resources": request.HostResources,
@@ -65,7 +65,7 @@ func (e *Network) expandHostResourceConnections(
 	)
 	if len(unmet) > 0 {
 		return nil, nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-			Code: isolation.CodeCapabilityRequestInvalid,
+			Code: policycode.SandboxCapabilityRequestInvalid,
 			Data: map[string]any{
 				"reason":         "requested host resources are unavailable",
 				"host_resources": unmet,
@@ -75,16 +75,16 @@ func (e *Network) expandHostResourceConnections(
 	if len(resolution.Deny) > 0 {
 		if e.Rejections.blockPlane != nil && e.Rejections.blockPlane.Enforces(oar.AnchorToolRejected) {
 			if err := e.Rejections.blockPlane.Evaluate(ctx, oar.AnchorToolRejected, tool, tc.Identity.Agent, args, func(gc *oar.GuardContext) error {
-				gc.ObservedRejectCode = "HOST_RESOURCE_POLICY_DENIED"
+				gc.ObservedRejectCode = policycode.HostResourcePolicyDenied
 				observeHostResourceResolution(gc, resolution)
-				gc.PutRejectData("HOST_RESOURCE_POLICY_DENIED", map[string]any{"host_resources": resolution.Deny})
+				gc.PutRejectData(policycode.HostResourcePolicyDenied.String(), map[string]any{"host_resources": resolution.Deny})
 				return nil
 			}); err != nil {
 				return nil, &resolution, err
 			}
 		}
 		return nil, &resolution, e.Rejections.renderReject(&toolrejection.ToolReject{
-			Code:        "HOST_RESOURCE_POLICY_DENIED",
+			Code:        policycode.HostResourcePolicyDenied,
 			Observation: "host_resource_policy_denied",
 			Data:        map[string]any{"host_resources": resolution.Deny, "action_host_resource_denials": resolution.Deny},
 		})
@@ -121,7 +121,7 @@ func mergeHostResourceConnections(
 	for _, service := range connections.LocalServices {
 		if service.Transport != hostresources.LocalServiceUnixSocket {
 			return nil, &toolrejection.ToolReject{
-				Code: isolation.CodeCapabilityRequestInvalid,
+				Code: policycode.SandboxCapabilityRequestInvalid,
 				Data: map[string]any{
 					"reason":    "host-resource route is unsupported by this process executor",
 					"transport": service.Transport,

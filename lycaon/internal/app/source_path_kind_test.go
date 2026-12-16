@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -41,12 +42,12 @@ func TestWriteRejectsDirectoriesAndEscapes(t *testing.T) {
 		}
 		for _, p := range []string{".", "src"} {
 			var reject *toolrejection.ToolReject
-			if err := write(p); !errors.As(err, &reject) || reject.Code != "READ_IS_DIRECTORY" {
+			if err := write(p); !errors.As(err, &reject) || reject.Code != policycode.ReadIsDirectory {
 				t.Fatalf("docs=%v write %q: want READ_IS_DIRECTORY, got err=%v", withDocs, p, err)
 			}
 		}
 		var reject *toolrejection.ToolReject
-		if err := write("escape.txt"); !errors.As(err, &reject) || reject.Code != "SURVEY_PATH_ESCAPE" {
+		if err := write("escape.txt"); !errors.As(err, &reject) || reject.Code != policycode.SurveyPathEscape {
 			t.Fatalf("docs=%v write escape.txt: want SURVEY_PATH_ESCAPE, got err=%v", withDocs, err)
 		}
 	}

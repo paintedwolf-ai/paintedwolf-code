@@ -3,6 +3,7 @@ import { BackendTransportError } from "../platform/connection/request-connectivi
 import { LycaonApiError, lycaonFetch, lycaonJson, requireSuccessfulResponse } from "./http.ts";
 import { observeSourceOperationCompletion } from "./source-operation-completion.ts";
 import type { SourceOperationStatus } from "./types.ts";
+import { SOURCE_OPERATION_STATE } from "./vocab.generated.ts";
 
 export class SourceOperationStoppedError extends Error {
   constructor(readonly state: "canceled" | "interrupted", readonly operationId: string) {
@@ -17,7 +18,7 @@ async function sourceResponse<T>(response: Response): Promise<T> {
 }
 
 export async function sourceOperationResult<T>(state: SourceOperationStatus): Promise<T> {
-  if (state.state === "canceled" || state.state === "interrupted") {
+  if (state.state === SOURCE_OPERATION_STATE.CANCELED || state.state === SOURCE_OPERATION_STATE.INTERRUPTED) {
     throw new SourceOperationStoppedError(state.state, state.operation_id);
   }
   if (!state.complete) throw new Error("The file operation has no recorded result.");

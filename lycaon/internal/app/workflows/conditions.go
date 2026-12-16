@@ -8,10 +8,10 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -22,6 +22,7 @@ import (
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ConditionDependencies declares dependencies needed to construct condition and rule engines.
@@ -42,6 +43,7 @@ type ConditionDependencies struct {
 	ProjectSettingsGate     *settings.ProjectSurfaceGate
 	SourceVerifyPassed      func(ctx context.Context, sessionID string) (bool, error)
 	DeliveryReported        func(ctx context.Context, sessionID, runID, phase string) (bool, error)
+	PolicyCodes             registered.SessionCodes
 }
 
 // BuildConditions initializes condition evaluation, rules engine, and composition services.
@@ -93,7 +95,7 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 	}
 	r.BundledRules = bundledRules
 
-	if err := rules.ValidatePostureRules(deps.Postures, sessionposture.AllSessionPostures(), r.BundledRules); err != nil {
+	if err := rules.ValidatePostureRules(deps.Postures, api.AllSessionPostureValues(), r.BundledRules); err != nil {
 		return fmt.Errorf("posture rules: %w", err)
 	}
 
@@ -141,7 +143,7 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 		return fmt.Errorf("posture rule engine: %w", err)
 	}
 	r.Rules = ruleEngine
-	r.ProjectRules = rules.NewProjectRulesOverlay(r.Conditions)
+	r.ProjectRules = rules.NewProjectRulesOverlay(r.Conditions, deps.PolicyCodes)
 	r.Rules.Overlay = r.ProjectRules
 	if deps.ProjectSettingsGate != nil {
 		r.Rules.ProjectSettingsApply = deps.ProjectSettingsGate.Applies

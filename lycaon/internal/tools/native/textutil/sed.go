@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -56,7 +57,7 @@ func (p *preparedSed) close() {
 // the exit status.
 func runSed(inv *invocation) error {
 	if inv.owners.Regex == nil {
-		return toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{"command": "sed", "capability": "the shared POSIX regex engine"})
+		return toolrejection.RejectInvalidArguments(policycode.CommandPlatformUnavailable, map[string]any{"command": "sed", "capability": "the shared POSIX regex engine"})
 	}
 	plan := inv.sed
 	if plan == nil {
@@ -223,7 +224,7 @@ func (r *sedRun) failure(err error) error {
 // file capture until runSed.
 func (o *Owners) prepareSed(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, bound commandprogram.BoundArgv) (*preparedSed, string, error) {
 	if o.Regex == nil {
-		return nil, "", toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{"command": "sed", "capability": "the shared POSIX regex engine"})
+		return nil, "", toolrejection.RejectInvalidArguments(policycode.CommandPlatformUnavailable, map[string]any{"command": "sed", "capability": "the shared POSIX regex engine"})
 	}
 	if o.Revisions.Memory == nil {
 		return nil, "", errors.New("text utilities require program memory admission")
@@ -349,7 +350,7 @@ func sedRefusalSpec(spec toolcontract.CommandSpecification, word commandprogram.
 	if errors.As(err, &script) {
 		if script.Unsupported {
 			// Script forms outside the language refuse as unsupported options.
-			return toolrejection.RejectInvalidArguments("COMMAND_OPTION_UNSUPPORTED", map[string]any{
+			return toolrejection.RejectInvalidArguments(policycode.CommandOptionUnsupported, map[string]any{
 				"command": "sed", "word": word.Value, "expected": script.Error(), "expected_form": spec.Argv,
 				"source_start_byte": word.Span.StartByte, "source_end_byte": word.Span.EndByte, "source_line": word.Span.Line, "source_column": word.Span.Column,
 			})
@@ -361,9 +362,4 @@ func sedRefusalSpec(spec toolcontract.CommandSpecification, word commandprogram.
 		return errors.Join(err, nativeutility.Usage(spec, word, "a valid regex at script byte "+strconv.Itoa(regex.Offset)))
 	}
 	return err
-}
-
-func argvFlag(argv commandprogram.BoundArgv, key string) bool {
-	_, ok := argv.Last(key)
-	return ok
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -28,19 +29,12 @@ func ProgramWriteScopeReject(ctx context.Context, boundary *sandbox.Boundary, tc
 }
 
 func coordinatorOrchestrateWriteDenied(turn tools.InvocationTurn, path, profileID, tool string) *toolrejection.ToolReject {
-	data := map[string]any{
-		"tool":                tool,
-		"profile":             profileID,
-		"turn_surface":        strings.TrimSpace(turn.TurnSurfaceID),
-		"workers_in_flight":   turn.WorkersInFlight,
-		"results_pending":     turn.ResultsPending,
-		"direct_work_returns": turn.DirectWorkReturns,
-	}
+	data := turn.OrchestrationFacts(profileID, tool)
 	if path != "" {
 		data["path"] = path
 	}
 	return &toolrejection.ToolReject{
-		Code: "COORDINATOR_ORCHESTRATE_WRITE_DENIED",
+		Code: policycode.CoordinatorOrchestrateWriteDenied,
 		Data: data,
 	}
 }
@@ -50,7 +44,7 @@ func mapWriteScopeDenied(ctx context.Context, boundary *sandbox.Boundary, turn t
 		return nil
 	}
 	if !mapCoordinator && errors.Is(err, sandbox.ErrPathEscape) {
-		return &toolrejection.ToolReject{Code: "SURVEY_PATH_ESCAPE", Data: map[string]any{"path": path, "reason": err.Error()}}
+		return &toolrejection.ToolReject{Code: policycode.SurveyPathEscape, Data: map[string]any{"path": path, "reason": err.Error()}}
 	}
 	isOrchestrateCoord := profileID == coordinatorProfileID && surface.ExecutionModeFamily(turn.TurnSurfaceID) == surface.ExecutionModeFamilyOrchestrate
 	if !mapCoordinator && profileID == coordinatorProfileID && !isOrchestrateCoord {
@@ -85,7 +79,7 @@ func mapWriteScopeDenied(ctx context.Context, boundary *sandbox.Boundary, turn t
 		"patterns_count": len(globs),
 	}
 	return &toolrejection.ToolReject{
-		Code: "WRITE_SCOPE_DENIED",
+		Code: policycode.WriteScopeDenied,
 		Data: data,
 	}
 }

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from capture_storage import ledger_path
 from wea import tb06_sidecar_runner as tb06
 
 
@@ -32,7 +33,8 @@ class TestTB06SidecarRewind(unittest.TestCase):
                 live, restarted = Mock(directory=profile), Mock(directory=profile)
                 live.request.return_value = {"message_id": "anchor"}
                 restarted.request.return_value = {"message_id": "anchor"}
-                database = profile / "store.db"
+                ledger_path(profile).parent.mkdir(exist_ok=True)
+                database = ledger_path(profile)
                 with closing(sqlite3.connect(database)) as db, db:
                     db.executescript("CREATE TABLE messages (id TEXT); CREATE TABLE source_versions (id TEXT);")
                     db.execute("INSERT INTO messages VALUES ('initial');")

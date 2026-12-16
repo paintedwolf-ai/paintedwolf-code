@@ -162,6 +162,7 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 		ProjectSettingsGate:     b.settings.ProjectSurfaceGate(projectcontrib.SurfaceProjectSettings, b.storage.Projects),
 		SourceVerifyPassed:      b.sessions.Manager.Verification.WorkflowSourceVerifyPassed,
 		DeliveryReported:        b.sessions.Manager.Runner.Transcript.DeliveredWorkflowPhase,
+		PolicyCodes:             &b.sessions.Manager.Catalog,
 	})
 	if err != nil {
 		return err

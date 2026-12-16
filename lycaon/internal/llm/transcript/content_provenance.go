@@ -316,6 +316,8 @@ func contentPartIsInstruction(authority api.ContentAuthority) bool {
 	switch authority {
 	case api.ContentAuthoritySystem, api.ContentAuthorityUser, api.ContentAuthorityDeveloper:
 		return true
+	case api.ContentAuthorityNone, api.ContentAuthorityUnknown:
+		return false
 	default:
 		return false
 	}

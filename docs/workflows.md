@@ -14,7 +14,7 @@ Planning, implementation, review, and human approval all need the same capabilit
 
 ## Manifest model
 
-A phase answers four questions: what work happens here (agent, tool surface, prompt bindings, optional topology), what proves it is done (`complete_when` and its gates), who may leave (the host automatically, the coordinator through `workflow_advance`, or a revision-bound human action), and where it goes (next phase, loop, named choice, child invocation, or terminal state). Each concern is an explicit key; `phaseYAML` is the complete list.
+A phase answers four questions: what work happens here (agent, tool surface, prompt bindings, optional topology), what proves it is done (`complete_when` and its gates), who may leave (the host automatically, the coordinator through `workflow_advance`, or a revision-bound human action), and where it goes (next phase, loop, named choice, child invocation, or terminal state). Each concern is an explicit key; `phaseYAML` is the complete list. Host behaviour follows these declarations, never a phase's id: an optional `role:` (`draft` or `build`) drives the Blueprint card (`unknown` when omitted), and approval readiness follows `human_approval:`.
 
 A choice prompt may declare `reject_options` among its `options`. Whether an answer declines the phase is decided only by that declaration ([`feedback_options.go`](../lycaon/internal/workflow/definition/feedback_options.go)), never by the answer's words; a declined phase does not advance, and `controls.on_decision_reject` pauses or cancels the run when declared.
 
@@ -53,6 +53,8 @@ A project workflow lives at `.paintedwolf/workflows/<id>/workflow.yaml`, and the
 ## Blueprints
 
 A Blueprint is a governing Markdown file under `.paintedwolf/blueprints/`: project content, inspectable, editable, and commit-worthy, addressed by the stable UUID in its frontmatter rather than by path. A run may bind one Blueprint. Approval binds the reviewed bytes, not the path: editing approved content supersedes the approval and deleting it revokes the grant. A Blueprint-consuming workflow must declare a phase that writes it, so a person never approves an untouched scaffold; the document stays a draft until host-set lifecycle state says otherwise, never because the model claims it.
+
+A workflow may set `blueprint_label` in its manifest. The project blueprint list shows this label when the blueprint has one compatible workflow and that workflow declares a label. All other blueprints use “Blueprint”.
 
 ## Invoked workflows
 

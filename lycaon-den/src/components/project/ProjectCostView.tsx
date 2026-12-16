@@ -62,6 +62,7 @@ import {
   totalTokens,
   type ProjectCostSort,
 } from "./project-cost-model.ts";
+import { COST_ESTIMATE_COVERAGE, SESSION_STATUS } from "../../api/vocab.generated.ts";
 
 type Props = {
   projectId: string;
@@ -446,7 +447,7 @@ export function ProjectCostView(props: Props) {
                         <Show when={!priced(sum())}>
                           <span class="den-status-mark" data-tone="warning">Tokens only · pricing unavailable</span>
                         </Show>
-                        <Show when={estimateView(sum()).coverage === "lower_bound"}>
+                        <Show when={estimateView(sum()).coverage === COST_ESTIMATE_COVERAGE.LOWER_BOUND}>
                           <span class="den-status-mark" data-tone="warning" data-testid="project-cost-lower-bound-badge">
                             Lower bound · {estimateView(sum()).reasons.join(" · ")}
                           </span>
@@ -757,7 +758,7 @@ export function ProjectCostView(props: Props) {
                                         <button type="button" onClick={() => props.onOpenSession(row.session.id)}>
                                           <strong>{row.session.title?.trim() || "Untitled session"}</strong>
                                           <span>
-                                            {row.session.archived_at ? "Archived" : row.session.status === "busy" ? "Running" : row.session.status}
+                                            {row.session.archived_at ? "Archived" : row.session.status === SESSION_STATUS.BUSY ? "Running" : row.session.status}
                                             {row.session.pin_rank != null ? " · Pinned" : ""}
                                           </span>
                                         </button>

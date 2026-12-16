@@ -22,4 +22,9 @@ describe("source observation coverage", () => {
     expect(sourceWatchNotice(coverage("faulted"))).toContain("stopped");
     expect(sourceWatchNotice(undefined)).toBeNull();
   });
+  it("falls back explicitly for an unknown watch state", () => {
+    expect(sourceWatchNotice(coverage("future_state" as never))).toBe(
+      "Outside changes to this file may not be watched",
+    );
+  });
 });

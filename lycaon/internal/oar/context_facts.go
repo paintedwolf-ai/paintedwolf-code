@@ -10,6 +10,7 @@ type InvocationFacts struct {
 	CapabilityContract              *toolcontract.ToolCapabilitySnapshot
 	Tool                            string
 	ToolArgs                        map[string]any
+	NativeOperation                 string
 	PatternParseOK                  bool
 	ArgValidationErrors             []string
 	ArgValidationReason             string
@@ -248,6 +249,11 @@ type RejectionFacts struct {
 	RejectObservation string
 }
 
+// Reject observations the host compares outside the rejection catalog.
+const (
+	RejectObservationCloseoutNoNewEvidence = "closeout_no_new_evidence"
+)
+
 type MCPFacts struct {
 	MCPServerID         string
 	MCPToolName         string
@@ -281,12 +287,33 @@ type CountersFacts struct {
 	DeferredUnactivated int64
 }
 
+// CredentialFacts holds typed credential-candidate observations captured at
+// credential.assignment occurrences.
+type CredentialFacts struct {
+	Assignment              string
+	Listed                  bool
+	CredentialLength        int64
+	CredentialDistinctWords int64
+	CredentialLongestRun    int64
+	CredentialRunClasses    int64
+	CredentialFingerprint   string
+	CredentialHarvested     bool
+	CredentialIgnored       bool
+}
+
+type lazyObservation struct {
+	sourceSymbol string
+	value        any
+}
+
 type providerState struct {
 	mu                sync.Mutex
 	providers         map[string]FactProvider
 	computed          map[string]bool
 	providerRunning   map[string]chan struct{}
 	providerErrors    map[string]error
+	observations      map[string]lazyObservation
+	version           uint64
 	mcpSchemaComputed bool
 	mcpSchemaError    error
 }

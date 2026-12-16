@@ -5,6 +5,7 @@ import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts"
 import { type FileDiffPreview } from "../documents/files-buffer-state.ts";
 import { sourceContentNotice, type ContentNotice } from "../source/source-content-availability.ts";
 import type { WalkGitStep } from "../walk/walk-model.ts";
+import { SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 
 export function gitReviewPreview(step: WalkGitStep, review: SourceGitReview, file: SourceGitReviewFile, comparison: ComparisonSnapshot): FileDiffPreview {
   const version = fileVersionFromComparison({
@@ -16,8 +17,8 @@ export function gitReviewPreview(step: WalkGitStep, review: SourceGitReview, fil
     `${review.before_commit.slice(0, 12) || "Empty tree"} → ${review.after_commit.slice(0, 12)}`,
     review.commit_comparison ? "Commit compared with parent" : "Movement between tips",
   ];
-  if (comparison.before.availability === "absent") parts.push("New file");
-  else if (comparison.after.availability === "absent") parts.push("Deleted file");
+  if (comparison.before.availability === SOURCE_CONTENT_AVAILABILITY.ABSENT) parts.push("New file");
+  else if (comparison.after.availability === SOURCE_CONTENT_AVAILABILITY.ABSENT) parts.push("Deleted file");
   if (file.before_path !== file.path) parts.push(`${file.before_path} → ${file.path}`);
   if (file.before_mode !== file.after_mode) parts.push(`Mode ${file.before_mode} → ${file.after_mode}`);
   const beforeNotice = sourceContentNotice({ availability: comparison.before.availability, reason: comparison.before.reason, sizeBytes: comparison.before.size_bytes });
@@ -27,7 +28,7 @@ export function gitReviewPreview(step: WalkGitStep, review: SourceGitReview, fil
     notice = { tone: "info", message: `Submodule reference: ${file.before_oid || "Absent"} → ${file.after_oid || "Absent"}.` };
   } else if (comparison.after.reason === "content_too_large") {
     notice = { tone: "info", message: "This committed file is too large for the text preview." };
-  } else if (comparison.after.availability === "binary") {
+  } else if (comparison.after.availability === SOURCE_CONTENT_AVAILABILITY.BINARY) {
     notice = { tone: "info", message: "This committed file is binary. Its contents cannot be shown as a text diff." };
   }
   if (file.before_mode === "120000" || file.after_mode === "120000") parts.push("Symlink target; the link is not followed");

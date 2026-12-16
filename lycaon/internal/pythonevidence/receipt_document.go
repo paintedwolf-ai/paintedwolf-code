@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/pagecursor"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/runematch"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -86,7 +87,7 @@ type pythonConflictRow struct {
 	Target           pythonruntime.CanonicalTarget `json:"target"`
 	ExpectedRevision string                        `json:"expected_revision"`
 	ActualRevision   string                        `json:"actual_revision"`
-	StopCode         pythonruntime.StopCode        `json:"stop_code"`
+	StopCode         policycode.Code               `json:"stop_code"`
 }
 
 type pythonFailedAttemptRow struct {
@@ -108,7 +109,7 @@ type pythonRefusalRow struct {
 	Operation   string                        `json:"operation"`
 	Target      pythonruntime.CanonicalTarget `json:"target"`
 	Decision    pythonruntime.DecisionKind    `json:"decision"`
-	StopCode    pythonruntime.StopCode        `json:"stop_code,omitempty"`
+	StopCode    policycode.Code               `json:"stop_code,omitzero"`
 	Reason      string                        `json:"reason,omitempty"`
 }
 

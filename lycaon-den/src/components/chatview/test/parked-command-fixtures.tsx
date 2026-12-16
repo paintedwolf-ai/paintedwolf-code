@@ -118,7 +118,7 @@ export function backgroundCommandMessages(handle = INCIDENT_HANDLE): Message[] {
           activities: [
             {
               id: "act-cmd-34",
-              group: "Running tests",
+              group: "Running tests", headline_tier: 1,
               phase: "execute",
               label: "Run command",
               subject: "./task test",
@@ -211,7 +211,7 @@ export function waitAssistantMessage(
           activities: [
             {
               id: `act-prep-${callId}`,
-              group: "Inspecting environment",
+              group: "Inspecting environment", headline_tier: 1,
               phase: "inspect",
               label: "Run command",
               subject: "pwd",

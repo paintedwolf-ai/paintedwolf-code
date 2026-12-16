@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -60,6 +61,24 @@ func TestOverlayPromotionSurvivesToolResultRoundTrip(t *testing.T) {
 	testutil.FailErr(t, "restore promotion result", json.Unmarshal(raw, &restored))
 	if restored.OverlayPromotion == nil || restored.OverlayPromotion.Files[0].After != "merged" {
 		t.Fatalf("promotion snapshots missing: %#v", restored.OverlayPromotion)
+	}
+}
+
+func TestWorkerInstructReceiptSurvivesToolResultRoundTrip(t *testing.T) {
+	capture := &tools.ToolInvocationOut{Instruction: &api.WorkerInstructReceipt{
+		Outcome:        api.WorkerInstructOutcomeStarted,
+		Round:          2,
+		InstructionSeq: 5,
+	}}
+	result := &api.ToolResult{Content: "instructed", ToolCallID: "instruct-call"}
+	applyToolResultSidecars(context.Background(), nil, nil, "project", "session", "session",
+		"instruct_worker", result.Content, result, toolCapturesFrom(capture))
+	raw, err := json.Marshal(result)
+	testutil.FailErr(t, "marshal instruction result", err)
+	var restored api.ToolResult
+	testutil.FailErr(t, "restore instruction result", json.Unmarshal(raw, &restored))
+	if restored.Instruction == nil || restored.Instruction.Outcome != api.WorkerInstructOutcomeStarted || restored.Instruction.Round != 2 || restored.Instruction.InstructionSeq != 5 {
+		t.Fatalf("instruction receipt missing or altered: %#v", restored.Instruction)
 	}
 }
 
@@ -170,14 +189,14 @@ func TestInvocationIsolationOfBindsPreOwnerAndAttemptedEffectOutcomes(t *testing
 		{
 			name: "pre-owner failure",
 			run: toolInvocation{failure: &api.InvocationFailure{
-				Code: isolation.CodeWriteRootDenied, Class: api.FailureClassIsolationRejection,
+				Code: policycode.SandboxWriteRootDenied.String(), Class: api.FailureClassIsolationRejection,
 			}},
-			code: isolation.CodeWriteRootDenied, disposition: isolation.DispositionHumanDecision,
+			code: policycode.SandboxWriteRootDenied.String(), disposition: isolation.DispositionHumanDecision,
 		},
 		{
 			name: "attempted effect",
-			run:  toolInvocation{facts: guidance.ToolResultFacts{}.WithCode(isolation.CodeTryWriteRoot)},
-			code: isolation.CodeTryWriteRoot, disposition: isolation.DispositionRetry,
+			run:  toolInvocation{facts: guidance.ToolResultFacts{}.WithCode(policycode.SandboxTryWriteRoot)},
+			code: policycode.SandboxTryWriteRoot.String(), disposition: isolation.DispositionRetry,
 		},
 	}
 	for _, test := range tests {
@@ -199,7 +218,7 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 	}
 	loop := NewPromptLoopForTest(PromptLoopDeps{})
 	runErr := toolrejection.RenderReject(&toolrejection.ToolReject{
-		Code: isolation.CodeControlPlaneDenied, Data: map[string]any{"path": "/state/approvals.yaml", "tool": "write"},
+		Code: policycode.SandboxControlPlaneDenied, Data: map[string]any{"path": "/state/approvals.yaml", "tool": "write"},
 	}, nil)
 	run := loop.Tools.finalizeToolRun(t.Context(), &api.Session{ID: "session"}, completedToolRun{
 		sessionID: "session", call: api.ToolCall{ID: "call", Name: "write"}, contract: contract,
@@ -209,12 +228,12 @@ func TestOwnerSeamTerminalRefusalKeepsInvokedIsolationRejection(t *testing.T) {
 		runErr: runErr, startedAt: time.Now(),
 	})
 	if run.reject == nil || !run.invoked || run.failure == nil ||
-		run.failure.Code != isolation.CodeControlPlaneDenied ||
+		run.failure.Code != policycode.SandboxControlPlaneDenied.String() ||
 		run.failure.Class != api.FailureClassIsolationRejection || run.failure.Retryable {
 		t.Fatalf("owner-seam refusal = invoked %v failure %+v", run.invoked, run.failure)
 	}
 	got := invocationIsolationOf(run)
-	if got == nil || got.Code != isolation.CodeControlPlaneDenied ||
+	if got == nil || got.Code != policycode.SandboxControlPlaneDenied.String() ||
 		got.Disposition != string(isolation.DispositionControlPlane) {
 		t.Fatalf("isolation outcome = %+v", got)
 	}
@@ -259,5 +278,22 @@ func TestPortableProgramDoesNotScrapePrintedPathsIntoSourceEvidence(t *testing.T
 	wantTagged := "[read#1]\n{\"program_id\":\"p1\",\"stdout\":\"package main\\n\"}"
 	if calls != 1 || delivered.Content != wantTagged || delivered.ToolResult.Content != wantTagged {
 		t.Fatalf("portable confirmed source delivery handle not prepended: calls=%d content=%q", calls, delivered.Content)
+	}
+}
+
+// For every declared trust tier, plus an empty and an undeclared one: a
+// declared tier keeps its value, empty is unknown, and an undeclared tier is
+// untrusted, never trusted.
+func TestOARContentTrustTierRefusesUndeclaredTrust(t *testing.T) {
+	for _, tier := range api.AllContentTrustTierValues() {
+		if got := oarContentTrustTier(tier); got != string(tier) {
+			t.Errorf("%q -> %q", tier, got)
+		}
+	}
+	if got := oarContentTrustTier(""); got != string(api.ContentTrustTierUnknown) {
+		t.Errorf("empty -> %q", got)
+	}
+	if got := oarContentTrustTier("vetted"); got != string(api.ContentTrustTierUntrusted) {
+		t.Errorf("undeclared -> %q", got)
 	}
 }

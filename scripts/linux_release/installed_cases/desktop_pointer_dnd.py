@@ -9,9 +9,9 @@ import subprocess
 import time
 
 from .app import InstalledApp, session_environment
-from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from .desktop_ui import COMPOSER_FIELDS, DesktopUI, interactive_window, retry_inventory
 from .pointer.drop import drop_project_file, project_session
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, node_observation, retain
 
 CAPABILITY = "input"
 CASE = "pointer-and-drag-drop"
@@ -114,9 +114,7 @@ def _find_installed_composer(ui: DesktopUI, timeout: float = 10.0):
                         continue
                     if int(node.getRole()) in editable_roles:
                         candidates.append((identity, node))
-            composers = [(identity, node) for identity, node in candidates if (node.name or "") in {
-                "What would you like to work on?", "Message", "Ask anything", "Chat input", "Ask anything…", "Message…",
-            }]
+            composers = [(identity, node) for identity, node in candidates if (node.name or "") in COMPOSER_FIELDS]
             if len(composers) == 1:
                 return composers[0]
             if len(composers) > 1:
@@ -197,11 +195,7 @@ def execute_pointer_and_drag_drop(binding: dict, root: Path) -> dict:
                 except CaseUnavailable:
                     observations["release_notice_acknowledged"] = False
                 identity, composer = _find_installed_composer(ui)
-                observations["composer"] = {
-                    "pid": identity.get("pid"),
-                    "role": int(composer.getRole()),
-                    "name": composer.name or "",
-                }
+                observations["composer"] = node_observation(identity.get("pid"), int(composer.getRole()), composer.name or "")
                 x, y, width, height = _composer_bounds(ui, composer)
                 cx, cy = x + width // 2, y + height // 2
                 observations["composer_bounds"] = {

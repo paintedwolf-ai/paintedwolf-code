@@ -59,7 +59,7 @@ func TestListBySessionOrderAndFilter(t *testing.T) {
 		t.Fatalf("limit len = %d", len(limited))
 	}
 
-	filtered, err := store.Runs.ListBySession(ctx, sessionID, 10, []string{string(api.WorkflowRunStatusRunning)})
+	filtered, err := store.Runs.ListBySession(ctx, sessionID, 10, []api.WorkflowRunStatus{api.WorkflowRunStatusRunning})
 	testutil.FailErr(t, "store.Runs.ListBySession failed", err)
 	if len(filtered) != 1 || filtered[0].Status != api.WorkflowRunStatusRunning {
 		t.Fatalf("filtered = %+v", filtered)

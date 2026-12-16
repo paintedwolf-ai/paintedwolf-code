@@ -1,0 +1,10 @@
+# InvocationProgressState: stored in invocation_programs.progress_state.
+name: InvocationProgressState
+go_package: lycaon/internal/db
+go_const_prefix: InvocationProgressState
+description: What a command program's progress record establishes.
+values:
+  - id: unchanged
+  - id: committed
+  - id: rejected
+  - id: unknown

@@ -114,6 +114,11 @@ def bounded_environment(environment, workers):
 EXCLUSIVE = {"locks": ["*"], "shared_locks": [], "workers": "all"}
 
 
+def admission_identity(entry):
+    """Only the resource requirements identify interchangeable admissions."""
+    return {"locks": entry["locks"], "shared_locks": entry["shared_locks"], "workers": entry["workers"]}
+
+
 def profile(stage, catalog):
     name = ("go:bundled" if stage.get("bundled") else "go") if stage["kind"] == "go" else stage["name"]
     return catalog["resources"].get(name, EXCLUSIVE)

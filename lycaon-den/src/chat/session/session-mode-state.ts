@@ -4,6 +4,7 @@ import { chatPrefsReady, defaultSessionModePref } from "../../settings/chat/chat
 import { peekArmWorkflow } from "../workflow/pending-arm.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { applyCachedSessionMode } from "./session-chat-cache.ts";
+import { SESSION_MODE } from "../../api/vocab.generated.ts";
 
 type SessionModeStore = {
   state: Pick<AppStore["state"], "currentSession">;
@@ -75,7 +76,7 @@ export function sessionModeView(appStore: SessionModeStore, sessionId: string) {
   const started = session?.started === true;
   const admission = intent?.admission;
   const confirmed = session?.mode;
-  const upgrade = started && confirmed === "ask" ? intent?.upgrade : undefined;
+  const upgrade = started && confirmed === SESSION_MODE.ASK ? intent?.upgrade : undefined;
   const mode = !session || started
     ? confirmed
     : admission?.mode ?? intent?.draft ?? intent?.initial ?? (chatPrefsReady() ? defaultModeFor(sessionId) : undefined);
@@ -142,7 +143,7 @@ export function settleSessionModeIntent(context: object, session: { id: string; 
   const intents = modeIntents(context);
   const current = intents.current.get(session.id);
   if (!session.started || !current) return;
-  intents.set(session.id, session.mode === "agent"
+  intents.set(session.id, session.mode === SESSION_MODE.AGENT
     ? undefined
     : { upgrade: current.upgrade });
 }

@@ -91,6 +91,7 @@ describe("ProvidersPanel add-form API key", () => {
           configured: true,
           ready_to_assign: true,
           credential_present: true,
+          credential_source: "stored",
           requires_api_key: true,
           features: {
             tool_calls: true,

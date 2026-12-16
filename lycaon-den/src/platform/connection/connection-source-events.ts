@@ -14,6 +14,7 @@ import {
 } from "../../watches/watches-store.ts";
 import { fileSummariesEnabled, fileSummariesSettingKnown } from "../../settings/editor/file-summary-settings.ts";
 import type { TopicHandlers } from "../../api/events.ts";
+import { EVENT_SCOPE_KIND } from "../../api/vocab.generated.ts";
 export const connectionSourceEvents: TopicHandlers = {
   source_view: (ev) => receiveSourceViewEvent(ev),
   source_changed: (ev) => {
@@ -31,7 +32,7 @@ export const connectionSourceEvents: TopicHandlers = {
     }
   },
   briefing: (ev, scope) => {
-    if (scope.kind === "project" && fileSummariesSettingKnown() && fileSummariesEnabled()) {
+    if (scope.kind === EVENT_SCOPE_KIND.PROJECT && fileSummariesSettingKnown() && fileSummariesEnabled()) {
       applyBriefingEvent(scope.project_id, ev);
     }
   },

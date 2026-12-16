@@ -17,16 +17,11 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/docrefs"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars"
 	"golang.org/x/mod/modfile"
 )
 
 const callSiteExcerptMaxRunes = 120
-
-// fitDocExts identifies documentation targets by extension.
-
-var fitDocExts = map[string]bool{
-	".md": true, ".markdown": true, ".txt": true, ".rst": true, ".adoc": true,
-}
 
 // gatherFitEdges builds one-hop context for single-file summaries.
 
@@ -57,17 +52,10 @@ func (g *summaryRelations) gatherFitEdges(
 	if target == nil {
 		return summarize.FitEdges{}, nil
 	}
-	if isFitDocTarget(target.RelPath, target.Language) {
+	if grammars.IsProseFilename(target.RelPath) {
 		return summarize.FitEdges{Neighbors: g.fitDocNeighbors(ctx, *target)}, nil
 	}
 	return g.fitCodeEdges(ctx, *target)
-}
-
-func isFitDocTarget(rel, language string) bool {
-	if strings.EqualFold(strings.TrimSpace(language), "markdown") {
-		return true
-	}
-	return fitDocExts[strings.ToLower(filepath.Ext(rel))]
 }
 
 func (g *summaryRelations) fitDocNeighbors(ctx context.Context, target summarize.StructureCandidate) []summarize.PackNeighbor {
@@ -324,10 +312,8 @@ func outboundImportModules(ctx context.Context, rel string, content []byte) []st
 	seen := map[string]bool{}
 	var out []string
 	for _, r := range refs {
-		switch r.Kind {
-		case "import", "from_import", "load":
-		default:
-			continue // skip package clause etc.
+		if !r.Kind.Dependency() {
+			continue
 		}
 		mod := strings.TrimSpace(r.Path)
 		if mod == "" || seen[mod] {

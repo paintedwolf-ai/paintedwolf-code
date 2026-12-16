@@ -142,26 +142,14 @@ func (r *sqlSessions) HasActiveProjectSessions(ctx context.Context, projectID st
 	if projectID == "" {
 		return false, nil
 	}
-	var exists bool
-	query := `
-		SELECT EXISTS(
-			SELECT 1 FROM sessions s
-			WHERE s.project_id = ?
-			  AND s.archived_at IS NULL
-			  AND (
-			    s.status = 'busy'
-			    OR s.activity_at > ?
-			    OR EXISTS (
-			      SELECT 1 FROM turns t
-			      WHERE t.session_id = s.id AND t.status IN ('running', 'recovering')
-			    )
-			  )
-		)`
-	err := s.db.QueryRowContext(ctx, query, projectID, timelayout.Format(activeSince)).Scan(&exists)
+	active, err := s.queries.HasActiveProjectSessions(ctx, db.HasActiveProjectSessionsParams{
+		ProjectID:   projectID,
+		ActiveSince: timelayout.Format(activeSince),
+	})
 	if err != nil {
 		return false, fmt.Errorf("check active project sessions: %w", err)
 	}
-	return exists, nil
+	return active != 0, nil
 }
 
 // ReassignSessionsWorkspaceRoot retargets sessions from one root.

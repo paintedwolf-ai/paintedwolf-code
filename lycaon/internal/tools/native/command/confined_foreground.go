@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -121,7 +122,7 @@ func desktopCaptureRefusal(program, line string) error {
 	if base != "screencapture" && base != "scrot" && base != "xwd" {
 		return nil
 	}
-	return toolrejection.RejectInvalidArguments("DESKTOP_CAPTURE_DISALLOWED", map[string]any{
+	return toolrejection.RejectInvalidArguments(policycode.DesktopCaptureDisallowed, map[string]any{
 		"command": line,
 		"reason":  "desktop_screen_capture_disallowed",
 		"instead": "Use command with snapshot_capture or APP_SNAPSHOT to render views offscreen in-process without OS permissions",

@@ -10,11 +10,11 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 ## Model and altitude
 
-`command` is the one entry point for filesystem work, search, structural edits, Git, HTTP and process inspection. A program reaches operations such as `read`, `grep`, `find`, `edit`, `write`, `jq_edit`, `http_request` and the process operations; each binds to the subsystem that owns that effect. They appear in receipts, approvals and policy, but an operation identity is never a callable tool name.
+`command` is the single entry point for filesystem, search, structural edit, Git, HTTP and process work. Operations such as `read`, `grep`, `find`, `edit`, `write`, `jq_edit` and `http_request` bind to their subsystem owners for receipts, approvals and policy, never as callable tool names.
 
-Structured tools exist only where a program cannot carry the host lifecycle: workers and overlays, workflow, source history, decisions put to the person, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research, and `summarize`, `survey_repo` and `code_rewrite`. One entry point means one admission path, one receipt shape and one set of guards; a structured tool earns its place with a durable lease, a person in the loop or a live resource.
+Structured tools exist only where a program cannot carry the host lifecycle (durable leases, a person in the loop or a live resource): workers and overlays, workflow, source history, decisions, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research, `summarize`, `survey_repo` and `code_rewrite`.
 
-The preferred call is the highest-level capability that completely expresses the action: a domain tool, then a confined MCP tool, then a `command` program that composes native utilities and confined external processes.
+Prefer the highest-level capability that expresses the action: a domain tool, then a confined MCP tool, then `command`.
 
 ### Native catalog
 
@@ -61,12 +61,12 @@ HTTP runs as `curl` in a program, served by the native HTTP owner that every fir
 
 The `python` tool runs a bundled, pinned CPython compiled to WebAssembly (WASI), with a fixed package set from its verified image manifest. No Python install is needed, and the guest has no host subprocesses.
 
-- **A fresh guest per call.** No interpreter state, open file or secret value survives into the next call, so a receipt accounts for everything its call could touch and a failed call leaves nothing behind.
-- **Files cross one boundary.** Reads come through a per-call workspace view, pinned at the revision the call first saw. Writes stay in that view and are published, in order, through the ordinary file-edit path only when the program exits 0 with no host stop; otherwise nothing is published. A file changed outside the call stops publication there as a conflict. Published edits appear in **Files edited** and source history like any agent edit.
-- **Network goes through the native HTTP owner.** `requests` calls receive the same egress approval and screening as `curl`. A managed secret is a reference in `os.environ`, resolved only at credential positions in those requests ([Secrets](secrets.md#value-metadata-and-reference)).
-- **The surface's effects apply.** In a read-only turn Python can run code and read permitted files; writes and network refuse.
+- **A fresh guest per call.** No state, open file or secret survives into the next call; a failed call leaves nothing behind.
+- **Files cross one boundary.** Reads use a per-call workspace view pinned at first-read revision. Writes publish in order through the file-edit path only on exit 0 with no host stop; external changes stop publication as a conflict. Published edits appear in **Files edited** and source history.
+- **Network uses the native HTTP owner.** `requests` calls get the same egress approval and screening as `curl`; managed secrets in `os.environ` stay references resolved only at credential positions ([Secrets](secrets.md#value-metadata-and-reference)).
+- **Surface effects apply.** Read-only turns allow code and permitted reads; writes and network refuse.
 
-Each call leaves a durable, screened receipt: files read and changed, conflicts, refusals, network requests, exit and stop. The activity row is titled from `purpose`, fixed at call time, and shows how the call ended from host facts only.
+Each call leaves a durable, screened receipt (files read/changed, conflicts, refusals, network, exit and stop). Its activity row uses `purpose` and host facts only.
 
 ## Tool lifecycle
 
@@ -101,6 +101,8 @@ No one can predict how long a program or repository walk takes, and neither may 
 ### The open document is the file
 
 A file open in the editor has one text, the one the person sees. Agent reads and native utilities serve the draft; agent writes land in the document and save through the person's save door, with each contributor recorded. Installed programs, Git working-tree forms and terminals read disk, so a launch first saves the person's drafts and reports any it could not. The design is in [Files live](files-live.md).
+
+Tool classes live in `native-tools.yaml`'s `tool_classes`, compiled into `internal/toolcontract` (refusing members without contracts). OAR facts (`tool_is_task`, `tool_is_delegation`, etc.), workflow conditions, guards, execution state and prompt facts all read those generated contracts; `tool_is_state` and `tool_is_handoff` follow contract owner (`workflow_state`, `handoff`), so uncatalogued/MCP `state_*` or `handoff_*` tools match no class. File-changing tools are those declaring `file_change`.
 
 ### Source provenance
 
