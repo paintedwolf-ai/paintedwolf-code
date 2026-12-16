@@ -39,8 +39,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
-	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/heldtools"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/viewstate"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -65,11 +63,6 @@ func (b *serveBuilder) wireRuntimeServices() error {
 	b.sessions.Manager.SetPageRegistry(b.interactions.Pages)
 	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.boards.BrowserPool, b.boards.Progress); err != nil {
 		return err
-	}
-	if err := b.boards.BindRecallDomainViews(native.DomainViewBindings{
-		HeldCall: (&heldtools.ResultTool{Registry: b.interactions.Calls}).Run,
-	}); err != nil {
-		return fmt.Errorf("recall held.call binding: %w", err)
 	}
 	return b.wireRuntimeObservers()
 }

@@ -7,9 +7,7 @@ import (
 
 // GrepResultEntries is the number of matches a grep result body lists.
 func GrepResultEntries(body string) (int, bool) {
-	var page struct {
-		Matches []json.RawMessage `json:"matches"`
-	}
+	var page grepResponse
 	if !decodeResultBody(body, &page) {
 		return 0, false
 	}
@@ -18,9 +16,7 @@ func GrepResultEntries(body string) (int, bool) {
 
 // FindResultEntries is the number of entries a find result body lists.
 func FindResultEntries(body string) (int, bool) {
-	var page struct {
-		Results []json.RawMessage `json:"results"`
-	}
+	var page findResponse
 	if !decodeResultBody(body, &page) {
 		return 0, false
 	}

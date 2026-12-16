@@ -14,13 +14,14 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// AdvisoryRetentionDeps configures sibling @output/ view and CT09 recall
+// AdvisoryRetentionDeps configures sibling @output/ view and recall
 // evidence retention for overflowing optional tool.post_invoke warnings.
 type AdvisoryRetentionDeps struct {
 	DataDir                string
@@ -38,9 +39,12 @@ func (m *Service) SetAdvisoryRetention(deps AdvisoryRetentionDeps) {
 }
 
 type advisoryRetentionResult struct {
-	outputPath        string
-	evidenceHandle    string
-	complete          bool
+	outputPath     string
+	evidenceHandle string
+	complete       bool
+	// recallComplete holds when one recall handle read returns the whole
+	// retained detail.
+	recallComplete    bool
 	unavailableReason string
 }
 
@@ -305,6 +309,7 @@ func (m *Service) retainAdvisoryOverflow(
 			slog.WarnContext(ctx, "advisory evidence commit failed", "code", decision.Code, "session_id", meta.SessionID, "error", err)
 		} else {
 			res.evidenceHandle = strings.TrimSpace(handle)
+			res.recallComplete = complete && strings.Count(strings.TrimRight(retained, "\n"), "\n") < recall.BodyMaxLines
 		}
 	}
 	if res.outputPath == "" && res.evidenceHandle == "" {
@@ -542,16 +547,13 @@ func canReadOutputFile(reach toolreach.Request) bool {
 	return false
 }
 
-func canRecallWindow(reach toolreach.Request) bool {
-	if !reach.Known() || reach.Status("recall") != toolreach.Callable {
-		return false
-	}
-	return reach.AcceptsField("recall", "query") && reach.AcceptsField("recall", "window")
+func canRecallHandle(reach toolreach.Request) bool {
+	return reach.Known() && reach.Status("recall") == toolreach.Callable && reach.AcceptsField("recall", "query")
 }
 
 func buildAdvisoryPointers(reach toolreach.Request, ret advisoryRetentionResult) (longPtr, shortPtr string) {
 	canReadFile := canReadOutputFile(reach)
-	canRecall := canRecallWindow(reach)
+	canRecall := canRecallHandle(reach)
 
 	prefix := "Full detail"
 	if !ret.complete {
@@ -568,8 +570,12 @@ func buildAdvisoryPointers(reach toolreach.Request, ret advisoryRetentionResult)
 		longPtr = fmt.Sprintf("%s: %s.", prefix, ret.outputPath)
 		shortPtr = longPtr
 	case hasRecall:
-		longPtr = fmt.Sprintf(`%s: recall(query="handle:%s", window={start_line:1}).`, prefix, ret.evidenceHandle)
-		shortPtr = fmt.Sprintf("%s: recall handle:%s.", prefix, ret.evidenceHandle)
+		recallPrefix := "Full detail"
+		if !ret.recallComplete {
+			recallPrefix = "Partial detail"
+		}
+		longPtr = fmt.Sprintf(`%s: recall(query="handle:%s").`, recallPrefix, ret.evidenceHandle)
+		shortPtr = fmt.Sprintf("%s: recall handle:%s.", recallPrefix, ret.evidenceHandle)
 	case ret.unavailableReason == "quota_exceeded":
 		longPtr = "Full detail unavailable (session output quota exceeded)."
 		shortPtr = "Detail unavailable (quota)."

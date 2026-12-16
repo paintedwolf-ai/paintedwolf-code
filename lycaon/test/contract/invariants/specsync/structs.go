@@ -24,6 +24,10 @@ var objectsWithoutGoTypes = []invariants.Exemption{
 	{Key: "ToolApprovalApproveBody", Reason: "a checkpoint resolve variant; it lands in the flat ResolveCheckpointRequest"},
 	{Key: "ToolApprovalRejectBody", Reason: "a checkpoint resolve variant; it lands in the flat ResolveCheckpointRequest"},
 	{Key: "ContentApplyResolveBody", Reason: "a checkpoint resolve variant; it lands in the flat ResolveCheckpointRequest"},
+	{Key: "SummarizeAnchor", Reason: "summarize tool output"},
+	{Key: "SummarizeNextAction", Reason: "summarize tool output"},
+	{Key: "SummarizeResponse", Reason: "summarize tool output"},
+	{Key: "SummarizePack", Reason: "summarize tool output"},
 }
 
 // structScan is the struct view of pkg/api, read once per corpus.

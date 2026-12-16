@@ -3,7 +3,7 @@ package evidence
 import "strings"
 
 // KindAdvisoryDetail identifies retained screened detail for an overflowing
-// optional inline post-invoke advisory, readable through recall evidence windows.
+// optional inline post-invoke advisory, read through a recall handle query.
 const KindAdvisoryDetail = "advisory"
 
 // NewAdvisoryDetailRecord builds the structured-event record behind one retained

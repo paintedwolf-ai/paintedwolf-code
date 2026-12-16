@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/briefingstore"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
@@ -27,11 +26,9 @@ import (
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolhost"
-	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
-	surveytools "github.com/lycaon/lycaon/internal/tools/native/survey"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/visualscreen"
@@ -121,84 +118,10 @@ func (r *Runtime) wireFindingAndProgressTools() error {
 	if err := native.RegisterCompleteLegTool(r.deps.Execution.Host.Registry, r.deps.DecodeCompleteLeg); err != nil {
 		return fmt.Errorf("complete_leg tool: %w", err)
 	}
-	if err := r.wireRecallTool(); err != nil {
-		return err
-	}
-	return nil
-}
-
-func (r *Runtime) wireRecallTool() error {
-	recallSvc := recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)
-	r.Recall = recallSvc
-
-	bindings := native.DomainViewBindings{
-		SharedFindings: board.ReadFindingsHandler(board.ToolDeps{
-			Findings:    func() findings.Store { return r.Findings },
-			RootSession: r.rootSessionKey,
-		}),
-	}
-	if r.deps.Execution.Host != nil {
-		bindings.SourceHistory = (&surveytools.SourceHistoryTool{
-			Boundary: r.deps.Execution.Host.Boundary,
-		}).Run
-	}
-	if r.deps.Workflows != nil && r.deps.Workflows.Manager != nil {
-		bindings.WorkflowReview = r.deps.Workflows.Manager.Assignments.View
-	}
-	if err := native.BindRecallDomainViews(recallSvc, bindings); err != nil {
-		return fmt.Errorf("recall domain views: %w", err)
-	}
-
-	turnAuth := native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry())
-	recallSvc.SetRecordAuthorizer(turnAuth)
-	recallSvc.SetRecordVisibility(func(ctx context.Context, caller recall.Caller, view string) bool {
-		op, ok := recallSvc.RecordRegistry().OperationForView(view)
-		if !ok || op == "" {
-			return false
-		}
-		return r.isRecallOperationVisible(ctx, caller, op)
-	})
-	recallSvc.SetRecordOperationGate(func(ctx context.Context, caller recall.Caller, view, op string, params map[string]any) error {
-		if op == "" {
-			return &recall.ErrRecordDenied{View: view, Reason: "view has no mapped host operation"}
-		}
-		return r.evaluateRecallOperationAdmission(ctx, caller, op, params)
-	})
-	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, recallSvc); err != nil {
+	if err := native.RegisterRecallTool(r.deps.Execution.Host.Registry, recall.NewService(r.deps.Storage.Database, r.deps.Storage.Directory)); err != nil {
 		return fmt.Errorf("recall tool: %w", err)
 	}
 	return nil
-}
-
-// BindRecallDomainViews binds additional domain-service readers (such as
-// worker.history and held.call) directly onto the boards recall service.
-func (r *Runtime) BindRecallDomainViews(bindings native.DomainViewBindings) error {
-	if r == nil || r.Recall == nil {
-		return fmt.Errorf("recall service not initialized")
-	}
-	return native.BindRecallDomainViews(r.Recall, bindings)
-}
-
-func (r *Runtime) isRecallOperationVisible(ctx context.Context, caller recall.Caller, op string) bool {
-	if r == nil || r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil || r.deps.Sessions.Manager.Coordinator == nil || r.deps.Sessions.Manager.Coordinator.Guards == nil {
-		return false
-	}
-	sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, caller.SessionID)
-	if err != nil || sess == nil {
-		return false
-	}
-	return toolpolicy.IsOperationVisible(ctx, r.deps.Sessions.Manager.Coordinator.Guards.Policy(), sess, op)
-}
-
-func (r *Runtime) evaluateRecallOperationAdmission(ctx context.Context, caller recall.Caller, op string, params map[string]any) error {
-	if r == nil || r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil || r.deps.Sessions.Manager.Coordinator == nil || r.deps.Sessions.Manager.Coordinator.Guards == nil {
-		return &recall.ErrRecordDenied{View: op, Reason: "host admission policy is unavailable"}
-	}
-	sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, caller.SessionID)
-	if err != nil || sess == nil {
-		return &recall.ErrRecordDenied{View: op, Reason: "caller session is unavailable"}
-	}
-	return r.deps.Sessions.Manager.Coordinator.Guards.Policy().EvaluateInvoke(ctx, sess, op, params)
 }
 
 func (r *Runtime) wireVisualAndRenderTools(ctx context.Context) error {

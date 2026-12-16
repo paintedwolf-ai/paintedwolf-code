@@ -21,5 +21,10 @@ agents:
             - tools: [scan_summary, scan_query]
               text: "Scanner workers: scan_summary then scan_query, paginating when truncated."
             - text: "Scanner workers: inspect offered scan outputs, paginating when truncated."
-        - "Survey workers: orient on the declared scope with offered read tools."
+        - variants:
+            - tools: [survey_repo, summarize]
+              text: "Survey workers: orient with `survey_repo` or `summarize` on the declared scope."
+            - tools: [summarize]
+              text: "Survey workers: orient with `summarize` on the declared scope."
+            - text: "Survey workers: orient on the declared scope with offered read tools."
         - "Read source only on paths a scan tool or the task named; cite path:line and put unreviewed areas in remaining_risk."

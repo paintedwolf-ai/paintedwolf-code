@@ -28,7 +28,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -243,16 +242,10 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 	}); err != nil {
 		return fmt.Errorf("answer_decision tool: %w", err)
 	}
-	workerToolDeps := worker.WorkerToolDeps{
+	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, worker.WorkerToolDeps{
 		Ops: workerOps, Queue: b.workerRuntime.Queue, Workers: b.worker.cfg, Plan: b.workerRuntime.Plan, BindWorkflowTask: b.workflows.Manager.Fanout.BindWorkflowTask, ComposePrompt: b.composeWorkerAssignment,
-	}
-	if err := worker.RegisterWorkerTools(b.execution.Host.Registry, workerToolDeps); err != nil {
-		return fmt.Errorf("worker tools: %w", err)
-	}
-	if err := b.boards.BindRecallDomainViews(native.DomainViewBindings{
-		WorkerHistory: worker.WorkerHistoryHandler(workerToolDeps),
 	}); err != nil {
-		return fmt.Errorf("recall worker.history binding: %w", err)
+		return fmt.Errorf("worker tools: %w", err)
 	}
 	b.execution.Host.Boundary.SetMergeReconcileAllowlister(b.sessions.Manager.Promotion)
 	lanes := &worker.WorkerLanes{

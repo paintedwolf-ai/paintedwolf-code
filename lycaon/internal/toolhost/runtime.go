@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/survey"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -82,6 +83,10 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	commandRunner := hostcmd.NewRunner()
 
 	gitMgr := git.NewManager()
+	surveyCat, err := survey.LoadCatalog(survey.CatalogDir())
+	if err != nil {
+		return nil, fmt.Errorf("survey catalog: %w", err)
+	}
 	schemaCfg, err := extpacks.LoadEffectiveRegistrySchemas(cfg.Catalog)
 	if err != nil {
 		return nil, fmt.Errorf("tool schemas: %w", err)
@@ -98,6 +103,8 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 		command:        commandRunner,
 		nativeConfig:   nativeCfg,
 		toolSchemas:    schemaCfg,
+		surveyCatalog:  surveyCat,
+		rerank:         cfg.Rerank,
 		portablePython: cfg.PortablePython,
 	})
 	if err != nil {

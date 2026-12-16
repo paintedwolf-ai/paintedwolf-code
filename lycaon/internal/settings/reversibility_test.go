@@ -19,10 +19,10 @@ func TestClassifyTierUsesStructuredFacts(t *testing.T) {
 		want   settings.ReversibilityTier
 	}{
 		{
-			name: "reversible write in project",
+			name: "reversible edit in project",
 			action: hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{
-					Tool:  "write",
+					Tool:  "edit",
 					Files: []string{"/proj/src/a.go"},
 				},
 				Scope: hitl.ActionScope{
@@ -47,7 +47,7 @@ func TestClassifyTierUsesStructuredFacts(t *testing.T) {
 			name: "structured path escape",
 			action: hitl.ProposedAction{
 				Invocation: hitl.ActionInvocation{
-					Tool:  "write",
+					Tool:  "edit",
 					Files: []string{"/etc/hosts"},
 				},
 				Scope: hitl.ActionScope{
@@ -127,8 +127,8 @@ func TestCoordinatorInternalToolsNeverGate(t *testing.T) {
 		"update_progress", "record_finding", "request_decision", "answer_decision",
 		"worker_cancel",
 		"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay",
-		"instruct_worker", "recall",
-		"plan_from_blueprint",
+		"instruct_worker", "worker_history",
+		"plan_from_blueprint", "read_findings", "read_review",
 		"state_start",
 		"workflow_catalog_summaries", "pack_board", "wait",
 		"scan_pack", "scan_list", "scan_summary", "scan_query", "scan_compare",

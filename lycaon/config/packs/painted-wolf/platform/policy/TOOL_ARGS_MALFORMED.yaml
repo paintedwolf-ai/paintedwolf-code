@@ -17,4 +17,4 @@ instead: Repair the arguments object without changing the intended payload
 x-paintedwolf-scenarios:
   - id: default
     vars:
-      tool: command
+      tool: summarize

@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector: {}
 requires_facts: [paintedwolf.admitted_source_read_forms, paintedwolf.admitted_text_search_forms, paintedwolf.command_loader_call, paintedwolf.operation, paintedwolf.parse_canceled, paintedwolf.parse_config, paintedwolf.parse_elapsed_ms, paintedwolf.parse_failure, paintedwolf.parse_language, paintedwolf.parse_phase, paintedwolf.parse_reached_bytes, paintedwolf.parse_reason, paintedwolf.parse_source_bytes, paintedwolf.parse_timed_out, paintedwolf.parse_timeout_ms, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.source_read_forms_loadable_without_schema, paintedwolf.text_search_forms_loadable_without_schema]
-when: paintedwolf.operation in ["read", "grep"] && paintedwolf.rejection_code == "SOURCE_PARSE_INCOMPLETE"
+when: paintedwolf.operation in ["read", "grep", "code_rewrite"] && paintedwolf.rejection_code == "SOURCE_PARSE_INCOMPLETE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:source_parse
@@ -21,7 +21,7 @@ x-paintedwolf-scenarios:
   - id: timeout
     vars:
       path: Sources/Game/Level.swift
-      tool: grep
+      tool: code_rewrite
       parse_reason: timeout
       parse_timed_out: true
       parse_canceled: false
@@ -36,7 +36,7 @@ x-paintedwolf-scenarios:
   - id: canceled
     vars:
       path: Sources/Game/Level.swift
-      tool: grep
+      tool: code_rewrite
       parse_reason: canceled
       parse_timed_out: false
       parse_canceled: true
@@ -51,7 +51,7 @@ x-paintedwolf-scenarios:
   - id: deadline
     vars:
       path: Sources/Game/Level.swift
-      tool: grep
+      tool: code_rewrite
       parse_reason: deadline
       parse_timed_out: false
       parse_canceled: true
@@ -66,7 +66,7 @@ x-paintedwolf-scenarios:
   - id: memory_budget
     vars:
       path: Sources/Game/Level.swift
-      tool: grep
+      tool: code_rewrite
       parse_reason: memory_budget
       parse_timed_out: false
       parse_canceled: false
@@ -81,7 +81,7 @@ x-paintedwolf-scenarios:
   - id: iteration_limit
     vars:
       path: Sources/Game/Level.swift
-      tool: grep
+      tool: code_rewrite
       parse_reason: iteration_limit
       parse_timed_out: false
       parse_canceled: false

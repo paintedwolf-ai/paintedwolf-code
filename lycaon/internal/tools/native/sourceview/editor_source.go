@@ -172,3 +172,45 @@ func observeWorkerSourceRead(ctx context.Context, tctx tools.ToolContext, resolv
 
 // The receipt note for a draft whose file no longer exists on disk.
 const EditorAbsentNote = "served the shared editor document; the file was deleted on disk and only this unsaved draft remains, so a write recreates it"
+
+// DraftOverlay maps absolute paths to the unsaved text the person has
+// open for them, so a search over the tree reads what they see.
+type DraftOverlay map[string]string
+
+// DraftsFor loads the project's unsaved documents for one invocation.
+// Empty when the invocation is not reading the project tree.
+func DraftsFor(ctx context.Context, tctx tools.ToolContext) DraftOverlay {
+	documents, ok := tools.ProjectDocuments(tctx)
+	if !ok {
+		return nil
+	}
+	dirty, err := documents.DirtyDocuments(ctx, tctx.Identity.ProjectID, tctx.Source.ProjectSourceBranch)
+	if err != nil {
+		slog.WarnContext(ctx, "editor documents unavailable for search; searching files", "err", err)
+		return nil
+	}
+	if len(dirty) == 0 {
+		return nil
+	}
+	overlay := make(DraftOverlay, len(dirty))
+	for _, d := range dirty {
+		abs, root, err := projectroot.ResolveAbs(tctx.Source.Roots, d.RootID, d.Path)
+		if err != nil || root.ID != d.RootID {
+			continue
+		}
+		overlay[abs] = d.Text
+	}
+	return overlay
+}
+
+// lookup returns the unsaved text for an absolute path when the person has it open.
+func (o DraftOverlay) Lookup(abs string) ([]byte, bool) {
+	if len(o) == 0 {
+		return nil, false
+	}
+	text, ok := o[abs]
+	if !ok {
+		return nil, false
+	}
+	return []byte(text), true
+}

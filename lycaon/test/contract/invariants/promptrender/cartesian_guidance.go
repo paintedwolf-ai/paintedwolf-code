@@ -26,7 +26,7 @@ func runGuidanceAndUtilityRenders(
 	engine := s.Engine()
 	gr := prompts.NewGuidanceRenderer(engine)
 	ur := prompts.NewUtilityPromptRenderer(engine)
-	zeroAuth := zeroToolAuthority(utilitySessionBaseAuthority(cReps))
+	zeroAuth := zeroToolAuthority(cReps[0].auth)
 
 	// RenderWithReach templates across Coordinator and Worker Reach projections and narrowed recall schema.
 	reachAuths, err := collectDistinctReachAuthorities(s, cReps, wReps)
@@ -45,6 +45,9 @@ func runGuidanceAndUtilityRenders(
 		cr := cReps[idx]
 		for _, ref := range []string{"survey/grep-specifics", "survey/find-specifics", "survey/read-specifics", "survey/jq-specifics"} {
 			if !cr.auth.Reader.Held()["command"] {
+				continue
+			}
+			if ref == "survey/read-specifics" && !cr.auth.Reader.CanReachProgram("summarize") {
 				continue
 			}
 			out, err := gr.RenderWithReader(ctx, cr.auth.Reader, ref, nil)
@@ -465,18 +468,6 @@ func runGateFeedbackRenders(
 		}
 	}
 	return nil
-}
-
-// utilitySessionBaseAuthority picks a coordinator rep whose session can mint
-// read# handles so zero-tool utility prompts (compaction, curator) evaluate
-// historical transcript handles against a session that can produce them.
-func utilitySessionBaseAuthority(cReps []coordRep) hoststate.TurnAuthority {
-	for _, cr := range cReps {
-		if cr.auth.Reader.Mints()["read"] {
-			return cr.auth
-		}
-	}
-	return cReps[0].auth
 }
 
 func zeroToolAuthority(base hoststate.TurnAuthority) hoststate.TurnAuthority {

@@ -970,7 +970,7 @@ func runOARTwoTurnFuzzCheck(
 			"overlay_id": "ov-1", "workflow_work_id": "work-1", "state": "working", "phase": "work",
 			"url": "https://example.com", "query": "main", "symbol": "Run", "reason": "fixture",
 			"rejection_reason": "reset", "format": "toml", "kind": "comment", "line": "3",
-			"old_string_chars": int64(10), "total_lines": int64(50),
+			"missing_paths": []string{"m.go"}, "old_string_chars": int64(10), "total_lines": int64(50),
 			"change_count": int64(1), "replacement_matches": int64(0), "replacement_line": int64(0),
 			"http_method": "GET", "http_requests_started": int64(1), "http_responses_received": int64(1),
 			"http_last_status": int64(503), "retryable": true, "code": code,

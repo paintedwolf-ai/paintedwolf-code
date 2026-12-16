@@ -45,7 +45,7 @@ func SelectMultiMode(spec toolcontract.CommandSpecification, bound commandprogra
 			return "listing-or-stream-decode", true
 		}
 		return "create-extract-compress-decompress-to-path", true
-	case "patch":
+	case "code-rewrite", "patch":
 		if hasOpt("--dry-run") {
 			return "dry-run", true
 		}

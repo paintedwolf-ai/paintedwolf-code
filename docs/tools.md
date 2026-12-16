@@ -10,9 +10,9 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 ## Model and altitude
 
-`command` is the one entry point for filesystem work, search, structural edits, Git, HTTP and process inspection. A program reaches operations such as `read`, `grep`, `find`, `write`, `http_request` and the process operations; each binds to the subsystem that owns that effect. They appear in receipts, approvals and policy, but an operation identity is never a callable tool name.
+`command` is the one entry point for filesystem work, search, structural edits, Git, HTTP and process inspection. A program reaches operations such as `read`, `grep`, `find`, `edit`, `write`, `jq_edit`, `http_request` and the process operations; each binds to the subsystem that owns that effect. They appear in receipts, approvals and policy, but an operation identity is never a callable tool name.
 
-Structured tools exist only where a program cannot carry the host lifecycle: workers and overlays, workflow, source history, decisions put to the person, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans and web research. One entry point means one admission path, one receipt shape and one set of guards; a structured tool earns its place with a durable lease, a person in the loop or a live resource.
+Structured tools exist only where a program cannot carry the host lifecycle: workers and overlays, workflow, source history, decisions put to the person, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research, and `summarize`, `survey_repo` and `code_rewrite`. One entry point means one admission path, one receipt shape and one set of guards; a structured tool earns its place with a durable lease, a person in the loop or a live resource.
 
 The preferred call is the highest-level capability that completely expresses the action: a domain tool, then a confined MCP tool, then a `command` program that composes native utilities and confined external processes.
 
@@ -89,7 +89,7 @@ Calls in one response run together only as their `batch_policy` allows: `serial`
 No one can predict how long a program or repository walk takes, and neither may hold the coordinator. Each gets a bounded foreground wait, then a handle.
 
 - **Command jobs.** A program that has not settled after its foreground wait returns `running` with a handle and keeps running in order; nothing starts early or is replayed. `command_output` reads retained output and `command_stop` stops the program and its jobs. A stop is a request, not proof: `stop_requested` is reported apart from `running`. The host stops only processes it launched.
-- **Held calls.** Read-only tools listed under `detach_after_budget` return `{"running": true, "handle": "held-1", "tool": "<tool>", "waited_ms": 30000}` when they outlive the wait. `held_result` reads the outcome and `held_stop` cancels. Only read-only tools may be held, because an effect must settle in the turn that recorded it; a restart ends a held call.
+- **Held calls.** Read-only tools listed under `detach_after_budget` (`summarize`, `survey_repo`) return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}` when they outlive the wait. `held_result` reads the outcome and `held_stop` cancels. Only read-only tools may be held, because an effect must settle in the turn that recorded it; a restart ends a held call.
 - **Waits and watches.** `wait` parks the agent without holding a worker slot until a named handle, worker, watch match, HTTP status or port settles it, or its backstop expires. A program blocked only on `sleep` or `wait` parks on the same durable lease, delivered idempotently; after a restart the program settles as interrupted, never replayed. `watch` registers alternatives while work continues; each delivered match mints a citable `watch_match#N` receipt.
 
 ### Interactive exec (PTY)

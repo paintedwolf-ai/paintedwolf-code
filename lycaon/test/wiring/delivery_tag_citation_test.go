@@ -269,20 +269,24 @@ func TestPipelineCoordinateRepairsThroughACommandExcerpt(t *testing.T) {
 func TestProgramOperationWindowsAreCitableThroughTheRealPath(t *testing.T) {
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
 	const source = "package audit\n\n// Alpha adds one.\nfunc Alpha(n int) int {\n\treturn n + 1\n}\n"
-	var windowResult, listResult, countResult string
+	var windowResult, outlineResult, repoResult, surveyResult string
 	var handle, path, lines string
 	script := &CitableScriptLLM{Steps: []CitableStep{
-		{Command: "cat audit.go"},
+		{Command: "summarize --path audit.go --focus Alpha"},
 		{Text: func(req modelcall.CompletionRequest) string {
 			windowResult = newestToolContent(req)
 			return ""
-		}, Command: "ls ."},
+		}, Command: "outline --path audit.go"},
 		{Text: func(req modelcall.CompletionRequest) string {
-			listResult = newestToolContent(req)
+			outlineResult = newestToolContent(req)
 			return ""
-		}, Command: "wc -l audit.go"},
+		}, Command: "repo-map --path . --depth 1"},
 		{Text: func(req modelcall.CompletionRequest) string {
-			countResult = newestToolContent(req)
+			repoResult = newestToolContent(req)
+			return ""
+		}, Command: "survey-repo --path . --depth 1"},
+		{Text: func(req modelcall.CompletionRequest) string {
+			surveyResult = newestToolContent(req)
 			if match := deliveryTagRE.FindStringSubmatch(windowResult); match != nil {
 				handle = match[1]
 				path, lines, _ = strings.Cut(match[2], ":")
@@ -301,9 +305,9 @@ func TestProgramOperationWindowsAreCitableThroughTheRealPath(t *testing.T) {
 	testutil.FailErr(t, "prompt", err)
 
 	if handle == "" || path != "audit.go" {
-		t.Fatalf("cat gave no window tag: %s", windowResult)
+		t.Fatalf("summarize gave no window tag: %s", windowResult)
 	}
-	for name, result := range map[string]string{"ls": listResult, "wc": countResult} {
+	for name, result := range map[string]string{"outline": outlineResult, "repo-map": repoResult, "survey-repo": surveyResult} {
 		if deliveryTagRE.MatchString(result) || !strings.Contains(result, "command#") {
 			t.Fatalf("%s should hold only its command handle: %.300s", name, result)
 		}

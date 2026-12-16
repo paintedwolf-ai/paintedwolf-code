@@ -37,7 +37,7 @@ func TestCommandCreatesAndEditsSwiftView(t *testing.T) {
 	testutil.FailErr(t, "load Swift view", err)
 	for _, step := range []struct{ program, want string }{
 		{"cat > ContentView.swift <<'VIEW'\n" + string(view) + "VIEW\n", string(view)},
-		{"sed -i 's/import ChessTutor//' ContentView.swift", strings.Replace(string(view), "import ChessTutor", "", 1)},
+		{"edit --path ContentView.swift --old-string 'import ChessTutor' --new-string ''", strings.Replace(string(view), "import ChessTutor", "", 1)},
 	} {
 		body, err := fixture.Call(t, t.Context(), step.program)
 		testutil.FailErr(t, "run Swift mutation", err)

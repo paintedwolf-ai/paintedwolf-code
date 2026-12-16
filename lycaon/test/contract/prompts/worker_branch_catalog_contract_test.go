@@ -21,18 +21,10 @@ func TestWorkerBranchCatalogCoversWriteAndExecDoors(t *testing.T) {
 		catalog[name] = struct{}{}
 	}
 	required := map[string]struct{}{
-		"write": {}, "restore_version": {},
+		"write": {}, "edit": {}, "replace_lines": {}, "restore_version": {}, "code_rewrite": {},
 		"delete": {}, "mkdir": {}, "copy": {}, "move": {}, "chmod": {}, "chown": {},
 		"extract_archive": {}, "git_commit": {}, "git_restore": {},
 		"command": {}, "verify": {}, "terminal_open": {},
-	}
-	for _, retired := range []string{"edit", "replace_lines", "code_rewrite"} {
-		if _, ok := catalog[retired]; ok {
-			t.Errorf("requires_worker_branch still includes retired %q", retired)
-		}
-		if tools.RequiresWorkerBranch(retired) {
-			t.Errorf("codegen RequiresWorkerBranch(%q)=true, want false", retired)
-		}
 	}
 	for name := range required {
 		if _, ok := catalog[name]; !ok {

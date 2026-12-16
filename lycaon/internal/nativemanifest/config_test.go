@@ -29,19 +29,9 @@ func TestBundledToolContractsAreClosed(t *testing.T) {
 	if err := cfg.ValidateToolContracts(); err != nil {
 		t.Fatalf("ValidateToolContracts: %v", err)
 	}
-	if cfg.TurnOrder["wait"] != nativemanifest.TurnOrderTerminal {
+	if cfg.TurnOrder["summarize"] != nativemanifest.TurnOrderLate ||
+		cfg.TurnOrder["wait"] != nativemanifest.TurnOrderTerminal {
 		t.Fatalf("turn_order = %+v", cfg.TurnOrder)
-	}
-	for _, retired := range []string{"summarize", "survey_repo"} {
-		if cfg.HasTool(retired) {
-			t.Fatalf("retired tool %q still declared in native manifest", retired)
-		}
-		if got := cfg.TurnOrder[retired]; got != "" {
-			t.Fatalf("retired tool %q turn_order = %q, want absent", retired, got)
-		}
-		if got := cfg.BatchConcurrencyLimit[retired]; got != 0 {
-			t.Fatalf("retired tool %q batch_concurrency_limit = %d, want absent", retired, got)
-		}
 	}
 	for _, tool := range []string{"fetch_url", "web_search"} {
 		if cfg.BatchPolicy[tool] != nativemanifest.BatchSameTool || cfg.BatchOptInArg[tool] != "parallel" || cfg.BatchConcurrencyLimit[tool] != 4 {
@@ -50,6 +40,9 @@ func TestBundledToolContractsAreClosed(t *testing.T) {
 	}
 	if got := cfg.BatchSerialWhenArg["fetch_url"]; got != "" {
 		t.Fatalf("fetch_url batch_serial_when_arg = %q want no write condition", got)
+	}
+	if cfg.BatchConcurrencyLimit["summarize"] != 4 {
+		t.Fatalf("summarize batch cap = %d want 4", cfg.BatchConcurrencyLimit["summarize"])
 	}
 }
 

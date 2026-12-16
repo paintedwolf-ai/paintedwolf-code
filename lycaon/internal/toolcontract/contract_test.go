@@ -47,14 +47,14 @@ func TestOptInBatchRequiresBothCalls(t *testing.T) {
 }
 
 func TestSameToolBatchIsolation(t *testing.T) {
-	sameOnly := toolcontract.Contract{Owner: "fixture", Batch: toolcontract.BatchSameTool}
+	summarize := mustContract(t, "summarize")
 	read := mustContract(t, "read")
 	grep := mustContract(t, "grep")
-	if !toolcontract.BatchGroupableCalls("same_only", nil, sameOnly, "same_only", nil, sameOnly) {
-		t.Fatal("same-tool batch should group with itself")
+	if !toolcontract.BatchGroupableCalls("summarize", nil, summarize, "summarize", nil, summarize) {
+		t.Fatal("summarize should group with summarize")
 	}
-	if toolcontract.BatchGroupableCalls("same_only", nil, sameOnly, "read", nil, read) {
-		t.Fatal("same-tool batch must not group with read")
+	if toolcontract.BatchGroupableCalls("summarize", nil, summarize, "read", nil, read) {
+		t.Fatal("summarize must not group with read")
 	}
 	if !toolcontract.BatchGroupableCalls("read", nil, read, "grep", nil, grep) {
 		t.Fatal("shared reads should group")
@@ -73,10 +73,8 @@ func TestUnknownToolFailsConservative(t *testing.T) {
 }
 
 func TestCompiledOrderAndLifecycle(t *testing.T) {
-	for _, retired := range []string{"summarize", "survey_repo"} {
-		if _, ok := toolcontract.Lookup(retired); ok {
-			t.Fatalf("retired tool %q must not have an active compiled contract", retired)
-		}
+	if got := mustContract(t, "summarize").Order; got != toolcontract.TurnOrderLate {
+		t.Fatalf("summarize order = %v", got)
 	}
 	if got := mustContract(t, "wait").Order; got != toolcontract.TurnOrderTerminal {
 		t.Fatalf("wait order = %v", got)
@@ -96,7 +94,7 @@ func TestCompiledOrderAndLifecycle(t *testing.T) {
 }
 
 func TestCompiledBoundedInProcess(t *testing.T) {
-	for _, name := range []string{"git_status", "git_diff", "git_log", "git_show", "read", "write", "grep"} {
+	for _, name := range []string{"git_status", "git_diff", "git_log", "git_show", "read", "write", "edit", "grep"} {
 		if !mustContract(t, name).BoundedInProcess {
 			t.Fatalf("%q should be bounded in process", name)
 		}

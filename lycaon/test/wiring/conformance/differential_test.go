@@ -20,7 +20,9 @@ var goldenForms = map[string]string{
 
 	// The syntax override admits intentionally broken source; no reference
 	// userland implements it, and the mutation lane's golden tests own it.
-	"tee:--syntax-override-reason": "internal/tools/native/mutation/syntax_override_test.go",
+	"edit:--syntax-override-reason":          "internal/tools/native/mutation/syntax_override_test.go",
+	"replace-lines:--syntax-override-reason": "internal/tools/native/mutation/syntax_override_test.go",
+	"tee:--syntax-override-reason":           "internal/tools/native/mutation/syntax_override_test.go",
 }
 
 func corpus(t *testing.T) []commandconformance.Case {

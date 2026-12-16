@@ -1,9 +1,6 @@
 steps:
-  - tool: "recall"
+  - tool: "source_history"
     args:
-      record:
-        view: "source.history"
-        params:
-          path: "{{ paintedwolf.path }}"
+      path: "{{ paintedwolf.path }}"
     say: "{% if load %}Call {{ load }}, then query{% else %}Query{% endif %} {{ call }} to inspect the current head version before retrying the restore."
     otherwise: "Re-read the file, then retry without base_version_id only if its current content should be replaced."

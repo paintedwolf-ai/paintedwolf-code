@@ -28,7 +28,7 @@ func TestProgramRefusalVisibilitySharesDirectClassificationBeforeAdmission(t *te
 		{approvaloutcome.CodeApprovalCanceled, api.ToolResultUiVisibilityNormal},
 		{"APPROVAL_RULE_DENIED", api.ToolResultUiVisibilityNormal},
 	}
-	for _, name := range []string{"command", "verify", "code_rewrite"} {
+	for _, name := range []string{"command", "verify", "summarize", "survey_repo", "code_rewrite"} {
 		t.Run(name, func(t *testing.T) {
 			for _, tc := range cases {
 				t.Run(tc.code, func(t *testing.T) {

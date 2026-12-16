@@ -68,7 +68,10 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 	}
 
 	catalog := map[string]toolcontract.CommandSpecification{
-		"curl": {Name: "curl", Forms: []toolcontract.OptionForm{{Spellings: []string{"-H"}, Arity: 1, ValueRole: "header"}}},
+		"curl":          {Name: "curl", Forms: []toolcontract.OptionForm{{Spellings: []string{"-H"}, Arity: 1, ValueRole: "header"}}},
+		"edit":          {Name: "edit", Forms: []toolcontract.OptionForm{{Spellings: []string{"--new-string"}, Arity: 1}}},
+		"replace-lines": {Name: "replace-lines", Forms: []toolcontract.OptionForm{{Spellings: []string{"--content"}, Arity: 1}}},
+		"jq-edit":       {Name: "jq-edit", Forms: []toolcontract.OptionForm{{Spellings: []string{"--arg"}, Arity: 1}}},
 	}
 
 	cases := []struct {
@@ -79,6 +82,9 @@ func TestStaticFeedbackWordAndAnnotateOtherResolvingReferences(t *testing.T) {
 	}{
 		{"external_prefix_assignment", "echo " + ref + "\nTOKEN='" + ref + "' ./run", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
 		{"catalog_curl_header", "echo " + ref + "\ncurl -H 'Authorization: Bearer " + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
+		{"catalog_edit_new_string", "echo " + ref + "\nedit --new-string '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
+		{"catalog_replace_lines_content", "echo " + ref + "\nreplace-lines --content '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
+		{"catalog_jq_edit_arg", "echo " + ref + "\njq-edit --arg '" + ref + "'", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, true},
 		{"only_refused_span", "echo " + ref, toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, false},
 		{"dynamic_arg_not_static", "echo " + ref + "\ncurl -H \"Bearer $X\"", toolcontract.SourceSpan{StartByte: 0, EndByte: len("echo " + ref)}, false},
 		{"unparseable_source", "if then fi (", toolcontract.SourceSpan{}, false},

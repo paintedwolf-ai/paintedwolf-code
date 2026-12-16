@@ -143,6 +143,10 @@ func TestCatalogCommandExamplesProduceExactBytes(t *testing.T) {
 		if _, owned := owners.Operation(spec.Name); !owned {
 			continue
 		}
+		switch spec.Name {
+		case "outline", "summarize", "repo-map":
+			continue // structured domain output; covered by domain fixtures
+		}
 		var example catalogExample
 		testutil.FailErr(t, "decode example", json.Unmarshal(spec.Example, &example))
 		t.Run(spec.Name, func(t *testing.T) {

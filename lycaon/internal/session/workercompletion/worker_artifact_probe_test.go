@@ -185,13 +185,13 @@ func mutationReceiptMessages() []api.Message {
 		{
 			Role: api.MessageRoleAssistant,
 			ToolCalls: []api.ToolCall{
-				{ID: "tc-write", Name: "write", Args: map[string]any{"path": "main.go"}},
+				{ID: "tc-edit", Name: "edit", Args: map[string]any{"path": "main.go"}},
 			},
 		},
 		{
 			Role:       api.MessageRoleTool,
-			Content:    "wrote main.go",
-			ToolResult: &api.ToolResult{ToolCallID: "tc-write", Outcome: api.ToolResultOutcomeCompleted},
+			Content:    "edited main.go",
+			ToolResult: &api.ToolResult{ToolCallID: "tc-edit", Outcome: api.ToolResultOutcomeCompleted},
 		},
 	}
 }

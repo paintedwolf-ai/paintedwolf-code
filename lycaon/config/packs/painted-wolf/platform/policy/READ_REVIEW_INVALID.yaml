@@ -4,7 +4,7 @@ kind: policy
 on: tool.rejected
 selector:
   tools:
-    - recall
+    - read_review
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "READ_REVIEW_INVALID"
 effect: block
@@ -18,4 +18,4 @@ instead: Pass a valid view selector; ask the coordinator if no assignment is ava
 x-paintedwolf-scenarios:
   - id: rejected
     vars:
-      tool: recall
+      tool: read_review

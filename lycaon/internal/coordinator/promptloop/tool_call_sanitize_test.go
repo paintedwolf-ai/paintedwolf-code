@@ -5,16 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/catalogview"
-	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/tools"
@@ -72,8 +67,8 @@ func TestSanitizeToolCallsForExecutionKeepsTruncatedCall(t *testing.T) {
 
 func TestSanitizeToolCallsForExecutionKeepsMalformedCall(t *testing.T) {
 	// The executor returns structured feedback for malformed arguments.
-	malformed := api.ToolCall{ID: "tc1", Name: "web_search", Args: nil, ArgsMalformed: true}
-	sibling := api.ToolCall{ID: "tc2", Name: "web_search", Args: map[string]any{"query": "t"}}
+	malformed := api.ToolCall{ID: "tc1", Name: "summarize", Args: nil, ArgsMalformed: true}
+	sibling := api.ToolCall{ID: "tc2", Name: "summarize", Args: map[string]any{"task": "t", "path": "README.md"}}
 	got := sanitizeToolCallsForExecution([]api.ToolCall{malformed, sibling})
 	var keptMalformed bool
 	for _, tc := range got {
@@ -204,91 +199,6 @@ func TestOfferedArgumentSchemasStayBoundToModelRequest(t *testing.T) {
 	st.stampOfferedToolNames(nil)
 	if len(st.offeredToolSchemas) != 0 {
 		t.Fatal("a new empty offer retained the previous request's schema")
-	}
-}
-
-func TestRequestReachEnforcesRecallViewAuthorityForProductionOARRemedies(t *testing.T) {
-	recallSchema := map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"record": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"view":   map[string]any{"type": "string"},
-					"params": map[string]any{"type": "object"},
-				},
-				"required":             []any{"view"},
-				"additionalProperties": false,
-			},
-		},
-		"additionalProperties": false,
-	}
-	sourceStep := toolreach.Call{
-		Tool: "recall",
-		Args: map[string]any{"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "effects"}}},
-	}
-	reviewStep := toolreach.Call{
-		Tool: "recall",
-		Args: map[string]any{"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "summary"}}},
-	}
-
-	// Production promptLoopTurnState with source.history granted and workflow.review ungranted.
-	st := &promptLoopTurnState{
-		recallViewGrants:   map[string]bool{"source.history": true},
-		turnRootCount:      1,
-		turnRootCountKnown: true,
-	}
-	st.stampOfferedToolNames([]tools.ToolMeta{{Name: "recall", ArgsSchema: recallSchema}})
-	reach := st.requestReach()
-	if _, ok := reach.Sequence(t.Context(), sourceStep); !ok {
-		t.Fatal("granted source.history OAR remedy must be admitted by production requestReach")
-	}
-	if _, ok := reach.Sequence(t.Context(), reviewStep); ok {
-		t.Fatal("ungranted workflow.review OAR remedy must stay hidden in production requestReach")
-	}
-
-	// Explicitly denied source.history stays hidden even when granted.
-	st.recallViewDenies = map[string]bool{"source.history": true}
-	if _, ok := st.requestReach().Sequence(t.Context(), sourceStep); ok {
-		t.Fatal("denied source.history OAR remedy must stay hidden in production requestReach")
-	}
-
-	// Rootless hides root-scoped source.history even without explicit deny.
-	st.recallViewDenies = nil
-	st.turnRootCount = 0
-	if _, ok := st.requestReach().Sequence(t.Context(), sourceStep); ok {
-		t.Fatal("rootless production requestReach must hide source.history OAR remedy")
-	}
-
-	// Behavioral check: render the real stock SUBMIT_VERDICT_REVIEW_REQUIRED OAR rule
-	// through oar.ResolveNextSteps with production st.requestReach() (permitted vs denied).
-	view, err := catalogview.Build(t.Context(), configlayout.FindModuleRoot(), extpackstest.StockCatalog(t))
-	testutil.FailErr(t, "catalogview.Build", err)
-	reviewRule, ok := view.Rules.Get("SUBMIT_VERDICT_REVIEW_REQUIRED")
-	if !ok || reviewRule == nil {
-		t.Fatal("stock catalog missing SUBMIT_VERDICT_REVIEW_REQUIRED rule")
-	}
-	st.turnRootCount = 1
-	st.recallViewGrants = map[string]bool{"workflow.review": true}
-	st.recallViewDenies = nil
-	permittedSteps := oar.ResolveNextSteps(t.Context(), reviewRule, &oar.GuardContext{Reach: st.requestReach()})
-	if permittedSteps.Err != nil {
-		t.Fatalf("permitted workflow.review ResolveNextSteps err = %v", permittedSteps.Err)
-	}
-	if len(permittedSteps.Calls) != 1 || permittedSteps.Calls[0].Tool != "recall" {
-		t.Fatalf("permitted workflow.review should resolve recall next step, got %+v", permittedSteps.Calls)
-	}
-	recArg, _ := permittedSteps.Calls[0].Args["record"].(map[string]any)
-	if recArg["view"] != "workflow.review" {
-		t.Fatalf("permitted next step record.view = %#v, want workflow.review", recArg["view"])
-	}
-	st.recallViewDenies = map[string]bool{"workflow.review": true}
-	deniedSteps := oar.ResolveNextSteps(t.Context(), reviewRule, &oar.GuardContext{Reach: st.requestReach()})
-	if deniedSteps.Err != nil {
-		t.Fatalf("denied workflow.review ResolveNextSteps err = %v", deniedSteps.Err)
-	}
-	if len(deniedSteps.Calls) != 0 {
-		t.Fatalf("denied workflow.review must suppress recall next step, got %+v", deniedSteps.Calls)
 	}
 }
 

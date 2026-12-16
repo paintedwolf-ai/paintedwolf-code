@@ -136,16 +136,16 @@ func TestSkillVarsWorkerOfferedMarksDeferredLoaded(t *testing.T) {
 }
 
 func TestSkillVarsCoordinatorAddressableTools(t *testing.T) {
-	reader := skillTestReader(t, HostFacts{RootCount: 1}, TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_investigate"})
+	reader := skillTestReader(t, HostFacts{RootCount: 1}, TurnProjection{ProfileID: CoordinatorProfileID, SurfaceID: "implement_routing"})
 	vars, err := SkillVars(reader)
 	testutil.FailErr(t, "skill vars", err)
-	if vars["profile_has_command"] != true {
-		t.Fatalf("floor tool must render as addressable: %v", vars["profile_has_command"])
-	}
 	if vars["profile_has_scan_query"] != true {
-		t.Fatalf("loadable tool must render as addressable before request_tools: %v", vars["profile_has_scan_query"])
+		t.Fatalf("floor tool outside Offered must render as addressable: %v", vars["profile_has_scan_query"])
 	}
-	if vars["profile_has_command_output"] != false {
-		t.Fatalf("resource-exclusive command_output must not render as addressable without handle: %v", vars["profile_has_command_output"])
+	if vars["profile_has_command_output"] != true {
+		t.Fatalf("loadable tool must render as addressable before request_tools: %v", vars["profile_has_command_output"])
+	}
+	if vars["profile_has_task"] != true {
+		t.Fatalf("offered tool must render as held: %v", vars["profile_has_task"])
 	}
 }

@@ -30,4 +30,4 @@ x-paintedwolf-scenarios:
       path: .git/config
       class: config
       profile: implement
-      tool: command
+      tool: edit

@@ -13,11 +13,14 @@ import (
 // coordinatorPromptlessAllowlist lists coordinator profile tools taught
 // outside coordinator prompt prose.
 var coordinatorPromptlessAllowlist = map[string]string{
+	"survey_repo":         "taught by the survey-first-pass unit",
 	"ask_user":            "taught by its schema; prompts say to ask the user",
 	"promote_overlay":     "taught by the overlay-promote partial on its surface",
 	"reject_overlay":      "taught by the overlay-promote partial on its surface",
 	"shelve_overlay":      "taught by the turn-state roster lines for delivered results",
+	"worker_history":      "taught by its schema; the roster carries each worker's bounded summary",
 	"restore_version":     "worker mutations via task(); coordinator plan surfaces only",
+	"source_history":      "universal repo inspection",
 	"plan_from_blueprint": "blueprint planning primitive; taught by coordinator-mode-plan-execute and tool schema",
 	"task":                "delegation primitive; surfaced via leg-finished kick",
 	"workflow_persist":    "low-level upsert; coordinator uses compose/compose_from_template instead",

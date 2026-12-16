@@ -41,12 +41,7 @@ func TestFlowFailedRoundKeepsItsWorkAndHistoryReadsQuietly(t *testing.T) {
 	if before != 1 {
 		t.Fatalf("unread messages from the worker = %d, want its one note", before)
 	}
-	f.run("recall", map[string]any{
-		"record": map[string]any{
-			"view":   "worker.history",
-			"params": map[string]any{"worker": "long-runner"},
-		},
-	})
+	f.run("worker_history", map[string]any{"worker": "long-runner"})
 	if after := unread(); after != before {
 		t.Fatalf("reading history left %d unread messages, want %d", after, before)
 	}
