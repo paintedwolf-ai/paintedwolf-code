@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/board"
-	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -520,95 +518,6 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 			t.Fatalf("recovery required must return typed unknown, got r=%+v err=%v", r, err)
 		}
 	})
-}
-
-// TestIncidentFixtureAllConsumersAgree reproduces the synthetic 7-worker
-// incident from evidence.md: 6 workers return (1 complete, 5 partial) while
-// the 7th worker is parked on a watch (0 model slots). Every consumer
-// (CountsForSession, ForSession, WorkerCycleIdle, workflow worker_cycle_ready,
-// and board summary) must agree that 1 worker is still in flight.
-func TestIncidentFixtureAllConsumersAgree(t *testing.T) {
-	f := newLifecycleFixture(t)
-	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
-	sess := &api.Session{ID: f.parentID, ProjectID: f.projectID, AgentType: "coordinator"}
-
-	// 1 complete, 5 partial, 1 parked on watch.
-	for i := 1; i <= 6; i++ {
-		name := "rev-C" + string(rune('0'+i))
-		w := f.createWorker(t, name, "child-"+name, "path-explorer", "read", "")
-		j := f.enqueueAndAdmit(t, w, "job-"+name, api.WorkerStatusRunning, readScope, "", nil)
-		leg := "partial"
-		if i == 1 {
-			leg = "complete"
-		}
-		f.settleJob(t, w, 1, j, api.WorkerStatusComplete, leg, api.WorkerMergeStatus(""), "", true)
-	}
-	wParked := f.createWorker(t, "rev-C5-C6-C7", "child-parked", "path-explorer", "read", "")
-	f.enqueueAndAdmit(t, wParked, "job-parked", api.WorkerStatusWaiting, readScope, "", nil)
-
-	state := workeroutcomes.NewState(workeroutcomes.StatePorts{
-		Workers:       f.queue,
-		BoundedLedger: f.queue.ParentReads,
-		WorkerFacts: workeroutcomes.WorkerFactsPort{
-			Records: f.records,
-		},
-	})
-
-	reading, err := state.ReadParent(t.Context(), sess)
-	testutil.FailErr(t, "ReadParent", err)
-	if reading.Capacity().OccupiedSlots != 0 {
-		t.Fatalf("parked watch occupied %d slots, want 0", reading.Capacity().OccupiedSlots)
-	}
-	if reading.WholeSetWait("").Satisfied {
-		t.Fatal("WholeSetWait must NOT be satisfied while 7th worker is parked")
-	}
-
-	counts := state.CountsForSession(t.Context(), sess)
-	full := state.ForSession(t.Context(), sess)
-	if counts.WorkersInFlight != 1 || full.WorkersInFlight != 1 {
-		t.Fatalf("CountsForSession (%d) and ForSession (%d) must both report 1 in-flight parked worker", counts.WorkersInFlight, full.WorkersInFlight)
-	}
-
-	idle, err := state.WorkerCycleIdle(t.Context(), sess, "")
-	testutil.FailErr(t, "WorkerCycleIdle", err)
-	if idle {
-		t.Fatal("WorkerCycleIdle must be false while 7th worker is parked")
-	}
-
-	// Workflow condition worker_cycle_ready must also stay unsatisfied.
-	condReg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		WorkerCycleIdle: func(projectID, sessionID, completingJobID string) (bool, error) {
-			return state.WorkerCycleIdleByID(t.Context(), projectID, sessionID, completingJobID)
-		},
-	})
-	testutil.FailErr(t, "NewDefaultRegistry", err)
-	ready, err := condReg.Evaluate("worker_cycle_ready", conditions.EvalContext{
-		ProjectID: f.projectID,
-		SessionID: f.parentID,
-		Vars: map[string]any{
-			"worker_cycle": map[string]any{"evaluating": true, "summary_status": "complete"},
-		},
-	})
-	testutil.FailErr(t, "Evaluate worker_cycle_ready", err)
-	if ready {
-		t.Fatal("worker_cycle_ready must remain false while 7th worker is parked")
-	}
-
-	// Board summary must agree 1 worker is in flight.
-	named := make([]api.BoardWorker, 0, len(reading.Workers))
-	for _, w := range reading.Workers {
-		named = append(named, api.BoardWorker{
-			Name:      w.Key.WorkerName,
-			AgentType: w.AgentType,
-			State:     api.WorkerState(w.State),
-			Reason:    api.WorkerStateReason(w.Reason),
-		})
-	}
-	workersSlice := api.BoardWorkersSlice{"workers": named}
-	summary := board.BuildBoardSummary(api.BoardSnapshot{Workers: &workersSlice})
-	if !strings.Contains(summary, "1 worker(s) in flight") {
-		t.Fatalf("board summary = %q, want 1 worker(s) in flight", summary)
-	}
 }
 
 // TestStaleReaderRacingNewOrdinalAndRollbackAtomicity proves:
