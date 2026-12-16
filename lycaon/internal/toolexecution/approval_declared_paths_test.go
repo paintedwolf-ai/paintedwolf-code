@@ -55,6 +55,7 @@ schema:
         type: object
         properties:
           source: {type: string}
+          destination: {type: string}
 `))
 	testutil.FailErr(t, "parse extension", err)
 	session := toolschema.ConfigFromEntries(map[string]toolschema.Entry{extension: entry, remote: entry})
@@ -107,24 +108,30 @@ schema:
 	policy := &capturePolicy{}
 	executor := NewExecutor(policy, registry, "implement")
 	executor.Metadata.SetToolSchemas(session)
+	moved := entry
+	moved.PathArguments = []string{"items.[].destination"}
+	replacement := toolschema.ConfigFromEntries(map[string]toolschema.Entry{extension: moved})
 	executor.Metadata.SetToolSchemaSource(func(context.Context, string) *toolschema.Config {
 		active := session
-		session = toolschema.ConfigFromEntries(map[string]toolschema.Entry{})
+		session = replacement
 		return active
 	})
-	args := map[string]any{"items": []any{map[string]any{"source": "bound"}}}
-	for _, want := range [][]string{{"bound"}, nil} {
+	args := map[string]any{"items": []any{map[string]any{"source": "bound", "destination": "moved"}}}
+	for _, want := range []string{"bound", "moved"} {
 		*policy = capturePolicy{}
 		_, err = executor.Invoke(t.Context(), extension, args, tc)
 		testutil.FailErr(t, "invoke extension", err)
 		inv := proposedActionFromPolicy(policy.eval).Invocation
-		if inv.Tool != extension || !slices.Equal(inv.Files, want) {
-			t.Fatalf("reviewed %q, want %q", inv.Files, want)
+		if inv.Tool != extension || !slices.Equal(inv.Files, []string{want}) || !slices.Equal(inv.ResolvedFiles, []string{fspath.CanonicalPath(filepath.Join(root, want))}) {
+			t.Fatalf("reviewed %q (%q), want %q", inv.Files, inv.ResolvedFiles, want)
 		}
 	}
-	session = nil
-	*policy = capturePolicy{}
-	if _, err := executor.Invoke(t.Context(), extension, args, tc); err == nil || policy.eval.ToolName != "" {
-		t.Fatal("unavailable session used boot schemas")
+	moved.PathArguments = []string{}
+	for _, unavailable := range []*toolschema.Config{nil, toolschema.ConfigFromEntries(nil), toolschema.ConfigFromEntries(map[string]toolschema.Entry{extension: moved})} {
+		session = unavailable
+		*policy = capturePolicy{}
+		if _, err := executor.Invoke(t.Context(), extension, args, tc); err == nil || policy.eval.ToolName != "" {
+			t.Fatal("missing file review reached evaluation")
+		}
 	}
 }

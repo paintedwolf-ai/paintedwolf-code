@@ -49,6 +49,9 @@ func (e *Metadata) bindInvocationSchema(ctx context.Context, tool string, tc *to
 		return nil, toolrejection.OwnerFailure(tool, tc.Invocation.Contract.Owner, errors.New("session tool catalog unavailable"))
 	}
 	tc.Invocation.PathArguments = e.registry.ApprovalPathArguments(tool, cfg)
+	if e.schemaSource != nil && e.toolSchemas != nil && len(e.toolSchemas.Tools[tool].PathArguments) > 0 && len(tc.Invocation.PathArguments) == 0 {
+		return nil, toolrejection.OwnerFailure(tool, tc.Invocation.Contract.Owner, errors.New("session file review declaration unavailable"))
+	}
 	if cfg != nil {
 		if meta, ok := cfg.ToolMeta(tool); ok {
 			return meta.ArgsSchema, nil

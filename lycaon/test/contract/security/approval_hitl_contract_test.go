@@ -428,6 +428,7 @@ func denyOutsideRead(t *testing.T, path string) (string, *guidance.Refusal, *hit
 	}{
 		{schemas, map[string]any{"path": path, "unknown": path}, policycode.ToolArgsInvalid},
 		{nil, map[string]any{"path": path}, policycode.ToolOwnerFailed},
+		{toolschema.ConfigFromEntries(nil), map[string]any{"path": path}, policycode.ToolOwnerFailed},
 	} {
 		active = invalid.schemas
 		_, invokeErr := exec.Invoke(t.Context(), "read", invalid.args, tc)
