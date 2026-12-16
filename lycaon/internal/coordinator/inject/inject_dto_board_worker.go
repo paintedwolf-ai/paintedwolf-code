@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -305,6 +306,9 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 			"summary": note.Summary,
 			"ref":     note.Ref,
 		}
+		if note.HasBody && note.ID > 0 {
+			siblingNotes[i]["detail_call"] = recallargs.SharedFindingCall(note.ID)
+		}
 	}
 	reservedRows, omitted := boundWorkerRows(data.ReservedPaths)
 	if omitted > 0 {
@@ -339,27 +343,28 @@ func WorkerLegInjectToMap(data WorkerLegInjectData) map[string]any {
 		partial = append(partial, workerOmission("layout entries", omitted))
 	}
 	return map[string]any{
-		"review_handle":       data.ReviewHandle,
-		"review_worker":       data.ReviewWorker,
-		"view_kind":           data.ViewKind,
-		"leg_id":              data.LegID,
-		"agent_type":          data.AgentType,
-		"workflow_id":         data.WorkflowID,
-		"phase":               data.Phase,
-		"topology":            data.Topology,
-		"requires_isolation":  data.RequiresIsolation,
-		"failed_leaves":       failedLeaves,
-		"completion_criteria": completionCriteria,
-		"allowed_tools":       allowedTools,
-		"checklist":           checklist,
-		"scan_digest":         scanDigest,
-		"has_peer_findings":   data.HasPeerFindings,
-		"sibling_notes_more":  data.SiblingNotesMore,
-		"sibling_notes_after": data.SiblingNotesAfter,
-		"sibling_notes":       siblingNotes,
-		"reserved_paths":      reservedPaths,
-		"layout_top_level":    layoutTopLevel,
-		"partial_collections": partial,
+		"review_handle":           data.ReviewHandle,
+		"review_worker":           data.ReviewWorker,
+		"view_kind":               data.ViewKind,
+		"leg_id":                  data.LegID,
+		"agent_type":              data.AgentType,
+		"workflow_id":             data.WorkflowID,
+		"phase":                   data.Phase,
+		"topology":                data.Topology,
+		"requires_isolation":      data.RequiresIsolation,
+		"failed_leaves":           failedLeaves,
+		"completion_criteria":     completionCriteria,
+		"allowed_tools":           allowedTools,
+		"checklist":               checklist,
+		"scan_digest":             scanDigest,
+		"has_peer_findings":       data.HasPeerFindings,
+		"sibling_notes_more":      data.SiblingNotesMore,
+		"sibling_notes_after":     data.SiblingNotesAfter,
+		"sibling_notes_next_call": recallargs.SharedFindingsAfterCall(data.SiblingNotesAfter),
+		"sibling_notes":           siblingNotes,
+		"reserved_paths":          reservedPaths,
+		"layout_top_level":        layoutTopLevel,
+		"partial_collections":     partial,
 	}
 }
 

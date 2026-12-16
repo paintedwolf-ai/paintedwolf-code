@@ -8,21 +8,16 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // RecordViewHelp is the built-in side-effect-free discovery view.
 const RecordViewHelp = "help"
 
-// RecordRequest selects one typed record view and its parameters.
-type RecordRequest struct {
-	View   string         `json:"view"`
-	Params map[string]any `json:"params,omitempty"`
-}
-
 // RecordContinuation is a canonical recall call for a record view.
 type RecordContinuation struct {
-	Record RecordRequest `json:"record"`
+	Record recallargs.RecordRequest `json:"record"`
 }
 
 // RecordResult carries a dispatched record view response or help payload.
@@ -202,7 +197,7 @@ func (r *RecordRegistry) RegisteredViewOperations() map[string]string {
 
 // ValidateRequest validates a record request against the closed host schema
 // and semantic validator for the selected view without dispatching.
-func (r *RecordRegistry) ValidateRequest(req RecordRequest) error {
+func (r *RecordRegistry) ValidateRequest(req recallargs.RecordRequest) error {
 	view := strings.TrimSpace(req.View)
 	if view == "" {
 		return &ErrRecordInvalid{Field: "record.view", Reason: "view is required"}
@@ -229,7 +224,7 @@ func (r *RecordRegistry) ValidateRequest(req RecordRequest) error {
 // CanonicalNextRequest constructs a canonical recall record continuation and
 // verifies it passes the view's closed host validator.
 func (r *RecordRegistry) CanonicalNextRequest(view string, params map[string]any) (*RecordContinuation, error) {
-	req := RecordRequest{View: strings.TrimSpace(view), Params: params}
+	req := recallargs.RecordRequest{View: strings.TrimSpace(view), Params: params}
 	if err := r.ValidateRequest(req); err != nil {
 		return nil, err
 	}
@@ -239,7 +234,7 @@ func (r *RecordRegistry) CanonicalNextRequest(view string, params map[string]any
 // DispatchWithVisibilityAndGate uses auth and optional side-effect-free
 // visibility for help discovery/detail, while consulting auth and gate (which
 // fails closed when nil) for direct execution.
-func (r *RecordRegistry) DispatchWithVisibilityAndGate(ctx context.Context, caller Caller, auth RecordAuthorizer, visibility RecordAuthorizer, gate RecordOperationGate, req RecordRequest) (*RecordResult, error) {
+func (r *RecordRegistry) DispatchWithVisibilityAndGate(ctx context.Context, caller Caller, auth RecordAuthorizer, visibility RecordAuthorizer, gate RecordOperationGate, req recallargs.RecordRequest) (*RecordResult, error) {
 	view := strings.TrimSpace(req.View)
 	if view == "" {
 		return nil, &ErrRecordInvalid{Field: "record.view", Reason: "view is required"}
@@ -351,7 +346,7 @@ func (r *RecordRegistry) dispatchHelp(ctx context.Context, caller Caller, auth R
 		return nil, &ErrRecordDenied{View: targetView, Reason: "view is not authorized for this caller"}
 	}
 	canonical := &RecordContinuation{
-		Record: RecordRequest{View: spec.Name, Params: spec.CanonicalExample},
+		Record: recallargs.RecordRequest{View: spec.Name, Params: spec.CanonicalExample},
 	}
 	return &RecordResult{
 		View:   RecordViewHelp,
@@ -421,10 +416,10 @@ func stockViewSpecs() []ViewSpec {
 	}
 	return []ViewSpec{
 		{
-			Name:             "held.call",
+			Name:             recallargs.RecordViewHeldCall,
 			Operation:        "held_result",
 			Description:      "Read a held call by its exact handle in this session (running, stopped, or settled).",
-			ParamsSchema:     paramsFor("held.call"),
+			ParamsSchema:     paramsFor(recallargs.RecordViewHeldCall),
 			CanonicalExample: map[string]any{"handle": "<held-handle>"},
 		},
 		{
@@ -445,10 +440,10 @@ func stockViewSpecs() []ViewSpec {
 			Validate:         validateWorkerHistoryParams,
 		},
 		{
-			Name:             "shared.findings",
+			Name:             recallargs.RecordViewSharedFindings,
 			Operation:        "read_findings",
 			Description:      "Read one shared finding's retained body by finding_id, or page ordered finding summaries via findings_after.",
-			ParamsSchema:     paramsFor("shared.findings"),
+			ParamsSchema:     paramsFor(recallargs.RecordViewSharedFindings),
 			CanonicalExample: map[string]any{"findings_after": 0},
 			Validate:         validateSharedFindingsParams,
 		},
@@ -527,19 +522,19 @@ func validateSharedFindingsParams(params map[string]any) error {
 	rawID, hasID := params["finding_id"]
 	rawAfter, hasAfter := params["findings_after"]
 	if hasID && hasAfter {
-		return &ErrRecordInvalid{Field: "record.params", View: "shared.findings", Reason: "finding_id and findings_after are mutually exclusive"}
+		return &ErrRecordInvalid{Field: "record.params", View: recallargs.RecordViewSharedFindings, Reason: "finding_id and findings_after are mutually exclusive"}
 	}
 	if !hasID && !hasAfter {
-		return &ErrRecordInvalid{Field: "record.params", View: "shared.findings", Reason: "either finding_id or findings_after is required"}
+		return &ErrRecordInvalid{Field: "record.params", View: recallargs.RecordViewSharedFindings, Reason: "either finding_id or findings_after is required"}
 	}
 	if hasID {
 		if id, ok := int64FromAny(rawID); !ok || id < 1 {
-			return &ErrRecordInvalid{Field: "record.params.finding_id", View: "shared.findings", Reason: "finding_id must be a positive int64 integer"}
+			return &ErrRecordInvalid{Field: "record.params.finding_id", View: recallargs.RecordViewSharedFindings, Reason: "finding_id must be a positive int64 integer"}
 		}
 	}
 	if hasAfter {
 		if after, ok := int64FromAny(rawAfter); !ok || after < 0 {
-			return &ErrRecordInvalid{Field: "record.params.findings_after", View: "shared.findings", Reason: "findings_after must be a non-negative int64 integer"}
+			return &ErrRecordInvalid{Field: "record.params.findings_after", View: recallargs.RecordViewSharedFindings, Reason: "findings_after must be a non-negative int64 integer"}
 		}
 	}
 	return nil

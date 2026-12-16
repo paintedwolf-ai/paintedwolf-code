@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // ToolCall is one tool call written the way copy shows it: backticked
@@ -24,7 +25,39 @@ func NewToolCall(tool string, args map[string]any, partial bool) ToolCall {
 	if partial {
 		parts = append(parts, "…")
 	}
-	return ToolCall{"`" + tool + "(" + strings.Join(parts, ", ") + ")`"}
+	text := tool + "(" + strings.Join(parts, ", ") + ")"
+	observeCall(text)
+	return ToolCall{"`" + text + "`"}
+}
+
+// CallShape outlines a call a schema accepts, with placeholders for what the
+// reader supplies. It describes a call rather than running one.
+type CallShape struct{ text string }
+
+func (s CallShape) String() string               { return s.text }
+func (s CallShape) MarshalText() ([]byte, error) { return []byte(s.text), nil }
+
+// NewCallShape declares text as a host-built call outline. Only builders that
+// derive the outline from a tool schema call it.
+func NewCallShape(text string) CallShape {
+	observeCall(text)
+	return CallShape{text}
+}
+
+var callObserver atomic.Pointer[func(string)]
+
+func observeCall(text string) {
+	if observe := callObserver.Load(); observe != nil {
+		(*observe)(text)
+	}
+}
+
+// ObserveCalls passes the unquoted text of each call NewToolCall or
+// NewCallShape builds to observe until restore runs, so a render audit can
+// tell host-built calls from spliced text.
+func ObserveCalls(observe func(text string)) (restore func()) {
+	prev := callObserver.Swap(&observe)
+	return func() { callObserver.Store(prev) }
 }
 
 var argKeyIdentRe = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)

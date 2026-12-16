@@ -22,8 +22,8 @@ import (
 )
 
 const rewordedContinuationTemplate = `{% if level == "references" %}{% if omitted_through_ord %}Gap {{ omitted_from_ord }}..{{ omitted_through_ord }} unsummarized.{% elif through_ord %}Covered <= {{ through_ord }}.{% else %}Prior context omitted.{% endif %}
-{% if can_recall_history and through_ord %}Page ` + "`" + `recall(history={"after_ord":0,"through_ord":{{ through_ord }}})` + "`" + `{% else %}Re-read live sources.{% endif %}{% else %}Summary through {{ through_ord }}
-{% for s in compacted_sources %}{% for h in s.handles %}{{ h }}{% if can_recall_query %} -> ` + "`" + `recall(query="handle:{{ h }}")` + "`" + `{% endif %}{% endfor %}{% endfor %}{% if can_recall_history %} · ` + "`" + `recall(history={"after_ord":0,"through_ord":{{ through_ord }}})` + "`" + `{% endif %}{% endif %}`
+{% if can_recall_history and through_ord %}Page {{ history_index_call }}{% else %}Re-read live sources.{% endif %}{% else %}Summary through {{ through_ord }}
+{% for s in compacted_sources %}{% for h in s.handles %}{{ h.id }}{% if can_recall_query %} -> {{ h.recall_call }}{% endif %}{% endfor %}{% endfor %}{% if can_recall_history %} · {{ history_index_call }}{% endif %}{% endif %}`
 
 func installRewordedContinuationRenderer(t *testing.T) {
 	t.Helper()
@@ -145,8 +145,8 @@ func TestFitRequestRewordedOmissionNoticeNarrowsRecipientWithoutEnglishParsing(t
 		t.Fatalf("HostSignalID = %q, want %q", loaded[noticeIdx].HostSignalID, wantSignal)
 	}
 	wantGap := fmt.Sprintf("Gap 41..%d unsummarized.", wantThrough)
-	if !strings.Contains(loaded[noticeIdx].Content, wantGap) || !strings.Contains(loaded[noticeIdx].Content, "recall(history=") {
-		t.Fatalf("broad loaded notice did not render reworded gap + recall(history=...):\n%s", loaded[noticeIdx].Content)
+	if !strings.Contains(loaded[noticeIdx].Content, wantGap) || !strings.Contains(loaded[noticeIdx].Content, "recall(history.") {
+		t.Fatalf("broad loaded notice did not render reworded gap + recall(history...):\n%s", loaded[noticeIdx].Content)
 	}
 
 	budgets := catalogRequestBudgets{modelcall.NewCatalog("fixture", []modelinfo.Entry{{ID: sess.Model, ContextLength: 196608}})}
@@ -178,11 +178,11 @@ func TestFitRequestRewordedOmissionNoticeNarrowsRecipientWithoutEnglishParsing(t
 	fittedQueryOnly, err := svc.FitRequest(broadCtx, sess, loaded, queryOnlyReq, budgets, nil)
 	testutil.FailErr(t, "FitRequest for query-only recipient", err)
 	gotQueryNotice := fittedQueryOnly.Messages[indexOfID(fittedQueryOnly.Messages, historyCoverageNoticeID)].Content
-	if !strings.Contains(gotQueryNotice, wantGap) || strings.Contains(gotQueryNotice, "recall(history=") {
-		t.Fatalf("query-only notice lost exact interval or leaked recall(history=...):\n%s", gotQueryNotice)
+	if !strings.Contains(gotQueryNotice, wantGap) || strings.Contains(gotQueryNotice, "recall(history.") {
+		t.Fatalf("query-only notice lost exact interval or leaked recall(history...):\n%s", gotQueryNotice)
 	}
 	joinedQuery := joinMessageContents(fittedQueryOnly.Messages)
-	if !strings.Contains(joinedQuery, `recall(query="handle:read#2")`) || strings.Contains(joinedQuery, "recall(history=") {
+	if !strings.Contains(joinedQuery, `recall(query="handle:read#2")`) || strings.Contains(joinedQuery, "recall(history.") {
 		t.Fatalf("query-only request did not deliver query-only recall guidance:\n%s", joinedQuery)
 	}
 }

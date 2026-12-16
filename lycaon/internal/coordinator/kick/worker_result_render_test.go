@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerroster"
 )
 
 func configRoot(t *testing.T) string {
@@ -52,11 +53,11 @@ func TestWorkerResultNoticeRendersEveryShape(t *testing.T) {
 	})
 	testutil.FailErr(t, "NewReader withoutNamed", err)
 	shapes := map[string]map[string]any{
-		"changed": {"worker": "fixer", "leg_status": "complete", "result_handle": "result-1",
+		"changed": {"worker": "fixer", "leg_status": "complete", "result_handle": "result-1", "acknowledge_call": workerroster.AcknowledgeCall("result-1"),
 			"changed": []string{"src/a.go"}, "changed_omitted": 2, "not_applied": []string(nil)},
-		"no changes": {"worker": "fixer", "leg_status": "complete", "result_handle": "result-2",
+		"no changes": {"worker": "fixer", "leg_status": "complete", "result_handle": "result-2", "acknowledge_call": workerroster.AcknowledgeCall("result-2"),
 			"changed": []string(nil), "not_applied": []string(nil)},
-		"missed instruction": {"worker": "fixer", "leg_status": "partial", "result_handle": "result-3",
+		"missed instruction": {"worker": "fixer", "leg_status": "partial", "result_handle": "result-3", "acknowledge_call": workerroster.AcknowledgeCall("result-3"),
 			"changed": []string{"src/b.go"}, "not_applied": []string{"queued note"}},
 		"no result": {"worker": "fixer", "leg_status": "failed", "changed": []string(nil), "not_applied": []string(nil)},
 	}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -36,11 +37,32 @@ var templateVarRe = regexp.MustCompile(`{{\s*(\w+(?:\.\w+)*)\s*}}`)
 // rejectionCopyFacts combines handler observations with invocation metadata.
 func rejectionCopyFacts(keys map[string]bool) map[string]any {
 	data := make(map[string]any, len(keys))
+	executable := oarcopy.ExecutableFacts()
 	for key := range keys {
 		data[key] = "observed"
+		// An executable fact publishes only an encoder-built value, which the
+		// static scan cannot see; supply one of the fact's grammar.
+		if grammar, ok := executable[key]; ok {
+			data[key] = observedEncoded(grammar)
+		}
 	}
 	reject := toolrejection.CompleteFailureMetadata(&toolrejection.ToolReject{Data: data}, "invoked_tool", "native")
 	return oarcopy.FactsFromData(reject.Data)
+}
+
+func observedEncoded(grammar hostsyntax.Grammar) any {
+	switch grammar {
+	case hostsyntax.GrammarShell:
+		return hostsyntax.ShellCommand("observed")
+	case hostsyntax.GrammarPython:
+		return hostsyntax.PythonFolderPath("output", "observed")
+	case hostsyntax.GrammarToolCall:
+		return hostsyntax.NewToolCall("observed", nil, false)
+	case hostsyntax.GrammarJSON:
+		value, _ := hostsyntax.NewJSON("observed")
+		return value
+	}
+	return nil
 }
 
 // rejectEmission records one statically resolved ToolReject.

@@ -9,6 +9,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/vocabulary"
@@ -88,7 +89,7 @@ var scanning = []invariants.Invariant{{
 			allowAll,
 			allowAll,
 			func(context.Context, recall.Caller, string, string, map[string]any) error { return nil },
-			recall.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": "scan.findings"}},
+			recallargs.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": "scan.findings"}},
 		)
 		r.Must(err)
 		detail, _ := helpRes.Data.(recall.HelpViewDetail)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
@@ -349,7 +350,7 @@ func TestRecordViewHandlersRejectWhenSecurityScannersDisabledAndRejectProjectDir
 
 func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) {
 	reg := recall.NewStockRecordRegistry()
-	for _, req := range []recall.RecordRequest{
+	for _, req := range []recallargs.RecordRequest{
 		{View: "scan.summary", Params: map[string]any{"pass_id": "pass-1"}},
 		{View: "scan.summary", Params: map[string]any{"scan_ids": []any{"scan-1"}, "view": "full"}},
 		{View: "scan.findings", Params: map[string]any{"scan_ids": []any{"scan-1"}}},

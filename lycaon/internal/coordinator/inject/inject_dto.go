@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,6 +36,11 @@ type PhaseExitView struct {
 	HumanApproval     bool
 	InvokeWorkflowID  string
 	ChoiceTransitions []PhaseExitChoiceArm
+}
+
+// ChoiceTransitionCall is the workflow_transition call that fires choice arm id.
+func ChoiceTransitionCall(id string) hostsyntax.ToolCall {
+	return hostsyntax.NewToolCall("workflow_transition", map[string]any{"transition_id": id}, false)
 }
 
 // PhaseExitChoiceArm is one declared choice transition for inject teaching.
@@ -435,12 +441,16 @@ func ActiveWorkflowInjectToMap(data ActiveWorkflowInjectData, hints *guidance.Hi
 		if len(data.PhaseExit.ChoiceTransitions) > 0 {
 			arms := make([]map[string]any, 0, len(data.PhaseExit.ChoiceTransitions))
 			for _, arm := range data.PhaseExit.ChoiceTransitions {
-				arms = append(arms, map[string]any{
+				row := map[string]any{
 					"id":                   arm.ID,
 					"label":                arm.Label,
 					"actors":               append([]string(nil), arm.Actors...),
 					"coordinator_may_fire": arm.CoordinatorMayFire,
-				})
+				}
+				if arm.CoordinatorMayFire {
+					row["transition_call"] = ChoiceTransitionCall(arm.ID)
+				}
+				arms = append(arms, row)
 			}
 			pe["choice_transitions"] = arms
 		}

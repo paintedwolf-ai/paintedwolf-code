@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/scan"
 	scannerfixture "github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
@@ -71,7 +72,7 @@ func TestScanToolsContractAllowlistAndRegistration(t *testing.T) {
 		allowAll,
 		allowAll,
 		func(context.Context, recall.Caller, string, string, map[string]any) error { return nil },
-		recall.RecordRequest{
+		recallargs.RecordRequest{
 			View:   recall.RecordViewHelp,
 			Params: map[string]any{"view": "scan.summary"},
 		},

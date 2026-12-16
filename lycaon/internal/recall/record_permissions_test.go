@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -158,7 +159,7 @@ func TestRecordOperationGateRunsBeforeHandler(t *testing.T) {
 		return nil
 	}
 
-	_, err := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), allowAll, nil, gate, recall.RecordRequest{
+	_, err := reg.DispatchWithVisibilityAndGate(t.Context(), coordinator(), allowAll, nil, gate, recallargs.RecordRequest{
 		View:   "worker.history",
 		Params: map[string]any{"worker": "scout"},
 	})

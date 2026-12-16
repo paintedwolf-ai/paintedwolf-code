@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -121,7 +122,7 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 		primary = view.OutputPath
 	}
 	if window {
-		call := `recall(query="handle:reach#` + host + `")`
+		call := recallargs.HandleCall("reach#" + host).String()
 		if primary == "" {
 			primary = call
 		} else {

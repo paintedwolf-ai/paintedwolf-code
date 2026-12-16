@@ -3,6 +3,7 @@ package prompts
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -26,6 +27,9 @@ func MergeCoordinatorPromptVars(
 	into["direct_work_returns"] = transition.DirectWorkReturns
 	into["siblings_in_flight"] = transition.SiblingsInFlight
 	into["verify_command"] = strings.TrimSpace(verifyCommand)
+	if cmd := strings.TrimSpace(verifyCommand); cmd != "" {
+		into["verify_command_call"] = VerifyCommandCall(cmd)
+	}
 	return nil
 }
 
@@ -36,4 +40,10 @@ type ExecutionModePromptTransition struct {
 	ExecutionModeLeft     string
 	DirectWorkReturns     bool
 	SiblingsInFlight      int
+}
+
+// VerifyCommandCall is the command call that runs the selected project check
+// as verification.
+func VerifyCommandCall(cmd string) hostsyntax.ToolCall {
+	return hostsyntax.NewToolCall("command", map[string]any{"command": cmd, "verification": true}, false)
 }

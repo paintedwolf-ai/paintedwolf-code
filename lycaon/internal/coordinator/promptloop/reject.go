@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hostsyntax"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -396,12 +397,12 @@ func retiredRecallViewForTool(name string, reach toolreach.Request, toolCtx tool
 
 func canonicalRecallRetirementCall(view string, args map[string]any) hostsyntax.Value {
 	reg := recall.NewStockRecordRegistry()
-	req := recall.RecordRequest{View: view}
+	req := recallargs.RecordRequest{View: view}
 	if len(args) > 0 {
 		req.Params = args
 	}
 	if reg.ValidateRequest(req) != nil {
-		req = recall.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": view}}
+		req = recallargs.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": view}}
 	}
 	raw, err := hostsyntax.NewJSON(recall.RecordContinuation{Record: req})
 	if err != nil {

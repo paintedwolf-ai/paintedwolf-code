@@ -13,10 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -410,6 +412,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"cancel_reason":                "user canceled leg",
 		"progress_closure_armed":       true,
 		"leg_id":                       "leg-alpha",
+		"leg_recall_call":              recallargs.LegTermCall("leg-alpha"),
 		"advance_when_gate_met":        "coordinator",
 		"completed_ago":                "1m ago",
 		"workers":                      []map[string]any{{"worker": "w1", "state": "working"}, {"worker": "", "state": "queued"}},
@@ -420,6 +423,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"offenders_omitted":            2,
 		"resume_work_allowed":          true,
 		"held_call_handle":             "held-1",
+		"held_call_read_call":          recallargs.HeldCallCall("held-1"),
 		"command_completion":           "cmd-1 exited 0",
 		"command_refusal":              "SANDBOX_TRY_WRITE_ROOT on /opt",
 		"run_report":                   true,
@@ -464,7 +468,7 @@ func richKickEnvelopes(reg *anchor.Registry, kick string) []map[string]any {
 		"tokens":                       4200,
 		"spend_under_cent":             true,
 		"latest_message_seq":           4,
-		"worker_result":                map[string]any{"result_handle": "res-1", "changed": []string{"a.go", "b.go"}, "changed_omitted": 1, "not_applied": []string{"c.go", "d.go"}},
+		"worker_result":                map[string]any{"result_handle": "res-1", "acknowledge_call": workerroster.AcknowledgeCall("res-1"), "changed": []string{"a.go", "b.go"}, "changed_omitted": 1, "not_applied": []string{"c.go", "d.go"}},
 		"worker_digest":                "2 files updated",
 		"evidence_digest":              "[read#1] a.go:1",
 		"last_worker_decision_request": map[string]any{"worker": "impl-1", "options": []string{"opt-a", "opt-b"}},

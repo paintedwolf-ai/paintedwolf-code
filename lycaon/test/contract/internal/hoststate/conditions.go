@@ -65,6 +65,7 @@ func (t *CoverageTracker) Fork() *CoverageTracker {
 	t.templateRec.Mu.Lock()
 	f.templateRec.Aliases = t.templateRec.Aliases
 	templatePartition, observe := t.templateRec.Partition, t.templateRec.ObserveConditions
+	f.templateRec.ObserveOutput = t.templateRec.ObserveOutput
 	t.templateRec.Mu.Unlock()
 	if observe {
 		f.ObserveConditions(templatePartition, t.ruleRec.Partition)

@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -72,6 +73,26 @@ func TestRenderCacheKeyDistinguishesNonReaderVars(t *testing.T) {
 	contractcheck.FailErr(t, "distinct CheckAuthority", cache.CheckAuthority(keyA, auth2, func() error { authRuns++; return nil }))
 	if authRuns != 2 {
 		t.Fatalf("authRuns = %d, want 2 (cached duplicate skipped, distinct authority re-run)", authRuns)
+	}
+}
+
+func TestRenderCacheKeyFollowsHostValueText(t *testing.T) {
+	key := func(v any) string {
+		t.Helper()
+		k, err := hoststate.TryRenderCacheKey("tpl", "r1", nil, map[string]any{"worker_result": map[string]any{"call": v}})
+		contractcheck.FailErr(t, "TryRenderCacheKey host value", err)
+		return k
+	}
+	first := key(hostsyntax.NewToolCall("update_progress", map[string]any{"acknowledge_results": []string{"res-1"}}, false))
+	again := key(hostsyntax.NewToolCall("update_progress", map[string]any{"acknowledge_results": []string{"res-1"}}, false))
+	other := key(hostsyntax.NewToolCall("update_progress", map[string]any{"acknowledge_results": []string{"res-2"}}, false))
+	shell := key(hostsyntax.ShellCommand("echo res-1"))
+	python := key(hostsyntax.PythonString("echo res-1"))
+	if first != again {
+		t.Fatalf("equal host values keyed apart: %q vs %q", first, again)
+	}
+	if len(map[string]bool{first: true, other: true, shell: true, python: true}) != 4 {
+		t.Fatalf("host values with different text or grammar share a key: call=%q other=%q shell=%q python=%q", first, other, shell, python)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -25,7 +26,7 @@ func TestStockScanViewsRegisteredAndValidated(t *testing.T) {
 		}
 	}
 
-	validCases := []recall.RecordRequest{
+	validCases := []recallargs.RecordRequest{
 		{View: "scan.list"},
 		{View: "scan.list", Params: map[string]any{"limit": json.Number("25")}},
 		{View: "scan.summary", Params: map[string]any{"scan_ids": []any{"scan-1"}}},
@@ -60,22 +61,22 @@ func TestStockScanViewsRegisteredAndValidated(t *testing.T) {
 
 	invalidCases := []struct {
 		name string
-		req  recall.RecordRequest
+		req  recallargs.RecordRequest
 	}{
-		{"scan.list unknown field", recall.RecordRequest{View: "scan.list", Params: map[string]any{"project_dir": "/tmp"}}},
-		{"scan.list limit zero", recall.RecordRequest{View: "scan.list", Params: map[string]any{"limit": 0}}},
-		{"scan.list limit too large", recall.RecordRequest{View: "scan.list", Params: map[string]any{"limit": 101}}},
-		{"scan.summary missing both", recall.RecordRequest{View: "scan.summary", Params: map[string]any{}}},
-		{"scan.summary mutually exclusive", recall.RecordRequest{View: "scan.summary", Params: map[string]any{"scan_ids": []any{"s1"}, "pass_id": "p1"}}},
-		{"scan.summary bad view", recall.RecordRequest{View: "scan.summary", Params: map[string]any{"scan_ids": []any{"s1"}, "view": "brief"}}},
-		{"scan.findings missing scan_ids", recall.RecordRequest{View: "scan.findings", Params: map[string]any{"view": "findings"}}},
-		{"scan.findings bad level", recall.RecordRequest{View: "scan.findings", Params: map[string]any{"scan_ids": []any{"s1"}, "level": "urgent"}}},
-		{"scan.findings bad introduced_since", recall.RecordRequest{View: "scan.findings", Params: map[string]any{"scan_ids": []any{"s1"}, "introduced_since": "yesterday"}}},
-		{"scan.findings bad fixed_since", recall.RecordRequest{View: "scan.findings", Params: map[string]any{"scan_ids": []any{"s1"}, "fixed_since": "2026-99-99"}}},
-		{"scan.findings unknown field", recall.RecordRequest{View: "scan.findings", Params: map[string]any{"scan_ids": []any{"s1"}, "extra": true}}},
-		{"scan.findings bad selector", recall.RecordRequest{View: "scan.findings", Params: map[string]any{"scan_ids": []any{"s1"}, "selector": map[string]any{"scanner": "sast"}}}},
-		{"scan.compare missing new_scan_id", recall.RecordRequest{View: "scan.compare", Params: map[string]any{"old_scan_id": "s1"}}},
-		{"scan.compare unknown field", recall.RecordRequest{View: "scan.compare", Params: map[string]any{"new_scan_id": "s2", "baseline": "s1"}}},
+		{"scan.list unknown field", recallargs.RecordRequest{View: "scan.list", Params: map[string]any{"project_dir": "/tmp"}}},
+		{"scan.list limit zero", recallargs.RecordRequest{View: "scan.list", Params: map[string]any{"limit": 0}}},
+		{"scan.list limit too large", recallargs.RecordRequest{View: "scan.list", Params: map[string]any{"limit": 101}}},
+		{"scan.summary missing both", recallargs.RecordRequest{View: "scan.summary", Params: map[string]any{}}},
+		{"scan.summary mutually exclusive", recallargs.RecordRequest{View: "scan.summary", Params: map[string]any{"scan_ids": []any{"s1"}, "pass_id": "p1"}}},
+		{"scan.summary bad view", recallargs.RecordRequest{View: "scan.summary", Params: map[string]any{"scan_ids": []any{"s1"}, "view": "brief"}}},
+		{"scan.findings missing scan_ids", recallargs.RecordRequest{View: "scan.findings", Params: map[string]any{"view": "findings"}}},
+		{"scan.findings bad level", recallargs.RecordRequest{View: "scan.findings", Params: map[string]any{"scan_ids": []any{"s1"}, "level": "urgent"}}},
+		{"scan.findings bad introduced_since", recallargs.RecordRequest{View: "scan.findings", Params: map[string]any{"scan_ids": []any{"s1"}, "introduced_since": "yesterday"}}},
+		{"scan.findings bad fixed_since", recallargs.RecordRequest{View: "scan.findings", Params: map[string]any{"scan_ids": []any{"s1"}, "fixed_since": "2026-99-99"}}},
+		{"scan.findings unknown field", recallargs.RecordRequest{View: "scan.findings", Params: map[string]any{"scan_ids": []any{"s1"}, "extra": true}}},
+		{"scan.findings bad selector", recallargs.RecordRequest{View: "scan.findings", Params: map[string]any{"scan_ids": []any{"s1"}, "selector": map[string]any{"scanner": "sast"}}}},
+		{"scan.compare missing new_scan_id", recallargs.RecordRequest{View: "scan.compare", Params: map[string]any{"old_scan_id": "s1"}}},
+		{"scan.compare unknown field", recallargs.RecordRequest{View: "scan.compare", Params: map[string]any{"new_scan_id": "s2", "baseline": "s1"}}},
 	}
 	for _, tc := range invalidCases {
 		err := reg.ValidateRequest(tc.req)
@@ -122,7 +123,7 @@ func TestScanViewPermissionsAndRecordOnlyProjection(t *testing.T) {
 		authFor(decision),
 		authFor(decision),
 		func(context.Context, recall.Caller, string, string, map[string]any) error { return nil },
-		recall.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": "scan.findings"}},
+		recallargs.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": "scan.findings"}},
 	)
 	var denied *recall.ErrRecordDenied
 	if !errors.As(err, &denied) || helpRes != nil {
@@ -157,7 +158,7 @@ func TestScanViewPermissionsAndRecordOnlyProjection(t *testing.T) {
 			gateCalls++
 			return nil
 		},
-		recall.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": "scan.summary"}},
+		recallargs.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": "scan.summary"}},
 	)
 	testutil.FailErr(t, "help(scan.summary)", err)
 	if gateCalls != 0 {

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 )
 
 const historyBodyRunes = 4096
@@ -30,21 +31,9 @@ const historyPreview = `COALESCE(NULLIF(` + historyText + `,''),NULLIF(` + histo
 
 const historySearchEnvelope = `COALESCE(evidence_handles_json,'') || ' ' || COALESCE(` + historyCalls + `,'') || ' ' || COALESCE(json_remove(NULLIF(tool_result_json,''),'$.content'),'')`
 
-// HistoryRequest addresses recorded rows in the caller's own session.
-type HistoryRequest struct {
-	Format     string `json:"format,omitempty"`
-	BodyRunes  int    `json:"body_runes,omitempty"`
-	Search     string `json:"search,omitempty"`
-	AfterOrd   int64  `json:"after_ord"`
-	ThroughOrd int64  `json:"through_ord"`
-	SourceSeq  int64  `json:"source_seq,omitempty"`
-	MessageID  string `json:"message_id,omitempty"`
-	Offset     int    `json:"offset,omitempty"`
-}
-
 type HistoryContinuation struct {
-	History HistoryRequest `json:"history"`
-	Limit   int            `json:"limit,omitempty"`
+	History recallargs.HistoryRequest `json:"history"`
+	Limit   int                       `json:"limit,omitempty"`
 }
 
 // HistoryPage is an ordinal index or a bounded recorded body.
@@ -60,15 +49,15 @@ type HistoryPage struct {
 
 // HistoryEntry retains observation coordinates without promoting their authority.
 type HistoryEntry struct {
-	Record    *HistoryRequest `json:"record_request,omitempty"`
-	MessageID string          `json:"message_id"`
-	Ord       int64           `json:"ord"`
-	Role      string          `json:"role"`
-	Handles   []string        `json:"handles,omitempty"`
-	Content   string          `json:"content"`
-	Runes     int             `json:"runes"`
-	Offset    int             `json:"offset,omitempty"`
-	Seq       int64           `json:"seq"`
+	Record    *recallargs.HistoryRequest `json:"record_request,omitempty"`
+	MessageID string                     `json:"message_id"`
+	Ord       int64                      `json:"ord"`
+	Role      string                     `json:"role"`
+	Handles   []string                   `json:"handles,omitempty"`
+	Content   string                     `json:"content"`
+	Runes     int                        `json:"runes"`
+	Offset    int                        `json:"offset,omitempty"`
+	Seq       int64                      `json:"seq"`
 }
 
 func (s *Service) history(ctx context.Context, req Request) (*Result, error) {
@@ -139,7 +128,7 @@ func (s *Service) history(ctx context.Context, req Request) (*Result, error) {
 	return out, nil
 }
 
-func historyContinuation(current *HistoryRequest, limit int, page *HistoryPage) *HistoryContinuation {
+func historyContinuation(current *recallargs.HistoryRequest, limit int, page *HistoryPage) *HistoryContinuation {
 	next := *current
 	switch {
 	case page.NextOffset != nil:
@@ -156,7 +145,7 @@ func historyContinuation(current *HistoryRequest, limit int, page *HistoryPage) 
 	return &HistoryContinuation{History: next, Limit: limit}
 }
 
-func historyIndex(ctx context.Context, tx *sql.Tx, session string, h *HistoryRequest, limit int, page *HistoryPage) error {
+func historyIndex(ctx context.Context, tx *sql.Tx, session string, h *recallargs.HistoryRequest, limit int, page *HistoryPage) error {
 	page.Format = "index"
 	if limit <= 0 {
 		limit = DefaultLimit
@@ -197,14 +186,14 @@ func historyIndex(ctx context.Context, tx *sql.Tx, session string, h *HistoryReq
 		if err != nil {
 			return err
 		}
-		entry.Record = &HistoryRequest{Format: "record", ThroughOrd: h.ThroughOrd, MessageID: entry.MessageID,
+		entry.Record = &recallargs.HistoryRequest{Format: "record", ThroughOrd: h.ThroughOrd, MessageID: entry.MessageID,
 			SourceSeq: entry.Seq, BodyRunes: h.BodyRunes}
 		page.Entries = append(page.Entries, entry)
 	}
 	return rows.Err()
 }
 
-func historyBody(ctx context.Context, tx *sql.Tx, session string, h *HistoryRequest, page *HistoryPage) error {
+func historyBody(ctx context.Context, tx *sql.Tx, session string, h *recallargs.HistoryRequest, page *HistoryPage) error {
 	text := historyText
 	page.Format = "text"
 	if h.Format == "record" {

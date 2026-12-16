@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -84,7 +85,7 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 		scanIDs[i] = id
 	}
 	stockReg := recall.NewStockRecordRegistry()
-	if err := stockReg.ValidateRequest(recall.RecordRequest{
+	if err := stockReg.ValidateRequest(recallargs.RecordRequest{
 		View: "scan.findings",
 		Params: map[string]any{
 			"scan_ids": scanIDs,
@@ -95,7 +96,7 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("inventory continuation request must satisfy scan.findings contract: %v", err)
 	}
-	if err := stockReg.ValidateRequest(recall.RecordRequest{
+	if err := stockReg.ValidateRequest(recallargs.RecordRequest{
 		View: "scan.findings",
 		Params: map[string]any{
 			"scan_ids": scanIDs,

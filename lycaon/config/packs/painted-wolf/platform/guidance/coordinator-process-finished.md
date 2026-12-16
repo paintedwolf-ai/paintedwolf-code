@@ -1,6 +1,6 @@
 {% if held_call_handle %}A held call settled: handle={{ held_call_handle }} tool={{ held_call_tool }} outcome={{ held_call_outcome }}.
 
-{% if profile_has_recall_held_call %}Read it with `recall(record={view:"held.call",params:{handle:"{{ held_call_handle }}"}})`, then resume.{% else %}Then resume.{% endif %} {% if profile_has_wait %}To await another live batch job: `wait(conditions=[{"kind":"process_done","handles":["<handle>"]}])`.{% endif %}{% else %}A command job is terminal.
+{% if profile_has_recall_held_call %}Read it with {{ held_call_read_call }}, then resume.{% else %}Then resume.{% endif %} {% if profile_has_wait %}To await another live batch job: `wait(conditions=[{"kind":"process_done","handles":["<handle>"]}])`.{% endif %}{% else %}A command job is terminal.
 
 {{ command_completion }}
 

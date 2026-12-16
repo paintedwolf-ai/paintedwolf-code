@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -66,6 +67,7 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 	}
 	if resultID != "" {
 		notice["result_handle"] = resultID
+		notice["acknowledge_call"] = AcknowledgeCall(resultID)
 	}
 	summary := s.resultChangedSummary(job)
 	notice["changed"], notice["changed_omitted"] = summary.Sample, summary.Omitted
@@ -125,4 +127,10 @@ func resultNoticeDisposition(changeState, checkpointID string, job *api.WorkerTa
 		return "pending"
 	}
 	return "none"
+}
+
+// AcknowledgeCall is the update_progress call that accounts for a settled
+// worker result.
+func AcknowledgeCall(resultID string) hostsyntax.ToolCall {
+	return hostsyntax.NewToolCall("update_progress", map[string]any{"acknowledge_results": []string{resultID}}, false)
 }

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 )
 
 const (
@@ -120,7 +122,7 @@ func ValidateSelectorExclusivity(args map[string]any) error {
 
 // ParseAndValidateRecordArgs validates the closed record selector envelope,
 // nesting depth (<= 8), and payload size (<= 16 KiB) before view dispatch.
-func ParseAndValidateRecordArgs(args map[string]any) (*RecordRequest, error) {
+func ParseAndValidateRecordArgs(args map[string]any) (*recallargs.RecordRequest, error) {
 	if err := ValidateSelectorExclusivity(args); err != nil {
 		return nil, err
 	}
@@ -174,7 +176,7 @@ func ParseAndValidateRecordArgs(args map[string]any) (*RecordRequest, error) {
 	if err := checkRecordBounds(recMap, view); err != nil {
 		return nil, err
 	}
-	return &RecordRequest{View: view, Params: params}, nil
+	return &recallargs.RecordRequest{View: view, Params: params}, nil
 }
 
 func checkRecordBounds(recMap map[string]any, view string) error {

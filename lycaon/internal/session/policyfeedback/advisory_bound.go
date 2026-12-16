@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -544,7 +545,7 @@ func buildAdvisoryPointers(reach toolreach.Request, ret advisoryRetentionResult)
 		longPtr = fmt.Sprintf("%s: %s.", prefix, ret.outputPath)
 		shortPtr = longPtr
 	case hasRecall:
-		longPtr = fmt.Sprintf(`%s: recall(query="handle:%s", window={start_line:1}).`, prefix, ret.evidenceHandle)
+		longPtr = fmt.Sprintf("%s: %s.", prefix, recallargs.HandleWindowCall(ret.evidenceHandle, 1))
 		shortPtr = fmt.Sprintf("%s: recall handle:%s.", prefix, ret.evidenceHandle)
 	case ret.unavailableReason == "quota_exceeded":
 		longPtr = "Full detail unavailable (session output quota exceeded)."

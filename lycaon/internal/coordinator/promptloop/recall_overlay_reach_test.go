@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -93,7 +94,7 @@ func newOverlayRecallHarness(t *testing.T, packYAML map[string]string) *overlayR
 				Status: "ok",
 				Data:   map[string]any{"summary": "clean", "cursor": params["cursor"]},
 				NextRequest: &recall.RecordContinuation{
-					Record: recall.RecordRequest{View: "retired.summary", Params: map[string]any{"cursor": "p2"}},
+					Record: recallargs.RecordRequest{View: "retired.summary", Params: map[string]any{"cursor": "p2"}},
 				},
 			}, nil
 		},

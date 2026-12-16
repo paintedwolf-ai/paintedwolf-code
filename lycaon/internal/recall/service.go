@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/recall/recallargs"
 	"github.com/lycaon/lycaon/internal/search"
 )
 
@@ -87,8 +88,8 @@ const ExportMaxHits = 1000
 type Request struct {
 	Reach      ReachReader
 	OutputDir  string
-	History    *HistoryRequest
-	Record     *RecordRequest
+	History    *recallargs.HistoryRequest
+	Record     *recallargs.RecordRequest
 	Window     *WindowRequest
 	Query      string
 	Widen      Widen
