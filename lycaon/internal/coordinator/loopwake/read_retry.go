@@ -123,19 +123,8 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, wake *
 		}
 		return readRetryExhausted
 	}
-	// Deduplicate identical owed wakes within the same retry buffer.
-	dup := false
-	if d.dedupKey.active() {
-		for _, existing := range st.pending {
-			if existing.dedupKey == d.dedupKey {
-				dup = true
-				break
-			}
-		}
-	}
-	if dup {
+	if d.alreadyPending(st.pending) {
 		st.mu.Unlock()
-		d.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", d.leaseID)
 		return readRetryScheduled
 	}
 	if wake == nil {
