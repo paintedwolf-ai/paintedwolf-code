@@ -35,9 +35,10 @@ func sqlPlaceholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
 }
 
-// IdleSettlementGuard constrains ordinary idle-sleep installation inside a
-// SQLite transaction to both the observed parent worker generation and the
-// observed session progress document version.
+// IdleSettlementGuard names the parent worker generation and session progress
+// document version an idle settlement observed. VerifyIdleSettlement compares
+// them in one read transaction; the caller re-checks after registering the
+// sleep, so a change that commits between the two is still caught.
 type IdleSettlementGuard struct {
 	ParentSessionID         string
 	ExpectedWorkerGen       int64
@@ -195,20 +196,11 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 	return out, rows.Err()
 }
 
-// VerifyParentGeneration checks inside a SQLite transaction that the parent
-// session's durable worker generation still matches guard.Expected, returning
-// ErrGenerationMismatch if a concurrent worker mutation committed.
-func (s *Store) VerifyParentGeneration(ctx context.Context, guard ParentGenerationGuard) error {
-	return s.VerifyIdleSettlement(ctx, IdleSettlementGuard{
-		ParentSessionID:   guard.ParentSessionID,
-		ExpectedWorkerGen: guard.Expected,
-		CheckWorkerGen:    strings.TrimSpace(guard.ParentSessionID) != "",
-	})
-}
-
 // VerifyIdleSettlement checks inside a single SQLite transaction that both the
 // parent session's durable worker generation and the session's durable progress
-// document version still match the observed values.
+// document version still match the observed values. A moved version returns
+// ErrGenerationMismatch or ErrProgressVersionMismatch; any other error means
+// the state could not be read.
 func (s *Store) VerifyIdleSettlement(ctx context.Context, guard IdleSettlementGuard) error {
 	if s == nil || s.DB == nil {
 		return nil

@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -515,6 +516,9 @@ func (l *Waits) installIdleAfterHostSleep(
 	}
 	if store != nil && (guard.CheckWorkerGen || guard.CheckProgressVersion) {
 		if err := store.VerifyIdleSettlement(ctx, guard); err != nil {
+			if !idleVersionChanged(err) {
+				return l.retryIdleSettlementRead(ctx, sessionID, facts, err)
+			}
 			return l.drainAfterIdleRace(ctx, sessionID, facts, elig, "pre_register_version_changed")
 		}
 	}
@@ -534,7 +538,12 @@ func (l *Waits) installIdleAfterHostSleep(
 	if l.idleArmHook != nil {
 		l.idleArmHook("after_register")
 	}
-	if l.idleProjectionBecameObsolete(ctx, sessionID, store, guard, hasGen, elig.WorkerGeneration) {
+	obsolete, readErr := l.idleProjectionBecameObsolete(ctx, sessionID, store, guard, hasGen, elig.WorkerGeneration)
+	if readErr != nil {
+		l.cancelIdleAfterHostSleep(ctx, sessionID, "idle_state_unreadable")
+		return l.retryIdleSettlementRead(ctx, sessionID, facts, readErr)
+	}
+	if obsolete {
 		l.cancelIdleAfterHostSleep(ctx, sessionID, "idle_version_changed")
 		return l.drainAfterIdleRace(ctx, sessionID, facts, elig, "post_register_version_changed")
 	}
@@ -551,23 +560,51 @@ func (l *Waits) idleProjectionBecameObsolete(
 	guard awaitstore.IdleSettlementGuard,
 	hasGen bool,
 	observedGen int64,
-) bool {
+) (obsolete bool, readErr error) {
 	if l.Nudges.HasPendingLoopWakes(sessionID) {
-		return true
+		return true, nil
 	}
 	if store != nil && (guard.CheckWorkerGen || guard.CheckProgressVersion) {
 		if err := store.VerifyIdleSettlement(ctx, guard); err != nil {
-			return true
+			if !idleVersionChanged(err) {
+				return false, err
+			}
+			return true, nil
 		}
 	}
 	after, _, err := l.Cycles.ReadParent(ctx, sessionID)
-	if err != nil || !after.Known {
-		return true
+	if err != nil {
+		return false, err
+	}
+	if !after.Known {
+		return true, nil
 	}
 	if hasGen && after.Generation != observedGen {
-		return true
+		return true, nil
 	}
-	return !workersEligibleForOrdinarySettlement(after.EligibilityInputs(0, "", ""))
+	return !workersEligibleForOrdinarySettlement(after.EligibilityInputs(0, "", "")), nil
+}
+
+// idleVersionChanged reports whether an idle settlement check failed because
+// a version it observed moved, rather than because state could not be read.
+func idleVersionChanged(err error) bool {
+	return errors.Is(err, awaitstore.ErrGenerationMismatch) || errors.Is(err, awaitstore.ErrProgressVersionMismatch)
+}
+
+// retryIdleSettlementRead sends a failed idle settlement read to the bounded
+// read recovery every other unreadable settlement takes.
+func (l *Waits) retryIdleSettlementRead(ctx context.Context, sessionID string, facts TurnSettlementFacts, cause error) UserTurnContinuation {
+	loopLogSleepDecision(sessionID, "idle_settlement_unreadable", sleepLogFields{
+		origin:  facts.Origin,
+		trigger: "turn_settlement",
+		turnID:  facts.TurnID,
+		reason:  "idle settlement state unreadable",
+	})
+	if l.Nudges == nil || (l.Nudges.Turns.loopDeps().RunPrompt == nil && l.Nudges.loopDeps().OnReadRecoveryExhausted == nil) {
+		return UserTurnContinues
+	}
+	pending := newSettlementWake(facts.RunID)
+	return l.Nudges.retrySettlementRead(ctx, sessionID, &pending, cause)
 }
 
 func (l *Waits) drainAfterIdleRace(ctx context.Context, sessionID string, facts TurnSettlementFacts, elig workeroutcomes.EligibilityInputs, reason string) UserTurnContinuation {
