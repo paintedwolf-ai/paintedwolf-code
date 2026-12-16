@@ -127,11 +127,15 @@
  	}
 --- a/parser.go
 +++ b/parser.go
-@@ -1665,7 +1665,9 @@
+@@ -1663,9 +1663,11 @@
+ 		p.aliasTargetSymbol = buildAliasTargetSymbols(lang)
+ 		p.keepSameNamedAnonChildSymbol = derived.keepSameNamedAnonChildSymbol
  		p.sharedAnonymousTokenSymbol = derived.sharedAnonymousTokenSymbol
- 		p.reduceHasFields = buildReduceFieldPresence(lang)
- 		p.reduceFieldPlans = buildReduceFieldPlans(lang)
+-		p.reduceHasFields = buildReduceFieldPresence(lang)
+-		p.reduceFieldPlans = buildReduceFieldPlans(lang)
 -		p.recoverByState, p.hasRecoverState, p.hasRecoverSymbol = buildRecoverActionsByState(lang)
++		p.reduceHasFields = derived.reduceHasFields
++		p.reduceFieldPlans = derived.reduceFieldPlans
 +		p.recoverByState = derived.recoverByState
 +		p.hasRecoverState = derived.hasRecoverState
 +		p.hasRecoverSymbol = derived.hasRecoverSymbol
@@ -140,23 +144,48 @@
  		p.aliasPreservedWrapperSymbols = buildAliasPreservedWrapperSymbols(lang)
 --- a/parser_derived_tables_internal_test.go
 +++ b/parser_derived_tables_internal_test.go
-@@ -47,6 +47,7 @@
+@@ -3,7 +3,9 @@
+ package gotreesitter
+ 
+ import (
++	"os"
+ 	"reflect"
++	"strings"
+ 	"sync"
+ 	"testing"
+ 	"unsafe"
+@@ -47,6 +49,8 @@
  	lang := derivedTablesTestLanguage(t)
  	derived := lang.acquireParserDerivedTables()
  
 +	checkRecoveryTables(t, lang, derived)
++	checkReduceFieldTables(t, lang, derived)
  	freshSmallTokenLookup := buildSmallTokenLookup(lang)
  	if !reflect.DeepEqual(derived.smallTokenLookup, freshSmallTokenLookup) {
  		t.Fatal("memoized smallTokenLookup differs from a fresh build")
-@@ -216,6 +217,7 @@
+@@ -110,6 +114,12 @@
+ 		{"sharedAnonymousTokenSymbol",
+ 			func() (uintptr, int) { return sliceHead(first.sharedAnonymousTokenSymbol) },
+ 			func() (uintptr, int) { return sliceHead(second.sharedAnonymousTokenSymbol) }},
++		{"reduceHasFields",
++			func() (uintptr, int) { return sliceHead(first.reduceHasFields) },
++			func() (uintptr, int) { return sliceHead(second.reduceHasFields) }},
++		{"reduceFieldPlans",
++			func() (uintptr, int) { return sliceHead(first.reduceFieldPlans) },
++			func() (uintptr, int) { return sliceHead(second.reduceFieldPlans) }},
+ 	} {
+ 		leftPtr, leftLen := probe.left()
+ 		rightPtr, rightLen := probe.right()
+@@ -216,6 +226,8 @@
  	lang.ExternalScanner = nil
  
  	rebuilt := buildParserDerivedTables(lang)
 +	checkRecoveryTables(t, lang, derived)
++	checkReduceFieldTables(t, lang, derived)
  	if !reflect.DeepEqual(derived.classifiedActions, rebuilt.classifiedActions) {
  		t.Fatal("classifiedActions changed after a post-load mutation")
  	}
-@@ -258,6 +260,11 @@
+@@ -258,6 +270,16 @@
  	derived := lang.acquireParserDerivedTables()
  
  	var retained uintptr
@@ -165,10 +194,15 @@
 +	for _, row := range derived.recoverByState {
 +		retained += uintptr(cap(row)) * unsafe.Sizeof(recoverSymbolAction{})
 +	}
++	retained += uintptr(cap(derived.reduceHasFields))
++	retained += uintptr(cap(derived.reduceFieldPlans)) * unsafe.Sizeof(reduceFieldPlan{})
++	for _, plan := range derived.reduceFieldPlans {
++		retained += uintptr(cap(plan.fieldIDs))*unsafe.Sizeof(FieldID(0)) + uintptr(cap(plan.inherited)+cap(plan.conflictedInherited))
++	}
  	for _, row := range derived.smallTokenLookup {
  		retained += unsafe.Sizeof(row) + uintptr(len(row))*unsafe.Sizeof(uint16(0))
  	}
-@@ -282,3 +289,43 @@
+@@ -282,3 +304,105 @@
  		t.Fatalf("derived tables retain %d bytes per Language, ceiling %d", retained, ceiling)
  	}
  }
@@ -179,6 +213,68 @@
 +	if !reflect.DeepEqual(derived.recoverByState, rows) || !reflect.DeepEqual(derived.hasRecoverState, states) || !reflect.DeepEqual(derived.hasRecoverSymbol, symbols) {
 +		t.Fatal("memoized recovery tables differ from an independent build")
 +	}
++}
++
++func checkReduceFieldTables(t *testing.T, lang *Language, derived *parserDerivedTables) {
++	t.Helper()
++	if !reflect.DeepEqual(derived.reduceHasFields, buildReduceFieldPresence(lang)) || !reflect.DeepEqual(derived.reduceFieldPlans, buildReduceFieldPlans(lang)) {
++		t.Fatal("memoized reduce-field tables differ from an independent build")
++	}
++}
++
++// Parsers built and run concurrently against a fresh Language read one set of
++// reduce-field tables and produce the trees and fields of private tables.
++func TestParserDerivedTablesReduceFieldsConcurrentParse(t *testing.T) {
++	lang := derivedTablesTestLanguage(t)
++	source, err := os.ReadFile("parser_tables.go")
++	if err != nil {
++		t.Fatal(err)
++	}
++	reference := NewParser(lang)
++	UseUnsharedReduceFieldTables(reference)
++	want := parseFieldTreeDump(t, reference, lang, source)
++	if !strings.Contains(want, "name \"identifier\"") {
++		t.Fatal("the reference tree carries no fields; the fixture proves nothing")
++	}
++
++	const workers = 8
++	parsers := make([]*Parser, workers)
++	dumps := make([]string, workers)
++	var start, done sync.WaitGroup
++	start.Add(1)
++	for i := range parsers {
++		done.Add(1)
++		go func() {
++			defer done.Done()
++			start.Wait()
++			parsers[i] = NewParser(lang)
++			dumps[i] = parseFieldTreeDump(t, parsers[i], lang, source)
++		}()
++	}
++	start.Done()
++	done.Wait()
++	presence, plans := ReduceFieldTableHeads(parsers[0])
++	if presence == 0 || plans == 0 {
++		t.Fatal("the Go grammar has no reduce-field tables; the fixture proves nothing")
++	}
++	for i, p := range parsers {
++		if gotPresence, gotPlans := ReduceFieldTableHeads(p); gotPresence != presence || gotPlans != plans {
++			t.Fatalf("parser %d built its own reduce-field tables", i)
++		}
++		if dumps[i] != want {
++			t.Fatalf("parser %d tree differs from a parser with private reduce-field tables", i)
++		}
++	}
++}
++
++func parseFieldTreeDump(t *testing.T, p *Parser, lang *Language, source []byte) string {
++	tree, err := p.Parse(source)
++	if err != nil {
++		t.Error(err)
++		return ""
++	}
++	defer tree.Release()
++	return FieldTreeDump(tree, lang)
 +}
 +
 +func TestParserDerivedTablesRecoveryIsolation(t *testing.T) {
@@ -214,32 +310,195 @@
 +}
 --- a/parser_tables.go
 +++ b/parser_tables.go
-@@ -567,6 +567,9 @@
+@@ -567,6 +567,11 @@
  // them on every call; they are now built once per *Language and shared,
  // read-only, by every Parser of that Language.
  type parserDerivedTables struct {
 +	recoverByState               [][]recoverSymbolAction
 +	hasRecoverState              []bool
 +	hasRecoverSymbol             []bool
++	reduceHasFields              []bool
++	reduceFieldPlans             []reduceFieldPlan
  	smallTokenLookup             [][]uint16
  	smallLookup                  [][]smallActionPair
  	classifiedActions            []classifiedParseAction
-@@ -584,6 +587,10 @@
- //	GeneratedByGrammargen, LargeStateCount, LexModes, Name, ParseActions,
- //	ParseTable, SmallParseTable, SmallParseTableMap, StateCount, SymbolCount,
- //	SymbolMetadata, SymbolNames, TokenCount
+@@ -581,9 +586,16 @@
+ // The read set, traced through every builder AND through the two helpers they
+ // call, parserRuntimeStateCount and smallDenseLookupSymbolLimit:
+ //
+-//	GeneratedByGrammargen, LargeStateCount, LexModes, Name, ParseActions,
+-//	ParseTable, SmallParseTable, SmallParseTableMap, StateCount, SymbolCount,
+-//	SymbolMetadata, SymbolNames, TokenCount
++//	FieldMapEntries, FieldMapSlices, GeneratedByGrammargen, LargeStateCount,
++//	LexModes, Name, ParseActions, ParseTable, SmallParseTable,
++//	SmallParseTableMap, StateCount, SymbolCount, SymbolMetadata, SymbolNames,
++//	TokenCount
 +//
 +// Recovery lookup scans only the dense and small parse tables, parse
 +// actions, and their state and symbol counts, all in the same read set.
 +// It never consults scanner attachment or runtime recovery switches.
++// Reduce-field plans read only the field map and the reduce actions.
++// Parsers return plan slices to reductions as read-only field layouts.
  //
  // Every write to one of those fields runs before the Language reaches a
  // caller: inside LoadLanguage, inside decodeLanguageBlobData's repair passes,
-@@ -638,6 +645,7 @@
+@@ -638,6 +650,9 @@
  // keep this function to the builders and the view above.
  func buildParserDerivedTables(l *Language) *parserDerivedTables {
  	t := &parserDerivedTables{}
 +	t.recoverByState, t.hasRecoverState, t.hasRecoverSymbol = buildRecoverActionsByState(l)
++	t.reduceHasFields = buildReduceFieldPresence(l)
++	t.reduceFieldPlans = buildReduceFieldPlans(l)
  	if len(l.SmallParseTableMap) > 0 && len(l.SmallParseTable) > 0 {
  		t.smallTokenLookup = buildSmallTokenLookup(l)
  		t.smallLookup = buildSmallLookup(l, t.smallTokenLookup)
+--- a/export_test.go
++++ b/export_test.go
+@@ -2,7 +2,10 @@
+ 
+ import (
+ 	"fmt"
++	"reflect"
+ 	"sort"
++	"strings"
++	"unsafe"
+ )
+ 
+ // This file exposes unexported ParseState-by-table-replay machinery to the
+@@ -437,3 +440,48 @@
+ 
+ // ParserPoolReleaseForTest returns a parser to the pool (applying defaults).
+ func ParserPoolReleaseForTest(pp *ParserPool, p *Parser) { pp.release(p) }
++
++// UseUnsharedReduceFieldTables gives p private reduce-field tables built from
++// its Language, as NewParser built them before the Language shared them.
++func UseUnsharedReduceFieldTables(p *Parser) {
++	p.reduceHasFields = buildReduceFieldPresence(p.language)
++	p.reduceFieldPlans = buildReduceFieldPlans(p.language)
++}
++
++// ReduceFieldTableHeads returns the backing-array addresses of p's
++// reduce-field presence and plan tables; zero means the table is empty.
++func ReduceFieldTableHeads(p *Parser) (presence, plans uintptr) {
++	if len(p.reduceHasFields) > 0 {
++		presence = uintptr(unsafe.Pointer(&p.reduceHasFields[0]))
++	}
++	if len(p.reduceFieldPlans) > 0 {
++		plans = uintptr(unsafe.Pointer(&p.reduceFieldPlans[0]))
++	}
++	return presence, plans
++}
++
++// ReduceFieldTablesMatchFreshBuild reports whether p's reduce-field tables
++// equal an independent build from its Language.
++func ReduceFieldTablesMatchFreshBuild(p *Parser) bool {
++	return reflect.DeepEqual(p.reduceHasFields, buildReduceFieldPresence(p.language)) &&
++		reflect.DeepEqual(p.reduceFieldPlans, buildReduceFieldPlans(p.language))
++}
++
++// FieldTreeDump renders every node of tree with its byte span, field name,
++// and missing and error flags.
++func FieldTreeDump(tree *Tree, lang *Language) string {
++	var b strings.Builder
++	var walk func(n *Node, field string, depth int)
++	walk = func(n *Node, field string, depth int) {
++		fmt.Fprintf(&b, "%*s%s %q [%d,%d) missing=%t error=%t\n", depth*2, "", field, n.Type(lang), n.StartByte(), n.EndByte(), n.IsMissing(), n.IsError())
++		for i := 0; i < n.ChildCount(); i++ {
++			if child := n.Child(i); child != nil {
++				walk(child, n.FieldNameForChild(i, lang), depth+1)
++			}
++		}
++	}
++	if root := tree.RootNode(); root != nil {
++		walk(root, "", 0)
++	}
++	return b.String()
++}
+--- /dev/null
++++ b/reduce_field_tables_registry_test.go
+@@ -0,0 +1,85 @@
++package gotreesitter_test
++
++import (
++	"fmt"
++	"strings"
++	"testing"
++
++	gts "github.com/odvcencio/gotreesitter"
++	"github.com/odvcencio/gotreesitter/grammars"
++)
++
++// Every registered grammar builds its reduce-field tables once for all of its
++// Parsers, and those shared tables yield the trees and fields of tables built
++// privately per Parser.
++func TestReduceFieldTablesSharedAcrossRegisteredGrammars(t *testing.T) {
++	t.Cleanup(func() { grammars.PurgeEmbeddedLanguageCache() })
++	withPlans, withFields := 0, 0
++	for _, entry := range grammars.AllLanguages() {
++		lang := entry.Language()
++		if lang == nil {
++			t.Fatalf("%s: no language", entry.Name)
++		}
++		parsers := []*gts.Parser{gts.NewParser(lang), gts.NewParser(lang), gts.NewParser(lang)}
++		presence, plans := gts.ReduceFieldTableHeads(parsers[0])
++		for _, p := range parsers[1:] {
++			if gotPresence, gotPlans := gts.ReduceFieldTableHeads(p); gotPresence != presence || gotPlans != plans {
++				t.Fatalf("%s: reduce-field tables rebuilt per parser", entry.Name)
++			}
++		}
++		if !gts.ReduceFieldTablesMatchFreshBuild(parsers[0]) {
++			t.Fatalf("%s: shared reduce-field tables differ from an independent build", entry.Name)
++		}
++		if plans != 0 {
++			withPlans++
++		}
++
++		unshared := gts.NewParser(lang)
++		gts.UseUnsharedReduceFieldTables(unshared)
++		source := []byte(grammars.ParseSmokeSample(entry.Name))
++		want := registryFieldTreeDump(entry, unshared, lang, source)
++		if got := registryFieldTreeDump(entry, parsers[0], lang, source); got != want {
++			t.Fatalf("%s: shared reduce-field tables changed the tree\nshared:\n%s\nprivate:\n%s", entry.Name, got, want)
++		}
++		if hasField(want) {
++			withFields++
++		}
++	}
++	if withPlans == 0 || withFields == 0 {
++		t.Fatalf("%d grammars had reduce-field plans and %d smoke trees had fields; the comparison proves nothing", withPlans, withFields)
++	}
++}
++
++func registryFieldTreeDump(entry grammars.LangEntry, p *gts.Parser, lang *gts.Language, source []byte) (dump string) {
++	defer func() {
++		if r := recover(); r != nil {
++			dump = fmt.Sprintf("panic: %v", r)
++		}
++	}()
++	var tree *gts.Tree
++	var err error
++	if entry.TokenSourceFactory != nil {
++		tree, err = p.ParseWithTokenSource(source, entry.TokenSourceFactory(source, lang))
++	} else {
++		tree, err = p.Parse(source)
++	}
++	if err != nil {
++		return "error: " + err.Error()
++	}
++	if tree == nil {
++		return "no tree"
++	}
++	defer tree.Release()
++	return gts.FieldTreeDump(tree, lang)
++}
++
++// hasField reports whether a FieldTreeDump names a field on any node; an
++// unnamed node's line starts with its quoted type.
++func hasField(dump string) bool {
++	for _, line := range strings.Split(dump, "\n") {
++		if trimmed := strings.TrimLeft(line, " "); trimmed != "" && !strings.HasPrefix(trimmed, "\"") {
++			return true
++		}
++	}
++	return false
++}
