@@ -80,7 +80,7 @@ func fanOutWorkersForRun(t *testing.T, h *Harness, runID string) []api.WorkerTas
 	if len(records) == 0 {
 		t.Fatal("expected topology workers for workflow run")
 	}
-	tasks, err := h.Workers.Queue.ListByWorkflowRunID(context.Background(), runID)
+	tasks, err := h.Workers.Tasks.ListByWorkflowRunID(context.Background(), runID)
 	testutil.FailErr(t, "ListByWorkflowRunID", err)
 	out := make([]api.WorkerTask, 0, len(tasks))
 	for _, task := range tasks {

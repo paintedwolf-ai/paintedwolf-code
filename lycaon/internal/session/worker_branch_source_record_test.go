@@ -266,7 +266,7 @@ func TestWorkerSynthesisSettlesAfterOutcomeAcknowledgement(t *testing.T) {
 	q := &pendingOutcomeQueue{pending: []api.WorkerTask{{
 		ID: "job-a", ProjectID: sess.ProjectID, ParentSessionID: sess.ID, Status: api.WorkerStatusComplete,
 	}}}
-	mgr.SetWorkerQueue(q, nil)
+	mgr.SetWorkerQueue(q, nil, nil, nil)
 	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
 	finishExecution := loop.Admission.BeginPromptExecution(t.Context(), sess.ID)
 	defer finishExecution()

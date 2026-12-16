@@ -10,57 +10,61 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// TaskReads answers persisted worker task reads: lookups, listings and the
+// durable identity projections admission checks. It never changes a task;
+// settlement and its delivery marks stay with SQLQueue.
+type TaskReads struct {
+	store    *SQLStore
+	branches *BranchService
+}
+
 // GetLatestByChildSessionID returns the newest run for a child session.
-func (q *SQLQueue) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool) {
-	if q == nil || q.store == nil {
+func (r *TaskReads) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool) {
+	if r == nil || r.store == nil {
 		return nil, false
 	}
-	return q.store.GetLatestByChildSessionID(ctx, childSessionID)
+	return r.store.GetLatestByChildSessionID(ctx, childSessionID)
 }
 
 // List returns tasks for a project.
-func (q *SQLQueue) List(ctx context.Context, projectID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	tasks, err := q.store.List(ctx, projectID, status...)
-	q.Branches.decorateWorkspacePreparations(tasks)
+func (r *TaskReads) List(ctx context.Context, projectID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	tasks, err := r.store.List(ctx, projectID, status...)
+	r.branches.decorateWorkspacePreparations(tasks)
 	return tasks, err
 }
 
-func (q *SQLQueue) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
-	return q.store.ListPendingOutcomes(ctx)
-}
-
-func (q *SQLQueue) MarkOutcomeDelivered(ctx context.Context, jobID string) error {
-	return q.store.MarkOutcomeDelivered(ctx, jobID)
+func (r *TaskReads) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
+	return r.store.ListPendingOutcomes(ctx)
 }
 
 // ListBySession returns tasks for a project scoped to a coordinator session.
-func (q *SQLQueue) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	tasks, err := q.store.ListBySession(ctx, projectID, sessionID, status...)
-	q.Branches.decorateWorkspacePreparations(tasks)
+func (r *TaskReads) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	tasks, err := r.store.ListBySession(ctx, projectID, sessionID, status...)
+	r.branches.decorateWorkspacePreparations(tasks)
 	return tasks, err
 }
 
 // ListByWorkflowRunID returns tasks bound to a workflow run.
-func (q *SQLQueue) ListByWorkflowRunID(ctx context.Context, runID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	return q.store.ListByWorkflowRunID(ctx, runID, status...)
+func (r *TaskReads) ListByWorkflowRunID(ctx context.Context, runID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return r.store.ListByWorkflowRunID(ctx, runID, status...)
 }
 
-func (q *SQLQueue) ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error) {
-	return q.store.ListCancellationRequestsByRunID(ctx, runID)
+func (r *TaskReads) ListCancellationRequestsByRunID(ctx context.Context, runID string) ([]api.WorkerTask, error) {
+	return r.store.ListCancellationRequestsByRunID(ctx, runID)
 }
 
-func (q *SQLQueue) ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	return q.store.ListByWorkspacePath(ctx, workspacePath, status...)
+func (r *TaskReads) ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	return r.store.ListByWorkspacePath(ctx, workspacePath, status...)
 }
 
 // ListPendingOverlayPromote returns completed write workers awaiting overlay
 // promote. Shelved changes stay unlanded on purpose and are not listed.
-func (q *SQLQueue) ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := q.ListBySession(ctx, "", sessionID, api.WorkerStatusComplete)
+func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
+	tasks, err := r.ListBySession(ctx, "", sessionID, api.WorkerStatusComplete)
 	if err != nil {
 		return nil, err
 	}
-	shelvedIDs, err := q.store.queries.ListShelvedWorkerJobs(ctx, sessionID)
+	shelvedIDs, err := r.store.queries.ListShelvedWorkerJobs(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -85,8 +89,8 @@ func (q *SQLQueue) ListPendingOverlayPromote(ctx context.Context, sessionID stri
 }
 
 // ListLiveOverlaysForSession returns actionable write overlays.
-func (q *SQLQueue) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := q.ListBySession(ctx, "", sessionID,
+func (r *TaskReads) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
+	tasks, err := r.ListBySession(ctx, "", sessionID,
 		api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusComplete, api.WorkerStatusHeld)
 	if err != nil {
 		return nil, err
@@ -95,44 +99,44 @@ func (q *SQLQueue) ListLiveOverlaysForSession(ctx context.Context, sessionID str
 }
 
 // Get returns a task within a bounded lookup for callers without a context.
-func (q *SQLQueue) Get(jobID string) (*api.WorkerTask, bool) {
+func (r *TaskReads) Get(jobID string) (*api.WorkerTask, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), sqlQueueGetTimeout)
 	defer cancel()
-	return q.Lookup(ctx, jobID)
+	return r.Lookup(ctx, jobID)
 }
 
 // ReadTask loads the persisted task for workspace admission. Only an absent job
 // row returns false with no error; failures loading its scope remain errors.
-func (q *SQLQueue) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+func (r *TaskReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
 	defer cancel()
-	return q.store.readTask(ctx, jobID)
+	return r.store.readTask(ctx, jobID)
 }
 
 // Lookup returns a task under the caller's context.
-func (q *SQLQueue) Lookup(ctx context.Context, jobID string) (*api.WorkerTask, bool) {
-	task, ok := q.store.getTask(ctx, jobID)
+func (r *TaskReads) Lookup(ctx context.Context, jobID string) (*api.WorkerTask, bool) {
+	task, ok := r.store.getTask(ctx, jobID)
 	if ok && task != nil {
-		q.Branches.decorateTask(task)
+		r.branches.decorateTask(task)
 	}
 	return task, ok
 }
 
 // LookupByResult resolves a settled round's result handle to the job that produced it.
-func (q *SQLQueue) LookupByResult(ctx context.Context, resultHandle string) (*api.WorkerTask, bool) {
-	if q == nil || q.store == nil {
+func (r *TaskReads) LookupByResult(ctx context.Context, resultHandle string) (*api.WorkerTask, bool) {
+	if r == nil || r.store == nil {
 		return nil, false
 	}
-	owner, err := q.store.queries.GetWorkerResultOwner(ctx, strings.TrimSpace(resultHandle))
+	owner, err := r.store.queries.GetWorkerResultOwner(ctx, strings.TrimSpace(resultHandle))
 	if err != nil {
 		return nil, false
 	}
-	return q.Lookup(ctx, owner.WorkerJobID)
+	return r.Lookup(ctx, owner.WorkerJobID)
 }
 
 // TaskReceipt resolves a durable native-tool receipt before mutable spawn checks.
-func (q *SQLQueue) TaskReceipt(ctx context.Context, sessionID, callID string) (*api.WorkerTask, error) {
-	row, err := q.store.queries.GetWorkerJobBySourceToolCall(ctx, db.GetWorkerJobBySourceToolCallParams{
+func (r *TaskReads) TaskReceipt(ctx context.Context, sessionID, callID string) (*api.WorkerTask, error) {
+	row, err := r.store.queries.GetWorkerJobBySourceToolCall(ctx, db.GetWorkerJobBySourceToolCallParams{
 		ParentSessionID: db.NullString(sessionID), SourceToolCallID: callID,
 	})
 	if errors.Is(err, sql.ErrNoRows) {
@@ -141,5 +145,5 @@ func (q *SQLQueue) TaskReceipt(ctx context.Context, sessionID, callID string) (*
 	if err != nil {
 		return nil, err
 	}
-	return q.store.jobs.FromRow(ctx, q.store.db, row)
+	return r.store.jobs.FromRow(ctx, r.store.db, row)
 }

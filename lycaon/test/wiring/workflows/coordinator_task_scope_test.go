@@ -36,7 +36,7 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 
 	q := h.Workers.Queue
 	capDeps := workeradmission.WorkerCycleGuardDeps{
-		Workers:         q,
+		Workers:         h.Workers.Tasks,
 		MaxWorkers:      func(context.Context, string) int { return 3 },
 		MaxReadWorkers:  func(context.Context, string) int { return 3 },
 		MaxWriteWorkers: func(context.Context, string) int { return 1 },
@@ -75,10 +75,10 @@ func TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed(t *testing.T
 	testutil.FailErr(t, "LoadHintConfig", err)
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	deps := workeradmission.WorkerCycleGuardDeps{
-		Workers: workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, sess.ID),
+		Workers: workertest.NewTasks(t, 8, testdbseed.DefaultProjectID, sess.ID),
 	}
-	q2 := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, sess.ID)
-	deps.Workers = q2
+	q2, q2Reads := workertest.NewQueue(t, 8, testdbseed.DefaultProjectID, sess.ID)
+	deps.Workers = q2Reads
 	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"internal/auth/**"}}
 	_, err = q2.Enqueue(ctx, api.WorkerTask{
 		ParentSessionID: sess.ID,
@@ -181,7 +181,7 @@ func TestTaskAdmissionUsesTheExecutedIdentity(t *testing.T) {
 			call.Identity.ToolCallID = uuid.NewString()
 			_, err = h.ToolRegistry.Run(ctx, "task", args, call)
 			testutil.FailErr(t, "execute admitted task", err)
-			task, err := h.Workers.Queue.TaskReceipt(ctx, sess.ID, call.Identity.ToolCallID)
+			task, err := h.Workers.Tasks.TaskReceipt(ctx, sess.ID, call.Identity.ToolCallID)
 			testutil.FailErr(t, "read task receipt", err)
 			if task == nil || task.AgentType != tc.agent || !reflect.DeepEqual(task.EffectiveScope(), scope) {
 				t.Fatalf("executed identity = %+v, want %s %+v", task, tc.agent, scope)
