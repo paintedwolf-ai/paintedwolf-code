@@ -1,9 +1,8 @@
-import type { WatchCalendarSchedule, WatchCondition } from "../api/types.ts";
-import { isValidTimeZone } from "./watch-format.ts";
+import type { WatchCondition } from "../api/types.ts";
+import { isValidTimeZone, type Day } from "./watch-format.ts";
 import { resolveWatchInstant } from "./watch-instant.ts";
 import { prepareSelector, type FieldProblem, type Folder } from "./watch-selectors.ts";
 
-export type Day = WatchCalendarSchedule["days"][number];
 export type ConditionDraft = Omit<WatchCondition, "every_minutes" | "calendar"> & {
   id: number;
   every_minutes?: string;

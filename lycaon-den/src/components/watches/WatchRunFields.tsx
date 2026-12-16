@@ -1,6 +1,6 @@
 import { Show } from "solid-js";
 import { draftLimits, targetProblem, type WatchDraft } from "../../watches/watch-draft.ts";
-import { formatNanoUsdShort } from "../../watches/watch-format.ts";
+import { DEFAULT_WORKFLOW_ID, formatNanoUsdShort } from "../../watches/watch-format.ts";
 import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
@@ -34,7 +34,7 @@ type Props = {
 };
 
 export function hasSettings(draft: WatchDraft) {
-  return Boolean(draft.gate || draft.targetKind !== "new_chat" || draft.workflowId !== "default"
+  return Boolean(draft.gate || draft.targetKind !== "new_chat" || draft.workflowId !== DEFAULT_WORKFLOW_ID
     || draft.modelId || draft.allowUnpriced);
 }
 
