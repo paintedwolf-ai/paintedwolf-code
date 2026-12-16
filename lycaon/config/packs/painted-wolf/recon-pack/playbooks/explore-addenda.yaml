@@ -2,7 +2,7 @@ id: explore-addenda
 extends: worker-leg-default
 description: "Path exploration checklist (implement discovery and pack/fan-out workers)"
 triggers:
-  topology_patterns: ["pack", "fan_out", "pipeline", "default-pipeline", "*"]
+  topology_patterns: ["*"]
   phase_ids: ["research", "implement"]
 checklist:
   - "Stay within worker sandbox paths when requires_isolation is true"

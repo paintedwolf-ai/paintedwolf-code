@@ -110,7 +110,7 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 	if prepared.Mode != "" {
 		request.EffectMode = prepared.Mode
 	}
-	var exactReads []any
+	var exactReads []string
 	if tools.SupportsNativeControlPlaneRead(spec.Name) {
 		tc := d.paths.ToolContext()
 		for _, target := range prepared.Review.PathTargets {
@@ -132,7 +132,7 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 	})
 }
 
-func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, exactReads []any, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
+func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, exactReads []string, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
 	spec, ok := d.run.commands[request.OperationID]
 	if !ok {
 		return refusedResult(policycode.CommandNativeFormUnsupported), fmt.Errorf("evaluator operation is not catalogued")
@@ -149,7 +149,7 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	}
 	arguments := map[string]any{"argv": request.Argv.Values(), "source_unit_id": request.Invocation.SourceUnitID, "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte}
 	if len(exactReads) > 0 {
-		arguments["path_targets"] = map[string]any{"read": exactReads}
+		(toolcontract.CommandPaths{Reads: exactReads}).Put(arguments)
 	}
 	if launches {
 		arguments = d.run.nativeArguments(arguments, definition.ReadOnlyFacts().Contract, nil)

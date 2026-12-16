@@ -1,3 +1,4 @@
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { isTauriRuntime, tauriPlatform, type TauriPlatform } from "../runtime.ts";
 
 export type RevealInFileManagerRejectReason =
@@ -17,7 +18,7 @@ export function isAbsolutePath(
 ): boolean {
   const trimmed = path.trim();
   if (!trimmed) return false;
-  if (platform === "windows") {
+  if (platform === TAURI_PLATFORM.WINDOWS) {
     return /^[a-zA-Z]:[\\/]/.test(trimmed) || trimmed.startsWith("\\\\");
   }
   return trimmed.startsWith("/");
@@ -28,7 +29,7 @@ export function normalizePathForJail(
   path: string,
   platform: TauriPlatform | null = tauriPlatform(),
 ): string {
-  const windows = platform === "windows";
+  const windows = platform === TAURI_PLATFORM.WINDOWS;
   let p = path.trim();
   if (windows) p = p.replace(/\//g, "\\");
   else p = p.replace(/\\/g, "/");
@@ -67,7 +68,7 @@ export function pathIsUnderProjectRoots(
   if (!isAbsolutePath(absolutePath, platform)) return false;
   const path = normalizePathForJail(absolutePath, platform);
   if (!path) return false;
-  const windows = platform === "windows";
+  const windows = platform === TAURI_PLATFORM.WINDOWS;
   const cmp = (a: string, b: string) =>
     windows ? a.toLowerCase() === b.toLowerCase() : a === b;
   const starts = (full: string, prefix: string) =>

@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -237,4 +238,34 @@ func TestCancelIdempotencyInspectAndReplacementProtection(t *testing.T) {
 		t.Fatalf("expected UnknownHandleError for other session, got %v", err)
 	}
 	_ = clock
+}
+
+func TestProcessWatchEvidenceIsIndependentOfRegistrationTiming(t *testing.T) {
+	t.Parallel()
+	for _, done := range []bool{false, true} {
+		store, _, _, owner := openTestWatchStore(t)
+		fact := ProcessCompletionFact{Handle: "cmd-1", Outcome: "satisfied", Code: "exit", Report: "exit=0"}
+		store.SetProcessLookup(func(context.Context, string, string) (ProcessCompletionFact, bool, error) {
+			return fact, done, nil
+		})
+		rcpt, err := store.Register(t.Context(), RegisterRequest{
+			Owner:      owner,
+			Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{fact.Handle}}},
+		})
+		testutil.FailErr(t, "register watch", err)
+		if !done {
+			_, err := store.RecordProcessDone(t.Context(), owner.SessionID, fact)
+			testutil.FailErr(t, "complete after registration", err)
+		}
+		got, err := store.SelectOrPark(t.Context(), SelectRequest{Owner: owner, Handles: []string{rcpt.Handle}})
+		testutil.FailErr(t, "select completion", err)
+		if len(got.Matches) != 1 || got.Matches[0].OccurrenceID != "process_done:"+fact.Handle {
+			t.Fatalf("completed before registration=%t, matches=%+v", done, got.Matches)
+		}
+		var fields map[string]string
+		testutil.FailErr(t, "decode evidence", json.Unmarshal(got.Matches[0].Evidence, &fields))
+		if fields["handle"] != fact.Handle || fields["code"] != fact.Code || fields["report"] != fact.Report || fields["outcome"] != string(fact.Outcome) || fields["kind"] != ConditionProcessDone {
+			t.Errorf("completed before registration=%t, evidence=%v", done, fields)
+		}
+	}
 }

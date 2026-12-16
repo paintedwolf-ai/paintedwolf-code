@@ -31,18 +31,18 @@ const (
 type ApprovalSubjectKind string
 
 const (
-	ApprovalSubjectAction          ApprovalSubjectKind = "action"
-	ApprovalSubjectActionSet       ApprovalSubjectKind = "action_set"
-	ApprovalSubjectSocketSet       ApprovalSubjectKind = "socket_set"
-	ApprovalSubjectDirectIP        ApprovalSubjectKind = "direct_ip"
-	ApprovalSubjectProcessControl  ApprovalSubjectKind = "process_control"
-	ApprovalSubjectCredentialStore ApprovalSubjectKind = "credential_store"
-	ApprovalSubjectHostExecution   ApprovalSubjectKind = "host_execution"
-	ApprovalSubjectLocalPort       ApprovalSubjectKind = "local_port"
-	ApprovalSubjectDestinationSet  ApprovalSubjectKind = "destination_set"
-	ApprovalSubjectPathAccess      ApprovalSubjectKind = "path_access"
-	ApprovalSubjectSecret          ApprovalSubjectKind = "secret"
-	ApprovalSubjectPackageSet      ApprovalSubjectKind = "package_set"
+	ApprovalSubjectAction          ApprovalSubjectKind = ApprovalSubjectKind(api.ApprovalSubjectKindAction)
+	ApprovalSubjectActionSet       ApprovalSubjectKind = ApprovalSubjectKind(api.ApprovalSubjectKindActionSet)
+	ApprovalSubjectSocketSet       ApprovalSubjectKind = ApprovalSubjectKind(api.ApprovalSubjectKindSocketSet)
+	ApprovalSubjectDirectIP        ApprovalSubjectKind = ApprovalSubjectKind(api.ApprovalSubjectKindDirectIP)
+	ApprovalSubjectProcessControl  ApprovalSubjectKind = ApprovalSubjectKind(api.ApprovalSubjectKindProcessControl)
+	ApprovalSubjectCredentialStore ApprovalSubjectKind = ApprovalSubjectKind(api.ApprovalSubjectKindCredentialStore)
+	ApprovalSubjectHostExecution   ApprovalSubjectKind = ApprovalSubjectKind(api.ApprovalSubjectKindHostExecution)
+	ApprovalSubjectLocalPort       ApprovalSubjectKind = ApprovalSubjectKind(api.ApprovalSubjectKindLocalPort)
+	ApprovalSubjectDestinationSet  ApprovalSubjectKind = ApprovalSubjectKind(api.ApprovalSubjectKindDestinationSet)
+	ApprovalSubjectPathAccess      ApprovalSubjectKind = ApprovalSubjectKind(api.ApprovalSubjectKindPathAccess)
+	ApprovalSubjectSecret          ApprovalSubjectKind = ApprovalSubjectKind(api.ApprovalSubjectKindSecret)
+	ApprovalSubjectPackageSet      ApprovalSubjectKind = ApprovalSubjectKind(api.ApprovalSubjectKindPackageSet)
 )
 
 const secretGenericShapeDetail = "generic_shape"

@@ -96,3 +96,21 @@ func TestAssessmentRecencyBreaksTimestampTiesByAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestAssessmentPriorityPreservesWorkAndIncompleteResults(t *testing.T) {
+	all := api.AllCodeScanStatusValues()
+	for _, a := range all {
+		for _, b := range all {
+			statuses := map[api.CodeScanStatus]bool{a: true, b: true, "future": true}
+			got := aggregateAssessmentStatus(statuses)
+			if got != a && got != b {
+				t.Fatalf("invented status %q for %v", got, statuses)
+			}
+			if got.IsActive() != (a.IsActive() || b.IsActive()) ||
+				(got == api.CodeScanStatusComplete) != (a == api.CodeScanStatusComplete && b == api.CodeScanStatusComplete) ||
+				(got == api.CodeScanStatusRunning) != (a == api.CodeScanStatusRunning || b == api.CodeScanStatusRunning) {
+				t.Fatalf("assessment %q misrepresents %v", got, statuses)
+			}
+		}
+	}
+}
