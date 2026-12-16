@@ -188,7 +188,7 @@ func TestAvailabilityStreamPreservesCommittedHistoryAndControls(t *testing.T) {
 
 func availabilityTestPolicy() providerretry.ProviderHTTPRetry {
 	return providerretry.ProviderHTTPRetry{MaxRetries: 2, MaxWaitMs: 10, BackoffMs: []int{1, 1},
-		Statuses: []int{429, 500, 502, 503, 504}, WaitHeaders: []string{"Retry-After"},
+		Statuses: []int{429, 500, 502, 504}, WaitHeaders: []string{"Retry-After"},
 		Availability: &providerretry.ProviderAvailabilityRetry{InitialMs: 1, MaxBackoffMs: 2}}
 }
 

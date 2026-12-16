@@ -107,7 +107,7 @@ func TestPolicyWithoutATransportBlockStillRetries(t *testing.T) {
 		MaxRetries:  3,
 		MaxWaitMs:   60000,
 		BackoffMs:   []int{1000, 2000, 4000},
-		Statuses:    []int{429, 503},
+		Statuses:    []int{429},
 		WaitHeaders: []string{"Retry-After"},
 	}
 	silent := providerretry.Fault{Kind: providerretry.FaultSilent, Elapsed: 30 * time.Second, Delivery: providerretry.DeliveryProgress{Attempts: 1, Writes: 1}}

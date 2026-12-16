@@ -545,7 +545,7 @@ func TestProviderCatalogPutUsesReplacementHTTPRetry(t *testing.T) {
       max_retries: 2
       max_wait_ms: 2000
       backoff_ms: [10, 20]
-      statuses: [429, 503]
+      statuses: [429]
       wait_headers: [Retry-After]
 `
 	stageShipProviders(t, shipYAML)

@@ -11,7 +11,7 @@ func TestValidateHTTPRetry(t *testing.T) {
 		MaxRetries:  2,
 		MaxWaitMs:   60000,
 		BackoffMs:   []int{1000, 2000},
-		Statuses:    []int{429, 503},
+		Statuses:    []int{429},
 		WaitHeaders: []string{"Retry-After"},
 	}
 	if err := ValidateHTTPRetry(good); err != nil {
@@ -20,7 +20,7 @@ func TestValidateHTTPRetry(t *testing.T) {
 	disabled := ProviderHTTPRetry{
 		MaxRetries:  0,
 		MaxWaitMs:   30000,
-		Statuses:    []int{429, 503},
+		Statuses:    []int{429},
 		WaitHeaders: []string{"Retry-After"},
 	}
 	if err := ValidateHTTPRetry(disabled); err != nil {
@@ -107,7 +107,7 @@ func TestShouldRetry(t *testing.T) {
 		MaxRetries:  2,
 		MaxWaitMs:   1000,
 		BackoffMs:   []int{1, 1},
-		Statuses:    []int{429, 503},
+		Statuses:    []int{429},
 		WaitHeaders: []string{"Retry-After"},
 	}
 	if !ShouldRetry(policy, 0, 429) {
