@@ -228,17 +228,12 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 			m.deferredTurnSettlement.remove(sessionID)
 			return nil
 		}
-		entry := deferredTurnSettlement{
+		// A side reply is never eligible for ordinary settlement, so it never
+		// waits for quiescence.
+		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
 			disposition: api.SessionIdleDispositionCompleted,
 			eligibility: eligibility,
-		}
-		if continuation == loopwake.UserTurnSettleOnQuiescence {
-			entry.settleOnQuiescence = true
-			entry.hostTurn = hostTurn
-			entry.turnID = settlementFacts.TurnID
-			entry.closeoutID = closeoutID
-		}
-		m.deferredTurnSettlement.putEntry(sessionID, entry)
+		})
 		return nil
 	}
 	if m.workflows != nil {
