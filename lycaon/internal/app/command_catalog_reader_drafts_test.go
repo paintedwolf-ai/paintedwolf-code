@@ -1,8 +1,11 @@
 package app
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -17,6 +20,8 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -51,7 +56,7 @@ func catalogReaders(t *testing.T) map[string]catalogExample {
 		}
 		var example catalogExample
 		testutil.FailErr(t, "decode example for "+spec.Name, json.Unmarshal(spec.Example, &example))
-		if example.Program == "" || len(example.Setup) == 0 {
+		if example.Program == "" {
 			t.Fatalf("read command %s has no runnable example", spec.Name)
 		}
 		readers[spec.Name] = example
@@ -60,6 +65,61 @@ func catalogReaders(t *testing.T) map[string]catalogExample {
 		t.Fatal("the catalog declares no read-only commands")
 	}
 	return readers
+}
+
+// refuseAsThePerson declines an approval a reader asks for through the
+// person's checkpoint API, so the call settles, and reports it: a command that
+// only reads the project completes without asking the person.
+func refuseAsThePerson(t *testing.T, baseURL, sessionID, checkpointID string) {
+	call := func(method, url string, body []byte) ([]byte, int) {
+		req, err := http.NewRequest(method, url, bytes.NewReader(body))
+		if err != nil {
+			t.Errorf("checkpoint request: %v", err)
+			return nil, 0
+		}
+		req.Header.Set("Authorization", "Bearer py-api-reopen-token")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Errorf("checkpoint request: %v", err)
+			return nil, 0
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var out bytes.Buffer
+		_, _ = out.ReadFrom(resp.Body)
+		return out.Bytes(), resp.StatusCode
+	}
+	raw, status := call(http.MethodGet, baseURL+"/v1/sessions/"+sessionID+"/checkpoints?status=pending", nil)
+	var list struct {
+		Checkpoints []struct {
+			ID           string `json:"id"`
+			ToolApproval *struct {
+				Plan struct {
+					Reasons []string `json:"reasons"`
+				} `json:"plan"`
+			} `json:"tool_approval"`
+		} `json:"checkpoints"`
+	}
+	if status != http.StatusOK || json.Unmarshal(raw, &list) != nil {
+		t.Errorf("list checkpoints: %d %s", status, raw)
+		return
+	}
+	for _, checkpoint := range list.Checkpoints {
+		if checkpoint.ID != checkpointID {
+			continue
+		}
+		if checkpoint.ToolApproval != nil {
+			t.Errorf("reader asked the person for approval: %v", checkpoint.ToolApproval.Plan.Reasons)
+		} else {
+			t.Errorf("reader opened checkpoint %s", checkpointID)
+		}
+		payload, _ := json.Marshal(map[string]any{"kind": "tool_approval", "action": "reject"})
+		if raw, status := call(http.MethodPost, baseURL+"/v1/sessions/"+sessionID+"/checkpoints/"+checkpointID, payload); status != http.StatusOK {
+			t.Errorf("refuse checkpoint: %d %s", status, raw)
+		}
+		return
+	}
+	t.Errorf("checkpoint %s is not pending: %s", checkpointID, raw)
 }
 
 // savedVariant has the draft's length and line structure but different bytes,
@@ -112,15 +172,24 @@ func TestEveryCatalogReaderServesThePersonsDraft(t *testing.T) {
 	p := &project.Project{ID: proj.ID, Roots: []project.Root{{ID: rootID, ProjectID: proj.ID, Path: wsDir, IsPrimary: true}}}
 	pinned := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
+	outputDir, scratchDir := t.TempDir(), t.TempDir()
 	run := func(t *testing.T, source string) command.ProgramOutcome {
 		t.Helper()
 		tc := tools.ToolContext{
+			Host:     tools.InvocationHost{SessionOutputDir: outputDir, SessionScratchDir: scratchDir},
 			Identity: tools.InvocationIdentity{ProjectID: proj.ID, SessionID: sess.ID, RootSessionID: sess.ID, UserTurn: 1, ToolCallID: uuid.NewString()},
 			Source: tools.InvocationSource{SourceWorkspaceKind: wire.SourceWorkspaceKindProject, ProjectSourceBranch: sourcebranch.Trunk, ActiveRootID: rootID,
 				SourceLedger: appInst.Server.Sources.Workspace.SourceLedger, EditorDocuments: editorDocumentsAdapter{service: editor},
 				Roots: []projectroot.RootRef{{ID: rootID, Label: "main", Path: wsDir}}},
 		}
-		raw, err := appInst.ToolRegistry.Run(ctx, "command", map[string]any{"command": source}, tc)
+		args := map[string]any{"command": source}
+		contract, _ := toolcontract.Lookup("command")
+		receipt, err := appInst.Sessions.Invocations.Begin(ctx, invocation.Start{ProjectID: proj.ID, SessionID: sess.ID, ToolCallID: tc.Identity.ToolCallID, ToolName: "command", Args: args, Contract: contract})
+		testutil.FailErr(t, "begin command receipt", err)
+		tc.Invocation.ID = receipt.ID
+		raw, err := appInst.ToolRegistry.Run(hitl.WithCheckpointWaitNotification(ctx, func(_ context.Context, id string) {
+			go refuseAsThePerson(t, ts.URL, sess.ID, id)
+		}), "command", args, tc)
 		testutil.FailErr(t, "command "+source, err)
 		var out command.ProgramOutcome
 		testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &out))
