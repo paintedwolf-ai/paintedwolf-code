@@ -12,12 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
-// OutsideRecordingPolicy is the single host decision point for outside-project
-// source recording and directory observation omissions. It composes authoritative
-// security catalogs with confinement control-plane, platform, and floor facts
-// from internal/confine, and fails closed uniformly when the protected-path
-// provider is unavailable.
-
 // OutsideRecordingReason explains why OutsideRecordingPolicy admitted or
 // excluded a candidate outside path.
 type OutsideRecordingReason string
@@ -45,8 +39,11 @@ type OutsideRecordingInputs struct {
 	UnrecordedExtras []string
 }
 
-// OutsideRecordingPolicy evaluates outside recording eligibility and directory
-// observation omissions from authoritative confinement and catalog sources.
+// OutsideRecordingPolicy is the single host decision point for outside-project
+// source recording and directory observation omissions. It composes security
+// catalogs with confinement control-plane, platform and floor facts from
+// internal/confine, and fails closed when the protected-path provider is
+// unavailable.
 type OutsideRecordingPolicy struct {
 	sessionScratch string
 	contextRoots   []string
