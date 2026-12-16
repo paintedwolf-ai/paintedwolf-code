@@ -99,8 +99,13 @@ func IsCommandToolName(tool string) bool {
 	return ok
 }
 
-func isProcessSpawningTool(tool string) bool {
-	_, ok := processSpawningSet[strings.TrimSpace(strings.ToLower(tool))]
+// spawnsProcess reports whether an invocation launches a process: a catalog
+// operation by its catalog form, any other by its registry tool.
+func spawnsProcess(invocation hitl.ActionInvocation) bool {
+	if invocation.CatalogOperation != nil {
+		return invocation.CatalogOperation.LaunchesProcess
+	}
+	_, ok := processSpawningSet[strings.ToLower(invocation.RegistryTool())]
 	return ok
 }
 
