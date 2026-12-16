@@ -42,6 +42,16 @@ func TestNarrowingRequiresBoundCallColumn(t *testing.T) {
 		{"SELECT path FROM nodes WHERE path='s' COLLATE NOCASE", Scope{}},
 		{"SELECT f.path FROM files f,nodes n WHERE n.path='a.py'", Scope{}},
 		{"SELECT count(*) FROM main.calls c WHERE c.callee='a''b' AND c.path='x' GROUP BY caller ORDER BY caller LIMIT 10", Scope{Path: "x", Callee: "a'b"}},
+		{"SELECT * FROM calls WHERE path LIKE 'v4/core/%'", Scope{Prefix: "v4/core/"}},
+		{"SELECT * FROM calls WHERE path like 'In/%' AND callee='f'", Scope{Prefix: "In/", Callee: "f"}},
+		{"SELECT * FROM calls WHERE path LIKE 'v4/core/'", Scope{}},
+		{"SELECT * FROM calls WHERE path LIKE '%'", Scope{}},
+		{"SELECT * FROM calls WHERE path LIKE 'a%b%'", Scope{}},
+		{"SELECT * FROM calls WHERE path LIKE 'a_b%'", Scope{}},
+		{"SELECT * FROM calls WHERE path LIKE 'a\\%' ESCAPE '\\'", Scope{}},
+		{"SELECT * FROM calls WHERE path NOT LIKE 'a%'", Scope{}},
+		{"SELECT * FROM calls WHERE callee LIKE 'a%'", Scope{}},
+		{"SELECT * FROM calls WHERE path LIKE 'a%' AND path LIKE 'b%'", Scope{}},
 	} {
 		toks, _, err := sqlconn.Lex(c, test.sql)
 		if err != nil {

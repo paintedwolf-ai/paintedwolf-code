@@ -57,3 +57,14 @@ func TestTempStoreChargeFollowsItsCeiling(t *testing.T) {
 		t.Fatalf("temp spill held %d: %v", spill.peak, err)
 	}
 }
+
+// A write needs room for the temp ceiling before it runs; without it the
+// write is a typed budget limit and reads still answer.
+func TestTempWriteWithoutRoomIsABudgetLimit(t *testing.T) {
+	h := &filled{testHost: fixtureHost(t)}
+	var out bytes.Buffer
+	r, err := Run(t.Context(), Invocation{Broker: h, Budget: h, OperationID: "temp", Stdout: &out, Args: []string{mainPath, "SELECT 1; CREATE TEMP TABLE t(b)"}, AdmitWrite: func(context.Context, Write) error { return nil }})
+	if Kind(err) != BudgetExceeded || r.Status != 1 || out.String() != "1\n" || h.bytes != 0 {
+		t.Fatalf("status=%d output=%q retained=%d err=%v", r.Status, out.String(), h.bytes, err)
+	}
+}
