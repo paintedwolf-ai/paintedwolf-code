@@ -17,11 +17,13 @@ const (
 	maxPythonOutsidePathsDisplayBytes = 128
 	maxPythonFoldersDisplayBytes      = 80
 
-	pythonDisplaySep            = ", "
-	pythonDisplayOmission       = "…"
-	pythonDisplayListOmission   = ", …"
-	pythonFoldersFallbackLabel  = "its mounted folders"
-	pythonWithheldOverlongLabel = "(path over length limit)"
+	pythonDisplaySep          = ", "
+	pythonDisplayOmission     = "…"
+	pythonDisplayListOmission = ", …"
+
+	// outsideReadProgram is the native program the command route offers for
+	// an outside read; the PYTHON_PATH_OUTSIDE_FOLDERS copy names it.
+	outsideReadProgram = "cat"
 )
 
 // ObservePythonOutsidePaths projects a tool invocation's aggregated
@@ -30,54 +32,78 @@ func ObservePythonOutsidePaths(ctx context.Context, gc *oar.GuardContext, obs *g
 	if gc == nil || obs.Empty() {
 		return
 	}
-	attempts, pathsDisplay, foldersDisplay, readRoute := projectPythonOutsidePaths(ctx, obs)
+	p := projectPythonOutsidePaths(ctx, obs)
 	gc.PutRejectData(toolrejection.PythonPathOutsideFoldersCode, map[string]any{
-		"python_outside_attempts":   attempts,
-		"python_outside_read_route": readRoute,
+		"python_outside_attempts":   p.attempts,
+		"python_outside_read_route": p.readRoute,
 	})
-	gc.ObservationData["python_outside_paths_display"] = pathsDisplay
-	gc.ObservationData["python_folders_display"] = foldersDisplay
+	gc.ObservationData["python_outside_paths_display"] = p.pathsDisplay
+	gc.ObservationData["python_outside_withheld"] = p.withheld
+	gc.ObservationData["python_folders_display"] = p.foldersDisplay
 }
 
-// projectPythonOutsidePaths converts a tool invocation's aggregated outside-path
-// observations into the four bounded OAR facts for PYTHON_PATH_OUTSIDE_FOLDERS.
-func projectPythonOutsidePaths(ctx context.Context, obs *guidance.PythonOutsidePaths) (attempts int64, pathsDisplay, foldersDisplay, readRoute string) {
+// pythonOutsideFacts are the bounded OAR facts for PYTHON_PATH_OUTSIDE_FOLDERS.
+// Empty displays mean no path or folder variable was recorded; the pack
+// copy states that case.
+type pythonOutsideFacts struct {
+	attempts       int64
+	pathsDisplay   string
+	withheld       bool
+	foldersDisplay string
+	readRoute      string
+}
+
+// projectPythonOutsidePaths converts a tool invocation's aggregated
+// outside-path observations into the OAR facts for PYTHON_PATH_OUTSIDE_FOLDERS.
+func projectPythonOutsidePaths(ctx context.Context, obs *guidance.PythonOutsidePaths) pythonOutsideFacts {
 	if obs.Empty() {
-		return 0, "", "", ""
+		return pythonOutsideFacts{}
 	}
-	attempts = int64(obs.Summary.Attempts)
-	pathsDisplay = formatPythonOutsidePathsDisplay(obs.Summary)
-	foldersDisplay = formatPythonFoldersDisplay(obs.FolderVars)
-	readRoute = pythonOutsideReadRoute(ctx)
-	return attempts, pathsDisplay, foldersDisplay, readRoute
+	paths, withheld := formatPythonOutsidePathsDisplay(obs.Summary)
+	return pythonOutsideFacts{
+		attempts:       int64(obs.Summary.Attempts),
+		pathsDisplay:   paths,
+		withheld:       withheld,
+		foldersDisplay: formatPythonFoldersDisplay(obs.FolderVars),
+		readRoute:      pythonOutsideReadRoute(ctx),
+	}
 }
 
 func pythonOutsideReadRoute(ctx context.Context) string {
 	reach := toolreach.FromContext(ctx)
-	if reach.Status(toolreach.ProgramTool) == toolreach.Callable && reach.Program("cat") {
+	if reach.Status(toolreach.ProgramTool) == toolreach.Callable && reach.Program(outsideReadProgram) {
 		return "command"
 	}
-	if reach.Status("read") == toolreach.Callable {
+	if reach.Status(toolreach.ReadTool) == toolreach.Callable {
 		return "read"
 	}
 	return "attach"
 }
 
-func formatPythonOutsidePathsDisplay(summary *pythonruntime.OutsidePathSummary) string {
-	if summary == nil || len(summary.Samples) == 0 {
-		if summary != nil && summary.HasOmitted {
-			return strconv.Quote("/") + pythonDisplayListOmission
-		}
-		return strconv.Quote("/")
+// formatPythonOutsidePathsDisplay quotes the recorded paths within the
+// display bound and reports whether any refused path was withheld for length.
+// It returns "" when no path can be shown.
+func formatPythonOutsidePathsDisplay(summary *pythonruntime.OutsidePathSummary) (string, bool) {
+	if summary == nil {
+		return "", false
 	}
-	samples := summary.Samples
-	hasOmitted := summary.HasOmitted
-	rawLabel := func(s pythonruntime.OutsidePathSample) string {
+	var samples []pythonruntime.OutsidePathSample
+	withheld := false
+	for _, s := range summary.Samples {
 		if s.Withheld {
-			return pythonWithheldOverlongLabel
+			withheld = true
+			continue
 		}
-		return s.Path
+		samples = append(samples, s)
 	}
+	if len(samples) == 0 {
+		return "", withheld
+	}
+	return formatQuotedPaths(samples, summary.HasOmitted), withheld
+}
+
+func formatQuotedPaths(samples []pythonruntime.OutsidePathSample, hasOmitted bool) string {
+	rawLabel := func(s pythonruntime.OutsidePathSample) string { return s.Path }
 	quoted := make([]string, len(samples))
 	for i, s := range samples {
 		quoted[i] = strconv.Quote(rawLabel(s))
@@ -176,7 +202,7 @@ func formatPythonFoldersDisplay(folderVars []string) string {
 		formatted = append(formatted, "$"+v)
 	}
 	if len(formatted) == 0 {
-		return pythonFoldersFallbackLabel
+		return ""
 	}
 	if joined := strings.Join(formatted, pythonDisplaySep); len(joined) <= maxPythonFoldersDisplayBytes {
 		return joined

@@ -171,6 +171,7 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 			gc.ObservationData = map[string]any{
 				"python_outside_attempts":      int64(2),
 				"python_outside_paths_display": `"/etc/passwd"`,
+				"python_outside_withheld":      false,
 				"python_folders_display":       "$repo",
 				"python_outside_read_route":    tc.route,
 				"python_outside_route_command": !tc.wantCommand,
@@ -213,6 +214,7 @@ func TestPythonOutsideRouteSingleSourceProjectionAndEvaluation(t *testing.T) {
 				gc.ObservationData = map[string]any{
 					"python_outside_attempts":      int64(2),
 					"python_outside_paths_display": `"/etc/passwd"`,
+					"python_outside_withheld":      false,
 					"python_folders_display":       "$repo",
 					"python_outside_route_command": true,
 					"python_outside_route_read":    true,
