@@ -393,7 +393,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 		noticeTokens = compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI([]api.Message{*sized}))
 	}
 	rows = promptassembly.MarkContextPins(sess, rows, min(8192, max(0, tokens/5)))
-	reserve := fitReserve(tokens)
+	reserve := cfg.AdvanceReserve(tokens)
 	canShrinkTools := shrinkTools && m != nil && (m.sessionStore != nil && m.transcriptStore != nil && m.compactionStore != nil) && recall
 	if canShrinkTools {
 		// Sized below the whole allocation so the projection and tail hold across appends.

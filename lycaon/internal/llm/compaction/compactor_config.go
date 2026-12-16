@@ -249,6 +249,18 @@ func (c CompactionConfig) CompactionTriggerTokens() int {
 	return trigger
 }
 
+// AdvanceReserve is the room a forced history advance frees within an
+// allocation of tokens so later appends fit without another advance. It keeps
+// the band compaction keeps between its trigger and its target, in proportion,
+// and is zero when either is unknown.
+func (c CompactionConfig) AdvanceReserve(tokens int) int {
+	trigger := c.CompactionTriggerTokens()
+	if tokens <= 0 || trigger <= 0 || c.TargetTokens <= 0 || c.TargetTokens >= trigger {
+		return 0
+	}
+	return int(int64(tokens) * int64(trigger-c.TargetTokens) / int64(trigger))
+}
+
 // ShouldCompactSession reports whether estimated tokens exceed the budget trigger or hard ceiling.
 func ShouldCompactSession(estimatedTokens, modelWindow int, cfg CompactionConfig) bool {
 	if cfg.HardCeilingTokens > 0 && estimatedTokens >= cfg.HardCeilingTokens {
