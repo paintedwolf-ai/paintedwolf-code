@@ -39,8 +39,8 @@ def page(*, running=False, text=OUTPUT, start=0, **fields):
     return json.dumps(data)
 
 
-def settled(start=END, **fields):
-    return page(text='', start=start, **fields)
+def settled(start=END, text='', **fields):
+    return page(text=text, start=start, **fields)
 
 
 def saved(*, size=None, **fields):
