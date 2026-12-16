@@ -83,6 +83,8 @@ var sessionProducerClassifications = map[modelcall.SessionProducerKind]SourceCla
 	modelcall.ProducerProjectName:               {Tier: "utility", Lifetime: "per_dispatch", ActivationFixture: "fixture:project_name_naming", ExercisedBy: "single_step:project_name"},
 	modelcall.ProducerWarmSeed:                  {Tier: "utility", Lifetime: "per_dispatch", ActivationFixture: "fixture:warm_seed_prediction", ExercisedBy: "implementation_long"},
 	modelcall.ProducerRefresh:                   {Tier: "utility", Lifetime: "per_dispatch", ActivationFixture: "fixture:cache_refresh_eligible_park", ExercisedBy: "single_step:cache_refresh"},
+	modelcall.ProducerCommitDraft:               {Tier: "utility", Lifetime: "per_dispatch", ActivationFixture: "fixture:commit_message_draft", ExercisedBy: "single_step:commit_draft"},
+	modelcall.ProducerVerifyDetect:              {Tier: "utility", Lifetime: "per_dispatch", ActivationFixture: "fixture:verify_command_detection", ExercisedBy: "single_step:verify_detect"},
 }
 
 // ClassifyOARFact derives the independent classification for one OAR
