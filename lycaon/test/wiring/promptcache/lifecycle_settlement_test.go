@@ -492,3 +492,7 @@ func verifyRealHostReductionAndEnrichmentSettlement(t *testing.T, wantReductions
 		}
 	}
 }
+
+func (registryPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
+	return nil
+}
