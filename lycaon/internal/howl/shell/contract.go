@@ -64,6 +64,9 @@ type Result struct {
 	// omitted because no unique callee was proven. They are listed in
 	// unresolved_calls.
 	UnresolvedCalls int64
+	// LimitedFiles counts files that incomplete reads left out at the
+	// resource limit. A path prefix narrower than the read analyzes fewer.
+	LimitedFiles int64
 	Commits         []Commit
 	Evidence        []Source
 }
@@ -109,11 +112,17 @@ type Previews interface {
 	Catalog(ctx context.Context, rootID string) (map[string][][]any, error)
 }
 
-// UnresolvedNote is the diagnostic suffix naming unresolved_calls. It is
-// empty unless an incomplete read of calls omitted sites.
-func UnresolvedNote(n int64) string {
-	if n <= 0 {
-		return ""
+// EvidenceNote is the diagnostic suffix of an incomplete statement and of
+// the invocation status line. It names unresolved_calls only when an
+// incomplete read of calls omitted sites, and resource_limit_files only
+// when reads left files out at the resource limit.
+func EvidenceNote(unresolved, limited int64) string {
+	note := ""
+	if unresolved > 0 {
+		note += fmt.Sprintf(" unresolved_calls=%d", unresolved)
 	}
-	return fmt.Sprintf(" unresolved_calls=%d", n)
+	if limited > 0 {
+		note += fmt.Sprintf(" resource_limit_files=%d", limited)
+	}
+	return note
 }

@@ -164,7 +164,7 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 
 func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error) {
 	deps := proof{}
-	s.unresolved = 0
+	s.unresolved, s.limited = 0, 0
 	demands := map[string][]string{}
 	reads := maps.Clone(p.Reads)
 	for o := range p.Writes {
@@ -241,11 +241,17 @@ func (s *session) dependencies(ctx context.Context, p *admit.Plan) (proof, error
 		if err != nil {
 			return nil, err
 		}
+		limited := false
 		for _, name := range names {
 			cols := p.Reads[admit.Object{DB: alias, Name: name}]
 			why := evidence.Reason(data, name, cols, scope)
 			if name == "calls" && why != "" {
 				s.unresolved += evidence.Unresolved(data, scope)
+			}
+			// The relations of one alias share a load and its omissions.
+			if why != "" && !limited {
+				s.limited += evidence.LimitedFiles(data, scope)
+				limited = true
 			}
 			inputs := data.ID
 			if data.ContentDigest != "" && !s.store.policy.ReadOnly {

@@ -4,7 +4,7 @@ kind: policy
 on: tool.rejected
 selector:
   tools: [command, verify]
-requires_facts: [paintedwolf.database_commits, paintedwolf.database_invalid, paintedwolf.database_kind, paintedwolf.database_limit, paintedwolf.database_partial, paintedwolf.database_readonly, paintedwolf.database_recovery, paintedwolf.database_replay, paintedwolf.database_review, paintedwolf.database_stale, paintedwolf.database_statement, paintedwolf.database_uncertain, paintedwolf.database_unresolved_calls, paintedwolf.database_discovery, paintedwolf.database_relation, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.database_commits, paintedwolf.database_invalid, paintedwolf.database_kind, paintedwolf.database_limit, paintedwolf.database_partial, paintedwolf.database_readonly, paintedwolf.database_recovery, paintedwolf.database_replay, paintedwolf.database_review, paintedwolf.database_stale, paintedwolf.database_statement, paintedwolf.database_uncertain, paintedwolf.database_unresolved_calls, paintedwolf.database_limited_files, paintedwolf.database_discovery, paintedwolf.database_relation, paintedwolf.next_steps, paintedwolf.program_completed_effects, paintedwolf.program_effects_final, paintedwolf.program_uncertain_effects, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_DATABASE_STOPPED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -15,7 +15,7 @@ what: >-
 cause: >-
   {% if paintedwolf.database_readonly %}The invocation was read-only and could not save changes.{% else %}{% if paintedwolf.database_invalid %}The requested option, statement or object could not be used in this view.{% else %}{% if paintedwolf.database_stale %}The database binding could no longer be verified.{% else %}{% if paintedwolf.database_recovery %}The saved database requires recovery.{% else %}{% if paintedwolf.database_review %}The change lacked approval. Removing or replacing saved rows requires a person to authorize one exact retry in Database reviews. Do not replay earlier commits.{% else %}{% if paintedwolf.database_replay %}A commit was already recorded for this operation.{% else %}{% if paintedwolf.database_limit %}The operation reached a resource limit.{% else %}The invocation did not finish normally.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
 why: >-
-  {% if paintedwolf.database_commits %}Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}. {% endif %}{% if paintedwolf.database_uncertain %}Publication is uncertain. {% endif %}{% if paintedwolf.database_partial %}The result was incomplete. {% endif %}{% if paintedwolf.database_unresolved_calls %}{{ paintedwolf.database_unresolved_calls }} call sites without a unique callee are listed in unresolved_calls, not calls. {% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %}Completed program effects remain.{% if paintedwolf.program_uncertain_effects %} {% endif %}{% endif %}{% if paintedwolf.program_uncertain_effects %}Uncertain program effects may remain.{% endif %}{% else %}Earlier program effects may remain.{% endif %}
+  {% if paintedwolf.database_commits %}Confirmed database commits in this invocation: {{ paintedwolf.database_commits }}. {% endif %}{% if paintedwolf.database_uncertain %}Publication is uncertain. {% endif %}{% if paintedwolf.database_partial %}The result was incomplete. {% endif %}{% if paintedwolf.database_unresolved_calls %}{{ paintedwolf.database_unresolved_calls }} call sites without a unique callee are listed in unresolved_calls, not calls. {% endif %}{% if paintedwolf.database_limited_files %}{{ paintedwolf.database_limited_files }} files were left out at the resource limit. A statement with `WHERE path LIKE 'dir/%'` analyzes only the files under dir. {% endif %}{% if paintedwolf.program_effects_final %}{% if paintedwolf.program_completed_effects %}Completed program effects remain.{% if paintedwolf.program_uncertain_effects %} {% endif %}{% endif %}{% if paintedwolf.program_uncertain_effects %}Uncertain program effects may remain.{% endif %}{% else %}Earlier program effects may remain.{% endif %}
 fix: >-
   {% if paintedwolf.database_uncertain %}Reconcile the saved state before any further changes. Do not replay this operation.{% else %}{% if paintedwolf.database_replay %}Check the recorded outcome and avoid replay.{% else %}{% if paintedwolf.database_commits %}Keep confirmed effects and do not replay them.{% else %}Report the failed step and any confirmed effects.{% endif %}{% endif %}{% endif %} {{ paintedwolf.next_steps }}
 instead: ''
@@ -77,3 +77,15 @@ x-paintedwolf-scenarios:
       program_uncertain_effects: 0
     expect_contains:
       - "14 call sites without a unique callee are listed in unresolved_calls, not calls."
+  - id: limited-files
+    vars:
+      tool: command
+      database_kind: execution
+      database_statement: 1
+      database_partial: true
+      database_limited_files: 3
+      program_effects_final: true
+      program_completed_effects: 0
+      program_uncertain_effects: 0
+    expect_contains:
+      - "3 files were left out at the resource limit. A statement with `WHERE path LIKE 'dir/%'` analyzes only the files under dir."

@@ -129,3 +129,24 @@ func TestUnresolvedCountsSitesInScope(t *testing.T) {
 		}
 	}
 }
+
+// Files left out at the resource limit are counted once each, whatever the
+// number of relations they were left out of, and only within a path scope.
+func TestLimitedFilesCountsEachOmittedFileInScope(t *testing.T) {
+	gap := func(reason, rel, path string) []any {
+		return []any{reason, "parse", rel, "go", path, nil, nil, nil, nil}
+	}
+	s := relation.Snapshot{ID: "x", Tables: map[string][][]any{"diagnostics": {
+		gap("resource_limit", "calls", "a.go"), gap("resource_limit", "definitions", "a.go"),
+		gap("resource_limit", "calls", "b.go"), gap("parse_error", "calls", "c.go"),
+		{"inventory_partial", "inventory", "files", nil, nil, nil, nil, nil, nil},
+	}}}
+	for _, tc := range []struct {
+		scope Scope
+		want  int64
+	}{{Scope{}, 2}, {Scope{Path: "a.go"}, 1}, {Scope{Path: "c.go"}, 0}} {
+		if got := LimitedFiles(s, tc.scope); got != tc.want {
+			t.Errorf("scope %+v counted %d files left out, want %d", tc.scope, got, tc.want)
+		}
+	}
+}

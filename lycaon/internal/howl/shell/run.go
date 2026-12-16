@@ -176,7 +176,8 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 	s.store.retainViews()
 	if reason := s.result.recordSources(deps); reason != "" {
 		s.result.UnresolvedCalls += s.unresolved
-		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: incomplete evidence: %.120s%s\n", s.statements, reason, UnresolvedNote(s.unresolved))
+		s.result.LimitedFiles += s.limited
+		fmt.Fprintf(s.store.in.Stderr, "sqlite3: statement %d: incomplete evidence: %.120s%s\n", s.statements, reason, EvidenceNote(s.unresolved, s.limited))
 	}
 	return nil
 }

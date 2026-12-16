@@ -34,6 +34,7 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"database_statement", oarcore.TypeInt, FactTierHost, ""},
 	{"database_uncertain", oarcore.TypeBool, FactTierHost, ""},
 	{"database_unresolved_calls", oarcore.TypeInt, FactTierHost, ""},
+	{"database_limited_files", oarcore.TypeInt, FactTierHost, ""},
 	{"program_effects_final", oarcore.TypeBool, FactTierHost, ""},
 	{"program_completed_effects", oarcore.TypeInt, FactTierHost, ""},
 	{"program_uncertain_effects", oarcore.TypeInt, FactTierHost, ""},

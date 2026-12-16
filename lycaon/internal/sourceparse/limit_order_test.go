@@ -89,6 +89,7 @@ type statement struct {
 	rows       []string
 	peak       int64
 	analysis   map[int64]int
+	stderr     string
 }
 
 const mark = "SELECT 'statement';"
@@ -98,12 +99,12 @@ func (s *session) run(limit int64, statements ...string) statement {
 	s.t.Helper()
 	s.budget = &capped{limit: limit}
 	s.sizes = &sizes{account: s.budget, live: map[int64]int{}, seen: map[int64]int{}}
-	var out bytes.Buffer
-	res, err := shell.Run(s.t.Context(), shell.Invocation{Args: []string{"/db/sample.db", strings.Join(statements, mark)}, Stdout: &out, Stderr: io.Discard, Broker: s.broker, Budget: s.budget, OperationID: "1"})
+	var out, diagnostics bytes.Buffer
+	res, err := shell.Run(s.t.Context(), shell.Invocation{Args: []string{"/db/sample.db", strings.Join(statements, mark)}, Stdout: &out, Stderr: &diagnostics, Broker: s.broker, Budget: s.budget, OperationID: "1"})
 	if s.budget.held != 0 {
 		s.t.Fatalf("invocation left %d bytes charged", s.budget.held)
 	}
-	answer := statement{status: res.Status, incomplete: res.IncompleteEvidence, kind: shell.Kind(err), peak: s.budget.peak, analysis: s.sizes.seen}
+	answer := statement{status: res.Status, incomplete: res.IncompleteEvidence, kind: shell.Kind(err), peak: s.budget.peak, analysis: s.sizes.seen, stderr: diagnostics.String()}
 	text := out.String()
 	if i := strings.LastIndex(text, "statement\n"); i >= 0 {
 		text = text[i+len("statement\n"):]
@@ -269,6 +270,9 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 			if paths != files || per*files != rows {
 				t.Fatalf("copies publish unequal rows: %d over %d of %d files", rows, paths, files)
 			}
+			if strings.Contains(full.stderr, "resource_limit_files=") {
+				t.Fatalf("complete analysis reports files left out: %q", full.stderr)
+			}
 			cost := fileCost(t, full.analysis, files)
 			all := probe.run(1<<40, callRows)
 			at := probe.run(full.peak, tally)
@@ -299,6 +303,8 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 					t.Fatalf("keep %d kept part of a file: %d rows over %d files, %d per file", keep, n, kept, per)
 				case kept > last:
 					t.Fatalf("keep %d kept more files (%d) than a larger account (%d)", keep, kept, last)
+				case !strings.Contains(got.stderr, fmt.Sprintf(" resource_limit_files=%d\n", files-kept)):
+					t.Fatalf("keep %d left out %d files but reported %q", keep, files-kept, got.stderr)
 				}
 				// Delivering those rows needs no more room than counting them.
 				session = openSession(t, w)

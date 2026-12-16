@@ -17,6 +17,9 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	if result.UnresolvedCalls > 0 {
 		data["database_unresolved_calls"] = result.UnresolvedCalls
 	}
+	if result.LimitedFiles > 0 {
+		data["database_limited_files"] = result.LimitedFiles
+	}
 	if len(result.Commits) > 0 {
 		data["database_generation"] = result.Commits[len(result.Commits)-1].Generation
 	}

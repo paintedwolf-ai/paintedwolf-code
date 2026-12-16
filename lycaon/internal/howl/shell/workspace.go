@@ -52,6 +52,9 @@ type session struct {
 	// unresolved counts call sites in the current statement's scope that
 	// are listed in unresolved_calls instead of calls.
 	unresolved int64
+	// limited counts files the current statement's reads left out at the
+	// resource limit.
+	limited int64
 	retired    map[string]bool
 	result     Result
 	module     *graphsql.Module

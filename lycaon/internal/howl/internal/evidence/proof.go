@@ -322,3 +322,17 @@ func Unresolved(s relation.Snapshot, scope Scope) int64 {
 	}
 	return n
 }
+
+// LimitedFiles counts the files in scope left out at the resource limit.
+// A snapshot loaded for a path or prefix holds only files in that scope.
+func LimitedFiles(s relation.Snapshot, scope Scope) int64 {
+	seen := map[string]bool{}
+	for _, r := range s.Tables["diagnostics"] {
+		path, _ := r[4].(string)
+		if r[0] != "resource_limit" || path == "" || scope.Path != "" && path != scope.Path {
+			continue
+		}
+		seen[path] = true
+	}
+	return int64(len(seen))
+}

@@ -10,7 +10,7 @@ Workspace folders
 {% elif r.database.Namespace %}
 Query definitions, references and resolved calls with sqlite3. {% if r.database.List %}List with `ls "${{ r.database.Namespace }}"/*.db`. {% endif %}Try `.tables`, `.schema calls`. Source is read-only. {% if r.database.Save %}Save tables and views only where marked.{% else %}Use TEMP tables only for changes.{% endif %}
 {% include "partials/workspace-ranking.md" %}
-sqlite3 status 3 means incomplete evidence or output. Check stderr and receipts. {% include "partials/workspace-unresolved.md" %}
+sqlite3 status 3 means incomplete evidence or output. Check stderr and receipts. {% include "partials/workspace-unresolved.md" %} {% include "partials/workspace-limited.md" %}
 {% if r.database.PythonOperand.Basename %}Python reads
 ```python
 {% include "partials/workspace-python.md" with workspace_operand=r.database.PythonOperand %}
@@ -18,7 +18,7 @@ sqlite3 status 3 means incomplete evidence or output. Check stderr and receipts.
 ```
 {% elif r.database.PythonHelp %}Python reads: `python(module="portablepython.help", args=["sqlite3"])`.
 {% endif %}
-{% else %}{% if r.database.Compact.Callers %}Use sqlite3 on the listed databases to group callers across files. {% endif %}{% if r.database.Compact.Schema %}Inspect `.schema calls` in sqlite3. {% endif %}{% if r.database.Compact.Coverage %}sqlite3 status 3 means results or output may be incomplete. {% include "partials/workspace-unresolved.md" %}{% endif %}{% if r.database.Compact.Ranking %}
+{% else %}{% if r.database.Compact.Callers %}Use sqlite3 on the listed databases to group callers across files. {% endif %}{% if r.database.Compact.Schema %}Inspect `.schema calls` in sqlite3. {% endif %}{% if r.database.Compact.Coverage %}sqlite3 status 3 means results or output may be incomplete. {% include "partials/workspace-unresolved.md" %} {% include "partials/workspace-limited.md" %}{% endif %}{% if r.database.Compact.Ranking %}
 {% include "partials/workspace-ranking.md" %}{% endif %}{% endif %}{% endfor %}
 {% include "partials/multi-root-addressing.md" %}
 {% endif %}
