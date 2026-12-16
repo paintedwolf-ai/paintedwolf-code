@@ -116,9 +116,23 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 		Digest:      strings.TrimSpace(doc.Digest),
 	}
 	if proofJSON := strings.TrimSpace(doc.ProofJSON); proofJSON != "" {
-		var parent ParentProof
-		if err := json.Unmarshal([]byte(proofJSON), &parent); err == nil {
-			env.Proof = parent.Proof()
+		var parsed struct {
+			ParentProof
+			LegacyChangedPaths []string `json:"changed_paths,omitempty"`
+		}
+		if err := json.Unmarshal([]byte(proofJSON), &parsed); err == nil {
+			env.Proof = parsed.Proof()
+			// Preserve explicit modern summaries over legacy changed_paths;
+			// project legacy historical envelopes on read without rewriting stored text.
+			if (env.Proof.Changed == nil || env.Proof.Changed.Empty()) && len(parsed.LegacyChangedPaths) > 0 {
+				entries := make([]ChangedEntry, 0, len(parsed.LegacyChangedPaths))
+				for _, p := range parsed.LegacyChangedPaths {
+					entries = append(entries, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
+				}
+				if summary := SummarizeChangedEntries(entries, nil); !summary.Empty() {
+					env.Proof.Changed = &summary
+				}
+			}
 		}
 	}
 	if reportJSON := strings.TrimSpace(doc.ReportJSON); reportJSON != "" {

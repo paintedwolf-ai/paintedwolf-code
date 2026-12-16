@@ -14,7 +14,7 @@ func TestRewritePreviewPreservesSourceAndOutputFailure(t *testing.T) {
 	const before = "package p\nfunc f() int { return 1 + 2 }\n"
 	h := newHarness(t, map[string]string{"main.go": before})
 	result := h.runAs(h.invocation(), failingPreviewWriter{}, "", "code-rewrite", "--path", "main.go", "--pattern", "1 + 2", "--rewrite", "3", "--dry-run")
-	if !errors.Is(result.err, commandprogram.ErrConsumerClosed) || h.read("main.go") != before || result.result.EffectCertainty != toolcontract.NoEffect {
+	if !errors.Is(result.err, commandprogram.ErrConsumerClosed) || h.read("main.go") != before || result.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("preview failure: %+v %v", result.result, result.err)
 	}
 	noMatch := h.run("", "code-rewrite", "--path", "main.go", "--pattern", "2 + 3", "--rewrite", "4", "--dry-run")

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 var expensiveFacts = map[string]struct{}{
@@ -81,9 +82,10 @@ func TestFactCatalogueCountersFollowEngineCounts(t *testing.T) {
 			counts.Field(i).SetInt(int64(i + 1))
 		}
 	}
-	zero, moved := bareActivation(NewGuardContext()), bareActivation(counted)
+	zero, moved := mustActivation(t, NewGuardContext()), mustActivation(t, counted)
 	for _, f := range FactCatalogue() {
-		follows := !reflect.DeepEqual(zero[f.Name], moved[f.Name])
+		name := PublishedFactName(f.Name)
+		follows := !reflect.DeepEqual(zero[name], moved[name])
 		if follows != (f.Class == FactClassEngineCounter) {
 			t.Errorf("fact %q has class %q; follows engine counts = %v", f.Name, f.Class, follows)
 		}
@@ -154,6 +156,39 @@ func TestFactCatalogueHoldsNoVerdictFacts(t *testing.T) {
 	for _, f := range facts {
 		if verdictFactName.MatchString(f.Name) {
 			t.Errorf("catalogue declares verdict-shaped fact %q", f.Name)
+		}
+	}
+}
+
+func TestFactCatalogue_StandardProfilesDerivedAndPublished(t *testing.T) {
+	profiles := oarcore.StandardProfiles()
+	declared := make(map[string]factDecl, len(factDecls))
+	for _, d := range factDecls {
+		declared[d.name] = d
+	}
+	for _, required := range []string{oarcopy.ProfileFilesystem, oarcopy.ProfileContentSafety, oarcopy.ProfileMCP} {
+		if _, ok := profiles[required]; !ok {
+			t.Errorf("missing required standard profile %q", required)
+		}
+	}
+	published := mustActivation(t, NewGuardContext())
+	for profileName, def := range profiles {
+		if len(def.Facts) == 0 {
+			t.Errorf("standard profile %q declares no facts", profileName)
+		}
+		for factName, wantType := range def.Facts {
+			if val, ok := published[factName]; !ok || !matchesGoType(wantType, val) {
+				t.Errorf("standard profile %q fact %q published=%t type=%T, want %s", profileName, factName, ok, val, wantType)
+			}
+			got, ok := declared[factName]
+			if !ok {
+				t.Errorf("standard profile %q fact %q missing from factDecls", profileName, factName)
+				continue
+			}
+			if got.tier != FactTierStandard || got.profile != profileName || got.typ != wantType {
+				t.Errorf("fact %q = {tier:%q profile:%q type:%q}, want {tier:%q profile:%q type:%q}",
+					factName, got.tier, got.profile, got.typ, FactTierStandard, profileName, wantType)
+			}
 		}
 	}
 }

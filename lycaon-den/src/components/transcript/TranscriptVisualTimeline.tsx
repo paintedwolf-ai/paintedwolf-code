@@ -9,7 +9,8 @@ import { timelineCache, type FrameArchiveLease } from "../../chat/visual/frame-a
 import { frameIndexAt, timelineClock, type TimelineRecording } from "../../chat/visual/timeline-archive.ts";
 import { type TimelineMarker, timelineFacts, timelineMarkers, timelineMomentText } from "../../chat/visual/timeline-lanes.ts";
 import { artifactFetchPath } from "../../chat/visual/visual-artifact-model.ts";
-import { visualArtifactIntroDone } from "../../chat/visual/visual-artifact-reveal.ts";
+import { visualArtifactIntroDone, visualRevealClasses } from "../../chat/visual/visual-artifact-reveal.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 type Props = {
   artifact: VisualArtifact;
@@ -74,7 +75,7 @@ export function TranscriptVisualTimeline(props: Props) {
   useArtifactDeletion(artifactId, recordingError);
   const isDeletedRecordingError = () => {
     const error = recordingError();
-    return error instanceof LycaonApiError && error.code === "artifact_deleted";
+    return error instanceof LycaonApiError && error.code === API_ERROR_CODE.ARTIFACT_DELETED;
   };
   const recording = () => {
     const result = currentResult();
@@ -166,11 +167,7 @@ export function TranscriptVisualTimeline(props: Props) {
   return (
     <div ref={bindTranscriptEntry} class="den-transcript-visual-host" data-artifact-path={artifactFetchPath(sessionId(), artifactId())}>
       <figure
-        class={["den-transcript-visual den-transcript-visual--timeline", {
-          "den-transcript-visual--prominent": !!props.prominent,
-          "den-transcript-visual--ready": !!recording(),
-          "den-transcript-visual--instant": skipIntro,
-        }]}
+        class={["den-transcript-visual den-transcript-visual--timeline", visualRevealClasses(!!props.prominent, !!recording(), skipIntro)]}
         data-testid="transcript-visual-timeline"
         data-artifact-id={artifactId()}
         data-artifact-canonical={props.entryKey?.trim() || artifactId()}

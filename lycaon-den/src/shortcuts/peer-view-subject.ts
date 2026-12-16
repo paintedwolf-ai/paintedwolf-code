@@ -1,10 +1,8 @@
 /** Resolves durable subjects for peer-view commands. */
-import type { ContextNavItemId } from "../../shared/app-state-types.ts";
 import type { ItemWindowView } from "../platform/windows/item-windows.ts";
 import { editorWindow, type EditorWindow } from "../platform/windows/editor-windows.ts";
 import type { WindowSubject } from "../platform/windows/window-subject.ts";
-
-export type WorkspaceKind = "main" | "session" | "file" | "context";
+import type { ContextNavItemId, WorkspaceKind } from "../../shared/shell-vocabulary.generated.ts";
 
 export type PeerOpenSubject =
   | {
@@ -41,8 +39,6 @@ export type PeerSubjectFacts = {
     path: string;
     title: string;
   } | null;
-  /** Files stage is showing without an active editor. */
-  filesStageWithoutEditor: boolean;
   /** Split column that currently has keyboard focus. */
   splitFocusRegion: "stage" | "chat" | null;
   splitLive: boolean;
@@ -115,13 +111,12 @@ export function resolvePeerOpenSubject(
     };
   }
 
-  if (facts.filesStageWithoutEditor || facts.contextStage) {
-    const stage = facts.contextStage ?? "files";
+  if (facts.contextStage) {
     return {
       kind: "context",
       projectId,
-      stageId: stage,
-      title: facts.contextTitle || stage,
+      stageId: facts.contextStage,
+      title: facts.contextTitle || facts.contextStage,
     };
   }
 

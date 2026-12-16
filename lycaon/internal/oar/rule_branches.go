@@ -175,7 +175,11 @@ func observeRuleCondition(rec *RuleBranchRecorder, ruleID, branchID, source stri
 		}
 	}
 	holder.set(gc)
-	values, err := compiled.EvaluateAtoms(activation(gc), specObservationFuncs(holder))
+	act, actErr := ProjectActivation(gc)
+	if actErr != nil {
+		return
+	}
+	values, err := compiled.EvaluateAtoms(act, specObservationFuncs(holder))
 	if err != nil {
 		return
 	}

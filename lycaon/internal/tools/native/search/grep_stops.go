@@ -2,13 +2,22 @@ package search
 
 import (
 	"github.com/lycaon/lycaon/internal/textsearch"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// recordStop reports whether a budget stop belongs to one record's search, so
-// a multi-file grep can end that input and continue with the next.
-func recordStop(resource string) bool {
-	return resource == "regex_work_steps" || resource == "evaluation_memory_bytes"
+// recordStop reports whether a budget stop is on a limit the catalog declares
+// one record's search spends, so a multi-file grep can end that input and
+// continue with the next.
+func (o *Owners) recordStop(resource string) bool {
+	limit, ok := o.catalogLimit(resource)
+	return ok && limit.RecordScoped
+}
+
+// memoryStop reports whether a budget stop is on the working memory account.
+func (o *Owners) memoryStop(resource string) bool {
+	limit, ok := o.catalogLimit(resource)
+	return ok && limit.MemoryAccount == toolcontract.MemoryAccountWorking
 }
 
 // grepRecordStop is a single-input search stopped on one record's budget.
@@ -16,6 +25,7 @@ type grepRecordStop struct {
 	budget  *textsearch.BudgetError
 	path    string
 	literal bool
+	memory  bool
 }
 
 func (e *grepRecordStop) Error() string { return e.budget.Error() }
@@ -25,7 +35,7 @@ func (e *grepRecordStop) Unwrap() error { return e.budget }
 func (e *grepRecordStop) facts() map[string]any {
 	return map[string]any{
 		"grep_input_path": e.path, "grep_stop_line": e.budget.Line, "grep_record_bytes": e.budget.RecordBytes,
-		"grep_stop_resource": e.budget.Resource, "grep_stop_memory": e.budget.Resource == "evaluation_memory_bytes",
+		"grep_stop_resource": e.budget.Resource, "grep_stop_memory": e.memory,
 		"grep_pattern_literal": e.literal,
 	}
 }
@@ -36,7 +46,7 @@ func (r *grepRun) stopInput(label string, budget *textsearch.BudgetError, select
 	r.inv.warn(false, "%s: line %d exceeds the search budget (%s)", label, budget.Line, budget.Resource)
 	r.inv.status = max(r.inv.status, 2)
 	r.stops = append(r.stops, tools.GrepStoppedFile{
-		Path: label, Line: budget.Line, RecordBytes: budget.RecordBytes, Resource: budget.Resource, LinesEmitted: emitted,
+		Path: label, Line: budget.Line, RecordBytes: budget.RecordBytes, Resource: budget.Resource, Memory: r.inv.owners.memoryStop(budget.Resource), LinesEmitted: emitted,
 	})
 	r.searched++
 	if selected > 0 {

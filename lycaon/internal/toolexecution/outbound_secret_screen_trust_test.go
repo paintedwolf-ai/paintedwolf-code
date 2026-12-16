@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -243,8 +245,8 @@ func TestOutboundSecretArgvAsksBeforeRun(t *testing.T) {
 	exec, mgr, events := guardrailsExecutor(t)
 	_, err = exec.Invoke(t.Context(), "command", argvWithCredential(), tc)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != toolrejection.OutboundSecretDeniedCode {
-		t.Fatalf("declined secret send err = %v, want %s", err, toolrejection.OutboundSecretDeniedCode)
+	if !errors.As(err, &reject) || reject.Code != policycode.OutboundSecretDenied {
+		t.Fatalf("declined secret send err = %v, want %s", err, policycode.OutboundSecretDenied)
 	}
 	if strings.Join(*events, ",") != "card" {
 		t.Fatalf("secret argv events = %v, want one card and no run", *events)
@@ -263,4 +265,40 @@ func TestOutboundSecretArgvAsksBeforeRun(t *testing.T) {
 func err2s(reject *toolrejection.ToolReject) string {
 	raw, _ := json.Marshal(reject.Data)
 	return reject.Observation + string(raw)
+}
+
+func TestSecretScreenChecksEveryRecipientBeforeResolution(t *testing.T) {
+	for _, trusted := range []bool{true, false} {
+		for _, surface := range []secretmatch.ScreenSurface{"", "future_surface", " model_request", secretmatch.SurfaceModel} {
+			for _, kind := range []secretmatch.DestinationKind{"", "future_kind", secretmatch.DestinationProcess, secretmatch.DestinationService} {
+				exec, recorder := chatReleaseExecutor(gate.PostureBalanced)
+				alert := trustedModelAlert()
+				alert.Surface = surface
+				alert.DestinationTrusted = trusted
+				alert.Recipients = []secretmatch.Recipient{{
+					ID: "secondary", Label: "Service", Surface: secretmatch.SurfaceHTTPRequest, Kind: kind,
+				}}
+				valid := surface == secretmatch.SurfaceModel && kind == secretmatch.DestinationService
+				unasked, err := exec.Secrets.ResolveSecretScreenUnasked(t.Context(), alert)
+				if valid != (err == nil && unasked.Decision == secretmatch.SendUnchanged) {
+					t.Fatalf("unasked: surface=%q secondary=%q: %+v, %v", surface, kind, unasked, err)
+				}
+				got, err := exec.Secrets.AskSecretScreen(t.Context(), alert)
+				fault, faulted := secretmatch.Faulted(err)
+				if valid {
+					if trusted {
+						if err != nil || got.Decision != secretmatch.SendUnchanged || len(recorder.records) != 1 {
+							t.Fatalf("trusted handoff: %+v, %v", got, err)
+						}
+					} else if !faulted || fault.Stage != secretmatch.FaultStageCheckpointsUnwired {
+						t.Fatalf("untrusted handoff bypassed the card: %+v, %v", got, err)
+					}
+					continue
+				}
+				if !faulted || fault.Stage != secretmatch.FaultStageScreenUnwired || got.Decision == secretmatch.SendUnchanged || len(recorder.records) != 0 {
+					t.Fatalf("surface=%q secondary=%q trusted=%v: %+v, %v, records=%d", surface, kind, trusted, got, err, len(recorder.records))
+				}
+			}
+		}
+	}
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -195,7 +196,7 @@ func assertRefusedRedirectReceipts(t *testing.T, from, to, ref string) {
 	for _, line := range refusedRecordLines(t, "executions.jsonl") {
 		var execution pythonevidence.ExecutionRecord
 		testutil.FailErr(t, "decode execution receipt", json.Unmarshal(line, &execution))
-		if execution.Stop != nil && execution.Stop.Code == "HTTP_REQUEST_FAILED" && strings.Contains(execution.Stop.Reason, to) {
+		if execution.Stop != nil && execution.Stop.Code == policycode.HttpRequestFailed && strings.Contains(execution.Stop.Reason, to) {
 			if len(execution.Stop.Redirects) != 1 {
 				t.Fatal("missing durable stop redirect")
 			}
@@ -217,7 +218,7 @@ func assertRefusedRedirectReceipts(t *testing.T, from, to, ref string) {
 			continue
 		}
 		hop := record.Redirects[0]
-		if record.Method != "GET" || record.Decision != "stop" || record.StopCode != "HTTP_REQUEST_FAILED" || hop.FromURL != from || hop.ToURL != to || hop.StatusCode != http.StatusFound || hop.Admitted || !slices.Equal(hop.RedirectSecretReferences, []string{ref}) {
+		if record.Method != "GET" || record.Decision != "stop" || record.StopCode != policycode.HttpRequestFailed || hop.FromURL != from || hop.ToURL != to || hop.StatusCode != http.StatusFound || hop.Admitted || !slices.Equal(hop.RedirectSecretReferences, []string{ref}) {
 			t.Fatal("persisted redirect disagrees with the refusal, reviewed target, or reference")
 		}
 		return

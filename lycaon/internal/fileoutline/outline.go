@@ -42,14 +42,6 @@ type Result struct {
 	Definitions []repomap.DefinitionSpan `json:"-"`
 }
 
-// embeddedScriptLanguages require a regex pass for inline definitions.
-var embeddedScriptLanguages = map[string]bool{
-	"html":   true,
-	"vue":    true,
-	"svelte": true,
-	"astro":  true,
-}
-
 var markupStructureKinds = map[string]bool{
 	"section": true,
 	"tag":     true,
@@ -209,7 +201,7 @@ func fillFromTags(ctx context.Context, res *Result, text string, src []byte, out
 				Line: tag.Line,
 			})
 		}
-		if embeddedScriptLanguages[outcome.Language] && markupOnly(res.Symbols) {
+		if filekind.EmbedsScripts(outcome.Language) && markupOnly(res.Symbols) {
 			res.Symbols = mergeSymbols(res.Symbols, regexSymbols(text))
 			res.Source = "tree_sitter+regex"
 		}

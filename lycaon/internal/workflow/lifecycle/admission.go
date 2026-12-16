@@ -235,7 +235,10 @@ func (m *Admission) initializeWorkflowStart(
 		}
 	}
 	vars = runstate.ApplyMergedParams(vars, params)
-	vars = runstate.ApplyAutoApproveEffects(vars, manifest)
+	vars, err = runstate.ApplyAutoApproveEffects(vars, manifest)
+	if err != nil {
+		return nil, err
+	}
 	vars = runstate.StampDepthParamSkips(vars, manifest)
 	vars = runstate.RecordWorkflowArtifactParams(vars, manifest)
 	if manifest.Controls.ContentReview != nil {
@@ -301,7 +304,7 @@ func (m *Admission) reviewedReplacementTarget(ctx context.Context, sessionID str
 		return nil, runstate.ErrWorkflowReplacementTargetRequired
 	}
 	target, err := m.Runs.Get(ctx, runID)
-	if err != nil || target == nil || target.SessionID != sessionID || runstate.IsTerminal(target.Status) {
+	if err != nil || target == nil || target.SessionID != sessionID || target.Status.IsTerminal() {
 		return nil, fmt.Errorf("%w: reviewed replacement run %s is not active", runstate.ErrRevisionConflict, runID)
 	}
 	if target.Revision != req.ExpectedRevision {

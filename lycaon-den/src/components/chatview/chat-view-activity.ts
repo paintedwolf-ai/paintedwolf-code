@@ -20,6 +20,7 @@ import { projectIdForPath } from "../../store/app-state.ts";
 import { sessionLauncherTiles, shouldShowSessionLauncher } from "../../workflow/session-launcher-model.ts";
 import { contiguousWindowRows } from "../../chat/transcript/layout/transcript-window.ts";
 import type { ChatViewProps } from "./chat-view-props.ts";
+import { ACTIVITY_KIND, ACTIVITY_STATUS, MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 export function createChatViewActivity(props: ChatViewProps) {
   const [backgroundProcessRevision, setBackgroundProcessRevision] =
@@ -66,9 +67,9 @@ export function createChatViewActivity(props: ChatViewProps) {
         for (const activity of activities) {
           const callId = activity.tool_call_id?.trim();
           const toolName = activity.tool_name?.trim().toLowerCase();
-          if (activity.status !== "active" || !callId || !toolName) continue;
+          if (activity.status !== ACTIVITY_STATUS.ACTIVE || !callId || !toolName) continue;
           const rows = transcriptRowsForActiveCall(props.appStore.state.transcriptToolCallRows, callId, toolName);
-          if (rows.some(row => row.role === "assistant" && currentIDs.has(row.id))) continue;
+          if (rows.some(row => row.role === MESSAGE_ROLE.ASSISTANT && currentIDs.has(row.id))) continue;
           for (const row of rows) {
             if (!currentIDs.has(row.id)) older.set(row.id, row);
           }
@@ -126,7 +127,7 @@ export function createChatViewActivity(props: ChatViewProps) {
       backgroundProcessRevision();
       const activities = Object.values(sessionActivityFor(props.appStore, props.sessionId).activities ?? {});
       return (
-        activities.some((a) => a.status === "active" && a.kind === "running_tool" && a.progress !== undefined) ||
+        activities.some((a) => a.status === ACTIVITY_STATUS.ACTIVE && a.kind === ACTIVITY_KIND.RUNNING_TOOL && a.progress !== undefined) ||
         hasImmediateWaitTransition(props.sessionId, activities)
       );
     },
@@ -185,7 +186,7 @@ export function createChatViewActivity(props: ChatViewProps) {
     });
   // Seeded system messages do not hide the launcher.
   const hasStartedChat = () =>
-    props.appStore.state.messages.some((m) => m.role !== "system");
+    props.appStore.state.messages.some((m) => m.role !== MESSAGE_ROLE.SYSTEM);
   const showSessionLauncher = () =>
     shouldShowSessionLauncher({
       hasInitialPrompt: props.hasInitialPrompt,

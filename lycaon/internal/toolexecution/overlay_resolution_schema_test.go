@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -50,7 +51,7 @@ func TestOverlayResolutionSchemaRejectsUnsupportedNestedFields(t *testing.T) {
 			args := map[string]any{"overlay_id": "worker-1", "resolutions": []any{tc.resolution}}
 			_, err := executor.Invoke(t.Context(), "promote_overlay", args, tools.ToolContext{})
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != "TOOL_ARGS_INVALID" || called {
+			if reject == nil || reject.Code != policycode.ToolArgsInvalid || called {
 				t.Fatalf("invalid nested object reached wrong boundary: called=%v reject=%+v error=%v", called, reject, err)
 			}
 			issues, ok := reject.Data["schema_issues"].([]argdiag.SchemaIssue)

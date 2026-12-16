@@ -117,6 +117,33 @@ class CachePublicationTests(unittest.TestCase):
             self.publish()
         self.factory.assert_not_called()
 
+    def test_closed_construction_records_fail_before_transport(self):
+        verified_report(self.cache, self.report)
+        for record in (self.report, self.report["request"], self.report["closure"][OUTPUT], *self.report["objects"]):
+            for field in tuple(record):
+                with self.subTest(missing=field):
+                    value = record.pop(field)
+                    with self.assertRaises(ValueError):
+                        self.publish()
+                    record[field] = value
+            record["undeclared"] = True
+            with self.assertRaises(ValueError):
+                self.publish()
+            del record["undeclared"]
+        self.factory.assert_not_called()
+        verified_report(self.cache, self.report)
+
+    def test_copy_keeps_nar_identity_without_a_local_deriver(self):
+        with patch("scripts.nix_cache.publication.path_info") as info:
+            row = {"narHash": SRI, "narSize": 37, "references": []}
+            info.return_value = {OUTPUT: row}
+            verified_report(self.cache, self.report)
+            for field, changed in (("narHash", "changed"), ("narSize", 38), ("references", [OUTPUT])):
+                with self.subTest(changed=field):
+                    info.return_value = {OUTPUT: {**row, field: changed}}
+                    with self.assertRaises(ValueError):
+                        verified_report(self.cache, self.report)
+
     def test_report_cannot_relabel_the_actual_cache_nar_identity(self):
         report = copy.deepcopy(self.report)
         report["closure"][OUTPUT]["nar_hash"] = "sha256-" + base64.b64encode(b"x" * 32).decode()
@@ -226,10 +253,11 @@ class CachePublicationTests(unittest.TestCase):
 
 class CachePublicHTTPTests(unittest.TestCase):
     def test_ordinary_url_refuses_cached_misses_tampering_and_stale_metadata(self):
-        state = {"status": 404, "data": b"missing", "cache": "public, max-age=300", "age": "10", "paths": []}
+        paths: list[str] = []
+        state = {"status": 404, "data": b"missing", "cache": "public, max-age=300", "age": "10"}
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
-                state["paths"].append(self.path)
+                paths.append(self.path)
                 self.send_response(state["status"])
                 self.send_header("Cache-Control", state["cache"])
                 self.send_header("Age", state["age"])
@@ -256,7 +284,7 @@ class CachePublicHTTPTests(unittest.TestCase):
                 with self.subTest(changes=changes), self.assertRaises(ValueError):
                     transport.verify_public("object.narinfo", record)
                 state.update(original)
-            self.assertTrue(all(path == "/nix-cache/object.narinfo" for path in state["paths"]))
+            self.assertTrue(all(path == "/nix-cache/object.narinfo" for path in paths))
         finally:
             server.shutdown()
             server.server_close()

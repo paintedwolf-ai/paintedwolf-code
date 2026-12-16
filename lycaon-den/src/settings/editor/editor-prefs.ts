@@ -1,5 +1,6 @@
 import { createEditorPreference } from "./editor-preference.ts";
 import { DEN_FILES_TREE_LEVELS } from "../../../shared/app-state-types.ts";
+import { TAURI_PLATFORM, EDITOR_LINE_LAYOUT, type EditorLineLayout } from "../../../shared/shell-vocabulary.generated.ts";
 import type {
   DenEditorAgentActivityKinds,
   DenEditorIndentStyle,
@@ -98,11 +99,17 @@ export async function saveEditorTreeVisibleLevels(value: number): Promise<void> 
 }
 /** macOS text fields already follow Emacs keys; Linux and Windows keep Control for select all, copy, and paste. */
 export function defaultEditorKeymap(platform: TauriPlatform = shortcutPlatform()): DenEditorKeymap {
-  return platform === "macos" ? "emacs" : "standard";
+  return platform === TAURI_PLATFORM.MACOS ? "emacs" : "standard";
 }
+const EDITOR_KEYMAPS = {
+  standard: true,
+  emacs: true,
+  vim: true,
+} as const satisfies Record<DenEditorKeymap, true>;
+
 function chosenEditorKeymap(prefs?: DenEditorPrefs): DenEditorKeymap | undefined {
   const keymap = prefs?.keymap;
-  return keymap === "standard" || keymap === "emacs" || keymap === "vim" ? keymap : undefined;
+  return keymap !== undefined && Object.hasOwn(EDITOR_KEYMAPS, keymap) ? keymap : undefined;
 }
 // An unchosen style resolves on read, once the runtime reports its platform.
 const [chosenKeymap, setEditorKeymapPref] = createEditorPreference<DenEditorKeymap | undefined>(undefined);
@@ -172,8 +179,6 @@ export function editorWordWrapPref(): boolean {
 export function editorPrettyPref(): boolean {
   return pretty();
 }
-/** Off, Wrap or Pretty; Pretty wraps text it cannot lay out. */
-export type EditorLineLayout = "off" | "wrap" | "pretty";
 export function editorLineLayoutPref(): EditorLineLayout {
   return pretty() ? "pretty" : wordWrap() ? "wrap" : "off";
 }
@@ -358,13 +363,13 @@ export async function saveEditorRevealInTree(value: boolean): Promise<void> {
 
 /** Pretty keeps the stored Wrap choice, so turning Pretty off returns to it. */
 export async function saveEditorLineLayout(value: EditorLineLayout): Promise<void> {
-  setPretty(value === "pretty");
-  if (value === "pretty") {
+  setPretty(value === EDITOR_LINE_LAYOUT.PRETTY);
+  if (value === EDITOR_LINE_LAYOUT.PRETTY) {
     await patchEditor({ pretty: true });
     return;
   }
-  setWordWrap(value === "wrap");
-  await patchEditor({ pretty: false, wordWrap: value === "wrap" });
+  setWordWrap(value === EDITOR_LINE_LAYOUT.WRAP);
+  await patchEditor({ pretty: false, wordWrap: value === EDITOR_LINE_LAYOUT.WRAP });
 }
 export async function saveEditorLineNumbers(value: boolean): Promise<void> {
   setLineNumbers(value);

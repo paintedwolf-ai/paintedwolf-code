@@ -1,4 +1,5 @@
 import type { EditorDocumentChange } from "../../api/types.ts";
+import { SOURCE_CHANGE_ORIGIN } from "../../api/vocab.generated.ts";
 import type { FileHistoryRow } from "./file-history-model.ts";
 
 type EditGroup = { kind: "edits"; changes: [EditorDocumentChange, ...EditorDocumentChange[]]; related?: boolean };
@@ -24,7 +25,7 @@ export function documentHistoryTimeline(rows: readonly FileHistoryRow[], changes
 
   const versionsByTurn = new Map<string, string | null>();
   for (const row of rows) {
-    if (row.kind !== "version" || row.version.origin !== "agent") continue;
+    if (row.kind !== "version" || row.version.origin !== SOURCE_CHANGE_ORIGIN.AGENT) continue;
     const key = turnKey(row.version.session_id, row.version.turn);
     if (key) versionsByTurn.set(key, versionsByTurn.has(key) ? null : row.version.id);
   }

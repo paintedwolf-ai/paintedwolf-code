@@ -15,7 +15,7 @@ func publicVocabularyFixture() treeRelease {
 		packsRoot + "/painted-wolf/themes/contributions/themes/example.yaml": []byte("id: painted-wolf/themes:example\n"),
 		packsRoot + "/painted-wolf/platform/tools/schemas/extra.yaml":        []byte("schema: {}\n"),
 		themeUnitSchemaPath: []byte(`{"properties":{"id":{"type":"string"},"tokens":{"type":"object","properties":{"accent":{"type":"string"}}}}}`),
-		projectRootsPath:    []byte("package projectroot\n\nconst (\n\tVirtualScratchLabel = \"scratch\"\n\tmaxRoots = 8\n)\n"),
+		projectRootsPath:    []byte("package projectroot\n\nconst (\n\tScratchName = \"scratch\"\n\tmaxRoots = 8\n)\n\nvar virtualRootLabels = []string{ScratchName}\n"),
 	}
 }
 
@@ -72,12 +72,26 @@ func TestPublicVocabularyRefusesMissingCatalogsAndDuplicateIdentifiers(t *testin
 		packsRoot + "/painted-wolf/platform/host/anchors/catalog.yaml":       "anchors: [{id: same}, {id: same}]",
 		packsRoot + "/painted-wolf/themes/contributions/themes/example.yaml": "name: Missing ID",
 		themeUnitSchemaPath: `{"properties":{}}`,
-		projectRootsPath:    "package projectroot\n\nconst maxRoots = 8\n",
+		projectRootsPath:    "package projectroot\n\nconst maxRoots = 8\n\nvar virtualRootLabels = []string{other}\n",
 	} {
 		source := publicVocabularyFixture()
 		source[file] = []byte(raw)
 		if _, err := publicVocabularies(source); err == nil {
 			t.Errorf("invalid identities in %s passed", file)
 		}
+	}
+}
+
+func TestTreeWithoutVirtualRootDeclarationDeclaresNone(t *testing.T) {
+	source := publicVocabularyFixture()
+	source[projectRootsPath] = []byte("package projectroot\n\nconst VirtualScratchLabel = \"scratch\"\n")
+	vocabulary, err := publicVocabularies(source)
+	testutil.FailErr(t, "read public vocabulary", err)
+	if len(vocabulary["virtual_roots"]) != 0 {
+		t.Fatalf("virtual roots = %v without a declaration", vocabulary["virtual_roots"])
+	}
+	source[projectRootsPath] = []byte("package projectroot\n\nvar virtualRootLabels = []string{}\n")
+	if _, err := publicVocabularies(source); err == nil {
+		t.Fatal("empty declaration passed")
 	}
 }

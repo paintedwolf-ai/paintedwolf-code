@@ -5,6 +5,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import { resolveCheckpointWithPresence } from "../../platform/presence.ts";
 import { chatUnlocked } from "../vault/chat-vault-store.ts";
 import type { PendingCheckpoint } from "./checkpoint-model.ts";
+import { API_ERROR_CODE, APPROVAL_OPTION_DECISION, CONTENT_APPLY_DECISION } from "../../api/vocab.generated.ts";
 
 /**
  * Whether choosing optionId would send values the person stored while their
@@ -14,7 +15,7 @@ import type { PendingCheckpoint } from "./checkpoint-model.ts";
 export function optionNeedsPresence(checkpoint: PendingCheckpoint, optionId: string): boolean {
   const plan = checkpoint.tool_approval?.plan;
   if (!plan?.held_release || chatUnlocked(plan.held_release.chat_session_id)) return false;
-  return plan.options.some((option) => option.id === optionId && option.decision_action === "approve");
+  return plan.options.some((option) => option.id === optionId && option.decision_action === APPROVAL_OPTION_DECISION.APPROVE);
 }
 
 export async function resolveToolApproval(
@@ -45,7 +46,7 @@ export async function resolveToolApproval(
       await client.resolveCheckpoint(checkpoint.sessionId, checkpoint.checkpointId, body);
     } catch (error) {
       // The chat locked after this view last heard it was unlocked.
-      if (!(error instanceof LycaonApiError) || error.code !== "presence_required") throw error;
+      if (!(error instanceof LycaonApiError) || error.code !== API_ERROR_CODE.PRESENCE_REQUIRED) throw error;
       await resolveCheckpointWithPresence(checkpoint.sessionId, checkpoint.checkpointId, options.optionId);
     }
     return;
@@ -79,10 +80,10 @@ export async function resolveContentApply(
       ...(opts?.approvedHunks?.length
         ? { approved_hunks: opts.approvedHunks }
         : {}),
-      ...(opts?.guidance && decision === "reject"
+      ...(opts?.guidance && decision === CONTENT_APPLY_DECISION.REJECT
         ? { guidance: opts.guidance }
         : {}),
-      ...(opts?.secrets?.length && decision === "reject" ? { secrets: opts.secrets } : {}),
+      ...(opts?.secrets?.length && decision === CONTENT_APPLY_DECISION.REJECT ? { secrets: opts.secrets } : {}),
     },
   );
 }

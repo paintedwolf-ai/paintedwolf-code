@@ -41,17 +41,18 @@ func (p *Runtime) SelectionStatus(status *api.LocalGenerationStatus) {
 	selection, err := p.config.ModelStore.Selection()
 	if err != nil {
 		status.Detail = err.Error()
-		status.State = "unavailable"
+		status.State = api.LocalRuntimeStateUnavailable
 		return
 	}
-	status.SelectionState = selection.State
+	selectionState := api.LocalModelSelectionState(selection.State)
+	status.SelectionState = selectionState
 	status.SelectedModel = selection.Model
 	if selection.Model != "" {
 		status.Revision = selection.Revision
-		if status.State == "idle" {
+		if status.State == api.LocalRuntimeStateIdle {
 			installed := p.config.ModelStore.Status(selection.Model, selection.Device)
 			if installed.State != modelstore.StateReady {
-				status.State, status.RecoveryAction, status.Detail = "repair_required", "retry", installed.Reason
+				status.State, status.RecoveryAction, status.Detail = api.LocalRuntimeStateRepairRequired, "retry", installed.Reason
 				if p.seedModel() == selection.Model {
 					status.RecoveryAction = "repair"
 				}
@@ -61,17 +62,17 @@ func (p *Runtime) SelectionStatus(status *api.LocalGenerationStatus) {
 					var interrupted bool
 					interrupted, err = p.config.ModelStore.InterruptedMLXRuntime(artifact)
 					if interrupted {
-						status.State, status.RecoveryAction, status.Detail = "repair_required", "repair", modelstore.ErrInterruptedMLXRuntime.Error()
+						status.State, status.RecoveryAction, status.Detail = api.LocalRuntimeStateRepairRequired, "repair", modelstore.ErrInterruptedMLXRuntime.Error()
 					}
 				}
 				if err != nil {
-					status.State, status.RecoveryAction, status.Detail = "unavailable", "retry", err.Error()
+					status.State, status.RecoveryAction, status.Detail = api.LocalRuntimeStateUnavailable, "retry", err.Error()
 				}
 			}
 		}
 	}
-	if selection.State == "opted_out" && status.State != "unavailable" {
-		status.State = "opted_out"
+	if selectionState == api.LocalModelSelectionStateOptedOut && status.State != api.LocalRuntimeStateUnavailable {
+		status.State = api.LocalRuntimeStateOptedOut
 		status.RecoveryAction = "none"
 	}
 	status.SeedModel = p.seedModel()
@@ -79,7 +80,7 @@ func (p *Runtime) SelectionStatus(status *api.LocalGenerationStatus) {
 	p.transfers.Lock()
 	defer p.transfers.Unlock()
 	if job := p.transfers.active; job != nil {
-		status.State = "downloading"
+		status.State = api.LocalRuntimeStateDownloading
 		status.RecoveryAction = "none"
 		status.Detail = ""
 		status.TargetModel = job.target

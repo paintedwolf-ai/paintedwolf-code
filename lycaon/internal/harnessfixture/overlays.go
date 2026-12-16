@@ -75,6 +75,17 @@ type Evidence struct {
 	Overlays []PreparedOverlay `json:"overlays"`
 }
 
+func (o Overlay) completionStatus() (api.CompletionLegStatus, error) {
+	switch api.CompletionLegStatus(o.ResultStatus) {
+	case "", api.CompletionLegStatusComplete:
+		return api.CompletionLegStatusComplete, nil
+	case api.CompletionLegStatusPartial:
+		return api.CompletionLegStatusPartial, nil
+	case api.CompletionLegStatusBlocked:
+	}
+	return "", fmt.Errorf("prepared worker result must be complete or partial")
+}
+
 func (s Setup) Validate() error {
 	if s.Policy != "" && s.Policy != WorkerPolicyScripted {
 		return fmt.Errorf("unknown worker policy %q", s.Policy)
@@ -94,8 +105,9 @@ func (s Setup) Validate() error {
 	}
 	seen := map[string]bool{}
 	for _, overlay := range s.Overlays {
-		if overlay.ResultStatus != "" && overlay.ResultStatus != "complete" && overlay.ResultStatus != "partial" {
-			return fmt.Errorf("prepared worker result must be complete or partial")
+		status, err := overlay.completionStatus()
+		if err != nil {
+			return err
 		}
 		if (overlay.Verify == "") != (overlay.VerificationVerdict == "") || (overlay.VerificationVerdict != "" && overlay.VerificationVerdict != api.SourceVerdictPassed && overlay.VerificationVerdict != api.SourceVerdictFailed) {
 			return fmt.Errorf("prepared verification requires its command and passed or failed verdict")
@@ -104,7 +116,7 @@ func (s Setup) Validate() error {
 			return fmt.Errorf("overlay requires a unique label and file changes")
 		}
 		if overlay.Script != nil {
-			if overlay.ResultStatus != "partial" {
+			if status != api.CompletionLegStatusPartial {
 				return fmt.Errorf("a worker script continues a partial return")
 			}
 			if err := overlay.Script.Validate(); err != nil {
@@ -172,6 +184,10 @@ func Prepare(ctx context.Context, queue worker.WorkerQueue, branches *worker.Bra
 }
 
 func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, branches *worker.BranchService, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, overlay Overlay, verify VerifyWorker) (PreparedOverlay, error) {
+	status, err := overlay.completionStatus()
+	if err != nil {
+		return PreparedOverlay{}, err
+	}
 	id := uuid.NewString()
 	paths := sortedPaths(overlay.Files)
 	child, err := enqueueFixtureWorker(ctx, queue, sessions, parent, root, overlay, id, paths)
@@ -211,12 +227,8 @@ func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, branches *wor
 		return PreparedOverlay{}, err
 	}
 	branch.ClaimToken = claimed.ClaimToken
-	status := overlay.ResultStatus
-	if status == "" {
-		status = "complete"
-	}
 	completed, err := queue.Complete(ctx, branch, api.WorkerResult{
-		Status: status, Summary: overlay.Label,
+		Status: string(status), Summary: overlay.Label,
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: status, FilesModified: paths,
 			RemainingRisk: []string{"Changes have not been integrated."}},
 	})
@@ -227,7 +239,7 @@ func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, branches *wor
 		return PreparedOverlay{}, fmt.Errorf("fixture lost its worker claim")
 	}
 	settled, ok := queue.Get(id)
-	if !ok || settled.Status != api.WorkerStatusComplete || settled.MergeStatus != api.WorkerMergeStatusPending || settled.Result == nil || settled.Result.Status != status || settled.Result.CompletionReport == nil || settled.Result.CompletionReport.LegStatus != status {
+	if !ok || settled.Status != api.WorkerStatusComplete || settled.MergeStatus != api.WorkerMergeStatusPending || settled.Result == nil || settled.Result.Status != string(status) || settled.Result.CompletionReport == nil || settled.Result.CompletionReport.LegStatus != status {
 		return PreparedOverlay{}, fmt.Errorf("prepared worker did not retain its declared terminal result and pending overlay")
 	}
 
@@ -235,7 +247,7 @@ func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, branches *wor
 	if err != nil {
 		return PreparedOverlay{}, err
 	}
-	return PreparedOverlay{JobID: id, ChildSessionID: child.ID, Label: overlay.Label, BaselineSHA256: base, Verification: validation, ResultStatus: status}, nil
+	return PreparedOverlay{JobID: id, ChildSessionID: child.ID, Label: overlay.Label, BaselineSHA256: base, Verification: validation, ResultStatus: string(status)}, nil
 }
 
 // baseDigest names the base a worker was prepared over: its workspace baseline or, for a branch its

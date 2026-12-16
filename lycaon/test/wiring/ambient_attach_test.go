@@ -143,11 +143,10 @@ func TestBuildChatSessionFailsClosedWithoutAmbientAttach(t *testing.T) {
 // build-only, so other postures reach idle with no active run.
 func TestNonBuildPosturesPrepareWithoutRun(t *testing.T) {
 	fixture := newAmbientAttachFixture(t, true)
-	for _, posture := range []wire.SessionPosture{
-		wire.SessionPostureSpec,
-		wire.SessionPostureOrchestrate,
-		wire.SessionPostureVet,
-	} {
+	for _, posture := range wire.AllSessionPostureValues() {
+		if posture == wire.SessionPostureBuild {
+			continue
+		}
 		t.Run(string(posture), func(t *testing.T) {
 			sess := fixture.createSession(t, posture)
 			prepared := fixture.awaitPrepared(t, sess.ID)

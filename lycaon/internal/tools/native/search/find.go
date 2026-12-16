@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/datetext"
@@ -394,7 +395,7 @@ func (r *findRun) ownerTest(value, key string, id func(entry) uint32) (*findNode
 	}
 	return &findNode{op: "primary", test: func(r *findRun, e entry) (bool, error) {
 		if !e.stat.POSIX {
-			return false, &toolrejection.ToolReject{Code: "COMMAND_PLATFORM_UNAVAILABLE", Data: map[string]any{"command": "find " + key, "capability": "POSIX owners"}}
+			return false, &toolrejection.ToolReject{Code: policycode.CommandPlatformUnavailable, Data: map[string]any{"command": "find " + key, "capability": "POSIX owners"}}
 		}
 		return uint64(id(e)) == want, nil
 	}}, nil

@@ -33,10 +33,7 @@ func NormalizeMessageProvenance(msg Message) Message {
 			part.Origin = msg.Origin
 		}
 		if part.Authority == "" {
-			part.Authority = ContentAuthorityNone
-			if part.Origin == msg.Origin {
-				part.Authority = msg.Authority
-			}
+			part.Authority = inheritedAuthority(msg, part.Origin)
 		}
 		if part.TrustTier == "" {
 			part.TrustTier = defaultContentTrustTier(part.Origin)
@@ -56,6 +53,8 @@ func defaultContentTrustTier(origin MessageOrigin) ContentTrustTier {
 		return ContentTrustTierTrusted
 	case MessageOriginTool, MessageOriginPeerAgent, MessageOriginAttachment, MessageOriginRetrieval:
 		return ContentTrustTierUntrusted
+	case MessageOriginUnknown:
+		return ContentTrustTierUnknown
 	default:
 		return ContentTrustTierUnknown
 	}
@@ -113,16 +112,6 @@ func MessageUserInstructionContent(msg Message) string {
 	return strings.Join(content, "\n\n")
 }
 
-// ExternallyAuthored selects provenance marking independently of instruction trust.
-func ExternallyAuthored(origin MessageOrigin) bool {
-	switch origin {
-	case MessageOriginRetrieval, MessageOriginPeerAgent, MessageOriginAttachment:
-		return true
-	default:
-		return false
-	}
-}
-
 // trustRank orders tiers so a floor can be composed. Unknown sits between: not
 // established, which is neither safe nor known-hostile.
 func trustRank(tier ContentTrustTier) int {
@@ -131,8 +120,10 @@ func trustRank(tier ContentTrustTier) int {
 		return 0
 	case ContentTrustTierTrusted:
 		return 2
-	default:
+	case ContentTrustTierUnknown:
 		return 1
+	default:
+		return 0
 	}
 }
 
@@ -152,4 +143,12 @@ func FloorTrustTier(tiers ...ContentTrustTier) ContentTrustTier {
 		}
 	}
 	return floor
+}
+
+// A part cannot inherit instruction authority across an origin boundary.
+func inheritedAuthority(msg Message, origin MessageOrigin) ContentAuthority {
+	if origin != "" && origin == msg.Origin {
+		return msg.Authority
+	}
+	return ContentAuthorityNone
 }

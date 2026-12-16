@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func input(kind Kind, pack, stem, body string) Input {
@@ -85,13 +86,33 @@ func singleFault(t *testing.T, in CompileInput, wantCode string) Fault {
 	return faults[0]
 }
 
+func TestCommandAndBindingScopesFollowTheShell(t *testing.T) {
+	t.Parallel()
+	check := func(scope string, commandOK, bindingOK bool) {
+		t.Helper()
+		cmd := &Command{Title: "Explain", Scope: scope, Action: Action{Kind: api.ContributionActionEditorAction, Ref: "acme/reviewer:explain"}}
+		binding := &Keybinding{Command: "acme/reviewer:explain-selection", Scope: scope, Bindings: map[string][]string{"macos": {"Mod+Alt+E"}}}
+		if err := validateCommand(cmd, false); (err == nil) != commandOK {
+			t.Errorf("command scope %q: err = %v, want accepted = %t", scope, err, commandOK)
+		}
+		if err := validateKeybinding(binding, false); (err == nil) != bindingOK {
+			t.Errorf("binding scope %q: err = %v, want accepted = %t", scope, err, bindingOK)
+		}
+	}
+	for _, scope := range Shell().CommandScopes {
+		check(scope, true, true)
+		check(scope+" ", false, false)
+	}
+	check("", true, false)
+}
+
 func TestCompileFullReferentialGraph(t *testing.T) {
 	set := compileWith(t, CompileInput{Units: validReviewerUnits()})
 	if set.Len() != 6 {
 		t.Fatalf("Len = %d want 6", set.Len())
 	}
 	command, ok := set.Command(ID{Provider: "acme/reviewer", Name: "explain-selection"})
-	if !ok || command.Action.Kind != ActionEditorAction {
+	if !ok || command.Action.Kind != api.ContributionActionEditorAction {
 		t.Fatalf("command = %+v ok=%v", command, ok)
 	}
 	menus := set.Menus()

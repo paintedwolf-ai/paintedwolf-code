@@ -268,7 +268,7 @@ func sarifResultProperties(finding api.SecurityFinding) sarif.Properties {
 
 func sarifLevelFromFinding(level api.FindingLevel) *string {
 	switch level {
-	case api.FindingLevelCritical, api.FindingLevelHigh:
+	case api.FindingLevelCritical, api.FindingLevelHigh, api.FindingLevelUnknown:
 		v := "error"
 		return &v
 	case api.FindingLevelMedium:
@@ -277,8 +277,11 @@ func sarifLevelFromFinding(level api.FindingLevel) *string {
 	case api.FindingLevelLow:
 		v := "note"
 		return &v
-	default:
+	case api.FindingLevelInfo:
 		v := "none"
+		return &v
+	default:
+		v := "error"
 		return &v
 	}
 }

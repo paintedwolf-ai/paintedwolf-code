@@ -1,5 +1,6 @@
 import { invalidateSourceHistory, invalidateSourceQueries } from "./source-invalidation.ts";
 import type { SourceChangesEvent } from "../../api/types.ts";
+import { SOURCE_WORKSPACE_KIND } from "../../api/vocab.generated.ts";
 import { noteReviewLanding } from "../review/review-live.ts";
 import { applyBufferSourceChanged, applyBufferSourceResync } from "../documents/buffer-live.ts";
 import { markFileBriefingSourceChanged } from "../components/file-briefing-live.ts";
@@ -16,8 +17,8 @@ import { notifyWorkerSourceChanges } from "./worker-workspaces.ts";
 export function applySourceChangesEvent(event: SourceChangesEvent): void {
   const pid = event.project_id.trim();
   if (!pid) return;
-  const projectWorkspace = event.workspace_kind === "project";
-  const workerWorkspace = event.workspace_kind === "worker";
+  const projectWorkspace = event.workspace_kind === SOURCE_WORKSPACE_KIND.PROJECT;
+  const workerWorkspace = event.workspace_kind === SOURCE_WORKSPACE_KIND.WORKER;
   if (projectWorkspace) {
     applySourceTreeChanges(event);
     const scope = { projectId: pid, workspaceId: event.workspace_id };

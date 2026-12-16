@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -42,7 +43,7 @@ func TestAskFinalPlanClampsLoadedAndImpliedCalls(t *testing.T) {
 			return toolcontract.ResourcePresence{CommandJobs: true}
 		},
 	}})
-	for _, posture := range []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureBuild, api.SessionPostureOrchestrate, api.SessionPostureVet} {
+	for _, posture := range api.AllSessionPostureValues() {
 		sess := &api.Session{ID: "session", Mode: api.SessionModeAsk, Posture: posture, WorkspacePath: "/project", AgentType: "coordinator"}
 		frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{AdvanceWhenGateMet: "coordinator"}}
 		meta, plan := mustCoordinatorToolsForTurn(t, loop, sess, frame)
@@ -120,7 +121,7 @@ func TestObserveModeUpgradeCoversMidTurnBetweenTurnAndRestart(t *testing.T) {
 	restarted := &promptContext{}
 	priorAskHistory := []api.Message{{
 		Role:       api.MessageRoleTool,
-		ToolResult: &api.ToolResult{Tool: "command", Outcome: api.ToolResultOutcomeRejected, Codes: []string{tools.AskModeActiveCode}},
+		ToolResult: &api.ToolResult{Tool: "command", Outcome: api.ToolResultOutcomeRejected, Codes: []string{policycode.SessionAskModeActive.String()}},
 	}}
 	if !restarted.observeModeUpgrade(coord, "restarted-session", api.SessionModeAgent, api.SessionModeAgent, priorAskHistory) {
 		t.Fatal("restarted process with prior Ask rejection must emit upgrade notice once")

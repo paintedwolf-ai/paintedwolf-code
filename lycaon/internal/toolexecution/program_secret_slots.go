@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -27,14 +28,14 @@ func validateNativeSecretSlotsDetailed(facts toolcontract.OperationFacts, argv *
 		return nil
 	}
 	data := describeOutsideSink(facts, argv, scanned, firstPath)
-	return &toolrejection.ToolReject{Code: "SECRET_REFERENCE_OUTSIDE_SINK", Data: data}
+	return &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, Data: data}
 }
 
 func describeOutsideSink(facts toolcontract.OperationFacts, argv *commandprogram.ArgvReview, scanned map[string]any, firstPath string) map[string]any {
 	data := map[string]any{}
-	isExternal := facts.Identity == "external" ||
+	isExternal := toolcontract.IsExternalLaunchForm(facts.Identity) ||
 		facts.Contract.Owner == "processes" ||
-		(len(facts.Commands) == 1 && facts.Commands[0].Name == "external")
+		(len(facts.Commands) == 1 && facts.Commands[0].LaunchesExternalProgram())
 	if isExternal {
 		data["secret_refused_external"] = true
 	}
@@ -94,7 +95,7 @@ func classifyOutsideSinkPlace(facts toolcontract.OperationFacts, argv *commandpr
 			return "path", cleanPath
 		}
 	}
-	if facts.Identity == "external" {
+	if toolcontract.IsExternalLaunchForm(facts.Identity) {
 		if cleanPath == "" {
 			cleanPath = "command"
 		}
@@ -130,19 +131,11 @@ func isPathOption(facts toolcontract.OperationFacts, option string) bool {
 	return false
 }
 
-func isCatalogSinkRole(role string) bool {
-	switch role {
-	case "credentials", "header", "body", "part":
-		return true
-	}
-	return false
-}
-
 func isCatalogSinkOption(facts toolcontract.OperationFacts, option string) bool {
 	for _, cmd := range facts.Commands {
 		for _, form := range cmd.Forms {
 			if slices.Contains(form.Spellings, option) {
-				return isCatalogSinkRole(form.ValueRole)
+				return toolcontract.CommandValueRole(form.ValueRole).SecretSink
 			}
 		}
 	}
@@ -162,7 +155,7 @@ func nativeSecretSinkOptions(facts toolcontract.OperationFacts, argv *commandpro
 	if len(facts.Contract.SecretReferenceArgs) > 0 {
 		for _, cmd := range facts.Commands {
 			for _, form := range cmd.Forms {
-				if isCatalogSinkRole(form.ValueRole) && len(form.Spellings) > 0 {
+				if toolcontract.CommandValueRole(form.ValueRole).SecretSink && len(form.Spellings) > 0 {
 					opts = append(opts, form.Spellings[0])
 				}
 			}

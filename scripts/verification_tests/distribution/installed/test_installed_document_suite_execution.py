@@ -133,7 +133,7 @@ class TurnTests(unittest.TestCase):
         inputs = {"path": "fixture.png"}
         with patch.object(turn, "fixture_call_ids", side_effect=[{"old"},{"old"},{"old","host"}]) as ids, \
                 patch.object(turn, "invocations", return_value=[dict(row,tool_call_id="old"),row]), \
-                patch.object(turn.time, "sleep"), patch.object(turn, "_wait_session_idle", return_value=(True,"idle")):
+                patch.object(turn.time, "sleep"), patch.object(turn, "wait_session_idle", return_value=(True,"idle")):
             facts, body = turn.submit(ui, fixture, "view_image", inputs)
         self.assertEqual((facts["call_id"], body["text"]), ("host", "good"))
         self.assertEqual(fixture.calls, [{"name":"view_image","arguments":inputs}])
@@ -150,7 +150,7 @@ class TurnTests(unittest.TestCase):
         for raw in ("rejected guidance", "[]"):
             row={"tool_call_id":"one","message_id":"m","outcome":"rejected","codes":["typed"],"content":raw}
             with patch.object(turn,"fixture_call_ids",side_effect=[set(),{"one"}]), \
-                    patch.object(turn,"invocations",return_value=[row]), patch.object(turn,"_wait_session_idle",return_value=(True,"idle")):
+                    patch.object(turn,"invocations",return_value=[row]), patch.object(turn,"wait_session_idle",return_value=(True,"idle")):
                 facts, body=turn.submit(ui,SimpleNamespace(),"python",{})
             self.assertEqual(body, {})
             self.assertEqual(facts["codes"], ["typed"])

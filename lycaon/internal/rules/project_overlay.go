@@ -13,6 +13,8 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"gopkg.in/yaml.v3"
@@ -46,13 +48,16 @@ type cachedProjectRules struct {
 type ProjectRulesOverlay struct {
 	mu       sync.RWMutex
 	registry *conditions.ConditionRegistry
+	codes    registered.SessionCodes
 	cache    map[string]cachedProjectRules
 }
 
-// NewProjectRulesOverlay creates a project rule evaluator.
-func NewProjectRulesOverlay(registry *conditions.ConditionRegistry) *ProjectRulesOverlay {
+// NewProjectRulesOverlay creates a project rule evaluator. codes resolves a
+// rule's code against the catalog in effect for the evaluated session.
+func NewProjectRulesOverlay(registry *conditions.ConditionRegistry, codes registered.SessionCodes) *ProjectRulesOverlay {
 	return &ProjectRulesOverlay{
 		registry: registry,
+		codes:    codes,
 		cache:    make(map[string]cachedProjectRules),
 	}
 }
@@ -210,7 +215,13 @@ func (o *ProjectRulesOverlay) Evaluate(reg *conditions.ConditionRegistry, eval E
 		if msg == "" {
 			msg = def.Code
 		}
-		return &RuleOutcome{Allowed: false, Code: def.Code, Message: msg}, nil
+		// A code the session's catalog does not declare is raised as an
+		// approval rule deny; the message, or the code itself, keeps it.
+		code, ok := o.codes.PolicyCode(eval.Ctx, eval.SessionID, def.Code)
+		if !ok {
+			code = policycode.ApprovalRuleDenied
+		}
+		return &RuleOutcome{Allowed: false, Code: code, Message: msg}, nil
 	}
 	return &RuleOutcome{Allowed: true}, nil
 }

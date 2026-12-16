@@ -10,6 +10,7 @@ import { commandProgramActive, preferredCommandProgram, useCommandActivitySnapsh
 import { activitySpanToolParts } from "../../chat/tool/activity-span-model.ts";
 import {
   isPendingWaitPart,
+  isWaitTool,
   resolveBlockingHostPhaseLabel,
   terminalWaitDeliveryLabel,
   waitLeaseForCall,
@@ -41,7 +42,7 @@ export function CommandActivitySpan(props: CommandActivitySpanProps) {
   );
   const label = () => commandActivityHeadline(entries(), props.label);
   const waitCount = () =>
-    props.entries.filter((entry) => entry.kind === "tool" && entry.part.tool.toLowerCase() === "wait").length;
+    props.entries.filter((entry) => entry.kind === "tool" && isWaitTool(entry.part.tool)).length;
   const toolCallIds = () => {
     const ids = [...new Set(activitySpanToolParts(props.entries).map((p) => p.toolCallId).filter(Boolean))];
     return ids.length > 0 ? ids.join(" ") : undefined;

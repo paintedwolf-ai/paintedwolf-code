@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -20,7 +21,7 @@ const (
 	fixedKickChangedOverhead   = 256  // backticks, commas, " and N more"
 )
 
-func assertSummaryInvariants(t *testing.T, s workercompletion.ChangedPathSummary, inputPaths map[string]struct{}) []byte {
+func assertSummaryInvariants(t *testing.T, s api.ChangedPathSummary, inputPaths map[string]struct{}) []byte {
 	t.Helper()
 	raw, err := json.Marshal(s)
 	if err != nil {
@@ -258,13 +259,13 @@ func TestSummarizeChangedEntries_I2_ConsistentRenamingAndTies(t *testing.T) {
 		t.Fatalf("I2 totals mismatch: orig=%+v renamed=%+v", orig, renamed)
 	}
 
-	wantGroups := make([]workercompletion.ChangedPathGroup, len(orig.Groups))
+	wantGroups := make([]api.ChangedPathGroup, len(orig.Groups))
 	for i, g := range orig.Groups {
 		seg := g.Segment
 		if mapped, ok := renameSeg[seg]; ok {
 			seg = mapped
 		}
-		wantGroups[i] = workercompletion.ChangedPathGroup{
+		wantGroups[i] = api.ChangedPathGroup{
 			Segment: seg,
 			Files:   g.Files,
 			InScope: g.InScope,
@@ -414,7 +415,7 @@ func TestSummarizeChangedEntries_InScopeFirstAndSession3574(t *testing.T) {
 	if len(s.Groups) != 4 {
 		t.Fatalf("groups = %+v, want 4 groups", s.Groups)
 	}
-	wantGroups := []workercompletion.ChangedPathGroup{
+	wantGroups := []api.ChangedPathGroup{
 		{Segment: ".build", Files: 3565, InScope: 0},
 		{Segment: "Sources", Files: 6, InScope: 6},
 		{Segment: "Tests", Files: 1, InScope: 1},
@@ -462,39 +463,6 @@ func TestBoundReportFilesModified_ExactOmittedAndCeiling(t *testing.T) {
 	keptHuge, omittedHuge := workercompletion.BoundReportFilesModified([]string{huge}, 0)
 	if len(keptHuge) != 0 || omittedHuge != 1 {
 		t.Fatalf("huge path: kept=%v omitted=%d, want empty and 1", keptHuge, omittedHuge)
-	}
-}
-
-func TestSummarizePartialChangedPaths_PreservesTotalAndI3(t *testing.T) {
-	// 1 shown + 2 omitted -> Files=3, Groups=[pkg:1], GroupsOmitted=1, GroupsOmittedFiles=2.
-	s := workercompletion.SummarizePartialChangedPaths([]string{"pkg/a.go"}, 2)
-	assertSummaryInvariants(t, s, map[string]struct{}{"pkg/a.go": {}})
-	if s.Files != 3 || len(s.Groups) != 1 || s.Groups[0].Files != 1 || s.GroupsOmitted != 1 || s.GroupsOmittedFiles != 2 || s.Omitted != 2 {
-		t.Fatalf("partial(1, 2) = %+v", s)
-	}
-
-	// All paths omitted (0 shown + 5 omitted) -> non-empty, exact totals.
-	allOmitted := workercompletion.SummarizePartialChangedPaths(nil, 5)
-	if allOmitted.Empty() {
-		t.Fatal("all-omitted summary must not be empty")
-	}
-	assertSummaryInvariants(t, allOmitted, nil)
-	if allOmitted.Files != 5 || len(allOmitted.Groups) != 0 || allOmitted.GroupsOmitted != 1 || allOmitted.GroupsOmittedFiles != 5 || allOmitted.Omitted != 5 {
-		t.Fatalf("partial(0, 5) = %+v", allOmitted)
-	}
-
-	// Near-ceiling payload with large omitted count stays <= MaxChangedPathSummaryBytes.
-	nearCeiling := make([]string, 24)
-	inputSet := make(map[string]struct{}, 24)
-	for i := range nearCeiling {
-		p := fmt.Sprintf("dir/%s_%02d.go", strings.Repeat("a", 190), i)
-		nearCeiling[i] = p
-		inputSet[p] = struct{}{}
-	}
-	big := workercompletion.SummarizePartialChangedPaths(nearCeiling, 100000)
-	assertSummaryInvariants(t, big, inputSet)
-	if big.Files != 100024 {
-		t.Fatalf("Files = %d, want 100024", big.Files)
 	}
 }
 

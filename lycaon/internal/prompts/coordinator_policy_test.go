@@ -3,7 +3,6 @@ package prompts_test
 import (
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -96,7 +95,6 @@ func TestCoordinatorPolicyFactKeys(t *testing.T) {
 		"max_read_workers",
 		"max_write_workers",
 		"max_concurrent_tool_calls",
-		"worker_summary_max_chars",
 		"hunt_wave_workers",
 	} {
 		if _, ok := policy[key]; !ok {
@@ -105,8 +103,5 @@ func TestCoordinatorPolicyFactKeys(t *testing.T) {
 	}
 	if policy["max_concurrent_tool_calls"] != spawn.MaxConcurrentToolCalls {
 		t.Fatalf("max_concurrent_tool_calls mismatch")
-	}
-	if policy["worker_summary_max_chars"] != limits.DefaultWorkerSummaryMaxChars {
-		t.Fatalf("worker_summary_max_chars = %v want %d", policy["worker_summary_max_chars"], limits.DefaultWorkerSummaryMaxChars)
 	}
 }

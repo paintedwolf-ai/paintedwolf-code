@@ -1,7 +1,7 @@
-import type { ModelPolicy, ProviderMeta } from "../../api/types.ts";
+import type { ModelPolicy, ProviderMeta, ProviderModelMeta } from "../../api/types.ts";
 
 /** Host-declared vision support for the coordinator model. */
-export type CoordinatorVisionSupport = "supported" | "unsupported" | "unknown";
+export type CoordinatorVisionSupport = ProviderModelMeta["capabilities"]["vision"]["state"];
 
 /** Missing catalog entries leave vision support unknown. */
 export function coordinatorModelVisionSupport(

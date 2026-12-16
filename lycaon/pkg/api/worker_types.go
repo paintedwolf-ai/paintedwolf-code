@@ -2,20 +2,11 @@ package api
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
-
-// IsTerminal reports whether the worker task status has reached a terminal state.
-func (s WorkerStatus) IsTerminal() bool {
-	switch s {
-	case WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled:
-		return true
-	default:
-		return false
-	}
-}
 
 // ParseWorkerSummaryStatus returns the settlement status a value names, and
 // false for any value outside the WorkerSummaryStatus vocabulary.
@@ -52,31 +43,12 @@ const (
 	WorkerBlockerSandbox    WorkerBlockerClass = "sandbox"
 )
 
-// WorkerResultStatusReactable reports whether a terminal result wakes the coordinator.
+// WorkerResultStatusReactable reports whether a terminal result wakes the
+// coordinator. A result that declares no status wakes it too.
 func WorkerResultStatusReactable(status string) bool {
-	switch strings.TrimSpace(status) {
-	case "", "complete", "open", "partial", "needs_decision", "failed":
-		return true
-	default:
-		return false
-	}
+	status = strings.TrimSpace(status)
+	return status == "" || WorkerSummaryStatus(status).IsReactable()
 }
-
-// ExecutionTarget routes worker jobs to local or remote executors.
-type ExecutionTarget string
-
-const (
-	ExecutionTargetLocal  ExecutionTarget = "local"
-	ExecutionTargetRunner ExecutionTarget = "runner"
-)
-
-// TaskScopeMode selects read-only or write-overlay worker behavior.
-type TaskScopeMode string
-
-const (
-	TaskScopeModeRead  TaskScopeMode = "read"
-	TaskScopeModeWrite TaskScopeMode = "write"
-)
 
 // WorkerTaskCharter is a bounded worker assignment.
 type WorkerTaskCharter struct {
@@ -88,22 +60,42 @@ type WorkerTaskCharter struct {
 	ContextRefs   []string `json:"context_refs,omitempty"`
 }
 
+// ResolveExecutionTarget applies the documented local target only to an
+// omitted selection. An unknown target must never schedule a local job.
+func ResolveExecutionTarget(target ExecutionTarget) (ExecutionTarget, error) {
+	switch target {
+	case "", ExecutionTargetLocal:
+		return ExecutionTargetLocal, nil
+	case ExecutionTargetRunner:
+		return target, nil
+	}
+	return "", fmt.Errorf("unknown execution target %q", target)
+}
+
+func readScope() TaskScope {
+	return TaskScope{Mode: TaskScopeModeRead}
+}
+
 // TaskScopeFromArgs reads scope out of task() tool args. Absent scope is read mode.
 func TaskScopeFromArgs(args map[string]any) (TaskScope, error) {
-	if args == nil {
-		return TaskScope{Mode: TaskScopeModeRead}, nil
-	}
 	raw, ok := args["scope"]
 	if !ok || raw == nil {
-		return TaskScope{Mode: TaskScopeModeRead}, nil
+		return readScope(), nil
 	}
 	m, ok := raw.(map[string]any)
 	if !ok {
 		return TaskScope{}, fmt.Errorf("scope must be an object")
 	}
 	var scope TaskScope
-	if mode, _ := m["mode"].(string); strings.TrimSpace(mode) != "" {
+	if rawMode, present := m["mode"]; present {
+		mode, ok := rawMode.(string)
+		if !ok {
+			return TaskScope{}, fmt.Errorf("scope mode must be a string")
+		}
 		scope.Mode = TaskScopeMode(strings.TrimSpace(mode))
+		if scope.Mode != "" && !slices.Contains(allTaskScopeModeValues, scope.Mode) {
+			return TaskScope{}, fmt.Errorf("unknown task scope mode %q", scope.Mode)
+		}
 	}
 	if base, _ := m["base_overlay_id"].(string); strings.TrimSpace(base) != "" {
 		scope.BaseOverlayID = strings.TrimSpace(base)
@@ -127,9 +119,9 @@ func TaskScopeFromArgs(args map[string]any) (TaskScope, error) {
 
 // Normalized returns scope with default read mode and trimmed paths.
 func (s TaskScope) Normalized() TaskScope {
-	mode := s.Mode
-	if mode == "" {
-		mode = TaskScopeModeRead
+	result := readScope()
+	if s.Mode != "" {
+		result.Mode = s.Mode
 	}
 	paths := make([]string, 0, len(s.Paths))
 	for _, p := range s.Paths {
@@ -138,11 +130,9 @@ func (s TaskScope) Normalized() TaskScope {
 			paths = append(paths, p)
 		}
 	}
-	return TaskScope{
-		Mode:          mode,
-		Paths:         paths,
-		BaseOverlayID: strings.TrimSpace(s.BaseOverlayID),
-	}
+	result.Paths = paths
+	result.BaseOverlayID = strings.TrimSpace(s.BaseOverlayID)
+	return result
 }
 
 // IsWrite reports whether task mode uses a write overlay.
@@ -162,19 +152,6 @@ func (s TaskScope) Summary() string {
 	}
 	return mode + " · focus: " + s.Paths[0] + " (+ " + strconv.Itoa(len(s.Paths)-1) + " more)"
 }
-
-// WorkerMergeStatus tracks the observable write-overlay lifecycle.
-type WorkerMergeStatus string
-
-const (
-	WorkerMergeStatusPending  WorkerMergeStatus = "pending"
-	WorkerMergeStatusApplying WorkerMergeStatus = "applying"
-	WorkerMergeStatusMerged   WorkerMergeStatus = "merged"
-	WorkerMergeStatusRebasing WorkerMergeStatus = "rebasing"
-	WorkerMergeStatusOrphaned WorkerMergeStatus = "orphaned"
-	WorkerMergeStatusRejected WorkerMergeStatus = "rejected"
-	WorkerMergeStatusAborted  WorkerMergeStatus = "aborted"
-)
 
 // WorkerPromotePathOutcome tracks one observed path through promotion.
 type WorkerPromotePathOutcome string
@@ -420,7 +397,7 @@ func (t WorkerTask) EffectiveScope() TaskScope {
 	if t.Scope != nil {
 		return t.Scope.Normalized()
 	}
-	return TaskScope{Mode: TaskScopeModeRead}
+	return readScope()
 }
 
 // PrimaryRootPath returns the active workspace root path denormalized on the job row.
@@ -433,14 +410,9 @@ func WorkerTaskOverlayOpen(task *WorkerTask) bool {
 	if task == nil || task.Status != WorkerStatusComplete {
 		return false
 	}
-	switch task.MergeStatus {
-	case WorkerMergeStatusPending, WorkerMergeStatusApplying, WorkerMergeStatusRebasing:
-		return true
-	case WorkerMergeStatusMerged, WorkerMergeStatusRejected, WorkerMergeStatusOrphaned, WorkerMergeStatusAborted:
-		return false
-	default:
-		return false
-	}
+	// Omitted means no overlay. An unfamiliar nonempty phase is not proof
+	// of settlement, so a full host grade alone cannot approve this review.
+	return task.MergeStatus != "" && (!slices.Contains(allWorkerMergeStatusValues, task.MergeStatus) || task.MergeStatus.IsInFlight())
 }
 
 // WorkerCancelResult is the worker_cancel tool and HTTP cancel response body.
@@ -526,29 +498,32 @@ func WorkerOutputReady(task *WorkerTask) bool {
 	if task == nil || task.Status != WorkerStatusComplete || task.Result == nil {
 		return false
 	}
-	if task.Result.Status != "complete" && task.Result.Status != "open" {
+	if !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
 		return false
 	}
 	return !task.EffectiveScope().IsWrite() || task.MergeStatus == WorkerMergeStatusMerged
 }
 
 // WorkerOutputState distinguishes work in progress from outcomes requiring intervention.
-func WorkerOutputState(task *WorkerTask) string {
+func WorkerOutputState(task *WorkerTask) WorkerDependencyState {
 	if WorkerOutputReady(task) {
-		return "ready"
+		return WorkerDependencyStateReady
 	}
-	if task == nil || task.Status == WorkerStatusFailed || task.Status == WorkerStatusCanceled {
-		return "blocked"
+	if task == nil || !slices.Contains(AllWorkerStatusValues(), task.Status) {
+		return WorkerDependencyStateBlocked
+	}
+	if task.Status.IsTerminal() && task.Status != WorkerStatusComplete {
+		return WorkerDependencyStateBlocked
 	}
 	if task.Status == WorkerStatusComplete {
-		if task.Result == nil || (task.Result.Status != "complete" && task.Result.Status != "open") {
-			return "blocked"
+		if task.Result == nil || !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
+			return WorkerDependencyStateBlocked
 		}
 		if task.MergeStatus == WorkerMergeStatusRejected || task.MergeStatus == WorkerMergeStatusAborted || task.MergeStatus == WorkerMergeStatusOrphaned {
-			return "blocked"
+			return WorkerDependencyStateBlocked
 		}
 	}
-	return "waiting"
+	return WorkerDependencyStateWaiting
 }
 
 // WorkerTaskLegStatus is the host-graded leg outcome, or the lifecycle state while unfinished.
@@ -560,12 +535,60 @@ func WorkerTaskLegStatus(task WorkerTask) string {
 		return string(task.Status)
 	}
 	if task.Result == nil || task.Result.CompletionReport == nil {
-		return "unreported"
+		return WorkerLegUnreported
 	}
-	return task.Result.CompletionReport.LegStatus
+	return string(task.Result.CompletionReport.LegStatus)
+}
+
+// WorkerLegUnreported is the leg status of a completed worker that returned
+// no completion report.
+const WorkerLegUnreported = "unreported"
+
+// WorkerLegOutcomes lists every leg status WorkerTaskLegStatus gives a
+// terminal task: the declared completion leg statuses, the terminal worker
+// statuses other than complete, then unreported.
+func WorkerLegOutcomes() []string {
+	var out []string
+	for _, status := range AllCompletionLegStatusValues() {
+		out = append(out, string(status))
+	}
+	for _, status := range AllWorkerStatusValues() {
+		if status.IsTerminal() && status != WorkerStatusComplete {
+			out = append(out, string(status))
+		}
+	}
+	return append(out, WorkerLegUnreported)
 }
 
 // WorkerReviewSucceeded requires a completed review and its accepted full closeout.
 func WorkerReviewSucceeded(task WorkerTask) bool {
-	return WorkerTaskLegStatus(task) == "complete" && !WorkerTaskOverlayOpen(&task)
+	return WorkerTaskLegStatus(task) == string(CompletionLegStatusComplete) && !WorkerTaskOverlayOpen(&task)
+}
+
+// ValidateWorkerMergeStatus refuses unrecognized non-empty merge statuses
+// while preserving empty status for read-only workers.
+func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
+	if status == "" || slices.Contains(allWorkerMergeStatusValues, status) {
+		return nil
+	}
+	return fmt.Errorf("unknown worker merge status %q", status)
+}
+
+// Empty reports whether the summary carries no changed entries or manifest reference.
+func (s ChangedPathSummary) Empty() bool {
+	return s.Files == 0 && s.Deleted == 0 && s.Directories == 0 &&
+		len(s.Groups) == 0 && s.GroupsOmitted == 0 && s.GroupsOmittedFiles == 0 &&
+		len(s.Sample) == 0 && s.Omitted == 0 && s.PathsRef == ""
+}
+
+// Clone returns a deep copy of s.
+func (s ChangedPathSummary) Clone() *ChangedPathSummary {
+	cp := s
+	if len(s.Groups) > 0 {
+		cp.Groups = append([]ChangedPathGroup(nil), s.Groups...)
+	}
+	if len(s.Sample) > 0 {
+		cp.Sample = append([]string(nil), s.Sample...)
+	}
+	return &cp
 }

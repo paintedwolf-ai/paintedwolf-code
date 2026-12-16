@@ -101,7 +101,7 @@ func (m *Fanout) recordWorkerTerminalProof(ctx context.Context, active *api.Work
 			mutated = true
 			clearWorkerCycle = true
 		}
-		if workflowdef.PhaseHasGate(def, "recon_or_board_ready") && api.WorkerSummaryLegSucceeded(api.WorkerSummaryStatus(status)) {
+		if workflowdef.PhaseHasGate(def, "recon_or_board_ready") && api.WorkerSummaryStatus(status).IsSucceeded() {
 			vars = SetBoardOrientReadyVar(vars, completingJobID)
 			mutated = true
 		}

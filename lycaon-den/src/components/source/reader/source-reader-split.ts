@@ -1,3 +1,4 @@
+import { SOURCE_READER_ROW_KIND } from "../../../api/vocab.generated.ts";
 import { setEditorScrollTop } from "../editor/editor-scroll-position.ts";
 import type { ReaderEditor } from "./source-reader-editor.ts";
 
@@ -60,7 +61,7 @@ export class ReaderSplit {
         const left = new Map(this.before.alignment), right = new Map(this.after.alignment);
         const viewport = this.before.view.viewport;
         for (const entry of this.before.document.entriesBetween(viewport.from, viewport.to)) {
-          if (entry.slot.kind === "gap") continue;
+          if (entry.slot.kind === SOURCE_READER_ROW_KIND.GAP) continue;
           const peer = this.after.document.entryForSlot(entry.section, entry.slot.index);
           if (!peer) continue;
           const a = this.before.view.lineBlockAt(entry.from), b = this.after.view.lineBlockAt(peer.from);

@@ -1,10 +1,8 @@
 import type { LycaonClient } from "../../api/client.ts";
-import { LycaonApiError, isApiErrorCode } from "../../api/http.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeDocumentCommandUnsettled } from "../../api/vocab-groups.generated.ts";
 import type { EditorDocument, SaveEditorDocumentRequest, ResolveEditorDocumentRequest, RevertEditorDocumentChangeRequest, ReplaceEditorDocumentRequest, EditorDocumentCommandRequest } from "../../api/types.ts";
 import { documentOutbox, outboxDocument, type DocumentOutbox, type OutboxDocument, type ReplicaCheckpoint, type OutboxRecord } from "./document-outbox.ts";
-
-/** Failures that leave a command's outcome open, so it stays queued for replay. */
-const UNSETTLED_CODES = ["unauthorized", "rate_limited", "internal_error", "host_fault"] as const;
 
 export type CommandPayload =
   | { action: "save"; request: SaveEditorDocumentRequest }
@@ -45,7 +43,7 @@ async function sendCommand(client: LycaonClient, command: PendingDocumentCommand
 }
 
 function definitiveRejection(cause: unknown): boolean {
-  return cause instanceof LycaonApiError && !isApiErrorCode(cause, UNSETTLED_CODES);
+  return cause instanceof LycaonApiError && !isApiErrorCodeDocumentCommandUnsettled(cause.code);
 }
 
 // Retain the request until acknowledgement and local effects complete for safe replay.

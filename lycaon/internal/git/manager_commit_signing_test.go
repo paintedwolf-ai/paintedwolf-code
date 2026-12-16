@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -138,7 +139,7 @@ func TestCommitExplicitSigningRefusesRepoLocalFallbackWhenGlobalKeyAbsent(t *tes
 		t.Fatal("expected explicit error when trusted global config has no signing key")
 	}
 	var signingErr *gitexec.SigningUnsupportedError
-	if !errors.As(err, &signingErr) || signingErr.Code() != "GIT_SIGNING_UNSUPPORTED" {
+	if !errors.As(err, &signingErr) || signingErr.Code() != policycode.GitSigningUnsupported {
 		t.Fatalf("err = %T (%v), want *gitexec.SigningUnsupportedError with code GIT_SIGNING_UNSUPPORTED", err, err)
 	}
 

@@ -52,8 +52,16 @@ ORDER BY
     CASE WHEN filter.sort_key = 'location' AND filter.sort_descending = 1 THEN ledger.uri END COLLATE NOCASE DESC,
     CASE WHEN filter.sort_key = 'location' AND filter.sort_descending = 0 THEN ledger.start_line END ASC,
     CASE WHEN filter.sort_key = 'location' AND filter.sort_descending = 1 THEN ledger.start_line END DESC,
-    CASE WHEN filter.sort_key = 'state' AND filter.sort_descending = 0 THEN CASE ledger.ledger_state WHEN 'reopened' THEN 0 WHEN 'open' THEN 1 WHEN 'unverified' THEN 2 WHEN 'not_observed' THEN 3 WHEN 'ignored' THEN 4 ELSE 5 END END ASC,
-    CASE WHEN filter.sort_key = 'state' AND filter.sort_descending = 1 THEN CASE ledger.ledger_state WHEN 'reopened' THEN 0 WHEN 'open' THEN 1 WHEN 'unverified' THEN 2 WHEN 'not_observed' THEN 3 WHEN 'ignored' THEN 4 ELSE 5 END END DESC,
+    CASE WHEN filter.sort_key = 'state' AND filter.sort_descending = 0 THEN CASE ledger.ledger_state
+        -- codegen:FindingLedgerState#state_sort:start
+        WHEN 'open' THEN 1 WHEN 'reopened' THEN 0 WHEN 'fixed' THEN 5 WHEN 'not_observed' THEN 3 WHEN 'ignored' THEN 4 WHEN 'unverified' THEN 2
+        -- codegen:FindingLedgerState#state_sort:end
+    END END ASC,
+    CASE WHEN filter.sort_key = 'state' AND filter.sort_descending = 1 THEN CASE ledger.ledger_state
+        -- codegen:FindingLedgerState#state_sort:start
+        WHEN 'open' THEN 1 WHEN 'reopened' THEN 0 WHEN 'fixed' THEN 5 WHEN 'not_observed' THEN 3 WHEN 'ignored' THEN 4 WHEN 'unverified' THEN 2
+        -- codegen:FindingLedgerState#state_sort:end
+    END END DESC,
     CASE WHEN filter.sort_key = 'first_seen' AND filter.sort_descending = 0 THEN ledger.first_seen_at END ASC,
     CASE WHEN filter.sort_key = 'first_seen' AND filter.sort_descending = 1 THEN ledger.first_seen_at END DESC,
     CASE WHEN filter.sort_key = 'last_seen' AND filter.sort_descending = 0 THEN ledger.last_event_at END ASC,

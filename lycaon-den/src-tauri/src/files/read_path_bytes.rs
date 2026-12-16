@@ -18,11 +18,39 @@ use serde::Serialize;
 
 use crate::files::reveal_in_file_manager::path_under_roots;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PathValidationError {
+    Required,
+    NotAbsolute,
+    OutsideRoots,
+    SymbolicLink,
+}
+
+impl std::fmt::Display for PathValidationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Required => f.write_str("path is required"),
+            Self::NotAbsolute => f.write_str("path must be absolute"),
+            Self::OutsideRoots => f.write_str("path is outside attached project roots"),
+            Self::SymbolicLink => f.write_str("attachment paths may not traverse symbolic links"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PathBytesReason {
+    ExceedsMaxBytes,
+    OutsideRoots,
+    SymbolicLink,
+}
+
 #[tauri::command]
 pub async fn path_kind(abs_path: String, project_roots: Vec<String>) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || path_kind_at(&abs_path, &project_roots))
-        .await
-        .map_err(|e| format!("path_kind did not complete: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        path_kind_at(&abs_path, &project_roots).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("path_kind did not complete: {e}"))?
 }
 
 #[tauri::command]
@@ -32,11 +60,14 @@ pub async fn import_path_kind(abs_path: String) -> Result<String, String> {
         .map_err(|e| format!("import_path_kind did not complete: {e}"))?
 }
 
-fn path_kind_at(abs_path: &str, project_roots: &[String]) -> Result<String, String> {
+fn path_kind_at(
+    abs_path: &str,
+    project_roots: &[String],
+) -> Result<String, PathValidationError> {
     let path = require_jailed_absolute(abs_path, project_roots)?;
     #[cfg(unix)]
     if path_traverses_symbolic_link(&path, project_roots) {
-        return Err("attachment paths may not traverse symbolic links".to_string());
+        return Err(PathValidationError::SymbolicLink);
     }
     match fs::symlink_metadata(&path) {
         Ok(meta) => {
@@ -132,6 +163,8 @@ pub async fn read_path_bytes(
 pub struct PathBytesError {
     pub code: String,
     pub message: String,
+    #[serde(skip)]
+    pub(crate) reason: Option<PathBytesReason>,
 }
 
 impl PathBytesError {
@@ -139,7 +172,13 @@ impl PathBytesError {
         Self {
             code: code.to_string(),
             message: message.into(),
+            reason: None,
         }
+    }
+
+    fn with_reason(mut self, reason: PathBytesReason) -> Self {
+        self.reason = Some(reason);
+        self
     }
 }
 
@@ -162,7 +201,8 @@ fn read_path_bytes_at(
         return Err(PathBytesError::new(
             "attachment_too_large",
             format!("file exceeds max_bytes ({max_bytes})"),
-        ));
+        )
+        .with_reason(PathBytesReason::ExceedsMaxBytes));
     }
     let mut bytes = Vec::with_capacity(file_meta.len().min(max_bytes).min(1 << 20) as usize);
     file.take(max_bytes.saturating_add(1))
@@ -172,7 +212,8 @@ fn read_path_bytes_at(
         return Err(PathBytesError::new(
             "attachment_too_large",
             format!("file exceeds max_bytes ({max_bytes})"),
-        ));
+        )
+        .with_reason(PathBytesReason::ExceedsMaxBytes));
     }
     Ok(bytes)
 }
@@ -209,7 +250,8 @@ fn open_jailed_file(abs_path: &str, project_roots: &[String]) -> Result<File, Pa
                 return Err(PathBytesError::new(
                     "unsupported_attachment",
                     "path is outside attached project roots",
-                ));
+                )
+                .with_reason(PathBytesReason::OutsideRoots));
             };
             let name = CString::new(name.as_bytes()).map_err(|_| {
                 PathBytesError::new("unsupported_attachment", "path contains a null byte")
@@ -227,7 +269,8 @@ fn open_jailed_file(abs_path: &str, project_roots: &[String]) -> Result<File, Pa
                     return Err(PathBytesError::new(
                         "unsupported_attachment",
                         "attachment paths may not traverse symbolic links",
-                    ));
+                    )
+                    .with_reason(PathBytesReason::SymbolicLink));
                 }
                 return Err(PathBytesError::new("attachment_not_found", err.to_string()));
             }
@@ -238,7 +281,8 @@ fn open_jailed_file(abs_path: &str, project_roots: &[String]) -> Result<File, Pa
     Err(PathBytesError::new(
         "unsupported_attachment",
         "path is outside attached project roots",
-    ))
+    )
+    .with_reason(PathBytesReason::OutsideRoots))
 }
 
 #[cfg(windows)]
@@ -284,7 +328,8 @@ fn open_jailed_file(abs_path: &str, project_roots: &[String]) -> Result<File, Pa
         return Err(PathBytesError::new(
             "unsupported_attachment",
             "opened file is outside attached project roots",
-        ));
+        )
+        .with_reason(PathBytesReason::OutsideRoots));
     }
     Ok(file)
 }
@@ -315,17 +360,20 @@ fn require_absolute_path(abs_path: &str) -> Result<PathBuf, PathBytesError> {
     Ok(path)
 }
 
-fn require_jailed_absolute(abs_path: &str, project_roots: &[String]) -> Result<PathBuf, String> {
+fn require_jailed_absolute(
+    abs_path: &str,
+    project_roots: &[String],
+) -> Result<PathBuf, PathValidationError> {
     let trimmed = abs_path.trim();
     if trimmed.is_empty() {
-        return Err("path is required".to_string());
+        return Err(PathValidationError::Required);
     }
     let path = PathBuf::from(trimmed);
     if !path.is_absolute() {
-        return Err("path must be absolute".to_string());
+        return Err(PathValidationError::NotAbsolute);
     }
     if !path_under_roots(&path, project_roots) {
-        return Err("path is outside attached project roots".to_string());
+        return Err(PathValidationError::OutsideRoots);
     }
     Ok(path)
 }
@@ -366,7 +414,7 @@ mod tests {
         let outside = elsewhere.path().join("outside.txt");
         let _ = fs::write(&outside, b"x");
         let err = path_kind_at(&outside.to_string_lossy(), &[root]).unwrap_err();
-        assert!(err.contains("outside"));
+        assert_eq!(err, PathValidationError::OutsideRoots);
     }
 
     #[test]
@@ -381,13 +429,13 @@ mod tests {
 
         let too_big = read_path_bytes_at(&file.to_string_lossy(), &[root.clone()], 3).unwrap_err();
         assert_eq!(too_big.code, "attachment_too_large");
-        assert!(too_big.message.contains("max_bytes"));
+        assert_eq!(too_big.reason, Some(PathBytesReason::ExceedsMaxBytes));
 
         let elsewhere = TempDir::new("outside-read");
         let outside = elsewhere.path().join("outside.bin");
         fs::write(&outside, b"nope").unwrap();
         let jail_err = read_path_bytes_at(&outside.to_string_lossy(), &[root], 16).unwrap_err();
-        assert!(jail_err.message.contains("outside"));
+        assert_eq!(jail_err.reason, Some(PathBytesReason::OutsideRoots));
     }
 
     #[test]
@@ -403,7 +451,7 @@ mod tests {
 
         let err = read_path_bytes_at(&link.to_string_lossy(), &[root], 1024).unwrap_err();
         assert_eq!(err.code, "unsupported_attachment");
-        assert!(err.message.contains("symbolic"), "got {:?}", err);
+        assert_eq!(err.reason, Some(PathBytesReason::SymbolicLink));
     }
 
     #[test]
@@ -420,7 +468,7 @@ mod tests {
         let err = read_path_bytes_at(&link.join("image.bin").to_string_lossy(), &[root], 1024)
             .unwrap_err();
         assert_eq!(err.code, "unsupported_attachment");
-        assert!(err.message.contains("symbolic"), "got {:?}", err);
+        assert_eq!(err.reason, Some(PathBytesReason::SymbolicLink));
     }
 
     #[test]
@@ -435,13 +483,13 @@ mod tests {
         std::os::unix::fs::symlink(&real, &link).unwrap();
 
         let err = path_kind_at(&link.join("image.bin").to_string_lossy(), &[root]).unwrap_err();
-        assert!(err.contains("symbolic"), "got {err}");
+        assert_eq!(err, PathValidationError::SymbolicLink);
     }
 
     #[test]
     fn require_absolute() {
         let err = path_kind_at("rel/path", &["/proj".into()]).unwrap_err();
-        assert!(err.contains("absolute"));
+        assert_eq!(err, PathValidationError::NotAbsolute);
     }
 
     #[test]

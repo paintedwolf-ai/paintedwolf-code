@@ -14,6 +14,7 @@ let
       (sourcePath + "/lycaon/internal/backup/archive-limits.json")
       (sourcePath + "/lycaon/internal/editoroutbox/format.json")
       (sourcePath + "/lycaon/internal/presence/unlock-lifetime.json")
+      (lib.fileset.maybeMissing (sourcePath + "/lycaon/internal/shellcontract/contract.json"))
       (sourcePath + "/packaging/update-limits.json")
       (sourcePath + "/packaging/update-keys.json")
       (sourcePath + "/packaging/release-platforms.json")
@@ -46,7 +47,7 @@ let
     meta = {
       description = "Native desktop ELF for the Painted Wolf Code Nix application";
       license = lib.licenses.asl20;
-      platforms = [ "x86_64-linux" "aarch64-linux" ];
+      platforms = import ./supported-systems.nix;
       mainProgram = "painted-wolf-code";
     };
   };

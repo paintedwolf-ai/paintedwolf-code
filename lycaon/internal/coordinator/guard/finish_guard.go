@@ -8,8 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 )
 
-const CoordinatorTaskEnvelopeEchoCode = "COORDINATOR_TASK_ENVELOPE_ECHO"
-
 // assistantEchoesTaskEnvelope looks only at HTML nodes of the Markdown parse, so a
 // code example stays literal and prose around the envelope cannot hide it.
 func assistantEchoesTaskEnvelope(content string) bool {

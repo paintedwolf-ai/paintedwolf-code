@@ -25,8 +25,9 @@ type factDecl struct {
 	profile string // standard profile name; empty unless tier is standard
 }
 
-// factDecls is the closed fact set in documentation order.
-var factDecls = []factDecl{
+// factDecls is the closed fact set in documentation order, with standard
+// profile facts derived from oarcore.StandardProfiles().
+var factDecls = buildFactDecls([]factDecl{
 	// The counts the engine maintains per session ([OAR-FIRE-10]).
 	{"fire_count", oarcore.TypeInt, FactTierCore, ""},
 	{"breaker_count", oarcore.TypeInt, FactTierCore, ""},
@@ -212,9 +213,6 @@ var factDecls = []factDecl{
 	{"last_audit_ungrounded", oarcore.TypeBool, FactTierHost, ""},
 	{"grounding_escalated", oarcore.TypeBool, FactTierHost, ""},
 	{"command_not_argv", oarcore.TypeBool, FactTierHost, ""},
-	{"is_directory", oarcore.TypeBool, FactTierStandard, oarcopy.ProfileFilesystem},
-	{"not_found", oarcore.TypeBool, FactTierStandard, oarcopy.ProfileFilesystem},
-	{"path_outside_scope", oarcore.TypeBool, FactTierStandard, oarcopy.ProfileFilesystem},
 	{"path_denied", oarcore.TypeBool, FactTierHost, ""},
 	{"bulk_denied", oarcore.TypeBool, FactTierHost, ""},
 	{"binary_denied", oarcore.TypeBool, FactTierHost, ""},
@@ -235,21 +233,6 @@ var factDecls = []factDecl{
 	{"selector_ambiguous", oarcore.TypeBool, FactTierHost, ""},
 	{"reject_observation", oarcore.TypeString, FactTierHost, ""},
 	{"rejection_code", oarcore.TypeString, FactTierHost, ""},
-	{"prompt_injection_score", oarcore.TypeDouble, FactTierStandard, oarcopy.ProfileContentSafety},
-	{"jailbreak_score", oarcore.TypeDouble, FactTierStandard, oarcopy.ProfileContentSafety},
-	{"pii_entities", oarcore.TypeListMap, FactTierStandard, oarcopy.ProfileContentSafety},
-	{"secret_matches", oarcore.TypeListMap, FactTierStandard, oarcopy.ProfileContentSafety},
-	{"mcp_server_id", oarcore.TypeString, FactTierStandard, oarcopy.ProfileMCP},
-	{"mcp_tool_name", oarcore.TypeString, FactTierStandard, oarcopy.ProfileMCP},
-	{"mcp_qualified_tool", oarcore.TypeString, FactTierStandard, oarcopy.ProfileMCP},
-	{"mcp_server_configured", oarcore.TypeBool, FactTierStandard, oarcopy.ProfileMCP},
-	{"mcp_server_enabled", oarcore.TypeBool, FactTierStandard, oarcopy.ProfileMCP},
-	{"mcp_configured_servers", oarcore.TypeListString, FactTierStandard, oarcopy.ProfileMCP},
-	{"mcp_enabled_servers", oarcore.TypeListString, FactTierStandard, oarcopy.ProfileMCP},
-	{"mcp_call_ok", oarcore.TypeBool, FactTierStandard, oarcopy.ProfileMCP},
-	{"mcp_error_code", oarcore.TypeString, FactTierStandard, oarcopy.ProfileMCP},
-	{"mcp_schema_matched", oarcore.TypeBool, FactTierStandard, oarcopy.ProfileMCP},
-	{"mcp_result", oarcore.TypeMap, FactTierStandard, oarcopy.ProfileMCP},
 	{"credential_length", oarcore.TypeInt, FactTierHost, ""},
 	{"credential_distinct_words", oarcore.TypeInt, FactTierHost, ""},
 	{"credential_longest_run", oarcore.TypeInt, FactTierHost, ""},
@@ -268,6 +251,34 @@ var factDecls = []factDecl{
 	{"reproduced_source_path", oarcore.TypeString, FactTierHost, ""},
 	{"reproduced_source_start_line", oarcore.TypeInt, FactTierHost, ""},
 	{"reproduced_source_end_line", oarcore.TypeInt, FactTierHost, ""},
+})
+
+func buildFactDecls(base []factDecl) []factDecl {
+	profiles := oarcore.StandardProfiles()
+	profileNames := make([]string, 0, len(profiles))
+	for name := range profiles {
+		profileNames = append(profileNames, name)
+	}
+	sort.Strings(profileNames)
+	out := make([]factDecl, 0, len(base)+24)
+	out = append(out, base...)
+	for _, profileName := range profileNames {
+		def := profiles[profileName]
+		names := make([]string, 0, len(def.Facts))
+		for name := range def.Facts {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			out = append(out, factDecl{
+				name:    name,
+				typ:     def.Facts[name],
+				tier:    FactTierStandard,
+				profile: profileName,
+			})
+		}
+	}
+	return out
 }
 
 // observationFn is one parameterized observation function.

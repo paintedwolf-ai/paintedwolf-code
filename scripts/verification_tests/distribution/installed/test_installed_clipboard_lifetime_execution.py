@@ -223,7 +223,7 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
         self.assertEqual(res2["status"], "unverified")
         self.assertEqual(obs2["reason"], "xdotool-unavailable")
 
-        res3, obs3 = self._run_case("no-clipboard-manager", app=_FakeApp(), managers=["copyq"])
+        res3, obs3 = self._run_case("no-clipboard-manager", app=_FakeApp(), managers=[12345])
         self.assertEqual(res3["status"], "unverified")
         self.assertEqual(obs3["reason"], "clipboard-manager-present-in-session")
 
@@ -243,7 +243,14 @@ class ClipboardLifetimeDriverTests(unittest.TestCase):
                 (proc / str(pid) / "stat").write_text(f"{pid} ({comm}) S {ppid} 1 1 0\n")
                 (proc / str(pid) / "comm").write_text(f"{comm}\n")
             self.assertEqual(dcl._descendant_pids([100], proc_root=proc), [100, 200])
-            self.assertEqual(dcl._detect_clipboard_managers(proc_root=proc), ["copyq"])
+            x11 = mock.MagicMock()
+            with mock.patch.object(dcl.ctypes, "CDLL", return_value=x11):
+                x11.XOpenDisplay.return_value = 10
+                x11.XInternAtom.return_value = 11
+                x11.XGetSelectionOwner.return_value = 12
+                self.assertEqual(dcl._detect_clipboard_managers(":94"), [12])
+                x11.XGetSelectionOwner.assert_called_once_with(10, 11)
+                x11.XCloseDisplay.assert_called_once_with(10)
 
         # _write_clipboard must redirect stdout and stderr to DEVNULL (zero PIPE deadlock!)
         fake_proc = mock.MagicMock()

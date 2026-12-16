@@ -1,4 +1,5 @@
 description: List bundled, session-composed, and template workflow ids.
+path_arguments: []
 schema:
   type: object
   properties: {}

@@ -1,16 +1,20 @@
 /** Project typed message parts into prose and attachment chips. */
 
-import type { MessageContentPart } from "../../../api/types.ts";
+import type { AttachmentKind, MessageContentPart } from "../../../api/types.ts";
 import type { ComposerPendingKind } from "../../composer/composer-attachments.ts";
-import { formatAttachmentBytes, isAllowedImageMime } from "../../composer/composer-attachments.ts";
+import { attachmentKindGlyph, formatAttachmentBytes } from "../../composer/composer-attachments.ts";
 import { normalizeLineRange } from "../../composer/path-file-ref.ts";
+import { CONTENT_AUTHORITY, MESSAGE_ORIGIN, MESSAGE_REFERENCE_KIND } from "../../../api/vocab.generated.ts";
 
 export type TranscriptAttachmentChip = {
   id: string;
-  kind: Extract<
-    ComposerPendingKind,
-    "image" | "text" | "document" | "video" | "path-file" | "path-folder" | "external-file" | "external-folder" | "search-hit"
-  >;
+  /** `attachment` is a payload whose family the host did not record. */
+  kind:
+    | Extract<
+      ComposerPendingKind,
+      "image" | "text" | "document" | "video" | "path-file" | "path-folder" | "external-file" | "external-folder" | "search-hit"
+    >
+    | "attachment";
   /** Chip label (basename or ranged basename). */
   label: string;
   /** Optional muted detail beside the label. */
@@ -73,6 +77,18 @@ function basename(path: string): string {
   return parts[parts.length - 1] || path || "file";
 }
 
+const ATTACHMENT_CHIP_KIND = {
+  image: "image",
+  text: "text",
+  document: "document",
+  video: "video",
+} as const satisfies Record<AttachmentKind, TranscriptAttachmentChip["kind"]>;
+
+/** A payload of unrecorded family shows the plain file glyph. */
+export function transcriptChipGlyph(kind: TranscriptAttachmentChip["kind"]): string {
+  return kind === "attachment" ? attachmentKindGlyph("path-file") : attachmentKindGlyph(kind);
+}
+
 function labelForPath(path: string, startLine?: number, endLine?: number): string {
   const base = basename(path);
   const range = normalizeLineRange(startLine, endLine);
@@ -81,30 +97,19 @@ function labelForPath(path: string, startLine?: number, endLine?: number): strin
   return `${base}:${range.startLine}–${range.endLine}`;
 }
 
-function isDocumentMime(mime: string): boolean {
-  const m = mime.trim().toLowerCase();
-  return (
-    m === "application/pdf" ||
-    m.includes("officedocument") ||
-    m.includes("opendocument") ||
-    m === "application/rtf" ||
-    m === "text/rtf"
-  );
-}
-
 function retrievalKind(
   part: MessageContentPart,
 ): "path-file" | "path-folder" | "external-file" | "external-folder" | "search-hit" | null {
   switch (part.reference_kind) {
-    case "external_file":
+    case MESSAGE_REFERENCE_KIND.EXTERNAL_FILE:
       return "external-file";
-    case "external_folder":
+    case MESSAGE_REFERENCE_KIND.EXTERNAL_FOLDER:
       return "external-folder";
-    case "path_file":
+    case MESSAGE_REFERENCE_KIND.PATH_FILE:
       return "path-file";
-    case "path_folder":
+    case MESSAGE_REFERENCE_KIND.PATH_FOLDER:
       return "path-folder";
-    case "search_hit":
+    case MESSAGE_REFERENCE_KIND.SEARCH_HIT:
       return "search-hit";
     default:
       return null;
@@ -113,7 +118,7 @@ function retrievalKind(
 
 function chipFromPart(part: MessageContentPart, index: number): TranscriptAttachmentChip | null {
   const origin = part.origin;
-  if (origin === "attachment") {
+  if (origin === MESSAGE_ORIGIN.ATTACHMENT) {
     const source = part.source?.trim();
     const mime = part.media_type?.trim();
     const blobId = part.blob_id?.trim();
@@ -128,7 +133,8 @@ function chipFromPart(part: MessageContentPart, index: number): TranscriptAttach
     ) {
       return null;
     }
-    const kind = isAllowedImageMime(mime) ? "image" : mime.toLowerCase().startsWith("video/") ? "video" : isDocumentMime(mime) ? "document" : "text";
+    const recorded = part.attachment_kind;
+    const kind = recorded !== undefined && Object.hasOwn(ATTACHMENT_CHIP_KIND, recorded) ? ATTACHMENT_CHIP_KIND[recorded] : "attachment";
     return {
       id: `part-${index}`,
       kind,
@@ -140,7 +146,7 @@ function chipFromPart(part: MessageContentPart, index: number): TranscriptAttach
       artifactId: part.artifact_id,
     };
   }
-  if (origin === "retrieval") {
+  if (origin === MESSAGE_ORIGIN.RETRIEVAL) {
     const kind = retrievalKind(part);
     if (!kind) return null;
     const mime = part.media_type?.trim();
@@ -203,7 +209,7 @@ export function projectUserMessageParts(
   const proseParts: string[] = [];
   const chips: TranscriptAttachmentChip[] = [];
   parts.forEach((part, index) => {
-    if (part.origin === "user" && part.authority === "user") {
+    if (part.origin === MESSAGE_ORIGIN.USER && part.authority === CONTENT_AUTHORITY.USER) {
       const text = part.content;
       if (text.trim()) proseParts.push(text);
       return;

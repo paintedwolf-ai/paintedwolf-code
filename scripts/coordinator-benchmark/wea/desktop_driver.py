@@ -22,6 +22,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from wea.native_den_linux import parse_png_info, run_linux_native_den, run_linux_tauri_native
 from wea.native_den_macos import run_macos_tauri_native
+from wea.observers import blocked_native_den
 from wea.provenance import REPO_ROOT, collect_provenance
 
 
@@ -64,14 +65,10 @@ def run_macos_wkwebview_native(
     )
 
     if not prov["product_source"].get("verified"):
-        return _write_wkwebview_receipt(out, {
-            "schema": "wea-native-den-macos-wkwebview-v1",
-            "tier": "native-den-wkwebview",
-            "status": "blocked",
-            "blocked_reason": "unverified_product_engine_provenance",
-            "provenance": prov,
-            "passed": False,
-        })
+        return _write_wkwebview_receipt(out, blocked_native_den(
+            "wea-native-den-macos-wkwebview-v1", "native-den-wkwebview",
+            "unverified_product_engine_provenance", prov,
+        ))
 
     if webkit_harness_bin:
         cmd = [str(pathlib.Path(webkit_harness_bin).resolve()), "wea-native-probe", url, str(screenshot_path)]
@@ -93,14 +90,10 @@ def run_macos_wkwebview_native(
     try:
         proc = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True, check=False, timeout=240)
     except subprocess.TimeoutExpired:
-        receipt = {
-            "schema": "wea-native-den-macos-wkwebview-v1",
-            "tier": "native-den-wkwebview",
-            "status": "blocked",
-            "blocked_reason": "webkit_harness_timeout",
-            "provenance": prov,
-            "passed": False,
-        }
+        receipt = blocked_native_den(
+            "wea-native-den-macos-wkwebview-v1", "native-den-wkwebview",
+            "webkit_harness_timeout", prov,
+        )
         return _write_wkwebview_receipt(out, receipt)
 
     raw_json_line = ""
@@ -115,15 +108,11 @@ def run_macos_wkwebview_native(
     except json.JSONDecodeError:
         probe_receipt = None
     if not isinstance(probe_receipt, dict):
-        receipt = {
-            "schema": "wea-native-den-macos-wkwebview-v1",
-            "tier": "native-den-wkwebview",
-            "status": "blocked",
-            "blocked_reason": f"webkit_harness_no_json_receipt (rc={proc.returncode})",
-            "stderr_tail": proc.stderr[-1000:],
-            "provenance": prov,
-            "passed": False,
-        }
+        receipt = blocked_native_den(
+            "wea-native-den-macos-wkwebview-v1", "native-den-wkwebview",
+            f"webkit_harness_no_json_receipt (rc={proc.returncode})", prov,
+            stderr_tail=proc.stderr[-1000:],
+        )
         return _write_wkwebview_receipt(out, receipt)
 
     png_info = parse_png_info(screenshot_path)

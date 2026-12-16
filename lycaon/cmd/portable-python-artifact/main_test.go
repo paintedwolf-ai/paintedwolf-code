@@ -63,6 +63,7 @@ func TestPortablePythonArtifactCLIRoundTrip(t *testing.T) {
 	desc.SchemaVersion = pythonruntime.EngineReleaseDescriptorSchemaVersion
 	desc.EngineTag = "pw-cpython-wasi-engine-v0.1.0"
 	desc.SourceCommit = commit
+	const reviewedLicense = "PSF-2.0 AND Apache-2.0"
 	desc.ABIVersion = pythonruntime.ExpectedNativeEngineABIVersion
 	desc.ABIHeaderSHA256 = pythonruntime.ExpectedNativeEngineABIHeaderSHA256
 	desc.CPython.Version = "3.12.0"
@@ -110,8 +111,15 @@ func TestPortablePythonArtifactCLIRoundTrip(t *testing.T) {
 		"-descriptor", descPath,
 		"-tag", desc.EngineTag,
 		"-expected-commit", commit,
+		"-license", reviewedLicense,
 	}); err != nil {
 		t.Fatalf("select failed: %v", err)
+	}
+
+	selected, err := pythonruntime.LoadBundledEngineManifestFile(manifestPath)
+	testutil.FailErr(t, "reload selected release", err)
+	if selected.Engine.License != reviewedLicense || selected.Selection == nil || !selected.Selection.LicenseFromSelector || selected.Selection.DescriptorSHA256 != sumHex(raw) {
+		t.Fatalf("release license or descriptor provenance lost: %+v", selected)
 	}
 
 	for _, target := range []string{"aarch64-apple-darwin", "x86_64-unknown-linux-gnu"} {

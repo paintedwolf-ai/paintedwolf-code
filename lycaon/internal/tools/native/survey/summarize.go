@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/decide"
@@ -166,13 +167,6 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 
 	// Material is required; task only ranks it.
 	content, pathArg, pattern, cursor, paths := in.Content, in.Path, in.Pattern, in.Cursor, in.Paths
-	// Promote an unambiguous comma-separated path list.
-	if pathArg != "" && len(paths) == 0 {
-		if split := splitCommaSeparatedPaths(pathArg); len(split) > 1 {
-			paths = split
-			pathArg = ""
-		}
-	}
 	if pathArg != "" && len(paths) > 0 {
 		paths = append([]string{pathArg}, paths...)
 		pathArg = ""
@@ -189,13 +183,13 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 
 	if pattern != "" && pathArg == "" && len(paths) == 0 {
 		return SummarizeResponse{}, nil, &toolrejection.ToolReject{
-			Code: "SUMMARIZE_PATTERN_NEEDS_PATH",
+			Code: policycode.SummarizePatternNeedsPath,
 			Data: map[string]any{},
 		}
 	}
 	if content == "" && !hasRepo {
 		return SummarizeResponse{}, nil, &toolrejection.ToolReject{
-			Code: "SUMMARIZE_NO_INPUT",
+			Code: policycode.SummarizeNoInput,
 			Data: map[string]any{
 				"need_one_of": []string{"path", "paths", "content"},
 				"hint":        `call summarize with a path, e.g. {"path":"README.md"} — task is optional`,
@@ -205,7 +199,7 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 	if content != "" {
 		n := len(content)
 		if n > t.Caps.Gather.InlineMaxBytes {
-			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: "SUMMARIZE_CONTENT_TOO_LARGE", Data: map[string]any{"bytes": n, "cap": t.Caps.Gather.InlineMaxBytes}}
+			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: policycode.SummarizeContentTooLarge, Data: map[string]any{"bytes": n, "cap": t.Caps.Gather.InlineMaxBytes}}
 		}
 		// Preserve short unstructured content verbatim.
 		if n < t.Caps.Gather.InlineMinBytes && !hasRepo {
@@ -259,10 +253,10 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 	}
 	if err != nil {
 		if errors.Is(err, summarize.ErrNoMaterial) {
-			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: "SUMMARIZE_NO_MATERIAL", Data: gatherer.sources.noMaterialData(req)}
+			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: policycode.SummarizeNoMaterial, Data: gatherer.sources.noMaterialData(req)}
 		}
 		if errors.Is(err, summarize.ErrInvalidCursor) || errors.Is(err, sourcecatalog.ErrTreeCursor) {
-			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: "SUMMARIZE_CURSOR_STALE", Data: map[string]any{"cursor": cursor}}
+			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: policycode.SummarizeCursorStale, Data: map[string]any{"cursor": cursor}}
 		}
 		return SummarizeResponse{}, nil, err
 	}
@@ -381,7 +375,7 @@ func buildSummarizeResponse(res summarize.Result) SummarizeResponse {
 
 func coverageWire(coverage summarize.Coverage) api.SummarizeCoverage {
 	return api.SummarizeCoverage{
-		CatalogState: coverage.CatalogState, CatalogRefreshing: coverage.CatalogRefreshing,
+		CatalogState: string(coverage.CatalogState), CatalogRefreshing: coverage.CatalogRefreshing,
 		Complete: coverage.Complete, CatalogRevision: coverage.CatalogRevision,
 		FilesTotal: coverage.FilesTotal, FilesRepresented: coverage.FilesRepresented,
 		DefinitionsTotal: coverage.DefinitionsTotal, AnchorsReturned: coverage.AnchorsReturned,
@@ -549,34 +543,4 @@ func trimNonEmpty(in []string) []string {
 		}
 	}
 	return out
-}
-
-// splitCommaSeparatedPaths recognizes path-like comma-separated segments.
-func splitCommaSeparatedPaths(pathArg string) []string {
-	if !strings.Contains(pathArg, ",") {
-		return nil
-	}
-	raw := strings.Split(pathArg, ",")
-	out := make([]string, 0, len(raw))
-	for _, p := range raw {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			return nil
-		}
-		if !pathLikeToken(p) {
-			return nil
-		}
-		out = append(out, p)
-	}
-	if len(out) < 2 {
-		return nil
-	}
-	return out
-}
-
-func pathLikeToken(p string) bool {
-	if strings.Contains(p, "/") || strings.Contains(p, `\`) {
-		return true
-	}
-	return strings.Contains(p, ".")
 }

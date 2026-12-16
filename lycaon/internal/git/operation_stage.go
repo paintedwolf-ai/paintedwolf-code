@@ -128,9 +128,9 @@ func (p *operationPlan) writeBlob(ctx context.Context, dir string, content []byt
 }
 
 // MergeFile merges theirs into ours against base with Git's merge-file and
-// returns the merged bytes and the number of conflicts it marked. labels
-// name ours, base and theirs in the conflict markers.
-func MergeFile(ctx context.Context, ours, base, theirs []byte, labels [3]string) ([]byte, int, error) {
+// returns the merged bytes and the number of conflicts it marked. The
+// input roles name both the private files and the conflict markers.
+func MergeFile(ctx context.Context, ours, base, theirs []byte) ([]byte, int, error) {
 	dir, err := gitexec.MakeScratch(ctx, "git-merge-file-*")
 	if err != nil {
 		return nil, 0, err
@@ -143,7 +143,7 @@ func MergeFile(ctx context.Context, ours, base, theirs []byte, labels [3]string)
 		}
 	}
 	var merged bytes.Buffer
-	args := []string{"merge-file", "-p", "-L", labels[0], "-L", labels[1], "-L", labels[2], "--", names[0], names[1], names[2]}
+	args := []string{"merge-file", "-p", "-L", names[0], "-L", names[1], "-L", names[2], "--", names[0], names[1], names[2]}
 	out, code, err := gitexec.RunTo(ctx, dir, args, hermeticOpts(0), &merged)
 	if err != nil {
 		return nil, 0, err

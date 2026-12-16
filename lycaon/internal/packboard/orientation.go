@@ -174,22 +174,26 @@ func FormatWorkLine(tasks []api.WorkerTask, now time.Time) string {
 	return line
 }
 
-// FormatBranchMergeLine counts write results by merge status for board
-// orientation; the worker roster names them.
-func FormatBranchMergeLine(tasks []api.WorkerTask) string {
-	counts := map[api.WorkerMergeStatus]int{}
-	for _, t := range tasks {
-		if strings.TrimSpace(t.WorkspaceRoot) == "" && t.MergeStatus == "" {
-			continue
-		}
-		status := t.MergeStatus
+// CountOverlayMerges folds a live merge claim into the pending count on both board surfaces.
+func CountOverlayMerges(tasks []api.WorkerTask) map[api.WorkerMergeStatus]int {
+	counts := make(map[api.WorkerMergeStatus]int)
+	for _, task := range tasks {
+		status := task.MergeStatus
 		if status == api.WorkerMergeStatusApplying {
 			status = api.WorkerMergeStatusPending
 		}
-		counts[status]++
+		if status != "" {
+			counts[status]++
+		}
 	}
+	return counts
+}
+
+// FormatBranchMergeLine counts write results by merge status for board orientation.
+func FormatBranchMergeLine(tasks []api.WorkerTask) string {
+	counts := CountOverlayMerges(tasks)
 	var parts []string
-	for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing, api.WorkerMergeStatusMerged, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRejected} {
+	for _, status := range api.WorkerMergeStatusByBoardOrder() {
 		if n := counts[status]; n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n, status))
 		}

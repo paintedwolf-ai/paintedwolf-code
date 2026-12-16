@@ -8,16 +8,19 @@ import (
 
 // WorkflowSnapshot contains policy facts from one active workflow revision.
 type WorkflowSnapshot struct {
-	Phase            string
-	AllowedAgents    []string
-	ManifestRules    []string
-	ReviewLoopActive bool
-	RunID            string
-	WorkflowID       string
-	RunStatus        api.WorkflowRunStatus
-	BlueprintPath    string
-	PlanContent      string
-	Vars             map[string]any
+	Phase string
+	// PhaseHumanApproval reports that Phase declares human_approval in the
+	// run's pinned manifest.
+	PhaseHumanApproval bool
+	AllowedAgents      []string
+	ManifestRules      []string
+	ReviewLoopActive   bool
+	RunID              string
+	WorkflowID         string
+	RunStatus          api.WorkflowRunStatus
+	BlueprintPath      string
+	PlanContent        string
+	Vars               map[string]any
 }
 
 // WorkflowSource distinguishes an absent run from unavailable workflow state.

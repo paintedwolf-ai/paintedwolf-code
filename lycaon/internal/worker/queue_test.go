@@ -27,6 +27,7 @@ func TestGetLatestByChildSessionIDReturnsNewestRun(t *testing.T) {
 		{ID: "job-old", ChildSessionID: "child-1", CreatedAt: created},
 		{ID: "job-new", ChildSessionID: "child-1", CreatedAt: created.Add(time.Second)},
 	} {
+		task.AgentType = "implementer"
 		task.ParentSessionID = "parent"
 		task.ProjectID = testdbseed.DefaultProjectID
 		task.Prompt = "fixture"
@@ -47,7 +48,7 @@ func TestConcurrentWorkerCap(t *testing.T) {
 	ctx := context.Background()
 
 	for i := 0; i < 10; i++ {
-		_, _ = q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		_, _ = q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 			Prompt:          "fixture",
 			Brief:           "fixture",
 			ParentSessionID: "s",
@@ -84,7 +85,7 @@ func TestRunnerTargetNotClaimedLocally(t *testing.T) {
 	q := newTestQueue(t, 10, testdbseed.DefaultProjectID, "s")
 	ctx := context.Background()
 
-	_, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+	_, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "s",

@@ -3,6 +3,7 @@ import json
 import math
 import re
 from focused_outcomes import read_json
+from grading_identity import GRADE_BY_PASS
 from portable_command.contracts import DIRECTORY, digest
 
 SHA256 = re.compile(r'[0-9a-f]{64}')
@@ -109,9 +110,9 @@ def summarize_slots(plan, attempts):
     for episode in plan['episodes']:
         record = seen.get(episode['slot'])
         state = 'pending' if record is None else record.get('outcome')
-        if state not in {'pending', 'passed', 'failed', 'infrastructure', 'interrupted', 'unqualified'}:
+        if state not in {'pending', *GRADE_BY_PASS.values(), 'infrastructure', 'interrupted', 'unqualified'}:
             raise ValueError('unknown attempt outcome')
-        if state in {'passed', 'failed'}:
+        if state in GRADE_BY_PASS.values():
             try:
                 require_measurement(record, plan, episode)
             except ValueError:
@@ -123,7 +124,7 @@ def summarize_slots(plan, attempts):
     cost_within_authorization = known_cost <= plan['maximum_cost_usd']
     return {'planned': len(trials), 'trials': trials, 'known_cost_usd': known_cost,
             'cost_within_authorization': cost_within_authorization,
-            'qualified': all(t['outcome'] in {'passed', 'failed'} for t in trials),
+            'qualified': all(t['outcome'] in GRADE_BY_PASS.values() for t in trials),
             'accepted': cost_within_authorization and all(t['outcome'] == 'passed' for t in trials)}
 
 

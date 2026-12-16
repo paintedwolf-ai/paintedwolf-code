@@ -35,7 +35,7 @@ Evaluation is deterministic over an admitted rule set and a frozen fact snapshot
 
 Identity is the document's `namespace` and `id`, independent of file and package names, and the `id` is the stable `Code:`. The documents loaded together form one rule set: duplicate identities across packs are load errors, even when `own` or `disabled` would hide one. Configuration cannot disable or downgrade a rule whose `mandatory` is true. Codes are agent-public; a meaning is never reused, and deprecation names its successor.
 
-The world is closed. Unknown fields, facts, values, effects or parameters fail validation, and a rule names every non-core fact it reads in `requires_facts`, so a fact this host does not provide fails the load by name. Host metadata the standard leaves to implementations (provenance channel, rejection category, copy scenarios, audience, deprecation) rides in `x-paintedwolf-` fields, which other engines ignore and which never affect a decision.
+The world is closed. Unknown fields, facts, values, effects or parameters fail validation, and a rule names every non-core fact it reads in `requires_facts`, so a fact this host does not provide fails the load by name. Host metadata the standard leaves to implementations (provenance channel, rejection category, copy scenarios, audience, review identity, deprecation) rides in `x-paintedwolf-` fields, which other engines ignore and which never affect a decision.
 
 Copy members (`what`, `cause`, `why`, `fix`, `instead`, `message`) bind facts through the standard's copy grammar. A `kind: hint` document carries static copy for a code the host raises itself and is never evaluated; a deprecated code stays a hint after its rule stops deciding, so its meaning stays known.
 
@@ -47,11 +47,26 @@ Some units in pack `policy/` directories are not OAR documents: flat copy units 
 
 An anchor names a host lifecycle observation: tool pre-invoke and post-invoke, a rejected tool, coordinator turn closeout, a withheld mid-turn note, worker finalization (on the complete parent envelope, before the worker result is projected), content input and output. Anchors are the one timing source for both guards and informational prompt injection. Host code emits one anchor with typed facts, and bindings select templates for informational effects, so a check and its explanation cannot drift onto different moments. The standard fixes eight core anchors; the profile map binds each to a catalog anchor, and rules written against core anchors are the portable subset.
 
+Copy members (`what`, `cause`, `why`, `fix`, `instead`, `message`) are top-level fields that bind facts through the Appendix B grammar: `{{ fact }}` and `{% if [not] fact %}…{% else %}…{% endif %}`. Host metadata such as the provenance channel and category lives in `x-paintedwolf-` fields and never decides whether a rule fires. The host reads a few of those fields to treat the code's later handling alike, as the table below says.
+
 A selector has one clause, `tools`. Everything else a rule scopes on is a fact its condition tests, such as `paintedwolf.session_role == "worker"` or `paintedwolf.operation == "find"` for the native operation beneath `command`. A rule may subscribe only to anchors whose fact environment satisfies its condition, and the validator catches impossible references before a pack takes effect.
 
 ## Facts and conditions
 
 The fact environment is closed and declared before any rule compiles, in three tiers: core facts present at every anchor (tool identity, arguments, engine counts), the standard profiles' facts, and host facts. Host facts are published as `paintedwolf.<name>`; the prefix keeps a portable rule from binding this engine's vocabulary.
+
+| Field | Meaning |
+|---|---|
+| `x-paintedwolf-emit` | Provenance channel (`guard:…`, `rule:…`, `banner`) |
+| `x-paintedwolf-category` | Rejection category, part of the code's agent-public meaning. Required; loading refuses a category the policy vocabulary does not declare |
+| `x-paintedwolf-scenarios` | Copy renders that authoring checks |
+| `x-paintedwolf-evidence` / `x-paintedwolf-context-schema` | Evidence notes and the template keys a copy-only unit requires |
+| `x-paintedwolf-audience` | Tool profiles that may receive the rule |
+| `x-paintedwolf-status` / `x-paintedwolf-successor` | Deprecation and the code or boundary that replaces it |
+| `x-paintedwolf-prerequisite-tool` | The tool whose completed call clears the refusal, so the refused call can be retried. Loading refuses a tool with no live contract |
+| `x-paintedwolf-families` | Closed host families the code joins, such as `invalid_arguments` or `citation_repair`. Host code that treats several codes alike reads the family, never a list of codes. Loading refuses an unknown family |
+
+The policy vocabulary (`policy-vocabulary.yaml` in the platform pack's host folder) declares every category, `severity` value and emit channel (the part of `x-paintedwolf-emit` before the first colon), each with the `ui_visibility` a tool result carrying the code takes in Den. A result is `benign` when any of the three declares `benign`, and `normal` otherwise. Loading refuses an undeclared value.
 
 Facts are observations, not verdicts. Good facts: the tool name and admitted arguments, whether the executor applied confinement, the active phase and open gates, evidence receipt counts, worker state from the ledger, a structured MCP error code. Bad facts: "the user probably wants deployment" inferred from chat, "the change is safe" because no keyword matched, "the destination was observed" when it was only declared. Facts use neutral polarity (`verification_receipt_count == 0`, not `agent_failed_to_verify`), so the rule owns the interpretation and a new policy needs no new host boolean. A contract test keeps verdict-shaped facts out of the catalogue.
 

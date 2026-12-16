@@ -1,6 +1,7 @@
 package format
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -86,28 +87,45 @@ var textFamilyExtMIME = map[string]string{
 	".htm":      "text/html",
 }
 
+// workspaceImages is ordered for the format choices shown on a refused preview.
+var workspaceImages = []struct {
+	mime       string
+	extensions []string
+}{
+	{"image/png", []string{".png"}},
+	{"image/jpeg", []string{".jpg", ".jpeg"}},
+	{"image/webp", []string{".webp"}},
+	{"image/gif", []string{".gif"}},
+	{"image/svg+xml", []string{".svg"}},
+}
+
 // WorkspaceImageMIME reports path-format support for the screened workspace viewer.
 // It does not admit bytes or expand the stricter prompt-image intake policy.
 func WorkspaceImageMIME(extension string) (string, bool) {
-	mime, ok := workspaceImageMIME[strings.ToLower(extension)]
-	return mime, ok
+	extension = strings.ToLower(extension)
+	for _, image := range workspaceImages {
+		if slices.Contains(image.extensions, extension) {
+			return image.mime, true
+		}
+	}
+	return "", false
+}
+
+// WorkspaceImageFormats returns the supported preview formats in display order.
+func WorkspaceImageFormats() []string {
+	out := make([]string, 0, len(workspaceImages))
+	for _, image := range workspaceImages {
+		out = append(out, image.mime)
+	}
+	return out
 }
 
 // WorkspaceImageExtensions returns a fresh list of the viewer's supported suffixes.
 func WorkspaceImageExtensions() []string {
-	out := make([]string, 0, len(workspaceImageMIME))
-	for ext := range workspaceImageMIME {
-		out = append(out, ext)
+	var out []string
+	for _, image := range workspaceImages {
+		out = append(out, image.extensions...)
 	}
 	sort.Strings(out)
 	return out
-}
-
-var workspaceImageMIME = map[string]string{
-	".svg":  "image/svg+xml",
-	".png":  "image/png",
-	".jpg":  "image/jpeg",
-	".jpeg": "image/jpeg",
-	".webp": "image/webp",
-	".gif":  "image/gif",
 }
