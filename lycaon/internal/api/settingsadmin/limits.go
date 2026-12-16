@@ -7,16 +7,25 @@ import (
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func defaultDerivedSessionLimits() llm.SessionLimitFields {
-	sizingWindow := llm.SizingWindowForBudget(modelinfo.DefaultFallbackTrueWindow, 0, 0)
-	derived := llm.ScaleLimitsFromTrueWindow(sizingWindow)
-	derived.MaxCoordinatorLoopCycles = llm.ScaleLimitsFromTrueWindow(modelinfo.DefaultFallbackTrueWindow).MaxCoordinatorLoopCycles
-	return derived
+// writeEffectiveLimits answers with stored preferences under the scope's derived
+// ceilings. projectDir is the primary overlay root, the settings roots a session
+// on that root resolves; global scope has none.
+func (s *Handler) writeEffectiveLimits(w http.ResponseWriter, scope llm.SettingsScope, projectDir string) {
+	var roots []string
+	if scope == llm.SettingsScopeProject {
+		roots = []string{projectDir}
+	}
+	_, derived := s.Sessions.Limits.ResolveRoots(roots)
+	httpio.WriteJSON(w, http.StatusOK, settings.LimitsToDTO(
+		wire.SettingsScope(string(scope)),
+		settings.ApplyDerivedSessionLimits(s.Service.Limits.Get(scope, projectDir), derived),
+		s.Service.Limits.MergedFrom(scope, projectDir),
+		s.Service.Limits.ProjectRejected(projectDir),
+	))
 }
 
 func (s *Handler) HandleGetLimits(w http.ResponseWriter, r *http.Request) {
@@ -26,15 +35,7 @@ func (s *Handler) HandleGetLimits(w http.ResponseWriter, r *http.Request) {
 		requestscope.ScopeError(s.responses, w, r, err)
 		return
 	}
-	lim := s.Service.Limits.Get(scope, projectDir)
-	// Apply derived effective ceilings without mutating stored preferences.
-	lim = settings.ApplyDerivedSessionLimits(lim, defaultDerivedSessionLimits())
-	httpio.WriteJSON(w, http.StatusOK, settings.LimitsToDTO(
-		wire.SettingsScope(string(scope)),
-		lim,
-		s.Service.Limits.MergedFrom(scope, projectDir),
-		s.Service.Limits.ProjectRejected(projectDir),
-	))
+	s.writeEffectiveLimits(w, scope, projectDir)
 }
 
 func (s *Handler) HandleUpdateLimits(w http.ResponseWriter, r *http.Request) {
@@ -80,11 +81,5 @@ func (s *Handler) HandleUpdateLimits(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaLimits, string(scope), projectDir, "updated")
-	effective := settings.ApplyDerivedSessionLimits(s.Service.Limits.Get(scope, projectDir), defaultDerivedSessionLimits())
-	httpio.WriteJSON(w, http.StatusOK, settings.LimitsToDTO(
-		wire.SettingsScope(string(scope)),
-		effective,
-		s.Service.Limits.MergedFrom(scope, projectDir),
-		s.Service.Limits.ProjectRejected(projectDir),
-	))
+	s.writeEffectiveLimits(w, scope, projectDir)
 }

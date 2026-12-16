@@ -2,6 +2,7 @@ package security
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -186,15 +187,31 @@ func testSettingsLimits(t *testing.T, base string) {
 	if empty.MaxIterations != getLimits.MaxIterations {
 		t.Fatalf("empty patch changed limit: %+v", empty)
 	}
+	// Responses carry effective values: zero selects the derived cycle budget.
+	derivedCycles := limits.MaxCoordinatorLoopCycles
+	pinned := SettingsPatchJSON[wire.SettingsLimitsResponse](t, base, "/v1/settings/limits", `{"max_coordinator_loop_cycles":7}`, http.StatusOK)
+	if pinned.MaxCoordinatorLoopCycles != 7 || pinned.MaxIterations != getLimits.MaxIterations {
+		t.Fatalf("positive loop cycles did not apply or changed an unrelated limit: %+v", pinned)
+	}
+	if got := settingsGetJSON[wire.SettingsLimitsResponse](t, base, "/v1/settings/limits"); got.MaxCoordinatorLoopCycles != 7 {
+		t.Fatalf("GET after positive loop cycles = %+v", got)
+	}
 	zero := SettingsPatchJSON[wire.SettingsLimitsResponse](t, base, "/v1/settings/limits", `{"max_coordinator_loop_cycles":0}`, http.StatusOK)
-	if zero.MaxCoordinatorLoopCycles != 0 || zero.MaxIterations != getLimits.MaxIterations {
-		t.Fatalf("explicit zero did not preserve unrelated limit: %+v", zero)
+	if zero.MaxCoordinatorLoopCycles != derivedCycles || zero.MaxIterations != getLimits.MaxIterations {
+		t.Fatalf("explicit zero did not restore derived cycles %d or changed an unrelated limit: %+v", derivedCycles, zero)
+	}
+	if got := settingsGetJSON[wire.SettingsLimitsResponse](t, base, "/v1/settings/limits"); got.MaxCoordinatorLoopCycles != zero.MaxCoordinatorLoopCycles || got.MaxIterations != zero.MaxIterations {
+		t.Fatalf("GET after explicit zero differs from PATCH: get=%+v patch=%+v", got, zero)
 	}
 	reset := SettingsPatchJSON[wire.SettingsLimitsResponse](t, base, "/v1/settings/limits", `{"max_iterations":null}`, http.StatusOK)
-	if reset.MaxIterations != limits.MaxIterations || reset.MaxCoordinatorLoopCycles != 0 {
-		t.Fatalf("null reset did not restore default and preserve explicit zero: %+v", reset)
+	if reset.MaxIterations != limits.MaxIterations || reset.MaxCoordinatorLoopCycles != derivedCycles {
+		t.Fatalf("null reset did not restore default and keep derived cycles: %+v", reset)
 	}
-
+	capped := SettingsPatchJSON[wire.SettingsLimitsResponse](t, base, "/v1/settings/limits",
+		fmt.Sprintf(`{"max_tool_result_bytes":%d}`, limits.MaxToolResultBytes+1), http.StatusOK)
+	if capped.MaxToolResultBytes != limits.MaxToolResultBytes {
+		t.Fatalf("override above the derived ceiling %d was exposed: %+v", limits.MaxToolResultBytes, capped)
+	}
 }
 
 func findProvider(list []wire.ProviderMeta, id string) *wire.ProviderMeta {
