@@ -276,7 +276,7 @@ func runProductionWorkerScanScript(t *testing.T, pack *profileOverridePack, buil
 	_, err = wiring.WiringWorkerExecutor(h).Execute(ctx, *claimed, worker.RunContextForTask(*claimed, dir))
 	testutil.FailErr(t, "worker Execute", err)
 
-	reloaded, ok := h.Workers.Queue.Get(jobID)
+	reloaded, ok := h.Workers.Tasks.Get(jobID)
 	if !ok || reloaded == nil || reloaded.ID != jobID || strings.TrimSpace(reloaded.ChildSessionID) == "" {
 		t.Fatalf("reload worker task %s: ok=%v task=%+v", jobID, ok, reloaded)
 	}
