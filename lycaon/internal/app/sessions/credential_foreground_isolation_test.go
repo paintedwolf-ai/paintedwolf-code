@@ -1178,7 +1178,19 @@ func TestCredentialJoinedProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 
 	var lastCumulative int64
 	for step := 0; step < 6; step++ {
-		cumulative := testutil.Receive(t, fmt.Sprintf("real production work unit batch %d", step+1), scan.work)
+		var cumulative int64
+		select {
+		case cumulative = <-scan.work:
+		case err := <-turnDone:
+			for _, rec := range scan.logs.records(t) {
+				if rec["msg"] == "host phase" {
+					t.Log(rec)
+				}
+			}
+			t.Fatalf("turn ended before real work unit batch %d: %v (provider writes %d)", step+1, err, coordCount.Load())
+		case <-t.Context().Done():
+			t.Fatalf("test ended before real work unit batch %d", step+1)
+		}
 		if cumulative <= lastCumulative {
 			t.Fatalf("work unit at step %d did not advance: %d (prev=%d)", step+1, cumulative, lastCumulative)
 		}
