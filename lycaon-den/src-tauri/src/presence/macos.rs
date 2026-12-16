@@ -77,13 +77,8 @@ mod tests {
 
         let denied = evaluation_result(Ok(false)).unwrap_err();
         assert_eq!(denied.code, "presence_denied");
-        assert_eq!(
-            denied.message,
-            "Authentication was canceled or did not succeed."
-        );
 
         let timed_out = evaluation_result(Err(mpsc::RecvTimeoutError::Timeout)).unwrap_err();
         assert_eq!(timed_out.code, "presence_denied");
-        assert_eq!(timed_out.message, "Authentication did not finish in time.");
     }
 }

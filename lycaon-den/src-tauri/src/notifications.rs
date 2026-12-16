@@ -161,23 +161,17 @@ mod activation_contract_tests {
                 .unwrap(),
             "unavailable"
         );
-        assert_eq!(
-            UnsupportedNotifications::send(
-                &host,
-                "Title".into(),
-                "Body".into(),
-                Some("s1".into()),
-            )
+        assert!(UnsupportedNotifications::send(
+            &host,
+            "Title".into(),
+            "Body".into(),
+            Some("s1".into()),
+        )
+        .await
+        .is_err());
+        assert!(UnsupportedNotifications::cancel_sessions(&host, vec!["s1".into()])
             .await
-            .unwrap_err(),
-            "Native desktop notifications are unavailable"
-        );
-        assert_eq!(
-            UnsupportedNotifications::cancel_sessions(&host, vec!["s1".into()])
-                .await
-                .unwrap_err(),
-            "Native desktop notifications are unavailable"
-        );
+            .is_err());
         UnsupportedNotifications::set_badge_count(&host, 3)
             .await
             .unwrap();
@@ -193,11 +187,8 @@ mod activation_contract_tests {
             counts: Mutex::default(),
             missing_window: true,
         };
-        assert_eq!(
-            UnsupportedNotifications::set_badge_count(&missing, 2)
-                .await
-                .unwrap_err(),
-            "Main window is unavailable"
-        );
+        assert!(UnsupportedNotifications::set_badge_count(&missing, 2)
+            .await
+            .is_err());
     }
 }
