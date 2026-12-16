@@ -211,17 +211,12 @@ func (d *debouncer) NotifyWorktree(ctx context.Context, dir string, paths []stri
 	d.NotifyWorktreeChanges(ctx, dir, changes, source)
 }
 
-// deliverAfterRetirement publishes a change posted after the watcher lifetime
-// retired at once, since no burst can be scheduled. The first one is reported.
-func deliverAfterRetirement(ctx context.Context, projectDir string, changes []WorktreeChange, source Source, report bool) <-chan struct{} {
-	if report {
-		slog.WarnContext(ctx, "worktree change posted after watcher retirement",
-			"root", projectDir, "reason", "watcher_lifetime_retired")
-	}
-	Notify(ctx, Event{ProjectDir: projectDir, Kind: WorktreeChanged, Changes: changes, Source: source})
-	delivered := make(chan struct{})
-	close(delivered)
-	return delivered
+// refuseAfterRetirement reports the first change posted after the watcher
+// lifetime retired. Retirement seals admission: a producer still posting is
+// released after its dependency, which the resource order should prevent.
+func refuseAfterRetirement(ctx context.Context, projectDir string) {
+	slog.WarnContext(ctx, "worktree change refused after watcher retirement",
+		"root", projectDir, "reason", "watcher_lifetime_retired")
 }
 
 // NotifyWorktreeChanges schedules a coalesced WorktreeChanged with structured path facts.
@@ -247,7 +242,10 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 		report := !d.retiredWriteReported
 		d.retiredWriteReported = true
 		d.mu.Unlock()
-		return deliverAfterRetirement(ctx, projectDir, normalized, source, report)
+		if report {
+			refuseAfterRetirement(ctx, projectDir)
+		}
+		return nil
 	}
 	defer d.mu.Unlock()
 	ent := d.pending[key]

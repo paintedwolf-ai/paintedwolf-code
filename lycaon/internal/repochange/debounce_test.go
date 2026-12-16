@@ -159,32 +159,3 @@ func holdWatcherLifetime(t *testing.T) {
 	release := AcquireWatcherLifetime()
 	t.Cleanup(func() { testutil.FailErr(t, "release watcher lifetime", release(context.Background())) })
 }
-
-// A change posted after the last lifetime retired reaches observers once, at
-// once, instead of entering the retired debouncer.
-func TestChangeAfterWatcherRetirementIsDelivered(t *testing.T) {
-	release := AcquireWatcherLifetime()
-	testutil.FailErr(t, "retire watcher lifetime", release(t.Context()))
-	dir := t.TempDir()
-	wantDir := canonicalDir(dir)
-	var mu sync.Mutex
-	var paths [][]string
-	t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-		if ev.ProjectDir != wantDir || ev.Kind != WorktreeChanged {
-			return
-		}
-		mu.Lock()
-		paths = append(paths, ev.Paths)
-		mu.Unlock()
-	}))
-	for range 2 {
-		delivered := processWatchers().debounce.NotifyWorktreeChanges(t.Context(), dir,
-			[]WorktreeChange{{Path: "late.go", Kind: WorktreeChangeContent}}, SourceMutation)
-		testutil.AwaitClosed(t, "the retired debouncer reports delivery", delivered)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(paths) != 2 || len(paths[0]) != 1 || paths[0][0] != "late.go" || len(paths[1]) != 1 || paths[1][0] != "late.go" {
-		t.Fatalf("changes after retirement delivered %v, want late.go once per post", paths)
-	}
-}
