@@ -79,17 +79,8 @@ func WithLiveListenGrant(fn LiveListenGrantFunc) OpenOption {
 	}
 }
 
-// OpenHandler builds the terminal_open handler using the configured host boundary when provided.
-func OpenHandler(bg *bgprocess.Registry, boundaries ...*sandbox.Boundary) tools.ToolHandler {
-	var opts []OpenOption
-	if len(boundaries) > 0 && boundaries[0] != nil {
-		opts = append(opts, WithBoundary(boundaries[0]))
-	}
-	return OpenHandlerWithOptions(bg, opts...)
-}
-
-// OpenHandlerWithOptions builds the terminal_open handler with explicit host options.
-func OpenHandlerWithOptions(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
+// OpenHandler builds the terminal_open handler with its host options.
+func OpenHandler(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
 	var cfg openConfig
 	for _, opt := range opts {
 		if opt != nil {

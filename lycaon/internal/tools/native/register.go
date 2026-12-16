@@ -155,25 +155,16 @@ func RegisterPageSessionTools(reg *tools.DefaultRegistry, pool *browser.Pool, pa
 	return reg.Register(page.CloseToolName, page.CloseHandler(pages, live))
 }
 
-// RegisterTerminalSessionTools registers terminal_open/send/read/snapshot/close.
-func RegisterTerminalSessionTools(reg *tools.DefaultRegistry, bg *bgprocess.Registry, boundaries ...*sandbox.Boundary) error {
-	var opts []terminal.OpenOption
-	if len(boundaries) > 0 && boundaries[0] != nil {
-		opts = append(opts, terminal.WithBoundary(boundaries[0]))
-	}
-	return RegisterTerminalSessionToolsWithOptions(reg, bg, opts...)
-}
-
-// RegisterTerminalSessionToolsWithOptions registers terminal_open/send/read/snapshot/close
-// with explicit terminal_open host options such as boundary and live listener authority.
-func RegisterTerminalSessionToolsWithOptions(reg *tools.DefaultRegistry, bg *bgprocess.Registry, opts ...terminal.OpenOption) error {
+// RegisterTerminalSessionTools registers terminal_open/send/read/snapshot/close
+// with terminal_open host options such as boundary and live listener authority.
+func RegisterTerminalSessionTools(reg *tools.DefaultRegistry, bg *bgprocess.Registry, opts ...terminal.OpenOption) error {
 	if reg == nil {
 		return fmt.Errorf("registry required")
 	}
 	if bg == nil {
 		return fmt.Errorf("background registry required")
 	}
-	if err := reg.Register(terminal.OpenToolName, terminal.OpenHandlerWithOptions(bg, opts...)); err != nil {
+	if err := reg.Register(terminal.OpenToolName, terminal.OpenHandler(bg, opts...)); err != nil {
 		return err
 	}
 	if err := reg.Register(terminal.SendToolName, terminal.SendHandler(bg)); err != nil {

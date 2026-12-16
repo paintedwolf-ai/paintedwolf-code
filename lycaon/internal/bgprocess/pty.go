@@ -221,39 +221,7 @@ func (r *Terminal) startPTY(
 	r.jobs.workDirs[handle] = projectDir
 	r.jobs.mu.Unlock()
 
-	if nativeStarter != nil {
-		if check := req.Launch.CurrentAuthority; check != nil {
-			if err := check(ctx); err != nil {
-				cancel()
-				return "", r.jobs.failStart(proc, err)
-			}
-		}
-		if req.BeforeStart != nil {
-			if _, err := req.BeforeStart(ctx); err != nil {
-				cancel()
-				return "", r.jobs.failStart(proc, err)
-			}
-		}
-	} else if _, err := prepareJobStart(ctx, runCtx, req); err != nil {
-		cancel()
-		return "", r.jobs.failStart(proc, err)
-	}
-	stage := req.Stages[0]
-	var session lycexec.PTY
-	if nativeStarter != nil {
-		session, err = nativeStarter(runCtx, size)
-	} else {
-		session, err = lycexec.StartPTY(runCtx, stage.Name, stage.Args, lycexec.PTYOpts{
-			Dir:            projectDir,
-			NoTimeout:      true,
-			InlineEnv:      lycexec.MergeInlineEnv(req.InlineEnv, stage.Env),
-			PathExtra:      req.PathExtra,
-			ServiceEnv:     req.ServiceEnv,
-			Launch:         req.Launch,
-			WinSize:        size,
-			MaxOutputBytes: r.ringBufferBytes,
-		})
-	}
+	session, err := r.launchPTY(ctx, runCtx, req, size, projectDir, nativeStarter)
 	if err != nil {
 		cancel()
 		return "", r.jobs.failStart(proc, err)
@@ -284,6 +252,44 @@ func (r *Terminal) startPTY(
 	go r.pumpPTY(detached, proc)
 	go r.waitPTY(detached, proc)
 	return handle, nil
+}
+
+// launchPTY admits the start and opens the terminal: in process for a native
+// starter, otherwise as the request's single subprocess stage.
+func (r *Terminal) launchPTY(
+	ctx, runCtx context.Context,
+	req hostcmd.Request,
+	size lycexec.WinSize,
+	projectDir string,
+	nativeStarter func(ctx context.Context, size lycexec.WinSize) (lycexec.PTY, error),
+) (lycexec.PTY, error) {
+	if nativeStarter != nil {
+		if check := req.Launch.CurrentAuthority; check != nil {
+			if err := check(ctx); err != nil {
+				return nil, err
+			}
+		}
+		if req.BeforeStart != nil {
+			if _, err := req.BeforeStart(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return nativeStarter(runCtx, size)
+	}
+	if _, err := prepareJobStart(ctx, runCtx, req); err != nil {
+		return nil, err
+	}
+	stage := req.Stages[0]
+	return lycexec.StartPTY(runCtx, stage.Name, stage.Args, lycexec.PTYOpts{
+		Dir:            projectDir,
+		NoTimeout:      true,
+		InlineEnv:      lycexec.MergeInlineEnv(req.InlineEnv, stage.Env),
+		PathExtra:      req.PathExtra,
+		ServiceEnv:     req.ServiceEnv,
+		Launch:         req.Launch,
+		WinSize:        size,
+		MaxOutputBytes: r.ringBufferBytes,
+	})
 }
 
 // ResizePTY resizes a live terminal and its VT screen emulator.

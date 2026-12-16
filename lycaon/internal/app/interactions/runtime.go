@@ -22,10 +22,10 @@ type ResourceLifetime interface {
 	Track(string, int, func(context.Context) error)
 }
 type Runtime struct {
-	Processes *bgprocess.Registry
-	Calls     *heldcall.Registry
-	Pages     *pagesession.Registry
-	Preview   *preview.Controller
+	Processes  *bgprocess.Registry
+	Calls      *heldcall.Registry
+	Pages      *pagesession.Registry
+	Preview    *preview.Controller
 	publisher  *events.Publisher
 	resources  ResourceLifetime
 	liveListen terminal.LiveListenGrantFunc
@@ -83,7 +83,7 @@ func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, boundary *sandbox.Bo
 	if err := heldtools.Register(reg, r.Calls); err != nil {
 		return fmt.Errorf("held call tools: %w", err)
 	}
-	if err := native.RegisterTerminalSessionToolsWithOptions(reg, r.Processes, terminal.WithBoundary(boundary), terminal.WithLiveListenGrant(r.liveListen)); err != nil {
+	if err := native.RegisterTerminalSessionTools(reg, r.Processes, terminal.WithBoundary(boundary), terminal.WithLiveListenGrant(r.liveListen)); err != nil {
 		return fmt.Errorf("terminal session tools: %w", err)
 	}
 	if pool == nil {

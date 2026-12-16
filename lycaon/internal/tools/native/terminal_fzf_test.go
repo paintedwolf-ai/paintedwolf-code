@@ -219,7 +219,7 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
 	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register terminal tools", native.RegisterTerminalSessionTools(reg, bg, boundary))
+	testutil.FailErr(t, "register terminal tools", native.RegisterTerminalSessionTools(reg, bg, terminal.WithBoundary(boundary)))
 
 	dir := t.TempDir()
 	testutil.FailErr(t, "write crossbar.go", os.WriteFile(filepath.Join(dir, "crossbar.go"), []byte("package main\n"), 0o600))
@@ -648,7 +648,7 @@ func TestTerminalOpenNativeFzfLiveRevocationAndChildReceipts(t *testing.T) {
 		return confine.LocalNetworkGrant{Listen: true}
 	}
 
-	testutil.FailErr(t, "register terminal tools with live listen", native.RegisterTerminalSessionToolsWithOptions(
+	testutil.FailErr(t, "register terminal tools with live listen", native.RegisterTerminalSessionTools(
 		reg, bg, terminal.WithBoundary(boundary), terminal.WithLiveListenGrant(liveListen),
 	))
 
@@ -729,7 +729,7 @@ func TestTerminalOpenNativeFzfBoundedCursorAwareReceiptsAndRedaction(t *testing.
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
 		{ID: "coordinator", Tools: map[string]bool{"read": true, "write": true, "command": true, "terminal_open": true}},
 	})
-	testutil.FailErr(t, "register terminal tools", native.RegisterTerminalSessionTools(reg, bg, boundary))
+	testutil.FailErr(t, "register terminal tools", native.RegisterTerminalSessionTools(reg, bg, terminal.WithBoundary(boundary)))
 
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess-bounds", ProjectID: "proj-bounds", Agent: "coordinator"},
