@@ -139,3 +139,43 @@ func TestWatchContinuityChangesOnlyOnTruncationRecovery(t *testing.T) {
 		t.Fatal("stable recovery replaced coverage")
 	}
 }
+
+func TestTryCoverageObservesTruncationReplacementAndContention(t *testing.T) {
+	root := t.TempDir()
+	r := newWatcherRegistry()
+	l := &streamLifetimes{current: r}
+	first := &worktreeWatcher{root: root, opened: Epoch{BootID: "test", Value: 1}}
+	r.byDir[root] = first
+	for _, lock := range []interface {
+		Lock()
+		Unlock()
+	}{l, &r.mu, &first.mu} {
+		lock.Lock()
+		c, ok := l.tryCoverage(root)
+		lock.Unlock()
+		if ok || c.Complete {
+			t.Fatalf("busy watch returned %+v, %v", c, ok)
+		}
+	}
+	if c, ok := l.tryCoverage(root); !ok || !c.Complete || c.Opened != first.opened {
+		t.Fatalf("watch failed to recover after release: %+v", c)
+	}
+	first.truncated++
+	if c, ok := l.tryCoverage(root); !ok || c.Complete || c.Truncated != 1 || c.Opened != first.opened {
+		t.Fatalf("unchanged epoch masked watch loss: %+v", c)
+	}
+	delete(r.byDir, root)
+	r.replacing[root] = &replacementFence{}
+	if _, ok := l.tryCoverage(root); ok {
+		t.Fatal("a pending replacement appeared unwatched")
+	}
+	delete(r.replacing, root)
+	r.byDir[root] = &worktreeWatcher{root: root, opened: Epoch{BootID: "test", Value: 2}}
+	if c, ok := l.tryCoverage(root); !ok || !c.Complete || c.Opened == first.opened {
+		t.Fatalf("replacement absent: %+v", c)
+	}
+	l.retired = true
+	if c, ok := l.tryCoverage(root); !ok || c.Watching || c.Complete || c.Root != root {
+		t.Fatalf("retired registry must report the root known and unwatched: %+v, %v", c, ok)
+	}
+}
