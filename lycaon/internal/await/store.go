@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrGenerationMismatch reports that the parent session's durable worker
@@ -28,6 +29,10 @@ var ErrProgressVersionMismatch = errors.New("session progress document version c
 type ParentGenerationGuard struct {
 	ParentSessionID string
 	Expected        int64
+}
+
+func sqlPlaceholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
 }
 
 // IdleSettlementGuard constrains ordinary idle-sleep installation inside a
@@ -122,26 +127,36 @@ type Lease struct {
 
 type Store struct{ DB db.Handle }
 
-// ParentSessionsWithWorkerState returns distinct parent session IDs that have
-// durable outstanding worker candidates (active jobs, undelivered outcomes,
-// unaccounted results including pre-migration sessions without generation rows,
-// pending decisions, or unresolved overlays), skipping settled history.
+// ParentSessionsWithWorkerState returns the distinct parent sessions that boot
+// recovery must read: those with an unsettled job, an undelivered settled
+// outcome, an unaccounted result, a pending decision or an unresolved overlay.
+// These are the categories a parent reading counts as outstanding, and the job
+// status sets come from api.WorkerStatus, so a new status lands in one of them.
 func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, error) {
 	if s == nil || s.DB == nil {
 		return nil, nil
 	}
+	var unsettled, settled []any
+	for _, status := range api.AllWorkerStatusValues() {
+		if status.IsTerminal() {
+			settled = append(settled, string(status))
+		} else {
+			unsettled = append(unsettled, string(status))
+		}
+	}
+	args := append(append(append([]any{}, unsettled...), settled...), string(api.WorkerStatusComplete), string(api.WorkerMergeStatusPending))
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT DISTINCT parent_session_id FROM (
 			SELECT wj.parent_session_id
 			FROM worker_jobs wj
 			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wj.status IN ('pending', 'running', 'waiting', 'held')
+			  AND wj.status IN (`+sqlPlaceholders(len(unsettled))+`)
 			UNION
 			SELECT wj.parent_session_id
 			FROM worker_jobs wj
 			LEFT JOIN worker_outcome_deliveries wod ON wod.worker_job_id = wj.id
 			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wj.status IN ('complete', 'failed', 'canceled', 'held')
+			  AND wj.status IN (`+sqlPlaceholders(len(settled))+`)
 			  AND wod.worker_job_id IS NULL
 			UNION
 			SELECT wj.parent_session_id
@@ -159,10 +174,10 @@ func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, er
 			SELECT wj.parent_session_id
 			FROM worker_jobs wj
 			WHERE COALESCE(wj.parent_session_id, '') != ''
-			  AND wj.status = 'complete'
-			  AND wj.merge_status = 'pending'
+			  AND wj.status = ?
+			  AND wj.merge_status = ?
 		)
-		ORDER BY 1`)
+		ORDER BY 1`, args...)
 	if err != nil {
 		return nil, err
 	}
