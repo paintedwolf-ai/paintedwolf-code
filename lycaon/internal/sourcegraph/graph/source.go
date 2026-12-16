@@ -35,11 +35,12 @@ type Source struct {
 	loaded                      bool
 	closed                      bool
 	live                        *analysis
+	liveMark                    int
 	comparison                  rows
 	base                        View
 }
 
-var _ relation.Source = (*Source)(nil)
+var _ relation.LimitedSource = (*Source)(nil)
 
 // NewSourceWithBudget charges parser scratch and invocation facts to the
 // supplied budget. Only resident syntax uses the shared cache's budget.
@@ -220,6 +221,61 @@ func (s *Source) Load(ctx context.Context, tables []string) (relation.Snapshot, 
 		return relation.Snapshot{}, err
 	}
 	return s.snapshot(rows, inventory || body, history), nil
+}
+
+// Trim drops the analysis retained for later statements. Only plain
+// analysis may hold charges after liveMark; other retained state keeps it.
+func (s *Source) Trim() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.live == nil || s.calls != nil || s.compact != nil || s.comparison != nil || len(s.paths) != 0 {
+		return false
+	}
+	s.live = nil
+	s.rollback(s.liveMark)
+	return true
+}
+
+func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ctx, err := s.acquisition(ctx)
+	if err != nil {
+		return relation.Snapshot{}, err
+	}
+	for _, r := range tables {
+		if !slices.Contains([]string{"snapshot", "capabilities", "files", "coverage", "diagnostics"}, r) && !slices.Contains(semantic, r) {
+			return relation.Snapshot{}, ErrLimit
+		}
+	}
+	if err := s.list(ctx); err != nil {
+		return relation.Snapshot{}, err
+	}
+	want := closure(tables)
+	rows := make(rows)
+	rows.add("snapshot", int64(relation.SchemaVersion), s.id.SnapshotID, s.id.Label)
+	if slices.Contains(tables, "capabilities") {
+		capabilities(rows)
+	}
+	a := newAnalysis(rows, want)
+	a.files(s.inventory, s.partial)
+	for _, rel := range semantic {
+		if want[rel] {
+			rows[rel] = nil
+		}
+	}
+	for _, f := range s.inventory {
+		reason := "resource_limit"
+		if _, ok := providers[f.Lang]; !ok {
+			reason = "missing_grammar"
+		}
+		a.omit(f, reason)
+	}
+	a.finish()
+	if err := s.valid(ctx); err != nil {
+		return relation.Snapshot{}, err
+	}
+	return s.snapshot(rows, true, false), nil
 }
 
 func (s *Source) list(ctx context.Context) error {
