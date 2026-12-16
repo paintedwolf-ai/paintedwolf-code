@@ -808,12 +808,8 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		if err != nil || !res.Saved {
 			t.Fatalf("ApplyAgentEdit mixed: err=%v res=%+v", err, res)
 		}
-		replaced := string(h.readDisk("mixed.txt"))
-		if !strings.HasPrefix(replaced, "line1_crlf\r\n") {
-			t.Fatalf("outside CRLF line terminator altered: %q", replaced)
-		}
-		if !strings.HasSuffix(replaced, "line3_lf\n") {
-			t.Fatalf("outside LF line terminator altered: %q", replaced)
+		if got := string(h.readDisk("mixed.txt")); got != want {
+			t.Fatalf("mixed EOL bytes: got=%q want=%q", got, want)
 		}
 	})
 
