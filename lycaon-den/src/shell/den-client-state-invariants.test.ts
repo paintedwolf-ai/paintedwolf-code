@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { INVARIANT_CATALOG } from "./den-client-state-invariants.ts";
 import { assertInvariant } from "./invariants/common.ts";

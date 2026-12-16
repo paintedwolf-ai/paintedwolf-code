@@ -1,9 +1,9 @@
+import { assertFilesChat01 } from "./files-workspace-invariant.tsx";
 import * as ts from "typescript";
 import { readSourceText } from "../../test/stylesheet-source.ts";
 import { join } from "node:path";
 import { expect } from "vitest";
 import {
-  collectIdentifiers,
   findCallExpressions,
   findJsxElements,
   findJsxSubtreesWithAttr,
@@ -75,27 +75,6 @@ function assertOpen01(): void {
   const presentation = readSourceText(join(denSrc, "files/components/files-workspace-presentation.ts"));
   expect(presentation).toMatch(/name: "files-stage"/);
   expect(shell).toMatch(/workspacePreparation\(projectId\)\.ready\(\)/);
-}
-
-function assertFilesChat01(): void {
-  const view = readSourceText(join(denSrc, "files/components/ProjectFilesView.tsx"));
-  // Chat changes invalidate workspace resolution, not file acquisition.
-  expect(view).toMatch(/const sourceSessionId = \(\) => untrack\(chatSessionId\);/);
-  expect(view).toMatch(/createFilesWorkspace\(\{[^}]*chatSessionId/);
-  expect(view).toMatch(/<FilesNavigationPane[\s\S]*?sessionId=\{filesSourceAddress\(\)\}/);
-  const navigation = readSourceText(join(denSrc, "files/components/FilesNavigationPane.tsx"));
-  expect(navigation).toMatch(/<FilesTree[\s\S]*?sessionId=\{props\.sessionId\}/);
-  // A prop taking the untracked read would freeze on the chat that mounted the stage.
-  expect(view).not.toMatch(/=\{sourceSessionId\(\)\}/);
-  const workspaceFile = denTypeScriptFile("files/source/files-workspace.ts");
-  // Workspace identity is independent of the selected chat.
-  const scopeKeyProps = findPropertyAssignments(workspaceFile.ast, "scopeKey");
-  expect(scopeKeyProps.length).toBeGreaterThan(0);
-  for (const prop of scopeKeyProps) {
-    const identifiers = [...collectIdentifiers(prop.initializer)];
-    expect(identifiers.filter((id) => /session|chat/i.test(id))).toEqual([]);
-  }
-  expect(workspaceFile.text).toMatch(/const address = workspace\.session_scoped \? sessionId : undefined;/);
 }
 
 function assertView01(): void {
