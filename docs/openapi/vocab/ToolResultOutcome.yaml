@@ -1,0 +1,11 @@
+name: ToolResultOutcome
+go_const_prefix: ToolResultOutcome
+description: The terminal result reported by a tool.
+groups:
+  unsuccessful: The tool invocation ended in a refusal or error.
+values:
+  - id: completed
+  - id: rejected
+    groups: [unsuccessful]
+  - id: error
+    groups: [unsuccessful]

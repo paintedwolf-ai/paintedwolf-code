@@ -684,11 +684,7 @@ components:
           minimum: 0
           description: Further promoted text changes that files does not hold because the result reached its bound. Source history holds them.
     ToolResultOutcome:
-      type: string
-      enum:
-      - completed
-      - rejected
-      - error
+      $ref: ../tool-result-outcome.generated.yaml#/components/schemas/ToolResultOutcome
     ToolResultUiVisibility:
       type: string
       description: >
