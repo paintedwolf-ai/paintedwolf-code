@@ -99,8 +99,6 @@ func (p watchIngressProbe) checkInventory(t *testing.T, built *ServeApp) {
 func assertBuiltWatchWorkspaceProducers(t *testing.T, probe watchIngressProbe, root string) {
 	t.Helper()
 	ctx := t.Context()
-	root, err := filepath.EvalSymlinks(root)
-	testutil.FailErr(t, "resolve workspace root", err)
 	roots := []projectroot.RootRef{{ID: "repo", Label: "repo", Path: root, IsPrimary: true}}
 	auth := watch.Authority{ProjectDir: root, Roots: []watch.WatchRootGrant{{Label: "repo", RootID: "repo", Path: root}}}
 
