@@ -124,6 +124,19 @@ func TestLoopAdmissionDepsReadThroughAccessor(t *testing.T) {
 	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "loop-admission-deps-read-through-accessor")), invariantstest.Violates, 1)
 }
 
+// credentialStreamFixture declares the credential-stream primitives the rule
+// anchors on and one covered credential reader, so fixture trees carry the
+// non-empty credential population the rule requires.
+var credentialStreamFixture = map[string]string{
+	"lycaon/internal/repochange/credential_epoch.go": "package repochange\n\n" +
+		"type CredentialWatchCoverage struct{ Complete bool }\n\n" +
+		"func CredentialCoverage(root string) CredentialWatchCoverage { return CredentialWatchCoverage{} }\n" +
+		"func CredentialEpochCurrentByKey(key string, epoch any) bool { return false }\n" +
+		"func CurrentCredentialEpochByKey(key string) any { return nil }\n",
+	"lycaon/internal/credreader/credreader.go": "package credreader\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+		"func fresh(cov repochange.CredentialWatchCoverage, key string, epoch any) bool {\n\treturn cov.Complete && repochange.CredentialEpochCurrentByKey(key, epoch)\n}\n",
+}
+
 // Comparing an epoch with nil asks whether one exists; comparing two
 // repochange epochs (directly, stored in structs, or via .Value) trusts
 // freshness and needs watch coverage, while unrelated int64 counters do not.
@@ -156,6 +169,7 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 					"\t_, _, _ = localB, snap, wantState\n" +
 					"\tif " + expression + " {\n\t}\n}\n",
 			}
+			files = invariantstest.With(files, credentialStreamFixture)
 			want := invariantstest.Passes
 			if freshness {
 				want = invariantstest.Violates
@@ -188,6 +202,20 @@ func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
 		extra map[string]string
 		want  invariantstest.Outcome
 	}{
+		"credential epoch guarded only by worktree coverage": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"func fresh(k string, e any) bool { return repochange.Coverage(k) && repochange.CredentialEpochCurrentByKey(k, e) }\n",
+			},
+			want: invariantstest.Violates,
+		},
+		"worktree epoch guarded only by credential coverage": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"func fresh(k string, e any) bool { return repochange.CredentialCoverage(k).Complete && repochange.EpochCurrent(k, e) }\n",
+			},
+			want: invariantstest.Violates,
+		},
 		"time.After with single unrelated After": {
 			extra: timeProbe,
 			want:  invariantstest.Violates,
@@ -248,7 +276,7 @@ func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			files := invariantstest.With(base, tc.extra)
+			files := invariantstest.With(invariantstest.With(base, credentialStreamFixture), tc.extra)
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 1)
 		})
 	}

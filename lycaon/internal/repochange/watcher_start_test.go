@@ -2,7 +2,6 @@ package repochange
 
 import (
 	"context"
-	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -67,12 +66,14 @@ func TestWatchStartResyncPrecedesCompleteCoverage(t *testing.T) {
 	}
 	release()
 	testutil.WaitFor(t, "initial coverage is complete", func() bool { return registry.Coverage(root).Complete })
-	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
-		// Drain the native sentinel and both publication streams before
-		// rebinding so a pending fixture creation cannot merge with it.
-		if got := registry.SettleStatus(t.Context(), root, time.Hour); got != SettleQuiet {
-			t.Fatalf("first binding failed to establish native barrier: %v", got)
-		}
+	// Drain both publication streams before rebinding so a pending fixture
+	// creation cannot merge with it.
+	wantSettle := SettleQuiet
+	if !PlatformBarrierOrdered {
+		wantSettle = SettleUnproven
+	}
+	if got := registry.SettleStatus(t.Context(), root, time.Hour); got != wantSettle {
+		t.Fatalf("first binding settle = %v, want %v", got, wantSettle)
 	}
 	registry.CloseRoot(root)
 	if bind() == initial {

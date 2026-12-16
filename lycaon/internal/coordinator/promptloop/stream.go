@@ -293,7 +293,7 @@ func currentModelIteration(st *promptLoopTurnState, iterIndex int) int {
 	return iterIndex + 1
 }
 
-func withTurnCallIdentity(ctx context.Context, sessionID string, callRole observability.CallRole, st *promptLoopTurnState) (context.Context, string, string, string) {
+func withTurnCallIdentity(ctx context.Context, sessionID string, callRole observability.CallRole, st *promptLoopTurnState) (context.Context, string) {
 	llmCallID := uuid.NewString()
 	turnID, attemptID := "", ""
 	if st != nil {
@@ -306,7 +306,7 @@ func withTurnCallIdentity(ctx context.Context, sessionID string, callRole observ
 		CallID:    llmCallID,
 		Role:      callRole,
 	})
-	return ctx, llmCallID, turnID, attemptID
+	return ctx, llmCallID
 }
 
 func (l *modelTurn) completeStream(
@@ -342,18 +342,16 @@ func contextCauseOrErr(ctx context.Context) error {
 }
 
 func (l *modelTurn) prepareTurnWithMonitor(
-	ctx, prepBaseCtx context.Context,
+	prepBaseCtx context.Context,
 	prepLease *activityLease,
 	sess *api.Session,
-	sessionID, turnID, attemptID, llmCallID string,
-	callRole observability.CallRole,
+	sessionID string,
 	history []api.Message,
 	profileID string,
 	iterIndex, maxIter int,
 	hostTurn bool,
 	st *promptLoopTurnState,
 ) (coordinatorTurnRequest, error) {
-	preparationStarted := time.Now()
 	prepCtx, prepMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, observability.PhaseTurnPreparation, l.Deps.PrepClock)
 	prepLease.advanceMonitor(prepMon.ID(), api.ActivityLocalPhaseTurnPreparation)
 	prepCtx, prepSpan := observability.BeginBlockingPhase(prepCtx, observability.PhaseTurnPreparation, observability.PhaseOwner{}, nil)
@@ -364,8 +362,6 @@ func (l *modelTurn) prepareTurnWithMonitor(
 		err = contextCauseOrErr(prepCtx)
 	}
 	prepSpan.End(err)
-	_, prepStalled := observability.AsLocalPreparationStalled(err)
-	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "turn_id", turnID, "attempt_id", attemptID, "role", string(callRole), "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil, "local_preparation_stalled", prepStalled)
 	return turn, err
 }
 
@@ -395,7 +391,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	client := l.sessionRoutingClient(sess)
 	callRole := observability.SessionCallRole(sess.ParentSessionID)
 	isCoordinatorTurn := callRole == observability.CallRoleCoordinator
-	ctx, llmCallID, turnID, attemptID := withTurnCallIdentity(ctx, sessionID, callRole, st)
+	ctx, llmCallID := withTurnCallIdentity(ctx, sessionID, callRole, st)
 	prepLease := &activityLease{}
 	if isCoordinatorTurn {
 		prepLease = l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindPreparingContext, "", "")
@@ -404,7 +400,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	defer finishPreparing()
 	callProvider, callModel := l.resolveAndTrackTurnRoute(ctx, sess, st)
 	prepBaseCtx := withPrepStateObserver(ctx, prepLease)
-	turn, err := l.prepareTurnWithMonitor(ctx, prepBaseCtx, prepLease, sess, sessionID, turnID, attemptID, llmCallID, callRole, history, profileID, iterIndex, maxIter, hostTurn, st)
+	turn, err := l.prepareTurnWithMonitor(prepBaseCtx, prepLease, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
 	if err != nil {
 		if !overflowRecovered {
 			if tooSmall, ok := failure.AsProviderContextTooSmall(err); ok && tooSmall != nil {

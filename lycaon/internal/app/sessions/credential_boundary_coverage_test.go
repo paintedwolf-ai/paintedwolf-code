@@ -831,13 +831,11 @@ func observeStartupOverlapTrace(root string, files *credentialFiles) (stop func(
 	return stop, snapshot
 }
 
-// The platform sentinel orders prior native events ahead of the test action.
-// SettleRootStatus also drains both debouncers and joins their publications.
-// Its timeout is only a harness backstop.
+// Without an ordered barrier, callers wait on the published epochs.
 func settleCredentialFixture(t *testing.T, root string) {
 	t.Helper()
-	if status := repochange.SettleRootStatus(t.Context(), root, time.Hour); status != repochange.SettleQuiet {
-		t.Fatalf("could not establish native credential event barrier: %v", status)
+	if status := repochange.SettleRootStatus(t.Context(), root, time.Hour); status != repochange.SettleQuiet && status != repochange.SettleUnproven {
+		t.Fatalf("could not drain credential event delivery: %v", status)
 	}
 }
 

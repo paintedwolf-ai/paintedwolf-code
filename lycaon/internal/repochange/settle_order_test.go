@@ -43,7 +43,7 @@ func TestFlushOrdersBurstEditsIntoDebouncerBeforeBarrierAcknowledges(t *testing.
 			root: key, scope: sourcescope.New(key, sourcescope.Options{}), watcher: fw, done: make(chan struct{}),
 			watched: map[string]int{key: 0}, syncCh: make(chan chan SettleStatus), debounce: r.debounce,
 		}
-		go w.loop(ctx)
+		go w.loop(ctx, nil)
 		t.Cleanup(func() { w.close() })
 		for i := range 20 {
 			fw.events <- fsnotify.Event{Name: filepath.Join(key, fmt.Sprintf("burst-%02d.go", i)), Op: fsnotify.Create}
@@ -206,7 +206,7 @@ func newStubBarrierWatcher(t *testing.T, ctx context.Context, r *watcherRegistry
 		debounce: r.debounce,
 	}
 	if startLoop {
-		go w.loop(ctx)
+		go w.loop(ctx, nil)
 		t.Cleanup(func() { w.close() })
 	}
 	return w, fw

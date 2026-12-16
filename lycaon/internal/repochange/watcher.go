@@ -456,7 +456,7 @@ func (w *worktreeWatcher) isStarting() bool {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.starting
+	return w.startup.starting
 }
 
 func (w *worktreeWatcher) coverageLocked() WatchCoverage {
