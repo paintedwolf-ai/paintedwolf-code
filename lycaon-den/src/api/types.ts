@@ -10531,11 +10531,11 @@ export interface components {
             max_iterations?: number | null;
             /** @description Iteration cap for coordinator overlay promote surface. */
             overlay_promote_max_iterations?: number | null;
-            /** @description Tool results larger than this are truncated before LLM history append. */
+            /** @description Tool results larger than this are truncated before LLM history append. 0 uses the derived ceiling. A larger value is saved, but the ceiling still applies. */
             max_tool_result_bytes?: number | null;
             /** @description When true (default), host may auto-prompt coordinator after worker legs. */
             coordinator_loop?: boolean | null;
-            /** @description Per workflow run cap on coordinator loop wake cycles. */
+            /** @description Per workflow run cap on coordinator loop wake cycles. 0 uses the value derived from the coordinator model's context window. */
             max_coordinator_loop_cycles?: number | null;
             /** @description Wall-clock cap (milliseconds) for one LLM stream completion, in whole seconds. */
             llm_turn_timeout_ms?: number | null;
@@ -10557,17 +10557,18 @@ export interface components {
             /** @description When true (default), a coordinator that crosses the ceiling while already running receives one final tool-capable wind-down round. A response without tool calls is final; after tool calls, the host requests one prose-only closeout. New prompts and worker sessions remain blocked at the ceiling. */
             spend_soft_stop?: boolean | null;
         };
+        /** @description Limits in effect for the scope. GET and PATCH both return effective values: the saved preferences under the ceilings derived from the coordinator model's context window and live budget under the scope's model policy. These are the values a session on that scope without a pinned model runs under. The saved preferences themselves are kept unchanged. */
         SettingsLimitsResponse: {
             scope: components["schemas"]["SettingsScope"];
             /** @description Tool-loop iteration cap per prompt turn. */
             max_iterations: number;
             /** @description Iteration cap for coordinator overlay promote surface. */
             overlay_promote_max_iterations: number;
-            /** @description Tool results larger than this are truncated before LLM history append. */
+            /** @description Effective size above which tool results are truncated before LLM history append. The saved preference capped at the scope's derived ceiling; the ceiling itself when the preference is 0 or unset. */
             max_tool_result_bytes: number;
             /** @description When true (default), host may auto-prompt coordinator after worker legs. */
             coordinator_loop?: boolean;
-            /** @description Per workflow run cap on coordinator loop wake cycles. */
+            /** @description Effective per workflow run cap on coordinator loop wake cycles. The saved preference, or the value derived for the scope when the preference is 0 or unset. */
             max_coordinator_loop_cycles?: number;
             /** @description Wall-clock cap (milliseconds) for one LLM stream completion, in whole seconds. */
             llm_turn_timeout_ms: number;
@@ -30498,7 +30499,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Settings limits */
+            /** @description Effective settings limits */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -30529,7 +30530,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Updated settings limits */
+            /** @description Effective settings limits after the update */
             200: {
                 headers: {
                     [name: string]: unknown;
