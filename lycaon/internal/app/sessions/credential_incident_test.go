@@ -460,7 +460,7 @@ func TestCredentialTwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 			Changes:       []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 		}
 		if gap {
-			publishAheadOfPendingChange(t, ev)
+			publishAfterMissedChange(t, files, ev)
 		} else {
 			repochangetest.Publish(t, ev)
 		}
@@ -758,22 +758,14 @@ func TestCredentialCoordinatorDependencyHolds(t *testing.T) {
 	assertIncidentCanceledCredentialWait(t)
 }
 
-// Hold a watcher publication until the next generation reaches the consumer.
-func publishAheadOfPendingChange(t *testing.T, ev repochange.Event) {
+// An outstanding publication can still be awaited. Unsubscribe for one completed change.
+func publishAfterMissedChange(t *testing.T, files *credentialFiles, ev repochange.Event) {
 	t.Helper()
-	restore := repochange.UseDebounce(t.Context(), time.Hour)
-	key := repochange.PhysicalKey(ev.ProjectDir)
-	prior := repochange.CurrentEpochByKey(key)
-	done := repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), ev.ProjectDir, []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher, repochange.CauseWatcherEvent)
-	func() {
-		defer restore()
-		if done == nil || repochange.PublicationAfterByKey(key, prior) != done {
-			t.Fatal("watcher did not reserve the next generation")
-		}
-		delivered := repochangetest.Publish(t, ev)
-		if delivered.WorktreeEpoch != prior.Value+2 || repochange.PublicationAfterByKey(key, prior) != done {
-			t.Fatal("publication did not overtake the pending watcher change")
-		}
-	}()
-	testutil.AwaitClosed(t, "pending change delivered", done)
+	files.index.stop()
+	missed := repochangetest.Touch(t, ev.ProjectDir)
+	files.startCredentialIndex()
+	delivered := repochangetest.Publish(t, ev)
+	if delivered.EpochBootID != missed.EpochBootID || delivered.WorktreeEpoch <= missed.WorktreeEpoch {
+		t.Fatal("resumed subscriber did not receive a later generation")
+	}
 }

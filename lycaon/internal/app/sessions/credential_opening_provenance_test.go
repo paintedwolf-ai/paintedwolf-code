@@ -353,7 +353,7 @@ func TestCredentialConservativeReconciliationOnLossReplacementAliasGapAndUnregis
 		cov := repochange.CredentialCoverage(root)
 		opened := repochange.Coverage(root).Opened
 		testutil.FailErr(t, "rotate .env", os.WriteFile(envPath, []byte("TOKEN=opening-gap-rot-2222\n"), 0o600))
-		publishAheadOfPendingChange(t, repochange.Event{
+		publishAfterMissedChange(t, files, repochange.Event{
 			ProjectDir:    root,
 			Kind:          repochange.WorktreeChanged,
 			Source:        repochange.SourceWatcher,
