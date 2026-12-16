@@ -316,7 +316,7 @@ func FormatScansLine(summary *api.BoardScanSummary, compare *api.BoardScanCompar
 		}
 	}
 	if !when.IsZero() {
-		if s.Status == api.CodeScanStatusRunning || s.Status == api.CodeScanStatusPending {
+		if s.Status.IsActive() {
 			if rel := FormatRelativeSince(now, *when); rel != "" {
 				parts = append(parts, rel)
 			}

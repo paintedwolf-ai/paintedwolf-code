@@ -158,7 +158,7 @@ func transition(f File, before, after sourceledger.RestorableVersion) error {
 		}
 		return replaceState(f.RootPath, before, after, f.Mode, f.AllowedRoots)
 	}
-	if before.State != after.State || (before.State != api.SourceVersionStateContent && before.State != api.SourceVersionStateLink) {
+	if before.State != after.State || !before.State.IsContentBearing() {
 		return fmt.Errorf("rewind location transition requires content at both endpoints")
 	}
 	absent := after
