@@ -105,3 +105,22 @@ func TestWorkerProgramLateEligibleLaunchOpensWindowAfterUntargetedStage(t *testi
 		t.Fatalf("opened specs = %+v, want only 1 explicit non-gap target", openedSpecs)
 	}
 }
+
+// Every external launch is reported, observed or not, so the receipt can state
+// the file changes it does not list.
+func TestProgramWindowReportsExternalLaunchesWhetherObservedOrNot(t *testing.T) {
+	window := &programWindow{clock: commandprogram.SystemClock(), ready: make(chan struct{})}
+	if window.launchedExternal() {
+		t.Fatal("a window reported a launch before any")
+	}
+	release, err := window.enter(t.Context(), tools.ToolContext{}, confine.Boundary{Applied: true})
+	testutil.FailErr(t, "enter unobserved launch", err)
+	release()
+	if !window.launchedExternal() {
+		t.Fatal("an unobserved launch was not reported")
+	}
+	var absent *programWindow
+	if absent.launchedExternal() {
+		t.Fatal("a program without a window reported a launch")
+	}
+}

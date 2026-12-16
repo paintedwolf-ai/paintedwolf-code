@@ -2,6 +2,7 @@ package command
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -52,6 +53,7 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 			}
 			if tc.window {
 				facts.sourceWindow = &hostcmd.SourceWindow{ID: "window-1", Settled: true}
+				facts.unlisted = []string{UnlistedExternalProcessWrites}
 			}
 			stdout := newProgramStream(ctx, 64<<10, &outputSpillAccount{}, nil)
 			defer func() { _ = stdout.Close() }()
@@ -81,7 +83,7 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 					t.Fatalf("delivered receipt is %d bytes, over the %d byte budget", len(encoded), budget)
 				}
 			}
-			if out.Refusal != facts.refusal || len(out.UnsavedDocuments) != len(facts.drafts.UnsavedDocuments) || out.SourceWindow != facts.sourceWindow {
+			if out.Refusal != facts.refusal || len(out.UnsavedDocuments) != len(facts.drafts.UnsavedDocuments) || out.SourceWindow != facts.sourceWindow || !slices.Equal(out.UnlistedEffects, facts.unlisted) {
 				t.Fatalf("delivered receipt lost settlement facts: %+v", out)
 			}
 			if out.Stdout == "" || len(out.Outputs) == 0 {
