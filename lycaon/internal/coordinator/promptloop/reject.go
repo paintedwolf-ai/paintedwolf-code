@@ -170,6 +170,11 @@ func withToolOccurrenceContext(ctx context.Context, sess *api.Session, toolCtx t
 	reach := tools.TurnReach(toolCtx)
 	ctx = toolreach.WithRequest(ctx, reach)
 	if sess != nil {
+		var profile string
+		id := toolCtx.Identity
+		if id.SessionID != "" && id.SessionID == sess.ID && id.ProjectID == sess.ProjectID && id.ParentSessionID == sess.ParentSessionID {
+			profile = id.Agent
+		}
 		ctx = curationctx.WithSession(ctx, curationctx.Session{
 			SessionID:       sess.ID,
 			ProjectID:       sess.ProjectID,
@@ -177,8 +182,8 @@ func withToolOccurrenceContext(ctx context.Context, sess *api.Session, toolCtx t
 			Posture:         string(sess.Posture),
 			Mode:            string(sess.Mode),
 			Surface:         toolCtx.Turn.TurnSurfaceID,
-			Agent:           toolCtx.Identity.Agent,
-			ParentSessionID: toolCtx.Identity.ParentSessionID,
+			Agent:           profile,
+			ParentSessionID: sess.ParentSessionID,
 		})
 	}
 	return ctx, reach
