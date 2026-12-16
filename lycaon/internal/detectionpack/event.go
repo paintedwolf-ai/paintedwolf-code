@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 )
@@ -592,17 +593,7 @@ func sortedKeys(m map[string]any) []string {
 	return keys
 }
 
-// Socket grant scopes the executor observes, from the narrowest authority.
-const (
-	SocketScopeRequested     = "requested"
-	SocketScopeCurrentAction = "current_action"
-	SocketScopeChat          = "chat"
-	SocketScopeDurable       = "durable"
-)
-
-// socketScopesByAuthority orders the declared scopes by the authority they
-// grant. SocketCapability reports the broadest scope present.
-var socketScopesByAuthority = []string{SocketScopeRequested, SocketScopeCurrentAction, SocketScopeChat, SocketScopeDurable}
+var socketScopesByAuthority = []string{string(confine.SocketScopeRequested), string(confine.SocketScopeCurrentAction), string(confine.SocketScopeChat), string(confine.SocketScopeDurable)}
 
 // socketCapability is the broadest scope among scopes. A scope outside the
 // declared set reads as the broadest, never as none, so a rule over

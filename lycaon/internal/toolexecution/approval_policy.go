@@ -258,7 +258,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 		},
 		Sockets: hitl.ActionSockets{
 			SocketGrants:            append([]confine.SocketGrant(nil), eval.SocketGrants...),
-			SocketScopes:            append([]string(nil), eval.SocketScopes...),
+			SocketScopes:            append([]confine.SocketScope(nil), eval.SocketScopes...),
 			SocketGrantStates:       append([]string(nil), eval.SocketGrantStates...),
 			AuthorizedSocketDigests: append([]string(nil), eval.AuthorizedSocketDigests...),
 		},

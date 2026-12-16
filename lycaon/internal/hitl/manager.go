@@ -228,7 +228,7 @@ type ActionPresentation struct {
 // ActionSockets captures UNIX domain socket grants and authorization facts.
 type ActionSockets struct {
 	SocketGrants            []confine.SocketGrant
-	SocketScopes            []string
+	SocketScopes            []confine.SocketScope
 	SocketGrantStates       []string
 	AuthorizedSocketDigests []string
 }

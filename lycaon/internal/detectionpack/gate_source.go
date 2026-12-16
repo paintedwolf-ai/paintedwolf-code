@@ -64,7 +64,7 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 			EffectiveAuthority: "outside_sandbox_daemon",
 		}
 		if i < len(action.Sockets.SocketScopes) {
-			observation.Scope = action.Sockets.SocketScopes[i]
+			observation.Scope = string(action.Sockets.SocketScopes[i])
 		}
 		if i < len(action.Sockets.SocketGrantStates) {
 			observation.GrantState = action.Sockets.SocketGrantStates[i]

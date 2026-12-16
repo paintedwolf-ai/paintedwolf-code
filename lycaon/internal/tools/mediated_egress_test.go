@@ -6,14 +6,17 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 type mediatedRecorder struct {
 	records []authzledger.MediatedEndpointRecord
+	applied []authzledger.CapabilityRecord
 }
 
 func (*mediatedRecorder) AppendToolDenied(context.Context, authzledger.ToolDeniedRecord) {}
-func (*mediatedRecorder) AppendCapabilityRecord(context.Context, authzledger.CapabilityRecord) error {
+func (r *mediatedRecorder) AppendCapabilityRecord(_ context.Context, record authzledger.CapabilityRecord) error {
+	r.applied = append(r.applied, record)
 	return nil
 }
 func (*mediatedRecorder) AppendDirectIPLifecycle(context.Context, authzledger.DirectIPLifecycleRecord) {
@@ -34,5 +37,33 @@ func TestRecordMediatedEgressKeepsOriginatingTool(t *testing.T) {
 	record := recorder.records[0]
 	if record.Tool != "verify" || len(record.Endpoints) != 1 || record.Endpoints[0].Host != "example.test" {
 		t.Fatalf("mediated record = %+v", record)
+	}
+}
+
+func TestSocketLedgerUsesOnlyMatchingBindings(t *testing.T) {
+	recorder := &mediatedRecorder{}
+	var grants []confine.SocketGrant
+	for _, id := range []string{"durable", "chat", "once"} {
+		grants = append(grants, confine.SocketGrant{ApprovedPath: "alias", ResolvedPath: "destination", Binding: socketref.Binding{ID: id, Enforcement: socketref.RetainedObject}})
+	}
+	tc := ToolContext{
+		Identity: InvocationIdentity{SessionID: "session"},
+		Socket:   InvocationSocket{SocketCapabilityRuntime: &memorySocketRuntime{task: grants[:2]}, DurableSocketGrants: grants[:1], SocketGrants: grants},
+		Local:    InvocationLocal{AuthzRecorder: recorder},
+	}
+	recordSocketCapabilityApplied(t.Context(), tc, grants)
+	RecordMediatedEgress(t.Context(), tc, "verify", []confine.EgressHost{{Host: "example.test", Port: 443, Transport: "tcp"}})
+	if len(recorder.applied) != 1 || len(recorder.records) != 1 {
+		t.Fatal("missing application or mediated event")
+	}
+	for _, observed := range [][]authzledger.CapabilitySocket{recorder.applied[0].Sockets, recorder.records[0].Sockets} {
+		if len(observed) != len(grants) {
+			t.Fatalf("missing socket records %+v", observed)
+		}
+		for i, want := range []string{"project", "chat", "current_action"} {
+			if observed[i].Scope != want {
+				t.Fatalf("socket %d scope %q, want %q", i, observed[i].Scope, want)
+			}
+		}
 	}
 }

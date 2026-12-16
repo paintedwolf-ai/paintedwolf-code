@@ -43,6 +43,24 @@ type SocketGrant struct {
 	credentialRead bool
 }
 
+// SocketScope describes an exact socket at review or use.
+type SocketScope string
+
+const (
+	SocketScopeRequested     SocketScope = "requested"
+	SocketScopeCurrentAction SocketScope = "current_action"
+	SocketScopeChat          SocketScope = "chat"
+	SocketScopeDurable       SocketScope = "durable"
+)
+
+// LedgerValue keeps durable grants under the ledger's project scope.
+func (s SocketScope) LedgerValue() string {
+	if s == SocketScopeDurable {
+		return "project"
+	}
+	return string(s)
+}
+
 // SocketGrantDropReason is a stable machine reason a grant was not applied.
 type SocketGrantDropReason string
 

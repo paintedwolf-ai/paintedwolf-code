@@ -54,7 +54,7 @@ func (e *Approvals) awaitApproval(
 		},
 		Sockets: hitl.ActionSockets{
 			SocketGrants:            append([]confine.SocketGrant(nil), tc.Socket.SocketGrants...),
-			SocketScopes:            append([]string(nil), tc.Socket.SocketScopes...),
+			SocketScopes:            append([]confine.SocketScope(nil), tc.Socket.SocketScopes...),
 			SocketGrantStates:       append([]string(nil), tc.Socket.SocketGrantStates...),
 			AuthorizedSocketDigests: append([]string(nil), tc.Socket.AuthorizedSocketDigests...),
 		},

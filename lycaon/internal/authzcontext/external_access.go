@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -274,7 +275,7 @@ func buildSockets(in []ExternalAccessSocketInput) []api.ExternalAccessSocket {
 		}
 		scope := strings.TrimSpace(raw.Scope)
 		if scope == "" {
-			scope = "current_action"
+			scope = confine.SocketScopeCurrentAction.LedgerValue()
 		}
 		key := resolved + "\x00" + approved + "\x00" + scope
 		byPair[key] = api.ExternalAccessSocket{

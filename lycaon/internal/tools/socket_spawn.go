@@ -20,12 +20,7 @@ func FinalizeSocketGrantsForSpawn(ctx context.Context, tctx ToolContext) ([]conf
 	if len(grants) == 0 {
 		return nil, nil
 	}
-	overlayByPair := capabilitygrants.SocketGrantPairSet(tctx.Socket.DurableSocketGrants)
-	if rt != nil {
-		for k := range capabilitygrants.SocketGrantPairSet(rt.AppliedGrants(tctx.ChatSessionID())) {
-			overlayByPair[k] = struct{}{}
-		}
-	}
+	overlayByPair := socketOverlays(tctx)
 	out := make([]confine.SocketGrant, 0, len(grants))
 	for _, g := range grants {
 		g = capabilitygrants.NormalizeToolSocketGrant(g)
@@ -67,23 +62,28 @@ func FinalizeSocketGrantsForSpawn(ctx context.Context, tctx ToolContext) ([]conf
 func ClaimDeclaredSocket(ctx context.Context, tctx ToolContext, raw string) (confine.SocketGrant, *toolrejection.ToolReject) {
 	requested := SocketArgPath(tctx, raw)
 	grant, found := reviewedSocketForPath(tctx.Socket.SocketGrants, requested)
-	if found {
-		if grant.Binding.Mode() != socketref.RetainedObject {
-			return confine.SocketGrant{}, &toolrejection.ToolReject{Code: policycode.SandboxSocketPathChanged, Data: map[string]any{"path": requested, "state": "retained_reference_required"}}
-		}
-		if _, reject := FinalizeSocketGrantsForSpawn(ctx, tctx); reject != nil {
-			return confine.SocketGrant{}, reject
-		}
-		// An alias must still select the same reviewed grant after revalidation.
-		found = grant.ApprovedPath == requested || fspath.CanonicalPath(requested) == grant.ResolvedPath
-	}
 	if !found {
 		return confine.SocketGrant{}, &toolrejection.ToolReject{Code: policycode.SandboxSocketPermitRequired, Data: map[string]any{
 			"path": requested, "reason": "no reviewed socket authority for this call",
 		}}
 	}
-	recordSocketCapabilityApplied(ctx, tctx, []confine.SocketGrant{grant})
-	return grant, nil
+	if grant.Binding.Mode() != socketref.RetainedObject {
+		return confine.SocketGrant{}, &toolrejection.ToolReject{Code: policycode.SandboxSocketPathChanged, Data: map[string]any{"path": requested, "state": "retained_reference_required"}}
+	}
+	finalized, reject := FinalizeSocketGrantsForSpawn(ctx, tctx)
+	if reject != nil {
+		return confine.SocketGrant{}, reject
+	}
+	// Permit consumption may change which socket an alias selects.
+	selected, ok := reviewedSocketForPath(finalized, requested)
+	if !ok || capabilitygrants.SocketGrantPairKey(selected) != capabilitygrants.SocketGrantPairKey(grant) {
+		return confine.SocketGrant{}, capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Code: confine.SocketResolveChanged, Path: requested})
+	}
+	if err := confine.RevalidateSocketGrant(selected); err != nil {
+		return confine.SocketGrant{}, capabilityrequest.SocketResolveReject(err)
+	}
+	recordSocketCapabilityApplied(ctx, tctx, []confine.SocketGrant{selected})
+	return selected, nil
 }
 
 func reviewedSocketForPath(grants []confine.SocketGrant, requested string) (confine.SocketGrant, bool) {

@@ -20,13 +20,7 @@ func RecordMediatedEgress(ctx context.Context, tctx ToolContext, toolName string
 			Allowed: host.Allowed, Attempts: host.Attempts,
 		})
 	}
-	sockets := make([]authzledger.CapabilitySocket, 0, len(tctx.Socket.SocketGrants))
-	for _, grant := range tctx.Socket.SocketGrants {
-		sockets = append(sockets, authzledger.CapabilitySocket{
-			ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath,
-			Scope: "current_action",
-		})
-	}
+	sockets := appliedSockets(tctx, tctx.Socket.SocketGrants)
 	tctx.Local.AuthzRecorder.AppendMediatedEndpoint(ctx, authzledger.MediatedEndpointRecord{
 		SessionID: tctx.Identity.SessionID, Tool: toolName,
 		AuthorizationSource:  tctx.Socket.SocketAuthorizationSource,

@@ -225,6 +225,18 @@ func NormalizeToolSocketGrant(g confine.SocketGrant) confine.SocketGrant {
 	}
 }
 
+// SocketOverlays indexes reusable grants by reviewed path and binding.
+func SocketOverlays(chat, durable []confine.SocketGrant) map[string]confine.SocketScope {
+	scopes := make(map[string]confine.SocketScope, len(chat)+len(durable))
+	for _, grant := range chat {
+		scopes[SocketGrantPairKey(grant)] = confine.SocketScopeChat
+	}
+	for _, grant := range durable {
+		scopes[SocketGrantPairKey(grant)] = confine.SocketScopeDurable
+	}
+	return scopes
+}
+
 func SocketGrantPairSet(grants []confine.SocketGrant) map[string]struct{} {
 	out := make(map[string]struct{}, len(grants))
 	for _, g := range grants {

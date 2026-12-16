@@ -273,7 +273,7 @@ detection:
 		},
 		Sockets: hitl.ActionSockets{
 			SocketGrants: []confine.SocketGrant{{ApprovedPath: "/tmp/db.sock", ResolvedPath: "/tmp/db.sock"}},
-			SocketScopes: []string{"durable"},
+			SocketScopes: []confine.SocketScope{"durable"},
 		},
 	}
 	match, ok := source.MatchAction(action, "strict")

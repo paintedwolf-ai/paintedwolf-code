@@ -404,7 +404,7 @@ func (e *Executor) applySocketPreflight(tc *tools.ToolContext, preflight *socket
 	tc.Socket.SocketActionDigest = preflight.ActionDigest
 	tc.Socket.SocketCapabilityRuntime = e.Capabilities.socketRuntime
 	tc.Socket.SocketAuthorizationSource = preflight.AuthorizationSource
-	tc.Socket.SocketScopes = append([]string(nil), preflight.SocketScopes...)
+	tc.Socket.SocketScopes = append([]confine.SocketScope(nil), preflight.SocketScopes...)
 	tc.Socket.SocketGrantStates = append([]string(nil), preflight.SocketGrantStates...)
 }
 

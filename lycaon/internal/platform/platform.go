@@ -47,7 +47,7 @@ type PolicyContext struct {
 	ConfineRequest confine.Request
 	// SocketGrants are host-resolved AF_UNIX grants for policy/approval (optional).
 	SocketGrants      []confine.SocketGrant
-	SocketScopes      []string
+	SocketScopes      []confine.SocketScope
 	SocketGrantStates []string
 	// AuthorizedSocketDigests are per-grant digests already authorized for this invocation.
 	AuthorizedSocketDigests []string

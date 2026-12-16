@@ -185,8 +185,8 @@ func capabilitiesAreReasons(in toolApprovalRaise) bool {
 	sockets, direct := hitl.PayloadAs[*hitl.SocketCapability](in.Payload) != nil, hitl.PayloadAs[*hitl.DirectIPCapability](in.Payload) != nil
 	if in.Plan != nil {
 		for _, target := range in.Plan.Subject.Targets {
-			sockets = sockets || target.Kind == "socket"
-			direct = direct || target.Kind == "direct_ip"
+			sockets = sockets || target.Kind == api.ApprovalTargetKindSocket
+			direct = direct || target.Kind == api.ApprovalTargetKindDirectIP
 		}
 	}
 	channel := string(api.GateUnobservedChannel) + ":"

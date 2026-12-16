@@ -280,7 +280,7 @@ func collectPreInvokeApprovals(
 		prepTC.Socket.DurableSocketGrants = append([]confine.SocketGrant(nil), sockets.DurableSocketGrants...)
 		prepTC.Socket.AuthorizedSocketDigests = append([]string(nil), sockets.AuthorizedSocketDigests...)
 		prepTC.Socket.SocketActionDigest = sockets.ActionDigest
-		prepTC.Socket.SocketScopes = append([]string(nil), sockets.SocketScopes...)
+		prepTC.Socket.SocketScopes = append([]confine.SocketScope(nil), sockets.SocketScopes...)
 		prepTC.Socket.SocketGrantStates = append([]string(nil), sockets.SocketGrantStates...)
 	}
 
@@ -681,7 +681,7 @@ func localPortDenialCode(target hitl.ApprovalTarget) policycode.Code {
 func reviewsCoverDirectIP(reviews []*hitl.PreparedApproval) bool {
 	for _, review := range reviews {
 		for _, target := range review.Request.ApprovalPlan.Subject.Targets {
-			if target.Kind == "direct_ip" {
+			if target.Kind == api.ApprovalTargetKindDirectIP {
 				return true
 			}
 		}

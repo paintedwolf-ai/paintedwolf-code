@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -30,7 +29,7 @@ type socketCapabilityPreflightResult struct {
 	ApprovalSatisfied       bool
 	ReviewedAction          hitl.ProposedAction
 	ReviewedApproval        *hitl.ApprovalResult
-	SocketScopes            []string
+	SocketScopes            []confine.SocketScope
 	SocketGrantStates       []string
 }
 
@@ -159,7 +158,7 @@ func (e *Capabilities) preflightSocketCapability(
 	}
 	authorized = mergeAuthorizedWithOverlay(authorized, requested, overlay)
 	observation := socketObservationFields(merged, requested, chatGrants, durableGrants, authorized)
-	action.Sockets.SocketScopes = append([]string(nil), observation.scopes...)
+	action.Sockets.SocketScopes = append([]confine.SocketScope(nil), observation.scopes...)
 	action.Sockets.SocketGrantStates = append([]string(nil), observation.states...)
 	chatByPair := capabilitygrants.SocketGrantPairSet(overlay)
 	authSource := ""
@@ -321,7 +320,7 @@ func (e *Capabilities) authorizeMissingSocketGrants(
 		predicted.Socket.DurableSocketGrants = append([]confine.SocketGrant(nil), durableGrants...)
 		predicted.Socket.AuthorizedSocketDigests = capabilitygrants.SocketGrantDigests(merged)
 		predicted.Socket.SocketActionDigest = actionDigest
-		predicted.Socket.SocketScopes = append([]string(nil), observation.scopes...)
+		predicted.Socket.SocketScopes = append([]confine.SocketScope(nil), observation.scopes...)
 		predicted.Socket.SocketGrantStates = append([]string(nil), observation.states...)
 		review := e.buildDirectIPApprovalReview(ctx, tool, args, predicted, capReq.DirectIP.DeclaredDestinations)
 		if e.directIPRuntime == nil || !e.directIPRuntime.Authorized(tc.PermitIdentity(), review.Lease.ActionDigest) {
@@ -347,7 +346,7 @@ func (e *Capabilities) authorizeMissingSocketGrants(
 }
 
 type socketObservation struct {
-	scopes []string
+	scopes []confine.SocketScope
 	states []string
 }
 
@@ -355,35 +354,26 @@ func socketObservationFields(
 	grants, requested, chat, durable, authorized []confine.SocketGrant,
 ) socketObservation {
 	requestedPairs := capabilitygrants.SocketGrantPairSet(requested)
-	chatPairs := capabilitygrants.SocketGrantPairSet(chat)
-	durablePairs := capabilitygrants.SocketGrantPairSet(durable)
+	overlays := capabilitygrants.SocketOverlays(chat, durable)
 	authorizedPairs := capabilitygrants.SocketGrantPairSet(authorized)
 	result := socketObservation{}
 	for _, grant := range grants {
 		key := capabilitygrants.SocketGrantPairKey(grant)
-		var scope string
+		scope, existing := overlays[key]
 		state := "existing"
-		switch {
-		case hasSocketPair(durablePairs, key):
-			scope = detectionpack.SocketScopeDurable
-		case hasSocketPair(chatPairs, key):
-			scope = detectionpack.SocketScopeChat
-		case hasSocketPair(requestedPairs, key) && hasSocketPair(authorizedPairs, key):
-			scope = detectionpack.SocketScopeCurrentAction
-		case hasSocketPair(requestedPairs, key):
-			scope, state = detectionpack.SocketScopeRequested, "new"
-		default:
-			continue
+		if !existing {
+			if _, ok := requestedPairs[key]; !ok {
+				continue
+			}
+			scope = confine.SocketScopeCurrentAction
+			if _, ok := authorizedPairs[key]; !ok {
+				scope, state = confine.SocketScopeRequested, "new"
+			}
 		}
 		result.scopes = append(result.scopes, scope)
 		result.states = append(result.states, state)
 	}
 	return result
-}
-
-func hasSocketPair(pairs map[string]struct{}, key string) bool {
-	_, ok := pairs[key]
-	return ok
 }
 
 func (e *Capabilities) recordUnsupportedNativeSockets(ctx context.Context, tc tools.ToolContext, tool string, socketPaths []string) {

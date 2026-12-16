@@ -350,7 +350,7 @@ type InvocationSocket struct {
 	// SocketGrants are host-authorized AF_UNIX literals for this invocation (set by executor preflight).
 	SocketGrants []confine.SocketGrant
 	// SocketScopes and SocketGrantStates share indexes.
-	SocketScopes      []string
+	SocketScopes      []confine.SocketScope
 	SocketGrantStates []string
 	// DurableSocketGrants are project/device exact AF_UNIX overlays stamped at preflight.
 	DurableSocketGrants []confine.SocketGrant
@@ -605,7 +605,7 @@ func (c ToolContext) SetDisplaySubject(subject string) {
 // Built via SetExternalAccessBuilder to avoid an authzcontext import cycle.
 type ExternalAccessBuildInput struct {
 	Endpoints            []ExternalAccessEndpointFact
-	Sockets              []ExternalAccessSocketFact
+	Sockets              []authzledger.CapabilitySocket
 	DeclaredDestinations []string
 	Direct               bool
 	FullBypass           bool
@@ -618,13 +618,6 @@ type ExternalAccessEndpointFact struct {
 	Transport string
 	Allowed   bool
 	Attempts  int
-}
-
-// ExternalAccessSocketFact is one applied local-service socket.
-type ExternalAccessSocketFact struct {
-	ApprovedPath string
-	ResolvedPath string
-	Scope        string
 }
 
 var ExternalAccessBuilder func(ExternalAccessBuildInput) *api.ExternalAccess
@@ -656,22 +649,7 @@ func CaptureExternalAccess(tctx ToolContext, hosts []confine.EgressHost, directA
 			Attempts:  h.Attempts,
 		})
 	}
-	for _, g := range tctx.Socket.SocketGrants {
-		scope := "current_action"
-		if tctx.Socket.SocketCapabilityRuntime != nil {
-			for _, chat := range tctx.Socket.SocketCapabilityRuntime.AppliedGrants(tctx.ChatSessionID()) {
-				if chat.ApprovedPath == g.ApprovedPath && chat.ResolvedPath == g.ResolvedPath {
-					scope = "chat"
-					break
-				}
-			}
-		}
-		in.Sockets = append(in.Sockets, ExternalAccessSocketFact{
-			ApprovedPath: g.ApprovedPath,
-			ResolvedPath: g.ResolvedPath,
-			Scope:        scope,
-		})
-	}
+	in.Sockets = appliedSockets(tctx, tctx.Socket.SocketGrants)
 	if len(in.Endpoints) == 0 && len(in.Sockets) == 0 && !in.Direct && !in.FullBypass {
 		return
 	}
