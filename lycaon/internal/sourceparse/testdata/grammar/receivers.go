@@ -37,3 +37,12 @@ var Receivers = map[string]struct{ Path, Text, Site, Method string }{
 	"typescript": {"a.ts", "function m(){return 1}\nclass A { m(){return 2} }\nfunction h(o: A){return o.m()}\n", "o.m()", "m"},
 	"vue":        {"a.vue", "<template><b>x</b></template><script setup>function m(){return 1}\nfunction h(o){return o.m()}</script>", "o.m()", "m"},
 }
+
+// NoReceiver names callable grammars without member invocation syntax.
+var NoReceiver = map[string]string{
+	"bash":       "commands have no receiver",
+	"circom":     "templates and functions have no members",
+	"commonlisp": "generic functions dispatch through ordinary call syntax",
+	"promql":     "functions have no receiver",
+	"scheme":     "procedures have no receiver",
+}

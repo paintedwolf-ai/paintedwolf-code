@@ -26,16 +26,16 @@ type invocation struct {
 	use           string
 }
 type moduleSummary struct {
-	modified           []string
-	py                 pythonModule
-	sites              int
-	file               File
-	module             string
-	nodes              int
-	defs               []namedPoint
-	calls              []invocation
-	unresolved         int
-	recovered          bool
+	modified   []string
+	py         pythonModule
+	sites      int
+	file       File
+	module     string
+	nodes      int
+	defs       []namedPoint
+	calls      []invocation
+	unresolved int
+	recovered  bool
 }
 
 func (m *moduleSummary) bytes() int64 {

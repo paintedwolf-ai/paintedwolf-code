@@ -122,16 +122,6 @@ func capabilities(r rows) {
 			construct, status, reason := capability(lang, rel)
 			r.add("capabilities", lang, rel, construct, status, nullable(reason))
 		}
-		if providers[lang].scope == structural {
-			continue
-		}
-		// Every member invocation is enumerated in unresolved_calls unless
-		// its receiver names a static container.
-		if _, ok := memberSyntax[lang]; ok {
-			r.add("capabilities", lang, "unresolved_calls", "receiver_call", "supported", nil)
-		} else {
-			r.add("capabilities", lang, "unresolved_calls", "receiver_call", "inapplicable", "no receiver syntax")
-		}
 	}
 }
 func (a *analysis) recordScope(file File, root Node, id string, direct bool) {

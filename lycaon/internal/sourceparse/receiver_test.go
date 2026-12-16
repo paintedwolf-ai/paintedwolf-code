@@ -19,21 +19,18 @@ import (
 func TestReceiverCallsStayUnresolved(t *testing.T) {
 	sample := grammar.Receivers["python"]
 	registry := managed(t, workspace{sample.Path: sample.Text})
-	const offered = "SELECT r.lang,r.support,u.support FROM capabilities r JOIN capabilities u ON u.lang=r.lang AND u.relation=r.relation AND u.construct<>r.construct WHERE r.relation='unresolved_calls' AND r.construct='receiver_call' ORDER BY r.lang"
+	const callable = "SELECT lang,support FROM capabilities WHERE relation='unresolved_calls' AND support<>'inapplicable' ORDER BY lang"
 	var langs []string
-	for _, line := range strings.Split(strings.TrimSpace(registry.query(t, offered, 0)), "\n") {
-		fields := strings.Split(line, "|")
-		lang, receiver, support := fields[0], fields[1], fields[2]
+	for _, line := range strings.Split(strings.TrimSpace(registry.query(t, callable, 0)), "\n") {
+		lang, support, _ := strings.Cut(line, "|")
+		langs = append(langs, lang)
+		_, none := grammar.NoReceiver[lang]
 		s, ok := grammar.Receivers[lang]
-		if receiver != "supported" {
-			if ok {
-				t.Errorf("receiver obligation for %s, which has no receiver syntax", lang)
-			}
+		if none == ok {
+			t.Errorf("callable grammar %s needs exactly one of a receiver obligation or a no-receiver reason", lang)
 			continue
 		}
-		langs = append(langs, lang)
-		if !ok {
-			t.Errorf("grammar %s with receiver syntax has no receiver obligation", lang)
+		if none {
 			continue
 		}
 		t.Run(lang, func(t *testing.T) {
@@ -70,7 +67,12 @@ func TestReceiverCallsStayUnresolved(t *testing.T) {
 	}
 	for lang := range grammar.Receivers {
 		if !slices.Contains(langs, lang) {
-			t.Errorf("receiver obligation for %s, which the registry does not offer", lang)
+			t.Errorf("receiver obligation for %s, which has no callable model", lang)
+		}
+	}
+	for lang := range grammar.NoReceiver {
+		if !slices.Contains(langs, lang) {
+			t.Errorf("no-receiver reason for %s, which has no callable model", lang)
 		}
 	}
 }
