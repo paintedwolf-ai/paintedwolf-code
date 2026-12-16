@@ -613,7 +613,7 @@ func TestProductionSmallContextBudgetAlwaysPreservesOverflowPointer(t *testing.T
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1"},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "app", Path: appDir, IsPrimary: true}}, ActiveRootID: "r1"},
-		Host:     tools.InvocationHost{ModelContextWindow: 16384, SessionOutputDir: outputDir}, // 12 KiB smallest budget
+		Host:     tools.InvocationHost{ModelContextWindow: 16384, SessionOutputDir: outputDir}, // smallest budget
 		Effects:  tools.InvocationEffects{Out: out},
 	}
 	for i := range 200 {
@@ -652,7 +652,7 @@ func TestProductionSmallContextBudgetAlwaysPreservesOverflowPointer(t *testing.T
 	}
 }
 
-func TestHeavilyEscapedStreamsReWindowToPreserveOverflowPointerOn12KiBBudget(t *testing.T) {
+func TestEscapedStreamsReWindowToKeepTheChangedFilesPointerWithinTheSmallestBudget(t *testing.T) {
 	programID := "00000000-0000-0000-0000-000000000002"
 	f := newChangedFilesFixture(t, "sess-escaped", programID, 16384)
 	rt, outputs, run, tc, recorder := f.rt, f.outputs, f.run, f.run.tc, f.rt.Recorder
@@ -662,7 +662,7 @@ func TestHeavilyEscapedStreamsReWindowToPreserveOverflowPointerOn12KiBBudget(t *
 	}
 
 	// 10 KiB of heavily escaped JSON characters (`"`, `\`, `\n`) encodes to ~20 KiB
-	// in JSON, far exceeding the 12 KiB budget if only raw stream bytes are bounded.
+	// in JSON, far exceeding the smallest budget if only raw stream bytes are bounded.
 	line := strings.Repeat(`\"`, 31) + "\n" // 63 bytes -> 126 JSON bytes per line
 	rawStdout := strings.Repeat(line, 165)  // ~10.4 KiB raw -> ~20.8 KiB JSON-encoded
 	stdoutStream := newProgramStream(ctx, 64<<10, &outputSpillAccount{}, nil)
