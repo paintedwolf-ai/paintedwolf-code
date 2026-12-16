@@ -43,7 +43,6 @@ import {
   restoreCachedSessionChat,
 } from "../../chat/session/session-chat-cache.ts";
 import { isSessionNotFoundError } from "../../chat/session/session-not-found.ts";
-import { SESSION_CREATE_PENDING_ID } from "../../chat/session/session-scope.ts";
 import {
   clearPersistedLastSessionSnapshot,
   forgetPersistedLastSessionSnapshot,
@@ -162,17 +161,8 @@ function applyPersistedBootScope(stores: AppBootStores): boolean {
   const persisted = parsePersistedSessionSnapshot(state.lastSessionSnapshot);
   if (!persisted) return false;
   if (persisted.scope.projectId !== projectId) return false;
-  if (persisted.scope.sessionId === SESSION_CREATE_PENDING_ID) return false;
-  const snapProjectId = persisted.session?.project_id?.trim();
-  const snapSessionId = persisted.session?.id?.trim();
-  if (snapProjectId && snapProjectId !== projectId) return false;
-  if (snapSessionId && snapSessionId !== persisted.scope.sessionId) return false;
 
-  const rawSelectedSessionId = state.lastActiveSessionId?.trim();
-  const selectedSessionId =
-    rawSelectedSessionId && rawSelectedSessionId !== SESSION_CREATE_PENDING_ID
-      ? rawSelectedSessionId
-      : undefined;
+  const selectedSessionId = state.lastActiveSessionId;
   // Never paint a cached transcript that belongs to a different session than the committed selection.
   if (selectedSessionId && persisted.scope.sessionId !== selectedSessionId) {
     return false;
@@ -272,11 +262,7 @@ async function restoreLastActiveProject(stores: AppBootStores, signal?: AbortSig
 
   stores.shell.beginStageSwitch({ projectId, kind: "cross-project" });
 
-  const rawSavedSessionId = state.lastActiveSessionId?.trim();
-  const savedSessionId =
-    rawSavedSessionId && rawSavedSessionId !== SESSION_CREATE_PENDING_ID
-      ? rawSavedSessionId
-      : undefined;
+  const savedSessionId = state.lastActiveSessionId;
   const recent = stores.recents.state.recents.find(
     (row) => row.projectId === projectId,
   );
