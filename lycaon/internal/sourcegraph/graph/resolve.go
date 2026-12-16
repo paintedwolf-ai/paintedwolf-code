@@ -147,7 +147,7 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 				return nil, "ambiguous_import"
 			}
 			if has("javascript typescript", d.unit.file.Lang) {
-				return webOrigin(imp, name)
+				return d.analysis.webOrigin(imp, name)
 			}
 			var found []binding
 			for _, origin := range imp.origins {
