@@ -74,6 +74,7 @@
       "openapi:bundle:check",
       "codegen:tool-command-equivalence:check",
       "codegen:toolchain-catalog:check",
+      "codegen:vocabulary-catalog:check",
       "codegen:guidance-registry:check",
       "oar:vendor:check",
       "scan:rules:vendor:check",
@@ -478,6 +479,9 @@
     ],
     "codegen:toolchain-catalog:check": [
       "codegen:toolchain-catalog:check"
+    ],
+    "codegen:vocabulary-catalog:check": [
+      "codegen:vocabulary-catalog:check"
     ],
     "codegen:tool-presentation:check": [
       "codegen:tool-presentation:check"
@@ -932,6 +936,10 @@
       "workers": "shared"
     },
     "codegen:toolchain-catalog:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:vocabulary-catalog:check": {
       "locks": [],
       "workers": "shared"
     },
@@ -1845,6 +1853,18 @@
     }
   },
   "ready_drift": {
+    "codegen:vocabulary-catalog:check": {
+      "run": [
+        "codegen:vocabulary-catalog:check"
+      ],
+      "generator": "./cmd/codegen-vocabulary-catalog",
+      "inputs": [
+        "schemas/workflow_vocabulary.json",
+        "schemas/agent-public-retirements.json",
+        "lycaon/internal/vocabulary/denied_terms.yaml",
+        "lycaon/internal/vocabulary/denied_terms.generated.go"
+      ]
+    },
     "codegen:toolchain-catalog:check": {
       "run": [
         "codegen:toolchain-catalog:check"

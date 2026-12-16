@@ -160,6 +160,12 @@ class ReadyDriftTests(unittest.TestCase):
                     self.assertIn(corpus, ready_scope.check_phases(['build'], {'full': False, 'paths': [path]}))
             pack = {'full': False, 'paths': ['lycaon/config/packs/painted-wolf/policy/hint.yaml']}
             self.assertIn('codegen:guidance-registry:check', ready_scope.check_phases(['build'], pack)[0])
+            for path in ('schemas/agent-public-retirements.json', 'schemas/workflow_vocabulary.json',
+                         'lycaon/internal/vocabulary/denied_terms.yaml', 'lycaon/internal/vocabulary/denied_terms.generated.go'):
+                with self.subTest(path=path):
+                    selected = ready_scope.check_phases(['build'], {'full': False, 'paths': [path]})
+                    self.assertIn('codegen:vocabulary-catalog:check', selected[0])
+                    self.assertNotIn('codegen:guidance-registry:check', selected[0])
 
     def test_catalog_refuses_incomplete_drift_declarations(self):
         from verification_tests.ci.fixture_plan import plan

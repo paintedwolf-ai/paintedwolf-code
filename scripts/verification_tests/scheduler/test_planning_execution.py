@@ -146,16 +146,9 @@ class PlanningTests(unittest.TestCase):
         lightweight = ["comments:check", "docs:links", "oar:vendor:check", "openapi:bundle:check",
                        "openapi:lint", "scan:rules:vendor:check", "secret-mint:vendor:check",
                        "test:fail-messages:check"]
-        generators = ["codegen:approval-explanations:check", "codegen:client-notices:check",
-                      "codegen:contribution-facts:check", "codegen:contribution-inventory:check",
-                      "codegen:credential-names:check",
-                      "codegen:den-fonts:check", "codegen:den-types:check", "codegen:detection-packs:check",
-                      "codegen:guidance-registry:check", "codegen:host-markers:check",
-                      "codegen:native-tool-contracts:check", "codegen:theme-tokens:check",
-                      "codegen:tool-command-equivalence:check", "codegen:tool-presentation:check",
-                      "codegen:web-research-catalog:check", "codegen:wire-enums:check",
-                      "codegen:worker-branch-tools:check", "db:sqlc:check", "db:sqlc:vet",
-                      "oar:conformance", "validate:workflows"]
+        generators = [name for name in catalog["groups"]["check:drift"] if name.startswith("codegen:")]
+        self.assertTrue(generators)
+        generators.extend(["db:sqlc:check", "db:sqlc:vet", "oar:conformance", "validate:workflows"])
 
         def operation(name, ticket, state):
             stage = planning.expand([name])[0]
