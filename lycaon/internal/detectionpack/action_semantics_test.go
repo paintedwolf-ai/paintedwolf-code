@@ -2,6 +2,7 @@ package detectionpack
 
 import (
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -127,15 +128,40 @@ mappings:
     target_scopes: [dataset]
     bulk_action: 'true'
 `
-	testutil.FailErr(t, "write device semantics", os.WriteFile(DeviceActionSemanticsPath(dir), []byte(body), 0o600))
-	catalog, err := LoadActionSemantics(dir)
-	testutil.FailErr(t, "LoadActionSemantics", err)
-	if len(catalog.Warnings) != 0 {
-		t.Fatalf("warnings=%v", catalog.Warnings)
+	floor, _, err := readBundledActionSemantics()
+	testutil.FailErr(t, "load shipped actions", err)
+	if len(floor) == 0 {
+		t.Fatal("no shipped actions")
 	}
-	facts := catalog.Resolve("mcp_provider_archive", "mcp", "provider.archive", nil)
-	if strings.Join(facts.ActionEffects, ",") != "export" || facts.BulkAction != PresenceTrue {
-		t.Fatalf("device facts=%+v", facts)
+	for _, tc := range []struct {
+		name, data string
+		accepted   bool
+	}{
+		{"add", body, true},
+		{"collision", strings.Replace(body, "device-provider-archive", floor[0].ID, 1), false},
+		{"invalid", "mappings: [", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testutil.FailErr(t, "write device semantics", os.WriteFile(DeviceActionSemanticsPath(dir), []byte(tc.data), 0o600))
+			catalog, err := LoadActionSemantics(dir)
+			testutil.FailErr(t, "LoadActionSemantics", err)
+			want := len(floor)
+			if tc.accepted {
+				want++
+			}
+			if len(catalog.mappings) != want || (len(catalog.Warnings) == 0) != tc.accepted {
+				t.Fatalf("mappings=%d, want %d, warnings=%v", len(catalog.mappings), want, catalog.Warnings)
+			}
+			for i, mapping := range floor {
+				if !reflect.DeepEqual(mapping.actionMappingYAML, catalog.mappings[i].actionMappingYAML) {
+					t.Fatalf("device changed shipped action %q", mapping.ID)
+				}
+			}
+			facts := catalog.Resolve("mcp_provider_archive", "mcp", "provider.archive", nil)
+			if tc.accepted && (strings.Join(facts.ActionEffects, ",") != "export" || facts.BulkAction != PresenceTrue) {
+				t.Fatalf("device facts=%+v", facts)
+			}
+		})
 	}
 }
 

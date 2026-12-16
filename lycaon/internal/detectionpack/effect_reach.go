@@ -9,7 +9,6 @@ import (
 	"sync"
 
 	"github.com/BurntSushi/toml"
-	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/toolchain"
 )
@@ -74,16 +73,9 @@ func resolveCommandEffectReach(tool, cmd string, args map[string]any, projectDir
 	return EffectReachUnproven
 }
 
-// loadExplicitEndpoints reads the bundled action semantics' endpoint
-// declarations. LoadActionSemantics refuses a bundled file that does not
-// parse or declares none at boot; here such a file declares no endpoint, so
-// every action keeps its unproven reach.
+// Missing declarations leave every action's reach unproven.
 var loadExplicitEndpoints = sync.OnceValue(func() explicitEndpoints {
-	data, err := config.Read(config.DetectionActionSemantics)
-	if err != nil {
-		return explicitEndpoints{}
-	}
-	_, endpoints, err := parseActionSemantics(data, "bundled")
+	_, endpoints, err := readBundledActionSemantics()
 	if err != nil {
 		return explicitEndpoints{}
 	}

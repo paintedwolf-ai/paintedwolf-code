@@ -32,6 +32,8 @@ var Family = invariants.Family{Name: "fail-closed", NeedsTypes: true, Invariants
 			{Key: "cmd/codegen-credential-names/main.go:render:CredentialNames", Reason: "the generated header names the catalog source"},
 			{Key: "cmd/codegen-policy-codes/main.go:stockOutcomes:ApprovalOutcomeCodes", Reason: "the generator reads only embedded approval outcomes"},
 			{Key: "internal/authzcontext/audit_config.go:LoadAuditConfig:Audit", Reason: "a source checkout supplies its own copy of the audit catalog"},
+			{Key: "internal/detectionpack/action_semantics.go:readBundledActionSemantics:DetectionActionSemantics", Reason: "only the bundled document supplies endpoints and the base mappings for AddNew"},
+			{Key: "internal/detectionpack/key_material.go:bundledFloorPack:DetectionPacksDir", Reason: "only bundled pack files supply the credential floor and every load warning rejects the pack"},
 			{Key: "internal/layeredfs/privategit/config_sanitize.go:privateGitConfigAllowlist:PrivateGitConfig", Reason: "the bundled allowlist filters repository configuration"},
 			{Key: "internal/releasecontract/policy_receipts.go:receiptCodes:ApprovalOutcomeCodes", Reason: "the release comparison reads independent snapshots"},
 			{Key: "internal/sandbox/config.go:LoadConfig:SandboxProfile", Reason: "attached root surveys do not contribute policy"},

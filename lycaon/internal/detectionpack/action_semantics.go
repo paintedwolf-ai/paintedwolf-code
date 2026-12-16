@@ -82,18 +82,23 @@ func DeviceActionSemanticsPath(configDir string) string {
 	return filepath.Join(configDir, actionSemanticsFile)
 }
 
-// LoadActionSemantics loads the shipped mappings plus an optional additive
-// device overlay. A malformed device file, or one that reuses a shipped
-// mapping's ID, becomes a warning and leaves the shipped mappings alone;
-// malformed shipped data is a build/runtime error.
-func LoadActionSemantics(configDir string) (*ActionSemanticsCatalog, error) {
+func readBundledActionSemantics() ([]actionMapping, explicitEndpoints, error) {
 	data, err := config.Read(config.DetectionActionSemantics)
 	if err != nil {
-		return nil, fmt.Errorf("read bundled detection action semantics: %w", err)
+		return nil, explicitEndpoints{}, fmt.Errorf("read bundled detection action semantics: %w", err)
 	}
-	bundled, _, err := parseActionSemantics(data, "bundled")
+	mappings, endpoints, err := parseActionSemantics(data, "bundled")
 	if err != nil {
-		return nil, fmt.Errorf("parse bundled detection action semantics: %w", err)
+		return nil, explicitEndpoints{}, fmt.Errorf("parse bundled detection action semantics: %w", err)
+	}
+	return mappings, endpoints, nil
+}
+
+// LoadActionSemantics retains the shipped mappings if the device layer is invalid.
+func LoadActionSemantics(configDir string) (*ActionSemanticsCatalog, error) {
+	bundled, _, err := readBundledActionSemantics()
+	if err != nil {
+		return nil, err
 	}
 	cat := &ActionSemanticsCatalog{mappings: bundled}
 	if strings.TrimSpace(configDir) == "" {
