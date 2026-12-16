@@ -1,4 +1,5 @@
 import type { LycaonClient } from "../api/client.ts";
+import { SCHEMA_CONSTANTS } from "../api/schema-bounds.generated.ts";
 import type { AgentWatch, CreateStandingWatchRequest, KeepWatchRequest } from "../api/types.ts";
 import { draftFromSeed, editPatch, normalizeDraft, usesFolders } from "./watch-draft.ts";
 import { scheduleKey } from "./watch-schedule-key.ts";
@@ -19,7 +20,7 @@ function keepRequest(seed: StandingWatchEditorSeed, value: CreateStandingWatchRe
   if (seed.watchId) body.revision = reviewedRevision(seed);
   if (seed.gate && !value.gate) body.clear_gate = true;
   if (enable) body.enable = true;
-  if (value.target?.kind === "existing_chat") body.workflow_id = "default";
+  if (value.target?.kind === "existing_chat") body.workflow_id = SCHEMA_CONSTANTS.DefaultWorkflowId;
   if (seed.name !== name) body.name = name;
   if (seed.prompt !== prompt) body.prompt = prompt;
   // An unchanged source is converted by the host against the actual timer cursor.
@@ -55,8 +56,10 @@ export async function keepProposal(
   const draft = draftFromSeed(seed);
   const projectId = watch.project_id;
   const folders = usesFolders(draft) ? watchFolders(await client.getProject(projectId)) : [];
-  const workflows = ["default"];
-  if (draft.workflowId !== "default") workflows.push(...(await client.listWorkflows({ projectId })).map(row => row.id));
+  const workflows: string[] = [SCHEMA_CONSTANTS.DefaultWorkflowId];
+  if (draft.workflowId !== SCHEMA_CONSTANTS.DefaultWorkflowId) {
+    workflows.push(...(await client.listWorkflows({ projectId })).map(row => row.id));
+  }
   if (!current()) return;
   const value = normalizeDraft(draft, folders, workflows, hasPrimaryRoot(), Date.now());
   if ("field" in value) return value;

@@ -60,7 +60,7 @@ function makeBootstrap(
   };
 }
 
-describe("MW03 model wait projection, reconnect, ordering, and session isolation", () => {
+describe("model wait projection, reconnect, ordering, and session isolation", () => {
   it("produces identical projections from live SSE and SessionBootstrap snapshot", () => {
     const liveStore = createAppStore();
     const snapStore = createAppStore();

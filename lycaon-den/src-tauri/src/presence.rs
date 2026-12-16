@@ -104,6 +104,53 @@ pub struct PresenceCommandError {
     scope: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     resolution: Option<String>,
+    /// Why a `presence_denied` refusal happened, as the platform observed it.
+    /// The message is derived from it; adapter tests read the variant.
+    #[serde(skip)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    denial: Option<PresenceDenial>,
+}
+
+/// Why the person was not confirmed. Each platform maps what its
+/// authentication API reports; one that cannot tell a dismissed prompt from
+/// refused credentials reports `NotConfirmed`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PresenceDenial {
+    /// The person, the system or the app dismissed the prompt.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+    Canceled,
+    /// The prompt ended without valid credentials.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+    NotRecognized,
+    /// The prompt ended unconfirmed and the platform does not say why.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows", target_os = "linux")), allow(dead_code))]
+    NotConfirmed,
+    /// The prompt did not finish within the confirmation window.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+    TimedOut,
+    /// This computer's policy refuses the presence check.
+    #[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
+    PolicyRefused,
+    /// The device locked or suspended during confirmation.
+    DeviceLocked,
+    /// The originating window stopped being active.
+    WindowInactive,
+}
+
+impl PresenceDenial {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Canceled => "Authentication was canceled.",
+            Self::NotRecognized => "Authentication did not succeed.",
+            Self::NotConfirmed => "Authentication was canceled or did not succeed.",
+            Self::TimedOut => "Authentication did not finish in time.",
+            Self::PolicyRefused => "This computer's policy refuses the presence check.",
+            Self::DeviceLocked => "The device locked or suspended during confirmation. Try again.",
+            Self::WindowInactive => {
+                "The originating window is no longer active. Return to it and try again."
+            }
+        }
+    }
 }
 
 impl PresenceCommandError {
@@ -118,6 +165,7 @@ impl PresenceCommandError {
             actions: Vec::new(),
             scope: Some("project".into()),
             resolution: None,
+            denial: None,
         }
     }
 
@@ -126,15 +174,16 @@ impl PresenceCommandError {
         self
     }
 
-    fn denied(message: impl Into<String>) -> Self {
+    fn denied(denial: PresenceDenial) -> Self {
         Self {
             code: "presence_denied".into(),
-            message: message.into(),
+            message: denial.message().into(),
             title: Some("You were not confirmed".into()),
             suggested_action: Some("Try again and complete the operating-system prompt.".into()),
             actions: Vec::new(),
             scope: Some("project".into()),
             resolution: None,
+            denial: Some(denial),
         }
     }
 
@@ -150,6 +199,7 @@ impl PresenceCommandError {
             actions: Vec::new(),
             scope: Some("project".into()),
             resolution: None,
+            denial: None,
         }
     }
 }
@@ -164,6 +214,7 @@ impl From<HostError> for PresenceCommandError {
             actions: host.actions,
             scope: host.scope,
             resolution: host.resolution,
+            denial: None,
         }
     }
 }
@@ -424,9 +475,7 @@ fn require_current_confirmation(generation: u64) -> Result<(), PresenceCommandEr
     if crate::vault_lock::confirmation_unchanged(generation) {
         return Ok(());
     }
-    Err(PresenceCommandError::denied(
-        "The device locked or suspended during confirmation. Try again.",
-    ))
+    Err(PresenceCommandError::denied(PresenceDenial::DeviceLocked))
 }
 
 fn require_challenge_confirmation(binding: &ConfirmationChallenge<'_>) -> Result<(), PresenceCommandError> {
@@ -446,9 +495,7 @@ fn require_active_window(window: &tauri::Window) -> Result<(), PresenceCommandEr
     {
         return Ok(());
     }
-    Err(PresenceCommandError::denied(
-        "The originating window is no longer active. Return to it and try again.",
-    ))
+    Err(PresenceCommandError::denied(PresenceDenial::WindowInactive))
 }
 
 fn parse_uuid(raw: &str) -> Result<String, PresenceCommandError> {
@@ -602,6 +649,7 @@ mod tests {
         };
         let error = require_challenge_confirmation(&binding).expect_err("stale confirmation");
         assert_eq!(error.code, "presence_denied");
+        assert_eq!(error.denial, Some(PresenceDenial::DeviceLocked));
         assert!(error.resolution.is_none());
     }
 }

@@ -1,19 +1,11 @@
+import { SCHEMA_CONSTANTS } from "../api/schema-bounds.generated.ts";
 import type { AgentWatch, StandingWatch, WatchCondition, WatchGate } from "../api/types.ts";
 import {
-  DEFAULT_DAILY_RUN_CAP, DEFAULT_MIN_GAP_MINUTES, DEFAULT_RUN_SPEND_LIMIT_NANO_USD, isValidTimeZone, viewerTimeZone,
+  DEFAULT_DAILY_RUN_CAP, DEFAULT_MIN_GAP_MINUTES, DEFAULT_RUN_SPEND_LIMIT_NANO_USD, WEEKDAYS,
+  isValidTimeZone, viewerTimeZone,
 } from "./watch-format.ts";
 import { getLocalParts, resolveLocalMinuteInZone, resolveWatchInstant } from "./watch-instant.ts";
 import { scheduleKey } from "./watch-schedule-key.ts";
-
-const WEEKDAY_ORDER = [
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-  "sunday",
-] as const;
 
 export function formatRunInTimeZone(ms: number, timeZone: string): string {
   const tz = isValidTimeZone(timeZone) ? timeZone.trim() : "UTC";
@@ -36,7 +28,7 @@ function calendarMatchesWeekday(
     return (
       weekday !== "saturday" &&
       weekday !== "sunday" &&
-      WEEKDAY_ORDER.includes(weekday as (typeof WEEKDAY_ORDER)[number])
+      (WEEKDAYS as readonly string[]).includes(weekday)
     );
   }
   return days.includes(weekday);
@@ -191,7 +183,7 @@ export function createBlankEditorSeed(): StandingWatchEditorSeed {
     minGapMinutes: DEFAULT_MIN_GAP_MINUTES,
     targetKind: "new_chat",
     targetSessionId: "",
-    workflowId: "default",
+    workflowId: SCHEMA_CONSTANTS.DefaultWorkflowId,
     modelId: "",
     runSpendLimitNanoUsd: DEFAULT_RUN_SPEND_LIMIT_NANO_USD,
     allowUnpriced: false,

@@ -1,6 +1,6 @@
 import { createStore } from "solid-js";
 import { persistedSessionRetirePatch } from "../chat/session/session-chat-persist.ts";
-import { SESSION_CREATE_PENDING_ID } from "../chat/session/session-scope.ts";
+import { isPendingSessionId } from "../chat/session/session-scope.ts";
 import type { SidecarConnectionStatus } from "../platform/connection/backend.ts";
 import { persistAppStateInBackground } from "./app-state-background-write.ts";
 import { getAppStateSnapshot } from "./app-state-snapshot.ts";
@@ -45,7 +45,7 @@ export type ShellStoreState = {
 function persistSelectedScope(scope: { projectId: string; sessionId: string }): void {
   const projectId = scope.projectId.trim();
   const sessionId = scope.sessionId.trim();
-  if (!projectId || !sessionId || sessionId === SESSION_CREATE_PENDING_ID) return;
+  if (!projectId || !sessionId || isPendingSessionId(sessionId)) return;
   void persistAppStateInBackground({
     lastActiveProjectId: projectId,
     lastActiveSessionId: sessionId,

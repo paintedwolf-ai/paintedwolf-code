@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func watchChoiceError(field, message string) error {
@@ -32,7 +33,7 @@ func resolveWatchExecution(ctx context.Context, b *serveBuilder, sw watch.Standi
 		} else {
 			_, model, _ = standingProjectDefaults(b, sw.Authority.RootPaths)
 		}
-	} else if sw.WorkflowID != "" && sw.WorkflowID != "default" {
+	} else if sw.WorkflowID != "" && sw.WorkflowID != api.DefaultWorkflowID {
 		if b.workflows == nil || b.workflows.Manager == nil {
 			return "", watchChoiceError("workflow_id", "choose an available workflow")
 		}
@@ -86,7 +87,7 @@ func watchWorkflow(ctx context.Context, ambient *workflow.Ambient, projectDir, s
 }
 
 func attachWatchWorkflow(ctx context.Context, ambient *workflow.Ambient, sessionID string, sw watch.StandingWatch) error {
-	if sw.Target.Kind == "existing_chat" || sw.WorkflowID == "" || sw.WorkflowID == "default" {
+	if sw.Target.Kind == "existing_chat" || sw.WorkflowID == "" || sw.WorkflowID == api.DefaultWorkflowID {
 		_, err := ambient.EnsureSessionWorkflow(ctx, sessionID)
 		return err
 	}

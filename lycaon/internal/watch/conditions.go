@@ -17,6 +17,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var allWatchConditionKinds = map[string]bool{
@@ -54,8 +55,8 @@ func invalidDraft(msg string, fields ...string) error {
 
 func parseConditionsArg(raw any, now, effectiveExpiry time.Time, deps ToolDeps, profileID, sessionID string, roots []projectroot.RootRef) ([]awaitstore.Condition, error) {
 	items, ok := raw.([]any)
-	if !ok || len(items) == 0 || len(items) > MaxAlternatives {
-		return nil, invalidField("conditions", "conditions must be an array of 1 to 8 objects")
+	if !ok || len(items) < api.AgentWatchConditionsMinItems || len(items) > api.AgentWatchConditionsMaxItems {
+		return nil, invalidField("conditions", fmt.Sprintf("conditions must be an array of %d to %d objects", api.AgentWatchConditionsMinItems, api.AgentWatchConditionsMaxItems))
 	}
 	allowed := allowedConditionsForCall(deps.ProfileConditions, profileID, len(nonOutsideRoots(roots)) == 0 && len(roots) > 0)
 	out := make([]awaitstore.Condition, 0, len(items))
@@ -193,8 +194,8 @@ func parseOptionalHandles(field string, raw any, capAtEight bool) ([]string, err
 		return nil, nil
 	}
 	items, ok := raw.([]any)
-	if !ok || len(items) == 0 || (capAtEight && len(items) > MaxAlternatives) {
-		return nil, invalidField(field, "handles must be a non-empty array of up to 8 strings")
+	if !ok || len(items) == 0 || (capAtEight && len(items) > MaxWaitHandles) {
+		return nil, invalidField(field, fmt.Sprintf("handles must be a non-empty array of up to %d strings", MaxWaitHandles))
 	}
 	out := make([]string, 0, len(items))
 	seen := map[string]bool{}
@@ -541,13 +542,13 @@ func parseStandingDraftArg(raw any, conditions []awaitstore.Condition, delivery 
 	}
 	name, _ := obj["name"].(string)
 	name = strings.TrimSpace(name)
-	if n := utf8.RuneCountInString(name); n < 1 || n > 80 {
-		return nil, invalidDraft("standing.name must be 1 to 80 characters", "standing.name")
+	if n := utf8.RuneCountInString(name); n < api.AgentStandingDraftNameMinLength || n > api.AgentStandingDraftNameMaxLength {
+		return nil, invalidDraft(fmt.Sprintf("standing.name must be %d to %d characters", api.AgentStandingDraftNameMinLength, api.AgentStandingDraftNameMaxLength), "standing.name")
 	}
 	prompt, _ := obj["prompt"].(string)
 	prompt = strings.TrimSpace(prompt)
-	if n := utf8.RuneCountInString(prompt); n < 1 || n > 8000 {
-		return nil, invalidDraft("standing.prompt must be 1 to 8000 characters", "standing.prompt")
+	if n := utf8.RuneCountInString(prompt); n < api.AgentStandingDraftPromptMinLength || n > api.AgentStandingDraftPromptMaxLength {
+		return nil, invalidDraft(fmt.Sprintf("standing.prompt must be %d to %d characters", api.AgentStandingDraftPromptMinLength, api.AgentStandingDraftPromptMaxLength), "standing.prompt")
 	}
 	draft := &StandingDraft{Name: name, Prompt: prompt}
 	if rawReplaces, present := obj["replaces"]; present {

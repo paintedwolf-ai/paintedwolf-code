@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (sm *Sampler) subscriberCountLocked() int {
@@ -52,11 +53,11 @@ func TestSamplerCapacityIsAtomicAcrossOwnersAndRecovery(t *testing.T) {
 			t.Fatalf("durable reservations: got %d want %d", reserved, want)
 		}
 	}
-	for left := MaxSamplerSubscribers - 2; left > 0; left -= MaxAlternatives {
+	for left := MaxSamplerSubscribers - 2; left > 0; left -= api.AgentWatchConditionsMaxItems {
 		who := owner
 		who.SessionID = fmt.Sprintf("capacity-%d", left)
 		testdbseed.InsertSession(t, database, who.SessionID, owner.ProjectID)
-		_, err := register(who, min(left, MaxAlternatives))
+		_, err := register(who, min(left, api.AgentWatchConditionsMaxItems))
 		testutil.FailErr(t, "fill sample slots", err)
 	}
 	first, err := register(owner, 1)

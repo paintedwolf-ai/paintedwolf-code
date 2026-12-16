@@ -21,7 +21,7 @@ import {
   getSessionChatCache,
   putSessionChatCache,
 } from "./session-chat-cache.ts";
-import { SESSION_CREATE_PENDING_ID } from "./session-scope.ts";
+import { isPendingSessionId } from "./session-scope.ts";
 import type { SessionChatScope, SessionChatSnapshot } from "./session-chat-snapshot.ts";
 import { cachedProjectsFromRegistry } from "../../store/boot-cache-model.ts";
 import {
@@ -98,7 +98,7 @@ export function parsePersistedSessionSnapshot(
   const transcript = parseTranscript(raw.transcript);
   if (!scope || !session || !transcript) return null;
   if (
-    scope.sessionId === SESSION_CREATE_PENDING_ID ||
+    isPendingSessionId(scope.sessionId) ||
     session.id.trim() !== scope.sessionId ||
     session.project_id.trim() !== scope.projectId
   ) {
@@ -229,9 +229,10 @@ export async function clearPersistedLastSessionSnapshot(): Promise<void> {
 }
 
 /** Shared policy for retiring a session from persisted selection and cold-boot snapshot.
- *  Retiring the selected session also drops any older snapshot so cold boot cannot
- *  fall back to a stale snapshot via legacy restoration; retiring another session
- *  preserves the active selection. */
+ *  Retiring the selected session also drops the snapshot: with no saved session id, cold
+ *  boot restores the snapshot or the project's most recent chat, as it does for app state
+ *  saved before session ids were recorded. Retiring another session preserves the active
+ *  selection. */
 export function persistedSessionRetirePatch(
   state: Pick<DenAppStateV1, "lastActiveProjectId" | "lastActiveSessionId" | "lastSessionSnapshot">,
   scope: SessionChatScope,
