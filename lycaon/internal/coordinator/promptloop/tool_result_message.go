@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/hostsyntax"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/google/uuid"
@@ -319,7 +320,11 @@ func (l *toolInvocations) formatSpillProjection(
 	hintVars := spillHintVars(out, view, viewUnavailableReason)
 	hintCode := "TOOL_OUTPUT_TRUNCATED"
 	if overlayPromote {
-		hintVars["overlay_id"] = toolOutputField(durableContent, "result_handle")
+		id := toolOutputField(durableContent, "result_handle")
+		hintVars["overlay_id"] = id
+		if id != "" {
+			hintVars["overlay_preview_call"] = overlayPreviewCall(id)
+		}
 		hintCode = compaction.OverlayPromoteSpillCode
 	} else if out.SpillCapped {
 		hintCode = "TOOL_OUTPUT_SPILL_CAPPED"
@@ -388,6 +393,18 @@ func spillHintVars(
 	return vars
 }
 
+// evidenceRecallCall is the recall call that returns the observation handle
+// retains.
+func evidenceRecallCall(handle string) hostsyntax.ToolCall {
+	return hostsyntax.NewToolCall("recall", map[string]any{"query": "handle:" + handle}, false)
+}
+
+// overlayPreviewCall is the preview_overlay call for overlay id; its reader
+// adds the path to check.
+func overlayPreviewCall(id string) hostsyntax.ToolCall {
+	return hostsyntax.NewToolCall("preview_overlay", map[string]any{"overlay_id": id}, true)
+}
+
 func (l *toolInvocations) refreshSpillBannerForEvidenceHandle(
 	ctx context.Context,
 	sessionID string,
@@ -411,6 +428,7 @@ func (l *toolInvocations) refreshSpillBannerForEvidenceHandle(
 		vars[k] = v
 	}
 	vars["evidence_handle"] = handle
+	vars["evidence_recall_call"] = evidenceRecallCall(handle)
 	vars["evidence_handle_full"] = !spill.spillCapped &&
 		sessionID != "" &&
 		l.Deps.ResolveEvidenceHandleFull != nil &&

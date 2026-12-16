@@ -1553,6 +1553,12 @@ host_facts:
    type: string
  - name: paintedwolf.evidence_handle_full
    type: bool
+ - name: paintedwolf.evidence_recall_call
+   type: string
+ - name: paintedwolf.overlay_preview_call
+   type: string
+ - name: paintedwolf.watch_inspect_call
+   type: string
  - name: paintedwolf.start_line
    type: string
  - name: paintedwolf.state

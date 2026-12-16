@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -28,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
+	"github.com/lycaon/lycaon/internal/watch"
 )
 
 // producedFact is one value a real producer published for an executable
@@ -71,6 +73,18 @@ func TestEveryExecutableFactRoundTripsThroughItsConsumer(t *testing.T) {
 	for _, name := range hostsyntaxtest.HostileNames() {
 		value := promptloop.CanonicalRecallRetirementCall("scan.findings", map[string]any{"path": name})
 		add("tool_recall_call", producedFact{label: name, value: value, check: recallContinuationFor("scan.findings")})
+	}
+
+	for _, name := range hostsyntaxtest.HostileNames() {
+		if !utf8.ValidString(name) {
+			continue // tool arguments travel as JSON text, which holds only valid UTF-8
+		}
+		add("evidence_recall_call", producedFact{label: name, value: promptloop.EvidenceRecallCall(name),
+			check: callReadsBack("recall", map[string]any{"query": "handle:" + name}, false)})
+		add("overlay_preview_call", producedFact{label: name, value: promptloop.OverlayPreviewCall(name),
+			check: callReadsBack("preview_overlay", map[string]any{"overlay_id": name}, true)})
+		add("watch_inspect_call", producedFact{label: name, value: watch.InspectCall(name),
+			check: callReadsBack("watch_control", map[string]any{"handle": name, "operation": "inspect"}, false)})
 	}
 
 	for fact, grammar := range oarcopy.ExecutableFacts() {
@@ -165,6 +179,21 @@ func admittedOn(ctx context.Context, request toolreach.Request) func(*testing.T,
 		words := consumers.shellWords(t, text)
 		if !request.ProgramInvocation(ctx, words...) {
 			t.Errorf("command %s reads back as %q, which the request does not admit", text, words)
+		}
+	}
+}
+
+// callReadsBack checks that a tool call parses to exactly tool with args.
+func callReadsBack(tool string, args map[string]any, partial bool) func(*testing.T, factConsumers, string) {
+	return func(t *testing.T, consumers factConsumers, text string) {
+		t.Helper()
+		call, ok := consumers.parseCall(text)
+		if !ok {
+			t.Errorf("call %s does not parse as one call", text)
+			return
+		}
+		if call.Tool != tool || call.Partial != partial || !reflect.DeepEqual(call.Args, args) {
+			t.Errorf("call %s parsed to %s(%#v) partial=%t, want %s(%#v) partial=%t", text, call.Tool, call.Args, call.Partial, tool, args, partial)
 		}
 	}
 }

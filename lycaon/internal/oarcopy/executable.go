@@ -21,11 +21,14 @@ var executableFacts = map[string]hostsyntax.Grammar{
 	"admitted_raw_read_forms":      hostsyntax.GrammarShell,
 	"admitted_secret_config_forms": hostsyntax.GrammarShell,
 	"command_loader_call":          hostsyntax.GrammarToolCall,
+	"evidence_recall_call":         hostsyntax.GrammarToolCall,
+	"overlay_preview_call":         hostsyntax.GrammarToolCall,
 	"python_output_path":           hostsyntax.GrammarPython,
 	"secret_jq_edit_call":          hostsyntax.GrammarShell,
 	"shell_output_path":            hostsyntax.GrammarShell,
 	"tool_recall_call":             hostsyntax.GrammarJSON,
 	"uncompressed_reader_call":     hostsyntax.GrammarToolCall,
+	"watch_inspect_call":           hostsyntax.GrammarToolCall,
 }
 
 // ExecutableFacts returns every executable host fact and its grammar.
