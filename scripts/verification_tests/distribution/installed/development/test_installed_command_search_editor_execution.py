@@ -48,6 +48,31 @@ class EditorEvidence(unittest.TestCase):
         with self.assertRaises(CaseFailed):
             verify()
 
+    def test_unconfirmed_draft_retains_the_observed_row_facts(self):
+        observed = {}
+        self.db.execute("update editor_documents set draft=?, revision=null", (self.draft + "\n",))
+        self.assertIsNone(editor._confirm(self.turn, self.source, self.draft, observed))
+        self.assertEqual(observed, {"rows": 1, "expected_draft_length": len(self.draft), "dirty": 1, "diverged": 0,
+                                    "revision_present": False, "draft_matches": 0, "base_matches": 1,
+                                    "draft_length": len(self.draft) + 1})
+        self.db.execute("delete from editor_documents")
+        self.assertIsNone(editor._confirm(self.turn, self.source, self.draft, observed))
+        self.assertEqual(observed, {"rows": 0, "expected_draft_length": len(self.draft)})
+
+    def test_delegation_refusals_are_retained_with_their_reason(self):
+        provider = worker.Delegation()
+        provider.delegating = True
+        request = {"model": worker.MODEL, "tools": [{"function": {"name": "command"}}],
+                   "messages": [{"role": "user", "content": worker.GOAL},
+                                {"role": "assistant", "tool_calls": [{"function": {
+                                    "name": "command", "arguments": '{"command": "pwd"}'}}]}]}
+        with self.assertRaises(ValueError):
+            provider.completion(request)
+        with self.assertRaises(ValueError):
+            provider.completion({**request, "model": "other"})
+        self.assertEqual(provider.delegation_refusals,
+                         ["unexpected worker or coordinator call sequence", "unexpected delegation provider model"])
+
     def test_fresh_and_draft_search_check_each_output(self):
         for edit in (False, True):
             symbol = fixture.UNSAVED_DRAFT_SYMBOL if edit else fixture.LINKED_TARGET_SYMBOL

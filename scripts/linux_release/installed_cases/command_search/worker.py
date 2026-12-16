@@ -33,7 +33,20 @@ COMMANDS = [
 class Delegation(SequentialProviderFixture):
     delegating = False
 
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.delegation_refusals = []
+
     def completion(self, request):
+        try:
+            return self._delegate(request)
+        except ValueError as error:
+            with self.lock:
+                if len(self.delegation_refusals) < 8:
+                    self.delegation_refusals.append(str(error)[:160])
+            raise
+
+    def _delegate(self, request):
         if not self.delegating or not request.get("tools"):
             return super().completion(request)
         if request.get("model") != MODEL:

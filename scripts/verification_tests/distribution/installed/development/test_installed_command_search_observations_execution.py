@@ -222,6 +222,7 @@ class InstalledLifecycle(unittest.TestCase):
             import contextlib
             class Fixture:
                 errors = []
+                refusals = []
                 def __enter__(self):
                     return provider
                 def __exit__(self, *args):
@@ -258,9 +259,14 @@ class InstalledLifecycle(unittest.TestCase):
                 self.assertEqual(extra.observe({}, extra.CASE_PTY)[0], "passed")
                 self.assertEqual(terminal.call_count, 2)
                 live.errors.append("bad")
-                self.assertEqual(extra.observe({}, extra.CASE_PTY)[0], "failed")
+                status, evidence, _ = extra.observe({}, extra.CASE_PTY)
+                self.assertEqual((status, evidence["provider_errors"]), ("failed", ["bad"]))
+                self.assertNotIn("delegation_refusals", evidence)
                 live.errors.clear()
                 step.return_value = (receipt(extra.PATH_COMMAND, ""), 1)
-                self.assertEqual(extra.observe({}, extra.CASE_PTY)[0], "failed")
+                status, evidence, _ = extra.observe({}, extra.CASE_PTY)
+                self.assertEqual(status, "failed")
+                self.assertEqual((evidence["error_type"], evidence["error"]),
+                                 ("CaseFailed", "external command search dependency present or PATH unknown"))
                 step.return_value = ({}, 1)
                 self.assertEqual(extra.observe({}, extra.CASE_PTY)[0], "failed")

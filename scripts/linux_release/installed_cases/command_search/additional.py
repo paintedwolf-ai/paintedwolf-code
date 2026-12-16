@@ -190,10 +190,16 @@ def observe(binding, case):
         except ValueError as error:
             status = "unverified" if isinstance(error, CaseUnavailable) else "failed"
             evidence["error_type"] = type(error).__name__
+            evidence["error"] = str(error)[:256]
             evidence["completed_steps"] = len(evidence["receipts"])
         finally:
             app.stop()
         evidence.update(capture_complete=app.observations.get("capture_complete"), provider_error_count=len(provider.errors))
+        evidence["provider_errors"] = list(provider.errors)
+        evidence["provider_refusal_shapes"] = list(provider.refusals)[:4]
+        if isinstance(provider, Delegation):
+            evidence["delegation_refusals"] = list(provider.delegation_refusals)
+            evidence["delegation_requests"] = provider.observations[-16:]
         if app.observations.get("output_limit") or not evidence["capture_complete"] or provider.errors:
             status = "failed"
         return status, evidence, {}

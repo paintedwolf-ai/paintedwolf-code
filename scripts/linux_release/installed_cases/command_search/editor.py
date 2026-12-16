@@ -91,19 +91,27 @@ def crossbar_control(app, evidence):
         evidence["crossbar_closed_after"] = True
 
 
-def _confirm(turn, original, draft):
+def _confirm(turn, original, draft, observed=None):
+    """Return the exact dirty draft revision; record the row facts seen when given a dict."""
     path = turn.workspace / LINKED_TARGET_REL
     if path.is_symlink() or path.read_bytes() != original.encode():
         raise CaseFailed("file changed on disk during the unsaved edit")
     with _database(turn.app) as db:
         found = rows(db.execute("""
-            SELECT d.dirty, d.diverged, d.revision, d.draft=?, d.base_content=?
+            SELECT d.dirty, d.diverged, d.revision, d.draft=?, d.base_content=?, length(d.draft)
             FROM editor_documents d JOIN project_roots r ON r.id=d.root_id AND r.project_id=d.project_id
             WHERE d.project_id=? AND r.path=? AND d.path=? LIMIT 2
         """, (draft, original, identifier(turn.observations["project_id"]), str(turn.workspace), LINKED_TARGET_REL)))
+    if observed is not None:
+        observed.clear()
+        observed.update(rows=len(found), expected_draft_length=len(draft))
+        if len(found) == 1:
+            dirty, diverged, revision, draft_matches, base_matches, length = found[0]
+            observed.update(dirty=dirty, diverged=diverged, revision_present=revision is not None,
+                            draft_matches=draft_matches, base_matches=base_matches, draft_length=length)
     if len(found) > 1:
         raise CaseFailed("ambiguous editor document for the fixture")
-    if found and found[0][0:2] == (1, 0) and found[0][3:] == (1, 1):
+    if found and found[0][0:2] == (1, 0) and found[0][3:5] == (1, 1):
         return found[0][2]
     return None
 
@@ -142,7 +150,8 @@ def _edit(turn, original, draft, evidence):
         ui.fill(role, name, draft, allow_keyboard_fallback=True, prefer_keyboard=True, paste=True)
         evidence["stage"] = "draft_confirmation"
         deadline = time.monotonic() + 30
-        while (revision := _confirm(turn, original, draft)) is None:
+        observed = evidence["draft_row"] = {}
+        while (revision := _confirm(turn, original, draft, observed)) is None:
             if time.monotonic() >= deadline:
                 raise CaseUnavailable("unable to observe the exact dirty editor draft")
             turn.app.require_running()
