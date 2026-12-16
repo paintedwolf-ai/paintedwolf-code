@@ -3,9 +3,7 @@
 
 use tauri::AppHandle;
 
-use super::{normalized_badge_count, BadgeHost};
-
-const UNAVAILABLE_ERROR: &str = "Native desktop notifications are unavailable";
+use super::{normalized_badge_count, BadgeHost, NotificationError};
 
 pub(super) struct UnsupportedNotifications;
 
@@ -24,11 +22,15 @@ impl UnsupportedNotifications {
     )]
     pub(super) fn shutdown(_app: &AppHandle) {}
 
-    pub(super) async fn permission_state(_host: &impl BadgeHost) -> Result<String, String> {
+    pub(super) async fn permission_state(
+        _host: &impl BadgeHost,
+    ) -> Result<String, NotificationError> {
         Ok("unavailable".to_string())
     }
 
-    pub(super) async fn request_permission(_host: &impl BadgeHost) -> Result<String, String> {
+    pub(super) async fn request_permission(
+        _host: &impl BadgeHost,
+    ) -> Result<String, NotificationError> {
         Ok("unavailable".to_string())
     }
 
@@ -37,18 +39,21 @@ impl UnsupportedNotifications {
         _title: String,
         _body: String,
         _session_id: Option<String>,
-    ) -> Result<String, String> {
-        Err(UNAVAILABLE_ERROR.into())
+    ) -> Result<String, NotificationError> {
+        Err(NotificationError::Unavailable)
     }
 
-    pub(super) async fn set_badge_count(host: &impl BadgeHost, count: i64) -> Result<(), String> {
+    pub(super) async fn set_badge_count(
+        host: &impl BadgeHost,
+        count: i64,
+    ) -> Result<(), NotificationError> {
         host.set_main_window_badge_count(normalized_badge_count(count))
     }
 
     pub(super) async fn cancel_sessions(
         _host: &impl BadgeHost,
         _session_ids: Vec<String>,
-    ) -> Result<(), String> {
-        Err(UNAVAILABLE_ERROR.into())
+    ) -> Result<(), NotificationError> {
+        Err(NotificationError::Unavailable)
     }
 }
