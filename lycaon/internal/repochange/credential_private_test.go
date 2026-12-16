@@ -116,7 +116,7 @@ func TestCI03WatcherPrivateFilterDoesNotFollowOverlayLinks(t *testing.T) {
 	}
 	t.Cleanup(RegisterObserver(observe))
 	t.Cleanup(RegisterCredentialObserver(observe))
-	for _, publish := range []func(context.Context, Event){Notify, NotifyCredential} {
+	for _, publish := range []func(context.Context, Event){Notify, notifyCredential} {
 		publish(t.Context(), Event{ProjectDir: root, Source: SourceWatcher, Kind: WorktreeChanged, Changes: slices.Clone(changes)})
 	}
 	if delivered != 2 {
