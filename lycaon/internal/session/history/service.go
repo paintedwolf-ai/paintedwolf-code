@@ -28,7 +28,10 @@ type Transcript interface {
 	ReadSourceTurn(ctx context.Context, id string, number int) (messageview.SourceTurn, error)
 }
 
+// Compaction is the compaction store. Every projection reads one consistent
+// history snapshot from it.
 type Compaction interface {
+	store.HistorySnapshotReader
 	CompactionViewCurrent(ctx context.Context, sessionID string, coveredThroughOrd int64, coveredThroughID string, sourceSeq int64) (bool, error)
 	GetChunkProjection(ctx context.Context, sessionID, messageID string) (messageview.ChunkProjection, bool, error)
 	GetCompactionAttempt(ctx context.Context, sessionID string) (messageview.CompactionAttempt, bool, error)
