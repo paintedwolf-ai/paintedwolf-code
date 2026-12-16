@@ -11,24 +11,28 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
-	MaxConcurrentProjectRuns    = 4
-	DefaultMinGapMinutes        = 15
-	MinStandingGapMinutes       = 15
-	MaxStandingGapMinutes       = 1440
-	DefaultRunSpendLimitUSD     = 2.00
-	MinRunSpendLimitUSD         = 0.10
-	MaxRunSpendLimitUSD         = 100.00
-	DefaultDailyRunCap          = 8
-	MinDailyRunCap              = 1
-	MaxDailyRunCap              = 96
-	MinEveryMinutes             = 15
-	MaxEveryMinutes             = 10080
-	MaxConsecutiveFailures      = 3
-	CompletedRetentionWindow    = 30 * 24 * time.Hour
-	MaxCatchupWindow            = 24 * time.Hour
+	MaxConcurrentProjectRuns = 4
+	DefaultMinGapMinutes     = 15
+	MinStandingGapMinutes    = 15
+	MaxStandingGapMinutes    = 1440
+	DefaultRunSpendLimitUSD  = 2.00
+	MinRunSpendLimitUSD      = 0.10
+	MaxRunSpendLimitUSD      = 100.00
+	DefaultDailyRunCap       = 8
+	MinDailyRunCap           = 1
+	MaxDailyRunCap           = 96
+	MinEveryMinutes          = 15
+	MaxEveryMinutes          = 10080
+	MaxConsecutiveFailures   = 3
+	CompletedRetentionWindow = 30 * 24 * time.Hour
+	MaxCatchupWindow         = 24 * time.Hour
+	// RecentRunWindow is how far back watch reads report ended runs: the wire
+	// contract lists every run ended in the last 24 hours.
+	RecentRunWindow             = 24 * time.Hour
 	standingTimerPrefix         = "standing-timer:"
 	standingGapPrefix           = "standing-gap:"
 	standingRetryPrefix         = "standing-retry:"
@@ -57,9 +61,12 @@ const (
 	RunMissed           WatchRunStatus = "missed"
 )
 
+// DefaultWorkflowID selects the ambient workflow of the chat a run uses.
+const DefaultWorkflowID = "default"
+
 type StandingTarget struct {
-	Kind      string `json:"kind"`
-	SessionID string `json:"session_id,omitempty"`
+	Kind      api.StandingWatchTargetKind `json:"kind"`
+	SessionID string                      `json:"session_id,omitempty"`
 }
 
 type StandingKeptFrom struct {

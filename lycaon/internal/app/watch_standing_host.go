@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+
 	"github.com/google/uuid"
 
 	"encoding/json"
@@ -257,7 +258,7 @@ func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, s
 			}
 		}
 	}
-	return "default", modelID, tz
+	return watch.DefaultWorkflowID, modelID, tz
 }
 
 func dispatchStandingWatchRun(
@@ -276,7 +277,7 @@ func dispatchStandingWatchRun(
 	providerID, model := splitProviderModelID(sw.ModelID)
 	sessionID := strings.TrimSpace(run.SessionID)
 	ownerCtx := people.WithCaller(ctx, people.Person{ID: sw.OwnerPersonID, Role: api.PersonRoleOwner})
-	if sw.Target.Kind == "new_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindNewChat {
 		if sessionID == "" {
 			sessionID = uuid.NewString()
 			_, err := b.storage.Sessions.Sessions.CreateReserved(ownerCtx, sessionID, api.CreateSessionRequest{
@@ -334,7 +335,7 @@ func dispatchStandingWatchRun(
 			return engine.AwaitResume(resumeCtx, sw.ProjectID, run.RunID, sessionID)
 		}, nil
 	})
-	existingChat := sw.Target.Kind == "existing_chat"
+	existingChat := sw.Target.Kind == api.StandingWatchTargetKindExistingChat
 	tracker.enter(sessionID)
 	wg.Add(1)
 	go func(runID, sid string) {

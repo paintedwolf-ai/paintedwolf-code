@@ -12,6 +12,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const keepRequestKey = "standing:keep_request"
@@ -109,7 +110,7 @@ func inheritKeepSettings(in *StandingWatchInput, basis StandingWatch) {
 	if in.Target == nil {
 		in.Target = &basis.Target
 	}
-	if in.Target.Kind != "existing_chat" {
+	if in.Target.Kind != api.StandingWatchTargetKindExistingChat {
 		if in.WorkflowID == "" {
 			in.WorkflowID = basis.WorkflowID
 		}

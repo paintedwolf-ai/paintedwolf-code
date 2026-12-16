@@ -30131,10 +30131,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - new_chat
-            - existing_chat
+          $ref: '#/components/schemas/StandingWatchTargetKind'
         session_id:
           type: string
           format: uuid
@@ -30779,9 +30776,7 @@ components:
           minLength: 1
         state:
           x-go-pointer: true
-          type: string
-          enum:
-            - enabled
+          $ref: '#/components/schemas/StandingWatchUpdateState'
     StandingWatchRevisionRequest:
       x-go-generate: true
       type: object
@@ -48238,6 +48233,17 @@ components:
           format: uuid
         view:
           $ref: '#/components/schemas/SourceView'
+    StandingWatchTargetKind:
+      type: string
+      description: Where a standing watch run delivers its work.
+      enum:
+        - new_chat
+        - existing_chat
+    StandingWatchUpdateState:
+      type: string
+      description: State a standing watch update may request.
+      enum:
+        - enabled
     EventScopeKind:
       type: string
       enum:

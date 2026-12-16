@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/cost"
 	"path"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/cost"
+	"github.com/lycaon/lycaon/pkg/api"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 )
@@ -65,7 +67,7 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 	if err != nil {
 		return StandingWatch{}, err
 	}
-	if current.Target.Kind == "existing_chat" {
+	if current.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		exists, _, tErr := checkSessionTarget(ctx, e, projectID, current.Target.SessionID)
 		if tErr != nil {
 			return StandingWatch{}, tErr

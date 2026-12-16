@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -180,7 +181,7 @@ func commitTimerPage(ctx context.Context, e *StandingEngine, sw StandingWatch, r
 }
 
 func standingTimerStatusTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, unchanged bool, now time.Time) (WatchRunStatus, error) {
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		if err := skipBusyTimersTx(ctx, e, tx, sw, now); err != nil {
 			return "", err
 		}

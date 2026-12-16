@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type preparedStandingInput struct {
@@ -105,17 +106,17 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 		}
 	}
 
-	target := StandingTarget{Kind: "new_chat"}
+	target := StandingTarget{Kind: api.StandingWatchTargetKindNewChat}
 	if in.Target != nil {
-		target.Kind = strings.TrimSpace(in.Target.Kind)
+		target.Kind = api.StandingWatchTargetKind(strings.TrimSpace(string(in.Target.Kind)))
 		target.SessionID = strings.TrimSpace(in.Target.SessionID)
 	}
 	switch target.Kind {
-	case "new_chat":
+	case api.StandingWatchTargetKindNewChat:
 		if target.SessionID != "" {
 			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "target.session_id", Message: "new_chat target must not set session_id"}
 		}
-	case "existing_chat":
+	case api.StandingWatchTargetKindExistingChat:
 		if target.SessionID == "" {
 			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "target.session_id", Message: "existing_chat target requires session_id"}
 		}
@@ -131,21 +132,21 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 	}
 
 	workflowID := strings.TrimSpace(in.WorkflowID)
-	if workflowID == "" && target.Kind == "new_chat" {
+	if workflowID == "" && target.Kind == api.StandingWatchTargetKindNewChat {
 		workflowID = defWorkflow
 	}
 	modelID := ""
 	if in.ModelID != nil {
 		modelID = strings.TrimSpace(*in.ModelID)
 	}
-	if target.Kind == "existing_chat" {
-		if modelID != "" || (workflowID != "" && workflowID != "default") {
+	if target.Kind == api.StandingWatchTargetKindExistingChat {
+		if modelID != "" || (workflowID != "" && workflowID != DefaultWorkflowID) {
 			return preparedStandingInput{}, invalidField("target", "an existing chat uses its own model and workflow")
 		}
-		workflowID = "default"
+		workflowID = DefaultWorkflowID
 	}
 	if workflowID == "" {
-		workflowID = "default"
+		workflowID = DefaultWorkflowID
 	}
 
 	spendLimit := DefaultRunSpendLimitUSD
