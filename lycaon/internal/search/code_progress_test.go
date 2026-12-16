@@ -91,7 +91,7 @@ func TestDeclarationCandidatesDetectContentEpochChange(t *testing.T) {
 			_, err := e.Run(t.Context(), PlanLeg{Code: leg})
 			testutil.FailErr(t, "initial candidates", err)
 			before := *leg.Progress
-			repochange.Advance(leg.PathRoots[0].Path)
+			repochangetest.Touch(t, leg.PathRoots[0].Path)
 			report, err := e.Run(t.Context(), PlanLeg{Code: leg})
 			testutil.FailErr(t, "changed candidates", err)
 			if len(report.Hits) != 0 || len(report.Issues) != 1 || report.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {
@@ -255,7 +255,7 @@ func TestDeclarationCandidatesChangedEarlierAndEmptyRootsUnderIncompleteCoverage
 			t.Fatalf("first=%+v progress=%+v", first, leg.Progress)
 		}
 		before := *leg.Progress
-		repochange.Advance(root0)
+		repochangetest.Touch(t, root0)
 		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
 		testutil.FailErr(t, "second slice after finished root epoch change", err)
 		if len(next.Hits) != 0 || len(next.Issues) != 1 || next.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {

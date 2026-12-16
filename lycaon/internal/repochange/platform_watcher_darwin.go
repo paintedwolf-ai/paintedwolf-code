@@ -321,9 +321,6 @@ func (w *fseventsPlatformWatcher) translate(event fsevents.Event) fseventsDelive
 		}
 	}
 	flags := event.Flags
-	if flags&(fsevents.MustScanSubDirs|fsevents.KernelDropped|fsevents.UserDropped|fsevents.EventIDsWrapped|fsevents.RootChanged) != 0 {
-		return fseventsDelivery{resync: true}
-	}
 	var op fsnotify.Op
 	if flags&fsevents.ItemCreated != 0 {
 		op |= fsnotify.Create

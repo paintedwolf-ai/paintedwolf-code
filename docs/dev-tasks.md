@@ -217,10 +217,12 @@ sessions before you open the large provider log.
   capture means naming it once.
 - **Capture never slows product work.** Performance records and console output
   go through bounded asynchronous sinks that drop and count instead of blocking.
-- **Timeline captures.** Compositing and repaint cost are visible only in a Web
+- **Timeline captures.** Compositing and repaint cost show only in a Web
   Inspector timeline of a `den:app` build. Pair each recording with
-  `den-perf.jsonl`, which names what was running during each stall, and record
-  one interaction per capture.
+  `den-perf.jsonl`, which names what ran during each stall; record one
+  interaction per capture.
+- **Foreground waits.** `msg="host phase"` records carry `call_id`, `phase`
+  and `state`; credential waits add `joined_job_id`.
 
 ## Scanner and engine pins
 

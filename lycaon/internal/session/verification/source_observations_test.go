@@ -117,6 +117,11 @@ func TestObservedDependencyAndIncompleteAttributionInvalidateVerificationChecks(
 	if sum2 == nil || len(sum2.Attempts) != 1 || sum2.Attempts[0].SourceMatch != string(SourceChanged) {
 		t.Fatalf("expected cross-root dependency change to mark SourceChanged, got %+v", sum2)
 	}
+	display := m.AssemblyVerificationSummary(ctx, sess, history)
+	if display == nil || len(display.Attempts) != 1 || display.Attempts[0].SourceMatch != string(SourceChanged) ||
+		display.Attempts[0].StaleReason != sum2.Attempts[0].StaleReason || display.Attempts[0].ObservedVerdict != sum2.Attempts[0].ObservedVerdict {
+		t.Fatal("assembly lost the observed invalidation or its provenance")
+	}
 	passedAfter, repairAfter, _ := m.GateState(ctx, sess, history)
 	if passedAfter || !repairAfter {
 		t.Fatalf("expected stale observed check to fail GateState (passed=%v repair=%v)", passedAfter, repairAfter)

@@ -108,7 +108,7 @@ function observeProgram(sessionId: string, tool: string, activities: CommandActi
     activity_id: "lease",
     kind: "running_tool",
     status: "active",
-    started_at: "t0",
+    role: "coordinator", seq: 1, epoch: "epoch-1", started_at: "t0",
     progress: {
       phase: "executing",
       files_searched: 0,

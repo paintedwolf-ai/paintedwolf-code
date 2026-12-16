@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -157,6 +158,7 @@ func (m *Service) beginDeciding(ctx context.Context, sess *api.Session, sessionI
 		StartedAt:       time.Now().UTC(),
 		ToolCallID:      strings.TrimSpace(toolCallID),
 		DecisionTrigger: trigger,
+		Role:            observability.SessionCallRole(sess.ParentSessionID).Activity(),
 	}
 	m.events.PublishActivity(ctx, strings.TrimSpace(sess.ProjectID), event.SessionID, event)
 	var once sync.Once

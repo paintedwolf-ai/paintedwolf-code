@@ -242,7 +242,7 @@ func startPrimaryCredentialIndex(t *testing.T, f *programtest.Fixture, primary s
 
 	// Escaping paths remain rejected by credential scanning.
 	rootEntry := files.index.roots[testdbseed.DefaultProjectID+"\x00r1"]
-	if err := files.index.scan(t.Context(), rootEntry, "../sibling-wt/.env", &credentialBatch{files: files, projectID: testdbseed.DefaultProjectID}); err == nil || !strings.Contains(err.Error(), "leaves root") {
+	if err := files.index.scanner().scanWithCache(t.Context(), rootEntry, "../sibling-wt/.env", &credentialBatch{files: files, projectID: testdbseed.DefaultProjectID}, nil); err == nil || !strings.Contains(err.Error(), "leaves root") {
 		t.Fatalf("expected escaping path rejection, got %v", err)
 	}
 	return files, &scanMu, &scannedPaths

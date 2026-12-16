@@ -10,16 +10,6 @@ import (
 // SentinelDeviceCheckForTest overrides the sentinel same-volume admission check.
 var SentinelDeviceCheckForTest atomic.Pointer[func(a, b string) bool]
 
-func checkSentinelDevice(a, b string, fallback func(a, b string) bool) bool {
-	if fn := SentinelDeviceCheckForTest.Load(); fn != nil {
-		return (*fn)(a, b)
-	}
-	if fallback != nil {
-		return fallback(a, b)
-	}
-	return true
-}
-
 // SettleRootStatus flushes the root's platform watcher barrier, expedites any
 // pending debounced burst, and waits for delivery under one maxWait deadline.
 func SettleRootStatus(ctx context.Context, root string, maxWait time.Duration) SettleStatus {
@@ -60,11 +50,13 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 			return SettleUnsettled
 		}
 	}
-	for _, done := range r.debounce.expedite(key) {
-		select {
-		case <-done:
-		case <-settleCtx.Done():
-			return SettleUnsettled
+	for _, d := range []*debouncer{r.debounce, r.credDebounce} {
+		for _, done := range d.expedite(key) {
+			select {
+			case <-done:
+			case <-settleCtx.Done():
+				return SettleUnsettled
+			}
 		}
 	}
 	if settleCtx.Err() != nil {
@@ -150,8 +142,9 @@ func (w *worktreeWatcher) drainPending(ctx context.Context) SettleStatus {
 			if !ok {
 				return SettleUnsettled
 			}
-			w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
-			w.refs.reconcile(ctx, w.addMeasuredDir)
+			w.bumpLossEpoch()
+			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
+			w.refs.reconcile(ctx, w.addRefDir)
 		default:
 			return status
 		}

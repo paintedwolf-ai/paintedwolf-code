@@ -35,7 +35,13 @@ import { mergeTurnClocks } from "../chat/session/turn-clock.ts";
 import { mergeTurnLoads } from "../chat/session/turn-load.ts";
 import { latestMessageSnapshot, messageLiveFieldsEqual } from "../chat/transcript/projection/messages-equal.ts";
 import { mergedWorkerProgressFromEvent, reconcileSessionWorkersFromList, workerStoreFingerprint, workerTasksSliceEqual, workersForSession } from "../chat/worker/workers-model.ts";
-import { createLlmCallOrderTracker, createSessionActivityActions, mutateSessionActivity, reconcileBootstrapLlmCall } from "./session-activity-actions.ts";
+import {
+  createLlmCallOrderTracker,
+  createSessionActivityActions,
+  createSessionActivityTracker,
+  mutateSessionActivity,
+  reconcileBootstrapLlmCall,
+} from "./session-activity-actions.ts";
 import { createSessionCoordinationActions } from "./session-coordination-actions.ts";
 import { createGitCacheActions } from "./git-cache-actions.ts";
 import { type AppState, type AppStoreActions, type AppStore, type CodeScanSubscription } from "./app-state-model.ts";
@@ -183,8 +189,9 @@ export function createAppStore(
     const keepOrds = sessionId ? transcriptReaderReach(sessionId) : undefined;
     return keepOrds ? { keepOrds } : undefined;
   };
+  const activityTracker = createSessionActivityTracker();
   const actions: AppStoreActions = {
-    ...createSessionActivityActions(state, setState, llmCallOrder),
+    ...createSessionActivityActions(state, setState, llmCallOrder, activityTracker),
     ...createSessionCoordinationActions(state, setState),
     ...createGitCacheActions(setState),
     setSidecarStatus(status) {
@@ -211,9 +218,7 @@ export function createAppStore(
         draft.queueDraft = queue;
         draft.coordinatorRunContext = bootstrap.coordinator;
         mutateSessionActivity(draft, sid, (entry) => {
-          entry.activities = bootstrap.activities?.length
-            ? Object.fromEntries(bootstrap.activities.map((activity) => [activity.activity_id, activity]))
-            : undefined;
+          entry.activities = activityTracker.reconcileBootstrap(sid, entry.activities, bootstrap.activities);
           reconcileBootstrapLlmCall(
             llmCallOrder,
             sid,

@@ -27,7 +27,7 @@ type observedSourceChecks struct {
 	summary *api.CompletionReportVerificationSummary
 }
 
-func (s observedSourceChecks) VerificationSummary(context.Context, *api.Session, []api.Message) *api.CompletionReportVerificationSummary {
+func (s observedSourceChecks) AssemblyVerificationSummary(context.Context, *api.Session, []api.Message) *api.CompletionReportVerificationSummary {
 	return s.summary
 }
 
