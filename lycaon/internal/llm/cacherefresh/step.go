@@ -316,6 +316,11 @@ func (m *Manager) dispatchAndSettle(ctx context.Context, f stepFlight, prep prep
 	// never loses cost accounting on foreground cancellation. Price actual
 	// reported usage strictly against the admission pricing basis captured
 	// before dispatch (never re-querying live tariffs after dispatch).
+	if res.Deferred {
+		_ = m.hooks.Ledger.VoidCall(settleCtx, callID)
+		m.cleanupFlight(f, false)
+		return RefreshOutcome{Suppressed: true, Reason: "admission_closed", CallID: callID}
+	}
 	if !res.Accepted {
 		_ = m.hooks.Ledger.VoidCall(settleCtx, callID)
 		m.cleanupFlight(f, true)

@@ -2,7 +2,7 @@ package modelcall
 
 import (
 	"context"
-	"strings"
+	"fmt"
 )
 
 // SessionProducerKind identifies the typed host producer that composed a
@@ -27,115 +27,91 @@ const (
 	ProducerProjectName               SessionProducerKind = "project_name"
 	ProducerWarmSeed                  SessionProducerKind = "warm_seed"
 	ProducerRefresh                   SessionProducerKind = "refresh"
+	ProducerCommitDraft               SessionProducerKind = "commit_draft"
+	ProducerVerifyDetect              SessionProducerKind = "verify_detect"
 )
 
 const defaultProducerHeadroomTokens = 1024
 
-// ProducerBudgetInput supplies route and configuration facts for resolving a
-// producer's effective pre-send input cap.
+// ProducerBudgetInput supplies the route facts for a producer's pre-send cap.
 type ProducerBudgetInput struct {
-	RouteWindow           int
-	OutputReserve         int
-	Headroom              int
-	InstructionTokens     int
-	ConfigInputCapTokens  int
-	ConfigOutputCapTokens int
+	RouteWindow   int
+	OutputReserve int
+	Headroom      int
 }
 
 // ResolvedProducerBudget is the effective pre-send budget for one dispatch.
 type ResolvedProducerBudget struct {
-	Kind              SessionProducerKind
-	Source            string
 	EffectiveInputCap int
-	ResidualCapacity  int
 	OutputReserve     int
 	Headroom          int
-	UsesResidualCap   bool
 }
 
 // SessionProducerSpec declares the durable observability purpose and budget
-// resolution rule for one registered session producer kind.
+// rule for one registered session producer kind.
 type SessionProducerSpec struct {
-	Kind              SessionProducerKind
-	Purpose           string
-	BudgetSource      string
-	DefaultInputCap   int
-	DefaultOutputCap  int
-	HasConfigInputCap bool
-	IsForeground      bool
+	Kind    SessionProducerKind
+	Purpose string
+	// PackBounded producers size their input from their own pack
+	// (compaction.yaml, file-briefing.yaml) before they send.
+	PackBounded  bool
+	IsForeground bool
 }
 
-// ResolveBudget computes the effective pre-send input budget for this producer.
-// Producers without a declared config cap are bounded by the selected route's
-// residual usable capacity after output, headroom, and instruction reserves.
+// ResolveBudget bounds a producer's input by the route's residual capacity
+// after the output reserve and headroom.
 func (s SessionProducerSpec) ResolveBudget(in ProducerBudgetInput) ResolvedProducerBudget {
 	headroom := in.Headroom
 	if headroom <= 0 {
 		headroom = defaultProducerHeadroomTokens
 	}
-	outputReserve := in.OutputReserve
-	if outputReserve <= 0 {
-		outputReserve = in.ConfigOutputCapTokens
-	}
-	if outputReserve <= 0 {
-		outputReserve = s.DefaultOutputCap
-	}
-	instruction := max(0, in.InstructionTokens)
+	outputReserve := max(0, in.OutputReserve)
 	residual := 0
 	if in.RouteWindow > 0 {
-		residual = max(0, in.RouteWindow-outputReserve-headroom-instruction)
+		residual = max(0, in.RouteWindow-outputReserve-headroom)
 	}
-	out := ResolvedProducerBudget{
-		Kind:             s.Kind,
-		Source:           s.BudgetSource,
-		ResidualCapacity: residual,
-		OutputReserve:    outputReserve,
-		Headroom:         headroom,
-		UsesResidualCap:  !s.HasConfigInputCap,
-	}
-	if s.HasConfigInputCap {
-		cfgCap := in.ConfigInputCapTokens
-		if cfgCap <= 0 {
-			cfgCap = s.DefaultInputCap
-		}
-		if in.RouteWindow > 0 && residual < cfgCap {
-			out.EffectiveInputCap = residual
-		} else {
-			out.EffectiveInputCap = cfgCap
-		}
-		return out
-	}
-	out.EffectiveInputCap = residual
-	return out
+	return ResolvedProducerBudget{EffectiveInputCap: residual, OutputReserve: outputReserve, Headroom: headroom}
 }
 
 var registeredSessionProducers = []SessionProducerSpec{
-	{Kind: ProducerCoordinator, Purpose: "", BudgetSource: "route_request_budget", IsForeground: true},
-	{Kind: ProducerWorker, Purpose: "", BudgetSource: "route_request_budget", IsForeground: true},
-	{Kind: ProducerCompactionInitial, Purpose: "compaction", BudgetSource: "compaction.yaml:summary_input_tokens", DefaultInputCap: 8192, DefaultOutputCap: 1536, HasConfigInputCap: true},
-	{Kind: ProducerCompactionRetry, Purpose: "compaction", BudgetSource: "compaction.yaml:summary_retry_input_tokens", DefaultInputCap: 3072, DefaultOutputCap: 1536, HasConfigInputCap: true},
-	{Kind: ProducerCompactionChunk, Purpose: "compaction", BudgetSource: "compaction.yaml:chunk_token_threshold", DefaultInputCap: 1800, DefaultOutputCap: 1000, HasConfigInputCap: true},
-	{Kind: ProducerCompactionEnrichment, Purpose: "compaction", BudgetSource: "compaction.yaml:summary_input_tokens", DefaultInputCap: 8192, DefaultOutputCap: 1536, HasConfigInputCap: true},
-	{Kind: ProducerFileBriefing, Purpose: "file_briefing", BudgetSource: "file-briefing.yaml:material.prompt_budget_tokens", DefaultInputCap: 1800, DefaultOutputCap: 256, HasConfigInputCap: true},
-	{Kind: ProducerBriefingToolActivity, Purpose: "tool_activity", BudgetSource: "residual_route_window"},
-	{Kind: ProducerBriefingWorkerResult, Purpose: "worker_result", BudgetSource: "residual_route_window"},
-	{Kind: ProducerBriefingSourceStep, Purpose: "source_step", BudgetSource: "residual_route_window"},
-	{Kind: ProducerBriefingApprovalRationale, Purpose: "approval_rationale", BudgetSource: "residual_route_window"},
-	{Kind: ProducerCurate, Purpose: "curate", BudgetSource: "residual_route_window"},
-	{Kind: ProducerSessionTitle, Purpose: "session_title", BudgetSource: "residual_route_window", DefaultOutputCap: 1024},
-	{Kind: ProducerProjectName, Purpose: "project_name", BudgetSource: "residual_route_window", DefaultOutputCap: 1024},
-	{Kind: ProducerWarmSeed, Purpose: "warm_seed", BudgetSource: "residual_route_window"},
-	{Kind: ProducerRefresh, Purpose: "refresh", BudgetSource: "residual_route_window"},
+	{Kind: ProducerCoordinator, Purpose: "", IsForeground: true},
+	{Kind: ProducerWorker, Purpose: "", IsForeground: true},
+	{Kind: ProducerCompactionInitial, Purpose: "compaction", PackBounded: true},
+	{Kind: ProducerCompactionRetry, Purpose: "compaction", PackBounded: true},
+	{Kind: ProducerCompactionChunk, Purpose: "compaction", PackBounded: true},
+	{Kind: ProducerCompactionEnrichment, Purpose: "compaction", PackBounded: true},
+	{Kind: ProducerFileBriefing, Purpose: "file_briefing", PackBounded: true},
+	{Kind: ProducerBriefingToolActivity, Purpose: "tool_activity"},
+	{Kind: ProducerBriefingWorkerResult, Purpose: "worker_result"},
+	{Kind: ProducerBriefingSourceStep, Purpose: "source_step"},
+	{Kind: ProducerBriefingApprovalRationale, Purpose: "approval_rationale"},
+	{Kind: ProducerCurate, Purpose: "curate"},
+	{Kind: ProducerSessionTitle, Purpose: "session_title"},
+	{Kind: ProducerProjectName, Purpose: "project_name"},
+	{Kind: ProducerWarmSeed, Purpose: "warm_seed"},
+	{Kind: ProducerRefresh, Purpose: "refresh"},
+	{Kind: ProducerCommitDraft, Purpose: "commit_draft"},
+	{Kind: ProducerVerifyDetect, Purpose: "verify_detect"},
 }
 
-var sessionProducerIndex = buildSessionProducerIndex()
+var sessionProducerIndex, producerByPurpose = buildSessionProducerIndexes()
 
-func buildSessionProducerIndex() map[SessionProducerKind]SessionProducerSpec {
+func buildSessionProducerIndexes() (map[SessionProducerKind]SessionProducerSpec, map[string]SessionProducerKind) {
 	idx := make(map[SessionProducerKind]SessionProducerSpec, len(registeredSessionProducers))
+	byPurpose := make(map[string]SessionProducerKind, len(registeredSessionProducers))
+	shared := make(map[string]bool)
 	for _, spec := range registeredSessionProducers {
 		idx[spec.Kind] = spec
+		if _, dup := byPurpose[spec.Purpose]; dup {
+			shared[spec.Purpose] = true
+		}
+		byPurpose[spec.Purpose] = spec.Kind
 	}
-	return idx
+	// A purpose several producers share names no single producer.
+	for purpose := range shared {
+		delete(byPurpose, purpose)
+	}
+	return idx, byPurpose
 }
 
 // LookupSessionProducer returns the registered spec for kind.
@@ -144,35 +120,13 @@ func LookupSessionProducer(kind SessionProducerKind) (SessionProducerSpec, bool)
 	return spec, ok
 }
 
-// SessionProducerKindForPurpose maps a durable observability Purpose string to
-// its default SessionProducerKind when the caller did not stamp a finer kind.
-func SessionProducerKindForPurpose(purpose string) SessionProducerKind {
-	switch strings.TrimSpace(purpose) {
-	case "compaction", "compaction_turn":
-		return ProducerCompactionInitial
-	case "file_briefing":
-		return ProducerFileBriefing
-	case "tool_activity":
-		return ProducerBriefingToolActivity
-	case "worker_result":
-		return ProducerBriefingWorkerResult
-	case "source_step":
-		return ProducerBriefingSourceStep
-	case "approval_rationale":
-		return ProducerBriefingApprovalRationale
-	case "curate":
-		return ProducerCurate
-	case "session_title":
-		return ProducerSessionTitle
-	case "project_name":
-		return ProducerProjectName
-	case "warm_seed":
-		return ProducerWarmSeed
-	case "refresh":
-		return ProducerRefresh
-	default:
-		return ""
+// ProducerForPurpose returns the one registered producer whose durable
+// purpose is purpose, for callers keyed by that purpose.
+func ProducerForPurpose(purpose string) (SessionProducerKind, error) {
+	if kind, ok := producerByPurpose[purpose]; ok {
+		return kind, nil
 	}
+	return "", fmt.Errorf("no single registered session producer has purpose %q", purpose)
 }
 
 type sessionProducerKindCtxKey struct{}

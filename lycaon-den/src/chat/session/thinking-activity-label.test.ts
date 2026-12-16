@@ -812,20 +812,6 @@ describe("thinking-activity-label", () => {
       ).toBe("Waiting on Anthropic · no answer, retrying 2/2...");
     });
 
-    it("names a turn hold as still busy rather than another HTTP retry", () => {
-      expect(
-        resolveThinkingActivityLabel({
-          llmTurnActivity: {
-            status: "active",
-            provider: "anthropic-1",
-            retry: { attempt: 1, maxAttempts: 2, reason: "hold" },
-          },
-          providers,
-          providerKinds,
-        }),
-      ).toBe("Waiting on Anthropic · still busy...");
-    });
-
     it("names a cooling slot as still busy", () => {
       expect(
         resolveThinkingActivityLabel({

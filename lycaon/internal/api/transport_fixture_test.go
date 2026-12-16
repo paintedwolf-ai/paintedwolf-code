@@ -106,7 +106,7 @@ func newProviderTestServerWithCatalogs(t *testing.T, shipYAML, localYAML string,
 	tmp := t.TempDir()
 	// Live instances and global policy use host files.
 	configtest.Overlay(t, map[config.Rel]string{
-		config.Providers:   shipYAML,
+		config.Providers:   configtest.ShipProviders(t, shipYAML),
 		config.ModelPolicy: fakeModelPolicyYAML(),
 	})
 

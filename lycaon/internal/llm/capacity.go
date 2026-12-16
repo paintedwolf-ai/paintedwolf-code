@@ -14,15 +14,6 @@ import (
 
 const defaultWakeupSpacing = 250 * time.Millisecond
 
-// DefaultCapacityPolicy is the ship capacity retry and slot cooldown schedule.
-func DefaultCapacityPolicy() CapacityPolicy {
-	return CapacityPolicy{
-		Retry:      providerretry.DefaultCapacityRetrySchedule(),
-		CooldownMs: 30000,
-		SilentMs:   60000,
-	}
-}
-
 // CapacityPolicy is the host capacity retry schedule and per-slot cooldown.
 type CapacityPolicy struct {
 	Retry      providerretry.CapacityRetrySchedule
@@ -51,23 +42,31 @@ func (c ProviderCapacityConfig) IsZero() bool {
 	return c.Retry.IsZero() && c.Cooldown.OverloadedMs == 0 && c.Cooldown.SilentMs == 0
 }
 
-// Policy resolves a catalog block. An absent block is the ship default.
+// Policy resolves the ship catalog block, the only source of the schedule.
+// The ship catalog must declare the retry schedule and the overload cooldown.
 func (c ProviderCapacityConfig) Policy() (CapacityPolicy, error) {
-	if c.IsZero() {
-		return DefaultCapacityPolicy(), nil
+	if c.Retry.IsZero() {
+		return CapacityPolicy{}, fmt.Errorf("provider_capacity.retry is required")
 	}
-	retry := c.Retry
-	if retry.IsZero() {
-		retry = providerretry.DefaultCapacityRetrySchedule()
+	if c.Cooldown.OverloadedMs == 0 {
+		return CapacityPolicy{}, fmt.Errorf("provider_capacity.cooldown.overloaded_ms is required")
 	}
-	silent := c.Cooldown.SilentMs
-	if silent == 0 {
-		silent = c.Cooldown.OverloadedMs
+	return c.Over(CapacityPolicy{})
+}
+
+// Over resolves a block over base; a key the block leaves out keeps base.
+// Within a cooldown block, an absent silent_ms reuses overloaded_ms.
+func (c ProviderCapacityConfig) Over(base CapacityPolicy) (CapacityPolicy, error) {
+	p := base
+	if !c.Retry.IsZero() {
+		p.Retry = c.Retry
 	}
-	p := CapacityPolicy{
-		Retry:      retry,
-		CooldownMs: c.Cooldown.OverloadedMs,
-		SilentMs:   silent,
+	if c.Cooldown.OverloadedMs != 0 || c.Cooldown.SilentMs != 0 {
+		p.CooldownMs = c.Cooldown.OverloadedMs
+		p.SilentMs = c.Cooldown.SilentMs
+		if p.SilentMs == 0 {
+			p.SilentMs = p.CooldownMs
+		}
 	}
 	if err := ValidateCapacityPolicy(p); err != nil {
 		return CapacityPolicy{}, err
@@ -125,7 +124,7 @@ func (g *CapacityGate) SetPolicy(policy CapacityPolicy) {
 // RetrySchedule returns the active host capacity retry schedule.
 func (g *CapacityGate) RetrySchedule() providerretry.CapacityRetrySchedule {
 	if g == nil {
-		return providerretry.DefaultCapacityRetrySchedule()
+		return providerretry.CapacityRetrySchedule{}
 	}
 	g.mu.Lock()
 	sched := g.policy.Retry

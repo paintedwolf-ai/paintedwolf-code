@@ -574,7 +574,10 @@ func TestRoutingRouteChangePreservesBudgetScopeAndWriteCount(t *testing.T) {
 func TestCapacityGateWakeupCoordinationConcurrencyCases(t *testing.T) {
 	t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	clk := newRoutingFakeClock(t0)
-	gate := NewCapacityGate(DefaultCapacityPolicy())
+	gate := NewCapacityGate(CapacityPolicy{
+		Retry:      providerretry.CapacityRetrySchedule{WindowMs: 300_000, InitialBackoffMs: 2000, MaxBackoffMs: 60_000},
+		CooldownMs: 30_000,
+	})
 	gate.now = clk.Now
 	gate.wakeupSpacing = 250 * time.Millisecond
 

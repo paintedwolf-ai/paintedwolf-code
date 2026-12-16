@@ -211,6 +211,9 @@ type Clock interface {
 // provider call.
 type DispatchResult struct {
 	Accepted bool
+	// Deferred means nothing was sent because shared admission was closed;
+	// the park keeps refreshing once it reopens.
+	Deferred bool
 	Usage    modelcall.TokenUsage
 	Err      error
 }
