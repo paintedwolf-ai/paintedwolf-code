@@ -570,6 +570,8 @@ type parserDerivedTables struct {
 	recoverByState               [][]recoverSymbolAction
 	hasRecoverState              []bool
 	hasRecoverSymbol             []bool
+	reduceHasFields              []bool
+	reduceFieldPlans             []reduceFieldPlan
 	smallTokenLookup             [][]uint16
 	smallLookup                  [][]smallActionPair
 	classifiedActions            []classifiedParseAction
@@ -584,13 +586,16 @@ type parserDerivedTables struct {
 // The read set, traced through every builder AND through the two helpers they
 // call, parserRuntimeStateCount and smallDenseLookupSymbolLimit:
 //
-//	GeneratedByGrammargen, LargeStateCount, LexModes, Name, ParseActions,
-//	ParseTable, SmallParseTable, SmallParseTableMap, StateCount, SymbolCount,
-//	SymbolMetadata, SymbolNames, TokenCount
+//	FieldMapEntries, FieldMapSlices, GeneratedByGrammargen, LargeStateCount,
+//	LexModes, Name, ParseActions, ParseTable, SmallParseTable,
+//	SmallParseTableMap, StateCount, SymbolCount, SymbolMetadata, SymbolNames,
+//	TokenCount
 //
 // Recovery lookup scans only the dense and small parse tables, parse
 // actions, and their state and symbol counts, all in the same read set.
 // It never consults scanner attachment or runtime recovery switches.
+// Reduce-field plans read only the field map and the reduce actions.
+// Parsers return plan slices to reductions as read-only field layouts.
 //
 // Every write to one of those fields runs before the Language reaches a
 // caller: inside LoadLanguage, inside decodeLanguageBlobData's repair passes,
@@ -646,6 +651,8 @@ func (l *Language) acquireParserDerivedTables() *parserDerivedTables {
 func buildParserDerivedTables(l *Language) *parserDerivedTables {
 	t := &parserDerivedTables{}
 	t.recoverByState, t.hasRecoverState, t.hasRecoverSymbol = buildRecoverActionsByState(l)
+	t.reduceHasFields = buildReduceFieldPresence(l)
+	t.reduceFieldPlans = buildReduceFieldPlans(l)
 	if len(l.SmallParseTableMap) > 0 && len(l.SmallParseTable) > 0 {
 		t.smallTokenLookup = buildSmallTokenLookup(l)
 		t.smallLookup = buildSmallLookup(l, t.smallTokenLookup)

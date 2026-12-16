@@ -2,7 +2,10 @@ package gotreesitter
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
+	"strings"
+	"unsafe"
 )
 
 // This file exposes unexported ParseState-by-table-replay machinery to the
@@ -437,3 +440,48 @@ func ParserPoolCheckoutForTest(pp *ParserPool) *Parser { return pp.checkout() }
 
 // ParserPoolReleaseForTest returns a parser to the pool (applying defaults).
 func ParserPoolReleaseForTest(pp *ParserPool, p *Parser) { pp.release(p) }
+
+// UseUnsharedReduceFieldTables gives p private reduce-field tables built from
+// its Language, as NewParser built them before the Language shared them.
+func UseUnsharedReduceFieldTables(p *Parser) {
+	p.reduceHasFields = buildReduceFieldPresence(p.language)
+	p.reduceFieldPlans = buildReduceFieldPlans(p.language)
+}
+
+// ReduceFieldTableHeads returns the backing-array addresses of p's
+// reduce-field presence and plan tables; zero means the table is empty.
+func ReduceFieldTableHeads(p *Parser) (presence, plans uintptr) {
+	if len(p.reduceHasFields) > 0 {
+		presence = uintptr(unsafe.Pointer(&p.reduceHasFields[0]))
+	}
+	if len(p.reduceFieldPlans) > 0 {
+		plans = uintptr(unsafe.Pointer(&p.reduceFieldPlans[0]))
+	}
+	return presence, plans
+}
+
+// ReduceFieldTablesMatchFreshBuild reports whether p's reduce-field tables
+// equal an independent build from its Language.
+func ReduceFieldTablesMatchFreshBuild(p *Parser) bool {
+	return reflect.DeepEqual(p.reduceHasFields, buildReduceFieldPresence(p.language)) &&
+		reflect.DeepEqual(p.reduceFieldPlans, buildReduceFieldPlans(p.language))
+}
+
+// FieldTreeDump renders every node of tree with its byte span, field name,
+// and missing and error flags.
+func FieldTreeDump(tree *Tree, lang *Language) string {
+	var b strings.Builder
+	var walk func(n *Node, field string, depth int)
+	walk = func(n *Node, field string, depth int) {
+		fmt.Fprintf(&b, "%*s%s %q [%d,%d) missing=%t error=%t\n", depth*2, "", field, n.Type(lang), n.StartByte(), n.EndByte(), n.IsMissing(), n.IsError())
+		for i := 0; i < n.ChildCount(); i++ {
+			if child := n.Child(i); child != nil {
+				walk(child, n.FieldNameForChild(i, lang), depth+1)
+			}
+		}
+	}
+	if root := tree.RootNode(); root != nil {
+		walk(root, "", 0)
+	}
+	return b.String()
+}

@@ -33,13 +33,17 @@ TypeScript and TSX finalization stays inside the active parse whenever a timeout
 or cancellation flag is set. The upstream lazy finalizer creates a new parser
 without those limits, so deferring it would escape the caller's budget.
 
-The language's existing immutable parser tables also own recovery lookup.
-All inputs are dense or small action tables and counts already in that
-memo's read set. The memo is scoped to a loaded grammar. No source, tree,
-scanner, timeout or cancellation state is shared. The derived-table tests
-cover fresh builds, post-load changes, concurrent first use, separate
-grammars and retained bytes. Run them through the repository scheduler
-with the package github.com/odvcencio/gotreesitter.
+The language's existing immutable parser tables also own recovery lookup
+and reduce-field plans. Recovery reads dense or small action tables and
+counts already in that memo's read set; field plans read the field map and
+reduce actions, which only loading and generation write. Reductions read
+plan slices without writing them. The memo is scoped to a loaded grammar.
+No source, tree, scanner, timeout or cancellation state is shared. The
+derived-table tests cover fresh builds, post-load changes, concurrent first
+use and parsing, separate grammars and retained bytes. A registry test
+compares every registered grammar's shared field tables and smoke-sample
+trees with tables built per parser. Run them through the repository
+scheduler with the package github.com/odvcencio/gotreesitter.
 
 The host regression fixtures are in
 [`swift_test.go`](../lycaon/internal/syntaxhealth/swift_test.go) and its adjacent
