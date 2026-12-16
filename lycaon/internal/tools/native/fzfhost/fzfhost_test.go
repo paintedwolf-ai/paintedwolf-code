@@ -228,11 +228,7 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 	t.Setenv("FZF_API_KEY", "ambient-secret-must-be-ignored")
 	dir := t.TempDir()
 
-	t.Run("history admitted in-root and refused out-of-root", func(t *testing.T) {
-		histPath := filepath.Join(dir, "fzf.history")
-		testutil.FailErr(t, "seed history", os.WriteFile(histPath, []byte("older-query\n"), 0o600))
-
-		// Out-of-root history path refused before touching disk.
+	t.Run("history refused out-of-root", func(t *testing.T) {
 		_, err := StartSession(context.Background(), SessionConfig{
 			Argv:          []string{"fzf", "--history", "/etc/passwd"},
 			Cwd:           dir,
@@ -242,26 +238,6 @@ func TestFzfHostEffectsHistoryClipboardAndPopup(t *testing.T) {
 		var ref *RefusalError
 		if !errors.As(err, &ref) || ref.Code != "FZF_HISTORY_REFUSED" {
 			t.Fatalf("out-of-root history err = %v, want FZF_HISTORY_REFUSED", err)
-		}
-
-		// In-root history reads and appends on accept.
-		p, err := StartSession(context.Background(), SessionConfig{
-			Argv:          []string{"fzf", "--history", "fzf.history"},
-			Cwd:           dir,
-			HostAuthority: sessionFileAuthority(t, dir),
-			Input:         strings.NewReader("alpha\nbeta\n"),
-		})
-		testutil.FailErr(t, "start history session", err)
-		outCh := drainReader(p)
-		_, err = p.Write([]byte("alp\r"))
-		testutil.FailErr(t, "accept query", err)
-		testutil.FailErr(t, "wait history", p.Wait())
-		<-outCh
-
-		data, err := os.ReadFile(histPath)
-		testutil.FailErr(t, "read updated history", err)
-		if !strings.Contains(string(data), "older-query\nalp\n") {
-			t.Fatalf("updated history = %q, want older-query and alp", string(data))
 		}
 	})
 

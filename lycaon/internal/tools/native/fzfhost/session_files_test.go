@@ -2,6 +2,8 @@ package fzfhost
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -29,7 +31,15 @@ func sessionFileAuthority(t *testing.T, dir string) *HostAuthority {
 	}
 	paths, err := projectpaths.NewProgramPaths(context.Background(), nil, tc, dir)
 	testutil.FailErr(t, "program paths", err)
-	return NewHostAuthority(HostAuthorityConfig{ToolContext: tc, Paths: paths, AllowedRoot: dir})
+	return NewHostAuthority(HostAuthorityConfig{ToolContext: tc, Paths: paths, AllowedRoot: dir, Tool: "fzf", WriteHistory: unreachableHistoryDoor(t)})
+}
+
+// unreachableHistoryDoor fails the test when a history write reaches the door.
+func unreachableHistoryDoor(t *testing.T) HistoryWriter {
+	return func(context.Context, tools.ToolContext, HistoryWrite) error {
+		t.Error("history write reached the write door")
+		return errors.New("unexpected history write")
+	}
 }
 
 func TestSessionFilesRequirePathOwner(t *testing.T) {
@@ -306,5 +316,149 @@ func TestSessionFilesConflictingEffectOwners(t *testing.T) {
 				t.Fatalf("conflicting effects unexpectedly accepted: %v", err)
 			}
 		})
+	}
+}
+
+func TestHistoryWritesPublishThroughTheDoor(t *testing.T) {
+	digest := func(data string) string {
+		sum := sha256.Sum256([]byte(data))
+		return hex.EncodeToString(sum[:])
+	}
+	type outcome struct {
+		writes  []HistoryWrite
+		err     error
+		history string
+	}
+	run := func(t *testing.T, seed string, door func(path string, call int, w HistoryWrite) error, act func(*HostAuthority) error) outcome {
+		t.Helper()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "history")
+		if seed != "" {
+			testutil.FailErr(t, "seed", os.WriteFile(path, []byte(seed), 0o600))
+		}
+		auth := sessionFileAuthority(t, dir)
+		var got outcome
+		auth.cfg.WriteHistory = func(_ context.Context, tc tools.ToolContext, w HistoryWrite) error {
+			if tc.Identity.SessionID != "session" || w.Tool != "fzf" || w.Target.ScopeRel != "history" || w.Mode != 0o600 {
+				t.Errorf("door received session %q tool %q target %q mode %v", tc.Identity.SessionID, w.Tool, w.Target.ScopeRel, w.Mode)
+			}
+			got.writes = append(got.writes, w)
+			return door(path, len(got.writes), w)
+		}
+		got.err = act(auth)
+		if data, err := os.ReadFile(path); err == nil {
+			got.history = string(data)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("read history: %v", err)
+		}
+		return got
+	}
+	commit := func(path string, _ int, w HistoryWrite) error {
+		if err := w.Admit(); err != nil {
+			return err
+		}
+		return os.WriteFile(path, w.Content, w.Mode)
+	}
+	appendNew := func(auth *HostAuthority) error { return auth.AppendHistoryLine(t.Context(), "history", "new", 2) }
+
+	t.Run("append keeps the newest lines from its base", func(t *testing.T) {
+		got := run(t, "older\nold\n", commit, appendNew)
+		testutil.FailErr(t, "append", got.err)
+		if len(got.writes) != 1 || got.writes[0].BaseSHA256 != digest("older\nold\n") || got.history != "old\nnew\n" {
+			t.Fatalf("append = %d writes, history %q", len(got.writes), got.history)
+		}
+	})
+	t.Run("append to a missing file creates it from an absent base", func(t *testing.T) {
+		got := run(t, "", commit, appendNew)
+		testutil.FailErr(t, "append", got.err)
+		if len(got.writes) != 1 || got.writes[0].BaseSHA256 != "" || got.history != "new\n" {
+			t.Fatalf("create = %d writes, history %q", len(got.writes), got.history)
+		}
+	})
+	t.Run("append rereads a base another writer moved", func(t *testing.T) {
+		got := run(t, "old\n", func(path string, call int, w HistoryWrite) error {
+			if call == 1 {
+				testutil.FailErr(t, "concurrent writer", os.WriteFile(path, []byte("old\nother\n"), 0o600))
+				return ErrHistoryChanged
+			}
+			return commit(path, call, w)
+		}, appendNew)
+		testutil.FailErr(t, "append", got.err)
+		if len(got.writes) != 2 || got.writes[1].BaseSHA256 != digest("old\nother\n") || got.history != "other\nnew\n" {
+			t.Fatalf("reread = %d writes, history %q", len(got.writes), got.history)
+		}
+	})
+	t.Run("append refuses once rereads are exhausted", func(t *testing.T) {
+		var receipts []ChildReceipt
+		got := run(t, "old\n", func(string, int, HistoryWrite) error { return ErrHistoryChanged }, func(auth *HostAuthority) error {
+			err := appendNew(auth)
+			receipts = auth.ChildReceipts()
+			return err
+		})
+		var refusal *RefusalError
+		if !errors.As(got.err, &refusal) || refusal.Reason != "history_changed" || len(got.writes) != historyWriteAttempts || got.history != "old\n" {
+			t.Fatalf("exhausted = %v after %d writes, history %q", got.err, len(got.writes), got.history)
+		}
+		want := ChildReceipt{Kind: "history", Refused: true, RefusalCode: "FZF_HISTORY_REFUSED", Reason: "history_changed"}
+		if !slices.Equal(receipts, []ChildReceipt{want}) {
+			t.Fatalf("receipts = %+v", receipts)
+		}
+	})
+	t.Run("commit admission rechecks live authority", func(t *testing.T) {
+		var auth *HostAuthority
+		got := run(t, "old\n", func(path string, call int, w HistoryWrite) error {
+			auth.cfg.Launch.CurrentAuthority = func(context.Context) error { return os.ErrPermission }
+			return commit(path, call, w)
+		}, func(a *HostAuthority) error {
+			auth = a
+			return appendNew(a)
+		})
+		var refusal *RefusalError
+		if !errors.As(got.err, &refusal) || refusal.Code != "FZF_AUTHORITY_REVOKED" || got.history != "old\n" {
+			t.Fatalf("revoked commit = %v, history %q", got.err, got.history)
+		}
+	})
+	t.Run("ensure creates a missing file empty", func(t *testing.T) {
+		var created bool
+		got := run(t, "", commit, func(auth *HostAuthority) (err error) {
+			created, err = auth.EnsureHistoryFile(t.Context(), "history")
+			return err
+		})
+		testutil.FailErr(t, "ensure", got.err)
+		if !created || len(got.writes) != 1 || got.writes[0].BaseSHA256 != "" || len(got.writes[0].Content) != 0 {
+			t.Fatalf("ensure = created %v after %d writes", created, len(got.writes))
+		}
+	})
+	t.Run("ensure leaves an occupant that wins the race", func(t *testing.T) {
+		var created bool
+		got := run(t, "", func(path string, _ int, _ HistoryWrite) error {
+			testutil.FailErr(t, "occupant", os.WriteFile(path, []byte("occupant\n"), 0o600))
+			return ErrHistoryChanged
+		}, func(auth *HostAuthority) (err error) {
+			created, err = auth.EnsureHistoryFile(t.Context(), "history")
+			return err
+		})
+		testutil.FailErr(t, "ensure", got.err)
+		if created || got.history != "occupant\n" {
+			t.Fatalf("raced ensure = created %v, history %q", created, got.history)
+		}
+	})
+}
+
+func TestHistoryWritesRefuseWithoutTheDoor(t *testing.T) {
+	dir := t.TempDir()
+	auth := sessionFileAuthority(t, dir)
+	auth.cfg.WriteHistory = nil
+	for name, write := range map[string]func() error{
+		"append": func() error { return auth.AppendHistoryLine(t.Context(), "history", "new", 2) },
+		"ensure": func() error { _, err := auth.EnsureHistoryFile(t.Context(), "history"); return err },
+	} {
+		var refusal *RefusalError
+		if err := write(); !errors.As(err, &refusal) || refusal.Reason != "no_write_door" {
+			t.Fatalf("%s without door = %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "history")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused history write left a file: %v", err)
 	}
 }

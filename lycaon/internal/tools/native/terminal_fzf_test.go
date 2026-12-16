@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -34,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestTerminalOpenNativeFzfWithoutUpstreamBinary(t *testing.T) {
@@ -230,7 +232,7 @@ func TestTerminalAndCommandFzfPairedAllowedDeniedAuthority(t *testing.T) {
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess-pair", ProjectID: "proj-pair", Agent: "coordinator"},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}, SourceWorkspaceKind: api.SourceWorkspaceKindProject},
 	}
 	openRaw, err := reg.Run(context.Background(), terminal.OpenToolName, map[string]any{
 		"command": "fzf",
@@ -378,7 +380,7 @@ func TestFzfHistoryFailClosedConcurrentAndPostFailReceipt(t *testing.T) {
 	rwCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "sess-hist-safe", ProjectID: "proj-hist-safe", Agent: "coordinator"},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}, SourceWorkspaceKind: api.SourceWorkspaceKindProject},
 	}
 	rwPaths, err := projectpaths.NewProgramPaths(context.Background(), boundary, rwCtx, dir)
 	testutil.FailErr(t, "rw program paths", err)
@@ -395,9 +397,11 @@ func TestFzfHistoryFailClosedConcurrentAndPostFailReceipt(t *testing.T) {
 	woPaths, err := projectpaths.NewProgramPaths(context.Background(), writeOnlyBoundary, woCtx, allowedDir)
 	testutil.FailErr(t, "write-only program paths", err)
 	woAuth := fzfhost.NewHostAuthority(fzfhost.HostAuthorityConfig{
-		ToolContext: woCtx,
-		Paths:       woPaths,
-		AllowedRoot: dir,
+		ToolContext:  woCtx,
+		Paths:        woPaths,
+		AllowedRoot:  dir,
+		Tool:         "fzf",
+		WriteHistory: native.WriteFzfHistory,
 	})
 	if created, woErr := woAuth.EnsureHistoryFile(context.Background(), "../hist.txt"); woErr == nil || created {
 		t.Fatalf("EnsureHistoryFile with denied read = (%v, %v), want refused", created, woErr)
@@ -417,8 +421,10 @@ func TestFzfHistoryFailClosedConcurrentAndPostFailReceipt(t *testing.T) {
 		ToolContext: rwCtx,
 		Paths:       rwPaths,
 		AllowedRoot: dir,
-		BeforeHistoryCreate: func() {
-			_ = os.WriteFile(raceHist, []byte("concurrent-occupant\n"), 0o600)
+		Tool:        "fzf",
+		WriteHistory: func(ctx context.Context, tc tools.ToolContext, w fzfhost.HistoryWrite) error {
+			testutil.FailErr(t, "concurrent occupant", os.WriteFile(raceHist, []byte("concurrent-occupant\n"), 0o600))
+			return native.WriteFzfHistory(ctx, tc, w)
 		},
 	})
 	created, raceErr := raceAuth.EnsureHistoryFile(context.Background(), "race.hist")
@@ -835,5 +841,141 @@ func TestTerminalOpenNativeFzfBoundedCursorAwareReceiptsAndRedaction(t *testing.
 	testutil.FailErr(t, "marshal read3 child receipts", err)
 	if strings.Contains(string(receipts3JSON), secretItem) {
 		t.Fatalf("sensitive placeholder value %q leaked into third child_receipts: %s", secretItem, receipts3JSON)
+	}
+}
+
+type primaryMutations struct {
+	mu    sync.Mutex
+	paths []string
+}
+
+func (m *primaryMutations) RecordPrimaryMutation(_ context.Context, sessionID, rootID, relPath string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.paths = append(m.paths, sessionID+":"+rootID+":"+relPath)
+}
+
+func (m *primaryMutations) recorded() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.paths)
+}
+
+// acceptFzfQuery runs one terminal fzf session to an accepted query and
+// returns its exit code and every child receipt the session reported.
+func acceptFzfQuery(t *testing.T, reg *tools.DefaultRegistry, tctx tools.ToolContext, command, query string) (int, []bgprocess.PTYChildReceipt) {
+	t.Helper()
+	run := func(tool string, args map[string]any, out any) {
+		t.Helper()
+		raw, err := reg.Run(context.Background(), tool, args, tctx)
+		testutil.FailErr(t, tool, err)
+		testutil.FailErr(t, "decode "+tool, json.Unmarshal([]byte(raw), out))
+	}
+	var opened terminal.OpenResult
+	run(terminal.OpenToolName, map[string]any{"command": command}, &opened)
+	receipts := slices.Clone(opened.ChildReceipts)
+	for _, input := range []string{query, "{Enter}"} {
+		var sent terminal.SendResult
+		run(terminal.SendToolName, map[string]any{"id": opened.ID, "input": input, "observe": "ack"}, &sent)
+		receipts = append(receipts, sent.ChildReceipts...)
+	}
+	for range 50 {
+		var read terminal.TerminalReadResult
+		run(terminal.ReadToolName, map[string]any{"id": opened.ID, "idle_ms": 100.0, "timeout_ms": 2000.0}, &read)
+		receipts = append(receipts, read.ChildReceipts...)
+		if read.ExitCode != nil {
+			return *read.ExitCode, receipts
+		}
+	}
+	t.Fatalf("%s did not exit after accepting %q", command, query)
+	return 0, nil
+}
+
+func TestTerminalFzfHistoryPublishesThroughTheWriteDoor(t *testing.T) {
+	t.Setenv("PATH", "")
+	outer := t.TempDir()
+	dir := filepath.Join(outer, "project")
+	testutil.FailErr(t, "mkdir history", os.MkdirAll(filepath.Join(dir, "history"), 0o755))
+	for _, name := range []string{"alpha.go", "beta.go", "crossbar.go"} {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(dir, name), []byte("package main\n"), 0o600))
+	}
+	seeds := map[string]string{
+		filepath.Join(dir, "history", "fzf.hist"): "older\n",
+		filepath.Join(dir, "denied.hist"):         "kept\n",
+		filepath.Join(outer, "outside.hist"):      "outside\n",
+	}
+	for path, content := range seeds {
+		testutil.FailErr(t, "seed "+path, os.WriteFile(path, []byte(content), 0o600))
+	}
+
+	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+	reg := tools.NewDefaultRegistry()
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "scoped", Tools: map[string]bool{"read": true, "write": true, "command": true, "terminal_open": true}, WriteGlobs: []string{"history/**"}},
+	})
+	testutil.FailErr(t, "register terminal tools", native.RegisterTerminalSessionTools(reg, bg, terminal.WithBoundary(boundary)))
+	mutations := &primaryMutations{}
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-history", ProjectID: "proj-history", Agent: "scoped"},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+		Source: tools.InvocationSource{
+			Roots:               []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}},
+			MutationRecorder:    mutations,
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+		},
+	}
+	readHistory := func(path string) (string, os.FileMode) {
+		t.Helper()
+		info, err := os.Stat(path)
+		testutil.FailErr(t, "stat "+path, err)
+		data, err := os.ReadFile(path)
+		testutil.FailErr(t, "read "+path, err)
+		return string(data), info.Mode().Perm()
+	}
+
+	t.Run("an authorized history file gains the accepted query", func(t *testing.T) {
+		code, receipts := acceptFzfQuery(t, reg, tctx, "fzf --history history/fzf.hist", "crsbr")
+		if code != 0 || len(receipts) != 0 {
+			t.Fatalf("accept = exit %d receipts %+v", code, receipts)
+		}
+		if got, mode := readHistory(filepath.Join(dir, "history", "fzf.hist")); got != "older\ncrsbr\n" || mode != 0o600 {
+			t.Fatalf("history = %q mode %v", got, mode)
+		}
+	})
+	t.Run("a missing authorized history file is created with fzf's mode", func(t *testing.T) {
+		code, receipts := acceptFzfQuery(t, reg, tctx, "fzf --history history/new.hist", "alp")
+		if code != 0 || len(receipts) != 0 {
+			t.Fatalf("accept = exit %d receipts %+v", code, receipts)
+		}
+		if got, mode := readHistory(filepath.Join(dir, "history", "new.hist")); got != "alp\n" || mode != 0o600 {
+			t.Fatalf("history = %q mode %v", got, mode)
+		}
+	})
+	t.Run("a history file outside write scope is refused at the door", func(t *testing.T) {
+		code, receipts := acceptFzfQuery(t, reg, tctx, "fzf --history denied.hist", "beta")
+		want := []bgprocess.PTYChildReceipt{{Kind: "history", Refused: true, RefusalCode: "WRITE_SCOPE_DENIED", Reason: "host_refused"}}
+		if code != 0 || !slices.Equal(receipts, want) {
+			t.Fatalf("refused accept = exit %d receipts %+v", code, receipts)
+		}
+	})
+	t.Run("a history file outside the root refuses the session", func(t *testing.T) {
+		_, err := reg.Run(context.Background(), terminal.OpenToolName, map[string]any{"command": "fzf --history ../outside.hist"}, tctx)
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "FZF_HISTORY_REFUSED" {
+			t.Fatalf("outside history = %v", err)
+		}
+	})
+
+	for path, content := range seeds {
+		if path == filepath.Join(dir, "history", "fzf.hist") {
+			continue
+		}
+		if got, _ := readHistory(path); got != content {
+			t.Fatalf("refused history %s became %q", path, got)
+		}
+	}
+	want := []string{"sess-history:main:history/fzf.hist", "sess-history:main:history/new.hist"}
+	if got := mutations.recorded(); !slices.Equal(got, want) {
+		t.Fatalf("attributed mutations = %q, want %q", got, want)
 	}
 }

@@ -1,14 +1,11 @@
 package fzfhost
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -16,9 +13,7 @@ import (
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
-	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/protectedpath"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -49,7 +44,8 @@ type ChildReceipt struct {
 
 // HostAuthorityConfig wires a native fzf session or portable effect port to
 // the existing host permission, held-path, and confined child execution owners.
-// No capability is enabled via default booleans.
+// No capability is enabled via default booleans. Tool names the invoking tool
+// in write-scope rejections; without WriteHistory, history writes refuse.
 type HostAuthorityConfig struct {
 	ToolContext          tools.ToolContext
 	Paths                *projectpaths.ProgramPaths
@@ -66,7 +62,8 @@ type HostAuthorityConfig struct {
 	ClipboardSink        func(ctx context.Context, text string) error
 	AllowPopup           bool
 	OnChildReceipt       func(ChildReceipt)
-	BeforeHistoryCreate  func()
+	Tool                 string
+	WriteHistory         HistoryWriter
 	ExecRunner           func(ctx context.Context, cwd, command string, env map[string]string) ([]byte, int, error)
 }
 
@@ -181,6 +178,9 @@ func structuredReceiptOutcome(err error) (code string, reason string) {
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return "CONTEXT_CANCELED", "context_canceled"
+	}
+	if reject := toolrejection.AsToolReject(err); reject != nil {
+		return reject.Code, "host_refused"
 	}
 	return "EXEC_FAILED", "command_failed"
 }
@@ -348,192 +348,6 @@ func (h *HostAuthority) ExecCommand(ctx context.Context, kind string, command st
 	}
 	h.recordReceipt(rec)
 	return out, nil, code, err
-}
-
-// AuthorizeHistory validates read or write history access through the held-path
-// owner, preserving ordinary read/write separation (read-only sessions may read
-// admitted history files if readable, but history writes require write authority).
-func (h *HostAuthority) AuthorizeHistory(ctx context.Context, path string, write bool) (string, error) {
-	if err := h.CheckCurrentAuthority(ctx); err != nil {
-		return "", err
-	}
-	if h.cfg.Paths == nil {
-		return "", &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "no_path_owner"}
-	}
-	if write && h.cfg.ToolContext.Source.ReadOnly {
-		return "", &RefusalError{
-			Code:   "FZF_HISTORY_REFUSED",
-			Effect: "history",
-			Reason: "history_write_read_only",
-			Detail: "history write refused in read-only session",
-		}
-	}
-	bound, err := h.cfg.Paths.Bind(ctx, path, write)
-	if err != nil {
-		reason := "history_read_refused"
-		if write {
-			reason = "history_write_refused"
-		}
-		return "", &RefusalError{
-			Code:   "FZF_HISTORY_REFUSED",
-			Effect: "history",
-			Reason: reason,
-			Detail: err.Error(),
-		}
-	}
-	if protectedpath.IsCredentialFile(bound.Resolved.ScopeRel) {
-		return "", &RefusalError{
-			Code:   "FZF_HISTORY_REFUSED",
-			Effect: "history",
-			Reason: "credential_path_refused",
-		}
-	}
-	return bound.Resolved.Abs, nil
-}
-
-// ReadHistoryLines reads a history file through the held-path owner up to MaxHistoryBytes.
-func (h *HostAuthority) ReadHistoryLines(ctx context.Context, path string) ([]string, error) {
-	if err := h.CheckCurrentAuthority(ctx); err != nil {
-		return nil, err
-	}
-	if h.cfg.Paths == nil {
-		return nil, &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "no_path_owner"}
-	}
-	bound, err := h.cfg.Paths.Bind(ctx, path, false)
-	if err != nil {
-		return nil, &RefusalError{
-			Code:   "FZF_HISTORY_REFUSED",
-			Effect: "history",
-			Reason: "history_read_refused",
-			Detail: err.Error(),
-		}
-	}
-	if protectedpath.IsCredentialFile(bound.Resolved.ScopeRel) {
-		return nil, &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "credential_path_refused"}
-	}
-	data, err := readBoundFileLimited(bound, h.cfg.MaxHistoryBytes)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	trimmed := strings.Trim(string(data), "\n")
-	if trimmed == "" {
-		return nil, nil
-	}
-	return strings.Split(trimmed, "\n"), nil
-}
-
-// EnsureHistoryFile implements fzf filter-mode --history setup through the
-// held-path owner: authorizes both read and write access, fails closed on
-// denied/unknown reads, leaves an existing history file unchanged, and creates
-// an empty file exclusively via fseffect.CreateApprovedFile (O_CREAT|O_EXCL|O_NOFOLLOW)
-// after revalidating live authority so a concurrent occupant is never replaced.
-func (h *HostAuthority) EnsureHistoryFile(ctx context.Context, path string) (created bool, err error) {
-	if _, err := h.AuthorizeHistory(ctx, path, false); err != nil {
-		return false, err
-	}
-	if _, err := h.AuthorizeHistory(ctx, path, true); err != nil {
-		return false, err
-	}
-	boundRead, rErr := h.cfg.Paths.Bind(ctx, path, false)
-	if rErr != nil {
-		return false, &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_read_refused", Detail: rErr.Error()}
-	}
-	if _, readErr := readBoundFileLimited(boundRead, h.cfg.MaxHistoryBytes); readErr == nil {
-		return false, nil
-	} else if !errors.Is(readErr, os.ErrNotExist) {
-		return false, readErr
-	}
-	boundWrite, err := h.cfg.Paths.Bind(ctx, path, true)
-	if err != nil {
-		return false, &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_write_refused", Detail: err.Error()}
-	}
-	parentID, err := h.reviewedParentIdentity(ctx, filepath.Dir(boundWrite.Resolved.Abs))
-	if err != nil {
-		return false, err
-	}
-	if h.cfg.BeforeHistoryCreate != nil {
-		h.cfg.BeforeHistoryCreate()
-	}
-	// Revalidate live authority immediately before exclusive creation.
-	if authErr := h.CheckCurrentAuthority(ctx); authErr != nil {
-		return false, authErr
-	}
-	loc := fseffect.Location{Root: boundWrite.Resolved.Root.Path, Rel: boundWrite.Resolved.ScopeRel}
-	_, _, err = fseffect.CreateApprovedFile(loc, parentID, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func (h *HostAuthority) reviewedParentIdentity(ctx context.Context, dir string) (string, error) {
-	parent, err := h.cfg.Paths.Bind(ctx, dir, false)
-	if err != nil {
-		return "", err
-	}
-	f, err := parent.OpenLaunchMetadata(true)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
-	return fspath.FileIdentity(f)
-}
-
-// AppendHistoryLine appends entry to path using held-path write authority and
-// fseffect.Replace, enforcing MaxHistoryBytes and read/write separation.
-func (h *HostAuthority) AppendHistoryLine(ctx context.Context, path string, entry string, maxSize int) error {
-	if entry == "" {
-		return nil
-	}
-	if _, err := h.AuthorizeHistory(ctx, path, false); err != nil {
-		return err
-	}
-	if _, err := h.AuthorizeHistory(ctx, path, true); err != nil {
-		return err
-	}
-	boundRead, rErr := h.cfg.Paths.Bind(ctx, path, false)
-	if rErr != nil {
-		return &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_read_refused", Detail: rErr.Error()}
-	}
-	var existing []string
-	if data, readErr := readBoundFileLimited(boundRead, h.cfg.MaxHistoryBytes); readErr == nil {
-		if trimmed := strings.Trim(string(data), "\n"); trimmed != "" {
-			existing = strings.Split(trimmed, "\n")
-		}
-	} else if !errors.Is(readErr, os.ErrNotExist) {
-		return readErr
-	}
-	boundWrite, err := h.cfg.Paths.Bind(ctx, path, true)
-	if err != nil {
-		return &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_write_refused", Detail: err.Error()}
-	}
-	existing = append(existing, entry)
-	if maxSize > 0 && len(existing) > maxSize {
-		existing = existing[len(existing)-maxSize:]
-	}
-	content := strings.Join(existing, "\n") + "\n"
-	if int64(len(content)) > h.cfg.MaxHistoryBytes {
-		return &RefusalError{
-			Code:   "FZF_HISTORY_REFUSED",
-			Effect: "history",
-			Reason: "history_budget_exceeded",
-		}
-	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: boundWrite.Resolved.Root.Path, Rel: boundWrite.Resolved.ScopeRel},
-		Source:   bytes.NewReader([]byte(content)),
-		Mode:     0o600,
-		BeforeCommit: func(_ fseffect.Target, _ fseffect.Result) error {
-			return h.CheckCurrentAuthority(ctx)
-		},
-	})
-	return err
 }
 
 // AuthorizeListen checks live local-network grants and root attachment.

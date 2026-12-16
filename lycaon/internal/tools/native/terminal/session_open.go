@@ -59,6 +59,7 @@ type LiveListenGrantFunc func(ctx context.Context, tctx tools.ToolContext) confi
 type openConfig struct {
 	boundary        *sandbox.Boundary
 	liveListenGrant LiveListenGrantFunc
+	writeHistory    fzfhost.HistoryWriter
 }
 
 // OpenOption configures optional host dependencies for terminal_open.
@@ -79,6 +80,13 @@ func WithLiveListenGrant(fn LiveListenGrantFunc) OpenOption {
 	}
 }
 
+// WithHistoryWriter wires the host write door native fzf --history publishes through.
+func WithHistoryWriter(fn fzfhost.HistoryWriter) OpenOption {
+	return func(c *openConfig) {
+		c.writeHistory = fn
+	}
+}
+
 // OpenHandler builds the terminal_open handler with its host options.
 func OpenHandler(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
 	var cfg openConfig
@@ -87,8 +95,6 @@ func OpenHandler(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
 			opt(&cfg)
 		}
 	}
-	hostBoundary := cfg.boundary
-	liveListenGrant := cfg.liveListenGrant
 	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		in, err := parseTerminalOpenArgs(args)
 		if err != nil {
@@ -192,7 +198,7 @@ func OpenHandler(bg *bgprocess.Registry, opts ...OpenOption) tools.ToolHandler {
 		}
 		var handle string
 		if stages[0].Name == "fzf" {
-			handle, err = startNativeFzfPTY(ctx, bg, hostBoundary, liveListenGrant, tctx, cwd, req, hostRunner, in.WinSize, facts)
+			handle, err = startNativeFzfPTY(ctx, bg, cfg, tctx, cwd, req, hostRunner, in.WinSize, facts)
 		} else {
 			handle, err = bg.Terminal.StartPTY(
 				ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID, tctx.Identity.ProjectID,

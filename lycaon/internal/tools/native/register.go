@@ -157,6 +157,7 @@ func RegisterPageSessionTools(reg *tools.DefaultRegistry, pool *browser.Pool, pa
 
 // RegisterTerminalSessionTools registers terminal_open/send/read/snapshot/close
 // with terminal_open host options such as boundary and live listener authority.
+// Native fzf --history always publishes through the workspace write door.
 func RegisterTerminalSessionTools(reg *tools.DefaultRegistry, bg *bgprocess.Registry, opts ...terminal.OpenOption) error {
 	if reg == nil {
 		return fmt.Errorf("registry required")
@@ -164,6 +165,7 @@ func RegisterTerminalSessionTools(reg *tools.DefaultRegistry, bg *bgprocess.Regi
 	if bg == nil {
 		return fmt.Errorf("background registry required")
 	}
+	opts = append([]terminal.OpenOption{terminal.WithHistoryWriter(WriteFzfHistory)}, opts...)
 	if err := reg.Register(terminal.OpenToolName, terminal.OpenHandler(bg, opts...)); err != nil {
 		return err
 	}
