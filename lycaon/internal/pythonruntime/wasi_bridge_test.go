@@ -328,6 +328,59 @@ func TestWasmLoopFuelMeteringAtLimitAndOverLimit(t *testing.T) {
 	}
 }
 
+// Every call instantiates the module prepared at construction, so a call's
+// settlement depends only on its own limit: the first call, later calls and a
+// fresh runtime agree, and an unlimited call is charged the fuel it burned.
+func TestGuestWorkSettlementIsIndependentOfCallHistory(t *testing.T) {
+	ctx := context.Background()
+	type outcome struct {
+		clean bool
+		stop  StopCode
+		work  uint64
+	}
+	run := func(t *testing.T, rt *WazeroRuntime, limit uint64) outcome {
+		t.Helper()
+		res, err := rt.Execute(ctx, Invocation{ExecutionID: "history", Mode: ModeCode, Code: "pass", Limits: ResourceLimits{MaxGuestWork: limit}})
+		testutil.FailErr(t, "execute", err)
+		out := outcome{clean: res.CleanCompletion, work: res.Usage.GuestWork}
+		if res.Stop != nil {
+			out.stop = res.Stop.Code
+		}
+		return out
+	}
+	for _, iters := range []byte{1, 5, 40, 127} {
+		need := uint64(iters) + 1 // one function entry plus one charge per loop header
+		limits := []uint64{0, need, need - 1, need + 7}
+		fresh := map[uint64]outcome{}
+		for _, limit := range limits {
+			rt, err := NewWazeroRuntime(ctx, RuntimeConfig{WasmBytes: wasmCountedLoopModule(iters)})
+			testutil.FailErr(t, "new runtime", err)
+			fresh[limit] = run(t, rt, limit)
+			testutil.FailErr(t, "close runtime", rt.Close(ctx))
+		}
+		for _, limit := range limits {
+			want := outcome{clean: true, work: need}
+			if limit != 0 && limit < need {
+				want = outcome{stop: StopWorkLimitExceeded, work: limit + 1}
+			}
+			if fresh[limit] != want {
+				t.Fatalf("%d iterations, limit %d on a fresh runtime: %+v, want %+v", iters, limit, fresh[limit], want)
+			}
+		}
+		shared, err := NewWazeroRuntime(ctx, RuntimeConfig{WasmBytes: wasmCountedLoopModule(iters)})
+		testutil.FailErr(t, "new shared runtime", err)
+		for round := range 2 {
+			for i := range limits {
+				limit := limits[(i+round)%len(limits)]
+				if got := run(t, shared, limit); got != fresh[limit] {
+					t.Fatalf("%d iterations, limit %d after earlier calls: %+v, fresh runtime %+v", iters, limit, got, fresh[limit])
+				}
+			}
+		}
+		testutil.FailErr(t, "close shared runtime", shared.Close(ctx))
+	}
+}
+
 // wasmCountedLoopModule builds a Wasm module whose _start loops `iters` times
 // using a single in-function loop (no function calls inside the loop).
 func wasmCountedLoopModule(iters byte) []byte {
