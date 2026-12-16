@@ -294,8 +294,8 @@ func (p ProviderHTTPRetry) ApplyRetryAfter(err error, fault Fault, retryAfter ti
 	wait := retryAfter
 	if wait <= 0 {
 		waitHeaders := p.WaitHeaders
-		if fault.Kind == FaultCapacity && p.Capacity != nil {
-			waitHeaders = p.Capacity.WaitHeaders
+		if fault.Kind == FaultCapacity {
+			waitHeaders = p.capacityWaitHeaders()
 		}
 		if parsed, ok := headerWaitAt(waitHeaders, fault.Header, p.now()); ok {
 			wait = parsed
