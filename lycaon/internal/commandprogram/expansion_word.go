@@ -187,9 +187,9 @@ func (r *expansionRun) onlyEmptyPositional(parts []commandsurface.WordNode) bool
 func checkSecretLoadError(scope ExpansionScope, span toolcontract.SourceSpan) error {
 	var err error
 	switch s := scope.(type) {
-	case *frame:
-		if s != nil && s.state != nil && s.state.vars != nil {
-			err = s.state.vars.SecretLoadError()
+	case frameScope:
+		if s.frame != nil && s.frame.state != nil && s.frame.state.vars != nil {
+			err = s.frame.state.vars.SecretLoadError()
 		}
 	case *Variables:
 		err = s.SecretLoadError()

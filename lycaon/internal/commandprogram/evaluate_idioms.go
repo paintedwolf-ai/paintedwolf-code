@@ -104,7 +104,8 @@ func (s *procSubstScope) add(entry *procSubstEntry) {
 // in an isolated frame connected by a bounded BytePipe, returning the typed
 // ProcessSubstitution handle bound into the expanded Field.
 func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope, request SubstitutionRequest) (*ProcessSubstitution, error) {
-	f, ok := scope.(*frame)
+	view, ok := scope.(frameScope)
+	f := view.frame
 	if !ok || f.e != e {
 		return nil, errors.New("process substitution scope is not a frame of this evaluation")
 	}
@@ -320,7 +321,7 @@ func runArithmeticCommand(ctx context.Context, f *frame, s commandsurface.Statem
 	var value int64
 	prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
 		var evalErr error
-		value, evalErr = g.e.expander.EvaluateArithmeticCommand(ctx, g, c)
+		value, evalErr = g.e.expander.EvaluateArithmeticCommand(ctx, g.scope(), c)
 		return evalErr
 	})
 	if prevented || err != nil {
@@ -371,13 +372,13 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 			}
 			a.array, a.items = true, make([]scalarAssignment, len(fields))
 			for i, field := range fields {
-				a.items[i] = scalarAssignment{value: field.Value, missingFolder: f.missingFolder(field)}
+				a.items[i] = scalarAssignment{value: field.Value, missingFolder: f.e.expander.missingFolder(field)}
 			}
 			out = append(out, a)
 			continue
 		}
 		if item.Index != nil {
-			index, err := f.e.expander.EvaluateArithmeticNode(ctx, f, item.Index, item.Span)
+			index, err := f.e.expander.EvaluateArithmeticNode(ctx, f.scope(), item.Index, item.Span)
 			if err != nil {
 				var expErr *ExpansionError
 				if errors.As(err, &expErr) && expErr.Code == codeSecretValueOpaque {
@@ -387,12 +388,12 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 			}
 			a.index, a.hasIndex = index, true
 		}
-		field, err := f.e.expander.ExpandScalarField(ctx, f, item.Value)
+		field, err := f.e.expander.ExpandScalarField(ctx, f.scope(), item.Value)
 		if err != nil {
 			return nil, err
 		}
 		a.value, a.unset = field.Value, field.UnsetExpansions()
-		a.missingFolder = f.missingFolder(field)
+		a.missingFolder = f.e.expander.missingFolder(field)
 		out = append(out, a)
 	}
 	return out, nil
