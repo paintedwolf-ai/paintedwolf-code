@@ -44,6 +44,11 @@ func uncoded(err error) bool {
 	if _, ok := guidance.RefusalFromError(err); ok {
 		return false
 	}
+	// A reader that closed early ends the stream; pipeline evaluation settles it.
+	var closed interface{ ConsumerClosed() bool }
+	if errors.As(err, &closed) && closed.ConsumerClosed() {
+		return false
+	}
 	var domain toolcontract.ProducerFailure
 	return !errors.As(err, &domain)
 }
