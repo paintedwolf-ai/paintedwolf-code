@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -108,15 +109,16 @@ type Program struct {
 // Prepared is one bound utility invocation. InvokeOwner matches
 // toolexecution.PreparedNativeEffect: streams reach it only after admission.
 type Prepared struct {
-	Operation string
-	Mode      string
-	Argv      commandprogram.BoundArgv
-	Review    commandprogram.ArgvReview
-	owners    *Owners
-	program   Program
-	request   commandprogram.OperationRequest
-	spec      toolcontract.CommandSpecification
-	run       utility
+	Operation    string
+	Mode         string
+	Argv         commandprogram.BoundArgv
+	Review       commandprogram.ArgvReview
+	ManagedWrite *managedwrite.Request
+	owners       *Owners
+	program      Program
+	request      commandprogram.OperationRequest
+	spec         toolcontract.CommandSpecification
+	run          utility
 }
 
 // SelectMode names the effect mode argv selects, as Prepare does.
@@ -150,10 +152,28 @@ func (o *Owners) Prepare(program Program, request commandprogram.OperationReques
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 	if err != nil {
+		if command == "yq" {
+			if complete, malformed := managedwrite.InspectArgvSecrets(request.Argv); complete || malformed {
+				if malformed {
+					return Prepared{}, &toolrejection.ToolReject{Code: "SECRET_REFERENCE_MALFORMED", Retryable: true, Data: map[string]any{"command": "yq"}, NoFallback: true}
+				}
+				return Prepared{}, &toolrejection.ToolReject{Code: toolrejection.SecretReferenceOutsideSinkCode, Data: map[string]any{"command": "yq", "secret_place": "non_sink_option"}, NoFallback: true}
+			}
+		}
 		return Prepared{}, argvRejection(err, spec)
 	}
 	mode := queryMode(spec, bound)
 	review := bound.Review(o.ops[command])
+	if command == "yq" {
+		if complete, malformed := managedwrite.InspectArgvSecrets(request.Argv); complete || malformed {
+			mwReq, err := managedwrite.ParseYqRequest(bound, request.Argv)
+			if err != nil {
+				return Prepared{}, err
+			}
+			review.PathTargets = []commandprogram.PathTarget{{Path: mwReq.Target, Write: true}}
+			return Prepared{Operation: o.ops[command], Mode: "-i", Argv: bound, Review: review, ManagedWrite: mwReq, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
+		}
+	}
 	if command == "jq-edit" {
 		review.PairSinks = map[string]string{"--arg": editVarsSlot}
 	}
