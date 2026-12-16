@@ -775,6 +775,15 @@ func verifyTwoStepRecallForRoute(
 	}
 }
 
+// observeCompactionWindow records the compaction window the host resolves
+// for the session, so a capture carries the window it actually ran under.
+func observeCompactionWindow(t *testing.T, ctx context.Context, h *wiring.Harness, sessID string, rec *candidatePairedRecorder) {
+	t.Helper()
+	sess, err := h.Store.Sessions.Get(ctx, sessID)
+	testutil.FailErr(t, "load session for its compaction window", err)
+	rec.ObserveCompactionWindow(h.Sessions.Manager.Limits.Compaction(ctx, sess).ModelContextWindow)
+}
+
 func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winSpec host48WindowSpec, routeKind string) HostWorkloadCellInventory {
 	t.Helper()
 	cellID := fmt.Sprintf("%s/%s/%s", workload, winSpec.ID, routeKind)
@@ -1018,6 +1027,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			h.SeedProgress(t, ctx, sess.ID)
 		}
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, winSpec.WindowSource)
+		observeCompactionWindow(t, ctx, h, sess.ID, pairedRec)
 
 		progressFn := func() int {
 			mu.Lock()
@@ -1391,6 +1401,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		ctx := h.OwnerCtx(t, workloadCtx)
 		h.SeedProgress(t, ctx, sess.ID)
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, winSpec.WindowSource)
+		observeCompactionWindow(t, ctx, h, sess.ID, pairedRec)
 		_, submitErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, host48FirstPrompt(workload))
 		testutil.FailErr(t, "submit worker fanout prompt", submitErr)
 
@@ -1775,6 +1786,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 4*time.Minute)
 			defer cancel()
 			verifySessionAndPlannerBinding(t, ctx, h1, sessID, c1, winSpec.WindowSource)
+			observeCompactionWindow(t, ctx, h1, sessID, pairedRec)
 			_, submitErr := h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, host48FirstPrompt(workload))
 			testutil.FailErr(t, "submit boot1 prompt", submitErr)
 			waitForAssistantTextWithProgress(t, ctx, h1, sessID, "H48 boot1 checkpoint at call 150 persisted", 3*time.Minute, 30*time.Second, progressFn)
@@ -1793,6 +1805,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 4*time.Minute)
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h2, sessID, c2, winSpec.WindowSource)
+		observeCompactionWindow(t, ctx, h2, sessID, pairedRec)
 		_, boot2Prompt := host48RestartBoot2CheckpointAndPrompt()
 		submitPromptWithProgressWatchdog(t, ctx, h2, sessID,
 			boot2Prompt,

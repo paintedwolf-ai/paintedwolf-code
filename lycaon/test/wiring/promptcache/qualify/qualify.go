@@ -304,6 +304,24 @@ func comparability(base, cand Capture) []string {
 	if b.WindowTokens <= 0 || b.WindowTokens != c.WindowTokens {
 		reasons = append(reasons, fmt.Sprintf("window_tokens %d versus %d", b.WindowTokens, c.WindowTokens))
 	}
+	// A capture must show the window its session ran under, so a reference
+	// recorded under another window cannot pass as this cell.
+	for _, side := range []struct {
+		tag string
+		s   Summary
+	}{{"base", b}, {"candidate", c}} {
+		if len(side.s.CompactionWindows) == 0 {
+			reasons = append(reasons, side.tag+" does not record the compaction window it ran under")
+		}
+		for _, w := range side.s.CompactionWindows {
+			if w <= 0 || w > side.s.WindowTokens {
+				reasons = append(reasons, fmt.Sprintf("%s ran under a %d-token compaction window, outside its declared %d-token window", side.tag, w, side.s.WindowTokens))
+			}
+		}
+	}
+	if !slices.Equal(b.CompactionWindows, c.CompactionWindows) {
+		reasons = append(reasons, fmt.Sprintf("compaction windows %v versus %v", b.CompactionWindows, c.CompactionWindows))
+	}
 	for _, side := range []struct {
 		tag string
 		c   Capture
