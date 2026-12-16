@@ -1091,7 +1091,8 @@ func assertForegroundJoinedWaitAndUnrelatedStall(
 	}
 	fakeClock.AwaitTimers(t, observability.PrepStallThreshold, 1)
 	rootEntry := findForegroundCredentialRoot(t, files, waitEv.rootID)
-	detach := rootEntry.addProgressWaiter(waitEv.joinedJobID, scan)
+	// Captured records redact the job ID, so the waiter keys by the owner's job.
+	detach := rootEntry.addProgressWaiter(rootEntry.joinedJobID(waitEv.ownerJobSeq), scan)
 	rootEntry.notifyWorkUnit(waitEv.ownerJobSeq+99, 1)
 	fakeClock.Advance(30 * time.Second)
 	state := testutil.Receive(t, "stalled at 30s despite unrelated job progress", stalledCh)
