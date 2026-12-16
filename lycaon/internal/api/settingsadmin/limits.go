@@ -1,7 +1,9 @@
 package settingsadmin
 
 import (
+	"maps"
 	"net/http"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/projectview"
@@ -50,6 +52,13 @@ func (s *Handler) HandleUpdateLimits(w http.ResponseWriter, r *http.Request) {
 	if err := httpio.DecodeJSONWithRaw(w, r, &req, &raw); err != nil {
 		s.responses.DecodeError(w, r, err)
 		return
+	}
+	if scope == llm.SettingsScopeProject {
+		if fields := settings.DeviceOnlyLimitFields(slices.Collect(maps.Keys(raw))); len(fields) > 0 {
+			s.responses.FailDetails(w, wire.ApiErrorCodeProjectLimitsDeviceOnly, map[string]any{"fields": fields},
+				"these limits are device settings and cannot be set for a project")
+			return
+		}
 	}
 	if field, msg := validateLimitsPatch(raw, req); msg != "" {
 		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": field}, msg)

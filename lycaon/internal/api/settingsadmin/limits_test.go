@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -215,8 +216,7 @@ func newLimitsFixture(t *testing.T) limitsFixture {
 	}
 }
 
-func (f limitsFixture) do(t *testing.T, method, target, body string) wire.SettingsLimitsResponse {
-	t.Helper()
+func (f limitsFixture) serve(method, target, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -225,6 +225,12 @@ func (f limitsFixture) do(t *testing.T, method, target, body string) wire.Settin
 	} else {
 		f.handler.HandleUpdateLimits(rec, req)
 	}
+	return rec
+}
+
+func (f limitsFixture) do(t *testing.T, method, target, body string) wire.SettingsLimitsResponse {
+	t.Helper()
+	rec := f.serve(method, target, body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("%s %s status=%d body=%s", method, target, rec.Code, rec.Body.String())
 	}
@@ -284,4 +290,47 @@ func TestLimitsResponsesMatchDispatchAndKeepStoredPreference(t *testing.T) {
 	}
 	requireDispatchLimits(t, "project GET", projectLimits, dispatch(projectSession))
 	requireDispatchLimits(t, "project PATCH", f.do(t, http.MethodPatch, projectTarget, `{}`), dispatch(projectSession))
+}
+
+func TestProjectLimitsPatchRefusesDeviceOnlyFieldsWithoutSaving(t *testing.T) {
+	f := newLimitsFixture(t)
+	target := "/v1/settings/limits?scope=project&project_id=" + f.project.ID
+	projectDir := f.project.Roots[0].Path
+	spend := map[string]any{
+		"session_spend_ceiling_nano_usd": 2_000_000_000,
+		"spend_ceiling_enabled":          true,
+		"spend_warning_ratio":            0.5,
+		"spend_soft_stop":                false,
+	}
+	patchFields := reflect.TypeFor[wire.SettingsLimitsPatch]()
+	for i := range patchFields.NumField() {
+		field, _, _ := strings.Cut(patchFields.Field(i).Tag.Get("json"), ",")
+		if _, ok := spend[field]; ok {
+			continue
+		}
+		t.Run(field, func(t *testing.T) {
+			before := f.deps.Settings.Limits.Get(llm.SettingsScopeProject, projectDir)
+			body, err := json.Marshal(map[string]any{field: nil, "spend_ceiling_enabled": true, "session_spend_ceiling_nano_usd": 1_000_000_000})
+			testutil.FailErr(t, "encode patch", err)
+			rec := f.serve(http.MethodPatch, target, string(body))
+			var refusal wire.ErrorResponse
+			testutil.FailErr(t, "decode refusal", json.Unmarshal(rec.Body.Bytes(), &refusal))
+			if rec.Code != http.StatusBadRequest || refusal.Code != wire.ApiErrorCodeProjectLimitsDeviceOnly {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if fields, _ := refusal.Details["fields"].([]any); len(fields) != 1 || fields[0] != field {
+				t.Fatalf("refusal fields = %v, want [%s]", refusal.Details["fields"], field)
+			}
+			if after := f.deps.Settings.Limits.Get(llm.SettingsScopeProject, projectDir); !reflect.DeepEqual(after, before) {
+				t.Fatalf("refused patch changed project limits: before=%+v after=%+v", before, after)
+			}
+		})
+	}
+
+	body, err := json.Marshal(spend)
+	testutil.FailErr(t, "encode spend patch", err)
+	saved := f.do(t, http.MethodPatch, target, string(body))
+	if saved.SessionSpendCeilingNanoUSD != 2_000_000_000 || !saved.SpendCeilingEnabled || saved.SpendWarningRatio != 0.5 || saved.SpendSoftStop {
+		t.Fatalf("project spend patch did not apply: %+v", saved)
+	}
 }
