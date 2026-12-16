@@ -3,11 +3,8 @@ id: TERMINAL_ID_REQUIRED
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - terminal_send
-    - terminal_read
-    - terminal_snapshot
-    - terminal_close
+  x-paintedwolf-tools:
+    - {native: terminal, argument: id, required: true}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "TERMINAL_ID_REQUIRED"
 effect: block

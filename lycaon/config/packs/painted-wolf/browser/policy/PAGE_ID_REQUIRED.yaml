@@ -3,10 +3,8 @@ id: PAGE_ID_REQUIRED
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - page_act
-    - page_snapshot
-    - page_close
+  x-paintedwolf-tools:
+    - {native: visual, argument: id, required: true}
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "PAGE_ID_REQUIRED"
 effect: block

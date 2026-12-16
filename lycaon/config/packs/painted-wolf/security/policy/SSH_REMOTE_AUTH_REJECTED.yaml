@@ -3,10 +3,9 @@ id: SSH_REMOTE_AUTH_REJECTED
 kind: policy
 on: tool.post_invoke
 selector:
-  tools:
-    - command
-    - verify
-    - command_output
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {family: command_job, class: polls_work}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.ssh_destination, paintedwolf.ssh_failure_cause, paintedwolf.ssh_probed_paths, paintedwolf.ssh_stage]
 when: >-
   paintedwolf.confine_applied && paintedwolf.ssh_failure_cause == "publickey_rejected"

@@ -3,9 +3,8 @@ id: WATCH_CONDITION_INVALID
 kind: schema
 on: tool.rejected
 selector:
-  tools:
-    - watch
-    - watch_control
+  x-paintedwolf-tools:
+    - {argument: delivery}
 requires_facts: [paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.watch_invalid_fields]
 when: paintedwolf.rejection_code == "WATCH_CONDITION_INVALID"
 effect: block

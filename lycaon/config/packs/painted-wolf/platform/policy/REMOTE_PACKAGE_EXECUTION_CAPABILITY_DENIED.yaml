@@ -3,10 +3,8 @@ id: REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
-    - terminal_open
+  x-paintedwolf-tools:
+    - {class: command_surface}
 requires_facts: [paintedwolf.command, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED"
 effect: block

@@ -5,15 +5,10 @@ id: REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED
 kind: policy
 on: tool.post_invoke
 selector:
-  tools:
-    - command
-    - verify
-    - command_output
-    - terminal_open
-    - terminal_send
-    - terminal_read
-    - terminal_snapshot
-    - terminal_close
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {family: command_job, class: polls_work}
+    - {native: terminal}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.confine_signals, paintedwolf.denial_subject, paintedwolf.destination]
 when: >-
   paintedwolf.confine_applied && paintedwolf.denial_subject == "remote_package_destination" && "remote_package_destination_denied" in paintedwolf.confine_signals

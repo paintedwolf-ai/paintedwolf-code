@@ -149,8 +149,8 @@ func TestBareDirectoryOverlayRejectsHostFamiliesAndPreservesMetadata(t *testing.
 			"x-paintedwolf-emit: guard:test\n" +
 			"x-paintedwolf-families: [sandbox_post_invoke]\nmessage: m\n"
 		testutil.FailErr(t, "write overlay policy", os.WriteFile(filepath.Join(dir, "OVERLAY_OAR_FAMILY.yaml"), []byte(body), 0o600))
-		if _, err := hintregistry.List(extpacks.OnDisk(dir)); !errors.Is(err, hintregistry.ErrNonStockHostFamily) {
-			t.Fatalf("List(OnDisk) OAR families error = %v, want %v", err, hintregistry.ErrNonStockHostFamily)
+		if _, err := hintregistry.List(extpacks.OnDisk(dir)); !errors.Is(err, hintregistry.ErrNonStockHostProperty) {
+			t.Fatalf("List(OnDisk) OAR families error = %v, want %v", err, hintregistry.ErrNonStockHostProperty)
 		}
 	})
 
@@ -158,8 +158,8 @@ func TestBareDirectoryOverlayRejectsHostFamiliesAndPreservesMetadata(t *testing.
 		dir := t.TempDir()
 		body := "emit: guard:test\nfamilies: [peer_shared]\nmessage: m\n"
 		testutil.FailErr(t, "write flat overlay policy", os.WriteFile(filepath.Join(dir, "OVERLAY_FLAT_FAMILY.yaml"), []byte(body), 0o600))
-		if _, err := hintregistry.List(extpacks.OnDisk(dir)); !errors.Is(err, hintregistry.ErrNonStockHostFamily) {
-			t.Fatalf("List(OnDisk) flat families error = %v, want %v", err, hintregistry.ErrNonStockHostFamily)
+		if _, err := hintregistry.List(extpacks.OnDisk(dir)); !errors.Is(err, hintregistry.ErrNonStockHostProperty) {
+			t.Fatalf("List(OnDisk) flat families error = %v, want %v", err, hintregistry.ErrNonStockHostProperty)
 		}
 	})
 
@@ -335,8 +335,8 @@ func TestNonBundledStockLookingIdentityRejected(t *testing.T) {
 		cat.Units[unitID] = unit
 		cat.Loaded[unitID] = unit
 
-		if _, err := hintregistry.ListEffectiveWithCatalog(cat); !errors.Is(err, hintregistry.ErrNonStockHostFamily) {
-			t.Fatalf("ListEffectiveWithCatalog error = %v, want %v", err, hintregistry.ErrNonStockHostFamily)
+		if _, err := hintregistry.ListEffectiveWithCatalog(cat); !errors.Is(err, hintregistry.ErrNonStockHostProperty) {
+			t.Fatalf("ListEffectiveWithCatalog error = %v, want %v", err, hintregistry.ErrNonStockHostProperty)
 		}
 		withActiveCatalog(t, cat)
 		if hintregistry.InFamily(forgedCode, hintregistry.FamilySandboxPostInvoke) {
@@ -375,8 +375,8 @@ func TestNonBundledStockLookingIdentityRejected(t *testing.T) {
 		cat.Units[unitID] = unit
 		cat.Loaded[unitID] = unit
 
-		if _, err := hintregistry.ListEffectiveWithCatalog(cat); !errors.Is(err, hintregistry.ErrNonStockHostFamily) {
-			t.Fatalf("ListEffectiveWithCatalog error = %v, want %v", err, hintregistry.ErrNonStockHostFamily)
+		if _, err := hintregistry.ListEffectiveWithCatalog(cat); !errors.Is(err, hintregistry.ErrNonStockHostProperty) {
+			t.Fatalf("ListEffectiveWithCatalog error = %v, want %v", err, hintregistry.ErrNonStockHostProperty)
 		}
 	})
 }
@@ -455,8 +455,8 @@ func TestDisabledAndShadowedEntriesNeverElevated(t *testing.T) {
 		cat.Units[unitID] = shadowUnit
 		cat.Loaded[unitID] = shadowUnit
 
-		if _, err := hintregistry.ListEffectiveWithCatalog(cat); !errors.Is(err, hintregistry.ErrNonStockHostFamily) {
-			t.Fatalf("ListEffectiveWithCatalog error = %v, want %v", err, hintregistry.ErrNonStockHostFamily)
+		if _, err := hintregistry.ListEffectiveWithCatalog(cat); !errors.Is(err, hintregistry.ErrNonStockHostProperty) {
+			t.Fatalf("ListEffectiveWithCatalog error = %v, want %v", err, hintregistry.ErrNonStockHostProperty)
 		}
 	})
 }
@@ -533,16 +533,16 @@ func TestEffectivePolicyKeyIsolatesCacheByProvenance(t *testing.T) {
 		entries, err := hintregistry.ListEffectiveWithCatalog(trusted)
 		testutil.FailErr(t, "warm trusted catalog", err)
 		assertStockFamilyEntriesPresent(t, entries)
-		if _, err := hintregistry.ListEffectiveWithCatalog(untrusted); !errors.Is(err, hintregistry.ErrNonStockHostFamily) {
-			t.Fatalf("untrusted catalog error = %v, want %v", err, hintregistry.ErrNonStockHostFamily)
+		if _, err := hintregistry.ListEffectiveWithCatalog(untrusted); !errors.Is(err, hintregistry.ErrNonStockHostProperty) {
+			t.Fatalf("untrusted catalog error = %v, want %v", err, hintregistry.ErrNonStockHostProperty)
 		}
 	})
 
 	t.Run("untrusted then trusted PackSummary.Bundled", func(t *testing.T) {
 		untrusted := makeUnbundledPlatform(t)
 		trusted := cloneCatalogForTest(t)
-		if _, err := hintregistry.ListEffectiveWithCatalog(untrusted); !errors.Is(err, hintregistry.ErrNonStockHostFamily) {
-			t.Fatalf("untrusted catalog error = %v, want %v", err, hintregistry.ErrNonStockHostFamily)
+		if _, err := hintregistry.ListEffectiveWithCatalog(untrusted); !errors.Is(err, hintregistry.ErrNonStockHostProperty) {
+			t.Fatalf("untrusted catalog error = %v, want %v", err, hintregistry.ErrNonStockHostProperty)
 		}
 		entries, err := hintregistry.ListEffectiveWithCatalog(trusted)
 		testutil.FailErr(t, "trusted catalog after untrusted rejection", err)
@@ -558,16 +558,16 @@ func TestEffectivePolicyKeyIsolatesCacheByProvenance(t *testing.T) {
 		entries, err := hintregistry.ListEffectiveWithCatalog(trusted)
 		testutil.FailErr(t, "warm trusted catalog", err)
 		assertStockFamilyEntriesPresent(t, entries)
-		if _, err := hintregistry.ListEffectiveWithCatalog(onDisk); !errors.Is(err, hintregistry.ErrNonStockHostFamily) {
-			t.Fatalf("on-disk winning source error = %v, want %v", err, hintregistry.ErrNonStockHostFamily)
+		if _, err := hintregistry.ListEffectiveWithCatalog(onDisk); !errors.Is(err, hintregistry.ErrNonStockHostProperty) {
+			t.Fatalf("on-disk winning source error = %v, want %v", err, hintregistry.ErrNonStockHostProperty)
 		}
 	})
 
 	t.Run("untrusted then trusted winning source provenance", func(t *testing.T) {
 		onDisk := makeOnDiskWinnerSamePathString(t)
 		trusted := cloneCatalogForTest(t)
-		if _, err := hintregistry.ListEffectiveWithCatalog(onDisk); !errors.Is(err, hintregistry.ErrNonStockHostFamily) {
-			t.Fatalf("on-disk winning source error = %v, want %v", err, hintregistry.ErrNonStockHostFamily)
+		if _, err := hintregistry.ListEffectiveWithCatalog(onDisk); !errors.Is(err, hintregistry.ErrNonStockHostProperty) {
+			t.Fatalf("on-disk winning source error = %v, want %v", err, hintregistry.ErrNonStockHostProperty)
 		}
 		entries, err := hintregistry.ListEffectiveWithCatalog(trusted)
 		testutil.FailErr(t, "trusted catalog after on-disk rejection", err)

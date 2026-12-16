@@ -5,9 +5,8 @@ on: tool.post_invoke
 # command_output cannot carry a capability request; the retry is a fresh
 # command or verify call.
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.missing_capability_socket_paths, paintedwolf.next_steps, paintedwolf.own_socket_path_references, paintedwolf.own_socket_reference_available, paintedwolf.own_socket_url_references, paintedwolf.process_running, paintedwolf.refused_own_socket_paths, paintedwolf.refused_socket_host_resources, paintedwolf.refused_socket_paths, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths, paintedwolf.socket_path_references, paintedwolf.socket_url_references, paintedwolf.ssh_client_is_native_git, paintedwolf.ssh_failure_outside_sandbox, paintedwolf.ssh_probed_paths, paintedwolf.supports_socket_paths]
 when: >-
   paintedwolf.confine_applied && !paintedwolf.ssh_failure_outside_sandbox && (size(paintedwolf.refused_socket_paths) > 0 || paintedwolf.own_socket_reference_available) && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running)

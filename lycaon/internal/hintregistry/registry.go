@@ -103,10 +103,8 @@ func cloneEntries(entries []Entry) []Entry {
 	return out
 }
 
-// allowHostFamilies reports whether a winning policy unit has explicit bundled
-// stock authority to declare host code families. Shared by EffectivePolicyKey
-// and parseEffectiveEntries so cache identity tracks the exact trust inputs.
-func allowHostFamilies(catalog *extpacks.EffectiveCatalog, packID string, at extpacks.Source) bool {
+// Cache identity and selector admission use the same winner provenance.
+func allowStockProperties(catalog *extpacks.EffectiveCatalog, packID string, at extpacks.Source) bool {
 	return catalog != nil && catalog.StockAuthority(packID) && !at.Empty() && at.IsBundled()
 }
 
@@ -152,7 +150,7 @@ func EffectivePolicyKey(catalog *extpacks.EffectiveCatalog) string {
 			field("winner_path", []byte(at.String()))
 			field("winner_bundled", boolBytes(!at.Empty() && at.IsBundled()))
 			field("stock_authority", boolBytes(catalog.StockAuthority(packID)))
-			field("allow_families", boolBytes(allowHostFamilies(catalog, packID, at)))
+			field("allow_stock_properties", boolBytes(allowStockProperties(catalog, packID, at)))
 			field("body", content)
 		} else {
 			field("unloaded", nil)
@@ -176,7 +174,8 @@ func parseEffectiveEntries(catalog *extpacks.EffectiveCatalog) ([]Entry, error) 
 			continue
 		}
 		at, _ := catalog.UnitPath(id)
-		code, flat, err := parsePolicyFile(at, content)
+		trusted := allowStockProperties(catalog, packID, at)
+		code, flat, err := parsePolicyFile(at, content, trusted)
 		if err != nil {
 			return nil, err
 		}
@@ -185,7 +184,7 @@ func parseEffectiveEntries(catalog *extpacks.EffectiveCatalog) ([]Entry, error) 
 			return nil, fmt.Errorf("%s: duplicate policy code %q", at, code)
 		}
 		seen[code] = true
-		props, err := decodeProperties(flat, allowHostFamilies(catalog, packID, at))
+		props, err := decodeProperties(flat, trusted)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", at, err)
 		}
@@ -246,7 +245,8 @@ func entriesFromFiles(files []extpacks.PackFile) ([]Entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		code, flat, err := parsePolicyFile(f.Path, data)
+		trusted := !f.Path.Empty() && f.Path.IsBundled()
+		code, flat, err := parsePolicyFile(f.Path, data, trusted)
 		if err != nil {
 			return nil, err
 		}
@@ -254,7 +254,7 @@ func entriesFromFiles(files []extpacks.PackFile) ([]Entry, error) {
 			return nil, fmt.Errorf("%s: duplicate policy code %q", f.Path, code)
 		}
 		seen[code] = true
-		props, err := decodeProperties(flat, !f.Path.Empty() && f.Path.IsBundled())
+		props, err := decodeProperties(flat, trusted)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f.Path, err)
 		}
@@ -269,7 +269,7 @@ func entriesFromFiles(files []extpacks.PackFile) ([]Entry, error) {
 // parsePolicyFile accepts a flat policy document, or a project overlay's
 // single-entry hint_codes wrapper naming the same code. It returns the code
 // plus the flat body every consumer decodes.
-func parsePolicyFile(at extpacks.Source, data []byte) (string, []byte, error) {
+func parsePolicyFile(at extpacks.Source, data []byte, trusted bool) (string, []byte, error) {
 	data, err := extpacks.NormalizePolicyDocument(data)
 	if err != nil {
 		return "", nil, fmt.Errorf("%s: %w", at, err)
@@ -295,10 +295,16 @@ func parsePolicyFile(at extpacks.Source, data []byte) (string, []byte, error) {
 			if err != nil {
 				return "", nil, fmt.Errorf("%s: flatten: %w", at, err)
 			}
-			return c, body, nil
+			doc, _ := m[c].(map[string]any)
+			body, err = resolveStockSelector(doc, body, trusted)
+			return c, body, err
 		}
 	}
 	identity, _, oar, err := extpacks.PolicyDocumentIdentity(data)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s: %w", at, err)
+	}
+	data, err = resolveStockSelector(probe, data, trusted)
 	if err != nil {
 		return "", nil, fmt.Errorf("%s: %w", at, err)
 	}

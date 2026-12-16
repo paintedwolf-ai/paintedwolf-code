@@ -3,7 +3,8 @@ id: SANDBOX_TERMINAL_OPERATION_REFUSED
 kind: policy
 on: tool.post_invoke
 selector:
-  tools: [terminal_open, terminal_send, terminal_read, terminal_snapshot, terminal_close]
+  x-paintedwolf-tools:
+    - {native: terminal}
 requires_facts: [paintedwolf.command_external_reachable, paintedwolf.confine_applied, paintedwolf.next_steps, paintedwolf.ordinary_write_grants, paintedwolf.unsandboxed_refusals]
 when: >-
   paintedwolf.confine_applied && (size(paintedwolf.unsandboxed_refusals) > 0 || size(paintedwolf.ordinary_write_grants) > 0)

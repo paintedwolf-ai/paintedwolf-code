@@ -3,15 +3,10 @@ id: SANDBOX_BOUNDARY_REFUSED
 kind: policy
 on: tool.post_invoke
 selector:
-  tools:
-    - command
-    - verify
-    - command_output
-    - terminal_open
-    - terminal_send
-    - terminal_read
-    - terminal_snapshot
-    - terminal_close
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {family: command_job, class: polls_work}
+    - {native: terminal}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.confine_signals, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.git_transport_outside_sandbox, paintedwolf.process_running, paintedwolf.refused_capability_families, paintedwolf.ssh_failure_outside_sandbox, paintedwolf.tool_is_program]
 when: >-
   paintedwolf.confine_applied && "boundary_refused" in paintedwolf.confine_signals && !("remote_package_destination_denied" in paintedwolf.confine_signals) && !paintedwolf.git_transport_outside_sandbox && !paintedwolf.ssh_failure_outside_sandbox && tool != "verify" && !((size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running) && paintedwolf.tool_is_program && paintedwolf.refused_capability_families > 0)

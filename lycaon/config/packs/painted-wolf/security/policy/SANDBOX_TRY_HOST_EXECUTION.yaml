@@ -5,9 +5,8 @@ on: tool.post_invoke
 # command_output cannot carry a capability request; the retry is a fresh
 # command or verify call.
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.missing_capability_host_execution, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_terminal_read_paths, paintedwolf.refused_terminal_write_paths, paintedwolf.unsandboxed_refusals]
 when: >-
   paintedwolf.confine_applied && size(paintedwolf.unsandboxed_refusals) > 0 && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running)

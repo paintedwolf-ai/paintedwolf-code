@@ -3,10 +3,9 @@ id: GIT_SSH_TRANSPORT_SETUP_FAILED
 kind: policy
 on: tool.post_invoke
 selector:
-  tools:
-    - command
-    - verify
-    - command_output
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {family: command_job, class: polls_work}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.git_transport_cause, paintedwolf.git_transport_command, paintedwolf.git_transport_destination, paintedwolf.git_transport_exit_code, paintedwolf.git_transport_policy_reason, paintedwolf.git_transport_stage]
 when: >-
   paintedwolf.confine_applied && paintedwolf.git_transport_cause in ["setup_failed", "invalid_request"]

@@ -51,6 +51,8 @@ Copy members (`what`, `cause`, `why`, `fix`, `instead`, `message`) are top-level
 
 A selector has one clause, `tools`. Everything else a rule scopes on is a fact its condition tests, such as `paintedwolf.session_role == "worker"` or `paintedwolf.operation == "find"` for the native operation beneath `command`. A rule may subscribe only to anchors whose fact environment satisfies its condition, and the validator catches impossible references before a pack takes effect.
 
+Bundled stock rules may declare `selector.x-paintedwolf-tools` in place of `tools`. The registry resolves each term against the embedded callable tool contracts before OAR validation. Terms form a union. Within a term, `class`, `family`, `native` and a dotted `argument` path must all match. Add `required: true` to require every part of that path. Each term must select at least one tool. Installed rules use the portable `tools` clause.
+
 ## Facts and conditions
 
 The fact environment is closed and declared before any rule compiles, in three tiers: core facts present at every anchor (tool identity, arguments, engine counts), the standard profiles' facts, and host facts. Host facts are published as `paintedwolf.<name>`; the prefix keeps a portable rule from binding this engine's vocabulary. Detectors publish only the content-safety profile's facts; a finding naming any other fact is refused. A fact provider is registered under the fact's published name, and an undeclared name is refused.

@@ -16,7 +16,6 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 	files := r.Tree("lycaon/config", ".yaml", ".yml")
 	r.Expect(len(files), "YAML files under lycaon/config")
 	dependencies := dependencyReads(r)
-	selectors := policySelectors(r)
 	var out []LiteralSet
 	for _, f := range files {
 		rel := "lycaon/config/" + f.Rel
@@ -34,9 +33,6 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 	for i, set := range out {
 		if detectorMetadata(set) {
 			out[i].NonSet = "rule provenance or annotation"
-		}
-		if set.Location == "/selector/tools" && selectors.verified[set.File] {
-			out[i].NonSet = "schema-checked tool selector"
 		}
 		if set.Location == "/requires_facts" && dependencies.proved[set.File] {
 			out[i].NonSet = "compiler-checked policy reads"

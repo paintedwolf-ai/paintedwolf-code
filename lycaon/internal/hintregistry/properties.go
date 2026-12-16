@@ -113,7 +113,7 @@ type propertyKeys struct {
 
 // Sentinel errors returned when validating policy properties or rows.
 var (
-	ErrNonStockHostFamily      = errors.New("non-stock policy cannot declare host code families")
+	ErrNonStockHostProperty    = errors.New("non-stock policy cannot declare stock selectors or host code families")
 	ErrUnknownCodeFamily       = errors.New("unknown code family")
 	ErrRetiredPrerequisiteTool = errors.New("prerequisite tool is retired")
 	ErrUnknownPrerequisiteTool = errors.New("prerequisite tool has no tool contract")
@@ -151,7 +151,7 @@ func decodeProperties(body []byte, allowFamilies bool) (Properties, error) {
 		}
 	}
 	if len(props.Families) > 0 && !allowFamilies {
-		return Properties{}, ErrNonStockHostFamily
+		return Properties{}, ErrNonStockHostProperty
 	}
 	for _, family := range props.Families {
 		if !slices.Contains(families, family) {

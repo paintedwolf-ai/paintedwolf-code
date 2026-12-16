@@ -3,9 +3,8 @@ id: COMMAND_LIMIT_EXCEEDED
 kind: policy
 on: tool.rejected
 selector:
-  tools:
-    - command
-    - verify
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.diagnostic_top_level, paintedwolf.limit_id, paintedwolf.limit_observation_known, paintedwolf.maximum, paintedwolf.observed, paintedwolf.rejection_code, paintedwolf.resource_unit]
 when: paintedwolf.rejection_code == "COMMAND_LIMIT_EXCEEDED"
 effect: block

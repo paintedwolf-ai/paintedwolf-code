@@ -3,7 +3,8 @@ id: SSH_AGENT_IDENTITIES_REQUESTED
 kind: policy
 on: tool.post_invoke
 selector:
-  tools: [command, verify]
+  x-paintedwolf-tools:
+    - {class: program_execution}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.ssh_failure_cause, paintedwolf.ssh_agent_socket, paintedwolf.supports_socket_paths]
 when: >-
   paintedwolf.confine_applied && paintedwolf.ssh_failure_cause == "agent_identities_requested" && paintedwolf.ssh_agent_socket != ""

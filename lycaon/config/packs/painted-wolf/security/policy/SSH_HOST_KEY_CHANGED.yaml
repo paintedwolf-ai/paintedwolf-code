@@ -3,10 +3,9 @@ id: SSH_HOST_KEY_CHANGED
 kind: policy
 on: tool.post_invoke
 selector:
-  tools:
-    - command
-    - verify
-    - command_output
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {family: command_job, class: polls_work}
 requires_facts: [paintedwolf.confine_applied, paintedwolf.ssh_destination, paintedwolf.ssh_failure_cause, paintedwolf.ssh_stage, paintedwolf.ssh_trust_path]
 when: >-
   paintedwolf.confine_applied && paintedwolf.ssh_failure_cause == "host_key_changed"
