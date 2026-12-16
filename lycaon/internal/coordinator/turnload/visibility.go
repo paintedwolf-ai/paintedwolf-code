@@ -60,9 +60,11 @@ func (s *sessionLoads) applySurface(surface Surface) (visibilityChanged bool) {
 			delete(loadable, name)
 		}
 	}
-	// A replacement binding cannot inherit a prediction or request.
+	// A replacement binding cannot inherit a request. A surface that stops
+	// offering a tool leaves the need on record.
 	for name := range s.requested {
-		if !authorized[name] || s.identities[name] != identities[name] {
+		prior, bound := s.identities[name]
+		if current, ok := identities[name]; bound && ok && prior != current {
 			delete(s.requested, name)
 		}
 	}
@@ -166,6 +168,12 @@ func (l *Ledger) ReconcileCatalog(sessionID, openingMessageID string, surface Su
 	prevActive := s.activeSet()
 	visibilityChanged := s.applySurface(surface)
 	changed := false
+	// Permission filtering drops the needs of tools the session may no longer use.
+	for name := range s.requested {
+		if !s.authorized[name] {
+			delete(s.requested, name)
+		}
+	}
 
 	for name, load := range s.standing {
 		if !s.retainLoad(name, load, true) {
