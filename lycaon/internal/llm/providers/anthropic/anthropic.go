@@ -159,23 +159,12 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	}
 	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectAnthropic, body)
 	var attemptSeq int
-	var resp *http.Response
+	attempt := p.messagesAttempt(p.ResolveModel(req), req.ControlCapture, body, &attemptSeq)
+	run := providerretry.RunProviderAttempts
 	if req.IsCacheRefresh() {
-		httpReq, reqErr := p.newHTTPRequest(ctx, body)
-		if reqErr != nil {
-			return nil, reqErr
-		}
-		var seq int
-		resp, seq, err = providerwire.RecordHTTPAttempt(ctx, req.ControlCapture, modelcall.WireDialectAnthropic, httpReq, body, p.client.Do)
-		attemptSeq = seq
-		if err == nil && resp != nil && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
-			respBody, _ := providerhttp.ReadCompletionResponse("anthropic", resp)
-			_ = resp.Body.Close()
-			return nil, anthropicHTTPError(resp.StatusCode, respBody)
-		}
-	} else {
-		resp, err = p.doMessagesWithHTTPRetry(ctx, p.ResolveModel(req), req.ControlCapture, body, &attemptSeq)
+		run = providerretry.RunSingleAttempt
 	}
+	resp, err := run(ctx, attempt)
 	if err != nil {
 		return nil, err
 	}
@@ -217,15 +206,16 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	}
 	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectAnthropic, body)
 	var attemptSeq int
-	resp, err := p.doMessagesWithHTTPRetry(ctx, p.ResolveModel(req), req.ControlCapture, body, &attemptSeq) //nolint:bodyclose // The reader goroutine closes the body.
+	resp, err := providerretry.RunProviderAttempts(ctx, p.messagesAttempt(p.ResolveModel(req), req.ControlCapture, body, &attemptSeq)) //nolint:bodyclose // The reader goroutine closes the body.
 	if err != nil {
 		return nil, err
 	}
 	return p.streamFromResponse(ctx, req, resp, attemptSeq), nil
 }
 
-func (p *Provider) doMessagesWithHTTPRetry(ctx context.Context, model string, capture *modelcall.RequestControlCapture, body []byte, lastSeq *int) (*http.Response, error) {
-	return providerretry.RunProviderAttempts(ctx, providerretry.ProviderAttempt{
+// messagesAttempt is one Messages request under the provider's retry policy.
+func (p *Provider) messagesAttempt(model string, capture *modelcall.RequestControlCapture, body []byte, lastSeq *int) providerretry.ProviderAttempt {
+	return providerretry.ProviderAttempt{
 		ProviderID:   p.id,
 		Model:        model,
 		RefusalCodes: providerprofile.ModelRefusalCodesFor(p.Profile()),
@@ -242,7 +232,7 @@ func (p *Provider) doMessagesWithHTTPRetry(ctx context.Context, model string, ca
 			return resp, err
 		},
 		Describe: anthropicHTTPError,
-	})
+	}
 }
 
 // Data frames carry their event type in the payload.

@@ -414,3 +414,122 @@ func TestServiceCacheRefreshContentionUnderSharedCapacityKey(t *testing.T) {
 		t.Fatalf("expected refresh to succeed after shared CapacityGroup released, got out=%+v sends=%d", outB2, refreshSendsB.Load())
 	}
 }
+
+const refreshOutcomeProvider = "anthropic-outcome"
+const refreshOutcomeModel = "claude-sonnet-4-6"
+
+type refreshOutcomeHarness struct {
+	svc     *Service
+	clock   *promptcachesim.FakeClock
+	gate    *CapacityGate
+	tracker *hostRefreshLedgerTracker
+	sends   atomic.Int32
+}
+
+// newRefreshOutcomeHarness parks one agent whose refresh sends answer with
+// refreshResult and advances to the refresh due time.
+func newRefreshOutcomeHarness(t *testing.T, refreshResult func() (*modelcall.Completion, error)) *refreshOutcomeHarness {
+	t.Helper()
+	h := &refreshOutcomeHarness{
+		clock:   promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)),
+		tracker: &hostRefreshLedgerTracker{},
+	}
+	h.gate = NewCapacityGate(CapacityPolicy{CooldownMs: 60000})
+	h.gate.now = h.clock.Now
+	raw := &stubRefreshProvider{
+		id:     refreshOutcomeProvider,
+		policy: testAnthropicDualTTLPolicy(),
+		completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+			if req.IsCacheRefresh() {
+				h.sends.Add(1)
+				return refreshResult()
+			}
+			return &modelcall.Completion{Content: "ok", Usage: modelcall.TokenUsage{
+				Present: true, PromptTokens: 10000, CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
+			}}, nil
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	h.svc = &Service{Capacity: h.gate, Refusals: providerretry.NewModelRefusalGate()}
+	h.svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+		Clock:           h.clock,
+		TickCh:          make(chan time.Time),
+		Ledger:          h.tracker,
+		Tracker:         h.tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
+			return cacherefresh.ScopeFingerprint{
+				ProviderID:     refreshOutcomeProvider,
+				Model:          refreshOutcomeModel,
+				CacheNamespace: refreshOutcomeProvider + "|" + refreshOutcomeModel + "|explicit_breakpoints",
+			}
+		},
+		RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup: func(string) (modelcall.Provider, error) { return raw, nil },
+		Screen:         func(context.Context, modelcall.CompletionRequest) error { return nil },
+	})
+	t.Cleanup(func() { _ = h.svc.Close(context.Background()) })
+	fg := h.svc.WrapForegroundProvider(raw)
+	if _, err := fg.Complete(ctx, makeDualTTLRefreshRequest("sess", "agent", refreshOutcomeModel, "standing", "history")); err != nil {
+		t.Fatalf("foreground: %v", err)
+	}
+	if !h.svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess", AgentID: "agent", LeaseID: "L1",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected a park")
+	}
+	h.clock.Advance(4*time.Minute + 35*time.Second)
+	return h
+}
+
+// An overloaded refresh cools the slot as a foreground overload would, so
+// later refreshes respect it, and it holds no wakeup a foreground retry would
+// be spaced behind.
+func TestCacheRefreshOverloadCoolsSlotWithoutReservingWakeups(t *testing.T) {
+	h := newRefreshOutcomeHarness(t, func() (*modelcall.Completion, error) {
+		return nil, &failure.ProviderOverloadedError{ProviderID: refreshOutcomeProvider, Model: refreshOutcomeModel, Status: 529}
+	})
+	out := h.svc.CacheRefresh.Step(context.Background(), "sess", "agent")
+	if !out.Attempted || out.Succeeded || h.sends.Load() != 1 {
+		t.Fatalf("overloaded refresh outcome = %+v after %d sends", out, h.sends.Load())
+	}
+	if !h.gate.InCooldown(refreshOutcomeProvider, refreshOutcomeModel) {
+		t.Fatal("an overloaded refresh left the slot open")
+	}
+	desired := h.clock.Now().Add(time.Second)
+	if wakeAt, ok := h.gate.ReserveWakeupWithin(refreshOutcomeProvider, refreshOutcomeModel, desired, time.Time{}, false); !ok || !wakeAt.Equal(desired) {
+		t.Fatalf("foreground wakeup = %v, %v; want %v unspaced", wakeAt, ok, desired)
+	}
+}
+
+// A refresh withheld by closed shared admission spends nothing and keeps its
+// park, so it refreshes once admission reopens.
+func TestCacheRefreshDeferredByClosedAdmissionKeepsPark(t *testing.T) {
+	closed := true
+	h := newRefreshOutcomeHarness(t, func() (*modelcall.Completion, error) {
+		if closed {
+			return nil, providerretry.ErrAdmissionClosed
+		}
+		return &modelcall.Completion{Usage: modelcall.TokenUsage{Present: true, PromptTokens: 10000, CacheReadInputTokens: 10000}}, nil
+	})
+	out := h.svc.CacheRefresh.Step(context.Background(), "sess", "agent")
+	if !out.Suppressed || out.EndedForPark || out.Reason != "admission_closed" {
+		t.Fatalf("deferred refresh outcome = %+v", out)
+	}
+	h.tracker.mu.Lock()
+	voided, recorded := len(h.tracker.voided), len(h.tracker.recorded)
+	h.tracker.mu.Unlock()
+	if voided != 1 || recorded != 0 {
+		t.Fatalf("deferred refresh ledger voided=%d recorded=%d", voided, recorded)
+	}
+	if h.gate.InCooldown(refreshOutcomeProvider, refreshOutcomeModel) {
+		t.Fatal("a withheld refresh cooled the slot")
+	}
+	closed = false
+	if out := h.svc.CacheRefresh.Step(context.Background(), "sess", "agent"); !out.Succeeded {
+		t.Fatalf("refresh after admission reopened = %+v", out)
+	}
+}
