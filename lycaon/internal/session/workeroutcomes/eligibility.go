@@ -303,11 +303,7 @@ func hasUnaccountedOutcomeJobs(outcomes []WorkerOutcomeFact) bool {
 
 func hasLatestPartialOutcome(outcomes []WorkerOutcomeFact) bool {
 	for _, o := range outcomes {
-		if o.State == workerstate.Failed {
-			return true
-		}
-		switch strings.ToLower(strings.TrimSpace(o.OutcomeStatus)) {
-		case "partial", "blocked", "failed":
+		if o.State == workerstate.Failed || outcomeLeftWorkOpen(o.OutcomeStatus) {
 			return true
 		}
 	}
