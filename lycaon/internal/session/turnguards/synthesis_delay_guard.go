@@ -15,8 +15,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const progressOpenBeforeCloseoutCode = "PROGRESS_OPEN_BEFORE_CLOSEOUT"
-
 const synthesisDelayMaxPerPrompt = 2
 
 // OpenProgress checks whether open progress rows block closeout on non-synthesis surfaces.
@@ -64,7 +62,7 @@ func (m *Service) openProgressForDecision(
 		if len(decision.PendingRowIDs) > 0 {
 			data["pending_rows"] = decision.PendingRowIDs
 		}
-		gc.PutRejectData(progressOpenBeforeCloseoutCode, data)
+		gc.PutRejectData(guard.ProgressOpenBeforeCloseoutCode, data)
 		return nil
 	})
 	if block && !retry {

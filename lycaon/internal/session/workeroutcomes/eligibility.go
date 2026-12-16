@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -28,12 +29,6 @@ const (
 	EligibilityBlockActiveWorkers           ReportEligibilityBlockReason = "active_workers"
 	EligibilityBlockOpenProgress            ReportEligibilityBlockReason = "open_progress"
 	EligibilityBlockSurfaceRequiresAction   ReportEligibilityBlockReason = "surface_requires_action"
-)
-
-const (
-	remedyOverlayDisposition = "OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT"
-	remedyOpenProgress       = "PROGRESS_OPEN_BEFORE_CLOSEOUT"
-	remedyHostTurnWait       = "COORDINATOR_HOST_TURN_REQUIRES_WAIT"
 )
 
 // ReportEligibilityRequest supplies all typed host facts needed to compute the
@@ -157,7 +152,7 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		d.Status = promptresult.EligibilityStatusUnknown
 		d.Eligible = false
 		d.BlockReason = EligibilityBlockUnknownWorkerRead
-		d.RemedyCode = remedyHostTurnWait
+		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
 		d.SubstantiveKey = buildSubstantiveKey(req, d, known)
 		return d
 	}
@@ -165,7 +160,7 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 		d.Status = promptresult.EligibilityStatusUnknown
 		d.Eligible = false
 		d.BlockReason = EligibilityBlockUnknownProgressRead
-		d.RemedyCode = remedyHostTurnWait
+		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
 		d.SubstantiveKey = buildSubstantiveKey(req, d, false)
 		return d
 	}
@@ -177,27 +172,27 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 	case d.HasUnresolvedOverlays:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockPendingOverlays
-		d.RemedyCode = remedyOverlayDisposition
+		d.RemedyCode = guard.OverlayDispositionRequiredCode
 	case d.HasAskingDecisions:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockAskingDecisions
-		d.RemedyCode = remedyHostTurnWait
+		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
 	case d.HasActionablePrereqs:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockActionablePrerequisites
-		d.RemedyCode = remedyHostTurnWait
+		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
 	case d.HasUnaccountedResults:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockUnaccountedResults
-		d.RemedyCode = remedyHostTurnWait
+		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
 	case d.HasPendingDeliveries:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockPendingDeliveries
-		d.RemedyCode = remedyHostTurnWait
+		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
 	case d.HasActiveWorkers:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockActiveWorkers
-		d.RemedyCode = remedyHostTurnWait
+		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
 	case d.PendingProgressCount > 0:
 		if allPendingBlockedVerif && !(req.HostCycleTurn && !req.SurfaceMayFinish) {
 			d.Status = promptresult.EligibilityStatusBlockedReport
@@ -205,11 +200,11 @@ func EvaluateReportEligibility(req ReportEligibilityRequest) ReportEligibilityDe
 			d.Status = promptresult.EligibilityStatusBlocked
 		}
 		d.BlockReason = EligibilityBlockOpenProgress
-		d.RemedyCode = remedyOpenProgress
+		d.RemedyCode = guard.ProgressOpenBeforeCloseoutCode
 	case req.HostCycleTurn && !req.SurfaceMayFinish:
 		d.Status = promptresult.EligibilityStatusBlocked
 		d.BlockReason = EligibilityBlockSurfaceRequiresAction
-		d.RemedyCode = remedyHostTurnWait
+		d.RemedyCode = guard.CoordinatorHostTurnRequiresWaitCode
 	default:
 		d.Status = promptresult.EligibilityStatusEligible
 		d.Eligible = true

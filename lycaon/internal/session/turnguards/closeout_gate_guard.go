@@ -3,6 +3,7 @@ package turnguards
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"log/slog"
 	"strings"
 
@@ -21,8 +22,6 @@ import (
 const workflowGatesOpenCode = "WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT"
 const closeoutGateDelayMaxPerPrompt = 2
 
-const overlayDispositionRequiredCode = "OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT"
-
 // PendingOverlays keeps execution completion separate from delivery to the primary tree.
 func (m *Service) PendingOverlays(ctx context.Context, sess *api.Session, implState surface.ImplementSessionState, invokeAllowed bool) (*guidance.Refusal, bool) {
 	if m == nil || sess == nil || sess.IsWorkerChild() {
@@ -35,7 +34,7 @@ func (m *Service) PendingOverlays(ctx context.Context, sess *api.Session, implSt
 	reject, blocked := m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 		gc.Workers.PendingOverlayPromote = true
 		gc.Rejection.RejectObservation = "closeout_pending_overlays"
-		gc.PutRejectData(overlayDispositionRequiredCode, m.pendingResultData(ctx, pending[0]))
+		gc.PutRejectData(guard.OverlayDispositionRequiredCode, m.pendingResultData(ctx, pending[0]))
 		return nil
 	})
 	if blocked && !invokeAllowed {
@@ -164,7 +163,7 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session, mode 
 	if decision.Status == promptresult.EligibilityStatusBlockedReport {
 		if mode != promptresult.CompletionBarrierBlockedReport {
 			cause := guidance.ErrCloseoutStopped
-			return guidance.NewRefusal(progressOpenBeforeCloseoutCode, cause.Error()).WithCause(cause)
+			return guidance.NewRefusal(guard.ProgressOpenBeforeCloseoutCode, cause.Error()).WithCause(cause)
 		}
 	} else if decision.Status == promptresult.EligibilityStatusBlocked && mode == promptresult.CompletionBarrierBlockedReport {
 		cause := guidance.ErrCloseoutStopped

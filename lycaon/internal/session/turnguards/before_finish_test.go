@@ -77,9 +77,9 @@ func TestBeforeFinish_ProgressUpdatesCannotOverrideWorkerOrPlanObligations(t *te
 		"Everything is finished! All cards are done.",
 		guidance.CloseoutDraft{}, "implement_investigate", true, []string{"update_progress"}, true,
 	)
-	if !blocked2 || reject2 == nil || reject2.Code() != progressOpenBeforeCloseoutCode {
+	if !blocked2 || reject2 == nil || reject2.Code() != guard.ProgressOpenBeforeCloseoutCode {
 		t.Fatalf("all workers idle + 4 pending rows + partial outcomes + turnTools=[update_progress] must block with %s: blocked=%v reject=%v",
-			progressOpenBeforeCloseoutCode, blocked2, reject2)
+			guard.ProgressOpenBeforeCloseoutCode, blocked2, reject2)
 	}
 }
 
@@ -100,7 +100,7 @@ func TestBeforeFinish_NoLexicalHeuristicsNonEnglishAndFinishedProse(t *testing.T
 		"Everything is finished and complete! Nothing remains.",
 		guidance.CloseoutDraft{}, "implement_investigate", true, []string{"read"}, true,
 	)
-	if !blocked || reject == nil || reject.Code() != progressOpenBeforeCloseoutCode {
+	if !blocked || reject == nil || reject.Code() != guard.ProgressOpenBeforeCloseoutCode {
 		t.Fatalf("non-English request with 'everything is finished' prose and typed pending work must block: blocked=%v reject=%v", blocked, reject)
 	}
 }
