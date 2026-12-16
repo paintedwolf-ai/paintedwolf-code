@@ -156,7 +156,8 @@ func TestSerializePreservingMixedEOLUnresolvedSurvivingInteriorFailsClosed(t *te
 func TestSerializePreservingMixedEOLRepeatedInteriorAlternatingTerminators(t *testing.T) {
 	// 260 identical interior lines (> sqrt(maxMixedEOLLCSCells)) with alternating
 	// CRLF/LF terminators and no unique interior anchors, where only the two
-	// different lines immediately surrounding the run are edited.
+	// different lines immediately surrounding the run are edited in place and
+	// keep their own terminators.
 	const repeatedLines = 260
 	var before, draft, want strings.Builder
 
@@ -166,7 +167,7 @@ func TestSerializePreservingMixedEOLRepeatedInteriorAlternatingTerminators(t *te
 
 	before.WriteString("before_top_old\r\n")
 	draft.WriteString("before_top_new\n")
-	want.WriteString("before_top_new\n")
+	want.WriteString("before_top_new\r\n")
 
 	for i := 0; i < repeatedLines; i++ {
 		term := "\n"
