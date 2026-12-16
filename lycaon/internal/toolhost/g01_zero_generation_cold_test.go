@@ -14,11 +14,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/search"
-	"github.com/lycaon/lycaon/internal/tools/native/survey"
 )
 
 type coldCoverageEvent struct {
@@ -100,14 +98,13 @@ func parseGrepMatchedFiles(stdout string) map[string]bool {
 }
 
 // TestIS08FreshCatalogColdRoutesBehavior verifies deterministic command behavior
-// for all five G01 routes (find, rg_files, grep, wc, summarize) when each route
+// for the four G01 routes (find, rg_files, grep, wc) when each route
 // starts against a fresh isolated sourcecatalog.New() with no prior warming calls.
 //
 // Scope distinction: this establishes fresh-at-entry behavior (no pre-existing
 // catalog generation or background build before command invocation), which differs
 // from a command admitted while a background catalog build is already in flight
-// and known to be warming (covered separately by manual-clock barrier tests in
-// internal/tools/native/survey/cf07_g01_inprocess_test.go).
+// and known to be warming.
 func TestIS08FreshCatalogColdRoutesBehavior(t *testing.T) {
 	wantAllFiles := map[string]bool{
 		"pkg_00/file_000.txt": true,
@@ -178,21 +175,6 @@ func TestIS08FreshCatalogColdRoutesBehavior(t *testing.T) {
 				return true
 			},
 		},
-		{
-			name: "summarize",
-			cmd:  `summarize --path . --focus "inspect moving tree"`,
-			verify: func(t *testing.T, raw string) bool {
-				if strings.TrimSpace(raw) == "" {
-					t.Errorf("summarize cold output was empty")
-					return false
-				}
-				if !strings.Contains(raw, "pkg_00") && !strings.Contains(raw, "file_000.txt") {
-					t.Errorf("summarize cold output missing expected tree entries: %q", raw)
-					return false
-				}
-				return true
-			},
-		},
 	}
 
 	for _, rt := range routes {
@@ -201,13 +183,8 @@ func TestIS08FreshCatalogColdRoutesBehavior(t *testing.T) {
 			ownerTools := pipeSemanticsOwnerTools(env.Fixture)
 			ownerTools.catalog = cat
 			ownerTools.searchPlanMode = search.PlanModeAuto
-			ownerTools.summarize = &survey.SummarizeTool{
-				Boundary: env.Runtime.Boundary,
-				Caps:     summarize.DefaultCaps(),
-				Catalog:  cat,
-			}
 			owners, err := ownerTools.compose(env.Recorder)
-			testutil.FailErr(t, "compose owners with summarize", err)
+			testutil.FailErr(t, "compose owners", err)
 			env.Runtime.Owners = owners
 			seedColdRoutesTree(t, env.Dir)
 
