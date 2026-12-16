@@ -26,10 +26,16 @@ func (f ResultFacts) Owed() bool {
 	if f.DecisionPending {
 		return true
 	}
-	if f.Disposition == "pending" {
+	if f.OverlayPending() {
 		return true
 	}
 	return !f.Acknowledged
+}
+
+// OverlayPending reports whether the result's changes still await promote,
+// reject or shelve.
+func (f ResultFacts) OverlayPending() bool {
+	return f.Disposition == string(OverlayPending)
 }
 
 // CompletionObservation is a single coherent live snapshot of a worker job's
