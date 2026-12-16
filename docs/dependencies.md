@@ -15,6 +15,7 @@ These carry a rule beyond "we use it":
 | `github.com/tiktoken-go/tokenizer` | Embedded vocabularies behind `internal/tokenest`; no network or Python at run time. Only declared model encodings use these counts; unknown models use the labeled estimate |
 | [sqlc](https://sqlc.dev) | Codegen CLI, not a runtime dependency. Typed queries from `schema.sql` plus hand-written `.sql`; no ORM |
 | [`github.com/flosch/pongo2/v6`](https://github.com/flosch/pongo2) | The one template engine. `internal/pongoplain` defines the bounded dialect; `internal/prompts` composes includes and layers |
+| [`github.com/junegunn/fzf`](https://github.com/junegunn/fzf) | Vendored v0.73.1 runtime subset in [`third_party/fzf/`](../third_party/fzf/) (`fzf.patch`). Per-invocation isolated scoring, field transforms, and option parsing behind host-owned streams and spill accounting; no ambient env, TTY, or file I/O. Uses `github.com/rivo/uniseg` v0.4.7 for Unicode width/segmentation and, on Windows, `github.com/gdamore/tcell/v2` v2.9.0 / `github.com/gdamore/encoding` v1.0.1 |
 | [`filippo.io/age`](https://pkg.go.dev/filippo.io/age) · [`github.com/keybase/go-keychain`](https://github.com/keybase/go-keychain) | Age-encrypted credential vaults in `internal/credentialstore`. The macOS keychain and the Linux `pw-vault-identity` service hold only the device-local vault identity |
 | [`@tanstack/solid-virtual`](https://tanstack.com/virtual/latest/docs/framework/solid/solid-virtual) | Transcript windowing with measured variable rows. The transcript motion controller owns tail anchoring |
 

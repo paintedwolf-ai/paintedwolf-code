@@ -113,3 +113,16 @@ func (d *BoundDir) namedDirectoryPath() (string, error) {
 	}
 	return current.file.Name(), nil
 }
+
+// AdmittedPath returns the current address of the held directory after checking
+// its read authority. A link spelling alone cannot establish traversal identity.
+func (d *BoundDir) AdmittedPath() (string, error) {
+	actual, err := d.currentPath()
+	if err == nil {
+		err = d.dir.AdmitPathRead(actual)
+	}
+	if err != nil {
+		return "", PathOperationError(d.dir.Resolved.DisplayPath, err)
+	}
+	return actual, nil
+}

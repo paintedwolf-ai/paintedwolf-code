@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: FZF_EXEC_REFUSED
+kind: policy
+on: tool.rejected
+selector:
+  tools:
+    - command
+    - terminal_open
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "FZF_EXEC_REFUSED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:fzf_exec_refused
+message: fzf child command execution is not authorized
+what: '`{{ tool }}()` refused an fzf child command action because subprocess execution was not granted.'
+cause: The fzf invocation attempted to run a preview, reload, transform, or execute child command without approval.
+why: Child commands triggered from fzf must go through host approval and confinement.
+fix: Remove the child command action or request explicit execution approval before retrying.
+instead: Run fzf without child command actions or request execution approval
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+  - id: terminal_open
+    tool: terminal_open
+    vars:
+      tool: terminal_open

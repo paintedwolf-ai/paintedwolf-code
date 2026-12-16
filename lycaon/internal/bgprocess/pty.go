@@ -51,6 +51,23 @@ type PTYReadResult struct {
 	Refusals               confine.SandboxRefusals
 }
 
+// MaxPTYChildReceipts bounds retained child receipts per native PTY handle.
+const MaxPTYChildReceipts = 32
+
+// PTYChildReceipt records structured outcome provenance for one child command
+// execution or refusal spawned inside a native terminal session. Raw expanded
+// commands and arbitrary error prose are omitted to prevent secret leakage.
+type PTYChildReceipt struct {
+	Kind        string `json:"kind"`
+	ExitCode    int    `json:"exit_code"`
+	StdoutBytes int    `json:"stdout_bytes"`
+	StderrBytes int    `json:"stderr_bytes,omitempty"`
+	DurationMS  int64  `json:"duration_ms,omitempty"`
+	Refused     bool   `json:"refused,omitempty"`
+	RefusalCode string `json:"refusal_code,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
 // PTYCloseResult reports termination without observing output.
 type PTYCloseResult struct {
 	ExitCode *int
@@ -69,7 +86,25 @@ func (r *Terminal) StartPTY(
 	winsize lycexec.WinSize,
 	facts confine.SpawnFacts,
 ) (string, error) {
-	return r.startPTY(ctx, sessionID, rootSessionID, projectID, req, runner, winsize, facts, false)
+	return r.startPTY(ctx, sessionID, rootSessionID, projectID, req, runner, winsize, facts, false, nil)
+}
+
+// StartNativePTY registers an in-process native PTY (such as native fzf) on the
+// exact same terminal lifecycle, ring buffer, VT screen, and admission path as
+// subprocess PTYs without spawning an external binary.
+func (r *Terminal) StartNativePTY(
+	ctx context.Context,
+	sessionID, rootSessionID, projectID string,
+	req hostcmd.Request,
+	runner *hostcmd.Runner,
+	winsize lycexec.WinSize,
+	facts confine.SpawnFacts,
+	starter func(ctx context.Context, size lycexec.WinSize) (lycexec.PTY, error),
+) (string, error) {
+	if starter == nil {
+		return "", fmt.Errorf("native pty starter is required")
+	}
+	return r.startPTY(ctx, sessionID, rootSessionID, projectID, req, runner, winsize, facts, false, starter)
 }
 
 func (r *Terminal) startPTY(
@@ -80,6 +115,7 @@ func (r *Terminal) startPTY(
 	winsize lycexec.WinSize,
 	facts confine.SpawnFacts,
 	silent bool,
+	nativeStarter func(ctx context.Context, size lycexec.WinSize) (lycexec.PTY, error),
 ) (string, error) {
 	if r == nil {
 		return "", fmt.Errorf("background registry not configured")
@@ -185,21 +221,39 @@ func (r *Terminal) startPTY(
 	r.jobs.workDirs[handle] = projectDir
 	r.jobs.mu.Unlock()
 
-	if _, err := prepareJobStart(ctx, runCtx, req); err != nil {
+	if nativeStarter != nil {
+		if check := req.Launch.CurrentAuthority; check != nil {
+			if err := check(ctx); err != nil {
+				cancel()
+				return "", r.jobs.failStart(proc, err)
+			}
+		}
+		if req.BeforeStart != nil {
+			if _, err := req.BeforeStart(ctx); err != nil {
+				cancel()
+				return "", r.jobs.failStart(proc, err)
+			}
+		}
+	} else if _, err := prepareJobStart(ctx, runCtx, req); err != nil {
 		cancel()
 		return "", r.jobs.failStart(proc, err)
 	}
 	stage := req.Stages[0]
-	session, err := lycexec.StartPTY(runCtx, stage.Name, stage.Args, lycexec.PTYOpts{
-		Dir:            projectDir,
-		NoTimeout:      true,
-		InlineEnv:      lycexec.MergeInlineEnv(req.InlineEnv, stage.Env),
-		PathExtra:      req.PathExtra,
-		ServiceEnv:     req.ServiceEnv,
-		Launch:         req.Launch,
-		WinSize:        size,
-		MaxOutputBytes: r.ringBufferBytes,
-	})
+	var session lycexec.PTY
+	if nativeStarter != nil {
+		session, err = nativeStarter(runCtx, size)
+	} else {
+		session, err = lycexec.StartPTY(runCtx, stage.Name, stage.Args, lycexec.PTYOpts{
+			Dir:            projectDir,
+			NoTimeout:      true,
+			InlineEnv:      lycexec.MergeInlineEnv(req.InlineEnv, stage.Env),
+			PathExtra:      req.PathExtra,
+			ServiceEnv:     req.ServiceEnv,
+			Launch:         req.Launch,
+			WinSize:        size,
+			MaxOutputBytes: r.ringBufferBytes,
+		})
+	}
 	if err != nil {
 		cancel()
 		return "", r.jobs.failStart(proc, err)
@@ -233,6 +287,36 @@ func (r *Terminal) startPTY(
 	return handle, nil
 }
 
+// ResizePTY resizes a live terminal and its VT screen emulator.
+func (r *Terminal) ResizePTY(sessionID, handle string, size lycexec.WinSize) error {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return err
+	}
+	r.jobs.mu.Lock()
+	running := proc.running
+	pty := proc.pty
+	screen := proc.screen
+	kind := proc.kind
+	r.jobs.mu.Unlock()
+	if kind != processKindPTY || pty == nil {
+		return fmt.Errorf("%w: handle %s", ErrNotPTY, handle)
+	}
+	if !running {
+		return ErrProcessNotRunning
+	}
+	if size.Cols == 0 {
+		size.Cols = lycexec.DefaultPTYCols
+	}
+	if size.Rows == 0 {
+		size.Rows = lycexec.DefaultPTYRows
+	}
+	if screen != nil {
+		screen.Resize(int(size.Cols), int(size.Rows))
+	}
+	return pty.Resize(size)
+}
+
 // PTYReport returns the terminal's spawn report.
 func (r *Terminal) PTYReport(sessionID, handle string) (confine.Report, error) {
 	proc, err := r.jobs.lookup(sessionID, handle)
@@ -245,6 +329,74 @@ func (r *Terminal) PTYReport(sessionID, handle string) (confine.Report, error) {
 		return confine.Report{}, fmt.Errorf("%w: handle %s", ErrNotPTY, handle)
 	}
 	return proc.facts.Report, nil
+}
+
+// RecordPTYChildReceipt appends a structured child receipt into the handle's
+// bounded ring buffer (capped at MaxPTYChildReceipts).
+func (r *Terminal) RecordPTYChildReceipt(sessionID, handle string, rec PTYChildReceipt) {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return
+	}
+	r.jobs.mu.Lock()
+	if proc.kind == processKindPTY {
+		proc.ptyChildReceiptsTotal++
+		if len(proc.ptyChildReceipts) >= MaxPTYChildReceipts {
+			copy(proc.ptyChildReceipts, proc.ptyChildReceipts[1:])
+			proc.ptyChildReceipts[len(proc.ptyChildReceipts)-1] = rec
+			proc.ptyChildReceiptsTruncated = true
+		} else {
+			proc.ptyChildReceipts = append(proc.ptyChildReceipts, rec)
+		}
+	}
+	r.jobs.mu.Unlock()
+}
+
+// DrainPTYChildReceipts returns only child receipts recorded since the last
+// read cursor, advancing the cursor so repeated terminal_read calls do not
+// re-emit prior history. It also returns total count and truncation state.
+func (r *Terminal) DrainPTYChildReceipts(sessionID, handle string) ([]PTYChildReceipt, int, bool) {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return nil, 0, false
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	if proc.kind != processKindPTY || proc.ptyChildReceiptsTotal == 0 {
+		return nil, 0, false
+	}
+	total := proc.ptyChildReceiptsTotal
+	windowStart := total - len(proc.ptyChildReceipts)
+	unreadStart := proc.ptyChildReceiptsCursor
+	evictedUnread := unreadStart < windowStart
+	if unreadStart < windowStart {
+		unreadStart = windowStart
+	}
+	var out []PTYChildReceipt
+	if unreadStart < total {
+		offset := unreadStart - windowStart
+		out = make([]PTYChildReceipt, len(proc.ptyChildReceipts)-offset)
+		copy(out, proc.ptyChildReceipts[offset:])
+	}
+	proc.ptyChildReceiptsCursor = total
+	return out, total, proc.ptyChildReceiptsTruncated || evictedUnread
+}
+
+// PTYChildReceipts returns a non-advancing snapshot of retained child receipts,
+// total count, and truncation state.
+func (r *Terminal) PTYChildReceipts(sessionID, handle string) ([]PTYChildReceipt, int, bool) {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return nil, 0, false
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	if proc.kind != processKindPTY || proc.ptyChildReceiptsTotal == 0 {
+		return nil, 0, false
+	}
+	out := make([]PTYChildReceipt, len(proc.ptyChildReceipts))
+	copy(out, proc.ptyChildReceipts)
+	return out, proc.ptyChildReceiptsTotal, proc.ptyChildReceiptsTruncated
 }
 
 // LookupPTY accepts registered terminal handles, including exited processes.

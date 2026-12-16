@@ -123,6 +123,11 @@ type processIOState struct {
 	// failure is the run error the exit status does not carry.
 	failure *hostcmd.ExecFailure
 	liveOut liveOutputState
+	// ptyChildReceipts retains bounded child command outcomes for native PTYs.
+	ptyChildReceipts          []PTYChildReceipt
+	ptyChildReceiptsTotal     int
+	ptyChildReceiptsCursor    int
+	ptyChildReceiptsTruncated bool
 }
 
 type processConfinementState struct {

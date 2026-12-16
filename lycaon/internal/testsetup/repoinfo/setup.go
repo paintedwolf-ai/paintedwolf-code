@@ -40,7 +40,7 @@ func AwaitBrief(ctx context.Context, p repoinfo.Provider, projectDir string) (*r
 		if err != nil {
 			return nil, err
 		}
-		if brief != nil && brief.Materialized && !brief.Refreshing {
+		if repoinfo.Settled(brief) {
 			return brief, nil
 		}
 		select {

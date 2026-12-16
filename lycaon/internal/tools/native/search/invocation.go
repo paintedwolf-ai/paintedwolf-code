@@ -22,17 +22,19 @@ import (
 
 // invocation is one utility run: its bound argv, streams and pins.
 type invocation struct {
-	ctx      context.Context
-	owners   *Owners
-	tc       tools.ToolContext
-	paths    *projectpaths.ProgramPaths
-	dispatch commandprogram.Dispatch
-	request  commandprogram.OperationRequest
-	spec     toolcontract.CommandSpecification
-	argv     commandprogram.BoundArgv
-	input    io.Reader
-	stderr   io.Writer
-	out      *output
+	ctx       context.Context
+	owners    *Owners
+	tc        tools.ToolContext
+	paths     *projectpaths.ProgramPaths
+	dispatch  commandprogram.Dispatch
+	request   commandprogram.OperationRequest
+	spec      toolcontract.CommandSpecification
+	argv      commandprogram.BoundArgv
+	input     io.Reader
+	rawInput  io.Reader
+	rawOutput io.Writer
+	stderr    io.Writer
+	out       *output
 	// status is the worst ordinary status so far; failure is the status a
 	// failure reports (grep and rg use 2, find 1).
 	status  int
@@ -44,6 +46,7 @@ type invocation struct {
 	pins             []toolcontract.ExecutionRevision
 	flushedPins      int
 	pinReleases      []func()
+	fzfPlan          *fzfPreparedPlan
 }
 
 func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, streams commandprogram.Streams) *invocation {
@@ -55,7 +58,7 @@ func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, stream
 		owners.Revisions.Literals = owners.Catalog.Literals
 	}
 	inv := &invocation{ctx: ctx, owners: &owners, tc: tc, paths: p.paths, dispatch: p.dispatch, request: p.request, spec: p.spec, argv: p.Argv,
-		input: streams.Input, stderr: streams.Error, failure: 2, effects: toolcontract.NoEffect}
+		input: streams.Input, rawInput: streams.Input, rawOutput: streams.Output, stderr: streams.Error, failure: 2, effects: toolcontract.NoEffect, fzfPlan: p.fzfPlan}
 	if inv.input == nil {
 		inv.input = commandprogram.NullInput()
 	}

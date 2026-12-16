@@ -73,3 +73,18 @@ func TestCommandLanguageReachableMixedModeAndMutatingForms(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandLanguageAdmitsIndexedSearchExamples(t *testing.T) {
+	if !CommandLanguageAdmitsIndexedSearchExamples(map[string]bool{"command": true}) {
+		t.Fatal("read-only command surface should admit indexed search examples")
+	}
+	if CommandLanguageAdmitsIndexedSearchExamples(map[string]bool{}) {
+		t.Fatal("missing command tool must not admit indexed search examples")
+	}
+	for _, denied := range []string{"grep", "find"} {
+		held := map[string]bool{"command": true, ReachCommandDeniedPrefix + denied: true}
+		if CommandLanguageAdmitsIndexedSearchExamples(held) {
+			t.Fatalf("denying policy identity %s must omit indexed search examples", denied)
+		}
+	}
+}

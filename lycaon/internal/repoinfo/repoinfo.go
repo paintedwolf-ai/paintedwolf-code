@@ -49,12 +49,21 @@ type Brief struct {
 	Partial             bool `json:"-"`
 	Refreshing          bool `json:"-"`
 	measurementDuration time.Duration
+	catalogInstance     uint64
+	restored            bool
 	omissions           bool
+	statusUnavailable   bool // transient projection only, never cached
+}
+
+// Settled also accepts recorded omissions and terminal failures, but a busy
+// catalog cannot establish that discovery has finished.
+func Settled(b *Brief) bool {
+	return b != nil && b.Materialized && !b.Refreshing && !b.statusUnavailable
 }
 
 // Current reports whether the brief describes a whole tree.
 func Current(b *Brief) bool {
-	return b != nil && b.Materialized && !b.Partial && !b.Refreshing
+	return Settled(b) && !b.Partial
 }
 
 // Provider returns a Brief for projectDir, caching by directory.
@@ -90,6 +99,7 @@ type CatalogRootResolver func(ctx context.Context, projectDir string) (CatalogRo
 
 type repositoryIndex interface {
 	OpenIndex(context.Context, string, sourcecatalog.Root, time.Duration) (*sourcecatalog.IndexReader, sourcecatalog.TreeStatus, error)
+	PeekIndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, bool)
 	IndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, error)
 	RootFileCount(context.Context, string, sourcecatalog.Root, sourcecatalog.FileScope, time.Duration) (sourcecatalog.RootFiles, error)
 }
@@ -141,13 +151,32 @@ func (p *fileProvider) Brief(ctx context.Context, projectDir string) (*Brief, er
 			p.store(key, cached)
 		}
 	}
-	files, coverageErr := p.indexGeneration(ctx, key)
-	if cached == nil || !cached.Materialized || coverageErr == nil && briefStale(cached, files, time.Now()) {
+	if cached == nil || !cached.Materialized || cached.restored {
 		p.ensureAnalyze(key)
+		if cached == nil {
+			return emptyBrief(), nil
+		}
 	}
-	if cached == nil {
-		// Unmeasured summaries omit counts.
-		return emptyBrief(), nil
+	var files indexGeneration
+	if cached.Materialized && !cached.restored && p.catalog != nil {
+		// A board read must never admit or wait for the catalog. Keep the last
+		// measurement visible, but revoke complete claims until it can be verified.
+		project, root := p.catalogRoot(ctx, key)
+		status, ok := p.catalog.PeekIndexStatus(ctx, project, root)
+		if !ok {
+			// Contention alone establishes neither progress nor failure.
+			shown := cloneBrief(cached)
+			shown.statusUnavailable, shown.Partial = true, true
+			shown.Refreshing = p.scheduleAnalysis(key, nil)
+			return shown, nil
+		}
+		files = generationOf(status)
+		switch {
+		case status.Instance == 0 || status.Instance != cached.catalogInstance:
+			p.scheduleAnalysis(key, cached)
+		case files.pending || briefStale(cached, files, time.Now()):
+			p.ensureAnalyze(key)
+		}
 	}
 	briefLog.Debug("repo brief read",
 		"project_dir", key,
@@ -156,9 +185,9 @@ func (p *fileProvider) Brief(ctx context.Context, projectDir string) (*Brief, er
 		"partial", cached.Partial,
 	)
 	shown := cloneBrief(cached)
-	if coverageErr != nil || files.failed {
+	if files.failed {
 		shown.Partial, shown.Refreshing = true, false
-	} else if files.pending || files.generation != 0 && files.generation != cached.Generation {
+	} else if files.pending || files.different(cached) {
 		// Measurement pacing must not preserve a current claim across generations.
 		shown.Partial, shown.Refreshing = true, true
 	}
@@ -180,14 +209,14 @@ func (p *fileProvider) stale(ctx context.Context, projectDir string, brief *Brie
 // briefStale schedules settled generations and completed refreshes.
 func briefStale(brief *Brief, files indexGeneration, now time.Time) bool {
 	switch {
-	case brief == nil || !brief.Materialized:
+	case brief == nil || !brief.Materialized || brief.restored:
 		return true
 	case now.Sub(brief.GeneratedAt) < max(briefRevalidateAfter, 10*brief.measurementDuration):
 		return false
 	case brief.Refreshing && files.complete:
 		// Settling can change coverage without publishing another generation.
 		return true
-	case files.generation == 0 || brief.Generation == files.generation:
+	case !files.different(brief):
 		return false
 	case !files.complete:
 		// The analysis loop owns refinement during discovery.
@@ -233,21 +262,29 @@ func (p *fileProvider) Warm(projectDir string) {
 
 // ensureAnalyze starts one background analysis per root.
 func (p *fileProvider) ensureAnalyze(projectDir string) {
+	p.scheduleAnalysis(projectDir, nil)
+}
+
+// Admission is paced per measurement. A retired store's measurement cannot
+// suppress its replacement, but a newer measurement still gets its full pace.
+func (p *fileProvider) scheduleAnalysis(projectDir string, replaced *Brief) bool {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return
+		return false
 	}
-	if brief := p.cache[projectDir]; brief != nil && brief.Materialized && time.Since(brief.GeneratedAt) < max(briefRevalidateAfter, 10*brief.measurementDuration) {
+	// A replacement can already be running while the retired measurement
+	// is still inside its pacing interval.
+	if _, ok := p.warming[projectDir]; ok {
 		p.mu.Unlock()
-		return
+		return true
+	}
+	if brief := p.cache[projectDir]; brief != nil && brief != replaced && !brief.restored && brief.Materialized && time.Since(brief.GeneratedAt) < max(briefRevalidateAfter, 10*brief.measurementDuration) {
+		p.mu.Unlock()
+		return false
 	}
 	if p.warming == nil {
 		p.warming = make(map[string]struct{})
-	}
-	if _, ok := p.warming[projectDir]; ok {
-		p.mu.Unlock()
-		return
 	}
 	if len(p.warming) == 0 {
 		p.idle = make(chan struct{})
@@ -308,6 +345,7 @@ func (p *fileProvider) ensureAnalyze(projectDir string) {
 			delay = next
 		}
 	}()
+	return true
 }
 
 // awaitRefinement observes settlement without bypassing measurement pacing.
@@ -323,7 +361,7 @@ func (p *fileProvider) awaitRefinement(projectDir string, brief *Brief, delay ti
 			return delay, false
 		}
 
-		if files.complete && files.generation == brief.Generation {
+		if files.complete && files.generation == brief.Generation && files.instance == brief.catalogInstance {
 			settled := cloneBrief(brief)
 			settled.Refreshing, settled.Partial = false, brief.omissions
 			p.store(projectDir, settled)
@@ -342,7 +380,7 @@ func (p *fileProvider) awaitRefinement(projectDir string, brief *Brief, delay ti
 			return briefDiscoveryPoll, true
 		}
 
-		if waited >= delay && files.generation != brief.Generation {
+		if waited >= delay && files.different(brief) {
 			return min(2*delay, briefRefineCeiling), true
 		}
 	}
@@ -368,21 +406,13 @@ func (p *fileProvider) notifySettled(projectDir string) {
 }
 
 // catalogRoot resolves a path to the identity its file index is keyed by.
-func (p *fileProvider) catalogRoot(ctx context.Context, projectDir string) sourcecatalog.Root {
+func (p *fileProvider) catalogRoot(ctx context.Context, projectDir string) (string, sourcecatalog.Root) {
 	identity, ok, err := p.resolveCatalogRoot(ctx, projectDir)
 	if err != nil || !ok {
 		// Unregistered workspaces use their absolute path as identity.
 		identity = CatalogRoot{ProjectID: projectDir, RootID: projectDir}
 	}
-	return sourcecatalog.Root{ID: identity.RootID, Path: projectDir}
-}
-
-func (p *fileProvider) catalogProject(ctx context.Context, projectDir string) string {
-	identity, ok, err := p.resolveCatalogRoot(ctx, projectDir)
-	if err != nil || !ok {
-		return projectDir
-	}
-	return identity.ProjectID
+	return identity.ProjectID, sourcecatalog.Root{ID: identity.RootID, Path: projectDir}
 }
 
 // A nil brief without an error means discovery has not published a generation.
@@ -390,8 +420,8 @@ func (p *fileProvider) analyze(ctx context.Context, projectDir string) (*Brief, 
 	if p.analyzeFn != nil {
 		return p.analyzeFn(ctx, projectDir)
 	}
-	reader, status, err := p.catalog.OpenIndex(ctx, p.catalogProject(ctx, projectDir),
-		p.catalogRoot(ctx, projectDir), briefIndexJoin)
+	project, root := p.catalogRoot(ctx, projectDir)
+	reader, status, err := p.catalog.OpenIndex(ctx, project, root, briefIndexJoin)
 	if err != nil {
 		return nil, err
 	}
@@ -413,11 +443,13 @@ func (p *fileProvider) analyze(ctx context.Context, projectDir string) (*Brief, 
 	}
 	brief.omissions = coverage.BoundedDirectories > 0 || coverage.FailedDirectories > 0 || coverage.Error != ""
 	brief.Generation = reader.Status.Revision
+	brief.catalogInstance = reader.Status.Instance
 	brief.Partial, brief.Refreshing = !coverage.Exhaustive(), coverage.Pending()
 	return brief, nil
 }
 
 type indexGeneration struct {
+	instance   uint64
 	generation uint64
 	complete   bool
 	failed     bool
@@ -429,13 +461,22 @@ func (p *fileProvider) indexGeneration(ctx context.Context, projectDir string) (
 	if p.catalog == nil {
 		return indexGeneration{}, nil
 	}
-	status, err := p.catalog.IndexStatus(ctx, p.catalogProject(ctx, projectDir), p.catalogRoot(ctx, projectDir))
+	project, root := p.catalogRoot(ctx, projectDir)
+	status, err := p.catalog.IndexStatus(ctx, project, root)
 	if err != nil {
 		return indexGeneration{}, err
 	}
-	return indexGeneration{generation: status.Revision,
+	return generationOf(status), nil
+}
+
+func (files indexGeneration) different(brief *Brief) bool {
+	return files.instance != brief.catalogInstance || files.generation != 0 && files.generation != brief.Generation
+}
+
+func generationOf(status sourcecatalog.TreeStatus) indexGeneration {
+	return indexGeneration{instance: status.Instance, generation: status.Revision,
 		complete: status.Complete && !status.Refreshing && status.Error == "", failed: status.Error != "",
-		pending: status.Error == "" && (!status.Complete || status.Refreshing)}, nil
+		pending: status.Error == "" && (!status.Complete || status.Refreshing)}
 }
 
 // KnownEmpty reads a current generation without waiting for discovery. Cold,
@@ -448,7 +489,8 @@ func (p *fileProvider) KnownEmpty(ctx context.Context, projectDir string) (bool,
 	if p.catalog == nil {
 		return false, nil
 	}
-	files, err := p.catalog.RootFileCount(ctx, p.catalogProject(ctx, key), p.catalogRoot(ctx, key), sourcecatalog.FileScope{Audience: sourcecatalog.AgentAudience, IncludeHidden: true}, 0)
+	project, root := p.catalogRoot(ctx, key)
+	files, err := p.catalog.RootFileCount(ctx, project, root, sourcecatalog.FileScope{Audience: sourcecatalog.AgentAudience, IncludeHidden: true}, 0)
 	if err != nil {
 		return false, err
 	}

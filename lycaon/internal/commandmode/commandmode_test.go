@@ -45,6 +45,27 @@ func TestEveryMultiModeCatalogCommandHasExplicitModeAndUnrecognizedFailsClosed(t
 			}
 			continue
 		}
+		if spec.Name == "fzf" {
+			// Unknown defaults withhold read-only reach (never advertising empty mode as selected).
+			if got, ok := Resolve(t.Context(), []string{"fzf", "-f", "alpha"}); ok || got.Mode != "" {
+				t.Fatalf("fzf -f alpha with unknown defaults = %+v, %v; want unresolved", got, ok)
+			}
+			// Explicit effect argv resolves to "effect".
+			if gotE, okE := Resolve(t.Context(), []string{"fzf", "--preview", "cat"}); !okE || gotE.Mode != "effect" {
+				t.Fatalf("fzf --preview cat = %+v, %v; want effect", gotE, okE)
+			}
+			// Trusted invocation env resolves read-only, interactive, and effect modes cleanly.
+			if c, err := ClassifyFzfInvocation([]string{"fzf", "-f", "alpha"}, map[string]string{}, nil, true); err != nil || !c.Known || c.Mode != FzfModeReadOnly {
+				t.Fatalf("trusted filter = %+v, %v", c, err)
+			}
+			if c, err := ClassifyFzfInvocation([]string{"fzf"}, map[string]string{}, nil, true); err != nil || !c.Known || c.Mode != FzfModeInteractive {
+				t.Fatalf("trusted interactive = %+v, %v", c, err)
+			}
+			if c, err := ClassifyFzfInvocation([]string{"fzf", "--history", "h"}, map[string]string{}, nil, true); err != nil || !c.Known || c.Mode != FzfModeEffect {
+				t.Fatalf("trusted effect = %+v, %v", c, err)
+			}
+			continue
+		}
 		bound := commandprogram.BoundArgv{Command: spec.Name}
 		mode, ok := SelectMultiMode(spec, bound)
 		if !ok || !KnownMode(spec.Name, mode) {

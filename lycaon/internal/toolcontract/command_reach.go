@@ -68,14 +68,16 @@ func DeniedCommandMarks(held map[string]bool, effects CommandEffects, isDenied f
 var namedForm = regexp.MustCompile("`([a-z][a-z0-9_]*-[a-z0-9_-]*)(?:`|[ \t]*\\(|[ \t]+--)")
 
 type commandReachTables struct {
-	commands       map[string]bool
-	specs          map[string]CommandSpecification
-	identities     map[string][]string
-	formTool       map[string]string
-	forms          map[string]bool
-	retired        map[string][]string
-	aliasForm      map[string]string
-	commandAliases map[string][]string
+	commands           map[string]bool
+	specs              map[string]CommandSpecification
+	identities         map[string][]string
+	formTool           map[string]string
+	forms              map[string]bool
+	retired            map[string][]string
+	aliasForm          map[string]string
+	commandAliases     map[string][]string
+	pipes              bool
+	indexedSearchFlags bool
 }
 
 var loadCommandReachTables = sync.OnceValue(func() *commandReachTables {
@@ -96,6 +98,7 @@ var loadCommandReachTables = sync.OnceValue(func() *commandReachTables {
 		retired:        map[string][]string{},
 		aliasForm:      map[string]string{},
 		commandAliases: map[string][]string{},
+		pipes:          slices.Contains(language.Language.Syntax["supported"], "pipes"),
 	}
 	for _, spec := range language.Commands {
 		out.commands[spec.Name] = true
@@ -126,8 +129,29 @@ var loadCommandReachTables = sync.OnceValue(func() *commandReachTables {
 			}
 		}
 	}
+	out.indexedSearchFlags = specDeclaresSpellings(out.specs["rg"], "--files", "-0") &&
+		specDeclaresSpellings(out.specs["fzf"], "--read0", "-f") &&
+		specDeclaresSpellings(out.specs["readtags"], "--project-tags", "-p", "-n", "-e")
 	return out
 })
+
+func specDeclaresSpellings(spec CommandSpecification, spellings ...string) bool {
+	if spec.Name == "" {
+		return false
+	}
+	declared := make(map[string]bool, len(spec.Forms)*2)
+	for _, form := range spec.Forms {
+		for _, spelling := range form.Spellings {
+			declared[spelling] = true
+		}
+	}
+	for _, spelling := range spellings {
+		if !declared[spelling] {
+			return false
+		}
+	}
+	return true
+}
 
 func (t *commandReachTables) admitForm(form string) {
 	t.forms[form] = true
@@ -213,6 +237,20 @@ func (t *commandReachTables) formDenied(form string, held map[string]bool) bool 
 		}
 	}
 	return false
+}
+
+// CommandLanguageAdmitsIndexedSearchExamples reports whether a reader with held
+// can run both initial indexed-search examples in portable command:
+// `rg --files -0 | fzf --read0 -f 'fragment'` and
+// `readtags --project-tags -p -ne - Name`.
+func CommandLanguageAdmitsIndexedSearchExamples(held map[string]bool) bool {
+	lang := loadCommandReachTables()
+	if lang == nil || !lang.pipes || !lang.indexedSearchFlags {
+		return false
+	}
+	return CommandLanguageReachable("rg", held) &&
+		CommandLanguageReachable("fzf", held) &&
+		CommandLanguageReachable("readtags", held)
 }
 
 // DeclaredCommandPrograms returns the command language's declared program

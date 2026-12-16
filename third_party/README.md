@@ -444,3 +444,43 @@ workspace query admission, cancellation, bounded reads and private registration
 teardown, and run the ordinary storage lifecycle and stress suites through
 `./task`. Remove the copy and local replacement once upstream supplies the
 required controls and both connection modes pass qualification.
+
+## fzf fuzzy finder
+
+`fzf/` contains the runtime Go module subset of `github.com/junegunn/fzf`
+v0.73.1, annotated tag `d3be1c9bfd547be77995536f0d374dcdfe9929dd`, commit
+`ce4bef75954bebd87e0886435bcf8c6904328ab0` (MIT).
+
+Upstream module checksum: `h1:Ni9jaVMxsehcx9IwJ4ZAL/sr2c4dOEg1DHIAwPUVlyo=`.
+The upstream `LICENSE`, `src/LICENSE`, and source notices remain in the module
+directory. `fzf/UPSTREAM-MANIFEST.json` records every file in the pinned
+upstream commit, its SHA-256 digest, and whether it is included.
+Resolved module dependencies pinned in `lycaon/go.mod` for this runtime include
+`github.com/rivo/uniseg` v0.4.7 (MIT, Unicode grapheme/width data),
+`github.com/charlievieth/fastwalk` v1.0.14 (MIT), and Windows terminal packages
+`github.com/gdamore/tcell/v2` v2.9.0 and `github.com/gdamore/encoding` v1.0.1
+(Apache-2.0).
+
+[fzf.patch](fzf/fzf.patch) records the host isolation changes:
+
+- `src/algo/algo.go` replaces mutable package-global scoring tables with
+  immutable `*Scheme` values initialized once per scheme (`default`, `path`,
+  `history`) from pristine defaults. `algo.SchemeByName` returns the selected
+  immutable scheme without mutating package state.
+- `src/result.go` and `src/pattern.go` pass per-invocation sort criteria and
+  `*algo.Scheme` through pattern compilation and scoring instead of reading
+  package-global `sortCriteria` or package-level `algo` functions.
+- `src/options.go` adds `defaultOptionsWithEnv` and `parseOptionsWithHost` so
+  host option parsing never consults ambient `os.Getenv`, `os.Stdin`,
+  `os.ReadFile`, `os.Stat`, or history file I/O.
+- `src/hostadapter.go` exports `ParseHostOptions` and `HostMatcher` for
+  isolated option parsing, extended query matching, delimiter/field transforms
+  (`--delimiter`, `--nth`, `--with-nth`, `--accept-nth`), ANSI handling,
+  tiebreak criteria, and per-worker `HostSlab` scratch.
+
+To update this copy, verify the release commit and module checksum above,
+extract the same runtime subset into a clean directory, and apply `fzf.patch`
+with `patch -p1`. Regenerate `fzf.patch` and `UPSTREAM-MANIFEST.json` whenever
+owned module files change, and run `./task test:digest -- -race
+./internal/tools/native/search/... ./internal/commandmode/...`.
+

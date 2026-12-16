@@ -14,7 +14,7 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 Structured tools handle lifecycles outside programs, including workers, overlays, workflows, source history, human decisions, secrets, browser and terminal sessions, waits, verification, Python, recall, scans and web research. Each entry owns admission, receipts and guards. A separate tool needs a durable lease, a person’s decision or a live resource.
 
-The preferred call is the highest-level capability that completely expresses the action: a domain tool, then a confined MCP tool, then a `command` program that composes native utilities and confined external processes.
+Prefer the highest-level capability that expresses the action: a domain tool, then a confined MCP tool, then a `command` program composing native utilities and confined external processes.
 
 ### Native catalog
 
@@ -49,6 +49,10 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 
 [`command-language-v1/`](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) defines the syntax subset, each utility's grammar, effect modes and limits, and the disposition of every stock operation. `./task codegen:tool-command-equivalence` compiles it into the generated `toolcontract` catalog that help, parsing and admission read. Catalog facts carry no authority. The evaluator is [`internal/commandprogram`](../lycaon/internal/commandprogram/doc.go).
 
+Native search utilities (`rg`, `find`, `fzf`, `readtags`) run in-process over the root-bound source catalog with no host binaries on `PATH`. `rg --files -0 | fzf --read0 -f 'fragment'` preserves LF filenames; scripts piping matches onward add `--print0` for NUL-aware consumers (`xargs -0`). `readtags --project-tags -p -ne - Name` queries generated project declarations alongside `tags` files and stdin (`-t -`).
+
+Interactive and effect-capable `fzf` options stay behind host-owned ports and fail closed without a grant. Unix-socket `fzf --listen` requires Linux held-parent directory descriptors and refuses on macOS and Windows with `FZF_LISTEN_REFUSED/unix_socket_unsupported_platform`; TCP `--listen` works across macOS, Linux and Windows under normal loopback/local-listen authorization. Production refuses ungranted clipboard, popup/tmux, preview/callback and history writes; isolated adapter tests inject synthetic grants only for those port contracts.
+
 ### HTTP actions
 
 HTTP runs as `curl` in a program, served by the native HTTP owner that every first-party HTTP operation shares: pinned-hop transport, egress approval, loopback and socket authority, and the outbound-secret boundary. TLS verification has no off switch, HTTP is never replayed, and an unsupported flag refuses rather than reaching an installed curl. `wait` handles readiness checks so an agent does not build polling loops.
@@ -61,20 +65,20 @@ HTTP runs as `curl` in a program, served by the native HTTP owner that every fir
 
 The `python` tool runs a bundled, pinned CPython compiled to WebAssembly (WASI), with a fixed package set from its verified image manifest. No Python install is needed, and the guest has no host subprocesses.
 
-- **A fresh guest per call.** No interpreter state, open file or secret value survives into the next call, so a receipt accounts for everything its call could touch and a failed call leaves nothing behind.
-- **Files cross one boundary.** Reads come through a per-call workspace view, pinned at the revision the call first saw. Writes stay in that view and are published, in order, through the ordinary file-edit path only when the program exits 0 with no host stop; otherwise nothing is published. A file changed outside the call stops publication there as a conflict. Published edits appear in **Files edited** and source history like any agent edit.
-- **Network goes through the native HTTP owner.** `requests` calls receive the same egress approval and screening as `curl`. A managed secret is a reference in `os.environ`, resolved only at credential positions in those requests ([Secrets](secrets.md#value-metadata-and-reference)).
-- **The surface's effects apply.** In a read-only turn Python can run code and read permitted files; writes and network refuse.
+- **A fresh guest per call.** No interpreter state, open file or secret survives across calls, so receipts account for everything touched and failures leave nothing behind.
+- **Files cross one boundary.** Reads use a per-call workspace view pinned at first read. Writes publish in order through the file-edit path only on exit 0 with no host stop; external modifications conflict there. Published edits appear in **Files edited** and source history.
+- **Network uses the native HTTP owner.** `requests` receives the same egress approval and screening as `curl`. Managed secrets appear as references in `os.environ`, resolved only at credential positions ([Secrets](secrets.md#value-metadata-and-reference)).
+- **Surface effects apply.** Read-only turns allow code and permitted reads; writes and network refuse.
 
-Each call leaves a durable, screened receipt: files read and changed, conflicts, refusals, network requests, exit and stop. The activity row is titled from `purpose`, fixed at call time, and shows how the call ended from host facts only.
+Each call leaves a durable, screened receipt (files read/changed, conflicts, refusals, network requests, exit, stop). The activity row uses `purpose`, fixed at call time, and host facts only.
 
 ## Tool lifecycle
 
-Dispatch selects one complete definition, freezes it with the arguments and opens a receipt before any check. An admitted call crosses exactly one [subsystem-owner boundary](architecture.md#subsystem-owners), and the receipt settles exactly once: completed, rejected, failed or interrupted. An unknown or unoffered name selects nothing and opens no receipt; once a definition is selected, every path settles it, including a refusal before the owner runs.
+Dispatch selects one complete definition, freezes arguments and opens a receipt before any check. Admitted calls cross one [subsystem-owner boundary](architecture.md#subsystem-owners) and settle once: completed, rejected, failed or interrupted. Unknown or unoffered names open no receipt; selected definitions always settle, including pre-owner refusals.
 
-A settlement the ledger refuses is a host fault: the receipt fails with `INVOCATION_SETTLEMENT_REFUSED`, the batch's remaining calls settle as not run, and the turn ends with the `host_fault` notice. No call is left without a result.
+A refused ledger settlement is a host fault: the receipt fails with `INVOCATION_SETTLEMENT_REFUSED`, remaining batch calls settle as not run, and the turn ends with `host_fault`.
 
-Result prose is presentation. Outcomes, codes, handles, verdicts and evidence ride typed fields, so compaction or truncation cannot change their meaning. Den builds each action card from typed facts and never reads output text; `tool-presentation.yaml` declares labels and headlines.
+Result prose is presentation. Outcomes, codes, handles, verdicts and evidence ride typed fields unaffected by compaction or truncation. Den renders action cards from typed facts (`tool-presentation.yaml`), never output text.
 
 ## Surfaces and turn plan
 
@@ -118,7 +122,7 @@ Turn briefs, read receipts, edit rejects and `recall` view `source.history` repo
 
 ### Promotion
 
-Promotion checks current evidence, conflicts and the syntax health of the prepared bytes, then lands the overlay atomically. What a model sees of a worker's changes is a bounded summary; the overlay manifest stays the complete record, and a spill manifest lists anything the summary omits ([Changed paths](worker-result-contract.md#changed-paths)). A `path` naming a folder selects everything below it, to preview or to drop. Dropped paths report `dropped`, and the project keeps what it had. `shelve_overlay` keeps a result unlanded with a reason; `reject_overlay` discards it.
+Promotion verifies evidence, conflicts and syntax health, then lands the overlay atomically. The model sees a bounded summary; the overlay manifest is complete and a spill manifest lists omitted entries ([Changed paths](worker-result-contract.md#changed-paths)). Folder `path` values select subtrees to preview or drop (`dropped` keeps existing project state). `shelve_overlay` preserves an unlanded result with a reason; `reject_overlay` discards it.
 
 ### Scan visibility (host inject)
 

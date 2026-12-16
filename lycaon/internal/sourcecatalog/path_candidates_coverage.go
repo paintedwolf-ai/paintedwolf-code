@@ -97,7 +97,7 @@ func (r *IndexReader) ValidateScopeCoverage(ctx context.Context, subtree string)
 		return ScopeCoverageProof{}, nil, err
 	}
 	if examined > 0 {
-		r.RowsRead += int(examined)
+		r.rowsRead.Add(examined)
 		if r.store != nil {
 			r.store.work.rowsRead.Add(examined)
 			r.store.work.queryRowsExamined.Add(examined)
@@ -706,4 +706,44 @@ func (it *PathCandidateIterator) validateOneDirectory(ctx context.Context, osRoo
 	}
 	_ = f.Close()
 	return "", ""
+}
+
+// SubtreeEntryCount returns the total count of indexed descendant entries under
+// the queried subtree (respecting MaxDepth when set) and whether the root
+// generation is measured (complete with no bounded/refused directories).
+func (it *PathCandidateIterator) SubtreeEntryCount(ctx context.Context) (int64, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, false, err
+	}
+	if it == nil || it.reader == nil || it.proof.Retired || !it.proof.AncestorsValid {
+		return 0, false, nil
+	}
+	if it.status.State != StateReady || !it.status.Complete || it.status.Refreshing || it.status.Error != "" {
+		return 0, false, nil
+	}
+	cov, err := it.reader.Coverage(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	if !cov.DiscoveryComplete || cov.Refreshing || cov.Error != "" || cov.BoundedDirectories > 0 {
+		return 0, false, nil
+	}
+	clauses := []string{"indexed=1", "path<>?"}
+	args := []any{it.compiled.subtree}
+	if it.compiled.subtree != "." {
+		clauses = append(clauses, "path>=? AND path<?")
+		args = append(args, it.compiled.subtree+"/", it.compiled.subtree+"0")
+	}
+	if it.compiled.hasMaxDepth {
+		clauses = append(clauses, "depth<=?")
+		args = append(args, it.compiled.maxDepth)
+	}
+	var count int64
+	// #nosec G202 -- clauses are internal fixed templates; all values are bound.
+	err = it.reader.tx.QueryRowContext(ctx, "SELECT count(*) FROM nodes WHERE "+strings.Join(clauses, " AND "), args...).Scan(&count)
+	it.recordExamined(1)
+	if err != nil {
+		return 0, false, err
+	}
+	return count, true, nil
 }

@@ -271,6 +271,7 @@ func buildReaderFacts(
 		CanGitBisect:                  canGitBisect,
 		CanGitCommit:                  canGitCommit,
 		CanGitRead:                    canGitRead,
+		CanIndexedCommandSearch:       host.RootCount > 0 && toolcontract.CommandLanguageAdmitsIndexedSearchExamples(reachHeld),
 		CanOrient:                     offeredSet["pack_board"] || offeredSet["list_dir"],
 		CanRequestCommandVerify:       loadableCommand.externalExec,
 		CanRequestGitBisect:           canRequestGitBisect,
