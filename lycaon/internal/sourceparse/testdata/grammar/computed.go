@@ -1,9 +1,9 @@
 package grammar
 
-// Computed holds, per grammar whose callee can be the value of another
-// call, a call of a call result. The call site is the node spanning the last
-// len(Site) bytes of the first occurrence of At. The callee comes from a
-// call of the declared f, which resolves.
+// Computed holds, per grammar whose callee can be a computed value, a call
+// of a call result or of a function literal. The call site is the node
+// spanning the last len(Site) bytes of the first occurrence of At. A call of
+// the declared f, inside or producing the callee, resolves.
 var Computed = map[string]struct{ Path, Text, At, Site string }{
 	"c":          {"a.c", "typedef int (*F)(void);\nF f(void){return 0;}\nint g(void){return f()();}\n", "f()()", "f()()"},
 	"c_sharp":    {"A.cs", "class A { static System.Func<int> f()=>null; int g()=>f()(); }", "f()()", "f()()"},
@@ -27,24 +27,24 @@ var Computed = map[string]struct{ Path, Text, At, Site string }{
 	"typescript": {"a.ts", "function f(): () => number { return () => 1 }\nfunction g(): number { return f()() }\n", "f()()", "f()()"},
 	"vue":        {"a.vue", "<template><b>x</b></template><script setup>function f(){ return () => 1 }\nfunction g(){ return f()() }</script>", "f()()", "f()()"},
 	"bash":       {"a.sh", "f() { echo g; }\ng() { $(f); }\n", "$(f)", "$(f)"},
+	"clojure":    {"a.clj", "(defn f [] (fn [] 1))\n(defn g [] ((f)))\n", "((f))", "((f))"},
+	"commonlisp": {"a.lisp", "(defun f () 1)\n(defun g () ((lambda () (f))))\n", "((lambda () (f)))", "((lambda () (f)))"},
+	"perl":       {"a.pl", "sub f { return sub { 1 }; }\nsub g { return f()->(); }\n", "f()->()", "f()->()"},
+	"scheme":     {"a.scm", "(define (f) (lambda () 1))\n(define (g) (list ((f))))\n", "((f))", "((f))"},
 }
 
-// NoComputed names callable grammars without a recorded call site whose
-// callee is computed, and why.
+// NoComputed names callable grammars whose language has no direct call of a
+// computed callee, and how, if at all, it calls a computed value instead.
 var NoComputed = map[string]string{
 	"apex":       "methods are not values",
 	"cairo":      "a call result is not invoked by call syntax",
 	"circom":     "templates and functions are not values",
-	"clojure":    "a list whose head is not a symbol is not recorded as a call site",
-	"commonlisp": "a computed function is called through funcall",
 	"groovy":     "a call result is not invoked by call syntax",
 	"java":       "methods are not values",
 	"move":       "functions are not values",
-	"perl":       "a call through a code reference with ->() is not recorded as a call site",
 	"powershell": "a computed command is invoked through the call operator on a value",
 	"promql":     "functions are not values",
 	"ql":         "predicates are not values",
-	"scheme":     "a list whose head is not a symbol is not recorded as a call site",
 	"ruby":       "a computed callee is invoked through call on a receiver",
 	"solidity":   "a call result is not invoked by call syntax",
 }
@@ -57,4 +57,27 @@ var Punctuated = map[string]struct{ Path, Text, Name string }{
 	"elixir":     {"a.ex", "defmodule A do\n  def ok?, do: true\n  def g, do: ok?()\nend\n", "ok?"},
 	"ruby":       {"a.rb", "def save!\n  1\nend\ndef g\n  save!\nend\n", "save!"},
 	"scheme":     {"a.scm", "(define (ok?) #t)\n(define (g) (ok?))\n", "ok?"},
+}
+
+// SchemeSyntax holds, per R7RS form whose bindings, formals or clauses can be
+// lists headed by lists, a use with such an operand. None of those lists is
+// a call.
+var SchemeSyntax = map[string]string{
+	"define":        "(define ((curried a) b) b)",
+	"let":           "(let ((y 1)) y)",
+	"named let":     "(let loop ((i 1)) i)",
+	"let*":          "(let* ((y 1)) y)",
+	"letrec":        "(letrec ((h (lambda () 1))) (h))",
+	"letrec*":       "(letrec* ((y 1)) y)",
+	"let-values":    "(let-values (((a b) (values 1 2))) a)",
+	"let*-values":   "(let*-values (((a b) (values 1 2))) a)",
+	"let-syntax":    "(let-syntax ((m (syntax-rules () ((_ a) a)))) (m 1))",
+	"letrec-syntax": "(letrec-syntax ((m (syntax-rules () ((_ a) a)))) (m 1))",
+	"parameterize":  "(parameterize ((p 1)) x)",
+	"guard":         "(guard (e ((string? e) 1)) 2)",
+	"do":            "(do ((i 0 (+ i 1))) ((= i 3) i))",
+	"cond":          "(cond ((odd? x) 1) (else 2))",
+	"case":          "(case x ((1 2) 'a) (else 'b))",
+	"case-lambda":   "(case-lambda ((a) a) ((a b) b))",
+	"syntax-rules":  "(define-syntax m (syntax-rules () ((_ a) a)))",
 }

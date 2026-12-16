@@ -88,3 +88,21 @@ func TestPunctuatedCalleeNamesResolve(t *testing.T) {
 	}
 }
 
+// A list that standard Scheme syntax reads as a binding, formal or clause is
+// not a call, even when a list heads it.
+func TestSchemeSyntaxOperandsAreNotCalls(t *testing.T) {
+	for form, text := range grammar.SchemeSyntax {
+		t.Run(form, func(t *testing.T) {
+			files := workspace{"a.scm": "(define (g x p)\n  " + text + ")\n"}
+			requireWellFormed(t, files)
+			c := managed(t, files)
+			status := 0
+			if strings.TrimSpace(c.query(t, "SELECT count(*) FROM coverage WHERE relation='unresolved_calls' AND complete=0", 0)) != "0" {
+				status = 3
+			}
+			if got := strings.TrimSpace(c.query(t, "SELECT count(*) FROM unresolved_calls WHERE reason='dynamic_dispatch'", status)); got != "0" {
+				t.Fatalf("%s lists of %s recorded as computed calls", got, form)
+			}
+		})
+	}
+}

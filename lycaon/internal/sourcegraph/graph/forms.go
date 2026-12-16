@@ -30,6 +30,88 @@ func (u *unit) recursiveBinding(i int) bool {
 	return has("labels letrec", u.raw(u.first[form])) && u.first[i] != 0 && has("sym_lit symbol", u.nodes[u.first[i]].Kind)
 }
 
+// computedHead reports a list whose head is a list the language evaluates
+// to the procedure it calls: any evaluated list in Clojure and Scheme, and a
+// lambda expression in Common Lisp.
+func (u *unit) computedHead(i int) bool {
+	head := u.first[i]
+	if !providers[u.file.Lang].call(u.nodes[head].Kind) || u.first[head] == 0 {
+		return false
+	}
+	switch u.file.Lang {
+	case "commonlisp":
+		return u.raw(u.first[head]) == "lambda"
+	case "scheme":
+		return !u.schemeSyntax(i)
+	}
+	return true
+}
+
+// schemeOperands gives, for each R7RS form with operands that can be lists
+// headed by lists without being calls, the first and last operand holding
+// bindings, formals or clauses. A last operand of 0 extends to every later
+// operand. Where elements is set, each element of those operands is syntax
+// too.
+var schemeOperands = map[string]struct {
+	first, last int
+	elements    bool
+}{
+	"define":        {1, 1, false},
+	"let":           {1, 1, true},
+	"let*":          {1, 1, true},
+	"letrec":        {1, 1, true},
+	"letrec*":       {1, 1, true},
+	"let-values":    {1, 1, true},
+	"let*-values":   {1, 1, true},
+	"let-syntax":    {1, 1, true},
+	"letrec-syntax": {1, 1, true},
+	"parameterize":  {1, 1, true},
+	"guard":         {1, 1, true},
+	"do":            {1, 2, false},
+	"cond":          {1, 0, false},
+	"case":          {2, 0, false},
+	"case-lambda":   {1, 0, false},
+	"syntax-rules":  {1, 0, false},
+}
+
+// schemeSyntax reports a list that an enclosing standard form reads as
+// syntax rather than evaluating.
+func (u *unit) schemeSyntax(i int) bool {
+	if p := u.nodes[i].Parent; p > 0 {
+		if ok, elements := u.schemeOperand(p); ok && elements {
+			return true
+		}
+	}
+	ok, _ := u.schemeOperand(i)
+	return ok
+}
+
+// schemeOperand reports whether i is an operand its enclosing standard form
+// reads as syntax, and whether that operand's elements are syntax too. A
+// named let's bindings follow its name.
+func (u *unit) schemeOperand(i int) (bool, bool) {
+	p := u.nodes[i].Parent
+	if p <= 0 || u.first[p] == 0 || u.first[p] == i {
+		return false, false
+	}
+	head := u.first[p]
+	span, ok := schemeOperands[u.raw(head)]
+	if !ok {
+		return false, false
+	}
+	k := 0
+	for c := u.next[head]; c != 0; c = u.next[c] {
+		k++
+		if c == i {
+			break
+		}
+	}
+	if operand := u.next[head]; u.raw(head) == "let" && u.nodes[operand].Kind == "symbol" {
+		k--
+	}
+	return k >= span.first && (span.last == 0 || k <= span.last), span.elements
+}
+
 func (u *unit) formSite(i int) bool {
 	n := u.nodes[i]
 	first := u.first[i]
@@ -52,8 +134,11 @@ func (u *unit) formSite(i int) bool {
 			return false
 		}
 	case "clojure", "commonlisp", "scheme":
-		if first == 0 || !has("symbol sym_lit", u.nodes[first].Kind) || u.quoted(i) || u.recursiveBinding(i) {
+		if first == 0 || u.quoted(i) || u.recursiveBinding(i) {
 			return false
+		}
+		if !has("symbol sym_lit", u.nodes[first].Kind) {
+			return u.computedHead(i)
 		}
 		if has("ns def defn defun labels letrec quote lambda", u.raw(first)) {
 			return false
