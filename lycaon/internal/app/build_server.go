@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandinvoke"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/destconfig"
 	"github.com/lycaon/lycaon/internal/editordoc"
@@ -39,6 +40,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/internal/viewstate"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -61,7 +63,17 @@ func (b *serveBuilder) wireRuntimeServices() error {
 	wireProcessOutputWatchProducer(b, b.watchStore())
 	b.sessions.Manager.SetHeldCalls(b.interactions.Calls)
 	b.sessions.Manager.SetPageRegistry(b.interactions.Pages)
-	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.boards.BrowserPool, b.boards.Progress); err != nil {
+	b.interactions.SetLiveListenGrant(func(_ context.Context, tctx tools.ToolContext) confine.LocalNetworkGrant {
+		if b.sessions.SandboxListen == nil {
+			return tools.LocalNetworkGrantOf(tctx)
+		}
+		ok, ports := b.sessions.SandboxListen.SessionPortsForProject(tctx.ChatSessionID(), tctx.Identity.ProjectID)
+		return confine.LocalNetworkGrant{
+			Listen:      ok,
+			ListenPorts: ports,
+		}
+	})
+	if err := b.interactions.RegisterTools(b.execution.Host.Registry, b.execution.Host.Boundary, b.boards.BrowserPool, b.boards.Progress); err != nil {
 		return err
 	}
 	return b.wireRuntimeObservers()

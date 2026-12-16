@@ -16,6 +16,7 @@ var declaredReaderFactScalarNames = []string{
 	"can_git_bisect",
 	"can_git_commit",
 	"can_git_read",
+	"can_indexed_command_search",
 	"can_name_secret_variable",
 	"can_orient",
 	"can_request_command_verify",
@@ -112,6 +113,7 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"can_git_bisect":                     {Name: "can_git_bisect", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git bisect/worktree and external check execution through command."},
 	"can_git_commit":                     {Name: "can_git_commit", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection, staging, and commit forms through command."},
 	"can_git_read":                       {Name: "can_git_read", Type: "bool", States: "Primary workspace root has Git, is not a worker branch, and reaches Git inspection forms through command."},
+	"can_indexed_command_search":         {Name: "can_indexed_command_search", Type: "bool", States: "Attached workspace roots exist and portable command admits both indexed search examples (rg --files -0 | fzf --read0 -f and readtags --project-tags -p -ne -)."},
 	"can_name_secret_variable":           {Name: "can_name_secret_variable", Type: "bool", States: "An offered tool that creates a secret accepts variable in its projected schema."},
 	"can_orient":                         {Name: "can_orient", Type: "bool", States: "An inline workspace orientation tool is offered on this turn."},
 	"can_request_command_verify":         {Name: "can_request_command_verify", Type: "bool", States: "Command is loadable via request_tools and will admit external verification checks."},
@@ -232,6 +234,7 @@ type ReaderFacts struct {
 	CanGitBisect                   bool
 	CanGitCommit                   bool
 	CanGitRead                     bool
+	CanIndexedCommandSearch        bool
 	CanNameSecretVariable          bool
 	CanOrient                      bool
 	CanRequestCommandVerify        bool
@@ -327,7 +330,7 @@ type ReaderFacts struct {
 
 // Map flattens the typed reader facts and family maps into a template variable map.
 func (f ReaderFacts) Map() map[string]any {
-	out := make(map[string]any, 99+len(f.ProfileHas)+len(f.AgentHasSkill))
+	out := make(map[string]any, 100+len(f.ProfileHas)+len(f.AgentHasSkill))
 	out["agent_tools"] = f.AgentTools
 	out["can_any_git_read"] = f.CanAnyGitRead
 	out["can_ask_user_secret"] = f.CanAskUserSecret
@@ -336,6 +339,7 @@ func (f ReaderFacts) Map() map[string]any {
 	out["can_git_bisect"] = f.CanGitBisect
 	out["can_git_commit"] = f.CanGitCommit
 	out["can_git_read"] = f.CanGitRead
+	out["can_indexed_command_search"] = f.CanIndexedCommandSearch
 	out["can_name_secret_variable"] = f.CanNameSecretVariable
 	out["can_orient"] = f.CanOrient
 	out["can_request_command_verify"] = f.CanRequestCommandVerify

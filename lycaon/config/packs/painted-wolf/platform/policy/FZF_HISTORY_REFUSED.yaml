@@ -1,0 +1,28 @@
+spec_version: "1.0"
+id: FZF_HISTORY_REFUSED
+kind: policy
+on: tool.rejected
+selector:
+  tools:
+    - command
+    - terminal_open
+    - verify
+requires_facts: [paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "FZF_HISTORY_REFUSED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:fzf_history_refused
+message: fzf history file access is not authorized
+what: '`{{ tool }}()` refused fzf history file access because history persistence was not granted.'
+cause: The fzf command specified a history file outside granted session authority.
+why: Interactive history persistence requires explicit host authorization and scoped path access.
+fix: Omit the history flag or request explicit history authorization before retrying.
+instead: Run fzf without history persistence or request history approval
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      tool: command
+  - id: terminal_open
+    tool: terminal_open
+    vars:
+      tool: terminal_open

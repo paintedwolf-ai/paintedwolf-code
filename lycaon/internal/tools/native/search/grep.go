@@ -103,6 +103,7 @@ func runRg(inv *invocation) error {
 	}
 	r.follow = inv.flag("-L")
 	r.quietErrors = inv.flag("--no-messages")
+	r.nullNames = inv.flag("-0")
 	if err := r.color(); err != nil {
 		return err
 	}

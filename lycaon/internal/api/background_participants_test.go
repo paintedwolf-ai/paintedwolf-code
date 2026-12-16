@@ -253,6 +253,10 @@ func (b *blockingRepoCatalog) OpenIndex(context.Context, string, sourcecatalog.R
 	return nil, sourcecatalog.TreeStatus{}, context.Canceled
 }
 
+func (*blockingRepoCatalog) PeekIndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, bool) {
+	return sourcecatalog.TreeStatus{}, false
+}
+
 func (*blockingRepoCatalog) IndexStatus(context.Context, string, sourcecatalog.Root) (sourcecatalog.TreeStatus, error) {
 	return sourcecatalog.TreeStatus{}, nil
 }

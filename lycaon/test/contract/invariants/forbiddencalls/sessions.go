@@ -197,34 +197,36 @@ const needleAllArgs = -1
 
 // matcherNeedleArgs identifies argument positions inspected for prose literals.
 var matcherNeedleArgs = map[string][]int{
-	"Contains":     {1},
-	"ContainsAny":  {1},
-	"ContainsRune": {1},
-	"Count":        {1},
-	"Cut":          {1},
-	"CutPrefix":    {1},
-	"CutSuffix":    {1},
-	"EqualFold":    {0, 1}, // symmetric: either side may be the literal
-	"HasPrefix":    {1},
-	"HasSuffix":    {1},
-	"Index":        {1},
-	"IndexAny":     {1},
-	"LastIndex":    {1},
-	"LastIndexAny": {1},
-	"Split":        {1},
-	"SplitAfter":   {1},
-	"SplitN":       {1},
-	"Trim":         {1},
-	"TrimLeft":     {1},
-	"TrimPrefix":   {1},
-	"TrimRight":    {1},
-	"TrimSuffix":   {1},
-	"NewReplacer":  {needleAllArgs}, // variadic old/new pairs
-	"MustCompile":  {0},             // regexp: the pattern is the matcher
-	"MatchString":  {0},             // regexp.MatchString(pattern, source)
-	"Compile":      {0},             // regexp: the pattern is the matcher
-	"Replace":      {1},             // strings.Replace(s, old, new, n)
-	"ReplaceAll":   {1},             // strings.ReplaceAll(s, old, new)
+	"Contains":      {1},
+	"ContainsAny":   {1},
+	"ContainsRune":  {1},
+	"Count":         {1},
+	"Cut":           {1},
+	"CutPrefix":     {1},
+	"CutSuffix":     {1},
+	"EqualFold":     {0, 1}, // symmetric: either side may be the literal
+	"HasPrefix":     {1},
+	"HasSuffix":     {1},
+	"Index":         {1},
+	"IndexAny":      {1},
+	"LastIndex":     {1},
+	"LastIndexAny":  {1},
+	"Split":         {1},
+	"SplitAfter":    {1},
+	"SplitN":        {1},
+	"SplitSeq":      {1},
+	"SplitAfterSeq": {1},
+	"Trim":          {1},
+	"TrimLeft":      {1},
+	"TrimPrefix":    {1},
+	"TrimRight":     {1},
+	"TrimSuffix":    {1},
+	"NewReplacer":   {needleAllArgs}, // variadic old/new pairs
+	"MustCompile":   {0},             // regexp: the pattern is the matcher
+	"MatchString":   {0},             // regexp.MatchString(pattern, source)
+	"Compile":       {0},             // regexp: the pattern is the matcher
+	"Replace":       {1},             // strings.Replace(s, old, new, n)
+	"ReplaceAll":    {1},             // strings.ReplaceAll(s, old, new)
 }
 
 // matcherNonNeedle lists calls without string-pattern arguments.

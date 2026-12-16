@@ -3,8 +3,10 @@ package repoinfo_test
 import (
 	"context"
 	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,5 +49,47 @@ func TestBriefRevokesEmptyClaimWhenIndexGenerationAdvances(t *testing.T) {
 	}
 	if initial.Partial || initial.Refreshing {
 		t.Fatal("refresh state mutated the previously returned brief")
+	}
+}
+
+type measuredBoardCatalog struct {
+	*sourcecatalog.TreeStores
+	admissions atomic.Int32
+}
+
+func (c *measuredBoardCatalog) IndexStatus(ctx context.Context, id string, root sourcecatalog.Root) (sourcecatalog.TreeStatus, error) {
+	if workcount.OperationOf(ctx) == "getBoard" {
+		c.admissions.Add(1)
+	}
+	return c.TreeStores.IndexStatus(ctx, id, root)
+}
+
+func TestBoardBriefRestartDoesNotAdmitCatalogOnRequest(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	root, cache := t.TempDir(), t.TempDir()
+	resolve := func(context.Context, string) (repoinfo.CatalogRoot, bool, error) {
+		return repoinfo.CatalogRoot{ProjectID: "p", RootID: "r"}, true, nil
+	}
+	ctx := workcount.Operation(t.Context(), "getBoard")
+	for run := range 2 {
+		catalog := sourcecatalog.New()
+		index := &measuredBoardCatalog{TreeStores: catalog.Trees}
+		provider := repoinfo.NewProvider(index, resolve, cache)
+		initial, err := provider.Brief(ctx, root)
+		testutil.FailErr(t, "initial board", err)
+		if repoinfo.Current(initial) {
+			t.Fatalf("run %d claimed completeness before measurement", run)
+		}
+		if run == 1 && !initial.Materialized {
+			t.Fatal("restart lost persisted measurement")
+		}
+		testutil.FailErr(t, "finish background measurement", provider.Wait(ctx))
+		settled, err := provider.Brief(ctx, root)
+		testutil.FailErr(t, "settled board", err)
+		if !repoinfo.Current(settled) || settled.FileCount != 0 || index.admissions.Load() != 0 {
+			t.Fatalf("run %d brief=%+v foreground catalog admissions=%d", run, settled, index.admissions.Load())
+		}
+		testutil.FailErr(t, "close provider", provider.Close())
+		testutil.FailErr(t, "drain catalog", catalog.Drain(t.Context()))
 	}
 }

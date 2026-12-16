@@ -17,7 +17,8 @@
     "lycaon-den/src-tauri/engine-root",
     "lycaon-den/src/api/types.ts",
     "schemas/guidance_registry.json",
-    "third_party/regexp2"
+    "third_party/regexp2",
+    "third_party/fzf"
   ],
   "forbid": {
     "development-history": "(?i)\\b(?:as of (?:PR|commit)|(?:added|removed|changed|introduced|fixed|replaced) in (?:PR|commit))\\b"

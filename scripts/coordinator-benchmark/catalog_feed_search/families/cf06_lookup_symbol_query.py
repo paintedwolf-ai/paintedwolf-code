@@ -21,6 +21,20 @@ from ..queries import S05_LANGUAGES, S06_TEXT_KINDS, generate_s04_lookup, genera
 from ..references import reference_file_lookup
 from ..seeds import BASE_SEED_PRIMARY, seed_rng
 from .cf06_types import FamilySummary, wait_for_catalog_ready
+from .is01_oracle_cases import build_scale_tree_spec
+
+
+def _seed_is01_s04_targets(cdir: Path, paths: list[str]) -> list[str]:
+    """Add deterministic IS01 target paths into S04's lookup corpus for Crossbar parity."""
+    spec = build_scale_tree_spec(dirs=4, files_per_dir=4, target_count=2, shared_prefix_decl=4)
+    added: list[str] = []
+    for rel in spec.target_paths:
+        p = cdir / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("package target\nfunc SearchSourceTarget() int { return 1 }\n", encoding="utf-8")
+        paths.append(rel)
+        added.append(rel)
+    return added
 
 
 def run_s04_sidecar(
@@ -30,8 +44,8 @@ def run_s04_sidecar(
     base_seed: str = BASE_SEED_PRIMARY,
     instances: int = 200,
 ) -> FamilySummary:
-    """Run S04 file lookup differential (default 200 generated instances + 4 hand-written edges)."""
-    summary = FamilySummary(family_id="S04", lane="sidecar", planned=instances, edges_planned=4)
+    """Run S04 file lookup differential (default 200 generated instances + 5 hand-written edges)."""
+    summary = FamilySummary(family_id="S04", lane="sidecar", planned=instances, edges_planned=5)
     cdir = work_root / "s04_lookup_tree"
     dirs = ("src", "pkg/api", "internal/search", "docs", "cmd/app")
     stems = ("router", "catalog", "alpha", "search", "index", "config", "handler", "model")
@@ -43,6 +57,7 @@ def run_s04_sidecar(
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("x\n", encoding="utf-8")
         paths.append(rel)
+    is01_targets = _seed_is01_s04_targets(cdir, paths)
     paths.sort()
 
     pid, roots = driver.attach_project([cdir])
@@ -96,6 +111,11 @@ def run_s04_sidecar(
     e3 = driver.file_lookup(pid, f"ci/runner/checkout/{paths[0]}", root_id=roots[0], limit=10)
     e3_paths = [str(m.get("path") or "") for m in (e3.get("matches") or []) if isinstance(m, dict)]
     summary.record_edge(bool(e3_paths) and e3_paths[0] == paths[0], {"edge": "s04_3_dir_relaxation", "top": e3_paths[:2]})
+
+    # Edge 5 (IS01): Deterministic seed-701 crossbar_target lookup resolves both seeded targets.
+    e5 = driver.file_lookup(pid, "crossbar_target", root_id=roots[0], limit=10)
+    e5_paths = [str(m.get("path") or "") for m in (e5.get("matches") or []) if isinstance(m, dict)]
+    summary.record_edge(all(t in e5_paths for t in is01_targets), {"edge": "s04_5_is01_crossbar_targets", "got": e5_paths[:4], "want": is01_targets})
 
     # Edge 4: Multi-root with a healthy root and a second root returns healthy root matches.
     cdir2 = work_root / "s04_second_root"

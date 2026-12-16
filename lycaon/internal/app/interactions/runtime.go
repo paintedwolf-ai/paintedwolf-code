@@ -10,9 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/heldtools"
+	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"time"
 )
 
@@ -24,12 +26,20 @@ type Runtime struct {
 	Calls     *heldcall.Registry
 	Pages     *pagesession.Registry
 	Preview   *preview.Controller
-	publisher *events.Publisher
-	resources ResourceLifetime
+	publisher  *events.Publisher
+	resources  ResourceLifetime
+	liveListen terminal.LiveListenGrantFunc
 }
 
 func New(publisher *events.Publisher, resources ResourceLifetime) *Runtime {
 	return &Runtime{publisher: publisher, resources: resources}
+}
+
+// SetLiveListenGrant wires live local-listen authority for terminal sessions.
+func (r *Runtime) SetLiveListenGrant(fn terminal.LiveListenGrantFunc) {
+	if r != nil {
+		r.liveListen = fn
+	}
 }
 func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgprocess.RefusalPublisher, settled func(string, string), cleanup func(string, int, func(context.Context, string) error) error) error {
 	var publishProcess bgprocess.StreamPublisher
@@ -69,11 +79,11 @@ func (r *Runtime) Build(completed bgprocess.CompletionPublisher, refused bgproce
 	pages.SetOnClose(func(sessionID, pageID string) { controller.Detach(context.Background(), sessionID, pageID) })
 	return nil
 }
-func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, pool *browser.Pool, objectives ...progress.Store) error {
+func (r *Runtime) RegisterTools(reg *tools.DefaultRegistry, boundary *sandbox.Boundary, pool *browser.Pool, objectives ...progress.Store) error {
 	if err := heldtools.Register(reg, r.Calls); err != nil {
 		return fmt.Errorf("held call tools: %w", err)
 	}
-	if err := native.RegisterTerminalSessionTools(reg, r.Processes); err != nil {
+	if err := native.RegisterTerminalSessionToolsWithOptions(reg, r.Processes, terminal.WithBoundary(boundary), terminal.WithLiveListenGrant(r.liveListen)); err != nil {
 		return fmt.Errorf("terminal session tools: %w", err)
 	}
 	if pool == nil {

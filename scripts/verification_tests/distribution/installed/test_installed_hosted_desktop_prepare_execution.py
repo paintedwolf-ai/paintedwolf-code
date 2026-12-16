@@ -12,7 +12,8 @@ from linux_release.hosted import desktop
 from linux_release.hosted.desktop import USER
 
 CONTROLLER = 'a' * 40
-SESSION = {'Desktop': 'GNOME', 'Name': 'gnome-xorg', 'Type': 'x11', 'Active': 'yes', 'User': '1001'}
+SESSION = {'Desktop': 'GNOME', 'Name': 'gnome-xorg', 'Type': 'x11', 'Active': 'yes', 'User': '1001',
+           'DesktopOwner': {'pid': 42}}
 
 
 class Node:
@@ -112,6 +113,8 @@ class Host:
         (self.checkout / 'scripts/linux_release/campaign/environment.py').write_text('')
         self.home.mkdir()
         self.controller = self.home / 'controller'
+        shell_unit = base / desktop.GNOME_X11_UNIT.name
+        shell_unit.write_text('[Service]\nExecStart=/usr/bin/gnome-shell\n')
         self.account = SimpleNamespace(pw_uid=1001, pw_gid=1001, pw_dir=str(self.home))
         marker = Node('/etc/paintedwolf-qualification.json', file=True, present=self.marker_present)
         sessions = Node('/usr/share/xsessions')
@@ -136,7 +139,8 @@ class Host:
                         patch.object(desktop, 'DESKTOP_PARENTS', (present, absent)),
                         patch.object(desktop, 'fresh', side_effect=lambda path, text, mode=0o644: self.fresh.append((str(path), text, mode))),
                         patch.object(desktop.os, 'chown'), patch.object(desktop.os, 'lchown'),
-                        patch.object(desktop.time, 'sleep'), patch.object(desktop.time, 'monotonic', side_effect=clock)]
+                        patch.object(desktop.time, 'sleep'), patch.object(desktop.time, 'monotonic', side_effect=clock),
+                        patch.object(desktop, 'GNOME_X11_UNIT', shell_unit), patch.object(desktop, 'verify_motion_shell')]
         self.mocks = [item.start() for item in self.patches]
         return self
 
@@ -152,11 +156,52 @@ class Host:
         return [arguments[0] for arguments, _, _ in self.calls]
 
 
+class MotionFixtureTests(unittest.TestCase):
+    def test_override_uses_the_owned_account_preferences_and_keeps_the_shell_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home = root / 'home'
+            home.mkdir()
+            unit = root / desktop.GNOME_X11_UNIT.name
+            unit.write_text('[Service]\nExecStart=/usr/bin/gnome-shell\n')
+            account = SimpleNamespace(pw_uid=1001, pw_gid=1001)
+            dropin = home / '.config/systemd/user' / (unit.name + '.d') / 'paintedwolf-motion.conf'
+            with patch.object(desktop, 'run') as run, patch.object(desktop.os, 'chown') as chown:
+                desktop.configure_motion_fixture(home, account, unit)
+                self.assertEqual(list(dropin.parent.iterdir()), [dropin])
+                chown.assert_any_call(dropin, 1001, 1001)
+            self.assertEqual(dropin.read_text(), f'[Service]\nEnvironment="HOME={home}" "XDG_CONFIG_HOME={home / ".config"}"\n'
+                             'ExecStart=\nExecStart=/usr/bin/gnome-shell --force-animations\n')
+            unit.write_text('[Service]\nExecStart=/usr/bin/some-other-shell\n')
+            with self.assertRaisesRegex(ValueError, 'differs from the selected Ubuntu unit'):
+                desktop.configure_motion_fixture(home, account, unit)
+
+    def test_observed_shell_must_use_both_motion_flag_and_matching_preferences(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            home = root / 'home'
+            owner = root / '42'
+            owner.mkdir()
+            command, environment = owner / 'cmdline', owner / 'environ'
+            command.write_bytes(b'/usr/bin/gnome-shell\0--force-animations\0')
+            matching = f'HOME={home}\0XDG_CONFIG_HOME={home / ".config"}\0'.encode()
+            environment.write_bytes(matching)
+            desktop.verify_motion_shell(home, 42, root)
+            environment.write_bytes(f'HOME={home}\0XDG_CONFIG_HOME=/home/runner/.config\0'.encode())
+            with self.assertRaisesRegex(ValueError, 'different user preference store'):
+                desktop.verify_motion_shell(home, 42, root)
+            environment.write_bytes(matching)
+            command.write_bytes(b'/usr/bin/gnome-shell\0')
+            with self.assertRaisesRegex(ValueError, 'did not load the motion fixture'):
+                desktop.verify_motion_shell(home, 42, root)
+
+
 class PrepareTests(unittest.TestCase):
     def test_the_disposable_account_desktop_session_and_record_come_from_the_selected_controller(self):
         with Host() as host:
             result = host.prepare()
-            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'glib-compile-schemas', 'systemctl', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser'])
+            self.assertEqual(host.commands(), ['git', 'apt-get', 'apt-get', 'useradd', 'chpasswd', 'git', 'git', 'chown', 'glib-compile-schemas', 'runuser', 'systemctl', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser', 'runuser'])
+            host.mocks[-1].assert_called_once_with(host.home, SESSION['DesktopOwner']['pid'])
             self.assertEqual(host.calls[1][0], ['apt-get', 'update'])
             self.assertEqual(host.calls[2][0][:4], ['apt-get', 'install', '-y', '--no-install-recommends'])
             self.assertEqual(host.calls[3][0], ['useradd', '--create-home', '--shell', '/bin/bash', USER])
@@ -164,21 +209,24 @@ class PrepareTests(unittest.TestCase):
             self.assertEqual(host.calls[5][0][-2:], [str(host.checkout), str(host.controller)])
             self.assertEqual(host.calls[7][0], ['chown', '-R', '1001:1001', str(host.controller)])
             self.assertEqual(host.calls[8][0], ['glib-compile-schemas', '/usr/share/glib-2.0/schemas'])
-            self.assertEqual(host.calls[9][0], ['systemctl', 'restart', 'gdm3'])
-            self.assertEqual(host.calls[10][0][:3], ['runuser', '-u', USER])
-            self.assertEqual(host.calls[10][2], host.home)
-            gsettings_calls = [args[-3:] for args, _, _ in host.calls[11:15]]
+            self.assertEqual(host.calls[9][0], ['runuser', '-u', USER, '--', 'env', '-i', 'PATH=/usr/bin:/bin',
+                'HOME=' + str(host.home), 'dbus-run-session', '--', 'gsettings', 'set',
+                'org.gnome.desktop.interface', 'enable-animations', 'false'])
+            self.assertEqual(host.calls[10][0], ['systemctl', 'restart', 'gdm3'])
+            self.assertEqual(host.calls[11][0][:3], ['runuser', '-u', USER])
+            self.assertEqual(host.calls[11][2], host.home)
+            gsettings_calls = [args[-3:] for args, _, _ in host.calls[12:16]]
             self.assertEqual(gsettings_calls, [
                 ['org.gnome.desktop.session', 'idle-delay', 'uint32 0'],
                 ['org.gnome.desktop.screensaver', 'lock-enabled', 'false'],
                 ['org.gnome.desktop.screensaver', 'idle-activation-enabled', 'false'],
                 ['org.gnome.desktop.lockdown', 'disable-lock-screen', 'true'],
             ])
-            self.assertIn('org.gnome.ScreenSaver.SetActive', host.calls[15][0])
-            self.assertIn('org.gnome.Shell', host.calls[16][0])
-            self.assertIn('OverviewActive', host.calls[16][0])
-            self.assertIn('org.freedesktop.DBus.Properties.Get', host.calls[16][0])
-            self.assertIn('org.gnome.ScreenSaver.GetActive', host.calls[17][0])
+            self.assertIn('org.gnome.ScreenSaver.SetActive', host.calls[16][0])
+            self.assertIn('org.gnome.Shell', host.calls[17][0])
+            self.assertIn('OverviewActive', host.calls[17][0])
+            self.assertIn('org.freedesktop.DBus.Properties.Get', host.calls[17][0])
+            self.assertIn('org.gnome.ScreenSaver.GetActive', host.calls[18][0])
             self.assertTrue((host.home / '.ssh').is_dir())
             self.assertEqual(stat.S_IMODE((host.home / '.ssh').stat().st_mode), 0o700)
             self.assertTrue((host.home / '.Xauthority').is_symlink())
@@ -192,6 +240,11 @@ class PrepareTests(unittest.TestCase):
             self.assertEqual(written['/etc/sudoers.d/paintedwolf-qualification'], (USER + ' ALL=(ALL) NOPASSWD: ALL\n', 0o440))
             self.assertEqual(written['/etc/X11/xorg.conf.d/20-paintedwolf-qualification.conf'][0], desktop.XORG)
             self.assertIn('Session=gnome-xorg\n', written['/var/lib/AccountsService/users/' + USER][0])
+            dropin = host.home / '.config/systemd/user/org.gnome.Shell@x11.service.d/paintedwolf-motion.conf'
+            self.assertEqual(written[str(dropin)][0].splitlines(),
+                             ['[Service]', f'Environment="HOME={host.home}" "XDG_CONFIG_HOME={host.home / ".config"}"',
+                              'ExecStart=', 'ExecStart=/usr/bin/gnome-shell --force-animations'])
+            self.assertFalse(result['software_motion']['initial_enable_animations'])
             self.assertEqual(written[str(host.home / '.dmrc')][0], '[Desktop]\nSession=gnome-xorg\n')
             self.assertEqual(json.loads(written['/etc/paintedwolf-qualification.json'][0]),
                              {'format_version': 1, 'desktop': 'gnome', 'package': '/opt/painted-wolf-code'})
@@ -202,11 +255,21 @@ class PrepareTests(unittest.TestCase):
             self.assertEqual(result['shared_parent_preparation'], {'path': str(desktop.SHARED_PARENT)})
             self.assertEqual(result['desktop_parent_preparation'], [{'path': '/usr/share/applications'}])
             self.assertIs(result['application_qualified'], False)
-            self.assertEqual(host.mocks[9].call_count, 2)
+            self.assertEqual(host.mocks[9].call_count, 7)
+            host.mocks[9].assert_any_call(dropin, 1001, 1001)
+            for parent in list(dropin.parents)[:4]:
+                host.mocks[9].assert_any_call(parent, 1001, 1001)
             host.mocks[10].assert_called_once_with(host.home / '.Xauthority', 1001, 1001)
             apt_install = [args for args, _, _ in host.calls if args[:2] == ['apt-get', 'install']]
             self.assertTrue(apt_install and 'libxres1' in apt_install[0])
             self.assertIn('gir1.2-gtk-3.0', apt_install[0])
+
+    def test_existing_account_settings_are_never_replaced(self):
+        with Host() as host:
+            (host.home / '.config').symlink_to(host.checkout)
+            with self.assertRaises(FileExistsError):
+                host.prepare()
+            self.assertNotIn('systemctl', host.commands())
 
     def test_prepare_unlocks_session_when_session_id_is_present(self):
         with Host(session={**SESSION, 'id': '2'}) as host:
@@ -251,13 +314,13 @@ class PrepareTests(unittest.TestCase):
     def test_a_desktop_that_never_reaches_an_active_x11_session_fails_after_the_deadline(self):
         with Host(session={'Type': 'wayland', 'Active': 'yes', 'User': '1001'}) as host, self.assertRaises(OSError):
             host.prepare()
-        self.assertEqual(host.commands().count('runuser'), 2)
-        self.assertEqual(host.fresh[-1][0], '/usr/share/glib-2.0/schemas/99-paintedwolf-qualification.gschema.override')
+        self.assertEqual(len([cmd for cmd, _, _ in host.calls if '/usr/bin/python3' in cmd]), 2)
+        self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
 
     def test_an_active_x11_session_owned_by_another_user_is_refused(self):
         with Host(session={**SESSION, 'User': '1000'}) as host, self.assertRaises(OSError):
             host.prepare()
-        self.assertEqual(host.commands().count('runuser'), 2)
+        self.assertEqual(len([cmd for cmd, _, _ in host.calls if '/usr/bin/python3' in cmd]), 2)
         self.assertNotIn('/etc/paintedwolf-qualification.json', [path for path, _, _ in host.fresh])
 
     def test_prepare_dismisses_an_observed_startup_overview_until_inactive(self):
