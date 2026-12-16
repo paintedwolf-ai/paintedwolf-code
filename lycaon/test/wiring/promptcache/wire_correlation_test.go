@@ -270,6 +270,7 @@ func (p *correlatingProvider) attachCorrelation(ctx context.Context, req modelca
 	if bootPrefix == "" {
 		bootPrefix = "boot1"
 	}
+	recordSentLayout(p.routeID, bootPrefix+":"+callID, req)
 	return withWireCorrelation(ctx, wireCorrelation{
 		logicalID: bootPrefix + ":" + callID,
 		producer:  prodKind,
