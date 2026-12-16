@@ -435,7 +435,11 @@ func (e *Executor) collectToolPolicyReviews(
 				evalTC.Execution = tools.InvocationExecution{}
 				boundOp := e.bindPreflightStageOperation(evalTool, stage, evalTC)
 				unbound = boundOp == nil
-				if def, ok := e.definitionFor(evalTool); ok {
+				// A stage running as its catalog command's own execution takes
+				// that operation's contract, never a registry tool's by name.
+				if hitl.CatalogOperationFor(boundOp) != nil {
+					evalTC.Invocation.Contract = boundOp.Definition().Facts().Contract
+				} else if def, ok := e.definitionFor(evalTool); ok {
 					evalTC.Invocation.Contract = def.Contract
 				} else if contract, ok := toolcontract.Lookup(evalTool); ok {
 					evalTC.Invocation.Contract = contract

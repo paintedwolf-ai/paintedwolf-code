@@ -32,6 +32,7 @@ func (e *Approvals) awaitApproval(
 			BoundStages:        toolcontract.CloneExecutionStages(tc.Invocation.NativeStages),
 			Tool:               tool,
 			EntryTool:          tc.Invocation.EntryTool,
+			CatalogOperation:   hitl.CatalogOperationFor(tc.Invocation.NativeOperation),
 			Args:               args,
 			Files:              append(filesFromArgs(tool, args), policyWritePaths(confReq)...),
 			ResolvedFiles:      append(ResolvedApprovalFiles(tool, args, tc), policyWritePaths(confReq)...),
@@ -77,7 +78,7 @@ func (e *Approvals) awaitApproval(
 			PackageExecution: tc.Files.PackageExecution,
 		},
 	}
-	if meta, ok := e.Metadata.registry.Meta(tool); ok {
+	if meta, ok := e.Metadata.registry.Meta(action.Invocation.RegistryTool()); ok {
 		action.Resources.ApprovalCategory = meta.ApprovalCategory
 		action.Resources.ApprovalSubject = meta.ApprovalSubject
 	}
