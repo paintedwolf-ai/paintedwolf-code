@@ -63,6 +63,12 @@ const (
 	RemedyAllowSupervision Remedy = "allow_descendant_inspection"
 )
 
+// Remedies lists every remedy, so rule copy can name each one.
+func Remedies() []Remedy {
+	return []Remedy{RemedyInstallPackage, RemedyLoadEngineProfile, RemedyEnableUserNamespaces,
+		RemedyReviewNamespaceLimits, RemedyReviewHostPolicy, RemedyUpgradeKernel, RemedyAllowSupervision}
+}
+
 // Unavailability is one typed reason confinement cannot be applied.
 type Unavailability struct {
 	Code   string `json:"code"`

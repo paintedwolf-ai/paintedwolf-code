@@ -540,7 +540,7 @@ func TestNativeOwnerFailuresSettleWithTheirOwnResultOrACode(t *testing.T) {
 					t.Fatalf("refusal changed the owner's effect certainty: %+v", result)
 				}
 				var reason *linuxsandbox.Unavailability
-				if errors.As(tc.err, &reason) && (reject.Data["confinement_unavailable"] != reason.Code || reject.Data["confinement_profile"] != reason.Profile) {
+				if errors.As(tc.err, &reason) && (reject.Data["confinement_unavailable"] != reason.Code || reject.Data["confinement_profile"] != reason.Profile || reject.Data["confinement_remedy"] != string(reason.Remedy)) {
 					t.Fatalf("confinement refusal lost the platform reason: %+v", reject.Data)
 				}
 			})

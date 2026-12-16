@@ -55,6 +55,9 @@ func ConfinementUnavailable(err error) *ToolReject {
 	if errors.As(err, &reason) {
 		data["confinement_unavailable"] = reason.Code
 		data["confinement_remedy"] = string(reason.Remedy)
+		if reason.Remedy != "" {
+			data["confinement_remedy_"+string(reason.Remedy)] = true
+		}
 		data["confinement_profile"] = reason.Profile
 	}
 	return &ToolReject{Code: ConfinementUnavailableCode, BeforeEffect: true, Data: data}
