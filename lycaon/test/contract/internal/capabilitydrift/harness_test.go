@@ -39,6 +39,10 @@ type turn struct {
 	extra []tools.Definition
 	// decline makes the generic boundary ask for approval, which the person declines.
 	decline bool
+	// boundary, when set, replaces the generic boundary and answers approvals
+	// with checkpoints.
+	boundary    platform.PolicyEngine
+	checkpoints hitl.CheckpointManager
 }
 
 // turnResult is what the production prompt loop did with the turn.
@@ -56,8 +60,14 @@ func runTurn(t *testing.T, tr turn) turnResult {
 			t.Fatalf("register %s: %v", def.Meta.Name, err)
 		}
 	}
-	exec := toolexecution.NewExecutor(boundaryPolicy{ask: tr.decline}, reg, recipientProfile)
-	if tr.decline {
+	var policy platform.PolicyEngine = boundaryPolicy{ask: tr.decline}
+	if tr.boundary != nil {
+		policy = tr.boundary
+	}
+	exec := toolexecution.NewExecutor(policy, reg, recipientProfile)
+	if tr.checkpoints != nil {
+		exec.Approvals.SetCheckpointManager(t.Context(), tr.checkpoints, nil)
+	} else if tr.decline {
 		exec.Approvals.SetCheckpointManager(t.Context(), decliningCheckpoints{}, nil)
 	}
 	delivery := tr.projection(tr.state)
@@ -140,7 +150,7 @@ func witnessFrom(state fixture.HostState, res turnResult) (rejectinventory.Witne
 type boundaryPolicy struct{ ask bool }
 
 func (p boundaryPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
-	return &platform.PolicyDecision{Allowed: true, RequiresApproval: p.ask}, nil
+	return &platform.PolicyDecision{Allowed: !p.ask, RequiresApproval: p.ask}, nil
 }
 
 // projectedPolicy lists the tools the projection put on the request.
