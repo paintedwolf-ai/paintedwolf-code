@@ -42,12 +42,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			return "", false
 		}
 		tc := root.ToolContext()
-		effects, err := boundary.CommandEffects(ctx, tc.ProfileID())
-		if err != nil {
+		if _, err := boundary.CommandEffects(ctx, tc.ProfileID()); err != nil {
 			return "", false
 		}
-		mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
-		return commandmode.SelectDatabaseMode(bound, tc.Source.AskMode || tc.Source.ReadOnly || !effects.Allows(mutation))
+		return commandmode.SelectDatabaseMode(bound, !databaseWrites(ctx, boundary, tc))
 	}, Prepare: func(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 		args := request.Argv.Values()[1:]
 		opts, err := shell.Parse(args)

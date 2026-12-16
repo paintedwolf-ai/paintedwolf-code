@@ -34,6 +34,9 @@ func (s *session) beginWrite(ctx context.Context, p *admit.Plan, deps proof) (bo
 		}
 		return auto, s.store.pin(ctx)
 	}
+	if s.store.isStaged() {
+		return s.beginStaged(ctx, p, deps)
+	}
 	if s.store.in.OperationID == "" {
 		return false, fail(Admission, "persistent SQL requires operation identity")
 	}
@@ -98,6 +101,9 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		s.store.tx = transaction{}
 		s.store.releaseWriter()
 		return nil
+	}
+	if s.store.isStaged() {
+		return s.finishStaged(ctx, sql)
 	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err

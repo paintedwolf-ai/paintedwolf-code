@@ -30,6 +30,8 @@ type workspaceRequestFrame struct {
 	Values     []wireValue          `json:"values"`
 	Named      map[string]wireValue `json:"named"`
 	Count      int                  `json:"count"`
+	// Begin asks for CPython's legacy implicit transaction before DML.
+	Begin bool `json:"begin"`
 }
 type workspaceReply struct {
 	Error      string        `json:"error,omitempty"`
@@ -98,7 +100,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	fields := map[string]*string{"action": &q.Action, "connection": &q.Connection, "root": &q.Root, "cursor": &q.Cursor, "sql": &q.SQL}
 	got := map[string]bool{}
-	err := readFields(d, 4, func(k string) error {
+	err := readFields(d, 5, func(k string) error {
 		got[k] = true
 		if p := fields[k]; p != nil {
 			return readString(d, p)
@@ -108,6 +110,14 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 			if err := d.Decode(&q.Count); err != nil || q.Count < 1 || q.Count > 32 {
 				return errWorkspace
 			}
+			return nil
+		case "begin":
+			t, err := d.Token()
+			v, ok := t.(bool)
+			if err != nil || !ok {
+				return errWorkspace
+			}
+			q.Begin = v
 			return nil
 		case "named":
 			q.Named = map[string]wireValue{}
@@ -141,7 +151,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 		return q, errWorkspace
 	}
 	required, ok := map[string][]string{
-		"connect": {"root"}, "rollback": {"connection"}, "close": {"connection"},
+		"connect": {"root"}, "rollback": {"connection"}, "commit": {"connection"}, "close": {"connection"},
 		"execute": {"connection", "sql"}, "fetch": {"connection", "cursor", "count"},
 		"close_cursor": {"connection", "cursor"},
 	}[q.Action]
@@ -155,7 +165,13 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 		}
 		delete(got, key)
 	}
-	if len(got) != 0 && !(q.Action == "execute" && len(got) == 1 && (got["named"] || got["values"])) {
+	if q.Action == "execute" {
+		delete(got, "begin")
+		if len(got) == 1 && (got["named"] || got["values"]) {
+			clear(got)
+		}
+	}
+	if len(got) != 0 {
 		return q, errWorkspace
 	}
 	return q, nil

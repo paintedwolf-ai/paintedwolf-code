@@ -3,6 +3,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -51,10 +52,49 @@ type Lease struct {
 	// publication lock, calls commit at most once and returns its result.
 	Publish     func(context.Context, int64, func() error) error
 	Initialized func(context.Context) error
-	Validate    func(context.Context) error
+	// Staged marks a writable invocation's private copy of a committed root.
+	// Commits stay in the copy. When a connection closes, Staged receives
+	// its changes to the objects an agent may write.
+	Staged    func(StagedClose) error
+	Validate  func(context.Context) error
 	Authorize   func(context.Context, string) error
 	Close       func() error
 }
+
+// Stager is a broker that can give a writable invocation a staged image of
+// a committed root. Read-only roots and views refuse with ErrReadOnlyRoot.
+type Stager interface {
+	Stage(ctx context.Context, operand string) (Staging, error)
+}
+
+// Staging owns one invocation's staged image of one root. Each connection
+// takes a Lease in turn. Close discards the image.
+type Staging interface {
+	Lease(context.Context) (*Lease, error)
+	Changes() (StagedChanges, error)
+	Close() error
+}
+
+// StagedClose is one staged connection's contribution. Opened and Closed
+// digest the agent-writable schema when the connection opened and closed.
+type StagedClose struct {
+	Changeset      []byte
+	Opened, Closed [32]byte
+}
+
+// StagedChanges is everything an invocation staged. Generation is the base
+// generation read with the copy, or -1 when the root had no image yet.
+type StagedChanges struct {
+	Changeset     []byte
+	SchemaChanged bool
+	Generation    int64
+}
+
+// Empty reports whether nothing would change on publication.
+func (c StagedChanges) Empty() bool { return len(c.Changeset) == 0 && !c.SchemaChanged }
+
+// ErrReadOnlyRoot is the refusal to stage a root the view may only read.
+var ErrReadOnlyRoot = classify(ReadOnly, errors.New("read-only database root"))
 
 type Result struct {
 	Status             int

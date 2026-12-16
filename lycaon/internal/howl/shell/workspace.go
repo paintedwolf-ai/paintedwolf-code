@@ -31,6 +31,9 @@ type workspaceStore struct {
 	leases      map[string]*Lease
 	policy      admit.Policy
 	generations map[string]int64
+	// staged records a staged lease's changes until the connection closes.
+	staged       *sqlite.Session
+	stagedSchema [32]byte
 }
 
 // session adds the ephemeral execution and presentation state for one invocation.
@@ -138,6 +141,14 @@ func openBound(ctx context.Context, in Invocation, main *Lease, readonly bool) (
 	if err := s.store.openMain(ctx, main); err != nil {
 		return nil, err
 	}
+	if main.Staged != nil {
+		if s.store.policy.ReadOnly {
+			return nil, fail(Admission, "read-only staged lease")
+		}
+		if err := s.store.recordChanges(ctx); err != nil {
+			return nil, err
+		}
+	}
 	ok = true
 	return s, nil
 }
@@ -189,6 +200,9 @@ func (s *session) closeConnection(ctx context.Context) error {
 	if s.store.c != nil {
 		if !s.store.autocommit() {
 			_, err = s.store.c.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")
+		}
+		if s.store.staged != nil {
+			err = errors.Join(err, s.store.settleStaged(context.WithoutCancel(ctx), err == nil))
 		}
 		err = errors.Join(err, s.store.c.Close(), s.store.db.Close())
 	}

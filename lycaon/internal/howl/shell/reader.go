@@ -14,8 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
-// Reader exposes a single serialized, read-only workspace to host integrations.
-// It retains only connection-local TEMP effects. One cursor may be active.
+// Reader exposes a single serialized workspace connection to host
+// integrations. It is read-only with connection-local TEMP effects, or opened
+// on a staged lease whose commits stay in the staged copy. One cursor may be active.
 type Reader struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -37,15 +38,28 @@ type Parameters struct {
 }
 
 func OpenReader(ctx context.Context, in Invocation) (*Reader, error) {
+	return openReader(ctx, in, true)
+}
+
+// OpenStaged opens a writable connection on the broker's staged lease for
+// the operand. Writes and commits never reach the committed root.
+func OpenStaged(ctx context.Context, in Invocation) (*Reader, error) {
+	return openReader(ctx, in, false)
+}
+
+func openReader(ctx context.Context, in Invocation, readonly bool) (*Reader, error) {
 	if len(in.Args) != 1 {
 		return nil, fail(Admission, "single database required")
 	}
 	in.Stdout, in.Stderr = io.Discard, io.Discard
 	in.Previews = nil
 	in.AdmitWrite = nil
-	s, err := openWorkspace(ctx, in, in.Args[0], true)
+	s, err := openWorkspace(ctx, in, in.Args[0], readonly)
 	if err != nil {
 		return nil, &diagnostic{err}
+	}
+	if !readonly && !s.store.isStaged() {
+		return nil, &diagnostic{errors.Join(fail(Admission, errNotStaged.Error()), s.close(ctx))}
 	}
 	if err = sqlconn.LimitRows(s.store.c, ReaderRowLimit); err != nil {
 		return nil, &diagnostic{errors.Join(err, s.close(ctx))}
@@ -89,6 +103,56 @@ func (r *Reader) Rollback() error {
 		return r.s.store.leases["main"].Validate(r.ctx)
 	}
 	if err := r.s.statement(r.ctx, "ROLLBACK", []string{"ROLLBACK"}); err != nil {
+		return &diagnostic{err}
+	}
+	return nil
+}
+
+// Commit implements DB-API commit. On a staged connection it commits to the
+// staged copy; in autocommit it only revalidates the lease.
+func (r *Reader) Commit() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.s == nil || r.active != nil {
+		return fail(Admission, "reader unavailable")
+	}
+	if r.s.store.autocommit() {
+		return r.s.store.leases["main"].Validate(r.ctx)
+	}
+	if err := r.s.statement(r.ctx, "COMMIT", []string{"COMMIT"}); err != nil {
+		return &diagnostic{err}
+	}
+	return nil
+}
+
+// BeginImplicit opens the transaction CPython's legacy isolation starts
+// before an INSERT, UPDATE, DELETE or REPLACE outside a transaction. It
+// reads the statement's first token with SQLite's own tokenizer.
+func (r *Reader) BeginImplicit(text string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.s == nil || r.active != nil {
+		return fail(Admission, "reader unavailable")
+	}
+	if len(text) > sqlconn.MaxSQL {
+		return fail(BudgetExceeded, "oversized SQL")
+	}
+	toks, _, err := sqlconn.Lex(r.s.store.c, text)
+	if err != nil || len(toks) == 0 {
+		return fail(Syntax, "invalid SQL")
+	}
+	switch admit.Fold(toks[0]) {
+	case "insert", "update", "delete", "replace":
+	default:
+		return nil
+	}
+	if !r.s.store.autocommit() {
+		return nil
+	}
+	if err := r.s.store.leases["main"].Validate(r.ctx); err != nil {
+		return &diagnostic{err}
+	}
+	if _, err := r.s.store.c.ExecContext(r.ctx, "BEGIN"); err != nil {
 		return &diagnostic{err}
 	}
 	return nil

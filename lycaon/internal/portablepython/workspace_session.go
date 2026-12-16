@@ -27,6 +27,8 @@ type workspaceSession struct {
 	connectionID, cursorID string
 	cursor                 *shell.Cursor
 	usage                  WorkspaceUsage
+	// stages holds at most one staged image per root for the invocation.
+	stages map[string]shell.Staging
 }
 
 func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.StopLatch, observer pythonruntime.OperationObserver) *workspaceSession {
@@ -44,7 +46,8 @@ func newWorkspaceSession(ctx context.Context, d Databases, latch *pythonruntime.
 	d.Order = slices.Clone(d.Order)
 	ctx, cancel := context.WithCancel(ctx)
 	latch.RegisterSealer(cancel)
-	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer}
+	d.Writable = maps.Clone(d.Writable)
+	s := &workspaceSession{access: d, cancel: cancel, ctx: ctx, latch: latch, observer: observer, stages: map[string]shell.Staging{}}
 	if !s.valid() {
 		s.cancel()
 		return nil
@@ -119,7 +122,16 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		if s.reader != nil {
 			return out, nil, errWorkspace
 		}
-		r, err := shell.OpenReader(s.ctx, shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{s.access.Broker, s.access}, Budget: s.access.Budget})
+		in := shell.Invocation{Args: []string{q.Root}, Broker: guestBroker{Broker: s.access.Broker, access: s.access}, Budget: s.access.Budget}
+		open := shell.OpenReader
+		if s.access.Writable[s.access.name(q.Root)] {
+			b, err := s.staged(q.Root)
+			if err != nil {
+				return out, nil, err
+			}
+			in.Broker, open = b, shell.OpenStaged
+		}
+		r, err := open(s.ctx, in)
 		if err != nil {
 			return out, nil, err
 		}
@@ -131,7 +143,7 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 	if s.reader == nil || s.connectionID != q.Connection {
 		return out, nil, errWorkspace
 	}
-	if q.Action == "execute" || q.Action == "rollback" {
+	if q.Action == "execute" || q.Action == "rollback" || q.Action == "commit" {
 		s.usage.Statements++
 		if s.cursor != nil || s.usage.Statements > shell.MaxStatements {
 			return out, nil, errWorkspace
@@ -140,12 +152,19 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 	switch q.Action {
 	case "rollback":
 		return out, nil, s.reader.Rollback()
+	case "commit":
+		return out, nil, s.reader.Commit()
 	case "close":
 		return out, nil, s.closeReader()
 	case "execute":
 		p, err := q.parameters()
 		if err != nil {
 			return out, nil, err
+		}
+		if q.Begin {
+			if err := s.reader.BeginImplicit(q.SQL); err != nil {
+				return out, nil, err
+			}
 		}
 		c, err := s.reader.Execute(q.SQL, p)
 		if err != nil {
@@ -204,6 +223,54 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 		return out, c, nil
 	}
 	return out, nil, errWorkspace
+}
+
+// staged returns the invocation's staged image of a writable root, created
+// at the first connect so TEMP and transactions stay on one connection.
+func (s *workspaceSession) staged(public string) (guestBroker, error) {
+	b := guestBroker{Broker: s.access.Broker, access: s.access, operand: s.access.operand(public)}
+	if b.operand == "" {
+		return b, errWorkspace
+	}
+	if st := s.stages[b.operand]; st != nil {
+		b.stage = st
+		return b, nil
+	}
+	stager, ok := s.access.Broker.(shell.Stager)
+	if !ok {
+		return b, errWorkspace
+	}
+	st, err := stager.Stage(s.ctx, b.operand)
+	if err != nil {
+		return b, err
+	}
+	s.stages[b.operand] = st
+	b.stage = st
+	return b, nil
+}
+
+// settleStages discards every staged image. Until publication exists, a
+// staged change is reported as not published, never as an empty change.
+func (s *workspaceSession) settleStages(clean bool) (*DatabaseSettlement, error) {
+	var changed int
+	var errs []error
+	for operand, st := range s.stages {
+		changes, err := st.Changes()
+		if err != nil || !changes.Empty() {
+			changed++
+		}
+		errs = append(errs, st.Close())
+		delete(s.stages, operand)
+	}
+	if changed == 0 {
+		return nil, errors.Join(errs...)
+	}
+	outcome := &DatabaseSettlement{Outcome: DatabaseDiscarded, Roots: changed}
+	if clean {
+		outcome.Outcome = DatabaseUnpublished
+		errs = append(errs, ErrDatabaseUnpublished)
+	}
+	return outcome, errors.Join(errs...)
 }
 
 // WorkspaceAvailable reports importer support. The caller separately verifies

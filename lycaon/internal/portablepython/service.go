@@ -502,6 +502,7 @@ type ToolRequest struct {
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
 type ToolResponse struct {
 	Workspace                WorkspaceUsage                           `json:"workspace"`
+	Databases                *DatabaseSettlement                      `json:"databases,omitempty"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
 	Backend                  pythonruntime.BackendKind                `json:"backend,omitempty"`
@@ -770,6 +771,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 	if workspace != nil {
 		resp.Workspace = workspace.session.usage
+		resp.Databases = workspace.databases
 	}
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
