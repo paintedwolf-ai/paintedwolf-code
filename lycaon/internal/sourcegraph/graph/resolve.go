@@ -72,15 +72,25 @@ func (u *unit) target(i int) string {
 		return u.dartTarget(i)
 	}
 
-	j := u.field(i, "function", "name", "command", "callee", "method", "target")
-	if j < 0 && u.first[i] > 0 {
-		j = u.first[i]
-	}
+	j := u.callee(i)
 	target := u.name(j)
 	if obj := u.field(i, "object", "receiver"); obj >= 0 && obj != j {
 		target = u.name(obj) + "." + target
 	}
 	return strings.ReplaceAll(target, "::", ".")
+}
+
+// callee is the node naming what a call invokes, or -1. A Dart argument
+// selector follows its callee instead of containing it.
+func (u *unit) callee(i int) int {
+	if u.file.Lang == "dart" && u.nodes[i].Kind == "selector" {
+		return -1
+	}
+	j := u.field(i, "function", "name", "command", "callee", "method", "target")
+	if j < 0 && u.first[i] > 0 {
+		j = u.first[i]
+	}
+	return j
 }
 
 func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]binding, string) {
@@ -91,7 +101,7 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 			}
 		}
 	}
-	if target == "" || strings.ContainsAny(target, "()[]{}$?!* '") {
+	if target == "" || d.unit.computed(d.unit.callee(i)) {
 		return nil, "dynamic_dispatch"
 	}
 	target, valid := d.formLookup(i, target)
