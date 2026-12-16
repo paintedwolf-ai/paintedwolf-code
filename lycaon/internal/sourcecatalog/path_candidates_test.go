@@ -1022,6 +1022,7 @@ func TestPathCandidatesZeroNewFullPassesAndSeparateTelemetry(t *testing.T) {
 		cov := repochange.Coverage(root.Path)
 		return cov.Watching && cov.Complete && !cov.Faulted
 	})
+	settleWatchedChanges(t, root.Path)
 	waitIndex(t, c, root)
 
 	walks := func() (started, full, completed int64) {
