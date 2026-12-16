@@ -156,21 +156,31 @@ class TerminalProvider(ProviderFixture):
         self.command = command
         self._settled_phases: dict[str, str] = {}
 
-    def observed_lifecycle(self, rows: list[dict]) -> bool:
-        # GUI rows come from the owned profile. Tie them to the exact provider
-        # turn, including host-normalized call IDs, then replay the same checks.
+    def _bound(self, rows: list[dict], receipt) -> dict[str, str] | None:
+        # The host mints its own call IDs, so rows bind to the provider turn
+        # through the IDs the provider was shown, never through fixture names.
         with self.lock:
-            phases = self._settled_phases
+            phases = dict(self._settled_phases)
         if not phases:
-            return False
+            return None
         selected = {}
         for row in rows:
             phase = phases.get(row.get('tool_call_id'))
             if (phase is None or phase in selected or row.get('outcome') != 'completed'
-                    or row.get('tool') != CALL_TOOLS[phase]):
+                    or row.get('tool') != CALL_TOOLS[phase] or not receipt(row)):
                 raise ValueError('terminal fixture received an unrelated or duplicate observation')
             selected[phase] = row.get('content')
-        return len(selected) == len(phases) and self.step(selected) is None
+        return selected if len(selected) == len(phases) else None
+
+    def observed_lifecycle(self, rows: list[dict]) -> bool:
+        selected = self._bound(rows, lambda row: True)
+        return selected is not None and self.step(selected) is None
+
+    def transcript_results(self, rows: list[dict]) -> dict[str, str]:
+        selected = self._bound(rows, _invoked)
+        if selected is None:
+            raise ValueError('terminal transcript omitted actual unique completed invocations')
+        return selected
 
     def step(self, results: dict[str, str]) -> tuple[str, str, dict] | None:
         if not isinstance(results, dict) or not set(results) <= CALL_TOOLS.keys():
@@ -264,17 +274,11 @@ class TerminalProvider(ProviderFixture):
                 'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}
 
 
-def transcript_results(results: list[dict]) -> dict[str, str]:
-    selected = {}
-    for row in results:
-        identifier, tool, invocation = row.get('tool_call_id'), row.get('tool'), row.get('invocation', {})
-        if (not token(identifier) or not identifier.startswith('terminal-fixture-') or identifier in selected
-                or CALL_TOOLS.get(identifier) != tool or row.get('outcome') != 'completed'
-                or invocation.get('tool') != tool or invocation.get('invoked') is not True
-                or invocation.get('status') != 'completed'):
-            raise ValueError('terminal transcript omitted actual unique completed invocations')
-        selected[identifier] = row.get('content')
-    return selected
+def _invoked(row: dict) -> bool:
+    invocation = row.get('invocation')
+    return (token(row.get('tool_call_id')) and isinstance(invocation, dict)
+            and invocation.get('tool') == row.get('tool') and invocation.get('invoked') is True
+            and invocation.get('status') == 'completed')
 
 
 def terminal_interaction(binding: dict) -> tuple[str, dict, dict]:
@@ -289,7 +293,7 @@ def terminal_interaction(binding: dict) -> tuple[str, dict, dict]:
                     'operation_id': str(uuid.uuid4()), 'text': 'Use terminal_open, terminal_send, recall for terminal.output and terminal_close to run the installed terminal fixture.'}, {202})
                 turn.wait(timeout=90)
                 wait_settled(app, turn.session_id)
-                results = transcript_results(turn.results())
+                results = provider.transcript_results(turn.results())
                 if provider.step(results) is not None:
                     raise ValueError('terminal fixture settled before its full actual lifecycle')
                 witness = turn.workspace / 'qualification-terminal.json'
@@ -299,7 +303,7 @@ def terminal_interaction(binding: dict) -> tuple[str, dict, dict]:
                 expected = {'input': INPUT, 'stdin_tty': True, 'stdout_tty': True, 'no_new_privs': 1,
                             'seccomp': 2, 'effective_capabilities': 0}
                 passed = observation == expected and all(type(observation[key]) is type(value) for key, value in expected.items())
-                facts = {'pty_observation': observation, 'tool_results': {key: json.loads(raw) for key, raw in results.items()},
+                facts = {'pty_observation': observation, 'tool_results': {key: _object(raw) for key, raw in results.items()},
                          'provider': provider.observations, 'turn': turn.observations, 'app': app.observations,
                          'fixture_sha256': hashlib.sha256(SCRIPT.encode()).hexdigest()}
             passed = passed and app.observations.get('capture_complete') is True and not app.observations.get('output_limit')
