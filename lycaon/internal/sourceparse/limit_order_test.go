@@ -322,3 +322,43 @@ func TestCallsKeepFilesThatFit(t *testing.T) {
 		t.Error("no grammar narrowed calls to the files that fit")
 	}
 }
+
+// A Python callee lookup over more source than any fixed summary total is
+// bounded by the invocation account alone. Each file's parse reservation
+// fills most of the summary stream's scratch window, so files are summarized
+// one at a time and the account's peak does not depend on scheduling. At
+// that measured need and above, the answer is complete; one byte below it a
+// file is left out at the resource limit or the statement stops, and the
+// account is never exceeded.
+func TestPythonSummariesAnswerAtTheirMeasuredNeed(t *testing.T) {
+	const files = 33
+	data := strings.Repeat("x", 800<<10)
+	w := workspace{"lib.py": "def f():\n    return 1\n"}
+	for i := range files {
+		w[fmt.Sprintf("m%02d.py", i)] = "from lib import f\ndef g():\n    return f()\nDATA = \"" + data + "\"\n"
+	}
+	const tally = "SELECT count(*), count(DISTINCT path) FROM calls WHERE callee='lib.f';"
+	want := []string{fmt.Sprintf("%d|%d", files, files)}
+	probe := openSession(t, w)
+	need := probe.run(1<<40, tally)
+	probe.close()
+	if need.kind != "" || need.status != 0 || !slices.Equal(need.rows, want) {
+		t.Fatalf("unbounded account answered %+v", need)
+	}
+	for _, limit := range []int64{need.peak - 1, need.peak, need.peak + 1} {
+		s := openSession(t, w)
+		got := s.run(limit, tally)
+		s.close()
+		switch {
+		case got.peak > limit:
+			t.Fatalf("limit %d: account held %d", limit, got.peak)
+		case limit >= need.peak:
+			if got.kind != "" || got.status != 0 || !slices.Equal(got.rows, want) {
+				t.Fatalf("limit %d at or above the measured need %d: %+v", limit, need.peak, got)
+			}
+		case got.kind == shell.BudgetExceeded:
+		case got.kind != "" || got.status != 3 || !got.incomplete || !strings.Contains(got.stderr, " resource_limit_files="):
+			t.Fatalf("limit %d below the measured need %d: %+v", limit, need.peak, got)
+		}
+	}
+}
