@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -38,13 +37,6 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-// prePC07BranchExpectsDirectClaudeRefusal is an explicit branch-level expected
-// outcome policy independent of the code under test: true on standalone
-// pre-PC07 branches (PC03) where Anthropic's legacy top-level cache_control
-// triggers the exact top_level_marker_covers_volatile_tail refusal; false on
-// integrated post-PC07/PC11 branches where all 48 cells must pass positively.
-const prePC07BranchExpectsDirectClaudeRefusal = false
-
 type host48WindowSpec struct {
 	ID           string
 	WindowTokens int
@@ -72,10 +64,10 @@ var host48Routes = []string{
 	"direct_claude",
 }
 
-// pc03AnthropicCorrelatingProvider registers one stable Anthropic provider on
+// anthropicPathCorrelatingProvider registers one stable Anthropic provider on
 // LLMService.Registry and encodes per-request correlation into the loopback URL
 // path without mutating req.Model or sharing mutable state across workers.
-type pc03AnthropicCorrelatingProvider struct {
+type anthropicPathCorrelatingProvider struct {
 	*anthropic.Provider
 	client      *http.Client
 	loopbackURL string
@@ -87,7 +79,7 @@ type pc03AnthropicCorrelatingProvider struct {
 	seq         *atomic.Int64
 }
 
-func (p *pc03AnthropicCorrelatingProvider) delegateFor(ctx context.Context, req modelcall.CompletionRequest) (*anthropic.Provider, error) {
+func (p *anthropicPathCorrelatingProvider) delegateFor(ctx context.Context, req modelcall.CompletionRequest) (*anthropic.Provider, error) {
 	prodKind, err := resolveProductionProducerKind(ctx, req)
 	if err != nil {
 		return nil, err
@@ -112,7 +104,7 @@ func (p *pc03AnthropicCorrelatingProvider) delegateFor(ctx context.Context, req 
 	return sub, nil
 }
 
-func (p *pc03AnthropicCorrelatingProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+func (p *anthropicPathCorrelatingProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	sub, err := p.delegateFor(ctx, req)
 	if err != nil {
 		return nil, err
@@ -120,7 +112,7 @@ func (p *pc03AnthropicCorrelatingProvider) Complete(ctx context.Context, req mod
 	return sub.Complete(ctx, req)
 }
 
-func (p *pc03AnthropicCorrelatingProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+func (p *anthropicPathCorrelatingProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	sub, err := p.delegateFor(ctx, req)
 	if err != nil {
 		return nil, err
@@ -161,7 +153,7 @@ func extractAnthropicPathCorrelation(r *http.Request) (lid string, prod modelcal
 	return lid, prod, stepIdx, routeID, sessionID, endpointPath
 }
 
-func TestPC03AnthropicPathCorrelationRoundTripWithSlashes(t *testing.T) {
+func TestAnthropicPathCorrelationRoundTripWithSlashes(t *testing.T) {
 	wantLID := "review_short/32k_auto/direct_claude:call-1"
 	wantProd := modelcall.ProducerCoordinator
 	wantStep := 3
@@ -181,10 +173,10 @@ func registerHost48Route(
 	routeKind, loopbackURL, routeID, modelID, bootID string,
 	winSpec host48WindowSpec,
 	maxIterations int,
-) *re04ScreenedLoopbackClient {
+) *screenedLoopbackClient {
 	t.Helper()
 	if routeKind == "automatic_prefix" {
-		client := &re04ScreenedLoopbackClient{
+		client := &screenedLoopbackClient{
 			loopbackURL:  loopbackURL,
 			policy:       providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix},
 			providerID:   routeID,
@@ -227,7 +219,7 @@ func registerHost48Route(
 		WithPromptCache(claudePolicy).
 		WithHTTPClient(sharedClient)
 	var seq atomic.Int64
-	wrapped := &pc03AnthropicCorrelatingProvider{
+	wrapped := &anthropicPathCorrelatingProvider{
 		Provider:    baseProv,
 		client:      sharedClient,
 		loopbackURL: loopbackURL,
@@ -259,7 +251,7 @@ func registerHost48Route(
 		h.Sessions.Manager.Limits.SetModelSources(h.Sessions.Manager.Coordinator.Model.LLMService.Policy, reg)
 		h.Sessions.Manager.Limits.SetFallback(nil)
 	}
-	return &re04ScreenedLoopbackClient{
+	return &screenedLoopbackClient{
 		loopbackURL:  loopbackURL,
 		policy:       claudePolicy,
 		providerID:   routeID,
@@ -783,26 +775,15 @@ func verifyTwoStepRecallForRoute(
 	}
 }
 
-func expectedDirectClaudeHostOutcome() HostWorkloadCellOutcome {
-	if prePC07BranchExpectsDirectClaudeRefusal {
-		return HostCellOutcomeExpectedPrePC07Refusal
-	}
-	return HostCellOutcomePassedPositive
-}
-
-// isExactPrePC07VolatileTailRefusal returns true ONLY when the strict simulator
-// rejected the request with ErrWireViolation and every recorded violation is
-// exclusively "top_level_marker_covers_volatile_tail" (no other or mixed rules).
-func isExactPrePC07VolatileTailRefusal(res *promptcachesim.SimResult, sErr error) bool {
-	if !errors.Is(sErr, promptcachesim.ErrWireViolation) || res == nil || len(res.Violations) == 0 {
-		return false
-	}
-	for _, v := range res.Violations {
-		if v.Code != "top_level_marker_covers_volatile_tail" {
-			return false
-		}
-	}
-	return true
+// observeBoot records the compaction window the boot resolved for the cell's
+// session, so a capture carries the window it actually ran under, and binds
+// the send ledger to that boot.
+func observeBoot(t *testing.T, ctx context.Context, h *wiring.Harness, sessID string, rec *candidatePairedRecorder, ledger *hostSendLedger) {
+	t.Helper()
+	sess, err := h.Store.Sessions.Get(ctx, sessID)
+	testutil.FailErr(t, "load session for its compaction window", err)
+	rec.ObserveCompactionWindow(h.Sessions.Manager.Limits.Compaction(ctx, sess).ModelContextWindow)
+	ledger.bind(h)
 }
 
 func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winSpec host48WindowSpec, routeKind string) HostWorkloadCellInventory {
@@ -831,7 +812,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 	counter := promptcachesim.NewFixtureCounter("pc03-h48-"+cellID, func(s string) int { return max(1, len(s)/4) })
 
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(openAIResidency()))
 	claudePolicy := providerprofile.PromptCachePolicy{
 		Profile: "anthropic",
 		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
@@ -841,6 +822,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		},
 	}
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	ledger := newHostSendLedger(func(raw []byte, hdr http.Header) (*promptcachesim.ParsedRequest, error) {
+		if routeKind == "direct_claude" {
+			return promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
+		}
+		return promptcachesim.ParseOpenAIRequest(raw, hdr, oaiProf, counter, promptcachesim.ParseOptions{})
+	})
 
 	simulateWire := func(raw []byte, hdr http.Header, actualRouteID string) (*promptcachesim.SimResult, error) {
 		if routeKind == "direct_claude" {
@@ -862,38 +849,9 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		return extractRecallToolTarget(raw)
 	}
 
-	var prePC07RefusalMu sync.Mutex
-	var prePC07Refusal string
-	recordPrePC07 := func(res *promptcachesim.SimResult, sErr error) {
-		if routeKind == "direct_claude" && isExactPrePC07VolatileTailRefusal(res, sErr) {
-			prePC07RefusalMu.Lock()
-			if prePC07Refusal == "" {
-				prePC07Refusal = sErr.Error()
-			}
-			prePC07RefusalMu.Unlock()
-		}
-	}
-	checkPrePC07Refusal := func(submitErr error) bool {
-		prePC07RefusalMu.Lock()
-		reason := prePC07Refusal
-		prePC07RefusalMu.Unlock()
-		if routeKind != "direct_claude" || reason == "" {
-			return false
-		}
-		if submitErr == nil {
-			t.Fatalf("%s: direct_claude recorded pre-PC07 refusal %q but Submissions.Prompt returned nil", cellID, reason)
-		}
-		if gotWrites := sim.Evict(promptcachesim.Namespace{RouteID: routeID, Model: modelID}); gotWrites != 0 {
-			t.Fatalf("%s: pre-PC07 direct_claude refusal must write 0 simulator cache entries, got %d", cellID, gotWrites)
-		}
-		inv.Outcome = HostCellOutcomeExpectedPrePC07Refusal
-		inv.RefusalReason = reason
-		return true
-	}
-
 	switch workload {
 	case "implementation_long", "review_short":
-		// Full PC03 card scripts: 300 calls (Agent+Build with real mutating
+		// Full workload scripts: 300 calls (Agent+Build with real mutating
 		// workspace write + progress closure) for implementation_long across
 		// all 6 windows (including 32K, using production deferred-tool surface
 		// via WithDecider), and 40 calls (Ask) for review_short.
@@ -918,12 +876,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		var finalTurnWire []byte
 		var attempts []ObservedWireAttempt
 
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(pairedRec.Wrap(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
 			lid, prod, stepIdx, gotRouteID, sessIDCorr, ep := extractAnthropicPathCorrelation(r)
 			res, sErr := simulateWire(raw, r.Header, gotRouteID)
 			if sErr != nil {
-				recordPrePC07(res, sErr)
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
 			}
@@ -950,6 +907,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				StatusCode:   http.StatusOK,
 			})
 			mu.Unlock()
+			ledger.observe(r.Context(), prod, sessIDCorr, r.Header, raw)
 			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, sessIDCorr, ep, http.StatusOK, res)
 			clk.Advance(1 * time.Second)
 
@@ -1078,6 +1036,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			h.SeedProgress(t, ctx, sess.ID)
 		}
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, winSpec.WindowSource)
+		observeBoot(t, ctx, h, sess.ID, pairedRec, ledger)
 
 		progressFn := func() int {
 			mu.Lock()
@@ -1088,9 +1047,6 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		runCtx, runCancel := context.WithCancel(ctx)
 		defer runCancel()
 		_, submitErr := h.Sessions.Manager.Submissions.Prompt(runCtx, sess.ID, promptText)
-		if checkPrePC07Refusal(submitErr) {
-			return inv
-		}
 		testutil.FailErr(t, "submit prompt", submitErr)
 
 		msgs := waitForAssistantTextWithProgress(t, ctx, h, sess.ID, fmt.Sprintf("H48 %s/%s complete", workload, winSpec.ID), maxWait, 30*time.Second, progressFn)
@@ -1154,6 +1110,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		inv.ActualHostCompletions = countCompletionsByRole(observed)
 		inv.ReachedWork.FilesRead = observedCmds
 		inv.RecallEvidence = recallEv
+		ledger.check(t, cellID)
 		pairedRec.Export(t, inv, PairedCompletionEvidence{
 			FilesRead:            observedCmds,
 			WriteVerified:        isImpl,
@@ -1208,12 +1165,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			workloadCancel()
 		}()
 
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(pairedRec.Wrap(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
 			lid, prod, stepIdx, gotRouteID, workerSessionID, ep := extractAnthropicPathCorrelation(r)
 			res, sErr := simulateWire(raw, r.Header, gotRouteID)
 			if sErr != nil {
-				recordPrePC07(res, sErr)
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
 			}
@@ -1282,6 +1238,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				StatusCode:   http.StatusOK,
 			})
 			mu.Unlock()
+			ledger.observe(r.Context(), prod, workerSessionID, r.Header, raw)
 			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, workerSessionID, ep, http.StatusOK, res)
 			clk.Advance(1 * time.Second)
 
@@ -1455,10 +1412,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		ctx := h.OwnerCtx(t, workloadCtx)
 		h.SeedProgress(t, ctx, sess.ID)
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, winSpec.WindowSource)
+		observeBoot(t, ctx, h, sess.ID, pairedRec, ledger)
 		_, submitErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, host48FirstPrompt(workload))
-		if checkPrePC07Refusal(submitErr) {
-			return inv
-		}
 		testutil.FailErr(t, "submit worker fanout prompt", submitErr)
 
 		var drainWG sync.WaitGroup
@@ -1692,6 +1647,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		inv.ActualHostCompletions = countCompletionsByRole(observed)
 		inv.ReachedWork.FilesRead = durableWorkerReads
 		inv.ReachedWork.WorkerJobsCompleted = completedJobs
+		ledger.check(t, cellID)
 		pairedRec.Export(t, inv, PairedCompletionEvidence{
 			FilesRead:              durableWorkerReads,
 			WorkerJobsCompleted:    completedJobs,
@@ -1701,7 +1657,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		return inv
 
 	case "restart_mid_session":
-		// Full PC03 card script: 300 total calls with real store restart at call 150.
+		// Full workload script: 300 total calls with real store restart at call 150.
 		const restartCall = 150
 		const totalCalls = 300
 		inv.DeclaredPhysicalSends = totalCalls + 1
@@ -1714,12 +1670,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		var finalTurnWire []byte
 		var attempts []ObservedWireAttempt
 
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := httptest.NewServer(pairedRec.Wrap(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
 			lid, prod, stepIdx, gotRouteID, sessIDCorr, ep := extractAnthropicPathCorrelation(r)
 			res, sErr := simulateWire(raw, r.Header, gotRouteID)
 			if sErr != nil {
-				recordPrePC07(res, sErr)
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
 			}
@@ -1748,6 +1703,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				StatusCode:   http.StatusOK,
 			})
 			mu.Unlock()
+			ledger.observe(r.Context(), prod, sessIDCorr, r.Header, raw)
 			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, sessIDCorr, ep, http.StatusOK, res)
 			clk.Advance(1 * time.Second)
 
@@ -1823,7 +1779,6 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 		var sessID string
 		bootsCompleted := 0
-		prePC07Done := false
 		progressFn := func() int {
 			mu.Lock()
 			defer mu.Unlock()
@@ -1844,18 +1799,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 4*time.Minute)
 			defer cancel()
 			verifySessionAndPlannerBinding(t, ctx, h1, sessID, c1, winSpec.WindowSource)
+			observeBoot(t, ctx, h1, sessID, pairedRec, ledger)
 			_, submitErr := h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, host48FirstPrompt(workload))
-			if checkPrePC07Refusal(submitErr) {
-				prePC07Done = true
-				return
-			}
 			testutil.FailErr(t, "submit boot1 prompt", submitErr)
 			waitForAssistantTextWithProgress(t, ctx, h1, sessID, "H48 boot1 checkpoint at call 150 persisted", 3*time.Minute, 30*time.Second, progressFn)
 			bootsCompleted++
 		})
-		if prePC07Done {
-			return inv
-		}
 		if bootsCompleted != 1 || sessID == "" {
 			t.Fatalf("%s: aborting boot2 because boot1 failed", cellID)
 		}
@@ -1869,6 +1818,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 4*time.Minute)
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h2, sessID, c2, winSpec.WindowSource)
+		observeBoot(t, ctx, h2, sessID, pairedRec, ledger)
 		_, boot2Prompt := host48RestartBoot2CheckpointAndPrompt()
 		submitPromptWithProgressWatchdog(t, ctx, h2, sessID,
 			boot2Prompt,
@@ -1920,6 +1870,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		inv.ReachedWork.FilesRead = observedReads
 		inv.ReachedWork.RestartBootsComplete = bootsCompleted
 		inv.RecallEvidence = recallEv
+		ledger.check(t, cellID)
 		pairedRec.Export(t, inv, PairedCompletionEvidence{
 			FilesRead:             observedReads,
 			RestartBootsCompleted: bootsCompleted,
@@ -1935,15 +1886,14 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 	return inv
 }
 
-// TestPC03Host48CellWorkloadMatrix executes all 48 host-driven workload cells
-// (4 full PC03 card workloads × 6 window/mode cells × 2 routes) through real
+// TestHostWorkloadMatrix executes all 48 host-driven workload cells
+// (4 full workloads × 6 window/mode cells × 2 routes) through real
 // wiring.BuildForTestAt, production routing, SQLite persistence, and strict
 // promptcachesim verification, emitting a structured Host48CellInventorySummary
 // that supports both full runs and sharded -run qualification merges.
-func TestPC03Host48CellWorkloadMatrix(t *testing.T) {
+func TestHostWorkloadMatrix(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
-	wantDirectClaude := expectedDirectClaudeHostOutcome()
 
 	var mu sync.Mutex
 	inventories := make([]HostWorkloadCellInventory, 0, 48)
@@ -1955,13 +1905,8 @@ func TestPC03Host48CellWorkloadMatrix(t *testing.T) {
 					for _, routeKind := range host48Routes {
 						t.Run(routeKind, func(t *testing.T) {
 							inv := runHost48Cell(t, cfg, workload, winSpec, routeKind)
-							wantOutcome := HostCellOutcomePassedPositive
-							if routeKind == "direct_claude" {
-								wantOutcome = wantDirectClaude
-							}
-							if inv.Outcome != wantOutcome {
-								t.Fatalf("%s outcome = %q, want exact %q (refusal=%q)",
-									inv.CellID, inv.Outcome, wantOutcome, inv.RefusalReason)
+							if inv.Outcome != HostCellOutcomePassedPositive {
+								t.Fatalf("%s outcome = %q, want %q", inv.CellID, inv.Outcome, HostCellOutcomePassedPositive)
 							}
 							mu.Lock()
 							inventories = append(inventories, inv)
@@ -1979,10 +1924,10 @@ func TestPC03Host48CellWorkloadMatrix(t *testing.T) {
 
 	rawJSON, err := summary.MarshalJSONSummary()
 	testutil.FailErr(t, "marshal 48-cell host inventory", err)
-	t.Logf("PC03 Host 48-Cell Inventory Summary:\n%s", rawJSON)
+	t.Logf("Host 48-cell inventory summary:\n%s", rawJSON)
 
-	if outPath := strings.TrimSpace(os.Getenv("PC03_HOST_48CELL_INVENTORY_OUT")); outPath != "" {
-		testutil.FailErr(t, "write PC03_HOST_48CELL_INVENTORY_OUT", os.WriteFile(outPath, []byte(rawJSON+"\n"), 0o600))
+	if outPath := strings.TrimSpace(os.Getenv("PROMPTCACHE_HOST_INVENTORY_OUT")); outPath != "" {
+		testutil.FailErr(t, "write PROMPTCACHE_HOST_INVENTORY_OUT", os.WriteFile(outPath, []byte(rawJSON+"\n"), 0o600))
 	}
 
 	// Enforce exact 48-cell completeness and exact per-route counts on full runs.
@@ -1992,15 +1937,8 @@ func TestPC03Host48CellWorkloadMatrix(t *testing.T) {
 			windowIDs[i] = w.ID
 		}
 		testutil.FailErr(t, "ValidateComplete48Cells", summary.ValidateComplete48Cells(host48Workloads, windowIDs, host48Routes))
-		wantPositive := 48
-		wantRefusals := 0
-		if wantDirectClaude == HostCellOutcomeExpectedPrePC07Refusal {
-			wantPositive = 24
-			wantRefusals = 24
-		}
-		if summary.PassedPositive != wantPositive || summary.ExpectedPrePC07Refusals != wantRefusals || summary.Failed != 0 {
-			t.Fatalf("host 48-cell matrix counts = (positive=%d pre_pc07_refusal=%d failed=%d), want (%d, %d, 0)",
-				summary.PassedPositive, summary.ExpectedPrePC07Refusals, summary.Failed, wantPositive, wantRefusals)
+		if summary.PassedPositive != 48 || summary.Failed != 0 {
+			t.Fatalf("host 48-cell matrix counts = (positive=%d failed=%d), want (48, 0)", summary.PassedPositive, summary.Failed)
 		}
 	}
 }

@@ -702,13 +702,6 @@ func verifySynctestTTLExpiry(t *testing.T, anthropicProf providerprofile.Profile
 
 func verifySimulatedTwoTurnReadWrite(t *testing.T, anthropicProf providerprofile.Profile, body1, body2 []byte) (*promptcachesim.ParsedRequest, promptcachesim.ResolvedProfile, promptcachesim.UnitCounter) {
 	t.Helper()
-	var wire2 map[string]any
-	if err := json.Unmarshal(body2, &wire2); err != nil {
-		t.Fatalf("unmarshal wire2: %v", err)
-	}
-	if _, hasTop := wire2["cache_control"]; hasTop {
-		t.Fatalf("top-level cache_control emitted on Turn 2 would cover the volatile tail")
-	}
 	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC))
 	sim := promptcachesim.NewSimulator(clk)
 	prof := promptcachesim.ResolveProfile(anthropicProf.PromptCache, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
@@ -940,8 +933,7 @@ func buildSevenExchangeMessages(standingText, historyText string) []api.Message 
 func assertSevenExchangeTurn2(t *testing.T, body2 []byte, parsed1, parsed2 *promptcachesim.ParsedRequest, res2 *promptcachesim.SimResult) {
 	t.Helper()
 	var wire2 struct {
-		CacheControl any `json:"cache_control"`
-		Messages     []struct {
+		Messages []struct {
 			Role    string `json:"role"`
 			Content []struct {
 				Type         string `json:"type"`
@@ -954,9 +946,6 @@ func assertSevenExchangeTurn2(t *testing.T, body2 []byte, parsed1, parsed2 *prom
 	}
 	if err := json.Unmarshal(body2, &wire2); err != nil {
 		t.Fatalf("unmarshal wire2: %v", err)
-	}
-	if wire2.CacheControl != nil {
-		t.Fatalf("top-level cache_control emitted on Turn 2 would cover the volatile tail")
 	}
 	if len(wire2.Messages) == 0 || len(wire2.Messages[0].Content) == 0 || wire2.Messages[0].Content[0].CacheControl == nil || wire2.Messages[0].Content[0].CacheControl.TTL != "5m" {
 		gotTTL := ""

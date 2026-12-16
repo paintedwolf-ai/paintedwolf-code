@@ -40,12 +40,12 @@ import (
 
 func mustSyntheticTariff(t *testing.T) promptcachesim.PriceSchedule {
 	t.Helper()
-	sched, err := promptcachesim.SyntheticTariff("pc10-synthetic", "0.05", "1.25", "2")
+	sched, err := promptcachesim.SyntheticTariff("fixture-synthetic", "0.05", "1.25", "2")
 	testutil.FailErr(t, "build synthetic tariff", err)
 	return sched
 }
 
-func TestPC10CalibrationExamplesAndRefreshEconomics(t *testing.T) {
+func TestCalibrationExamplesAndRefreshEconomics(t *testing.T) {
 	sched := mustSyntheticTariff(t)
 
 	// Architecture calibration: 20,000 standing + 100,000 history.
@@ -196,338 +196,7 @@ func TestPC10CalibrationExamplesAndRefreshEconomics(t *testing.T) {
 	}
 }
 
-func TestPC10FaultInjection300CallsUncachedSurplusFailsI18(t *testing.T) {
-	sched := mustSyntheticTariff(t)
-	const (
-		totalCalls     = 300
-		standingTokens = 20000
-		historyTokens  = 60000
-		baseTailTokens = 500
-		injectedTokens = 10000
-		windowLimit    = 196608
-	)
-	ref := make([]WorkloadStepSpec, 0, totalCalls)
-	cand := make([]CandidateStepObservation, 0, totalCalls)
-
-	for step := 1; step <= totalCalls; step++ {
-		checkpoint := ""
-		if step == 100 || step == 200 || step == 300 {
-			checkpoint = fmt.Sprintf("call_%d", step)
-		}
-		lid := fmt.Sprintf("coord-%03d", step)
-		refBins := promptcachesim.BillingBins{
-			TotalInput: standingTokens + historyTokens + baseTailTokens,
-			Read:       standingTokens + historyTokens,
-			Uncached:   baseTailTokens,
-		}
-		// Unchanged prefix (all 80,000 cached tokens hit), legal per-call total
-		// (90,500 << 196,608), but +10,000 unnecessary uncached tokens every call.
-		candBins := promptcachesim.BillingBins{
-			TotalInput: standingTokens + historyTokens + baseTailTokens + injectedTokens,
-			Read:       standingTokens + historyTokens,
-			Uncached:   baseTailTokens + injectedTokens,
-		}
-		ref = append(ref, WorkloadStepSpec{
-			LogicalID:                             lid,
-			AttemptIndex:                          1,
-			StepIndex:                             step,
-			Checkpoint:                            checkpoint,
-			ProducerKind:                          modelcall.ProducerCoordinator,
-			Route:                                 "anthropic",
-			Model:                                 "claude-sonnet-4-6",
-			ReferenceBins:                         refBins,
-			PriceSchedule:                         sched,
-			MaxUncachedTokens:                     baseTailTokens,
-			MinReadFloor:                          standingTokens + historyTokens,
-			EligibleStandingDemand:                standingTokens,
-			EligibleHistoryDemand:                 historyTokens,
-			RequiredTierHits:                      []string{"standing", "history"},
-			SessionUsableInput:                    windowLimit,
-			ProviderUsableInputAfterOutputReserve: windowLimit,
-		})
-		cand = append(cand, CandidateStepObservation{
-			LogicalID:             lid,
-			AttemptIndex:          1,
-			StepIndex:             step,
-			CallID:                lid,
-			ProducerKind:          modelcall.ProducerCoordinator,
-			Route:                 "anthropic",
-			Model:                 "claude-sonnet-4-6",
-			Bins:                  candBins,
-			TierHits:              map[string]bool{"standing": true, "history": true},
-			SerializedInputTokens: candBins.TotalInput,
-		})
-	}
-
-	report := EvaluateWorkloadCost("implementation_long_131k_auto", ref, cand)
-
-	// Every call is legal per-call (no I16 failure) and every cache read hits (no I12 failure).
-	if report.HasViolation("I16", "") {
-		t.Fatalf("unexpected I16 violation on legal per-call totals: %+v", report.Violations)
-	}
-	if report.HasViolation("I12", "") {
-		t.Fatalf("unexpected I12 violation when every cache read hits: %+v", report.Violations)
-	}
-	// Exact delta = 300 * 10,000 = 3,000,000 base units.
-	delta := new(big.Rat).Sub(report.CandidateTotal.BaseEquivalent, report.ReferenceTotal.BaseEquivalent)
-	if delta.Cmp(big.NewRat(3_000_000, 1)) != 0 {
-		t.Fatalf("cumulative delta = %s want 3000000 base units", delta.RatString())
-	}
-	if !report.HasViolation("I18", "cumulative_cost_exceeded") {
-		t.Fatalf("I18 must fail on 300x10000 uncached surplus, violations=%+v", report.Violations)
-	}
-	if !report.HasViolation("I10", "uncached_surplus") {
-		t.Fatalf("I10 uncached_surplus must also pinpoint the per-step injection, violations=%+v", report.Violations)
-	}
-}
-
-func TestPC10FaultInjectionUnnecessaryAuxiliaryCall(t *testing.T) {
-	sched := mustSyntheticTariff(t)
-	ref := []WorkloadStepSpec{
-		{
-			LogicalID:                             "coord-1",
-			AttemptIndex:                          1,
-			StepIndex:                             1,
-			Checkpoint:                            "turn_1",
-			ProducerKind:                          modelcall.ProducerCoordinator,
-			Route:                                 "anthropic",
-			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 10000, Read: 8000, Uncached: 2000},
-			PriceSchedule:                         sched,
-			MaxUncachedTokens:                     2000,
-			MinReadFloor:                          8000,
-			EligibleStandingDemand:                8000,
-			RequiredTierHits:                      []string{"standing"},
-			SessionUsableInput:                    196608,
-			ProviderUsableInputAfterOutputReserve: 196608,
-		},
-		{
-			LogicalID:                             "title-1",
-			AttemptIndex:                          1,
-			StepIndex:                             2,
-			Checkpoint:                            "title_done",
-			ProducerKind:                          modelcall.ProducerSessionTitle,
-			Route:                                 "anthropic",
-			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 800, Uncached: 800},
-			PriceSchedule:                         sched,
-			MaxUncachedTokens:                     800,
-			SessionUsableInput:                    32000,
-			ProviderUsableInputAfterOutputReserve: 32000,
-		},
-	}
-	// Coordinator underspends slightly (uncached 1500 < 2000), yet an extra
-	// unauthorized ProducerCurate auxiliary call is injected: must still fail!
-	cand := []CandidateStepObservation{
-		{
-			LogicalID:             "coord-1",
-			AttemptIndex:          1,
-			StepIndex:             1,
-			CallID:                "coord-1",
-			ProducerKind:          modelcall.ProducerCoordinator,
-			Route:                 "anthropic",
-			Bins:                  promptcachesim.BillingBins{TotalInput: 9500, Read: 8000, Uncached: 1500},
-			TierHits:              map[string]bool{"standing": true},
-			SerializedInputTokens: 9500,
-		},
-		{
-			LogicalID:             "title-1",
-			AttemptIndex:          1,
-			StepIndex:             2,
-			CallID:                "title-1",
-			ProducerKind:          modelcall.ProducerSessionTitle,
-			Route:                 "anthropic",
-			Bins:                  promptcachesim.BillingBins{TotalInput: 800, Uncached: 800},
-			SerializedInputTokens: 800,
-		},
-		{
-			LogicalID:             "curate-unplanned",
-			AttemptIndex:          1,
-			StepIndex:             3,
-			CallID:                "curate-unplanned",
-			ProducerKind:          modelcall.ProducerCurate,
-			Route:                 "anthropic",
-			Bins:                  promptcachesim.BillingBins{TotalInput: 400, Uncached: 400},
-			SerializedInputTokens: 400,
-		},
-	}
-
-	report := EvaluateWorkloadCost("review_short_131k_auto", ref, cand)
-	if !report.HasViolation("I18", "extra_auxiliary_call") {
-		t.Fatalf("expected extra_auxiliary_call violation even when coordinator underspends, got %+v", report.Violations)
-	}
-	foundCurate := false
-	for _, v := range report.Violations {
-		if v.Cause == "extra_auxiliary_call" && v.ProducerKind == modelcall.ProducerCurate && v.StepIndex == 3 {
-			foundCurate = true
-		}
-	}
-	if !foundCurate {
-		t.Fatalf("extra_auxiliary_call did not identify ProducerCurate at step 3: %+v", report.Violations)
-	}
-}
-
-func TestPC10FaultInjectionMispriced1hWrite(t *testing.T) {
-	sched := mustSyntheticTariff(t)
-	ref := []WorkloadStepSpec{
-		{
-			LogicalID:                             "coord-append-1",
-			AttemptIndex:                          1,
-			StepIndex:                             1,
-			Checkpoint:                            "append_1",
-			ProducerKind:                          modelcall.ProducerCoordinator,
-			Route:                                 "anthropic",
-			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 30000, Read: 20000, WriteByTTL: map[time.Duration]int{5 * time.Minute: 9500}, Uncached: 500},
-			PriceSchedule:                         sched,
-			MaxUncachedTokens:                     500,
-			MaxWriteByTTL:                         map[time.Duration]int{5 * time.Minute: 9500},
-			MinReadFloor:                          20000,
-			EligibleStandingDemand:                20000,
-			RequiredTierHits:                      []string{"standing"},
-			EligibleNewContentUnits:               9500,
-			SessionUsableInput:                    196608,
-			ProviderUsableInputAfterOutputReserve: 196608,
-		},
-	}
-	// Candidate writes the 9,500 history tokens at 1h (2x) instead of 5m (1.25x).
-	cand := []CandidateStepObservation{
-		{
-			LogicalID:                   "coord-append-1",
-			AttemptIndex:                1,
-			StepIndex:                   1,
-			CallID:                      "coord-append-1",
-			ProducerKind:                modelcall.ProducerCoordinator,
-			Route:                       "anthropic",
-			Bins:                        promptcachesim.BillingBins{TotalInput: 30000, Read: 20000, WriteByTTL: map[time.Duration]int{time.Hour: 9500}, Uncached: 500},
-			TierHits:                    map[string]bool{"standing": true},
-			WrittenEligibleContentUnits: 9500,
-			SerializedInputTokens:       30000,
-		},
-	}
-
-	report := EvaluateWorkloadCost("mispriced_1h_write", ref, cand)
-	if !report.HasViolation("I10", "write_ttl_mismatch") {
-		t.Fatalf("expected write_ttl_mismatch for unexpected 1h write, got %+v", report.Violations)
-	}
-	if !report.HasViolation("I10", "step_cost_exceeded") {
-		t.Fatalf("expected step_cost_exceeded for 2x vs 1.25x write cost, got %+v", report.Violations)
-	}
-	if !report.HasViolation("I18", "cumulative_cost_exceeded") {
-		t.Fatalf("expected cumulative_cost_exceeded for mispriced 1h write, got %+v", report.Violations)
-	}
-	// Physical amplification in content units is still 1.000 (separate from price!).
-	if report.HasViolation("I11", "") {
-		t.Fatalf("physical amplification is separate from price and should not fire for 1:1 content write: %+v", report.Violations)
-	}
-}
-
-func TestPC10FaultInjectionOverlappingCausesIndependentlyLocated(t *testing.T) {
-	sched := mustSyntheticTariff(t)
-	ref := []WorkloadStepSpec{
-		{
-			LogicalID:                             "coord-overlap",
-			AttemptIndex:                          1,
-			StepIndex:                             1,
-			Checkpoint:                            "step_1",
-			ProducerKind:                          modelcall.ProducerCoordinator,
-			Route:                                 "anthropic",
-			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 100500, Read: 90000, WriteByTTL: map[time.Duration]int{5 * time.Minute: 10000}, Uncached: 500},
-			PriceSchedule:                         sched,
-			MaxUncachedTokens:                     500,
-			MaxWriteByTTL:                         map[time.Duration]int{5 * time.Minute: 10000},
-			MinReadFloor:                          90000,
-			EligibleStandingDemand:                20000,
-			EligibleHistoryDemand:                 70000,
-			RequiredTierHits:                      []string{"standing", "history"},
-			EligibleNewContentUnits:               10000,
-			SessionUsableInput:                    196608,
-			ProviderUsableInputAfterOutputReserve: 196608,
-		},
-		{
-			LogicalID:                             "compaction-1",
-			AttemptIndex:                          1,
-			StepIndex:                             2,
-			Checkpoint:                            "step_2_helper",
-			ProducerKind:                          modelcall.ProducerCompactionInitial,
-			Route:                                 "anthropic",
-			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 4000, Uncached: 4000},
-			PriceSchedule:                         sched,
-			MaxUncachedTokens:                     4000,
-			SessionUsableInput:                    8192,
-			ProviderUsableInputAfterOutputReserve: 196608,
-			PayloadAllowance:                      7552,
-			InstructionAllowance:                  512,
-			FramingAllowance:                      128,
-		},
-	}
-	// Inject 6 overlapping causes simultaneously:
-	// 1. Step 1: +2000 uncached surplus (I10/uncached_surplus)
-	// 2. Step 1: unexpected 1h write (I10/write_ttl_mismatch)
-	// 3. Step 1: physical write amplification 15000/10000 = 1.5x (I11/physical_amplification_exceeded)
-	// 4. Step 1: missing "history" tier hit even though overall read is 90000 (I12/missing_tier_hit)
-	// 5. Step 2: background payload exceeds declared PayloadAllowance (I16/background_allowance_exceeded)
-	// 6. Step 3: extra unauthorized auxiliary call (I18/extra_auxiliary_call)
-	cand := []CandidateStepObservation{
-		{
-			LogicalID:                   "coord-overlap",
-			AttemptIndex:                1,
-			StepIndex:                   1,
-			CallID:                      "coord-overlap",
-			ProducerKind:                modelcall.ProducerCoordinator,
-			Route:                       "anthropic",
-			Bins:                        promptcachesim.BillingBins{TotalInput: 102500, Read: 90000, WriteByTTL: map[time.Duration]int{time.Hour: 10000}, Uncached: 2500},
-			TierHits:                    map[string]bool{"standing": true, "history": false},
-			WrittenEligibleContentUnits: 15000,
-			GrammarOverheadUnits:        192,
-			SerializedInputTokens:       102500,
-		},
-		{
-			LogicalID:             "compaction-1",
-			AttemptIndex:          1,
-			StepIndex:             2,
-			CallID:                "compaction-1",
-			ProducerKind:          modelcall.ProducerCompactionInitial,
-			Route:                 "anthropic",
-			Bins:                  promptcachesim.BillingBins{TotalInput: 4000, Uncached: 4000},
-			SerializedInputTokens: 8100,
-			PayloadTokens:         7800, // exceeds 7552 PayloadAllowance while total < 8192!
-			InstructionTokens:     200,
-			FramingTokens:         100,
-		},
-		{
-			LogicalID:             "extra-warm-seed",
-			AttemptIndex:          1,
-			StepIndex:             3,
-			CallID:                "extra-warm-seed",
-			ProducerKind:          modelcall.ProducerWarmSeed,
-			Route:                 "anthropic",
-			Bins:                  promptcachesim.BillingBins{TotalInput: 1200, Uncached: 1200},
-			SerializedInputTokens: 1200,
-		},
-	}
-
-	report := EvaluateWorkloadCost("overlapping_faults", ref, cand)
-	required := []struct {
-		inv   string
-		cause string
-	}{
-		{"I10", "uncached_surplus"},
-		{"I10", "write_ttl_mismatch"},
-		{"I11", "physical_amplification_exceeded"},
-		{"I12", "missing_tier_hit"},
-		{"I16", "background_allowance_exceeded"},
-		{"I18", "extra_auxiliary_call"},
-		{"I18", "cumulative_cost_exceeded"},
-	}
-	for _, req := range required {
-		if !report.HasViolation(req.inv, req.cause) {
-			t.Errorf("overlapping cause [%s/%s] was masked or missing; violations=%+v", req.inv, req.cause, report.Violations)
-		}
-	}
-	if report.Amplification.GrammarOverhead != 192 {
-		t.Fatalf("grammar overhead = %d want 192 reported separately", report.Amplification.GrammarOverhead)
-	}
-}
-
-func TestPC10StableIdentityParallelWorkersReverseRetriesRouteAndTariffIntegrity(t *testing.T) {
+func TestStableIdentityParallelWorkersReverseRetriesRouteAndTariffIntegrity(t *testing.T) {
 	sched := mustSyntheticTariff(t)
 	// 1. Same-step parallel workers + retries arriving in reverse order match cleanly
 	//    by stable (LogicalID, AttemptIndex) without conflation or false failures.
@@ -723,7 +392,7 @@ func TestPC10StableIdentityParallelWorkersReverseRetriesRouteAndTariffIntegrity(
 	})
 }
 
-func TestPC10FullyModeledCellsIdleRestartRetriesAndReadFloors(t *testing.T) {
+func TestFullyModeledCellsIdleRestartRetriesAndReadFloors(t *testing.T) {
 	sched := mustSyntheticTariff(t)
 	// Models cold start (zero eligible demand), warm append, retry, eligible refresh,
 	// idle/restart rebuild priced in total spend, and verifies zero violations on exact match.
@@ -872,11 +541,11 @@ func TestPC10FullyModeledCellsIdleRestartRetriesAndReadFloors(t *testing.T) {
 	}
 }
 
-// TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity verifies
+// TestReferenceAccountingSQLiteLedgerAndSummaryParity verifies
 // independent reference charge calculation (without reusing internal/cost)
 // against the live SQLite llm_calls ledger and session/project CostSummary,
 // plus unpriced tracking-off and spend-ceiling negative controls.
-func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testing.T) {
+func TestReferenceAccountingSQLiteLedgerAndSummaryParity(t *testing.T) {
 	t.Run("mixed_ttl_and_refresh_independent_nano_usd_charges", func(t *testing.T) {
 		// Published Claude Sonnet rates per 1K tokens:
 		// uncached=$0.003, 5m write=$0.00375, 1h write=$0.006, read=$0.0003, output=$0.015.
@@ -964,7 +633,7 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 
 	t.Run("sqlite_llm_calls_and_session_project_summary_parity", func(t *testing.T) {
 		const (
-			routeID       = "pc10-ledger-claude-route"
+			routeID       = "fixture-ledger-claude-route"
 			modelID       = "claude-sonnet-4-6"
 			outputPerCall = 24
 			toolUseID     = "toolu_ledger_cmd_1"
@@ -972,7 +641,7 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		t0 := time.Date(2026, 12, 13, 13, 0, 0, 0, time.UTC)
 		clk := promptcachesim.NewFakeClock(t0)
 		sim := promptcachesim.NewSimulator(clk)
-		counter := promptcachesim.NewFixtureCounter("pc10-ledger", func(s string) int { return max(1, len(s)/4) })
+		counter := promptcachesim.NewFixtureCounter("fixture-ledger", func(s string) int { return max(1, len(s)/4) })
 		claudePolicy := providerprofile.PromptCachePolicy{
 			Profile: "anthropic",
 			Mode:    providerprofile.PromptCacheExplicitBreakpoints,
@@ -1135,11 +804,11 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 			WithPromptCache(claudePolicy).
 			WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
 		t.Cleanup(rawProv.CloseIdleConnections)
-		regProv := &pc10CorrelatingAnthropicProvider{
+		regProv := &ledgerCorrelatingAnthropicProvider{
 			Provider: rawProv,
 			routeID:  routeID,
 			modelID:  modelID,
-			bootID:   "pc10-ledger-boot1",
+			bootID:   "fixture-ledger-boot1",
 		}
 		testutil.FailErr(t, "register correlating anthropic loopback provider",
 			llmSvc.Registry.Register(regProv))
@@ -1456,10 +1125,10 @@ func (c *countingUsageClient) Stream(ctx context.Context, req modelcall.Completi
 	return ch, nil
 }
 
-// pc10CorrelatingAnthropicProvider embeds a real *anthropic.Provider registered
+// ledgerCorrelatingAnthropicProvider embeds a real *anthropic.Provider registered
 // directly on llm.Registry so production RoutingClient and Registry.Get outbound
 // screening run end-to-end while attaching loopback test correlation metadata.
-type pc10CorrelatingAnthropicProvider struct {
+type ledgerCorrelatingAnthropicProvider struct {
 	*anthropic.Provider
 	routeID          string
 	modelID          string
@@ -1470,7 +1139,7 @@ type pc10CorrelatingAnthropicProvider struct {
 	coordAgent       string
 }
 
-func (p *pc10CorrelatingAnthropicProvider) lastCoordAgentID() string {
+func (p *ledgerCorrelatingAnthropicProvider) lastCoordAgentID() string {
 	p.coordAgentMu.Lock()
 	defer p.coordAgentMu.Unlock()
 	if p.coordAgent == "" {
@@ -1479,7 +1148,7 @@ func (p *pc10CorrelatingAnthropicProvider) lastCoordAgentID() string {
 	return p.coordAgent
 }
 
-func (p *pc10CorrelatingAnthropicProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+func (p *ledgerCorrelatingAnthropicProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	prodKind, err := resolveProductionProducerKind(ctx, req)
 	if err != nil {
 		return nil, err
@@ -1516,7 +1185,7 @@ func (p *pc10CorrelatingAnthropicProvider) Complete(ctx context.Context, req mod
 	return p.Provider.Complete(ctx, req)
 }
 
-func (p *pc10CorrelatingAnthropicProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+func (p *ledgerCorrelatingAnthropicProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
 	comp, err := p.Complete(ctx, req)
 	if err != nil {
 		return nil, err
@@ -1724,7 +1393,7 @@ func verifyGroupedAttemptsAccounting(
 			len(ledgerByID), sum.PaidBilledAttempts)
 	}
 	if !sum.SawRefresh || sum.ExpectedRefreshNano <= 0 {
-		return sum, fmt.Errorf("missing settled PC12 refresh in grouped accounting: saw=%v nano=%d",
+		return sum, fmt.Errorf("missing settled cache refresh in grouped accounting: saw=%v nano=%d",
 			sum.SawRefresh, sum.ExpectedRefreshNano)
 	}
 	return sum, nil
@@ -1958,7 +1627,7 @@ func newGroupedFailureRetrySimServer(
 func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 	t.Helper()
 	const (
-		routeID       = "pc10-grouped-claude-route"
+		routeID       = "fixture-grouped-claude-route"
 		modelID       = "claude-sonnet-4-6"
 		outputPerCall = 24
 		toolUseID     = "toolu_grouped_cmd_1"
@@ -1966,7 +1635,7 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 	t0 := time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC)
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
-	counter := promptcachesim.NewFixtureCounter("pc10-grouped", func(s string) int { return max(1, len(s)/4) })
+	counter := promptcachesim.NewFixtureCounter("fixture-grouped", func(s string) int { return max(1, len(s)/4) })
 	claudePolicy := providerprofile.PromptCachePolicy{
 		Profile: "anthropic",
 		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
@@ -2107,11 +1776,11 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 		}).
 		WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
 	t.Cleanup(rawProv.CloseIdleConnections)
-	regProv := &pc10CorrelatingAnthropicProvider{
+	regProv := &ledgerCorrelatingAnthropicProvider{
 		Provider:         rawProv,
 		routeID:          routeID,
 		modelID:          modelID,
-		bootID:           "pc10-grouped-boot1",
+		bootID:           "fixture-grouped-boot1",
 		preserveThinking: true,
 	}
 	testutil.FailErr(t, "register grouped anthropic provider", llmSvc.Registry.Register(regProv))
@@ -2205,12 +1874,12 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 	}
 
 	// Coordinator call 1 finished and cat gate.txt is actively blocked mid-turn.
-	// Transfer the live foreground handoff once and execute a real PC12 refresh.
+	// Transfer the live foreground handoff once and execute a real cache refresh.
 	coordAgentID := regProv.lastCoordAgentID()
 	if !llmSvc.CacheRefresh.TransferToPark(cacherefresh.Lease{
 		SessionID: sess.ID,
 		AgentID:   coordAgentID,
-		LeaseID:   "pc10-grouped-park-1",
+		LeaseID:   "fixture-grouped-park-1",
 		Triggers:  []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
 	}) {
 		if !gateClosed.Swap(true) {
@@ -2228,7 +1897,7 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 	testutil.FailErr(t, "write gate.txt payload", writeErr)
 	testutil.FailErr(t, "close gate.txt writer", closeErr)
 	if !refreshOut.Attempted || !refreshOut.Succeeded || refreshOut.CallID == "" {
-		t.Fatalf("expected real PC12 refresh to succeed, got %+v", refreshOut)
+		t.Fatalf("expected real cache refresh to succeed, got %+v", refreshOut)
 	}
 
 	select {

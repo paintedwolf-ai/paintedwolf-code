@@ -226,9 +226,13 @@ func captureBedrockHTTPWire(t *testing.T, id string, basePolicy providerprofile.
 	return gotBody
 }
 
+// parseCatalogAdapterRequest parses one adapter's wire under the host's tail
+// contract: the final position is volatile, so a marker over it is a
+// violation.
 func parseCatalogAdapterRequest(t *testing.T, kind, id string, basePolicy providerprofile.PromptCachePolicy, mc modelCase, req modelcall.CompletionRequest) (*sim.ParsedRequest, sim.ResolvedProfile, http.Header) {
 	t.Helper()
 	counter := fixedCounter(1000)
+	tail := sim.ParseOptions{HasVolatileTail: true}
 	entry := modelinfo.Entry{ID: mc.model, ContextLength: 128000, Capabilities: mc.caps}
 	switch kind {
 	case "anthropic":
@@ -236,13 +240,13 @@ func parseCatalogAdapterRequest(t *testing.T, kind, id string, basePolicy provid
 		raw, err := literaljson.Marshal(p.Prepare(req, false))
 		testutil.FailErr(t, "marshal anthropic", err)
 		prof := sim.ResolveProfile(basePolicy, sim.GrammarAnthropicMessages, mc.model)
-		parsed, err := sim.ParseAnthropicRequest(raw, prof, counter, sim.ParseOptions{})
+		parsed, err := sim.ParseAnthropicRequest(raw, prof, counter, tail)
 		testutil.FailErr(t, "parse anthropic", err)
 		return parsed, prof, nil
 	case "bedrock":
 		raw := captureBedrockHTTPWire(t, id, basePolicy, mc, req)
 		prof := sim.ResolveProfile(basePolicy, sim.GrammarBedrockConverse, mc.model)
-		parsed, err := sim.ParseBedrockConverseJSON(raw, prof, counter, sim.ParseOptions{})
+		parsed, err := sim.ParseBedrockConverseJSON(raw, prof, counter, tail)
 		testutil.FailErr(t, "parse bedrock HTTP wire", err)
 		return parsed, prof, nil
 	case "vertex-express":
@@ -250,7 +254,7 @@ func parseCatalogAdapterRequest(t *testing.T, kind, id string, basePolicy provid
 		raw, err := literaljson.Marshal(p.Prepare(req))
 		testutil.FailErr(t, "marshal vertex-express", err)
 		prof := sim.ResolveProfile(basePolicy, sim.GrammarVertexGenerateContent, mc.model)
-		parsed, err := sim.ParseVertexExpressRequest(raw, prof, counter, sim.ParseOptions{})
+		parsed, err := sim.ParseVertexExpressRequest(raw, prof, counter, tail)
 		testutil.FailErr(t, "parse vertex-express", err)
 		return parsed, prof, nil
 	case "ollama":
@@ -258,13 +262,13 @@ func parseCatalogAdapterRequest(t *testing.T, kind, id string, basePolicy provid
 		raw, err := p.RenderRequest(t.Context(), req)
 		testutil.FailErr(t, "render ollama", err)
 		prof := sim.ResolveProfile(basePolicy, sim.GrammarOllamaChat, mc.model)
-		parsed, err := sim.ParseOllamaRequest(raw, prof, counter, sim.ParseOptions{})
+		parsed, err := sim.ParseOllamaRequest(raw, prof, counter, tail)
 		testutil.FailErr(t, "parse ollama", err)
 		return parsed, prof, nil
 	default:
 		raw, hdr := captureOpenAICompatWire(t, kind, id, basePolicy, mc, req)
 		prof := sim.ResolveProfile(basePolicy, sim.GrammarOpenAIChat, mc.model)
-		parsed, err := sim.ParseOpenAIRequest(raw, hdr, prof, counter, sim.ParseOptions{})
+		parsed, err := sim.ParseOpenAIRequest(raw, hdr, prof, counter, tail)
 		testutil.FailErr(t, "parse openai-compat "+kind, err)
 		return parsed, prof, hdr
 	}

@@ -222,18 +222,3 @@ func ReconcileObservedAttempts(manifest AllowanceManifest, attempts []ObservedWi
 	}
 	return report
 }
-
-// CheckCandidateResolverCap verifies that a candidate production budget cap
-// never exceeds the independent YAML/residual allowance in manifest.
-func CheckCandidateResolverCap(manifest AllowanceManifest, kind modelcall.SessionProducerKind, candidateCap int) error {
-	for _, item := range manifest.SendInventory {
-		if item.Kind == kind {
-			if candidateCap > item.MaxInputTokensPerSend {
-				return fmt.Errorf("candidate resolver cap %d for %s exceeds independent manifest allowance %d (%s)",
-					candidateCap, kind, item.MaxInputTokensPerSend, item.BudgetSource)
-			}
-			return nil
-		}
-	}
-	return fmt.Errorf("producer %s not found in manifest %s/%s", kind, manifest.WorkloadID, manifest.WindowCellID)
-}

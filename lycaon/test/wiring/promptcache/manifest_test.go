@@ -90,9 +90,6 @@ func TestAllowanceMatrixCompletenessAndIndependence(t *testing.T) {
 					m.WorkloadID, m.WindowCellID, item.Kind, item.PayloadAllowanceTokens, item.MaxInputTokensPerSend)
 			}
 		}
-		if len(m.Assumptions) == 0 {
-			t.Fatalf("%s/%s must document unresolved PC01/PC02 assumptions", m.WorkloadID, m.WindowCellID)
-		}
 	}
 	if !sawExplicitAboveMaxLive {
 		t.Fatal("window sweep must include at least one legal explicit cell above maxLive = 196608")

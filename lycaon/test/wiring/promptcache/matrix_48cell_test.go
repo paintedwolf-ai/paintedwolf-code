@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
-	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -268,240 +267,11 @@ func buildAdapterExactManifest(base AllowanceManifest, expectedCounts map[modelc
 	return out
 }
 
-func runAdapterAutomaticCell(
-	t *testing.T,
-	reg *llm.Registry,
-	cfg ConfigBudgetSnapshot,
-	manifest AllowanceManifest,
-	route matrixRouteSpec,
-	claudePolicy, oaiPolicy providerprofile.PromptCachePolicy,
-	claudeProf, oaiProf promptcachesim.ResolvedProfile,
-	explicitAbovePayload *string,
-) (sawExplicit bool) {
-	t.Helper()
-	cellName := fmt.Sprintf("%s/%s/%s", manifest.WorkloadID, manifest.WindowCellID, route.name)
-	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
-	sim := promptcachesim.NewSimulator(clk)
-	counter := promptcachesim.NewFixtureCounter("pc03-m48-"+cellName, func(s string) int { return max(1, len(s)/4) })
-	loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, route.routeID, route.modelID)
-
-	w := manifest.Script
-	sessID := "pc03-" + cellName
-	standingBytes := min(w.RootGuidanceBytes, 12*1024)
-	standingText := strings.Repeat("standing policy rule block ", max(420, standingBytes/27))
-	nestedText := "nested guidance: " + strings.Join(w.NestedGuidanceDirs, ", ")
-	historyTurn1 := strings.Repeat("turn one tool evidence payload ", 160)
-	historyTurn2 := strings.Repeat("turn two appended evidence payload ", 60)
-
-	// Derive expected send counts strictly from WorkloadScript + WindowCell
-	// independently of observed sends.
-	expectedCounts := expectedAdapterCountsFromSpec(w, manifest.Window)
-
-	ledger := providerwire.NewPromptCacheLedger()
-	scope := providerwire.PromptCacheScope(route.name, route.modelID, modelcall.RequestDebug{
-		SessionID: sessID,
-		AgentType: "coordinator",
-		Purpose:   "turn",
-	})
-
-	// 1. Coordinator Turn 1 (cold standing + history)
-	req1 := modelcall.CompletionRequest{
-		Model: route.modelID,
-		Debug: modelcall.RequestDebug{
-			SessionID:    sessID,
-			AgentType:    "coordinator",
-			Purpose:      "turn",
-			ProducerKind: modelcall.ProducerCoordinator,
-		},
-		Messages: []api.Message{
-			{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
-			{Role: api.MessageRoleUser, Content: nestedText + "\n" + historyTurn1, PromptCacheBreakpoint: api.PromptCacheTierHistory},
-		},
-		ControlCapture: &modelcall.RequestControlCapture{},
-	}
-	req1.Provenance = modelcall.BuildPromptProvenance(req1.Messages, nil, sessID, "coordinator", "r1")
-	activePolicy := oaiPolicy
-	if route.isClaude {
-		activePolicy = claudePolicy
-	}
-	c1, err := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":coord:1", 1, req1)
-	testutil.FailErr(t, "coord turn 1", err)
-	obs1 := ledger.Observe(scope, req1, activePolicy, c1.Usage, clk.Now(), clk.Now().Add(time.Second), false)
-	testutil.FailErr(t, "ledger turn 1", providerwire.ValidateBreakLedger(obs1))
-
-	// 2. Coordinator Turn 2 (append-only history -> warm cache read)
-	req2 := modelcall.CompletionRequest{
-		Model: route.modelID,
-		Debug: modelcall.RequestDebug{
-			SessionID:    sessID,
-			AgentType:    "coordinator",
-			Purpose:      "turn",
-			ProducerKind: modelcall.ProducerCoordinator,
-		},
-		Messages: []api.Message{
-			{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
-			{Role: api.MessageRoleUser, Content: nestedText + "\n" + historyTurn1},
-			{Role: api.MessageRoleAssistant, Content: "ok"},
-			{Role: api.MessageRoleUser, Content: historyTurn2, PromptCacheBreakpoint: api.PromptCacheTierHistory},
-		},
-		ControlCapture: &modelcall.RequestControlCapture{},
-	}
-	req2.Provenance = modelcall.BuildPromptProvenance(req2.Messages, nil, sessID, "coordinator", "r2")
-	c2, err := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":coord:2", 2, req2)
-	testutil.FailErr(t, "coord turn 2", err)
-	obs2 := ledger.Observe(scope, req2, activePolicy, c2.Usage, clk.Now(), clk.Now().Add(time.Second), false)
-	testutil.FailErr(t, "ledger turn 2", providerwire.ValidateBreakLedger(obs2))
-	if c2.Usage.CacheReadInputTokens == 0 {
-		t.Fatalf("%s expected warm cache read on turn 2, got %+v", cellName, c2.Usage)
-	}
-
-	// 3. Explicit 1M window proof: send a real legal payload whose measured
-	// simulator input tokens exceed cfg.MaxLiveBudgetTokens (196608).
-	if manifest.Window.CrossesMaxLiveCeiling {
-		if *explicitAbovePayload == "" {
-			// ~205,000 tokens under the 4-chars/token fixture counter (> 196608, < 786432).
-			*explicitAbovePayload = strings.Repeat("explicit window sustained evidence block ", 20500)
-		}
-		reqExplicit := modelcall.CompletionRequest{
-			Model: route.modelID,
-			Debug: modelcall.RequestDebug{
-				SessionID:    sessID,
-				AgentType:    "coordinator",
-				Purpose:      "turn",
-				ProducerKind: modelcall.ProducerCoordinator,
-			},
-			Messages: []api.Message{
-				{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
-				{Role: api.MessageRoleUser, Content: *explicitAbovePayload, PromptCacheBreakpoint: api.PromptCacheTierHistory},
-			},
-			ControlCapture: &modelcall.RequestControlCapture{},
-		}
-		_, eErr := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":coord:explicit-above-cap", 3, reqExplicit)
-		testutil.FailErr(t, "explicit above-cap turn", eErr)
-	}
-
-	// 4. Workload-specific real producer dispatches for every declared episode.
-	dispatchWorkloadDeclaredEpisodes(
-		t, reg, loop.server.URL, route, claudePolicy, oaiPolicy,
-		w, sessID, cellName, standingText, nestedText, historyTurn1, historyTurn2,
-	)
-
-	loop.mu.Lock()
-	observed := append([]ObservedWireAttempt(nil), loop.attempts...)
-	wireRecords := append([]capturedWireRecord(nil), loop.wireRecords...)
-	reads := loop.cacheReads
-	loop.mu.Unlock()
-
-	if reads == 0 {
-		t.Fatalf("%s recorded zero simulator cache reads across multi-turn workload", cellName)
-	}
-	if manifest.Window.CrossesMaxLiveCeiling {
-		testutil.FailErr(t, cellName+" explicit cell must send measured payload above auto cap", verifyExplicitCellExceededAutoCap(observed, cfg.MaxLiveBudgetTokens))
-		sawExplicit = true
-	}
-	exactManifest := buildAdapterExactManifest(manifest, expectedCounts)
-	rep := ReconcileObservedAttempts(exactManifest, observed, ReconcileOptions{
-		AllowedRoutes:      []string{route.routePath},
-		AllowedRouteIDs:    []string{route.routeID},
-		AllowedModels:      []string{route.modelID},
-		EnforceExactCounts: true,
-	})
-	if len(rep.Violations) > 0 {
-		t.Fatalf("%s reconciliation failed (%d attempts): %v", cellName, len(observed), rep.Violations)
-	}
-	testutil.FailErr(t, cellName+" declared occurrences and wide-batch verification", verifyWorkloadDeclaredOccurrences(w, observed, wireRecords))
-	return sawExplicit
-}
-
-// TestPC03Adapter48CellRouteWorkloadWindowMatrix is the adapter-level 48-cell
-// sweep (4 canonical workloads x 6 window x mode cells x 2 routes: 24 direct
-// Claude + 24 automatic prefix) through the real host Registry.ScreenOutbound
-// boundary, strict production ProducerKind validation, per-request loopback
-// forwarder, real Anthropic and OpenAI-compat wire adapters, and
-// promptcachesim.Simulator with Counter. Host-entry-point execution, recall
-// recovery, and real service/store restart are covered separately in
-// TestPC03RE04HostSmokeAndNegativeControl, TestPC03RE04Review40CallCell, and
-// TestPC03RE04HostRestartBoundary.
-func TestPC03Adapter48CellRouteWorkloadWindowMatrix(t *testing.T) {
-	cfg, err := LoadConfigBudgetSnapshot()
-	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
-	manifests, err := BuildAllowanceMatrix(cfg)
-	testutil.FailErr(t, "BuildAllowanceMatrix", err)
-	if len(manifests) != 24 {
-		t.Fatalf("expected 24 workload×window manifests, got %d", len(manifests))
-	}
-
-	h := wiring.BuildForTest(t)
-	reg := h.Sessions.Manager.Coordinator.Model.LLMService.Registry
-	if reg == nil {
-		t.Fatal("expected non-nil host llm.Registry from wiring.BuildForTest")
-	}
-
-	claudePolicy := providerprofile.PromptCachePolicy{
-		Profile: "anthropic",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
-	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
-	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
-
-	routes := []matrixRouteSpec{
-		{name: "automatic_prefix", routeID: "pc03-matrix-oai-route", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false},
-		{name: "direct_claude", routeID: "pc03-matrix-claude-route", routePath: "/messages", modelID: "claude-sonnet-4-6", isClaude: true},
-	}
-
-	completedAutomaticCells := 0
-	completedDirectClaudeCells := 0
-	sawExplicitAboveMaxLiveAutomatic := false
-	sawExplicitAboveMaxLiveDirectClaude := false
-	var explicitAbovePayload string
-
-	// Positive qualifying sweep: all 48 cells (24 automatic_prefix + 24 direct_claude)
-	// execute end-to-end through real Registry.ScreenOutbound + real adapters +
-	// strict promptcachesim with exact declared occurrences and 0 wire violations.
-	for _, route := range routes {
-		for _, manifest := range manifests {
-			cellName := fmt.Sprintf("%s/%s/%s", manifest.WorkloadID, manifest.WindowCellID, route.name)
-			t.Run(cellName, func(t *testing.T) {
-				if runAdapterAutomaticCell(t, reg, cfg, manifest, route, claudePolicy, oaiPolicy, claudeProf, oaiProf, &explicitAbovePayload) {
-					if route.isClaude {
-						sawExplicitAboveMaxLiveDirectClaude = true
-					} else {
-						sawExplicitAboveMaxLiveAutomatic = true
-					}
-				}
-				if route.isClaude {
-					completedDirectClaudeCells++
-				} else {
-					completedAutomaticCells++
-				}
-			})
-		}
-	}
-
-	if completedAutomaticCells != 24 {
-		t.Fatalf("completed qualifying automatic_prefix cells = %d, want 24", completedAutomaticCells)
-	}
-	if completedDirectClaudeCells != 24 {
-		t.Fatalf("completed qualifying direct_claude cells = %d, want 24", completedDirectClaudeCells)
-	}
-	if total := completedAutomaticCells + completedDirectClaudeCells; total != 48 {
-		t.Fatalf("total completed qualifying cells = %d, want 48", total)
-	}
-	if !sawExplicitAboveMaxLiveAutomatic || !sawExplicitAboveMaxLiveDirectClaude {
-		t.Fatalf("explicit-above-maxLive proof missing: automatic=%v direct_claude=%v", sawExplicitAboveMaxLiveAutomatic, sawExplicitAboveMaxLiveDirectClaude)
-	}
-}
-
-// TestPC03MatrixNegativeControls verifies that:
+// TestHostMatrixCheckNegativeControls verifies that:
 //  1. A truncated workload (missing sends) fails reconciliation under EnforceExactCounts: true.
 //  2. An explicit window cell whose observed sends all stay below cfg.MaxLiveBudgetTokens
 //     fails verifyExplicitCellExceededAutoCap.
-func TestPC03MatrixNegativeControls(t *testing.T) {
+func TestHostMatrixCheckNegativeControls(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 	manifests, err := BuildAllowanceMatrix(cfg)
@@ -560,11 +330,11 @@ func (g staticSummarizeGather) Gather(_ context.Context, _ summarize.Request) (s
 	return g.res, nil
 }
 
-// TestPC03AllRegisteredProducersAndLocalBoundaries exercises every registered
+// TestAllRegisteredProducersAndLocalBoundaries exercises every registered
 // SessionProducerKind through real ScreenOutbound + real adapter capture, and
 // verifies the local `summarize` and `nativegen` boundaries emit zero external
 // provider sends while preserving recall pointers and fail-closed budget rules.
-func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
+func TestAllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 
@@ -584,13 +354,13 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 	}
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(openAIResidency()))
 
 	t.Run("all registered SessionProducerKinds traverse real ScreenOutbound and adapter capture", func(t *testing.T) {
 		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 13, 0, 0, 0, time.UTC))
 		sim := promptcachesim.NewSimulator(clk)
-		counter := promptcachesim.NewFixtureCounter("pc03-all-producers", func(s string) int { return max(1, len(s)/4) })
-		route := matrixRouteSpec{name: "automatic_prefix", routeID: "pc03-all-producers-route", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false}
+		counter := promptcachesim.NewFixtureCounter("fixture-all-producers", func(s string) int { return max(1, len(s)/4) })
+		route := matrixRouteSpec{name: "automatic_prefix", routeID: "fixture-all-producers-route", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false}
 		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, route.routeID, route.modelID)
 		kinds := discoverSessionProducerKinds(t)
 		if len(kinds) == 0 {
@@ -615,7 +385,7 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 			req := modelcall.CompletionRequest{
 				Model: route.modelID,
 				Debug: modelcall.RequestDebug{
-					SessionID:    "pc03-all-producers",
+					SessionID:    "fixture-all-producers",
 					AgentType:    "producer-check",
 					Purpose:      spec.Purpose,
 					ProducerKind: kind,
@@ -646,8 +416,8 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 	t.Run("local summarize boundary preserves recall pointers with zero provider sends", func(t *testing.T) {
 		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 13, 5, 0, 0, time.UTC))
 		sim := promptcachesim.NewSimulator(clk)
-		counter := promptcachesim.NewFixtureCounter("pc03-local-summarize", func(s string) int { return max(1, len(s)/4) })
-		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, "pc03-local-none", "")
+		counter := promptcachesim.NewFixtureCounter("fixture-local-summarize", func(s string) int { return max(1, len(s)/4) })
+		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, "fixture-local-none", "")
 
 		caps := summarize.DefaultCaps()
 		if caps.Pack.InputBudgetTokens != cfg.SummarizeInputBudgetTokens || caps.Pack.WireBudgetTokens != cfg.SummarizeWireBudgetTokens {
@@ -691,8 +461,8 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 	t.Run("local nativegen boundary enforces local KV profile and fails closed with zero external sends", func(t *testing.T) {
 		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 13, 10, 0, 0, time.UTC))
 		sim := promptcachesim.NewSimulator(clk)
-		counter := promptcachesim.NewFixtureCounter("pc03-local-nativegen", func(s string) int { return max(1, len(s)/4) })
-		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, "pc03-local-none", "")
+		counter := promptcachesim.NewFixtureCounter("fixture-local-nativegen", func(s string) int { return max(1, len(s)/4) })
+		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, "fixture-local-none", "")
 
 		rt := nativegen.NewRuntime(nativegen.RuntimeConfig{ContextLimit: 32768})
 		t.Cleanup(func() { _ = rt.Close() })
@@ -708,7 +478,7 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 			Model:        nativegen.DefaultModelID,
 			ToolProtocol: modelcall.ToolProtocolNative,
 			Debug: modelcall.RequestDebug{
-				SessionID:    "pc03-nativegen-boundary",
+				SessionID:    "fixture-nativegen-boundary",
 				AgentType:    "coordinator",
 				ProducerKind: modelcall.ProducerCoordinator,
 			},

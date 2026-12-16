@@ -314,7 +314,7 @@ func TestCrossSessionAndParallelWorkerStandingEqualityAcrossAdapters(t *testing.
 	// Verify different provider cache namespaces yield no assumed cross-namespace hit.
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
-	counter := promptcachesim.NewFixtureCounter("pc04-char4", func(s string) int { return max(1, len(s)/4) })
+	counter := promptcachesim.NewFixtureCounter("fixture-char4", func(s string) int { return max(1, len(s)/4) })
 	prof := promptcachesim.ResolveProfile(providerprofile.PromptCachePolicy{
 		Mode: providerprofile.PromptCacheExplicitBreakpoints,
 		Lifetime: providerprofile.PromptCacheLifetime{

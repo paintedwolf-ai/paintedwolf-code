@@ -360,6 +360,12 @@ tasks:
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:wiring -- {{.CLI_ARGS}}
 
+  test:prompt-cache:qualify:
+    desc: 'Judge candidate prompt-cache wire captures against base captures (-- -base DIR -candidate DIR [-negative DIR] [-out FILE])'
+    dir: '{{.GO_DIR}}'
+    cmds:
+      - go run ./test/wiring/promptcache/qualify/cmd/promptcache-qualify {{.CLI_ARGS}}
+
   test:integration:
     desc: Assembled Go component tests and randomized SQLite lifecycle properties
     cmds:
