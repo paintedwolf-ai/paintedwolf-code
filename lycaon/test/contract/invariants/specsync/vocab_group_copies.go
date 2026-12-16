@@ -56,6 +56,13 @@ func subjectPath(info *types.Info, expr ast.Expr) []types.Object {
 	var path []types.Object
 	for {
 		switch node := ast.Unparen(expr).(type) {
+		case *ast.CallExpr:
+			if len(node.Args) != 1 || !info.Types[node.Fun].IsType() {
+				return nil
+			}
+			expr = node.Args[0]
+		case *ast.StarExpr:
+			expr = node.X
 		case *ast.SelectorExpr:
 			path = append(path, info.ObjectOf(node.Sel))
 			expr = node.X

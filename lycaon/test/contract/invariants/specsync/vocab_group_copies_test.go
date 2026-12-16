@@ -18,8 +18,13 @@ type Row struct{ State Alias }
 const (A State = "a"; B State = "b"; C State = "c")
 var one, two Row
 var other Other
+var ptr *State
+func read() State { return A }
 var (
 	direct = one.State == A || B == one.State
+	cast = State(other) == B || State(other) == A
+	indirect = *ptr == A || *ptr == B
+	calls = read() == A || read() == B
 	inverse = one.State != B && one.State != A
 	partial = one.State == A || one.State == C
 	extended = (one.State == A || one.State == B) || one.State == C
@@ -56,7 +61,8 @@ var (
 		groups.checkNode(info, n, parents, report)
 		return true
 	})
-	if !maps.Equal(got, map[string]int{"direct": 1, "inverse": 1, "flags": 1, "set": 1}) {
+	want := map[string]int{"direct": 1, "inverse": 1, "flags": 1, "set": 1, "cast": 1, "indirect": 1}
+	if !maps.Equal(got, want) {
 		t.Errorf("group copies: %v", got)
 	}
 }
