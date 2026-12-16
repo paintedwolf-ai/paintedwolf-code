@@ -143,7 +143,33 @@ func (s *parserScratch) releaseDFARelexSnapshot(retained bool) {
 	s.relexSnapshotInUse = false
 }
 
+// acquireParseScratch returns pooled scratch unless the parser is set to start
+// each parse from empty scratch, which keeps its runtime counters independent
+// of capacity that other parses left in the pool.
+func (p *Parser) acquireParseScratch() *parserScratch {
+	if p.unpooledParseScratch {
+		return &parserScratch{}
+	}
+	return acquireParserScratch()
+}
+
+func (p *Parser) releaseParseScratch(s *parserScratch, skipGSSClear bool) {
+	if p.unpooledParseScratch {
+		resetParserScratch(s, skipGSSClear)
+		return
+	}
+	releaseParserScratch(s, skipGSSClear)
+}
+
 func releaseParserScratch(s *parserScratch, skipGSSClear bool) {
+	if s == nil {
+		return
+	}
+	resetParserScratch(s, skipGSSClear)
+	parserScratchPool.Put(s)
+}
+
+func resetParserScratch(s *parserScratch, skipGSSClear bool) {
 	if s == nil {
 		return
 	}
@@ -234,5 +260,4 @@ func releaseParserScratch(s *parserScratch, skipGSSClear bool) {
 	s.gss.reset()
 	s.audit.reset()
 	s.clearBudget()
-	parserScratchPool.Put(s)
 }
