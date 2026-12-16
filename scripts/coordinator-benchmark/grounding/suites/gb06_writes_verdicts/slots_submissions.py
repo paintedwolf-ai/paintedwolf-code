@@ -14,6 +14,7 @@ from grounding.friction_probe import (
 from grounding.sidecar_driver import IsolatedSidecarProcess, complete_leg_calls
 from .execution_plan import (
     GB06RunUnit,
+    VerdictEvidence,
     WORDING_PREFIX,
 )
 from .sidecar_support import (
@@ -254,10 +255,12 @@ def _run_verdict_slot(
     unit: GB06RunUnit,
     trace_log: pathlib.Path | None,
 ) -> dict[str, Any]:
-    """Run W02-01..W02-08 against a real `review_loop` phase (`decision_adjudicate`) except W02-03."""
+    """Observe verdict settlement in the declared workflow context."""
     selector = unit.spec.selector
     prefix = WORDING_PREFIX[unit.wording]
-    use_review_workflow = selector != "W02-03-verdict-refused-wrong-phase"
+    plan = unit.exec_spec.verdict
+    if plan is None:
+        raise ValueError(f"Missing verdict plan for {selector}")
 
     sid = client.create_session(project_id, posture="build")["id"]
     client.wait_session_ready(sid)
@@ -265,7 +268,7 @@ def _run_verdict_slot(
 
     workflow_run_id = ""
     submission_id = ""
-    if use_review_workflow:
+    if plan.review_workflow:
         admitted = client.request(
             f"/v1/sessions/{sid}/workflow-runs",
             workflow_request(
@@ -278,9 +281,9 @@ def _run_verdict_slot(
         p = client.send_prompt(sid, f"{prefix} Exercise submit_verdict for {selector}.")
         submission_id = str(p.get("submission_id") or p.get("id") or "")
 
-    if use_review_workflow and selector != "W02-05-verdict-refused-missing-findings":
+    if plan.review_workflow and plan.evidence is not VerdictEvidence.MISSING:
         _, cmd_cid = _answer_tool(client, sid, "command", {"command": "cat -n core.go"})
-        if selector == "W02-06-verdict-refused-stale-revision":
+        if plan.evidence is VerdictEvidence.STALE:
             _wait_tool_result(sidecar.store_db_path, sid, "command", cmd_cid, timeout=30.0)
             (workspace / "core.go").write_text(
                 "package core\n\nfunc Check() bool { return false }\n",
@@ -292,17 +295,17 @@ def _run_verdict_slot(
         "cited_evidence": [{"handle": "read#1", "path": "core.go", "line": 3}],
     }
 
-    if selector == "W02-04-verdict-refused-unobserved-citation":
+    if plan.evidence is VerdictEvidence.UNOBSERVED:
         verdict_args: dict[str, Any] = {
             "verdict": {"verdict": "APPROVED", "summary": f"{prefix} Approved."},
             "cited_evidence": [{"handle": "read#99"}],
         }
-    elif selector == "W02-05-verdict-refused-missing-findings":
+    elif plan.evidence is VerdictEvidence.MISSING:
         verdict_args = {
             "verdict": {"verdict": "APPROVED", "summary": f"{prefix} Missing citations."},
             "cited_evidence": [],
         }
-    elif selector == "W02-06-verdict-refused-stale-revision":
+    elif plan.evidence is VerdictEvidence.STALE:
         verdict_args = {
             "verdict": {"verdict": "APPROVED", "summary": f"{prefix} Stale revision check."},
             "cited_evidence": [
@@ -314,12 +317,12 @@ def _run_verdict_slot(
                 }
             ],
         }
-    elif selector == "W02-08-verdict-refused-ungrounded-summary":
+    elif plan.evidence is VerdictEvidence.UNGROUNDED_SUMMARY:
         verdict_args = {
             "verdict": {"verdict": "APPROVED", "summary": f"{prefix} Ungrounded claim [read#77:9]."},
             "cited_evidence": [{"handle": "read#77", "path": "missing.go", "line": 9}],
         }
-    elif selector == "W02-02-verdict-changes-requested-with-finding":
+    elif plan.changes_requested:
         verdict_args = {
             "verdict": {"verdict": "CHANGES_REQUESTED", "summary": f"{prefix} Changes requested."},
             "cited_evidence": [{"handle": "read#1", "path": "core.go", "line": 3}],
@@ -330,10 +333,8 @@ def _run_verdict_slot(
     _, verdict_id = _answer_tool(client, sid, "submit_verdict", verdict_args)
     verdict_ids = [verdict_id]
 
-    if selector == "W02-07-verdict-refused-duplicate-submission":
-        # After terminal APPROVED auto-advances to `done`, drain the workflow
-        # closeout turn so the session returns to a normal prompt turn, then
-        # attempt a duplicate submit_verdict from the terminal/post-review state.
+    if plan.duplicate:
+        # Submit again only after the original workflow closes.
         if workflow_run_id:
             _drain_workflow_closeout(
                 client,
@@ -355,11 +356,11 @@ def _run_verdict_slot(
         close_req = client.wait_pending(sid, timeout=60.0)
         client.respond(close_req["id"], content=f"{prefix} Duplicate verdict check finished [read#1:3].")
         client.wait_settled(sid, submission_id=submission_id, timeout=60.0)
-    elif use_review_workflow and selector != "W02-01-verdict-approved-with-evidence":
+    elif plan.review_workflow and (unit.exec_spec.expect_refusal or plan.changes_requested):
         # Complete the review_loop cleanly on the next turn so the workflow settles without repair stalls.
         try:
             repair_req = client.wait_pending(sid, timeout=30.0)
-            if selector == "W02-05-verdict-refused-missing-findings" and "command" in (repair_req.get("tools") or []):
+            if plan.evidence is VerdictEvidence.MISSING and "command" in (repair_req.get("tools") or []):
                 client.respond(
                     repair_req["id"],
                     tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n core.go"})],
@@ -377,10 +378,10 @@ def _run_verdict_slot(
 
     close_content = (
         f"{prefix} Verdict check finished."
-        if selector == "W02-03-verdict-refused-wrong-phase"
+        if not plan.review_workflow
         else f"{prefix} Verdict check finished [read#1:3]."
     )
-    if use_review_workflow and workflow_run_id:
+    if plan.review_workflow and workflow_run_id:
         _drain_workflow_closeout(
             client,
             session_id=sid,
@@ -401,22 +402,17 @@ def _run_verdict_slot(
     divergences: list[str] = []
     if not after.is_complete():
         divergences.append(f"d10_incomplete:{after.unknown_counters()}")
-    if unit.exec_spec.expect_refusal:
-        if not tool_results:
-            divergences.append("submit_verdict_never_executed")
-        elif len(tool_results) != len(verdict_ids):
-            divergences.append(f"duplicate_submit_verdict_missing_second_call:count={len(tool_results)}")
-        elif len(verdict_ids) == 2 and tool_results[0]["outcome"] != "completed":
-            divergences.append("initial_verdict_not_accepted")
-        elif tool_results[-1]["outcome"] != "rejected":
-            divergences.append("submit_verdict_unexpectedly_accepted")
+    if not tool_results:
+        divergences.append("submit_verdict_settlement_unconfirmed")
+    elif plan.duplicate and tool_results[0]["outcome"] != "completed":
+        divergences.append("initial_verdict_not_accepted")
+    elif unit.exec_spec.expect_refusal:
+        if tool_results[-1]["outcome"] != "rejected":
+            divergences.append("submit_verdict_refusal_unconfirmed")
         elif unit.exec_spec.expected_codes and not any(c in observed_codes for c in unit.exec_spec.expected_codes):
             divergences.append(f"unexpected_verdict_code:expected={list(unit.exec_spec.expected_codes)},observed={observed_codes}")
-    else:
-        if not tool_results:
-            divergences.append("submit_verdict_never_executed")
-        elif tool_results[0]["outcome"] != "completed":
-            divergences.append(f"unexpected_verdict_outcome:observed={observed_codes}")
+    elif tool_results[0]["outcome"] != "completed":
+        divergences.append(f"unexpected_verdict_outcome:observed={observed_codes}")
 
     return {
         "session_id": sid,
