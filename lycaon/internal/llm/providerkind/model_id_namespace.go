@@ -1,15 +1,66 @@
 package providerkind
 
-import "strings"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
-var bedrockGeoPrefixes = []string{
-	"us-gov.", "apac.", "global.", "us.", "eu.", "ap.", "jp.", "au.", "ca.", "sa.", "me.", "af.",
+type profileSegment uint8
+
+const (
+	profileRegion profileSegment = iota + 1
+	profileVendor
+)
+
+type profileForms map[string]profileSegment
+
+func (c *Catalog) registerProfile(k Kind) error {
+	if k.ModelIDNamespace != ModelIDNamespaceBedrockProfile {
+		if len(k.ProfileResolutionPrefixes)+len(k.ProfileVendorPrefixes) != 0 {
+			return fmt.Errorf("profile prefixes require the bedrock_profile namespace")
+		}
+		return nil
+	}
+	if c.profile != nil {
+		return fmt.Errorf("multiple declarations for the bedrock_profile namespace")
+	}
+	if len(k.ProfileVendorPrefixes) == 0 || len(k.RateIDPrefixes) == 0 {
+		return fmt.Errorf("bedrock_profile requires vendor and rate prefixes")
+	}
+	forms := profileForms{}
+	for _, source := range []struct {
+		segment  profileSegment
+		prefixes []string
+	}{
+		{profileRegion, slices.Concat(k.RateIDPrefixes, k.ProfileResolutionPrefixes)},
+		{profileVendor, k.ProfileVendorPrefixes},
+	} {
+		for _, prefix := range source.prefixes {
+			key, ok := strings.CutSuffix(prefix, ".")
+			if !ok || key == "" || strings.ContainsAny(key, "./ \t\r\n") || strings.ToLower(key) != key {
+				return fmt.Errorf("invalid profile prefix %q", prefix)
+			}
+			if _, exists := forms[key]; exists {
+				return fmt.Errorf("duplicate profile prefix %q", prefix)
+			}
+			forms[key] = source.segment
+		}
+	}
+	c.profile = forms
+	return nil
 }
 
-var bedrockVendorPrefixes = []string{
-	"anthropic.", "amazon.", "meta.", "mistral.", "deepseek.", "openai.", "qwen.",
-	"cohere.", "ai21.", "stability.", "writer.", "luma.", "twelvelabs.", "google.",
-	"moonshot.", "zai.", "minimax.", "nvidia.",
+func (forms profileForms) strip(id string) []string {
+	var out []string
+	for _, segment := range []profileSegment{profileRegion, profileVendor} {
+		key, model, ok := strings.Cut(id, ".")
+		if ok && model != "" && forms[key] == segment {
+			out = append(out, model)
+			id = model
+		}
+	}
+	return out
 }
 
 // StripModelID returns the normalized model ID forms produced by stripping ns
@@ -55,22 +106,11 @@ func (ns ModelIDNamespace) StripModelID(modelID string) []string {
 		}
 		return []string{model}
 	case ModelIDNamespaceBedrockProfile:
-		var out []string
-		cur := id
-		for _, geo := range bedrockGeoPrefixes {
-			if after, ok := strings.CutPrefix(cur, geo); ok && after != "" {
-				out = append(out, after)
-				cur = after
-				break
-			}
+		catalog, err := Load()
+		if err != nil {
+			return nil
 		}
-		for _, vendor := range bedrockVendorPrefixes {
-			if after, ok := strings.CutPrefix(cur, vendor); ok && after != "" {
-				out = append(out, after)
-				break
-			}
-		}
-		return out
+		return catalog.profile.strip(id)
 	default:
 		return nil
 	}

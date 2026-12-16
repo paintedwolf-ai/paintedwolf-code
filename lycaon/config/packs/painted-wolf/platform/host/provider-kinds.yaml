@@ -128,8 +128,14 @@ kinds:
     model_id_namespace: bedrock_profile
     feed_key: amazon-bedrock
     pricing_dialects: [bedrock]
-    # Cross-region inference profiles prefix a geographic token.
+    # Rates retain the publisher and omit only the priced geographic prefixes.
     rate_id_prefixes: [us-gov., us., eu., apac., jp., au., ca., sa., global.]
+    # Model rules also recognize profiles without geographic rate aliases.
+    profile_resolution_prefixes: [ap., me., af.]
+    profile_vendor_prefixes:
+      [anthropic., amazon., meta., mistral., deepseek., openai., qwen.,
+       cohere., ai21., stability., writer., luma., twelvelabs., google.,
+       moonshot., zai., minimax., nvidia.]
 
   vertex:
     protocol: openai_compatible

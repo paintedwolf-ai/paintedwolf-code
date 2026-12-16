@@ -187,3 +187,45 @@ func TestFeedIDRemovesOnlyTheFirstDeclaredPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileCatalogOwnsSegmentGrammar(t *testing.T) {
+	var owners int
+	for name, k := range shippedRecords(t) {
+		if k.ModelIDNamespace != ModelIDNamespaceBedrockProfile {
+			continue
+		}
+		owners++
+		for label, mutate := range map[string]func(*Kind){
+			"missing vendor": func(k *Kind) { k.ProfileVendorPrefixes = nil },
+			"missing rates":  func(k *Kind) { k.RateIDPrefixes = nil },
+			"undeclared":     func(k *Kind) { k.ModelIDNamespace = ModelIDNamespaceNone },
+			"overlap":        func(k *Kind) { k.ProfileResolutionPrefixes = k.RateIDPrefixes },
+			"ambiguous":      func(k *Kind) { k.ProfileVendorPrefixes = k.RateIDPrefixes },
+			"multiple dots":  func(k *Kind) { k.ProfileVendorPrefixes = []string{"parent.child."} },
+			"empty segment":  func(k *Kind) { k.ProfileVendorPrefixes = []string{"."} },
+			"missing dot":    func(k *Kind) { k.ProfileVendorPrefixes = []string{"publisher"} },
+		} {
+			broken := k
+			mutate(&broken)
+			if _, err := Parse(map[string]Kind{name: broken}); err == nil {
+				t.Errorf("%s: accepted invalid profile %s", name, label)
+			}
+		}
+		k.ProfileVendorPrefixes = []string{"publisher."}
+		k.ProfileResolutionPrefixes = []string{"region."}
+		k.FeedKey, k.PricingDialects, k.ModelListing = "", nil, ListingFeedFirst
+		c, err := Parse(map[string]Kind{name: k})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.profile.strip("region.publisher.family.1"); !slices.Equal(got, []string{"publisher.family.1", "family.1"}) {
+			t.Errorf("custom profile forms %v", got)
+		}
+		if _, err := Parse(map[string]Kind{name: k, name + "-other": k}); err == nil {
+			t.Error("ambiguous namespace owner accepted")
+		}
+	}
+	if owners == 0 {
+		t.Fatal("missing inference profile namespace")
+	}
+}

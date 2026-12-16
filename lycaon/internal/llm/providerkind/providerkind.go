@@ -107,6 +107,8 @@ type Kind struct {
 	PricingDialects             []string                `yaml:"pricing_dialects"`
 	RateKind                    string                  `yaml:"rate_kind"`
 	RateIDPrefixes              []string                `yaml:"rate_id_prefixes"`
+	ProfileResolutionPrefixes   []string                `yaml:"profile_resolution_prefixes"`
+	ProfileVendorPrefixes       []string                `yaml:"profile_vendor_prefixes"`
 	RateIDPublisherSegment      bool                    `yaml:"rate_id_publisher_segment"`
 }
 
@@ -144,8 +146,9 @@ func (k Kind) ChatBase(configured string) string {
 
 // Catalog is the loaded kind set.
 type Catalog struct {
-	kinds map[string]Kind
-	names []string
+	kinds   map[string]Kind
+	names   []string
+	profile profileForms
 }
 
 type document struct {
@@ -194,6 +197,9 @@ func Parse(records map[string]Kind) (*Catalog, error) {
 	for name, k := range records {
 		k.Name = name
 		if err := k.normalize(); err != nil {
+			return nil, fmt.Errorf("provider kind %q: %w", name, err)
+		}
+		if err := c.registerProfile(k); err != nil {
 			return nil, fmt.Errorf("provider kind %q: %w", name, err)
 		}
 		c.kinds[name] = k
