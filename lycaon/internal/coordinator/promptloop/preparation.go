@@ -15,6 +15,7 @@ import (
 
 // TurnTools is the tool projection of one model request.
 type TurnTools struct {
+	selection modelcall.ToolSelection
 	ProfileID string
 	// SurfaceID is empty outside coordinator profiles.
 	SurfaceID string

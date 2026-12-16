@@ -108,40 +108,29 @@ func TestBreakLedgerToolsChangeDoesNotMaskIllegalHistoryEdit(t *testing.T) {
 	scope := observability.PromptCacheScope{SessionID: "s2", AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
 	t0 := time.Unix(2000, 0)
 
-	req1 := modelcall.CompletionRequest{
-		Model: "claude-sonnet",
-		Tools: []tools.ToolMeta{{Name: "read", Description: "v1"}},
-		Messages: []api.Message{
-			{ID: "sys", Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
-			{ID: "m1", Ord: 1, Role: api.MessageRoleUser, Content: "orig", PromptCacheBreakpoint: api.PromptCacheTierHistory},
-		},
-		Provenance: &modelcall.PromptProvenance{
-			DispatchSeq: 1,
-			Sources: []modelcall.PromptSourceEntry{
-				{SourceID: "tool:read", Tier: modelcall.PromptSourceTierTools, ContentDigest: digestOf("read-v1"), ByteLen: 200, MessageIndex: -1},
-				{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding, ContentDigest: digestOf("standing"), ByteLen: 300, MessageIndex: 0},
-				{SourceID: "history:m1", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 1, ContentDigest: digestOf("orig"), ByteLen: 500, MessageIndex: 1},
+	request := func(provider, description, history string, seq uint64) modelcall.CompletionRequest {
+		meta := tools.ToolMeta{Name: "read", Source: tools.ToolSourceMCP, SourceID: provider, Description: description}
+		req := modelcall.CompletionRequest{
+			Model: "claude-sonnet",
+			Tools: []tools.ToolMeta{meta},
+			Messages: []api.Message{
+				{ID: "sys", Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+				{ID: "m1", Ord: 1, Role: api.MessageRoleUser, Content: history, PromptCacheBreakpoint: api.PromptCacheTierHistory},
 			},
-		},
+		}
+		req.Provenance = modelcall.BuildPromptProvenance(req.Messages, req.Tools, scope.SessionID, scope.AgentID, "surface")
+		req.Provenance.DispatchSeq = seq
+		req.Provenance.ToolSelection = make(modelcall.ToolSelection)
+		req.Provenance.ToolSelection.Decide(meta, meta, modelcall.ToolBinding, "", nil)
+		return req
 	}
+	req1 := request("first", "initial", "orig", 1)
 	tracker.note(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 1000, CacheCreationInputTokens: 1000}, t0, t0.Add(time.Second), false)
 
-	// Request 2: authorized tool surface change AND illegal history edit on m1.
-	req2 := req1
-	req2.Tools = []tools.ToolMeta{{Name: "read", Description: "v2"}}
-	req2.Messages = append([]api.Message(nil), req1.Messages...)
-	req2.Messages[1].Content = "tampered"
-	req2.Provenance = &modelcall.PromptProvenance{
-		DispatchSeq: 2,
-		Sources: []modelcall.PromptSourceEntry{
-			{SourceID: "tool:read", Tier: modelcall.PromptSourceTierTools, ContentDigest: digestOf("read-v2"), ByteLen: 200, MessageIndex: -1},
-			{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding, ContentDigest: digestOf("standing"), ByteLen: 300, MessageIndex: 0},
-			{SourceID: "history:m1", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 1, ContentDigest: digestOf("tampered"), ByteLen: 500, MessageIndex: 1},
-		},
-		Receipts: []modelcall.PromptChangeReceipt{
-			{Kind: modelcall.ReceiptToolSurfaceChange, Tier: modelcall.PromptSourceTierTools, SourceID: "tool:read", Reason: "request_tools"},
-		},
-	}
+	failed := request("second", "intermediate", "orig", 2)
+	// A failed dispatch must not advance the selection baseline.
+	tracker.note(scope, failed, policy, modelcall.TokenUsage{}, t0.Add(2*time.Second), t0.Add(3*time.Second), true)
+	req2 := request("second", "replacement", "tampered", 3)
 	obs2 := tracker.note(scope, req2, policy, modelcall.TokenUsage{Present: true, PromptTokens: 1000, CacheCreationInputTokens: 1000}, t0.Add(5*time.Second), t0.Add(6*time.Second), false)
 
 	if obs2.FirstDifference != prefixToolsChanged {
@@ -149,7 +138,7 @@ func TestBreakLedgerToolsChangeDoesNotMaskIllegalHistoryEdit(t *testing.T) {
 	}
 	var sawToolChange, sawHistoryEdit bool
 	for _, ch := range obs2.SemanticChanges {
-		if ch.SourceID == "tool:read" && ch.Cause == observability.BreakCauseAuthorizedChange {
+		if ch.SourceID == "tool:read" && ch.Cause == observability.BreakCauseAuthorizedChange && ch.ReceiptReason == string(modelcall.ToolBinding) {
 			sawToolChange = true
 		}
 		if ch.SourceID == "history:m1" && ch.Cause == observability.BreakCauseHostEdit && ch.Unattributed {
@@ -167,7 +156,7 @@ func TestBreakLedgerToolsChangeDoesNotMaskIllegalHistoryEdit(t *testing.T) {
 		obs2.PhysicalWrites[0].BoundaryTier != "tools" ||
 		obs2.PhysicalWrites[0].AttributionBasis != attributionBasisProviderTotal ||
 		obs2.PhysicalWrites[0].DownstreamUnchangedBlocks != 1 ||
-		obs2.PhysicalWrites[0].ModeledDownstreamBytes != 300 {
+		obs2.PhysicalWrites[0].ModeledDownstreamBytes != req1.Provenance.Sources[1].ByteLen {
 		t.Fatalf("unexpected physical writes: %+v", obs2.PhysicalWrites)
 	}
 }

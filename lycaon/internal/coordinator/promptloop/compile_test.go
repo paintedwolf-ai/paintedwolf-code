@@ -25,7 +25,7 @@ func (l *promptContext) compileRuntimeToolPlan(
 	openWorld bool,
 	sess *api.Session,
 ) toolsurface.Plan {
-	return l.compileRuntimeToolPlanForSurface(context.Background(), plan, toolcontract.SurfaceImplementInvestigate, runCtx, metas, activated, mcpPlan, openWorld, sess)
+	return l.compileRuntimeToolPlanForSurface(context.Background(), newOfferSelection(), plan, toolcontract.SurfaceImplementInvestigate, runCtx, metas, activated, mcpPlan, openWorld, sess)
 }
 
 func TestCompiledSurfaceOffersCommandOnInvestigateFloor(t *testing.T) {
@@ -58,7 +58,7 @@ func TestCompiledSurfaceLiveResourceAddsWaitOnInvestigate(t *testing.T) {
 	sess := &api.Session{ID: "s1", WorkspacePath: "/tmp/repo"}
 	plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: toolcontract.SurfaceImplementInvestigate}, 1)
 	testutil.FailErr(t, "compile tool plan", err)
-	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), plan, toolcontract.SurfaceImplementInvestigate, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
+	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), newOfferSelection(), plan, toolcontract.SurfaceImplementInvestigate, api.CoordinatorRunContext{}, nil, nil, tools.MCPToolPlan{}, false, sess)
 	for _, name := range []string{"command_output", "command_stop", "wait"} {
 		if !plan.Immediate(name) {
 			t.Fatalf("investigate + live jobs missing immediate %s: %v", name, plan.ImmediateNames())
@@ -79,7 +79,7 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 	testutil.FailErr(t, "compile tool plan", err)
 	active := loop.Context.activeDeferredTools(sess)
 	permitted := []tools.ToolMeta{{Name: "mcp_github_create_pr", SourceID: "github"}}
-	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), plan, "implement_park", api.CoordinatorRunContext{}, permitted, active, tools.MCPToolPlan{}, false, sess)
+	plan = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), newOfferSelection(), plan, "implement_park", api.CoordinatorRunContext{}, permitted, active, tools.MCPToolPlan{}, false, sess)
 	if !plan.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass surface: %v", plan.ImmediateNames())
 	}
@@ -94,7 +94,7 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 
 	closed, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "workflow_compose"}, 1)
 	testutil.FailErr(t, "compile workflow compose plan", err)
-	closed = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), closed, "workflow_compose", api.CoordinatorRunContext{}, permitted, active, tools.MCPToolPlan{}, false, sess)
+	closed = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), newOfferSelection(), closed, "workflow_compose", api.CoordinatorRunContext{}, permitted, active, tools.MCPToolPlan{}, false, sess)
 	if !closed.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass workflow compose: %v", closed.ImmediateNames())
 	}
@@ -220,7 +220,7 @@ func TestEveryCoordinatorSurfaceProjectsItsCompiledImmediateSet(t *testing.T) {
 			for _, name := range plan.AddressableNames() {
 				metas = append(metas, tools.ToolMeta{Name: name, Deferred: true})
 			}
-			offered := trimCoordinatorToolMetasForPlan(plan, metas, nil, nil)
+			offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), plan, metas, nil, nil)
 			for _, name := range plan.ImmediateNames() {
 				if !containsMeta(offered, name) {
 					t.Fatalf("immediate tool %q omitted when profile metadata marks it deferred", name)

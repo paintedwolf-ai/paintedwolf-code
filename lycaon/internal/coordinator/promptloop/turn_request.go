@@ -82,13 +82,16 @@ func (l *modelTurn) buildTurnRequest(
 		retained := l.Closeout.Deps.CloseoutStallState(ctx, sessionID)
 		st.citationRepair = retained.Active && retained.CitationRepair
 		if st.citationRepair {
+			if toolPlan.Immediate("ask_user") {
+				projection.selection.Withhold("ask_user", modelcall.ToolCloseout)
+			}
 			toolPlan = toolPlan.Without("ask_user")
 			turnTools = slices.DeleteFunc(slices.Clone(turnTools), func(t tools.ToolMeta) bool { return t.Name == "ask_user" })
 		}
 	}
 
 	if st != nil && st.spendSoftStopGranted {
-		turnTools = filterSpendSoftStopToolMetas(turnTools)
+		turnTools = filterSpendSoftStopToolMetas(turnTools, projection.selection)
 	}
 	// A final turn with no completion tool forbids calling tools. The provider
 	// drops the definitions where its API allows that, and otherwise keeps them
@@ -162,6 +165,7 @@ func (l *modelTurn) buildTurnRequest(
 	req.Tools = turnTools
 	req.ToolUse = toolUse
 	req.Provenance = modelcall.BuildPromptProvenance(req.Messages, req.Tools, sessionID, sess.AgentType, fmt.Sprintf("wf:%d", frameValue.WorkflowRevision))
+	req.Provenance.ToolSelection = projection.selection
 	var policyBinding tools.AgentPolicyBinding
 	if l.Context.Deps.PrepareAgentPolicy != nil {
 		var bindErr error

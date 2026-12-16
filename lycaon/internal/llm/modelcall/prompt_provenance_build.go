@@ -27,7 +27,7 @@ func BuildPromptProvenance(
 	for _, meta := range toolMetas {
 		digest, n := toolMetaDigest(meta)
 		prov.Sources = append(prov.Sources, PromptSourceEntry{
-			SourceID:      "tool:" + meta.Name,
+			SourceID:      toolSourceID(meta.Name),
 			Tier:          PromptSourceTierTools,
 			RowKind:       "tool_schema",
 			Revision:      revision,
