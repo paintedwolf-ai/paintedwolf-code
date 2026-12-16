@@ -23,6 +23,21 @@ func AllToolResultOutcomeValues() []ToolResultOutcome {
 	return append([]ToolResultOutcome(nil), allToolResultOutcomeValues...)
 }
 
+// IsReportedDecision reports whether the value is in the reported_decision
+// group: The tool returned a completion or a refusal.
+func (v ToolResultOutcome) IsReportedDecision() bool {
+	switch v {
+	case ToolResultOutcomeCompleted, ToolResultOutcomeRejected:
+		return true
+	}
+	return false
+}
+
+// ToolResultOutcomeReportedDecisionValues returns the reported_decision group in vocab order.
+func ToolResultOutcomeReportedDecisionValues() []ToolResultOutcome {
+	return []ToolResultOutcome{ToolResultOutcomeCompleted, ToolResultOutcomeRejected}
+}
+
 // IsUnsuccessful reports whether the value is in the unsuccessful group: The
 // tool invocation ended in a refusal or error.
 func (v ToolResultOutcome) IsUnsuccessful() bool {

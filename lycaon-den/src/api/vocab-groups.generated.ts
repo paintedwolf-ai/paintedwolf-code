@@ -1688,18 +1688,25 @@ export function isSourceWindowBoundaryReasonBudgeted(value: string | undefined):
   return isSourceWindowBoundaryReason(value) && (SOURCE_WINDOW_BOUNDARY_REASON_GROUPS[value] as readonly SourceWindowBoundaryReasonGroup[]).includes("budgeted");
 }
 
-export type ToolResultOutcomeGroup = "unsuccessful";
+export type ToolResultOutcomeGroup = "reported_decision" | "unsuccessful";
 
 /** The groups each ToolResultOutcome value belongs to. */
 export const TOOL_RESULT_OUTCOME_GROUPS = {
-  completed: [],
-  rejected: ["unsuccessful"],
+  completed: ["reported_decision"],
+  rejected: ["reported_decision", "unsuccessful"],
   error: ["unsuccessful"],
 } as const satisfies Record<ToolResultOutcome, readonly ToolResultOutcomeGroup[]>;
 
 /** Whether value is a ToolResultOutcome this build knows. */
 export function isToolResultOutcome(value: string | undefined): value is ToolResultOutcome {
   return value !== undefined && Object.hasOwn(TOOL_RESULT_OUTCOME_GROUPS, value);
+}
+
+/**
+ * reported_decision: The tool returned a completion or a refusal.
+ */
+export function isToolResultOutcomeReportedDecision(value: string | undefined): boolean {
+  return isToolResultOutcome(value) && (TOOL_RESULT_OUTCOME_GROUPS[value] as readonly ToolResultOutcomeGroup[]).includes("reported_decision");
 }
 
 /**

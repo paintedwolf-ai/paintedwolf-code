@@ -3021,6 +3021,10 @@
         "error"
       ],
       "groups": {
+        "reported_decision": [
+          "completed",
+          "rejected"
+        ],
         "unsuccessful": [
           "rejected",
           "error"
