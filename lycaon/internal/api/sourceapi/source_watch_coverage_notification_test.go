@@ -6,9 +6,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -58,6 +60,101 @@ func (r *recordingSourceSink) snapshot() []wire.SourceChangesEvent {
 	out := make([]wire.SourceChangesEvent, len(r.events))
 	copy(out, r.events)
 	return out
+}
+
+// projectWatchCall is one bind or unbind a Watch asked for: Ensure carries the
+// root paths, Stop carries none.
+type projectWatchCall struct {
+	op    string
+	roots []string
+}
+
+// recordingProjectWatches stands in for the physical watcher, whose own
+// flushes publish to the same sink, so coverage tests see only coverage events.
+type recordingProjectWatches struct {
+	mu    sync.Mutex
+	bound map[string][]string
+	calls []projectWatchCall
+}
+
+func (r *recordingProjectWatches) Ensure(ctx context.Context, _ *sourcefeed.WatchLifetime, projectID, _ string, roots []sourcefeed.RootSpec, _ sourcefeed.ExternalObserver) bool {
+	paths := make([]string, 0, len(roots))
+	for _, root := range roots {
+		paths = append(paths, filepath.Clean(root.Path))
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, projectWatchCall{op: "ensure", roots: paths})
+	if ctx.Err() != nil || len(paths) == 0 {
+		return false
+	}
+	if r.bound == nil {
+		r.bound = map[string][]string{}
+	}
+	if previous, ok := r.bound[projectID]; ok && slices.Equal(previous, paths) {
+		return false
+	}
+	r.bound[projectID] = paths
+	return true
+}
+
+func (r *recordingProjectWatches) Stop(_ context.Context, projectID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, projectWatchCall{op: "stop"})
+	delete(r.bound, projectID)
+	return nil
+}
+
+func (r *recordingProjectWatches) requireCalls(t *testing.T, want ...projectWatchCall) {
+	t.Helper()
+	r.mu.Lock()
+	got := slices.Clone(r.calls)
+	r.mu.Unlock()
+	if !slices.EqualFunc(got, want, func(a, b projectWatchCall) bool {
+		return a.op == b.op && slices.Equal(a.roots, b.roots)
+	}) {
+		t.Fatalf("project watch calls = %+v, want %+v", got, want)
+	}
+}
+
+func ensureCall(roots ...string) projectWatchCall {
+	paths := make([]string, 0, len(roots))
+	for _, root := range roots {
+		paths = append(paths, filepath.Clean(root))
+	}
+	return projectWatchCall{op: "ensure", roots: paths}
+}
+
+var stopCall = projectWatchCall{op: "stop"}
+
+// awaitSourceEvents waits until the sink holds exactly want events. An extra
+// event fails at once, and a missing one fails before the test binary's
+// deadline, each reporting the events seen.
+func awaitSourceEvents(t *testing.T, step string, sink *recordingSourceSink, want int) []wire.SourceChangesEvent {
+	t.Helper()
+	ctx := t.Context()
+	if deadline, ok := t.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-time.Until(deadline)/10))
+		defer cancel()
+	}
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		events := sink.snapshot()
+		if len(events) > want {
+			t.Fatalf("%s: got %d events, want %d: %+v", step, len(events), want, events)
+		}
+		if len(events) == want {
+			return events
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			t.Fatalf("%s: got %d events before the test deadline, want %d: %+v", step, len(events), want, events)
+		}
+	}
 }
 
 // linkedRoot returns a directory reached through a symlink, so the root path the
@@ -230,6 +327,8 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 			return sourcecatalog.Snapshot{}, nil
 		}
 	})
+	watches := &recordingProjectWatches{}
+	server.Watch.BindProjectWatch = watches
 
 	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
 	testutil.FailErr(t, "create project", err)
@@ -286,6 +385,7 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 	if got := len(sink.snapshot()); got != 3 {
 		t.Fatalf("got %d events after project reopen, want 3", got)
 	}
+	watches.requireCalls(t, ensureCall(rootB), stopCall)
 }
 
 func TestWatchCoverageNotificationSerializesConcurrentAndOutOfOrderObservations(t *testing.T) {
@@ -471,11 +571,12 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 				}
 			})
 			server.Watch.CoverageForRoot = getCov
+			watches := &recordingProjectWatches{}
+			server.Watch.BindProjectWatch = watches
 
 			proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
 			testutil.FailErr(t, "create project", err)
 			rootA := proj.Roots[0].Path
-			t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), proj.ID) })
 
 			var rootB string
 			targetProj := proj
@@ -579,6 +680,11 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 			if last.ProjectID != proj.ID || last.WorkspaceID != targetProj.WorkspaceID() || !last.Resync {
 				t.Fatalf("unexpected reattach/resume resync event: %+v", last)
 			}
+			if tc.partialDetach {
+				watches.requireCalls(t, ensureCall(rootA, rootB), ensureCall(rootB), ensureCall(rootA, rootB))
+			} else {
+				watches.requireCalls(t, ensureCall(rootA), stopCall, ensureCall(rootA))
+			}
 		})
 	}
 }
@@ -617,6 +723,8 @@ func TestWatchCoverageNotificationRecoversInSessionOnFileReopen(t *testing.T) {
 		}
 	})
 	server.Watch.CoverageForRoot = getCov
+	watches := &recordingProjectWatches{}
+	server.Watch.BindProjectWatch = watches
 
 	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
 	testutil.FailErr(t, "create project", err)
@@ -643,10 +751,7 @@ func TestWatchCoverageNotificationRecoversInSessionOnFileReopen(t *testing.T) {
 		t.Fatal("timed out waiting for reopen-triggered watch reseed")
 	}
 
-	testutil.WaitFor(t, "recovery resync published after reopen", func() bool {
-		return len(sink.snapshot()) == 2
-	})
-	events := sink.snapshot()
+	events := awaitSourceEvents(t, "recovery resync published after reopen", sink, 2)
 	if events[1].ProjectID != proj.ID || events[1].WorkspaceID != proj.WorkspaceID() || !events[1].Resync {
 		t.Fatalf("unexpected recovery resync event: %+v", events[1])
 	}
