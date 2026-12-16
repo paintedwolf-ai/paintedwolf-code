@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 type standingEqCoordFrame struct {
@@ -121,7 +122,7 @@ func captureAdapterStandingPrefix(t *testing.T, adapter string, req modelcall.Co
 	switch adapter {
 	case "anthropic":
 		p := anthropic.New("anthropic-eq", srv.URL, "test-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
-			WithPromptCache(providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints})
+			WithPromptCache(wiring.CatalogPromptCachePolicy(t, "anthropic", "claude-sonnet-4-6"))
 		defer p.CloseIdleConnections()
 		req.Model = "claude-sonnet-4-6"
 		_, err := p.Complete(ctx, req)
@@ -129,7 +130,7 @@ func captureAdapterStandingPrefix(t *testing.T, adapter string, req modelcall.Co
 	case "bedrock":
 		p := bedrock.New("bedrock-eq", "us-east-1", "", []modelinfo.Entry{{ID: "anthropic.claude-sonnet-4-6-v1:0"}}).
 			WithEndpoint(srv.URL).
-			WithPromptCache(providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints})
+			WithPromptCache(wiring.CatalogPromptCachePolicy(t, "bedrock", "anthropic.claude-sonnet-4-6-v1:0"))
 		defer p.CloseIdleConnections()
 		req.Model = "anthropic.claude-sonnet-4-6-v1:0"
 		_, err := p.Complete(ctx, req)
@@ -315,13 +316,7 @@ func TestCrossSessionAndParallelWorkerStandingEqualityAcrossAdapters(t *testing.
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
 	counter := promptcachesim.NewFixtureCounter("fixture-char4", func(s string) int { return max(1, len(s)/4) })
-	prof := promptcachesim.ResolveProfile(providerprofile.PromptCachePolicy{
-		Mode: providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	prof := promptcachesim.ResolveProfile(wiring.CatalogPromptCachePolicy(t, "anthropic", "claude-sonnet-4-6"), promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 	parsed, err := promptcachesim.ParseAnthropicRequest(anthropicRawA, prof, counter, promptcachesim.ParseOptions{})
 	testutil.FailErr(t, "ParseAnthropicRequest", err)
 

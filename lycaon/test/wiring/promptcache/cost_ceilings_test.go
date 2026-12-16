@@ -26,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
-	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/pricing"
@@ -642,14 +641,7 @@ func TestReferenceAccountingSQLiteLedgerAndSummaryParity(t *testing.T) {
 		clk := promptcachesim.NewFakeClock(t0)
 		sim := promptcachesim.NewSimulator(clk)
 		counter := promptcachesim.NewFixtureCounter("fixture-ledger", func(s string) int { return max(1, len(s)/4) })
-		claudePolicy := providerprofile.PromptCachePolicy{
-			Profile: "anthropic",
-			Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-			Lifetime: providerprofile.PromptCacheLifetime{
-				Standing: providerprofile.CacheDuration(time.Hour),
-				History:  providerprofile.CacheDuration(5 * time.Minute),
-			},
-		}
+		claudePolicy := wiring.CatalogPromptCachePolicy(t, "anthropic", modelID)
 		claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, modelID)
 
 		type observedLedgerCall struct {
@@ -1636,14 +1628,7 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
 	counter := promptcachesim.NewFixtureCounter("fixture-grouped", func(s string) int { return max(1, len(s)/4) })
-	claudePolicy := providerprofile.PromptCachePolicy{
-		Profile: "anthropic",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
+	claudePolicy := wiring.CatalogPromptCachePolicy(t, "anthropic", modelID)
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, modelID)
 	srv, snapshotAttempts := newGroupedFailureRetrySimServer(
 		clk, sim, claudeProf, counter, routeID, modelID, toolUseID, outputPerCall,

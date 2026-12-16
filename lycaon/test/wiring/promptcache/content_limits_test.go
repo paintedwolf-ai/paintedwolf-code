@@ -489,14 +489,7 @@ func TestUTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
 	counter := promptcachesim.NewFixtureCounter("fixture-utf8", func(s string) int { return max(1, len(s)/4) })
-	claudePolicy := providerprofile.PromptCachePolicy{
-		Profile: "anthropic",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
+	claudePolicy := wiring.CatalogPromptCachePolicy(t, "anthropic", "claude-sonnet-4-6")
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 
 	var mu sync.Mutex
@@ -996,14 +989,7 @@ func TestExplicitWindowAboveLiveMaximumWithExcessiveInlineToolResult(t *testing.
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
 	counter := promptcachesim.NewFixtureCounter("fixture-1m-explicit", func(s string) int { return max(1, len(s)/4) })
-	claudePolicy := providerprofile.PromptCachePolicy{
-		Profile: "anthropic",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
+	claudePolicy := wiring.CatalogPromptCachePolicy(t, "anthropic", "claude-sonnet-4-6")
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 
 	var mu sync.Mutex
@@ -1636,14 +1622,7 @@ func TestCorrelationIndependenceAndCredentialRotationIsolation(t *testing.T) {
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
 	counter := promptcachesim.NewFixtureCounter("fixture-cred-iso", func(s string) int { return max(1, len(s)/4) })
-	claudePolicy := providerprofile.PromptCachePolicy{
-		Profile: "anthropic",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
+	claudePolicy := wiring.CatalogPromptCachePolicy(t, "anthropic", "claude-sonnet-4-6")
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 
 	var mu sync.Mutex

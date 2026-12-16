@@ -46,6 +46,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
+	"github.com/lycaon/lycaon/test/wiring"
 )
 
 type coordFrame struct{ ctx api.CoordinatorRunContext }
@@ -236,14 +237,7 @@ func newRestartDispatchEnv(t *testing.T, t0 time.Time, sessionID string) *dispat
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
 	counter := promptcachesim.NewFixtureCounter("fixture-determinism", func(s string) int { return max(1, len(s)/4) })
-	policy := providerprofile.PromptCachePolicy{
-		Profile: "anthropic",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
+	policy := wiring.CatalogPromptCachePolicy(t, "anthropic", "claude-sonnet-4-6")
 	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 	ns := promptcachesim.Namespace{RouteID: "anthropic", Model: "claude-sonnet-4-6"}
 

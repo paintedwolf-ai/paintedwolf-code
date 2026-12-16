@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
-	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -130,14 +129,7 @@ type serializedAnthropicRequest struct {
 
 func serializeFullAnthropicRequest(t *testing.T, req modelcall.CompletionRequest, sessionID string) serializedAnthropicRequest {
 	t.Helper()
-	policy := providerprofile.PromptCachePolicy{
-		Profile: "anthropic",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
+	policy := CatalogPromptCachePolicy(t, "anthropic", "claude-sonnet-4-5")
 	provider := anthropic.New("anthropic", "https://api.anthropic.com/v1", "test-key", []modelinfo.Entry{
 		{ID: "claude-sonnet-4-5"},
 	}).WithPromptCache(policy)
