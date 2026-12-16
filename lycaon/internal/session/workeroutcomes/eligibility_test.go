@@ -91,7 +91,7 @@ func TestEvaluateReportEligibility_CanonicalIncident(t *testing.T) {
 	if !d2.HasOpenPartialOutcome {
 		t.Fatal("expected HasOpenPartialOutcome=true when latest outcomes include partial")
 	}
-	if !d1.StaleAgainst(d2) {
+	if !d1.Disposition().StaleAgainst(d2.Disposition()) {
 		t.Fatal("generation/state transition must mark prior decision stale")
 	}
 }

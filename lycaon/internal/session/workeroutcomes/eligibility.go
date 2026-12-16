@@ -263,17 +263,6 @@ func (d ReportEligibilityDecision) Disposition() *promptresult.EligibilityDispos
 	}
 }
 
-// StaleAgainst reports whether observed versions or substantive state changed
-// between d and current.
-func (d ReportEligibilityDecision) StaleAgainst(current ReportEligibilityDecision) bool {
-	return d.WorkerGeneration != current.WorkerGeneration ||
-		d.ProgressVersion != current.ProgressVersion ||
-		d.RunID != current.RunID ||
-		d.IntentID != current.IntentID ||
-		d.Status != current.Status ||
-		d.SubstantiveKey != current.SubstantiveKey
-}
-
 func progressVersionInt64(v uint64) (int64, bool) {
 	if v > math.MaxInt64 {
 		return 0, false
