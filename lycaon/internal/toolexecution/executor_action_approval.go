@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -88,31 +89,19 @@ func (e *Approvals) awaitApproval(
 	} else if tool == "command" || tool == "verify" || tool == "terminal_open" {
 		action.Presentation.Command = commandsurface.PrimaryCommandLine(args, nil)
 	} else if tool == "python" {
-		rawCwd, _ := args["cwd"].(string)
-		script, _ := args["script"].(string)
-		mod, _ := args["module"].(string)
-		isHelpOrPip := strings.TrimSpace(mod) == "pip" || strings.TrimSpace(mod) == "portablepython.help"
-		layout := projectpaths.BuildPythonLayout(tc, tc.Source.ReadOnly || tc.Source.AskMode)
-		var boundInv projectpaths.PythonBoundInvocation
-		if projectpaths.PythonRequiresCWDBinding(rawCwd, script, isHelpOrPip) {
-			boundCwd, cwdErr := projectpaths.BindPythonCWD(ctx, tc, layout, rawCwd)
-			if cwdErr != nil {
-				return nil, cwdErr
-			}
-			boundInv.CWD = boundCwd
-			boundInv.HasCWD = true
-			if script != "" {
-				boundScript, scriptErr := projectpaths.BindPythonScript(ctx, tc, layout, boundCwd, script)
-				if scriptErr != nil {
-					return nil, scriptErr
-				}
-				boundInv.Script = boundScript
-				boundInv.HasScript = true
-				action.Presentation.Command = boundScript.GuestPath
-			}
+		validated, err := projectpaths.ValidatePythonToolArgs(args)
+		if err != nil {
+			return nil, err
 		}
-		if action.Presentation.Command == "" && strings.TrimSpace(mod) != "" {
-			action.Presentation.Command = "-m " + mod
+		boundInv, err := projectpaths.BindPythonApproval(ctx, tc, validated)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case boundInv.HasScript:
+			action.Presentation.Command = boundInv.Script.GuestPath
+		case validated.Mode == pythoncatalog.ModeModule:
+			action.Presentation.Command = "-m " + validated.Module
 		}
 		tcPtr.Host.BoundPython = &boundInv
 	}

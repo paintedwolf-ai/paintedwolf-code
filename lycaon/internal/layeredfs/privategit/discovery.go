@@ -59,7 +59,7 @@ func resolveSourceRepoLayout(
 		if errors.Is(err, fs.ErrNotExist) {
 			return sourceRepoLayout{}, ErrNoSourceRepository
 		}
-		return sourceRepoLayout{}, mapRootAccessError(err)
+		return sourceRepoLayout{}, rootAccessError(wtRoot, ".git", false, err, ErrUnauthorizedGitTarget)
 	}
 	if linfo.Mode()&fs.ModeSymlink != 0 {
 		return sourceRepoLayout{}, ErrUnauthorizedGitTarget
@@ -248,14 +248,14 @@ func statVerifiedSubdirInRoot(root *os.Root, rel string) (fs.FileInfo, bool, err
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, false, nil
 		}
-		return nil, false, mapRootAccessError(err)
+		return nil, false, rootAccessError(root, rel, false, err, ErrUnauthorizedGitTarget)
 	}
 	if linfo.Mode()&fs.ModeSymlink != 0 || !linfo.IsDir() {
 		return nil, false, ErrUnauthorizedGitTarget
 	}
 	dir, err := root.Open(rel)
 	if err != nil {
-		return nil, false, mapRootAccessError(err)
+		return nil, false, rootAccessError(root, rel, true, err, ErrUnauthorizedGitTarget)
 	}
 	openedInfo, stErr := dir.Stat()
 	_ = dir.Close()

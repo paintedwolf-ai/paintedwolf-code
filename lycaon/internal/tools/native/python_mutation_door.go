@@ -23,11 +23,6 @@ import (
 type PythonMutationDoor struct {
 	tctx  tools.ToolContext
 	roots map[pythonRootKey]pythondocuments.HostRootConfig
-
-	// BeforeRemoveSource is an optional test hook invoked after the
-	// destination write commits and before source removal in a modified-bytes
-	// rename, allowing deterministic concurrent-source-edit tests.
-	BeforeRemoveSource func()
 }
 
 type pythonRootKey struct {
@@ -223,9 +218,6 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		})
 		if err != nil {
 			return writeRes, err
-		}
-		if d.BeforeRemoveSource != nil {
-			d.BeforeRemoveSource()
 		}
 		rmRes, rmErr := d.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
 			Target:       req.Source,

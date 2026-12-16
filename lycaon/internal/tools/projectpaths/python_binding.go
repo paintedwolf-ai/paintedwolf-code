@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -39,11 +40,43 @@ type PythonBoundInvocation struct {
 	HasScript bool
 }
 
-// PythonRequiresCWDBinding reports whether a Python invocation must bind a
-// workspace working directory. Only omitted-cwd help/pip queries without a
-// script may run without an admitted folder.
-func PythonRequiresCWDBinding(rawCWD, script string, isHelpOrPip bool) bool {
-	return rawCWD != "" || script != "" || !isHelpOrPip
+// ValidatePythonToolArgs validates direct python tool arguments, refusing them as invalid tool
+// arguments.
+func ValidatePythonToolArgs(args map[string]any) (pythoncatalog.DirectToolRequest, error) {
+	validated, err := pythoncatalog.ValidateDirectToolArgs(args)
+	if err != nil {
+		return pythoncatalog.DirectToolRequest{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
+	}
+	return validated, nil
+}
+
+// PythonRequiresCWDBinding reports whether req must bind a workspace working directory. Only a
+// manifest-served module without an explicit cwd runs without an admitted folder.
+func PythonRequiresCWDBinding(req pythoncatalog.DirectToolRequest) bool {
+	return req.Cwd != "" || !req.RunsFromManifest()
+}
+
+// BindPythonApproval binds the cwd and script that approval presents for req and execution
+// later revalidates.
+func BindPythonApproval(ctx context.Context, tc tools.ToolContext, req pythoncatalog.DirectToolRequest) (PythonBoundInvocation, error) {
+	var bound PythonBoundInvocation
+	if !PythonRequiresCWDBinding(req) {
+		return bound, nil
+	}
+	layout := BuildPythonLayout(tc, tc.Source.ReadOnly || tc.Source.AskMode)
+	cwd, err := BindPythonCWD(ctx, tc, layout, req.Cwd)
+	if err != nil {
+		return PythonBoundInvocation{}, err
+	}
+	bound.CWD, bound.HasCWD = cwd, true
+	if req.Script != "" {
+		script, err := BindPythonScript(ctx, tc, layout, cwd, req.Script)
+		if err != nil {
+			return PythonBoundInvocation{}, err
+		}
+		bound.Script, bound.HasScript = script, true
+	}
+	return bound, nil
 }
 
 // BindPythonCWD validates and binds a Python cwd field against layout.
