@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -481,6 +482,12 @@ func TestSnapshotChangedFilesUsesCanonicalDisplayAndDeduplicatesInOrder(t *testi
 func recordedChangedFiles(tc tools.ToolContext) changedFiles {
 	paths, omitted, incomplete := snapshotChangedFiles(tc)
 	return changedFiles{paths: paths, total: len(paths) + omitted, incomplete: incomplete}
+}
+
+// watchBound is the widest handoff the watch store can register for handle.
+func watchBound(handle string) DerivedCommandHandoff {
+	h := watch.DerivedCommandHandoffBound(handle, 0)
+	return DerivedCommandHandoff{Handle: h.Handle, WatchHandle: h.WatchHandle, WaitCondition: h.WaitCondition, OutputCursor: h.OutputCursor}
 }
 
 // deliverChangedFiles fits files onto base with no inline streams and states
@@ -971,8 +978,9 @@ func TestChangedFilesThatCannotBeListedWholeStateTheirPrefixWithoutAList(t *test
 }
 
 // The delivered receipt carries every settlement fact, both streams, the
-// changed files and the verification verdict within the command output
-// budget, and keeps the changed files list reachable whenever it is cut.
+// background job handoffs, the changed files and the verification verdict
+// within the command output budget, and keeps the changed files list
+// reachable whenever it is cut.
 func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 	escaped := strings.Repeat(`\"`+"\t", 21) + "\n"
 	type receiptCase struct {
@@ -1011,6 +1019,10 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 			if tc.window {
 				facts.sourceWindow = &hostcmd.SourceWindow{ID: "window-1", Settled: true}
 				facts.unlisted = []string{UnlistedExternalProcessWrites}
+				for n := range 6 {
+					handle := fmt.Sprintf("job-%02d", n)
+					facts.backgroundJobs = append(facts.backgroundJobs, backgroundJob(handle, watchBound(handle)))
+				}
 			}
 			stdout := newProgramStream(ctx, 64<<10, &outputSpillAccount{}, nil)
 			defer func() { _ = stdout.Close() }()
@@ -1031,6 +1043,7 @@ func TestDeliveredProgramReceiptFitsTheOutputBudget(t *testing.T) {
 			}
 			for _, verdict := range verdicts {
 				delivered := out
+				delivered.BackgroundJobs = facts.backgroundJobs
 				if verdict != "" {
 					delivered.Outcome, delivered.Verification = verdict, programVerification(programID, verdict)
 				}

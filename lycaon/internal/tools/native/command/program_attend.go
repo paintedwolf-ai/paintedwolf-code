@@ -425,11 +425,12 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		return programSettlement{}, errors.Join(feedbackErr, settleErr)
 	}
 	facts := receiptFacts{
-		refusal:       refusal,
-		cpuUnmeasured: evaluated.CPUTimeUnmeasured,
-		sourceWindow:  run.window.fact(),
-		drafts:        run.drafts.Unsaved(),
-		verified:      run.tc.Execution.VerificationCheck,
+		refusal:        refusal,
+		cpuUnmeasured:  evaluated.CPUTimeUnmeasured,
+		sourceWindow:   run.window.fact(),
+		drafts:         run.drafts.Unsaved(),
+		verified:       run.tc.Execution.VerificationCheck,
+		backgroundJobs: reserveBackgroundJobs(r.Supervisor, r.DerivedWatches, e),
 	}
 	if run.window.launchedExternal() {
 		facts.unlisted = []string{UnlistedExternalProcessWrites}
