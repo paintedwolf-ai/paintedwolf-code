@@ -5,6 +5,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -66,6 +67,55 @@ func TestSharedTempCacheOverlap(t *testing.T) {
 	for _, path := range []string{filepath.Join(cache, "index"), filepath.Join(attached, "out")} {
 		if got := rules.Verdict(AccessWrite, path); !got.Allowed {
 			t.Errorf("write refused at %s: %+v", path, got)
+		}
+	}
+}
+
+func TestCatalogCacheAuthority(t *testing.T) {
+	home := privateCacheFixture(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("home", home)
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	t.Setenv("LYCAON_SANDBOX_WRITE_ROOTS", "")
+	data := filepath.Join(home, "data")
+	fallback := filepath.Join(home, ".local", "share")
+	cache := filepath.Join(home, "cache")
+	for _, root := range []string{data, fallback, cache} {
+		testutil.FailErr(t, "create convention", os.MkdirAll(root, 0o700))
+	}
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	for _, configured := range []string{data, ""} {
+		t.Setenv("XDG_DATA_HOME", configured)
+		rules, err := filesystemRules(Confinement{Roots: []string{t.TempDir()}})
+		testutil.FailErr(t, "compile cache authority", err)
+		for _, dir := range []string{data, fallback} {
+			if got := rules.Verdict(AccessWrite, filepath.Join(dir, "launcher")); got.Layer != FloorOutsideWriteRoots {
+				t.Fatalf("data convention %q: %+v", dir, got)
+			}
+		}
+		root := CacheConventionDir()
+		if root != cache {
+			t.Fatalf("cache root = %q, want %q", root, cache)
+		}
+		env := map[string]string{}
+		for _, entry := range toolchain.Environment(root) {
+			key, value, _ := strings.Cut(entry, "=")
+			env[key] = value
+		}
+		checked := 0
+		for _, tc := range toolchain.All() {
+			for _, variable := range tc.CacheEnvironment {
+				path := env[variable.Name]
+				if !PathStrictlyUnder(path, root) || !rules.Verdict(AccessWrite, path).Allowed {
+					t.Errorf("%s cache %s = %q outside writable cache %q", tc.ID, variable.Name, path, root)
+				}
+				checked++
+			}
+		}
+		if checked == 0 {
+			t.Fatal("no catalog cache was exercised")
 		}
 	}
 }

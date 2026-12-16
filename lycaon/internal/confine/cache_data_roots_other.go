@@ -1,12 +1,8 @@
-//go:build (!linux && !darwin && !windows) || android || ios
+//go:build (!linux && !darwin) || android || ios
 
 package confine
 
-import "os"
-
-func platformCacheDataRoots(home string) []string {
-	return append(cacheConventionRoots(home),
-		os.Getenv("XDG_DATA_HOME"), homePath(home, ".local/share"),
-		os.Getenv("XDG_STATE_HOME"), homePath(home, ".local/state"),
-	)
-}
+const (
+	writableState   = true
+	userCacheSubdir = ""
+)
