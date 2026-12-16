@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,6 +24,17 @@ func recallTestCtx(t *testing.T) context.Context {
 	return toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "recall"))
 }
 
+var renderedRecallCallRE = regexp.MustCompile("`(recall\\([^`]*\\))`")
+
+// recallCalls returns the executable recall calls a record emits.
+func recallCalls(text string) []string {
+	var calls []string
+	for _, m := range renderedRecallCallRE.FindAllStringSubmatch(text, -1) {
+		calls = append(calls, m[1])
+	}
+	return calls
+}
+
 func TestContinuationRecordNamesRecallByHandle(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	summary := compactionSummary{
@@ -33,31 +46,42 @@ func TestContinuationRecordNamesRecallByHandle(t *testing.T) {
 		{Handles: []string{"read#4"}, Tool: "read", MessageID: "t1"},
 		{Tool: "command", MessageID: "t2"},
 	}
-
-	withRecall, err := renderContinuation(recallTestCtx(t), summary, sources, true, 0)
-	testutil.FailErr(t, "render continuation record with recall", err)
-	for _, want := range []string{"- registry listens on 127.0.0.1:8200", "- crate published", "- config.toml (read#4) before editing the registry block", "- `read#4` (read)", "- command, message `t2`", `recall(query="handle:read#4")`} {
-		if !strings.Contains(withRecall, want) {
-			t.Fatalf("continuation record missing %q:\n%s", want, withRecall)
-		}
+	wantRows := []map[string]any{
+		{"handles": []string{"read#4"}, "tool": "read", "message_id": "t1"},
+		{"handles": []string(nil), "tool": "command", "message_id": "t2"},
 	}
 
-	unestablished, err := renderContinuation(context.Background(), summary, sources, true, 0)
-	testutil.FailErr(t, "render continuation record without established reach", err)
-	if strings.Contains(unestablished, "recall(") {
-		t.Fatalf("continuation record without established recipient reach leaked recall call:\n%s", unestablished)
-	}
-	if !strings.Contains(unestablished, "- `read#4` (read)") || !strings.Contains(unestablished, "- command, message `t2`") {
-		t.Fatalf("continuation record without established reach lost occurrence sources:\n%s", unestablished)
-	}
-
-	withoutRecall, err := renderContinuation(recallTestCtx(t), summary, sources, false, 0)
-	testutil.FailErr(t, "render continuation record without recall", err)
-	if strings.Contains(withoutRecall, "recall") {
-		t.Fatalf("a profile without recall must not be told to call it:\n%s", withoutRecall)
-	}
-	if !strings.Contains(withoutRecall, "- `read#4` (read)") {
-		t.Fatalf("continuation record without recall must still list the sources:\n%s", withoutRecall)
+	for _, tc := range []struct {
+		name          string
+		ctx           context.Context
+		recall        bool
+		wantReacquire []string
+		wantCalls     []string
+	}{
+		{"established reach with recall", recallTestCtx(t), true, []string{"config.toml (read#4) before editing the registry block"}, []string{`recall(query="handle:read#4")`}},
+		{"unestablished reach", context.Background(), true, nil, nil},
+		{"profile without recall", recallTestCtx(t), false, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reach, occurrence := continuationOccurrence(tc.ctx, summary, sources, tc.recall, 0)
+			if got := occurrence["compacted_sources"]; !reflect.DeepEqual(got, wantRows) {
+				t.Fatalf("source rows = %#v, want %#v", got, wantRows)
+			}
+			if got := occurrence["facts"].([]string); !reflect.DeepEqual(got, []string{"registry listens on 127.0.0.1:8200"}) {
+				t.Fatalf("facts = %v", got)
+			}
+			if got := occurrence["reacquire"].([]string); !reflect.DeepEqual(got, tc.wantReacquire) {
+				t.Fatalf("reacquire = %v, want %v", got, tc.wantReacquire)
+			}
+			if offersRecall := slices.Contains(reach.OfferedNames(), "recall"); offersRecall != (tc.wantCalls != nil) {
+				t.Fatalf("reach offers recall = %v", offersRecall)
+			}
+			text, err := renderContinuation(tc.ctx, summary, sources, tc.recall, 0)
+			testutil.FailErr(t, "render continuation record", err)
+			if got := recallCalls(text); !reflect.DeepEqual(got, tc.wantCalls) {
+				t.Fatalf("recall calls = %v, want %v", got, tc.wantCalls)
+			}
+		})
 	}
 }
 
