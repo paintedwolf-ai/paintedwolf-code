@@ -146,17 +146,24 @@ func (c *Cache) acquire(ctx context.Context, k key, p Parser, v View, transient 
 	}
 	c.mu.Unlock()
 	var err error
+	resident := true
 	switch {
 	case hit != nil:
 	case w != nil:
 		hit, err = c.wait(ctx, k, w, true)
 	default:
+		resident = false
 		hit, err = c.read(ctx, k, p, v, transient)
 	}
 	if err != nil {
 		return nil, err
 	}
-	err = validateFile(ctx, v, k.file)
+	if resident {
+		err = c.admitResident(ctx, k.root, hit.data, transient)
+	}
+	if err == nil {
+		err = validateFile(ctx, v, k.file)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.retired[k.root] {
@@ -170,6 +177,21 @@ func (c *Cache) acquire(ctx context.Context, k key, p Parser, v View, transient 
 		return nil, err
 	}
 	return hit, nil
+}
+
+// A resident unit is admitted against the caller's account exactly as its
+// parse was, so whether a statement keeps a file never depends on what
+// earlier statements cached. Nothing is allocated, so nothing is evicted.
+func (c *Cache) admitResident(ctx context.Context, root string, u *unit, transient relation.Budget) error {
+	if transient == nil {
+		return nil
+	}
+	release, err := transient.Reserve(ctx, root, u.scratch)
+	if err != nil {
+		return err
+	}
+	release()
+	return nil
 }
 
 // Read through the caller's view. Transfer only immutable bytes and the
@@ -257,6 +279,9 @@ func (c *Cache) run(ctx context.Context, k key, w *work, p Parser, data []byte, 
 	defer close(w.done)
 	defer done()
 	u, err := parseUnit(ctx, k, p, data)
+	if a, _ := ctx.Value(projectionKey{}).(*arena); a != nil && u != nil {
+		u.scratch = scratchBytes(k.file.Size, a.nodes)
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		select {
 		case <-w.ownerDone:

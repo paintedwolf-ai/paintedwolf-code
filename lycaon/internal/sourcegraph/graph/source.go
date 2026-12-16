@@ -228,12 +228,16 @@ func (s *Source) Load(ctx context.Context, tables []string) (relation.Snapshot, 
 func (s *Source) Trim() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.live == nil || s.calls != nil || s.compact != nil || s.comparison != nil || len(s.paths) != 0 {
+	if s.closed || s.live == nil || !s.trimmable() {
 		return false
 	}
 	s.live = nil
 	s.rollback(s.liveMark)
 	return true
+}
+
+func (s *Source) trimmable() bool {
+	return s.calls == nil && s.compact == nil && s.comparison == nil && len(s.paths) == 0
 }
 
 func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Snapshot, error) {

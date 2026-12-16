@@ -65,7 +65,10 @@ func TestScratchGrowthIsTransactionalAndPreservesWarmEntries(t *testing.T) {
 		if err := load(dense, &scratchBudget{limit}); !errors.Is(err, ErrLimit) {
 			t.Fatalf("expected rejection under %d: %v", limit, err)
 		}
-		if err := load(small, &scratchBudget{}); err != nil {
+		if err := load(small, &scratchBudget{}); !errors.Is(err, ErrLimit) {
+			t.Fatalf("a resident entry was admitted without its parse scratch: %v", err)
+		}
+		if err := load(small, &scratchBudget{1 << 20}); err != nil {
 			t.Fatalf("unrelated cache entry evicted: %v", err)
 		}
 		if after := c.Stats(); after.Evicted != 0 || after.Bytes != baseline.Bytes {

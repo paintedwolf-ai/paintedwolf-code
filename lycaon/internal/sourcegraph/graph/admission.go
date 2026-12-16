@@ -95,7 +95,11 @@ func (c *Cache) reserve(ctx context.Context, root string, n int64, external rela
 // Arena reservation covers bounded source copies, syntax projection, and
 // per-file analysis scratch. The pinned result has a separate charge.
 func parseBytes(size int64) int64 {
-	return 65536 + 4*size + int64(initialNodes(size))*nodeBytes
+	return scratchBytes(size, initialNodes(size))
+}
+
+func scratchBytes(size int64, nodes int) int64 {
+	return 65536 + 4*size + int64(nodes)*nodeBytes
 }
 
 func (c *Cache) reserveResult(ctx context.Context, root string, u *unit) (func(), error) {
