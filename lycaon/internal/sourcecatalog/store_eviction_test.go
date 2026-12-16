@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -98,6 +99,41 @@ func TestTreeEvictionRechecksPinAdmittedAfterSelection(t *testing.T) {
 	}
 	if segment.refs.Load() != 0 {
 		t.Fatalf("retired segment released more than once: %d", segment.refs.Load())
+	}
+}
+
+// A checkpoint coalesced into its cooldown pins nothing. Keeping its idle store
+// resident would push the store bound onto roots still in use.
+func TestTreeEvictionCancelsDeferredCheckpoint(t *testing.T) {
+	store, evict := evictionCandidate(t)
+	generation, _, _ := lifecycleGeneration(t, store, 1)
+	store.mu.Lock()
+	store.initializeStructureLocked()
+	releases := store.installStructureLocked(generation)
+	store.mu.Unlock()
+	releases.run()
+	store.checkpoint.mu.Lock()
+	store.checkpoint.nextWrite = time.Now().Add(time.Hour)
+	store.checkpoint.mu.Unlock()
+	store.checkpoint.Schedule(t.Context(), store.checkpointStructure)
+	deferred, _ := store.checkpoint.Status()
+	if deferred == nil {
+		t.Fatal("checkpoint was not deferred by its cooldown")
+	}
+	evict()
+	store.mu.Lock()
+	retired := store.retired
+	store.mu.Unlock()
+	if !retired {
+		t.Fatal("a deferred checkpoint kept an idle store past the store bound")
+	}
+	select {
+	case <-deferred:
+	case <-t.Context().Done():
+		t.Fatal("retirement left the deferred checkpoint running")
+	}
+	if _, err := os.Stat(store.structureFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("retired store wrote its deferred checkpoint: %v", err)
 	}
 }
 
