@@ -338,6 +338,13 @@ def job_digest(directory, result):
             text = stream.read().decode("utf-8", "replace")
     except OSError:
         text = ""
+    cancellation = result.get("cancellation")
+    if isinstance(cancellation, dict):
+        # The job's own block can only say it was interrupted; the cancel says why.
+        reason = f"Cancelled: {cancellation.get('reason')} (ticket {cancellation.get('ticket')})"
+        head = status_head(["background job " + Path(directory).name], "unverified", result["exit_code"],
+                           result.get("task_exit_code"), reason)
+        return compose(head, [], [f"Full log: {log}"], budget())
     start = 0 if text.startswith(MARKER) else text.rfind("\n" + MARKER) + 1
     if text.startswith(MARKER) or start:
         return text[start:]

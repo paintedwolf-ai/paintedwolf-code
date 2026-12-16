@@ -23,6 +23,11 @@ from verification_history import record_duration
 from verification_resources import (EXCLUSIVE, Reservation, blocked_reason, bounded_environment,
                                     foreground_git_environment, order_of, worker_budget)
 from verification_health import identity, owner_identity, report, SAMPLE_SECONDS
+from verification_state import JOB_ENVIRONMENT
+
+# The background job this invocation serves. main takes it out of the environment, so only this
+# process's own leases name the job and no nested request inherits it.
+JOB = None
 
 if os.name == "nt":
     import msvcrt
@@ -318,6 +323,8 @@ class Lease:
                       "name": name, "source": os.getcwd(), "workers": workers,
                       "state": "queued", "queued_at": time.time()}
         self.entry.update(metadata or {})
+        if JOB:
+            self.entry["job"] = JOB
         self.path = None
         self.file = None
 
@@ -505,6 +512,8 @@ def main():
     from verification_batch import inherited_custody
     # Read before this process opens files of its own.
     custody = inherited_custody(os.environ)
+    global JOB
+    JOB = os.environ.pop(JOB_ENVIRONMENT, None)
     # Native command fixtures need the interpreter behind the launcher, before test PATH isolation.
     os.environ["PW_TEST_HOST_PYTHON"] = str(Path(sys.executable).resolve())
     parser = argparse.ArgumentParser(description=__doc__)
