@@ -568,7 +568,6 @@ func TestVerifyToolRunParkedSettlementLateFailureAndRestartRecovery(t *testing.T
 	}
 }
 
-//nolint:funlen // End-to-end background verify delivery through command_output.
 func TestVerifyBackgroundSaveAsReachesCommandOutput(t *testing.T) {
 	ctx := t.Context()
 	f := programtest.New(t, programtest.Options{})
