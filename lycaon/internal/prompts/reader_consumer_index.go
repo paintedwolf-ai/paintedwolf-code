@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/pongoplain"
-	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/readerfactspec"
 	"github.com/lycaon/lycaon/internal/skills"
 )
@@ -155,23 +154,10 @@ func IndexReaderFactConsumers(eff *extpacks.EffectiveCatalog) (ReaderFactConsume
 		}
 	}
 
-	for _, id := range eff.LoadedUnitIDs() {
-		u, ok := eff.Loaded[id]
-		if !ok || !eff.StockAuthority(u.WinnerPackID) {
-			continue
-		}
-		switch {
-		case strings.HasPrefix(id, "agents/prompts/"),
-			strings.HasPrefix(id, "shared/partials/"),
-			strings.HasPrefix(id, "shared/archetypes/"):
-			indexSource(id, string(u.Content))
-		case strings.HasPrefix(id, "shared/units/"):
-			indexSource(id, string(promptunit.Body(u.Content)))
-		case strings.HasPrefix(id, "guidance/") && !strings.HasPrefix(id, "guidance/gate-feedback/"):
-			if path, ok := eff.UnitPath(id); ok && !strings.HasSuffix(path.String(), ".md") {
-				continue
-			}
-			indexSource(id, string(u.Content))
+	for _, id := range eff.ReaderTemplateIDs() {
+		u := eff.Loaded[id]
+		if eff.StockAuthority(u.WinnerPackID) {
+			indexSource(id, string(templateBody(id, u.Content)))
 		}
 	}
 
