@@ -809,7 +809,7 @@ func lastWrittenCheckpointPos(entries []modelcall.PromptSourceEntry, wirePos map
 	return last, last >= 0
 }
 
-// ValidateBreakLedger checks I3 and I12 invariants on an observation:
+// ValidateBreakLedger checks that an observation accounts for every edit and token:
 //   - No unattributed history edits.
 //   - Physical write attributions conserve WrittenTokens and per-TTL Written1HTokens.
 //   - Reported read + written tokens do not exceed inclusive InputTokens.

@@ -954,7 +954,7 @@ func TestAppCacheRefreshEndToEndParkRefreshAndWarmForegroundRead(t *testing.T) {
 		},
 	}
 	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	counter := promptcachesim.NewFixtureCounter("pc12-e2e", func(s string) int { return max(1, len(s)/4) })
+	counter := promptcachesim.NewFixtureCounter("refresh-e2e", func(s string) int { return max(1, len(s)/4) })
 
 	srv, rec := newE2EAnthropicSimServer(clk, sim, prof, counter)
 	defer srv.Close()
@@ -1416,7 +1416,7 @@ func TestAppCoordinatorParkedToolRefreshAndAssembledResume(t *testing.T) {
 		},
 	}
 	prof := promptcachesim.ResolveProfile(policy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	counter := promptcachesim.NewFixtureCounter("pc12-coord-resume", func(s string) int { return max(1, len(s)) })
+	counter := promptcachesim.NewFixtureCounter("coordinator-resume", func(s string) int { return max(1, len(s)) })
 
 	srv, simState := newCoordinatorParkedSimServer(sim, prof, counter)
 	defer srv.Close()
