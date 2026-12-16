@@ -2,6 +2,7 @@ package modelcall
 
 import (
 	"crypto/sha256"
+	"maps"
 	"slices"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -272,10 +273,11 @@ type HistoryOmissionInterval struct {
 // It maps assembly identities and scoped change receipts through adapter
 // projection to final wire blocks without entering the provider wire payload.
 type PromptProvenance struct {
-	Sources    []PromptSourceEntry
-	Receipts   []PromptChangeReceipt
-	WireBlocks []WireBlockProvenance
-	Omissions  []HistoryOmissionInterval
+	ToolSelection ToolSelection
+	Sources       []PromptSourceEntry
+	Receipts      []PromptChangeReceipt
+	WireBlocks    []WireBlockProvenance
+	Omissions     []HistoryOmissionInterval
 	// CacheNamespace is an opaque tuple scoping provider cache residency
 	// (endpoint/route, model, account/workspace, cache-affecting controls, affinity).
 	CacheNamespace string
@@ -294,6 +296,7 @@ func (p *PromptProvenance) Clone() *PromptProvenance {
 	}
 	return &PromptProvenance{
 		Sources:        slices.Clone(p.Sources),
+		ToolSelection:  maps.Clone(p.ToolSelection),
 		Receipts:       slices.Clone(p.Receipts),
 		WireBlocks:     cloneWireBlocks(p.WireBlocks),
 		Omissions:      slices.Clone(p.Omissions),

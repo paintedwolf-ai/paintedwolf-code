@@ -133,13 +133,14 @@ func filterSpendSoftStopToolCalls(calls []api.ToolCall) []api.ToolCall {
 	return out
 }
 
-func filterSpendSoftStopToolMetas(metas []tools.ToolMeta) []tools.ToolMeta {
+func filterSpendSoftStopToolMetas(metas []tools.ToolMeta, selection modelcall.ToolSelection) []tools.ToolMeta {
 	if len(metas) == 0 {
 		return metas
 	}
 	out := make([]tools.ToolMeta, 0, len(metas))
 	for _, meta := range metas {
 		if windDownWithholds(meta.Name) {
+			selection.Withhold(meta.Name, modelcall.ToolSpend)
 			continue
 		}
 		out = append(out, meta)

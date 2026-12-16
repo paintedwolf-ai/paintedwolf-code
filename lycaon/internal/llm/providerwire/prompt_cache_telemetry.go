@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +26,7 @@ const (
 type promptCacheSample struct{ input, read, written int }
 
 type promptCacheSessionStats struct {
+	selection                          modelcall.ToolSelection
 	standing, tools, controls, history [sha256.Size]byte
 	historyCount                       int
 	started, finished                  time.Time
@@ -121,6 +124,18 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 	isLate := found && (started.Before(st.started) || (dispatchSeq > 0 && st.dispatchSeq > 0 && dispatchSeq < st.dispatchSeq))
 	out.LateResponse = isLate
 
+	var selection modelcall.ToolSelection
+	if req.Provenance != nil {
+		selection = req.Provenance.ToolSelection
+	}
+	// Only adjacent selections can authorize a change to a tool definition.
+	isOffer := func(r modelcall.PromptChangeReceipt) bool { return r.Kind == modelcall.ReceiptToolSurfaceChange }
+	if slices.ContainsFunc(receipts, isOffer) {
+		receipts = slices.DeleteFunc(slices.Clone(receipts), isOffer)
+	}
+	if transitions := selection.TransitionReceipts(st.selection, st.ledger.sources, curSources); len(transitions) > 0 {
+		receipts = slices.Concat(receipts, transitions)
+	}
 	changes, writes, unattributed := evaluateBreakLedger(
 		st.ledger, st.hasLedger, curSources, receipts, wireBlocks, policy, namespace,
 		out.ControlsChanged, isRefresh, expired, usage,
@@ -154,6 +169,7 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 			st.valid = identity.valid && !identity.retried && !failed && usage.Reported() && !usage.Incomplete
 			if !failed && usage.Reported() && !usage.Incomplete {
 				st.ledger = newBreakBaseline(curSources, wireBlocks, namespace, identity.controls)
+				st.selection = maps.Clone(selection)
 				st.hasLedger = true
 				if dispatchSeq > 0 {
 					st.dispatchSeq = dispatchSeq

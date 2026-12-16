@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -28,7 +29,7 @@ func TestWorkerPlanPromotesOnlyPermittedResourcesAndActivations(t *testing.T) {
 		},
 	})
 	metas := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}, {Name: "page_open", Deferred: true}, {Name: "page_act", Deferred: true}, {Name: "page_close", Deferred: true}, {Name: "command_output", Deferred: true}, {Name: "terminal_read", Deferred: true}, {Name: "scan_query", Deferred: true}}
-	plan, _ := loop.Context.compileWorkerToolPlan(t.Context(), &api.Session{ID: "worker"}, metas, map[string]bool{"scan_query": true, "git_commit": true})
+	plan, _ := loop.Context.compileWorkerToolPlan(t.Context(), newOfferSelection(), &api.Session{ID: "worker"}, metas, map[string]bool{"scan_query": true, "git_commit": true})
 	for _, name := range []string{"read", "request_tools", "page_act", "page_close", "command_output", "terminal_read", "scan_query"} {
 		if !plan.Immediate(name) {
 			t.Fatalf("missing eligible tool %s", name)
@@ -53,7 +54,7 @@ func TestWorkerPlanDoesNotRestoreDisabledResearch(t *testing.T) {
 		},
 	})
 	metas := []tools.ToolMeta{{Name: "read"}, {Name: "request_tools"}, {Name: "web_search", Deferred: true}, {Name: "fetch_url", Deferred: true}}
-	plan, _ := loop.Context.compileWorkerToolPlan(t.Context(), &api.Session{ID: "worker"}, metas, map[string]bool{"web_search": true, "fetch_url": true})
+	plan, _ := loop.Context.compileWorkerToolPlan(t.Context(), newOfferSelection(), &api.Session{ID: "worker"}, metas, map[string]bool{"web_search": true, "fetch_url": true})
 	if !plan.Immediate("read") || !plan.Immediate("request_tools") || plan.Addressable("web_search") || plan.Addressable("fetch_url") {
 		t.Fatalf("disabled research remained reachable: %v", plan.AddressableNames())
 	}
@@ -166,7 +167,7 @@ func TestReviewPhaseOffersItsVerdictSchema(t *testing.T) {
 	metas := []tools.ToolMeta{{Name: "submit_verdict", ArgsSchema: catalog}, {Name: "read", ArgsSchema: map[string]any{"type": "object"}}}
 	frame := inject.CoordinatorTurnFrame{Runtime: inject.WorkflowRuntimeSnapshot{PhaseExit: &inject.PhaseExitView{SubmitVerdictArgsSchema: phase}}}
 
-	offered := trimCoordinatorToolMetasForPlan(toolsurface.Compile([]string{"submit_verdict", "read"}, nil), metas, nil, phaseVerdictSchema(frame))
+	offered := trimCoordinatorToolMetasForPlan(newOfferSelection(), toolsurface.Compile([]string{"submit_verdict", "read"}, nil), metas, nil, phaseVerdictSchema(frame))
 	var verdict tools.ToolMeta
 	for _, meta := range offered {
 		if meta.Name == "submit_verdict" {
@@ -236,6 +237,7 @@ type offerSequence struct {
 	metas   []tools.ToolMeta
 	ledger  *turnload.Ledger
 	jobs    bool
+	last    *modelcall.PromptProvenance
 }
 
 func (o *offerSequence) loop() *PromptLoop {
@@ -253,6 +255,25 @@ func (o *offerSequence) request(t *testing.T) ([]string, []string) {
 	t.Helper()
 	turn, err := o.loop().Context.coordinatorToolsForTurn(context.Background(), o.sess, o.profile, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
 	testutil.FailErr(t, "project request tools", err)
+	sent := modelcall.BuildPromptProvenance(nil, turn.Metas, o.sess.ID, o.profile, "turn")
+	sent.ToolSelection = turn.selection
+	if o.last != nil {
+		previous := map[string]modelcall.PromptSourceEntry{}
+		for _, src := range o.last.Sources {
+			previous[src.SourceID] = src
+		}
+		changes := sent.ToolSelection.TransitionReceipts(o.last.ToolSelection, previous, sent.Sources)
+		if len(changes) != len(sent.Sources)-len(previous) {
+			t.Fatalf("tool joins do not match the recorded transitions: %v", changes)
+		}
+		for _, change := range changes {
+			if _, prior := previous[change.SourceID]; prior || !slices.ContainsFunc(sent.Sources, change.Covers) ||
+				(change.Reason != string(modelcall.ToolActivation) && change.Reason != string(modelcall.ToolResource)) {
+				t.Fatalf("unexpected offer transition: %+v", change)
+			}
+		}
+	}
+	o.last = sent
 	return namesOf(turn.Metas), turn.Plan.DeferredNames()
 }
 
@@ -309,7 +330,7 @@ func TestJoinedToolsExtendTheOfferedPrefix(t *testing.T) {
 			}
 		}
 		assertJoinsAppend(t, &offerSequence{
-			sess:    &api.Session{ID: "coordinator", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/repo", Posture: api.SessionPostureBuild},
+			sess:    &api.Session{ID: "coordinator", AgentType: prompts.CoordinatorProfileID, WorkspacePath: t.TempDir(), Posture: api.SessionPostureBuild},
 			profile: prompts.CoordinatorProfileID,
 			metas:   metas,
 			ledger:  turnload.NewLedger(),
