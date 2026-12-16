@@ -1,14 +1,19 @@
 package progress
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 func TestVerificationResolvesExactScopedPredicate(t *testing.T) {
 	o := VerificationObjective{SessionID: "session", TurnID: "turn", ItemID: "p2", Artifact: VerificationArtifact{Kind: "file", Identity: "report.pdf", Version: "digest-A"}, Predicate: VerificationPredicate{Kind: "page_count", Minimum: 1, Maximum: 2}}
 	current := o.Artifact
 	proof := VerificationObservation{ReceiptID: "child", Objective: o, Method: "structural_pdf", Executed: true, Count: 2}
 	for _, tc := range []struct {
-		name, status string
-		edit         func(*VerificationArtifact, *VerificationObservation)
+		name   string
+		status api.VerificationDecision
+		edit   func(*VerificationArtifact, *VerificationObservation)
 	}{
 		{"measured", "verified", func(*VerificationArtifact, *VerificationObservation) {}},
 		{"over limit", "failed", func(_ *VerificationArtifact, p *VerificationObservation) { p.Count = 3 }},

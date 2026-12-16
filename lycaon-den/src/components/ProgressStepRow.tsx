@@ -27,7 +27,7 @@ export function ProgressStepLabel(props: { label: string }) {
   );
 }
 
-function verificationStatusLabel(status: string): string {
+function verificationStatusLabel(status: NonNullable<ProgressStep["verification"]>["status"]): string {
   switch (status) {
     case "verified":
       return "Verified";
@@ -37,8 +37,6 @@ function verificationStatusLabel(status: string): string {
       return "Unverified";
     case "skipped":
       return "Skipped";
-    default:
-      return status;
   }
 }
 

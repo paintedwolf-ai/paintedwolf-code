@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TerminalReconciler reads unsettled terminal bound programs and persists
@@ -50,41 +51,41 @@ func ReconcileTerminalObjectives(
 		// Provisional key so authoritative settlement ("program_settled:<id>")
 		// replaces this row cleanly if it runs after an interleaving gap.
 		occID := "reconciled:" + strings.TrimSpace(b.ProgramID)
-		execState := "executed"
-		var observedVerdict string
+		execState := api.VerificationExecutionStateExecuted
+		var observedVerdict api.VerificationObservedVerdict
 		var exitCode *int
 		refusalCode := strings.TrimSpace(u.StopCode)
 
 		switch u.ProgramState {
 		case "rejected":
 			if u.ExecutedChildNo == 0 {
-				execState = "unstarted"
+				execState = api.VerificationExecutionStateUnstarted
 				observedVerdict = ""
 			} else {
 				exitCode = u.StatusCode
-				observedVerdict = "unverifiable"
+				observedVerdict = api.VerificationObservedVerdictUnverifiable
 			}
 		case "interrupted":
 			exitCode = u.StatusCode
 			if exitCode == nil {
-				execState = "unknown"
+				execState = api.VerificationExecutionStateUnknown
 			}
-			observedVerdict = "unverifiable"
+			observedVerdict = api.VerificationObservedVerdictUnverifiable
 		default:
 			exitCode = u.StatusCode
 			// Never invent "passed" without source identity and predicate
 			// verification; nonzero exit is an honest failure, while exit 0
 			// stays "unverifiable" until authoritative settlement evaluates it.
 			if exitCode != nil && *exitCode != 0 {
-				observedVerdict = "failed"
+				observedVerdict = api.VerificationObservedVerdictFailed
 			} else {
-				observedVerdict = "unverifiable"
+				observedVerdict = api.VerificationObservedVerdictUnverifiable
 			}
 		}
 
 		// Never copy an unrelated attempt's objective_decision: only carry
 		// a decision if progress already recorded this exact child receipt.
-		objDecision := ""
+		var objDecision api.VerificationDecision
 		if hasSnap && u.ChildReceiptID != "" {
 			for _, row := range snap.Rows {
 				if row.ID == b.Objective.ItemID && row.Verification != nil && row.Verification.Decision.ReceiptID == u.ChildReceiptID {
@@ -93,7 +94,7 @@ func ReconcileTerminalObjectives(
 				}
 			}
 		}
-		if execState == "unstarted" && b.RunDisposition == "exact" && progressStore != nil && refusalCode != "" {
+		if execState == api.VerificationExecutionStateUnstarted && b.RunDisposition == api.VerificationRunDispositionExact && progressStore != nil && refusalCode != "" {
 			obs := progress.VerificationObservation{
 				ReceiptID:   b.ToolCallID,
 				Objective:   b.Objective,

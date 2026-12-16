@@ -39,7 +39,7 @@ func makeObjectiveRow(id, label, turnID, identity, version, kind, selector, expe
 				},
 			},
 			Decision: progress.VerificationDecision{
-				Status: decision,
+				Status: api.VerificationDecision(decision),
 				Reason: reason,
 			},
 		},
@@ -508,5 +508,35 @@ func TestVerificationSummaryShortCircuitsWithoutVerificationData(t *testing.T) {
 	svc := &Service{}
 	if got := svc.VerificationSummary(t.Context(), &api.Session{ID: "sess-empty"}, nil); got != nil {
 		t.Fatalf("expected nil summary when no verification data exists, got %+v", got)
+	}
+}
+
+// A host-written value outside its vocabulary is refused, never recast as a
+// default member of the vocabulary.
+func TestBuildVerificationSummaryRefusesValuesOutsideVocabulary(t *testing.T) {
+	at := time.Date(2026, 4, 1, 11, 0, 0, 0, time.UTC)
+	valid := invocation.VerificationSettlement{
+		ProgramID: "prog-ok", TerminalOccurrenceID: "occ-ok", ToolCallID: "tc-ok",
+		RunDisposition: api.VerificationRunDispositionObservation, ExecutionState: api.VerificationExecutionStateExecuted,
+		ObservedVerdict: api.VerificationObservedVerdictPassed, SettledAt: at,
+	}
+	outside := []func(*invocation.VerificationSettlement){
+		func(s *invocation.VerificationSettlement) { s.RunDisposition = "approximate" },
+		func(s *invocation.VerificationSettlement) { s.ExecutionState = "paused" },
+		func(s *invocation.VerificationSettlement) { s.ObservedVerdict = "flaky" },
+		func(s *invocation.VerificationSettlement) { s.ObjectiveDecision = "maybe" },
+	}
+	for i, corrupt := range outside {
+		bad := valid
+		bad.ProgramID, bad.TerminalOccurrenceID, bad.ToolCallID = "prog-bad", "occ-bad", "tc-bad"
+		corrupt(&bad)
+		summary := BuildVerificationSummary(SummaryInput{Settlements: []invocation.VerificationSettlement{valid, bad}})
+		if summary == nil || len(summary.Attempts) != 1 || summary.Attempts[0].CheckRef != "tc-ok" {
+			t.Fatalf("case %d: summary=%+v, want only the in-vocabulary attempt", i, summary)
+		}
+	}
+	row := makeObjectiveRow("p1", "Gate", "turn-1", "repo-root", "rev-1", "exit_status", "gate", "0", "pending", "")
+	if summary := BuildVerificationSummary(SummaryInput{Objectives: []progress.Row{row}}); summary != nil && summary.RequestedCheck != nil {
+		t.Fatalf("objective with an out-of-vocabulary decision became the requested check: %+v", summary.RequestedCheck)
 	}
 }

@@ -12467,8 +12467,13 @@ export interface components {
             /** @description Inclusive 1-based last line of a path_file reference's scope. */
             end_line?: number;
         };
+        /**
+         * @description The host decision on a declared verification objective.
+         * @enum {string}
+         */
+        VerificationDecision: "verified" | "failed" | "unverified" | "skipped";
         ProgressVerification: {
-            status: string;
+            status: components["schemas"]["VerificationDecision"];
             reason?: string;
             receipt_id?: string;
             subject?: string;
@@ -12682,10 +12687,29 @@ export interface components {
             assertion?: string;
             selector?: string;
             expected?: string;
-            /** @enum {string} */
-            decision: "verified" | "failed" | "unverified" | "skipped";
+            decision: components["schemas"]["VerificationDecision"];
             reason?: string;
         };
+        /**
+         * @description How a verification attempt relates to the declared objective.
+         * @enum {string}
+         */
+        VerificationRunDisposition: "exact" | "related" | "configured_project_check" | "observation";
+        /**
+         * @description How far a verification attempt ran.
+         * @enum {string}
+         */
+        VerificationExecutionState: "unstarted" | "running" | "executed" | "unknown";
+        /**
+         * @description The verdict a settled verification attempt observed.
+         * @enum {string}
+         */
+        VerificationObservedVerdict: "passed" | "failed" | "unverifiable" | "skipped";
+        /**
+         * @description What a verification attempt covers, derived from its run disposition.
+         * @enum {string}
+         */
+        VerificationCoverage: "declared_objective" | "related_attempt" | "project_check" | "undeclared";
         /** @description One host-observed verification attempt or check observation. */
         CompletionReportVerificationAttempt: {
             check_ref: string;
@@ -12695,20 +12719,15 @@ export interface components {
             objective_id?: string;
             subject?: string;
             observed_version?: string;
-            /** @enum {string} */
-            objective_decision?: "verified" | "failed" | "unverified" | "skipped";
-            /** @enum {string} */
-            run_disposition: "exact" | "related" | "configured_project_check" | "observation";
-            /** @enum {string} */
-            execution_state: "unstarted" | "running" | "executed" | "unknown";
-            /** @enum {string} */
-            observed_verdict?: "passed" | "failed" | "unverifiable" | "skipped";
+            objective_decision?: components["schemas"]["VerificationDecision"];
+            run_disposition: components["schemas"]["VerificationRunDisposition"];
+            execution_state: components["schemas"]["VerificationExecutionState"];
+            observed_verdict?: components["schemas"]["VerificationObservedVerdict"];
             exit_code?: number;
             assertion_satisfied?: boolean;
             /** @enum {string} */
             source_match: "current" | "different_source" | "unknown";
-            /** @enum {string} */
-            coverage: "declared_objective" | "related_attempt" | "project_check" | "undeclared";
+            coverage: components["schemas"]["VerificationCoverage"];
             prior_user_intent?: boolean;
             detail_ref?: string;
             stale_reason?: string;
@@ -34760,6 +34779,7 @@ export type ContentAuthority = components["schemas"]["ContentAuthority"];
 export type ContentTrustTier = components["schemas"]["ContentTrustTier"];
 export type MessageReferenceKind = components["schemas"]["MessageReferenceKind"];
 export type MessageContentPart = components["schemas"]["MessageContentPart"];
+export type VerificationDecision = components["schemas"]["VerificationDecision"];
 export type ProgressVerification = components["schemas"]["ProgressVerification"];
 export type ProgressState = components["schemas"]["ProgressState"];
 export type ProgressCompleteMeta = components["schemas"]["ProgressCompleteMeta"];
@@ -34787,6 +34807,10 @@ export type CompletionReportSetAside = components["schemas"]["CompletionReportSe
 export type CompletionReportDefectCode = components["schemas"]["CompletionReportDefectCode"];
 export type CompletionReportDefect = components["schemas"]["CompletionReportDefect"];
 export type CompletionReportRequestedCheck = components["schemas"]["CompletionReportRequestedCheck"];
+export type VerificationRunDisposition = components["schemas"]["VerificationRunDisposition"];
+export type VerificationExecutionState = components["schemas"]["VerificationExecutionState"];
+export type VerificationObservedVerdict = components["schemas"]["VerificationObservedVerdict"];
+export type VerificationCoverage = components["schemas"]["VerificationCoverage"];
 export type CompletionReportVerificationAttempt = components["schemas"]["CompletionReportVerificationAttempt"];
 export type CompletionReportVerificationSummary = components["schemas"]["CompletionReportVerificationSummary"];
 export type CompletionReportMeta = components["schemas"]["CompletionReportMeta"];

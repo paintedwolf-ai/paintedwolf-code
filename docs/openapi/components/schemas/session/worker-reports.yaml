@@ -470,12 +470,7 @@ components:
         expected:
           type: string
         decision:
-          type: string
-          enum:
-          - verified
-          - failed
-          - unverified
-          - skipped
+          $ref: ../verification-decision.generated.yaml#/components/schemas/VerificationDecision
         reason:
           type: string
     CompletionReportVerificationAttempt:
@@ -507,33 +502,13 @@ components:
         observed_version:
           type: string
         objective_decision:
-          type: string
-          enum:
-          - verified
-          - failed
-          - unverified
-          - skipped
+          $ref: ../verification-decision.generated.yaml#/components/schemas/VerificationDecision
         run_disposition:
-          type: string
-          enum:
-          - exact
-          - related
-          - configured_project_check
-          - observation
+          $ref: ../verification-run-disposition.generated.yaml#/components/schemas/VerificationRunDisposition
         execution_state:
-          type: string
-          enum:
-          - unstarted
-          - running
-          - executed
-          - unknown
+          $ref: ../verification-execution-state.generated.yaml#/components/schemas/VerificationExecutionState
         observed_verdict:
-          type: string
-          enum:
-          - passed
-          - failed
-          - unverifiable
-          - skipped
+          $ref: ../verification-observed-verdict.generated.yaml#/components/schemas/VerificationObservedVerdict
         exit_code:
           x-go-pointer: true
           type: integer
@@ -547,12 +522,7 @@ components:
           - different_source
           - unknown
         coverage:
-          type: string
-          enum:
-          - declared_objective
-          - related_attempt
-          - project_check
-          - undeclared
+          $ref: ../verification-coverage.generated.yaml#/components/schemas/VerificationCoverage
         prior_user_intent:
           type: boolean
         detail_ref:
