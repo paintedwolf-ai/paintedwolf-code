@@ -89,8 +89,8 @@ func TestComposedSessionSQLite(t *testing.T) {
 	original, err := os.ReadFile(ordinary)
 	testutil.FailErr(t, "before image", err)
 	for _, tc := range []struct{ script, want string }{
-		{`ls "$db"`, "root.db\n"},
-		{`ls "$db"/*.db`, filepath.FromSlash("/@db/root.db") + "\n"},
+		{`ls "$db"`, "records.db\nroot.db\n"},
+		{`ls "$db"/*.db`, filepath.FromSlash("/@db/records.db") + "\n" + filepath.FromSlash("/@db/root.db") + "\n"},
 		{`stat -c '%s' "$db/root.db"`, "0\n"},
 		{`cd "$db" && sqlite3 -readonly root.db 'select 19'`, "19\n"},
 		{`sqlite3 -readonly @db/root.db 'select 31'`, "31\n"},
