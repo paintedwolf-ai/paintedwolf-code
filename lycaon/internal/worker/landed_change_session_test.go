@@ -218,7 +218,7 @@ func TestPromoteOverlayStoredTranscriptRowBoundedEndToEnd(t *testing.T) {
 	runStoredPromotion := func(t *testing.T, count, fileBytes int) (api.Message, int, int) {
 		t.Helper()
 		ctx := t.Context()
-		h := tb04NewDispositionHarness(t, nil)
+		h := overlayNewDispositionHarness(t, nil)
 		edits := make(map[string][]byte, count)
 		body := []byte(strings.Repeat("x", fileBytes))
 		for i := range count {
